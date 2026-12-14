@@ -841,10 +841,7 @@ void CLightmapPreview::applyResults(SDoc &doc)
 		if (!result.Shape)
 		{
 			view.Applied = true;
-			if (result.Status == NL3D::CMeshLightmapper::StatusMultiLodDeferred)
-				view.Problem = "a multi-LOD receiver: the lightmapper does not lightmap these yet, the view shows its stand-in";
-			else
-				view.Problem = result.Error.empty() ? statusOf(result.Status) : fromStd(result.Error);
+			view.Problem = result.Error.empty() ? statusOf(result.Status) : fromStd(result.Error);
 			continue;
 		}
 		if (!view.Node)
@@ -854,26 +851,24 @@ void CLightmapPreview::applyResults(SDoc &doc)
 			continue;
 		}
 		// the lightmap textures, made and given to the shape's LightMap materials here, on the thread of
-		// the view
+		// the view: each layer's to the materials of its geometry (of a multi-LOD shape, those of its level)
 		if (view.Textures.empty())
 		{
+			NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>((NL3D::IShape *)result.Shape);
 			for (SLightmapResultLayer &layer : view.Result->Layers)
 			{
-				if (view.Textures.size() <= layer.Stage)
-					view.Textures.resize(layer.Stage + 1);
-				view.Textures[layer.Stage] = new CLightmapTexture(layer.Bitmap, layer.Compressed);
+				NLMISC::CSmartPtr<NL3D::ITexture> texture = new CLightmapTexture(layer.Bitmap, layer.Compressed);
+				view.Textures.push_back(texture);
 				// the texture keeps the pixels
 				layer.Bitmap.reset();
-			}
-			if (NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>((NL3D::IShape *)result.Shape))
-			{
-				for (uint m = 0; m < mesh->getNbMaterial(); ++m)
+				if (!mesh)
+					continue;
+				const uint end = layer.NumMaterials ? std::min((uint)mesh->getNbMaterial(), (uint)(layer.FirstMaterial + layer.NumMaterials)) : (uint)mesh->getNbMaterial();
+				for (uint m = layer.FirstMaterial; m < end; ++m)
 				{
 					NL3D::CMaterial &material = mesh->getMaterial(m);
-					if (material.getShader() != NL3D::CMaterial::LightMap)
-						continue;
-					for (uint stage = 0; stage < material._LightMaps.size() && stage < view.Textures.size(); ++stage)
-						material.setLightMap(stage, view.Textures[stage]);
+					if (material.getShader() == NL3D::CMaterial::LightMap && layer.Stage < material._LightMaps.size())
+						material.setLightMap(layer.Stage, texture);
 				}
 			}
 		}
@@ -1270,9 +1265,10 @@ std::vector<SLightmapReceiverState> CLightmapPreview::receivers() const
 		state.Reason = view.Problem;
 		state.Shown = view.Applied && view.Result->Shape && m_Scene && m_Scene->isLightmapped(view.Node);
 		state.Seconds = view.Result->Stats.Total;
-		for (const SLightmapResultLayer &layer : view.Result->Layers)
+		for (size_t l = 0; l < view.Result->Layers.size(); ++l)
 		{
-			const CLightmapTexture *texture = layer.Stage < view.Textures.size() ? dynamic_cast<const CLightmapTexture *>((const NL3D::ITexture *)view.Textures[layer.Stage]) : nullptr;
+			const SLightmapResultLayer &layer = view.Result->Layers[l];
+			const CLightmapTexture *texture = l < view.Textures.size() ? dynamic_cast<const CLightmapTexture *>((const NL3D::ITexture *)view.Textures[l]) : nullptr;
 			state.Bitmaps.push_back(texture ? &texture->source() : &layer.Bitmap);
 			state.Layers.push_back(layer.Layer);
 		}
@@ -1285,7 +1281,7 @@ void CLightmapPreview::updateStatus(SDoc &doc)
 {
 	SLightmapStatus &s = doc.Status;
 	s.Notes = doc.Notes;
-	s.Lit = s.Unlit = s.Deferred = s.Failed = 0;
+	s.Lit = s.Unlit = s.Failed = 0;
 	for (std::map<uint32, SResultView>::const_iterator it = doc.Results.begin(); it != doc.Results.end(); ++it)
 	{
 		switch (it->second.Result->Status)
@@ -1298,9 +1294,6 @@ void CLightmapPreview::updateStatus(SDoc &doc)
 		case NL3D::CMeshLightmapper::StatusNoGeometry:
 			++s.Unlit;
 			break;
-		case NL3D::CMeshLightmapper::StatusMultiLodDeferred:
-			++s.Deferred;
-			break;
 		default:
 			++s.Failed;
 			break;
@@ -1312,8 +1305,6 @@ void CLightmapPreview::updateStatus(SDoc &doc)
 	QString others;
 	if (s.Unlit)
 		others += QString(", %1 without lightmaps").arg(s.Unlit);
-	if (s.Deferred)
-		others += QString(", %1 multi-LOD not lightmapped").arg(s.Deferred);
 	if (s.Failed)
 		others += QString(", %1 failed").arg(s.Failed);
 	switch (s.State)

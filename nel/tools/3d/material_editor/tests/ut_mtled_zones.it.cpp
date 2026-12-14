@@ -214,7 +214,7 @@ TEST(CUTMtledZones, theViewFilterHidesTheLandscape)
 
 	// unchecked: nothing of the landscape is drawn or picked
 	window->showAction(ShowZones)->trigger();
-	EXPECT_EQ(showBit(ShowExported), window->viewportOptions().Shown);
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowParticles), window->viewportOptions().Shown);
 	EXPECT_FALSE(scene->isNodeDrawn(zone));
 	const QImage without = f.frame();
 	EXPECT_TRUE(without.save(reviewZonesDir() + "/without_zones.png"));

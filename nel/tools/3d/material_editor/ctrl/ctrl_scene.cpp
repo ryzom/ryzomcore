@@ -35,6 +35,7 @@
 #include "ctrl/editor_ctrl.h"
 
 #include "doc/document.h"
+#include "doc/path_text.h"
 #include "ui/main_window.h"
 #include "ui/scene_panel.h"
 #include "ui/session_controller.h"
@@ -96,7 +97,7 @@ CJsonValue materialRef(const NLMTLDOC::CDocument &model, NLMTLDOC::TNodeId id)
 	return CJsonValue::object().set("id", (uint64)id).set("name", toJson(model.node(id)->name()));
 }
 
-CJsonValue nodeJson(CEditorCtrl &ctrl, const NLMTLDOC::CDocument &model, const NLMTLDOC::SSceneNode &n, bool children)
+CJsonValue nodeJson(CEditorCtrl &ctrl, const NLMTLDOC::CDocument &model, const NLMTLDOC::SSceneNode &n, bool children, const IEditorDocument *document)
 {
 	CJsonValue j = CJsonValue::object();
 	j.set("id", (uint32)n.Id);
@@ -155,6 +156,34 @@ CJsonValue nodeJson(CEditorCtrl &ctrl, const NLMTLDOC::CDocument &model, const N
 	}
 	if (!n.InstanceGroup.isEmpty())
 		j.set("instance_group", toJson(n.InstanceGroup));
+	// a particle system that names a file: the file, the one of the particle folders the view draws, why it draws none, and what
+	// the view does not show of it as the game does
+	for (const NLMTLDOC::SDocParticleSystem &system : model.particleSystems())
+	{
+		if (system.SceneNode != (uint32)n.Id)
+			continue;
+		CJsonValue others = CJsonValue::array();
+		for (const QString &other : system.Found.Others)
+			others.push(windowJson(ctrl, NLMTLDOC::pathInText(other)));
+		CJsonValue notes = CJsonValue::array();
+		bool inView = false;
+		for (const SPreviewParticleSystem &shown : document ? document->previewParticles() : std::vector<SPreviewParticleSystem>())
+		{
+			if (shown.Node != (quint32)n.Id)
+				continue;
+			inView = true;
+			for (const QString &note : shown.Notes)
+				notes.push(windowJson(ctrl, note));
+		}
+		CJsonValue particles = CJsonValue::object();
+		particles.set("names", toJson(QString::fromUtf8(system.Authored.c_str())));
+		particles.set("file", system.Found.File.isEmpty() ? CJsonValue() : windowJson(ctrl, NLMTLDOC::pathInText(system.Found.File)));
+		particles.set("other_files", others);
+		particles.set("problem", system.Found.Problem.isEmpty() ? CJsonValue() : windowJson(ctrl, system.Found.Problem));
+		particles.set("in_view", inView);
+		particles.set("notes", notes);
+		j.set("particles", particles);
+	}
 	if (n.Primitives.empty())
 	{
 		j.set("material", materialRef(model, n.Material));
@@ -225,7 +254,7 @@ void methodNodes(CEditorCtrl &ctrl, CCtrlCall &call)
 			continue;
 		if (matching++ < offset || nodes.size() >= limit)
 			continue;
-		nodes.push(nodeJson(ctrl, *model, n, children));
+		nodes.push(nodeJson(ctrl, *model, n, children, document));
 	}
 	CJsonValue top = CJsonValue::array();
 	for (NLMTLDOC::TSceneNodeId id : model->sceneTopLevel())
@@ -429,7 +458,7 @@ void methodAssign(CEditorCtrl &ctrl, CCtrlCall &call)
 	r.set("dirty", model->isDirty());
 	CJsonValue result = CJsonValue::array();
 	for (NLMTLDOC::TSceneNodeId id : nodes)
-		result.push(nodeJson(ctrl, *model, *model->sceneNode(id), false));
+		result.push(nodeJson(ctrl, *model, *model->sceneNode(id), false, document));
 	r.set("nodes", result);
 	r.set("uses", windowJson(ctrl, material != NLMTLDOC::NoNode ? model->materialUseText(material) : QString()));
 	call.reply(r);
@@ -671,6 +700,19 @@ CJsonValue displayJson(CEditorCtrl &ctrl)
 	                         .set("drawn_in_last_frame", (uint32)helpersDrawn.Helpers)
 	                         .set("lines_in_last_frame", (uint32)helpersDrawn.Lines)
 	                         .set("icons_in_last_frame", (uint32)helpersDrawn.Icons);
+	// the particle systems the view has, and those it draws
+	uint32 particleCount = 0, particlesDrawn = 0;
+	CJsonValue particleNodes = CJsonValue::array();
+	if (CSessionController *controller = ctrl.controller())
+	{
+		for (quint32 view : controller->scene()->particleNodes())
+		{
+			++particleCount;
+			particlesDrawn += controller->scene()->isParticleSystemDrawn(view) ? 1 : 0;
+			particleNodes.push(CJsonValue((uint32)(view - HelperViewNodeBase)));
+		}
+	}
+	CJsonValue particles = CJsonValue::object().set("count", particleCount).set("drawn", particlesDrawn).set("nodes", particleNodes);
 	return CJsonValue::object()
 	    .set("show", std::string(showPresetName(options.Shown)))
 	    .set("lod", toJson(QString::fromStdString(lodText(options.Lod))))
@@ -680,6 +722,7 @@ CJsonValue displayJson(CEditorCtrl &ctrl)
 	    .set("shown", shownCategories)
 	    .set("show_categories", categories)
 	    .set("helpers", helpers)
+	    .set("particle_systems", particles)
 	    .set("view_nodes", viewNodes)
 	    .set("view_nodes_in_show", inShow)
 	    .set("view_nodes_drawn", drawn)
@@ -768,8 +811,11 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "the materials of its primitives (a model read through assimp: each with its index in the node, from 0, and file_mesh and file_primitive, the "
 	    "indices of the file itself; the window counts the primitives of a node from 1), the shapes it builds and what each is to the export "
 	    "(shape_roles: exported, collision, collision_exterior, portal, cluster, not_exported; view.display's show), whether it takes a material and why "
-	    "not, how many NeL properties it stores (stored_properties; node.get gives them) and whether an edit changed them (properties_edited), and for a "
-	    "node renamed since the file was loaded or saved name_edited with the name the file has (saved_name; node.rename renames). Paged with "
+	    "not, how many NeL properties it stores (stored_properties; node.get gives them) and whether an edit changed them (properties_edited), for a "
+	    "particle system that names a .ps file particles (names: the file as the node stores it; file: the file of the particle folders of the "
+	    "project the view draws, null when none has the name; other_files: the other files of that name there; problem: why the view draws none, "
+	    "null when it draws it; in_view: whether the view has it; notes: what the view does not show of it as the game does, a sentence each), and "
+	    "for a node renamed since the file was loaded or saved name_edited with the name the file has (saved_name; node.rename renames). Paged with "
 	    "offset and limit, filtered by a name part, a kind or a parent; the top level, the selection and the current material come with it.",
 	    documentArgs(CSchema()
 	            .str("filter", "A part of the name (any case).", false, 256)
@@ -844,7 +890,7 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "View > Selection Outline set them (the settings keep them; nothing of the model changes). The view filter is a set of categories "
 	    "(show_categories lists them: name, text, shown, nodes, how many nodes of the scene shown are of it, and hidden_in_file, how many of "
 	    "those the file hides, which start hidden in the view until view.visibility shows them; unresolved, how many of them hold a name that "
-	    "names no node or several, or are a particle system that names no .ps file (a red question mark in the view); not_shown, for a category the view shows nothing "
+	    "names no node or several, or are a particle system the view draws none of: it names no .ps file, its file is in none of the particle folders or does not load (a red question mark in the view); not_shown, for a category the view shows nothing "
 	    "of for the kind of file of the scene, why: in a glTF converted from a .max file the node of a light does not carry the light, nor the node of a PACS primitive its shape): "
 	    "exported (what the game draws: "
 	    "the shapes the export writes), other (geometry the export writes no shape of: nodes flagged not to export), lights (an icon and the "
@@ -854,13 +900,15 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "the skeleton export writes, from the one node named Bip01 of a .max file, at any depth: a mark at each joint, a line to each child, the root ringed), "
 	    "bone_scale (a line from a bone that takes its scale from another node to that node), pivots (an icon at the pivot of the radial "
 	    "normals of meshes, a line to each mesh that names it), instances (an icon and the three axes of the node on every node an instance "
-	    "group places as an instance of a shape that is not its own: a Dummy, a particle system, a node with an Instance shape), particles (an "
-	    "icon at every particle system), zones (the landscape: the zones the zone export writes of the patches of a .max file), ligo (the cells of the ligo grid of the bricks of the ligo export of a .max file: the cells of the mask of a brick, the nine cells of the transition scheme with the number of each brick, a cell no brick stands on in red). "
+	    "group places as an instance of a shape that is not its own: a Dummy, a particle system, a node with an Instance shape), particles (every "
+	    "particle system running where the instance group export places it, read from the .ps file of the particle folders, and an icon at it, "
+	    "which picks it), zones (the landscape: the zones the zone export writes of the patches of a .max file), ligo (the cells of the ligo grid of the bricks of the ligo export of a .max file: the cells of the mask of a brick, the nine cells of the transition scheme with the number of each brick, a cell no brick stands on in red). "
 	    "shown sets the "
 	    "categories themselves; show sets a "
-	    "preset, exported (what the game draws: the exported shapes and the landscape zones) or everything (every category), and answers the preset in force or custom. The lights "
+	    "preset, exported (what the game draws: the exported shapes, the particle systems and the landscape zones) or everything (every category), and answers the preset in force or custom. The lights "
 	    "and the PACS primitives are helpers the view draws over the scene (helpers: how many the view has, and how many of them, with how many "
-	    "lines and icons, the last frame drew); they are no part of the exported scene. scene.nodes gives the role of each shape as "
+	    "lines and icons, the last frame drew); they are no part of the exported scene. particle_systems: how many particle systems the view has "
+	    "(count), how many it draws (drawn: the category shown and the eyes of their nodes open), and their nodes (nodes). scene.nodes gives the role of each shape as "
 	    "shape_roles; a LOD is shown by the multi-LOD shape of its node, and the parts of a skeleton are not drawn. (everything_unavailable, "
 	    "the reason of the disabled switch this filter replaced, is gone: no entry of the filter is ever disabled, and nodes says what a "
 	    "category has to show.) Answered with the count of the view's nodes that are shapes, of those the filter shows "

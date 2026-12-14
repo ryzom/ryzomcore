@@ -43,6 +43,7 @@
 #include <QUrl>
 
 #include "ui/session_controller.h"
+#include "ui/dependency_watcher.h"
 #include "doc/path_text.h"
 #include "doc/commands.h"
 #include "doc/user_folders.h"
@@ -169,6 +170,15 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	}
 	m_Window->panoplySelector()->setView(m_Panoply);
 	connect(m_Window->panoplySelector(), &CPanoplySelector::chosen, this, &CSessionController::keepPanoplyChoice);
+	// the files the view reads besides the model, watched on disk: taken again when what the view reads changed
+	m_Dependencies = new CDependencyWatcher(this);
+	m_DependencyTimer = new QTimer(this);
+	m_DependencyTimer->setSingleShot(true);
+	m_DependencyTimer->setInterval(0);
+	connect(m_DependencyTimer, &QTimer::timeout, this, &CSessionController::updateDependencies);
+	connect(m_Scene, &CSceneBinding::documentShown, m_DependencyTimer, QOverload<>::of(&QTimer::start));
+	connect(m_Scene, &CSceneBinding::materialsBuilt, m_DependencyTimer, QOverload<>::of(&QTimer::start));
+	connect(m_Dependencies, &CDependencyWatcher::filesChanged, this, &CSessionController::onDependenciesChanged);
 	// what the view shows of each texture, in the tooltips of the texture slots
 	m_Window->materialPanel()->rollouts()->setTextureNote([this](const QString &file) { return m_Panoply->textureNote(file); });
 	connect(m_Panoply, &CPanoplyView::stateChanged, m_Window->materialPanel()->rollouts(), &CMaterialRollouts::refreshTextureNotes);
@@ -760,6 +770,11 @@ void CSessionController::adopt(IEditorDocument *document)
 			showLoadMessages(guarded->path(), guarded->loadMessages());
 		if (guarded == m_Active)
 			activate(guarded);
+	});
+	connect(document, &IEditorDocument::loadMessagesChanged, this, [this, guarded]() {
+		// what the load said of the scene, as an edit made it (a rename gave the skeleton its root, or took it)
+		if (guarded && sameFile(guarded->path(), m_ScenePath))
+			m_Window->messagesPanel()->setMessages(fileNameOf(guarded->path()), guarded->loadMessages());
 	});
 	connect(document, &IEditorDocument::storageChanged, this, [this, guarded]() {
 		if (!guarded || guarded != m_Active)
@@ -1626,6 +1641,91 @@ void CSessionController::showSaveNotes(IEditorDocument *document)
 	const QStringList lines = document->saveNotes();
 	if (!lines.isEmpty())
 		m_Window->showError(QString("%1: %2").arg(fileNameOf(document->path()), lines.join(" ")));
+}
+
+void CSessionController::updateDependencies()
+{
+	// the files of the model the view shows (another model, or none, is no longer watched)
+	IEditorDocument *document = m_Scene->document();
+	const IEditorDocument::SDependencies dependencies = document ? document->viewDependencies() : IEditorDocument::SDependencies();
+	if (document != m_DependencyDocument)
+		m_VanishedDependencies.clear();
+	m_DependencyDocument = document;
+	m_DependencyUses = dependencies.Uses;
+	QStringList files = dependencies.Files;
+	// (and those that went, until they are back)
+	for (QMap<QString, QStringList>::const_iterator it = m_VanishedDependencies.constBegin(); it != m_VanishedDependencies.constEnd(); ++it)
+	{
+		if (!m_DependencyUses.contains(it.key()))
+		{
+			files << it.key();
+			m_DependencyUses.insert(it.key(), it.value());
+		}
+	}
+	m_Dependencies->setFiles(files);
+}
+
+void CSessionController::onDependenciesChanged(const QStringList &changed, const QStringList &vanished)
+{
+	IEditorDocument *document = m_Scene->document();
+	if (!document)
+		return;
+	// the model takes them (the materials that read them, the particle systems, the flares), then the driver reads the textures
+	// of the files that are there again, and the panoply colors make their variants of them again (a variant is named after the
+	// stamps of its files)
+	const QStringList kept = document->dependenciesChanged(changed, vanished);
+	m_Scene->reloadTextures(changed);
+	for (const QString &file : vanished)
+		m_VanishedDependencies.insert(file, m_DependencyUses.value(file));
+	for (const QString &file : changed)
+		m_VanishedDependencies.remove(file);
+	m_Panoply->setChoice(m_Panoply->enabled(), m_Panoply->colors());
+	// said in the log, a line for each file, and in the status bar
+	const auto uses = [this](const QString &file) {
+		const QStringList what = m_DependencyUses.value(file);
+		return what.isEmpty() ? QString() : QString(" (%1)").arg(what.join("; "));
+	};
+	// (a file the view could not take, a particle system that does not load, is said by its note alone)
+	const auto noted = [&kept](const QString &file) {
+		for (const QString &note : kept)
+			if (note.startsWith(QString("'%1'").arg(NLMTLDOC::pathInText(file))))
+				return true;
+		return false;
+	};
+	QStringList shown;
+	for (const QString &file : changed)
+		if (!noted(file))
+			shown << file;
+	for (const QString &file : shown)
+		nlinfo("Material editor: '%s' changed on disk: the view shows it as it is now%s", NLMTLDOC::pathInText(file).toUtf8().constData(), uses(file).toUtf8().constData());
+	QStringList gone;
+	for (const QString &file : vanished)
+	{
+		// what the view shows meanwhile: a particle system it read stays, a texture is what the path rules find now
+		const QString meanwhile = noted(file) ? QString("the view keeps the particle system it read last until the file is back")
+		                                      : QString("the view shows magenta checks in its place until it is back, or the file the texture folders give for its name");
+		gone << QString("'%1' is no longer on disk%2: %3.").arg(NLMTLDOC::pathInText(file), uses(file), meanwhile);
+	}
+	for (const QString &note : kept)
+	{
+		bool vanishedNote = false;
+		for (const QString &file : vanished)
+			vanishedNote = vanishedNote || note.startsWith(QString("'%1'").arg(NLMTLDOC::pathInText(file)));
+		if (!vanishedNote)
+			gone << QString("%1: the view keeps the particle system it read last until the file loads.").arg(note);
+	}
+	if (!shown.isEmpty())
+		m_Window->showHint(shown.size() == 1 ? QString("%1 changed on disk: the view shows it as it is now").arg(fileNameOf(shown[0]))
+		                                     : QString("%1 files changed on disk: the view shows them as they are now").arg(shown.size()),
+		    8000);
+	// (each in the log too, as every error of the status bar)
+	for (const QString &line : gone)
+		m_Window->showError(line);
+	// the Messages tab: the problems of the textures as they are now
+	if (sameFile(document->path(), m_ScenePath))
+		m_Window->messagesPanel()->setMessages(fileNameOf(document->path()), document->loadMessages());
+	// what the view reads now
+	m_DependencyTimer->start();
 }
 
 void CSessionController::onWindowActivated()

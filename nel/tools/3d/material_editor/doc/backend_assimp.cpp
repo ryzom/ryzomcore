@@ -1907,6 +1907,60 @@ bool CAssimpBackend::canEditParam(const CDocument &document, TNodeId id, const C
 	return false;
 }
 
+std::string CAssimpBackend::placementAnimationNote(const CDocument &document, TNodeId material, const CMaterialParams &params, bool turn) const
+{
+	(void)document;
+	(void)material;
+	bool crop = false, placement = false;
+	meshCarries(crop, placement);
+	const bool matrix = params.Kind == MaterialNel && params.bExportTextureMatrix;
+	const std::string noMatrix = params.Kind != MaterialNel ? "A Standard material has no texture matrix" : "The material does not export its texture matrix";
+	if (m_NelSource)
+	{
+		// a glTF saved from a .max file: the UVs of its meshes and the default animations of its shapes (nel_shape_anims) as
+		// the shape process of the .max file built them at the conversion, which an edit of the keys does not build again
+		// (canEditTrack)
+		const std::string nowhere = NLMISC::toString("this glTF has the layout %d of the NeL data, whose UVs carry the crop of a map alone", m_ConverterLayout);
+		const std::string again = " and save that as glTF again.";
+		if (turn)
+			return "No export animates a turn about U or V: the value at frame 0 "
+			    + std::string(matrix ? "goes into the texture matrix of the material"
+			                         : (placement ? "went into the texture coordinates of the mesh when this glTF was saved from its .max file"
+			                                      : "is applied nowhere: " + nowhere))
+			    + ", and the texture does not turn.";
+		if (!matrix)
+			return noMatrix
+			    + (placement ? ", so the shape process put the value at frame 0 into the texture coordinates of the mesh when this glTF was saved from its "
+			                   ".max file, and the texture does not move."
+			                 : ", and " + nowhere + ": the value is applied nowhere, and the texture does not move.")
+			    + (params.Kind != MaterialNel ? " To export the animation, make it a NeL Material with Export texture matrix in the .max file, turn on "
+			                                    "Export animated materials on the nodes that show it,"
+			                                  : " To export the animation, turn on Export texture matrix in the .max file, and Export animated materials on "
+			                                    "the nodes that show the material,")
+			    + again;
+		return "The texture matrix of the material starts at the value at frame 0. The animation that moves it is the default animation this glTF holds of "
+		       "a node with Export animated materials and Allow automatic animation, as the shape process wrote it when the glTF was saved from its .max "
+		       "file: the keys shown here do not build it again. To change the animation, change the keys in the .max file"
+		    + again;
+	}
+	// another model: the mesh has the UVs of the model file, which the export takes as they are, and the export builds shapes and
+	// a skeleton, with no animated material (it does not read Export animated materials)
+	const std::string notWritten = "The export of a model file writes no animation of its materials (it builds shapes and a skeleton), so the texture "
+	                               "does not move in the game; a texture that moves is exported from a .max file or a glTF saved from one.";
+	if (turn)
+		return "No export animates a turn about U or V: the value at frame 0 "
+		    + std::string(matrix ? "goes into the texture matrix of the material"
+		                         : "is applied to no texture coordinates (the mesh has the UVs of the model file, which the export takes as they are)")
+		    + ", and the texture does not turn.";
+	if (!matrix)
+		return noMatrix
+		    + ", and the export of a model file applies the offset, tiling and angles of a map to no texture coordinates (the mesh has the UVs of the "
+		      "model file, which it takes as they are): the value at frame 0 is applied nowhere. With Export texture matrix it goes into the texture "
+		      "matrix of the material. "
+		    + notWritten;
+	return "The texture matrix of the material takes the value at frame 0. " + notWritten;
+}
+
 bool CAssimpBackend::canEditTrack(const CDocument &document, TNodeId id, uint slot, TTexMatCoord coord, QString *reason) const
 {
 	(void)document;

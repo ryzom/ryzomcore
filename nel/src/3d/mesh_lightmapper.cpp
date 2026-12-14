@@ -24,6 +24,7 @@
 #include <list>
 #include <map>
 #include <new>
+#include <set>
 #include <stdexcept>
 #include <vector>
 
@@ -65,6 +66,15 @@ struct SLMCalc
 	CMeshLightmapper::COptions Options;
 	CVector GlobalPos;
 	CLightmapJob *Job;
+	/// The receive shadows flag of the geometry calculated (the original read it from the base build, which
+	/// held the flags of the node calculated)
+	bool RcvShadows;
+
+	SLMCalc()
+	    : Job(nullptr)
+	    , RcvShadows(false)
+	{
+	}
 };
 
 // Cancel flag and progress of one receiver's calculation; abort, when given, stops it as cancel does
@@ -1430,7 +1440,7 @@ bool FirstLight(CMesh::CMeshBuild *pMB, const CMeshBase::CMeshBaseBuild *pMBB, S
 				CVector n = g.getInterpolatedNormal( j+0.5, k+0.5);
 				CRGBAF vl = g.getInterpolatedColor( j+0.5, k+0.5);
 				uint8 rtVal = Plane.ray[j-Plane.x + (k-Plane.y)*Plane.w];
-				CRGBAF col = LightAVertex(rtVal, p, p, n, vLights, AllLights, wrt, doubleSided, pMBB->bRcvShadows, ctx);
+				CRGBAF col = LightAVertex(rtVal, p, p, n, vLights, AllLights, wrt, doubleSided, ctx.RcvShadows, ctx);
 				Plane.ray[j-Plane.x + (k-Plane.y)*Plane.w] = rtVal;
 				Plane.col[j-Plane.x + (k-Plane.y)*Plane.w+Plane.w*Plane.h*nLayerNb].R = col.R*(vl.R/255.0f)*(matDiff.R/255.0f);
 				Plane.col[j-Plane.x + (k-Plane.y)*Plane.w+Plane.w*Plane.h*nLayerNb].G = col.G*(vl.G/255.0f)*(matDiff.G/255.0f);
@@ -1663,7 +1673,7 @@ bool SecondLight(CMesh::CMeshBuild *pMB, const CMeshBase::CMeshBaseBuild *pMBB,
 										CRGBAF vl = g.getInterpolatedColor( j+0.5, k+0.5);
 										CVector rv = g.getInterpolatedVertexInFace( ((double)nAbsX)+0.5, ((double)nAbsY)+0.5, pF1 );
 										uint8 rtVal = pP2->ray[nAbsX-pP2->x + (nAbsY-pP2->y)*pP2->w];
-										CRGBAF col = LightAVertex(rtVal, rv, iv, in, vLights, AllLights, wrt, doubleSided, pMBB->bRcvShadows, ctx);
+										CRGBAF col = LightAVertex(rtVal, rv, iv, in, vLights, AllLights, wrt, doubleSided, ctx.RcvShadows, ctx);
 										pP2->ray[nAbsX-pP2->x + (nAbsY-pP2->y)*pP2->w] = rtVal;
 										//float f = 1.0f;
 										pP2->col[nAbsX-pP2->x + (nAbsY-pP2->y)*pP2->w+pP2->w*pP2->h*nLayerNb].R += col.R*(vl.R/255.0f)*(matDiff.R/255.0f);
@@ -1687,7 +1697,7 @@ bool SecondLight(CMesh::CMeshBuild *pMB, const CMeshBase::CMeshBaseBuild *pMBB,
 						CRGBAF vl = g.getInterpolatedColor( j+0.5, k+0.5);
 						CVector rv = g.getInterpolatedVertexInFace( ((double)nAbsX)+0.5, ((double)nAbsY)+0.5, pF1 );
 						uint8 rtVal = pP1->ray[nAbsX-pP1->x + (nAbsY-pP1->y)*pP1->w];
-						CRGBAF col = LightAVertex(rtVal, rv, iv, in, vLights, AllLights, wrt, doubleSided, pMBB->bRcvShadows, ctx);
+						CRGBAF col = LightAVertex(rtVal, rv, iv, in, vLights, AllLights, wrt, doubleSided, ctx.RcvShadows, ctx);
 						pP1->ray[nAbsX-pP1->x + (nAbsY-pP1->y)*pP1->w] = rtVal;
 						//float f = 1.0f;
 						pP1->col[nAbsX-pP1->x + (nAbsY-pP1->y)*pP1->w+pP1->w*pP1->h*nLayerNb].R += col.R*(vl.R/255.0f)*(matDiff.R/255.0f);
@@ -2147,17 +2157,18 @@ static void selectReceiverLights(const CLightmapScene &scene, const CMesh::CMesh
 // -----------------------------------------------------------------------------------------------
 // Caclulate the lightmap of the specified mesh build: pZeMeshBuild is the receiver geometry
 // (lightmapped in place), the base build is only read; the lightmap layers and the setup of
-// the materials go to the result (CReceiverResult::applyToBaseBuild does the material setup the
-// original did in place). The lightmap files are the caller's.
+// the materials go to layers (CReceiverResult::applyToBaseBuild does the material setup the
+// original did in place). The lightmap files are the caller's. castShadows and rcvShadows are the
+// shadow flags of the geometry's node (the original read them from the base build, which held
+// those of the node calculated).
 static CMeshLightmapper::TStatus calculateLM(CMesh::CMeshBuild *pZeMeshBuild, const CMeshBase::CMeshBaseBuild *pZeMeshBaseBuild,
-    const CRTScene &rtScene, const CLightmapReceiverGeom &geom,
+    const CRTScene &rtScene, const CLightmapReceiverGeom &geom, bool castShadows, bool rcvShadows,
     const CMeshLightmapper::COptions &options,
-    CMeshLightmapper::CReceiverResult &result, CLightmapJob &job)
+    CMeshLightmapper::CStats &stats, std::vector<CMeshLightmapper::CLayer> &layers, CLightmapJob &job)
 {
 	nldebug("Calculate LM: '%s'", geom.NodeName.c_str());
 
 	const CLightmapScene &scene = *rtScene.Scene;
-	CMeshLightmapper::CStats &stats = result.Stats;
 	CPhaseTimer timer(stats);
 
 	uint32 i, j;
@@ -2180,6 +2191,7 @@ static CMeshLightmapper::TStatus calculateLM(CMesh::CMeshBuild *pZeMeshBuild, co
 	SLMCalc ctx;
 	ctx.Options = options;
 	ctx.Job = &job;
+	ctx.RcvShadows = rcvShadows;
 
 	if (rLumelSizeMul > 0.0f)
 		ctx.Options.rLumelSize *= rLumelSizeMul;
@@ -2198,7 +2210,7 @@ static CMeshLightmapper::TStatus calculateLM(CMesh::CMeshBuild *pZeMeshBuild, co
 	// pristine build (the geometry of the scene record).
 	CRTWorld WorldRT(rtScene); // The world for raytrace, over the scene's
 	WorldRT.build(AllLights, -ctx.GlobalPos, geom.ExcludeOccluders, geom.NodeName,
-	    geom.MeshBuild, *pZeMeshBaseBuild);
+	    geom.MeshBuild, *pZeMeshBaseBuild, castShadows);
 	stats.WorldMeshes = WorldRT.meshCount();
 	timer.tick(CMeshLightmapper::StatWorld);
 	if (job.cancelled())
@@ -2512,8 +2524,8 @@ static CMeshLightmapper::TStatus calculateLM(CMesh::CMeshBuild *pZeMeshBuild, co
 			// if lightmap compression enabled, must not skip this layer if the ambient term is not black!
 			if (!LightMap.isAllBlack((uint8)j) || lmcLayerAmbient!=CRGBA::Black)
 			{
-				result.Layers.push_back(CMeshLightmapper::CLayer());
-				CMeshLightmapper::CLayer &layer = result.Layers.back();
+				layers.push_back(CMeshLightmapper::CLayer());
+				CMeshLightmapper::CLayer &layer = layers.back();
 				layer.Layer = j;
 				layer.Stage = nLightMapNb;
 
@@ -2639,7 +2651,6 @@ const char *CMeshLightmapper::statusName(TStatus status)
 	case StatusLit: return "lit";
 	case StatusNoLightmapFaces: return "no-lightmap-faces";
 	case StatusNoMapping: return "no-mapping";
-	case StatusMultiLodDeferred: return "multi-lod-deferred";
 	case StatusNoGeometry: return "no-geometry";
 	case StatusCancelled: return "cancelled";
 	case StatusFailed: return "failed";
@@ -2681,6 +2692,33 @@ const char *CMeshLightmapper::CStats::name(TStat stat)
 	return (stat < StatCount) ? names[stat] : "unknown";
 }
 
+void CMeshLightmapper::CStats::add(const CStats &other)
+{
+	for (uint i = 0; i < StatCount; ++i)
+		Seconds[i] += other.Seconds[i];
+	Total += other.Total;
+	Rays += other.Rays;
+	Tested += other.Tested;
+	Faces += other.Faces;
+	Lights += other.Lights;
+	Layers += other.Layers;
+	Planes += other.Planes;
+	WorldMeshes += other.WorldMeshes;
+	if ((uint64)other.AtlasWidth * other.AtlasHeight > (uint64)AtlasWidth * AtlasHeight)
+	{
+		AtlasWidth = other.AtlasWidth;
+		AtlasHeight = other.AtlasHeight;
+	}
+}
+
+CMeshLightmapper::CLevelResult::CLevelResult()
+    : Geom(0)
+    , Status(StatusFailed)
+    , FirstMaterial(0)
+    , NumMaterials(0)
+{
+}
+
 CMeshLightmapper::CReceiverResult::CReceiverResult()
     : Receiver(0)
     , Status(StatusFailed)
@@ -2689,18 +2727,18 @@ CMeshLightmapper::CReceiverResult::CReceiverResult()
 {
 }
 
-// The material setup of the original, in its order, on a copy of the receiver's base build
-void CMeshLightmapper::CReceiverResult::applyToBaseBuild(CMeshBase::CMeshBaseBuild &baseBuild) const
+// The material setup of the original for the layers of one geometry, in its order, on a copy of the
+// receiver's base build
+static void applyLayersToBaseBuild(CMeshBase::CMeshBaseBuild &baseBuild, const std::vector<CMeshLightmapper::CLayer> &Layers, uint32 FirstMaterial,
+    uint32 NumMaterials)
 {
-	if (Status != StatusLit)
-		return;
 	CMeshBase::CMeshBaseBuild *pMBB = &baseBuild;
 	uint32 i;
 	// the materials of the geometry: its span of the base, not those the geometries of later slots added
 	const uint32 materialsEnd = NumMaterials ? std::min((uint32)pMBB->Materials.size(), FirstMaterial + NumMaterials) : (uint32)pMBB->Materials.size();
 	for (uint32 l = 0; l < Layers.size(); ++l)
 	{
-		const CLayer &layer = Layers[l];
+		const CMeshLightmapper::CLayer &layer = Layers[l];
 		// Setup all material of the object
 		for (i = FirstMaterial; i < materialsEnd; ++i)
 			if (pMBB->Materials[i].getShader() == CMaterial::LightMap)
@@ -2729,6 +2767,23 @@ void CMeshLightmapper::CReceiverResult::applyToBaseBuild(CMeshBase::CMeshBaseBui
 			pMBB->Materials[i].setLighting(false);
 			pMBB->Materials[i].setColor(CRGBA(255, 255, 255, 255));
 		}
+}
+
+void CMeshLightmapper::CReceiverResult::applyToBaseBuild(CMeshBase::CMeshBaseBuild &baseBuild) const
+{
+	if (Status != StatusLit)
+		return;
+	if (Levels.empty())
+	{
+		applyLayersToBaseBuild(baseBuild, Layers, FirstMaterial, NumMaterials);
+		return;
+	}
+	// the export set up the materials of each slot after the lightmaps of the slot, a slot after the other
+	for (uint32 l = 0; l < Levels.size(); ++l)
+	{
+		if (Levels[l].Status == StatusLit)
+			applyLayersToBaseBuild(baseBuild, Levels[l].Layers, Levels[l].FirstMaterial, Levels[l].NumMaterials);
+	}
 }
 
 // ***********************************************************************************************
@@ -2864,8 +2919,103 @@ private:
 	uint32 m_Slot;
 };
 
-// The calculation of one receiver, from the prepared scene. True when the result's mesh build is
-// the receiver's geometry (lightmapped or as in the scene), false when it has none.
+// One level of a multi-LOD receiver: the cancel of the receiver's calculation, its progress within the
+// part of the level
+class CLevelJob : public CLightmapJob
+{
+public:
+	CLevelJob(CLightmapJob &receiver, float start, float span)
+	    : CLightmapJob(receiver)
+	    , m_Receiver(receiver)
+	    , m_Start(start)
+	    , m_Span(span)
+	{
+	}
+	virtual void progress(float fraction) NL_OVERRIDE { m_Receiver.progress(m_Start + fraction * m_Span); }
+
+private:
+	CLightmapJob &m_Receiver;
+	float m_Start;
+	float m_Span;
+};
+
+// The levels of a multi-LOD receiver into its result, as the export plugin lightmapped the slots of such
+// a shape: each slot on its own, against the base of the shape, whose materials of the slot are its span.
+// A level that fails or is cancelled makes the receiver's result so, its levels then the geometries as
+// in the scene.
+void computeLevels(const CRTScene &rtScene, const CLightmapReceiver &recv, const CMeshLightmapper::COptions &options,
+    CMeshLightmapper::CReceiverResult &result, CLightmapJob &job)
+{
+	const uint32 count = (uint32)recv.Geoms.size();
+	result.Levels.resize(count);
+	// the levels share the progress of the receiver by their faces
+	double total = 0.0;
+	for (uint32 g = 0; g < count; ++g)
+	{
+		const CLightmapReceiverGeom &geom = recv.Geoms[g];
+		CMeshLightmapper::CLevelResult &level = result.Levels[g];
+		level.Geom = g;
+		level.NodeName = geom.NodeName;
+		level.FirstMaterial = geom.FirstMaterial;
+		level.NumMaterials = geom.NumMaterials;
+		level.MeshBuild = geom.MeshBuild;
+		total += (double)std::max((size_t)1, geom.MeshBuild.Faces.size());
+	}
+	// StatusCancelled or StatusFailed once the calculation stopped
+	CMeshLightmapper::TStatus stopped = job.cancelled() ? CMeshLightmapper::StatusCancelled : CMeshLightmapper::StatusLit;
+	double done = 0.0;
+	uint32 g = 0;
+	try
+	{
+		for (; g < count && stopped == CMeshLightmapper::StatusLit; ++g)
+		{
+			const CLightmapReceiverGeom &geom = recv.Geoms[g];
+			CMeshLightmapper::CLevelResult &level = result.Levels[g];
+			const double part = (double)std::max((size_t)1, geom.MeshBuild.Faces.size());
+			CLevelJob levelJob(job, (float)(done / total), (float)(part / total));
+			TTicks t0 = CTime::getPerformanceTime();
+			// (with the shadow flags of its own node: the base keeps those of the last slot)
+			level.Status = calculateLM(&level.MeshBuild, &recv.BaseBuild, rtScene, geom, geom.CastShadows, geom.RcvShadows, options, level.Stats,
+			    level.Layers, levelJob);
+			level.Stats.Total = CTime::ticksToSecond(CTime::getPerformanceTime() - t0);
+			result.Stats.add(level.Stats);
+			done += part;
+			if (level.Status == CMeshLightmapper::StatusCancelled)
+				stopped = CMeshLightmapper::StatusCancelled;
+			else if (level.Status != CMeshLightmapper::StatusLit)
+				level.Layers.clear();
+		}
+	}
+	catch (const std::exception &e)
+	{
+		// (NLMISC::Exception too)
+		stopped = CMeshLightmapper::StatusFailed;
+		result.Error = toString("its level %u ('%s'): %s", g + 1, recv.Geoms[g].NodeName.c_str(), e.what());
+	}
+	if (stopped != CMeshLightmapper::StatusLit)
+	{
+		result.Status = stopped;
+		// a receiver that is not calculated builds its shape from the geometries as they are in the scene
+		for (uint32 l = 0; l < count; ++l)
+		{
+			CMeshLightmapper::CLevelResult &level = result.Levels[l];
+			level.Status = result.Status;
+			level.Layers.clear();
+			level.MeshBuild = recv.Geoms[l].MeshBuild;
+		}
+		return;
+	}
+	result.Status = result.Levels[0].Status;
+	for (uint32 l = 0; l < count; ++l)
+	{
+		if (result.Levels[l].Status == CMeshLightmapper::StatusLit)
+			result.Status = CMeshLightmapper::StatusLit;
+	}
+}
+
+// The calculation of one receiver, from the prepared scene. True when the result's mesh build (its
+// levels' for a multi-LOD receiver) is the receiver's geometry (lightmapped or as in the scene), false
+// when it has none.
 bool computeReceiver(const CRTScene &rtScene, uint32 receiver, const CMeshLightmapper::COptions &options,
     CMeshLightmapper::CReceiverResult &result, CLightmapJob &job)
 {
@@ -2887,12 +3037,10 @@ bool computeReceiver(const CRTScene &rtScene, uint32 receiver, const CMeshLightm
 	}
 	if (recv.MultiLod)
 	{
-		// Multi-lod receivers: the per-slot base-material flow of the original exporter
-		// is not replicated yet (each slot ran calc_lm against its own slave base build
-		// in the modelling program; the material interaction with the shared multi-lod base needs its own
-		// validated round). Deferred — the receiver record carries everything needed.
-		result.Status = CMeshLightmapper::StatusMultiLodDeferred;
-		return false;
+		TTicks t0 = CTime::getPerformanceTime();
+		computeLevels(rtScene, recv, options, result, job);
+		result.Stats.Total = CTime::ticksToSecond(CTime::getPerformanceTime() - t0);
+		return true;
 	}
 	if (job.cancelled())
 	{
@@ -2907,7 +3055,8 @@ bool computeReceiver(const CRTScene &rtScene, uint32 receiver, const CMeshLightm
 	TTicks t0 = CTime::getPerformanceTime();
 	try
 	{
-		result.Status = calculateLM(&result.MeshBuild, &recv.BaseBuild, rtScene, geom, options, result, job);
+		result.Status = calculateLM(&result.MeshBuild, &recv.BaseBuild, rtScene, geom, recv.BaseBuild.bCastShadows, recv.BaseBuild.bRcvShadows, options,
+		    result.Stats, result.Layers, job);
 	}
 	catch (const NLMISC::Exception &e)
 	{
@@ -2944,7 +3093,8 @@ public:
 	{
 	}
 
-	/// Takes the vertex programs out of the mesh builds of the receivers
+	/// Takes the vertex programs out of the mesh builds of the receivers (of every geometry of a
+	/// multi-LOD receiver, whose levels copy them all)
 	void take(const vector<uint32> &receivers)
 	{
 		m_Held.resize(m_Scene.Receivers.size());
@@ -2953,19 +3103,38 @@ public:
 			const uint32 r = receivers[i];
 			if (r >= m_Scene.Receivers.size() || m_Scene.Receivers[r].Geoms.empty())
 				continue;
-			CMesh::CMeshBuild &mb = m_Scene.Receivers[r].Geoms[0].MeshBuild;
-			if (mb.MeshVertexProgram == nullptr)
-				continue;
-			m_Held[r] = mb.MeshVertexProgram;
-			mb.MeshVertexProgram = nullptr;
+			CLightmapReceiver &recv = m_Scene.Receivers[r];
+			const size_t geoms = recv.MultiLod ? recv.Geoms.size() : 1;
+			m_Held[r].resize(geoms);
+			for (size_t g = 0; g < geoms; ++g)
+			{
+				CMesh::CMeshBuild &mb = recv.Geoms[g].MeshBuild;
+				if (mb.MeshVertexProgram == nullptr)
+					continue;
+				m_Held[r][g] = mb.MeshVertexProgram;
+				mb.MeshVertexProgram = nullptr;
+			}
 		}
 	}
 
-	/// A result as computeReceiver gives it: its mesh build gets the receiver's vertex program
+	/// A result as computeReceiver gives it: its mesh build gets the receiver's vertex program, each
+	/// level of a multi-LOD receiver its geometry's
 	void give(CMeshLightmapper::CReceiverResult &result, bool geometry) const
 	{
-		if (geometry && result.Receiver < m_Held.size())
-			result.MeshBuild.MeshVertexProgram = m_Held[result.Receiver];
+		if (!geometry || result.Receiver >= m_Held.size())
+			return;
+		const vector<CSmartPtr<IMeshVertexProgram> > &held = m_Held[result.Receiver];
+		if (result.Levels.empty())
+		{
+			if (!held.empty())
+				result.MeshBuild.MeshVertexProgram = held[0];
+			return;
+		}
+		for (size_t l = 0; l < result.Levels.size(); ++l)
+		{
+			if (result.Levels[l].Geom < held.size())
+				result.Levels[l].MeshBuild.MeshVertexProgram = held[result.Levels[l].Geom];
+		}
 	}
 
 	/// Puts the vertex programs back into the scene (the workers are done)
@@ -2973,15 +3142,19 @@ public:
 	{
 		for (uint32 r = 0; r < m_Held.size(); ++r)
 		{
-			if (m_Held[r] != nullptr)
-				m_Scene.Receivers[r].Geoms[0].MeshBuild.MeshVertexProgram = m_Held[r];
+			for (size_t g = 0; g < m_Held[r].size(); ++g)
+			{
+				if (m_Held[r][g] != nullptr)
+					m_Scene.Receivers[r].Geoms[g].MeshBuild.MeshVertexProgram = m_Held[r][g];
+			}
 		}
 		m_Held.clear();
 	}
 
 private:
 	CLightmapScene &m_Scene;
-	vector<CSmartPtr<IMeshVertexProgram> > m_Held;
+	/// Per receiver, per geometry
+	vector<vector<CSmartPtr<IMeshVertexProgram> > > m_Held;
 };
 
 } // namespace
@@ -3117,6 +3290,21 @@ void makeFailedResult(const CLightmapScene &scene, uint32 receiver, TWorkFailure
 			result.FirstMaterial = recv.Geoms[0].FirstMaterial;
 			result.NumMaterials = recv.Geoms[0].NumMaterials;
 			result.MeshBuild = recv.Geoms[0].MeshBuild;
+			geometry = true;
+		}
+		else if (!recv.Geoms.empty())
+		{
+			result.Levels.resize(recv.Geoms.size());
+			for (uint32 g = 0; g < recv.Geoms.size(); ++g)
+			{
+				CMeshLightmapper::CLevelResult &level = result.Levels[g];
+				level.Geom = g;
+				level.NodeName = recv.Geoms[g].NodeName;
+				level.Status = CMeshLightmapper::StatusFailed;
+				level.FirstMaterial = recv.Geoms[g].FirstMaterial;
+				level.NumMaterials = recv.Geoms[g].NumMaterials;
+				level.MeshBuild = recv.Geoms[g].MeshBuild;
+			}
 			geometry = true;
 		}
 	}
@@ -3587,18 +3775,24 @@ void CLightmapContext::receiverLights(uint32 receiver, std::vector<uint32> &ligh
 	if (receiver >= scene.Receivers.size())
 		return;
 	const CLightmapReceiver &recv = scene.Receivers[receiver];
-	// as computeReceiver: these give no lit result
-	if (recv.Geoms.empty() || recv.MultiLod)
+	// as computeReceiver: this gives no lit result
+	if (recv.Geoms.empty())
 		return;
-	// as calculateLM selects them
-	const CLightmapReceiverGeom &geom = recv.Geoms[0];
-	SLMCalc ctx;
-	ctx.Options = m_Impl->Options;
-	ctx.Job = nullptr;
-	vector<SLightBuild> reaching;
-	selectReceiverLights(scene, &geom.MeshBuild, &recv.BaseBuild, geom.NodeName, ctx, reaching);
-	for (uint32 i = 0; i < reaching.size(); ++i)
-		lights.push_back(reaching[i].SceneIndex);
+	// as calculateLM selects them, for each geometry it calculates
+	const size_t geoms = recv.MultiLod ? recv.Geoms.size() : 1;
+	std::set<uint32> reachingAny;
+	for (size_t g = 0; g < geoms; ++g)
+	{
+		const CLightmapReceiverGeom &geom = recv.Geoms[g];
+		SLMCalc ctx;
+		ctx.Options = m_Impl->Options;
+		ctx.Job = nullptr;
+		vector<SLightBuild> reaching;
+		selectReceiverLights(scene, &geom.MeshBuild, &recv.BaseBuild, geom.NodeName, ctx, reaching);
+		for (uint32 i = 0; i < reaching.size(); ++i)
+			reachingAny.insert(reaching[i].SceneIndex);
+	}
+	lights.assign(reachingAny.begin(), reachingAny.end());
 }
 
 void CLightmapContext::cancel()

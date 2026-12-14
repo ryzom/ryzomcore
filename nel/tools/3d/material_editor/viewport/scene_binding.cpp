@@ -34,13 +34,25 @@
 #include <nel/misc/bitmap.h>
 #include <nel/misc/common.h>
 #include <nel/misc/debug.h>
+#include <nel/misc/path.h>
+
+#include <QFileInfo>
+
+#include <set>
 
 #include <nel/3d/animation.h>
 #include <nel/3d/animation_set.h>
 #include <nel/3d/channel_mixer.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/mesh_base_instance.h>
+#include <nel/3d/flare_shape.h>
 #include <nel/3d/mesh_multi_lod_instance.h>
+#include <nel/3d/particle_system_model.h>
+#include <nel/3d/particle_system_shape.h>
+#include <nel/3d/texture_blend.h>
+#include <nel/3d/texture_bump.h>
+#include <nel/3d/texture_cube.h>
+#include <nel/3d/texture_grouped.h>
 #include <nel/3d/texture_mem.h>
 #include <nel/3d/transform_shape.h>
 #include <nel/3d/water_shape.h>
@@ -217,6 +229,7 @@ void CSceneBinding::setDocument(IEditorDocument *document)
 		connect(document, &IEditorDocument::nodesRebuilt, this, &CSceneBinding::onNodesRebuilt);
 		connect(document, &IEditorDocument::zonesChanged, this, &CSceneBinding::onZonesChanged);
 		connect(document, &IEditorDocument::helpersChanged, this, &CSceneBinding::refreshHelpers);
+		connect(document, &IEditorDocument::particlesChanged, this, &CSceneBinding::onParticlesChanged);
 		connect(document, &IEditorDocument::contentReplaced, this, &CSceneBinding::load);
 		connect(document, &IEditorDocument::animationsChanged, this, [this]() {
 			// taken again from the document, which read them again
@@ -249,6 +262,7 @@ void CSceneBinding::unload()
 	m_HeldHighlight = false;
 	m_HeldAnimations.clear();
 	m_Nodes.clear();
+	m_Particles.clear();
 	m_SelectionLod.clear();
 	m_Built.clear();
 	m_BuiltLightmap.clear();
@@ -282,8 +296,14 @@ void CSceneBinding::load()
 	addZones();
 	// what the view draws for the nodes that are no shapes (the helpers of the lights come with the lighting); the helper
 	// of a node the file hides starts hidden, until its eye shows it
+	m_HelpersStartedHidden.clear();
 	for (quint32 helper : m_Document->previewHiddenHelpers())
+	{
 		m_HiddenNodes.insert(helper);
+		m_HelpersStartedHidden.insert(helper);
+	}
+	// (a particle system is under the view node of the helpers of its node: hidden with them)
+	addParticles();
 	m_Core->setDocumentHelpers(m_Document->previewHelpers());
 	applyHelperState();
 	applyLod();
@@ -326,6 +346,187 @@ void CSceneBinding::addNode(const SPreviewNode &node)
 	}
 	applyVisibility(node.Id);
 	applyLodOf(node.Id);
+}
+
+void CSceneBinding::addParticles()
+{
+	for (const SPreviewParticleSystem &system : m_Document->previewParticles())
+	{
+		if (!system.Shape)
+			continue;
+		SParticleInstance &entry = m_Particles[system.ViewNode];
+		entry.Source = system;
+		entry.Instance = 0;
+		entry.Drawn = false;
+		applyParticleVisibility(system.ViewNode);
+	}
+}
+
+void CSceneBinding::applyParticleVisibility(quint32 node)
+{
+	std::map<quint32, SParticleInstance>::iterator it = m_Particles.find(node);
+	if (it == m_Particles.end())
+		return;
+	SParticleInstance &entry = it->second;
+	const bool drawn = (m_Shown & showBit(ShowParticles)) != 0 && !m_HiddenNodes.count(node);
+	if (drawn == entry.Drawn)
+		return;
+	entry.Drawn = drawn;
+	// A system the view does not draw is no instance of its scene: a hidden system would stand still with the lights it
+	// emitted lighting the scene (they follow the visibility of their system as it runs). One drawn again is made again, and
+	// plays from its start (also one that ended by its die condition, which NeL never runs again).
+	if (entry.Instance)
+		m_Core->removeInstance(entry.Instance);
+	entry.Instance = drawn ? m_Core->addInstance(entry.Source.Shape, entry.Source.Matrix) : 0;
+}
+
+void CSceneBinding::onParticlesChanged()
+{
+	if (!m_Document)
+		return;
+	// the instances go and come back with the systems as they are now; the eyes and the filter stay
+	for (std::map<quint32, SParticleInstance>::iterator it = m_Particles.begin(); it != m_Particles.end(); ++it)
+		m_Core->removeInstance(it->second.Instance);
+	m_Particles.clear();
+	addParticles();
+}
+
+namespace {
+
+/// The key of a texture file as the view's textures name it (CPreviewTextureFile::getShareName)
+std::string textureFileKey(const std::string &path)
+{
+	return NLMISC::toLowerAscii(NLMISC::CPath::standardizePath(path, false));
+}
+
+/// The textures of files a texture is made of: itself, the faces of a cube, the parts of a blend, the textures of an animated
+/// group, the height map of a bump texture
+void collectTextureFiles(NL3D::ITexture *texture, std::map<std::string, NLMISC::CSmartPtr<NL3D::ITexture>> &found)
+{
+	if (!texture)
+		return;
+	if (CPreviewTextureFile *file = dynamic_cast<CPreviewTextureFile *>(texture))
+	{
+		if (!file->path().empty())
+			found.insert(std::make_pair(textureFileKey(file->path()), NLMISC::CSmartPtr<NL3D::ITexture>(file)));
+	}
+	else if (NL3D::CTextureCube *cube = dynamic_cast<NL3D::CTextureCube *>(texture))
+	{
+		for (uint face = 0; face < 6; ++face)
+			collectTextureFiles(cube->getTexture((NL3D::CTextureCube::TFace)face), found);
+	}
+	else if (NL3D::CTextureBlend *blend = dynamic_cast<NL3D::CTextureBlend *>(texture))
+	{
+		for (uint k = 0; k < 2; ++k)
+			collectTextureFiles(blend->getBlendtexture(k), found);
+	}
+	else if (NL3D::CTextureGrouped *group = dynamic_cast<NL3D::CTextureGrouped *>(texture))
+	{
+		std::vector<NLMISC::CSmartPtr<NL3D::ITexture>> parts(group->getNbTextures());
+		if (!parts.empty())
+			group->getTextures(&parts[0]);
+		for (const NLMISC::CSmartPtr<NL3D::ITexture> &part : parts)
+			collectTextureFiles(part, found);
+	}
+	else if (NL3D::CTextureBump *bump = dynamic_cast<NL3D::CTextureBump *>(texture))
+	{
+		collectTextureFiles(bump->getHeightMap(), found);
+	}
+}
+
+void collectMaterialTextureFiles(const NL3D::CMaterial &material, std::map<std::string, NLMISC::CSmartPtr<NL3D::ITexture>> &found)
+{
+	for (uint stage = 0; stage < NL3D::IDRV_MAT_MAXTEXTURES; ++stage)
+		collectTextureFiles(material.getTexture((uint8)stage), found);
+}
+
+} // namespace
+
+void CSceneBinding::reloadTextures(const QStringList &files)
+{
+	// (the .ps file of a particle system is no texture: its system is made again from the document)
+	std::set<std::string> systems;
+	for (std::map<quint32, SParticleInstance>::const_iterator it = m_Particles.begin(); it != m_Particles.end(); ++it)
+		systems.insert(textureFileKey(it->second.Source.File.toUtf8().constData()));
+	std::set<std::string> wanted;
+	for (const QString &file : files)
+	{
+		const std::string key = textureFileKey(file.toUtf8().constData());
+		if (QFileInfo(file).isFile() && !systems.count(key))
+			wanted.insert(key);
+	}
+	if (!wanted.empty())
+	{
+		// a texture of each file as the view has it (with the settings its material or particle gave it), else one made for the
+		// file: the driver reads the file again into the texture they all share by their name
+		std::map<std::string, NLMISC::CSmartPtr<NL3D::ITexture>> found;
+		for (const QMap<TMaterialId, NL3D::CMaterial> *built : { &m_Built, &m_BuiltLightmap })
+			for (QMap<TMaterialId, NL3D::CMaterial>::const_iterator it = built->constBegin(); it != built->constEnd(); ++it)
+				collectMaterialTextureFiles(it.value(), found);
+		for (uint32 id : m_Core->instanceIds())
+		{
+			if (NL3D::CMeshBaseInstance *mesh = meshInstance(id))
+			{
+				for (const NL3D::CMaterial &material : mesh->Materials)
+					collectMaterialTextureFiles(material, found);
+			}
+			NL3D::IShape *shape = m_Core->shape(id);
+			if (NL3D::CParticleSystemShape *particles = dynamic_cast<NL3D::CParticleSystemShape *>(shape))
+			{
+				for (uint k = 0; k < particles->getNumCachedTextures(); ++k)
+					collectTextureFiles(particles->getCachedTexture(k), found);
+			}
+			else if (NL3D::CWaterShape *water = dynamic_cast<NL3D::CWaterShape *>(shape))
+			{
+				for (uint k = 0; k < 2; ++k)
+				{
+					collectTextureFiles(water->getEnvMap(k), found);
+					collectTextureFiles(water->getHeightMap(k), found);
+				}
+				collectTextureFiles(water->getColorMap(), found);
+			}
+			else if (NL3D::CFlareShape *flare = dynamic_cast<NL3D::CFlareShape *>(shape))
+			{
+				for (uint k = 0; k < NL3D::MaxFlareNum; ++k)
+					collectTextureFiles(flare->getTexture(k), found);
+			}
+		}
+		for (const QString &file : files)
+		{
+			const std::string key = textureFileKey(file.toUtf8().constData());
+			if (!wanted.count(key))
+				continue;
+			std::map<std::string, NLMISC::CSmartPtr<NL3D::ITexture>>::const_iterator texture = found.find(key);
+			NLMISC::CSmartPtr<NL3D::ITexture> reloaded = texture != found.end() ? texture->second : NLMISC::CSmartPtr<NL3D::ITexture>(new CPreviewTextureFile(file.toUtf8().constData()));
+			m_Core->reloadTexture(*reloaded);
+			++m_TextureReloads;
+			wanted.erase(key);
+		}
+	}
+	// the stand-ins of the Textures switch keep what they read of the textures (their sizes, their alpha): made again
+	m_TextureModes.clear();
+	if (m_ShownTextures != TexturesShown)
+		reassignAll();
+}
+
+std::vector<quint32> CSceneBinding::particleNodes() const
+{
+	std::vector<quint32> nodes;
+	for (std::map<quint32, SParticleInstance>::const_iterator it = m_Particles.begin(); it != m_Particles.end(); ++it)
+		nodes.push_back(it->first);
+	return nodes;
+}
+
+uint32 CSceneBinding::particleInstance(quint32 node) const
+{
+	std::map<quint32, SParticleInstance>::const_iterator it = m_Particles.find(node);
+	return it == m_Particles.end() ? 0 : it->second.Instance;
+}
+
+bool CSceneBinding::isParticleSystemDrawn(quint32 node) const
+{
+	std::map<quint32, SParticleInstance>::const_iterator it = m_Particles.find(node);
+	return it != m_Particles.end() && it->second.Drawn;
 }
 
 void CSceneBinding::addZones(bool withBank)
@@ -396,7 +597,10 @@ void CSceneBinding::setNodeVisible(quint32 node, bool visible)
 	else
 		m_HiddenNodes.insert(node);
 	if (isHelperNode(node))
+	{
 		applyHelperState();
+		applyParticleVisibility(node);
+	}
 	applyVisibility(node);
 	// a hidden node has no outline
 	updateOutline();
@@ -545,6 +749,8 @@ void CSceneBinding::applyShown()
 	stopNodeFlash();
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 		applyVisibility(it->first);
+	for (const quint32 node : particleNodes())
+		applyParticleVisibility(node);
 	applyHelperState();
 	// (the levels the shapes shown have)
 	applyLod();
@@ -1021,6 +1227,15 @@ void CSceneBinding::refreshHelpers()
 {
 	if (!m_Document)
 		return;
+	// the helper an edit gives to a node the file hides starts hidden, as a load would show it, with a particle system of the node;
+	// the helper of a node that started hidden before keeps what its eye says
+	for (quint32 helper : m_Document->previewHiddenHelpers())
+	{
+		if (!m_HelpersStartedHidden.insert(helper).second)
+			continue;
+		m_HiddenNodes.insert(helper);
+		applyParticleVisibility(helper);
+	}
 	m_Core->setDocumentHelpers(m_Document->previewHelpers());
 	applyHelperState();
 	updateOutline();
@@ -1137,6 +1352,15 @@ bool CSceneBinding::boundsOfNodes(const QVector<quint32> &nodes, NLMISC::CAABBox
 		box = any ? NLMISC::CAABBox::computeAABBoxUnion(box, own) : own;
 		any = true;
 	}
+	// a particle system: the box of its shape (the one it was saved with, else a cube of two metres) where it is
+	for (quint32 id : nodes)
+	{
+		NLMISC::CAABBox own;
+		if (!isParticleSystemDrawn(id) || !m_Core->instanceBounds(std::vector<uint32>(1, particleInstance(id)), own))
+			continue;
+		box = any ? NLMISC::CAABBox::computeAABBoxUnion(box, own) : own;
+		any = true;
+	}
 	return any;
 }
 
@@ -1212,6 +1436,16 @@ bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<SPickCode>
 		}
 		// the pick colours are opaque: a mesh whose materials all blend is drawn in the opaque pass too
 		updatePasses(instance);
+	}
+	// a particle system is picked by its icon, as a helper (pickPlace): its particles are no part of a frame of codes
+	for (std::map<quint32, SParticleInstance>::const_iterator it = m_Particles.begin(); it != m_Particles.end(); ++it)
+	{
+		NL3D::UInstance handle = it->second.Drawn ? m_Core->instance(it->second.Instance) : NL3D::UInstance();
+		if (!handle.empty())
+		{
+			handle.hide();
+			hidden.push_back(handle);
+		}
 	}
 	// the view of the drawing as the user sees it, on black, without the grid, the edges of the wireframe and the outline:
 	// the faces are picked in every display mode

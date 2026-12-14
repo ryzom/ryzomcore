@@ -18,6 +18,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   script_runner.h
   theme.cpp
   theme.h
+  ui/dependency_watcher.cpp
+  ui/dependency_watcher.h
   ui/edit_interfaces.cpp
   ui/edit_interfaces.h
   ui/lighting_controller.cpp
@@ -83,6 +85,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   viewport/nav_input.h
   viewport/panoply_view.cpp
   viewport/panoply_view.h
+  viewport/particle_preview.cpp
+  viewport/particle_preview.h
   viewport/preview_material.cpp
   viewport/preview_material.h
   viewport/sample_renderer.cpp

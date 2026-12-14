@@ -421,13 +421,14 @@ public:
 	~CRTWorld();
 
 	/** Build the receiver's world: the occluders not excluded by name and the receiver itself
-	 *	(its own pristine build) that interact with one of the lights, and the directional light
-	 *	accelerators (the original's CRTWorld::build).
+	 *	(its own pristine build, when its node casts shadows: includeCastShadows) that interact
+	 *	with one of the lights, and the directional light accelerators (the original's
+	 *	CRTWorld::build).
 	 */
 	void build(std::vector<SLightBuild> &AllLights, const NLMISC::CVector &trans,
 	    const std::set<std::string> &excludeNames,
 	    const std::string &includeName,
-	    const CMesh::CMeshBuild &includeMB, const CMeshBase::CMeshBaseBuild &includeMBB);
+	    const CMesh::CMeshBuild &includeMB, const CMeshBase::CMeshBaseBuild &includeMBB, bool includeCastShadows);
 
 	// Raytrace the vertex vVertex from light nLightNb
 	NLMISC::CRGBAF raytrace(NLMISC::CVector &vVertex, sint32 nLightNb, uint8 &rtVal, bool bSoftShadow);

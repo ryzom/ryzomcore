@@ -31,12 +31,12 @@
 #include <nel/misc/path.h>
 
 #include <QDir>
-#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
 
 #include "document.h"
+#include "particle_system.h"
 #include "scene_node.h"
 #include "session.h"
 #include "sidecar.h"
@@ -88,22 +88,6 @@ bool isLigoFile(const QString &file)
 	(void)file;
 	return false;
 #endif
-}
-
-/// The folders below the graphics folder's sfx that hold particle systems, for the instance group tool (it checks
-/// the shapes of the FX instances there).
-QStringList particleFolders(const QString &graphics)
-{
-	QStringList folders;
-	QDirIterator it(graphics + "/sfx", QStringList() << "*.ps", QDir::Files, QDirIterator::Subdirectories);
-	while (it.hasNext())
-	{
-		const QString folder = QFileInfo(it.next()).absolutePath();
-		if (!folders.contains(folder))
-			folders << folder;
-	}
-	folders.sort();
-	return folders;
 }
 
 SStepOutput output(const QString &staged, const QString &kind, const QStringList &extensions = QStringList())
@@ -936,12 +920,8 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 			head += r.Error.isEmpty() ? QString("not run.") : QString("not run: %1").arg(r.Error);
 			break;
 		}
-		// what the step left undone (the objects with LODs, which the lightmapper does not calculate)
-		if (!r.Undone.isEmpty() && step.LightmapFiles)
-			head += QString(" %1 left without lightmaps: the lightmapper does not calculate objects with LODs, so their shapes stay without "
-			                "lightmaps.")
-			            .arg(r.Undone.size() == 1 ? QString("1 object with LODs is") : QString("%1 objects with LODs are").arg(r.Undone.size()));
-		else if (!r.Undone.isEmpty())
+		// what the step left undone
+		if (!r.Undone.isEmpty())
 			head += QString(" %1 (below).").arg(count(r.Undone.size(), "thing was left undone", "things were left undone"));
 		if (!r.Undone.isEmpty() && headSeverity == SeverityInfo)
 			headSeverity = SeverityWarning;

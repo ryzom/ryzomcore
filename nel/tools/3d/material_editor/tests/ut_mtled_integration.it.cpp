@@ -1342,7 +1342,10 @@ TEST(CUTMtledIntegration, theWaterfallTextureMoves)
 	const TMaterialId waterfall = animatedMaterial(f);
 	ASSERT_NE(waterfall, 0u);
 	frameMaterial(f, waterfall);
-	// the water around it moves with the time of the scene on its own (its waves): out of the picture
+	// the water around it moves with the time of the scene on its own (its waves), and so do the splash at its foot and the
+	// spray at its top: out of the picture
+	f.window()->showAction(ShowParticles)->trigger();
+	ASSERT_EQ(0u, f.window()->viewportOptions().Shown & showBit(ShowParticles));
 	CViewportCore &core = f.window()->viewport()->core();
 	for (uint32 id : core.instanceIds())
 	{

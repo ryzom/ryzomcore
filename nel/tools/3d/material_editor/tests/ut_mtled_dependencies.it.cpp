@@ -1,0 +1,408 @@
+/**
+ * \file ut_mtled_dependencies.it.cpp
+ * \brief The files the view reads besides the model, watched on disk: a texture or a particle system written, replaced or
+ * created again is shown as it is now, a file half written is never taken, a file beside them is not taken.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <QBuffer>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QImage>
+#include <QSaveFile>
+#include <QStatusBar>
+#include <QUndoStack>
+
+#include "doc/document.h"
+#include "doc/particle_system.h"
+#include "integration_support.h"
+#include "test_tree.h"
+#include "ui/dependency_watcher.h"
+#include "ui/main_window.h"
+#include "ui/session_controller.h"
+#include "viewport/scene_binding.h"
+#include "viewport/viewport_core.h"
+#include "viewport/viewport_widget.h"
+
+#include <nel/misc/displayer.h>
+#include <nel/misc/log.h>
+#include <nel/misc/mem_stream.h>
+#include <nel/3d/shape.h>
+
+#include <utility>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+namespace {
+
+/// The bytes of a picture of two colours in checks, as a PNG file holds it
+QByteArray pngBytes(const QColor &a, const QColor &b)
+{
+	QImage image(64, 64, QImage::Format_RGB32);
+	for (int y = 0; y < 64; ++y)
+		for (int x = 0; x < 64; ++x)
+			image.setPixelColor(x, y, ((x / 8) + (y / 8)) % 2 ? b : a);
+	QByteArray bytes;
+	QBuffer buffer(&bytes);
+	buffer.open(QIODevice::WriteOnly);
+	image.save(&buffer, "PNG");
+	return bytes;
+}
+
+bool writeInPlace(const QString &path, const QByteArray &bytes)
+{
+	QFile file(path);
+	if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+		return false;
+	return file.write(bytes) == bytes.size();
+}
+
+/// Written to another file of the folder and renamed over it, as image editors save
+bool writeAndReplace(const QString &path, const QByteArray &bytes)
+{
+	QSaveFile file(path);
+	if (!file.open(QIODevice::WriteOnly))
+		return false;
+	file.write(bytes);
+	return file.commit();
+}
+
+/// Runs the event loop for a while.
+void pump(int msecs)
+{
+	waitUntil([]() { return false; }, msecs);
+}
+
+/// The lines NeL logs while it lives
+struct SLogLines : public NLMISC::IDisplayer
+{
+	QStringList Lines;
+	SLogLines()
+	{
+		NLMISC::InfoLog->addDisplayer(this);
+		NLMISC::WarningLog->addDisplayer(this);
+	}
+	~SLogLines() override
+	{
+		NLMISC::InfoLog->removeDisplayer(this);
+		NLMISC::WarningLog->removeDisplayer(this);
+	}
+	void doDisplay(const NLMISC::CLog::TDisplayInfo &args, const char *message) override
+	{
+		(void)args;
+		Lines << QString::fromUtf8(message);
+	}
+};
+
+/// The changes a watcher gave, in order
+struct SChanges
+{
+	std::vector<std::pair<QStringList, QStringList>> Calls;
+	/// (the connection goes with it)
+	QObject Context;
+	explicit SChanges(CDependencyWatcher *watcher)
+	{
+		QObject::connect(watcher, &CDependencyWatcher::filesChanged, &Context, [this](const QStringList &changed, const QStringList &vanished) {
+			Calls.push_back(std::make_pair(changed, vanished));
+		});
+	}
+	int count() const { return (int)Calls.size(); }
+};
+
+} // namespace
+
+// The watch alone: a file written in place, replaced by a rename, deleted and created again is taken once each time it has
+// settled; one written in several parts while the checks go on is taken once, when it is whole; a file of the same folder that is
+// not watched is never taken
+TEST(CUTMtledDependencies, theWatcherTakesAFileOnceItHasSettled)
+{
+	CScratchDir scratch;
+	const QString texture = scratch.filePath("textures/wood.png");
+	const QString other = scratch.filePath("textures/stone.png");
+	QDir().mkpath(QFileInfo(texture).absolutePath());
+	ASSERT_TRUE(writeInPlace(texture, pngBytes(Qt::red, Qt::white)));
+	ASSERT_TRUE(writeInPlace(other, pngBytes(Qt::gray, Qt::black)));
+	CDependencyWatcher watcher;
+	watcher.setFiles(QStringList() << texture);
+	ASSERT_EQ(1, watcher.files().size());
+	SChanges spy(&watcher);
+
+	// written in place
+	ASSERT_TRUE(writeInPlace(texture, pngBytes(Qt::green, Qt::white)));
+	ASSERT_TRUE(waitUntil([&spy]() { return spy.count() == 1; }, 5000));
+	EXPECT_EQ(QStringList() << QDir::cleanPath(texture), spy.Calls[0].first);
+	EXPECT_TRUE(spy.Calls[0].second.isEmpty());
+
+	// written in parts, a part at a time, faster than the checks: taken once, whole
+	{
+		const QByteArray bytes = pngBytes(Qt::blue, Qt::yellow);
+		QFile file(texture);
+		ASSERT_TRUE(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+		const int parts = 6;
+		for (int k = 0; k < parts; ++k)
+		{
+			const int from = bytes.size() * k / parts, to = bytes.size() * (k + 1) / parts;
+			file.write(bytes.mid(from, to - from));
+			file.flush();
+			pump(CDependencyWatcher::SettleMs * 3 / 5);
+			EXPECT_EQ(1, spy.count()) << "taken while it was written, at part " << k;
+		}
+		file.close();
+	}
+	ASSERT_TRUE(waitUntil([&spy]() { return spy.count() == 2; }, 5000));
+	pump(CDependencyWatcher::SettleMs * 3);
+	EXPECT_EQ(2, spy.count()) << "several writes in a row are one change";
+
+	// replaced by a rename, then written in place again: still watched
+	ASSERT_TRUE(writeAndReplace(texture, pngBytes(Qt::cyan, Qt::black)));
+	ASSERT_TRUE(waitUntil([&spy]() { return spy.count() == 3; }, 5000));
+	EXPECT_EQ(QStringList() << QDir::cleanPath(texture), spy.Calls[2].first);
+	ASSERT_TRUE(writeInPlace(texture, pngBytes(Qt::magenta, Qt::black)));
+	ASSERT_TRUE(waitUntil([&spy]() { return spy.count() == 4; }, 5000)) << "the file is watched again after its replacement";
+
+	// deleted: gone, its folder watched; created again: there again
+	ASSERT_TRUE(QFile::remove(texture));
+	ASSERT_TRUE(waitUntil([&spy]() { return spy.count() == 5; }, 5000));
+	EXPECT_TRUE(spy.Calls[4].first.isEmpty());
+	EXPECT_EQ(QStringList() << QDir::cleanPath(texture), spy.Calls[4].second);
+	ASSERT_TRUE(writeInPlace(texture, pngBytes(Qt::red, Qt::black)));
+	ASSERT_TRUE(waitUntil([&spy]() { return spy.count() == 6; }, 5000));
+	EXPECT_EQ(QStringList() << QDir::cleanPath(texture), spy.Calls[5].first);
+
+	// a file of the same folder that is not watched
+	ASSERT_TRUE(writeInPlace(other, pngBytes(Qt::white, Qt::black)));
+	ASSERT_TRUE(writeAndReplace(other, pngBytes(Qt::black, Qt::white)));
+	pump(CDependencyWatcher::SettleMs * 4);
+	EXPECT_EQ(6, spy.count()) << "a file nobody reads was taken";
+	EXPECT_FALSE(watcher.hasPending());
+}
+
+// A texture of a material the view shows, changed on disk while the model is open: written in place, replaced by a rename,
+// deleted (the material says it is not found, the view shows the magenta checks) and created again; each time the view shows the
+// file as it is, the camera and the selection stay, the log says it; a file half written is never shown; a file beside it that
+// no material reads changes nothing
+TEST(CUTMtledDependencies, aTextureChangedOnDiskIsShownAsItIsNow)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("models/crate.obj");
+	const QString wood = f.Project.file("models/wood.png");
+	ASSERT_TRUE(QFileInfo(wood).isFile());
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open("models/crate.obj", error)) << error.toStdString();
+	CSceneBinding *binding = f.controller()->scene();
+	CDependencyWatcher *watcher = f.controller()->dependencies();
+	CViewportCore &core = f.window()->viewport()->core();
+	ASSERT_TRUE(waitUntil([&]() { return watcher->files().contains(QDir::cleanPath(wood), Qt::CaseInsensitive); }, 5000))
+	    << watcher->files().join(", ").toStdString();
+	const TMaterialId woodMaterial = f.material("Wood");
+	ASSERT_NE(0u, woodMaterial);
+	core.frameAll();
+	f.settle(200);
+	const NLMISC::CMatrix camera = core.navigation().getViewMatrix();
+	f.controller()->selectNodes(f.active()->scene()->topLevel());
+	const std::vector<quint32> selected = f.active()->scene()->selectedNodes();
+	ASSERT_FALSE(selected.empty());
+	// an edit of the material, which stays with its undo step
+	IMaterialEditTarget *edited = f.active()->materials()->editTarget(woodMaterial);
+	ASSERT_TRUE(edited != nullptr);
+	const bool twoSided = !edited->params().bTwoSided;
+	edited->requestEdit(NLMTL::CParamKey(NLMTL::P_bTwoSided), NLMTL::CParamValue::fromBool(twoSided), SInteraction());
+	const int steps = f.active()->undoStack()->count();
+	ASSERT_GT(steps, 0);
+	ASSERT_TRUE(f.active()->isDirty());
+	f.settle(300);
+	const QImage before = f.frame();
+	SLogLines log;
+	SChanges spy(watcher);
+	const int reloads = binding->textureReloads();
+
+	// written in place, in two halves with a pause shorter than the settling between them: never taken half written
+	{
+		const QByteArray bytes = pngBytes(QColor(20, 200, 40), QColor(240, 240, 240));
+		QFile file(wood);
+		ASSERT_TRUE(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+		file.write(bytes.left(bytes.size() / 2));
+		file.flush();
+		pump(CDependencyWatcher::SettleMs / 2);
+		EXPECT_EQ(0, spy.count());
+		file.write(bytes.mid(bytes.size() / 2));
+		file.close();
+	}
+	ASSERT_TRUE(waitUntil([&]() { return spy.count() == 1; }, 5000));
+	f.settle(200);
+	EXPECT_EQ(reloads + 1, binding->textureReloads()) << "read once, whole";
+	const QImage green = f.frame();
+	EXPECT_GT(differingPixels(before, green), 500) << "the view shows the file as it is now";
+	{
+		// the camera stays
+		const NLMISC::CMatrix now = core.navigation().getViewMatrix();
+		EXPECT_LT((now.getPos() - camera.getPos()).norm(), 1e-5f);
+		EXPECT_LT((now.getJ() - camera.getJ()).norm(), 1e-5f);
+	}
+	EXPECT_EQ(selected, f.active()->scene()->selectedNodes()) << "the selection stays";
+	EXPECT_EQ(twoSided, f.active()->materials()->editTarget(woodMaterial)->params().bTwoSided) << "the edit stays";
+	EXPECT_EQ(steps, f.active()->undoStack()->count()) << "the undo history stays";
+	EXPECT_TRUE(f.active()->isDirty());
+	bool logged = false;
+	for (const QString &line : log.Lines)
+		logged = logged || (line.contains("wood.png") && line.contains("changed on disk"));
+	EXPECT_TRUE(logged) << log.Lines.join("\n").toStdString();
+	EXPECT_TRUE(f.window()->statusBar()->currentMessage().contains("wood.png changed on disk")) << f.window()->statusBar()->currentMessage().toStdString();
+
+	// replaced by a rename, as an image editor saves
+	ASSERT_TRUE(writeAndReplace(wood, pngBytes(QColor(30, 40, 220), QColor(250, 250, 30))));
+	ASSERT_TRUE(waitUntil([&]() { return spy.count() == 2; }, 5000));
+	f.settle(200);
+	const QImage blue = f.frame();
+	EXPECT_GT(differingPixels(green, blue), 500);
+
+	// deleted: the material says the texture is not found, the view shows the magenta checks in its place
+	ASSERT_TRUE(QFile::remove(wood));
+	ASSERT_TRUE(waitUntil([&]() { return spy.count() == 3; }, 5000));
+	f.settle(200);
+	const QImage gone = f.frame();
+	EXPECT_GT(differingPixels(blue, gone), 500);
+	IMaterialEditTarget *target = f.active()->materials()->editTarget(woodMaterial);
+	ASSERT_TRUE(target != nullptr);
+	EXPECT_TRUE(target->problems().join(" ").contains("'wood.png' is not found")) << target->problems().join("\n").toStdString();
+	bool said = false;
+	for (const SLoadMessage &message : f.active()->loadMessages())
+		said = said || (message.Material == woodMaterial && message.Text.contains("'wood.png' is not found"));
+	EXPECT_TRUE(said) << "the Messages tab lists the texture not found";
+	// created again: shown, and no longer a problem
+	ASSERT_TRUE(writeInPlace(wood, pngBytes(QColor(30, 40, 220), QColor(250, 250, 30))));
+	ASSERT_TRUE(waitUntil([&]() { return spy.count() == 4; }, 5000));
+	f.settle(200);
+	const QImage back = f.frame();
+	EXPECT_LT(differingPixels(blue, back), 50) << "the file as it was before it was deleted";
+	EXPECT_FALSE(target->problems().join(" ").contains("is not found")) << target->problems().join("\n").toStdString();
+	bool still = false;
+	for (const SLoadMessage &message : f.active()->loadMessages())
+		still = still || message.Text.contains("is not found");
+	EXPECT_FALSE(still) << "the Messages tab follows";
+
+	// a file of the same folder that no material reads
+	const int afterwards = binding->textureReloads();
+	ASSERT_TRUE(writeInPlace(f.Project.file("models/unused.png"), pngBytes(Qt::red, Qt::red)));
+	ASSERT_TRUE(writeAndReplace(f.Project.file("models/unused.png"), pngBytes(Qt::black, Qt::red)));
+	pump(CDependencyWatcher::SettleMs * 4);
+	EXPECT_EQ(4, spy.count());
+	EXPECT_EQ(afterwards, binding->textureReloads());
+}
+
+// The particle system of a candle's flame, whose .ps file is replaced on disk by another system (written to another name and
+// renamed over it, as a tool saves): the document reads it again, and the view draws the new system in place of the old one.
+// Then the file is written broken, and deleted: the view keeps the system it read last, the status bar and the Messages tab
+// say so; written again, it is read
+TEST(CUTMtledDependencies, aParticleSystemReplacedOnDiskIsTheNewOne)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	NLMTLDOC::CDocument *doc = f.document();
+	CSceneBinding *binding = f.controller()->scene();
+	CDependencyWatcher *watcher = f.controller()->dependencies();
+	ASSERT_EQ(1u, doc->particleSystems().size());
+	const QString ps = doc->particleSystems()[0].Found.File;
+	ASSERT_TRUE(ps.startsWith(f.Project.graphics(), Qt::CaseInsensitive)) << ps.toStdString();
+	ASSERT_TRUE(waitUntil([&]() { return watcher->files().contains(QDir::cleanPath(ps), Qt::CaseInsensitive); }, 5000));
+	const quint32 view = HelperViewNodeBase + doc->particleSystems()[0].SceneNode;
+	const uint32 instanceBefore = binding->particleInstance(view);
+	ASSERT_NE(0u, instanceBefore);
+	const NL3D::IShape *shapeBefore = f.window()->viewport()->core().shape(instanceBefore);
+
+	// another system of the graphics checkout in its place
+	QFile other(corpusGraphics() + "/sfx/buildings/brazierc.ps");
+	ASSERT_TRUE(other.open(QIODevice::ReadOnly));
+	const QByteArray bytes = other.readAll();
+	const int reloads = binding->textureReloads();
+	ASSERT_TRUE(writeAndReplace(ps, bytes));
+	ASSERT_TRUE(waitUntil([&]() { return doc->particleSystems()[0].Revision > 0; }, 5000)) << "the document did not read the file again";
+	f.settle(200);
+	EXPECT_EQ(reloads, binding->textureReloads()) << "the .ps file was read as a texture";
+	// the document holds the shape of the new file, the view an instance of a system made from it
+	NLMISC::CSmartPtr<NL3D::IShape> expected;
+	ASSERT_TRUE(NLMTLDOC::readParticleShape(ps, expected, error)) << error.toStdString();
+	NLMISC::CMemStream a(false), b(false);
+	NL3D::CShapeStream sa(doc->particleSystems()[0].Found.Shape), sb(expected);
+	sa.serial(a);
+	sb.serial(b);
+	ASSERT_EQ(a.length(), b.length());
+	EXPECT_EQ(0, memcmp(a.buffer(), b.buffer(), a.length())) << "the shape of the new file";
+	const uint32 instanceAfter = binding->particleInstance(view);
+	ASSERT_NE(0u, instanceAfter);
+	EXPECT_NE(shapeBefore, f.window()->viewport()->core().shape(instanceAfter)) << "the view draws a system made from the new file";
+	EXPECT_TRUE(binding->isParticleSystemDrawn(view));
+	const NL3D::IShape *shapeRead = f.window()->viewport()->core().shape(instanceAfter);
+	const auto saidInMessages = [&](const QString &what) {
+		for (const SLoadMessage &message : f.active()->loadMessages())
+			if (message.Text.contains(what) && message.Text.contains("keeps the particle system it read last"))
+				return true;
+		return false;
+	};
+
+	// written broken: not read, the system read last stays and is said as kept, not as shown as it is now
+	SChanges spy(watcher);
+	SLogLines log;
+	ASSERT_TRUE(writeAndReplace(ps, bytes.left(bytes.size() / 3)));
+	ASSERT_TRUE(waitUntil([&]() { return spy.count() == 1; }, 5000));
+	f.settle(200);
+	EXPECT_EQ(1u, doc->particleSystems()[0].Revision);
+	EXPECT_TRUE(doc->particleSystems()[0].Stale.startsWith("does not load")) << doc->particleSystems()[0].Stale.toStdString();
+	ASSERT_NE(0u, binding->particleInstance(view));
+	EXPECT_EQ(shapeRead, f.window()->viewport()->core().shape(binding->particleInstance(view))) << "the system read last stays";
+	EXPECT_TRUE(f.window()->errorText().contains("does not load")) << f.window()->errorText().toStdString();
+	EXPECT_TRUE(f.window()->errorText().contains("keeps the particle system it read last")) << f.window()->errorText().toStdString();
+	for (const QString &line : log.Lines)
+		EXPECT_FALSE(line.contains("the view shows it as it is now")) << line.toStdString();
+	EXPECT_TRUE(saidInMessages("does not load")) << "the Messages tab says the file does not load";
+
+	// deleted: the same
+	ASSERT_TRUE(QFile::remove(ps));
+	ASSERT_TRUE(waitUntil([&]() { return spy.count() == 2; }, 5000));
+	f.settle(200);
+	EXPECT_EQ(shapeRead, f.window()->viewport()->core().shape(binding->particleInstance(view)));
+	EXPECT_TRUE(f.window()->errorText().contains("is no longer on disk")) << f.window()->errorText().toStdString();
+	EXPECT_TRUE(f.window()->errorText().contains("keeps the particle system it read last")) << f.window()->errorText().toStdString();
+	EXPECT_TRUE(saidInMessages("is no longer on disk")) << "the Messages tab says the file is gone";
+
+	// written again: read, and no longer said
+	ASSERT_TRUE(writeInPlace(ps, bytes));
+	ASSERT_TRUE(waitUntil([&]() { return doc->particleSystems()[0].Revision == 2; }, 5000)) << "the file that is back was not read";
+	f.settle(200);
+	EXPECT_TRUE(doc->particleSystems()[0].Stale.isEmpty());
+	EXPECT_FALSE(saidInMessages("")) << "the Messages tab follows";
+}

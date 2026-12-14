@@ -300,6 +300,7 @@ CJsonValue rowJson(CEditorCtrl &ctrl, const NLMTLDOC::CDocument &model, const st
 	std::vector<std::pair<CPropValue, uint32>> values;
 	uint32 reads = 0, stored = 0;
 	NLMTLDOC::TSceneNodeId first = NLMTLDOC::NoSceneNode;
+	std::vector<NLMTLDOC::TSceneNodeId> readOn;
 	CJsonValue unread = CJsonValue::array();
 	CJsonValue problems = CJsonValue::array();
 	for (NLMTLDOC::TSceneNodeId id : nodes)
@@ -314,6 +315,7 @@ CJsonValue rowJson(CEditorCtrl &ctrl, const NLMTLDOC::CDocument &model, const st
 		}
 		if (first == NLMTLDOC::NoSceneNode)
 			first = id;
+		readOn.push_back(id);
 		++reads;
 		stored += of->state(prop).Stored ? 1 : 0;
 		const CPropValue value = of->value(prop);
@@ -355,10 +357,29 @@ CJsonValue rowJson(CEditorCtrl &ctrl, const NLMTLDOC::CDocument &model, const st
 		row.set("editable", model.canEditNodeProp(first, prop, &why));
 		if (!why.isEmpty())
 			row.set("reason", windowJson(ctrl, why));
-		const QString note = model.nodePropNote(first, prop);
-		if (!note.isEmpty())
-			row.set("note", windowJson(ctrl, note));
 	}
+	// what the export does not follow of a change of the row (note) and what it makes of its value (consequence) on the nodes it
+	// reads the row on: the text every one of them has, else the text of each node that has one (notes, consequences)
+	const auto texts = [&](const char *one, const char *each, const std::function<QString(NLMTLDOC::TSceneNodeId)> &textOf) {
+		QString common;
+		bool same = true;
+		CJsonValue list = CJsonValue::array();
+		for (size_t i = 0; i < readOn.size(); ++i)
+		{
+			const QString text = textOf(readOn[i]);
+			if (i == 0)
+				common = text;
+			same = same && text == common;
+			if (!text.isEmpty())
+				list.push(CJsonValue::object().set("node", (uint32)readOn[i]).set("text", windowJson(ctrl, text)));
+		}
+		if (same && !common.isEmpty())
+			row.set(one, windowJson(ctrl, common));
+		else if (!same)
+			row.set(each, list);
+	};
+	texts("note", "notes", [&](NLMTLDOC::TSceneNodeId id) { return model.nodePropNote(id, prop); });
+	texts("consequence", "consequences", [&](NLMTLDOC::TSceneNodeId id) { return model.nodePropConsequence(id, prop); });
 	if (unread.size())
 		row.set("unread_on", unread);
 	if (problems.size())
@@ -612,7 +633,9 @@ void registerNodeMethods(CEditorCtrl &ctrl)
 	    "The NeL properties of nodes of a model (nodes, else the selected ones): per property (keys, else every property the export reads on one of "
 	    "the nodes or one of them stores) the value the export reads, or mixed with each value and the number of nodes that hold it; how many of the "
 	    "nodes the export reads it on (nodes) and how many of those store it (stored: the others export with the default); whether it takes edits "
-	    "and why not; what an export of this file does not make of a change of it (note); the nodes that store it although the export does not "
+	    "and why not; what an export of this file does not make of a change of it (note), and what the export makes of its value where it follows "
+	    "a change of it (consequence: a texture animation that does not play while Export animated materials is off), each the text every one of "
+	    "the nodes has, else per node as notes and consequences ([{node, text}], the nodes that have one); the nodes that store it although the export does not "
 	    "read it on them (unread_on); and what is wrong with it (problems: a name several nodes have, or none, a LOD list that names its own node "
 	    "or closes a ring of LOD lists, the LOD list of a node that is a LOD of another, which no build reads). stores_properties says whether the editor edits the NeL properties of the nodes of this kind of model, "
 	    "with the reason when not. A value is true or false, a number (the number of an item for an enumeration), a text, a color as [r, g, b] "

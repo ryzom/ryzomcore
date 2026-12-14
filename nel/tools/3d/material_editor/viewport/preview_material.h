@@ -137,6 +137,11 @@ public:
 	NLMISC_DECLARE_CLASS(CPlaceholderTexture);
 };
 
+/// Registers CPreviewTextureFile and CPlaceholderTexture as classes of the streams of NeL, once: the prototype of a
+/// particle system the view draws holds them in place of the texture files it names (particle_preview.h), and NeL reads
+/// a system of an instance from that prototype. Only the prototypes in memory hold them; no file does.
+void registerPreviewTextures();
+
 /**
  * Builds the NeL material of a NeL Material for the view: NLMTL::buildMaterial with its value
  * checks (a parameter set NL3D would assert on is refused), then every texture of the build is

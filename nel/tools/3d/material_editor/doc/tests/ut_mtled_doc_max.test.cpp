@@ -27,7 +27,9 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QPointer>
 #include <QTimer>
 #include <QUndoStack>
@@ -51,11 +53,16 @@
 #include <nel/misc/path.h>
 #include <nel/3d/material.h>
 #include <nel/3d/mesh_base.h>
+#include <nel/3d/particle_system.h>
+#include <nel/3d/particle_system_shape.h>
 #include <nel/3d/seg_remanence_shape.h>
+#include <nel/3d/texture_file.h>
 #include <nel/3d/water_shape.h>
 #include <nel/pipeline/asset_paths.h>
 
 #include "doc/document.h"
+#include "doc/particle_system.h"
+#include "doc/path_text.h"
 #include "doc/session.h"
 #include "doc/sidecar.h"
 
@@ -69,6 +76,7 @@
 #include "../../../pipeline_max/max_document.h"
 #include "../../../pipeline_max/scene.h"
 #include "../../../pipeline_max/scene_class.h"
+#include "../../../pipeline_max/builtin/control_transform.h"
 #include "../../../pipeline_max/builtin/derived_object.h"
 #include "../../../pipeline_max/builtin/nel_objects.h"
 #include "../../../pipeline_max/builtin/node_impl.h"
@@ -728,7 +736,8 @@ TEST_F(CUTMtledDocMaxCorpus, ALodListNameThatNamesNoNodeIsTheProblemMarkOfLodNod
 // placement (the growth of the aura of the graphics folder: both switches of the node on, the shape process writes its animation with
 // the tracks of the material): none while the animation plays; with the switch off, that the texture animation of the material does
 // not play on the node until it is on; with Allow automatic animation off, that the shape process writes no animation of the node;
-// none when the material no longer exports its texture matrix, or on another row
+// none when the material no longer exports its texture matrix, or on another row. It says what the export makes of the value of the
+// row, whose change the export follows: a consequence, never a note that the export does not follow the row
 TEST_F(CUTMtledDocMaxCorpus, TheNoteOfExportAnimatedMaterialsSaysWhenTheTextureAnimationDoesNotPlay)
 {
 	CSession session;
@@ -759,9 +768,9 @@ TEST_F(CUTMtledDocMaxCorpus, TheNoteOfExportAnimatedMaterialsSaysWhenTheTextureA
 	}
 	ASSERT_NE(NoNode, animated) << "no material of the node exports its texture matrix";
 	const QString name = doc->node(animated)->name();
-	const auto note = [&]() { return doc->nodePropNote(node, NLSCENEPROPS::AnimatedMaterials); };
+	const auto note = [&]() { return doc->nodePropConsequence(node, NLSCENEPROPS::AnimatedMaterials); };
 	EXPECT_TRUE(note().isEmpty()) << note().toStdString();
-	EXPECT_TRUE(doc->nodePropNote(node, NLSCENEPROPS::AutomaticAnimation).isEmpty());
+	EXPECT_TRUE(doc->nodePropConsequence(node, NLSCENEPROPS::AutomaticAnimation).isEmpty());
 	QString error;
 	const std::vector<TSceneNodeId> only(1, node);
 
@@ -769,6 +778,8 @@ TEST_F(CUTMtledDocMaxCorpus, TheNoteOfExportAnimatedMaterialsSaysWhenTheTextureA
 	ASSERT_TRUE(doc->setNodeProp(only, NLSCENEPROPS::AnimatedMaterials, NLSCENEPROPS::CPropValue::fromBool(false), 0, &error)) << error.toStdString();
 	EXPECT_TRUE(note().startsWith(QString("The texture animation of '%1'").arg(name))) << note().toStdString();
 	EXPECT_TRUE(note().contains("does not play on this node until Export animated materials is on")) << note().toStdString();
+	EXPECT_TRUE(doc->nodePropNote(node, NLSCENEPROPS::AnimatedMaterials).isEmpty())
+	    << "the export follows Export animated materials: " << doc->nodePropNote(node, NLSCENEPROPS::AnimatedMaterials).toStdString();
 	// the material without its texture matrix: nothing of it is animated on any node
 	ASSERT_TRUE(doc->setParam(animated, CParamKey(P_bExportTextureMatrix), CParamValue::fromBool(false), 0, &error)) << error.toStdString();
 	EXPECT_TRUE(note().isEmpty()) << note().toStdString();
@@ -783,8 +794,194 @@ TEST_F(CUTMtledDocMaxCorpus, TheNoteOfExportAnimatedMaterialsSaysWhenTheTextureA
 	                                   "writes no animation of it")
 	                               .arg(name);
 	EXPECT_TRUE(note().startsWith(notWritten)) << note().toStdString();
+	EXPECT_TRUE(doc->nodePropNote(node, NLSCENEPROPS::AnimatedMaterials).isEmpty()) << doc->nodePropNote(node, NLSCENEPROPS::AnimatedMaterials).toStdString();
 	doc->undoStack()->undo();
 	EXPECT_TRUE(note().isEmpty()) << note().toStdString();
+}
+
+// The note of the rows of a placement with keys in a .max file (the growth of the aura): the document gives it with the sentences of
+// the .max route, the value at frame 0 and the animation moving the texture matrix on a node with Export animated materials
+TEST_F(CUTMtledDocMaxCorpus, TheKeysOfAPlacementOfAMaxFileAreSaidForItsRoute)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, "sfx/3dsmax_projects/aura_divinity_growth.max");
+	ASSERT_TRUE(doc);
+	TNodeId keyed = NoNode;
+	uint slot = 0;
+	for (TNodeId id : doc->nodeIds())
+	{
+		const CMaterialNode *m = doc->node(id);
+		for (uint s = 0; m && m->kind() == NodeNel && s < NumTextureSlots && keyed == NoNode; ++s)
+		{
+			for (uint c = 0; c < NumTexMatCoords && keyed == NoNode; ++c)
+			{
+				if (m->params().Slots[s].Tracks[c].Keys.empty())
+					continue;
+				keyed = id;
+				slot = s;
+			}
+		}
+	}
+	ASSERT_NE(NoNode, keyed) << "no NeL Material of the file has keys on its placement";
+	const std::string note = doc->placementNote(keyed, slot);
+	EXPECT_NE(std::string::npos, note.find("Animated in the file: ")) << note;
+	EXPECT_NE(std::string::npos, note.find("The texture matrix of the material starts at the value at frame 0, and the animation moves it on a node with Export "
+	                                       "animated materials"))
+	    << note;
+	EXPECT_EQ(placementNote(doc->node(keyed)->params(), slot), note);
+}
+
+// A level of a multi-LOD shape that shows a NeL Material whose texture moves (the growth of the aura: its second node made a LOD of the
+// first, both showing the keyed material): the default animation of the shape holds the tracks of the materials the node with the list
+// shows, by their names. With the node with the list showing another material, the texture of the level does not move, and the note of
+// Export animated materials of the level (a row the export does not follow there) and the note of the placement of the material say
+// so; with both showing the keyed material, neither does
+TEST_F(CUTMtledDocMaxCorpus, TheTextureAnimationOfTheMaterialOfALevelOfAMultiLodShapeIsSaid)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, "sfx/3dsmax_projects/aura_divinity_growth.max");
+	ASSERT_TRUE(doc);
+	TSceneNodeId first = NoSceneNode, second = NoSceneNode;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+	{
+		first = doc->sceneNode(id)->Name == "aura_divinity_growth01" ? id : first;
+		second = doc->sceneNode(id)->Name == "aura_divinity_growth02" ? id : second;
+	}
+	ASSERT_NE(NoSceneNode, first);
+	ASSERT_NE(NoSceneNode, second);
+	// the keyed material, and another one for the node with the list
+	TNodeId keyed = NoNode, other = NoNode;
+	uint slot = 0;
+	for (TNodeId id : doc->nodeIds())
+	{
+		const CMaterialNode *m = doc->node(id);
+		bool keys = false;
+		for (uint s = 0; m && m->kind() == NodeNel && s < NumTextureSlots && !keys; ++s)
+			for (uint c = 0; c < NumTexMatCoords && !keys; ++c)
+				if (!m->params().Slots[s].Tracks[c].Keys.empty())
+				{
+					keys = true;
+					slot = s;
+				}
+		if (keys && keyed == NoNode)
+			keyed = id;
+		else if (m && !keys && m->kind() != NodeMultiSub && other == NoNode)
+			other = id;
+	}
+	ASSERT_NE(NoNode, keyed);
+	ASSERT_NE(NoNode, other) << "the file has no second material";
+	ASSERT_EQ(keyed, doc->sceneNode(second)->Material);
+	QString error;
+	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, first), NLSCENEPROPS::LodNames,
+	    NLSCENEPROPS::CPropValue::fromStringList(std::vector<std::string>(1, "aura_divinity_growth02")), 0, &error))
+	    << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	ASSERT_TRUE(doc->sceneNode(second)->Export & ExportLod) << doc->sceneNode(second)->ExportText.toStdString();
+	ASSERT_EQ(first, doc->sceneNode(second)->LodOf);
+	const auto levelNote = [&]() { return doc->nodePropNote(second, NLSCENEPROPS::AnimatedMaterials); };
+	const QString level = "On 'aura_divinity_growth02' (a level of the multi-LOD shape of 'aura_divinity_growth01') the texture does not move";
+	// both show the keyed material: the tracks of the node with the list move the level too
+	EXPECT_TRUE(levelNote().isEmpty()) << levelNote().toStdString();
+	EXPECT_EQ(std::string::npos, doc->placementNote(keyed, slot).find(level.toStdString())) << doc->placementNote(keyed, slot);
+	// the node with the list shows another one
+	ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, first), other, -1, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	const QString name = doc->node(keyed)->name();
+	EXPECT_TRUE(levelNote().startsWith("This node is a level of the multi-LOD shape of 'aura_divinity_growth01': the shape process reads Export animated "
+	                                   "materials on 'aura_divinity_growth01' alone"))
+	    << levelNote().toStdString();
+	EXPECT_TRUE(levelNote().contains(QString("The texture animation of '%1' does not play on this level, whatever this switch says").arg(name)))
+	    << levelNote().toStdString();
+	EXPECT_TRUE(doc->nodePropConsequence(second, NLSCENEPROPS::AnimatedMaterials).isEmpty());
+	EXPECT_NE(std::string::npos, doc->placementNote(keyed, slot).find(level.toStdString())) << doc->placementNote(keyed, slot);
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_TRUE(levelNote().isEmpty()) << levelNote().toStdString();
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_FALSE(doc->sceneNode(second)->Export & ExportLod);
+}
+
+// What the editor's own reads of a .max scene (the places of the markers, the lights, the PACS primitives) do not read of a transform
+// is a message of the load, with what to do, and not a line on the standard error: the tape measure of an animation file (a Look At
+// node outside the biped) with the axis of its Look At controller made X, in a copy. With the target of the tape made a bone of the
+// biped instead, the tape is not placed through getNodeTM, which places no part of a biped (the target's place is the walk's): no
+// message says a bone of the biped is placed without its transform
+TEST_F(CUTMtledDocMaxCorpus, TheGapsOfTheTransformsTheEditorReadsAreMessagesOfTheLoad)
+{
+	const char *animation = "stuff/fyros/agents/actors/female/animation/anims/fy_hof_a_strafdroite.max";
+	CScratchDir scratch("doc_max_transform_gaps");
+	const std::string settings = scratch.dir() + "settings.max", target = scratch.dir() + "target.max";
+	std::string tapeName, boneName;
+	for (int copy = 0; copy < 2; ++copy)
+	{
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		ASSERT_TRUE(file.load(m_Graphics + animation, err)) << err;
+		PIPELINE::MAX::BUILTIN::CNodeImpl *tape = nullptr, *bone = nullptr;
+		PIPELINE::MAX::CSceneClassContainer *container = file.scene()->container();
+		for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+		{
+			PIPELINE::MAX::BUILTIN::CNodeImpl *node = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(container->getByStorageIndex(i));
+			if (!node)
+				continue;
+			if (!bone && PMAX_RIG::isBipedBoneNode(node))
+				bone = node;
+			bool biped = false;
+			for (PIPELINE::MAX::BUILTIN::INode *p = node; p && dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(p); p = p->parent())
+				biped = biped || PMAX_RIG::isBipedBoneNode(p) || PMAX_RIG::isBipedComNode(p);
+			if (!tape && !biped && dynamic_cast<PIPELINE::MAX::BUILTIN::CControlLookAt *>(node->getReference(0)))
+				tape = node;
+		}
+		ASSERT_TRUE(tape) << "no Look At node outside the biped";
+		ASSERT_TRUE(bone);
+		tapeName = ucstring(tape->userName()).toUtf8();
+		boneName = ucstring(bone->userName()).toUtf8();
+		PIPELINE::MAX::BUILTIN::CControlLookAt *lookAt = dynamic_cast<PIPELINE::MAX::BUILTIN::CControlLookAt *>(tape->getReference(0));
+		if (copy == 0)
+		{
+			std::vector<uint8> *leaf = const_cast<std::vector<uint8> *>(lookAt->claimedLeaf(0x0100));
+			ASSERT_TRUE(leaf && leaf->size() == 4);
+			(*leaf)[0] = 0;
+		}
+		else
+		{
+			lookAt->setReference(0, bone);
+		}
+		ASSERT_TRUE(file.saveCopy(copy == 0 ? settings : target, err)) << err;
+	}
+	const auto said = [](const CDocument *doc, const std::string &node) {
+		std::vector<SProblem> found;
+		for (const SProblem &message : doc->messages())
+			if (message.Text.startsWith(QString("The node '%1' is placed without part of its transform: ").arg(fromUtf8(node))))
+				found.push_back(message);
+		return found;
+	};
+	CSession session;
+	ASSERT_TRUE(init(session));
+	{
+		SCOPED_TRACE("the axis of the Look At controller made X");
+		CDocument *doc = session.open(QString::fromStdString(settings), OpenBlocking);
+		ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+		const std::vector<SProblem> tape = said(doc, tapeName);
+		ASSERT_EQ(1u, tape.size()) << "the gap of the Look At node is no message of the load";
+		EXPECT_TRUE(tape[0].Text.contains("its Look At controller turns its axis 0 (flip 0) toward the target")) << toUtf8(tape[0].Text);
+		EXPECT_EQ(SeverityWarning, tape[0].Severity);
+		EXPECT_TRUE(tape[0].Remedy.contains("set the axis of its Look At controller to Z, not flipped")) << toUtf8(tape[0].Remedy);
+		EXPECT_EQ(fromUtf8(tapeName), tape[0].Node);
+		session.close(doc);
+	}
+	{
+		SCOPED_TRACE("the target made a bone of the biped");
+		CDocument *doc = session.open(QString::fromStdString(target), OpenBlocking);
+		ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+		EXPECT_TRUE(said(doc, boneName).empty()) << "the tape is placed through getNodeTM, which does not place the bone it looks at: "
+		                                         << toUtf8(said(doc, boneName).front().Text);
+		EXPECT_TRUE(said(doc, tapeName).empty()) << toUtf8(said(doc, tapeName).front().Text);
+		session.close(doc);
+	}
 }
 
 TEST_F(CUTMtledDocMaxCorpus, ANodeIsHiddenInTheFileAsTheProgramShowsIt)
@@ -1102,6 +1299,208 @@ TEST_F(CUTMtledDocMaxCorpus, TheInstancesAreThoseOfTheInstanceGroupExport)
 		loadSaid += message.Text.contains(QString("Node '%1': its particle system names no .ps file").arg(system->Name)) ? 1 : 0;
 	EXPECT_EQ(1u, loadSaid);
 	session.close(doc);
+}
+
+// The particle systems at the foot and at the top of a waterfall of the jungle: each node names its .ps file, which the editor finds by
+// its name in the particle folders of the project (the folders below sfx that hold .ps files, which the instance group tool is given
+// too) and reads; the Export line of the node says what an instance group writes of it (an instance of the shape the file name is) and
+// which file the view shows; each is placed where the instance group export places its instance (the place of its marker)
+TEST_F(CUTMtledDocMaxCorpus, TheParticleSystemsOfAWaterfallAreFoundInTheParticleFolders)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, CORPUS_WATERFALL);
+	ASSERT_TRUE(doc);
+	const CMaxBackend *backend = dynamic_cast<const CMaxBackend *>(doc->backend());
+	ASSERT_TRUE(backend);
+	const std::vector<SDocParticleSystem> &systems = doc->particleSystems();
+	ASSERT_FALSE(systems.empty());
+	std::set<QString> files;
+	uint marked = 0;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+		marked += (doc->sceneNode(id)->Helpers & SceneHelperParticles) ? 1 : 0;
+	EXPECT_EQ(marked, (uint)systems.size()) << "every particle system of the file names a file, and is placed";
+	for (const SDocParticleSystem &system : systems)
+	{
+		const SSceneNode *n = doc->sceneNode((TSceneNodeId)system.SceneNode);
+		ASSERT_TRUE(n);
+		EXPECT_EQ(SceneNodeParticles, n->Kind) << toUtf8(n->Name);
+		EXPECT_NE(0u, n->Export & ExportParticles);
+		EXPECT_EQ(0u, n->HelperProblems & SceneHelperParticles) << toUtf8(n->Name);
+		// the file of the particle folders of its name, read
+		const QFileInfo found(system.Found.File);
+		EXPECT_TRUE(found.isFile()) << toUtf8(system.Found.File);
+		EXPECT_TRUE(system.Found.File.startsWith(QString::fromStdString(m_Graphics) + "sfx/", Qt::CaseInsensitive)) << toUtf8(system.Found.File);
+		EXPECT_EQ(QString::fromStdString(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(system.Authored, false))).toLower(), found.fileName().toLower());
+		EXPECT_TRUE(system.Found.Problem.isEmpty()) << toUtf8(system.Found.Problem);
+		EXPECT_TRUE(system.Found.Others.isEmpty());
+		EXPECT_TRUE(dynamic_cast<NL3D::CParticleSystemShape *>((NL3D::IShape *)system.Found.Shape) != nullptr);
+		files.insert(found.fileName().toLower());
+		// the Export line: the instance an instance group writes of it, and the file the view shows
+		const QString shapeName = QString::fromStdString(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(system.Authored, false)));
+		EXPECT_TRUE(n->ExportText.contains(QString("a particle system of '%1', which an instance group places as an instance of the shape '%2'")
+		        .arg(QString::fromStdString(system.Authored), shapeName)))
+		    << toUtf8(n->ExportText);
+		EXPECT_TRUE(n->ExportText.contains(QString("the view shows '%1'").arg(pathInText(system.Found.File)))) << toUtf8(n->ExportText);
+		// where the export places it: the place of its marker
+		bool placed = false;
+		for (const SSceneHelper &helper : backend->sceneHelpers())
+		{
+			if (helper.Kind != SceneHelperParticles || helper.Node != system.SceneNode)
+				continue;
+			placed = true;
+			EXPECT_LT((system.Matrix.getPos() - helper.Position).norm(), 0.001f);
+		}
+		EXPECT_TRUE(placed);
+	}
+	EXPECT_EQ(1u, files.count("ju_waterfall_base.ps")) << "the splash at the foot of the waterfall";
+	EXPECT_EQ(1u, files.count("ju_waterfall_source.ps"));
+	session.close(doc);
+}
+
+// A particle system whose file is in none of the particle folders: the view draws none of it, which its Export line says with where the
+// file was looked for, its marker has the problem mark, and the load says it with the remedy; and one whose file does not load (the
+// reader's error), and a name two files of the particle folders have (the view shows the first by the order of the folders, and the
+// load says which), in a project of their own
+TEST_F(CUTMtledDocMaxCorpus, AParticleSystemNotFoundOrNotLoadedIsAProblemOfItsNode)
+{
+	const char *table = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
+	CScratchProject project("doc_max_ps_files");
+	const std::string candle = m_Graphics + "sfx/buildings/fy_candle_flame.ps";
+	ASSERT_TRUE(NLMISC::CFile::fileExists(candle));
+	project.write("sfx/aaa/twice.ps", fileText(candle));
+	project.write("sfx/bbb/twice.ps", fileText(candle));
+	project.write("sfx/aaa/broken.ps", "this is no particle system");
+	const char *names[] = { "R:\\graphics\\sfx\\buildings\\no_such_system.ps", "R:\\graphics\\sfx\\broken.ps", "W:\\database\\sfx\\TWICE.ps" };
+	for (uint k = 0; k < 3; ++k)
+	{
+		const std::string copy = project.graphics() + NLMISC::toString("/stuff/table_%u.max", k);
+		{
+			PIPELINE::MAX::CMaxDocument file;
+			std::string err;
+			ASSERT_TRUE(file.load(m_Graphics + table, err)) << err;
+			PIPELINE::MAX::BUILTIN::CNelParticleSystem *object = nullptr;
+			PIPELINE::MAX::CSceneClassContainer *container = file.scene()->container();
+			for (uint32 i = 0; i < container->storageObjectCount() && !object; ++i)
+				object = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelParticleSystem *>(container->getByStorageIndex(i));
+			ASSERT_TRUE(object);
+			ASSERT_TRUE(object->setFileName(names[k], err)) << err;
+			NLMISC::CFile::createDirectoryTree(NLMISC::CFile::getPath(copy));
+			ASSERT_TRUE(file.saveCopy(copy, err)) << err;
+		}
+		CSession session;
+		ASSERT_TRUE(project.initSession(session));
+		CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+		ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+		ASSERT_EQ(1u, doc->particleSystems().size());
+		const SDocParticleSystem &system = doc->particleSystems()[0];
+		const SSceneNode *n = doc->sceneNode((TSceneNodeId)system.SceneNode);
+		ASSERT_TRUE(n);
+		EXPECT_EQ(names[k], system.Authored);
+		QStringList said;
+		for (const SProblem &message : doc->messages())
+			if (message.Text.startsWith(QString("Node '%1': ").arg(n->Name)))
+				said << message.Text + " " + message.Remedy;
+		if (k == 0)
+		{
+			EXPECT_TRUE(system.Found.File.isEmpty());
+			EXPECT_TRUE(!system.Found.Shape);
+			EXPECT_NE(0u, n->HelperProblems & SceneHelperParticles) << "the problem mark";
+			EXPECT_TRUE(n->ExportText.contains(QString("that file is in none of the 2 folders below '%1' that hold .ps files, so the view draws none")
+			        .arg(pathInText(QString::fromStdString(project.graphics()) + "/sfx"))))
+			    << toUtf8(n->ExportText);
+			ASSERT_EQ(1, said.size()) << toUtf8(said.join("\n"));
+			EXPECT_TRUE(said[0].contains("its particle system 'R:\\graphics\\sfx\\buildings\\no_such_system.ps' is in none of the 2 folders below"));
+			EXPECT_TRUE(said[0].contains("Put no_such_system.ps into one of those folders")) << toUtf8(said[0]);
+		}
+		else if (k == 1)
+		{
+			EXPECT_TRUE(system.Found.File.endsWith("sfx/aaa/broken.ps")) << toUtf8(system.Found.File);
+			EXPECT_TRUE(!system.Found.Shape);
+			EXPECT_TRUE(system.Found.Problem.startsWith("which does not load (")) << toUtf8(system.Found.Problem);
+			EXPECT_NE(0u, n->HelperProblems & SceneHelperParticles) << "the problem mark";
+			EXPECT_TRUE(n->ExportText.contains(QString("that file is '%1', which does not load (").arg(pathInText(system.Found.File)))) << toUtf8(n->ExportText);
+			ASSERT_EQ(1, said.size()) << toUtf8(said.join("\n"));
+			EXPECT_TRUE(said[0].contains("Save it again from the particle editor")) << toUtf8(said[0]);
+		}
+		else
+		{
+			// the first by the order of the folders, the case of the letters aside; the other named
+			EXPECT_TRUE(system.Found.File.endsWith("sfx/aaa/twice.ps")) << toUtf8(system.Found.File);
+			ASSERT_EQ(1, system.Found.Others.size());
+			EXPECT_TRUE(system.Found.Others[0].endsWith("sfx/bbb/twice.ps")) << toUtf8(system.Found.Others[0]);
+			EXPECT_TRUE(system.Found.Problem.isEmpty());
+			EXPECT_TRUE(system.Found.Shape);
+			EXPECT_EQ(0u, n->HelperProblems & SceneHelperParticles);
+			EXPECT_TRUE(n->ExportText.contains("(the first of 2 files of that name in the particle folders)")) << toUtf8(n->ExportText);
+			ASSERT_EQ(1, said.size()) << toUtf8(said.join("\n"));
+			EXPECT_TRUE(said[0].contains("several files of the particle folders are named TWICE.ps")) << toUtf8(said[0]);
+			EXPECT_TRUE(said[0].contains(QString("the view shows the first, '%1'").arg(pathInText(system.Found.File)))) << toUtf8(said[0]);
+		}
+		session.close(doc);
+	}
+}
+
+// Every particle system of the graphics folder reads, its system is made as NeL makes the system of an instance, and every texture file
+// its particles hold is replaced by the one given for it: a shape made from the system again holds the replacements alone, which the
+// system NeL makes of that shape reads back (the view gives exactly the files of the project's path rules this way)
+TEST_F(CUTMtledDocMaxCorpus, EveryParticleSystemTakesTheTexturesGivenForItsFiles)
+{
+	const QStringList folders = particleFolders(QString::fromStdString(m_Graphics));
+	ASSERT_FALSE(folders.isEmpty());
+	uint systems = 0, textures = 0, groups = 0;
+	QStringList failed;
+	for (const QString &folder : folders)
+	{
+		for (const QFileInfo &info : QDir(folder).entryInfoList(QStringList() << "*.ps", QDir::Files, QDir::Name))
+		{
+			NLMISC::CSmartPtr<NL3D::IShape> shape;
+			QString error;
+			if (!readParticleShape(info.absoluteFilePath(), shape, error))
+			{
+				failed << error;
+				continue;
+			}
+			NL3D::CParticleSystemShape *source = static_cast<NL3D::CParticleSystemShape *>((NL3D::IShape *)shape);
+			std::unique_ptr<NL3D::CParticleSystem> system(instanciateParticleSystem(*source, error));
+			if (!system)
+			{
+				failed << info.absoluteFilePath() + ": " + error;
+				continue;
+			}
+			++systems;
+			SParticleNeeds before;
+			describeParticleSystem(*system, before);
+			uint replaced = 0;
+			replaceParticleTextures(*system, [&replaced](NL3D::CTextureFile &file) -> NL3D::ITexture * {
+				++replaced;
+				NL3D::CTextureFile *other = new NL3D::CTextureFile(file);
+				other->setFileName("replaced/" + file.getFileName());
+				return other;
+			});
+			std::unique_ptr<NL3D::CParticleSystemShape> made(particleShapeFrom(*source, *system));
+			std::unique_ptr<NL3D::CParticleSystem> again(instanciateParticleSystem(*made, error));
+			ASSERT_TRUE(again) << toUtf8(info.absoluteFilePath()) << ": " << toUtf8(error);
+			SParticleNeeds after;
+			describeParticleSystem(*again, after);
+			ASSERT_EQ(before.Textures.size(), after.Textures.size()) << toUtf8(info.absoluteFilePath());
+			for (size_t t = 0; t < after.Textures.size(); ++t)
+				EXPECT_EQ("replaced/" + before.Textures[t], after.Textures[t]) << toUtf8(info.absoluteFilePath());
+			EXPECT_GE(replaced, (uint)before.Textures.size());
+			EXPECT_EQ(before.Meshes, after.Meshes);
+			EXPECT_EQ(before.Sounds, after.Sounds);
+			textures += (uint)before.Textures.size();
+			groups += (uint)(replaced > before.Textures.size() ? 1 : 0);
+			// the default tracks of the shape stay
+			EXPECT_EQ(source->getDefaultTriggerTrack()->getDefaultValue(), made->getDefaultTriggerTrack()->getDefaultValue());
+			for (uint k = 0; k < 4; ++k)
+				EXPECT_EQ(source->getUserParamDefaultTrack(k)->getDefaultValue(), made->getUserParamDefaultTrack(k)->getDefaultValue());
+		}
+	}
+	EXPECT_TRUE(failed.isEmpty()) << toUtf8(failed.join("\n"));
+	EXPECT_GT(systems, 700u);
+	EXPECT_GT(textures, systems);
+	std::cout << systems << " particle systems, " << textures << " texture names" << std::endl;
 }
 
 // A PACS primitive whose parameters the PACS primitive export cannot read (one of them is no stored value, as a

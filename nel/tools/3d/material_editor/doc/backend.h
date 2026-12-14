@@ -44,6 +44,8 @@
 #include "doc_types.h"
 #include "material_node.h"
 #include "node_props.h"
+#include "param_diff.h"
+#include "particle_system.h"
 #include "scene_node.h"
 
 #include "../../nel_material/material_catalogue.h"
@@ -141,6 +143,9 @@ struct SLoadResult
 	QString ZoneBankProblem;
 	/// The meshes that cast shadows on them when they are lit (SDocZoneCaster).
 	std::vector<SDocZoneCaster> ZoneCasters;
+	/// The particle systems the nodes place (a .max file), in the order of the nodes: each with the file of the particle
+	/// folders it names and its shape, or why the view draws none.
+	std::vector<SDocParticleSystem> ParticleSystems;
 	/// The files the document depends on (the model, the sidecar even when it does not exist yet): the
 	/// document compares their stamps before it saves.
 	QStringList Files;
@@ -216,11 +221,18 @@ struct SRebuildResult
 	/// The markers of the scene the backend gives were read again and are others (a name of a LOD list, of a bone scale
 	/// reference or of a radial pivot finds another node, or none): the document tells it (CDocument::sceneHelpersChanged).
 	bool HelpersChanged;
+	/// What the load said of the scene is other now (a rename gives the skeleton its root, or takes it): the document takes
+	/// MessagesReplaced, the messages the backend gave before, out of its messages, adds Messages and tells it
+	/// (CDocument::messagesChanged).
+	bool MessagesChanged;
+	std::vector<SProblem> MessagesReplaced;
+	std::vector<SProblem> Messages;
 
 	SRebuildResult()
 	    : FileLightsChanged(false)
 	    , ZonesRead(false)
 	    , HelpersChanged(false)
+	    , MessagesChanged(false)
 	{
 	}
 };
@@ -484,6 +496,16 @@ public:
 		(void)reason;
 		return true;
 	}
+	/// What the export of this file makes of the keys of the placement of a map (material: the material of the document the
+	/// note is about, params: its parameters): the sentences of placementNote after "Animated in the file: <the keys>."
+	/// (turn: keys on a turn about U or V), with what the export takes at frame 0, whether the texture moves in the game and
+	/// what to do for it to move. The default is the reading of a .max file (maxPlacementAnimationNote).
+	virtual std::string placementAnimationNote(const CDocument &document, TNodeId material, const NLMTL::CMaterialParams &params, bool turn) const
+	{
+		(void)document;
+		(void)material;
+		return maxPlacementAnimationNote(params, turn);
+	}
 	/// Whether a save writes values a controller drives (their value at tick 0): when not, the
 	/// document shows such a parameter read-only.
 	virtual bool writesControllerValues() const { return false; }
@@ -576,6 +598,17 @@ public:
 	/// user (a glTF of the .max converter holds outputs built at the conversion, which a change of some rows does
 	/// not reach); empty when the export honours the change as it does in a .max file.
 	virtual QString nodePropNote(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const
+	{
+		(void)document;
+		(void)node;
+		(void)prop;
+		return QString();
+	}
+	/// What the export makes of the property's current value on the node, in a sentence for the user, where the export follows
+	/// a change of the row but its value has a consequence the row does not show (the texture animation of the material a node
+	/// shows does not play while its Export animated materials is off); empty when there is nothing to say. A channel apart
+	/// from nodePropNote, which says what the export does not follow of a change.
+	virtual QString nodePropConsequence(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const
 	{
 		(void)document;
 		(void)node;

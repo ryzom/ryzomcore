@@ -46,12 +46,16 @@
 
 #include "doc/document.h"
 #include "doc/material_node.h"
+#include "doc/particle_system.h"
 #include "doc/session.h"
 
 #include <nel/3d/flare_shape.h>
 #include <nel/3d/mesh.h>
+#include <nel/3d/particle_system.h>
+#include <nel/3d/particle_system_shape.h>
 #include <nel/3d/texture_file.h>
 
+#include <memory>
 #include <set>
 
 namespace NLMTLCORPUS {
@@ -292,6 +296,26 @@ bool CIntegrationProject::copyCorpusFile(const QString &relative, QString &error
 			if (const NL3D::CTextureFile *texture = dynamic_cast<const NL3D::CTextureFile *>(flare->getTexture(k)))
 				strings.insert(texture->getFileName());
 		}
+	}
+	// the particle systems its nodes place, from the particle folders of the checkout to the same place here, and the textures
+	// their particles name
+	for (const NLMTLDOC::SDocParticleSystem &system : document->particleSystems())
+	{
+		const QString found = CProject::normalisePath(system.Found.File);
+		if (!system.Found.Shape || !found.startsWith(corpus + "/", Qt::CaseInsensitive))
+			continue;
+		const QString relative = found.mid(corpus.size() + 1);
+		QDir().mkpath(QFileInfo(file(relative)).absolutePath());
+		if (!QFileInfo(file(relative)).exists())
+			QFile::copy(found, file(relative));
+		m_Copied << relative;
+		QString why;
+		std::unique_ptr<NL3D::CParticleSystem> particles(
+		    NLMTLDOC::instanciateParticleSystem(*static_cast<NL3D::CParticleSystemShape *>((NL3D::IShape *)system.Found.Shape), why));
+		NLMTLDOC::SParticleNeeds needs;
+		if (particles)
+			NLMTLDOC::describeParticleSystem(*particles, needs);
+		strings.insert(needs.Textures.begin(), needs.Textures.end());
 	}
 	QStringList folders;
 	for (const QString &folder : session.textureFolders())

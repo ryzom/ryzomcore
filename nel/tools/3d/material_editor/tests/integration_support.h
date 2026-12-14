@@ -101,8 +101,9 @@ public:
 	QString writeTexture(const QString &relative, const QColor &a, const QColor &b);
 
 	/// Copies a file of the graphics checkout (NEL_GRAPHICS_DIR) to the same place in this project,
-	/// with every texture its materials name that resolves there; their folders become texture
-	/// folders of nel.cfg. False with the reason without the checkout or the file.
+	/// with every texture its materials name that resolves there, and the .ps file of each particle
+	/// system its nodes place with the textures of its particles; the folders of the textures become
+	/// texture folders of nel.cfg. False with the reason without the checkout or the file.
 	bool copyCorpusFile(const QString &relative, QString &error);
 	/// The files copied by copyCorpusFile (relative to the graphics folder).
 	const QStringList &copiedFiles() const { return m_Copied; }

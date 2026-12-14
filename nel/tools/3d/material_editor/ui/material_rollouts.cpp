@@ -1621,10 +1621,10 @@ void CMaterialRollouts::updateEnabled()
 		const bool mapButton = binding.Key.isParam() && NLMTL::paramInfo(binding.Key.Param).Type == NLMTL::ParamTexMap;
 		if (enabled && m_Target && !mapButton && !m_Target->canEditParam(binding.Key, reason))
 			enabled = false;
-		// what the export makes of the placement beside the values of its rows
+		// what the export of this kind of file makes of the placement beside the values of its rows
 		QString placement;
-		if (binding.Key.isTexField() && NLMTLDOC::isPlacementRow(binding.Key.Field))
-			placement = fromStd(NLMTLDOC::placementNote(params, (uint)NLMTL::paramInfo(binding.Key.Param).Slot));
+		if (m_Target && binding.Key.isTexField() && NLMTLDOC::isPlacementRow(binding.Key.Field))
+			placement = m_Target->placementNote((uint)NLMTL::paramInfo(binding.Key.Param).Slot);
 		if (!placement.isEmpty())
 			binding.Widget->setToolTip((reason.isEmpty() ? binding.ToolTip : reason) + QStringLiteral("\n") + placement);
 		else if (!reason.isEmpty())

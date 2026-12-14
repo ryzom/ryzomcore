@@ -100,12 +100,6 @@ bool isWindLevel(TNodeProp prop)
 	return prop >= WindFrequency0 && prop <= WindBias2;
 }
 
-/// The rows the export of the project does not build yet, whatever the kind of file: the values are kept
-bool isUnbuilt(TNodeProp prop)
-{
-	return prop >= WindFrequencyScale && prop <= WindSpecular;
-}
-
 QString paragraph(const QString &text)
 {
 	return QString("<p>%1</p>").arg(text.toHtmlEscaped());
@@ -1006,6 +1000,40 @@ std::vector<quint32> CNodePage::storingNodes(TNodeProp prop) const
 	return nodes;
 }
 
+QString CNodePage::rowNote(TNodeProp prop, bool consequence) const
+{
+	if (!m_Scene)
+		return QString();
+	const std::vector<quint32> nodes = nodesOf(prop);
+	QString first;
+	bool same = true;
+	QStringList noted;
+	for (size_t i = 0; i < nodes.size(); ++i)
+	{
+		const QString text = consequence ? m_Scene->nodePropConsequence(nodes[i], prop) : m_Scene->nodePropNote(nodes[i], prop);
+		if (i == 0)
+			first = text;
+		same = same && text == first;
+		if (!text.isEmpty())
+			noted << QString("'%1'").arg(m_Scene->node(nodes[i])->Name);
+	}
+	if (same)
+		return first;
+	// the nodes it concerns, by their number and the first of their names (the tooltip of a row has room for a line)
+	const int named = 3;
+	QString names = QStringList(noted.mid(0, named)).join(", ");
+	if (noted.size() > named)
+		names += QString(" and %1 more").arg(noted.size() - named);
+	const bool all = noted.size() == (int)nodes.size();
+	const QString on = all ? QString("on each of the %1 selected nodes, but not the same on all").arg(nodes.size())
+	                       : QString("on %1 of the %2 selected nodes").arg(noted.size()).arg(nodes.size());
+	const QString select = noted.size() == 1 ? QString("Select it alone") : QString("Select one of them alone");
+	return consequence ? QString("What the export makes of this value has a note %1: %2. %3 to read it.").arg(on, names, select)
+	                   : QString("The export of this file does not follow a change of this property, or not wholly, %1: %2. %3 for what the export "
+	                             "leaves out.")
+	                         .arg(on, names, select);
+}
+
 void CNodePage::requestReset(TNodeProp prop)
 {
 	// the nodes the row is about (its tooltip counts them): a node of another kind that stores the row is in the list of
@@ -1185,13 +1213,13 @@ void CNodePage::refreshHeader()
 		plain << why;
 		html << QString("<span style=\"color:%1\">%2</span>").arg(amber, why.toHtmlEscaped());
 	}
-	// the rows the export of this file does not follow, or not wholly
-	int noted = 0;
+	// the rows the export of this file does not follow, or not wholly, and those whose value the export makes something of that
+	// the row does not show
+	int noted = 0, consequences = 0;
 	for (const SRow &row : m_Rows)
 	{
-		const std::vector<quint32> nodes = nodesOf(row.Prop);
-		if (!nodes.empty() && !m_Scene->nodePropNote(nodes[0], row.Prop).isEmpty())
-			++noted;
+		noted += rowNote(row.Prop, false).isEmpty() ? 0 : 1;
+		consequences += rowNote(row.Prop, true).isEmpty() ? 0 : 1;
 	}
 	if (noted)
 	{
@@ -1202,6 +1230,16 @@ void CNodePage::refreshHeader()
 		                                      .arg(noted);
 		plain << line;
 		html << QString("<span style=\"color:%1\">%2</span>").arg(amber, line.toHtmlEscaped());
+	}
+	if (consequences)
+	{
+		const QString line = consequences == 1 ? QString("One property shown here has its caption underlined: the export follows a change of it, and its "
+		                                                 "tooltip says what the export makes of its value.")
+		                                       : QString("%1 of the properties shown here have their caption underlined: the export follows a change of "
+		                                                 "them, and the tooltip of each says what the export makes of its value.")
+		                                             .arg(consequences);
+		plain << line;
+		html << line.toHtmlEscaped();
 	}
 	for (quint32 id : m_Nodes)
 	{
@@ -1330,13 +1368,15 @@ void CNodePage::refreshRow(SRow &row)
 			tip << QString("<p style=\"color:%1\">%2</p>").arg(red, problem.Text.toHtmlEscaped());
 		}
 	}
-	const QString note = nodes.empty() ? QString() : m_Scene->nodePropNote(nodes[0], prop);
+	// what the export does not follow of a change of the row, and what it makes of its value, on each of the nodes
+	const QString note = rowNote(prop, false);
 	const QColor amberColor = NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Warning);
 	if (!note.isEmpty())
 		tip << QString("<p style=\"color:%1\">%2</p>").arg(amberColor.name(), note.toHtmlEscaped());
 	state.Note = note;
-	if (isUnbuilt(prop))
-		tip << paragraph("The export of this project does not use this value yet. It is kept in the file as it is set here.");
+	state.Consequence = rowNote(prop, true);
+	if (!state.Consequence.isEmpty())
+		tip << paragraph(state.Consequence);
 	if (!enabled && !reason.isEmpty())
 		tip << paragraph(reason);
 	state.ToolTip = tip.join(QString());
@@ -1462,11 +1502,13 @@ void CNodePage::refreshRow(SRow &row)
 	if (row.Caption)
 	{
 		row.Caption->setToolTip(state.ToolTip);
-		// a value that is not stored is the default of the export
+		// a value that is not stored is the default of the export; a value the export makes something of that the row does not
+		// show has its caption underlined (the tooltip says what, the header of the page that there are such rows)
 		QFont font = row.Caption->font();
-		if (font.italic() != (state.Stored == 0))
+		if (font.italic() != (state.Stored == 0) || font.underline() != !state.Consequence.isEmpty())
 		{
 			font.setItalic(state.Stored == 0);
+			font.setUnderline(!state.Consequence.isEmpty());
 			row.Caption->setFont(font);
 		}
 		// a row the export of this file does not follow, or not wholly: its caption in the color of a warning (the

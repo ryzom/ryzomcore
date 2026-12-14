@@ -55,6 +55,7 @@
 #include "../3d/pipeline_max/builtin/control_transform.h"
 #include "../3d/pipeline_max/builtin/i_node.h"
 #include "../3d/pipeline_max/builtin/node_impl.h"
+#include "../3d/nel_gltf/json_value.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -308,6 +309,16 @@ TEST(CUTMaxTransformReader, EveryKindOfGapSaysWhatWasNotReadAndWhatWasUsed)
 	gap.ClassName = "Noise Float";
 	EXPECT_EQ(MAXSCENE::transformGapText(gap),
 	    "node 'Rock 01': the roll controller Noise Float (0x87a6df24, 0x00000000) of its Look At controller is not read; roll 0 used");
+	gap.Kind = MAXSCENE::STransformGap::LookAtTargetBiped;
+	EXPECT_EQ(MAXSCENE::transformGapText(gap),
+	    "node 'Rock 01': the target 'Rock 01.Target' of its Look At controller is a part of the biped that the skeleton walk places after this node, so its "
+	    "place is not known when the node is read; no rotation used. Give the node a target the walk places before it: a node linked under the node's "
+	    "own father, or under a node above it");
+	gap.Kind = MAXSCENE::STransformGap::LookAtTargetLater;
+	EXPECT_EQ(MAXSCENE::transformGapText(gap),
+	    "node 'Rock 01': neither the target 'Rock 01.Target' of its Look At controller nor its father is placed when the skeleton walk reads this node "
+	    "(the walk reaches them after it); no rotation used. Link the target under the node's own father, or under a node above it, which the walk "
+	    "places first");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -634,8 +645,8 @@ TEST(CUTMaxTransformReader, TheLookAtNodesOfTheTestSceneArePlacedAsTheProgramPla
 }
 
 // The settings of the Look At controller of the test scene's camera are those of every Look At of the graphics folders
-// (axis 2, no flip). With another axis, which the reader does not evaluate, the node is placed by its position alone as
-// before, and the gap says which setting it holds; the roll and the scale are not composed then.
+// (axis 2, no flip). With another axis, which the reader does not evaluate, the node is placed by its position and its scale
+// (1 for this camera), and the gap says which setting it holds; the roll is not composed then.
 TEST(CUTMaxTransformReader, ALookAtWithSettingsTheReaderDoesNotEvaluateIsPlacedByItsPositionAndSaid)
 {
 	PMAXLOAD::SLoadedMax lm;
@@ -726,7 +737,7 @@ TEST(CUTMaxTransformReader, ARolledLookAtTurnsAboutItsLookAxis)
 	cache.Sink = &sink;
 	const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(spot, cache);
 	const MAXMATH::Matrix3M targetTM = MAXSCENE::getNodeTM(prs.Target, cache);
-	expectLooksAt(tm, targetTM, prs.Roll, "Spot01");
+	expectLooksAt(tm, targetTM, prs.Roll, "Spot02");
 	EXPECT_EQ(tm.m[3][0], prs.Pos.x);
 	EXPECT_EQ(tm.m[3][1], prs.Pos.y);
 	EXPECT_EQ(tm.m[3][2], prs.Pos.z);
@@ -735,9 +746,10 @@ TEST(CUTMaxTransformReader, ARolledLookAtTurnsAboutItsLookAxis)
 }
 
 // A target spot of a ligo brick whose Look At scale mirrors it (-1, 1, 1, on an axis system turned about X) and whose roll
-// is 2.35 radians: the scale comes first, as in a Position/Rotation/Scale controller, so the node's matrix is mirrored (its
-// determinant -1) while its -Z axis still looks at the target (the order of the scale and the roll is unconfirmed; it
-// does not matter for a scale whose X and Y factors are equal). Before, the scale of a Look At node was left out.
+// is 2.35 radians: the scale is composed, so the node's matrix is mirrored (its determinant -1) while its -Z axis still looks
+// at the target. The reader puts the scale first, as in a Position/Rotation/Scale controller; this test does not tell the
+// order of the scale and the roll, which is unconfirmed: the mirror and the look axis hold whichever comes first. Before, the
+// scale of a Look At node was left out.
 TEST(CUTMaxTransformReader, AMirroredLookAtKeepsItsScale)
 {
 	std::string file, skip;
@@ -768,6 +780,57 @@ TEST(CUTMaxTransformReader, AMirroredLookAtKeepsItsScale)
 	const float minusZ[3] = { -z[0], -z[1], -z[2] };
 	EXPECT_NEAR(dot3(minusZ, dir), 1.0, 1.0e-5) << "the -Z axis looks at the target";
 	EXPECT_TRUE(sink.Gaps.empty()) << MAXSCENE::transformGapText(sink.Gaps.front());
+	freeLoaded(lm);
+}
+
+// The same mirrored target spot with the axis setting of its Look At controller made X (in the loaded scene only), so that its
+// rotation is not evaluated: getNodeTM places it by its position and the scale of its scale controller, as the skeleton walk's
+// reader takes it (no rotation, the scale), so the two readers give it the same local matrix, mirrored, and the gap says that no
+// rotation is used. Before, getNodeTM left the scale out too
+TEST(CUTMaxTransformReader, ALookAtWhoseRotationIsNotEvaluatedKeepsItsScaleAsTheWalkDoes)
+{
+	std::string file, skip;
+	if (!graphicsFile("landscape/ligo/primes_racines/max/zonematerial-solprimer-01_terres_95_aq.max", file, skip))
+		GTEST_SKIP() << skip;
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(file, lm)) << file;
+	INode *spot = findNode(lm, "Spot01");
+	ASSERT_TRUE(spot);
+	CControlLookAt *lookAt = dynamic_cast<CControlLookAt *>(spot->getReference(0));
+	ASSERT_TRUE(lookAt);
+	std::vector<uint8> *setting = const_cast<std::vector<uint8> *>(lookAt->claimedLeaf(0x0100));
+	ASSERT_TRUE(setting && setting->size() == 4);
+	(*setting)[0] = 0;
+	MAXSCENE::SLocalPRS prs;
+	std::vector<MAXSCENE::STransformGap> gaps;
+	MAXSCENE::localPRS(spot, MAXSCENE::KeyValueAt0, prs, gaps);
+	ASSERT_FALSE(prs.LookAtRead);
+	ASSERT_LT(prs.Scale.s.x, -0.99f);
+	CCollectedGaps sink;
+	MAXSCENE::SNodeTMCache cache;
+	cache.Sink = &sink;
+	const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(spot, cache);
+	const float *x = tm.m[0], *y = tm.m[1], *z = tm.m[2];
+	const double det = x[0] * ((double)y[1] * z[2] - (double)y[2] * z[1]) - x[1] * ((double)y[0] * z[2] - (double)y[2] * z[0])
+	    + x[2] * ((double)y[0] * z[1] - (double)y[1] * z[0]);
+	EXPECT_NEAR(det, -1.0, 1.0e-5) << "the mirror of the scale is left out";
+	ASSERT_EQ(sink.Gaps.size(), 1u);
+	EXPECT_EQ(sink.Gaps[0].Kind, MAXSCENE::STransformGap::LookAtSettings);
+	EXPECT_NE(MAXSCENE::transformGapText(sink.Gaps[0]).find("no rotation used"), std::string::npos);
+	// the local matrix of each reader
+	NLMISC::CMatrix byNodeTM;
+	MAXSCENE::convertMatrix(byNodeTM, MAXSCENE::getLocalMatrix(*spot, cache));
+	NLMISC::CVector pos;
+	NLMISC::CQuat rot;
+	MAXMATH::ScaleValueM stretch;
+	std::vector<MAXSCENE::STransformGap> walkGaps;
+	PMAX_RIG::getLocalTransform(spot, pos, rot, stretch, &walkGaps);
+	const NLMISC::CMatrix byWalk = PMAX_RIG::makeLocalTM(pos, rot, stretch);
+	const NLMISC::CVector a[4] = { byNodeTM.getI(), byNodeTM.getJ(), byNodeTM.getK(), byNodeTM.getPos() };
+	const NLMISC::CVector b[4] = { byWalk.getI(), byWalk.getJ(), byWalk.getK(), byWalk.getPos() };
+	for (int i = 0; i < 4; ++i)
+		EXPECT_LT((a[i] - b[i]).norm(), 1.0e-4f) << "column " << i << ": getNodeTM (" << a[i].x << ", " << a[i].y << ", " << a[i].z << "), the walk ("
+		                                         << b[i].x << ", " << b[i].y << ", " << b[i].z << ")";
 	freeLoaded(lm);
 }
 
@@ -831,6 +894,8 @@ TEST(CUTMaxTransformReader, ALookAtCameraOfASkeletonLooksAtItsTargetInTheWalk)
 			target = &bones[i];
 	}
 	ASSERT_TRUE(camera && target);
+	ASSERT_GE(camera->FatherId, 0);
+	ASSERT_LT((size_t)camera->FatherId, bones.size());
 	ASSERT_EQ(bones[camera->FatherId].Name, "Bip01 Head");
 	EXPECT_TRUE(camera->Gaps.empty()) << MAXSCENE::transformGapText(camera->Gaps.front());
 	MAXSCENE::SLocalPRS prs;
@@ -854,6 +919,224 @@ TEST(CUTMaxTransformReader, ALookAtCameraOfASkeletonLooksAtItsTargetInTheWalk)
 	expectLooksAt(tm, targetTM, prs.Roll, "Camera01");
 	freeLoaded(lm);
 }
+
+namespace {
+
+/// The rows of a world matrix of the walk: X, Y, Z, the position
+MAXMATH::Matrix3M rowsOf(const NLMISC::CMatrix &w)
+{
+	MAXMATH::Matrix3M tm;
+	const NLMISC::CVector axes[4] = { w.getI(), w.getJ(), w.getK(), w.getPos() };
+	for (int i = 0; i < 4; ++i)
+	{
+		tm.m[i][0] = axes[i].x;
+		tm.m[i][1] = axes[i].y;
+		tm.m[i][2] = axes[i].z;
+	}
+	return tm;
+}
+
+} // namespace
+
+// The camera under Bip01 Head of a first-person animation file given, in the loaded scene only, a target the skeleton walk reaches
+// after it: a bone of the biped, which the biped reconstruction places (no position of its own does), and a node that is no part of
+// the biped and whose father is walked after the camera too. The walk does not turn the camera then, and its gap says why and what to
+// do, for the target it names. Before, the target bone was placed at its father's origin with a gap saying its controller was not
+// read, and a target neither walked nor with a walked father gave the rotation gap without a reason
+TEST(CUTMaxTransformReader, ALookAtTargetTheWalkReachesAfterTheNodeIsSaidWithWhy)
+{
+	std::string file, skip;
+	if (!graphicsFile("stuff/fyros/agents/actors/female/animation/anims/fy_hof_first_peche_loop.max", file, skip))
+		GTEST_SKIP() << skip;
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(file, lm)) << file;
+	std::vector<PMAX_RIG::Bone> bones;
+	ASSERT_TRUE(PMAX_RIG::walkSkeleton(*lm.Scene, *lm.Cd, bones));
+	PMAX_RIG::clearRigState();
+	size_t camera = bones.size();
+	for (size_t i = 0; i < bones.size(); ++i)
+		if (bones[i].Name == "Camera01")
+			camera = i;
+	ASSERT_LT(camera, bones.size());
+	INode *cameraNode = bones[camera].Node;
+	CControlLookAt *lookAt = dynamic_cast<CControlLookAt *>(cameraNode->getReference(0));
+	ASSERT_TRUE(lookAt);
+	// the targets: a bone of the biped, and a node of no part of it whose father is a bone, both walked after the camera
+	INode *bone = nullptr, *later = nullptr;
+	for (size_t i = camera + 1; i < bones.size(); ++i)
+	{
+		INode *n = bones[i].Node;
+		if (!bone && PMAX_RIG::isBipedBoneNode(n))
+			bone = n;
+		if (!later && !PMAX_RIG::isBipedBoneNode(n) && !PMAX_RIG::isBipedComNode(n) && bones[i].FatherId > (sint32)camera)
+			later = n;
+	}
+	ASSERT_TRUE(bone) << "no bone of the biped is walked after the camera";
+	ASSERT_TRUE(later) << "no node of no part of the biped, under a node walked after the camera, is walked after it";
+	const struct
+	{
+		INode *Target;
+		MAXSCENE::STransformGap::TKind Kind;
+		const char *Why;
+	} cases[] = { { bone, MAXSCENE::STransformGap::LookAtTargetBiped, "is a part of the biped that the skeleton walk places after this node" },
+		{ later, MAXSCENE::STransformGap::LookAtTargetLater, "nor its father is placed when the skeleton walk reads this node" } };
+	for (size_t c = 0; c < 2; ++c)
+	{
+		const std::string target = SCENELIB::nodeName(*cases[c].Target);
+		SCOPED_TRACE(target);
+		lookAt->setReference(0, cases[c].Target);
+		std::vector<PMAX_RIG::Bone> walked;
+		ASSERT_TRUE(PMAX_RIG::walkSkeleton(*lm.Scene, *lm.Cd, walked));
+		PMAX_RIG::clearRigState();
+		ASSERT_LT(camera, walked.size());
+		ASSERT_EQ(walked[camera].Node, cameraNode);
+		ASSERT_EQ(walked[camera].Gaps.size(), 1u) << MAXSCENE::transformGapText(walked[camera].Gaps.front());
+		const MAXSCENE::STransformGap &gap = walked[camera].Gaps[0];
+		EXPECT_EQ(gap.Kind, cases[c].Kind) << MAXSCENE::transformGapText(gap);
+		EXPECT_EQ(gap.Target, target);
+		const std::string text = MAXSCENE::transformGapText(gap);
+		EXPECT_NE(text.find("node 'Camera01': "), std::string::npos) << text;
+		EXPECT_NE(text.find(cases[c].Why), std::string::npos) << text;
+		EXPECT_NE(text.find("no rotation used. "), std::string::npos) << "the remedy: " << text;
+		// unturned: the rotation of its father
+		const NLMISC::CMatrix &w = walked[camera].WorldTM, &father = walked[walked[camera].FatherId].WorldTM;
+		EXPECT_LT((w.getI() - father.getI()).norm(), 1.0e-5f);
+		EXPECT_LT((w.getK() - father.getK()).norm(), 1.0e-5f);
+	}
+	freeLoaded(lm);
+}
+
+// The camera of a first-person animation file that hangs on the COM with a Look At controller, its target under the COM too
+// (the child of a COM the walk reads apart: its stored rotation in the world's frame, which the rotation toward the target is
+// not): in the walk it looks at the place the walk gives its target, with the roll of its stored value, and the walk says no
+// gap for it
+TEST(CUTMaxTransformReader, ALookAtCameraOnTheComLooksAtItsTargetInTheWalk)
+{
+	std::string file, skip;
+	if (!graphicsFile("stuff/fyros/agents/actors/male/animation/anims/fy_hom_first_pioche_ramasse.max", file, skip))
+		GTEST_SKIP() << skip;
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(file, lm)) << file;
+	std::vector<PMAX_RIG::Bone> bones;
+	ASSERT_TRUE(PMAX_RIG::walkSkeleton(*lm.Scene, *lm.Cd, bones));
+	const PMAX_RIG::Bone *camera = nullptr, *target = nullptr;
+	for (size_t i = 0; i < bones.size(); ++i)
+	{
+		if (bones[i].Name == "Camera01")
+			camera = &bones[i];
+		else if (bones[i].Name == "Camera01.Target")
+			target = &bones[i];
+	}
+	ASSERT_TRUE(camera && target);
+	ASSERT_GE(camera->FatherId, 0);
+	ASSERT_LT((size_t)camera->FatherId, bones.size());
+	ASSERT_TRUE(PMAX_RIG::isBipedComNode(bones[camera->FatherId].Node)) << bones[camera->FatherId].Name;
+	EXPECT_TRUE(camera->Gaps.empty()) << MAXSCENE::transformGapText(camera->Gaps.front());
+	MAXSCENE::SLocalPRS prs;
+	std::vector<MAXSCENE::STransformGap> gaps;
+	MAXSCENE::localPRS(camera->Node, MAXSCENE::KeyValueStored, prs, gaps);
+	ASSERT_TRUE(prs.LookAtRead);
+	MAXMATH::Matrix3M targetTM = MAXMATH::Matrix3M::identity();
+	targetTM.m[3][0] = target->WorldTM.getPos().x;
+	targetTM.m[3][1] = target->WorldTM.getPos().y;
+	targetTM.m[3][2] = target->WorldTM.getPos().z;
+	expectLooksAt(rowsOf(camera->WorldTM), targetTM, prs.Roll, "Camera01");
+	PMAX_RIG::clearRigState();
+	freeLoaded(lm);
+}
+
+#ifdef PMB_GLTF_CONVERTER
+namespace {
+
+/// The world matrix of a node of a glTF of the converter: the translation, rotation and scale of the node and of each node
+/// above it, composed from the top as a viewer composes them
+bool gltfNodeWorld(const NLGLTF::CJsonValue &doc, const std::string &name, NLMISC::CMatrix &world)
+{
+	const NLGLTF::CJsonValue *nodes = doc.get("nodes");
+	if (!nodes || !nodes->isArray())
+		return false;
+	std::vector<sint> parent(nodes->size(), -1);
+	sint found = -1;
+	for (size_t i = 0; i < nodes->size(); ++i)
+	{
+		const NLGLTF::CJsonValue *children = nodes->at(i)->get("children");
+		for (size_t c = 0; children && c < children->size(); ++c)
+			if ((size_t)children->at(c)->asInt() < parent.size())
+				parent[(size_t)children->at(c)->asInt()] = (sint)i;
+		if (nodes->at(i)->getString("name", std::string()) == name)
+			found = (sint)i;
+	}
+	if (found < 0)
+		return false;
+	world.identity();
+	for (sint at = found; at >= 0; at = parent[at])
+	{
+		const NLGLTF::CJsonValue *n = nodes->at((size_t)at);
+		const NLGLTF::CJsonValue *t = n->get("translation"), *r = n->get("rotation"), *s = n->get("scale");
+		const NLMISC::CVector pos = t ? NLMISC::CVector(t->at(0)->asFloat(), t->at(1)->asFloat(), t->at(2)->asFloat()) : NLMISC::CVector::Null;
+		const NLMISC::CQuat rot = r ? NLMISC::CQuat(r->at(0)->asFloat(), r->at(1)->asFloat(), r->at(2)->asFloat(), r->at(3)->asFloat()) : NLMISC::CQuat::Identity;
+		const NLMISC::CVector scale = s ? NLMISC::CVector(s->at(0)->asFloat(), s->at(1)->asFloat(), s->at(2)->asFloat()) : NLMISC::CVector(1, 1, 1);
+		world = PMAX_RIG::makeLocalTM(pos, rot, scale) * world;
+	}
+	return true;
+}
+
+} // namespace
+
+// The Look At camera of a first-person animation file, under Bip01 Head or on the COM: in the converter's glTF the chain of its node
+// composed is the bone of the skeleton walk (the skeleton the file's .skel and the glTF's embedded skeleton hold), so its -Z axis
+// looks at its target and its X axis is level as the walk turns it. Before, the converter measured the camera under the head against
+// the head as the identity (getNodeTM places no part of a biped), and the camera came out rolled 90 degrees about its look axis; the
+// camera on the COM kept its unturned transform with a warning
+TEST(CUTMaxTransformReader, TheGltfOfALookAtCameraOnABipedIsTheBoneOfTheWalk)
+{
+	const char *const files[] = { "stuff/fyros/agents/actors/female/animation/anims/fy_hof_first_peche_loop.max",
+		"stuff/fyros/agents/actors/male/animation/anims/fy_hom_first_pioche_ramasse.max" };
+	NLUTPIPELINE::CScratchDir scratch("transform_reader_gltf_lookat");
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f)
+	{
+		SCOPED_TRACE(files[f]);
+		std::string file, skip;
+		if (!graphicsFile(files[f], file, skip))
+			GTEST_SKIP() << skip;
+		const std::string dir = scratch.dir() + NLMISC::toString("f%u/", (uint)f);
+		NLMISC::CFile::createDirectoryTree(dir);
+		const char *graphics = getenv("NEL_GRAPHICS_DIR");
+		std::string output;
+		ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_GLTF_CONVERTER, "--db \"" + std::string(graphics) + "\" \"" + file + "\" \"" + dir + "\"", output)) << output;
+		EXPECT_EQ(std::string::npos, output.find("node 'Camera01'")) << output;
+		NLMISC::CIFile in;
+		const std::string gltf = dir + NLMISC::CFile::getFilenameWithoutExtension(file) + ".gltf";
+		ASSERT_TRUE(in.open(gltf)) << gltf;
+		std::string text;
+		text.resize(in.getFileSize());
+		in.serialBuffer((uint8 *)&text[0], (uint)text.size());
+		NLGLTF::CJsonValue doc;
+		std::string error;
+		ASSERT_TRUE(doc.parse(text, &error)) << error;
+
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(PMAXLOAD::loadMaxFile(file, lm)) << file;
+		std::vector<PMAX_RIG::Bone> bones;
+		ASSERT_TRUE(PMAX_RIG::walkSkeleton(*lm.Scene, *lm.Cd, bones));
+		const PMAX_RIG::Bone *camera = nullptr;
+		for (size_t i = 0; i < bones.size(); ++i)
+			if (bones[i].Name == "Camera01")
+				camera = &bones[i];
+		ASSERT_TRUE(camera);
+		NLMISC::CMatrix world;
+		ASSERT_TRUE(gltfNodeWorld(doc, "Camera01", world));
+		const NLMISC::CVector walked[4] = { camera->WorldTM.getI(), camera->WorldTM.getJ(), camera->WorldTM.getK(), camera->WorldTM.getPos() };
+		const NLMISC::CVector composed[4] = { world.getI(), world.getJ(), world.getK(), world.getPos() };
+		const char *const what[4] = { "X axis", "Y axis", "Z axis", "position" };
+		for (int a = 0; a < 4; ++a)
+			EXPECT_LT((walked[a] - composed[a]).norm(), 1.0e-4f) << what[a] << ": the walk (" << walked[a].x << ", " << walked[a].y << ", " << walked[a].z
+			                                                     << "), the glTF (" << composed[a].x << ", " << composed[a].y << ", " << composed[a].z << ")";
+		PMAX_RIG::clearRigState();
+		freeLoaded(lm);
+	}
+}
+#endif
 
 #ifdef PMB_ANIM_EXPORTER
 // The animation tool says of the Euler XYZ rotation of anim_euler what it always said (the plugin samples it, the tool

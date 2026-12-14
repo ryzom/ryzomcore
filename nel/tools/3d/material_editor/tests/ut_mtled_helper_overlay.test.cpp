@@ -72,7 +72,7 @@ SViewHelper pointLight(quint32 viewNode, const NLMISC::CVector &position)
 TEST(CUTMtledHelperOverlay, theWordsOfTheViewFilter)
 {
 	EXPECT_EQ(std::string("everything"), showMaskText(ShowEverything));
-	EXPECT_EQ(std::string("exported,zones"), showMaskText(ShowExportedOnly)) << "what the game draws: the shapes and the landscape";
+	EXPECT_EQ(std::string("exported,particles,zones"), showMaskText(ShowExportedOnly)) << "what the game draws: the shapes, the particle systems and the landscape";
 	EXPECT_EQ(std::string("none"), showMaskText(0));
 	EXPECT_EQ(std::string("exported,lights,pacs"), showMaskText(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPacs)));
 	EXPECT_STREQ("exported", showPresetName(ShowExportedOnly));
@@ -96,17 +96,26 @@ TEST(CUTMtledHelperOverlay, theWordsOfTheViewFilter)
 	// the text of the settings by the version of its boxes: "portals" of the first filter was the portals and the clusters
 	mask = 123;
 	EXPECT_TRUE(showMaskFromSettings("exported,portals", 1, mask, unknown));
-	EXPECT_EQ(showBit(ShowExported) | showBit(ShowPortals) | showBit(ShowClusters) | showBit(ShowZones), mask);
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowPortals) | showBit(ShowClusters) | showBit(ShowZones) | showBit(ShowParticles), mask);
 	EXPECT_TRUE(showMaskFromSettings("exported,portals", ShowTextVersion, mask, unknown));
 	EXPECT_EQ(showBit(ShowExported) | showBit(ShowPortals), mask);
 	EXPECT_TRUE(showMaskFromSettings("exported,clusters", ShowTextVersion, mask, unknown));
 	EXPECT_EQ(showBit(ShowExported) | showBit(ShowClusters), mask);
 	EXPECT_TRUE(showMaskFromSettings("exported", 1, mask, unknown));
 	EXPECT_EQ(ShowExportedOnly, mask);
-	// before version 3 the box of the exported shapes showed the landscape zones too
+	// before version 3 the box of the exported shapes showed the landscape zones too; before version 4 no box drew the particle
+	// systems, which the game draws with its shapes
 	EXPECT_TRUE(showMaskFromSettings("exported,lights", 2, mask, unknown));
-	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowZones), mask);
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowZones) | showBit(ShowParticles), mask);
 	EXPECT_TRUE(showMaskFromSettings("lights", 2, mask, unknown));
+	EXPECT_EQ(showBit(ShowLights), mask);
+	EXPECT_TRUE(showMaskFromSettings("exported,zones", 3, mask, unknown));
+	EXPECT_EQ(ShowExportedOnly, mask) << "the default of version 3 is the default of version 4";
+	EXPECT_TRUE(showMaskFromSettings("exported,lights", 3, mask, unknown));
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowParticles), mask);
+	EXPECT_TRUE(showMaskFromSettings("lights,particles", 3, mask, unknown));
+	EXPECT_EQ(showBit(ShowLights) | showBit(ShowParticles), mask);
+	EXPECT_TRUE(showMaskFromSettings("lights", 3, mask, unknown));
 	EXPECT_EQ(showBit(ShowLights), mask);
 	EXPECT_TRUE(showMaskFromSettings("exported", ShowTextVersion, mask, unknown));
 	EXPECT_EQ(showBit(ShowExported), mask) << "a text of this version is read word for word";

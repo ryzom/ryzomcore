@@ -44,6 +44,7 @@
 #include <string>
 #include <vector>
 
+class CDependencyWatcher;
 class CEditorSettings;
 class CLightmapPreview;
 class CZoneLightPreview;
@@ -164,6 +165,8 @@ public:
 	/// The node tree of the shown model; null without one.
 	IEditorScene *activeScene() const { return m_Active ? m_Active->scene() : nullptr; }
 	CSceneBinding *scene() const { return m_Scene; }
+	/// The watch of the files the view reads besides the model (ui/dependency_watcher.h).
+	CDependencyWatcher *dependencies() const { return m_Dependencies; }
 	/// The lightmap preview of the view (the Lightmaps switch of the lighting).
 	CLightmapPreview *lightmaps() const { return m_Lightmaps; }
 	/// The panoply colors of the view (the Panoply drop-down of the toolbar), kept by the settings.
@@ -376,6 +379,19 @@ private:
 	QTimer *m_PanoplyTimer;
 	CZoneLightPreview *m_ZoneLighting;
 	QPointer<IEditorDocument> m_Active;
+	/// The files the view reads besides the model, watched on disk (IEditorDocument::viewDependencies), the watch taken again
+	/// once per turn of the event loop after what the view reads changed; and what each file is to the model.
+	CDependencyWatcher *m_Dependencies;
+	QTimer *m_DependencyTimer;
+	QMap<QString, QStringList> m_DependencyUses;
+	/// The files that went from disk, watched until they come back (the path rules find no file of a texture that is gone, so
+	/// that it is no longer among the files the view reads), for the model they were read for.
+	QMap<QString, QStringList> m_VanishedDependencies;
+	QPointer<IEditorDocument> m_DependencyDocument;
+	void updateDependencies();
+	/// Files the view reads changed on disk: the model, the view, the panels and the Messages tab take them again, and the log
+	/// and the status bar say it.
+	void onDependenciesChanged(const QStringList &changed, const QStringList &vanished);
 
 	QString m_ScenePath;
 	TSceneState m_SceneState = SceneNone;

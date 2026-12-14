@@ -2062,6 +2062,20 @@ void CViewportCore::setTestObjectVisible(bool visible)
 	}
 }
 
+void CViewportCore::reloadTexture(NL3D::ITexture &texture)
+{
+	if (!m_Driver)
+		return;
+	// a texture set up again with its touch and the request to make the shared texture again: the driver reads it from its file
+	// into the texture every texture of its share name uses (without the request a texture of a share name the driver has is
+	// only bound to it)
+	m_Driver->activate();
+	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
+	texture.touch();
+	bool uploaded = false;
+	driver->setupTextureEx(texture, true, uploaded, true);
+}
+
 void CViewportCore::selectTextureSet(uint index)
 {
 	m_TextureSet = index;

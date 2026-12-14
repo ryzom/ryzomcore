@@ -58,6 +58,7 @@
 
 #include "../../../nel_gltf/gltf_json_patch.h"
 #include "../../../nel_gltf/json_value.h"
+#include "../../../nel_material/material_build.h"
 #include "../../../nel_material/material_logic.h"
 #include "../../../../nel_unit_test/ut_glb_pack.h"
 
@@ -765,6 +766,78 @@ TEST_F(CUTMtledDocGlb, ANameThatDoesNotFitTheBytesIsSaidAndTheSaveKeepsTheKind)
 		done += edited ? 1 : 0;
 	}
 	EXPECT_EQ(1u, done) << "no file of the sample has a material and a node to edit";
+}
+
+// What the export of a glTF of the .max converter makes of keys on the placement of a map, as its backend says it in the note of
+// the rows of the placement: with the texture matrix exported, its value at frame 0, and the default animation the glTF holds as the
+// conversion built it, which the keys shown do not build again; without it, the value at frame 0 in the texture coordinates the
+// conversion baked (layout 4 on), the texture still; the remedy in the .max file, saved as glTF again; never the reading of a .max
+// file (the switches of the nodes of this file). (No file of the sample holds keys on a placement: the keys are put on a copy of
+// the parameters of one of its materials.)
+TEST_F(CUTMtledDocGlb, TheKeysOfAPlacementOfAConverterFileAreSaidForItsRoute)
+{
+	const std::vector<std::string> samples = converterSamples(3000000);
+	if (samples.empty())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR is not set (the glTF files of the .max converter)";
+	CSession session;
+	CDocument *doc = nullptr;
+	TNodeId material = NoNode;
+	uint slot = 0;
+	for (size_t f = 0; f < samples.size() && f < 60 && material == NoNode; ++f)
+	{
+		const std::string gltf = copyConverterFile(samples[f], m_Project.graphics() + "/" + NLMISC::toString("keys%u", (uint)f));
+		if (doc)
+			session.close(doc);
+		doc = open(session, gltf);
+		ASSERT_TRUE(doc) << gltf;
+		for (TNodeId id : doc->nodeIds())
+		{
+			const CMaterialNode *n = doc->node(id);
+			if (!n || n->kind() != NodeNel || n->params().Kind != MaterialNel)
+				continue;
+			for (uint s = 0; s < NumTextureSlots && material == NoNode; ++s)
+			{
+				if (!placementFate(n->params(), s).Used)
+					continue;
+				material = id;
+				slot = s;
+			}
+			if (material != NoNode)
+				break;
+		}
+	}
+	ASSERT_NE(NoNode, material) << "no NeL Material of the sample has a texture with texture coordinates";
+	CMaterialParams params = doc->node(material)->params();
+	CParamTrack track;
+	track.Keys.push_back(CTrackKey(0, 0.f));
+	track.Keys.push_back(CTrackKey(9600, 0.5f));
+	params.Slots[slot].Tracks[TexMatUOffset] = track;
+	const auto note = [&](const CMaterialParams &p) {
+		return placementNote(p, slot, [&](const CMaterialParams &q, bool turn) { return doc->backend()->placementAnimationNote(*doc, material, q, turn); });
+	};
+	params.bExportTextureMatrix = true;
+	const std::string matrix = note(params);
+	EXPECT_NE(std::string::npos, matrix.find("Animated in the file: U offset")) << matrix;
+	EXPECT_NE(std::string::npos, matrix.find("The texture matrix of the material starts at the value at frame 0. The animation that moves it is the default "
+	                                         "animation this glTF holds"))
+	    << matrix;
+	EXPECT_NE(std::string::npos, matrix.find("the keys shown here do not build it again")) << matrix;
+	EXPECT_NE(std::string::npos, matrix.find("change the keys in the .max file and save that as glTF again")) << matrix;
+	EXPECT_EQ(std::string::npos, matrix.find("in the Animation rollout of the Node page")) << "the reading of a .max file: " << matrix;
+	params.bExportTextureMatrix = false;
+	const std::string baked = note(params);
+	EXPECT_NE(std::string::npos, baked.find("put the value at frame 0 into the texture coordinates of the mesh when this glTF was saved from its .max file"))
+	    << baked;
+	EXPECT_NE(std::string::npos, baked.find("turn on Export texture matrix in the .max file")) << baked;
+	EXPECT_EQ(std::string::npos, baked.find("the export puts the value at frame 0 into the texture coordinates")) << "the reading of a .max file: " << baked;
+	const std::string turn = doc->backend()->placementAnimationNote(*doc, material, params, true);
+	EXPECT_NE(std::string::npos, turn.find("went into the texture coordinates of the mesh when this glTF was saved")) << turn;
+	// the document gives the note of the material as it is, by the same sentences
+	EXPECT_EQ(placementNote(doc->node(material)->params(), slot, [&](const CMaterialParams &q, bool t) {
+		return doc->backend()->placementAnimationNote(*doc, material, q, t);
+	}),
+	    doc->placementNote(material, slot));
+	session.close(doc);
 }
 
 #endif // NL_MTLED_WITH_ASSIMP

@@ -59,6 +59,7 @@
 #include "landscape.h"
 #include "max_writer.h"
 #include "param_diff.h"
+#include "path_text.h"
 
 #include "../../pipeline_max/max_document.h"
 #include "../../pipeline_max/stored_text.h"
@@ -559,6 +560,51 @@ const uint32 s_UnresolvedXRef = 0x92aab38c;
 
 } // namespace
 
+void CMaxBackend::CTransformGapMessages::transformGap(const MAXSCENE::STransformGap &gap)
+{
+	const std::string what = MAXSCENE::transformGapWhat(gap);
+	if (!m_Said.insert(gap.Node + "\t" + what).second)
+		return;
+	QString remedy;
+	switch (gap.Kind)
+	{
+	case MAXSCENE::STransformGap::LookAtTarget:
+		remedy = "In 3ds Max, give its Look At controller a target node, or give the node a Position/Rotation/Scale controller.";
+		break;
+	case MAXSCENE::STransformGap::LookAtSettings:
+		remedy = "In 3ds Max, set the axis of its Look At controller to Z, not flipped (the -Z axis toward the target), as every Look At of the "
+		         "graphics folders is set.";
+		break;
+	case MAXSCENE::STransformGap::LookAtCycle:
+		remedy = "In 3ds Max, link the target so that its place does not follow the node.";
+		break;
+	case MAXSCENE::STransformGap::LookAtDirection:
+		remedy = "In 3ds Max, move the target away from the node.";
+		break;
+	case MAXSCENE::STransformGap::LookAtRoll:
+		remedy = "In 3ds Max, give the roll of its Look At controller a Bezier Float or Linear Float controller.";
+		break;
+	case MAXSCENE::STransformGap::Transform:
+	case MAXSCENE::STransformGap::Position:
+	case MAXSCENE::STransformGap::Rotation:
+	case MAXSCENE::STransformGap::Scale:
+	case MAXSCENE::STransformGap::Component:
+	case MAXSCENE::STransformGap::EulerOrder:
+		remedy = "In 3ds Max, give it a Position/Rotation/Scale controller of key controllers, Position XYZ, Euler XYZ or Scale XYZ.";
+		break;
+	default:
+		// (the texts of the gaps of a walk hold their remedy; getNodeTM gives none of them)
+		break;
+	}
+	SProblem problem(SeverityWarning, ProblemLoad,
+	    QString("The node '%1' is placed without part of its transform: %2. The view places it so, as the exports that place nodes by this "
+	            "matrix (instance groups, PACS primitives, lights) do.")
+	        .arg(fromUtf8(gap.Node), fromUtf8(what)),
+	    remedy);
+	problem.Node = fromUtf8(gap.Node);
+	Problems.push_back(problem);
+}
+
 void CMaxBackend::readSceneData()
 {
 	readFileLights();
@@ -606,6 +652,7 @@ void CMaxBackend::readFileLights()
 			nodeByHandle[handle] = SCENELIB::nodeName(*node);
 	}
 	SCENELIB::SNodeTMCache tmCache;
+	tmCache.Sink = &m_TransformGaps;
 	// the nodes of the scene by their objects (readSceneNodes)
 	std::map<const INode *, TSceneNodeId> idOf;
 	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
@@ -659,6 +706,7 @@ void CMaxBackend::readPacsPrimitives()
 	if (!m_Scene.Scene)
 		return;
 	SCENELIB::SNodeTMCache tmCache;
+	tmCache.Sink = &m_TransformGaps;
 	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
 	{
 		INode *node = m_SceneNodeObjects[i];
@@ -859,12 +907,13 @@ struct SPacsExport
 	INode *StopsOn = nullptr;
 };
 
-SPacsExport pacsExportOf(PIPELINE::MAX::CSceneClassContainer *container)
+SPacsExport pacsExportOf(PIPELINE::MAX::CSceneClassContainer *container, MAXSCENE::ITransformGapSink *gaps)
 {
 	SPacsExport pacs;
 	std::vector<INode *> nodes;
 	MAXSCENE::pacsPrimitiveNodes(container, nodes);
 	SCENELIB::SNodeTMCache tmCache;
+	tmCache.Sink = gaps;
 	for (INode *node : nodes)
 	{
 		pacs.Taken.insert(node);
@@ -922,23 +971,33 @@ QString pacsProblemOf(INode &node, const SPacsExport &pacs, QString &words)
 }
 
 /// Whether MAXSCENE::getNodeTM evaluates the place of a node: every transform controller from the node up to the root of
-/// the scene is a Position/Rotation/Scale or a Look At controller. False with the name of the node whose controller is
+/// the scene is a Position/Rotation/Scale or a Look At controller, and so is every one from the target of each Look At node on
+/// the way up to the root (the node turns toward the place of its target). False with the name of the node whose controller is
 /// another (a part of a biped, whose place is the skeleton walk's to read)
 bool nodePlaceRead(INode &node, std::string &at)
 {
 	std::set<INode *> seen;
-	for (INode *n = &node; n && seen.insert(n).second;)
+	std::vector<INode *> chains(1, &node);
+	while (!chains.empty())
 	{
-		PIPELINE::MAX::BUILTIN::CNodeImpl *impl = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(n);
-		if (!impl)
-			break;
-		PIPELINE::MAX::BUILTIN::CReferenceMaker *tm = dynamic_cast<PIPELINE::MAX::BUILTIN::CReferenceMaker *>(impl->getReference(0));
-		if (!dynamic_cast<PIPELINE::MAX::BUILTIN::CControlPRS *>(tm) && !dynamic_cast<PIPELINE::MAX::BUILTIN::CControlLookAt *>(tm))
+		INode *n = chains.back();
+		chains.pop_back();
+		for (; n && seen.insert(n).second;)
 		{
-			at = SCENELIB::nodeName(*n);
-			return false;
+			PIPELINE::MAX::BUILTIN::CNodeImpl *impl = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(n);
+			if (!impl)
+				break;
+			PIPELINE::MAX::BUILTIN::CReferenceMaker *tm = dynamic_cast<PIPELINE::MAX::BUILTIN::CReferenceMaker *>(impl->getReference(0));
+			PIPELINE::MAX::BUILTIN::CControlLookAt *lookAt = dynamic_cast<PIPELINE::MAX::BUILTIN::CControlLookAt *>(tm);
+			if (!dynamic_cast<PIPELINE::MAX::BUILTIN::CControlPRS *>(tm) && !lookAt)
+			{
+				at = SCENELIB::nodeName(*n);
+				return false;
+			}
+			if (lookAt)
+				chains.push_back(dynamic_cast<INode *>(lookAt->targetNode()));
+			n = impl->parent();
 		}
-		n = impl->parent();
 	}
 	return true;
 }
@@ -1586,6 +1645,13 @@ bool CMaxBackend::buildsShape(INode &node, const MAXSHAPE::SSceneNodes &nodes) c
 
 void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 {
+	std::vector<NLSCENEPROPS::SNodeNameReference> all;
+	nodeNameReferences(all);
+	describeSceneNodes(out, all);
+}
+
+void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out, const std::vector<NLSCENEPROPS::SNodeNameReference> &all)
+{
 	using PIPELINE::MAX::BUILTIN::CNodeImpl;
 	out.clear();
 	PIPELINE::MAX::CSceneClassContainer *container = m_Scene.Scene->container();
@@ -1611,7 +1677,7 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 	std::map<const INode *, std::vector<const INode *>> lodListers;
 	lodRelations(nodes, lodOf, lodListers);
 	// what the PACS primitive export does with the primitives of the file
-	const SPacsExport pacs = pacsExportOf(container);
+	const SPacsExport pacs = pacsExportOf(container, &m_TransformGaps);
 	// the bone of the skeleton the skeleton export writes, of each node that is one (readSkeleton)
 	std::vector<sint32> boneOf(m_SceneNodeObjects.size(), -1);
 	for (size_t b = 0; b < m_SkeletonBones.size(); ++b)
@@ -1622,7 +1688,7 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 	std::vector<uint32> refMarkers(m_SceneNodeObjects.size(), 0), refProblems(m_SceneNodeObjects.size(), 0);
 	{
 		std::vector<NLSCENEPROPS::SNodeNameReference> refs;
-		boneScaleAndPivotReferences(refs);
+		boneScaleAndPivotReferences(all, refs);
 		for (const NLSCENEPROPS::SNodeNameReference &ref : refs)
 		{
 			const uint32 kind = ref.Prop == NLSCENEPROPS::BoneScaleNameExt ? (uint32)SceneHelperBoneScale : (uint32)SceneHelperPivot;
@@ -1640,7 +1706,7 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 	}
 	// a LOD list with a name that names no node or several: the problem mark of LOD Nodes, at the end of the row of the multi-LOD
 	// shape of its node, else (its node gives none) at its node
-	const std::vector<uint32> unresolvedLods = unresolvedLodNames();
+	const std::vector<uint32> unresolvedLods = unresolvedLodNames(all);
 
 	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
 	{
@@ -1826,12 +1892,26 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 			if (s.Kind == SceneNodeParticles)
 			{
 				s.Export |= ExportParticles;
-				if (m_InstanceProblems[i] & SceneHelperParticles)
+				if (m_ParticleFiles[i].empty())
+				{
 					what << "a particle system that names no .ps file (the instance group export names its instance after the node)";
-				else if (!m_ParticleFiles[i].empty())
-					what << QString("a particle system of '%1'").arg(fromUtf8(m_ParticleFiles[i]));
+				}
 				else
-					what << "a particle system";
+				{
+					// what an instance group writes of it, the shape the game finds by its name, and the file the view shows
+					const SParticleFileLookup &found = particleLookup(m_ParticleFiles[i]);
+					QString words = QString("a particle system of '%1', which an instance group places as an instance of the shape '%2'")
+					                    .arg(fromUtf8(m_ParticleFiles[i]), fromUtf8(MAXSCENE::instanceShapeName(*node)));
+					if (found.File.isEmpty())
+						words += QString(": that file is %1").arg(found.Problem);
+					else if (!found.Problem.isEmpty())
+						words += QString(": that file is '%1', %2").arg(pathInText(found.File), found.Problem);
+					else
+						words += QString(": the view shows '%1'%2")
+						             .arg(pathInText(found.File),
+						                 found.Others.isEmpty() ? QString() : QString(" (the first of %1 files of that name in the particle folders)").arg(found.Others.size() + 1));
+					what << words;
+				}
 			}
 			if (object && (object->classDesc()->classId() == PMAX_EXPORT_IDS::CLASSID_PACS_BOX || object->classDesc()->classId() == PMAX_EXPORT_IDS::CLASSID_PACS_CYL))
 			{
@@ -1919,6 +1999,14 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 
 void CMaxBackend::readSceneHelpers()
 {
+	std::vector<NLSCENEPROPS::SNodeNameReference> all;
+	nodeNameReferences(all);
+	readSceneHelpers(all);
+}
+
+void CMaxBackend::readSceneHelpers(const std::vector<NLSCENEPROPS::SNodeNameReference> &all)
+{
+	++m_SceneHelperReads;
 	// the markers of the nodes that are one by what their object is, each at the place of its node (where the skeleton walk
 	// places a bone, else where MAXSCENE::getNodeTM places it, the matrix the instance group, PACS primitive and zone
 	// exports place their nodes by, else where the walk of its own tree does); a node none of these places has none
@@ -1927,6 +2015,7 @@ void CMaxBackend::readSceneHelpers()
 	if (!m_Scene.Scene)
 		return;
 	SCENELIB::SNodeTMCache tmCache;
+	tmCache.Sink = &m_TransformGaps;
 	std::vector<sint32> boneOf(m_SceneNodeObjects.size(), -1);
 	for (size_t b = 0; b < m_SkeletonBones.size(); ++b)
 		if (m_SkeletonBones[b].Node != NoSceneNode && m_SkeletonBones[b].Node <= boneOf.size())
@@ -2005,7 +2094,7 @@ void CMaxBackend::readSceneHelpers()
 	// is the problem mark at the node that holds it
 	{
 		std::vector<NLSCENEPROPS::SNodeNameReference> refs;
-		boneScaleAndPivotReferences(refs);
+		boneScaleAndPivotReferences(all, refs);
 		std::map<std::pair<size_t, uint32>, size_t> markerOf;
 		for (const NLSCENEPROPS::SNodeNameReference &ref : refs)
 		{
@@ -2040,7 +2129,7 @@ void CMaxBackend::readSceneHelpers()
 	// a LOD list with names that name no node or several: a problem mark for each such name, which the view puts at the end of the
 	// row of the multi-LOD shape of the node, and at the place of the node where it gives none (describeSceneNodes counts them so)
 	{
-		const std::vector<uint32> unresolved = unresolvedLodNames();
+		const std::vector<uint32> unresolved = unresolvedLodNames(all);
 		for (size_t i = 0; i < unresolved.size() && i < m_NodeBuilds.size(); ++i)
 		{
 			const bool row = m_NodeBuilds[i].Built && m_NodeBuilds[i].MultiLod;
@@ -2147,6 +2236,27 @@ void CMaxBackend::readSkeleton()
 	PMAX_RIG::clearRigState();
 }
 
+std::vector<SProblem> CMaxBackend::skeletonMessages(const std::vector<SSceneNode> &nodes) const
+{
+	std::vector<SProblem> messages;
+	if (m_SkeletonRoot)
+		return messages;
+	uint parts = 0;
+	for (const SSceneNode &node : nodes)
+		parts += (node.Export & ExportSkeleton) ? 1 : 0;
+	if (parts && m_SkeletonSeveral.isEmpty())
+		messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+		    QString("%1 nodes are named as parts of a skeleton, but the file has no node named Bip01: the skeleton export writes nothing of this file.").arg(parts),
+		    QString("In 3ds Max, name the root of the skeleton Bip01.")));
+	else if (parts)
+		messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+		    QString("%1 nodes are named as parts of a skeleton, but several nodes of the file are named Bip01: the skeleton export writes nothing of "
+		            "this file.")
+		        .arg(parts),
+		    m_SkeletonSeveral));
+	return messages;
+}
+
 void CMaxBackend::readInstances()
 {
 	// the nodes the instance group export writes as instances of a shape that is not their own (a Dummy, or a node whose
@@ -2169,9 +2279,78 @@ void CMaxBackend::readInstances()
 		if (MAXSCENE::isParticleSystemObject(object))
 		{
 			m_InstanceMarks[i] |= SceneHelperParticles;
-			// (the instance group export names the instance of a particle system without a file after its node)
+			// (the instance group export names the instance of a particle system without a file after its node; the view draws
+			// none of a system whose file is not in the particle folders or does not read either)
 			if (!MAXSCENE::particleSystemFile(object, m_ParticleFiles[i]) || m_ParticleFiles[i].empty())
+			{
+				m_ParticleFiles[i].clear();
 				m_InstanceProblems[i] |= SceneHelperParticles;
+			}
+			else if (!particleLookup(m_ParticleFiles[i]).Problem.isEmpty())
+			{
+				m_InstanceProblems[i] |= SceneHelperParticles;
+			}
+		}
+	}
+}
+
+const SParticleFileLookup &CMaxBackend::particleLookup(const std::string &authored)
+{
+	// the same string, the same file: what the load found stays for the rebuilds of the model
+	std::map<std::string, SParticleFileLookup>::const_iterator found = m_ParticleLookups.find(authored);
+	if (found != m_ParticleLookups.end())
+		return found->second;
+	if (!m_ParticleFolders)
+		m_ParticleFolders.reset(new CParticleFiles(m_Context.Graphics));
+	return m_ParticleLookups[authored] = lookUpParticleFile(*m_ParticleFolders, authored);
+}
+
+void CMaxBackend::readParticleSystems(SLoadResult &result)
+{
+	// each particle system that names a file, where the instance group export places its instance (the matrix it decomposes
+	// into the place, the rotation and the scale of the instance); a node the editor cannot place has no marker either and
+	// says why (describeSceneNodes)
+	SCENELIB::SNodeTMCache tmCache;
+	tmCache.Sink = &m_TransformGaps;
+	for (size_t i = 0; i < m_SceneNodeObjects.size() && i < m_ParticleFiles.size(); ++i)
+	{
+		INode *node = m_SceneNodeObjects[i];
+		std::string at;
+		if (!node || m_ParticleFiles[i].empty() || !(m_InstanceMarks[i] & SceneHelperParticles) || !nodePlaceRead(*node, at))
+			continue;
+		SDocParticleSystem system;
+		system.SceneNode = (uint32)i + 1;
+		system.Authored = m_ParticleFiles[i];
+		system.Found = particleLookup(m_ParticleFiles[i]);
+		NLMISC::CVector scale, pos;
+		NLMISC::CQuat rot;
+		MAXSCENE::decompMatrix(scale, rot, pos, MAXSCENE::getNodeTM(node, tmCache));
+		system.Matrix.identity();
+		system.Matrix.setPos(pos);
+		system.Matrix.setRot(rot);
+		system.Matrix.scale(scale);
+		result.ParticleSystems.push_back(system);
+		// said with the load, as on its node
+		const QString name = fromUtf8(SCENELIB::nodeName(*node));
+		const QString file = fromUtf8(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(system.Authored, false)));
+		if (system.Found.File.isEmpty())
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("Node '%1': its particle system '%2' is %3.").arg(name, fromUtf8(system.Authored), system.Found.Problem),
+			    QString("Put %1 into one of those folders, or give the node a .ps file of this project in 3ds Max.").arg(file)));
+		else if (!system.Found.Problem.isEmpty())
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("Node '%1': its particle system is '%2', %3.").arg(name, pathInText(system.Found.File), system.Found.Problem),
+			    QString("Save it again from the particle editor (Object Viewer).")));
+		if (!system.Found.Others.isEmpty())
+		{
+			QStringList others;
+			for (const QString &other : system.Found.Others)
+				others << QString("'%1'").arg(pathInText(other));
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("Node '%1': several files of the particle folders are named %2: '%3' and %4. The ps process copies them into one folder of the "
+			            "game data, where one replaces the others; the view shows the first, '%3'.")
+			        .arg(name, file, pathInText(system.Found.File), others.join(", ")),
+			    QString("Keep one file named %1 below graphics/sfx.").arg(file)));
 		}
 	}
 }
@@ -2196,6 +2375,11 @@ void CMaxBackend::boneScaleAndPivotReferences(std::vector<NLSCENEPROPS::SNodeNam
 {
 	std::vector<NLSCENEPROPS::SNodeNameReference> all;
 	nodeNameReferences(all);
+	boneScaleAndPivotReferences(all, refs);
+}
+
+void CMaxBackend::boneScaleAndPivotReferences(const std::vector<NLSCENEPROPS::SNodeNameReference> &all, std::vector<NLSCENEPROPS::SNodeNameReference> &refs)
+{
 	refs.clear();
 	for (const NLSCENEPROPS::SNodeNameReference &ref : all)
 		if (ref.Prop != NLSCENEPROPS::LodNames)
@@ -2206,6 +2390,33 @@ std::vector<uint32> CMaxBackend::unresolvedLodNames() const
 {
 	std::vector<NLSCENEPROPS::SNodeNameReference> all;
 	nodeNameReferences(all);
+	return unresolvedLodNames(all);
+}
+
+bool CMaxBackend::markersFollow(const std::vector<TNodePropRef> &props)
+{
+	for (const TNodePropRef &ref : props)
+	{
+		switch (ref.second)
+		{
+		case NLSCENEPROPS::LodNames:
+		case NLSCENEPROPS::BoneScale:
+		case NLSCENEPROPS::BoneScaleNameExt:
+		case NLSCENEPROPS::AccelType:
+		case NLSCENEPROPS::InstanceShape:
+		case NLSCENEPROPS::InstanceGroup:
+			return true;
+		default:
+			if (NLSCENEPROPS::nodePropIsRadialPivot(ref.second))
+				return true;
+			break;
+		}
+	}
+	return false;
+}
+
+std::vector<uint32> CMaxBackend::unresolvedLodNames(const std::vector<NLSCENEPROPS::SNodeNameReference> &all) const
+{
 	std::vector<uint32> count(m_SceneNodeObjects.size(), 0);
 	for (const NLSCENEPROPS::SNodeNameReference &ref : all)
 		if (ref.Prop == NLSCENEPROPS::LodNames && ref.Named.size() != 1 && ref.Node < count.size())
@@ -2282,24 +2493,10 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 	readSkeleton();
 	readInstances();
 	describeSceneNodes(result.SceneNodes);
+	readParticleSystems(result);
 	// nodes named as parts of a skeleton in a file without the root the skeleton export starts from
-	if (!m_SkeletonRoot)
-	{
-		uint parts = 0;
-		for (const SSceneNode &node : result.SceneNodes)
-			parts += (node.Export & ExportSkeleton) ? 1 : 0;
-		if (parts && m_SkeletonSeveral.isEmpty())
-			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-			    QString("%1 nodes are named as parts of a skeleton, but the file has no node named Bip01: the skeleton export writes nothing of this file.")
-			        .arg(parts),
-			    QString("In 3ds Max, name the root of the skeleton Bip01.")));
-		else if (parts)
-			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-			    QString("%1 nodes are named as parts of a skeleton, but several nodes of the file are named Bip01: the skeleton export writes nothing of "
-			            "this file.")
-			        .arg(parts),
-			    m_SkeletonSeveral));
-	}
+	m_SkeletonMessages = skeletonMessages(result.SceneNodes);
+	result.Messages.insert(result.Messages.end(), m_SkeletonMessages.begin(), m_SkeletonMessages.end());
 	// a bone scale reference or a radial normal pivot that names no node, and a radial normal pivot that names several: said
 	// with the load, as the Node page says it (a bone scale reference that names several nodes is said above, with the other
 	// references by such a name; the export takes the nearest node for a pivot)
@@ -2321,10 +2518,11 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 				        .arg(node, caption, fromUtf8(ref.Name), QString::number(ref.Named.size()))));
 		}
 	}
-	// a particle system that names no .ps file: said with the load, as on its node
+	// a particle system that names no .ps file: said with the load, as on its node (one whose file is not found or does not load is
+	// said by readParticleSystems)
 	for (size_t i = 0; i < m_InstanceProblems.size() && i < m_SceneNodeObjects.size(); ++i)
 	{
-		if ((m_InstanceProblems[i] & SceneHelperParticles) && m_SceneNodeObjects[i])
+		if ((m_InstanceProblems[i] & SceneHelperParticles) && m_ParticleFiles[i].empty() && m_SceneNodeObjects[i])
 			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
 			    QString("Node '%1': its particle system names no .ps file, so the instance group export names its instance after the node: give it "
 			            "its .ps file in 3ds Max.")
@@ -2513,6 +2711,8 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	m_OverChecks.clear();
 	m_DirectoriesChecked = false;
 	m_DirectoriesError.clear();
+	m_ParticleFolders.reset();
+	m_ParticleLookups.clear();
 	m_Context = context;
 	result = SLoadResult();
 	result.Files << context.Path;
@@ -2807,10 +3007,13 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	}
 	// the nodes of the scene, and what the window takes from the scene, read here under the shared build
 	const NLMISC::TTime nodesStart = NLMISC::CTime::getLocalTime();
+	m_TransformGaps = CTransformGapMessages();
 	readZones(result);
 	readSceneNodes(result, shapes);
 	m_SceneReadSeconds = (double)(heldEnd - sceneReadStart + NLMISC::CTime::getLocalTime() - nodesStart) / 1000.0;
 	readSceneData();
+	// what the reads of the editor did not read of the transforms of the nodes they place
+	result.Messages.insert(result.Messages.end(), m_TransformGaps.Problems.begin(), m_TransformGaps.Problems.end());
 	result.Ok = true;
 	return true;
 }
@@ -3071,6 +3274,8 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 	// the nodes as the build reads them now
 	MAXSHAPE::SSceneNodes sceneNodes;
 	MAXSHAPE::collectSceneNodes(m_Scene.Scene->container(), sceneNodes);
+	// what each node gave before this rebuild: the markers follow a node that gives a multi-LOD shape now or no longer
+	const std::vector<SNodeBuild> buildsBefore = described ? m_NodeBuilds : std::vector<SNodeBuild>();
 	if (described)
 	{
 		// the nodes whose shape the changed properties are read for: the node itself, and the nodes that list it as a
@@ -3361,9 +3566,27 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 	if (described)
 	{
 		std::vector<SSceneNode> nodesNow;
+		// the skeleton follows a rename: its root is the node named Bip01, its bones the nodes under it
+		if (renamed)
+			readSkeleton();
 		// (a rename can make the shape of an instance another than the node's own)
 		readInstances();
-		describeSceneNodes(nodesNow);
+		// the references by name of the nodes, once for the description and the markers
+		std::vector<NLSCENEPROPS::SNodeNameReference> refs;
+		nodeNameReferences(refs);
+		describeSceneNodes(nodesNow, refs);
+		// what the load said of the skeleton, as it is now
+		if (renamed)
+		{
+			const std::vector<SProblem> said = skeletonMessages(nodesNow);
+			if (said != m_SkeletonMessages)
+			{
+				result.MessagesChanged = true;
+				result.MessagesReplaced = m_SkeletonMessages;
+				result.Messages = said;
+				m_SkeletonMessages = said;
+			}
+		}
 		for (size_t i = 0; i < nodesNow.size(); ++i)
 		{
 			const SSceneNode &now = nodesNow[i];
@@ -3377,10 +3600,17 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 				result.SceneNodes.push_back(now);
 		}
 		// the markers follow the names and the properties as the nodes do: a name of a LOD list, of a bone scale reference or of a
-		// radial pivot that finds another node now, or none, and the multi-LOD shape a LOD list gives now
-		const std::vector<SSceneHelper> had = m_SceneHelpers;
-		readSceneHelpers();
-		result.HelpersChanged = had != m_SceneHelpers;
+		// radial pivot that finds another node now, or none, the instances of an instance group, and the multi-LOD shape a LOD list
+		// gives now; read again for an edit that can change them alone
+		bool markers = renamed || markersFollow(request.NodeProps);
+		for (size_t i = 0; i < m_NodeBuilds.size() && i < buildsBefore.size() && !markers; ++i)
+			markers = m_NodeBuilds[i].Built != buildsBefore[i].Built || m_NodeBuilds[i].MultiLod != buildsBefore[i].MultiLod;
+		if (markers)
+		{
+			const std::vector<SSceneHelper> had = m_SceneHelpers;
+			readSceneHelpers(refs);
+			result.HelpersChanged = had != m_SceneHelpers;
+		}
 	}
 	return RebuildDone;
 }
@@ -3503,9 +3733,69 @@ void textureAnimatedMaterials(const CDocument &document, TNodeId id, QStringList
 	}
 }
 
+/// Of those a LOD node shows, the ones whose texture stays still in the export: the default animation of a multi-LOD shape is the
+/// one of the node with the LOD list (SHAPEANIM::buildNodeAnim, which the shape process writes for that node alone), with the tracks
+/// of the materials that node shows, by their names; a material of the level whose name none of those has gets no track
+QStringList stillLodMaterials(const CDocument &document, const SSceneNode &lod)
+{
+	QStringList still;
+	const SSceneNode *lister = (lod.Export & ExportLod) ? document.sceneNode(lod.LodOf) : nullptr;
+	if (!lister)
+		return still;
+	QStringList own, listed;
+	std::set<TNodeId> seenOwn, seenListed;
+	textureAnimatedMaterials(document, lod.Material, own, seenOwn);
+	textureAnimatedMaterials(document, lister->Material, listed, seenListed);
+	for (const QString &name : own)
+		if (!listed.contains(name))
+			still << name;
+	return still;
+}
+
 } // namespace
 
 QString CMaxBackend::nodePropNote(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const
+{
+	// a level of a multi-LOD shape: the shape process animates that shape from the node with the LOD list alone
+	const SSceneNode *s = document.sceneNode(node);
+	if (prop != NLSCENEPROPS::AnimatedMaterials || !s || !(s->Export & ExportLod))
+		return QString();
+	const QStringList still = stillLodMaterials(document, *s);
+	if (still.isEmpty())
+		return QString();
+	const QString lister = document.sceneNode(s->LodOf)->Name;
+	return QString("This node is a level of the multi-LOD shape of '%1': the shape process reads Export animated materials on '%1' alone, and the "
+	               "default animation of that shape holds the tracks of the materials '%1' shows, by their names. The texture animation of %2 does not "
+	               "play on this level, whatever this switch says: no material of '%1' has %3 name. For it to play, '%1' shows a material of that name "
+	               "(in a Multi/Sub-Object).")
+	    .arg(lister, wordList(still), still.size() == 1 ? QString("its") : QString("their"));
+}
+
+std::string CMaxBackend::placementAnimationNote(const CDocument &document, TNodeId material, const NLMTL::CMaterialParams &params, bool turn) const
+{
+	const std::string note = maxPlacementAnimationNote(params, turn);
+	// (a turn, and a material without a texture matrix, move nowhere: said already)
+	const CMaterialNode *m = document.node(material);
+	if (turn || params.Kind != NLMTL::MaterialNel || !params.bExportTextureMatrix || !m)
+		return note;
+	// the levels of a multi-LOD shape that show the material, where it does not move
+	const QString name = QString("'%1'").arg(m->name());
+	QStringList levels;
+	for (TSceneNodeId id : document.sceneNodeIds())
+	{
+		const SSceneNode *s = document.sceneNode(id);
+		if (s && stillLodMaterials(document, *s).contains(name))
+			levels << QString("'%1' (a level of the multi-LOD shape of '%2')").arg(s->Name, document.sceneNode(s->LodOf)->Name);
+	}
+	if (levels.isEmpty())
+		return note;
+	const QString still = QString(" On %1 the texture does not move either: the default animation of a multi-LOD shape holds the tracks of the materials the "
+	                              "node with the LOD list shows, by their names, and none of them has this name.")
+	                          .arg(wordList(levels));
+	return note + std::string(still.toUtf8().constData());
+}
+
+QString CMaxBackend::nodePropConsequence(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const
 {
 	using namespace NLSCENEPROPS;
 	const SSceneNode *s = document.sceneNode(node);

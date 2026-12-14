@@ -35,6 +35,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -887,7 +889,7 @@ TEST(CUTMtledNodePage, theNoteOfExportAnimatedMaterialsFollowsTheMaterial)
 	f.controller()->selectNodes(std::vector<quint32>(1, node));
 	f.settle(300);
 	ASSERT_TRUE(page->control(AnimatedMaterials) != nullptr);
-	EXPECT_TRUE(page->rowState(AnimatedMaterials).Note.isEmpty()) << page->rowState(AnimatedMaterials).Note.toStdString();
+	EXPECT_TRUE(page->rowState(AnimatedMaterials).Consequence.isEmpty()) << page->rowState(AnimatedMaterials).Consequence.toStdString();
 	// the material that exports its texture matrix
 	NLMTLDOC::TNodeId animated = NLMTLDOC::NoNode;
 	std::vector<NLMTLDOC::TNodeId> pending(1, doc->sceneNode(node)->Material);
@@ -906,21 +908,266 @@ TEST(CUTMtledNodePage, theNoteOfExportAnimatedMaterialsFollowsTheMaterial)
 
 	page->requestValue(AnimatedMaterials, CPropValue::fromBool(false));
 	f.settle(100);
-	EXPECT_TRUE(page->rowState(AnimatedMaterials).Note.contains("does not play on this node until Export animated materials is on"))
-	    << page->rowState(AnimatedMaterials).Note.toStdString();
+	EXPECT_TRUE(page->rowState(AnimatedMaterials).Consequence.contains("does not play on this node until Export animated materials is on"))
+	    << page->rowState(AnimatedMaterials).Consequence.toStdString();
 	EXPECT_TRUE(page->rowState(AnimatedMaterials).ToolTip.contains(QString("The texture animation of '%1'").arg(doc->node(animated)->name())))
 	    << page->rowState(AnimatedMaterials).ToolTip.toStdString();
 	// the material no longer exports its texture matrix: no note
 	ASSERT_TRUE(doc->setParam(animated, NLMTL::CParamKey(NLMTL::P_bExportTextureMatrix), NLMTL::CParamValue::fromBool(false), 0, &error)) << error.toStdString();
 	f.settle(100);
-	EXPECT_TRUE(page->rowState(AnimatedMaterials).Note.isEmpty()) << page->rowState(AnimatedMaterials).Note.toStdString();
+	EXPECT_TRUE(page->rowState(AnimatedMaterials).Consequence.isEmpty()) << page->rowState(AnimatedMaterials).Consequence.toStdString();
 	doc->undoStack()->undo();
 	f.settle(100);
-	EXPECT_FALSE(page->rowState(AnimatedMaterials).Note.isEmpty()) << "the undo of the material gives the note back";
+	EXPECT_FALSE(page->rowState(AnimatedMaterials).Consequence.isEmpty()) << "the undo of the material gives the note back";
 	doc->undoStack()->undo();
 	f.settle(100);
-	EXPECT_TRUE(page->rowState(AnimatedMaterials).Note.isEmpty()) << page->rowState(AnimatedMaterials).Note.toStdString();
+	EXPECT_TRUE(page->rowState(AnimatedMaterials).Consequence.isEmpty()) << page->rowState(AnimatedMaterials).Consequence.toStdString();
 	EXPECT_FALSE(doc->isDirty());
+}
+
+// The note of Export animated materials is what the export makes of the value of the row, which the export follows: the row has it as
+// a consequence, its caption is underlined and the header of the page says so in a line of its own, and nothing says that the export
+// does not follow the row. With the second node of the file selected too, which shows the same material with the switch off: the
+// note both have. With the switch of the first on again, which takes its note away: the row says that the note differs and names
+// the node that has it, whichever node is selected first
+TEST(CUTMtledNodePage, theNoteOfExportAnimatedMaterialsIsAConsequenceAndDiffersBetweenNodes)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "sfx/3dsmax_projects/aura_divinity_growth.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	NLMTLDOC::CDocument *doc = f.document();
+	CMainWindow *window = f.window();
+	CNodePage *page = window->nodePage();
+	window->setEditPage(CMainWindow::PageNode);
+	const quint32 node = nodeNamed(doc, "aura_divinity_growth01");
+	const quint32 other = nodeNamed(doc, "aura_divinity_growth02");
+	ASSERT_NE(0u, node);
+	ASSERT_NE(0u, other);
+	ASSERT_TRUE(doc->nodeProps(node)->value(AnimatedMaterials).asBool());
+	ASSERT_FALSE(doc->nodeProps(other)->value(AnimatedMaterials).asBool());
+	f.controller()->selectNodes(std::vector<quint32>(1, node));
+	f.settle(300);
+	page->requestValue(AnimatedMaterials, CPropValue::fromBool(false));
+	f.settle(100);
+	const QString own = page->rowState(AnimatedMaterials).Consequence;
+	ASSERT_TRUE(own.contains("does not play on this node until Export animated materials is on")) << own.toStdString();
+	EXPECT_TRUE(page->rowState(AnimatedMaterials).Note.isEmpty()) << "the export follows the row: " << page->rowState(AnimatedMaterials).Note.toStdString();
+	EXPECT_FALSE(page->messageText().contains("does not follow a change")) << page->messageText().toStdString();
+	EXPECT_TRUE(page->messageText().contains("One property shown here has its caption underlined: the export follows a change of it"))
+	    << page->messageText().toStdString();
+	// (the box of a switch is its caption)
+	ASSERT_TRUE(page->control(AnimatedMaterials) != nullptr);
+	EXPECT_TRUE(page->control(AnimatedMaterials)->font().underline());
+
+	const auto selectTwo = [&](int order) {
+		std::vector<quint32> two;
+		two.push_back(order == 0 ? other : node);
+		two.push_back(order == 0 ? node : other);
+		f.controller()->selectNodes(two);
+		f.settle(300);
+	};
+	// both with the switch off and the same material: the note both have
+	ASSERT_EQ(own.toStdString(), doc->nodePropConsequence(other, AnimatedMaterials).toStdString());
+	for (int order = 0; order < 2; ++order)
+	{
+		SCOPED_TRACE(order == 0 ? "the second node first" : "the first node first");
+		selectTwo(order);
+		EXPECT_EQ(2, page->rowState(AnimatedMaterials).Nodes);
+		EXPECT_EQ(own.toStdString(), page->rowState(AnimatedMaterials).Consequence.toStdString());
+	}
+	// the first on again: the note of the second alone, said as differing, whichever is first
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->nodeProps(node)->value(AnimatedMaterials).asBool());
+	ASSERT_TRUE(doc->nodePropConsequence(node, AnimatedMaterials).isEmpty());
+	const QString differs("What the export makes of this value has a note on 1 of the 2 selected nodes: 'aura_divinity_growth02'. Select it alone to read it.");
+	for (int order = 0; order < 2; ++order)
+	{
+		SCOPED_TRACE(order == 0 ? "the node with the note first" : "the node without a note first");
+		selectTwo(order);
+		EXPECT_EQ(differs.toStdString(), page->rowState(AnimatedMaterials).Consequence.toStdString());
+		EXPECT_TRUE(page->rowState(AnimatedMaterials).ToolTip.contains("Select it alone to read it")) << page->rowState(AnimatedMaterials).ToolTip.toStdString();
+		EXPECT_TRUE(page->messageText().contains("One property shown here has its caption underlined")) << page->messageText().toStdString();
+	}
+	f.controller()->selectNodes(std::vector<quint32>(1, other));
+	f.settle(300);
+	EXPECT_EQ(doc->nodePropConsequence(other, AnimatedMaterials).toStdString(), page->rowState(AnimatedMaterials).Consequence.toStdString());
+	EXPECT_FALSE(page->rowState(AnimatedMaterials).Consequence.isEmpty());
+}
+
+// The rows of the vertex program and of the wind tree say what the export of each kind of file makes of them, as the property
+// table says which rows a process reads. In a .max file the shape process reads them: no note, and the wind tree rows are greyed
+// by the rule of the dialog until the vertex program is Wind Tree. In a glTF of the .max converter a wind tree value is built into
+// the shape from the node, as in the .max file (its note names no shape, only the outputs the file holds as the conversion wrote
+// them, as the table says), while the vertex program is in the data of the conversion: its note says that a change of it is
+// refused by the export for the shape of the node. In another model the export reads none of them, which their notes say.
+// Before, every wind tree row said that the export of the project did not use its value yet
+TEST(CUTMtledNodePage, theRowsOfTheWindTreeSayWhatTheExportOfEachKindOfFileMakesOfThem)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString samples = qEnvironmentVariable("NEL_GLTF_SAMPLE_DIR");
+	const QString converted = samples + "/stuff/fyros/decors/vegetations/fy_s3_termitiere_d.max";
+	if (samples.isEmpty() || !QFileInfo(converted + "/fy_s3_termitiere_d.gltf").exists())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR with the glTF of fy_s3_termitiere_d.max is needed";
+	const QString maxFile = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(maxFile, error)) << error.toStdString();
+	QDir().mkpath(f.Project.file("converted"));
+	ASSERT_TRUE(QFile::copy(converted + "/fy_s3_termitiere_d.gltf", f.Project.file("converted/fy_s3_termitiere_d.gltf")));
+	ASSERT_TRUE(QFile::copy(converted + "/fy_s3_termitiere_d.bin", f.Project.file("converted/fy_s3_termitiere_d.bin")));
+	f.Project.writeGltfModel("props/quads.gltf");
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	CMainWindow *window = f.window();
+	CNodePage *page = window->nodePage();
+	const TNodeProp windRows[] = { WindFrequencyScale, WindDistanceScale, WindFrequency0, WindBias2, WindSpecular };
+	const QString unused("does not use this value yet");
+	const auto showNode = [&](const QString &file, const char *name) -> NLMTLDOC::CDocument * {
+		EXPECT_TRUE(f.open(file, error)) << error.toStdString();
+		NLMTLDOC::CDocument *doc = f.document();
+		const quint32 node = doc ? nodeNamed(doc, name) : 0;
+		EXPECT_NE(0u, node) << name;
+		f.controller()->selectNodes(std::vector<quint32>(1, node));
+		window->setEditPage(CMainWindow::PageNode);
+		f.settle(300);
+		return doc;
+	};
+
+	{
+		SCOPED_TRACE("a .max file");
+		NLMTLDOC::CDocument *doc = showNode(maxFile, "FY_Acc_Table_B_1");
+		ASSERT_TRUE(doc);
+		ASSERT_EQ(0, doc->nodeProps(nodeNamed(doc, "FY_Acc_Table_B_1"))->value(VertexProgram).asInt());
+		for (TNodeProp prop : windRows)
+		{
+			const CNodePage::SRowState row = page->rowState(prop);
+			EXPECT_FALSE(row.ToolTip.contains(unused)) << nodePropDesc(prop).Key << ": " << row.ToolTip.toStdString();
+			EXPECT_TRUE(row.Note.isEmpty()) << nodePropDesc(prop).Key << ": " << row.Note.toStdString();
+			EXPECT_FALSE(row.Enabled) << nodePropDesc(prop).Key << ": the rule of the dialog greys it while the vertex program is not Wind Tree";
+			EXPECT_EQ("Read when the vertex program is Wind Tree.", row.Reason.toStdString()) << nodePropDesc(prop).Key;
+		}
+		EXPECT_TRUE(page->rowState(VertexProgram).Note.isEmpty()) << page->rowState(VertexProgram).Note.toStdString();
+		page->requestValue(VertexProgram, CPropValue::fromInt(1));
+		f.settle(100);
+		for (TNodeProp prop : windRows)
+		{
+			EXPECT_TRUE(page->rowState(prop).Enabled) << nodePropDesc(prop).Key << ": " << page->rowState(prop).Reason.toStdString();
+			EXPECT_FALSE(page->rowState(prop).ToolTip.contains(unused)) << nodePropDesc(prop).Key;
+		}
+		doc->undoStack()->undo();
+	}
+	{
+		SCOPED_TRACE("a glTF of the converter");
+		NLMTLDOC::CDocument *doc = showNode("converted/fy_s3_termitiere_d.gltf", "FY_S3_Termitiere_D");
+		ASSERT_TRUE(doc);
+		for (TNodeProp prop : windRows)
+		{
+			ASSERT_TRUE(nodePropBuiltFromGltf(prop));
+			const CNodePage::SRowState row = page->rowState(prop);
+			EXPECT_FALSE(row.ToolTip.contains(unused)) << nodePropDesc(prop).Key << ": " << row.ToolTip.toStdString();
+			// (the shape is built from the node; what the file holds as the conversion wrote it, its instance groups, is said)
+			EXPECT_FALSE(row.Note.contains("the shape of this node")) << nodePropDesc(prop).Key << ": " << row.Note.toStdString();
+			EXPECT_EQ(doc->nodePropNote(nodeNamed(doc, "FY_S3_Termitiere_D"), prop).toStdString(), row.Note.toStdString());
+		}
+		ASSERT_FALSE(nodePropBuiltFromGltf(VertexProgram));
+		const QString program = page->rowState(VertexProgram).Note;
+		EXPECT_TRUE(program.contains("the shape of this node")) << program.toStdString();
+		EXPECT_TRUE(program.contains("the export reports an error and does not write")) << program.toStdString();
+	}
+	{
+		SCOPED_TRACE("another model");
+		ASSERT_TRUE(showNode("props/quads.gltf", "Left"));
+		for (TNodeProp prop : { VertexProgram, WindFrequencyScale, WindSpecular })
+		{
+			const CNodePage::SRowState row = page->rowState(prop);
+			EXPECT_FALSE(row.ToolTip.contains(unused)) << nodePropDesc(prop).Key << ": " << row.ToolTip.toStdString();
+			EXPECT_TRUE(row.Note.contains("reads this property for neither")) << nodePropDesc(prop).Key << ": " << row.Note.toStdString();
+		}
+	}
+}
+
+// The note of Export animated materials of a level of a multi-LOD shape follows an assignment to the node with the LOD list: the
+// growth of the aura with its second node made a LOD of the first, both showing the keyed material, the level selected on the
+// Node page; another material assigned to the first node, the scene tells that the notes of the level may have changed
+// (nodeNotesChanged names it, as for an edit of the material of the first node), and the level's note says at once that its
+// texture animation does not play there; the assignment undone, the note goes
+TEST(CUTMtledNodePage, theNoteOfALevelFollowsAnAssignmentToTheNodeWithTheLodList)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "sfx/3dsmax_projects/aura_divinity_growth.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	NLMTLDOC::CDocument *doc = f.document();
+	CMainWindow *window = f.window();
+	CNodePage *page = window->nodePage();
+	const quint32 first = nodeNamed(doc, "aura_divinity_growth01");
+	const quint32 second = nodeNamed(doc, "aura_divinity_growth02");
+	ASSERT_NE(0u, first);
+	ASSERT_NE(0u, second);
+	const NLMTLDOC::TNodeId keyed = doc->sceneNode(second)->Material;
+	ASSERT_EQ(keyed, doc->sceneNode(first)->Material);
+	NLMTLDOC::TNodeId other = NLMTLDOC::NoNode, third = NLMTLDOC::NoNode;
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+	{
+		if (id == keyed || doc->node(id)->kind() == NLMTLDOC::NodeMultiSub)
+			continue;
+		if (other == NLMTLDOC::NoNode)
+			other = id;
+		else if (third == NLMTLDOC::NoNode)
+			third = id;
+	}
+	ASSERT_NE(NLMTLDOC::NoNode, other) << "the file has no second material";
+	ASSERT_NE(NLMTLDOC::NoNode, third) << "the file has no third material";
+	ASSERT_TRUE(doc->setNodeProp(std::vector<NLMTLDOC::TSceneNodeId>(1, first), LodNames,
+	    CPropValue::fromStringList(std::vector<std::string>(1, "aura_divinity_growth02")), 0, &error))
+	    << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	ASSERT_TRUE(doc->sceneNode(second)->Export & NLMTLDOC::ExportLod);
+	f.controller()->selectNodes(std::vector<quint32>(1, second));
+	window->setEditPage(CMainWindow::PageNode);
+	f.settle(300);
+	EXPECT_TRUE(page->rowState(AnimatedMaterials).Note.isEmpty()) << page->rowState(AnimatedMaterials).Note.toStdString();
+	QList<quint32> told;
+	QObject::connect(f.controller()->activeScene(), &IEditorScene::nodeNotesChanged, page, [&told](const QList<quint32> &nodes) { told += nodes; });
+	// another material on the node with the list
+	ASSERT_TRUE(doc->assignMaterial(std::vector<NLMTLDOC::TSceneNodeId>(1, first), other, -1, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	EXPECT_TRUE(told.contains(first));
+	EXPECT_TRUE(told.contains(second)) << "the notes of the level are not told after the assignment to the node with the list";
+	ASSERT_FALSE(doc->nodePropNote(second, AnimatedMaterials).isEmpty());
+	EXPECT_EQ(doc->nodePropNote(second, AnimatedMaterials).toStdString(), page->rowState(AnimatedMaterials).Note.toStdString())
+	    << "the note of the level is not that of its document after the assignment to the node with the list";
+	EXPECT_TRUE(page->messageText().contains("the export of this file does not follow a change of it")) << page->messageText().toStdString();
+	// a third material on it: neither the one it had nor the one it has now is the level's, which is told all the same
+	told.clear();
+	ASSERT_TRUE(doc->assignMaterial(std::vector<NLMTLDOC::TSceneNodeId>(1, first), third, -1, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	EXPECT_TRUE(told.contains(second)) << "the notes of the level are not told after an assignment between two materials it does not show";
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	told.clear();
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	EXPECT_TRUE(told.contains(second)) << "the notes of the level are not told after the undo of the assignment";
+	EXPECT_TRUE(page->rowState(AnimatedMaterials).Note.isEmpty()) << page->rowState(AnimatedMaterials).Note.toStdString();
 }
 
 /* end of file */

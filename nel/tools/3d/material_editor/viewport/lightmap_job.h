@@ -124,6 +124,10 @@ struct SLightmapResultLayer
 	bool Compressed = false;
 	/// The pixels the standalone lightmapper writes into its texture file.
 	NLMISC::CBitmap Bitmap;
+	/// The materials of the shape its lightmap goes to: of a multi-LOD shape, those of the level the layer is of
+	/// (its span of the base, which the shape keeps in its order); 0 materials for every one of the shape.
+	uint32 FirstMaterial = 0;
+	uint32 NumMaterials = 0;
 };
 
 /// The result of one receiver for the view.
@@ -135,10 +139,12 @@ struct SLightmapResult
 	std::string Error;
 	/// What the view does not show of the receiver as the lightmapper made it; empty when nothing.
 	std::string Note;
-	/// The lightmapped shape of the receiver, built as the standalone lightmapper builds it. Its
-	/// materials hold no texture: the view gives them its own (the document's textures, the lightmap
-	/// textures of Layers). Null for a receiver the lightmapper gives no shape (multi-LOD, no geometry).
+	/// The lightmapped shape of the receiver, built as the standalone lightmapper builds it (a multi-LOD
+	/// receiver's with its levels, each with its own lightmaps). Its materials hold no texture: the view
+	/// gives them its own (the document's textures, the lightmap textures of Layers). Null for a receiver
+	/// the lightmapper gives no shape (no geometry, cancelled, failed).
 	NLMISC::CSmartPtr<NL3D::IShape> Shape;
+	/// The kept layers: of a multi-LOD receiver those of each level, a level after the other.
 	std::vector<SLightmapResultLayer> Layers;
 	NL3D::CMeshLightmapper::CStats Stats;
 };

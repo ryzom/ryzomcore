@@ -32,6 +32,7 @@
 
 #include <QHash>
 #include <QList>
+#include <QMap>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -209,6 +210,10 @@ public:
 	/// backend cannot write it...). The control is disabled with the reason as its tooltip. The
 	/// default: every parameter.
 	virtual bool canEditParam(const NLMTL::CParamKey &key, QString &reason) const;
+	/// What the export of the file makes of the placement of texture slot \a slot (an offset, a tiling or an angle that is not
+	/// exported as the rows show it, keys and what becomes of them), for the tooltip of the rows of the placement; empty when
+	/// there is nothing to say. The default is the reading of a .max file (NLMTLDOC::placementNote).
+	virtual QString placementNote(uint slot) const;
 
 	/// The file of an authored texture string.
 	virtual STextureResolution resolveTexture(const std::string &authored) const = 0;
@@ -481,6 +486,23 @@ struct SPreviewCaster
 	std::shared_ptr<const std::vector<uint8>> Shape;
 };
 
+/// A particle system of the model in the view (a .max file): the shape the view draws of the file its node names
+/// (viewport/particle_preview.h), where the instance group export places its instance.
+struct SPreviewParticleSystem
+{
+	/// The view node of the helpers of its node (HelperViewNodeBase plus the node): the eye of the node hides the system with
+	/// its icon.
+	quint32 ViewNode = 0;
+	quint32 Node = 0;
+	NLMISC::CSmartPtr<NL3D::IShape> Shape;
+	NLMISC::CMatrix Matrix;
+	/// The file it is read from, absolute.
+	QString File;
+	/// What the view does not show of it as the game does, a sentence each (its sounds, the wind, the files it names that are
+	/// not found).
+	QStringList Notes;
+};
+
 /**
  * The scene of an open model, for the Scene panel and the view: the node tree of the file
  * (NLMTLDOC::SSceneNode: kind, class, what the export makes of it, its material or the materials of
@@ -638,6 +660,14 @@ public:
 		Q_UNUSED(prop);
 		return QString();
 	}
+	/// What the export makes of the property's current value on the node, where it follows a change of it; empty when there
+	/// is nothing to say.
+	virtual QString nodePropConsequence(quint32 node, NLSCENEPROPS::TNodeProp prop) const
+	{
+		Q_UNUSED(node);
+		Q_UNUSED(prop);
+		return QString();
+	}
 	//@}
 
 	//! \name The names of the nodes: a rename is one undo step, with the references by name that follow it
@@ -703,7 +733,7 @@ signals:
 	/// (no nodePropsChanged for the step).
 	void nodeRenamed(quint32 node, const QList<quint32> &referrers);
 	/// A material these nodes show was edited (an edit, its undo or redo): what the notes of their properties say may have
-	/// changed (nodePropNote).
+	/// changed (nodePropNote, nodePropConsequence).
 	void nodeNotesChanged(const QList<quint32> &nodes);
 };
 
@@ -785,6 +815,33 @@ public:
 	virtual QString landscapeBankFile() const { return QString(); }
 	/// The meshes that cast shadows on the zones when they are lit.
 	virtual std::vector<SPreviewCaster> zoneCasters() const { return std::vector<SPreviewCaster>(); }
+	/// The particle systems the view draws, those whose files are found and read (a system the view draws none of has the
+	/// problem mark of its marker, and its Export line says why). None by default.
+	virtual std::vector<SPreviewParticleSystem> previewParticles() const { return std::vector<SPreviewParticleSystem>(); }
+	/// What the files the view reads besides the model are to the model, for the watch of them on disk (ui/dependency_watcher.h).
+	struct SDependencies
+	{
+		/// Every file, absolute.
+		QStringList Files;
+		/// What each is, in words ("a texture of 'Rock'", "the particle system of 'Splash'"), by the file as Files has it.
+		QMap<QString, QStringList> Uses;
+	};
+	/// The files the view reads besides the model: the texture files of every material as the path rules find them (every
+	/// texture set of a multi bitmap, the faces of a cube), of the flares, the .ps files of the particle systems and the
+	/// texture files of their particles. None by default.
+	virtual SDependencies viewDependencies() const { return SDependencies(); }
+	/// Files of viewDependencies changed on disk (changed: written, replaced or there again; vanished: gone): what reads them
+	/// reads them again, so that the view, the samples, the panels and the Messages tab follow (a material whose textures
+	/// name one is told as changed, IMaterialList::materialChanged without shapes to build, its problems found again; a
+	/// particle system reads its file again, particlesChanged; a flare is built again, nodesRebuilt). Nothing of the model
+	/// changes and no undo step is made. Returns the files the view could not take, whose particle system stays as it was read
+	/// last, a line each ("'<file>' does not load (...)", "'<file>' is no longer on disk"). Nothing by default.
+	virtual QStringList dependenciesChanged(const QStringList &changed, const QStringList &vanished)
+	{
+		Q_UNUSED(changed);
+		Q_UNUSED(vanished);
+		return QStringList();
+	}
 	/// The files of their alpha-test textures by the names the shapes give them; missing: those not found.
 	virtual std::map<std::string, std::string> zoneCasterTextureFiles(QStringList &missing) const
 	{
@@ -865,6 +922,10 @@ signals:
 	/// The markers of the nodes (previewHelpers) are others: an edit of the properties or the names of the nodes changed
 	/// what a name of a LOD list, of a bone scale reference or of a radial pivot finds.
 	void helpersChanged();
+	/// The particle systems the view draws (previewParticles) are others: a file they read changed on disk.
+	void particlesChanged();
+	/// What the load said of the model (loadMessages) is other: a rename gave the skeleton its root, or took it.
+	void loadMessagesChanged();
 };
 
 /**

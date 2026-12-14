@@ -5,7 +5,8 @@
  * order, thread count and order of the results, a prompt cancel that leaves the context usable,
  * a progress that never goes back, contexts one after another, the tool's files written from the
  * in-memory results, the tint of the stained glass, the layer of the animated light, receivers
- * sharing a vertex program on many threads, and the lights a receiver's result depends on.
+ * sharing a vertex program on many threads, the lights a receiver's result depends on, and the
+ * levels of a multi-LOD receiver, each lit on its own and built into the tool's shape.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -39,10 +40,13 @@
 #include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
 
+#include <nel/3d/coarse_mesh_manager.h>
 #include <nel/3d/index_buffer.h>
 #include <nel/3d/lightmap_scene.h>
 #include <nel/3d/material.h>
+#include <nel/3d/mesh.h>
 #include <nel/3d/mesh_lightmapper.h>
+#include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/meshvp_wind_tree.h>
 #include <nel/3d/register_3d.h>
 #include <nel/3d/shape.h>
@@ -53,7 +57,9 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <list>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -210,10 +216,13 @@ CLightmapLight pointLight(const std::string &name, const CVector &pos, uint32 gr
 	return l;
 }
 
+void addTable(CLightmapScene &scene);
+
 /// The test room: a floor and two walls (one receiver each), a pillar and a pane of red stained
 /// glass above the floor, a lamp in group 0, a lamp and the sun in group 1 above the glass, an
-/// animated light in group 0. stainedGlass false makes the pane plain transparent.
-CLightmapScene makeRoom(bool stainedGlass = true)
+/// animated light in group 0. stainedGlass false makes the pane plain transparent; table adds the
+/// multi-LOD receiver of addTable after the others.
+CLightmapScene makeRoom(bool stainedGlass = true, bool table = false)
 {
 	CLightmapScene scene;
 	scene.ProjectName = "room";
@@ -274,7 +283,79 @@ CLightmapScene makeRoom(bool stainedGlass = true)
 		scene.Lights.push_back(sun);
 	}
 	scene.Lights.push_back(pointLight("flame", CVector(0.5f, 3.5f, 1.f), 0, "flicker", 5.f, CRGBA(255, 160, 60)));
+	if (table)
+		addTable(scene);
 	return scene;
+}
+
+/// The levels of the multi-LOD receiver "table" (addTable)
+const char *const s_TableLevels[3] = { "table", "table_lod1", "table_lod2" };
+
+/** A multi-LOD receiver over the floor around the pillar, as the export writes one: level 1 "table" (two quads, its
+ *	node's material), level 2 "table_lod1" (one quad a centimetre under the first level: it is lit only when the first
+ *	level is out of its raytrace world, as the export's LOD exclusions say), level 3 "table_lod2" (a coarse mesh in the
+ *	coarse mesh vertex format, with a material that takes no lightmaps). Each level's material follows those of the
+ *	level before it in the base. Each level is an occluder of the scene too.
+ */
+void addTable(CLightmapScene &scene)
+{
+	CLightmapReceiver recv;
+	recv.NodeName = s_TableLevels[0];
+	recv.MultiLod = true;
+	recv.StaticLod = true;
+	recv.BaseBuild.Materials.push_back(lightmapMaterial());
+	recv.BaseBuild.Materials.push_back(lightmapMaterial());
+	recv.BaseBuild.Materials.push_back(opaqueMaterial());
+	recv.BaseBuild.bCastShadows = true;
+	recv.BaseBuild.bRcvShadows = true;
+	recv.MaterialNames = { "table_top", "table_top_far", "table_coarse" };
+	for (uint32 l = 0; l < 3; ++l)
+	{
+		CLightmapReceiverGeom geom;
+		geom.NodeName = s_TableLevels[l];
+		initMeshBuild(geom.MeshBuild);
+		const float z = l == 1 ? 0.04f : 0.05f;
+		if (l == 0)
+		{
+			addQuad(geom.MeshBuild, CVector(1, 1, z), CVector(2, 1, z), CVector(2, 3, z), CVector(1, 3, z), CUV(0.f, 0.f), CUV(0.5f, 1.f), 0);
+			addQuad(geom.MeshBuild, CVector(2, 1, z), CVector(3, 1, z), CVector(3, 3, z), CVector(2, 3, z), CUV(0.5f, 0.f), CUV(1.f, 1.f), 0);
+		}
+		else
+		{
+			addQuad(geom.MeshBuild, CVector(1, 1, z), CVector(3, 1, z), CVector(3, 3, z), CVector(1, 3, z), CUV(0.f, 0.f), CUV(1.f, 1.f), (sint32)l);
+		}
+		geom.DistMax = l == 0 ? 10.f : (l == 1 ? 30.f : 100.f);
+		geom.BlendLength = 2.f;
+		geom.SlotFlags = CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::IsOpaque;
+		if (l == 2)
+		{
+			geom.SlotFlags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh;
+			geom.MeshBuild.VertexFlags = NL3D_COARSEMESH_VERTEX_FORMAT_EXPORT;
+		}
+		else
+		{
+			geom.SlotFlags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendIn | CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendOut;
+		}
+		geom.LumelSizeMul = 1.f;
+		geom.FirstMaterial = l;
+		geom.NumMaterials = 1;
+		geom.CastShadows = true;
+		geom.RcvShadows = true;
+		// the other levels: LOD nodes of the scene, or the node this one is a LOD of
+		for (uint32 o = 0; o < 3; ++o)
+		{
+			if (o != l)
+				geom.ExcludeOccluders.insert(s_TableLevels[o]);
+		}
+		recv.Geoms.push_back(geom);
+
+		CLightmapSceneMesh occ;
+		occ.NodeName = s_TableLevels[l];
+		occ.BaseBuild = recv.BaseBuild;
+		occ.MeshBuild = geom.MeshBuild;
+		scene.Occluders.push_back(occ);
+	}
+	scene.Receivers.push_back(recv);
 }
 
 /// The stained glass texture the scene's pane samples (the tool and the in-memory calculation
@@ -298,25 +379,14 @@ void writeStainedTexture(const std::string &dir)
 // ---------------------------------------------------------------------------------------------
 // Results
 
-/// Everything a result gives, as bytes (equal results give equal bytes)
-std::vector<uint8> resultBytes(const CMeshLightmapper::CReceiverResult &r)
+/// The layers of a result or of a level, as bytes
+void serialLayers(CMemStream &s, const std::vector<CMeshLightmapper::CLayer> &layers)
 {
-	CMemStream s(false);
-	uint32 receiver = r.Receiver;
-	std::string name = r.NodeName;
-	uint32 status = (uint32)r.Status;
-	uint32 first = r.FirstMaterial;
-	s.serial(receiver);
-	s.serial(name);
-	s.serial(status);
-	s.serial(first);
-	CMesh::CMeshBuild mb = r.MeshBuild;
-	mb.serial(s);
-	uint32 n = (uint32)r.Layers.size();
+	uint32 n = (uint32)layers.size();
 	s.serial(n);
 	for (uint32 i = 0; i < n; ++i)
 	{
-		CMeshLightmapper::CLayer l = r.Layers[i];
+		CMeshLightmapper::CLayer l = layers[i];
 		s.serial(l.Layer);
 		s.serial(l.Stage);
 		s.serial(l.HasLights);
@@ -339,6 +409,36 @@ std::vector<uint8> resultBytes(const CMeshLightmapper::CReceiverResult &r)
 			s.serial(l.Lights[k].LightGroup);
 			s.serial(l.Lights[k].AnimatedLight);
 		}
+	}
+}
+
+/// Everything a result gives, as bytes (equal results give equal bytes)
+std::vector<uint8> resultBytes(const CMeshLightmapper::CReceiverResult &r)
+{
+	CMemStream s(false);
+	uint32 receiver = r.Receiver;
+	std::string name = r.NodeName;
+	uint32 status = (uint32)r.Status;
+	uint32 first = r.FirstMaterial;
+	s.serial(receiver);
+	s.serial(name);
+	s.serial(status);
+	s.serial(first);
+	CMesh::CMeshBuild mb = r.MeshBuild;
+	mb.serial(s);
+	serialLayers(s, r.Layers);
+	uint32 levels = (uint32)r.Levels.size();
+	s.serial(levels);
+	for (uint32 i = 0; i < levels; ++i)
+	{
+		const CMeshLightmapper::CLevelResult &level = r.Levels[i];
+		uint32 geom = level.Geom, levelStatus = (uint32)level.Status, levelFirst = level.FirstMaterial, levelCount = level.NumMaterials;
+		std::string levelName = level.NodeName;
+		s.serial(geom, levelStatus, levelFirst, levelCount);
+		s.serial(levelName);
+		CMesh::CMeshBuild levelBuild = level.MeshBuild;
+		levelBuild.serial(s);
+		serialLayers(s, level.Layers);
 	}
 	return std::vector<uint8>(s.buffer(), s.buffer() + s.length());
 }
@@ -426,7 +526,8 @@ TEST_F(CUTLightmapper, EveryReceiverIsLit)
 
 TEST_F(CUTLightmapper, SameResultsForAnyOrderAndThreadCount)
 {
-	CLightmapScene scene = makeRoom();
+	// (the levels of the multi-LOD receiver too)
+	CLightmapScene scene = makeRoom(true, true);
 	CMeshLightmapper::COptions variants[2] = { defaultOptions(), defaultOptions() };
 	// Oversampling and the soft shadows of the directional lights take their own paths
 	variants[1].nOverSampling = 2;
@@ -810,7 +911,8 @@ std::string replaceAll(std::string s, const std::string &from, const std::string
 
 TEST_F(CUTLightmapper, InMemoryResultsWriteTheToolsFiles)
 {
-	CLightmapScene scene = makeRoom();
+	// (with the shape of the multi-LOD receiver and the lightmaps and logs of its levels)
+	CLightmapScene scene = makeRoom(true, true);
 	const std::string scenePath = m_Scratch->dir() + "room.lmscene";
 	scene.save(scenePath);
 
@@ -922,6 +1024,296 @@ TEST_F(CUTLightmapper, TheToolRemovesOnlyTheOlderLightmapsOfTheShapesItReplaced)
 		EXPECT_FALSE(CFile::fileExists(lightmaps + older[i])) << older[i];
 	for (size_t i = 0; i < sizeof(kept) / sizeof(kept[0]); ++i)
 		EXPECT_TRUE(CFile::fileExists(lightmaps + kept[i])) << kept[i];
+}
+
+namespace {
+
+/// The brightest channel of a layer's pixels (its lightmap parts: alpha not zero)
+uint32 brightest(const CMeshLightmapper::CLayer &layer)
+{
+	const CObjectVector<uint8> &pixels = layer.Bitmap.getPixels();
+	uint32 bright = 0;
+	for (uint32 i = 0; i + 3 < pixels.size(); i += 4)
+	{
+		if (pixels[i + 3] != 0)
+			bright = std::max(bright, (uint32)std::max(pixels[i], std::max(pixels[i + 1], pixels[i + 2])));
+	}
+	return bright;
+}
+
+/// The layer of the sun of the room and of the lamp over the glass (group 1) among a level's layers
+const CMeshLightmapper::CLayer *sunLayer(const std::vector<CMeshLightmapper::CLayer> &layers)
+{
+	for (size_t i = 0; i < layers.size(); ++i)
+	{
+		if (layers[i].LightGroup == 1 && layers[i].AnimatedLight.empty())
+			return &layers[i];
+	}
+	return nullptr;
+}
+
+}
+
+TEST_F(CUTLightmapper, EachLevelOfAMultiLodReceiverIsLit)
+{
+	const CLightmapScene scene = makeRoom(true, true);
+	const uint32 table = (uint32)scene.Receivers.size() - 1;
+	CCollect r = calculateAll(scene, defaultOptions(), 1, true);
+	const CMeshLightmapper::CReceiverResult &result = r.Results[table];
+	ASSERT_EQ(CMeshLightmapper::StatusLit, result.Status) << result.Error;
+	// the levels hold the geometries
+	EXPECT_TRUE(result.MeshBuild.Faces.empty());
+	EXPECT_TRUE(result.Layers.empty());
+	ASSERT_EQ(3u, result.Levels.size());
+	const std::vector<CMeshLightmapper::CLevelResult> &levels = result.Levels;
+	for (uint32 l = 0; l < 3; ++l)
+	{
+		EXPECT_EQ(l, levels[l].Geom);
+		EXPECT_EQ(std::string(s_TableLevels[l]), levels[l].NodeName);
+		EXPECT_EQ(l, levels[l].FirstMaterial);
+		EXPECT_EQ(1u, levels[l].NumMaterials);
+	}
+	// the first two levels lit, each with lightmaps named after its node; the coarse level has no LightMap face
+	EXPECT_EQ(CMeshLightmapper::StatusLit, levels[0].Status);
+	EXPECT_EQ(CMeshLightmapper::StatusLit, levels[1].Status);
+	EXPECT_EQ(CMeshLightmapper::StatusNoLightmapFaces, levels[2].Status);
+	EXPECT_TRUE(levels[2].Layers.empty());
+	EXPECT_EQ(scene.Receivers[table].Geoms[2].MeshBuild.VertexFlags, levels[2].MeshBuild.VertexFlags);
+	for (uint32 l = 0; l < 2; ++l)
+	{
+		ASSERT_FALSE(levels[l].Layers.empty()) << l;
+		for (size_t k = 0; k < levels[l].Layers.size(); ++k)
+		{
+			EXPECT_EQ(toString("r_%s_%u.tga", s_TableLevels[l], (uint32)k), levels[l].Layers[k].TextureName);
+			EXPECT_EQ((uint32)k, levels[l].Layers[k].Stage);
+		}
+		// lightmapped in place: the lightmap UVs go to the vertex format
+		EXPECT_NE(0u, levels[l].MeshBuild.VertexFlags & CVertexBuffer::TexCoord1Flag) << l;
+	}
+	// the second level lies a centimetre under the first and is lit as brightly by the sun: the first level is not in its
+	// raytrace world
+	const CMeshLightmapper::CLayer *sun0 = sunLayer(levels[0].Layers), *sun1 = sunLayer(levels[1].Layers);
+	ASSERT_NE(nullptr, sun0);
+	ASSERT_NE(nullptr, sun1);
+	EXPECT_GT(brightest(*sun0), 60u);
+	EXPECT_GT(brightest(*sun1) * 4, brightest(*sun0) * 3) << brightest(*sun1) << " " << brightest(*sun0);
+
+	// the materials of each level get its lightmaps, the coarse level's stays as it was
+	CMeshBase::CMeshBaseBuild base = scene.Receivers[table].BaseBuild;
+	result.applyToBaseBuild(base);
+	for (uint32 l = 0; l < 2; ++l)
+	{
+		for (size_t k = 0; k < levels[l].Layers.size(); ++k)
+			EXPECT_EQ(levels[l].Layers[k].Texture.getPtr(), base.Materials[l].getLightMap(levels[l].Layers[k].Stage)) << l << " " << k;
+		EXPECT_FALSE(base.Materials[l].isLighted());
+	}
+	EXPECT_TRUE(base.Materials[2].isLighted());
+	EXPECT_TRUE(base.Materials[2]._LightMaps.empty());
+	std::set<uint32> withLightInfo;
+	for (size_t i = 0; i < base.LightInfoMap.size(); ++i)
+	{
+		for (std::list<CMeshBase::CLightMapInfoList::CMatStage>::const_iterator it = base.LightInfoMap[i].StageList.begin();
+		    it != base.LightInfoMap[i].StageList.end(); ++it)
+			withLightInfo.insert(it->MatId);
+	}
+	EXPECT_EQ(std::set<uint32>({ 0, 1 }), withLightInfo);
+
+	// the lights it depends on: those that reach any level
+	CLightmapScene copy = scene;
+	CLightmapContext context;
+	context.swapScene(copy);
+	std::vector<uint32> lights;
+	context.receiverLights(table, lights);
+	EXPECT_EQ(std::vector<uint32>({ 0, 1, 2, 3 }), lights);
+}
+
+TEST_F(CUTLightmapper, TheToolWritesEachLevelOfAMultiLodShape)
+{
+	const CLightmapScene scene = makeRoom(true, true);
+	const std::string scenePath = m_Scratch->dir() + "room.lmscene";
+	CLightmapScene(scene).save(scenePath);
+	const std::string shapes = m_Scratch->mkdir("shapes");
+	const std::string lightmaps = m_Scratch->mkdir("lightmaps");
+	std::string output;
+	ASSERT_EQ(0, runTool("--lightmap-log --lightmaps \"" + lightmaps + "\" --texture-path \"" + m_TextureDir + "\" \"" + scenePath + "\" \"" + shapes + "\"", output))
+	    << output;
+	EXPECT_NE(std::string::npos, output.find("LIGHTMAPPED 4 shapes, 0 failed")) << output;
+
+	// the lightmaps and the logs of the lit levels, each named after the node of its level
+	EXPECT_TRUE(CFile::fileExists(lightmaps + "r_table_0.tga"));
+	EXPECT_TRUE(CFile::fileExists(lightmaps + "r_table_lod1_0.tga"));
+	EXPECT_FALSE(CFile::fileExists(lightmaps + "r_table_lod2_0.tga"));
+	EXPECT_TRUE(CFile::fileExists(lightmaps + "room_table.txt"));
+	EXPECT_TRUE(CFile::fileExists(lightmaps + "room_table_lod1.txt"));
+	EXPECT_FALSE(CFile::fileExists(lightmaps + "room_table_lod2.txt"));
+
+	// the shape: a slot per level, as the receiver says, the materials of each level with its lightmaps
+	CShapeStream stream;
+	{
+		CIFile f;
+		ASSERT_TRUE(f.open(shapes + "table.shape"));
+		stream.serial(f);
+	}
+	std::unique_ptr<IShape> shape(stream.getShapePointer());
+	CMeshMultiLod *multiLod = dynamic_cast<CMeshMultiLod *>(shape.get());
+	ASSERT_NE(nullptr, multiLod) << (shape ? shape->getClassName() : std::string("no shape"));
+	ASSERT_EQ(3u, multiLod->getNumSlotMesh());
+	ASSERT_EQ(3u, multiLod->getNbMaterial());
+	for (uint32 l = 0; l < 3; ++l)
+	{
+		bool coarse = false;
+		const CMeshGeom *meshGeom = dynamic_cast<const CMeshGeom *>(multiLod->getSlotMesh(l, coarse));
+		ASSERT_NE(nullptr, meshGeom) << l;
+		EXPECT_EQ(l == 2, coarse) << l;
+		const uint16 format = meshGeom->getVertexBuffer().getVertexFormat();
+		if (l < 2)
+			EXPECT_NE(0, format & CVertexBuffer::TexCoord1Flag) << l;
+		else
+			EXPECT_EQ((uint16)NL3D_COARSEMESH_VERTEX_FORMAT_EXPORT, format) << "a coarse mesh keeps the coarse mesh vertex format";
+	}
+	for (uint32 l = 0; l < 2; ++l)
+	{
+		const CMaterial &material = multiLod->getMaterial(l);
+		ASSERT_EQ(CMaterial::LightMap, material.getShader());
+		ASSERT_FALSE(material._LightMaps.empty()) << l;
+		for (size_t k = 0; k < material._LightMaps.size(); ++k)
+		{
+			const CTextureFile *texture = dynamic_cast<const CTextureFile *>((const ITexture *)material._LightMaps[k].Texture);
+			ASSERT_NE(nullptr, texture) << l << " " << k;
+			EXPECT_EQ(toString("r_%s_%u.tga", s_TableLevels[l], (uint32)k), texture->getFileName());
+		}
+	}
+	EXPECT_TRUE(multiLod->getMaterial(2)._LightMaps.empty());
+}
+
+TEST_F(CUTLightmapper, TheLevelsKeepTheirVertexProgramsOnManyThreads)
+{
+	// the levels' mesh builds are copied by the workers too: their vertex programs stay with the calling thread
+	CLightmapScene scene = makeRoom(true, true);
+	NLMISC::CSmartPtr<IMeshVertexProgram> program = new CMeshVPWindTree();
+	CLightmapReceiver &table = scene.Receivers.back();
+	table.Geoms[0].MeshBuild.MeshVertexProgram = program;
+	table.Geoms[1].MeshBuild.MeshVertexProgram = program;
+	ASSERT_EQ(3, program->getRefCount());
+	const CCollect reference = calculateAll(scene, defaultOptions(), 1);
+	for (uint32 round = 0; round < 10; ++round)
+	{
+		SCOPED_TRACE(round);
+		{
+			CLightmapScene copy = scene;
+			CLightmapContext context;
+			context.swapScene(copy);
+			context.setOptions(defaultOptions());
+			context.setThreadCount(4);
+			context.setResultOrder((round & 1) ? CLightmapContext::ResultsAsFinished : CLightmapContext::ResultsInListOrder);
+			ASSERT_TRUE(context.prepare());
+			CCollect collect(scene.Receivers.size(), true);
+			ASSERT_TRUE(context.calculateAll(collect));
+			// ours, the scene's two, the context's scene's two, the results' two
+			EXPECT_EQ(7, program->getRefCount());
+			const CMeshLightmapper::CReceiverResult &result = collect.Results.back();
+			ASSERT_EQ(3u, result.Levels.size());
+			EXPECT_EQ(program.getPtr(), result.Levels[0].MeshBuild.MeshVertexProgram.getPtr());
+			EXPECT_EQ(program.getPtr(), result.Levels[1].MeshBuild.MeshVertexProgram.getPtr());
+			EXPECT_EQ(nullptr, result.Levels[2].MeshBuild.MeshVertexProgram.getPtr());
+			EXPECT_EQ(program.getPtr(), context.scene().Receivers.back().Geoms[1].MeshBuild.MeshVertexProgram.getPtr());
+			EXPECT_EQ(reference.Bytes, collect.Bytes);
+		}
+		ASSERT_EQ(3, program->getRefCount());
+	}
+}
+
+namespace {
+
+/// The sum of the channels of a level's layer of the sun
+double sunLight(const CMeshLightmapper::CLevelResult &level)
+{
+	const CMeshLightmapper::CLayer *layer = sunLayer(level.Layers);
+	double sum = 0.0;
+	if (layer)
+	{
+		const CObjectVector<uint8> &pixels = layer->Bitmap.getPixels();
+		for (uint32 i = 0; i + 3 < pixels.size(); i += 4)
+			sum += (double)pixels[i] + pixels[i + 1] + pixels[i + 2];
+	}
+	return sum;
+}
+
+bool sameLayers(const std::vector<CMeshLightmapper::CLayer> &a, const std::vector<CMeshLightmapper::CLayer> &b)
+{
+	if (a.size() != b.size())
+		return false;
+	for (size_t i = 0; i < a.size(); ++i)
+	{
+		const CObjectVector<uint8> &pa = a[i].Bitmap.getPixels(), &pb = b[i].Bitmap.getPixels();
+		if (a[i].TextureName != b[i].TextureName || pa.size() != pb.size() || (pa.size() && memcmp(&pa[0], &pb[0], pa.size()) != 0))
+			return false;
+	}
+	return true;
+}
+
+}
+
+TEST_F(CUTLightmapper, ALevelIsCalculatedWithTheShadowFlagsOfItsNode)
+{
+	// The base of a multi-LOD shape keeps the shadow flags of its last slot; the export plugin calculated each slot with
+	// those of its own node
+	const CLightmapScene scene = makeRoom(true, true);
+	const uint32 table = (uint32)scene.Receivers.size() - 1;
+	CLightmapScene baseOff = scene;
+	baseOff.Receivers[table].BaseBuild.bCastShadows = false;
+	baseOff.Receivers[table].BaseBuild.bRcvShadows = false;
+	CLightmapScene firstOff = scene;
+	firstOff.Receivers[table].Geoms[0].RcvShadows = false;
+	CCollect a = calculateAll(scene, defaultOptions(), 1, true);
+	CCollect b = calculateAll(baseOff, defaultOptions(), 1, true);
+	CCollect c = calculateAll(firstOff, defaultOptions(), 1, true);
+	// the flags of the base change no level
+	EXPECT_EQ(a.Bytes[table], b.Bytes[table]);
+	// the first level, which no longer receives shadows, takes the sun where the pillar shades it; the second is as it was
+	const std::vector<CMeshLightmapper::CLevelResult> &shaded = a.Results[table].Levels, &unshaded = c.Results[table].Levels;
+	ASSERT_EQ(3u, shaded.size());
+	ASSERT_EQ(3u, unshaded.size());
+	EXPECT_GT(sunLight(unshaded[0]), sunLight(shaded[0]) * 1.02);
+	EXPECT_TRUE(sameLayers(shaded[1].Layers, unshaded[1].Layers));
+}
+
+TEST_F(CUTLightmapper, AReceiverRecordKeepsTheShadowFlagsOfItsGeometries)
+{
+	// From its version 1; a receiver record of version 0 has none: they are those of its base
+	const CLightmapScene scene = makeRoom(true, true);
+	CLightmapReceiver recv = scene.Receivers.back();
+	recv.BaseBuild.bCastShadows = true;
+	recv.BaseBuild.bRcvShadows = false;
+	recv.Geoms[2].CastShadows = false;
+	NLMISC::CMemStream out(false);
+	recv.serial(out);
+	std::vector<uint8> bytes(out.buffer(), out.buffer() + out.length());
+	{
+		// (version 1 keeps them)
+		NLMISC::CMemStream in(true);
+		in.fill(&bytes[0], (uint32)bytes.size());
+		CLightmapReceiver read;
+		read.serial(in);
+		ASSERT_EQ(3u, read.Geoms.size());
+		EXPECT_TRUE(read.Geoms[0].RcvShadows);
+		EXPECT_TRUE(read.Geoms[0].CastShadows);
+		EXPECT_FALSE(read.Geoms[2].CastShadows);
+	}
+	ASSERT_EQ(1, bytes[0]);
+	bytes[0] = 0;
+	bytes.resize(bytes.size() - 2 * recv.Geoms.size());
+	NLMISC::CMemStream in(true);
+	in.fill(&bytes[0], (uint32)bytes.size());
+	CLightmapReceiver old;
+	old.serial(in);
+	EXPECT_EQ((sint32)bytes.size(), in.getPos());
+	ASSERT_EQ(3u, old.Geoms.size());
+	for (size_t g = 0; g < old.Geoms.size(); ++g)
+	{
+		EXPECT_TRUE(old.Geoms[g].CastShadows) << g;
+		EXPECT_FALSE(old.Geoms[g].RcvShadows) << g;
+	}
 }
 
 TEST_F(CUTLightmapper, UnpreparedOrUnknownReceiverFails)

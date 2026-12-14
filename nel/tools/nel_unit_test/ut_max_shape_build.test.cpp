@@ -2917,6 +2917,96 @@ TEST_F(CUTMaxShapeCorpus, LightmapsDoNotDependOnReceiverOrderOrThreads)
 	EXPECT_TRUE(runs[0] == runs[2]) << "the receiver order changes the results";
 }
 
+namespace {
+
+/// A file with a lightmapped multi-LOD shape: ZO_exterieur_immeuble_nb_05, whose two levels have LightMap materials
+const char *const s_LightmapMultiLodFile = "landscape/ligo/jungle/max/zonematerial-jungle-village_nb_05.max";
+const char *const s_LightmapMultiLodNode = "ZO_exterieur_immeuble_nb_05";
+
+}
+
+// The lightmap scene of a multi-LOD shape has a geometry for each slot of the shape the export builds, in its order, each of
+// the node of the slot and with the shadow flags of that node (the export plugin lightmapped each slot so)
+TEST_F(CUTMaxShapeCorpus, TheLightmapSceneHasEachLevelOfAMultiLodShape)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	const std::string maxPath = m_Graphics + s_LightmapMultiLodFile;
+	NL3D::CLightmapScene scene;
+	ASSERT_TRUE(collectedLightmapScene(maxPath, scene));
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(maxPath, lm));
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	const uint32 castShadow = 0x00000200, rcvShadow = 0x00000400; // the rendering-control flags of a node
+	uint multi = 0;
+	for (size_t r = 0; r < scene.Receivers.size(); ++r)
+	{
+		const NL3D::CLightmapReceiver &recv = scene.Receivers[r];
+		if (!recv.MultiLod)
+			continue;
+		++multi;
+		SCOPED_TRACE(recv.NodeName);
+		EXPECT_EQ(std::string(s_LightmapMultiLodNode), recv.NodeName);
+		const MAXSHAPE::SBuiltShape *built = nullptr;
+		for (size_t s = 0; s < shapes.Shapes.size(); ++s)
+		{
+			if (shapes.Shapes[s].Node && SCENELIB::nodeName(*shapes.Shapes[s].Node) == recv.NodeName)
+				built = &shapes.Shapes[s];
+		}
+		ASSERT_TRUE(built);
+		ASSERT_EQ(MAXSHAPE::ShapeMultiLod, built->Class);
+		ASSERT_EQ(built->LodSlots.size(), recv.Geoms.size());
+		for (size_t g = 0; g < recv.Geoms.size(); ++g)
+		{
+			EXPECT_EQ(SCENELIB::nodeName(*built->LodSlots[g]), recv.Geoms[g].NodeName) << g;
+			uint32 flags = 0;
+			CNodeImpl *node = dynamic_cast<CNodeImpl *>(built->LodSlots[g]);
+			if (!node || !node->renderFlags(flags))
+				flags = castShadow | rcvShadow;
+			EXPECT_EQ((flags & castShadow) != 0, recv.Geoms[g].CastShadows) << g;
+			EXPECT_EQ((flags & rcvShadow) != 0, recv.Geoms[g].RcvShadows) << g;
+		}
+	}
+	EXPECT_EQ(1u, multi);
+	freeScene(lm);
+}
+
+// Each level of that shape is lightmapped on its own, its lightmaps named after the node of its slot, as the export plugin
+// lightmapped them (its export has two lightmaps of each level: z_zo_exterieur_immeuble_nb_05_0 and _1,
+// z_zo_exterieur_immeuble_lod_nb_05_0 and _1)
+TEST_F(CUTMaxShapeCorpus, EachLevelOfALightmappedMultiLodShapeIsLit)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	NL3D::CLightmapScene scene;
+	ASSERT_TRUE(collectedLightmapScene(m_Graphics + s_LightmapMultiLodFile, scene));
+	uint32 receiver = 0;
+	while (receiver < scene.Receivers.size() && scene.Receivers[receiver].NodeName != s_LightmapMultiLodNode)
+		++receiver;
+	ASSERT_LT(receiver, (uint32)scene.Receivers.size());
+	NL3D::CLightmapContext context;
+	context.swapScene(scene);
+	NL3D::CMeshLightmapper::COptions options;
+	options.bShadow = true;
+	context.setOptions(options);
+	ASSERT_TRUE(context.prepare());
+	NL3D::CMeshLightmapper::CReceiverResult result;
+	context.calculate(receiver, result);
+	ASSERT_EQ(NL3D::CMeshLightmapper::StatusLit, result.Status) << result.Error;
+	ASSERT_EQ(2u, result.Levels.size());
+	const NL3D::CLightmapReceiver &recv = context.scene().Receivers[receiver];
+	for (uint32 l = 0; l < 2; ++l)
+	{
+		SCOPED_TRACE(l);
+		const NL3D::CMeshLightmapper::CLevelResult &level = result.Levels[l];
+		EXPECT_EQ(recv.Geoms[l].NodeName, level.NodeName);
+		EXPECT_EQ(NL3D::CMeshLightmapper::StatusLit, level.Status);
+		ASSERT_EQ(2u, level.Layers.size());
+		for (uint32 k = 0; k < level.Layers.size(); ++k)
+			EXPECT_EQ(NLMISC::toString("z_%s_%u.tga", NLMISC::toLowerAscii(level.NodeName).c_str(), k), level.Layers[k].TextureName);
+	}
+	EXPECT_EQ(std::string("ZO_exterieur_immeuble_lod_nb_05"), result.Levels[1].NodeName);
+}
+
 TEST_F(CUTMaxShapeCorpus, LightmapSceneLoadsBackAsCollected)
 {
 	CScratchDir scratch("max_shape_build_lmscene_back");

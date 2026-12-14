@@ -301,6 +301,12 @@ public:
 	/// What an export of this file does not make of a change of the property (IBackend::nodePropNote); empty when it
 	/// honours the change.
 	QString nodePropNote(TSceneNodeId id, NLSCENEPROPS::TNodeProp prop) const;
+	/// What the export makes of the property's current value on the node, where it follows a change of it
+	/// (IBackend::nodePropConsequence); empty when there is nothing to say.
+	QString nodePropConsequence(TSceneNodeId id, NLSCENEPROPS::TNodeProp prop) const;
+	/// What the export of this file makes of the placement of texture slot \a slot of the material (placementNote, with the
+	/// sentences of the backend about its keys: IBackend::placementAnimationNote); empty when there is nothing to say.
+	std::string placementNote(TNodeId id, uint slot) const;
 
 	// -----------------------------------------------------------------------------------------
 	// The names of the nodes of the scene (undoable commands)
@@ -378,6 +384,16 @@ public:
 	const QString &zoneBankFile() const { return m_ZoneBankFile; }
 	/// The meshes that cast shadows on the zones when the zone lighter lights them, as the load built them.
 	const std::vector<SDocZoneCaster> &zoneCasters() const { return m_ZoneCasters; }
+	/// The particle systems the nodes place (a .max file): the file of the particle folders each names, its shape as the load
+	/// read it, or why the view draws none.
+	const std::vector<SDocParticleSystem> &particleSystems() const { return m_ParticleSystems; }
+	/// Files of the particle systems changed on disk: each system read from one of them reads it again, and has a new revision
+	/// when it reads. A file that is gone or does not read leaves the system as it was read last, with why in its Stale and in
+	/// notes ("'<file>' <why>", once for each file). True when a system was read again.
+	bool rereadParticleSystems(const QStringList &files, QStringList &notes);
+	/// The problems of the textures of every material, found again by the path rules (files changed on disk: a texture may be
+	/// found now, or no longer). The materials whose problems changed.
+	std::vector<TNodeId> refreshTextureProblems();
 	/// The file of each of their alpha-test textures, found as the view finds textures (the project's texture
 	/// folders); missing lists those not found ("'texture' of 'mesh'").
 	std::map<std::string, std::string> zoneCasterTextureFiles(QStringList &missing) const;
@@ -625,6 +641,9 @@ signals:
 	/// of the properties or the names of the nodes, and are others: a name of a LOD list, of a bone scale reference or of a radial
 	/// pivot finds another node now, or none.
 	void sceneHelpersChanged();
+	/// What the load said of the scene (messages) is other with the rebuild that follows a rename: a node named Bip01 again, or
+	/// none, gives the skeleton its root or takes it (SRebuildResult::MessagesChanged).
+	void messagesChanged();
 
 private:
 	friend class CSession;
@@ -757,6 +776,7 @@ private:
 	QString m_ZoneBankProblem;
 	QString m_ZoneBankFile;
 	std::vector<SDocZoneCaster> m_ZoneCasters;
+	std::vector<SDocParticleSystem> m_ParticleSystems;
 	TNodeId m_LastId;
 	/// The scene, as it is now and as the load or the last save had it
 	std::map<TSceneNodeId, SSceneNode> m_SceneNodes;

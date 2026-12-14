@@ -3245,6 +3245,190 @@ TEST_F(CUTMtledDocNodeProps, TheLevelOfALodNodeOfASkinnedNodeIsWhereTheExportPut
 	EXPECT_LT(setDistance(shown, exported), 1e-4f) << "the view shows the level of the LOD node elsewhere than the export puts it";
 }
 
+// The skeleton follows a rename of its root, the node named Bip01: renamed away, the file has no skeleton, so no Bones marker, the parts
+// of the biped are parts of a skeleton by their name alone, and the message of the load about a file without a node named Bip01 is
+// said, the markers and the messages told; renamed back, and through undo and redo, each as it is then
+TEST_F(CUTMtledDocNodeProps, TheSkeletonFollowsARenameOfItsRoot)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_SKELETON, copy);
+	ASSERT_TRUE(doc);
+	const CMaxBackend *backend = dynamic_cast<const CMaxBackend *>(doc->backend());
+	ASSERT_TRUE(backend);
+	const TSceneNodeId root = nodeNamed(doc, "Bip01");
+	const TSceneNodeId pelvis = nodeNamed(doc, "Bip01 Pelvis");
+	ASSERT_NE(NoSceneNode, root);
+	ASSERT_NE(NoSceneNode, pelvis);
+	const auto bones = [&]() {
+		uint n = 0;
+		for (const SSceneHelper &h : backend->sceneHelpers())
+			n += (h.Kind == SceneHelperBone || h.Kind == SceneHelperBoneRoot) ? 1 : 0;
+		return n;
+	};
+	const auto noRootMessages = [&]() {
+		uint n = 0;
+		for (const SProblem &message : doc->messages())
+			n += message.Text.contains("but the file has no node named Bip01") ? 1 : 0;
+		return n;
+	};
+	int helpersTold = 0, messagesTold = 0;
+	QObject::connect(doc, &CDocument::sceneHelpersChanged, [&helpersTold]() { ++helpersTold; });
+	QObject::connect(doc, &CDocument::messagesChanged, [&messagesTold]() { ++messagesTold; });
+	const uint loaded = bones();
+	ASSERT_GT(loaded, 10u);
+	const auto expectSkeleton = [&](bool rooted) {
+		const QString pelvisExport = doc->sceneNode(pelvis)->ExportText;
+		if (rooted)
+		{
+			EXPECT_EQ(loaded, bones());
+			EXPECT_NE(0u, doc->sceneNode(root)->Helpers & SceneHelperBoneRoot);
+			EXPECT_NE(0u, doc->sceneNode(pelvis)->Helpers & SceneHelperBone);
+			EXPECT_TRUE(pelvisExport.contains("a part of a skeleton") && !pelvisExport.contains("by its name")) << pelvisExport.toStdString();
+			EXPECT_EQ(0u, noRootMessages());
+		}
+		else
+		{
+			EXPECT_EQ(0u, bones()) << "the bones of the skeleton the export no longer writes are drawn";
+			EXPECT_EQ(0u, doc->sceneNode(root)->Helpers & (SceneHelperBoneRoot | SceneHelperBone));
+			EXPECT_EQ(0u, doc->sceneNode(pelvis)->Helpers & (SceneHelperBoneRoot | SceneHelperBone));
+			EXPECT_TRUE(pelvisExport.contains("a part of a skeleton by its name, but the file has no node named Bip01")) << pelvisExport.toStdString();
+			EXPECT_EQ(1u, noRootMessages()) << "the message of a file without a node named Bip01";
+		}
+	};
+	expectSkeleton(true);
+	QString error;
+	ASSERT_TRUE(doc->renameSceneNode(root, "Bip01_", &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	{
+		SCOPED_TRACE("the root renamed away");
+		expectSkeleton(false);
+		EXPECT_GT(helpersTold, 0);
+		EXPECT_EQ(1, messagesTold);
+	}
+	ASSERT_TRUE(doc->renameSceneNode(root, "Bip01", &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	{
+		SCOPED_TRACE("renamed back");
+		expectSkeleton(true);
+		EXPECT_EQ(2, messagesTold);
+	}
+	const bool steps[] = { false, true, false, true };
+	for (int i = 0; i < 4; ++i)
+	{
+		SCOPED_TRACE(i < 2 ? "undone" : "redone");
+		if (i < 2)
+			doc->undoStack()->undo();
+		else
+			doc->undoStack()->redo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		expectSkeleton(steps[i]);
+	}
+	session.close(doc);
+	NLMISC::CFile::deleteFile(copy);
+}
+
+// The markers of the scene are read again with the rebuild of an edit that can change them alone: a LOD list, a radial pivot, the rows
+// of the bone scale, the rows that make a node an instance of an instance group with another shape, a rename, and an edit that makes a
+// node give a multi-LOD shape or none (MRM numbers no shape is built with); an edit of another row (a LOD distance, Don't add to
+// scene) does not read them. Each undo as its edit
+TEST_F(CUTMtledDocNodeProps, TheMarkersAreReadAgainForTheEditsThatCanChangeThem)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_TREE, copy);
+	ASSERT_TRUE(doc);
+	const CMaxBackend *backend = dynamic_cast<const CMaxBackend *>(doc->backend());
+	ASSERT_TRUE(backend);
+	const TSceneNodeId tree = nodeNamed(doc, "FY_S2_palmtree_A");
+	const TSceneNodeId pivot = nodeNamed(doc, "Dummy01");
+	ASSERT_NE(NoSceneNode, tree);
+	ASSERT_NE(NoSceneNode, pivot);
+	TSceneNodeId mesh = NoSceneNode;
+	TNodeProp radial = RadialNormal28;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+	{
+		for (int r = RadialNormal28; r <= RadialNormal31; ++r)
+		{
+			if (NLMISC::toLowerAscii(doc->nodeProps(id)->value((TNodeProp)r).asString()) != "dummy01")
+				continue;
+			mesh = id;
+			radial = (TNodeProp)r;
+		}
+	}
+	ASSERT_NE(NoSceneNode, mesh) << "no mesh names the helper as its pivot";
+	// (the node with the list is the one node of the file that gives a shape)
+	const TSceneNodeId other = tree;
+	const auto expectReads = [&](const char *what, TSceneNodeId node, TNodeProp prop, const CPropValue &value, bool reads) {
+		SCOPED_TRACE(what);
+		QString error;
+		const uint before = backend->sceneHelperReads();
+		ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, node), prop, value, 0, &error)) << error.toStdString();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_EQ(before + (reads ? 1u : 0u), backend->sceneHelperReads());
+		doc->undoStack()->undo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_EQ(before + (reads ? 2u : 0u), backend->sceneHelperReads()) << "the undo";
+	};
+	// rows that change no marker
+	expectReads("the LOD distance of the node with the list", tree, LodDistMax, CPropValue::fromFloat(123.0f), false);
+	expectReads("Don't add to scene", other, DontAddToScene, CPropValue::fromBool(!doc->nodeProps(other)->value(DontAddToScene).asBool()), false);
+	// rows that can
+	expectReads("a LOD list", tree, LodNames, CPropValue::fromStringList(std::vector<std::string>(1, "no_such_lod")), true);
+	expectReads("a radial pivot", mesh, radial, CPropValue::fromString("pivot_elsewhere"), true);
+	expectReads("the accelerator", other, AccelType, CPropValue::fromInt(1), true);
+	expectReads("the instance shape", other, InstanceShape, CPropValue::fromString("r25_other_shape"), true);
+	expectReads("the instance group", other, InstanceGroup, CPropValue::fromString("r25_group"), true);
+	// a node that gives no shape any more: the MRM of its shape with a finest distance below 0, which no MRM is built with
+	{
+		SCOPED_TRACE("MRM numbers no shape is built with");
+		QString error;
+		const std::vector<TSceneNodeId> only(1, tree);
+		ASSERT_TRUE(doc->setNodeProp(only, MrmActive, CPropValue::fromBool(true), 0, &error)) << error.toStdString();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		const uint before = backend->sceneHelperReads();
+		ASSERT_TRUE(doc->setNodeProp(only, MrmDistFinest, CPropValue::fromFloat(-1.0f), 0, &error)) << error.toStdString();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_EQ(before + 1u, backend->sceneHelperReads());
+		doc->undoStack()->undo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_EQ(before + 2u, backend->sceneHelperReads()) << "the undo";
+		doc->undoStack()->undo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	}
+	// a rename
+	{
+		SCOPED_TRACE("a rename");
+		QString error;
+		const uint before = backend->sceneHelperReads();
+		ASSERT_TRUE(doc->renameSceneNode(pivot, "pivot_elsewhere", &error)) << error.toStdString();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_EQ(before + 1u, backend->sceneHelperReads());
+		doc->undoStack()->undo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_EQ(before + 2u, backend->sceneHelperReads());
+	}
+	session.close(doc);
+	NLMISC::CFile::deleteFile(copy);
+
+	// the rows of the bone scale
+	CDocument *skeleton = openCopy(session, PROPS_SKELETON, copy);
+	ASSERT_TRUE(skeleton);
+	doc = skeleton;
+	backend = dynamic_cast<const CMaxBackend *>(doc->backend());
+	ASSERT_TRUE(backend);
+	const TSceneNodeId bone = nodeNamed(doc, "Bip01 Spine");
+	ASSERT_NE(NoSceneNode, bone);
+	ASSERT_TRUE(doc->nodeProps(bone)->value(BoneScale).asBool());
+	expectReads("the bone scale switch", bone, BoneScale, CPropValue::fromBool(false), true);
+	expectReads("the bone scale reference", bone, BoneScaleNameExt, CPropValue::fromString("_no_such_scale"), true);
+	expectReads("the LOD distance of a bone", bone, BoneLodDistance, CPropValue::fromFloat(42.0f), false);
+	session.close(doc);
+	NLMISC::CFile::deleteFile(copy);
+}
+
 #endif // NL_MTLED_WITH_MAX
 
 /* end of file */

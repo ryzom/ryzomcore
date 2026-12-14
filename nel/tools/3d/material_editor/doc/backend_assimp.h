@@ -124,6 +124,11 @@ public:
 	/// A glTF of the .max converter carries the animation the game plays as a built blob, which an edit of
 	/// a key list does not regenerate: refused there.
 	bool canEditTrack(const CDocument &document, TNodeId id, uint slot, NLMTL::TTexMatCoord coord, QString *reason) const override;
+	/// The keys of a placement: in a glTF of the .max converter, the value at frame 0 is in the texture matrix, or in the UVs
+	/// the conversion baked (meshCarries), or nowhere for a layout whose UVs carry the crop alone, and the animation the game
+	/// plays is the default animation the conversion built (the keys shown do not build it again); in another model, the value
+	/// at frame 0 is in the texture matrix or nowhere (the UVs are the model's), and its export writes no animation of a material.
+	std::string placementAnimationNote(const CDocument &document, TNodeId material, const NLMTL::CMaterialParams &params, bool turn) const override;
 	/// The same rules for the result of any edit (presets, several values at once): no part of the mesh
 	/// changes (a texmap given or taken takes its fields with it), the texture matrix is not turned off
 	/// while a placement it would bake differs from the default, no track of a glTF of the converter

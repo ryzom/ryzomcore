@@ -159,6 +159,8 @@ CLightmapReceiverGeom::CLightmapReceiverGeom()
 	}
 	FirstMaterial = 0;
 	NumMaterials = 0;
+	CastShadows = false;
+	RcvShadows = false;
 }
 
 // ***************************************************************************
@@ -222,7 +224,14 @@ CLightmapReceiver::CLightmapReceiver()
 // ***************************************************************************
 void CLightmapReceiver::serial(NLMISC::IStream &f)
 {
-	(void)f.serialVersion(0);
+	/*
+	Version 1:
+	    - the shadow flags of each geometry (CLightmapReceiverGeom::CastShadows and RcvShadows), after
+	      the other fields
+	Version 0:
+	    - base version
+	*/
+	sint ver = f.serialVersion(1);
 
 	f.serial(NodeName);
 	f.serial(BaseBuild);
@@ -244,6 +253,23 @@ void CLightmapReceiver::serial(NLMISC::IStream &f)
 	f.serial(DistMax);
 
 	f.serial(CoarseOutput);
+
+	if (ver >= 1)
+	{
+		for (size_t i = 0; i < Geoms.size(); ++i)
+		{
+			f.serial(Geoms[i].CastShadows);
+			f.serial(Geoms[i].RcvShadows);
+		}
+	}
+	else if (f.isReading())
+	{
+		for (size_t i = 0; i < Geoms.size(); ++i)
+		{
+			Geoms[i].CastShadows = BaseBuild.bCastShadows;
+			Geoms[i].RcvShadows = BaseBuild.bRcvShadows;
+		}
+	}
 }
 
 // ***************************************************************************

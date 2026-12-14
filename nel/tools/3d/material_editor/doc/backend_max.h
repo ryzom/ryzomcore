@@ -139,6 +139,8 @@ public:
 	const std::vector<SPacsPrimitive> &pacsPrimitives() const { return m_PacsPrimitives; }
 	/// The markers of the scene as its load read them (the nodes with SSceneNode::Helpers, each at its place).
 	const std::vector<SSceneHelper> &sceneHelpers() const { return m_SceneHelpers; }
+	/// How many times the markers were read (readSceneHelpers): the load, and each rebuild with an edit that can change them.
+	uint sceneHelperReads() const { return m_SceneHelperReads; }
 	~CMaxBackend() override;
 
 	TDocumentKind kind() const override { return DocumentMax; }
@@ -206,7 +208,14 @@ public:
 	/// offset, a tiling or the W angle of a map): on Export animated materials, that it does not play on the node while the
 	/// switch is off, and that the shape process writes no animation of the node while Allow automatic animation is off (or
 	/// the node is flagged not to export, or a collision mesh). Empty for another row, and when nothing is animated.
+	QString nodePropConsequence(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const override;
+	/// On Export animated materials of a level of a multi-LOD shape (a LOD node): the shape process animates the shape from the
+	/// node with the LOD list alone, with the tracks of the materials it shows, by their names, so the texture animation of a
+	/// material of the level that none of those names does not play, whatever the row says. Empty otherwise.
 	QString nodePropNote(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const override;
+	/// The reading of a .max file, and for a material with an exported texture matrix the levels of multi-LOD shapes that show it
+	/// where its texture does not move (the material of none of the nodes with their LOD lists has its name).
+	std::string placementAnimationNote(const CDocument &document, TNodeId material, const NLMTL::CMaterialParams &params, bool turn) const override;
 	/// The properties and the names of the request are put into the scene the build reads, the shapes that depend on them
 	/// are built again (a node may gain a shape or lose its own), the shapes of a renamed node take its name, and what the
 	/// export makes of every node is read again.
@@ -373,6 +382,8 @@ private:
 	/// Every node of the scene as document data, from the scene as it is and from m_NodeBuilds (under the shared
 	/// build): the load, and a rebuild after properties of nodes changed.
 	void describeSceneNodes(std::vector<SSceneNode> &out);
+	/// The same, with the references by name of the nodes as nodeNameReferences gives them now.
+	void describeSceneNodes(std::vector<SSceneNode> &out, const std::vector<NLSCENEPROPS::SNodeNameReference> &refs);
 	/// What the thread of the window takes as data from the scene, read under the shared build (the load,
 	/// the reload of a save): the light nodes and the default animations of the shapes.
 	void readSceneData();
@@ -383,9 +394,36 @@ private:
 	/// The markers of readSceneData (m_SceneHelpers): the cameras, the dummies and the targets the editor can place, and
 	/// the bones of the skeleton (m_SkeletonBones).
 	void readSceneHelpers();
+	/// The same, with the references by name of the nodes as nodeNameReferences gives them now.
+	void readSceneHelpers(const std::vector<NLSCENEPROPS::SNodeNameReference> &refs);
+	uint m_SceneHelperReads = 0;
+	/// Whether a rebuild of these properties can change the markers: a LOD list, a radial pivot, the bone scale rows, and the rows
+	/// that make a node an instance of an instance group with another shape (readInstances). A rename can too, and a node whose
+	/// shape became a multi-LOD shape or no longer is, or that gives a shape now or no longer.
+	static bool markersFollow(const std::vector<TNodePropRef> &props);
+	/// What getNodeTM does not read of the transforms of the editor's own reads of the scene (the lights of the file, the PACS
+	/// primitives, the places of the markers and of the particle systems), as warnings of the load, once per node and gap, with
+	/// what to do: the sink of the
+	/// caches of those reads (their gaps go nowhere else). Emptied at the start of a load, said with it.
+	class CTransformGapMessages : public MAXSCENE::ITransformGapSink
+	{
+	public:
+		void transformGap(const MAXSCENE::STransformGap &gap) override;
+		std::vector<SProblem> Problems;
+
+	private:
+		std::set<std::string> m_Said;
+	};
+	CTransformGapMessages m_TransformGaps;
 	/// The skeleton the skeleton export writes (m_SkeletonBones, m_SkeletonRoot), by the walk that export calls
-	/// (PMAX_RIG::walkSkeleton), under the shared build: the load before the nodes are described, and the reload of a save.
+	/// (PMAX_RIG::walkSkeleton), under the shared build: the load before the nodes are described, the reload of a save, and
+	/// a rebuild with a rename (the root is the node named Bip01).
 	void readSkeleton();
+	/// What the load says of the nodes named as parts of a skeleton in a file without the one root the skeleton export starts
+	/// from (no node named Bip01, or several), from the nodes as describeSceneNodes describes them.
+	std::vector<SProblem> skeletonMessages(const std::vector<SSceneNode> &nodes) const;
+	/// What it said last (the load, then a rebuild with a rename), which a rebuild that reads the skeleton again replaces.
+	std::vector<SProblem> m_SkeletonMessages;
 	/// The instances of instance groups and the particle systems of the scene (m_InstanceMarks, m_InstanceProblems,
 	/// m_ParticleFiles), asked of the functions the instance group export calls (MAXSCENE::isInstanceGroupInstance,
 	/// instanceShapeName, isParticleSystemObject, particleSystemFile), under the shared build: beside readSkeleton.
@@ -424,15 +462,26 @@ private:
 	std::vector<uint32> m_InstanceMarks;
 	std::vector<uint32> m_InstanceProblems;
 	std::vector<std::string> m_ParticleFiles;
+	/// The particle folders of the project, listed at the first particle system a load meets, and what was found of each file
+	/// a particle system names, by the string the file stores (particleLookup): a particle system the view draws none of has
+	/// the problem mark too.
+	std::unique_ptr<CParticleFiles> m_ParticleFolders;
+	std::map<std::string, SParticleFileLookup> m_ParticleLookups;
+	const SParticleFileLookup &particleLookup(const std::string &authored);
+	/// The particle systems of the nodes (the load, after readInstances): their files, their shapes and where the instance
+	/// group export places them.
+	void readParticleSystems(SLoadResult &result);
 	/// Every reference by name the nodes hold, as the file stores them (NLSCENEPROPS::nodeNameReferences; node indices are
 	/// ids - 1).
 	void nodeNameReferences(std::vector<NLSCENEPROPS::SNodeNameReference> &refs) const;
 	/// Of those, the references of the bone scale and of the radial normal pivots.
 	void boneScaleAndPivotReferences(std::vector<NLSCENEPROPS::SNodeNameReference> &refs) const;
+	static void boneScaleAndPivotReferences(const std::vector<NLSCENEPROPS::SNodeNameReference> &all, std::vector<NLSCENEPROPS::SNodeNameReference> &refs);
 	/// Of each node (id - 1), how many names of its LOD list name no node of the scene or several, as the file stores them
 	/// (the shape export leaves out a level whose name names no node, and builds no shape of a list with a name several
 	/// nodes have).
 	std::vector<uint32> unresolvedLodNames() const;
+	std::vector<uint32> unresolvedLodNames(const std::vector<NLSCENEPROPS::SNodeNameReference> &all) const;
 	std::string m_FileLightsError;
 	bool m_FileLightsRead = false;
 	/// Per shape of the document: whether its node exports a default animation (a flag of the node,

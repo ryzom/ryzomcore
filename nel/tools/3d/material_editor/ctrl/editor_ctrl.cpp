@@ -44,6 +44,7 @@
 #include "editor_app.h"
 #include "editor_settings.h"
 #include "project.h"
+#include "ui/dependency_watcher.h"
 #include "ui/document_binding.h"
 #include "ui/lighting_controller.h"
 #include "ui/main_window.h"
@@ -250,6 +251,18 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 			data.set("path", toJson(relativeToGraphics(*this, controller()->activeDocument()->path())));
 		addEvent("lightmaps_finished", data);
 	});
+	// files the view reads besides the model changed on disk, and were taken again (ui/dependency_watcher.h)
+	if (controller())
+	{
+		connect(controller()->dependencies(), &CDependencyWatcher::filesChanged, this, [this](const QStringList &changed, const QStringList &vanished) {
+			CJsonValue now = CJsonValue::array(), gone = CJsonValue::array();
+			for (const QString &file : changed)
+				now.push(toJson(relativeToGraphics(*this, file)));
+			for (const QString &file : vanished)
+				gone.push(toJson(relativeToGraphics(*this, file)));
+			addEvent("files_changed", CJsonValue::object().set("changed", now).set("vanished", gone));
+		});
+	}
 	// the options of the view (the menu, a key, a tool button, a method)
 	connect(window(), &CMainWindow::editPageChanged, this,
 	    [this](int page) { addEvent("page_changed", CJsonValue::object().set("page", page == CMainWindow::PageNode ? "node" : "material")); });

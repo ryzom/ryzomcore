@@ -30,6 +30,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QPointer>
+#include <QSet>
 #include <QTimer>
 #include <QUndoStack>
 
@@ -556,6 +557,18 @@ bool CDocument::flushRebuild(QString *error)
 	// the lights of the file as the edited properties of its lights make them
 	if (rebuilt.FileLightsChanged)
 		emit fileLightsChanged();
+	// what the load said of the scene, as it is now
+	if (rebuilt.MessagesChanged)
+	{
+		for (const SProblem &replaced : rebuilt.MessagesReplaced)
+		{
+			std::vector<SProblem>::iterator it = std::find(m_Messages.begin(), m_Messages.end(), replaced);
+			if (it != m_Messages.end())
+				m_Messages.erase(it);
+		}
+		m_Messages.insert(m_Messages.end(), rebuilt.Messages.begin(), rebuilt.Messages.end());
+		emit messagesChanged();
+	}
 	return true;
 }
 
@@ -664,6 +677,56 @@ void plainFlareTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QStri
 }
 
 } // namespace
+
+bool CDocument::rereadParticleSystems(const QStringList &files, QStringList &notes)
+{
+	bool read = false;
+	QSet<QString> said;
+	for (SDocParticleSystem &system : m_ParticleSystems)
+	{
+		if (system.Found.File.isEmpty())
+			continue;
+		bool named = false;
+		for (const QString &file : files)
+			named = named || QDir::cleanPath(QDir::fromNativeSeparators(file)).compare(system.Found.File, Qt::CaseInsensitive) == 0;
+		if (!named)
+			continue;
+		NLMISC::CSmartPtr<NL3D::IShape> shape;
+		QString error;
+		if (!QFileInfo(system.Found.File).isFile())
+			error = "is no longer on disk";
+		else if (!readParticleShape(system.Found.File, shape, error))
+			error = QString("does not load (%1)").arg(error);
+		if (!error.isEmpty())
+		{
+			// (the system read last stays; once for the file however many nodes place it)
+			if (!said.contains(system.Found.File.toLower()))
+				notes << QString("'%1' %2").arg(pathInText(system.Found.File), error);
+			said.insert(system.Found.File.toLower());
+			system.Stale = error;
+			continue;
+		}
+		system.Found.Shape = shape;
+		system.Found.Problem.clear();
+		system.Stale.clear();
+		++system.Revision;
+		read = true;
+	}
+	return read;
+}
+
+std::vector<TNodeId> CDocument::refreshTextureProblems()
+{
+	std::vector<TNodeId> changed;
+	for (std::map<TNodeId, CMaterialNode>::iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		const std::vector<SProblem> before = it->second.problems();
+		refreshTextureProblems(it->second);
+		if (it->second.problems() != before)
+			changed.push_back(it->first);
+	}
+	return changed;
+}
 
 void CDocument::refreshTextureProblems(CMaterialNode &n)
 {
@@ -2779,6 +2842,21 @@ QString CDocument::nodePropNote(TSceneNodeId id, NLSCENEPROPS::TNodeProp prop) c
 	return m_Backend && sceneNode(id) && (uint)prop < (uint)NLSCENEPROPS::NodePropCount ? m_Backend->nodePropNote(*this, id, prop) : QString();
 }
 
+QString CDocument::nodePropConsequence(TSceneNodeId id, NLSCENEPROPS::TNodeProp prop) const
+{
+	return m_Backend && sceneNode(id) && (uint)prop < (uint)NLSCENEPROPS::NodePropCount ? m_Backend->nodePropConsequence(*this, id, prop) : QString();
+}
+
+std::string CDocument::placementNote(TNodeId id, uint slot) const
+{
+	const CMaterialNode *n = node(id);
+	if (!n || !m_Backend)
+		return std::string();
+	return NLMTLDOC::placementNote(n->params(), slot, [this, id](const NLMTL::CMaterialParams &params, bool turn) {
+		return m_Backend->placementAnimationNote(*this, id, params, turn);
+	});
+}
+
 QStringList CDocument::replacedNodeTextNotes() const
 {
 	QStringList lines;
@@ -3918,6 +3996,7 @@ void CDocument::setFailed(const QString &message, const std::vector<SProblem> &m
 	m_ZoneBankProblem.clear();
 	m_ZoneBankFile.clear();
 	m_ZoneCasters.clear();
+	m_ParticleSystems.clear();
 	m_SceneNodes.clear();
 	m_LoadedSceneNodes.clear();
 	m_SceneTopLevel.clear();
@@ -3956,6 +4035,7 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	m_ZoneBankProblem = result.ZoneBankProblem;
 	m_ZoneBankFile = result.ZoneBankFile;
 	m_ZoneCasters = result.ZoneCasters;
+	m_ParticleSystems = result.ParticleSystems;
 	m_SceneNodes.clear();
 	for (size_t i = 0; i < result.SceneNodes.size(); ++i)
 		m_SceneNodes[result.SceneNodes[i].Id] = result.SceneNodes[i];

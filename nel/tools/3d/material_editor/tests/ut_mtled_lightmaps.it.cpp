@@ -76,6 +76,7 @@
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_base_instance.h>
 #include <nel/3d/mesh_lightmapper.h>
+#include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/u_driver.h>
 
 #include <atomic>
@@ -200,8 +201,59 @@ const CVector s_PillarMax(2.5f, 2.5f, 1.5f);
 /// one in the sun.
 const CVector s_InShadow(0.7f, 2.0f, 0.f);
 const CVector s_InSun(3.4f, 0.8f, 0.f);
+/// The multi-LOD receiver of the room (a strip a little over the floor, through the pillar's shadow): its two
+/// levels, a point of it in the shadow and one in the sun
+const char *const s_TableLevels[2] = { "table", "table_lod1" };
+const CVector s_TableInShadow(0.7f, 2.0f, 0.02f);
+const CVector s_TableInSun(3.4f, 2.0f, 0.02f);
 
-CLightmapScene makeRoom()
+/// A multi-LOD receiver as the export writes one: a level per slot, the first of two quads, the second of one, each
+/// with the material of its node (the base holds the first level's, then the second's), each an occluder of the scene
+/// too, apart from the other's raytrace world.
+void addTable(CLightmapScene &scene)
+{
+	CLightmapReceiver recv;
+	recv.NodeName = s_TableLevels[0];
+	recv.MultiLod = true;
+	recv.BaseBuild.Materials.push_back(lightmapMaterial());
+	recv.BaseBuild.Materials.push_back(lightmapMaterial());
+	recv.BaseBuild.bCastShadows = true;
+	recv.BaseBuild.bRcvShadows = true;
+	recv.DistMax = -1.f;
+	for (uint32 l = 0; l < 2; ++l)
+	{
+		CLightmapReceiverGeom geom;
+		geom.NodeName = s_TableLevels[l];
+		initMeshBuild(geom.MeshBuild, true);
+		const float z = 0.02f;
+		if (l == 0)
+		{
+			addQuad(geom.MeshBuild, CVector(0.4f, 1.7f, z), CVector(2.f, 1.7f, z), CVector(2.f, 2.3f, z), CVector(0.4f, 2.3f, z), 0);
+			addQuad(geom.MeshBuild, CVector(2.f, 1.7f, z), CVector(3.6f, 1.7f, z), CVector(3.6f, 2.3f, z), CVector(2.f, 2.3f, z), 0);
+		}
+		else
+		{
+			addQuad(geom.MeshBuild, CVector(0.4f, 1.7f, z), CVector(3.6f, 1.7f, z), CVector(3.6f, 2.3f, z), CVector(0.4f, 2.3f, z), 1);
+		}
+		geom.DistMax = l == 0 ? 10.f : 50.f;
+		geom.SlotFlags = CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::IsOpaque;
+		geom.LumelSizeMul = 1.f;
+		geom.FirstMaterial = l;
+		geom.NumMaterials = 1;
+		geom.CastShadows = true;
+		geom.RcvShadows = true;
+		geom.ExcludeOccluders.insert(s_TableLevels[1 - l]);
+		recv.Geoms.push_back(geom);
+		CLightmapSceneMesh occ;
+		occ.NodeName = s_TableLevels[l];
+		occ.BaseBuild = recv.BaseBuild;
+		occ.MeshBuild = geom.MeshBuild;
+		scene.Occluders.push_back(occ);
+	}
+	scene.Receivers.push_back(recv);
+}
+
+CLightmapScene makeRoom(bool table = false)
 {
 	CLightmapScene scene;
 	scene.ProjectName = "room";
@@ -248,15 +300,38 @@ CLightmapScene makeRoom()
 	lamp.bCastShadow = true;
 	lamp.LightGroup = 1;
 	scene.Lights.push_back(lamp);
+	if (table)
+		addTable(scene);
 	return scene;
 }
 
-/// The stand-in of a receiver, as the editor builds it: its geometry with the Normal shader.
+/// The stand-in of a receiver, as the editor builds it: its geometry with the Normal shader (a multi-LOD shape of
+/// its levels for a multi-LOD receiver).
 IShape *standIn(const CLightmapReceiver &receiver)
 {
 	CMeshBase::CMeshBaseBuild base = receiver.BaseBuild;
 	for (CMaterial &material : base.Materials)
 		material.setShader(CMaterial::Normal);
+	if (receiver.MultiLod)
+	{
+		CMeshMultiLod::CMeshMultiLodBuild build;
+		build.BaseMesh = base;
+		build.StaticLod = true;
+		for (const CLightmapReceiverGeom &geom : receiver.Geoms)
+		{
+			CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;
+			CMesh::CMeshBuild meshBuild = geom.MeshBuild;
+			CMeshGeom *meshGeom = new CMeshGeom();
+			meshGeom->build(meshBuild, geom.FirstMaterial + geom.NumMaterials);
+			slot.MeshGeom = meshGeom;
+			slot.DistMax = geom.DistMax;
+			slot.Flags = geom.SlotFlags;
+			build.LodMeshes.push_back(slot);
+		}
+		CMeshMultiLod *multiLod = new CMeshMultiLod();
+		multiLod->build(build);
+		return multiLod;
+	}
 	CMesh::CMeshBuild build = receiver.Geoms[0].MeshBuild;
 	CMesh *mesh = new CMesh();
 	mesh->build(base, build);
@@ -344,14 +419,15 @@ public:
 class CCodeView
 {
 public:
-	explicit CCodeView(TViewportDriver driver)
+	/// table: the room with its multi-LOD receiver
+	explicit CCodeView(TViewportDriver driver, bool table = false)
 	    : m_Window(s_Size, s_Size)
 	    , m_Store(m_Scratch.filePath("settings.ini"), QSettings::IniFormat)
 	    , m_Settings(&m_Store)
 	    , Document(m_Scratch.filePath("room.max"))
 	    , Binding(&Core)
 	{
-		Scene = makeRoom();
+		Scene = makeRoom(table);
 		if (!m_Window.isValid())
 		{
 			Error = "the hidden window could not be made";
@@ -382,7 +458,8 @@ public:
 		NLMISC::CMatrix identity;
 		identity.identity();
 		for (const CLightmapReceiver &receiver : Scene.Receivers)
-			Document.addNode(QString::fromStdString(receiver.NodeName), standIn(receiver), identity, std::vector<TMaterialId>(1, plaster));
+			Document.addNode(QString::fromStdString(receiver.NodeName), standIn(receiver), identity,
+			    std::vector<TMaterialId>(receiver.BaseBuild.Materials.size(), plaster));
 		Binding.setDocument(&Document);
 		// over the floor from +X and -Y: the shadow of the pillar and the sun on the floor in sight
 		const CVector position(7.f, -3.5f, 6.f);
@@ -627,6 +704,72 @@ void checkCodeScene(TViewportDriver driver)
 	EXPECT_EQ(nodesLightmapped(v.Binding), 0);
 }
 
+/// The view node of a name
+quint32 viewNodeOf(CSceneBinding &binding, const char *name)
+{
+	for (const std::pair<quint32, QString> &node : binding.shownNodes())
+	{
+		if (node.second == QString::fromLatin1(name))
+			return node.first;
+	}
+	return 0;
+}
+
+/// A multi-LOD receiver is lightmapped level by level: each level the LOD level selector shows has the lightmaps of its own
+/// node (the shadow of the pillar on the strip, at the first level and at the second), none is its stand-in
+void checkMultiLodLevels(TViewportDriver driver)
+{
+	CCodeView v(driver, true);
+	if (!v.Ready)
+	{
+		if (v.Error.find("cannot be loaded") != std::string::npos)
+			GTEST_SKIP() << v.Error;
+		FAIL() << v.Error;
+	}
+	const QString tag = QString::fromLatin1(viewportDriverName(driver));
+	const quint32 table = viewNodeOf(v.Binding, s_TableLevels[0]);
+	ASSERT_NE(0u, table);
+	v.Lighting->setLightmaps(true);
+	ASSERT_TRUE(v.waitDone()) << v.Preview->status().Text.toStdString();
+	ASSERT_EQ(v.Preview->status().State, LightmapDone) << v.Preview->status().Text.toStdString();
+	EXPECT_EQ(v.Preview->status().Lit, 4u) << v.Preview->status().Text.toStdString();
+	EXPECT_EQ(nodesLightmapped(v.Binding), 4);
+	EXPECT_TRUE(v.Binding.isLightmapped(table));
+
+	// the lightmaps of the levels, a level after the other, each named in the receiver's state
+	bool found = false;
+	for (const SLightmapReceiverState &state : v.Preview->receivers())
+	{
+		if (state.Node != QString::fromLatin1(s_TableLevels[0]))
+			continue;
+		found = true;
+		EXPECT_EQ(QString("lit"), state.Status);
+		EXPECT_TRUE(state.Shown);
+		EXPECT_TRUE(state.Reason.isEmpty()) << state.Reason.toStdString();
+		// the sun's and the lamp's layers of each level
+		EXPECT_EQ(4u, state.Bitmaps.size());
+	}
+	EXPECT_TRUE(found);
+
+	for (sint32 level = 1; level <= 2; ++level)
+	{
+		SCOPED_TRACE(level);
+		SViewportOptions options = v.Core.options();
+		options.Lod = level == 1 ? LodFinest : level;
+		v.Core.setOptions(options);
+		v.Binding.beforeFrame();
+		NLMISC::CBitmap frame;
+		ASSERT_TRUE(v.frame(frame));
+		ASSERT_TRUE(v.frame(frame));
+		CSampleRenderer::toImage(frame).save(lightmapReviewDir() + QString("/code_%1_multi_lod_level_%2.png").arg(tag).arg(level));
+		EXPECT_EQ((uint)(level - 1), v.Binding.lodShownOfNode(table));
+		// the pillar's shadow on the strip: the level is drawn with its lightmaps, not as the stand-in
+		const float shadow = v.luma(frame, s_TableInShadow);
+		const float sun = v.luma(frame, s_TableInSun);
+		EXPECT_LT(shadow * 2.f, sun) << "shadow " << shadow << " sun " << sun;
+	}
+}
+
 #endif
 
 } // namespace
@@ -636,6 +779,21 @@ void checkCodeScene(TViewportDriver driver)
 TEST(CUTMtledLightmaps, codeSceneOpenGl)
 {
 	checkCodeScene(ViewportOpenGl);
+}
+
+TEST(CUTMtledLightmaps, multiLodLevelsOpenGl)
+{
+	checkMultiLodLevels(ViewportOpenGl);
+}
+
+TEST(CUTMtledLightmaps, multiLodLevelsOpenGl3)
+{
+	checkMultiLodLevels(ViewportOpenGl3);
+}
+
+TEST(CUTMtledLightmaps, multiLodLevelsDirect3d)
+{
+	checkMultiLodLevels(ViewportDirect3d);
 }
 
 TEST(CUTMtledLightmaps, codeSceneOpenGl3)
@@ -975,6 +1133,10 @@ bool openCorpus(CEditorFixture &f, const char *file, QString &error)
 		error = "no view: " + f.window()->viewport()->problem();
 		return false;
 	}
+	// (the particle systems of the file left out from the start: they run, the lights they emit light the scene while they
+	// do, and the pictures are compared pixel for pixel)
+	if (f.window()->viewportOptions().Shown & showBit(ShowParticles))
+		f.window()->showAction(ShowParticles)->trigger();
 	if (!f.open(file, error))
 		return false;
 	f.settle();

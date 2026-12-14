@@ -154,7 +154,8 @@ void CMessagesPanel::rebuild()
 {
 	m_Building = true;
 	m_Tree->clear();
-	// what the opening said, which edits since do not change: the panels at the right show what is wrong now
+	// what the opening said, which edits since do not change but for what it said of the skeleton (a rename of Bip01) and of the files
+	// the view reads from disk (a change of them): the panels at the right show what is wrong now
 	if (m_Scene.isEmpty())
 		m_Header->setText("No scene is open. What opening a scene says shows here: its errors, warnings and notes.");
 	else if (m_Messages.isEmpty())
@@ -162,8 +163,10 @@ void CMessagesPanel::rebuild()
 		                          "selected nodes as they are now.")
 		        .arg(m_Scene));
 	else
-		m_Header->setText(QString("Opening %1 said %2. These lines stay as it said them: the Material panel shows the messages of a material as they "
-		                          "are now, the Node page the problems of the NeL properties of the selected nodes.")
+		m_Header->setText(QString("Opening %1 said %2. These lines stay as it said them, but for those about the skeleton, which follow a rename of the "
+		                          "node named Bip01, and those about the textures and particle systems the view reads, which follow a change of their "
+		                          "files on disk: the Material panel shows the messages of a material as they are now, the Node page the problems of "
+		                          "the NeL properties of the selected nodes.")
 		        .arg(m_Scene, countText()));
 	m_Tree->setVisible(!m_Messages.isEmpty());
 	struct SGroup

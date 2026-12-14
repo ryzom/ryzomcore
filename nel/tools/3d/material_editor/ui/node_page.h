@@ -137,6 +137,11 @@ public:
 		/// outputs as they were written then; the export of another model reads few rows); empty when it follows
 		/// the row as in a .max file. A row with a note has its caption in the color of a warning.
 		QString Note;
+		/// What the export makes of the value of the row, where it follows a change of it (the texture animation of a material
+		/// that does not play while Export animated materials is off); empty when there is nothing to say. A row with such a
+		/// note has its caption underlined. With several nodes, Note and Consequence are the text all of them have, else a line
+		/// that says that it differs and names the nodes that have one.
+		QString Consequence;
 		QString ToolTip;
 	};
 	SRowState rowState(NLSCENEPROPS::TNodeProp prop) const;
@@ -193,6 +198,9 @@ private:
 	std::vector<quint32> nodesOf(NLSCENEPROPS::TNodeProp prop) const;
 	/// Of those, the nodes that store it.
 	std::vector<quint32> storingNodes(NLSCENEPROPS::TNodeProp prop) const;
+	/// The note of a row on those nodes (consequence: nodePropConsequence, else nodePropNote): the note every one of them has,
+	/// else a line that says on which of them it differs, with their number and the first of their names.
+	QString rowNote(NLSCENEPROPS::TNodeProp prop, bool consequence) const;
 	/// The rule of the dialog that greys a row for the values of the selected nodes; empty when the row is read.
 	QString ruleReason(NLSCENEPROPS::TNodeProp prop) const;
 	bool anyNode(NLSCENEPROPS::TNodeProp prop, const std::function<bool(const NLSCENEPROPS::CPropValue &)> &test) const;

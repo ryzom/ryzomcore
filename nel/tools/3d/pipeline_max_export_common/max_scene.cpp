@@ -430,6 +430,15 @@ std::string transformGapWhat(const STransformGap &gap)
 		return "the target '" + gap.Target + "' of its Look At controller is where the node is, so it gives no direction; no rotation used";
 	case STransformGap::LookAtRoll:
 		return NLMISC::toString("the roll controller %s (0x%08x, 0x%08x) of its Look At controller is not read; roll 0 used", gap.ClassName.c_str(), a, b);
+	case STransformGap::LookAtTargetBiped:
+		return "the target '" + gap.Target
+		    + "' of its Look At controller is a part of the biped that the skeleton walk places after this node, so its place is not known when the "
+		      "node is read; no rotation used. Give the node a target the walk places before it: a node linked under the node's own father, or under "
+		      "a node above it";
+	case STransformGap::LookAtTargetLater:
+		return "neither the target '" + gap.Target
+		    + "' of its Look At controller nor its father is placed when the skeleton walk reads this node (the walk reaches them after it); no "
+		      "rotation used. Link the target under the node's own father, or under a node above it, which the walk places first";
 	}
 	return std::string();
 }
@@ -527,15 +536,6 @@ static QuatM unitRotation()
 {
 	QuatM q = { 0.0f, 0.0f, 0.0f, 1.0f };
 	return q;
-}
-
-static ScaleValueM unitScale()
-{
-	ScaleValueM s;
-	s.s.x = s.s.y = s.s.z = 1.0f;
-	s.q.x = s.q.y = s.q.z = 0.0f;
-	s.q.w = 1.0f;
-	return s;
 }
 
 bool lookAtMatrix(const Point3M &eye, const Point3M &target, float roll, const ScaleValueM &scale, Matrix3M &out)
@@ -648,7 +648,7 @@ Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
 			}
 		}
 		if (!placed)
-			world = composePRS(prs.Pos, unitRotation(), unitScale()) * parentTM; // by its position alone, as below
+			world = composePRS(prs.Pos, unitRotation(), prs.Scale) * parentTM; // by its position and its scale, as below
 		if (!gaps.empty())
 		{
 			sayTransformGaps(gaps, cache.Sink);
@@ -659,10 +659,9 @@ Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
 	{
 		if (prs.LookAt)
 		{
-			// a Look At node whose rotation is not evaluated is placed by its position alone: its rotation and its scale
-			// are left out
+			// a Look At node whose rotation is not evaluated is placed by its position and the scale of its scale controller,
+			// as the skeleton walk places it: its rotation is left out
 			prs.Rot = unitRotation();
-			prs.Scale = unitScale();
 		}
 		if (!gaps.empty())
 		{

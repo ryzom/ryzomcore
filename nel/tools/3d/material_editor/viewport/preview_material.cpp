@@ -232,9 +232,12 @@ std::string CPreviewTextureFile::getShareName() const
 
 void CPreviewTextureFile::serial(NLMISC::IStream &f)
 {
-	(void)f;
-	// the editor's textures live in memory only
-	nlstop;
+	// the prototype of a particle system the view draws holds it (registerPreviewTextures): in memory only
+	f.serialVersion(0);
+	ITexture::serial(f);
+	f.serial(m_Path);
+	if (f.isReading())
+		touch();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -365,8 +368,21 @@ std::string CPlaceholderTexture::getShareName() const
 
 void CPlaceholderTexture::serial(NLMISC::IStream &f)
 {
-	(void)f;
-	nlstop;
+	// as CPreviewTextureFile
+	f.serialVersion(0);
+	ITexture::serial(f);
+	if (f.isReading())
+		touch();
+}
+
+void registerPreviewTextures()
+{
+	static bool s_Registered = false;
+	if (s_Registered)
+		return;
+	NLMISC_REGISTER_CLASS(CPreviewTextureFile);
+	NLMISC_REGISTER_CLASS(CPlaceholderTexture);
+	s_Registered = true;
 }
 
 // ---------------------------------------------------------------------------------------------

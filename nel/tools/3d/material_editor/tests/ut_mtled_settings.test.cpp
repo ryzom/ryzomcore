@@ -244,10 +244,13 @@ TEST(CUTMtledSettings, theViewFilterOfAnOlderBuild)
 	// as the build before the Clusters box wrote it: no version
 	store.setValue("viewport/show", "exported,lights,portals");
 	ASSERT_FALSE(store.contains("viewport/show_version"));
-	// (and the box of the exported shapes showed the landscape zones until version 3)
-	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPortals) | showBit(ShowClusters) | showBit(ShowZones), settings.viewportOptions().Shown);
+	// (and the box of the exported shapes showed the landscape zones until version 3, and no box drew the particle systems, which the
+	// game draws with its shapes, until version 4)
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPortals) | showBit(ShowClusters) | showBit(ShowZones) | showBit(ShowParticles),
+	    settings.viewportOptions().Shown);
 	store.setValue("viewport/show", "exported,lights");
-	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowZones), settings.viewportOptions().Shown) << "without the old box the clusters are not shown";
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowZones) | showBit(ShowParticles), settings.viewportOptions().Shown)
+	    << "without the old box the clusters are not shown";
 	store.setValue("viewport/show", "lights");
 	EXPECT_EQ(showBit(ShowLights), settings.viewportOptions().Shown) << "without the box of the exported shapes the zones are not shown";
 	store.setValue("viewport/show", "everything");
@@ -259,10 +262,13 @@ TEST(CUTMtledSettings, theViewFilterOfAnOlderBuild)
 	store.setValue("viewport/show", "exported,lights,portals");
 	store.setValue("viewport/show_version", (int)ShowTextVersion);
 	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPortals), settings.viewportOptions().Shown);
+	store.setValue("viewport/show_version", 3);
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPortals) | showBit(ShowParticles), settings.viewportOptions().Shown);
 	store.setValue("viewport/show_version", 2);
-	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPortals) | showBit(ShowZones), settings.viewportOptions().Shown);
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPortals) | showBit(ShowZones) | showBit(ShowParticles), settings.viewportOptions().Shown);
 	store.setValue("viewport/show_version", 1);
-	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPortals) | showBit(ShowClusters) | showBit(ShowZones), settings.viewportOptions().Shown);
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPortals) | showBit(ShowClusters) | showBit(ShowZones) | showBit(ShowParticles),
+	    settings.viewportOptions().Shown);
 	EXPECT_TRUE(settings.takeProblems().isEmpty());
 	// written by this build: with its version, and read back as written
 	{
@@ -282,7 +288,7 @@ TEST(CUTMtledSettings, theViewFilterOfAnOlderBuild)
 	EXPECT_EQ(showBit(ShowExported) | showBit(ShowPortals), settings.viewportOptions().Shown);
 	const QStringList problems = settings.takeProblems();
 	ASSERT_EQ(problems.size(), 1) << problems.join("\n").toStdString();
-	EXPECT_TRUE(problems[0].contains("'9'") && problems[0].contains("show_old.ini") && problems[0].contains("from 1 to 3")) << problems[0].toStdString();
+	EXPECT_TRUE(problems[0].contains("'9'") && problems[0].contains("show_old.ini") && problems[0].contains("from 1 to 4")) << problems[0].toStdString();
 }
 
 // What moves while the animation plays (View > While Playing): on until set, kept, a value that is no switch said

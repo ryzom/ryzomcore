@@ -48,6 +48,7 @@
 #include <nel/3d/index_buffer.h>
 #include <nel/3d/lightmap_scene.h>
 #include <nel/3d/mesh_lightmapper.h>
+#include <nel/3d/mesh_multi_lod.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -78,7 +79,7 @@ public:
 	bool Log;
 	bool Verbose;
 	bool Timing;
-	uint Exported, Failed, Deferred;
+	uint Exported, Failed;
 	double Totals[CMeshLightmapper::StatCount + 2];
 
 	CToolSink()
@@ -88,7 +89,6 @@ public:
 	    , Timing(false)
 	    , Exported(0)
 	    , Failed(0)
-	    , Deferred(0)
 	{
 		for (uint i = 0; i < CMeshLightmapper::StatCount + 2; ++i)
 			Totals[i] = 0.0;
@@ -100,11 +100,6 @@ public:
 		switch (result.Status)
 		{
 		case CMeshLightmapper::StatusNoGeometry:
-			return;
-		case CMeshLightmapper::StatusMultiLodDeferred:
-			fprintf(stderr, "DEFERRED multi-lod receiver '%s' (%u geoms) — not lightmapped yet\n",
-			    recv.NodeName.c_str(), (uint)recv.Geoms.size());
-			++Deferred;
 			return;
 		case CMeshLightmapper::StatusFailed:
 			fprintf(stderr, "ERROR: lightmap computation failed for '%s': %s\n",
@@ -324,10 +319,12 @@ int main(int argc, char **argv)
 					for (uint v = 1; v < geom.MeshBuild.Vertices.size(); ++v)
 						box.extend(m * geom.MeshBuild.Vertices[v]);
 				}
-				printf("RECV '%s' geom '%s' verts=%u bbox=(%g %g %g)-(%g %g %g)\n",
-				       recv.NodeName.c_str(), geom.NodeName.c_str(), (uint)geom.MeshBuild.Vertices.size(),
-				       box.getMin().x, box.getMin().y, box.getMin().z,
-				       box.getMax().x, box.getMax().y, box.getMax().z);
+				printf("RECV '%s' geom '%s' verts=%u bbox=(%g %g %g)-(%g %g %g) cast=%d rcv=%d base_cast=%d base_rcv=%d coarse=%d\n",
+				    recv.NodeName.c_str(), geom.NodeName.c_str(), (uint)geom.MeshBuild.Vertices.size(),
+				    box.getMin().x, box.getMin().y, box.getMin().z,
+				    box.getMax().x, box.getMax().y, box.getMax().z, (int)geom.CastShadows, (int)geom.RcvShadows,
+				    (int)recv.BaseBuild.bCastShadows, (int)recv.BaseBuild.bRcvShadows,
+				    (geom.SlotFlags & CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh) ? 1 : 0);
 			}
 		}
 		fflush(stdout);
@@ -386,7 +383,7 @@ int main(int argc, char **argv)
 		line += toString(" files=%.4f shape=%.4f", sink.Totals[CMeshLightmapper::StatCount], sink.Totals[CMeshLightmapper::StatCount + 1]);
 		printf("%s\n", line.c_str());
 	}
-	printf("LIGHTMAPPED %u shapes, %u failed, %u deferred (multi-lod)\n", sink.Exported, sink.Failed, sink.Deferred);
+	printf("LIGHTMAPPED %u shapes, %u failed\n", sink.Exported, sink.Failed);
 	return sink.Failed ? 1 : 0;
 }
 

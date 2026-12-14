@@ -245,9 +245,9 @@ TEST(CUTMtledScript, showIsTheViewFilter)
 	                  << "quit",
 	    QStringList() << "--root" << scratch.filePath("project"));
 	EXPECT_EQ(run.ExitCode, 1);
-	EXPECT_TRUE(run.Lines.contains("show: exported,lights,zones")) << run.Lines.join('\n').toStdString();
-	EXPECT_TRUE(run.Lines.contains("show: exported,lights,pacs,zones")) << run.Lines.join('\n').toStdString();
-	EXPECT_TRUE(run.Lines.contains("show: lights,pacs,zones")) << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(run.Lines.contains("show: exported,lights,particles,zones")) << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(run.Lines.contains("show: exported,lights,pacs,particles,zones")) << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(run.Lines.contains("show: lights,pacs,particles,zones")) << run.Lines.join('\n').toStdString();
 	EXPECT_TRUE(run.Lines.contains("show: everything")) << run.Lines.join('\n').toStdString();
 	EXPECT_TRUE(run.Lines.contains("show: exported,other,lights,collision_exterior,pacs,portals,clusters,cameras,bones,bone_scale,pivots,instances,particles,zones,ligo,lods")) << run.Lines.join('\n').toStdString();
 	// the portals and the clusters are a category each

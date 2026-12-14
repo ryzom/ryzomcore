@@ -1092,6 +1092,20 @@ TEST_F(CUTMtledDocAssimp, ATrackOfAGenericModelIsKeptButNotPlayed)
 		EXPECT_EQ(nullptr, doc->buildDefaultAnimation((int)s));
 	}
 	EXPECT_EQ(track, doc->node(wood)->params().Slots[0].Tracks[TexMatVOffset]);
+	// the rows of the placement say so for a model file: the value at frame 0 in the texture matrix, and no animation of a material
+	// in the export; without the texture matrix the value is applied nowhere (the UVs are the model's). Never the reading of a .max
+	// file (the switches of the nodes, the value in the texture coordinates)
+	const std::string matrix = doc->placementNote(wood, 0);
+	EXPECT_NE(std::string::npos, matrix.find("Animated in the file: V offset")) << matrix;
+	EXPECT_NE(std::string::npos, matrix.find("The texture matrix of the material takes the value at frame 0. The export of a model file writes no animation of "
+	                                         "its materials"))
+	    << matrix;
+	EXPECT_EQ(std::string::npos, matrix.find("on a node with Export animated materials")) << "the reading of a .max file: " << matrix;
+	ASSERT_TRUE(doc->setParam(wood, CParamKey(P_bExportTextureMatrix), CParamValue::fromBool(false)));
+	const std::string none = doc->placementNote(wood, 0);
+	EXPECT_NE(std::string::npos, none.find("applies the offset, tiling and angles of a map to no texture coordinates")) << none;
+	EXPECT_NE(std::string::npos, none.find("the value at frame 0 is applied nowhere")) << none;
+	EXPECT_EQ(std::string::npos, none.find("the export puts the value at frame 0 into the texture coordinates")) << "the reading of a .max file: " << none;
 }
 
 TEST_F(CUTMtledDocAssimp, TheSessionOpensModelFilesOnly)
