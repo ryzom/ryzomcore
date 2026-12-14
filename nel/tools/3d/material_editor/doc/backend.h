@@ -586,6 +586,17 @@ public:
 		(void)prop;
 		return QString();
 	}
+	/// What the export makes of the property's current value on the node, in a sentence for the user, where the export follows
+	/// a change of the row but its value has a consequence the row does not show (the texture animation of the material a node
+	/// shows does not play while its Export animated materials is off); empty when there is nothing to say. A channel apart
+	/// from nodePropNote, which says what the export does not follow of a change.
+	virtual QString nodePropConsequence(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const
+	{
+		(void)document;
+		(void)node;
+		(void)prop;
+		return QString();
+	}
 	//@}
 
 	//! \name The names of the nodes of the scene

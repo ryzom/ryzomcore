@@ -1114,6 +1114,12 @@ QString CDocumentBindingScene::nodePropNote(quint32 node, NLSCENEPROPS::TNodePro
 	return doc ? doc->nodePropNote((NLMTLDOC::TSceneNodeId)node, prop) : QString();
 }
 
+QString CDocumentBindingScene::nodePropConsequence(quint32 node, NLSCENEPROPS::TNodeProp prop) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc ? doc->nodePropConsequence((NLMTLDOC::TSceneNodeId)node, prop) : QString();
+}
+
 bool CDocumentBindingScene::canRenameNode(quint32 node, QString &reason) const
 {
 	NLMTLDOC::CDocument *doc = m_Owner->document();

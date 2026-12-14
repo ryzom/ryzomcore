@@ -301,6 +301,9 @@ public:
 	/// What an export of this file does not make of a change of the property (IBackend::nodePropNote); empty when it
 	/// honours the change.
 	QString nodePropNote(TSceneNodeId id, NLSCENEPROPS::TNodeProp prop) const;
+	/// What the export makes of the property's current value on the node, where it follows a change of it
+	/// (IBackend::nodePropConsequence); empty when there is nothing to say.
+	QString nodePropConsequence(TSceneNodeId id, NLSCENEPROPS::TNodeProp prop) const;
 
 	// -----------------------------------------------------------------------------------------
 	// The names of the nodes of the scene (undoable commands)

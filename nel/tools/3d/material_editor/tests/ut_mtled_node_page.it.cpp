@@ -887,7 +887,7 @@ TEST(CUTMtledNodePage, theNoteOfExportAnimatedMaterialsFollowsTheMaterial)
 	f.controller()->selectNodes(std::vector<quint32>(1, node));
 	f.settle(300);
 	ASSERT_TRUE(page->control(AnimatedMaterials) != nullptr);
-	EXPECT_TRUE(page->rowState(AnimatedMaterials).Note.isEmpty()) << page->rowState(AnimatedMaterials).Note.toStdString();
+	EXPECT_TRUE(page->rowState(AnimatedMaterials).Consequence.isEmpty()) << page->rowState(AnimatedMaterials).Consequence.toStdString();
 	// the material that exports its texture matrix
 	NLMTLDOC::TNodeId animated = NLMTLDOC::NoNode;
 	std::vector<NLMTLDOC::TNodeId> pending(1, doc->sceneNode(node)->Material);
@@ -906,21 +906,97 @@ TEST(CUTMtledNodePage, theNoteOfExportAnimatedMaterialsFollowsTheMaterial)
 
 	page->requestValue(AnimatedMaterials, CPropValue::fromBool(false));
 	f.settle(100);
-	EXPECT_TRUE(page->rowState(AnimatedMaterials).Note.contains("does not play on this node until Export animated materials is on"))
-	    << page->rowState(AnimatedMaterials).Note.toStdString();
+	EXPECT_TRUE(page->rowState(AnimatedMaterials).Consequence.contains("does not play on this node until Export animated materials is on"))
+	    << page->rowState(AnimatedMaterials).Consequence.toStdString();
 	EXPECT_TRUE(page->rowState(AnimatedMaterials).ToolTip.contains(QString("The texture animation of '%1'").arg(doc->node(animated)->name())))
 	    << page->rowState(AnimatedMaterials).ToolTip.toStdString();
 	// the material no longer exports its texture matrix: no note
 	ASSERT_TRUE(doc->setParam(animated, NLMTL::CParamKey(NLMTL::P_bExportTextureMatrix), NLMTL::CParamValue::fromBool(false), 0, &error)) << error.toStdString();
 	f.settle(100);
-	EXPECT_TRUE(page->rowState(AnimatedMaterials).Note.isEmpty()) << page->rowState(AnimatedMaterials).Note.toStdString();
+	EXPECT_TRUE(page->rowState(AnimatedMaterials).Consequence.isEmpty()) << page->rowState(AnimatedMaterials).Consequence.toStdString();
 	doc->undoStack()->undo();
 	f.settle(100);
-	EXPECT_FALSE(page->rowState(AnimatedMaterials).Note.isEmpty()) << "the undo of the material gives the note back";
+	EXPECT_FALSE(page->rowState(AnimatedMaterials).Consequence.isEmpty()) << "the undo of the material gives the note back";
 	doc->undoStack()->undo();
 	f.settle(100);
-	EXPECT_TRUE(page->rowState(AnimatedMaterials).Note.isEmpty()) << page->rowState(AnimatedMaterials).Note.toStdString();
+	EXPECT_TRUE(page->rowState(AnimatedMaterials).Consequence.isEmpty()) << page->rowState(AnimatedMaterials).Consequence.toStdString();
 	EXPECT_FALSE(doc->isDirty());
+}
+
+// The note of Export animated materials is what the export makes of the value of the row, which the export follows: the row has it as
+// a consequence, its caption is underlined and the header of the page says so in a line of its own, and nothing says that the export
+// does not follow the row. With the second node of the file selected too, which shows the same material with the switch off: the
+// note both have. With the switch of the first on again, which takes its note away: the row says that the note differs and names
+// the node that has it, whichever node is selected first
+TEST(CUTMtledNodePage, theNoteOfExportAnimatedMaterialsIsAConsequenceAndDiffersBetweenNodes)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "sfx/3dsmax_projects/aura_divinity_growth.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	NLMTLDOC::CDocument *doc = f.document();
+	CMainWindow *window = f.window();
+	CNodePage *page = window->nodePage();
+	window->setEditPage(CMainWindow::PageNode);
+	const quint32 node = nodeNamed(doc, "aura_divinity_growth01");
+	const quint32 other = nodeNamed(doc, "aura_divinity_growth02");
+	ASSERT_NE(0u, node);
+	ASSERT_NE(0u, other);
+	ASSERT_TRUE(doc->nodeProps(node)->value(AnimatedMaterials).asBool());
+	ASSERT_FALSE(doc->nodeProps(other)->value(AnimatedMaterials).asBool());
+	f.controller()->selectNodes(std::vector<quint32>(1, node));
+	f.settle(300);
+	page->requestValue(AnimatedMaterials, CPropValue::fromBool(false));
+	f.settle(100);
+	const QString own = page->rowState(AnimatedMaterials).Consequence;
+	ASSERT_TRUE(own.contains("does not play on this node until Export animated materials is on")) << own.toStdString();
+	EXPECT_TRUE(page->rowState(AnimatedMaterials).Note.isEmpty()) << "the export follows the row: " << page->rowState(AnimatedMaterials).Note.toStdString();
+	EXPECT_FALSE(page->messageText().contains("does not follow a change")) << page->messageText().toStdString();
+	EXPECT_TRUE(page->messageText().contains("One property shown here has its caption underlined: the export follows a change of it"))
+	    << page->messageText().toStdString();
+	// (the box of a switch is its caption)
+	ASSERT_TRUE(page->control(AnimatedMaterials) != nullptr);
+	EXPECT_TRUE(page->control(AnimatedMaterials)->font().underline());
+
+	const auto selectTwo = [&](int order) {
+		std::vector<quint32> two;
+		two.push_back(order == 0 ? other : node);
+		two.push_back(order == 0 ? node : other);
+		f.controller()->selectNodes(two);
+		f.settle(300);
+	};
+	// both with the switch off and the same material: the note both have
+	ASSERT_EQ(own.toStdString(), doc->nodePropConsequence(other, AnimatedMaterials).toStdString());
+	for (int order = 0; order < 2; ++order)
+	{
+		SCOPED_TRACE(order == 0 ? "the second node first" : "the first node first");
+		selectTwo(order);
+		EXPECT_EQ(2, page->rowState(AnimatedMaterials).Nodes);
+		EXPECT_EQ(own.toStdString(), page->rowState(AnimatedMaterials).Consequence.toStdString());
+	}
+	// the first on again: the note of the second alone, said as differing, whichever is first
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->nodeProps(node)->value(AnimatedMaterials).asBool());
+	ASSERT_TRUE(doc->nodePropConsequence(node, AnimatedMaterials).isEmpty());
+	const QString differs("What the export makes of this value has a note on 1 of the 2 selected nodes: 'aura_divinity_growth02'. Select it alone to read it.");
+	for (int order = 0; order < 2; ++order)
+	{
+		SCOPED_TRACE(order == 0 ? "the node with the note first" : "the node without a note first");
+		selectTwo(order);
+		EXPECT_EQ(differs.toStdString(), page->rowState(AnimatedMaterials).Consequence.toStdString());
+		EXPECT_TRUE(page->rowState(AnimatedMaterials).ToolTip.contains("Select it alone to read it")) << page->rowState(AnimatedMaterials).ToolTip.toStdString();
+		EXPECT_TRUE(page->messageText().contains("One property shown here has its caption underlined")) << page->messageText().toStdString();
+	}
+	f.controller()->selectNodes(std::vector<quint32>(1, other));
+	f.settle(300);
+	EXPECT_EQ(doc->nodePropConsequence(other, AnimatedMaterials).toStdString(), page->rowState(AnimatedMaterials).Consequence.toStdString());
+	EXPECT_FALSE(page->rowState(AnimatedMaterials).Consequence.isEmpty());
 }
 
 /* end of file */

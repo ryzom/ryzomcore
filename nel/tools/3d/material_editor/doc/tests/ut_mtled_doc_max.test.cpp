@@ -735,7 +735,8 @@ TEST_F(CUTMtledDocMaxCorpus, ALodListNameThatNamesNoNodeIsTheProblemMarkOfLodNod
 // placement (the growth of the aura of the graphics folder: both switches of the node on, the shape process writes its animation with
 // the tracks of the material): none while the animation plays; with the switch off, that the texture animation of the material does
 // not play on the node until it is on; with Allow automatic animation off, that the shape process writes no animation of the node;
-// none when the material no longer exports its texture matrix, or on another row
+// none when the material no longer exports its texture matrix, or on another row. It says what the export makes of the value of the
+// row, whose change the export follows: a consequence, never a note that the export does not follow the row
 TEST_F(CUTMtledDocMaxCorpus, TheNoteOfExportAnimatedMaterialsSaysWhenTheTextureAnimationDoesNotPlay)
 {
 	CSession session;
@@ -766,9 +767,9 @@ TEST_F(CUTMtledDocMaxCorpus, TheNoteOfExportAnimatedMaterialsSaysWhenTheTextureA
 	}
 	ASSERT_NE(NoNode, animated) << "no material of the node exports its texture matrix";
 	const QString name = doc->node(animated)->name();
-	const auto note = [&]() { return doc->nodePropNote(node, NLSCENEPROPS::AnimatedMaterials); };
+	const auto note = [&]() { return doc->nodePropConsequence(node, NLSCENEPROPS::AnimatedMaterials); };
 	EXPECT_TRUE(note().isEmpty()) << note().toStdString();
-	EXPECT_TRUE(doc->nodePropNote(node, NLSCENEPROPS::AutomaticAnimation).isEmpty());
+	EXPECT_TRUE(doc->nodePropConsequence(node, NLSCENEPROPS::AutomaticAnimation).isEmpty());
 	QString error;
 	const std::vector<TSceneNodeId> only(1, node);
 
@@ -776,6 +777,8 @@ TEST_F(CUTMtledDocMaxCorpus, TheNoteOfExportAnimatedMaterialsSaysWhenTheTextureA
 	ASSERT_TRUE(doc->setNodeProp(only, NLSCENEPROPS::AnimatedMaterials, NLSCENEPROPS::CPropValue::fromBool(false), 0, &error)) << error.toStdString();
 	EXPECT_TRUE(note().startsWith(QString("The texture animation of '%1'").arg(name))) << note().toStdString();
 	EXPECT_TRUE(note().contains("does not play on this node until Export animated materials is on")) << note().toStdString();
+	EXPECT_TRUE(doc->nodePropNote(node, NLSCENEPROPS::AnimatedMaterials).isEmpty())
+	    << "the export follows Export animated materials: " << doc->nodePropNote(node, NLSCENEPROPS::AnimatedMaterials).toStdString();
 	// the material without its texture matrix: nothing of it is animated on any node
 	ASSERT_TRUE(doc->setParam(animated, CParamKey(P_bExportTextureMatrix), CParamValue::fromBool(false), 0, &error)) << error.toStdString();
 	EXPECT_TRUE(note().isEmpty()) << note().toStdString();
@@ -790,6 +793,7 @@ TEST_F(CUTMtledDocMaxCorpus, TheNoteOfExportAnimatedMaterialsSaysWhenTheTextureA
 	                                   "writes no animation of it")
 	                               .arg(name);
 	EXPECT_TRUE(note().startsWith(notWritten)) << note().toStdString();
+	EXPECT_TRUE(doc->nodePropNote(node, NLSCENEPROPS::AnimatedMaterials).isEmpty()) << doc->nodePropNote(node, NLSCENEPROPS::AnimatedMaterials).toStdString();
 	doc->undoStack()->undo();
 	EXPECT_TRUE(note().isEmpty()) << note().toStdString();
 }

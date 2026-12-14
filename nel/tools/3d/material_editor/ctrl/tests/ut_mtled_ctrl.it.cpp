@@ -3043,6 +3043,68 @@ TEST(MtledCtrl, TheNelPropertiesOfTheNodes)
 	});
 }
 
+// What the export makes of the value of Export animated materials (the texture animation of the material of the growth of the aura
+// does not play while it is off) is a consequence, not a note: the export follows the row. The two nodes of the file with the switch
+// off have the same: node.get gives it as the common text. With the switch of one on again, node.get gives each node's own
+// (consequences, the node that has one) and no common text, whichever node comes first
+TEST(MtledCtrl, TheConsequenceOfARowIsGivenPerNodeWhereTheNodesDiffer)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	CCtrlFixture f;
+	QString error;
+	const QString file = "sfx/3dsmax_projects/aura_divinity_growth.max";
+	ASSERT_TRUE(f.Editor.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", CJsonValue::object().set("path", file.toStdString()).set("timeout_ms", 150000), 160000);
+		const CJsonValue nodes = ok(client, "scene.nodes");
+		sint64 aura = 0, other = 0;
+		for (uint i = 0; i < nodes.get("nodes").size(); ++i)
+		{
+			const CJsonValue &n = nodes.get("nodes").at(i);
+			if (n.get("name").getString() == "aura_divinity_growth01")
+				aura = n.get("id").getInt(0);
+			else if (n.get("name").getString() == "aura_divinity_growth02")
+				other = n.get("id").getInt(0);
+		}
+		ASSERT_NE(aura, 0) << nodes.toString().substr(0, 600);
+		ASSERT_NE(other, 0) << nodes.toString().substr(0, 600);
+		const auto rowOf = [&](sint64 first, sint64 second) {
+			CJsonValue ids = CJsonValue::array();
+			ids.push(CJsonValue(first));
+			if (second)
+				ids.push(CJsonValue(second));
+			return ok(client, "node.get", CJsonValue::object().set("nodes", ids).set("keys", json("[\"animation.materials\"]")));
+		};
+		// the second node has the switch off, as the file stores it
+		const CJsonValue alone = rowOf(other, 0);
+		const CJsonValue &row = alone.get("properties").at(0);
+		EXPECT_NE(row.get("consequence").getString().find("does not play on this node until Export animated materials is on"), std::string::npos)
+		    << alone.toString();
+		EXPECT_FALSE(row.has("note")) << "the export follows the row: " << alone.toString();
+		EXPECT_FALSE(rowOf(aura, 0).get("properties").at(0).has("consequence"));
+		// the first off too: the same on both
+		ok(client, "node.set", CJsonValue::object().set("nodes", idList(aura)).set("values", json("{\"animation.materials\": false}")));
+		const CJsonValue same = rowOf(aura, other);
+		EXPECT_EQ(same.get("properties").at(0).get("consequence").getString(), row.get("consequence").getString()) << same.toString();
+		EXPECT_FALSE(same.get("properties").at(0).has("consequences")) << same.toString();
+		// on again: the second's alone, per node, whichever comes first
+		ok(client, "node.set", CJsonValue::object().set("nodes", idList(aura)).set("values", json("{\"animation.materials\": true}")));
+		for (int order = 0; order < 2; ++order)
+		{
+			SCOPED_TRACE(order == 0 ? "the node with the consequence first" : "the node without one first");
+			const CJsonValue both = order == 0 ? rowOf(other, aura) : rowOf(aura, other);
+			const CJsonValue &r = both.get("properties").at(0);
+			EXPECT_FALSE(r.has("consequence")) << both.toString();
+			EXPECT_FALSE(r.has("note")) << both.toString();
+			ASSERT_EQ(r.get("consequences").size(), 1u) << both.toString();
+			EXPECT_EQ(r.get("consequences").at(0).get("node").getInt(0), other) << both.toString();
+			EXPECT_EQ(r.get("consequences").at(0).get("text").getString(), row.get("consequence").getString()) << both.toString();
+		}
+	});
+}
+
 // Convert to NeL Material through the endpoint, in a .max file: the check says what the conversion would change and changes
 // nothing, the call makes it as one undo step and lists the same sentences, and a material that is a NeL Material is
 // refused by the check and by the call with one reason

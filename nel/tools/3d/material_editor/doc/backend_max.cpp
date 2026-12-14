@@ -3592,7 +3592,7 @@ void textureAnimatedMaterials(const CDocument &document, TNodeId id, QStringList
 
 } // namespace
 
-QString CMaxBackend::nodePropNote(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const
+QString CMaxBackend::nodePropConsequence(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const
 {
 	using namespace NLSCENEPROPS;
 	const SSceneNode *s = document.sceneNode(node);

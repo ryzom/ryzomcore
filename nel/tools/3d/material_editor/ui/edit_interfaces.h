@@ -656,6 +656,14 @@ public:
 		Q_UNUSED(prop);
 		return QString();
 	}
+	/// What the export makes of the property's current value on the node, where it follows a change of it; empty when there
+	/// is nothing to say.
+	virtual QString nodePropConsequence(quint32 node, NLSCENEPROPS::TNodeProp prop) const
+	{
+		Q_UNUSED(node);
+		Q_UNUSED(prop);
+		return QString();
+	}
 	//@}
 
 	//! \name The names of the nodes: a rename is one undo step, with the references by name that follow it
@@ -721,7 +729,7 @@ signals:
 	/// (no nodePropsChanged for the step).
 	void nodeRenamed(quint32 node, const QList<quint32> &referrers);
 	/// A material these nodes show was edited (an edit, its undo or redo): what the notes of their properties say may have
-	/// changed (nodePropNote).
+	/// changed (nodePropNote, nodePropConsequence).
 	void nodeNotesChanged(const QList<quint32> &nodes);
 };
 

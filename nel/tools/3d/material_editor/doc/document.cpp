@@ -2830,6 +2830,11 @@ QString CDocument::nodePropNote(TSceneNodeId id, NLSCENEPROPS::TNodeProp prop) c
 	return m_Backend && sceneNode(id) && (uint)prop < (uint)NLSCENEPROPS::NodePropCount ? m_Backend->nodePropNote(*this, id, prop) : QString();
 }
 
+QString CDocument::nodePropConsequence(TSceneNodeId id, NLSCENEPROPS::TNodeProp prop) const
+{
+	return m_Backend && sceneNode(id) && (uint)prop < (uint)NLSCENEPROPS::NodePropCount ? m_Backend->nodePropConsequence(*this, id, prop) : QString();
+}
+
 QStringList CDocument::replacedNodeTextNotes() const
 {
 	QStringList lines;

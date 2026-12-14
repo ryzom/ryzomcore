@@ -206,7 +206,7 @@ public:
 	/// offset, a tiling or the W angle of a map): on Export animated materials, that it does not play on the node while the
 	/// switch is off, and that the shape process writes no animation of the node while Allow automatic animation is off (or
 	/// the node is flagged not to export, or a collision mesh). Empty for another row, and when nothing is animated.
-	QString nodePropNote(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const override;
+	QString nodePropConsequence(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const override;
 	/// The properties and the names of the request are put into the scene the build reads, the shapes that depend on them
 	/// are built again (a node may gain a shape or lose its own), the shapes of a renamed node take its name, and what the
 	/// export makes of every node is read again.
