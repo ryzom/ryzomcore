@@ -2745,8 +2745,8 @@ TEST(CUTMtledReviewDisplay, theViewFilterSaysWhatAConvertersFileDoesNotShow)
 		const QAction *entry = window->showAction(category);
 		// (the lights and the PACS primitives, whose nodes do not carry them in such a file, and the markers, which the
 		// editor reads of a .max file only, but the levels of the multi-LOD shapes, which the export's own build gives such a
-		// file)
-		const bool marker = category >= ShowCameras && category != ShowLods;
+		// file, and its particle systems, which a file of the layout 6 names)
+		const bool marker = category >= ShowCameras && category != ShowLods && category != ShowParticles;
 		const bool said = category == ShowLights || category == ShowPacs || marker;
 		EXPECT_EQ(said, entry->text().endsWith(notShown)) << entry->text().toStdString();
 		EXPECT_EQ(said, !scene->showCategoryNotShown(category).isEmpty()) << showCategoryName(category);

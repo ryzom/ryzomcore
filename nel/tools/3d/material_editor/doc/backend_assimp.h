@@ -64,10 +64,12 @@
 #include <vector>
 
 #include "backend.h"
+#include "particle_system.h"
 #include "sidecar.h"
 
 #include "../../mesh_utils/gltf_nel_scene.h"
 #include "../../mesh_utils/mesh_utils.h"
+#include "../../nel_gltf/gltf_node_props.h"
 
 namespace NLGLTF {
 class CGltfExtrasPatch;
@@ -85,9 +87,12 @@ public:
 	SBackendCapabilities capabilities() const override;
 	QString lightsNotShown() const override;
 	QString pacsPrimitivesNotShown() const override;
-	/// A glTF of the converter: the levels of its multi-LOD shapes, as the export's own build makes them (SceneHelperLodLevel).
-	/// Another model: none.
-	uint32 markersRead() const override { return m_NelSource ? (uint32)SceneHelperLodLevel : 0u; }
+	/// A glTF of the converter: the levels of its multi-LOD shapes, as the export's own build makes them (SceneHelperLodLevel),
+	/// and its particle systems (SceneHelperParticles, of the layouts that name their files). Another model: none.
+	uint32 markersRead() const override
+	{
+		return m_NelSource ? (uint32)SceneHelperLodLevel | (m_ConverterLayout >= NLGLTF::NodeStateLayout ? (uint32)SceneHelperParticles : 0u) : 0u;
+	}
 	bool load(const SLoadContext &context, SLoadResult &result) override;
 	uint32 refineRebuild(const CDocument &document, const SMaterialChange &change, uint32 generic) const override;
 	void meshCarries(bool &crop, bool &placement) const override;
@@ -509,9 +514,16 @@ private:
 	/// rows the node stores as the .max backend says it of the same node, with the outputs the file holds as they
 	/// were written that the export writes it from and leaves out once a row that went into them is changed (the table
 	/// of the notes of the rows: m_KeptOutputsChangedBy, m_KeptOutputs). objectKind: what the converter says the
-	/// object of the node was (CMeshUtilsNode::ObjectKind). Another node, and a node that says something already, is
-	/// left as it is.
-	void describeKeptData(SSceneNode &s, const std::string &objectKind, const CNodePropValues *rows) const;
+	/// object of the node was (CMeshUtilsNode::ObjectKind); particleFile: the file a particle system names
+	/// (CMeshUtilsNode::ParticleFile), whose system the view runs where it finds the file, as for the .max file, with the
+	/// marker of Particle Systems (the problem mark where it does not). Another node, and a node that says something
+	/// already, is left as it is.
+	void describeKeptData(SSceneNode &s, const std::string &objectKind, const std::string &particleFile, const CNodePropValues *rows) const;
+	/// The particle folders of the project and what was found of each file a particle system names, as the .max backend
+	/// finds them (lookUpParticleFile), listed at the first particle system a load meets.
+	mutable std::unique_ptr<CParticleFiles> m_ParticleFolders;
+	mutable std::map<std::string, SParticleFileLookup> m_ParticleLookups;
+	const SParticleFileLookup &particleLookup(const std::string &authored) const;
 	/// What the extras of the nodes of a converter's file say of the shape process, per node of the file.
 	void convertedWords(std::vector<std::string> &converted, std::vector<SProblem> *messages) const;
 };

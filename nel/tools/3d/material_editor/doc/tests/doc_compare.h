@@ -79,6 +79,8 @@ const char *const MaterialParams = "material.params";
 const char *const ShapePlace = "shape.place";
 /// The default animation the view plays on it (its tracks) and the materials it animates
 const char *const ShapeAnimation = "shape.animation";
+/// The particle systems the view runs: the node of each, the file it names, the file found of it and where it stands
+const char *const Particles = "particles";
 /// The landscape zones and the cells of the ligo grid
 const char *const Zone = "zone";
 const char *const Ligo = "ligo";

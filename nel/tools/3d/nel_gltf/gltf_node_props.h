@@ -56,7 +56,14 @@ namespace NLGLTF {
 /// of the first carried with its LOD list), and the nel_lod_not_carried of every other node carried with a LOD list
 /// that places it otherwise names it; in a file of before, the mesh of a LOD node is in the node's own space
 /// (LodLevelsPlacedLayout).
-const int NelDataLayout = 5;
+/// 6: a node the .max file hides says so (nel_hidden), and a particle system names the file its object holds
+/// (nel_ps_file; a system without one carries none); a file of before says neither (NodeStateLayout). Nothing a build
+/// writes reads them.
+const int NelDataLayout = 6;
+
+/// The first layout whose nodes say whether the .max file hides them and whose particle systems name their file: a reader
+/// of a file of before cannot tell a node that is shown, or a system that names no file, from one the file does not say.
+const int NodeStateLayout = 6;
 
 /// The first layout whose meshes of LOD nodes are in the space of the node with the LOD list. A build from a file of
 /// an earlier layout writes no multi-LOD shape with a level of a LOD node: such a level may stand elsewhere than in

@@ -343,6 +343,10 @@ struct CMeshUtilsNode
 	std::string ObjectKind;
 	std::string ObjectClassName;
 	bool XRef;
+	/// The file a converter made this one from hides the node, and the file of its particle system, where the file says it
+	/// (CNodeProperties::Hidden, ParticleFile)
+	bool Hidden;
+	std::string ParticleFile;
 	/// The name the node has in the scene a converter made the file from, where it is not Name
 	/// (CNodeProperties::SceneName); empty else
 	std::string SceneName;
@@ -354,6 +358,7 @@ struct CMeshUtilsNode
 	    : Parent(-1)
 	    , NotExported(0)
 	    , XRef(false)
+	    , Hidden(false)
 	    , Light(false)
 	    , Camera(false)
 	    , Bone(false)

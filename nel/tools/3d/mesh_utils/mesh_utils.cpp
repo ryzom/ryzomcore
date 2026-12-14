@@ -628,6 +628,8 @@ static bool collectNodes(const CMeshUtilsContext &context, const aiNode *node, s
 			n.ObjectKind = properties.ObjectKind;
 			n.ObjectClassName = properties.ObjectClassName;
 			n.XRef = properties.XRef;
+			n.Hidden = properties.Hidden;
+			n.ParticleFile = properties.ParticleFile;
 			n.SceneName = properties.SceneName;
 		}
 		{

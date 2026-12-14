@@ -60,6 +60,7 @@
 
 #include "document.h"
 #include "gltf_files.h"
+#include "path_text.h"
 #include "param_diff.h"
 
 #include "../../mesh_utils/gltf_nel_scene.h"
@@ -1536,6 +1537,49 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 			if (converter[s].Switch == NLSCENEPROPS::NodeAccelerator && node != m_NodeOfFileNode.end() && node->second <= result.NodeProps.size())
 				result.Shapes[s].Role = roleOfSwitch(converter[s].Switch, &result.NodeProps[node->second - 1]);
 		}
+		// what a file of an earlier layout does not say of its nodes
+		if (m_ConverterLayout < NLGLTF::NodeStateLayout)
+			result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
+			    QString("This glTF has the layout %1 of the NeL data, which does not say which nodes its .max file hides, nor the files of its particle "
+			            "systems: the Scene panel and the view show every node, and the view runs no particle system.")
+			        .arg(m_ConverterLayout),
+			    "Save the .max file as glTF again."));
+		// The particle systems the nodes place, each where the import places its node (the instance group export places its
+		// instance where the node is), with what was found of its file, said with the load as of a .max file
+		for (size_t i = 0; i < scene.nodes().size() && i < result.SceneNodes.size(); ++i)
+		{
+			const SSceneNode &s = result.SceneNodes[i];
+			const std::string &file = scene.nodes()[i].ParticleFile;
+			if (!(s.Helpers & SceneHelperParticles) || file.empty())
+				continue;
+			SDocParticleSystem system;
+			system.SceneNode = s.Id;
+			system.Authored = file;
+			system.Found = particleLookup(file);
+			system.Matrix = scene.nodes()[i].WorldMatrix;
+			result.ParticleSystems.push_back(system);
+			const QString name = s.Name;
+			const QString fileName = fromUtf8(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(file, false)));
+			if (system.Found.File.isEmpty())
+				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+				    QString("Node '%1': its particle system '%2' is %3.").arg(name, fromUtf8(file), system.Found.Problem),
+				    QString("Put %1 into one of those folders, or give the node a .ps file of this project in its .max file.").arg(fileName)));
+			else if (!system.Found.Problem.isEmpty())
+				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+				    QString("Node '%1': its particle system is '%2', %3.").arg(name, pathInText(system.Found.File), system.Found.Problem),
+				    QString("Save it again from the particle editor (Object Viewer).")));
+			if (!system.Found.Others.isEmpty())
+			{
+				QStringList others;
+				for (const QString &other : system.Found.Others)
+					others << QString("'%1'").arg(pathInText(other));
+				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+				    QString("Node '%1': several files of the particle folders are named %2: '%3' and %4. The ps process copies them into one folder of the "
+				            "game data, where one replaces the others; the view shows the first, '%3'.")
+				        .arg(name, fileName, pathInText(system.Found.File), others.join(", ")),
+				    QString("Keep one file named %1 below graphics/sfx.").arg(fileName)));
+			}
+		}
 		result.Ok = true;
 		return true;
 	}
@@ -1843,6 +1887,8 @@ void CAssimpBackend::describeNode(const CMeshUtilsScene &scene, size_t i, const 
 		}
 		// a light of the import (the File set of the lighting lists it)
 		s.FileLight = n.Light;
+		// (a file of a converter says whether its source hides the node)
+		s.Hidden = n.Hidden;
 		for (size_t k = 0; k < n.Meshes.size(); ++k)
 		{
 			SScenePrimitive p;

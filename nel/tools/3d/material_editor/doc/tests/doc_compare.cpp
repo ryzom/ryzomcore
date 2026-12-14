@@ -28,6 +28,7 @@
 
 #include <nel/misc/common.h>
 #include <nel/misc/matrix.h>
+#include <nel/misc/path.h>
 #include <nel/misc/mem_stream.h>
 #include <nel/3d/animation.h>
 #include <nel/3d/flare_shape.h>
@@ -399,6 +400,11 @@ TDocFacts documentFacts(CDocument &document)
 				props += (props.empty() ? "" : "; ") + std::string(NLSCENEPROPS::nodePropDesc(prop).Key) + "=" + rows->value(prop).toString();
 		put(facts, DocAspect::NodeProps, subject, props.empty() ? std::string("-") : props);
 	}
+
+	for (const SDocParticleSystem &system : document.particleSystems())
+		put(facts, DocAspect::Particles, nodeName(system.SceneNode),
+		    system.Authored + " found=" + NLMISC::toLowerAscii(NLMISC::CFile::getFilename(toUtf8(system.Found.File))) + (system.Found.Shape ? " read" : "")
+		        + (system.Found.Problem.isEmpty() ? "" : " problem=" + toUtf8(system.Found.Problem)) + " at " + matrixText(system.Matrix));
 
 	for (size_t s = 0; s < document.shapes().size(); ++s)
 	{

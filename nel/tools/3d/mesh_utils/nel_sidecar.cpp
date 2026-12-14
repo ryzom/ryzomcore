@@ -226,6 +226,20 @@ bool readNodeKeys(const CJsonValue &extras, CNodeProperties &properties, std::se
 			else
 				expected = "true or false";
 		}
+		else if (key == "nel_hidden")
+		{
+			if (value.isBool())
+				properties.Hidden = value.asBool();
+			else
+				expected = "true or false";
+		}
+		else if (key == "nel_ps_file")
+		{
+			if (value.isString())
+				properties.ParticleFile = value.asString();
+			else
+				expected = "a string";
+		}
 		else if (key.compare(0, 4, "nel_") == 0)
 		{
 			notRead.insert(key);
@@ -364,6 +378,8 @@ void mergeNodeProperties(const CNodeProperties &over, CNodeProperties &into)
 		into.ObjectKind = over.ObjectKind;
 		into.ObjectClassName = over.ObjectClassName;
 		into.XRef = over.XRef;
+		into.Hidden = over.Hidden;
+		into.ParticleFile = over.ParticleFile;
 	}
 	if (!over.SceneName.empty())
 		into.SceneName = over.SceneName;

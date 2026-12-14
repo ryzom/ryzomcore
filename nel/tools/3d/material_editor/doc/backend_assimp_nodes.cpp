@@ -32,12 +32,15 @@
 #include <QFileInfo>
 
 #include <nel/misc/common.h>
+#include <nel/misc/path.h>
 #include <nel/pipeline/tool_logger.h>
 
 #include <algorithm>
 #include <set>
 
 #include "document.h"
+#include "path_text.h"
+#include "workspace.h"
 
 #include "../../mesh_utils/gltf_nel_scene.h"
 #include "../../mesh_utils/nel_sidecar.h"
@@ -409,10 +412,23 @@ void CAssimpBackend::loadNodeProps(const CMeshUtilsScene &scene, SLoadResult &re
 	result.NodeProps = m_SavedNodeProps;
 	// a converter's file: what the export makes of the nodes whose objects the file keeps in its outputs, by their rows
 	for (size_t i = 0; i < nodes.size() && i < result.SceneNodes.size() && i < result.NodeProps.size(); ++i)
-		describeKeptData(result.SceneNodes[i], nodes[i].ObjectKind, &result.NodeProps[i]);
+		describeKeptData(result.SceneNodes[i], nodes[i].ObjectKind, nodes[i].ParticleFile, &result.NodeProps[i]);
 }
 
-void CAssimpBackend::describeKeptData(SSceneNode &s, const std::string &objectKind, const CNodePropValues *rows) const
+const SParticleFileLookup &CAssimpBackend::particleLookup(const std::string &authored) const
+{
+	// the same string, the same file: what the load found stays for the rebuilds of the model
+	std::map<std::string, SParticleFileLookup>::const_iterator found = m_ParticleLookups.find(authored);
+	if (found != m_ParticleLookups.end())
+		return found->second;
+	// the particle folders of the build workspace, as the load of the .max file takes them (a load without a session has no
+	// workspace, so no particle folders)
+	if (!m_ParticleFolders)
+		m_ParticleFolders.reset(new CParticleFiles(m_Context.ParticleFolders ? *m_Context.ParticleFolders : particleFoldersOf(QString(), SWorkspace(), m_Context.Graphics)));
+	return m_ParticleLookups[authored] = lookUpParticleFile(*m_ParticleFolders, authored);
+}
+
+void CAssimpBackend::describeKeptData(SSceneNode &s, const std::string &objectKind, const std::string &particleFile, const CNodePropValues *rows) const
 {
 	if (!m_NelSource || !rows || s.ExportText != QString("not exported"))
 		return;
@@ -455,7 +471,39 @@ void CAssimpBackend::describeKeptData(SSceneNode &s, const std::string &objectKi
 	else if (s.Kind == SceneNodeParticles)
 	{
 		s.Export |= ExportParticles;
-		what << "a particle system";
+		if (m_ConverterLayout < NLGLTF::NodeStateLayout)
+		{
+			// (a file of before does not say which file a particle system names)
+			what << QString("a particle system (this glTF has the layout %1 of the NeL data, which does not say the file it names: convert the .max "
+			                "file again for the view to show it)")
+			            .arg(m_ConverterLayout);
+		}
+		else if (particleFile.empty())
+		{
+			what << "a particle system that names no .ps file (the instance group export names its instance after the node)";
+			s.Helpers |= SceneHelperParticles;
+			s.HelperProblems |= SceneHelperParticles;
+		}
+		else
+		{
+			// what an instance group writes of it, the shape the game finds by its name (the file without its folders,
+			// MAXSCENE::instanceShapeName), and the file the view shows, as of the .max file
+			const SParticleFileLookup &found = particleLookup(particleFile);
+			QString words = QString("a particle system of '%1', which an instance group places as an instance of the shape '%2'")
+			                    .arg(fromUtf8(particleFile), fromUtf8(NLMISC::CFile::getFilename(particleFile)));
+			if (found.File.isEmpty())
+				words += QString(": that file is %1").arg(found.Problem);
+			else if (!found.Problem.isEmpty())
+				words += QString(": that file is '%1', %2").arg(pathInText(found.File), found.Problem);
+			else
+				words += QString(": the view shows '%1'%2")
+				             .arg(pathInText(found.File),
+				                 found.Others.isEmpty() ? QString() : QString(" (the first of %1 files of that name in the particle folders)").arg(found.Others.size() + 1));
+			what << words;
+			s.Helpers |= SceneHelperParticles;
+			if (!found.Problem.isEmpty() || found.File.isEmpty())
+				s.HelperProblems |= SceneHelperParticles;
+		}
 	}
 	const std::string group = rows->value(InstanceGroup).asString();
 	if (!group.empty())
@@ -1263,7 +1311,7 @@ TRebuildOutcome CAssimpBackend::tryRebuild(const CDocument &document, const SReb
 		{
 			SSceneNode now;
 			describeNode(scene, i, docShape, converted, now, &converter);
-			describeKeptData(now, scene.nodes()[i].ObjectKind, document.nodeProps(now.Id));
+			describeKeptData(now, scene.nodes()[i].ObjectKind, scene.nodes()[i].ParticleFile, document.nodeProps(now.Id));
 			const SSceneNode *had = document.sceneNode(now.Id);
 			if (!had)
 				continue;
@@ -1325,7 +1373,7 @@ TRebuildOutcome CAssimpBackend::tryRebuild(const CDocument &document, const SReb
 	{
 		SSceneNode now;
 		describeNode(scene, i, docShape, converted, now);
-		describeKeptData(now, scene.nodes()[i].ObjectKind, document.nodeProps(now.Id));
+		describeKeptData(now, scene.nodes()[i].ObjectKind, scene.nodes()[i].ParticleFile, document.nodeProps(now.Id));
 		const SSceneNode *had = document.sceneNode(now.Id);
 		if (!had)
 			continue;

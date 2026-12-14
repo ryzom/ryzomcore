@@ -141,7 +141,7 @@ TEST(CUTMtledGltfView, AMultiLodShapeOfAConvertedFileIsTheShapeOfItsMaxFile)
 {
 	if (corpusGraphics().isEmpty())
 		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
-	for (const char *file : { "stuff/fyros/decors/vegetations/fy_s2_papaleaf_a.max" })
+	for (const char *file : { "stuff/fyros/decors/vegetations/fy_s2_papaleaf_a.max", "stuff/jungle/decors/vegetations/fo_s2_spiketree.max" })
 	{
 		SCOPED_TRACE(file);
 		CEditorFixture f;
@@ -161,4 +161,62 @@ TEST(CUTMtledGltfView, AMultiLodShapeOfAConvertedFileIsTheShapeOfItsMaxFile)
 		EXPECT_NE(max.end(), std::find(max.begin(), max.end(), "selector: 2 levels"));
 		EXPECT_EQ(max, converted);
 	}
+}
+
+namespace {
+
+/// What the view is given of the particle systems of the shown model, a line each, sorted: the node of each, its file, where it
+/// stands, what the view says it does not show of it; the Particle Systems entry of the view filter and the nodes it counts
+std::vector<std::string> particleViewFacts(CEditorFixture &f)
+{
+	std::vector<std::string> facts;
+	IEditorDocument *doc = f.active();
+	NLMTLDOC::CDocument *d = f.document();
+	if (!doc || !d)
+		return facts;
+	const auto nodeName = [d](quint32 id) {
+		const NLMTLDOC::SSceneNode *n = d->sceneNode((NLMTLDOC::TSceneNodeId)id);
+		return n ? n->Name.toStdString() : NLMISC::toString("#%u", id);
+	};
+	for (const SPreviewParticleSystem &p : doc->previewParticles())
+	{
+		const NLMISC::CVector pos = p.Matrix.getPos();
+		facts.push_back(NLMISC::toString("system of '%s': %s at %.3f %.3f %.3f, %u notes", nodeName(p.Node).c_str(),
+		    QFileInfo(p.File).fileName().toLower().toStdString().c_str(), pos.x, pos.y, pos.z, (uint)p.Notes.size()));
+		EXPECT_EQ(HelperViewNodeBase + p.Node, p.ViewNode);
+		EXPECT_TRUE(p.Shape);
+	}
+	IEditorScene *scene = f.controller()->activeScene();
+	for (NLMTLDOC::TSceneNodeId id : d->sceneNodeIds())
+		if (scene->nodeShowCategories((quint32)id) & showBit(ShowParticles))
+			facts.push_back("counted by Particle Systems: " + nodeName(id));
+	facts.push_back("filter: " + f.window()->showAction(ShowParticles)->text().toStdString() + " " + scene->showCategoryNotShown(ShowParticles).toStdString());
+	std::sort(facts.begin(), facts.end());
+	return facts;
+}
+
+} // namespace
+
+// A building that places a particle system: the view of the glTF the converter makes of its .max file runs the same system, read
+// from the same file of the particle folders of the project, where the .max file places it, and the view filter counts the same node
+TEST(CUTMtledGltfView, TheParticleSystemsOfAConvertedFileAreThoseOfItsMaxFile)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const char *file = "stuff/generique/decors/constructions/gen_bt_atelier.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	const std::vector<std::string> max = particleViewFacts(f);
+	QString said;
+	const QString gltf = convertShown(f, said);
+	ASSERT_FALSE(gltf.isEmpty()) << said.toStdString();
+	ASSERT_TRUE(f.openFile(gltf, error)) << error.toStdString();
+	ASSERT_EQ(NLMTLDOC::DocumentAssimp, f.document()->kind());
+	const std::vector<std::string> converted = particleViewFacts(f);
+	// (the building places one system the view reads)
+	EXPECT_EQ(1, std::count_if(max.begin(), max.end(), [](const std::string &l) { return l.compare(0, 10, "system of ") == 0; }));
+	EXPECT_EQ(max, converted);
 }
