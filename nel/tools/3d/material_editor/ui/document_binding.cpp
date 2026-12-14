@@ -2390,7 +2390,9 @@ void CDocumentBindingDocument::onMaterialChanged(const NLMTLDOC::SMaterialChange
 		for (NLMTLDOC::TSceneNodeId id : m_Document->sceneNodeIds())
 		{
 			const NLMTLDOC::SSceneNode *n = m_Document->sceneNode(id);
-			if (n && holders.count(n->Material))
+			// (and the levels of the multi-LOD shape of such a node, whose texture animation is the one of its materials)
+			const NLMTLDOC::SSceneNode *lister = n && n->LodOf != NLMTLDOC::NoSceneNode ? m_Document->sceneNode(n->LodOf) : nullptr;
+			if (n && (holders.count(n->Material) || (lister && holders.count(lister->Material))))
 				showing.append((quint32)id);
 		}
 		if (!showing.isEmpty())

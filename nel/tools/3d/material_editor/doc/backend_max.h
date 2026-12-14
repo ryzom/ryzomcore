@@ -209,6 +209,13 @@ public:
 	/// switch is off, and that the shape process writes no animation of the node while Allow automatic animation is off (or
 	/// the node is flagged not to export, or a collision mesh). Empty for another row, and when nothing is animated.
 	QString nodePropConsequence(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const override;
+	/// On Export animated materials of a level of a multi-LOD shape (a LOD node): the shape process animates the shape from the
+	/// node with the LOD list alone, with the tracks of the materials it shows, by their names, so the texture animation of a
+	/// material of the level that none of those names does not play, whatever the row says. Empty otherwise.
+	QString nodePropNote(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const override;
+	/// The reading of a .max file, and for a material with an exported texture matrix the levels of multi-LOD shapes that show it
+	/// where its texture does not move (the material of none of the nodes with their LOD lists has its name).
+	std::string placementAnimationNote(const CDocument &document, TNodeId material, const NLMTL::CMaterialParams &params, bool turn) const override;
 	/// The properties and the names of the request are put into the scene the build reads, the shapes that depend on them
 	/// are built again (a node may gain a shape or lose its own), the shapes of a renamed node take its name, and what the
 	/// export makes of every node is read again.

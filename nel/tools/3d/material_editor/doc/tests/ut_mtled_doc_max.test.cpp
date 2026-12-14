@@ -831,6 +831,78 @@ TEST_F(CUTMtledDocMaxCorpus, TheKeysOfAPlacementOfAMaxFileAreSaidForItsRoute)
 	EXPECT_EQ(placementNote(doc->node(keyed)->params(), slot), note);
 }
 
+// A level of a multi-LOD shape that shows a NeL Material whose texture moves (the growth of the aura: its second node made a LOD of the
+// first, both showing the keyed material): the default animation of the shape holds the tracks of the materials the node with the list
+// shows, by their names. With the node with the list showing another material, the texture of the level does not move, and the note of
+// Export animated materials of the level (a row the export does not follow there) and the note of the placement of the material say
+// so; with both showing the keyed material, neither does
+TEST_F(CUTMtledDocMaxCorpus, TheTextureAnimationOfTheMaterialOfALevelOfAMultiLodShapeIsSaid)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, "sfx/3dsmax_projects/aura_divinity_growth.max");
+	ASSERT_TRUE(doc);
+	TSceneNodeId first = NoSceneNode, second = NoSceneNode;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+	{
+		first = doc->sceneNode(id)->Name == "aura_divinity_growth01" ? id : first;
+		second = doc->sceneNode(id)->Name == "aura_divinity_growth02" ? id : second;
+	}
+	ASSERT_NE(NoSceneNode, first);
+	ASSERT_NE(NoSceneNode, second);
+	// the keyed material, and another one for the node with the list
+	TNodeId keyed = NoNode, other = NoNode;
+	uint slot = 0;
+	for (TNodeId id : doc->nodeIds())
+	{
+		const CMaterialNode *m = doc->node(id);
+		bool keys = false;
+		for (uint s = 0; m && m->kind() == NodeNel && s < NumTextureSlots && !keys; ++s)
+			for (uint c = 0; c < NumTexMatCoords && !keys; ++c)
+				if (!m->params().Slots[s].Tracks[c].Keys.empty())
+				{
+					keys = true;
+					slot = s;
+				}
+		if (keys && keyed == NoNode)
+			keyed = id;
+		else if (m && !keys && m->kind() != NodeMultiSub && other == NoNode)
+			other = id;
+	}
+	ASSERT_NE(NoNode, keyed);
+	ASSERT_NE(NoNode, other) << "the file has no second material";
+	ASSERT_EQ(keyed, doc->sceneNode(second)->Material);
+	QString error;
+	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, first), NLSCENEPROPS::LodNames,
+	    NLSCENEPROPS::CPropValue::fromStringList(std::vector<std::string>(1, "aura_divinity_growth02")), 0, &error))
+	    << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	ASSERT_TRUE(doc->sceneNode(second)->Export & ExportLod) << doc->sceneNode(second)->ExportText.toStdString();
+	ASSERT_EQ(first, doc->sceneNode(second)->LodOf);
+	const auto levelNote = [&]() { return doc->nodePropNote(second, NLSCENEPROPS::AnimatedMaterials); };
+	const QString level = "On 'aura_divinity_growth02' (a level of the multi-LOD shape of 'aura_divinity_growth01') the texture does not move";
+	// both show the keyed material: the tracks of the node with the list move the level too
+	EXPECT_TRUE(levelNote().isEmpty()) << levelNote().toStdString();
+	EXPECT_EQ(std::string::npos, doc->placementNote(keyed, slot).find(level.toStdString())) << doc->placementNote(keyed, slot);
+	// the node with the list shows another one
+	ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, first), other, -1, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	const QString name = doc->node(keyed)->name();
+	EXPECT_TRUE(levelNote().startsWith("This node is a level of the multi-LOD shape of 'aura_divinity_growth01': the shape process reads Export animated "
+	                                   "materials on 'aura_divinity_growth01' alone"))
+	    << levelNote().toStdString();
+	EXPECT_TRUE(levelNote().contains(QString("The texture animation of '%1' does not play on this level, whatever this switch says").arg(name)))
+	    << levelNote().toStdString();
+	EXPECT_TRUE(doc->nodePropConsequence(second, NLSCENEPROPS::AnimatedMaterials).isEmpty());
+	EXPECT_NE(std::string::npos, doc->placementNote(keyed, slot).find(level.toStdString())) << doc->placementNote(keyed, slot);
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_TRUE(levelNote().isEmpty()) << levelNote().toStdString();
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_FALSE(doc->sceneNode(second)->Export & ExportLod);
+}
+
 TEST_F(CUTMtledDocMaxCorpus, ANodeIsHiddenInTheFileAsTheProgramShowsIt)
 {
 	CSession session;

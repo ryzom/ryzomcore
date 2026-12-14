@@ -3670,7 +3670,67 @@ void textureAnimatedMaterials(const CDocument &document, TNodeId id, QStringList
 	}
 }
 
+/// Of those a LOD node shows, the ones whose texture stays still in the export: the default animation of a multi-LOD shape is the
+/// one of the node with the LOD list (SHAPEANIM::buildNodeAnim, which the shape process writes for that node alone), with the tracks
+/// of the materials that node shows, by their names; a material of the level whose name none of those has gets no track
+QStringList stillLodMaterials(const CDocument &document, const SSceneNode &lod)
+{
+	QStringList still;
+	const SSceneNode *lister = (lod.Export & ExportLod) ? document.sceneNode(lod.LodOf) : nullptr;
+	if (!lister)
+		return still;
+	QStringList own, listed;
+	std::set<TNodeId> seenOwn, seenListed;
+	textureAnimatedMaterials(document, lod.Material, own, seenOwn);
+	textureAnimatedMaterials(document, lister->Material, listed, seenListed);
+	for (const QString &name : own)
+		if (!listed.contains(name))
+			still << name;
+	return still;
+}
+
 } // namespace
+
+QString CMaxBackend::nodePropNote(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const
+{
+	// a level of a multi-LOD shape: the shape process animates that shape from the node with the LOD list alone
+	const SSceneNode *s = document.sceneNode(node);
+	if (prop != NLSCENEPROPS::AnimatedMaterials || !s || !(s->Export & ExportLod))
+		return QString();
+	const QStringList still = stillLodMaterials(document, *s);
+	if (still.isEmpty())
+		return QString();
+	const QString lister = document.sceneNode(s->LodOf)->Name;
+	return QString("This node is a level of the multi-LOD shape of '%1': the shape process reads Export animated materials on '%1' alone, and the "
+	               "default animation of that shape holds the tracks of the materials '%1' shows, by their names. The texture animation of %2 does not "
+	               "play on this level, whatever this switch says: no material of '%1' has %3 name. For it to play, '%1' shows a material of that name "
+	               "(in a Multi/Sub-Object).")
+	    .arg(lister, wordList(still), still.size() == 1 ? QString("its") : QString("their"));
+}
+
+std::string CMaxBackend::placementAnimationNote(const CDocument &document, TNodeId material, const NLMTL::CMaterialParams &params, bool turn) const
+{
+	const std::string note = maxPlacementAnimationNote(params, turn);
+	// (a turn, and a material without a texture matrix, move nowhere: said already)
+	const CMaterialNode *m = document.node(material);
+	if (turn || params.Kind != NLMTL::MaterialNel || !params.bExportTextureMatrix || !m)
+		return note;
+	// the levels of a multi-LOD shape that show the material, where it does not move
+	const QString name = QString("'%1'").arg(m->name());
+	QStringList levels;
+	for (TSceneNodeId id : document.sceneNodeIds())
+	{
+		const SSceneNode *s = document.sceneNode(id);
+		if (s && stillLodMaterials(document, *s).contains(name))
+			levels << QString("'%1' (a level of the multi-LOD shape of '%2')").arg(s->Name, document.sceneNode(s->LodOf)->Name);
+	}
+	if (levels.isEmpty())
+		return note;
+	const QString still = QString(" On %1 the texture does not move either: the default animation of a multi-LOD shape holds the tracks of the materials the "
+	                              "node with the LOD list shows, by their names, and none of them has this name.")
+	                          .arg(wordList(levels));
+	return note + std::string(still.toUtf8().constData());
+}
 
 QString CMaxBackend::nodePropConsequence(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const
 {
