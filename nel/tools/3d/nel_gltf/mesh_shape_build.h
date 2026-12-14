@@ -41,9 +41,26 @@
 
 namespace NL3D {
 	class IMeshGeom;
+	class IMeshVertexProgram;
+}
+
+namespace NLSCENEPROPS {
+	class INodePropSource;
 }
 
 namespace NLGLTF {
+
+/// The vertex program of the mesh of a node, from the node's properties, as the reference exporter plugin builds it at
+/// the end of buildMeshInterface: none for the program 0, the wind tree program (CMeshVPWindTree) for the program 1.
+/// Its parameters are those of the node's wind tree properties: a frequency, a wind factor of a frequency, a distance
+/// in XY and one in Z are a number of ticks (a slider of 0 to 100 in the dialog), taken over 100 and times their scale
+/// (the frequency scale for the first two, the distance scale for the others), and a bias goes from -2 to 2 over the 100
+/// ticks; the specular lighting is its switch. Each level of a multi-LOD shape has the program of its own node. A node
+/// one of whose materials takes a program of its own (\a materialProgram: a shader of per-pixel lighting) has none of
+/// the node's: the plugin gives the mesh the material's program in its place (which this build does not make). NULL
+/// for no program. A program the plugin has none of (another number: it stops the export on it) is none, and
+/// \a problem, when given, receives what to say of it (empty else).
+NL3D::IMeshVertexProgram *nodeVertexProgram(const NLSCENEPROPS::INodePropSource &props, bool materialProgram, std::string *problem = NULL);
 
 /// IMeshGeom for one multilod slot: CMeshMRMGeom (with an empty morph-target list) when the
 /// slot wants MRM, else CMeshGeom — built against the PARENT context's material count. Caller

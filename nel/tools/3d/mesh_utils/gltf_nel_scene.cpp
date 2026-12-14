@@ -1472,17 +1472,58 @@ std::string mrmNumbersProblem(const CJsonValue &extras, const std::string &nodeP
 	return problem + " (read from " + places + ")";
 }
 
+// Whether one of the materials of the mesh of a node takes the program of its shader (per-pixel lighting), which the
+// mesh then has in place of the node's own program (NLGLTF::nodeVertexProgram): the materials first to first + count of
+// the base of the shape, those of the node, as the build of the .max file asks the material of the node
+// (hasMaterialWithShaderForVP)
+bool materialsTakeVertexProgram(const std::vector<CMaterial> &materials, size_t first, size_t count)
+{
+	for (size_t i = first; i < first + count && i < materials.size(); ++i)
+		if (materials[i].getShader() == CMaterial::PerPixelLighting || materials[i].getShader() == CMaterial::PerPixelLightingNoSpec)
+			return true;
+	return false;
+}
+
+// The vertex program of the mesh of a node, from the properties the node stores (NLGLTF::nodeVertexProgram, which the
+// build of the .max file reads them with), in a file whose properties a build reads (carriesProps: the layout 3 and later;
+// a file of before is refused for a node with a program, vertexProgramLayoutProblem). NULL for none.
+NLMISC::CSmartPtr<IMeshVertexProgram> nodeVertexProgramOf(const CMeshUtilsSettings &settings, const CJsonValue &node, bool carriesProps, bool materialProgram)
+{
+	if (!carriesProps)
+		return NLMISC::CSmartPtr<IMeshVertexProgram>();
+	std::string problem;
+	NLMISC::CSmartPtr<IMeshVertexProgram> program = NLGLTF::nodeVertexProgram(NLGLTF::CGltfNodeProps(node.get("extras")), materialProgram, &problem);
+	if (!problem.empty())
+		fprintf(stderr, "WARNING: %s: node '%s': %s\n", settings.SourceFilePath.c_str(), printableName(node.getString("name", "")).c_str(), problem.c_str());
+	return program;
+}
+
+// Why the shape of a node of a file of a layout before the third is not built: its properties give its mesh a vertex
+// program, and a build does not read the properties of such a file, so the shape would be without it (the mesh the
+// conversion carried has the vertex colors the program reads). Empty else.
+std::string vertexProgramLayoutProblem(const CJsonValue *extras, bool carriesProps, int layout)
+{
+	const sint32 program = NLSCENEPROPS::nodePropInt(NLGLTF::CGltfNodeProps(extras), NLSCENEPROPS::VertexProgram);
+	if (carriesProps || program == 0)
+		return std::string();
+	return NLMISC::toString("its NeL properties give its mesh a vertex program (%s is %d), and the file has the layout %d of the NeL data, whose node "
+	                        "properties a build does not read (the layouts from 3 have them read): the shape would be without its program",
+	    NLSCENEPROPS::nodePropDesc(NLSCENEPROPS::VertexProgram).Key, (int)program, layout);
+}
+
 // IMeshGeom for one multilod slot — the slot node's own nel_lod_mrm extras pick the branch;
 // the geom build itself is the shared NLGLTF::buildMeshGeom the direct route calls too.
 // firstMaterial: where the materials of the slot's node start in the base of the shape (the faces of
 // the mesh name them from 0). NULL with the problem in checks for a value of the file. (The numbers of its MRM are asked
 // before, mrmNumbersProblem.)
+// program: the vertex program of the slot's mesh (nodeVertexProgramOf), which the geometry takes.
 IMeshGeom *buildGeomForSlot(const SGltfDoc &doc, const CJsonValue &slotExtras, const CJsonValue &mesh, const std::string &meshPlace, uint numMaxMaterial,
-    uint firstMaterial, CJsonChecks &checks)
+    uint firstMaterial, const NLMISC::CSmartPtr<IMeshVertexProgram> &program, CJsonChecks &checks)
 {
 	CMesh::CMeshBuild mb;
 	if (!reconstructMeshBuild(doc, mesh, meshPlace, mb, checks))
 		return NULL;
+	mb.MeshVertexProgram = program;
 	for (size_t f = 0; f < mb.Faces.size(); ++f)
 	{
 		mb.Faces[f].MaterialId += (sint32)firstMaterial;
@@ -2780,6 +2821,21 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 					continue;
 				}
 			}
+			// (a level whose node has a vertex program by properties the build does not read of the file)
+			{
+				std::string problem;
+				for (size_t s = 0; s < slots.size() && problem.empty(); ++s)
+				{
+					problem = vertexProgramLayoutProblem(slots[s].first->get("extras"), carriesProps, layout);
+					if (!problem.empty() && slots[s].first != node)
+						problem = "its LOD '" + printableName(slots[s].first->getString("name", "")) + "': " + problem;
+				}
+				if (!problem.empty())
+				{
+					nodeNotBuilt(settings, stats, ret, "layout", name, problem);
+					continue;
+				}
+			}
 
 			try
 			{
@@ -2869,7 +2925,10 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 							break;
 						}
 					}
-					slot.MeshGeom = buildGeomForSlot(doc, *sx, *slots[s].second, slotMeshPlace, numMaterials, firstMaterial, checks);
+					// (each level has the vertex program of its own node)
+					const NLMISC::CSmartPtr<IMeshVertexProgram> program
+					    = nodeVertexProgramOf(settings, *slots[s].first, carriesProps, materialsTakeVertexProgram(base.Materials, firstMaterial, slotMaterials));
+					slot.MeshGeom = buildGeomForSlot(doc, *sx, *slots[s].second, slotMeshPlace, numMaterials, firstMaterial, program, checks);
 					if (!slot.MeshGeom)
 					{
 						slotFail = true;
@@ -2919,6 +2978,14 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				continue;
 			}
 			const std::string meshPlace = jsonPlace("meshes", (size_t)jmesh->asInt());
+			{
+				const std::string problem = vertexProgramLayoutProblem(extras, carriesProps, layout);
+				if (!problem.empty())
+				{
+					nodeNotBuilt(settings, stats, ret, "layout", name, problem);
+					continue;
+				}
+			}
 
 			std::vector<CMesh::CMeshBuild *> bsList;
 			try
@@ -2934,6 +3001,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 					refusal = ofNode + checks.problem();
 					break;
 				}
+				mb.MeshVertexProgram = nodeVertexProgramOf(settings, *node, carriesProps, materialsTakeVertexProgram(bbm.Materials, 0, bbm.Materials.size()));
 
 				// Replay the shape build — the shared NLGLTF::buildMeshShape the direct route's
 				// buildShapeForNode mesh path calls too (identical inputs through identical code).

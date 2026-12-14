@@ -6,7 +6,8 @@
  * it. The basis alone on the in-repository sample and on the test scene of the .max tools (always run); on copies of
  * a plant of the graphics folder with its LOD list set, through the build, the exporter and the glTF route, and on
  * files of the graphics folder against the positions of the reference shapes (NEL_GRAPHICS_DIR). The stream version of
- * the mesh base of a multi-LOD shape.
+ * the mesh base of a multi-LOD shape; the vertex program of each level, the wind tree program of its own node, through
+ * the build and the glTF route.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -43,12 +44,14 @@
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/mesh_multi_lod.h>
+#include <nel/3d/meshvp_wind_tree.h>
 #include <nel/3d/vertex_buffer.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -57,6 +60,7 @@
 #include "../3d/pipeline_max_export_shape/interface_build.h"
 #include "../3d/pipeline_max_export_shape/scene_lib.h"
 #include "../3d/pipeline_max_export_shape/shape_compare.h"
+#include "../3d/nel_gltf/mesh_shape_build.h"
 #include "../3d/pipeline_max_export_common/max_load.h"
 #include "../3d/pipeline_max_export_common/max_scene.h"
 #include "../3d/pipeline_max_export_common/physique_skin.h"
@@ -1249,6 +1253,350 @@ TEST_F(CUTMaxShapeLodCorpus, AMultiLodShapeIsWrittenWithTheMeshBaseOfTheReferenc
 	EXPECT_TRUE(NLGLTF::shapeToExportFileBytes(loaded, again, &why)) << why;
 	EXPECT_TRUE(again == bytes) << "the shape loaded from the bytes is written to other bytes";
 	delete loaded;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The wind tree vertex program (NLGLTF::nodeVertexProgram): what the reference exporter plugin builds of the vertex
+// program and the wind tree properties of a node at the end of buildMeshInterface
+
+namespace {
+
+/// The properties of a node, as a test stores them
+class CStoredProps : public NLSCENEPROPS::INodePropSource
+{
+public:
+	void store(NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue &value) { m_Values[prop] = value; }
+	virtual bool stored(NLSCENEPROPS::TNodeProp prop, NLSCENEPROPS::CPropValue &value) const
+	{
+		std::map<NLSCENEPROPS::TNodeProp, NLSCENEPROPS::CPropValue>::const_iterator it = m_Values.find(prop);
+		if (it == m_Values.end())
+			return false;
+		value = it->second;
+		return true;
+	}
+
+private:
+	std::map<NLSCENEPROPS::TNodeProp, NLSCENEPROPS::CPropValue> m_Values;
+};
+
+/// The values of a wind tree program
+struct SWindTree
+{
+	float Frequency[3], FrequencyWindFactor[3], PowerXY[3], PowerZ[3], Bias[3];
+	bool Specular;
+};
+
+/// The program the plugin builds of the tick counts of the three levels and the two scales: a count over 100 times its
+/// scale, a bias over 100 from -2 to 2, in double and rounded to float once
+SWindTree windTreeOf(const sint32 frequency[3], const sint32 windFactor[3], const sint32 distXY[3], const sint32 distZ[3], const sint32 bias[3],
+    float frequencyScale, float distanceScale, bool specular)
+{
+	SWindTree w;
+	for (uint i = 0; i < 3; ++i)
+	{
+		w.Frequency[i] = (float)(frequency[i] / 100.0 * frequencyScale);
+		w.FrequencyWindFactor[i] = (float)(windFactor[i] / 100.0 * frequencyScale);
+		w.PowerXY[i] = (float)(distXY[i] / 100.0 * distanceScale);
+		w.PowerZ[i] = (float)(distZ[i] / 100.0 * distanceScale);
+		w.Bias[i] = (float)(bias[i] / 100.0 * 4.0 - 2.0);
+	}
+	w.Specular = specular;
+	return w;
+}
+
+void expectWindTree(const NL3D::IMeshVertexProgram *program, const SWindTree &expected)
+{
+	const NL3D::CMeshVPWindTree *windTree = dynamic_cast<const NL3D::CMeshVPWindTree *>(program);
+	ASSERT_TRUE(windTree) << "no wind tree program";
+	for (uint i = 0; i < 3; ++i)
+	{
+		SCOPED_TRACE(NLMISC::toString("level %u of the program", i));
+		EXPECT_EQ(expected.Frequency[i], windTree->Frequency[i]);
+		EXPECT_EQ(expected.FrequencyWindFactor[i], windTree->FrequencyWindFactor[i]);
+		EXPECT_EQ(expected.PowerXY[i], windTree->PowerXY[i]);
+		EXPECT_EQ(expected.PowerZ[i], windTree->PowerZ[i]);
+		EXPECT_EQ(expected.Bias[i], windTree->Bias[i]);
+	}
+	EXPECT_EQ(expected.Specular, windTree->SpecularLighting);
+}
+
+/// The vertex program of a level of a multi-LOD shape that is a plain mesh (NULL: none)
+const NL3D::IMeshVertexProgram *levelProgram(NL3D::CMeshMultiLod &ml, uint slot)
+{
+	bool coarse = false;
+	const NL3D::CMeshGeom *geom = dynamic_cast<const NL3D::CMeshGeom *>(ml.getSlotMesh(slot, coarse));
+	return geom ? (const NL3D::IMeshVertexProgram *)geom->getMeshVertexProgram() : NULL;
+}
+
+/// The plant of LOD_SCENE with the program on its LOD node alone, which is no coarse slot: other scales, some levels set
+/// and the others at the defaults (the LOD node stores no wind tree entry), the specular lighting on; the node with the
+/// list without a program
+std::vector<SPropEdit> windLevelEdits()
+{
+	using NLSCENEPROPS::CPropValue;
+	std::vector<SPropEdit> edits;
+	edits.push_back(SPropEdit(LOD_SCENE_PLANT, "vertex_program.type", CPropValue::fromInt(0)));
+	edits.push_back(SPropEdit(LOD_SCENE_COARSE, "lod.coarse_mesh", CPropValue::fromBool(false)));
+	edits.push_back(SPropEdit(LOD_SCENE_COARSE, "vertex_program.type", CPropValue::fromInt(1)));
+	edits.push_back(SPropEdit(LOD_SCENE_COARSE, "wind_tree.frequency_scale", CPropValue::fromFloat(1.5f)));
+	edits.push_back(SPropEdit(LOD_SCENE_COARSE, "wind_tree.distance_scale", CPropValue::fromFloat(4.f)));
+	edits.push_back(SPropEdit(LOD_SCENE_COARSE, "wind_tree.frequency.0", CPropValue::fromInt(33)));
+	edits.push_back(SPropEdit(LOD_SCENE_COARSE, "wind_tree.frequency_wind_factor.2", CPropValue::fromInt(7)));
+	edits.push_back(SPropEdit(LOD_SCENE_COARSE, "wind_tree.distance_xy.1", CPropValue::fromInt(9)));
+	edits.push_back(SPropEdit(LOD_SCENE_COARSE, "wind_tree.distance_z.0", CPropValue::fromInt(3)));
+	edits.push_back(SPropEdit(LOD_SCENE_COARSE, "wind_tree.bias.0", CPropValue::fromInt(37)));
+	edits.push_back(SPropEdit(LOD_SCENE_COARSE, "wind_tree.specular", CPropValue::fromBool(true)));
+	return edits;
+}
+
+/// The program of the LOD node of windLevelEdits, with its bias of the first level
+SWindTree windLevelProgram(sint32 bias0)
+{
+	const sint32 frequency[3] = { 33, 0, 0 }, windFactor[3] = { 0, 0, 7 }, distXY[3] = { 50, 9, 0 }, distZ[3] = { 3, 0, 0 }, bias[3] = { bias0, 50, 50 };
+	return windTreeOf(frequency, windFactor, distXY, distZ, bias, 1.5f, 4.f, true);
+}
+
+/// The node of a glTF of that name
+NLGLTF::CJsonValue *gltfNode(NLGLTF::CJsonValue &json, const std::string &name)
+{
+	NLGLTF::CJsonValue *nodes = json.getMutable("nodes");
+	for (size_t i = 0; nodes && i < nodes->size(); ++i)
+		if (nodes->at(i)->getString("name", "") == name)
+			return const_cast<NLGLTF::CJsonValue *>(nodes->at(i));
+	return NULL;
+}
+
+} // namespace
+
+// The program of a node: none for the program 0; the wind tree for 1, with the defaults of the plugin for what the node
+// does not store (a frequency of 10 ticks and a distance in XY of 50 on the first level, the biases in the middle); none for
+// a node whose material takes the program of its shader; none for another number, which the plugin stops on, and the
+// problem says so
+TEST(CUTMaxShapeLod, TheVertexProgramOfANodeIsItsWindTreeOrNone)
+{
+	using NLSCENEPROPS::CPropValue;
+	CStoredProps props;
+	std::string problem = "before";
+	EXPECT_TRUE(NLGLTF::nodeVertexProgram(props, false, &problem) == NULL) << "a node that stores nothing has the program 0";
+	EXPECT_TRUE(problem.empty());
+	props.store(NLSCENEPROPS::VertexProgram, CPropValue::fromInt(1));
+	NLMISC::CSmartPtr<NL3D::IMeshVertexProgram> program = NLGLTF::nodeVertexProgram(props, false, &problem);
+	EXPECT_TRUE(problem.empty());
+	const sint32 frequency[3] = { 10, 0, 0 }, none[3] = { 0, 0, 0 }, distXY[3] = { 50, 0, 0 }, bias[3] = { 50, 50, 50 };
+	expectWindTree(program, windTreeOf(frequency, none, distXY, none, bias, 2.f, 2.f, false));
+	EXPECT_TRUE(NLGLTF::nodeVertexProgram(props, true, &problem) == NULL) << "the program of a material's shader takes the place of the node's";
+	EXPECT_TRUE(problem.empty());
+	props.store(NLSCENEPROPS::VertexProgram, CPropValue::fromInt(2));
+	EXPECT_TRUE(NLGLTF::nodeVertexProgram(props, false, &problem) == NULL);
+	EXPECT_NE(std::string::npos, problem.find("its vertex program (vertex_program.type) is 2, which is no program")) << problem;
+}
+
+// The wind tree node of the test scene of the .max tools (wind_a: the program 1, the scales 3 and 4, every level set, the
+// specular lighting on) has the program of its properties on its mesh
+TEST(CUTMaxShapeLod, TheWindTreeNodeOfTheTestSceneHasTheProgramOfItsProperties)
+{
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(PIPELINE_MAX_TEST_SCENE, lm)) << PIPELINE_MAX_TEST_SCENE << ": the test scene is not read";
+	INode *wind = findNode(lm, "wind_a");
+	ASSERT_TRUE(wind) << "the test scene has no wind_a";
+	MAXSHAPE::SSceneBuildOptions options;
+	options.OnlyNodes.push_back(wind);
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, options, shapes);
+	const MAXSHAPE::SBuiltShape *shape = findShape(shapes, "wind_a");
+	ASSERT_TRUE(shape) << "no shape of wind_a";
+	NL3D::CMesh *mesh = dynamic_cast<NL3D::CMesh *>((NL3D::IShape *)shape->Shape);
+	ASSERT_TRUE(mesh);
+	// (the entries the script of the test scene writes on the node)
+	const sint32 frequency[3] = { 20, 10, 5 }, windFactor[3] = { 1, 2, 3 }, distXY[3] = { 60, 40, 30 }, distZ[3] = { 10, 20, 30 }, bias[3] = { 40, 45, 55 };
+	expectWindTree(mesh->getMeshGeom().getMeshVertexProgram(), windTreeOf(frequency, windFactor, distXY, distZ, bias, 3.f, 4.f, true));
+	EXPECT_TRUE((mesh->getMeshGeom().getVertexBuffer().getVertexFormat() & NL3D::CVertexBuffer::PrimaryColorFlag) != 0)
+	    << "the mesh of a wind tree has no vertex colors, which weigh the levels of the program";
+	freeLoaded(lm);
+}
+
+// Each level of a multi-LOD shape has the program of its own node: the plant has the wind tree of its properties on its
+// first level and none on the level of its LOD node (whose program is 0); with the program on the LOD node alone, the
+// first level has none and the second the LOD node's own
+TEST_F(CUTMaxShapeLodCorpus, EachLevelHasTheWindTreeProgramOfItsNode)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	{
+		SCOPED_TRACE("the plant as it is");
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(PMAXLOAD::loadMaxFile(m_Graphics + LOD_SCENE, lm));
+		MAXSHAPE::SSceneShapes shapes;
+		MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+		const MAXSHAPE::SBuiltShape *shape = findShape(shapes, LOD_SCENE_PLANT);
+		ASSERT_TRUE(shape);
+		NL3D::CMeshMultiLod *ml = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)shape->Shape);
+		ASSERT_TRUE(ml);
+		ASSERT_EQ(2u, ml->getNumSlotMesh());
+		// (the properties the file stores on the plant)
+		const sint32 frequency[3] = { 10, 52, 20 }, windFactor[3] = { 10, 5, 20 }, distXY[3] = { 11, 11, 11 }, distZ[3] = { 0, 1, 15 }, bias[3] = { 100, 100, 90 };
+		expectWindTree(levelProgram(*ml, 0), windTreeOf(frequency, windFactor, distXY, distZ, bias, 2.f, 2.f, false));
+		// the bias of 90 ticks is 1.6 in the reference export of the plant: taken in single precision, 0.9 * 4 - 2 is 1.5999999
+		const NL3D::CMeshVPWindTree *windTree = dynamic_cast<const NL3D::CMeshVPWindTree *>(levelProgram(*ml, 0));
+		ASSERT_TRUE(windTree);
+		EXPECT_EQ(1.6f, windTree->Bias[2]);
+		EXPECT_TRUE(levelProgram(*ml, 1) == NULL) << "the level of the LOD node, whose program is 0, has a program";
+		freeLoaded(lm);
+	}
+	{
+		SCOPED_TRACE("the program on the LOD node alone");
+		CScratchDir scratch("max_shape_build_lod_wind");
+		const std::string edited = scratch.dir() + "wind_levels.max";
+		std::string why;
+		ASSERT_TRUE(editCopy(m_Graphics + LOD_SCENE, edited, windLevelEdits(), why)) << why;
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(PMAXLOAD::loadMaxFile(edited, lm));
+		MAXSHAPE::SSceneShapes shapes;
+		MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+		const MAXSHAPE::SBuiltShape *shape = findShape(shapes, LOD_SCENE_PLANT);
+		ASSERT_TRUE(shape);
+		NL3D::CMeshMultiLod *ml = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)shape->Shape);
+		ASSERT_TRUE(ml);
+		ASSERT_EQ(2u, ml->getNumSlotMesh());
+		EXPECT_TRUE(levelProgram(*ml, 0) == NULL) << "the first level has a program, and its node's program is 0";
+		expectWindTree(levelProgram(*ml, 1), windLevelProgram(37));
+		freeLoaded(lm);
+	}
+}
+
+// The build from a glTF of the converter gives each level the program of its node as the build of the .max file does,
+// from the properties the node stores: the shape is the exporter's, byte for byte; a wind tree property changed in the
+// glTF changes the program as the same change in the .max file does; the program itself changed in the glTF is refused (the
+// vertex colors of the mesh, which it decides, are in the data of the conversion); and a file of a layout before the
+// properties were read (the third) gives no shape of a node with a program, where it gives the others
+TEST_F(CUTMaxShapeLodCorpus, TheGltfRouteGivesEachLevelTheProgramOfItsNode)
+{
+#ifdef PMB_MESH_EXPORT
+	CScratchDir scratch("max_shape_build_lod_wind_gltf");
+	std::string why, output;
+	const std::string edited = scratch.dir() + "wind_levels.max";
+	ASSERT_TRUE(editCopy(m_Graphics + LOD_SCENE, edited, windLevelEdits(), why)) << why;
+	const std::string shapeName = NLMISC::toLowerAscii(std::string(LOD_SCENE_PLANT)) + ".shape";
+	const std::string direct = scratch.mkdir("direct");
+	ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, "--db \"" + m_Graphics + "\" \"" + edited + "\" \"" + direct + "\"", output)) << output;
+	const std::vector<uint8> directBytes = readBytes(direct + shapeName);
+	ASSERT_FALSE(directBytes.empty());
+	const std::string gltfDir = scratch.mkdir("gltf");
+	output.clear();
+	ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_GLTF_CONVERTER, "--db \"" + m_Graphics + "\" \"" + edited + "\" \"" + gltfDir + "\"", output)) << output;
+
+	/// The shape the build writes of a variant of the glTF (empty when none), with its output and the path of the shape
+	struct SVariant
+	{
+		static std::vector<uint8> build(CScratchDir &scratch, const std::string &gltfDir, const std::string &file, const std::string &shapeName, int &code,
+		    std::string &output, std::string *path = NULL)
+		{
+			const std::string outDir = scratch.mkdir(NLMISC::CFile::getFilenameWithoutExtension(file) + "_out");
+			output.clear();
+			code = NLUTPIPELINE::runProgram(PMB_MESH_EXPORT, "-d \"" + outDir + "\" \"" + gltfDir + file + "\"", output);
+			if (path)
+				*path = outDir + shapeName;
+			return readBytes(outDir + shapeName);
+		}
+	};
+	int code = 0;
+	EXPECT_TRUE(SVariant::build(scratch, gltfDir, "wind_levels.gltf", shapeName, code, output) == directBytes) << "the glTF route wrote another shape";
+	EXPECT_EQ(0, code) << output;
+
+	// a wind tree property of the LOD node changed in the glTF: built, as the .max file with the same change
+	{
+		SCOPED_TRACE("wind_tree.bias.0 of the LOD node changed in the glTF");
+		SGltfFile variant;
+		ASSERT_TRUE(variant.load(gltfDir + "wind_levels.gltf", why)) << why;
+		NLGLTF::CJsonValue *lod = gltfNode(variant.Json, LOD_SCENE_COARSE);
+		ASSERT_TRUE(lod && lod->getMutable("extras") && lod->getMutable("extras")->getMutable(NLGLTF::NodePropsMember));
+		lod->getMutable("extras")->getMutable(NLGLTF::NodePropsMember)->setInt("wind_tree.bias.0", 75);
+		std::string text;
+		variant.Json.write(text);
+		scratch.write("gltf/bias_changed.gltf", text);
+		const std::vector<uint8> built = SVariant::build(scratch, gltfDir, "bias_changed.gltf", shapeName, code, output);
+		EXPECT_EQ(0, code) << output;
+		std::vector<SPropEdit> edits = windLevelEdits();
+		edits.push_back(SPropEdit(LOD_SCENE_COARSE, "wind_tree.bias.0", NLSCENEPROPS::CPropValue::fromInt(75)));
+		const std::string edited75 = scratch.dir() + "wind_levels_75.max";
+		ASSERT_TRUE(editCopy(m_Graphics + LOD_SCENE, edited75, edits, why)) << why;
+		const std::string direct75 = scratch.mkdir("direct75");
+		output.clear();
+		ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, "--db \"" + m_Graphics + "\" \"" + edited75 + "\" \"" + direct75 + "\"", output)) << output;
+		EXPECT_FALSE(built == directBytes) << "the changed property changed nothing";
+		EXPECT_TRUE(built == readBytes(direct75 + shapeName)) << "the build from the changed glTF is not the export of the .max file with the same change";
+	}
+
+	// the program of the node with the list changed in the glTF: refused, with the property
+	{
+		SCOPED_TRACE("vertex_program.type of the node with the list changed in the glTF");
+		SGltfFile variant;
+		ASSERT_TRUE(variant.load(gltfDir + "wind_levels.gltf", why)) << why;
+		NLGLTF::CJsonValue *plant = gltfNode(variant.Json, LOD_SCENE_PLANT);
+		ASSERT_TRUE(plant && plant->getMutable("extras") && plant->getMutable("extras")->getMutable(NLGLTF::NodePropsMember));
+		plant->getMutable("extras")->getMutable(NLGLTF::NodePropsMember)->setInt("vertex_program.type", 1);
+		std::string text;
+		variant.Json.write(text);
+		scratch.write("gltf/program_changed.gltf", text);
+		EXPECT_TRUE(SVariant::build(scratch, gltfDir, "program_changed.gltf", shapeName, code, output).empty()) << "a shape with a changed program";
+		EXPECT_NE(0, code) << output;
+		EXPECT_NE(std::string::npos, output.find("the NeL property 'vertex_program.type' of the node '" LOD_SCENE_PLANT "' was 0 when the file was converted and is 1 now"))
+		    << output;
+	}
+
+	// files of the layouts 2 and 4 of the plant as it is (its program on the node with the list), without the mesh of the LOD
+	// node (a file of a layout before the fifth gives no level of a LOD node): the layout 4 reads the properties and gives the
+	// shape of the .max file, the layout 2 does not and gives none
+	{
+		const std::string plain = scratch.mkdir("plain_gltf");
+		output.clear();
+		ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_GLTF_CONVERTER, "--db \"" + m_Graphics + "\" \"" + m_Graphics + LOD_SCENE + "\" \"" + plain + "\"", output)) << output;
+		const std::string plainName = NLMISC::CFile::getFilenameWithoutExtension(LOD_SCENE) + ".gltf";
+		std::vector<uint8> layoutShape[2];
+		for (int layout = 2; layout <= 4; layout += 2)
+		{
+			SCOPED_TRACE(NLMISC::toString("the layout %d", layout));
+			SGltfFile variant;
+			ASSERT_TRUE(variant.load(plain + plainName, why)) << why;
+			variant.Json.getMutable("asset")->getMutable("extras")->setInt("nel_layout", layout);
+			NLGLTF::CJsonValue *lod = gltfNode(variant.Json, LOD_SCENE_COARSE);
+			ASSERT_TRUE(lod && lod->get("mesh"));
+			lod->getMutable("mesh")->setNull();
+			std::string text;
+			variant.Json.write(text);
+			// (a node without a mesh has no "mesh" member, as the converter writes it)
+			const std::string members[2] = { ",\"mesh\":null", "\"mesh\":null," };
+			for (const std::string &member : members)
+				for (std::string::size_type at = text.find(member); at != std::string::npos; at = text.find(member))
+					text.erase(at, member.size());
+			const std::string file = NLMISC::toString("layout%d.gltf", layout);
+			scratch.write("plain_gltf/" + file, text);
+			std::string path;
+			layoutShape[layout / 2 - 1] = SVariant::build(scratch, plain, file, shapeName, code, output, &path);
+			if (layout == 2)
+			{
+				EXPECT_NE(0, code) << output;
+				EXPECT_TRUE(layoutShape[0].empty()) << "a shape without the program of its node from a file of the layout 2";
+				EXPECT_NE(std::string::npos, output.find("the shape of the node '" LOD_SCENE_PLANT "' cannot be built (layout): its NeL properties give its mesh a "
+				                                         "vertex program (vertex_program.type is 1), and the file has the layout 2 of the NeL data"))
+				    << output;
+			}
+			else
+			{
+				EXPECT_EQ(0, code) << output;
+				ASSERT_FALSE(layoutShape[1].empty());
+				NL3D::IShape *loaded = SHAPECOMPARE::loadShapeFile(path);
+				NL3D::CMeshMultiLod *ml = dynamic_cast<NL3D::CMeshMultiLod *>(loaded);
+				ASSERT_TRUE(ml) << path;
+				const sint32 frequency[3] = { 10, 52, 20 }, windFactor[3] = { 10, 5, 20 }, distXY[3] = { 11, 11, 11 }, distZ[3] = { 0, 1, 15 },
+				             bias[3] = { 100, 100, 90 };
+				expectWindTree(levelProgram(*ml, 0), windTreeOf(frequency, windFactor, distXY, distZ, bias, 2.f, 2.f, false));
+				delete loaded;
+			}
+		}
+	}
+#else
+	GTEST_SKIP() << "the build from a glTF (mesh_export) is not in this build";
+#endif
 }
 
 /* end of file */

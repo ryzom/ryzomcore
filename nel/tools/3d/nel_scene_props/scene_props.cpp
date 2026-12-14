@@ -517,25 +517,6 @@ bool nodePropReadByShapeProcess(TNodeProp prop)
 	// read for the default animation of a node alone
 	case AnimatedLight:
 	case AnimatedLightName:
-	// read by no process yet: the wind tree program is not built
-	case WindFrequencyScale:
-	case WindDistanceScale:
-	case WindFrequency0:
-	case WindFrequency1:
-	case WindFrequency2:
-	case WindFrequencyWindFactor0:
-	case WindFrequencyWindFactor1:
-	case WindFrequencyWindFactor2:
-	case WindDistXY0:
-	case WindDistXY1:
-	case WindDistXY2:
-	case WindDistZ0:
-	case WindDistZ1:
-	case WindDistZ2:
-	case WindBias0:
-	case WindBias1:
-	case WindBias2:
-	case WindSpecular:
 		return false;
 	default:
 		return true;
@@ -569,6 +550,28 @@ bool nodePropBuiltFromGltf(TNodeProp prop)
 	case MrmDistMiddle:
 	case MrmDistCoarsest:
 	case CameraCollision:
+		return true;
+	// the parameters of the wind tree program, which the build makes from the node as the build of the .max file does
+	// (NLGLTF::nodeVertexProgram). The program itself is not: the vertex colors of the mesh, which it puts into the data
+	// of the conversion, come with it.
+	case WindFrequencyScale:
+	case WindDistanceScale:
+	case WindFrequency0:
+	case WindFrequency1:
+	case WindFrequency2:
+	case WindFrequencyWindFactor0:
+	case WindFrequencyWindFactor1:
+	case WindFrequencyWindFactor2:
+	case WindDistXY0:
+	case WindDistXY1:
+	case WindDistXY2:
+	case WindDistZ0:
+	case WindDistZ1:
+	case WindDistZ2:
+	case WindBias0:
+	case WindBias1:
+	case WindBias2:
+	case WindSpecular:
 		return true;
 	default:
 		return false;

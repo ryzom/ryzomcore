@@ -32,10 +32,52 @@
 #include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/mesh_mrm_skinned.h>
 #include <nel/3d/mesh_geom.h>
+#include <nel/3d/meshvp_wind_tree.h>
+
+#include "../nel_scene_props/scene_props.h"
 
 using namespace NL3D;
 
 namespace NLGLTF {
+
+IMeshVertexProgram *nodeVertexProgram(const NLSCENEPROPS::INodePropSource &props, bool materialProgram, std::string *problem)
+{
+	using namespace NLSCENEPROPS;
+	if (problem)
+		problem->clear();
+	const sint32 program = nodePropInt(props, VertexProgram);
+	if (program != 0 && program != 1)
+	{
+		if (problem)
+			*problem = NLMISC::toString("its vertex program (%s) is %d, which is no program: the programs are 0 (none) and 1 (the wind tree), and the "
+			                            "reference export stops on another number. Its mesh has no vertex program: set the property to 0 or 1",
+			    nodePropDesc(VertexProgram).Key, (int)program);
+		return NULL;
+	}
+	if (program == 0 || materialProgram)
+		return NULL;
+	static const TNodeProp frequency[CMeshVPWindTree::HrcDepth] = { WindFrequency0, WindFrequency1, WindFrequency2 };
+	static const TNodeProp windFactor[CMeshVPWindTree::HrcDepth] = { WindFrequencyWindFactor0, WindFrequencyWindFactor1, WindFrequencyWindFactor2 };
+	static const TNodeProp distXY[CMeshVPWindTree::HrcDepth] = { WindDistXY0, WindDistXY1, WindDistXY2 };
+	static const TNodeProp distZ[CMeshVPWindTree::HrcDepth] = { WindDistZ0, WindDistZ1, WindDistZ2 };
+	static const TNodeProp bias[CMeshVPWindTree::HrcDepth] = { WindBias0, WindBias1, WindBias2 };
+	CMeshVPWindTree *windTree = new CMeshVPWindTree;
+	windTree->SpecularLighting = nodePropBool(props, WindSpecular);
+	// (each tick count goes to a float first, then the quotient and the product are taken in double and rounded to float
+	// once, as the 32-bit build of the plugin computes them in its registers)
+	const double ticks = 100.0;
+	const double frequencyScale = nodePropFloat(props, WindFrequencyScale);
+	const double distanceScale = nodePropFloat(props, WindDistanceScale);
+	for (uint i = 0; i < CMeshVPWindTree::HrcDepth; ++i)
+	{
+		windTree->Frequency[i] = (float)((double)(float)nodePropInt(props, frequency[i]) / ticks * frequencyScale);
+		windTree->FrequencyWindFactor[i] = (float)((double)(float)nodePropInt(props, windFactor[i]) / ticks * frequencyScale);
+		windTree->PowerXY[i] = (float)((double)(float)nodePropInt(props, distXY[i]) / ticks * distanceScale);
+		windTree->PowerZ[i] = (float)((double)(float)nodePropInt(props, distZ[i]) / ticks * distanceScale);
+		windTree->Bias[i] = (float)((double)(float)nodePropInt(props, bias[i]) / ticks * 4.0 - 2.0);
+	}
+	return windTree;
+}
 
 std::string mrmParametersProblem(const CMRMParameters &params)
 {

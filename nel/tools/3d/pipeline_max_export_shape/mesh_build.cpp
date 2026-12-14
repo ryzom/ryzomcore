@@ -39,6 +39,7 @@
 #include "../pipeline_max/builtin/reference_maker.h"
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/node_props.h"
+#include "../nel_gltf/mesh_shape_build.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -791,9 +792,22 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 	buildMesh.Interfaces.clear();
 	buildMesh.InterfaceLinks.clear();
 
-	// Vertex program
-	buildMesh.MeshVertexProgram = nullptr;
-	// TODO: CMeshVPWindTree from the VPWT appdata; per-pixel-lighting VP from material shaders.
+	// Vertex program: the wind tree program of the node's properties (NLGLTF::nodeVertexProgram, which the build from a
+	// glTF reads the same properties with), none where a material takes the program of its shader (per-pixel lighting;
+	// that program is not built)
+	{
+		NL3D::CMaterial::TShader shader;
+		std::string problem;
+		buildMesh.MeshVertexProgram = NLGLTF::nodeVertexProgram(NODEPROPS::CMaxNodeProps(n), hasMaterialWithShaderForVP(node, shader), &problem);
+		if (!problem.empty())
+		{
+			// (said once per file: the node is built in more than one pass of a tool)
+			const std::string source = MATBUILD::messageSource();
+			const std::string line = NLMISC::toString("WARNING: node '%s'%s: %s", nodeName(node).c_str(), source.empty() ? "" : (" in " + source).c_str(), problem.c_str());
+			if (MATBUILD::firstSaid(line))
+				fprintf(stderr, "%s\n", line.c_str());
+		}
+	}
 }
 
 NLMISC::CMatrix lodNodeBasis(const NLMISC::CMatrix &lodLocal, const NLMISC::CMatrix &lodNodeTM, const NLMISC::CVector &listerScale,

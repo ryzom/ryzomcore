@@ -404,11 +404,8 @@ TEST(NelSceneProps, ARowTheShapeProcessDoesNotReadIsInNoneOfItsSources)
 		NL_ROW(VegetableAlphaBlendOffDoubleSided), NL_ROW(VegetableForceBestSidedLighting), NL_ROW(VegetableBendCenter), NL_ROW(VegetableBendFactor),
 		NL_ROW(FloatingObject), NL_ROW(ExportSwt), NL_ROW(ExportSwtWeight), NL_ROW(ZoneSymmetry), NL_ROW(ZoneRotate), NL_ROW(ZoneUseBoundingBox),
 		NL_ROW(BoneScale), NL_ROW(BoneScaleNameExt), NL_ROW(SkeletonRoot), NL_ROW(BoneUnheritScale), NL_ROW(ExportNodeAnimation),
-		NL_ROW(AnimationPrefixName), NL_ROW(ExportNoteTrack), NL_ROW(ExportSssTrack), NL_ROW(WindFrequencyScale), NL_ROW(WindDistanceScale),
-		NL_ROW(WindFrequency0), NL_ROW(WindFrequency1), NL_ROW(WindFrequency2), NL_ROW(WindFrequencyWindFactor0), NL_ROW(WindFrequencyWindFactor1),
-		NL_ROW(WindFrequencyWindFactor2), NL_ROW(WindDistXY0), NL_ROW(WindDistXY1), NL_ROW(WindDistXY2), NL_ROW(WindDistZ0), NL_ROW(WindDistZ1),
-		NL_ROW(WindDistZ2), NL_ROW(WindBias0), NL_ROW(WindBias1), NL_ROW(WindBias2), NL_ROW(WindSpecular), NL_ROW(LumelSizeMul),
-		NL_ROW(SoftShadowRadius), NL_ROW(SoftShadowConeLength),
+		NL_ROW(AnimationPrefixName), NL_ROW(ExportNoteTrack), NL_ROW(ExportSssTrack), NL_ROW(LumelSizeMul), NL_ROW(SoftShadowRadius),
+		NL_ROW(SoftShadowConeLength),
 		NL_ROW(RealtimeLight), NL_ROW(SunLight), NL_ROW(LightmapLight), NL_ROW(LightGroup), NL_ROW(RealtimeAmbientAddSun), NL_ROW(LmcEnabled),
 		NL_ROW(LmcAmbientAlways), NL_ROW(LmcAmbientSun), NL_ROW(LmcAmbientNight), NL_ROW(LmcDiffuseAlways), NL_ROW(LmcDiffuseSun),
 		NL_ROW(LmcDiffuseNight), NL_ROW(AnimatedLight), NL_ROW(AnimatedLightName)
