@@ -30,6 +30,7 @@
 
 #include <nel/misc/types_nl.h>
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -126,8 +127,18 @@ bool isPlacementRow(NLMTL::TTexField field);
 /// which no export animates. One sentence or two per remark, joined by a space; empty when the placement is exported
 /// as the rows show it and nothing of it is animated, and for a slot that gives no texture with texture coordinates
 /// of the mesh. The rows of the placement show it in their tooltip, the endpoint gives it as "placement_note" of those
-/// parameters.
+/// parameters. What becomes of an animated coordinate depends on the kind of file: animation gives those sentences
+/// (IBackend::placementAnimationNote, CDocument::placementNote); without it, the reading of a .max file.
 std::string placementNote(const NLMTL::CMaterialParams &params, uint slot);
+/// The sentences that follow "Animated in the file: <the keys>." in placementNote, for the kind of file: what its export
+/// takes at frame 0, whether the texture moves in the game, and what to do for it to move. turn: keys on a turn about U
+/// or V, which no export animates; else keys on an offset, a tiling or the W angle.
+typedef std::function<std::string(const NLMTL::CMaterialParams &params, bool turn)> TPlacementAnimationNote;
+std::string placementNote(const NLMTL::CMaterialParams &params, uint slot, const TPlacementAnimationNote &animation);
+/// Those sentences for a .max file: the shape process puts the value at frame 0 into the texture coordinates of a
+/// material without a texture matrix, and writes the tracks of a texture matrix into the default animation of a node
+/// with Export animated materials.
+std::string maxPlacementAnimationNote(const NLMTL::CMaterialParams &params, bool turn);
 
 } /* namespace NLMTLDOC */
 

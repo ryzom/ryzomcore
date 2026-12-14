@@ -29,6 +29,8 @@
 
 #include "ui/edit_interfaces.h"
 
+#include "doc/param_diff.h"
+
 quint64 SInteraction::newId()
 {
 	static QAtomicInteger<quint64> s_Next(0);
@@ -77,6 +79,11 @@ bool IMaterialEditTarget::canEditParam(const NLMTL::CParamKey &key, QString &rea
 	Q_UNUSED(key);
 	Q_UNUSED(reason);
 	return true;
+}
+
+QString IMaterialEditTarget::placementNote(uint slot) const
+{
+	return QString::fromStdString(NLMTLDOC::placementNote(params(), slot));
 }
 
 uint32 IEditorScene::nodeShowCategories(quint32 node) const

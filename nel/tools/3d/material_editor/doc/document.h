@@ -304,6 +304,9 @@ public:
 	/// What the export makes of the property's current value on the node, where it follows a change of it
 	/// (IBackend::nodePropConsequence); empty when there is nothing to say.
 	QString nodePropConsequence(TSceneNodeId id, NLSCENEPROPS::TNodeProp prop) const;
+	/// What the export of this file makes of the placement of texture slot \a slot of the material (placementNote, with the
+	/// sentences of the backend about its keys: IBackend::placementAnimationNote); empty when there is nothing to say.
+	std::string placementNote(TNodeId id, uint slot) const;
 
 	// -----------------------------------------------------------------------------------------
 	// The names of the nodes of the scene (undoable commands)

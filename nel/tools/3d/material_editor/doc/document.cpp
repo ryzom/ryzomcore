@@ -2847,6 +2847,16 @@ QString CDocument::nodePropConsequence(TSceneNodeId id, NLSCENEPROPS::TNodeProp 
 	return m_Backend && sceneNode(id) && (uint)prop < (uint)NLSCENEPROPS::NodePropCount ? m_Backend->nodePropConsequence(*this, id, prop) : QString();
 }
 
+std::string CDocument::placementNote(TNodeId id, uint slot) const
+{
+	const CMaterialNode *n = node(id);
+	if (!n || !m_Backend)
+		return std::string();
+	return NLMTLDOC::placementNote(n->params(), slot, [this, id](const NLMTL::CMaterialParams &params, bool turn) {
+		return m_Backend->placementAnimationNote(*this, id, params, turn);
+	});
+}
+
 QStringList CDocument::replacedNodeTextNotes() const
 {
 	QStringList lines;

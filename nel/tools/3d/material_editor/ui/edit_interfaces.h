@@ -210,6 +210,10 @@ public:
 	/// backend cannot write it...). The control is disabled with the reason as its tooltip. The
 	/// default: every parameter.
 	virtual bool canEditParam(const NLMTL::CParamKey &key, QString &reason) const;
+	/// What the export of the file makes of the placement of texture slot \a slot (an offset, a tiling or an angle that is not
+	/// exported as the rows show it, keys and what becomes of them), for the tooltip of the rows of the placement; empty when
+	/// there is nothing to say. The default is the reading of a .max file (NLMTLDOC::placementNote).
+	virtual QString placementNote(uint slot) const;
 
 	/// The file of an authored texture string.
 	virtual STextureResolution resolveTexture(const std::string &authored) const = 0;

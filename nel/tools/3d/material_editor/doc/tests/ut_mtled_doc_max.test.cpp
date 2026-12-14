@@ -798,6 +798,39 @@ TEST_F(CUTMtledDocMaxCorpus, TheNoteOfExportAnimatedMaterialsSaysWhenTheTextureA
 	EXPECT_TRUE(note().isEmpty()) << note().toStdString();
 }
 
+// The note of the rows of a placement with keys in a .max file (the growth of the aura): the document gives it with the sentences of
+// the .max route, the value at frame 0 and the animation moving the texture matrix on a node with Export animated materials
+TEST_F(CUTMtledDocMaxCorpus, TheKeysOfAPlacementOfAMaxFileAreSaidForItsRoute)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, "sfx/3dsmax_projects/aura_divinity_growth.max");
+	ASSERT_TRUE(doc);
+	TNodeId keyed = NoNode;
+	uint slot = 0;
+	for (TNodeId id : doc->nodeIds())
+	{
+		const CMaterialNode *m = doc->node(id);
+		for (uint s = 0; m && m->kind() == NodeNel && s < NumTextureSlots && keyed == NoNode; ++s)
+		{
+			for (uint c = 0; c < NumTexMatCoords && keyed == NoNode; ++c)
+			{
+				if (m->params().Slots[s].Tracks[c].Keys.empty())
+					continue;
+				keyed = id;
+				slot = s;
+			}
+		}
+	}
+	ASSERT_NE(NoNode, keyed) << "no NeL Material of the file has keys on its placement";
+	const std::string note = doc->placementNote(keyed, slot);
+	EXPECT_NE(std::string::npos, note.find("Animated in the file: ")) << note;
+	EXPECT_NE(std::string::npos, note.find("The texture matrix of the material starts at the value at frame 0, and the animation moves it on a node with Export "
+	                                       "animated materials"))
+	    << note;
+	EXPECT_EQ(placementNote(doc->node(keyed)->params(), slot), note);
+}
+
 TEST_F(CUTMtledDocMaxCorpus, ANodeIsHiddenInTheFileAsTheProgramShowsIt)
 {
 	CSession session;

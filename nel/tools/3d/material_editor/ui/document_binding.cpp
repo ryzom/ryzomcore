@@ -381,6 +381,13 @@ bool CDocumentEditTarget::canEditParam(const NLMTL::CParamKey &key, QString &rea
 	return doc->canEditParam(m_Node, key, &reason);
 }
 
+QString CDocumentEditTarget::placementNote(uint slot) const
+{
+	// what the export of this kind of file makes of the keys of the placement (IBackend::placementAnimationNote)
+	NLMTLDOC::CDocument *doc = document();
+	return doc ? QString::fromStdString(doc->placementNote(m_Node, slot)) : QString();
+}
+
 void CDocumentEditTarget::refused(const QString &error)
 {
 	if (!error.isEmpty())

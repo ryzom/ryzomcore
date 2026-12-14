@@ -247,9 +247,9 @@ CJsonValue keyJson(CEditorCtrl &ctrl, const IMaterialEditTarget *target, const N
 		// what the export makes of the placement beside its values, as the tooltip of its rows says it
 		if (NLMTLDOC::isPlacementRow(key.Field))
 		{
-			const std::string placement = NLMTLDOC::placementNote(target->params(), (uint)NLMTL::paramInfo(key.Param).Slot);
-			if (!placement.empty())
-				p.set("placement_note", windowJson(ctrl, fromUtf8(placement)));
+			const QString placement = target->placementNote((uint)NLMTL::paramInfo(key.Param).Slot);
+			if (!placement.isEmpty())
+				p.set("placement_note", windowJson(ctrl, placement));
 		}
 		if (details)
 		{

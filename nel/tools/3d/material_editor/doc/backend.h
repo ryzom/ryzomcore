@@ -44,6 +44,7 @@
 #include "doc_types.h"
 #include "material_node.h"
 #include "node_props.h"
+#include "param_diff.h"
 #include "particle_system.h"
 #include "scene_node.h"
 
@@ -494,6 +495,16 @@ public:
 		(void)coord;
 		(void)reason;
 		return true;
+	}
+	/// What the export of this file makes of the keys of the placement of a map (material: the material of the document the
+	/// note is about, params: its parameters): the sentences of placementNote after "Animated in the file: <the keys>."
+	/// (turn: keys on a turn about U or V), with what the export takes at frame 0, whether the texture moves in the game and
+	/// what to do for it to move. The default is the reading of a .max file (maxPlacementAnimationNote).
+	virtual std::string placementAnimationNote(const CDocument &document, TNodeId material, const NLMTL::CMaterialParams &params, bool turn) const
+	{
+		(void)document;
+		(void)material;
+		return maxPlacementAnimationNote(params, turn);
 	}
 	/// Whether a save writes values a controller drives (their value at tick 0): when not, the
 	/// document shows such a parameter read-only.
