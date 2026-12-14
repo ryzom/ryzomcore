@@ -80,21 +80,45 @@ void CChatTranslationMsg::serial(NLMISC::IStream &f)
 
 void CChatTranslationSettingsMsg::serial(NLMISC::IStream &f)
 {
-	f.serial(Enabled);
+	// The layout is fixed by the format in msg.xml ("u8 s s"): the front end rewrites this
+	// impulse field by field and drops every field it cannot describe, so there is no room for a
+	// variable count. The flag is one byte rather than a bool, because a bool is a single bit in
+	// the client's CBitMemStream but a whole byte in the CMessage the IOS reads.
+	uint8 enabled = Enabled ? 1 : 0;
+	f.serial(enabled);
+	if (f.isReading())
+		Enabled = (enabled != 0);
 	f.serial(TargetLanguage);
 
-	// The opt-out count travels as one byte so the read side stays capped whatever a client
-	// sends (IOS then refuses more than the whitelist size). Strings are read one by one.
-	uint8 count = (uint8)std::min(OptOut.size(), (std::size_t)255);
-	f.serial(count);
-	if (f.isReading())
-		OptOut.clear();
-	for (uint8 i = 0; i < count; ++i)
+	// The opt-out languages travel as one comma-separated string and the read side stays capped
+	// whatever a client sends (IOS then refuses more than the whitelist size).
+	std::string optOut;
+	if (!f.isReading())
 	{
-		std::string code;
-		f.serial(code);
-		if (f.isReading())
-			OptOut.push_back(code);
+		for (std::vector<std::string>::const_iterator it = OptOut.begin(); it != OptOut.end(); ++it)
+		{
+			if (it->empty())
+				continue;
+			if (!optOut.empty())
+				optOut += ',';
+			optOut += *it;
+		}
+	}
+	f.serial(optOut);
+	if (f.isReading())
+	{
+		OptOut.clear();
+		std::string::size_type start = 0;
+		while (OptOut.size() < 255)
+		{
+			const std::string::size_type comma = optOut.find(',', start);
+			const std::string code = optOut.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+			if (!code.empty())
+				OptOut.push_back(code);
+			if (comma == std::string::npos)
+				break;
+			start = comma + 1;
+		}
 	}
 }
 

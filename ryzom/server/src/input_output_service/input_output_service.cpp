@@ -317,6 +317,11 @@ bool CInputOutputService::update()
  */
 static void onChatTranslationResult(const CTranslationResult &result)
 {
+	nldebug("ChatTranslation: status %d, reason %d, '%s' -> '%s', %u receiver(s), %u ms, hash %016llx%s%s",
+		(int)result.Status, (int)result.Reason, result.SourceLanguage.c_str(), result.TargetLang.c_str(),
+		(uint)result.Receivers.size(), result.ElapsedMs, (unsigned long long)result.TextHash,
+		result.Error.empty() ? "" : ", error: ", result.Error.c_str());
+
 	if (result.Status != CTranslationResult::Ok || result.Receivers.empty())
 		return;
 

@@ -122,7 +122,7 @@
     <leaf name="DYN_STRING_GROUP" description="system send a dyn string to the client gived group chat: $u32 $u16" />
     <leaf name="AFK_TXT" sendto="IOS" format="uc" description="the client sets an afk custom text" />
     <leaf name="CHAT_TRANSLATION" description="server sends the translation of a chat line to the client" />
-    <leaf name="CHAT_TRANSLATION_SETTINGS" sendto="IOS" description="the client sends its translation settings: on/off, target language, opt-out languages (sent by the /translation command; the later GUI sends the same message)" />
+    <leaf name="CHAT_TRANSLATION_SETTINGS" sendto="IOS" format="u8 s s" description="the client sends its translation settings: $u8 on/off, $s target language, $s opt-out languages as one comma-separated list (sent by the /translation command; the later GUI sends the same message)" />
   </branch>
   <branch name="STUN">
     <leaf name="STUN" />
