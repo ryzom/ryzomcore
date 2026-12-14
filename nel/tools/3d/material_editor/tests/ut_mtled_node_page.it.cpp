@@ -35,6 +35,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -997,6 +999,100 @@ TEST(CUTMtledNodePage, theNoteOfExportAnimatedMaterialsIsAConsequenceAndDiffersB
 	f.settle(300);
 	EXPECT_EQ(doc->nodePropConsequence(other, AnimatedMaterials).toStdString(), page->rowState(AnimatedMaterials).Consequence.toStdString());
 	EXPECT_FALSE(page->rowState(AnimatedMaterials).Consequence.isEmpty());
+}
+
+// The rows of the vertex program and of the wind tree say what the export of each kind of file makes of them, as the property
+// table says which rows a process reads. In a .max file the shape process reads them: no note, and the wind tree rows are greyed
+// by the rule of the dialog until the vertex program is Wind Tree. In a glTF of the .max converter a wind tree value is built into
+// the shape from the node, as in the .max file (its note names no shape, only the outputs the file holds as the conversion wrote
+// them, as the table says), while the vertex program is in the data of the conversion: its note says that a change of it is
+// refused by the export for the shape of the node. In another model the export reads none of them, which their notes say.
+// Before, every wind tree row said that the export of the project did not use its value yet
+TEST(CUTMtledNodePage, theRowsOfTheWindTreeSayWhatTheExportOfEachKindOfFileMakesOfThem)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString samples = qEnvironmentVariable("NEL_GLTF_SAMPLE_DIR");
+	const QString converted = samples + "/stuff/fyros/decors/vegetations/fy_s3_termitiere_d.max";
+	if (samples.isEmpty() || !QFileInfo(converted + "/fy_s3_termitiere_d.gltf").exists())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR with the glTF of fy_s3_termitiere_d.max is needed";
+	const QString maxFile = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(maxFile, error)) << error.toStdString();
+	QDir().mkpath(f.Project.file("converted"));
+	ASSERT_TRUE(QFile::copy(converted + "/fy_s3_termitiere_d.gltf", f.Project.file("converted/fy_s3_termitiere_d.gltf")));
+	ASSERT_TRUE(QFile::copy(converted + "/fy_s3_termitiere_d.bin", f.Project.file("converted/fy_s3_termitiere_d.bin")));
+	f.Project.writeGltfModel("props/quads.gltf");
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	CMainWindow *window = f.window();
+	CNodePage *page = window->nodePage();
+	const TNodeProp windRows[] = { WindFrequencyScale, WindDistanceScale, WindFrequency0, WindBias2, WindSpecular };
+	const QString unused("does not use this value yet");
+	const auto showNode = [&](const QString &file, const char *name) -> NLMTLDOC::CDocument * {
+		EXPECT_TRUE(f.open(file, error)) << error.toStdString();
+		NLMTLDOC::CDocument *doc = f.document();
+		const quint32 node = doc ? nodeNamed(doc, name) : 0;
+		EXPECT_NE(0u, node) << name;
+		f.controller()->selectNodes(std::vector<quint32>(1, node));
+		window->setEditPage(CMainWindow::PageNode);
+		f.settle(300);
+		return doc;
+	};
+
+	{
+		SCOPED_TRACE("a .max file");
+		NLMTLDOC::CDocument *doc = showNode(maxFile, "FY_Acc_Table_B_1");
+		ASSERT_TRUE(doc);
+		ASSERT_EQ(0, doc->nodeProps(nodeNamed(doc, "FY_Acc_Table_B_1"))->value(VertexProgram).asInt());
+		for (TNodeProp prop : windRows)
+		{
+			const CNodePage::SRowState row = page->rowState(prop);
+			EXPECT_FALSE(row.ToolTip.contains(unused)) << nodePropDesc(prop).Key << ": " << row.ToolTip.toStdString();
+			EXPECT_TRUE(row.Note.isEmpty()) << nodePropDesc(prop).Key << ": " << row.Note.toStdString();
+			EXPECT_FALSE(row.Enabled) << nodePropDesc(prop).Key << ": the rule of the dialog greys it while the vertex program is not Wind Tree";
+			EXPECT_EQ("Read when the vertex program is Wind Tree.", row.Reason.toStdString()) << nodePropDesc(prop).Key;
+		}
+		EXPECT_TRUE(page->rowState(VertexProgram).Note.isEmpty()) << page->rowState(VertexProgram).Note.toStdString();
+		page->requestValue(VertexProgram, CPropValue::fromInt(1));
+		f.settle(100);
+		for (TNodeProp prop : windRows)
+		{
+			EXPECT_TRUE(page->rowState(prop).Enabled) << nodePropDesc(prop).Key << ": " << page->rowState(prop).Reason.toStdString();
+			EXPECT_FALSE(page->rowState(prop).ToolTip.contains(unused)) << nodePropDesc(prop).Key;
+		}
+		doc->undoStack()->undo();
+	}
+	{
+		SCOPED_TRACE("a glTF of the converter");
+		NLMTLDOC::CDocument *doc = showNode("converted/fy_s3_termitiere_d.gltf", "FY_S3_Termitiere_D");
+		ASSERT_TRUE(doc);
+		for (TNodeProp prop : windRows)
+		{
+			ASSERT_TRUE(nodePropBuiltFromGltf(prop));
+			const CNodePage::SRowState row = page->rowState(prop);
+			EXPECT_FALSE(row.ToolTip.contains(unused)) << nodePropDesc(prop).Key << ": " << row.ToolTip.toStdString();
+			// (the shape is built from the node; what the file holds as the conversion wrote it, its instance groups, is said)
+			EXPECT_FALSE(row.Note.contains("the shape of this node")) << nodePropDesc(prop).Key << ": " << row.Note.toStdString();
+			EXPECT_EQ(doc->nodePropNote(nodeNamed(doc, "FY_S3_Termitiere_D"), prop).toStdString(), row.Note.toStdString());
+		}
+		ASSERT_FALSE(nodePropBuiltFromGltf(VertexProgram));
+		const QString program = page->rowState(VertexProgram).Note;
+		EXPECT_TRUE(program.contains("the shape of this node")) << program.toStdString();
+		EXPECT_TRUE(program.contains("the export reports an error and does not write")) << program.toStdString();
+	}
+	{
+		SCOPED_TRACE("another model");
+		ASSERT_TRUE(showNode("props/quads.gltf", "Left"));
+		for (TNodeProp prop : { VertexProgram, WindFrequencyScale, WindSpecular })
+		{
+			const CNodePage::SRowState row = page->rowState(prop);
+			EXPECT_FALSE(row.ToolTip.contains(unused)) << nodePropDesc(prop).Key << ": " << row.ToolTip.toStdString();
+			EXPECT_TRUE(row.Note.contains("reads this property for neither")) << nodePropDesc(prop).Key << ": " << row.Note.toStdString();
+		}
+	}
 }
 
 /* end of file */

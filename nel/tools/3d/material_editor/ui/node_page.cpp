@@ -100,12 +100,6 @@ bool isWindLevel(TNodeProp prop)
 	return prop >= WindFrequency0 && prop <= WindBias2;
 }
 
-/// The rows the export of the project does not build yet, whatever the kind of file: the values are kept
-bool isUnbuilt(TNodeProp prop)
-{
-	return prop >= WindFrequencyScale && prop <= WindSpecular;
-}
-
 QString paragraph(const QString &text)
 {
 	return QString("<p>%1</p>").arg(text.toHtmlEscaped());
@@ -1383,8 +1377,6 @@ void CNodePage::refreshRow(SRow &row)
 	state.Consequence = rowNote(prop, true);
 	if (!state.Consequence.isEmpty())
 		tip << paragraph(state.Consequence);
-	if (isUnbuilt(prop))
-		tip << paragraph("The export of this project does not use this value yet. It is kept in the file as it is set here.");
 	if (!enabled && !reason.isEmpty())
 		tip << paragraph(reason);
 	state.ToolTip = tip.join(QString());
