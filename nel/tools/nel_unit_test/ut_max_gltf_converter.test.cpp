@@ -349,7 +349,29 @@ TEST_F(CUTMaxGltfConverterCorpus, AMaterialThatIsNotReadOfANodeASwitchKeepsOutDo
 	EXPECT_FALSE(c.hasMesh("MA_HOF_visage"));
 }
 
-// The same with MA_HOF_armor01_hand a LOD node of MA_HOF_visage: no node that lists it gives a shape (the switch of
+// The nodes of ma_hof_armor01.max the shape exporter is asked to write with a material that is not read, MA_HOF_armor01_gilet
+// flagged for its default animation as well: the shape exporter fails its run, and so does the converter, with an error line
+// for each node and one for the default animation, each naming the file
+TEST_F(CUTMaxGltfConverterCorpus, AMaterialThatIsNotReadFailsTheRun)
+{
+	CScratchDir scratch("max_gltf_converter_unread");
+	const std::string copy = edited(scratch, "stuff/matis/agents/actors/female/ma_hof_armor01.max", "ma_hof_armor01.max",
+	    std::vector<SPropEdit>(1, SPropEdit("MA_HOF_armor01_gilet", "animation.automatic", CPropValue::fromBool(true))));
+	SConversion c;
+	convert(m_Graphics, copy, scratch, "out", c);
+	EXPECT_EQ(1, c.ExitCode) << c.Output;
+	for (const char *node : { "MA_HOF_armor01_gilet", "MA_HOF_armor01_bottes", "MA_HOF_armor01_pantabottes", "MA_HOF_armor01_armpad", "MA_HOF_armor01_hand" })
+		EXPECT_NE(std::string::npos, c.Output.find("ERROR: " + copy + ": node '" + node + "': it is not carried: its material 'Material #25' is not read: ")) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: " + copy + ": node 'MA_HOF_armor01_gilet': its default animation is not carried: its material 'Material #25' "
+	                                                              "is not read: "))
+	    << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("SKIP gltf 'MA_HOF_visage': its material 'Material #45' is not read: ")) << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	EXPECT_FALSE(c.hasMesh("MA_HOF_armor01_gilet"));
+}
+
+// ma_hof_armor01.max with four of the nodes whose material is not read flagged not to export, and the fifth,
+// MA_HOF_armor01_hand, a LOD node of MA_HOF_visage: no node that lists it gives a shape (the switch of
 // MA_HOF_visage keeps it out), so the shape exporter is not asked for it, and the converter says with a SKIP line that it
 // is not carried for the material of the node that lists it
 TEST_F(CUTMaxGltfConverterCorpus, ALodNodeOfANodeASwitchKeepsOutIsSaidWithASkipLine)

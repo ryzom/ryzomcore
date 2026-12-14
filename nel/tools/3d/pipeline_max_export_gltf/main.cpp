@@ -407,9 +407,11 @@ static TLodListerKind lodListerKind(INode &node, const std::set<std::string> &lo
 }
 
 // A mesh the glTF does not carry: why, in the words of the shape exporter's error lines (with what the build said), and
-// whether the shape of its node is lost with it where the node has a LOD list (a skinning that is not read, a material
-// that is not carried: the shape exporter builds no shape of such a node then; an object that is not read as a mesh
-// leaves its level out)
+// whether the shape of its node is lost with it where the node has a LOD list (a skinning that is not read: the shape
+// exporter builds no shape of such a node then; a material the glTF does not carry: the build from the glTF has no base
+// for the shape; an object that is not read as a mesh leaves its level out). A material the glTF does not carry
+// (materialToExtras) and a mesh it does not encode are failures of the glTF alone, which the shape exporter builds: the
+// conversion fails its run for them where the shape exporter does not, as the build from the glTF would not have them.
 struct SNotCarried
 {
 	std::string Reason;
@@ -772,7 +774,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 				stats.skip("unread-material");
 				if (asked)
 				{
-					fprintf(stderr, "ERROR: node '%s': it is not carried: %s\n", name.c_str(), unreadMaterialText(unreadMaterial, mismatch).c_str());
+					fprintf(stderr, "ERROR: %s: node '%s': it is not carried: %s\n", maxPath.c_str(), name.c_str(),
+					    unreadMaterialText(unreadMaterial, mismatch).c_str());
 					unreadMaterials = true;
 					unreadNodes.insert(&node);
 				}
@@ -1179,7 +1182,9 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	// holds it whose shape that build refuses (the build from the glTF refuses it as well). An error line names the file,
 	// the node and why; a node whose mesh is not carried and that no such line names (a switch of its own keeps it out, or
 	// no node that lists it gives a shape) is said with a SKIP line. A node whose own material is not read and that fails
-	// the run (unreadNodes) is said above.
+	// the run (unreadNodes) is said above. Beyond the rule of the shape exporter, the conversion fails for a shape or a
+	// level the glTF alone does not carry (a material it does not carry, a mesh it does not encode: SNotCarried), which the
+	// shape exporter builds.
 	{
 		std::set<INode *> named;
 		for (uint i = 0; i < allNodes.size(); ++i)
@@ -1400,7 +1405,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			std::string unreadMaterial, mismatch;
 			if (nodeMaterialBlocksMismatch(node, unreadMaterial, mismatch))
 			{
-				fprintf(stderr, "ERROR: node '%s': its default animation is not carried: %s\n", name.c_str(),
+				fprintf(stderr, "ERROR: %s: node '%s': its default animation is not carried: %s\n", maxPath.c_str(), name.c_str(),
 				    unreadMaterialText(unreadMaterial, mismatch).c_str());
 				unreadMaterials = true;
 				continue;
