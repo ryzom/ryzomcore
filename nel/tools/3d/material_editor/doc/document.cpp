@@ -734,6 +734,7 @@ bool CDocument::rereadParticleSystems(const QStringList &files, QStringList &not
 			continue;
 		NLMISC::CSmartPtr<NL3D::IShape> shape;
 		QString error;
+		const SFileStamp stamp = SFileStamp::of(system.Found.File);
 		if (!QFileInfo(system.Found.File).isFile())
 		{
 			if (!listed)
@@ -755,6 +756,7 @@ bool CDocument::rereadParticleSystems(const QStringList &files, QStringList &not
 			error = QString("does not load (%1)").arg(error);
 		else if (!(error = particleSystemError(*shape)).isEmpty())
 			error = QString("does not load (its system does not load: %1)").arg(error);
+		system.Found.Read = stamp;
 		if (!error.isEmpty())
 		{
 			// (the system read last stays; once for the file however many nodes place it)

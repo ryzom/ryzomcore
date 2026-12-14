@@ -54,6 +54,8 @@
 #include <QString>
 #include <QStringList>
 
+#include "doc_types.h"
+
 namespace NL3D {
 class CParticleSystem;
 class CParticleSystemShape;
@@ -143,6 +145,10 @@ struct SParticleFileLookup
 	QStringList Uncopied;
 	/// The shape read from File; null when no file has the name or the file does not read.
 	NLMISC::CSmartPtr<NL3D::IShape> Shape;
+	/// File as it was when it was last read (stamped before the read, whether it loaded or not); not there when no file has the
+	/// name. The watch of the view starts from it (IEditorDocument::viewDependencies), so that a change made between the read
+	/// and the start of the watch is taken.
+	SFileStamp Read;
 	/// Why the view draws none, as words of what the export makes of the node ("in none of the particle folders of the
 	/// project", the reader's error); empty when the shape was read.
 	QString Problem;

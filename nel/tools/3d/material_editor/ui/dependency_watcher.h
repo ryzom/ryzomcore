@@ -34,6 +34,8 @@
 #include <QStringList>
 #include <QTimer>
 
+#include "doc/doc_types.h"
+
 /**
  * Watches files the view read from disk (the textures of the materials, the particle systems and their textures) through
  * the notifications of the system (QFileSystemWatcher): no file is polled while nothing happens. The system notifies per
@@ -64,8 +66,11 @@ public:
 	explicit CDependencyWatcher(QObject *parent = nullptr);
 
 	/// The files to watch, absolute (any separators); a file no longer in the list is no longer watched. The state of a file
-	/// watched already stays: what changed meanwhile is taken at its settling.
-	void setFiles(const QStringList &files);
+	/// watched already stays: what changed meanwhile is taken at its settling. A file new to the watch that read gives (by any
+	/// spelling of its path), as it was when it was read, starts from that and is pending at once: when it differs from it once
+	/// it has settled (written, replaced, gone or there since the read, before or after the system watches it), it is taken as
+	/// changed, as its reader did not see it so. A file read does not give starts from how it is now.
+	void setFiles(const QStringList &files, const QMap<QString, NLMTLDOC::SFileStamp> &read = QMap<QString, NLMTLDOC::SFileStamp>());
 	/// The files watched, with '/' separators.
 	QStringList files() const;
 	/// Files with a change that has not settled yet.

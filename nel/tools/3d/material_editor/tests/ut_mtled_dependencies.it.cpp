@@ -31,6 +31,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QMap>
 #include <QSaveFile>
 #include <QStatusBar>
 #include <QUndoStack>
@@ -198,6 +199,49 @@ TEST(CUTMtledDependencies, theWatcherTakesAFileOnceItHasSettled)
 	pump(CDependencyWatcher::SettleMs * 4);
 	EXPECT_EQ(6, spy.count()) << "a file nobody reads was taken";
 	EXPECT_FALSE(watcher.hasPending());
+}
+
+// The watch alone, started from the files as their reader saw them: a file written since it was read, one gone since and one that
+// is there since its reader looked for it and did not find it are taken at their settling, with no notification of the system;
+// one as it was read is not, and is watched from then on
+TEST(CUTMtledDependencies, theWatcherStartsFromTheFilesAsTheyWereRead)
+{
+	CScratchDir scratch;
+	const QString written = scratch.filePath("sfx/written.ps");
+	const QString gone = scratch.filePath("sfx/gone.ps");
+	const QString appeared = scratch.filePath("sfx/appeared.ps");
+	const QString same = scratch.filePath("sfx/same.ps");
+	QDir().mkpath(QFileInfo(written).absolutePath());
+	ASSERT_TRUE(writeInPlace(written, QByteArray(100, 'a')));
+	ASSERT_TRUE(writeInPlace(gone, QByteArray(100, 'b')));
+	ASSERT_TRUE(writeInPlace(same, QByteArray(100, 'c')));
+	QMap<QString, NLMTLDOC::SFileStamp> read;
+	read.insert(written, NLMTLDOC::SFileStamp::of(written));
+	read.insert(gone, NLMTLDOC::SFileStamp::of(gone));
+	read.insert(QDir::toNativeSeparators(appeared), NLMTLDOC::SFileStamp());
+	read.insert(same, NLMTLDOC::SFileStamp::of(same));
+	// after the reads, before the watch
+	ASSERT_TRUE(writeInPlace(written, QByteArray(60, 'a')));
+	ASSERT_TRUE(QFile::remove(gone));
+	ASSERT_TRUE(writeInPlace(appeared, QByteArray(100, 'd')));
+	CDependencyWatcher watcher;
+	SChanges spy(&watcher);
+	watcher.setFiles(QStringList() << written << gone << appeared << same, read);
+	ASSERT_TRUE(waitUntil([&spy]() { return spy.count() >= 1; }, 5000)) << "the changes made before the watch started were not taken";
+	pump(CDependencyWatcher::SettleMs * 3);
+	ASSERT_EQ(1, spy.count());
+	QStringList changed = spy.Calls[0].first;
+	changed.sort(Qt::CaseInsensitive);
+	QStringList expected = QStringList() << QDir::cleanPath(appeared) << QDir::cleanPath(written);
+	expected.sort(Qt::CaseInsensitive);
+	EXPECT_EQ(expected, changed);
+	EXPECT_EQ(QStringList() << QDir::cleanPath(gone), spy.Calls[0].second);
+	EXPECT_FALSE(watcher.hasPending());
+
+	ASSERT_TRUE(writeInPlace(same, QByteArray(60, 'c')));
+	ASSERT_TRUE(waitUntil([&spy]() { return spy.count() == 2; }, 5000));
+	EXPECT_EQ(QStringList() << QDir::cleanPath(same), spy.Calls[1].first);
+	EXPECT_TRUE(spy.Calls[1].second.isEmpty());
 }
 
 // A texture of a material the view shows, changed on disk while the model is open: written in place, replaced by a rename,
@@ -405,6 +449,47 @@ TEST(CUTMtledDependencies, aParticleSystemReplacedOnDiskIsTheNewOne)
 	f.settle(200);
 	EXPECT_TRUE(doc->particleSystems()[0].Stale.isEmpty());
 	EXPECT_FALSE(saidInMessages("")) << "the Messages tab follows";
+}
+
+// A particle system written after the load read it and before the watch of the view started (here as the scene becomes open,
+// before the view's files are listed for the watch; an endpoint client that writes the file once doc.open answers does the same)
+// is taken: the view keeps the system it read and says the file does not load; written whole again, it is read
+TEST(CUTMtledDependencies, aParticleSystemWrittenAsTheSceneOpensIsTaken)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	const QString ps = f.Project.file("sfx/buildings/fy_candle_flame.ps");
+	QFile in(ps);
+	ASSERT_TRUE(in.open(QIODevice::ReadOnly));
+	const QByteArray bytes = in.readAll();
+	in.close();
+	// written broken as the scene becomes open, in the same turn of the event loop
+	bool written = false;
+	QObject context;
+	QObject::connect(f.controller(), &CSessionController::sceneChanged, &context, [&]() {
+		if (!written && f.controller()->sceneState() == CSessionController::SceneOpen)
+			written = writeAndReplace(ps, bytes.left(bytes.size() / 3));
+	});
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	ASSERT_TRUE(written);
+	NLMTLDOC::CDocument *doc = f.document();
+	ASSERT_EQ(1u, doc->particleSystems().size());
+	ASSERT_EQ(0, QDir::cleanPath(ps).compare(doc->particleSystems()[0].Found.File, Qt::CaseInsensitive)) << doc->particleSystems()[0].Found.File.toStdString();
+	ASSERT_TRUE(doc->particleSystems()[0].Found.Shape) << "the load read the file whole";
+	ASSERT_TRUE(waitUntil([&]() { return !doc->particleSystems()[0].Stale.isEmpty(); }, 5000)) << "the file written before the watch started was not taken";
+	EXPECT_TRUE(doc->particleSystems()[0].Stale.startsWith("does not load")) << doc->particleSystems()[0].Stale.toStdString();
+	EXPECT_TRUE(f.window()->errorText().contains("keeps the particle system it read last")) << f.window()->errorText().toStdString();
+
+	ASSERT_TRUE(writeAndReplace(ps, bytes));
+	ASSERT_TRUE(waitUntil([&]() { return doc->particleSystems()[0].Revision == 1; }, 5000)) << "the file written whole again was not read";
+	EXPECT_TRUE(doc->particleSystems()[0].Stale.isEmpty());
 }
 
 // Files the view looked for and did not find are watched for: the particle system of a candle's flame and a texture of a material,

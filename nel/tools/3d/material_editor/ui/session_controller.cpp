@@ -1662,7 +1662,8 @@ void CSessionController::updateDependencies()
 			m_DependencyUses.insert(it.key(), it.value());
 		}
 	}
-	m_Dependencies->setFiles(files);
+	// (from the files as the model read them, where it knows)
+	m_Dependencies->setFiles(files, dependencies.Read);
 }
 
 void CSessionController::onDependenciesChanged(const QStringList &changed, const QStringList &vanished)

@@ -581,7 +581,12 @@ read-back, and the three kinds of test. What each needs beyond that:
   never taken in the middle (a writer that paused 750 ms in the middle of a file was not); a writer that closes and opens the file
   again between its parts, or a network drive, can give a file half written, which is then read as it is (a particle system that does
   not load keeps the one read last). A change that keeps the size and the time of a file is not seen. A file replaced by a rename (as
-  image editors save) or deleted and created again is watched again. While a model is open, the parents of the folders of the files
+  image editors save) or deleted and created again is watched again. The watch of a `.ps` file starts from the file as the model
+  read it (stamped before each read, `SParticleFileLookup::Read`), and that of the file of its name in each particle folder from its
+  absence when the model looked for it: a particle system written, replaced or gone between the read and the start of the watch,
+  which comes after the scene is shown (and after `doc.open` of the endpoint answers), or one that appeared in a particle folder
+  meanwhile, is taken once it has settled. The textures start from how they are when the watch starts: a texture written between
+  the view's read of it and then is not taken. While a model is open, the parents of the folders of the files
   the view reads cannot be renamed (Windows refuses, access denied: the watch holds a change handle per folder), and a watched folder
   renamed itself gives no notice: the view keeps what it read of its files, which are no longer followed until the model is opened
   again. Then (`IEditorDocument::dependenciesChanged`, `CSceneBinding::reloadTextures`):
