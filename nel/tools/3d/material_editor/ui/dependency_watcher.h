@@ -38,13 +38,20 @@
  * Watches files the view read from disk (the textures of the materials, the particle systems and their textures) through
  * the notifications of the system (QFileSystemWatcher): no file is polled while nothing happens. The system notifies per
  * folder (one handle for every watched file of a folder on Windows), and the watcher compares the files of that folder.
+ * While a folder is watched its handle is open: on Windows the parents of the folder cannot be renamed meanwhile (the
+ * rename is refused, access denied), and a rename of the watched folder itself, which goes through, gives no notification,
+ * so the view keeps what it read of its files and they are no longer followed.
  *
  * A notification makes a file pending; it is taken once it has settled: the same size and time at two checks a check
- * apart (SettleMs) and readable, so that a file being written is never taken half written, and several writes in a row
- * give one change. A file that was replaced (written to another name and renamed over it, as image editors save) or
- * deleted and created again is watched again; while a file is missing, its folder is watched, so that it is taken when it
- * comes back. filesChanged gives every file that settled at a check, the files that are there (written, replaced, back)
- * and those that are gone.
+ * apart (SettleMs) and readable, and several writes in a row give one change. That a file being written is not taken half
+ * written rests on when the system notifies and on that check: on a local NTFS disk the change of a file is notified when
+ * its writer closes it, so a writer that writes the file in one go is never taken in the middle; a writer that closes and
+ * opens the file again between its parts, or a network drive, whose notifications may come at any time, can give a file
+ * half written, which is then read as it is (a particle system that does not load keeps the one read last). A change
+ * that keeps the size and the time of a file is not seen. A file that was replaced (written to another name and renamed
+ * over it, as image editors save) or deleted and created again is watched again; while a file is missing, its folder is
+ * watched, so that it is taken when it comes back. filesChanged gives every file that settled at a check, the files that
+ * are there (written, replaced, back) and those that are gone.
  */
 class CDependencyWatcher : public QObject
 {

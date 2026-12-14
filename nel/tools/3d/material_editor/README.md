@@ -537,8 +537,10 @@ read-back, and the three kinds of test. What each needs beyond that:
   name on the search paths of the process. Each node gets an instance of that shape (`CParticleSystemModel`) in the view's scene under
   the view node of its helpers (`HelperViewNodeBase` plus the node): the eye of the node hides the system with its icon; a node the file
   hides is shown all the same, its icon too, as the instance group export writes its instance either way (an exported shape is shown so
-  too). NeL runs it with the real time whether the animation plays or not (`StillKinds`), sorts and blends
-  it with the scene as in the game, and lights it with the lights of the view; the lights a system emits light the scene. It is drawn up
+  too). NeL runs it with the real time whether the animation plays or not (`StillKinds`), as in a game whose budget of particles is
+  not reached: the instances of the view are in the editor's load balancing group, whose budget is unlimited, while the game puts the
+  particle systems into the group "Fx" with the client's budget of faces, which lowers the faces the systems draw when it is reached; it sorts
+  and blends it with the scene as in the game, and lights it with the lights of the view; the lights a system emits light the scene. It is drawn up
   to its view distance from the camera, as in the game; a system NeL deletes once it is farther than that (the spells) is kept by the
   view, so that it is drawn again when the camera comes nearer (in the game its instance group is loaded again then). A system the
   view does not draw (its category off, the eye of its node closed) is no instance of the scene, so that the lights it emitted go with
@@ -573,9 +575,16 @@ read-back, and the three kinds of test. What each needs beyond that:
   particle system and the texture files of its particles. The watch is the system's (`QFileSystemWatcher`: on Windows one change
   handle per folder of the watched files, whose files it compares at each notification; a file that is gone has its folder watched
   until it is back), so no file is polled while nothing happens; a network drive may give no notifications, and then nothing is
-  taken. A notified file is taken once it has settled: the same size and time at two checks 250 ms apart and readable, so that a file
-  being written is never taken half written and several writes in a row are one change; a file replaced by a rename (as image editors
-  save) or deleted and created again is watched again. Then (`IEditorDocument::dependenciesChanged`, `CSceneBinding::reloadTextures`):
+  taken. A notified file is taken once it has settled: the same size and time at two checks 250 ms apart and readable, and several
+  writes in a row are one change. That a file being written is not taken half written rests on when the system notifies and on that
+  check: on a local NTFS disk the change of a file is notified when its writer closes it, so a writer that writes it in one go is
+  never taken in the middle (a writer that paused 750 ms in the middle of a file was not); a writer that closes and opens the file
+  again between its parts, or a network drive, can give a file half written, which is then read as it is (a particle system that does
+  not load keeps the one read last). A change that keeps the size and the time of a file is not seen. A file replaced by a rename (as
+  image editors save) or deleted and created again is watched again. While a model is open, the parents of the folders of the files
+  the view reads cannot be renamed (Windows refuses, access denied: the watch holds a change handle per folder), and a watched folder
+  renamed itself gives no notice: the view keeps what it read of its files, which are no longer followed until the model is opened
+  again. Then (`IEditorDocument::dependenciesChanged`, `CSceneBinding::reloadTextures`):
   the path rules list their folders again; a particle system reads its file again (`CDocument::rereadParticleSystems`; a file that is
   gone is looked up again in the particle folders listed again, and another file of its name there is read, as the load would have
   found it and said as the load says it) and the view
