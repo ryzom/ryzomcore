@@ -326,8 +326,9 @@ def main():
 
         # Zone differential: direct --ligo output tree vs the glTF nel_zones blob re-emission,
         # relative paths (zones/*.zone + zoneligos/*.ligozone) compared byte-wise. A file the
-        # direct tool refuses (authoring errors, e.g. duplicate NelPatchMesh) is symmetric —
-        # the via route emits no nel_zones for it either.
+        # direct tool refuses, whole or in part (authoring errors, e.g. duplicate NelPatchMesh),
+        # fails the run of the zone tool, which writes the bricks it builds, and the converter's,
+        # which carries those: both are failures of the file, listed in the expected-failure list.
         def zones_in(d):
             out = {}
             for sub in ("zones", "zoneligos"):
@@ -432,15 +433,12 @@ def main():
             direct_cmbs = cmbs_in(dcm_dir)
 
         via_zones = zones_in(vz_dir)
-        zone_refused = False
         if path in zone_banks:
             r = subprocess.run([zone_bin, "--ligo", dz_dir, "--bank", zone_banks[path], path],
                                capture_output=True, text=True, timeout=300)
-            if r.returncode != 0 and not via_zones:
-                zone_refused = True  # symmetric refusal (direct errors, via emitted nothing)
-            elif r.returncode != 0:
+            if r.returncode != 0:
                 res["zone_rc"] = r.returncode
-        direct_zones = {} if zone_refused else zones_in(dz_dir)
+        direct_zones = zones_in(dz_dir)
 
         ident = 0
         floateq = []

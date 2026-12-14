@@ -1706,7 +1706,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 
 	// Collision mesh builds (.cmb): per-igname outputs from the cmb process, in the nel_cmbs
 	// list. A ligo brick goes through the flow of a brick (the tool's --ligo). A collision node whose mesh is not read
-	// (the collision mesh of its group is built without it), collision meshes the flow does not build (1; 3 is a file
+	// (the collision mesh of its group is built without it), a collision mesh the flow does not build (1; 3 is a file
 	// without collision geometry) and a group whose name cannot name its file fail the run once the file is written, as
 	// they fail the collision tool's (the flow's error lines say which and why); the list holds the collision meshes
 	// that were built.
@@ -1728,7 +1728,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		}
 		if (cmbResult != 0 && cmbResult != 3)
 		{
-			fprintf(stderr, "ERROR: %s: the collision meshes of the file are not built (the lines above say why)\n", maxPath.c_str());
+			fprintf(stderr, "ERROR: %s: not every collision mesh of the file is in the glTF (the lines above say which is not, and why): it carries %u\n",
+			    maxPath.c_str(), (uint)cmbs.size());
 			unbuiltOutputs = true;
 		}
 		for (size_t i = 0; i < cmbs.size(); ++i)

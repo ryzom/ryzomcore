@@ -704,10 +704,12 @@ bool buildCollisionMesh(const std::vector<SCandidate *> &group, MAXSCENE::SNodeT
 
 // Whole-file flow shared by the standalone tool and the max2gltf writer (PMB_CMB_NO_MAIN +
 // nel_cmbs blob list): one code path, the blob and the tool's files cannot drift. Returns 0
-// with (igname, .cmb bytes) pairs, 3 when the scene has no collision geometry, 1 on error
-// (partial output kept when some groups succeeded, matching the tool's behavior). notRead
-// counts the nodes whose mesh is not read (their groups are built without them): the tool
-// fails its run on them, and so does the glTF writer, which keeps the collision meshes that were built.
+// with (igname, .cmb bytes) pairs, 3 when the scene has no collision geometry, 1 when a group
+// is not built or not serialized (its error line says which, and why), with the pairs of the
+// other groups all the same: the tool writes them and fails its run, and so does the glTF
+// writer, which carries them. notRead counts the nodes whose mesh is not read (their groups are
+// built without them): the tool fails its run on them, and so does the glTF writer, which keeps
+// the collision meshes that were built.
 int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, bool ligoMode,
     std::vector<std::pair<std::string, std::vector<uint8> > > &filesOut, uint &notRead)
 {
@@ -821,8 +823,7 @@ int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm,
 		}
 	}
 
-	if (hadError && filesOut.empty()) return 1;
-	return 0;
+	return hadError ? 1 : 0;
 }
 
 #ifndef PMB_CMB_NO_MAIN
@@ -865,10 +866,10 @@ int main(int argc, char **argv)
 		return 1;
 	uint notRead = 0;
 	int rc = pmbExportCmbsForGltf(inputPath, lm, ligoMode, files, notRead);
-	if (rc != 0) return rc;
-	// a node of a group whose mesh is not read (its error line says why) fails the run once the files are written (exit
-	// code 1, an error), as a node the other export tools do not write
-	bool hadError = notRead != 0;
+	if (rc != 0 && rc != 1) return rc;
+	// a group that is not built and a node of a group whose mesh is not read (their error lines say why) fail the run once
+	// the files of the other groups are written (exit code 1, an error), as a node the other export tools do not write
+	bool hadError = rc == 1 || notRead != 0;
 	// a group whose name cannot name its file, and a file that is not written, fail the run once the other groups are
 	// written, as in the other export tools (exit code 1, an error), even when other groups were written
 	for (size_t i = 0; i < files.size(); ++i)

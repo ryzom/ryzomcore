@@ -253,8 +253,9 @@ gltf:stuff/zorai/decors/constructions/zo_cn_mairie.max
 gltf:landscape/ligo/desert/max/zonematerial-converted-brandon.max
 gltf:landscape/ligo/jungle/max/zonematerial-foret-ruines_newbieland.max
 gltf:stuff/generique/decors/constructions/gen_bt_caravane.max
-# - zone: the brick holds two patch meshes to export ("multiple NelPatchMesh (2)"), which the zone tool refuses (it
-#   writes nothing for it, so the run of the zone tool is not counted as a failure of the test)
+# - zone: the brick holds two patch meshes to export ("multiple NelPatchMesh (2)"), which the zone tool refuses: it
+#   writes nothing for it and fails its run
+zone:landscape/ligo/lacustre/max/zonematerial-converted-202_dy.max
 gltf:landscape/ligo/lacustre/max/zonematerial-converted-202_dy.max
 
 # shape, gltf: six nodes of the file have a material whose stored data does not match the NeL Material definition the
