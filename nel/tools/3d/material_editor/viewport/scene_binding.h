@@ -467,6 +467,9 @@ private:
 	/// The nodes whose animation holds still for a flash (their mixers' weight is 0).
 	std::set<quint32> m_HeldAnimations;
 	std::set<quint32> m_HiddenNodes;
+	/// The helper view nodes of the nodes the file hides that started hidden since the model was loaded
+	/// (previewHiddenHelpers): one an edit gives a helper later starts hidden then, one that started hidden keeps its eye.
+	std::set<quint32> m_HelpersStartedHidden;
 
 	bool m_Playing = false;
 	/// hasAnimation() as last read from the document; -1 when it is to be read again.

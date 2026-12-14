@@ -3876,6 +3876,74 @@ TEST(CUTMtledReviewDisplay, theMarksFollowAnEditOfALodListAndARename)
 	}
 }
 
+// A marker an edit gives to a node the file hides starts hidden, as the load shows the helpers of such a node: the view does not
+// draw it while the Show entry counts it hidden in the file, until its eye shows it; an eye shown stays so through the edits
+// that take the marker away and give it back
+TEST(CUTMtledReviewDisplay, aMarkerAnEditGivesToANodeTheFileHidesStartsHidden)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "landscape/water/datasreusable/chute/chutea.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	NLMTLDOC::CDocument *doc = f.document();
+	IEditorScene *scene = f.controller()->activeScene();
+	CSceneBinding *binding = f.controller()->scene();
+	const CViewportCore &core = f.window()->viewport()->core();
+	quint32 box = 0;
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+		box = doc->sceneNode(id)->Name == "Box02" ? (quint32)id : box;
+	ASSERT_NE(0u, box);
+	ASSERT_TRUE(doc->sceneNode(box)->Hidden) << "the file hides the node";
+	ASSERT_EQ(0u, doc->sceneNode(box)->Helpers) << "the node has a marker at the load";
+	const quint32 view = HelperViewNodeBase + box;
+	// the LOD Nodes of the view shown
+	if (!f.window()->showAction(ShowLods)->isChecked())
+		f.window()->showAction(ShowLods)->trigger();
+	ASSERT_TRUE(f.window()->showAction(ShowLods)->isChecked());
+	const auto questionMarks = [&core, view]() {
+		uint n = 0;
+		for (const SViewHelper &h : core.helpers().helpers())
+			n += (h.Kind == HelperLodLevel && h.Problem && h.ViewNode == view) ? 1 : 0;
+		return n;
+	};
+	const auto setLods = [&](const std::vector<std::string> &names) {
+		ASSERT_TRUE(doc->setNodeProp(std::vector<NLMTLDOC::TSceneNodeId>(1, box), NLSCENEPROPS::LodNames, NLSCENEPROPS::CPropValue::fromStringList(names), 0, &error))
+		    << error.toStdString();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		f.settle(100);
+	};
+	// a name no node has: the question mark of the list, on a node the file hides
+	setLods({ "no_such_lod" });
+	ASSERT_EQ(1u, questionMarks());
+	EXPECT_NE(0u, scene->nodeStartsHiddenCategories(box) & showBit(ShowLods)) << "the Show entry does not count the marker hidden in the file";
+	EXPECT_FALSE(binding->isNodeVisible(view)) << "the marker an edit gave to a node the file hides is not hidden";
+	EXPECT_FALSE(core.helpers().isDrawn(view)) << "the marker an edit gave to a node the file hides is drawn";
+	// its eye shows it; a second name, both edits undone (no marker) and redone: it stays shown
+	binding->setNodeVisible(view, true);
+	EXPECT_TRUE(binding->isNodeVisible(view));
+	EXPECT_TRUE(core.helpers().isDrawn(view));
+	setLods({ "no_such_lod", "no_such_lod_either" });
+	EXPECT_EQ(2u, questionMarks());
+	EXPECT_TRUE(binding->isNodeVisible(view)) << "an edit hid the marker its eye shows";
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(100);
+	EXPECT_EQ(0u, questionMarks());
+	doc->undoStack()->redo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(100);
+	EXPECT_EQ(1u, questionMarks());
+	EXPECT_TRUE(binding->isNodeVisible(view)) << "the marker given back hides what its eye showed";
+}
+
 // The PACS primitives and the collision meshes of the view filter: a primitive is drawn as the game collides with it,
 // a collision mesh in the flat color of its kind and not with its material
 TEST(CUTMtledReviewDisplay, theViewFilterDrawsThePacsPrimitivesAndTheCollision)

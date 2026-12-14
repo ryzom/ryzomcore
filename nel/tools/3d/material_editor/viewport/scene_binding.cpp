@@ -296,8 +296,12 @@ void CSceneBinding::load()
 	addZones();
 	// what the view draws for the nodes that are no shapes (the helpers of the lights come with the lighting); the helper
 	// of a node the file hides starts hidden, until its eye shows it
+	m_HelpersStartedHidden.clear();
 	for (quint32 helper : m_Document->previewHiddenHelpers())
+	{
 		m_HiddenNodes.insert(helper);
+		m_HelpersStartedHidden.insert(helper);
+	}
 	// (a particle system is under the view node of the helpers of its node: hidden with them)
 	addParticles();
 	m_Core->setDocumentHelpers(m_Document->previewHelpers());
@@ -1223,6 +1227,15 @@ void CSceneBinding::refreshHelpers()
 {
 	if (!m_Document)
 		return;
+	// the helper an edit gives to a node the file hides starts hidden, as a load would show it, with a particle system of the node;
+	// the helper of a node that started hidden before keeps what its eye says
+	for (quint32 helper : m_Document->previewHiddenHelpers())
+	{
+		if (!m_HelpersStartedHidden.insert(helper).second)
+			continue;
+		m_HiddenNodes.insert(helper);
+		applyParticleVisibility(helper);
+	}
 	m_Core->setDocumentHelpers(m_Document->previewHelpers());
 	applyHelperState();
 	updateOutline();
