@@ -1587,6 +1587,13 @@ bool CMaxBackend::buildsShape(INode &node, const MAXSHAPE::SSceneNodes &nodes) c
 
 void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 {
+	std::vector<NLSCENEPROPS::SNodeNameReference> all;
+	nodeNameReferences(all);
+	describeSceneNodes(out, all);
+}
+
+void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out, const std::vector<NLSCENEPROPS::SNodeNameReference> &all)
+{
 	using PIPELINE::MAX::BUILTIN::CNodeImpl;
 	out.clear();
 	PIPELINE::MAX::CSceneClassContainer *container = m_Scene.Scene->container();
@@ -1623,7 +1630,7 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 	std::vector<uint32> refMarkers(m_SceneNodeObjects.size(), 0), refProblems(m_SceneNodeObjects.size(), 0);
 	{
 		std::vector<NLSCENEPROPS::SNodeNameReference> refs;
-		boneScaleAndPivotReferences(refs);
+		boneScaleAndPivotReferences(all, refs);
 		for (const NLSCENEPROPS::SNodeNameReference &ref : refs)
 		{
 			const uint32 kind = ref.Prop == NLSCENEPROPS::BoneScaleNameExt ? (uint32)SceneHelperBoneScale : (uint32)SceneHelperPivot;
@@ -1641,7 +1648,7 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 	}
 	// a LOD list with a name that names no node or several: the problem mark of LOD Nodes, at the end of the row of the multi-LOD
 	// shape of its node, else (its node gives none) at its node
-	const std::vector<uint32> unresolvedLods = unresolvedLodNames();
+	const std::vector<uint32> unresolvedLods = unresolvedLodNames(all);
 
 	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
 	{
@@ -1934,6 +1941,14 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 
 void CMaxBackend::readSceneHelpers()
 {
+	std::vector<NLSCENEPROPS::SNodeNameReference> all;
+	nodeNameReferences(all);
+	readSceneHelpers(all);
+}
+
+void CMaxBackend::readSceneHelpers(const std::vector<NLSCENEPROPS::SNodeNameReference> &all)
+{
+	++m_SceneHelperReads;
 	// the markers of the nodes that are one by what their object is, each at the place of its node (where the skeleton walk
 	// places a bone, else where MAXSCENE::getNodeTM places it, the matrix the instance group, PACS primitive and zone
 	// exports place their nodes by, else where the walk of its own tree does); a node none of these places has none
@@ -2020,7 +2035,7 @@ void CMaxBackend::readSceneHelpers()
 	// is the problem mark at the node that holds it
 	{
 		std::vector<NLSCENEPROPS::SNodeNameReference> refs;
-		boneScaleAndPivotReferences(refs);
+		boneScaleAndPivotReferences(all, refs);
 		std::map<std::pair<size_t, uint32>, size_t> markerOf;
 		for (const NLSCENEPROPS::SNodeNameReference &ref : refs)
 		{
@@ -2055,7 +2070,7 @@ void CMaxBackend::readSceneHelpers()
 	// a LOD list with names that name no node or several: a problem mark for each such name, which the view puts at the end of the
 	// row of the multi-LOD shape of the node, and at the place of the node where it gives none (describeSceneNodes counts them so)
 	{
-		const std::vector<uint32> unresolved = unresolvedLodNames();
+		const std::vector<uint32> unresolved = unresolvedLodNames(all);
 		for (size_t i = 0; i < unresolved.size() && i < m_NodeBuilds.size(); ++i)
 		{
 			const bool row = m_NodeBuilds[i].Built && m_NodeBuilds[i].MultiLod;
@@ -2300,6 +2315,11 @@ void CMaxBackend::boneScaleAndPivotReferences(std::vector<NLSCENEPROPS::SNodeNam
 {
 	std::vector<NLSCENEPROPS::SNodeNameReference> all;
 	nodeNameReferences(all);
+	boneScaleAndPivotReferences(all, refs);
+}
+
+void CMaxBackend::boneScaleAndPivotReferences(const std::vector<NLSCENEPROPS::SNodeNameReference> &all, std::vector<NLSCENEPROPS::SNodeNameReference> &refs)
+{
 	refs.clear();
 	for (const NLSCENEPROPS::SNodeNameReference &ref : all)
 		if (ref.Prop != NLSCENEPROPS::LodNames)
@@ -2310,6 +2330,33 @@ std::vector<uint32> CMaxBackend::unresolvedLodNames() const
 {
 	std::vector<NLSCENEPROPS::SNodeNameReference> all;
 	nodeNameReferences(all);
+	return unresolvedLodNames(all);
+}
+
+bool CMaxBackend::markersFollow(const std::vector<TNodePropRef> &props)
+{
+	for (const TNodePropRef &ref : props)
+	{
+		switch (ref.second)
+		{
+		case NLSCENEPROPS::LodNames:
+		case NLSCENEPROPS::BoneScale:
+		case NLSCENEPROPS::BoneScaleNameExt:
+		case NLSCENEPROPS::AccelType:
+		case NLSCENEPROPS::InstanceShape:
+		case NLSCENEPROPS::InstanceGroup:
+			return true;
+		default:
+			if (NLSCENEPROPS::nodePropIsRadialPivot(ref.second))
+				return true;
+			break;
+		}
+	}
+	return false;
+}
+
+std::vector<uint32> CMaxBackend::unresolvedLodNames(const std::vector<NLSCENEPROPS::SNodeNameReference> &all) const
+{
 	std::vector<uint32> count(m_SceneNodeObjects.size(), 0);
 	for (const NLSCENEPROPS::SNodeNameReference &ref : all)
 		if (ref.Prop == NLSCENEPROPS::LodNames && ref.Named.size() != 1 && ref.Node < count.size())
@@ -3164,6 +3211,8 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 	// the nodes as the build reads them now
 	MAXSHAPE::SSceneNodes sceneNodes;
 	MAXSHAPE::collectSceneNodes(m_Scene.Scene->container(), sceneNodes);
+	// what each node gave before this rebuild: the markers follow a node that gives a multi-LOD shape now or no longer
+	const std::vector<SNodeBuild> buildsBefore = described ? m_NodeBuilds : std::vector<SNodeBuild>();
 	if (described)
 	{
 		// the nodes whose shape the changed properties are read for: the node itself, and the nodes that list it as a
@@ -3459,7 +3508,10 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 			readSkeleton();
 		// (a rename can make the shape of an instance another than the node's own)
 		readInstances();
-		describeSceneNodes(nodesNow);
+		// the references by name of the nodes, once for the description and the markers
+		std::vector<NLSCENEPROPS::SNodeNameReference> refs;
+		nodeNameReferences(refs);
+		describeSceneNodes(nodesNow, refs);
 		// what the load said of the skeleton, as it is now
 		if (renamed)
 		{
@@ -3485,10 +3537,17 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 				result.SceneNodes.push_back(now);
 		}
 		// the markers follow the names and the properties as the nodes do: a name of a LOD list, of a bone scale reference or of a
-		// radial pivot that finds another node now, or none, and the multi-LOD shape a LOD list gives now
-		const std::vector<SSceneHelper> had = m_SceneHelpers;
-		readSceneHelpers();
-		result.HelpersChanged = had != m_SceneHelpers;
+		// radial pivot that finds another node now, or none, the instances of an instance group, and the multi-LOD shape a LOD list
+		// gives now; read again for an edit that can change them alone
+		bool markers = renamed || markersFollow(request.NodeProps);
+		for (size_t i = 0; i < m_NodeBuilds.size() && i < buildsBefore.size() && !markers; ++i)
+			markers = m_NodeBuilds[i].Built != buildsBefore[i].Built || m_NodeBuilds[i].MultiLod != buildsBefore[i].MultiLod;
+		if (markers)
+		{
+			const std::vector<SSceneHelper> had = m_SceneHelpers;
+			readSceneHelpers(refs);
+			result.HelpersChanged = had != m_SceneHelpers;
+		}
 	}
 	return RebuildDone;
 }

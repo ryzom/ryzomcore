@@ -139,6 +139,8 @@ public:
 	const std::vector<SPacsPrimitive> &pacsPrimitives() const { return m_PacsPrimitives; }
 	/// The markers of the scene as its load read them (the nodes with SSceneNode::Helpers, each at its place).
 	const std::vector<SSceneHelper> &sceneHelpers() const { return m_SceneHelpers; }
+	/// How many times the markers were read (readSceneHelpers): the load, and each rebuild with an edit that can change them.
+	uint sceneHelperReads() const { return m_SceneHelperReads; }
 	~CMaxBackend() override;
 
 	TDocumentKind kind() const override { return DocumentMax; }
@@ -373,6 +375,8 @@ private:
 	/// Every node of the scene as document data, from the scene as it is and from m_NodeBuilds (under the shared
 	/// build): the load, and a rebuild after properties of nodes changed.
 	void describeSceneNodes(std::vector<SSceneNode> &out);
+	/// The same, with the references by name of the nodes as nodeNameReferences gives them now.
+	void describeSceneNodes(std::vector<SSceneNode> &out, const std::vector<NLSCENEPROPS::SNodeNameReference> &refs);
 	/// What the thread of the window takes as data from the scene, read under the shared build (the load,
 	/// the reload of a save): the light nodes and the default animations of the shapes.
 	void readSceneData();
@@ -383,6 +387,13 @@ private:
 	/// The markers of readSceneData (m_SceneHelpers): the cameras, the dummies and the targets the editor can place, and
 	/// the bones of the skeleton (m_SkeletonBones).
 	void readSceneHelpers();
+	/// The same, with the references by name of the nodes as nodeNameReferences gives them now.
+	void readSceneHelpers(const std::vector<NLSCENEPROPS::SNodeNameReference> &refs);
+	uint m_SceneHelperReads = 0;
+	/// Whether a rebuild of these properties can change the markers: a LOD list, a radial pivot, the bone scale rows, and the rows
+	/// that make a node an instance of an instance group with another shape (readInstances). A rename can too, and a node whose
+	/// shape became a multi-LOD shape or no longer is, or that gives a shape now or no longer.
+	static bool markersFollow(const std::vector<TNodePropRef> &props);
 	/// The skeleton the skeleton export writes (m_SkeletonBones, m_SkeletonRoot), by the walk that export calls
 	/// (PMAX_RIG::walkSkeleton), under the shared build: the load before the nodes are described, the reload of a save, and
 	/// a rebuild with a rename (the root is the node named Bip01).
@@ -444,10 +455,12 @@ private:
 	void nodeNameReferences(std::vector<NLSCENEPROPS::SNodeNameReference> &refs) const;
 	/// Of those, the references of the bone scale and of the radial normal pivots.
 	void boneScaleAndPivotReferences(std::vector<NLSCENEPROPS::SNodeNameReference> &refs) const;
+	static void boneScaleAndPivotReferences(const std::vector<NLSCENEPROPS::SNodeNameReference> &all, std::vector<NLSCENEPROPS::SNodeNameReference> &refs);
 	/// Of each node (id - 1), how many names of its LOD list name no node of the scene or several, as the file stores them
 	/// (the shape export leaves out a level whose name names no node, and builds no shape of a list with a name several
 	/// nodes have).
 	std::vector<uint32> unresolvedLodNames() const;
+	std::vector<uint32> unresolvedLodNames(const std::vector<NLSCENEPROPS::SNodeNameReference> &all) const;
 	std::string m_FileLightsError;
 	bool m_FileLightsRead = false;
 	/// Per shape of the document: whether its node exports a default animation (a flag of the node,
