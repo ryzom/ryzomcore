@@ -638,6 +638,9 @@ signals:
 	/// of the properties or the names of the nodes, and are others: a name of a LOD list, of a bone scale reference or of a radial
 	/// pivot finds another node now, or none.
 	void sceneHelpersChanged();
+	/// What the load said of the scene (messages) is other with the rebuild that follows a rename: a node named Bip01 again, or
+	/// none, gives the skeleton its root or takes it (SRebuildResult::MessagesChanged).
+	void messagesChanged();
 
 private:
 	friend class CSession;

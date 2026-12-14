@@ -1404,6 +1404,7 @@ CDocumentBindingDocument::CDocumentBindingDocument(NLMTLDOC::CSession *session, 
 	connect(document, &NLMTLDOC::CDocument::fileLightsChanged, this, &IEditorDocument::fileLightsChanged);
 	connect(document, &NLMTLDOC::CDocument::zonesChanged, this, &IEditorDocument::zonesChanged);
 	connect(document, &NLMTLDOC::CDocument::sceneHelpersChanged, this, &IEditorDocument::helpersChanged);
+	connect(document, &NLMTLDOC::CDocument::messagesChanged, this, &IEditorDocument::loadMessagesChanged);
 	connect(document, &NLMTLDOC::CDocument::materialChanged, this, &CDocumentBindingDocument::onMaterialChanged);
 	connect(document, &NLMTLDOC::CDocument::structureChanged, this, &CDocumentBindingDocument::onStructureChanged);
 	connect(document, &NLMTLDOC::CDocument::shapesRebuilt, this, &CDocumentBindingDocument::onShapesRebuilt);

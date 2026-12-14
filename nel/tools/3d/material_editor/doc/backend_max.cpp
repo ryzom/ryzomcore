@@ -2162,6 +2162,27 @@ void CMaxBackend::readSkeleton()
 	PMAX_RIG::clearRigState();
 }
 
+std::vector<SProblem> CMaxBackend::skeletonMessages(const std::vector<SSceneNode> &nodes) const
+{
+	std::vector<SProblem> messages;
+	if (m_SkeletonRoot)
+		return messages;
+	uint parts = 0;
+	for (const SSceneNode &node : nodes)
+		parts += (node.Export & ExportSkeleton) ? 1 : 0;
+	if (parts && m_SkeletonSeveral.isEmpty())
+		messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+		    QString("%1 nodes are named as parts of a skeleton, but the file has no node named Bip01: the skeleton export writes nothing of this file.").arg(parts),
+		    QString("In 3ds Max, name the root of the skeleton Bip01.")));
+	else if (parts)
+		messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+		    QString("%1 nodes are named as parts of a skeleton, but several nodes of the file are named Bip01: the skeleton export writes nothing of "
+		            "this file.")
+		        .arg(parts),
+		    m_SkeletonSeveral));
+	return messages;
+}
+
 void CMaxBackend::readInstances()
 {
 	// the nodes the instance group export writes as instances of a shape that is not their own (a Dummy, or a node whose
@@ -2367,23 +2388,8 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 	describeSceneNodes(result.SceneNodes);
 	readParticleSystems(result);
 	// nodes named as parts of a skeleton in a file without the root the skeleton export starts from
-	if (!m_SkeletonRoot)
-	{
-		uint parts = 0;
-		for (const SSceneNode &node : result.SceneNodes)
-			parts += (node.Export & ExportSkeleton) ? 1 : 0;
-		if (parts && m_SkeletonSeveral.isEmpty())
-			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-			    QString("%1 nodes are named as parts of a skeleton, but the file has no node named Bip01: the skeleton export writes nothing of this file.")
-			        .arg(parts),
-			    QString("In 3ds Max, name the root of the skeleton Bip01.")));
-		else if (parts)
-			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-			    QString("%1 nodes are named as parts of a skeleton, but several nodes of the file are named Bip01: the skeleton export writes nothing of "
-			            "this file.")
-			        .arg(parts),
-			    m_SkeletonSeveral));
-	}
+	m_SkeletonMessages = skeletonMessages(result.SceneNodes);
+	result.Messages.insert(result.Messages.end(), m_SkeletonMessages.begin(), m_SkeletonMessages.end());
 	// a bone scale reference or a radial normal pivot that names no node, and a radial normal pivot that names several: said
 	// with the load, as the Node page says it (a bone scale reference that names several nodes is said above, with the other
 	// references by such a name; the export takes the nearest node for a pivot)
@@ -3448,9 +3454,24 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 	if (described)
 	{
 		std::vector<SSceneNode> nodesNow;
+		// the skeleton follows a rename: its root is the node named Bip01, its bones the nodes under it
+		if (renamed)
+			readSkeleton();
 		// (a rename can make the shape of an instance another than the node's own)
 		readInstances();
 		describeSceneNodes(nodesNow);
+		// what the load said of the skeleton, as it is now
+		if (renamed)
+		{
+			const std::vector<SProblem> said = skeletonMessages(nodesNow);
+			if (said != m_SkeletonMessages)
+			{
+				result.MessagesChanged = true;
+				result.MessagesReplaced = m_SkeletonMessages;
+				result.Messages = said;
+				m_SkeletonMessages = said;
+			}
+		}
 		for (size_t i = 0; i < nodesNow.size(); ++i)
 		{
 			const SSceneNode &now = nodesNow[i];

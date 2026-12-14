@@ -384,8 +384,14 @@ private:
 	/// the bones of the skeleton (m_SkeletonBones).
 	void readSceneHelpers();
 	/// The skeleton the skeleton export writes (m_SkeletonBones, m_SkeletonRoot), by the walk that export calls
-	/// (PMAX_RIG::walkSkeleton), under the shared build: the load before the nodes are described, and the reload of a save.
+	/// (PMAX_RIG::walkSkeleton), under the shared build: the load before the nodes are described, the reload of a save, and
+	/// a rebuild with a rename (the root is the node named Bip01).
 	void readSkeleton();
+	/// What the load says of the nodes named as parts of a skeleton in a file without the one root the skeleton export starts
+	/// from (no node named Bip01, or several), from the nodes as describeSceneNodes describes them.
+	std::vector<SProblem> skeletonMessages(const std::vector<SSceneNode> &nodes) const;
+	/// What it said last (the load, then a rebuild with a rename), which a rebuild that reads the skeleton again replaces.
+	std::vector<SProblem> m_SkeletonMessages;
 	/// The instances of instance groups and the particle systems of the scene (m_InstanceMarks, m_InstanceProblems,
 	/// m_ParticleFiles), asked of the functions the instance group export calls (MAXSCENE::isInstanceGroupInstance,
 	/// instanceShapeName, isParticleSystemObject, particleSystemFile), under the shared build: beside readSkeleton.

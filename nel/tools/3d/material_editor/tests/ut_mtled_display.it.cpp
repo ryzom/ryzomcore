@@ -54,6 +54,7 @@
 #include "ui/main_window.h"
 #include "ui/material_panel.h"
 #include "ui/material_rollouts.h"
+#include "ui/messages_panel.h"
 #include "ui/scene_panel.h"
 #include "ui/scene_tree_model.h"
 #include "ui/session_controller.h"
@@ -3942,6 +3943,44 @@ TEST(CUTMtledReviewDisplay, aMarkerAnEditGivesToANodeTheFileHidesStartsHidden)
 	f.settle(100);
 	EXPECT_EQ(1u, questionMarks());
 	EXPECT_TRUE(binding->isNodeVisible(view)) << "the marker given back hides what its eye showed";
+}
+
+// The Messages tab follows what the load said of the skeleton: Bip01 renamed away, the message of a file without a node named
+// Bip01 is in the tab, and its header says that the lines about the skeleton follow a rename; renamed back, the message is gone
+TEST(CUTMtledReviewDisplay, theMessagesTabFollowsARenameOfTheRootOfTheSkeleton)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/agents/actors/female/animation/skeletons/fy_hof_skel_big.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	NLMTLDOC::CDocument *doc = f.document();
+	quint32 root = 0;
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+		root = doc->sceneNode(id)->Name == "Bip01" ? (quint32)id : root;
+	ASSERT_NE(0u, root);
+	const auto said = [&f]() {
+		uint n = 0;
+		for (const SLoadMessage &message : f.window()->messagesPanel()->messages())
+			n += message.Text.contains("but the file has no node named Bip01") ? 1 : 0;
+		return n;
+	};
+	EXPECT_EQ(0u, said());
+	ASSERT_TRUE(doc->renameSceneNode(root, "Bip01_", &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(100);
+	EXPECT_EQ(1u, said()) << "the Messages tab does not say that the file has no node named Bip01 any more";
+	EXPECT_TRUE(f.window()->messagesPanel()->header()->text().contains("but for those about the skeleton, which follow a rename of the node named Bip01"))
+	    << f.window()->messagesPanel()->header()->text().toStdString();
+	ASSERT_TRUE(doc->renameSceneNode(root, "Bip01", &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(100);
+	EXPECT_EQ(0u, said());
 }
 
 // The PACS primitives and the collision meshes of the view filter: a primitive is drawn as the game collides with it,

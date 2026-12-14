@@ -557,6 +557,18 @@ bool CDocument::flushRebuild(QString *error)
 	// the lights of the file as the edited properties of its lights make them
 	if (rebuilt.FileLightsChanged)
 		emit fileLightsChanged();
+	// what the load said of the scene, as it is now
+	if (rebuilt.MessagesChanged)
+	{
+		for (const SProblem &replaced : rebuilt.MessagesReplaced)
+		{
+			std::vector<SProblem>::iterator it = std::find(m_Messages.begin(), m_Messages.end(), replaced);
+			if (it != m_Messages.end())
+				m_Messages.erase(it);
+		}
+		m_Messages.insert(m_Messages.end(), rebuilt.Messages.begin(), rebuilt.Messages.end());
+		emit messagesChanged();
+	}
 	return true;
 }
 

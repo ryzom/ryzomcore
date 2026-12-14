@@ -771,6 +771,11 @@ void CSessionController::adopt(IEditorDocument *document)
 		if (guarded == m_Active)
 			activate(guarded);
 	});
+	connect(document, &IEditorDocument::loadMessagesChanged, this, [this, guarded]() {
+		// what the load said of the scene, as an edit made it (a rename gave the skeleton its root, or took it)
+		if (guarded && sameFile(guarded->path(), m_ScenePath))
+			m_Window->messagesPanel()->setMessages(fileNameOf(guarded->path()), guarded->loadMessages());
+	});
 	connect(document, &IEditorDocument::storageChanged, this, [this, guarded]() {
 		if (!guarded || guarded != m_Active)
 			return;

@@ -220,11 +220,18 @@ struct SRebuildResult
 	/// The markers of the scene the backend gives were read again and are others (a name of a LOD list, of a bone scale
 	/// reference or of a radial pivot finds another node, or none): the document tells it (CDocument::sceneHelpersChanged).
 	bool HelpersChanged;
+	/// What the load said of the scene is other now (a rename gives the skeleton its root, or takes it): the document takes
+	/// MessagesReplaced, the messages the backend gave before, out of its messages, adds Messages and tells it
+	/// (CDocument::messagesChanged).
+	bool MessagesChanged;
+	std::vector<SProblem> MessagesReplaced;
+	std::vector<SProblem> Messages;
 
 	SRebuildResult()
 	    : FileLightsChanged(false)
 	    , ZonesRead(false)
 	    , HelpersChanged(false)
+	    , MessagesChanged(false)
 	{
 	}
 };

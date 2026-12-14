@@ -3245,6 +3245,90 @@ TEST_F(CUTMtledDocNodeProps, TheLevelOfALodNodeOfASkinnedNodeIsWhereTheExportPut
 	EXPECT_LT(setDistance(shown, exported), 1e-4f) << "the view shows the level of the LOD node elsewhere than the export puts it";
 }
 
+// The skeleton follows a rename of its root, the node named Bip01: renamed away, the file has no skeleton, so no Bones marker, the parts
+// of the biped are parts of a skeleton by their name alone, and the message of the load about a file without a node named Bip01 is
+// said, the markers and the messages told; renamed back, and through undo and redo, each as it is then
+TEST_F(CUTMtledDocNodeProps, TheSkeletonFollowsARenameOfItsRoot)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_SKELETON, copy);
+	ASSERT_TRUE(doc);
+	const CMaxBackend *backend = dynamic_cast<const CMaxBackend *>(doc->backend());
+	ASSERT_TRUE(backend);
+	const TSceneNodeId root = nodeNamed(doc, "Bip01");
+	const TSceneNodeId pelvis = nodeNamed(doc, "Bip01 Pelvis");
+	ASSERT_NE(NoSceneNode, root);
+	ASSERT_NE(NoSceneNode, pelvis);
+	const auto bones = [&]() {
+		uint n = 0;
+		for (const SSceneHelper &h : backend->sceneHelpers())
+			n += (h.Kind == SceneHelperBone || h.Kind == SceneHelperBoneRoot) ? 1 : 0;
+		return n;
+	};
+	const auto noRootMessages = [&]() {
+		uint n = 0;
+		for (const SProblem &message : doc->messages())
+			n += message.Text.contains("but the file has no node named Bip01") ? 1 : 0;
+		return n;
+	};
+	int helpersTold = 0, messagesTold = 0;
+	QObject::connect(doc, &CDocument::sceneHelpersChanged, [&helpersTold]() { ++helpersTold; });
+	QObject::connect(doc, &CDocument::messagesChanged, [&messagesTold]() { ++messagesTold; });
+	const uint loaded = bones();
+	ASSERT_GT(loaded, 10u);
+	const auto expectSkeleton = [&](bool rooted) {
+		const QString pelvisExport = doc->sceneNode(pelvis)->ExportText;
+		if (rooted)
+		{
+			EXPECT_EQ(loaded, bones());
+			EXPECT_NE(0u, doc->sceneNode(root)->Helpers & SceneHelperBoneRoot);
+			EXPECT_NE(0u, doc->sceneNode(pelvis)->Helpers & SceneHelperBone);
+			EXPECT_TRUE(pelvisExport.contains("a part of a skeleton") && !pelvisExport.contains("by its name")) << pelvisExport.toStdString();
+			EXPECT_EQ(0u, noRootMessages());
+		}
+		else
+		{
+			EXPECT_EQ(0u, bones()) << "the bones of the skeleton the export no longer writes are drawn";
+			EXPECT_EQ(0u, doc->sceneNode(root)->Helpers & (SceneHelperBoneRoot | SceneHelperBone));
+			EXPECT_EQ(0u, doc->sceneNode(pelvis)->Helpers & (SceneHelperBoneRoot | SceneHelperBone));
+			EXPECT_TRUE(pelvisExport.contains("a part of a skeleton by its name, but the file has no node named Bip01")) << pelvisExport.toStdString();
+			EXPECT_EQ(1u, noRootMessages()) << "the message of a file without a node named Bip01";
+		}
+	};
+	expectSkeleton(true);
+	QString error;
+	ASSERT_TRUE(doc->renameSceneNode(root, "Bip01_", &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	{
+		SCOPED_TRACE("the root renamed away");
+		expectSkeleton(false);
+		EXPECT_GT(helpersTold, 0);
+		EXPECT_EQ(1, messagesTold);
+	}
+	ASSERT_TRUE(doc->renameSceneNode(root, "Bip01", &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	{
+		SCOPED_TRACE("renamed back");
+		expectSkeleton(true);
+		EXPECT_EQ(2, messagesTold);
+	}
+	const bool steps[] = { false, true, false, true };
+	for (int i = 0; i < 4; ++i)
+	{
+		SCOPED_TRACE(i < 2 ? "undone" : "redone");
+		if (i < 2)
+			doc->undoStack()->undo();
+		else
+			doc->undoStack()->redo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		expectSkeleton(steps[i]);
+	}
+	session.close(doc);
+	NLMISC::CFile::deleteFile(copy);
+}
+
 #endif // NL_MTLED_WITH_MAX
 
 /* end of file */

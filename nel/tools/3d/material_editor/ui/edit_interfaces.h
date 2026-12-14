@@ -920,6 +920,8 @@ signals:
 	void helpersChanged();
 	/// The particle systems the view draws (previewParticles) are others: a file they read changed on disk.
 	void particlesChanged();
+	/// What the load said of the model (loadMessages) is other: a rename gave the skeleton its root, or took it.
+	void loadMessagesChanged();
 };
 
 /**
