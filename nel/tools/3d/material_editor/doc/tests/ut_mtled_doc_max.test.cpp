@@ -31,6 +31,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QPointer>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QUndoStack>
 
@@ -55,6 +56,9 @@
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/particle_system.h>
 #include <nel/3d/particle_system_shape.h>
+#include <nel/3d/ps_face_look_at.h>
+#include <nel/3d/ps_located.h>
+#include <nel/3d/ps_zone.h>
 #include <nel/3d/seg_remanence_shape.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/water_shape.h>
@@ -1438,6 +1442,90 @@ TEST_F(CUTMtledDocMaxCorpus, AParticleSystemNotFoundOrNotLoadedIsAProblemOfItsNo
 			EXPECT_TRUE(said[0].contains(QString("the view shows the first, '%1'").arg(pathInText(system.Found.File)))) << toUtf8(said[0]);
 		}
 		session.close(doc);
+	}
+}
+
+namespace {
+
+/// A texture whose read fails to allocate, as a damaged size would make an allocation fail
+class CUTAllocFailingTexture : public NL3D::CTextureFile
+{
+public:
+	void serial(NLMISC::IStream &f) override
+	{
+		if (f.isReading())
+			throw std::bad_alloc();
+		NL3D::CTextureFile::serial(f);
+	}
+	NLMISC_DECLARE_CLASS(CUTAllocFailingTexture);
+};
+
+/// A .ps file of a system of two locateds, the second's plane colliding with the first's particles; the first counts
+/// extraCollisions more zones than collide with it, as a damaged file would hold, and its particles take texture
+QString writeParticleFile(const QString &path, uint extraCollisions, NL3D::ITexture *texture)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *a = new NL3D::CPSLocated;
+	NL3D::CPSLocated *b = new NL3D::CPSLocated;
+	system->attach(a);
+	system->attach(b);
+	NL3D::CPSZonePlane *zone = new NL3D::CPSZonePlane;
+	b->bind(zone);
+	zone->attachTarget(a);
+	NL3D::CPSFaceLookAt *face = new NL3D::CPSFaceLookAt;
+	a->bind(face);
+	static_cast<NL3D::CPSTexturedParticle *>(face)->setTexture(texture);
+	for (uint k = 0; k < extraCollisions; ++k)
+		a->queryCollisionInfo();
+	NL3D::CParticleSystemShape *shape = new NL3D::CParticleSystemShape;
+	shape->buildFromPS(*system);
+	for (uint k = 0; k < extraCollisions; ++k)
+		a->releaseCollisionInfo();
+	delete system;
+	NLMISC::COFile file;
+	if (!file.open(toUtf8(path)))
+		return QString();
+	NL3D::CShapeStream(shape).serial(file);
+	file.close();
+	delete shape;
+	return path;
+}
+
+} // namespace
+
+// A .ps file whose system bytes do not hold what NeL's particle readers expect (a stream error), or whose read throws anything else (an
+// allocation that fails), loads no system and gives the reason: nothing leaves the document, nothing ends the program
+TEST(CUTMtledDocParticles, ASystemThatDoesNotReadGivesItsReason)
+{
+	static bool registered = false;
+	if (!registered)
+		NLMISC_REGISTER_CLASS(CUTAllocFailingTexture);
+	registered = true;
+	QTemporaryDir dir;
+	ASSERT_TRUE(dir.isValid());
+	struct SCase
+	{
+		uint ExtraCollisions;
+		NL3D::ITexture *Texture;
+		const char *Reason;
+	};
+	const SCase cases[] = { { 0, new NL3D::CTextureFile("r26.tga"), nullptr }, { 2, new NL3D::CTextureFile("r26.tga"), "zones that collide" },
+		{ 0, new CUTAllocFailingTexture(), "more memory than there is" } };
+	for (const SCase &c : cases)
+	{
+		const QString path = writeParticleFile(dir.filePath(QString("r26_%1.ps").arg(c.Reason ? c.Reason : "good").replace(' ', '_')), c.ExtraCollisions, c.Texture);
+		ASSERT_FALSE(path.isEmpty());
+		NLMISC::CSmartPtr<NL3D::IShape> shape;
+		QString error;
+		ASSERT_TRUE(readParticleShape(path, shape, error)) << toUtf8(error);
+		std::unique_ptr<NL3D::CParticleSystem> system(instanciateParticleSystem(*static_cast<NL3D::CParticleSystemShape *>((NL3D::IShape *)shape), error));
+		if (!c.Reason)
+		{
+			EXPECT_TRUE(system) << toUtf8(error);
+			continue;
+		}
+		EXPECT_FALSE(system);
+		EXPECT_TRUE(error.contains(c.Reason)) << toUtf8(error);
 	}
 }
 

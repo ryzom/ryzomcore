@@ -129,8 +129,9 @@ struct SDocParticleSystem
 /// another kind). Any thread: it copies the bytes of the system and makes none of its objects.
 bool readParticleShape(const QString &path, NLMISC::CSmartPtr<NL3D::IShape> &shape, QString &error);
 
-/// The system of a particle system shape, as NeL makes one for an instance; null with the reader's error. The caller owns
-/// it. The thread of the window only.
+/// The system of a particle system shape, as NeL makes one for an instance; null with the reason when its bytes do not read
+/// (whatever the read throws: the stream error of NeL's readers, a failed allocation), which leaves nothing of the read to the
+/// caller. The caller owns it. The thread of the window only.
 NL3D::CParticleSystem *instanciateParticleSystem(NL3D::CParticleSystemShape &shape, QString &error);
 
 /// What a particle system needs from its surroundings and the files it names besides itself.

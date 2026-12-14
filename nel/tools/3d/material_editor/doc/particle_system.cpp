@@ -28,6 +28,8 @@
 #include "doc/particle_system.h"
 
 #include <algorithm>
+#include <exception>
+#include <new>
 
 #include <QDir>
 #include <QDirIterator>
@@ -242,8 +244,15 @@ bool readParticleShape(const QString &path, NLMISC::CSmartPtr<NL3D::IShape> &sha
 		}
 		file.serial(stream);
 	}
-	catch (const NLMISC::Exception &e)
+	catch (const std::bad_alloc &)
 	{
+		delete stream.getShapePointer();
+		error = QString("'%1' does not read as a particle system: it asks for more memory than there is.").arg(pathInText(path));
+		return false;
+	}
+	catch (const std::exception &e)
+	{
+		// (NLMISC::Exception among them)
 		delete stream.getShapePointer();
 		error = QString("'%1' does not read as a particle system: %2.").arg(pathInText(path), QString::fromUtf8(e.what()));
 		return false;
@@ -279,7 +288,10 @@ SParticleFileLookup lookUpParticleFile(const CParticleFiles &files, const std::s
 NL3D::CParticleSystem *instanciateParticleSystem(NL3D::CParticleSystemShape &shape, QString &error)
 {
 	// The shape writes the bytes of its system after its version, and reads them back so: the system is read from them as
-	// CParticleSystemShape::instanciatePS reads it, without a scene
+	// CParticleSystemShape::instanciatePS reads it, without a scene. Whatever the read throws is the reason the system does not
+	// load (NeL's particle readers throw a stream error for bytes that do not hold what they expect, and bound what they allocate
+	// by what the stream holds); what it made of the system is left allocated, as instanciatePS leaves it: the destructors of the
+	// particle classes check what their objects hold of each other, which a damaged stream breaks.
 	NL3D::CParticleSystem *system = nullptr;
 	try
 	{
@@ -299,9 +311,14 @@ NL3D::CParticleSystem *instanciateParticleSystem(NL3D::CParticleSystemShape &sha
 		proto.fill(&bytes[0], (uint32)bytes.size());
 		proto.serialPtr(system);
 	}
-	catch (const NLMISC::Exception &e)
+	catch (const std::bad_alloc &)
 	{
-		delete system;
+		error = "its system asks for more memory than there is";
+		return nullptr;
+	}
+	catch (const std::exception &e)
+	{
+		// (NLMISC::Exception among them)
 		error = QString::fromUtf8(e.what());
 		return nullptr;
 	}
