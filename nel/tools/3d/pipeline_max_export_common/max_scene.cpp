@@ -67,10 +67,6 @@ static const NLMISC::CClassId CLASSID_POSITION_XYZ(0x118f7e02, 0xffee238a);
 static const NLMISC::CClassId CLASSID_SCALE_XYZ(0x118f7c01, 0xfeee238b);
 static const NLMISC::CClassId CLASSID_EULER_XYZ(0x00002012, 0x00000000);
 
-// The super classes of the objects of a light and of a camera
-static const TSClassId SCLASS_OBJECT_CAMERA = 0x00000020;
-static const TSClassId SCLASS_OBJECT_LIGHT = 0x00000030;
-
 // What a reading is asked for: the mode, and where its gaps go (NULL: the old once-per-class warning)
 struct SReadCtx
 {
@@ -420,6 +416,20 @@ std::string transformGapWhat(const STransformGap &gap)
 		return "its rotation follows the target of its Look At controller and is not evaluated; no rotation used";
 	case STransformGap::Footsteps:
 		return "the transform of a biped's footsteps is not read; the node is placed at its COM";
+	case STransformGap::LookAtTarget:
+		return "its Look At controller has no target node; no rotation used";
+	case STransformGap::LookAtSettings:
+		if (gap.AxisOrder < 0)
+			return "the axis settings of its Look At controller are not stored as the reader knows them; no rotation used";
+		return NLMISC::toString("its Look At controller turns its axis %d (flip %u) toward the target, which is not read (only axis 2, "
+		                        "not flipped, is: the -Z axis toward the target); no rotation used",
+		    (int)gap.AxisOrder, (unsigned)gap.Index);
+	case STransformGap::LookAtCycle:
+		return "the target '" + gap.Target + "' of its Look At controller is placed through the node itself; no rotation used";
+	case STransformGap::LookAtDirection:
+		return "the target '" + gap.Target + "' of its Look At controller is where the node is, so it gives no direction; no rotation used";
+	case STransformGap::LookAtRoll:
+		return NLMISC::toString("the roll controller %s (0x%08x, 0x%08x) of its Look At controller is not read; roll 0 used", gap.ClassName.c_str(), a, b);
 	}
 	return std::string();
 }
@@ -468,12 +478,40 @@ void localPRS(INode *node, TKeyValue keyValue, SLocalPRS &prs, std::vector<STran
 	}
 	else if (CControlLookAt *la = dynamic_cast<CControlLookAt *>(tm))
 	{
-		// Look At (target lights/cameras): the position of its reference 1 and the scale of its reference 3; the
-		// rotation is computed from the target node, which is not evaluated
+		// Look At (target cameras, lights and tape measures): the position of its reference 1, the roll of its reference 2
+		// and the scale of its reference 3; the rotation turns toward the target node of its reference 0, which the
+		// callers that place the node and its target evaluate (lookAtMatrix)
 		prs.LookAt = true;
 		prs.Pos = readPos(dynamic_cast<CSceneClass *>(la->positionController()), c);
 		prs.Scale = readScale(dynamic_cast<CSceneClass *>(la->scaleController()), c);
-		gaps.push_back(makeGap(STransformGap::LookAtRotation, dynamic_cast<CSceneClass *>(la)));
+		CSceneClass *roll = dynamic_cast<CSceneClass *>(la->rollController());
+		if (CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(roll))
+		{
+			float v = 0.0f;
+			if (keyValue == KeyValueStored ? kf->floatStoredValue(v) : kf->floatValueAt0(v))
+				prs.Roll = v;
+			else
+				gaps.push_back(makeGap(STransformGap::LookAtRoll, roll));
+		}
+		else if (roll)
+		{
+			gaps.push_back(makeGap(STransformGap::LookAtRoll, roll));
+		}
+		uint32 axis = 0;
+		uint8 flip = 0;
+		const bool settings = la->axisSettings(axis, flip);
+		const bool understood = settings && axis == 2 && flip == 0;
+		if (!understood)
+		{
+			STransformGap gap = makeGap(STransformGap::LookAtSettings, la);
+			gap.AxisOrder = settings ? (sint32)axis : -1;
+			gap.Index = flip;
+			gaps.push_back(gap);
+		}
+		prs.Target = dynamic_cast<INode *>(la->targetNode());
+		if (!prs.Target)
+			gaps.push_back(makeGap(STransformGap::LookAtTarget, la));
+		prs.LookAtRead = understood && prs.Target;
 	}
 	else if (CSceneClass *tmsc = dynamic_cast<CSceneClass *>(tm))
 	{
@@ -485,14 +523,80 @@ void localPRS(INode *node, TKeyValue keyValue, SLocalPRS &prs, std::vector<STran
 		gaps[i].Node = name;
 }
 
-// Whether the object of the node is a light or a camera: their exports take the direction from the target node
-static bool isLightOrCamera(INode *node)
+static QuatM unitRotation()
 {
-	CSceneClass *obj = dynamic_cast<CSceneClass *>(node->getReference(1));
-	if (!obj)
+	QuatM q = { 0.0f, 0.0f, 0.0f, 1.0f };
+	return q;
+}
+
+static ScaleValueM unitScale()
+{
+	ScaleValueM s;
+	s.s.x = s.s.y = s.s.z = 1.0f;
+	s.q.x = s.q.y = s.q.z = 0.0f;
+	s.q.w = 1.0f;
+	return s;
+}
+
+bool lookAtMatrix(const Point3M &eye, const Point3M &target, float roll, const ScaleValueM &scale, Matrix3M &out)
+{
+	// The Z axis points from the target to the eye. The length is taken and divided by in double, as the program's
+	// arithmetic keeps it before it stores a float: in float the test scene's tilted light gets 0x3f3504f4 where the
+	// program has 0x3f3504f3.
+	const float d[3] = { eye.x - target.x, eye.y - target.y, eye.z - target.z };
+	const double len = sqrt((double)d[0] * d[0] + (double)d[1] * d[1] + (double)d[2] * d[2]);
+	if (len == 0.0)
 		return false;
-	const TSClassId sc = obj->classDesc()->superClassId();
-	return sc == SCLASS_OBJECT_LIGHT || sc == SCLASS_OBJECT_CAMERA;
+	Point3M z;
+	z.x = (float)(d[0] / len);
+	z.y = (float)(d[1] / len);
+	z.z = (float)(d[2] / len);
+	// The X axis is level: the world's Z axis crossed with the Z axis (written out, so that the signs of the zeros are the
+	// program's: its target camera has X = (1, 0, -0)). Looking straight down, the program gives the world's X axis
+	// (the test scene's two target lights above their targets); looking straight up is taken alike (unconfirmed).
+	const float upX = 0.0f, upY = 0.0f, upZ = 1.0f;
+	const float c[3] = { upY * z.z - upZ * z.y, upZ * z.x - upX * z.z, upX * z.y - upY * z.x };
+	const double clen = sqrt((double)c[0] * c[0] + (double)c[1] * c[1] + (double)c[2] * c[2]);
+	Point3M x;
+	if (clen == 0.0)
+	{
+		x.x = 1.0f;
+		x.y = 0.0f;
+		x.z = 0.0f;
+	}
+	else
+	{
+		x.x = (float)(c[0] / clen);
+		x.y = (float)(c[1] / clen);
+		x.z = (float)(c[2] / clen);
+	}
+	// Y = Z crossed with X
+	Point3M y;
+	y.x = z.y * x.z - z.z * x.y;
+	y.y = z.z * x.x - z.x * x.z;
+	y.z = z.x * x.y - z.y * x.x;
+	Matrix3M m = Matrix3M::identity();
+	m.m[0][0] = x.x;
+	m.m[0][1] = x.y;
+	m.m[0][2] = x.z;
+	m.m[1][0] = y.x;
+	m.m[1][1] = y.y;
+	m.m[1][2] = y.z;
+	m.m[2][0] = z.x;
+	m.m[2][1] = z.y;
+	m.m[2][2] = z.z;
+	// the roll turns the node about its own Z axis (a rotation of its local frame: the roll before the look)
+	if (roll != 0.0f)
+		m = rotateAxisM3(Matrix3M::identity(), 2, roll) * m;
+	// the scale of the node comes first, as in a Position/Rotation/Scale controller
+	const bool scaled = scale.s.x != 1.0f || scale.s.y != 1.0f || scale.s.z != 1.0f;
+	if (scaled)
+		m = stretchM3(scale) * m;
+	m.m[3][0] = eye.x;
+	m.m[3][1] = eye.y;
+	m.m[3][2] = eye.z;
+	out = m;
+	return true;
 }
 
 Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
@@ -501,37 +605,76 @@ Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
 	if (!dynamic_cast<CNodeImpl *>(node)) return Matrix3M::identity(); // scene root / unknown node class
 	std::map<INode *, Matrix3M>::iterator it = cache.TM.find(node);
 	if (it != cache.TM.end()) return it->second;
+	if (cache.Placing.count(node))
+	{
+		// the target of a Look At node being placed is placed through that node: the Look At node says it
+		cache.CameBack.insert(node);
+		return Matrix3M::identity();
+	}
 
 	SLocalPRS prs;
 	std::vector<STransformGap> gaps;
 	localPRS(node, KeyValueAt0, prs, gaps);
-	if (prs.LookAt)
+	Matrix3M world;
+	if (prs.LookAt && prs.LookAtRead)
 	{
-		// the node of a Look At controller is placed by its position alone: its rotation and its scale are left out
-		prs.Rot.x = prs.Rot.y = prs.Rot.z = 0.0f;
-		prs.Rot.w = 1.0f;
-		prs.Scale.s.x = prs.Scale.s.y = prs.Scale.s.z = 1.0f;
-		prs.Scale.q.x = prs.Scale.q.y = prs.Scale.q.z = 0.0f;
-		prs.Scale.q.w = 1.0f;
-	}
-	if (!gaps.empty())
-	{
-		// the direction of a light or a camera comes from its target
-		const bool targeted = isLightOrCamera(node);
-		std::vector<STransformGap> said;
-		for (size_t i = 0; i < gaps.size(); ++i)
-			if (gaps[i].Kind != STransformGap::LookAtRotation || !targeted)
-				said.push_back(gaps[i]);
-		if (!said.empty())
+		// The Look At controller makes the whole matrix of its node: its position in the frame of the father is the eye,
+		// the target node's place the point it looks at
+		const Matrix3M parentTM = getNodeTM(node->parent(), cache);
+		const Point3M eye = transformPoint(prs.Pos, parentTM);
+		cache.Placing.insert(node);
+		const Matrix3M targetTM = getNodeTM(prs.Target, cache);
+		cache.Placing.erase(node);
+		STransformGap gap;
+		gap.Node = ucstring(node->userName()).toUtf8();
+		gap.Target = ucstring(prs.Target->userName()).toUtf8();
+		bool placed = false;
+		if (cache.CameBack.erase(node))
 		{
-			sayTransformGaps(said, cache.Sink);
-			cache.Gaps[node] = said;
+			gap.Kind = STransformGap::LookAtCycle;
+			gaps.push_back(gap);
+		}
+		else
+		{
+			Point3M at;
+			at.x = targetTM.m[3][0];
+			at.y = targetTM.m[3][1];
+			at.z = targetTM.m[3][2];
+			placed = lookAtMatrix(eye, at, prs.Roll, prs.Scale, world);
+			if (!placed)
+			{
+				gap.Kind = STransformGap::LookAtDirection;
+				gaps.push_back(gap);
+			}
+		}
+		if (!placed)
+			world = composePRS(prs.Pos, unitRotation(), unitScale()) * parentTM; // by its position alone, as below
+		if (!gaps.empty())
+		{
+			sayTransformGaps(gaps, cache.Sink);
+			cache.Gaps[node] = gaps;
 		}
 	}
-
-	Matrix3M local = composePRS(prs.Pos, prs.Rot, prs.Scale);
-	Matrix3M world = local * getNodeTM(node->parent(), cache);
-	cache.TM[node] = world;
+	else
+	{
+		if (prs.LookAt)
+		{
+			// a Look At node whose rotation is not evaluated is placed by its position alone: its rotation and its scale
+			// are left out
+			prs.Rot = unitRotation();
+			prs.Scale = unitScale();
+		}
+		if (!gaps.empty())
+		{
+			sayTransformGaps(gaps, cache.Sink);
+			cache.Gaps[node] = gaps;
+		}
+		world = composePRS(prs.Pos, prs.Rot, prs.Scale) * getNodeTM(node->parent(), cache);
+	}
+	// a node placed while a placement came back to a Look At node being placed is not kept: it was placed with that node
+	// at the identity
+	if (cache.CameBack.empty())
+		cache.TM[node] = world;
 	return world;
 }
 

@@ -192,6 +192,14 @@ void getLocalTransform(INode *node, NLMISC::CVector &pos, NLMISC::CQuat &rot, MA
 		// identity rotations are self-conjugate, which is why they matched either way.
 		rot.invert();
 	}
+	else if (prs.LookAt && prs.LookAtRead)
+	{
+		// the rotation of a Look At node toward its target, which the walk does not place
+		MAXSCENE::STransformGap gap;
+		gap.Kind = MAXSCENE::STransformGap::LookAtRotation;
+		gap.Node = ucstring(node->userName()).toUtf8();
+		found.push_back(gap);
+	}
 	scale = prs.Scale;
 	if (gaps) gaps->insert(gaps->end(), found.begin(), found.end());
 }

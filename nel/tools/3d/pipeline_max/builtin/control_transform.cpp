@@ -34,6 +34,7 @@
 // NeL includes
 
 // Project includes
+#include "../storage_object.h"
 #include "control_keyframer.h"
 
 using namespace std;
@@ -42,11 +43,12 @@ namespace PIPELINE {
 namespace MAX {
 namespace BUILTIN {
 
-// Own chunk ids on the transform controllers (corpus-established; all claimed verbatim,
-// semantics undecoded):
-// - 0x7230 (4 B) + 0x7231 (4 B): on every PRS and LookAt instance, in that order.
-// - 0x2535 (4 B): trailing, 5 PRS instances corpus-wide.
-// - 0x0100 (4 B) + 0x0201 (1 B): LookAt only, after 0x7230/0x7231.
+// Own chunk ids on the transform controllers (corpus-established; all claimed verbatim, the
+// raw bytes stay authoritative):
+// - 0x7230 (4 B) + 0x7231 (4 B): on every PRS and LookAt instance, in that order (undecoded).
+// - 0x2535 (4 B): trailing, 5 PRS instances corpus-wide (undecoded).
+// - 0x0100 (4 B) + 0x0201 (1 B): LookAt only, after 0x7230/0x7231; read by axisSettings
+//   (2 and 0 on every instance of the corpus).
 #define PMB_CTRLTM_UNKNOWN7230_CHUNK_ID 0x7230
 #define PMB_CTRLTM_UNKNOWN7231_CHUNK_ID 0x7231
 #define PMB_CTRLTM_PRS_UNKNOWN2535_CHUNK_ID 0x2535
@@ -144,6 +146,18 @@ bool CControlTransformBase::slotFloatValueAt0(uint slot, float &out) const
 	return kf && kf->floatValueAt0(out);
 }
 
+const std::vector<uint8> *CControlTransformBase::claimedLeaf(uint16 id) const
+{
+	for (TStorageObjectContainer::const_iterator it = m_Claimed.begin(), end = m_Claimed.end(); it != end; ++it)
+	{
+		if (it->first != id)
+			continue;
+		const CStorageRaw *raw = dynamic_cast<const CStorageRaw *>(it->second);
+		return raw ? &raw->Value : NULL;
+	}
+	return NULL;
+}
+
 IStorageObject *CControlTransformBase::createChunkById(uint16 id, bool container)
 {
 	// All own chunks stay raw (claimed verbatim, semantics undecoded).
@@ -235,6 +249,17 @@ bool CControlLookAt::inherits(const NLMISC::CClassId classId) const
 const ISceneClassDesc *CControlLookAt::classDesc() const
 {
 	return &ControlLookAtClassDesc;
+}
+
+bool CControlLookAt::axisSettings(uint32 &axis, uint8 &flip) const
+{
+	const std::vector<uint8> *a = claimedLeaf(PMB_CTRLTM_LOOKAT_UNKNOWN0100_CHUNK_ID);
+	const std::vector<uint8> *f = claimedLeaf(PMB_CTRLTM_LOOKAT_UNKNOWN0201_CHUNK_ID);
+	if (!a || a->size() != 4 || !f || f->size() != 1)
+		return false;
+	axis = (uint32)(*a)[0] | ((uint32)(*a)[1] << 8) | ((uint32)(*a)[2] << 16) | ((uint32)(*a)[3] << 24);
+	flip = (*f)[0];
+	return true;
 }
 
 } /* namespace BUILTIN */

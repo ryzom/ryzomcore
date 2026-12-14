@@ -2,8 +2,9 @@
  * \file ut_max_transform_reader.test.cpp
  * \brief The one reader of a node's transform controller (MAXSCENE::localPRS and the value readers under it): the
  * value of a key controller at tick 0 and its stored value, a scale with a turned axis system, the text that says what
- * the reader did not read, the stretch of a scale (MAXMATH::stretchM3) against the matrix composePRS makes of it, and
- * the nodes of the test scene of the .max tools that carry each kind of controller. Always run.
+ * the reader did not read, the stretch of a scale (MAXMATH::stretchM3) against the matrix composePRS makes of it, the
+ * nodes of the test scene of the .max tools that carry each kind of controller, and the rotation of a Look At node toward
+ * its target (in getNodeTM and in the skeleton walk; the cases of the graphics folder are skipped without it). Always run.
  * \author Jan Boon (Kaetemi)
  * \author Claude Sonnet 5.5
  */
@@ -31,10 +32,12 @@
 
 #include <nel/misc/types_nl.h>
 #include <nel/misc/file.h>
+#include <nel/misc/string_common.h>
 #include <nel/3d/register_3d.h>
 #include <nel/3d/zone.h>
 
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -49,6 +52,7 @@
 #include "../3d/pipeline_max/storage_object.h"
 #include "../3d/pipeline_max/storage_stream.h"
 #include "../3d/pipeline_max/builtin/control_keyframer.h"
+#include "../3d/pipeline_max/builtin/control_transform.h"
 #include "../3d/pipeline_max/builtin/i_node.h"
 #include "../3d/pipeline_max/builtin/node_impl.h"
 
@@ -280,6 +284,30 @@ TEST(CUTMaxTransformReader, EveryKindOfGapSaysWhatWasNotReadAndWhatWasUsed)
 
 	gap.Kind = MAXSCENE::STransformGap::LookAtRotation;
 	EXPECT_EQ(MAXSCENE::transformGapText(gap), "node 'Rock 01': its rotation follows the target of its Look At controller and is not evaluated; no rotation used");
+
+	gap.Kind = MAXSCENE::STransformGap::LookAtTarget;
+	EXPECT_EQ(MAXSCENE::transformGapText(gap), "node 'Rock 01': its Look At controller has no target node; no rotation used");
+	gap.Kind = MAXSCENE::STransformGap::LookAtSettings;
+	gap.AxisOrder = 1;
+	gap.Index = 1;
+	EXPECT_EQ(MAXSCENE::transformGapText(gap),
+	    "node 'Rock 01': its Look At controller turns its axis 1 (flip 1) toward the target, which is not read (only axis 2, not flipped, is: the -Z "
+	    "axis toward the target); no rotation used");
+	gap.AxisOrder = -1;
+	EXPECT_EQ(MAXSCENE::transformGapText(gap),
+	    "node 'Rock 01': the axis settings of its Look At controller are not stored as the reader knows them; no rotation used");
+	gap.Target = "Rock 01.Target";
+	gap.Kind = MAXSCENE::STransformGap::LookAtCycle;
+	EXPECT_EQ(MAXSCENE::transformGapText(gap),
+	    "node 'Rock 01': the target 'Rock 01.Target' of its Look At controller is placed through the node itself; no rotation used");
+	gap.Kind = MAXSCENE::STransformGap::LookAtDirection;
+	EXPECT_EQ(MAXSCENE::transformGapText(gap),
+	    "node 'Rock 01': the target 'Rock 01.Target' of its Look At controller is where the node is, so it gives no direction; no rotation used");
+	gap.Kind = MAXSCENE::STransformGap::LookAtRoll;
+	gap.ClassId = NLMISC::CClassId(0x87a6df24, 0);
+	gap.ClassName = "Noise Float";
+	EXPECT_EQ(MAXSCENE::transformGapText(gap),
+	    "node 'Rock 01': the roll controller Noise Float (0x87a6df24, 0x00000000) of its Look At controller is not read; roll 0 used");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -437,9 +465,9 @@ TEST(CUTMaxTransformReader, AScaleThatIsNoTurnedStretchKeepsItsFactors)
 // The test scene of the .max tools
 
 // A node on the program's default controllers is read through its components in both modes, with no gap; the node
-// of a Look At controller of a camera gives its position, its rotation as a gap of the reader and none of getNodeTM
-// (the camera export takes the direction from the target); a node whose transform controller is a Link Constraint is
-// placed at the origin and says so, once, to the sink of the cache.
+// of a Look At controller of a camera gives its position, its roll and its target, and no gap (its rotation is evaluated
+// by getNodeTM, below); a node whose transform controller is a Link Constraint is placed at the origin and says so, once,
+// to the sink of the cache.
 TEST(CUTMaxTransformReader, TheTestSceneNodesAreReadAndTheGapsAreSaid)
 {
 	PMAXLOAD::SLoadedMax lm;
@@ -468,21 +496,21 @@ TEST(CUTMaxTransformReader, TheTestSceneNodesAreReadAndTheGapsAreSaid)
 		std::vector<MAXSCENE::STransformGap> gaps;
 		MAXSCENE::localPRS(camera, MAXSCENE::KeyValueAt0, prs, gaps);
 		EXPECT_TRUE(prs.LookAt);
+		EXPECT_TRUE(prs.LookAtRead);
 		EXPECT_FALSE(prs.RotRead);
 		EXPECT_EQ(prs.Pos.x, 67.0f);
 		EXPECT_EQ(prs.Pos.y, 60.0f);
 		EXPECT_EQ(prs.Pos.z, 2.0f);
-		ASSERT_EQ(gaps.size(), 1u);
-		EXPECT_EQ(gaps[0].Kind, MAXSCENE::STransformGap::LookAtRotation);
-		EXPECT_EQ(gaps[0].Node, "cam_target");
+		EXPECT_EQ(prs.Roll, 0.0f);
+		ASSERT_TRUE(prs.Target);
+		EXPECT_EQ(SCENELIB::nodeName(*prs.Target), "cam_target.target");
+		EXPECT_TRUE(gaps.empty()) << MAXSCENE::transformGapText(gaps.front());
 		CCollectedGaps sink;
 		MAXSCENE::SNodeTMCache cache;
 		cache.Sink = &sink;
 		const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(camera, cache);
 		EXPECT_EQ(tm.m[3][0], 67.0f);
-		EXPECT_EQ(tm.m[0][0], 1.0f);
-		EXPECT_EQ(tm.m[1][1], 1.0f);
-		EXPECT_TRUE(sink.Gaps.empty()) << "a camera takes its direction from its target";
+		EXPECT_TRUE(sink.Gaps.empty()) << MAXSCENE::transformGapText(sink.Gaps.front());
 	}
 
 	INode *link = findNode(lm, "dummy_link");
@@ -501,6 +529,283 @@ TEST(CUTMaxTransformReader, TheTestSceneNodesAreReadAndTheGapsAreSaid)
 		    "node 'dummy_link': its transform controller Link Constraint (0x873fe764, 0xaabe8601) is not read; no position, rotation or scale used");
 		ASSERT_EQ(cache.Gaps.count(link), 1u);
 	}
+	freeLoaded(lm);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The rotation of a Look At node
+
+namespace {
+
+uint32 bitsOf(float f)
+{
+	uint32 bits;
+	memcpy(&bits, &f, sizeof(bits));
+	return bits;
+}
+
+std::string matrixText(const MAXMATH::Matrix3M &m)
+{
+	std::string text;
+	for (int i = 0; i < 4; ++i)
+		for (int j = 0; j < 3; ++j)
+			text += NLMISC::toString("%s%08x", (i || j) ? " " : "", bitsOf(m.m[i][j]));
+	return text;
+}
+
+double dot3(const float *a, const float *b)
+{
+	return (double)a[0] * b[0] + (double)a[1] * b[1] + (double)a[2] * b[2];
+}
+
+/// The node of a Look At controller looks at its target: its -Z axis is the unit direction toward the target's place, its
+/// X axis is level and turned from the level axis by the roll about Z (X toward Y), its axes are orthonormal
+void expectLooksAt(const MAXMATH::Matrix3M &tm, const MAXMATH::Matrix3M &targetTM, float roll, const std::string &what)
+{
+	float dir[3] = { targetTM.m[3][0] - tm.m[3][0], targetTM.m[3][1] - tm.m[3][1], targetTM.m[3][2] - tm.m[3][2] };
+	const double len = sqrt(dot3(dir, dir));
+	ASSERT_GT(len, 0.0) << what;
+	for (int i = 0; i < 3; ++i)
+		dir[i] = (float)(dir[i] / len);
+	const float minusZ[3] = { -tm.m[2][0], -tm.m[2][1], -tm.m[2][2] };
+	EXPECT_NEAR(dot3(minusZ, dir), 1.0, 1.0e-6) << what << ": the -Z axis looks at the target";
+	for (int i = 0; i < 3; ++i)
+		for (int j = 0; j < 3; ++j)
+			EXPECT_NEAR(dot3(tm.m[i], tm.m[j]), i == j ? 1.0 : 0.0, 1.0e-6) << what << ": rows " << i << " and " << j;
+	// the level axis (the world's Z axis crossed with Z) and the one above it
+	const float *z = tm.m[2];
+	float level[3] = { -z[1], z[0], 0.0f };
+	const double levelLen = sqrt(dot3(level, level));
+	ASSERT_GT(levelLen, 1.0e-3) << what << ": not looking straight up or down";
+	for (int i = 0; i < 3; ++i)
+		level[i] = (float)(level[i] / levelLen);
+	const float above[3] = { z[1] * level[2] - z[2] * level[1], z[2] * level[0] - z[0] * level[2], z[0] * level[1] - z[1] * level[0] };
+	EXPECT_NEAR(dot3(tm.m[0], level), cos(roll), 1.0e-5) << what << ": X turned by the roll";
+	EXPECT_NEAR(dot3(tm.m[0], above), sin(roll), 1.0e-5) << what << ": X turned toward Y";
+}
+
+} // namespace
+
+// The four Look At nodes of the test scene (a target camera looking down at its target, a target spot looking down at 45
+// degrees, a target directional light and a target spot each straight above its target, none rolled) are placed as the
+// modelling program placed them when the scene was made: the node matrices its listing of the scene gives, bit for bit,
+// and no gap. Before, getNodeTM placed them unturned.
+TEST(CUTMaxTransformReader, TheLookAtNodesOfTheTestSceneArePlacedAsTheProgramPlacesThem)
+{
+	struct SProgramMatrix
+	{
+		const char *Node;
+		uint32 Bits[12];
+	};
+	// the program's listing, "nodeTM hex": the rows X, Y, Z and the position
+	const SProgramMatrix nodes[] = {
+		{ "cam_target", { 0x3f800000, 0x00000000, 0x80000000, 0x00000000, 0x3f0e00d5, 0x3f550140, 0x00000000, 0xbf550140, 0x3f0e00d5, 0x42860000, 0x42700000, 0x40000000 } },
+		{ "light_spot", { 0x00000000, 0x3f800000, 0x00000000, 0xbf3504f3, 0x00000000, 0x3f3504f3, 0x3f3504f3, 0x00000000, 0x3f3504f3, 0x431c0000, 0x00000000, 0x40c00000 } },
+		{ "light_tdir", { 0x3f800000, 0x00000000, 0x00000000, 0x00000000, 0x3f800000, 0x00000000, 0x00000000, 0x00000000, 0x3f800000, 0x43160000, 0x40c00000, 0x41000000 } },
+		{ "light_excl", { 0x3f800000, 0x00000000, 0x00000000, 0x00000000, 0x3f800000, 0x00000000, 0x00000000, 0x00000000, 0x3f800000, 0x43160000, 0x40a00000, 0x40c00000 } },
+	};
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(PIPELINE_MAX_TEST_SCENE, lm)) << PIPELINE_MAX_TEST_SCENE << ": the test scene is not read";
+	CCollectedGaps sink;
+	MAXSCENE::SNodeTMCache cache;
+	cache.Sink = &sink;
+	for (const SProgramMatrix &n : nodes)
+	{
+		INode *node = findNode(lm, n.Node);
+		ASSERT_TRUE(node) << n.Node;
+		const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(node, cache);
+		MAXMATH::Matrix3M program;
+		for (int i = 0; i < 4; ++i)
+			for (int j = 0; j < 3; ++j)
+				program.m[i][j] = fromBits(n.Bits[i * 3 + j]);
+		EXPECT_EQ(matrixText(tm), matrixText(program)) << n.Node;
+	}
+	EXPECT_TRUE(sink.Gaps.empty()) << MAXSCENE::transformGapText(sink.Gaps.front());
+
+	// a target at the node's own place gives no direction
+	MAXMATH::Matrix3M untouched = MAXMATH::Matrix3M::identity();
+	const MAXMATH::Point3M at = { 1.0f, 2.0f, 3.0f };
+	MAXMATH::ScaleValueM unit;
+	unit.s.x = unit.s.y = unit.s.z = 1.0f;
+	unit.q.x = unit.q.y = unit.q.z = 0.0f;
+	unit.q.w = 1.0f;
+	EXPECT_FALSE(MAXSCENE::lookAtMatrix(at, at, 0.0f, unit, untouched));
+	freeLoaded(lm);
+}
+
+// The settings of the Look At controller of the test scene's camera are those of every Look At of the graphics folders
+// (axis 2, no flip). With another axis, which the reader does not evaluate, the node is placed by its position alone as
+// before, and the gap says which setting it holds; the roll and the scale are not composed then.
+TEST(CUTMaxTransformReader, ALookAtWithSettingsTheReaderDoesNotEvaluateIsPlacedByItsPositionAndSaid)
+{
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(PIPELINE_MAX_TEST_SCENE, lm)) << PIPELINE_MAX_TEST_SCENE << ": the test scene is not read";
+	INode *camera = findNode(lm, "cam_target");
+	ASSERT_TRUE(camera);
+	CControlLookAt *lookAt = dynamic_cast<CControlLookAt *>(camera->getReference(0));
+	ASSERT_TRUE(lookAt);
+	uint32 axis = 0;
+	uint8 flip = 1;
+	ASSERT_TRUE(lookAt->axisSettings(axis, flip));
+	EXPECT_EQ(axis, 2u);
+	EXPECT_EQ(flip, 0u);
+	// the axis setting made X, in the loaded scene only
+	std::vector<uint8> *setting = const_cast<std::vector<uint8> *>(lookAt->claimedLeaf(0x0100));
+	ASSERT_TRUE(setting && setting->size() == 4);
+	(*setting)[0] = 0;
+
+	MAXSCENE::SLocalPRS prs;
+	std::vector<MAXSCENE::STransformGap> gaps;
+	MAXSCENE::localPRS(camera, MAXSCENE::KeyValueAt0, prs, gaps);
+	EXPECT_TRUE(prs.LookAt);
+	EXPECT_FALSE(prs.LookAtRead);
+	ASSERT_EQ(gaps.size(), 1u);
+	EXPECT_EQ(MAXSCENE::transformGapText(gaps[0]),
+	    "node 'cam_target': its Look At controller turns its axis 0 (flip 0) toward the target, which is not read (only axis 2, not flipped, is: "
+	    "the -Z axis toward the target); no rotation used");
+
+	CCollectedGaps sink;
+	MAXSCENE::SNodeTMCache cache;
+	cache.Sink = &sink;
+	const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(camera, cache);
+	const MAXMATH::Matrix3M placed = MAXMATH::Matrix3M::identity();
+	for (int i = 0; i < 3; ++i)
+		for (int j = 0; j < 3; ++j)
+			EXPECT_EQ(tm.m[i][j], placed.m[i][j]) << "row " << i << " column " << j;
+	EXPECT_EQ(tm.m[3][0], 67.0f);
+	EXPECT_EQ(tm.m[3][1], 60.0f);
+	EXPECT_EQ(tm.m[3][2], 2.0f);
+	ASSERT_EQ(sink.Gaps.size(), 1u);
+	EXPECT_EQ(sink.Gaps[0].Kind, MAXSCENE::STransformGap::LookAtSettings);
+	freeLoaded(lm);
+}
+
+namespace {
+
+/// A .max file of the graphics folder, or why the test is skipped
+bool graphicsFile(const std::string &path, std::string &file, std::string &skip)
+{
+	const char *graphics = getenv("NEL_GRAPHICS_DIR");
+	if (!graphics || !*graphics)
+	{
+		skip = "NEL_GRAPHICS_DIR is not set";
+		return false;
+	}
+	file = std::string(graphics) + "/" + path;
+	if (!NLMISC::CFile::fileExists(file))
+	{
+		skip = file + " is not in the graphics folder";
+		return false;
+	}
+	return true;
+}
+
+} // namespace
+
+// A target spot rolled by 2.126 radians about its look axis, which is tilted 27 degrees from the vertical: its -Z axis looks
+// at its target and its X axis is turned from the level axis by the roll, X toward Y (the sense of the roll is
+// unconfirmed: no output of the reference export holds the rotation of a rolled node). Before, the node was placed
+// unturned.
+TEST(CUTMaxTransformReader, ARolledLookAtTurnsAboutItsLookAxis)
+{
+	std::string file, skip;
+	if (!graphicsFile("stuff/fyros/decors/constructions/before_clusterization_do_not_use_anymore/fy_cn_marie_int.max", file, skip))
+		GTEST_SKIP() << skip;
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(file, lm)) << file;
+	INode *spot = findNode(lm, "Spot02");
+	ASSERT_TRUE(spot);
+	MAXSCENE::SLocalPRS prs;
+	std::vector<MAXSCENE::STransformGap> gaps;
+	MAXSCENE::localPRS(spot, MAXSCENE::KeyValueAt0, prs, gaps);
+	EXPECT_TRUE(gaps.empty()) << MAXSCENE::transformGapText(gaps.front());
+	ASSERT_TRUE(prs.LookAtRead);
+	EXPECT_NEAR(prs.Roll, 2.1257362f, 1.0e-6f);
+	CCollectedGaps sink;
+	MAXSCENE::SNodeTMCache cache;
+	cache.Sink = &sink;
+	const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(spot, cache);
+	const MAXMATH::Matrix3M targetTM = MAXSCENE::getNodeTM(prs.Target, cache);
+	expectLooksAt(tm, targetTM, prs.Roll, "Spot01");
+	EXPECT_EQ(tm.m[3][0], prs.Pos.x);
+	EXPECT_EQ(tm.m[3][1], prs.Pos.y);
+	EXPECT_EQ(tm.m[3][2], prs.Pos.z);
+	EXPECT_TRUE(sink.Gaps.empty()) << MAXSCENE::transformGapText(sink.Gaps.front());
+	freeLoaded(lm);
+}
+
+// A target spot of a ligo brick whose Look At scale mirrors it (-1, 1, 1, on an axis system turned about X) and whose roll
+// is 2.35 radians: the scale comes first, as in a Position/Rotation/Scale controller, so the node's matrix is mirrored (its
+// determinant -1) while its -Z axis still looks at the target (the order of the scale and the roll is unconfirmed; it
+// does not matter for a scale whose X and Y factors are equal). Before, the scale of a Look At node was left out.
+TEST(CUTMaxTransformReader, AMirroredLookAtKeepsItsScale)
+{
+	std::string file, skip;
+	if (!graphicsFile("landscape/ligo/primes_racines/max/zonematerial-solprimer-01_terres_95_aq.max", file, skip))
+		GTEST_SKIP() << skip;
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(file, lm)) << file;
+	INode *spot = findNode(lm, "Spot01");
+	ASSERT_TRUE(spot);
+	MAXSCENE::SLocalPRS prs;
+	std::vector<MAXSCENE::STransformGap> gaps;
+	MAXSCENE::localPRS(spot, MAXSCENE::KeyValueAt0, prs, gaps);
+	ASSERT_TRUE(prs.LookAtRead);
+	EXPECT_LT(prs.Scale.s.x, -0.99f);
+	CCollectedGaps sink;
+	MAXSCENE::SNodeTMCache cache;
+	cache.Sink = &sink;
+	const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(spot, cache);
+	const MAXMATH::Matrix3M targetTM = MAXSCENE::getNodeTM(prs.Target, cache);
+	const float *x = tm.m[0], *y = tm.m[1], *z = tm.m[2];
+	const double det = x[0] * ((double)y[1] * z[2] - (double)y[2] * z[1]) - x[1] * ((double)y[0] * z[2] - (double)y[2] * z[0])
+	    + x[2] * ((double)y[0] * z[1] - (double)y[1] * z[0]);
+	EXPECT_NEAR(det, -1.0, 1.0e-5);
+	float dir[3] = { targetTM.m[3][0] - tm.m[3][0], targetTM.m[3][1] - tm.m[3][1], targetTM.m[3][2] - tm.m[3][2] };
+	const double len = sqrt(dot3(dir, dir));
+	for (int i = 0; i < 3; ++i)
+		dir[i] = (float)(dir[i] / len);
+	const float minusZ[3] = { -z[0], -z[1], -z[2] };
+	EXPECT_NEAR(dot3(minusZ, dir), 1.0, 1.0e-5) << "the -Z axis looks at the target";
+	EXPECT_TRUE(sink.Gaps.empty()) << MAXSCENE::transformGapText(sink.Gaps.front());
+	freeLoaded(lm);
+}
+
+// A target spot of a ligo brick under a Dummy turned -90 degrees about X, its target under the same Dummy: the father places
+// the eye, the spot looks at the target's place in the world, its X axis level in the world (the up axis is the world's Z
+// axis, not the father's: unconfirmed, as for the roll), and the father's rotation does not enter otherwise. Before, the
+// spot had the father's rotation.
+TEST(CUTMaxTransformReader, ALookAtUnderATurnedFatherLooksAtItsTargetLevelInTheWorld)
+{
+	std::string file, skip;
+	if (!graphicsFile("landscape/ligo/primes_racines/max/zonematerial-solprimer-01_bagne_64_ah.max", file, skip))
+		GTEST_SKIP() << skip;
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(file, lm)) << file;
+	INode *spot = findNode(lm, "Spot01");
+	ASSERT_TRUE(spot);
+	ASSERT_TRUE(spot->parent());
+	ASSERT_EQ(SCENELIB::nodeName(*spot->parent()), "Dummy01");
+	MAXSCENE::SLocalPRS prs;
+	std::vector<MAXSCENE::STransformGap> gaps;
+	MAXSCENE::localPRS(spot, MAXSCENE::KeyValueAt0, prs, gaps);
+	ASSERT_TRUE(prs.LookAtRead);
+	EXPECT_EQ(prs.Roll, 0.0f);
+	CCollectedGaps sink;
+	MAXSCENE::SNodeTMCache cache;
+	cache.Sink = &sink;
+	const MAXMATH::Matrix3M father = MAXSCENE::getNodeTM(spot->parent(), cache);
+	EXPECT_GT(fabs(father.m[1][2]), 0.9f) << "the father is turned";
+	const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(spot, cache);
+	const MAXMATH::Matrix3M targetTM = MAXSCENE::getNodeTM(prs.Target, cache);
+	ASSERT_EQ(prs.Target->parent(), spot->parent());
+	expectLooksAt(tm, targetTM, 0.0f, "Spot01");
+	EXPECT_NEAR(tm.m[0][2], 0.0f, 1.0e-6f) << "X is level in the world (its scale is 1 within a float step)";
+	const MAXMATH::Point3M eye = MAXMATH::transformPoint(prs.Pos, father);
+	EXPECT_EQ(tm.m[3][0], eye.x);
+	EXPECT_EQ(tm.m[3][1], eye.y);
+	EXPECT_EQ(tm.m[3][2], eye.z);
+	EXPECT_TRUE(sink.Gaps.empty()) << MAXSCENE::transformGapText(sink.Gaps.front());
 	freeLoaded(lm);
 }
 
