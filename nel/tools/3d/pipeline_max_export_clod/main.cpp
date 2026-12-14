@@ -491,8 +491,8 @@ int main(int argc, char **argv)
 	MATBUILD::setMessageSource(input);
 	int ret = pmbExportClodsForGltf(lm, exportLighting, files, skipped);
 	// a node flagged as a character LOD whose file is not built (its error line says why) fails the run once the files
-	// of the others are written (exit code 1, an error); the flow itself returns 0 then, as the glTF writer keeps the
-	// character LODs that were built
+	// of the others are written (exit code 1, an error); the flow itself returns 0 then and counts them, as the glTF writer
+	// keeps the character LODs that were built and fails its run as well
 	if (skipped != 0)
 		ret = 1;
 	for (size_t i = 0; i < files.size(); ++i)

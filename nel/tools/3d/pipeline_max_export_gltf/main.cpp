@@ -1635,11 +1635,30 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		}
 	}
 
-	// Character LODs (.clod): per-node outputs from the clod process, in the nel_clods list.
+	// Character LODs (.clod): per-node outputs from the clod process, in the nel_clods list. A node flagged as a
+	// character LOD that is not built (the flow's error line says which and why), and one whose name cannot name its
+	// file, fail the run once the file is written, as they fail the clod tool's; the list holds the character LODs that
+	// were built.
 	{
 		std::vector<std::pair<std::string, std::vector<uint8> > > clods;
 		uint cskipped = 0;
-		if (pmbExportClodsForGltf(lm, exportLighting, clods, cskipped) == 0 && !clods.empty())
+		if (pmbExportClodsForGltf(lm, exportLighting, clods, cskipped) != 0 || cskipped != 0)
+		{
+			fprintf(stderr, "ERROR: %s: not every node flagged as a character LOD is in the glTF (the lines above say which is not, and why): it carries %u\n",
+			    maxPath.c_str(), (uint)clods.size());
+			unbuiltOutputs = true;
+		}
+		for (size_t i = 0; i < clods.size(); ++i)
+		{
+			std::string unusable;
+			if (!NLMISC::CFile::isUsableFileName(clods[i].first + ".clod", &unusable))
+			{
+				fprintf(stderr, "ERROR: %s: clod '%s': its name cannot name its file (%s): rename the node\n", maxPath.c_str(), clods[i].first.c_str(),
+				    unusable.c_str());
+				unbuiltOutputs = true;
+			}
+		}
+		if (!clods.empty())
 		{
 			embedBlobList(b, "nel_clods", clods);
 			stats.Others += (uint)clods.size();

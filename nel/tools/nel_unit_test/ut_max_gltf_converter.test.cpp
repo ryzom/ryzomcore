@@ -329,4 +329,25 @@ TEST_F(CUTMaxGltfConverterCorpus, AVegetableThatIsNotBuiltFailsTheRun)
 	EXPECT_EQ(std::vector<std::string>(1, "FY_S2_palmtreeA_X"), names);
 }
 
+// tr_mo_sagass_selle_lod.max with Bip01 flagged as a character LOD as well: Bip01 has no skinning, which the reference
+// plugin's character LOD build requires, and the clod tool fails its run with the character LOD of the skinned node; the
+// converter carries that one, says the file, and fails as well
+TEST_F(CUTMaxGltfConverterCorpus, ACharacterLodThatIsNotBuiltFailsTheRun)
+{
+	CScratchDir scratch("max_gltf_converter_clod");
+	const std::string copy = edited(scratch, "stuff/lod_actors/lod_fauna/tr_mo_sagass_selle_lod.max", "tr_mo_sagass_selle_lod.max",
+	    std::vector<SPropEdit>(1, SPropEdit("Bip01", "lod.character", CPropValue::fromBool(true))));
+	SConversion c;
+	convert(m_Graphics, copy, scratch, "out", c);
+	EXPECT_EQ(1, c.ExitCode) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: clod 'Bip01' has no skinning (Physique/Skin required)\n")) << c.Output;
+	EXPECT_NE(std::string::npos,
+	    c.Output.find("ERROR: " + copy + ": not every node flagged as a character LOD is in the glTF (the lines above say which is not, and why): it carries 1\n"))
+	    << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	std::vector<std::string> names;
+	EXPECT_TRUE(c.listNames("nel_clods", names));
+	EXPECT_EQ(std::vector<std::string>(1, "TR_MO_sagass_selle"), names);
+}
+
 /* end of file */
