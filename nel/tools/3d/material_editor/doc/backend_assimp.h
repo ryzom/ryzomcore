@@ -196,7 +196,9 @@ private:
 	QString storagePlaceNote() const;
 	/// SMetadataStorage::Targets: the two files of a glTF whose NeL data is in the sidecar.
 	QString saveTargets() const;
-	/// Why a key is part of the mesh for parameters like these (canEditParam); empty when it is not.
+	/// Why a key is part of the mesh for parameters like these (canEditParam), with what the UVs of the file carry of
+	/// it (meshCarries: a glTF of the .max converter the crop, and the placement from the layout 4 on; another model
+	/// neither); empty when it is not.
 	QString meshSideReason(const NLMTL::CMaterialParams &params, const NLMTL::CParamKey &key) const;
 	/// The end of a reason of meshSideReason and canEditTrack: where the data comes from, what to do.
 	QString meshRemedy() const;

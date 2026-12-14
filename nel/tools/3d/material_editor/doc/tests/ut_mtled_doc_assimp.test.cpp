@@ -994,6 +994,13 @@ void expectTheMeshIsTheFiles(CDocument *doc, TNodeId id)
 		EXPECT_FALSE(doc->canEditParam(id, baked[i], &reason)) << i;
 		EXPECT_TRUE(reason.contains("This is part of the mesh") && reason.contains("change it in the modelling tool and export again")) << reason.toStdString();
 	}
+	// the export takes the UVs of a model of another tool as they are: neither the crop nor the placement is baked into them
+	{
+		QString reason;
+		EXPECT_FALSE(doc->canEditParam(id, CParamKey(textureParam(0), TexFieldCropU), &reason));
+		EXPECT_TRUE(reason.contains("is applied to no UVs: the mesh has the UVs of the model file")) << reason.toStdString();
+		EXPECT_FALSE(reason.contains("baked")) << reason.toStdString();
+	}
 	const int steps = doc->undoStack()->count();
 	QString error;
 	EXPECT_FALSE(doc->setParam(id, CParamKey(textureParam(0), TexFieldMapChannel), CParamValue::fromInt(2), 0, &error));
@@ -1005,12 +1012,14 @@ void expectTheMeshIsTheFiles(CDocument *doc, TNodeId id)
 	EXPECT_TRUE(doc->canEditParam(id, CParamKey(P_cDiffuse)));
 	EXPECT_TRUE(doc->canEditParam(id, CParamKey(textureParam(0), TexFieldWrapU)));
 	EXPECT_TRUE(doc->canEditParam(id, CParamKey(P_bExportTextureMatrix)));
-	// the placement is baked into the UVs without the texture matrix, a texture matrix with it
+	// the placement is applied to no UVs without the texture matrix, a texture matrix with it
 	ASSERT_FALSE(doc->node(id)->params().bExportTextureMatrix);
 	if (doc->node(id)->params().Slots[0].Kind == TexMapNone)
 		ASSERT_TRUE(doc->setTexMapKind(id, 0, TexMapBitmap, &error)) << error.toStdString();
 	EXPECT_FALSE(doc->canEditParam(id, CParamKey(textureParam(0), TexFieldUOffset), &error));
 	EXPECT_TRUE(error.contains("Export texture matrix")) << error.toStdString();
+	EXPECT_TRUE(error.contains("are applied to no UVs: the mesh has the UVs of the model file")) << error.toStdString();
+	EXPECT_FALSE(error.contains("baked")) << error.toStdString();
 	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bExportTextureMatrix), CParamValue::fromBool(true), 0, &error)) << error.toStdString();
 	ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(0), TexFieldUOffset), CParamValue::fromFloat(0.25f), 0, &error)) << error.toStdString();
 	EXPECT_FALSE(doc->setParam(id, CParamKey(P_bExportTextureMatrix), CParamValue::fromBool(false), 0, &error));

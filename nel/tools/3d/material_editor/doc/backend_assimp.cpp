@@ -1824,6 +1824,10 @@ QString CAssimpBackend::meshRemedy() const
 QString CAssimpBackend::meshSideReason(const CMaterialParams &params, const CParamKey &key) const
 {
 	QString what;
+	// what the UVs of the meshes carry (meshCarries): in a glTF of the .max converter the crop, and the placement from the
+	// layout 4 of its NeL data on; a model of another tool has the UVs of its file, which the build takes as they are
+	bool crop = false, placement = false;
+	meshCarries(crop, placement);
 	if (key.isStandardField())
 	{
 		// (no part of a mesh)
@@ -1833,11 +1837,24 @@ QString CAssimpBackend::meshSideReason(const CMaterialParams &params, const CPar
 		const int slot = paramInfo(key.Param).Slot + 1;
 		if (key.Field == TexFieldMapChannel)
 			what = QString("The map channel of texture slot %1 chooses the UVs of the mesh the stage reads").arg(slot);
-		else if (isCropField(key.Field))
+		else if (isCropField(key.Field) && crop)
 			what = QString("The crop of texture slot %1 is baked into the UVs of the mesh").arg(slot);
-		else if (isPlacementField(key.Field) && !params.bExportTextureMatrix)
+		else if (isCropField(key.Field))
+			what = QString("The crop of texture slot %1 is applied to no UVs: the mesh has the UVs of the model file, and the export applies no crop to "
+			               "them")
+			           .arg(slot);
+		else if (isPlacementField(key.Field) && !params.bExportTextureMatrix && placement)
 			what = QString("Without an exported texture matrix (Export texture matrix), the offset, tiling and angles of texture slot %1 are baked into "
 			               "the UVs of the mesh")
+			           .arg(slot);
+		else if (isPlacementField(key.Field) && !params.bExportTextureMatrix && m_NelSource)
+			what = QString("This glTF has the layout %1 of the NeL data, whose UVs carry the crop of a map alone: without an exported texture matrix "
+			               "(Export texture matrix), the offset, tiling and angles of texture slot %2 are applied nowhere")
+			           .arg(m_ConverterLayout)
+			           .arg(slot);
+		else if (isPlacementField(key.Field) && !params.bExportTextureMatrix)
+			what = QString("Without an exported texture matrix (Export texture matrix), the offset, tiling and angles of texture slot %1 are applied to "
+			               "no UVs: the mesh has the UVs of the model file, which the export takes as they are")
 			           .arg(slot);
 	}
 	else
@@ -1855,8 +1872,12 @@ QString CAssimpBackend::meshSideReason(const CMaterialParams &params, const CPar
 			what = "The lightmap channel chooses the UVs of the mesh the lightmap reads";
 			break;
 		case P_bExportTextureMatrix:
-			if (m_NelSource)
+			if (placement)
 				what = "Whether the texture matrix is exported decided whether the placements were baked into the UVs of the mesh when the glTF was saved from its .max file";
+			else if (m_NelSource)
+				what = QString("Whether the texture matrix is exported decided whether the placements went into it when the glTF was saved from its .max file: "
+				               "this glTF has the layout %1 of the NeL data, whose UVs carry no placement")
+				           .arg(m_ConverterLayout);
 			break;
 		default:
 			break;

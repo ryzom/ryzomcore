@@ -840,6 +840,17 @@ TEST_F(CUTMtledDocInFile, ASyntheticFileOfTheMaxConverter)
 			EXPECT_FALSE(doc->canEditParam(m0, baked[i], &reason)) << i;
 			EXPECT_TRUE(reason.contains("part of the mesh stored in this glTF") && reason.contains("save it as glTF again")) << reason.toStdString();
 		}
+		// a file without nel_layout is of the first layout: its UVs carry the crop of a map, and no placement
+		QString carried;
+		EXPECT_FALSE(doc->canEditParam(m0, CParamKey(textureParam(0), TexFieldCropU), &carried));
+		EXPECT_TRUE(carried.contains("The crop of texture slot 1 is baked into the UVs of the mesh")) << carried.toStdString();
+		ASSERT_FALSE(doc->node(m0)->params().bExportTextureMatrix);
+		EXPECT_FALSE(doc->canEditParam(m0, CParamKey(textureParam(0), TexFieldUOffset), &carried));
+		EXPECT_TRUE(carried.contains("This glTF has the layout 1 of the NeL data, whose UVs carry the crop of a map alone")) << carried.toStdString();
+		EXPECT_TRUE(carried.contains("are applied nowhere")) << carried.toStdString();
+		EXPECT_FALSE(carried.contains("baked")) << carried.toStdString();
+		EXPECT_FALSE(doc->canEditParam(m0, CParamKey(P_bExportTextureMatrix), &carried));
+		EXPECT_TRUE(carried.contains("whose UVs carry no placement")) << carried.toStdString();
 		CParamTrack track;
 		track.Keys.push_back(CTrackKey(0, 0.f));
 		track.Keys.push_back(CTrackKey(4800, 1.f));
