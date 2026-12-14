@@ -293,6 +293,41 @@ TEST(CUTMaxShapeCompare, ALevelWhoseVertexIsAnUlpAwayIsFloatNoise)
 	EXPECT_TRUE(contains(output, "VERDICT FLOATEQ\n")) << output;
 }
 
+// A file whose shape cannot be read is a pair that differs, under a mask too, with a line that names the file and says what
+// the reader said (a copy of a shape of the same size, 32 bytes changed at its start)
+TEST(CUTMaxShapeCompare, AShapeThatCannotBeReadDiffers)
+{
+	NLUTPIPELINE::CScratchDir scratch("shape_compare_unreadable");
+	const std::string a = scratch.dir() + "a.shape", b = scratch.dir() + "b.shape";
+	NL3D::IShape *shape = multiLod(threeLevels());
+	save(shape, a);
+	delete shape;
+	std::vector<uint8> bytes;
+	{
+		NLMISC::CIFile in;
+		ASSERT_TRUE(in.open(a));
+		bytes.resize(in.getFileSize());
+		in.serialBuffer(&bytes[0], (uint)bytes.size());
+	}
+	ASSERT_GT(bytes.size(), 32u);
+	for (uint i = 0; i < 32; ++i)
+		bytes[i] ^= 0x5a;
+	{
+		NLMISC::COFile out;
+		ASSERT_TRUE(out.open(b));
+		out.serialBuffer(&bytes[0], (uint)bytes.size());
+	}
+	const SHAPECOMPARE::TMask masks[] = { SHAPECOMPARE::MaskNone, SHAPECOMPARE::MaskLightmap, SHAPECOMPARE::MaskMapExt };
+	for (SHAPECOMPARE::TMask mask : masks)
+	{
+		std::string output;
+		EXPECT_EQ(1, SHAPECOMPARE::compareShapeFiles(a, b, mask, output)) << output;
+		EXPECT_TRUE(contains(output, "  " + b + ": its shape cannot be read: ")) << output;
+		EXPECT_FALSE(contains(output, "  " + a + ": its shape cannot be read")) << output;
+		EXPECT_TRUE(contains(output, "VERDICT DIFF\n")) << output;
+	}
+}
+
 // A level that ends at another distance differs, and the line says which level, its distances and the range it is drawn
 // over
 TEST(CUTMaxShapeCompare, ALevelThatEndsAtAnotherDistanceDiffers)

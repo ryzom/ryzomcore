@@ -115,10 +115,14 @@ void compareShapes(NL3D::IShape *a, NL3D::IShape *b, TMask mask, CComparison &co
 /// The shape of a file, or nullptr when it cannot be read (the reason on stderr); the caller deletes it
 NL3D::IShape *loadShapeFile(const std::string &path);
 
+/// The shape of a file, or nullptr when it cannot be read, with the reason in error; the caller deletes it
+NL3D::IShape *loadShapeFile(const std::string &path, std::string &error);
+
 /** The compare mode of the tool: the bytes of the files, then the fields of their shapes. The output is the line
  *	IDENTICAL, or the line DIFF with the sizes, the lines of the fields that differ, the line of the MRM class when an
  *	MRM geometry differs (CComparison::ClassLine) and the line VERDICT FLOATEQ or VERDICT DIFF, the strict verdict.
- *	Returns 0 for identical bytes and for VERDICT FLOATEQ, 1 for VERDICT DIFF, 2 when a file cannot be opened.
+ *	A file whose shape cannot be read is VERDICT DIFF, with a line that names it and says what the reader said, under a
+ *	mask too. Returns 0 for identical bytes and for VERDICT FLOATEQ, 1 for VERDICT DIFF, 2 when a file cannot be opened.
  */
 int compareShapeFiles(const std::string &a, const std::string &b, TMask mask, std::string &output);
 

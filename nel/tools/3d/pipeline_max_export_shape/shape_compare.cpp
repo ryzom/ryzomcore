@@ -1982,21 +1982,36 @@ void compareShapes(NL3D::IShape *a, NL3D::IShape *b, TMask mask, CComparison &co
 	comparer.result(comparison);
 }
 
-NL3D::IShape *loadShapeFile(const std::string &path)
+NL3D::IShape *loadShapeFile(const std::string &path, std::string &error)
 {
 	try
 	{
 		NLMISC::CIFile f;
-		if (!f.open(path)) return nullptr;
+		if (!f.open(path))
+		{
+			error = "it cannot be opened";
+			return nullptr;
+		}
 		NL3D::CShapeStream ss;
 		ss.serial(f);
+		if (!ss.getShapePointer())
+			error = "it holds no shape";
 		return ss.getShapePointer();
 	}
 	catch (const NLMISC::Exception &e)
 	{
-		fprintf(stderr, "load %s: %s\n", path.c_str(), e.what());
+		error = e.what();
 		return nullptr;
 	}
+}
+
+NL3D::IShape *loadShapeFile(const std::string &path)
+{
+	std::string error;
+	NL3D::IShape *shape = loadShapeFile(path, error);
+	if (!shape)
+		fprintf(stderr, "load %s: %s\n", path.c_str(), error.c_str());
+	return shape;
 }
 
 int compareShapeFiles(const std::string &a, const std::string &b, TMask mask, std::string &output)
@@ -2030,8 +2045,16 @@ int compareShapeFiles(const std::string &a, const std::string &b, TMask mask, st
 	// Under lightmap mask the sizes ALWAYS differ (calc-lm adds textures + a UV set) — don't
 	// let the size-differs alone prevent the FLOATEQ verdict.
 	uint verdict = (da.size() == db.size() || mask != MaskNone) ? 0 : 2;
-	NL3D::IShape *sa = loadShapeFile(a);
-	NL3D::IShape *sb = loadShapeFile(b);
+	// A file whose shape cannot be read is compared by nothing: the pair differs, whatever the mask
+	std::string errorA, errorB;
+	NL3D::IShape *sa = loadShapeFile(a, errorA);
+	NL3D::IShape *sb = loadShapeFile(b, errorB);
+	if (!sa)
+		output += NLMISC::toString("  %s: its shape cannot be read: %s\n", a.c_str(), errorA.c_str());
+	if (!sb)
+		output += NLMISC::toString("  %s: its shape cannot be read: %s\n", b.c_str(), errorB.c_str());
+	if (!sa || !sb)
+		verdict = 2;
 	if (sa && sb)
 	{
 		CComparison comparison;
