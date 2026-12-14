@@ -57,6 +57,9 @@ CVariable<uint32>	ChatTranslationMaxTargetLangs("ios", "ChatTranslationMaxTarget
 
 // defined in server_share/chat_translation_provider.cpp
 extern CVariable<std::string> ChatTranslationProvider;
+extern CVariable<std::string> ChatTranslationBaseUrl;
+extern CVariable<std::string> ChatTranslationModel;
+extern CVariable<std::string> ChatTranslationKeepFile;
 
 namespace /* anonymous */ {
 
@@ -186,6 +189,13 @@ std::map<CCacheKey, std::pair<CCacheEntry, std::list<CCacheKey>::iterator>> _Cac
 uint32 _ConsecutiveFailures = 0;
 uint64 _BreakerOpenUntilMs = 0;
 
+// provider configuration snapshot for the runtime swap (main thread, see update())
+std::string _ProviderKindSnapshot;
+std::string _ProviderBaseUrlSnapshot;
+std::string _ProviderModelSnapshot;
+std::string _ProviderKeepFileSnapshot;
+bool _ProviderResetPending = false; // set at swap, consumed by the worker (cache + breaker are worker state)
+
 void countReasonLocked(CTranslationResult::TReason reason)
 {
 	switch (reason)
@@ -302,6 +312,23 @@ CTranslationResult processJob(const CTranslationJob &job, uint64 enqueueMs)
 		result.Error = "line is markup only";
 		result.ElapsedMs = nowMs() - startMs;
 		return result;
+	}
+
+	// a provider swap since the last job: drop cache and breaker state from the old provider
+	{
+		bool resetPending = false;
+		{
+			CAutoMutex<CMutex> lock(_Mutex);
+			resetPending = _ProviderResetPending;
+			_ProviderResetPending = false;
+		}
+		if (resetPending)
+		{
+			_Cache.clear();
+			_CacheOrder.clear();
+			_ConsecutiveFailures = 0;
+			_BreakerOpenUntilMs = 0;
+		}
 	}
 
 	const CCacheKey cacheKey = std::make_pair(target, masked);
@@ -503,6 +530,42 @@ void workerLoop()
 			_Results.push_back(result);
 		}
 	}
+}
+
+// Runtime provider swap (called from update() on the main thread when a provider cvar changed):
+// build and init the new one first; on any failure the current provider stays active.
+void swapProvider(const std::string &kind)
+{
+	TRANSLATION::IProvider *newProvider = TRANSLATION::createProvider(kind);
+	if (newProvider == 0)
+	{
+		nlwarning("ChatTranslator: unknown provider kind '%s', keeping current provider '%s'", kind.c_str(), _Provider != 0 ? _Provider->name() : "none");
+		return;
+	}
+	std::string error;
+	if (!newProvider->init(error))
+	{
+		nlwarning("ChatTranslator: provider '%s' init failed: %s (keeping current provider)", kind.c_str(), error.c_str());
+		delete newProvider;
+		return;
+	}
+
+	TRANSLATION::IProvider *oldProvider = 0;
+	{
+		CAutoMutex<CMutex> lock(_ProviderMutex); // the worker reads _Provider only under this mutex
+		oldProvider = _Provider;
+		_Provider = newProvider;
+	}
+	if (oldProvider != 0)
+	{
+		oldProvider->release();
+		delete oldProvider;
+	}
+	{
+		CAutoMutex<CMutex> lock(_Mutex);
+		_ProviderResetPending = true; // cache + breaker are worker state: the worker resets them
+	}
+	nlinfo("ChatTranslator: provider switched to '%s'", newProvider->name());
 }
 
 class CWorkerRunnable : public IRunnable
@@ -735,6 +798,10 @@ bool CChatTranslator::init()
 		return false;
 	}
 	_WorkerThread->start();
+	_ProviderKindSnapshot = ChatTranslationProvider.get();
+	_ProviderBaseUrlSnapshot = ChatTranslationBaseUrl.get();
+	_ProviderModelSnapshot = ChatTranslationModel.get();
+	_ProviderKeepFileSnapshot = ChatTranslationKeepFile.get();
 	_Initialised = true;
 	return true;
 }
@@ -778,6 +845,24 @@ void CChatTranslator::release()
 
 void CChatTranslator::update()
 {
+	// runtime provider swap: poll the provider cvars (a changed base URL/model/keep file snapshots
+	// into the provider at init, so it needs the same swap as a changed kind)
+	if (_Initialised && !_ProviderFromTest)
+	{
+		const std::string kind = ChatTranslationProvider.get();
+		const std::string baseUrl = ChatTranslationBaseUrl.get();
+		const std::string model = ChatTranslationModel.get();
+		const std::string keepFile = ChatTranslationKeepFile.get();
+		if (kind != _ProviderKindSnapshot || baseUrl != _ProviderBaseUrlSnapshot || model != _ProviderModelSnapshot || keepFile != _ProviderKeepFileSnapshot)
+		{
+			_ProviderKindSnapshot = kind;
+			_ProviderBaseUrlSnapshot = baseUrl;
+			_ProviderModelSnapshot = model;
+			_ProviderKeepFileSnapshot = keepFile;
+			swapProvider(kind);
+		}
+	}
+
 	std::vector<CTranslationResult> drained;
 	{
 		CAutoMutex<CMutex> lock(_Mutex);

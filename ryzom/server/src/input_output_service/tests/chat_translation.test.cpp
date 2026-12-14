@@ -42,6 +42,7 @@ extern NLMISC::CVariable<std::string> ChatTranslationExtraHeader;
 extern NLMISC::CVariable<std::string> ChatTranslationKeepFile;
 extern NLMISC::CVariable<uint32> ChatTranslationTimeoutMs;
 
+extern NLMISC::CVariable<std::string> ChatTranslationProvider;
 extern NLMISC::CVariable<bool> EnableChatTranslation;
 extern NLMISC::CVariable<uint32> ChatTranslationQueueSize;
 extern NLMISC::CVariable<uint32> ChatTranslationMaxQueueAgeMs;
@@ -711,6 +712,71 @@ TEST(ChatTranslator, LostPlaceholderIsUnparsed)
 	EXPECT_EQ(g_Results[0].Reason, CTranslationResult::Unparsed);
 	CChatTranslator::release();
 	delete provider;
+}
+
+TEST(ChatTranslator, RuntimeProviderSwap)
+{
+	// real init path (no test provider): the cvar change alone must swap the provider
+	g_Results.clear();
+	EnableChatTranslation.set(true);
+	ChatTranslationQueueSize.set(64);
+	ChatTranslationMaxQueueAgeMs.set(20000);
+	ChatTranslationCacheSize.set(1024);
+	ChatTranslationMinLength.set(2);
+	ChatTranslationMaxJobsPerSender.set(8);
+	ChatTranslationMaxErrors.set(5);
+	ChatTranslationCooldownSec.set(30);
+	ChatTranslationApiKey.set("");
+	ChatTranslationExtraHeader.set("");
+	ChatTranslationKeepFile.set("");
+	ChatTranslationBaseUrl.set("");
+	ChatTranslationModel.set("");
+	ChatTranslationProvider.set("none");
+	CChatTranslator::setResultCallback(&collectResult);
+	ASSERT_TRUE(CChatTranslator::init());
+
+	const auto waitFor = [](uint32 count) {
+		for (int i = 0; i < 500; ++i)
+		{
+			CChatTranslator::update();
+			if (g_Results.size() >= count)
+				return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+		return false;
+	};
+
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "first line here", "en")));
+	ASSERT_TRUE(waitFor(1));
+	EXPECT_EQ(g_Results[0].Reason, CTranslationResult::Disabled);
+
+	// point the cvar at a dead local endpoint and let update() perform the swap
+	ChatTranslationBaseUrl.set("http://127.0.0.1:9");
+	ChatTranslationModel.set("x");
+	ChatTranslationProvider.set("openai");
+	CChatTranslator::update();
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "second line here", "en")));
+	ASSERT_TRUE(waitFor(2));
+	EXPECT_EQ(g_Results[1].Status, CTranslationResult::Failed); // connection refused, not Disabled anymore
+
+	// an unknown kind is refused: the openai provider stays
+	ChatTranslationProvider.set("bogus");
+	CChatTranslator::update();
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "third line here", "en")));
+	ASSERT_TRUE(waitFor(3));
+	EXPECT_EQ(g_Results[2].Status, CTranslationResult::Failed);
+
+	// and none stops translation again without a restart
+	ChatTranslationProvider.set("none");
+	CChatTranslator::update();
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "fourth line here", "en")));
+	ASSERT_TRUE(waitFor(4));
+	EXPECT_EQ(g_Results[3].Reason, CTranslationResult::Disabled);
+
+	CChatTranslator::release();
+	ChatTranslationProvider.set("none");
+	ChatTranslationBaseUrl.set("");
+	ChatTranslationModel.set("");
 }
 
 TEST(ChatTranslator, MarkupInAnswerIsUnparsed)
