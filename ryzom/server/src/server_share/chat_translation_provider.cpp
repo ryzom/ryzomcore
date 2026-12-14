@@ -578,6 +578,11 @@ IProvider *createProvider(const std::string &kind)
 	return 0;
 }
 
+bool isSupportedLanguageCode(const std::string &code)
+{
+	return isSupportedTargetLang(code);
+}
+
 bool parseTranslationContent(const std::string &content, CResult &result)
 {
 	result.Status = CResult::Failed;

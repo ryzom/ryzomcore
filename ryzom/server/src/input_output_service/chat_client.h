@@ -24,16 +24,41 @@
 // game share
 #include "game_share/chat_group.h"
 #include "game_share/base_types.h"
+#include "game_share/chat_translation.h"
 #include "game_share/dyn_chat.h"
 
 // std
+#include <algorithm>
+#include <string>
 #include <vector>
 #include <set>
 
 
 typedef uint8 TFilter;
 
- 
+
+/// Validated per-player chat-translation settings (see CChatClient). Memory-only for the session,
+/// exactly like the ignore list; CChatTranslationSettingsMsg is the untrusted wire form of this.
+struct CChatTranslationSettingsState
+{
+	bool						Enabled;
+	std::string					TargetLanguage; // whitelist code
+	std::vector<std::string>	OptOut;			// whitelist codes, at most 6, no duplicates
+
+	CChatTranslationSettingsState()
+		: Enabled(false)
+		, TargetLanguage("en")
+	{
+	}
+};
+
+/// Validates an untrusted settings message before anything is stored: an empty target keeps
+/// currentTarget, a target outside the whitelist becomes "en", more than 6 opt-out codes or one
+/// longer than 3 characters refuses the whole message, non-ASCII and unsupported opt-out codes
+/// are dropped, duplicates are dropped. Returns false with a plain error on refusal.
+bool validateChatTranslationSettings(const CChatTranslationSettingsMsg &msg, const std::string &currentTarget, CChatTranslationSettingsState &out, std::string &error);
+
+
 /**
  * CChatClient
  * \author Stephane Coutelas
@@ -95,6 +120,22 @@ public :
 	 */
 	bool isInIgnoreList( const NLMISC::CEntityId &id );
 	bool isInIgnoreList( const TDataSetRow &id );
+
+	/**
+	 * Seed the translation settings from the login language (target falls back to "en", off, empty opt-out)
+	 */
+	void initChatTranslationSettings(const std::string &loginLanguage);
+
+	/// Replace the translation settings with an already validated state
+	void setChatTranslationSettings(const CChatTranslationSettingsState &state);
+
+	bool chatTranslationEnabled() const { return _TranslationEnabled; }
+	const std::string &chatTranslationTargetLanguage() const { return _TranslationTargetLanguage; }
+	const std::vector<std::string> &chatTranslationOptOut() const { return _TranslationOptOut; }
+	bool chatTranslationOptOutContains(const std::string &code) const
+	{
+		return std::find(_TranslationOptOut.begin(), _TranslationOptOut.end(), code) != _TranslationOptOut.end();
+	}
 
 	/**
 	 * Add or remove a string filter
@@ -244,6 +285,11 @@ private :
 
 	/// string filters
 	std::set<TFilter>	_Filters;
+
+	/// chat translation settings for the session (memory-only, like the ignore list)
+	bool						_TranslationEnabled;
+	std::string					_TranslationTargetLanguage;
+	std::vector<std::string>	_TranslationOptOut;
 
 	/// current chat mode
 	CChatGroup::TGroupType _ChatMode;

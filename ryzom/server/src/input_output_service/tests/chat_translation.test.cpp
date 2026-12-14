@@ -30,6 +30,7 @@
 
 #include "server_share/chat_translation_provider.h"
 #include "chat_translator.h"
+#include "chat_client.h"
 #include "game_share/chat_translation.h"
 
 using namespace TRANSLATION;
@@ -384,6 +385,54 @@ TEST(ChatTranslationHash, FrozenValues)
 	unicode.fromUtf8("Bonjour le monde");
 	EXPECT_EQ(chatTextHash(unicode), 14538794171787802450ULL);
 	EXPECT_EQ(chatTextHash(unicode), chatTextHash(std::string("Bonjour le monde")));
+}
+
+//-----------------------------------------------
+//	Settings validation (untrusted client input)
+//-----------------------------------------------
+
+TEST(ChatTranslationSettings, ValidMessageIsNormalised)
+{
+	CChatTranslationSettingsMsg msg;
+	msg.Enabled = true;
+	msg.TargetLanguage = "FR";
+	msg.OptOut = { "EN", "en", "xx", "d\xc3\xa9", "" }; // dup, unsupported, non-ASCII, empty are dropped
+
+	CChatTranslationSettingsState out;
+	std::string error;
+	ASSERT_TRUE(validateChatTranslationSettings(msg, "de", out, error)) << error;
+	EXPECT_TRUE(out.Enabled);
+	EXPECT_EQ(out.TargetLanguage, "fr");
+	ASSERT_EQ(out.OptOut.size(), 1u);
+	EXPECT_EQ(out.OptOut[0], "en");
+}
+
+TEST(ChatTranslationSettings, EmptyTargetKeepsCurrentBadTargetBecomesEn)
+{
+	CChatTranslationSettingsMsg msg;
+	CChatTranslationSettingsState out;
+	std::string error;
+
+	msg.TargetLanguage = "";
+	ASSERT_TRUE(validateChatTranslationSettings(msg, "de", out, error));
+	EXPECT_EQ(out.TargetLanguage, "de");
+
+	msg.TargetLanguage = "xx";
+	ASSERT_TRUE(validateChatTranslationSettings(msg, "de", out, error));
+	EXPECT_EQ(out.TargetLanguage, "en");
+}
+
+TEST(ChatTranslationSettings, TooManyOrTooLongOptOutRefuses)
+{
+	CChatTranslationSettingsMsg msg;
+	CChatTranslationSettingsState out;
+	std::string error;
+
+	msg.OptOut = { "de", "en", "fr", "es", "ru", "ja", "de" };
+	EXPECT_FALSE(validateChatTranslationSettings(msg, "en", out, error));
+
+	msg.OptOut = { "english" };
+	EXPECT_FALSE(validateChatTranslationSettings(msg, "en", out, error));
 }
 
 //-----------------------------------------------

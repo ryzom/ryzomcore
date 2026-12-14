@@ -62,7 +62,7 @@ public:
 	{
 	}
 
-	void serial(NLMISC::CBitMemStream &f);
+	void serial(NLMISC::IStream &f);
 };
 
 /**
@@ -86,7 +86,7 @@ public:
 	{
 	}
 
-	void serial(NLMISC::CBitMemStream &f);
+	void serial(NLMISC::IStream &f);
 };
 
 #endif // RY_CHAT_TRANSLATION_H

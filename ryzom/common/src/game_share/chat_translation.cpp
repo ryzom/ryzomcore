@@ -46,7 +46,7 @@ uint64 chatTextHash(const ucstring &text)
 //	CChatTranslationMsg
 //-----------------------------------------------
 
-void CChatTranslationMsg::serial(NLMISC::CBitMemStream &f)
+void CChatTranslationMsg::serial(NLMISC::IStream &f)
 {
 	f.serial(CompressedIndex);
 	f.serial(ChatMode);
@@ -62,7 +62,7 @@ void CChatTranslationMsg::serial(NLMISC::CBitMemStream &f)
 //	CChatTranslationSettingsMsg
 //-----------------------------------------------
 
-void CChatTranslationSettingsMsg::serial(NLMISC::CBitMemStream &f)
+void CChatTranslationSettingsMsg::serial(NLMISC::IStream &f)
 {
 	f.serial(Enabled);
 	f.serial(TargetLanguage);

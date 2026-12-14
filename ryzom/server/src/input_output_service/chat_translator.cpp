@@ -18,6 +18,7 @@
 #include "stdpch.h"
 
 #include "chat_translator.h"
+#include "chat_client.h"
 
 #include "nel/misc/thread.h"
 #include "nel/misc/ucstring.h"
@@ -84,8 +85,7 @@ std::string toLowerAscii(const std::string &text)
 
 bool isSupportedTargetLang(const std::string &targetLang)
 {
-	const std::string code = toLowerAscii(trimText(targetLang));
-	return code == "de" || code == "en" || code == "fr" || code == "es" || code == "ru" || code == "ja";
+	return TRANSLATION::isSupportedLanguageCode(targetLang);
 }
 
 std::string normaliseTargetLang(const std::string &targetLang)
@@ -849,6 +849,58 @@ CChatTranslatorStats CChatTranslator::getStats()
 {
 	CAutoMutex<CMutex> lock(_Mutex);
 	return _Stats;
+}
+
+//-----------------------------------------------
+//	Settings validation (untrusted client input, see chat_client.h)
+//-----------------------------------------------
+
+bool validateChatTranslationSettings(const CChatTranslationSettingsMsg &msg, const std::string &currentTarget, CChatTranslationSettingsState &out, std::string &error)
+{
+	error.clear();
+	out.Enabled = msg.Enabled;
+
+	// local copies of the anonymous helpers above: the unqualified names would be ambiguous with NLMISC's
+	const std::string targetIn = trimText(msg.TargetLanguage);
+	std::string target = targetIn;
+	for (std::string::iterator it = target.begin(); it != target.end(); ++it)
+		*it = (char)std::tolower((unsigned char)*it);
+	if (target.empty())
+	{
+		target = trimText(currentTarget);
+		for (std::string::iterator it = target.begin(); it != target.end(); ++it)
+			*it = (char)std::tolower((unsigned char)*it);
+	}
+	out.TargetLanguage = TRANSLATION::isSupportedLanguageCode(target) ? target : "en";
+
+	if (msg.OptOut.size() > 6)
+	{
+		error = "too many opt-out languages";
+		return false;
+	}
+	out.OptOut.clear();
+	for (std::vector<std::string>::size_type i = 0; i < msg.OptOut.size(); ++i)
+	{
+		std::string code = trimText(msg.OptOut[i]);
+		for (std::string::iterator it = code.begin(); it != code.end(); ++it)
+			*it = (char)std::tolower((unsigned char)*it);
+		if (code.size() > 3)
+		{
+			error = "opt-out language code too long";
+			return false;
+		}
+		bool ascii = true;
+		for (std::string::size_type j = 0; j < code.size(); ++j)
+		{
+			if ((unsigned char)code[j] >= 128)
+				ascii = false;
+		}
+		if (code.empty() || !ascii || !TRANSLATION::isSupportedLanguageCode(code))
+			continue;
+		if (std::find(out.OptOut.begin(), out.OptOut.end(), code) == out.OptOut.end())
+			out.OptOut.push_back(code);
+	}
+	return true;
 }
 
 /* End of chat_translator.cpp */

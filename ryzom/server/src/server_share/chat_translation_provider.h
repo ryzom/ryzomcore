@@ -183,6 +183,9 @@ private:
 /// kind: "none" | "openai". Unknown kind returns 0 and the caller keeps its current provider.
 IProvider *createProvider(const std::string &kind);
 
+/// True when code (trimmed, case-insensitive) is one of the supported chat languages: de en fr es ru ja.
+bool isSupportedLanguageCode(const std::string &code);
+
 /// Parses the two-line model answer ("DE\n<translation>" / "UNKNOWN\n...") into result:
 /// Ok with SourceLanguage/Text, or Skipped with Undetected/Unparsed/Empty. Anything that is not
 /// exactly a code line first is Unparsed; the text is never repaired, quoted or guessed at.

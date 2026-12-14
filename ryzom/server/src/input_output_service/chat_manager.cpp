@@ -1788,6 +1788,46 @@ void CChatManager::sendChat2Ex( CChatGroup::TGroupType senderChatMode, const TDa
 
 
 //-----------------------------------------------
+//	sendChatTranslation
+//
+//-----------------------------------------------
+void CChatManager::sendChatTranslation( const TDataSetRow &receiver, const CChatTranslationMsg &translation )
+{
+	CCharacterInfos * receiverInfos = IOS->getCharInfos( TheDataset.getEntityId(receiver) );
+	if( receiverInfos == NULL )
+	{
+		nlwarning("<CChatManager::sendChatTranslation> The character %s:%x is unknown, no translation sent",
+			TheDataset.getEntityId(receiver).toString().c_str(),
+			receiver.getIndex());
+		return;
+	}
+
+	TClientInfoCont::iterator itCl = _Clients.find( receiver );
+	if( itCl == _Clients.end() )
+	{
+		nlwarning("<CChatManager::sendChatTranslation> client %s:%x is unknown",
+			TheDataset.getEntityId(receiver).toString().c_str(),
+			receiver.getIndex());
+		return;
+	}
+	if( itCl->second->getId().getType() != RYZOMID::player )
+		return;
+
+	CMessage msgout( "IMPULS_CH_ID" );
+	CEntityId destId = receiverInfos->EntityId;
+	uint8 channel = 1;
+	msgout.serial( destId );
+	msgout.serial( channel );
+	CBitMemStream bms;
+	GenericXmlMsgHeaderMngr.pushNameToStream( "STRING:CHAT_TRANSLATION", bms );
+	CChatTranslationMsg msg = translation;
+	bms.serial( msg );
+	msgout.serialBufferWithSize((uint8*)bms.buffer(), bms.length());
+	CUnifiedNetwork::getInstance()->send(TServiceId(receiverInfos->EntityId.getDynamicId()), msgout);
+}//	sendChatTranslation
+
+
+//-----------------------------------------------
 //	sendChatCustomEmote
 //
 //-----------------------------------------------

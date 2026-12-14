@@ -27,6 +27,7 @@
 #include "game_share/ryzom_mirror_properties.h"
 
 #include "input_output_service.h"
+#include "chat_translator.h"
 #include "server_share/client_refusal.h"
 #include "server_share/client_text.h"
 /*#include "game_share/tick_event_handler.h"
@@ -48,6 +49,7 @@ using namespace NLNET;
 extern CGenericXmlMsgHeaderManager GenericXmlMsgHeaderMngr;
 
 extern CVariable<bool>	VerboseChatManagement;
+extern CVariable<bool>	EnableChatTranslation;
 
 
 //-----------------------------------------------
@@ -353,6 +355,71 @@ void cbImpulsionFilter( CMessage& msgin, const string &serviceName, TServiceId s
 		nlwarning("<impulsionFilter>The character %s doesn't have infos",sender.toString().c_str());
 	}
 } // impulsionFilter //
+
+
+//-----------------------------------------------
+//	cbImpulsionTranslationSettings :
+//
+//-----------------------------------------------
+void cbImpulsionTranslationSettings( CMessage& msgin, const string &serviceName, TServiceId serviceId )
+{
+	CEntityId sender;
+	msgin.serial(sender);
+
+	CChatTranslationSettingsMsg settings;
+	try
+	{
+		msgin.serial( settings );
+	}
+	catch(const Exception &e)
+	{
+		nlwarning("<cbImpulsionTranslationSettings> %s",e.what());
+		return;
+	}
+
+	if( !EnableChatTranslation.get() )
+	{
+		nlwarning("<cbImpulsionTranslationSettings> settings from %s dropped, chat translation is off", sender.toString().c_str());
+		return;
+	}
+
+	CCharacterInfos * charInfos = IOS->getCharInfos( sender );
+	if( charInfos == NULL )
+	{
+		nlwarning("<cbImpulsionTranslationSettings>The character %s doesn't have infos",sender.toString().c_str());
+		return;
+	}
+
+	const TDataSetRow receiver = TheDataset.getDataSetRow(sender);
+	CChatClient &client = IOS->getChatManager().getClient(receiver);
+
+	CChatTranslationSettingsState state;
+	string error;
+	if( !validateChatTranslationSettings( settings, client.chatTranslationTargetLanguage(), state, error ) )
+	{
+		nlwarning("<cbImpulsionTranslationSettings> settings from %s refused: %s", sender.toString().c_str(), error.c_str());
+		uint32 phraseId = STRING_MANAGER::sendStringToClient( receiver, "CHAT_TRANSLATION_REFUSED", TVectorParamCheck(), &IosLocalSender );
+		IOS->getChatManager().sendChat2Ex( CChatGroup::system, receiver, phraseId );
+		return;
+	}
+
+	client.setChatTranslationSettings( state );
+
+	// answer with the stored state as one system line, like the /who answer
+	SM_STATIC_PARAMS_3( params, STRING_MANAGER::literal, STRING_MANAGER::literal, STRING_MANAGER::literal );
+	params[0] = STRING_MANAGER::TParam( STRING_MANAGER::literal, ucstring( state.Enabled ? "on" : "off" ) );
+	params[1] = STRING_MANAGER::TParam( STRING_MANAGER::literal, ucstring::makeFromUtf8( state.TargetLanguage ) );
+	std::string optOut;
+	for (std::vector<std::string>::size_type i = 0; i < state.OptOut.size(); ++i)
+	{
+		if (!optOut.empty())
+			optOut += " ";
+		optOut += state.OptOut[i];
+	}
+	params[2] = STRING_MANAGER::TParam( STRING_MANAGER::literal, ucstring::makeFromUtf8( optOut.empty() ? std::string("none") : optOut ) );
+	uint32 phraseId = STRING_MANAGER::sendStringToClient( receiver, "CHAT_TRANSLATION_STATUS", params, &IosLocalSender );
+	IOS->getChatManager().sendChat2Ex( CChatGroup::system, receiver, phraseId );
+} // cbImpulsionTranslationSettings //
 
 
 static const char* DebugChatModeName[] =
@@ -698,6 +765,7 @@ static void cbCharacterNameAndLang(CMessage& msgin, const string &serviceName, T
 		ci->Language = SM->checkLanguageCode(language);
 		ci->HavePrivilege = havePrivilege;
 		IOS->getChatManager().getClient(chId).setIgnoreList(ignoreList);
+		IOS->getChatManager().getClient(chId).initChatTranslationSettings(language);
 	}
 
 } // cbCharacterNameAndLang //
@@ -2062,6 +2130,7 @@ TUnifiedCallbackItem CbIOSArray[]=
 	{ "CLIENT:STRING:FILTER", cbImpulsionFilter },
 	{ "CLIENT:STRING:CHAT_MODE", cbImpulsionChatMode },
 	{ "CLIENT:STRING:AFK_TXT", cbImpulsionAfkTxt },
+	{ "CLIENT:STRING:CHAT_TRANSLATION_SETTINGS", cbImpulsionTranslationSettings },
 //	{ "STRING_RQ_ID", cbImpulsionStringRqId },
 	{ "STRING_RQ_UID", cbImpulsionStringRqUid },
 
