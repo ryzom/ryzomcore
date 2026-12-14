@@ -142,9 +142,16 @@ bool rebuildWaterShape(const NL3D::CWaterShape &built, const CMaterialParams &pa
 	}
 	NLMISC::CSmartPtr<NL3D::ITexture> envUnder = holdsTexMap(params.Slots[s_EnvUnder]) ? blendedTexture(params, s_EnvUnder, s_EnvUnderBlend, resolver)
 	                                                                                   : nullptr;
-	NLMISC::CSmartPtr<NL3D::ITexture> colour = (params.Slots[s_Colour].Enabled && holdsTexMap(params.Slots[s_Colour]))
-	    ? slotTexture(params.Slots[s_Colour], resolver)
-	    : nullptr;
+	// the color map: the map of its slot, whether the switch of the slot is on or off; the switch makes the export refuse a
+	// map that is not a bitmap
+	const CTextureSlot &colourSlot = params.Slots[s_Colour];
+	if (colourSlot.Enabled && holdsTexMap(colourSlot) && colourSlot.Kind != TexMapBitmap && colourSlot.Kind != TexMapMultiBitmap)
+	{
+		error = "Texture slot 7 of a water material is switched on and holds a map that is not a bitmap or multi bitmap: the export makes no water "
+		        "shape with it. Put a bitmap in the slot, or switch the slot off.";
+		return false;
+	}
+	NLMISC::CSmartPtr<NL3D::ITexture> colour = holdsTexMap(colourSlot) ? slotTexture(colourSlot, resolver) : nullptr;
 
 	// the outline, the placement and the distance as built
 	NLMISC::CSmartPtr<NL3D::IShape> copy = cloneShape(built);

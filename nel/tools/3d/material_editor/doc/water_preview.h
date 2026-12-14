@@ -54,10 +54,11 @@ namespace NLMTLDOC {
 /**
  * The water shape of built with what params give: the environment maps above and under the water
  * (texture slots 1 and 3, each blended with slot 2 and 4 when those hold a texmap), the bump and the
- * displacement maps (slots 5 and 6) with their scales and speeds, the colour map (slot 7, when it is
- * enabled), the wave height factor and the pool. The files are named by the resolver. False, with
- * the reason, when the parameters give no water shape, as the water build skips it (slots 1, 5 and 6
- * must be enabled and hold a bitmap or a multi bitmap).
+ * displacement maps (slots 5 and 6) with their scales and speeds, the colour map (slot 7, when it
+ * holds a texmap, whether the slot is enabled or not), the wave height factor and the pool. The files
+ * are named by the resolver. False, with the reason, when the parameters give no water shape, as the
+ * water build skips it (slots 1, 5 and 6 must be enabled and hold a bitmap or a multi bitmap, and
+ * slot 7, when it is enabled and holds a texmap, a bitmap or a multi bitmap).
  */
 bool rebuildWaterShape(const NL3D::CWaterShape &built, const NLMTL::CMaterialParams &params, const NLMTL::ITextureResolver &resolver,
     NLMISC::CSmartPtr<NL3D::IShape> &out, std::string &error);

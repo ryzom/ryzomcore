@@ -102,6 +102,7 @@
 #include "../3d/pipeline_max/builtin/scene_impl.h"
 #include "../3d/pipeline_max/builtin/reference_maker.h"
 #include "../3d/pipeline_max/builtin/geom_object.h"
+#include "../3d/pipeline_max/builtin/nel_mtl.h"
 #include "../3d/pipeline_max/builtin/nel_objects.h"
 #include "../3d/pipeline_max/builtin/param_block_2.h"
 #include "../3d/pipeline_max/builtin/storage/geom_buffers.h"
@@ -929,6 +930,130 @@ TEST_F(CUTMaxShapeCorpus, TheColorMapOfAWaterTakesEachCornerToItsCoordinates)
 		}
 	}
 	freeScene(lm);
+}
+
+namespace {
+
+/// Gives a build the parameters of the NeL Materials as the file has them, with the switch and the kind of map of the
+/// texture slot 7 given for those whose slot 7 holds a map
+class CColorMapSlotHeld : public MATBUILD::IMaterialParamsSource
+{
+public:
+	bool Enabled = false;
+	NLMTL::TTexMapKind Kind = NLMTL::TexMapBitmap;
+	const NLMTL::CMaterialParams *materialParams(CSceneClass *mtl) const override
+	{
+		std::map<CSceneClass *, NLMTL::CMaterialParams>::iterator it = m_Held.find(mtl);
+		if (it == m_Held.end())
+		{
+			NLMTL::CMaterialParams params;
+			std::vector<std::string> said;
+			if (!MATBUILD::extractNelMaterial(mtl, params, said))
+				return nullptr;
+			if (params.Slots[6].Kind != NLMTL::TexMapNone)
+			{
+				params.Slots[6].Enabled = Enabled;
+				params.Slots[6].Kind = Kind;
+			}
+			it = m_Held.insert(std::make_pair(mtl, params)).first;
+		}
+		return &it->second;
+	}
+
+private:
+	mutable std::map<CSceneClass *, NLMTL::CMaterialParams> m_Held;
+};
+
+} // namespace
+
+// The color map of a water comes from the map its texture slot 7 holds, whether the switch of the slot is on or off, as the
+// reference exporter plugin builds it; the switch only makes it check that the map is a bitmap (a NeL multi bitmap is
+// one): a map of another kind in a slot switched on gives no shape, and in a slot switched off no color map. The three
+// waters of the oasis of a ligo brick: with the slot switched off, in their materials in the scene as loaded or in the
+// parameters a caller holds, they have the color map and the matrix they have with it on; with a map that is not a bitmap
+// they have no shape (switched on, with a SKIP line) or no color map (switched off)
+TEST_F(CUTMaxShapeCorpus, TheColorMapOfAWaterIsBuiltWithTheSwitchOfItsSlotOff)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	const char *const waters[3] = { "fy_oasis_w", "fy_oasis_w1", "fy_oasis_w2" };
+	// pass 0: as in the file, 1: switched off in the scene, 2: switched off in held parameters, 3 and 4: held, a map that is
+	// not a bitmap switched on, then off
+	std::map<std::string, std::string> files[5];
+	std::map<std::string, std::vector<float>> matrices[5];
+	for (uint pass = 0; pass < 5; ++pass)
+	{
+		SCOPED_TRACE(pass);
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + "landscape/ligo/desert/max/zonematerial-converted-154_dz.max", lm));
+		CColorMapSlotHeld held;
+		held.Enabled = pass == 3;
+		held.Kind = pass >= 3 ? NLMTL::TexMapUnsupported : NLMTL::TexMapBitmap;
+		MAXSHAPE::SSceneBuildOptions options;
+		if (pass >= 2)
+			options.MaterialParams = &held;
+		if (pass == 1)
+		{
+			uint switched = 0;
+			for (CStorageContainer::TStorageObjectConstIt it = lm.Scene->container()->chunks().begin(); it != lm.Scene->container()->chunks().end(); ++it)
+			{
+				CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
+				if (!node || std::find(waters, waters + 3, NLMISC::toLowerAscii(SCENELIB::nodeName(*node))) == waters + 3)
+					continue;
+				CNelMaterial *material = dynamic_cast<CNelMaterial *>(SCENELIB::materialOf(*node));
+				ASSERT_TRUE(material != nullptr);
+				CParamBlock2 *textures = material->positionalBlock((uint)NLMTL::BlockTextures);
+				ASSERT_TRUE(textures != nullptr);
+				ASSERT_TRUE(textures->setBool(MATBUILD::nelParamIdFor(material, NLMTL::enableSlotParam(6)), false));
+				NLMTL::CMaterialParams params;
+				ASSERT_TRUE(MATBUILD::nelMaterialParamsAt0(material, params));
+				EXPECT_FALSE(params.Slots[6].Enabled);
+				EXPECT_EQ(NLMTL::TexMapBitmap, params.Slots[6].Kind);
+				++switched;
+			}
+			ASSERT_EQ(3u, switched);
+		}
+		MAXSHAPE::SSceneShapes shapes;
+		testing::internal::CaptureStderr();
+		MAXSHAPE::buildSceneShapes(lm, options, shapes);
+		const std::string err = testing::internal::GetCapturedStderr();
+		for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+		{
+			const std::string name = NLMISC::toLowerAscii(shapes.Shapes[i].NodeName);
+			if (std::find(waters, waters + 3, name) == waters + 3)
+				continue;
+			NL3D::CWaterShape *water = dynamic_cast<NL3D::CWaterShape *>((NL3D::IShape *)shapes.Shapes[i].Shape);
+			ASSERT_TRUE(water != nullptr) << name;
+			if (pass == 4)
+			{
+				EXPECT_TRUE(water->getColorMap() == nullptr) << name;
+				files[pass][name] = "";
+				continue;
+			}
+			NL3D::CTextureFile *map = dynamic_cast<NL3D::CTextureFile *>(water->getColorMap());
+			ASSERT_TRUE(map != nullptr) << name << ": no color map";
+			files[pass][name] = map->getFileName();
+			NLMISC::CVector2f mat[3];
+			water->getColorMapMat(mat[0], mat[1], mat[2]);
+			matrices[pass][name] = { mat[0].x, mat[0].y, mat[1].x, mat[1].y, mat[2].x, mat[2].y };
+		}
+		if (pass == 3)
+		{
+			for (const char *water : waters)
+				EXPECT_NE(std::string::npos, NLMISC::toLowerAscii(err).find(std::string("skip water '") + water + "'")) << err;
+			EXPECT_NE(std::string::npos, err.find(": its color map (texture slot 7) is switched on and is not a bitmap, and the reference export writes no shape "
+			                                      "then. Put a bitmap in the slot, or switch the slot off\n"))
+			    << err;
+		}
+		freeScene(lm);
+	}
+	EXPECT_EQ(3u, files[0].size());
+	for (uint pass = 1; pass < 3; ++pass)
+	{
+		EXPECT_EQ(files[0], files[pass]) << pass;
+		EXPECT_EQ(matrices[0], matrices[pass]) << pass;
+	}
+	EXPECT_TRUE(files[3].empty());
+	EXPECT_EQ(3u, files[4].size());
 }
 
 TEST_F(CUTMaxShapeCorpus, AllGeometryNodes)

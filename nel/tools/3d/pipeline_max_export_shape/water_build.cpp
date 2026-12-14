@@ -302,6 +302,19 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 		        nodeName.c_str());
 		return nullptr;
 	}
+	// The color map (texture slot 7), as the reference exporter plugin builds it: from the map the slot holds, whether its
+	// switch is on or off. The switch only makes the plugin check the class of the map: a map that is not a bitmap (a NeL
+	// multi bitmap is one) in a slot switched on gives no shape
+	if (present[6] && enable[6]
+	    && !(held ? (held->Slots[6].Kind == NLMTL::TexMapBitmap || held->Slots[6].Kind == NLMTL::TexMapMultiBitmap)
+	              : (dynamic_cast<CBitmapTex *>(texmap[6]) || dynamic_cast<CNelMultiBitmap *>(texmap[6]))))
+	{
+		const std::string source = MATBUILD::messageSource();
+		fprintf(stderr, "SKIP water '%s'%s: its color map (texture slot 7) is switched on and is not a bitmap, and the reference export writes no shape then. "
+		                "Put a bitmap in the slot, or switch the slot off\n",
+		    nodeName.c_str(), source.empty() ? "" : (" in " + source).c_str());
+		return nullptr;
+	}
 
 	// Evaluate the mesh (respects the modifier stack — XForm etc.).
 	SEvalMesh mesh;
@@ -422,8 +435,10 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 	}
 	NLMISC::CSmartPtr<ITexture> bumpMap = held ? waterTextureFromSlot(held->Slots[4], nodeName, tags[4]) : waterTextureFromTexmap(texmap[4], nodeName, tags[4]);
 	NLMISC::CSmartPtr<ITexture> displaceMap = held ? waterTextureFromSlot(held->Slots[5], nodeName, tags[5]) : waterTextureFromTexmap(texmap[5], nodeName, tags[5]);
+	// (whether the switch of its slot is on or off, as above: a map of a slot switched off that is not a bitmap gives no
+	// color map, and a line says so)
 	NLMISC::CSmartPtr<ITexture> colorMap = nullptr;
-	if (enable[6] && present[6])
+	if (present[6])
 		colorMap = held ? waterTextureFromSlot(held->Slots[6], nodeName, tags[6]) : waterTextureFromTexmap(texmap[6], nodeName, tags[6]);
 
 	if (!envMap || !bumpMap || !displaceMap)
@@ -464,8 +479,8 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 	ws->setUseSceneWaterEnvMap(0, false);
 	ws->setUseSceneWaterEnvMap(1, false);
 
-	// Color map: set only when a diffuse map is present (slot 7 enabled with a valid bitmap), with the matrix that
-	// takes the plane of the water to its coordinates (colorMapMatrix)
+	// Color map: set when the slot 7 holds a bitmap, its switch on or off, with the matrix that takes the plane of the water
+	// to its coordinates (colorMapMatrix)
 	if (colorMap != nullptr)
 	{
 		NLMTL::CTextureSlot slot;

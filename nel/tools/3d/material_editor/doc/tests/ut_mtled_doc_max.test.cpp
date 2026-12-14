@@ -1503,6 +1503,36 @@ TEST_F(CUTMtledDocMaxCorpus, WaterShapesFromTheParameters)
 	EXPECT_GE(waters, 9u);
 }
 
+TEST_F(CUTMtledDocMaxCorpus, TheColorMapOfAWaterStaysWithTheSwitchOfItsSlotOff)
+{
+	// the export builds the colour map of a water from the map of its texture slot 7 whether the switch of the slot is on
+	// or off: the shape the view shows for a water with a colour map, made from the parameters with that switch off, is
+	// still the shape process's water shape byte for byte
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, "landscape/water/meshes/lacustre/watertrykerwhole.max");
+	ASSERT_TRUE(doc);
+	uint checked = 0;
+	for (size_t s = 0; s < doc->shapes().size(); ++s)
+	{
+		NL3D::CWaterShape *built = dynamic_cast<NL3D::CWaterShape *>((NL3D::IShape *)doc->shapes()[s].Shape);
+		if (!built || !built->getColorMap())
+			continue;
+		SCOPED_TRACE(doc->shapes()[s].Name.toStdString());
+		const TNodeId material = doc->waterMaterial((int)s);
+		ASSERT_NE(NoNode, material);
+		ASSERT_TRUE(doc->setParam(material, CParamKey(enableSlotParam(6)), CParamValue::fromBool(false)));
+		NLMISC::CSmartPtr<NL3D::IShape> edited;
+		QString error;
+		ASSERT_TRUE(doc->buildWaterShape((int)s, TexturesAsExported, edited, &error)) << error.toStdString();
+		EXPECT_TRUE(shapeBytes(edited) == shapeBytes(doc->shapes()[s].Shape)) << "the switch of the texture slot 7 changes the water shape";
+		doc->undoStack()->undo();
+		++checked;
+	}
+	EXPECT_GE(checked, 9u);
+	session.close(doc);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Loads in the background: a deliberately slow load (a hook that holds the load, while it holds the
 // shared build, until the test lets it go on)
