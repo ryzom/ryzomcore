@@ -212,7 +212,8 @@ const CVector s_TableInSun(3.4f, 2.0f, 0.02f);
 
 /// A multi-LOD receiver as the export writes one: a level per slot, the first of two quads, the second of one, each
 /// with the material of its node (the base holds the first level's, then the second's), each an occluder of the scene
-/// too, apart from the other's raytrace world.
+/// too, apart from the other's raytrace world. The second level's node receives no shadows: its lightmaps have no
+/// shadow of the pillar, the first level's have one.
 void addTable(CLightmapScene &scene)
 {
 	CLightmapReceiver recv;
@@ -244,7 +245,7 @@ void addTable(CLightmapScene &scene)
 		geom.FirstMaterial = l;
 		geom.NumMaterials = 1;
 		geom.CastShadows = true;
-		geom.RcvShadows = true;
+		geom.RcvShadows = l == 0;
 		geom.ExcludeOccluders.insert(s_TableLevels[1 - l]);
 		recv.Geoms.push_back(geom);
 		CLightmapSceneMesh occ;
@@ -719,7 +720,8 @@ quint32 viewNodeOf(CSceneBinding &binding, const char *name)
 }
 
 /// A multi-LOD receiver is lightmapped level by level: each level the LOD level selector shows has the lightmaps of its own
-/// node (the shadow of the pillar on the strip, at the first level and at the second), none is its stand-in
+/// node (the shadow of the pillar on the strip at the first level, whose node receives shadows; none at the second, whose
+/// node does not: the second level drawn with the first's lightmaps would show it), none is its stand-in
 void checkMultiLodLevels(TViewportDriver driver)
 {
 	CCodeView v(driver, true);
@@ -766,10 +768,14 @@ void checkMultiLodLevels(TViewportDriver driver)
 		ASSERT_TRUE(v.frame(frame));
 		CSampleRenderer::toImage(frame).save(lightmapReviewDir() + QString("/code_%1_multi_lod_level_%2.png").arg(tag).arg(level));
 		EXPECT_EQ((uint)(level - 1), v.Binding.lodShownOfNode(table));
-		// the pillar's shadow on the strip: the level is drawn with its lightmaps, not as the stand-in
+		// the pillar's shadow on the strip at the first level: the level is drawn with its lightmaps, not as the stand-in;
+		// none at the second, drawn with its own
 		const float shadow = v.luma(frame, s_TableInShadow);
 		const float sun = v.luma(frame, s_TableInSun);
-		EXPECT_LT(shadow * 2.f, sun) << "shadow " << shadow << " sun " << sun;
+		if (level == 1)
+			EXPECT_LT(shadow * 2.f, sun) << "shadow " << shadow << " sun " << sun;
+		else
+			EXPECT_GT(shadow, sun * 0.8f) << "shadow " << shadow << " sun " << sun;
 	}
 }
 
