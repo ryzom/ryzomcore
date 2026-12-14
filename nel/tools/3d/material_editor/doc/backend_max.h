@@ -419,9 +419,15 @@ private:
 	std::vector<uint32> m_InstanceMarks;
 	std::vector<uint32> m_InstanceProblems;
 	std::vector<std::string> m_ParticleFiles;
-	/// Every reference by name the nodes hold, of the bone scale and of the radial normal pivots, as the file stores them
-	/// (NLSCENEPROPS::nodeNameReferences; node indices are ids - 1).
+	/// Every reference by name the nodes hold, as the file stores them (NLSCENEPROPS::nodeNameReferences; node indices are
+	/// ids - 1).
+	void nodeNameReferences(std::vector<NLSCENEPROPS::SNodeNameReference> &refs) const;
+	/// Of those, the references of the bone scale and of the radial normal pivots.
 	void boneScaleAndPivotReferences(std::vector<NLSCENEPROPS::SNodeNameReference> &refs) const;
+	/// Of each node (id - 1), how many names of its LOD list name no node of the scene or several, as the file stores them
+	/// (the shape export leaves out a level whose name names no node, and builds no shape of a list with a name several
+	/// nodes have).
+	std::vector<uint32> unresolvedLodNames() const;
 	std::string m_FileLightsError;
 	bool m_FileLightsRead = false;
 	/// Per shape of the document: whether its node exports a default animation (a flag of the node,
@@ -504,6 +510,8 @@ private:
 		bool Built = false;
 		bool ViewOnly = false;
 		bool NoVertex = false;
+		/// The shape it gave is a multi-LOD shape (of one level or more).
+		bool MultiLod = false;
 		/// It was tried and gave none.
 		bool Skipped = false;
 		std::string SkipReason;

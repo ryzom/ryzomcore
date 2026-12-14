@@ -547,6 +547,13 @@ read-back, and the three kinds of test. What each needs beyond that:
   dimmer (`CHelperOverlay::setLodShown`, given by `CSceneBinding::beforeFrame`: with By Distance the mark follows the camera, a frame
   late). A click on a mark selects the node of that level (the helper pick), and the selection then shows that level of the shape
   (`setSelectionLod`); the eye of a node hides its mark, and the marks of a node the file hides start hidden, as every marker does.
+  A name of a LOD list that names no node of the scene (the export leaves that level out, with a warning) or that several nodes have
+  (the export builds no shape of the list, an error) is a red question mark, one for each such name (`CMaxBackend::unresolvedLodNames`,
+  `SSceneHelper` of kind `SceneHelperLodLevel` with `Problem`): after the numbered marks of the row of the multi-LOD shape of the node
+  with the list (at its first place for a shape of one level, which has no numbered marks), and at the node itself, where markers are
+  placed, when the node gives no multi-LOD shape. It is under the view node of the node with the list, which a click on it selects (the
+  Node page says which name), and the node is counted in the entry as one that names no node (`SceneHelperLodLevel` in `Helpers` and
+  `HelperProblems`, which follow an edit of the list; the marks themselves are those of the load, as the other markers are).
   `scene.nodes` says for a LOD node the level it is in its shape (`lod_level`, from 2, and `lod_coarse`) and for the node with the list
   the nodes of its levels (`lod_levels`: `level`, `node`, `dist_max`, `coarse`). A model file has no levels (its import does not join
   the nodes of a LOD list into one shape): the entry says "(not shown for this kind of file)".

@@ -1654,9 +1654,11 @@ std::vector<SViewHelper> CDocumentBindingDocument::previewHelpers() const
 		helper.Height = primitive.Placement.Height;
 		helpers.push_back(helper);
 	}
-	// the markers of the scene, each as the helper of its kind
+	// the markers of the scene, each as the helper of its kind (the problem marks of the LOD lists go into the rows of the levels, below)
 	for (const NLMTLDOC::SSceneHelper &marker : backend->sceneHelpers())
 	{
+		if (marker.Kind == NLMTLDOC::SceneHelperLodLevel)
+			continue;
 		for (const SMarkerKind &kind : s_MarkerKinds)
 		{
 			if (marker.Kind != kind.Bit)
@@ -1689,11 +1691,20 @@ std::vector<SViewHelper> CDocumentBindingDocument::previewHelpers() const
 	}
 	// the levels of the multi-LOD shapes: a numbered mark for each, at the middle of the box of the first level of its shape in the world,
 	// under the view node of the node of the level (a click on it selects that node, which then shows its level)
+	struct SLodRow
+	{
+		NLMISC::CVector Anchor;
+		/// The numbered marks the row has (none for a shape of one level).
+		uint Marks;
+		quint32 Group;
+	};
+	// (the row of the multi-LOD shape of each node with a LOD list)
+	std::map<quint32, SLodRow> rowOf;
 	for (size_t s = 0; s < m_Document->shapes().size(); ++s)
 	{
 		const NLMTLDOC::SDocShape &shape = m_Document->shapes()[s];
 		NL3D::CMeshMultiLod *multi = shape.Shape ? dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)shape.Shape) : nullptr;
-		if (!multi || shape.LodLevels.size() < 2)
+		if (!multi || shape.LodLevels.empty())
 			continue;
 		NLMISC::CAABBox box;
 		bool coarse = false;
@@ -1703,6 +1714,10 @@ std::vector<SViewHelper> CDocumentBindingDocument::previewHelpers() const
 		else
 			multi->getAABBox(box);
 		const NLMISC::CVector anchor = shape.WorldMatrix * box.getCenter();
+		if (shape.LodLevels[0].Node != 0 && !rowOf.count(shape.LodLevels[0].Node))
+			rowOf[shape.LodLevels[0].Node] = SLodRow { anchor, shape.LodLevels.size() >= 2 ? (uint)shape.LodLevels.size() : 0u, (quint32)s + 1 };
+		if (shape.LodLevels.size() < 2)
+			continue;
 		for (size_t l = 0; l < shape.LodLevels.size(); ++l)
 		{
 			if (shape.LodLevels[l].Node == 0)
@@ -1716,6 +1731,34 @@ std::vector<SViewHelper> CDocumentBindingDocument::previewHelpers() const
 			helper.Color = NLMISC::CRGBA(235, 235, 235);
 			helpers.push_back(helper);
 		}
+	}
+	// a name of a LOD list that names no node or several: a red question mark for each, after the numbered marks of the row of the
+	// multi-LOD shape of the node with the list, else (the node gives no such shape: a name several nodes have builds none) at the
+	// node; under the view node of the node with the list, whose Node page says which name
+	std::map<quint32, uint> problemsOf;
+	for (const NLMTLDOC::SSceneHelper &marker : backend->sceneHelpers())
+	{
+		if (marker.Kind != NLMTLDOC::SceneHelperLodLevel)
+			continue;
+		const uint k = problemsOf[marker.Node]++;
+		SViewHelper helper;
+		helper.Kind = HelperLodLevel;
+		helper.ViewNode = HelperViewNodeBase + marker.Node;
+		helper.Problem = true;
+		helper.Color = NLMISC::CRGBA(235, 235, 235);
+		std::map<quint32, SLodRow>::const_iterator row = rowOf.find(marker.Node);
+		if (row != rowOf.end())
+		{
+			helper.Position = row->second.Anchor;
+			helper.Level = row->second.Marks + k + 1;
+			helper.Group = row->second.Group;
+		}
+		else
+		{
+			helper.Position = marker.Position;
+			helper.Level = k + 1;
+		}
+		helpers.push_back(helper);
 	}
 	// the cells of the ligo grid of the bricks of the ligo export: one helper for the cells of a brick, which its patch node
 	// stands behind, one for each cell of the transition scheme no brick stands on (it has no node)

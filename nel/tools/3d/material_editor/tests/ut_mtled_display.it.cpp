@@ -3485,6 +3485,107 @@ TEST(CUTMtledReviewDisplay, theLodMarksSelectTheLevels)
 	EXPECT_EQ(0u, core.helpersDrawn().Helpers);
 }
 
+// LOD Nodes of the view filter and a name of a LOD list that names no node (the birch of the graphics folder names a LOD node it
+// does not have; the export leaves that level out): a red question mark at the end of the row of the shape of the node with the
+// list, after its numbered marks, under the view node of that node, which a click on it selects; the entry counts the node as one
+// that names no node, and its tooltip says where the name is told
+TEST(CUTMtledReviewDisplay, aLodListNameThatNamesNoNodeHasTheRedQuestionMark)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/jungle/decors/vegetations/bad_distance_sans_croisillons/fo_s2_birch.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	IEditorScene *scene = f.controller()->activeScene();
+	CViewportCore &core = window->viewport()->core();
+
+	// the node with the list, and its multi-LOD shape
+	quint32 lister = 0;
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const bool problem = (scene->nodeUnresolvedCategories((quint32)id) & showBit(ShowLods)) != 0;
+		if (!problem)
+			continue;
+		EXPECT_EQ(0u, lister) << "a second node with a name that names no node: " << doc->sceneNode(id)->Name.toStdString();
+		lister = (quint32)id;
+		EXPECT_NE(0u, scene->nodeShowCategories((quint32)id) & showBit(ShowLods));
+	}
+	ASSERT_NE(0u, lister) << "the birch names no LOD node it does not have";
+	int shapeIndex = -1;
+	for (size_t s = 0; s < doc->shapes().size(); ++s)
+		if (!doc->shapes()[s].LodLevels.empty() && doc->shapes()[s].LodLevels[0].Node == lister)
+			shapeIndex = (int)s;
+	ASSERT_GE(shapeIndex, 0) << "the node with the list gives no multi-LOD shape";
+	const uint levels = (uint)doc->shapes()[shapeIndex].LodLevels.size();
+	const uint numbered = levels >= 2 ? levels : 0;
+	EXPECT_TRUE(window->showAction(ShowLods)->text().contains("1 names no node")) << window->showAction(ShowLods)->text().toStdString();
+	EXPECT_TRUE(window->showAction(ShowLods)->toolTip().contains("a red question mark is drawn on each, and the Node page says which name"))
+	    << window->showAction(ShowLods)->toolTip().toStdString();
+
+	// the question mark: after the numbered marks of the row, at the place of the row
+	const SViewHelper *question = nullptr;
+	const SViewHelper *first = nullptr;
+	for (const SViewHelper &h : core.helpers().helpers())
+	{
+		if (h.Kind != HelperLodLevel)
+			continue;
+		if (h.Problem)
+		{
+			EXPECT_EQ(nullptr, question) << "one question mark for the one name";
+			question = &h;
+		}
+		else if (h.Level == 1)
+		{
+			first = &h;
+		}
+	}
+	ASSERT_TRUE(question);
+	EXPECT_EQ(HelperViewNodeBase + lister, question->ViewNode);
+	EXPECT_EQ(numbered + 1, question->Level);
+	EXPECT_EQ((quint32)shapeIndex + 1, question->Group);
+	if (first)
+		EXPECT_EQ(0.f, (first->Position - question->Position).norm()) << "the mark is in the row of the shape";
+
+	// drawn in red where its place in the row is; a click on it selects the node with the list
+	window->showAction(ShowLods)->trigger();
+	f.controller()->scene()->setNodeVisible(HelperViewNodeBase + lister, true);
+	window->viewport()->core().frameAll();
+	f.settle(300);
+	const QImage withMark = f.frame();
+	EXPECT_TRUE(withMark.save(QString("%1/show_lods_unresolved.png").arg(reviewDisplayDir())));
+	float px = 0.f, py = 0.f, depth = 0.f;
+	ASSERT_TRUE(core.helpers().project(question->Position, px, py, depth));
+	const float step = (float)(CHelperOverlay::IconPixels + 2) * core.displayScale();
+	const int x = (int)px + (int)((float)(question->Level - 1) * step), y = (int)py;
+	const int half = (int)(0.4f * (float)CHelperOverlay::IconPixels * core.displayScale());
+	uint red = 0;
+	for (int dy = -half; dy <= half; ++dy)
+	{
+		for (int dx = -half; dx <= half; ++dx)
+		{
+			if (!withMark.rect().contains(x + dx, y + dy))
+				continue;
+			const QColor c = withMark.pixelColor(x + dx, y + dy);
+			red += c.red() > 170 && c.green() < 130 && c.blue() < 130 ? 1 : 0;
+		}
+	}
+	EXPECT_GT(red, 10u) << "no red at the question mark (" << x << ", " << y << ")";
+	f.controller()->selectNodes(std::vector<quint32>());
+	f.settle(100);
+	f.frame();
+	EXPECT_EQ(HelperViewNodeBase + lister, core.helpers().pick(x, y));
+	f.controller()->clickView(QPoint(x, y));
+	ASSERT_EQ(1u, scene->selectedNodes().size());
+	EXPECT_EQ(lister, scene->selectedNodes()[0]);
+}
+
 // The PACS primitives and the collision meshes of the view filter: a primitive is drawn as the game collides with it,
 // a collision mesh in the flat color of its kind and not with its material
 TEST(CUTMtledReviewDisplay, theViewFilterDrawsThePacsPrimitivesAndTheCollision)

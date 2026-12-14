@@ -1732,6 +1732,84 @@ TEST_F(CUTMtledDocNodeProps, ARenameResolvesANameTwoNodesShare)
 	NLMISC::CFile::deleteFile(twins);
 }
 
+// A name of a LOD list that names no node, or that several nodes have, is the problem mark of LOD Nodes on the node with the list
+// (the red question mark, counted as a node that holds a name that names no node): one marker for each such name. A list with a
+// name no node has gives a shape with one level less (the view puts the mark at the end of its row); a list with a name two nodes
+// have gives no shape (the view puts the mark at the node). An edit of the list that takes the name out takes the problem of the
+// node away
+TEST_F(CUTMtledDocNodeProps, ALodListNameThatNamesNoNodeOrSeveralIsTheProblemMarkOfLodNodes)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_TREE, copy);
+	ASSERT_TRUE(doc);
+	session.close(doc);
+	const auto lodMarkers = [](const CDocument *d, TSceneNodeId node) {
+		const CMaxBackend *backend = dynamic_cast<const CMaxBackend *>(d->backend());
+		uint markers = 0;
+		for (const SSceneHelper &helper : backend ? backend->sceneHelpers() : std::vector<SSceneHelper>())
+		{
+			if (helper.Kind != SceneHelperLodLevel)
+				continue;
+			EXPECT_EQ((uint32)node, helper.Node);
+			EXPECT_TRUE(helper.Problem);
+			++markers;
+		}
+		return markers;
+	};
+	const auto marked = [](const CDocument *d, TSceneNodeId node) {
+		return (d->sceneNode(node)->Helpers & SceneHelperLodLevel) != 0 && (d->sceneNode(node)->HelperProblems & SceneHelperLodLevel) != 0;
+	};
+
+	// the list of the tree with a name no node has after the name of its LOD node: a shape of two levels, and the problem mark
+	const std::string listed = m_Scratch.dir() + "files/unresolved_" + NLMISC::CFile::getFilename(copy);
+	std::map<std::string, std::vector<std::string>> lists;
+	lists["FY_S2_palmtree_A"] = { "FY_S2_palmtreeA_X", "no_such_lod" };
+	ASSERT_TRUE(writeLodLists(copy, listed, lists));
+	doc = session.open(QString::fromStdString(listed), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	{
+		const TSceneNodeId tree = nodeNamed(doc, "FY_S2_palmtree_A");
+		const TSceneNodeId lod = nodeNamed(doc, "FY_S2_palmtreeA_X");
+		ASSERT_NE(NoSceneNode, tree);
+		ASSERT_NE(NoSceneNode, lod);
+		ASSERT_EQ(1u, doc->sceneNode(tree)->Shapes.size());
+		EXPECT_EQ(2u, doc->shapes()[doc->sceneNode(tree)->Shapes[0]].LodLevels.size()) << "the level of the name no node has is left out";
+		EXPECT_TRUE(marked(doc, tree)) << doc->sceneNode(tree)->ExportText.toStdString();
+		EXPECT_EQ(0u, doc->sceneNode(lod)->HelperProblems);
+		EXPECT_EQ(1u, lodMarkers(doc, tree));
+		// the name taken out of the list: the node is a level of its shape still, without the problem
+		QString error;
+		ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, tree), LodNames, CPropValue::fromStringList(std::vector<std::string>(1, "FY_S2_palmtreeA_X")), 0,
+		    &error))
+		    << error.toStdString();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_TRUE(doc->sceneNode(tree)->Helpers & SceneHelperLodLevel);
+		EXPECT_FALSE(doc->sceneNode(tree)->HelperProblems & SceneHelperLodLevel);
+		doc->undoStack()->undo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_TRUE(marked(doc, tree));
+	}
+	session.close(doc);
+	NLMISC::CFile::deleteFile(listed);
+
+	// the name of its LOD node given to a second node: the export builds no shape of the tree, and the mark is at the tree
+	const std::string twins = m_Scratch.dir() + "files/twins_lods_" + NLMISC::CFile::getFilename(copy);
+	ASSERT_TRUE(writeRenamed(copy, twins, "Dummy01", "FY_S2_palmtreeA_X"));
+	doc = session.open(QString::fromStdString(twins), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	{
+		const TSceneNodeId tree = nodeNamed(doc, "FY_S2_palmtree_A");
+		ASSERT_NE(NoSceneNode, tree);
+		EXPECT_FALSE(doc->sceneNode(tree)->Export & ExportShape) << doc->sceneNode(tree)->ExportText.toStdString();
+		EXPECT_TRUE(marked(doc, tree)) << doc->sceneNode(tree)->ExportText.toStdString();
+		EXPECT_EQ(1u, lodMarkers(doc, tree));
+	}
+	session.close(doc);
+	NLMISC::CFile::deleteFile(twins);
+}
+
 // The pivot of a radial normal group is the node of its name: a rename that gives a name no node had to a helper changes the
 // normals of the node that names it, though no row of that node changes. The view builds the node again, to the shape a
 // load of the file with that name builds, and the undo gives the shape of the name no node has back

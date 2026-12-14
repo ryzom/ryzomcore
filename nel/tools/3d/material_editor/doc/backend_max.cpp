@@ -1521,9 +1521,10 @@ void CMaxBackend::recordBuilds(const MAXSHAPE::SSceneShapes &shapes)
 		b.LeftOut = evalWarningWords(m_Scene, shapes.Shapes[i].EvalWarnings);
 		// the nodes of the slots of a multi-LOD shape: each is a level, with a numbered mark in the view; a level the shape holds as a
 		// coarse mesh says so on the Export line of its node
+		NL3D::CMeshMultiLod *multi = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)shapes.Shapes[i].Shape);
+		b.MultiLod = multi != nullptr;
 		if (shapes.Shapes[i].LodSlots.size() >= 2)
 		{
-			NL3D::CMeshMultiLod *multi = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)shapes.Shapes[i].Shape);
 			for (size_t k = 0; k < shapes.Shapes[i].LodSlots.size(); ++k)
 			{
 				std::map<const INode *, size_t>::const_iterator slot = placeOf.find(shapes.Shapes[i].LodSlots[k]);
@@ -1637,6 +1638,9 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 			}
 		}
 	}
+	// a LOD list with a name that names no node or several: the problem mark of LOD Nodes, at the end of the row of the multi-LOD
+	// shape of its node, else (its node gives none) at its node
+	const std::vector<uint32> unresolvedLods = unresolvedLodNames();
 
 	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
 	{
@@ -1854,16 +1858,26 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 		for (size_t b = 0; b < m_NodeBuilds.size() && !(s.Helpers & SceneHelperLodLevel); ++b)
 			if (std::find(m_NodeBuilds[b].LodSlotNodes.begin(), m_NodeBuilds[b].LodSlotNodes.end(), (uint32)i) != m_NodeBuilds[b].LodSlotNodes.end())
 				s.Helpers |= SceneHelperLodLevel;
+		// a LOD list with a name that names no node or several: its problem mark stands in the row of the multi-LOD shape of the node,
+		// which needs no place of the node
+		const bool lodProblem = unresolvedLods[i] != 0;
+		if (lodProblem && build.Built && build.MultiLod)
+		{
+			s.Helpers |= SceneHelperLodLevel;
+			s.HelperProblems |= SceneHelperLodLevel;
+		}
 		// the marker the view draws on a camera, a dummy and a target, on an instance and a particle system (readSceneHelpers
-		// places it: where the skeleton walk places a bone, else where MAXSCENE::getNodeTM does); one it cannot place says why
-		const uint32 placedMarkers = sceneHelperOfKind(s.Kind) | refMarkers[i] | m_InstanceMarks[i];
+		// places it: where the skeleton walk places a bone, else where MAXSCENE::getNodeTM does), and the problem mark of a LOD list
+		// of a node without a multi-LOD shape; one it cannot place says why
+		const bool lodProblemPlaced = lodProblem && !(build.Built && build.MultiLod);
+		const uint32 placedMarkers = sceneHelperOfKind(s.Kind) | refMarkers[i] | m_InstanceMarks[i] | (lodProblemPlaced ? (uint32)SceneHelperLodLevel : 0u);
 		if (placedMarkers)
 		{
 			std::string at;
 			if (boneOf[i] >= 0 || m_TreePlaces.count(s.Id) || nodePlaceRead(*node, at))
 			{
 				s.Helpers |= placedMarkers;
-				s.HelperProblems |= refProblems[i] | m_InstanceProblems[i];
+				s.HelperProblems |= refProblems[i] | m_InstanceProblems[i] | (lodProblemPlaced ? (uint32)SceneHelperLodLevel : 0u);
 			}
 			else
 			{
@@ -2023,6 +2037,26 @@ void CMaxBackend::readSceneHelpers()
 			m_SceneHelpers[known->second].LinkNodes.push_back((uint32)to + 1);
 		}
 	}
+	// a LOD list with names that name no node or several: a problem mark for each such name, which the view puts at the end of the
+	// row of the multi-LOD shape of the node, and at the place of the node where it gives none (describeSceneNodes counts them so)
+	{
+		const std::vector<uint32> unresolved = unresolvedLodNames();
+		for (size_t i = 0; i < unresolved.size() && i < m_NodeBuilds.size(); ++i)
+		{
+			const bool row = m_NodeBuilds[i].Built && m_NodeBuilds[i].MultiLod;
+			if (!row && !placeOf[i])
+				continue;
+			for (uint32 k = 0; k < unresolved[i]; ++k)
+			{
+				SSceneHelper helper;
+				helper.Node = (uint32)i + 1;
+				helper.Kind = SceneHelperLodLevel;
+				helper.Position = places[i];
+				helper.Problem = true;
+				m_SceneHelpers.push_back(helper);
+			}
+		}
+	}
 	// the bones of the skeleton the skeleton export writes, each where the walk places it, with a line to each of its
 	// children
 	for (size_t b = 0; b < m_SkeletonBones.size(); ++b)
@@ -2142,7 +2176,7 @@ void CMaxBackend::readInstances()
 	}
 }
 
-void CMaxBackend::boneScaleAndPivotReferences(std::vector<NLSCENEPROPS::SNodeNameReference> &refs) const
+void CMaxBackend::nodeNameReferences(std::vector<NLSCENEPROPS::SNodeNameReference> &refs) const
 {
 	std::vector<std::string> names;
 	std::vector<NODEPROPS::CMaxNodeProps> sources;
@@ -2155,12 +2189,28 @@ void CMaxBackend::boneScaleAndPivotReferences(std::vector<NLSCENEPROPS::SNodeNam
 	std::vector<const NLSCENEPROPS::INodePropSource *> props;
 	for (size_t i = 0; i < sources.size(); ++i)
 		props.push_back(m_SceneNodeObjects[i] ? &sources[i] : nullptr);
+	NLSCENEPROPS::nodeNameReferences(names, props, refs);
+}
+
+void CMaxBackend::boneScaleAndPivotReferences(std::vector<NLSCENEPROPS::SNodeNameReference> &refs) const
+{
 	std::vector<NLSCENEPROPS::SNodeNameReference> all;
-	NLSCENEPROPS::nodeNameReferences(names, props, all);
+	nodeNameReferences(all);
 	refs.clear();
 	for (const NLSCENEPROPS::SNodeNameReference &ref : all)
 		if (ref.Prop != NLSCENEPROPS::LodNames)
 			refs.push_back(ref);
+}
+
+std::vector<uint32> CMaxBackend::unresolvedLodNames() const
+{
+	std::vector<NLSCENEPROPS::SNodeNameReference> all;
+	nodeNameReferences(all);
+	std::vector<uint32> count(m_SceneNodeObjects.size(), 0);
+	for (const NLSCENEPROPS::SNodeNameReference &ref : all)
+		if (ref.Prop == NLSCENEPROPS::LodNames && ref.Named.size() != 1 && ref.Node < count.size())
+			++count[ref.Node];
+	return count;
 }
 
 void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShapes &shapes)
@@ -3322,7 +3372,8 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 				continue;
 			const bool sameExport = had->Export == now.Export && had->ExportText == now.ExportText && had->LodOf == now.LodOf && had->Lod == now.Lod;
 			const bool sameRest = had->InstanceGroup == now.InstanceGroup && had->ShapeProcess == now.ShapeProcess && had->PropKinds == now.PropKinds
-			    && (had->Helpers & (SceneHelperLigo | SceneHelperLodLevel)) == (now.Helpers & (SceneHelperLigo | SceneHelperLodLevel));
+			    && (had->Helpers & (SceneHelperLigo | SceneHelperLodLevel)) == (now.Helpers & (SceneHelperLigo | SceneHelperLodLevel))
+			    && (had->HelperProblems & SceneHelperLodLevel) == (now.HelperProblems & SceneHelperLodLevel);
 			if (!sameExport || !sameRest || had->Shapes != now.Shapes)
 				result.SceneNodes.push_back(now);
 		}

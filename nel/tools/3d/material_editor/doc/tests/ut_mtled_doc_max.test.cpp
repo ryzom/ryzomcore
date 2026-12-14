@@ -677,6 +677,53 @@ TEST_F(CUTMtledDocMaxCorpus, TheLevelsOfAMultiLodShapeAreTheNodesOfItsSlots)
 			EXPECT_TRUE(doc->shapes()[s].LodLevels.empty()) << doc->shapes()[s].Name.toStdString();
 }
 
+// A name of a LOD list that names no node of the scene (the export leaves that level out, with a warning) is the problem mark of LOD
+// Nodes on the node with the list, which is then counted in the category as a node that holds a name that names no node: one marker
+// for each such name, of that node, which the view puts at the end of the row of its multi-LOD shape. The birch of the graphics
+// folder names one LOD node it does not have; no other node of it has the mark
+TEST_F(CUTMtledDocMaxCorpus, ALodListNameThatNamesNoNodeIsTheProblemMarkOfLodNodes)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, "stuff/jungle/decors/vegetations/bad_distance_sans_croisillons/fo_s2_birch.max");
+	ASSERT_TRUE(doc);
+	const CMaxBackend *backend = dynamic_cast<const CMaxBackend *>(doc->backend());
+	ASSERT_TRUE(backend);
+	TSceneNodeId lister = NoSceneNode;
+	uint unresolved = 0;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+	{
+		uint names = 0;
+		for (const SNodePropProblem &problem : doc->nodePropProblems(id))
+			names += problem.Prop == NLSCENEPROPS::LodNames && problem.Text.startsWith("No node of the scene is named") ? 1 : 0;
+		const SSceneNode *n = doc->sceneNode(id);
+		EXPECT_EQ(names != 0, (n->HelperProblems & SceneHelperLodLevel) != 0) << n->Name.toStdString();
+		if (!names)
+			continue;
+		EXPECT_EQ(NoSceneNode, lister) << "a second node with such a name: " << n->Name.toStdString();
+		lister = id;
+		unresolved = names;
+		EXPECT_TRUE(n->Helpers & SceneHelperLodLevel) << "the node with the list is a node of LOD Nodes: " << n->Name.toStdString();
+	}
+	ASSERT_NE(NoSceneNode, lister) << "the birch names no LOD node it does not have";
+	EXPECT_EQ(1u, unresolved);
+	// its node gives a multi-LOD shape (the level of the name left out), at the end of whose row the mark stands
+	bool multiLod = false;
+	for (int shape : doc->sceneNode(lister)->Shapes)
+		multiLod = multiLod || (!doc->shapes()[shape].LodLevels.empty() && doc->shapes()[shape].LodLevels[0].Node == (quint32)lister);
+	EXPECT_TRUE(multiLod);
+	uint markers = 0;
+	for (const SSceneHelper &helper : backend->sceneHelpers())
+	{
+		if (helper.Kind != SceneHelperLodLevel)
+			continue;
+		EXPECT_EQ((uint32)lister, helper.Node);
+		EXPECT_TRUE(helper.Problem);
+		++markers;
+	}
+	EXPECT_EQ(unresolved, markers) << "a marker for each name that names no node";
+}
+
 TEST_F(CUTMtledDocMaxCorpus, ANodeIsHiddenInTheFileAsTheProgramShowsIt)
 {
 	CSession session;

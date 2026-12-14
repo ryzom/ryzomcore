@@ -524,6 +524,8 @@ bool CDocument::flushRebuild(QString *error)
 		n.Shapes = now.Shapes;
 		// (the patch of a brick whose cells the view draws: they follow the zones)
 		n.Helpers = (n.Helpers & ~(uint32)(SceneHelperLigo | SceneHelperLodLevel)) | (now.Helpers & (uint32)(SceneHelperLigo | SceneHelperLodLevel));
+		// (a name of its LOD list that names no node or several: the counts of LOD Nodes follow the edit of the list)
+		n.HelperProblems = (n.HelperProblems & ~(uint32)SceneHelperLodLevel) | (now.HelperProblems & (uint32)SceneHelperLodLevel);
 		described.append(now.Id);
 	}
 	// the zones of the patch nodes as the zone export makes them now (the name of a patch changed)
