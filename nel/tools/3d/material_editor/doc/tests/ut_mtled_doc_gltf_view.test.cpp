@@ -169,7 +169,7 @@ const std::vector<SScene> &scenes()
 		{ "stuff/fyros/decors/constructions/fy_cn_sheriff.max", "a building with lights, lightmaps, portals and clusters",
 		    { Light, Marker, NodeAssign, NodeHelpers, NodeMaterials, NodeText, Scene, ShapeMaterial, MaterialParams } },
 		{ "stuff/generique/decors/constructions/gen_bt_atelier.max", "a building with lights, lightmaps and a particle system",
-		    { Light, Marker, NodeAssign, NodeExport, NodeHelpers, NodeMaterials, NodeText, Scene, ShapeMaterial, MaterialParams } },
+		    { Light, Marker, NodeAssign, NodeHelpers, NodeMaterials, NodeText, Scene, ShapeMaterial, MaterialParams } },
 		{ "stuff/fyros/decors/constructions/fy_cn_hall_reunion_vitrine/fy_hall_reunion.max", "a building with particle systems and flares",
 		    { Light, Marker, Node, NodeAssign, NodeExport, NodeHelpers, NodeMaterials, NodeText, Scene, ShapeMaterial, ShapePlace, MaterialParams } },
 		{ "landscape/water/meshes/desert/waterfyrosoasis.max", "water over zones", { NodeAssign, NodeExport, NodeMaterials, NodeText, Scene, Zone } },

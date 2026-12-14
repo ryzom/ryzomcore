@@ -430,8 +430,23 @@ const SParticleFileLookup &CAssimpBackend::particleLookup(const std::string &aut
 
 void CAssimpBackend::describeKeptData(SSceneNode &s, const std::string &objectKind, const std::string &particleFile, const CNodePropValues *rows) const
 {
-	if (!m_NelSource || !rows || s.ExportText != QString("not exported"))
+	if (!m_NelSource || !rows)
 		return;
+	if (s.ExportText != QString("not exported"))
+	{
+		// a node the file carries (a shape, a collision mesh, a level of a multi-LOD shape) in an instance group: said after what
+		// it is, as of the node of the .max file (the note of the row says what the instance groups the file holds make of a
+		// change of it)
+		const std::string group = rows->value(InstanceGroup).asString();
+		if (!group.empty() && !(s.Export & ExportInstanceGroup))
+		{
+			s.Export |= ExportInstanceGroup;
+			s.InstanceGroup = fromUtf8(group);
+			s.ExportText += QString(", in the instance group '%1'").arg(s.InstanceGroup);
+			s.PropKinds = nodePropKinds(s.Kind, s.Export);
+		}
+		return;
+	}
 	// The rows that make the node what it is to the export, read as the .max backend reads them on the node of the .max
 	// file, and for each the outputs of the conversion a change of it leaves out, of those the file holds (the table of
 	// the notes of the rows)
