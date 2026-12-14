@@ -775,16 +775,18 @@ TEST(CUTMtledDocExport, aConvertedGltfWithANameThatCannotNameItsFileIsNotExporte
 
 TEST(CUTMtledDocExport, theConversionOfSaveAsGetsTheArgumentsOfTheExport)
 {
-	// a ligo brick of an ecosystem with its tile bank, particle systems in the graphics folder, a project without lighting
+	// a ligo brick of an ecosystem with its tile bank, particle systems in a particle folder of the workspace (and in a folder no
+	// list names), a project without lighting
 	CScratchProject project("doc_export_converter_arguments");
 	const QString root = QString::fromStdString(project.root());
 	const QString graphics = QString::fromStdString(project.graphics());
 	project.write("sfx/fx/fire.ps", "ps");
+	project.write("sfx/unlisted/smoke.ps", "ps");
 	project.write("landscape/_texture_tiles/desert/desert.bank", "bank");
 	QDir().mkpath(root + "/leveldesign/workspace/ecosystems/desert");
 	QFile d(root + "/leveldesign/workspace/ecosystems/desert/directories.py");
 	ASSERT_TRUE(d.open(QIODevice::WriteOnly));
-	d.write("ShapeSourceDirectories = [ \"landscape/ligo/desert/max\" ]\n");
+	d.write("ShapeSourceDirectories = [ \"landscape/ligo/desert/max\" ]\nPsSourceDirectories = [ \"sfx/fx\" ]\n");
 	d.close();
 	QFile p(root + "/leveldesign/workspace/ecosystems/desert/process.py");
 	ASSERT_TRUE(p.open(QIODevice::WriteOnly));
@@ -800,6 +802,7 @@ TEST(CUTMtledDocExport, theConversionOfSaveAsGetsTheArgumentsOfTheExport)
 	const QStringList &a = steps[0].Arguments;
 	EXPECT_EQ("pipeline_max_export_gltf", steps[0].Tool.toStdString());
 	EXPECT_EQ(a.indexOf("--ps-path") + 1, a.indexOf(QDir::toNativeSeparators(graphics + "/sfx/fx"))) << a.join(' ').toStdString();
+	EXPECT_FALSE(a.contains(QDir::toNativeSeparators(graphics + "/sfx/unlisted"))) << a.join(' ').toStdString();
 	EXPECT_EQ(a.indexOf("--zone-bank") + 1, a.indexOf(QDir::toNativeSeparators(graphics + "/landscape/_texture_tiles/desert/desert.bank"))) << a.join(' ').toStdString();
 	EXPECT_TRUE(a.contains("--no-lighting")) << a.join(' ').toStdString();
 	EXPECT_EQ("{stage:gltf}", a.last().toStdString());

@@ -56,6 +56,7 @@ const char *s_ListNames[WorkspaceListCount] = {
 	"IgOtherSourceDirectories",
 	"IgLandSourceDirectories",
 	"ClodSourceDirectories",
+	"PsSourceDirectories",
 };
 const char *s_ListMarks[WorkspaceListCount] = {
 	"map",
@@ -67,6 +68,7 @@ const char *s_ListMarks[WorkspaceListCount] = {
 	"ig other",
 	"ig land",
 	"clod",
+	"ps",
 };
 // clang-format on
 
@@ -1714,6 +1716,11 @@ bool isTextureList(TWorkspaceList list)
 	return list == WorkspaceMap || list == WorkspaceMapUncompressed || list == WorkspaceMapPanoply || list == WorkspaceWaterMap;
 }
 
+bool isMaxFileList(TWorkspaceList list)
+{
+	return list == WorkspaceShape || list == WorkspaceVeget || list == WorkspaceIgOther || list == WorkspaceIgLand || list == WorkspaceClod;
+}
+
 int SWorkspace::count(TWorkspaceList list) const
 {
 	int count = 0;
@@ -2183,7 +2190,7 @@ STextureFolderList CWorkspaceFolders::list(const QString &modelPath)
 						textures = true;
 						continue;
 					}
-					if (modelFolder.isEmpty())
+					if (modelFolder.isEmpty() || !isMaxFileList(entry.List))
 						continue;
 					const SResolved &r = resolve(entry.Folder);
 					if (r.Ok && folderKey(r.Absolute) == folderKey(modelFolder))

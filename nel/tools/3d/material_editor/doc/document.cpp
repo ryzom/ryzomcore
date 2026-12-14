@@ -4135,6 +4135,9 @@ SLoadContext CDocument::loadContext() const
 		context.AssetPaths = &context.Project->assetPaths();
 		context.Options = m_Session->options();
 		context.ConfigMessages = context.Project->configurationMessages();
+		// the particle folders of the build workspace, which the session reads on this thread (the load runs in a thread of its own)
+		context.ParticleFolders = std::make_shared<SParticleFolders>(
+		    particleFoldersOf(context.Project->root(), m_Session->workspaceFolders().workspace(), context.Graphics));
 	}
 	context.PreferStorageInFile = preferredMetadataStorage();
 	return context;

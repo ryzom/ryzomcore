@@ -76,6 +76,7 @@
 
 #include "doc/backend_max.h"
 #include "doc/export_tools.h"
+#include "doc/scene_export.h"
 
 #include "../../../pipeline_max/max_document.h"
 #include "../../../pipeline_max/scene.h"
@@ -1306,8 +1307,8 @@ TEST_F(CUTMtledDocMaxCorpus, TheInstancesAreThoseOfTheInstanceGroupExport)
 }
 
 // The particle systems at the foot and at the top of a waterfall of the jungle: each node names its .ps file, which the editor finds by
-// its name in the particle folders of the project (the folders below sfx that hold .ps files, which the instance group tool is given
-// too) and reads; the Export line of the node says what an instance group writes of it (an instance of the shape the file name is) and
+// its name in the particle folders of the project (the folders PsSourceDirectories of its build workspace lists, which the instance
+// group tool is given too) and reads; the Export line of the node says what an instance group writes of it (an instance of the shape the file name is) and
 // which file the view shows; each is placed where the instance group export places its instance (the place of its marker)
 TEST_F(CUTMtledDocMaxCorpus, TheParticleSystemsOfAWaterfallAreFoundInTheParticleFolders)
 {
@@ -1365,7 +1366,7 @@ TEST_F(CUTMtledDocMaxCorpus, TheParticleSystemsOfAWaterfallAreFoundInTheParticle
 // A particle system whose file is in none of the particle folders: the view draws none of it, which its Export line says with where the
 // file was looked for, its marker has the problem mark, and the load says it with the remedy; and one whose file does not load (the
 // reader's error), and a name two files of the particle folders have (the view shows the first by the order of the folders, and the
-// load says which), in a project of their own
+// load says which the ps process keeps), in a project of their own whose workspace lists the two particle folders
 TEST_F(CUTMtledDocMaxCorpus, AParticleSystemNotFoundOrNotLoadedIsAProblemOfItsNode)
 {
 	const char *table = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
@@ -1375,6 +1376,13 @@ TEST_F(CUTMtledDocMaxCorpus, AParticleSystemNotFoundOrNotLoadedIsAProblemOfItsNo
 	project.write("sfx/aaa/twice.ps", fileText(candle));
 	project.write("sfx/bbb/twice.ps", fileText(candle));
 	project.write("sfx/aaa/broken.ps", "this is no particle system");
+	{
+		const QString workspace = QString::fromStdString(project.root()) + "/leveldesign/workspace/common/sfx/directories.py";
+		QDir().mkpath(QFileInfo(workspace).absolutePath());
+		QFile file(workspace);
+		ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+		file.write("PsSourceDirectories = [ ]\nPsSourceDirectories += [ \"sfx/aaa\" ]\nPsSourceDirectories += [ \"sfx/bbb\" ]\n");
+	}
 	const char *names[] = { "R:\\graphics\\sfx\\buildings\\no_such_system.ps", "R:\\graphics\\sfx\\broken.ps", "W:\\database\\sfx\\TWICE.ps" };
 	for (uint k = 0; k < 3; ++k)
 	{
@@ -1410,11 +1418,14 @@ TEST_F(CUTMtledDocMaxCorpus, AParticleSystemNotFoundOrNotLoadedIsAProblemOfItsNo
 			EXPECT_TRUE(system.Found.File.isEmpty());
 			EXPECT_TRUE(!system.Found.Shape);
 			EXPECT_NE(0u, n->HelperProblems & SceneHelperParticles) << "the problem mark";
-			EXPECT_TRUE(n->ExportText.contains(QString("that file is in none of the 2 folders below '%1' that hold .ps files, so the view draws none")
-			        .arg(pathInText(QString::fromStdString(project.graphics()) + "/sfx"))))
+			EXPECT_TRUE(n->ExportText.contains(QString("that file is in none of the 2 folders of PsSourceDirectories of the build workspace ('%1'), so the "
+			                                           "view draws none")
+			        .arg(pathInText(QString::fromStdString(project.root()) + "/leveldesign/workspace"))))
 			    << toUtf8(n->ExportText);
 			ASSERT_EQ(1, said.size()) << toUtf8(said.join("\n"));
-			EXPECT_TRUE(said[0].contains("its particle system 'R:\\graphics\\sfx\\buildings\\no_such_system.ps' is in none of the 2 folders below"));
+			EXPECT_TRUE(said[0].contains("its particle system 'R:\\graphics\\sfx\\buildings\\no_such_system.ps' is in none of the 2 folders of "
+			                             "PsSourceDirectories"))
+			    << toUtf8(said[0]);
 			EXPECT_TRUE(said[0].contains("Put no_such_system.ps into one of those folders")) << toUtf8(said[0]);
 		}
 		else if (k == 1)
@@ -1439,7 +1450,10 @@ TEST_F(CUTMtledDocMaxCorpus, AParticleSystemNotFoundOrNotLoadedIsAProblemOfItsNo
 			EXPECT_TRUE(n->ExportText.contains("(the first of 2 files of that name in the particle folders)")) << toUtf8(n->ExportText);
 			ASSERT_EQ(1, said.size()) << toUtf8(said.join("\n"));
 			EXPECT_TRUE(said[0].contains("several files of the particle folders are named TWICE.ps")) << toUtf8(said[0]);
-			EXPECT_TRUE(said[0].contains(QString("the view shows the first, '%1'").arg(pathInText(system.Found.File)))) << toUtf8(said[0]);
+			EXPECT_TRUE(said[0].contains("The ps process of the project 'common/sfx' copies them into one folder of the game data: it keeps the file of "
+			                             "the folder it lists first"))
+			    << toUtf8(said[0]);
+			EXPECT_TRUE(said[0].contains(QString("The view shows '%1', of the folder listed first.").arg(pathInText(system.Found.File)))) << toUtf8(said[0]);
 		}
 		session.close(doc);
 	}
@@ -1529,12 +1543,114 @@ TEST(CUTMtledDocParticles, ASystemThatDoesNotReadGivesItsReason)
 	}
 }
 
-// Every particle system of the graphics folder reads, its system is made as NeL makes the system of an instance, and every texture file
+// The particle folders are those of PsSourceDirectories of the workspace, whose files the ps process copies without their subfolders:
+// a file of a folder no list names is not found, and the lookup says where it is; files of one name in unlisted folders are no
+// duplicates of the listed one
+TEST_F(CUTMtledDocMaxCorpus, TheParticleFoldersAreThoseThePsProcessCopies)
+{
+	const QString graphics = QString::fromStdString(m_Graphics);
+	const SParticleFolders folders = readParticleFolders(QString::fromStdString(m_Root), graphics);
+	ASSERT_TRUE(folders.WorkspaceExists);
+	QStringList common;
+	for (const SParticleFolder &folder : folders.Folders)
+		if (folder.Project == "common/sfx")
+			common << folder.Written;
+	EXPECT_EQ(QStringList() << "sfx/buildings" << "sfx/environment" << "sfx/fighting" << "sfx/magic" << "sfx/moving" << "sfx/teaser" << "sfx/forage"
+	                        << "sfx/monsters",
+	    common);
+	const QStringList paths = particleFolderPaths(folders);
+	for (const QString &unlisted : { "sfx/monsters/pws", "sfx/magic/pws", "sfx/interface", "sfx/telepod/fyros" })
+		EXPECT_FALSE(paths.contains(QDir::cleanPath(graphics + "/" + unlisted), Qt::CaseInsensitive)) << toUtf8(unlisted);
+
+	const CParticleFiles files(folders);
+	// a file in a subfolder of a listed folder
+	const SParticleFileLookup tempsol = lookUpParticleFile(files, "tempsol.ps");
+	EXPECT_TRUE(tempsol.File.isEmpty());
+	ASSERT_EQ(1, tempsol.Uncopied.size());
+	EXPECT_TRUE(tempsol.Uncopied[0].endsWith("sfx/monsters/pws/tempsol.ps", Qt::CaseInsensitive)) << toUtf8(tempsol.Uncopied[0]);
+	EXPECT_TRUE(tempsol.Problem.contains("in a folder no list names, which the ps process does not copy")) << toUtf8(tempsol.Problem);
+	EXPECT_TRUE(tempsol.Problem.contains(pathInText(tempsol.Uncopied[0]))) << toUtf8(tempsol.Problem);
+	EXPECT_FALSE(lookUpParticleFile(files, "sfx_interface_selectioncadre.ps").Uncopied.isEmpty());
+	// the telepods: the one of sfx/magic, which the folders of sfx/telepod do not duplicate
+	for (const char *telepod : { "fy_land_telepod.ps", "ma_land_telepod.ps", "tr_land_telepod.ps" })
+	{
+		const SParticleFileLookup found = lookUpParticleFile(files, std::string("telepod/x/") + telepod);
+		EXPECT_TRUE(found.File.endsWith(QString("sfx/magic/") + telepod, Qt::CaseInsensitive)) << toUtf8(found.File);
+		EXPECT_TRUE(found.Others.isEmpty()) << toUtf8(found.Others.join(", "));
+		EXPECT_TRUE(found.Problem.isEmpty()) << toUtf8(found.Problem);
+	}
+
+	// the instance group export and the converter are given the same folders
+	SExportContent content;
+	content.Root = QString::fromStdString(m_Root);
+	content.Graphics = graphics;
+	content.File = graphics + "/stuff/fyros/decors/constructions/fy_acc_table_b.max";
+	QStringList given;
+	const std::vector<SToolStep> steps = gltfConverterSteps(content);
+	ASSERT_FALSE(steps.empty());
+	for (int k = 0; k + 1 < steps[0].Arguments.size(); ++k)
+		if (steps[0].Arguments[k] == "--ps-path")
+			given << QDir::cleanPath(QDir::fromNativeSeparators(steps[0].Arguments[k + 1]));
+	EXPECT_EQ(paths, given);
+}
+
+// Files of one name in the particle folders: the ps process of one project keeps the one of the folder it lists first, the processes of
+// several projects copy theirs into folders of their own; a project without a workspace has no particle folders, and says so
+TEST(CUTMtledDocParticles, TheCopiesOfFilesOfOneNameAreThoseOfThePsProcesses)
+{
+	QTemporaryDir dir;
+	ASSERT_TRUE(dir.isValid());
+	const QString root = dir.path();
+	const QString graphics = root + "/graphics";
+	const auto put = [](const QString &path, const QByteArray &bytes) {
+		QDir().mkpath(QFileInfo(path).absolutePath());
+		QFile file(path);
+		ASSERT_TRUE(file.open(QIODevice::WriteOnly)) << toUtf8(path);
+		file.write(bytes);
+	};
+	put(root + "/leveldesign/workspace/common/sfx/directories.py", "PsSourceDirectories = [ ]\nPsSourceDirectories += [ \"sfx/b\" ]\nPsSourceDirectories += [ \"sfx/a\" ]\n");
+	put(root + "/leveldesign/workspace/continents/c/directories.py", "ContinentName = \"c\"\nPsSourceDirectories = [ \"sfx/\" + ContinentName ]\n");
+	for (const char *file : { "sfx/a/twice.ps", "sfx/b/twice.ps", "sfx/a/across.ps", "sfx/c/across.ps", "sfx/b/sub/below.ps" })
+		put(graphics + "/" + file, "not a particle system");
+
+	const CParticleFiles files(readParticleFolders(root, graphics));
+	ASSERT_EQ(3u, files.folders().Folders.size());
+	EXPECT_EQ("sfx/b", files.folders().Folders[0].Written);
+	EXPECT_EQ("common/sfx/directories.py:2", files.folders().Folders[0].Source);
+	EXPECT_EQ("sfx/c", files.folders().Folders[2].Written);
+	EXPECT_EQ("continents/c", files.folders().Folders[2].Project);
+
+	const SParticleFileLookup twice = lookUpParticleFile(files, "twice.ps");
+	EXPECT_EQ(QDir::cleanPath(graphics + "/sfx/b/twice.ps"), twice.File);
+	ASSERT_EQ(1, twice.Others.size());
+	const QString kept = particleCopiesText(files, twice);
+	EXPECT_TRUE(kept.contains("The ps process of the project 'common/sfx' copies them into one folder of the game data: it keeps the file of the "
+	                          "folder it lists first"))
+	    << toUtf8(kept);
+	EXPECT_TRUE(kept.contains(pathInText(twice.File))) << toUtf8(kept);
+	const QString across = particleCopiesText(files, lookUpParticleFile(files, "across.ps"));
+	EXPECT_TRUE(across.contains("The ps processes of several projects copy them into folders of the game data of their own")) << toUtf8(across);
+	const SParticleFileLookup below = lookUpParticleFile(files, "below.ps");
+	EXPECT_TRUE(below.File.isEmpty());
+	EXPECT_EQ(1, below.Uncopied.size());
+
+	// no workspace: no particle folders, the files below sfx are not copied either
+	const CParticleFiles none(readParticleFolders(QString(), graphics));
+	EXPECT_TRUE(none.folders().Folders.empty());
+	const SParticleFileLookup alone = lookUpParticleFile(none, "twice.ps");
+	EXPECT_TRUE(alone.File.isEmpty());
+	EXPECT_EQ(2, alone.Uncopied.size());
+	EXPECT_TRUE(alone.Problem.contains("the project has no root folder, so no workspace")) << toUtf8(alone.Problem);
+	QDir(root + "/leveldesign").removeRecursively();
+	EXPECT_TRUE(CParticleFiles(readParticleFolders(root, graphics)).foldersText().contains("the project has no workspace"));
+}
+
+// Every particle system of the particle folders reads, its system is made as NeL makes the system of an instance, and every texture file
 // its particles hold is replaced by the one given for it: a shape made from the system again holds the replacements alone, which the
 // system NeL makes of that shape reads back (the view gives exactly the files of the project's path rules this way)
 TEST_F(CUTMtledDocMaxCorpus, EveryParticleSystemTakesTheTexturesGivenForItsFiles)
 {
-	const QStringList folders = particleFolders(QString::fromStdString(m_Graphics));
+	const QStringList folders = particleFolderPaths(readParticleFolders(QString::fromStdString(m_Root), QString::fromStdString(m_Graphics)));
 	ASSERT_FALSE(folders.isEmpty());
 	uint systems = 0, textures = 0, groups = 0;
 	QStringList failed;

@@ -3428,7 +3428,7 @@ TEST(CUTMtledReviewDisplay, aParticleSystemNotFoundIsCountedAndSaid)
 		if (scene->nodeUnresolvedCategories((quint32)id) & showBit(ShowParticles))
 		{
 			++unresolved;
-			EXPECT_TRUE(n->ExportText.contains("that file is in none of the folders below")) << n->ExportText.toStdString();
+			EXPECT_TRUE(n->ExportText.contains("that file is in none of the particle folders")) << n->ExportText.toStdString();
 		}
 	}
 	ASSERT_GT(systems, 0u);
@@ -3439,7 +3439,7 @@ TEST(CUTMtledReviewDisplay, aParticleSystemNotFoundIsCountedAndSaid)
 	EXPECT_TRUE(f.window()->showAction(ShowParticles)->toolTip().contains("not drawn")) << f.window()->showAction(ShowParticles)->toolTip().toStdString();
 	uint said = 0;
 	for (const SLoadMessage &message : f.active()->loadMessages())
-		said += message.Text.contains("is in none of the folders below") && message.Text.contains("Put ") ? 1 : 0;
+		said += message.Text.contains("is in none of the particle folders") && message.Text.contains("Put ") ? 1 : 0;
 	EXPECT_EQ(unresolved, said);
 }
 

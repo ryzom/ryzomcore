@@ -86,6 +86,9 @@ struct SLoadContext
 	/// The project's graphics folder (no trailing slash) and path rules (those of Project).
 	QString Graphics;
 	const NLPIPELINE::CAssetPaths *AssetPaths;
+	/// The particle folders of the project (the PsSourceDirectories of its build workspace), read on the thread of the window
+	/// before the load; null for a load without a session, which has no workspace.
+	std::shared_ptr<const SParticleFolders> ParticleFolders;
 	SDocumentOptions Options;
 	/// The place a model that holds NeL data in neither place starts with (IBackend::metadataStorage):
 	/// the model file itself, else its sidecar (the editor's setting, setPreferredMetadataStorage).

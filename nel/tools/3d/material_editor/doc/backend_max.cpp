@@ -60,6 +60,7 @@
 #include "max_writer.h"
 #include "param_diff.h"
 #include "path_text.h"
+#include "workspace.h"
 
 #include "../../pipeline_max/max_document.h"
 #include "../../pipeline_max/stored_text.h"
@@ -2300,8 +2301,9 @@ const SParticleFileLookup &CMaxBackend::particleLookup(const std::string &author
 	std::map<std::string, SParticleFileLookup>::const_iterator found = m_ParticleLookups.find(authored);
 	if (found != m_ParticleLookups.end())
 		return found->second;
+	// (a load without a session has no workspace, so no particle folders)
 	if (!m_ParticleFolders)
-		m_ParticleFolders.reset(new CParticleFiles(m_Context.Graphics));
+		m_ParticleFolders.reset(new CParticleFiles(m_Context.ParticleFolders ? *m_Context.ParticleFolders : particleFoldersOf(QString(), SWorkspace(), m_Context.Graphics)));
 	return m_ParticleLookups[authored] = lookUpParticleFile(*m_ParticleFolders, authored);
 }
 
@@ -2333,7 +2335,13 @@ void CMaxBackend::readParticleSystems(SLoadResult &result)
 		// said with the load, as on its node
 		const QString name = fromUtf8(SCENELIB::nodeName(*node));
 		const QString file = fromUtf8(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(system.Authored, false)));
-		if (system.Found.File.isEmpty())
+		if (system.Found.File.isEmpty() && !system.Found.Uncopied.isEmpty())
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("Node '%1': its particle system '%2' is %3.").arg(name, fromUtf8(system.Authored), system.Found.Problem),
+			    QString("Put %1 into one of the particle folders, or list its folder '%2' in PsSourceDirectories of a project's directories.py in the "
+			            "build workspace.")
+			        .arg(file, pathInText(QFileInfo(system.Found.Uncopied.first()).absolutePath()))));
+		else if (system.Found.File.isEmpty())
 			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
 			    QString("Node '%1': its particle system '%2' is %3.").arg(name, fromUtf8(system.Authored), system.Found.Problem),
 			    QString("Put %1 into one of those folders, or give the node a .ps file of this project in 3ds Max.").arg(file)));
@@ -2347,10 +2355,10 @@ void CMaxBackend::readParticleSystems(SLoadResult &result)
 			for (const QString &other : system.Found.Others)
 				others << QString("'%1'").arg(pathInText(other));
 			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-			    QString("Node '%1': several files of the particle folders are named %2: '%3' and %4. The ps process copies them into one folder of the "
-			            "game data, where one replaces the others; the view shows the first, '%3'.")
-			        .arg(name, file, pathInText(system.Found.File), others.join(", ")),
-			    QString("Keep one file named %1 below graphics/sfx.").arg(file)));
+			    QString("Node '%1': several files of the particle folders are named %2: '%3' and %4. %5 The view shows '%3', of the folder listed "
+			            "first.")
+			        .arg(name, file, pathInText(system.Found.File), others.join(", "), particleCopiesText(*m_ParticleFolders, system.Found)),
+			    QString("Keep one file named %1 in the particle folders.").arg(file)));
 		}
 	}
 }

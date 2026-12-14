@@ -34,6 +34,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QSet>
 
 #include <nel/misc/file.h>
 #include <nel/misc/mem_stream.h>
@@ -52,6 +53,7 @@
 #include <nel/3d/texture_grouped.h>
 
 #include "doc/path_text.h"
+#include "doc/workspace.h"
 
 namespace NLMTLDOC {
 
@@ -188,46 +190,140 @@ void addOnce(std::vector<std::string> &list, const std::string &value)
 
 } // namespace
 
-QStringList particleFolders(const QString &graphics)
+SParticleFolders particleFoldersOf(const QString &root, const SWorkspace &workspace, const QString &graphics)
 {
-	QStringList folders;
-	QDirIterator it(graphics + "/sfx", QStringList() << "*.ps", QDir::Files, QDirIterator::Subdirectories);
-	while (it.hasNext())
+	SParticleFolders folders;
+	folders.Graphics = QDir::cleanPath(graphics);
+	if (root.isEmpty())
+		return folders;
+	folders.Workspace = QDir::cleanPath(workspace.Folder);
+	folders.WorkspaceExists = workspace.Exists;
+	const QDir base(workspace.Folder);
+	QSet<QString> seen;
+	for (const SWorkspaceProject &project : workspace.Projects)
 	{
-		const QString folder = QFileInfo(it.next()).absolutePath();
-		if (!folders.contains(folder))
-			folders << folder;
+		for (const SWorkspaceEntry &entry : project.Entries)
+		{
+			if (entry.List != WorkspacePs)
+				continue;
+			SParticleFolder folder;
+			folder.Absolute = QDir::cleanPath(QDir(folders.Graphics).filePath(entry.Folder));
+			folder.Written = entry.Folder;
+			folder.Project = project.Name;
+			folder.Source = QString("%1:%2").arg(base.relativeFilePath(project.File)).arg(entry.Line);
+			// (a folder two lists name is one folder of the game data's files: the first list stands for it)
+			if (seen.contains(folder.Absolute.toLower()))
+				continue;
+			seen.insert(folder.Absolute.toLower());
+			folders.Folders.push_back(folder);
+		}
 	}
-	folders.sort();
+	const QString list = QString::fromLatin1(workspaceListName(WorkspacePs));
+	for (const SWorkspaceSkip &skip : workspace.Skipped)
+		if (skip.List == list)
+			folders.Unknown << QString("%1:%2: %3: %4").arg(base.relativeFilePath(skip.File)).arg(skip.Line).arg(skip.Text, skip.Reason);
+	for (const SWorkspaceSkip &skip : workspace.Unread)
+		folders.Unknown << QString("%1: %2").arg(base.relativeFilePath(skip.File), skip.Reason);
 	return folders;
 }
 
-CParticleFiles::CParticleFiles(const QString &graphics)
-    : m_Graphics(graphics)
-    , m_Folders(particleFolders(graphics))
+SParticleFolders readParticleFolders(const QString &root, const QString &graphics)
 {
-	for (const QString &folder : m_Folders)
-	{
-		const QFileInfoList files = QDir(folder).entryInfoList(QStringList() << "*.ps" << "*.shape", QDir::Files, QDir::Name);
-		for (const QFileInfo &file : files)
-			m_Files[file.fileName().toLower()].append(file.absoluteFilePath());
-	}
+	if (root.isEmpty())
+		return particleFoldersOf(root, SWorkspace(), graphics);
+	return particleFoldersOf(root, readWorkspace(workspaceFolderOfRoot(root)), graphics);
 }
+
+QStringList particleFolderPaths(const SParticleFolders &folders)
+{
+	QStringList paths;
+	for (const SParticleFolder &folder : folders.Folders)
+		paths << folder.Absolute;
+	return paths;
+}
+
+CParticleFiles::CParticleFiles(const SParticleFolders &folders)
+    : m_Folders(folders)
+{
+	// the ps process copies the files of each folder, not those of its subfolders (findFilesNoSubdir)
+	QSet<QString> listed;
+	for (size_t i = 0; i < m_Folders.Folders.size(); ++i)
+	{
+		listed.insert(m_Folders.Folders[i].Absolute.toLower());
+		const QFileInfoList files = QDir(m_Folders.Folders[i].Absolute).entryInfoList(QStringList() << "*.ps" << "*.shape", QDir::Files, QDir::Name);
+		for (const QFileInfo &file : files)
+			m_Files[file.fileName().toLower()].push_back(std::make_pair(file.absoluteFilePath(), i));
+	}
+	// the files of the other folders below sfx and below the particle folders: the game does not get them
+	QStringList roots = QStringList() << m_Folders.Graphics + "/sfx";
+	for (const SParticleFolder &folder : m_Folders.Folders)
+		roots << folder.Absolute;
+	QSet<QString> uncopied;
+	for (const QString &root : roots)
+	{
+		QDirIterator it(root, QStringList() << "*.ps" << "*.shape", QDir::Files, QDirIterator::Subdirectories);
+		while (it.hasNext())
+		{
+			const QFileInfo file(it.next());
+			const QString key = file.absoluteFilePath().toLower();
+			if (listed.contains(file.absolutePath().toLower()) || uncopied.contains(key))
+				continue;
+			uncopied.insert(key);
+			m_Uncopied[file.fileName().toLower()] << file.absoluteFilePath();
+		}
+	}
+	for (std::map<QString, QStringList>::iterator it = m_Uncopied.begin(); it != m_Uncopied.end(); ++it)
+		it->second.sort();
+}
+
+namespace {
+
+/// The file name of an authored path in lower case: the folders of the path stored are left out, as the export writes the
+/// file name alone (MAXSCENE::instanceShapeName)
+QString particleKey(const std::string &authored)
+{
+	return fromUtf8(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(authored, false))).toLower();
+}
+
+} // namespace
 
 QStringList CParticleFiles::find(const std::string &authored) const
 {
-	// the folders of the path stored are left out, as the export writes the file name alone (MAXSCENE::instanceShapeName)
-	std::string name = NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(authored, false));
-	std::map<QString, QStringList>::const_iterator found = m_Files.find(fromUtf8(name).toLower());
-	return found == m_Files.end() ? QStringList() : found->second;
+	QStringList files;
+	std::map<QString, std::vector<std::pair<QString, size_t>>>::const_iterator found = m_Files.find(particleKey(authored));
+	if (found != m_Files.end())
+		for (const std::pair<QString, size_t> &file : found->second)
+			files << file.first;
+	return files;
+}
+
+QStringList CParticleFiles::findUncopied(const std::string &authored) const
+{
+	std::map<QString, QStringList>::const_iterator found = m_Uncopied.find(particleKey(authored));
+	return found == m_Uncopied.end() ? QStringList() : found->second;
+}
+
+const SParticleFolder *CParticleFiles::folderOf(const QString &file) const
+{
+	std::map<QString, std::vector<std::pair<QString, size_t>>>::const_iterator found = m_Files.find(QFileInfo(file).fileName().toLower());
+	if (found != m_Files.end())
+		for (const std::pair<QString, size_t> &one : found->second)
+			if (one.first.compare(file, Qt::CaseInsensitive) == 0)
+				return &m_Folders.Folders[one.second];
+	return nullptr;
 }
 
 QString CParticleFiles::foldersText() const
 {
-	if (m_Folders.isEmpty())
-		return QString("the folders below '%1' that hold .ps files (it has none)").arg(pathInText(m_Graphics + "/sfx"));
-	return QString("the %1 below '%2' that hold .ps files")
-	    .arg(m_Folders.size() == 1 ? QString("folder") : QString("%1 folders").arg(m_Folders.size()), pathInText(m_Graphics + "/sfx"));
+	if (m_Folders.Workspace.isEmpty())
+		return QString("the particle folders, which PsSourceDirectories of a build workspace lists (the project has no root folder, so no workspace)");
+	if (!m_Folders.WorkspaceExists)
+		return QString("the particle folders, which PsSourceDirectories of the build workspace lists (the project has no workspace, '%1')").arg(pathInText(m_Folders.Workspace));
+	const size_t count = m_Folders.Folders.size();
+	const int unknown = m_Folders.Unknown.size();
+	return QString("the %1 of PsSourceDirectories of the build workspace ('%2')%3")
+	    .arg(count == 1 ? QString("folder") : QString("%1 folders").arg(count), pathInText(m_Folders.Workspace),
+	        unknown == 0 ? QString() : QString(", besides %1 of it the editor does not follow").arg(unknown == 1 ? QString("an entry") : QString("%1 entries").arg(unknown)));
 }
 
 bool readParticleShape(const QString &path, NLMISC::CSmartPtr<NL3D::IShape> &shape, QString &error)
@@ -274,7 +370,14 @@ SParticleFileLookup lookUpParticleFile(const CParticleFiles &files, const std::s
 	const QStringList found = files.find(authored);
 	if (found.isEmpty())
 	{
-		lookup.Problem = QString("in none of %1, so the view draws none").arg(files.foldersText());
+		// a file of the name that the ps process does not copy: where it is, as the game does not have it either
+		lookup.Uncopied = files.findUncopied(authored);
+		if (lookup.Uncopied.isEmpty())
+			lookup.Problem = QString("in none of %1, so the view draws none").arg(files.foldersText());
+		else
+			lookup.Problem = QString("in none of %1: '%2' is in a folder no list names, which the ps process does not copy into the game data, so "
+			                         "the game has no shape of that name and the view draws none")
+			                     .arg(files.foldersText(), pathInText(lookup.Uncopied.first()));
 		return lookup;
 	}
 	lookup.File = found.first();
@@ -283,6 +386,23 @@ SParticleFileLookup lookUpParticleFile(const CParticleFiles &files, const std::s
 	if (!readParticleShape(lookup.File, lookup.Shape, error))
 		lookup.Problem = QString("which does not load (%1), so the view draws none").arg(error.endsWith('.') ? error.left(error.size() - 1) : error);
 	return lookup;
+}
+
+QString particleCopiesText(const CParticleFiles &files, const SParticleFileLookup &lookup)
+{
+	const SParticleFolder *first = files.folderOf(lookup.File);
+	bool oneProject = first != nullptr;
+	for (const QString &other : lookup.Others)
+	{
+		const SParticleFolder *folder = files.folderOf(other);
+		oneProject = oneProject && folder && folder->Project == first->Project;
+	}
+	if (oneProject)
+		return QString("The ps process of the project '%1' copies them into one folder of the game data: it keeps the file of the folder it lists "
+		               "first, '%2', until another of them changes after that copy, which then replaces it at the next export.")
+		    .arg(first->Project, pathInText(lookup.File));
+	return QString("The ps processes of several projects copy them into folders of the game data of their own, and the game finds the shape by "
+	               "its name in one of them.");
 }
 
 NL3D::CParticleSystem *instanciateParticleSystem(NL3D::CParticleSystemShape &shape, QString &error)

@@ -81,8 +81,14 @@ enum TWorkspaceList
 	WorkspaceIgOther,
 	WorkspaceIgLand,
 	WorkspaceClod,
+	/// PsSourceDirectories: the folders whose .ps and .shape files the ps process copies into the game data, without
+	/// their subfolders (doc/particle_system.h).
+	WorkspacePs,
 	WorkspaceListCount
 };
+
+/// A list of .max files (shape, veget, ig other, ig land, clod).
+bool isMaxFileList(TWorkspaceList list);
 
 /// The name of the list in directories.py ("MapSourceDirectories").
 const char *workspaceListName(TWorkspaceList list);

@@ -517,10 +517,15 @@ read-back, and the three kinds of test. What each needs beyond that:
 - The particle systems (the category Particle Systems, on by default with the exported shapes; `doc/particle_system.h`,
   `viewport/particle_preview.h`, `CSceneBinding::addParticles`). A node whose object is the NeL particle system object names a
   `.ps` file (`MAXSCENE::particleSystemFile`); the instance group export writes it as an instance whose shape is the file name
-  (`MAXSCENE::instanceShapeName`), which the game finds by its name, the ps process having copied the `.ps` and `.shape` files of the
-  particle folders of the project into one folder of its data. The editor takes the same folders, those below `graphics/sfx` that hold
-  `.ps` files (`particleFolders`, which the export plan gives the instance group tool too), and finds the file name of the string the
-  node stores there, the case of the letters aside (`CParticleFiles`, `lookUpParticleFile`; by the load, in its thread, which reads the
+  (`MAXSCENE::instanceShapeName`), which the game finds by its name, the ps process of each project of the build workspace having
+  copied the `.ps` and `.shape` files of the folders its `PsSourceDirectories` lists (`directories.py`), without their subfolders, into
+  one folder of its data. The editor takes the same folders, the particle folders: those of `PsSourceDirectories` of every project of
+  the workspace, in the order of the projects and of their lines (`particleFoldersOf`, read with the workspace the Select Texture dialog
+  reads, before each load; the export plan gives them to the instance group tool and to the converter too), and finds the file name of
+  the string the node stores there, the case of the letters aside. A file of that name in a folder no list names (below `graphics/sfx`,
+  a subfolder of a listed folder among them) is not copied: the game has no shape of that name, so the view draws none, and the node and
+  the load say where the file is and the remedy (move it into a particle folder, or list its folder). A project without a build
+  workspace has no particle folders, which the node says (`CParticleFiles`, `lookUpParticleFile`; by the load, in its thread, which reads the
   shape of the file: `SDocParticleSystem`, `CDocument::particleSystems`, the matrix decomposed into the place, rotation and scale of the
   instance as the instance group export does). The view makes its system once on the thread of the window
   (`instanciateParticleSystem`: from the bytes of the shape, as NeL makes the system of an instance, without a scene), replaces every
@@ -547,7 +552,9 @@ read-back, and the three kinds of test. What each needs beyond that:
   NeL draws its stand-in, a cube), a texture the path rules find no file of, and a system that ends by its die condition. A system whose
   file is not found or does not load is not drawn: its marker has the red question mark, its Export line and a warning of the load say
   where the file was looked for or the reader's error, with the remedy; several files of the name in the particle folders are said, the
-  view showing the first by the order of the folders. NeL reads the textures of an animated group by their names while it reads a system
+  view showing the first by the order of the folders: the ps process of one project copies them into one folder, keeping the file of
+  the folder it lists first until another of them changes after that copy (`copyFilesExtNoSubdirIfNeeded`, which replaces a copy only
+  with a newer file), and the processes of several projects copy them into folders of their own. NeL reads the textures of an animated group by their names while it reads a system
   (`CTextureGrouped::serial`), before the editor replaces them, and logs "Missing textureFile" for each when the process has no search
   paths, as the editor has none: the view shows them from the files of the path rules all the same. A model file shows no particle
   system: a converter's glTF has the node of each (its class, its place, its rows) but not the file it names, which is in the instance

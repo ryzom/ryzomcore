@@ -6,10 +6,14 @@
  * \author Claude Opus 5.5
  *
  * The instance group export writes a particle system node as an instance whose shape is the file name of the .ps file
- * its object names (MAXSCENE::instanceShapeName). The game finds that shape by its name: the ps process copies the .ps
- * and .shape files of the particle folders of the project into one folder of the game data, where NeL finds a file by
- * its name whatever its case. The editor takes the same folders: those below the graphics folder's sfx that hold .ps
- * files, which the export tools are given too (scene_export.h), and finds a name there the same way.
+ * its object names (MAXSCENE::instanceShapeName). The game finds that shape by its name: the ps process of each project
+ * of the build workspace copies the .ps and .shape files of the folders its PsSourceDirectories lists (directories.py),
+ * without their subfolders, into one folder of the game data, where NeL finds a file by its name whatever its case. The
+ * editor takes the same folders, the particle folders: those of PsSourceDirectories of every project of the workspace
+ * (read as the Select Texture dialog reads directories.py, doc/workspace.h), in the order of the projects and of their
+ * lines, which the export tools are given too (scene_export.h), and finds a name there the same way. A file of the name
+ * in a folder no list names (a subfolder of a listed folder among them) is not copied: the game has no shape of that name
+ * and the view draws none, saying where the file is. A project without a build workspace has no particle folders.
  *
  * Reading the shape of a file (readParticleShape) copies its bytes and may run in any thread. Making the system of a
  * shape (instanciateParticleSystem) creates the objects of the particle system classes, which share state with the
@@ -60,34 +64,71 @@ class ITexture;
 
 namespace NLMTLDOC {
 
-/// The folders below the graphics folder's sfx that hold particle systems, sorted: the folders the instance group tool is
-/// given for the shapes of its particle system instances, and where the editor finds a system by its name.
-QStringList particleFolders(const QString &graphics);
+struct SWorkspace;
+
+/// A particle folder: a folder PsSourceDirectories of a workspace project lists.
+struct SParticleFolder
+{
+	/// Absolute, '/' separators, no final separator.
+	QString Absolute;
+	/// As the list writes it, relative to the graphics folder.
+	QString Written;
+	/// The workspace project ("common/sfx") and where it lists the folder ("common/sfx/directories.py:43").
+	QString Project;
+	QString Source;
+};
+
+/// The particle folders of a project.
+struct SParticleFolders
+{
+	/// The graphics folder (absolute, no final separator).
+	QString Graphics;
+	/// The build workspace ('<root>/leveldesign/workspace'); empty without a project root.
+	QString Workspace;
+	bool WorkspaceExists = false;
+	/// Each folder once, in the order of the projects and of their lines.
+	std::vector<SParticleFolder> Folders;
+	/// The entries of PsSourceDirectories the reader of directories.py does not take, and the directories.py it does not
+	/// read, one line each ("<file>:<line>: <text>: <reason>"): their folders are not known.
+	QStringList Unknown;
+};
+
+/// The particle folders of the projects of a workspace as readWorkspace read it (root: the project root, empty for none).
+SParticleFolders particleFoldersOf(const QString &root, const SWorkspace &workspace, const QString &graphics);
+/// The same, reading the workspace of the project root.
+SParticleFolders readParticleFolders(const QString &root, const QString &graphics);
+/// The absolute folders: the folders the instance group tool is given for the shapes of its particle system instances.
+QStringList particleFolderPaths(const SParticleFolders &folders);
 
 /**
- * The .ps and .shape files of the particle folders of a graphics folder (particleFolders), by their names: what the game
- * data holds under a name.
+ * The .ps and .shape files of the particle folders (not their subfolders), by their names: what the game data holds under
+ * a name; and the files of the folders the ps process does not copy (below the graphics folder's sfx, and the subfolders
+ * of the particle folders), which the game does not have.
  */
 class CParticleFiles
 {
 public:
 	CParticleFiles() { }
-	/// Lists the files of the particle folders of a graphics folder.
-	explicit CParticleFiles(const QString &graphics);
+	/// Lists the files of the particle folders, and those of the folders below sfx and below them that no list names.
+	explicit CParticleFiles(const SParticleFolders &folders);
 
-	const QString &graphics() const { return m_Graphics; }
-	const QStringList &folders() const { return m_Folders; }
+	const SParticleFolders &folders() const { return m_Folders; }
 	/// The files named as the file name of an authored path (its folders left out, the case of the letters aside), in the
 	/// order of the folders; empty when none.
 	QStringList find(const std::string &authored) const;
-	/// How the folders are named in a sentence: "the 16 folders below '<graphics>/sfx' that hold .ps files".
+	/// The files of that name the ps process does not copy, sorted.
+	QStringList findUncopied(const std::string &authored) const;
+	/// The particle folder of a file it found; null for another.
+	const SParticleFolder *folderOf(const QString &file) const;
+	/// How the folders are named in a sentence: "the 8 folders of PsSourceDirectories of the build workspace ('<path>')".
 	QString foldersText() const;
 
 private:
-	QString m_Graphics;
-	QStringList m_Folders;
-	/// The files by their names in lower case.
-	std::map<QString, QStringList> m_Files;
+	SParticleFolders m_Folders;
+	/// The files by their names in lower case, with the index of their folder.
+	std::map<QString, std::vector<std::pair<QString, size_t>>> m_Files;
+	/// The files no list names, by their names in lower case.
+	std::map<QString, QStringList> m_Uncopied;
 };
 
 /// What the editor found of the file a particle system names: the file of the particle folders the view shows, the other
@@ -96,8 +137,10 @@ struct SParticleFileLookup
 {
 	/// The first file of the name by the order of the folders, absolute; empty when none has the name.
 	QString File;
-	/// The other files of the name.
+	/// The other files of the name in the particle folders.
 	QStringList Others;
+	/// When no particle folder has the name: the files of that name in folders the ps process does not copy.
+	QStringList Uncopied;
 	/// The shape read from File; null when no file has the name or the file does not read.
 	NLMISC::CSmartPtr<NL3D::IShape> Shape;
 	/// Why the view draws none, as words of what the export makes of the node ("in none of the particle folders of the
@@ -107,6 +150,12 @@ struct SParticleFileLookup
 
 /// Finds the file of an authored path in the particle folders and reads its shape. Any thread.
 SParticleFileLookup lookUpParticleFile(const CParticleFiles &files, const std::string &authored);
+
+/// What the ps processes make of the files of a lookup's name in the particle folders (Others not empty), as a sentence: the
+/// ps process of one project copies its folders into one folder of the game data in the order of its list, replacing a copy
+/// only with a newer file (copyFilesExtNoSubdirIfNeeded), so it keeps the file of the folder it lists first until another of
+/// them changes after that copy; the processes of several projects copy into folders of their own.
+QString particleCopiesText(const CParticleFiles &files, const SParticleFileLookup &lookup);
 
 /// A particle system a node of the scene places (a .max file): the file its object names and what the editor found of it.
 struct SDocParticleSystem
