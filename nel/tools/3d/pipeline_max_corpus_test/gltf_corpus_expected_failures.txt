@@ -257,8 +257,9 @@ gltf:stuff/generique/decors/constructions/gen_bt_caravane.max
 #   writes nothing for it, so the run of the zone tool is not counted as a failure of the test)
 gltf:landscape/ligo/lacustre/max/zonematerial-converted-202_dy.max
 
-# shape, gltf: five nodes of the file (MA_HOF_armor01_gilet and others) have a material (Material #25 and others)
-# whose stored data does not match the NeL Material definition the file stores: the material is not read, and
-# neither the shape export nor the converter writes those nodes
+# shape, gltf: six nodes of the file have a material whose stored data does not match the NeL Material definition the
+# file stores (Material #25 on MA_HOF_armor01_gilet and four others, Material #45 on MA_HOF_visage): the material is
+# not read, and neither the shape export nor the converter writes those nodes. The five the shape export is asked to
+# write fail both runs; MA_HOF_visage is flagged not to export, and the converter says it with a SKIP line
 shape:stuff/matis/agents/actors/female/ma_hof_armor01.max
 gltf:stuff/matis/agents/actors/female/ma_hof_armor01.max

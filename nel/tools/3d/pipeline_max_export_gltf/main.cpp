@@ -729,6 +729,12 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		// materials when it gives a mesh (the materials of one that gives none are not read, as in the direct
 		// route), and is not carried when the node that lists it has such a material, as that node gives no shape.
 		// The build from the glTF writes no multi-LOD shape with a slot that is not carried for this reason.
+		// A material of its own that is not read fails the run, with an error line, for a node the shape exporter is
+		// asked to write, and for a LOD node whose owner (slaveOwner) is one, as the shape exporter fails its run for
+		// them; for another (a switch of its own keeps it out, or no node that lists it gives a shape) a SKIP line
+		// says it (after the nodes). A LOD node not carried for the material of its owner is said with a SKIP line
+		// too, the error line of the owner saying the material (or, for another node that lists it and gives a
+		// shape, the error line of that node saying its level).
 		{
 			std::string unreadMaterial, mismatch;
 			INode *owner = NULL;
@@ -742,12 +748,10 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			{
 				extras->setString("nel_skip_class", "unread-material");
 				stats.skip("unread-material");
-				fprintf(stderr, "ERROR: node '%s': it is not carried: it is a LOD of the node '%s', which gives no shape: %s\n", name.c_str(),
-				    nodeName(*owner).c_str(), unreadMaterialText(unreadMaterial, mismatch).c_str());
-				unreadMaterials = true;
-				unreadNodes.insert(&node);
+				notCarried[&node] = SNotCarried("it is a LOD of the node '" + nodeName(*owner) + "', which gives no shape: " + unreadMaterialText(unreadMaterial, mismatch), false);
 				continue;
 			}
+			const bool asked = isSlave ? owner && lodListerKind(*owner, lodNames) == LodListerGivesShape : exported;
 			if (nodeMaterialBlocksMismatch(node, unreadMaterial, mismatch))
 			{
 				bool givesMesh = true;
@@ -766,10 +770,14 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 				}
 				extras->setString("nel_skip_class", "unread-material");
 				stats.skip("unread-material");
-				fprintf(stderr, "ERROR: node '%s': it is not carried: %s\n", name.c_str(),
-				    unreadMaterialText(unreadMaterial, mismatch).c_str());
-				unreadMaterials = true;
-				unreadNodes.insert(&node);
+				if (asked)
+				{
+					fprintf(stderr, "ERROR: node '%s': it is not carried: %s\n", name.c_str(), unreadMaterialText(unreadMaterial, mismatch).c_str());
+					unreadMaterials = true;
+					unreadNodes.insert(&node);
+				}
+				else
+					notCarried[&node] = SNotCarried(unreadMaterialText(unreadMaterial, mismatch), false);
 				continue;
 			}
 		}
@@ -1170,7 +1178,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	// written, for such a node whose shape or level the glTF does not carry, and for one the glTF carries as the .max file
 	// holds it whose shape that build refuses (the build from the glTF refuses it as well). An error line names the file,
 	// the node and why; a node whose mesh is not carried and that no such line names (a switch of its own keeps it out, or
-	// no node that lists it gives a shape) is said with a SKIP line. A node whose material is not read is said above.
+	// no node that lists it gives a shape) is said with a SKIP line. A node whose own material is not read and that fails
+	// the run (unreadNodes) is said above.
 	{
 		std::set<INode *> named;
 		for (uint i = 0; i < allNodes.size(); ++i)
@@ -1275,7 +1284,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 					break;
 				}
 				INode *lod = nodesByName[key];
-				// (a LOD node whose material is not read, or that a node with such a material lists, is said above)
+				// (a LOD node whose own material is not read is said above)
 				if (unreadNodes.count(lod))
 					said = true;
 				else if (!carriedMeshes.count(lod))

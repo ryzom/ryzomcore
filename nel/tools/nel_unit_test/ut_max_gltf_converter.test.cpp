@@ -249,6 +249,51 @@ TEST_F(CUTMaxGltfConverterCorpus, ANodeASwitchKeepsOutDoesNotFailTheRun)
 	EXPECT_FALSE(c.hasMesh("Box01"));
 }
 
+// Six nodes of ma_hof_armor01.max have a material that is not read (its stored data does not match the definition the
+// file stores); MA_HOF_visage is flagged not to export, and the other five are flagged so in the copy: the shape exporter
+// is asked to write none of them and does not fail, and neither does the converter, which says each with a SKIP line
+TEST_F(CUTMaxGltfConverterCorpus, AMaterialThatIsNotReadOfANodeASwitchKeepsOutDoesNotFailTheRun)
+{
+	CScratchDir scratch("max_gltf_converter_unread_switched_off");
+	const char *switchedOff[] = { "MA_HOF_armor01_gilet", "MA_HOF_armor01_bottes", "MA_HOF_armor01_pantabottes", "MA_HOF_armor01_armpad", "MA_HOF_armor01_hand" };
+	std::vector<SPropEdit> edits;
+	for (const char *node : switchedOff)
+		edits.push_back(SPropEdit(node, "instance.dont_export", CPropValue::fromBool(true)));
+	const std::string copy = edited(scratch, "stuff/matis/agents/actors/female/ma_hof_armor01.max", "ma_hof_armor01.max", edits);
+	SConversion c;
+	convert(m_Graphics, copy, scratch, "out", c);
+	EXPECT_EQ(0, c.ExitCode) << c.Output;
+	EXPECT_FALSE(c.anyError()) << c.Output;
+	for (const char *node : switchedOff)
+		EXPECT_NE(std::string::npos, c.Output.find(std::string("SKIP gltf '") + node + "': its material 'Material #25' is not read: its stored data does not match")) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("SKIP gltf 'MA_HOF_visage': its material 'Material #45' is not read: its stored data does not match")) << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	EXPECT_EQ("unread-material", c.nodeExtras("MA_HOF_visage")->getString("nel_skip_class", ""));
+	EXPECT_FALSE(c.hasMesh("MA_HOF_visage"));
+}
+
+// The same with MA_HOF_armor01_hand a LOD node of MA_HOF_visage: no node that lists it gives a shape (the switch of
+// MA_HOF_visage keeps it out), so the shape exporter is not asked for it, and the converter says with a SKIP line that it
+// is not carried for the material of the node that lists it
+TEST_F(CUTMaxGltfConverterCorpus, ALodNodeOfANodeASwitchKeepsOutIsSaidWithASkipLine)
+{
+	CScratchDir scratch("max_gltf_converter_unread_lod_switched_off");
+	std::vector<SPropEdit> edits;
+	for (const char *node : { "MA_HOF_armor01_gilet", "MA_HOF_armor01_bottes", "MA_HOF_armor01_pantabottes", "MA_HOF_armor01_armpad" })
+		edits.push_back(SPropEdit(node, "instance.dont_export", CPropValue::fromBool(true)));
+	edits.push_back(SPropEdit("MA_HOF_visage", "lod.names", CPropValue::fromStringList(std::vector<std::string>(1, "MA_HOF_armor01_hand"))));
+	const std::string copy = edited(scratch, "stuff/matis/agents/actors/female/ma_hof_armor01.max", "ma_hof_armor01.max", edits);
+	SConversion c;
+	convert(m_Graphics, copy, scratch, "out", c);
+	EXPECT_EQ(0, c.ExitCode) << c.Output;
+	EXPECT_FALSE(c.anyError()) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("SKIP gltf 'MA_HOF_armor01_hand': it is a LOD of the node 'MA_HOF_visage', which gives no shape: its material "
+	                                           "'Material #45' is not read"))
+	    << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	EXPECT_FALSE(c.hasMesh("MA_HOF_armor01_hand"));
+}
+
 // PapillonA01 of papillona.max flagged as a remanence: its object is a mesh, not the curve a remanence is built of, so the
 // remanence is not built (the reference plugin refuses it as well) and the shape exporter fails its run; the converter
 // carries the shape of PapillonA02 and fails as well
