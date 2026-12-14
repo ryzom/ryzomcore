@@ -56,9 +56,8 @@ struct CResult
 		Disabled, // CNullProvider
 		NotInitialised,
 		Unsupported, // target language outside the whitelist
-		Undetected, // model answered UNKNOWN
-		Unparsed, // first line is not a language code
-		Empty, // empty request, or no translation after the code line
+		Unparsed, // answer is not one JSON object with both strings, or the source is not a whitelist code
+		Empty, // empty request, or an empty translation in the JSON answer
 		TooLong, // over capabilities().MaxTextLength
 		Transport, // connect/send/receive failed
 		HttpError, // non-2xx answer
@@ -67,8 +66,8 @@ struct CResult
 
 	TStatus Status;
 	TReason Reason;
-	std::string SourceLanguage; // lower-case whitelist code the model named, empty when it named none
-	std::string Text; // the translation (second line of the model answer), UTF-8
+	std::string SourceLanguage; // lower-case whitelist code from the JSON reply, empty when it named none or an unknown one
+	std::string Text; // the translation from the JSON reply, UTF-8
 	std::string Error; // plain reason, no message text
 	uint64 ElapsedMs;
 
@@ -202,9 +201,10 @@ IProvider *createProvider(const std::string &kind);
 /// True when code (trimmed, case-insensitive) is one of the supported chat languages: de en fr es ru ja.
 bool isSupportedLanguageCode(const std::string &code);
 
-/// Parses the two-line model answer ("DE\n<translation>" / "UNKNOWN\n...") into result:
-/// Ok with SourceLanguage/Text, or Skipped with Undetected/Unparsed/Empty. Anything that is not
-/// exactly a code line first is Unparsed; the text is never repaired, quoted or guessed at.
+/// Parses the JSON model answer ({"source":"DE","translation":"..."}) into result: Ok with
+/// SourceLanguage/Text, or Skipped with Unparsed/Empty. Anything that is not exactly one object
+/// with both string fields is Unparsed; the text is never repaired, quoted or guessed at. An
+/// empty or unknown source stays empty, so the translator can apply the sender-language fallback.
 void parseTranslationContent(const std::string &content, CResult &result);
 
 } // namespace TRANSLATION

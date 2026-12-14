@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// The chat-translation provider: the two-line answer format of the model, the OpenAI-compatible
+// The chat-translation provider: the JSON answer format of the model, the OpenAI-compatible
 // envelope around it, and the factory. No network: the HTTP transport is faked.
 
 #include <gtest/gtest.h>
@@ -56,7 +56,7 @@ public:
 	    : Ok(true)
 	    , Calls(0)
 	{
-		Response = R"({"choices":[{"message":{"role":"assistant","content":"DE\nComo se dice loot en espanol?\n"}}]})";
+		Response = R"({"choices":[{"message":{"role":"assistant","content":"{\"source\":\"DE\",\"translation\":\"Como se dice loot en espanol?\"}"}}]})";
 	}
 
 	bool postJson(const std::string &url, const std::string &body, const std::vector<std::string> &headers, uint32 timeoutMs, std::string &response, std::string &error) NL_OVERRIDE
@@ -98,78 +98,124 @@ bool hasHeader(const CFakeTransport &transport, const std::string &header)
 
 } // anonymous namespace
 
-TEST(ChatTranslationParser, ValidTwoLineAnswer)
+TEST(ChatTranslationParser, ValidJsonAnswer)
 {
 	CResult result;
-	parseTranslationContent("DE\nComo se dice loot en espanol?", result);
+	parseTranslationContent(R"({"source":"DE","translation":"Como se dice loot en espanol?"})", result);
 	EXPECT_EQ(result.Status, CResult::Ok);
 	EXPECT_EQ(result.Reason, CResult::None);
 	EXPECT_EQ(result.SourceLanguage, "de");
 	EXPECT_EQ(result.Text, "Como se dice loot en espanol?");
 }
 
-TEST(ChatTranslationParser, CrlfAndTrailingNewline)
+TEST(ChatTranslationParser, WhitespaceAndCrlfAroundObject)
 {
 	CResult result;
-	parseTranslationContent("JA\r\nmixed line\r\n", result);
+	parseTranslationContent("  \r\n{\"source\":\"JA\",\"translation\":\"mixed line\"}\r\n ", result);
 	EXPECT_EQ(result.Status, CResult::Ok);
 	EXPECT_EQ(result.SourceLanguage, "ja");
 	EXPECT_EQ(result.Text, "mixed line");
 }
 
-TEST(ChatTranslationParser, UnknownIsUndetected)
+TEST(ChatTranslationParser, LowerCaseSourceIsNormalised)
 {
 	CResult result;
-	parseTranslationContent("UNKNOWN\nlol", result);
-	EXPECT_EQ(result.Status, CResult::Skipped);
-	EXPECT_EQ(result.Reason, CResult::Undetected);
+	parseTranslationContent(R"({"source":"de","translation":"Hola"})", result);
+	EXPECT_EQ(result.Status, CResult::Ok);
+	EXPECT_EQ(result.SourceLanguage, "de");
+	EXPECT_EQ(result.Text, "Hola");
 }
 
-TEST(ChatTranslationParser, FillerIsUnparsed)
+TEST(ChatTranslationParser, UnknownSourceStaysEmpty)
+{
+	// there is no UNKNOWN class any more: an unrecognised code is an absent source, which the
+	// translator fills with the sender's login language
+	CResult result;
+	parseTranslationContent(R"({"source":"UNKNOWN","translation":"lol"})", result);
+	EXPECT_EQ(result.Status, CResult::Ok);
+	EXPECT_TRUE(result.SourceLanguage.empty());
+	EXPECT_EQ(result.Text, "lol");
+
+	parseTranslationContent(R"({"source":"","translation":"Hola"})", result);
+	EXPECT_EQ(result.Status, CResult::Ok);
+	EXPECT_TRUE(result.SourceLanguage.empty());
+}
+
+TEST(ChatTranslationParser, CodeFenceIsStripped)
 {
 	CResult result;
-	parseTranslationContent("Sure! Here is the translation:\nHola", result);
+	parseTranslationContent("```json\r\n{\"source\":\"FR\",\"translation\":\"Bonjour\"}\r\n```", result);
+	EXPECT_EQ(result.Status, CResult::Ok);
+	EXPECT_EQ(result.SourceLanguage, "fr");
+	EXPECT_EQ(result.Text, "Bonjour");
+}
+
+TEST(ChatTranslationParser, ProseAroundObjectIsUnparsed)
+{
+	CResult result;
+	parseTranslationContent(R"(Sure! Here is the translation: {"source":"DE","translation":"Hola"})", result);
 	EXPECT_EQ(result.Status, CResult::Skipped);
 	EXPECT_EQ(result.Reason, CResult::Unparsed);
 }
 
-TEST(ChatTranslationParser, QuoteIsUnparsed)
+TEST(ChatTranslationParser, MissingFieldIsUnparsed)
 {
 	CResult result;
-	parseTranslationContent("\"Wie geht es?\"", result);
+	parseTranslationContent(R"({"source":"DE"})", result);
+	EXPECT_EQ(result.Status, CResult::Skipped);
+	EXPECT_EQ(result.Reason, CResult::Unparsed);
+
+	parseTranslationContent(R"({"translation":"Hola"})", result);
 	EXPECT_EQ(result.Status, CResult::Skipped);
 	EXPECT_EQ(result.Reason, CResult::Unparsed);
 }
 
-TEST(ChatTranslationParser, CodeWithoutTextIsEmpty)
+TEST(ChatTranslationParser, NonStringFieldIsUnparsed)
 {
 	CResult result;
-	parseTranslationContent("FR\n", result);
+	parseTranslationContent(R"({"source":"DE","translation":5})", result);
+	EXPECT_EQ(result.Status, CResult::Skipped);
+	EXPECT_EQ(result.Reason, CResult::Unparsed);
+}
+
+TEST(ChatTranslationParser, BrokenJsonIsUnparsed)
+{
+	CResult result;
+	parseTranslationContent(R"({"source":"DE","translation":"Hola")", result); // missing brace
+	EXPECT_EQ(result.Status, CResult::Skipped);
+	EXPECT_EQ(result.Reason, CResult::Unparsed);
+
+	parseTranslationContent("{\"source\":\"DE\",\"translation\":\"Hola\"} done", result);
+	EXPECT_EQ(result.Status, CResult::Skipped);
+	EXPECT_EQ(result.Reason, CResult::Unparsed);
+}
+
+TEST(ChatTranslationParser, EscapedQuoteIsKept)
+{
+	CResult result;
+	parseTranslationContent(R"({"source":"DE","translation":"Er sagte \"Hallo\""})", result);
+	EXPECT_EQ(result.Status, CResult::Ok);
+	EXPECT_EQ(result.Text, "Er sagte \"Hallo\"");
+}
+
+TEST(ChatTranslationParser, MultiLineTranslationIsUnparsed)
+{
+	// a chat line is one line; a remark the model appended must not become part of it
+	// (the client widget only knows {break} as line-break token)
+	CResult result;
+	parseTranslationContent(R"({"source":"DE","translation":"Hola\nmundo"})", result);
+	EXPECT_EQ(result.Status, CResult::Skipped);
+	EXPECT_EQ(result.Reason, CResult::Unparsed);
+	EXPECT_TRUE(result.Text.empty());
+}
+
+TEST(ChatTranslationParser, EmptyTranslationIsEmpty)
+{
+	CResult result;
+	parseTranslationContent(R"({"source":"FR","translation":"   "})", result);
 	EXPECT_EQ(result.Status, CResult::Skipped);
 	EXPECT_EQ(result.Reason, CResult::Empty);
 	EXPECT_EQ(result.SourceLanguage, "fr");
-}
-
-TEST(ChatTranslationParser, LowerCaseCodeIsUnparsed)
-{
-	CResult result;
-	parseTranslationContent("de\nHola", result);
-	EXPECT_EQ(result.Status, CResult::Skipped);
-	EXPECT_EQ(result.Reason, CResult::Unparsed);
-}
-
-TEST(ChatTranslationParser, MultiLineAnswerIsUnparsed)
-{
-	// the contract is exactly two lines; a remark appended as a third line must not become
-	// part of a chat line (the client widget only knows {break} as line-break token)
-	CResult result;
-	parseTranslationContent("DE\nHola\nmundo", result);
-	EXPECT_EQ(result.Status, CResult::Skipped);
-	EXPECT_EQ(result.Reason, CResult::Unparsed);
-
-	parseTranslationContent("DE\nHola\r\nmundo", result);
-	EXPECT_EQ(result.Status, CResult::Skipped);
-	EXPECT_EQ(result.Reason, CResult::Unparsed);
 }
 
 TEST(ChatTranslationProvider, NullProviderSkips)
@@ -232,6 +278,10 @@ TEST(ChatTranslationProvider, OpenAINormalRoundTrip)
 	// the model name, the bounded sampling and the user text (JSON-escaped) reach the server
 	EXPECT_NE(transport.Body.find("\"model\":\"test-model\""), std::string::npos);
 	EXPECT_NE(transport.Body.find("\"temperature\":0"), std::string::npos);
+	// the JSON grammar and the JSON instruction reach the server with every request
+	EXPECT_NE(transport.Body.find("\"grammar\":"), std::string::npos);
+	EXPECT_NE(transport.Body.find("exactly one JSON object"), std::string::npos);
+	EXPECT_NE(transport.Body.find("\"chat_template_kwargs\":{\"enable_thinking\":false}"), std::string::npos);
 	EXPECT_NE(transport.Body.find("Wie sagt man loot auf Spanisch?"), std::string::npos);
 	provider.release();
 }
@@ -304,7 +354,7 @@ TEST(ChatTranslationProvider, OpenAILegacyTextChoice)
 	setProviderConfig();
 
 	CFakeTransport transport;
-	transport.Response = R"({"choices":[{"text":"EN\nBonjour\n"}]})";
+	transport.Response = R"({"choices":[{"text":"{\"source\":\"EN\",\"translation\":\"Bonjour\"}"}]})";
 	COpenAICompatProvider provider(&transport);
 	std::string error;
 	ASSERT_TRUE(provider.init(error)) << error;
@@ -321,7 +371,7 @@ TEST(ChatTranslationProvider, OpenAIContentParts)
 	setProviderConfig();
 
 	CFakeTransport transport;
-	transport.Response = R"({"choices":[{"message":{"content":[{"type":"text","text":"DE\nHola"},{"type":"text","text":" mundo"}]}}]})";
+	transport.Response = R"({"choices":[{"message":{"content":[{"type":"text","text":"{\"source\":\"DE\",\"translation\":\"Hola"},{"type":"text","text":" mundo\"}"}]}}]})";
 	COpenAICompatProvider provider(&transport);
 	std::string error;
 	ASSERT_TRUE(provider.init(error)) << error;

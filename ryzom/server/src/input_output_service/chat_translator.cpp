@@ -131,7 +131,6 @@ CTranslationResult::TReason mapProviderReason(TRANSLATION::CResult::TReason reas
 {
 	switch (reason)
 	{
-	case TRANSLATION::CResult::Undetected: return CTranslationResult::Undetected;
 	case TRANSLATION::CResult::Unparsed: return CTranslationResult::Unparsed;
 	case TRANSLATION::CResult::Empty: return CTranslationResult::Empty;
 	case TRANSLATION::CResult::TooLong: return CTranslationResult::TooLong;
@@ -209,7 +208,6 @@ void countReasonLocked(CTranslationResult::TReason reason)
 	case CTranslationResult::Stale: ++_Stats.Stale; break;
 	case CTranslationResult::BreakerOpen: ++_Stats.BreakerOpen; break;
 	case CTranslationResult::Unsupported: ++_Stats.Unsupported; break;
-	case CTranslationResult::Undetected: ++_Stats.Undetected; break;
 	case CTranslationResult::Unparsed: ++_Stats.Unparsed; break;
 	case CTranslationResult::Empty: ++_Stats.Empty; break;
 	case CTranslationResult::TooLong: ++_Stats.TooLong; break;

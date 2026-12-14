@@ -57,6 +57,13 @@ const uint32 s_MaxOpenAITextLength = 4096; // UTF-8 bytes; a chat line is at mos
 const uint32 s_MaxResponseBytes = 65536;
 const sint32 s_MaxTokens = 256;
 
+// The response shape the sampler is pinned to (GBNF, the llama.cpp `grammar` field of the request).
+// The text class already refuses quotes, backslashes, the guarded markup and a bare @; the server-side
+// parser and output guard stay anyway, because an endpoint may ignore or strip the field.
+const char *const s_ResponseGrammar = "root ::= \"{\\\"source\\\":\\\"\" code \"\\\",\\\"translation\\\":\\\"\" text \"\\\"}\"\n"
+                                      "code ::= \"DE\"|\"EN\"|\"FR\"|\"ES\"|\"RU\"|\"JA\"\n"
+                                      "text ::= [^\"\\{}@\n]+\n";
+
 std::string trim(const std::string &text)
 {
 	std::string::size_type begin = 0;
@@ -93,9 +100,10 @@ bool isSupportedTargetLang(const std::string &targetLang)
 	return code == "de" || code == "en" || code == "fr" || code == "es" || code == "ru" || code == "ja";
 }
 
-bool isLanguageCodeLine(const std::string &line)
+std::string normaliseSourceLanguage(const std::string &value)
 {
-	return line == "DE" || line == "EN" || line == "FR" || line == "ES" || line == "RU" || line == "JA";
+	const std::string code = toLowerAscii(trim(value));
+	return isSupportedTargetLang(code) ? code : std::string();
 }
 
 uint64 elapsedMs(const std::chrono::steady_clock::time_point &start)
@@ -402,7 +410,10 @@ std::string COpenAICompatProvider::buildSystemPrompt(const std::string &targetLa
 	prompt += "You are a game chat translator for the MMORPG Ryzom, set on the planet Atys.\n";
 	prompt += "Translate the user message to " + targetLang + ". Keep it short and chat-like.\n";
 	prompt += "Never translate these proper nouns, copy them as-is: " + _KeepList + ".\n";
-	prompt += "Output exactly two lines. First line: the source language code, one of DE, EN, FR, ES, RU, JA, or UNKNOWN if the message has no real language or you cannot tell. Second line: the translation. Nothing else.";
+	prompt += "Reply with exactly one JSON object and nothing else:\n";
+	prompt += "{\"source\":\"<code>\",\"translation\":\"<text>\"}\n";
+	prompt += "<code> is the language the user message is written in: DE, EN, FR, ES, RU or JA.\n";
+	prompt += "<text> is the translation. No quote, backslash, brace or @ inside <text>.";
 	return prompt;
 }
 
@@ -427,6 +438,13 @@ std::string COpenAICompatProvider::buildRequestBody(const CRequest &request) con
 	root.set("temperature", CJsonValue(0.0));
 	root.set("max_tokens", CJsonValue(s_MaxTokens));
 	root.set("stream", CJsonValue(false));
+	root.set("grammar", CJsonValue(s_ResponseGrammar));
+
+	// Qwen3 answers with reasoning unless the chat template is told not to; /no_think in the prompt
+	// is not enough. llama.cpp forwards this object into the template, other servers ignore it.
+	CJsonValue chatTemplateKwargs = CJsonValue::object();
+	chatTemplateKwargs.set("enable_thinking", CJsonValue(false));
+	root.set("chat_template_kwargs", chatTemplateKwargs);
 	return root.toString();
 }
 
@@ -568,7 +586,7 @@ CResult COpenAICompatProvider::translate(const CRequest &request)
 }
 
 //-----------------------------------------------
-//_FACTORY and the two-line parser
+//_FACTORY and the JSON answer parser
 //-----------------------------------------------
 
 IProvider *createProvider(const std::string &kind)
@@ -595,42 +613,60 @@ void parseTranslationContent(const std::string &content, CResult &result)
 	result.Error.clear();
 
 	std::string text = content;
-	// a leading UTF-8 BOM is transport noise, not a language; everything else stays strict
+	// a leading UTF-8 BOM is transport noise, not a JSON object
 	if (text.size() >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF)
 		text.erase(0, 3);
+	text = trim(text);
 
-	std::string firstLine = text;
-	std::string rest;
-	const std::string::size_type newline = text.find('\n');
-	if (newline != std::string::npos)
+	// some models wrap the object in a markdown fence; drop the fence, nothing else
+	if (startsWith(text, "```"))
 	{
-		firstLine = text.substr(0, newline);
-		rest = text.substr(newline + 1);
+		const std::string::size_type newline = text.find('\n');
+		text = newline == std::string::npos ? std::string() : text.substr(newline + 1);
+		text = trim(text);
 	}
-	if (!firstLine.empty() && firstLine[firstLine.size() - 1] == '\r')
-		firstLine.erase(firstLine.size() - 1);
+	if (text.size() >= 3 && text.compare(text.size() - 3, 3, "```") == 0)
+	{
+		text.erase(text.size() - 3);
+		text = trim(text);
+	}
 
-	if (firstLine == "UNKNOWN")
-	{
-		result.Status = CResult::Skipped;
-		result.Reason = CResult::Undetected;
-		result.Error = "model reported UNKNOWN";
-		return;
-	}
-	if (!isLanguageCodeLine(firstLine))
+	// exactly one object, no prose around it: a reply that needs repair is Unparsed, never guessed at
+	if (text.size() < 2 || text[0] != '{' || text[text.size() - 1] != '}')
 	{
 		result.Status = CResult::Skipped;
 		result.Reason = CResult::Unparsed;
-		result.Error = "first line is not a language code";
+		result.Error = "answer is not one JSON object";
 		return;
 	}
 
-	result.SourceLanguage = toLowerAscii(firstLine);
-	result.Text = trim(rest);
+	CJsonValue root;
+	std::string parseError;
+	if (!root.parse(text, parseError) || !root.isObject())
+	{
+		result.Status = CResult::Skipped;
+		result.Reason = CResult::Unparsed;
+		result.Error = "answer is not valid JSON";
+		return;
+	}
+
+	const CJsonValue &source = root.get("source");
+	const CJsonValue &translation = root.get("translation");
+	if (!source.isString() || !translation.isString())
+	{
+		result.Status = CResult::Skipped;
+		result.Reason = CResult::Unparsed;
+		result.Error = "JSON answer lacks the source/translation strings";
+		return;
+	}
+
+	// an empty or unknown code is not an error: the translator falls back to the sender's language
+	result.SourceLanguage = normaliseSourceLanguage(source.getString());
+	result.Text = trim(translation.getString());
 	if (result.Text.find_first_of("\r\n") != std::string::npos)
 	{
-		// the contract is exactly two lines; a remark appended as a third line must not become
-		// part of a chat line (the client widget expects {break} as its only line-break token)
+		// a chat line is one line; a remark appended by the model must not become part of it
+		// (the client widget only knows {break} as line-break token)
 		result.Status = CResult::Skipped;
 		result.Reason = CResult::Unparsed;
 		result.Error = "translation spans multiple lines";
@@ -642,13 +678,11 @@ void parseTranslationContent(const std::string &content, CResult &result)
 		result.Status = CResult::Skipped;
 		result.Reason = CResult::Empty;
 		result.Error = "empty translation";
-		result.Text.clear();
 		return;
 	}
 
 	result.Status = CResult::Ok;
 	result.Reason = CResult::None;
-	return;
 }
 
 } // namespace TRANSLATION

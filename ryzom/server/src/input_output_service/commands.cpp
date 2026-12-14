@@ -62,7 +62,6 @@ static const char *translationReasonName(TRANSLATION::CResult::TReason reason)
 	case TRANSLATION::CResult::Disabled: return "disabled";
 	case TRANSLATION::CResult::NotInitialised: return "not-initialised";
 	case TRANSLATION::CResult::Unsupported: return "unsupported";
-	case TRANSLATION::CResult::Undetected: return "undetected";
 	case TRANSLATION::CResult::Unparsed: return "unparsed";
 	case TRANSLATION::CResult::Empty: return "empty";
 	case TRANSLATION::CResult::TooLong: return "too-long";

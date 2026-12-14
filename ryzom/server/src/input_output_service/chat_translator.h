@@ -91,8 +91,7 @@ struct CTranslationResult
 		Stale, // waited in the queue past ChatTranslationMaxQueueAgeMs
 		BreakerOpen, // circuit breaker is cooling down
 		Unsupported, // target language outside the whitelist
-		Undetected, // model answered UNKNOWN
-		Unparsed, // first line is not a code, lost/invented placeholder, forbidden markup in the answer
+		Unparsed, // not one JSON object with both strings, lost/invented placeholder, forbidden markup
 		Empty, // empty translation, or failed UTF-8 round trip
 		TooLong, // over the provider limit, or over 255 UTF-16 units after translation
 		SameLanguage, // model source equals the target, or the answer echoes the original
@@ -144,7 +143,6 @@ struct CChatTranslatorStats
 	uint32 Stale;
 	uint32 BreakerOpen;
 	uint32 Unsupported;
-	uint32 Undetected;
 	uint32 Unparsed;
 	uint32 Empty;
 	uint32 TooLong;
@@ -165,7 +163,6 @@ struct CChatTranslatorStats
 	    , Stale(0)
 	    , BreakerOpen(0)
 	    , Unsupported(0)
-	    , Undetected(0)
 	    , Unparsed(0)
 	    , Empty(0)
 	    , TooLong(0)
