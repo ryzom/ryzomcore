@@ -268,6 +268,35 @@ def missing_textures(output):
     return out
 
 
+def shape_file(node):
+    """The file a receiver's shape is written to: the name of its node in lower case, spaces kept, as the exporter and
+    shape_lightmapper name it."""
+    return node.lower() + ".shape"
+
+
+def lm_node(node):
+    """The part of the names of a geometry's lightmaps that is its node: the name in lower case, spaces as '_', as the
+    export plugin and shape_lightmapper name them."""
+    return node.lower().replace(" ", "_")
+
+
+RECV_LINE = re.compile(r"^RECV '(.*)' geom '(.*)' verts=")
+
+
+def receiver_geometries(returncode, stdout, stderr):
+    """The nodes of the geometries of each receiver from the lightmapper's dump of a scene (SLM_DUMP_SCENE), in order:
+    (OrderedDict receiver -> [node], None), or (None, the reason) when the dump failed."""
+    if returncode != 0:
+        last = (stderr or stdout or "").strip().splitlines()[-1:]
+        return None, "the dump of the scene ended with %d%s" % (returncode, (": " + last[0]) if last else "")
+    geoms = collections.OrderedDict()
+    for l in (stdout or "").splitlines():
+        m = RECV_LINE.match(l)
+        if m:
+            geoms.setdefault(m.group(1), []).append(m.group(2))
+    return geoms, None
+
+
 def run_file(args, proj, path, refdirs):
     """Returns a stats Counter + report lines for one .max file."""
     st = collections.Counter()
@@ -325,17 +354,18 @@ def run_file(args, proj, path, refdirs):
 
     # The geometries of the receivers (the tool's dump of the scene): the node each lightmap is named after, by
     # receiver; a multi-LOD receiver has a geometry per level
-    geoms = collections.OrderedDict()
     env = dict(os.environ)
     env["SLM_DUMP_SCENE"] = "1"
     dump = subprocess.run([lmtool, scene, out], capture_output=True, text=True, timeout=600, env=env)
-    for l in (dump.stdout or "").splitlines():
-        m = re.match(r"^RECV '(.*)' geom '(.*)' verts=", l)
-        if m:
-            geoms.setdefault(m.group(1), []).append(m.group(2))
-    def lm_node(name):
-        return name.lower().replace(" ", "_")
-    multi_shapes = set(lm_node(r) + ".shape" for r, g in geoms.items() if len(g) > 1)
+    geoms, error = receiver_geometries(dump.returncode, dump.stdout, dump.stderr)
+    if error:
+        # without the geometries the lightmaps a scene is expected to give are not known: the file fails
+        st["lightmapper-fail"] += 1
+        lines.append("LM FAIL %s (%s): %s" % (stem, proj, error))
+        if not args.keep:
+            shutil.rmtree(scratch, ignore_errors=True)
+        return st, lines
+    multi_shapes = set(shape_file(r) for r, g in geoms.items() if len(g) > 1)
     multi_nodes = set(lm_node(n) for r, g in geoms.items() if len(g) > 1 for n in g)
     all_nodes = set(lm_node(n) for g in geoms.values() for n in g)
     prefix = stem[0].lower() + "_"

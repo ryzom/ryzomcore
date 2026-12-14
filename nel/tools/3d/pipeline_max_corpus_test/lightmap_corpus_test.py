@@ -89,6 +89,26 @@ class MissingTextures(unittest.TestCase):
         self.assertEqual(lightmap_corpus.missing_textures("LIGHTMAPPED 3 shapes, 0 failed\n"), [])
 
 
+class SceneDump(unittest.TestCase):
+    def test_the_shape_of_a_node_with_spaces_keeps_them_and_its_lightmaps_do_not(self):
+        self.assertEqual(lightmap_corpus.shape_file("Tr Ponton 01"), "tr ponton 01.shape")
+        self.assertEqual(lightmap_corpus.lm_node("Tr Ponton 01"), "tr_ponton_01")
+
+    def test_the_geometries_of_each_receiver_in_order(self):
+        stdout = ("LIGHT 'Sun' type=2 grp=1 anim='' pos=(0 0 0)\n"
+                  "RECV 'Tr Ponton 01' geom 'Tr Ponton 01' verts=12 bbox=(0 0 0)-(1 1 1) cast=1 rcv=1\n"
+                  "RECV 'Tr Ponton 01' geom 'Tr Ponton 01 LOD' verts=8 bbox=(0 0 0)-(1 1 1) cast=1 rcv=1\n"
+                  "RECV 'mur' geom 'mur' verts=4 bbox=(0 0 0)-(1 1 1) cast=1 rcv=1\n")
+        geoms, error = lightmap_corpus.receiver_geometries(0, stdout, "")
+        self.assertIsNone(error)
+        self.assertEqual(list(geoms.items()), [("Tr Ponton 01", ["Tr Ponton 01", "Tr Ponton 01 LOD"]), ("mur", ["mur"])])
+
+    def test_a_dump_that_fails_says_why(self):
+        geoms, error = lightmap_corpus.receiver_geometries(1, "", "ERROR: cannot load x.lmscene: truncated\n")
+        self.assertIsNone(geoms)
+        self.assertEqual(error, "the dump of the scene ended with 1: ERROR: cannot load x.lmscene: truncated")
+
+
 if __name__ == "__main__":
     result = unittest.main(exit=False, verbosity=2).result
     sys.exit(0 if result.wasSuccessful() else 1)
