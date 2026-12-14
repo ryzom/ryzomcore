@@ -5,7 +5,8 @@
  * game, which places the shape with the default transform of that node, draws each level where the reference puts
  * it. The basis alone on the in-repository sample and on the test scene of the .max tools (always run); on copies of
  * a plant of the graphics folder with its LOD list set, through the build, the exporter and the glTF route, and on
- * files of the graphics folder against the positions of the reference shapes (NEL_GRAPHICS_DIR).
+ * files of the graphics folder against the positions of the reference shapes (NEL_GRAPHICS_DIR). The stream version of
+ * the mesh base of a multi-LOD shape.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -55,6 +56,7 @@
 #include "../3d/pipeline_max_export_shape/mesh_build.h"
 #include "../3d/pipeline_max_export_shape/interface_build.h"
 #include "../3d/pipeline_max_export_shape/scene_lib.h"
+#include "../3d/pipeline_max_export_shape/shape_compare.h"
 #include "../3d/pipeline_max_export_common/max_load.h"
 #include "../3d/pipeline_max_export_common/max_scene.h"
 #include "../3d/pipeline_max_export_common/physique_skin.h"
@@ -1206,6 +1208,47 @@ TEST_F(CUTMaxShapeLodCorpus, LevelsOfLodNodesWhoseRotationAndScaleDoNotCommuteAr
 {
 	for (size_t i = 0; i < sizeof(s_NonCommutingLevels) / sizeof(s_NonCommutingLevels[0]); ++i)
 		expectAtReference(m_Graphics, s_NonCommutingLevels[i]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The stream versions a multi-LOD shape is written with
+
+// The shape tools write a multi-LOD shape with the stream versions of the reference export, as they write the other
+// classes of mesh: its mesh base of version 9 (NL3D writes 10, which holds no field 9 does not), read back from its bytes
+// after the version of the class. The bytes load, and the shape they give is written to the same bytes again.
+TEST_F(CUTMaxShapeLodCorpus, AMultiLodShapeIsWrittenWithTheMeshBaseOfTheReference)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(m_Graphics + LOD_SCENE, lm));
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	const MAXSHAPE::SBuiltShape *shape = findShape(shapes, LOD_SCENE_PLANT);
+	ASSERT_TRUE(shape);
+	ASSERT_EQ(MAXSHAPE::ShapeMultiLod, shape->Class);
+	std::vector<uint8> bytes;
+	std::string why;
+	ASSERT_TRUE(NLGLTF::shapeToExportFileBytes(shape->Shape, bytes, &why)) << why;
+	freeLoaded(lm);
+	// "SHAP", the id of the shape (8 bytes), the length and the characters of the name of the class, the version of the
+	// class, then that of its mesh base (IStream::serialVersion: one byte for a version below 255)
+	const std::string name = "CMeshMultiLod";
+	ASSERT_GT(bytes.size(), 16 + name.size() + 2);
+	EXPECT_EQ(0, memcmp(&bytes[0], "SHAP", 4));
+	uint32 length = 0;
+	memcpy(&length, &bytes[12], 4);
+	ASSERT_EQ(name.size(), (size_t)length);
+	EXPECT_EQ(name, std::string((const char *)&bytes[16], length));
+	EXPECT_EQ(0, (int)bytes[16 + length]) << "the version of the class";
+	EXPECT_EQ(9, (int)bytes[16 + length + 1]) << "the version of the mesh base";
+	CScratchDir scratch("max_shape_build_lod_mesh_base");
+	const std::string path = scratch.write("multi_lod.shape", std::string(bytes.begin(), bytes.end()));
+	NL3D::IShape *loaded = SHAPECOMPARE::loadShapeFile(path);
+	ASSERT_TRUE(dynamic_cast<NL3D::CMeshMultiLod *>(loaded)) << "the bytes do not load";
+	std::vector<uint8> again;
+	EXPECT_TRUE(NLGLTF::shapeToExportFileBytes(loaded, again, &why)) << why;
+	EXPECT_TRUE(again == bytes) << "the shape loaded from the bytes is written to other bytes";
+	delete loaded;
 }
 
 /* end of file */

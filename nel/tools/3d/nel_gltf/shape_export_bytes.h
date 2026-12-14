@@ -68,7 +68,7 @@ bool writeOutputFile(const std::string &path, const std::vector<uint8> &bytes, s
 /// flags (SerialOldPreferredMemory, saved/restored around the call), temp-file COFile route
 /// (CMeshMRMGeom::save seeks back and forward to patch per-lod offsets — CMemStream rejects the
 /// forward seek), then the export-era version patches (CMeshBase v10 -> v9 for the CMesh
-/// family; CWaterShape v7 -> v4 + 14-byte truncation) — see the implementation for the full
+/// family and CMeshMultiLod; CWaterShape v7 -> v4 + 14-byte truncation) — see the implementation for the full
 /// rationale on each. Returns false with *err set on failure.
 bool shapeToExportFileBytes(NL3D::IShape *shape, std::vector<uint8> &out, std::string *err);
 

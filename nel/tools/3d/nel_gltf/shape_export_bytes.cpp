@@ -105,10 +105,10 @@ bool shapeToExportFileBytes(IShape *shape, std::vector<uint8> &out, std::string 
 		// release check", 2024) which adds no fields over the export-era version 9 — same
 		// pure-version-byte class as the zone v4/v5 byte (see pipeline_max_design.md §10h).
 		// Stream layout: "SHAP" + u64 0x1 + u32 nameLen + name + classVersion byte + meshBase
-		// version byte — CMesh/CMeshMRM/CMeshMRMSkinned write their OWN version byte first, THEN
-		// CMeshBase's, so the "+1" skips the outer class version to reach CMeshBase's.
+		// version byte — CMesh/CMeshMRM/CMeshMRMSkinned/CMeshMultiLod write their OWN version byte
+		// first, THEN CMeshBase's, so the "+1" skips the outer class version to reach CMeshBase's.
 		uint32 meshBaseVerOff = 4 + 8 + 4 + (uint32)className.size() + 1;
-		if ((className == "CMesh" || className == "CMeshMRM" || className == "CMeshMRMSkinned")
+		if ((className == "CMesh" || className == "CMeshMRM" || className == "CMeshMRMSkinned" || className == "CMeshMultiLod")
 			&& meshBaseVerOff < len && out[meshBaseVerOff] == 10)
 			out[meshBaseVerOff] = 9;
 		// CWaterShape: reference-era exports are stream version 4 (2004 plugin build). Our v7
