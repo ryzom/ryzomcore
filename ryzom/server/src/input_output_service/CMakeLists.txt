@@ -31,6 +31,7 @@ TARGET_LINK_LIBRARIES(ryzom_ios_service
         NeL::pacs
         NeL::georges
         NeL::ligo
+        NeL::web
 )
 
 NL_DEFAULT_PROPS(ryzom_ios_service "Ryzom, Services: Input Output Service (IOS)")
@@ -41,5 +42,9 @@ IF (WITH_PCH)
 ENDIF ()
 
 INSTALL(TARGETS ryzom_ios_service RUNTIME DESTINATION sbin COMPONENT services)
+
+IF (WITH_NEL_TESTS OR WITH_TESTING)
+    ADD_SUBDIRECTORY(tests)
+ENDIF ()
 
 

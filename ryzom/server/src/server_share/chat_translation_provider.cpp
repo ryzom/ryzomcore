@@ -1,0 +1,638 @@
+// Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
+// Copyright (C) 2026  Winch Gate Property Limited
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful, but
+// WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+// pch
+#include "stdpch.h"
+
+#include "chat_translation_provider.h"
+
+#include "nel/misc/json.h"
+#include "nel/misc/variable.h"
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+
+using namespace std;
+using namespace NLMISC;
+
+//-----------------------------------------------
+//	Runtime configuration (provider side; queue/cache/breaker knobs belong to the translator)
+//-----------------------------------------------
+
+// clang-format off
+CVariable<std::string>	ChatTranslationProvider("ios", "ChatTranslationProvider", "Translation provider kind: none or openai (local OpenAI-compatible endpoint)", "none", 0, true);
+CVariable<std::string>	ChatTranslationBaseUrl("ios", "ChatTranslationBaseUrl", "Base URL of the local OpenAI-compatible server, e.g. http://127.0.0.1:8080 (empty: provider refuses to start)", "", 0, true);
+CVariable<std::string>	ChatTranslationModel("ios", "ChatTranslationModel", "Model name sent to the local endpoint (may be ignored by llama-server)", "", 0, true);
+CVariable<std::string>	ChatTranslationApiKey("ios", "ChatTranslationApiKey", "Bearer token for the local endpoint, empty for none", "", 0, true);
+CVariable<std::string>	ChatTranslationExtraHeader("ios", "ChatTranslationExtraHeader", "One extra HTTP header line for a reverse proxy, e.g. X-Internal: 1", "", 0, true);
+CVariable<std::string>	ChatTranslationKeepFile("ios", "ChatTranslationKeepFile", "File with one never-translate proper noun per line, loaded at provider init (empty: built-in list only)", "", 0, true);
+CVariable<uint32>		ChatTranslationTimeoutMs("ios", "ChatTranslationTimeoutMs", "Timeout of one provider request in ms", 2000, 0, true);
+// clang-format on
+
+namespace TRANSLATION {
+
+namespace /* anonymous */ {
+
+const uint32 s_MaxOpenAITextLength = 4096; // UTF-8 bytes; a chat line is at most 255 UTF-16 units
+const uint32 s_MaxResponseBytes = 65536;
+const sint32 s_MaxTokens = 256;
+
+std::string trim(const std::string &text)
+{
+	std::string::size_type begin = 0;
+	while (begin < text.size() && (text[begin] == ' ' || text[begin] == '\t' || text[begin] == '\r' || text[begin] == '\n'))
+		++begin;
+	std::string::size_type end = text.size();
+	while (end > begin && (text[end - 1] == ' ' || text[end - 1] == '\t' || text[end - 1] == '\r' || text[end - 1] == '\n'))
+		--end;
+	return text.substr(begin, end - begin);
+}
+
+std::string toLowerAscii(const std::string &text)
+{
+	std::string result = text;
+	for (std::string::iterator it = result.begin(); it != result.end(); ++it)
+		*it = (char)std::tolower((unsigned char)*it);
+	return result;
+}
+
+bool startsWith(const std::string &text, const char *prefix)
+{
+	const std::string::size_type len = std::strlen(prefix);
+	return text.size() >= len && text.compare(0, len, prefix) == 0;
+}
+
+bool containsCrOrLf(const std::string &text)
+{
+	return text.find('\r') != std::string::npos || text.find('\n') != std::string::npos;
+}
+
+bool isSupportedTargetLang(const std::string &targetLang)
+{
+	const std::string code = toLowerAscii(trim(targetLang));
+	return code == "de" || code == "en" || code == "fr" || code == "es" || code == "ru" || code == "ja";
+}
+
+bool isLanguageCodeLine(const std::string &line)
+{
+	return line == "DE" || line == "EN" || line == "FR" || line == "ES" || line == "RU" || line == "JA";
+}
+
+uint64 elapsedMs(const std::chrono::steady_clock::time_point &start)
+{
+	const uint64 ms = (uint64)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+	return ms;
+}
+
+void addKeepWord(std::vector<std::string> &words, const std::string &word)
+{
+	const std::string clean = trim(word);
+	if (clean.empty())
+		return;
+	if (std::find(words.begin(), words.end(), clean) == words.end())
+		words.push_back(clean);
+}
+
+std::vector<std::string> builtInKeepWords()
+{
+	std::vector<std::string> words;
+	addKeepWord(words, "Kami");
+	addKeepWord(words, "Karavan");
+	addKeepWord(words, "Tryker");
+	addKeepWord(words, "Zorai");
+	addKeepWord(words, "Matis");
+	addKeepWord(words, "Fyros");
+	addKeepWord(words, "homin");
+	addKeepWord(words, "kitin");
+	return words;
+}
+
+bool readKeepFile(const std::string &path, std::vector<std::string> &words, std::string &error)
+{
+	std::ifstream file(path.c_str());
+	if (!file)
+	{
+		error = "cannot open ChatTranslationKeepFile";
+		return false;
+	}
+	std::string line;
+	while (std::getline(file, line))
+	{
+		const std::string clean = trim(line);
+		if (clean.empty() || clean[0] == '#')
+			continue;
+		addKeepWord(words, clean);
+	}
+	return true;
+}
+
+std::string joinKeepWords(const std::vector<std::string> &words)
+{
+	std::string result;
+	for (std::vector<std::string>::const_iterator it = words.begin(); it != words.end(); ++it)
+	{
+		if (!result.empty())
+			result += ", ";
+		result += *it;
+	}
+	return result;
+}
+
+// CCurlHttpClient answers with the header block included. Split it off (including a possible
+// 100 Continue block) so the provider only ever sees the JSON body and the real status.
+void splitHttpResponse(const std::string &raw, uint32 &status, std::string &body)
+{
+	status = 200;
+	body = raw;
+	std::string::size_type pos = 0;
+	while (startsWith(body.substr(pos), "HTTP/"))
+	{
+		std::string::size_type sep = body.find("\r\n\r\n", pos);
+		std::string::size_type sepLen = 4;
+		if (sep == std::string::npos)
+		{
+			sep = body.find("\n\n", pos);
+			sepLen = 2;
+		}
+		if (sep == std::string::npos)
+			break;
+		const std::string firstLine = body.substr(pos, body.find('\n', pos) - pos);
+		const std::string::size_type codePos = firstLine.find(' ');
+		if (codePos != std::string::npos)
+			status = (uint32)std::atoi(firstLine.c_str() + codePos + 1);
+		pos = sep + sepLen;
+	}
+	body.erase(0, pos);
+}
+
+bool contentFromJsonValue(const CJsonValue &value, std::string &content)
+{
+	content.clear();
+	if (value.isString())
+	{
+		content = value.getString();
+		return true;
+	}
+	if (value.isArray())
+	{
+		bool found = false;
+		for (CJsonValue::TItems::const_iterator it = value.items().begin(); it != value.items().end(); ++it)
+		{
+			if (it->isString())
+			{
+				content += it->getString();
+				found = true;
+			}
+			else if (it->isObject())
+			{
+				const CJsonValue &text = it->get("text");
+				if (text.isString())
+				{
+					content += text.getString();
+					found = true;
+				}
+			}
+		}
+		return found;
+	}
+	return false;
+}
+
+} // anonymous namespace
+
+//-----------------------------------------------
+//	CNullProvider
+//-----------------------------------------------
+
+const char *CNullProvider::name() const
+{
+	return "none";
+}
+
+CCapabilities CNullProvider::capabilities() const
+{
+	return CCapabilities(0);
+}
+
+bool CNullProvider::init(std::string &error)
+{
+	error.clear();
+	return true;
+}
+
+CResult CNullProvider::translate(const CRequest & /* request */)
+{
+	CResult result;
+	result.Status = CResult::Skipped;
+	result.Reason = CResult::Disabled;
+	result.Error = "no translation provider configured";
+	return result;
+}
+
+void CNullProvider::release()
+{
+}
+
+//-----------------------------------------------
+//	CHttpTransport / CCurlTransport
+//-----------------------------------------------
+
+CHttpTransport::~CHttpTransport()
+{
+}
+
+bool CCurlTransport::postJson(const std::string &url, const std::string &body, const std::vector<std::string> &headers, uint32 timeoutMs, std::string &response, std::string &error)
+{
+	response.clear();
+	error.clear();
+	_Client.disconnect();
+
+	if (!_Client.connect(url))
+	{
+		error = "curl init failed";
+		return false;
+	}
+
+	// CCurlHttpClient counts in whole seconds; never hand it 0 (= no limit) for a bounded timeout
+	uint32 connectSeconds = 0;
+	uint32 requestSeconds = 0;
+	if (timeoutMs != 0)
+	{
+		connectSeconds = std::max<uint32>(1, timeoutMs / 1000);
+		requestSeconds = std::max<uint32>(1, (timeoutMs + 999) / 1000);
+	}
+	_Client.setTimeout((uint)connectSeconds, (uint)requestSeconds);
+	_Client.setMaxReceiveSize(s_MaxResponseBytes);
+
+	for (std::vector<std::string>::const_iterator it = headers.begin(); it != headers.end(); ++it)
+	{
+		if (!_Client.addHeader(*it))
+		{
+			error = "invalid HTTP header";
+			_Client.disconnect();
+			return false;
+		}
+	}
+
+	if (!_Client.sendPost(url, body))
+	{
+		const char *curlError = _Client.lastError();
+		error = (curlError && curlError[0]) ? curlError : "curl transfer failed";
+		_Client.disconnect();
+		return false;
+	}
+
+	_Client.receive(response);
+	_Client.disconnect();
+	return true;
+}
+
+//-----------------------------------------------
+//	COpenAICompatProvider
+//-----------------------------------------------
+
+COpenAICompatProvider::COpenAICompatProvider()
+    : _Transport(new CCurlTransport)
+    , _OwnsTransport(true)
+    , _Initialised(false)
+{
+}
+
+COpenAICompatProvider::COpenAICompatProvider(CHttpTransport *transport)
+    : _Transport(transport)
+    , _OwnsTransport(false)
+    , _Initialised(false)
+{
+}
+
+COpenAICompatProvider::~COpenAICompatProvider()
+{
+	release();
+	if (_OwnsTransport)
+		delete _Transport;
+}
+
+const char *COpenAICompatProvider::name() const
+{
+	return "openai";
+}
+
+CCapabilities COpenAICompatProvider::capabilities() const
+{
+	return CCapabilities(s_MaxOpenAITextLength);
+}
+
+bool COpenAICompatProvider::init(std::string &error)
+{
+	error.clear();
+	_Initialised = false;
+	_BaseUrl.clear();
+	_Model.clear();
+	_KeepList.clear();
+
+	if (!_Transport)
+	{
+		error = "no HTTP transport";
+		return false;
+	}
+
+	_BaseUrl = trim(ChatTranslationBaseUrl.get());
+	while (!_BaseUrl.empty() && _BaseUrl[_BaseUrl.size() - 1] == '/')
+		_BaseUrl.erase(_BaseUrl.size() - 1);
+	if (_BaseUrl.empty())
+	{
+		error = "ChatTranslationBaseUrl is empty";
+		return false;
+	}
+	if (!startsWith(_BaseUrl, "http://") && !startsWith(_BaseUrl, "https://"))
+	{
+		error = "ChatTranslationBaseUrl must start with http:// or https://";
+		return false;
+	}
+
+	if (containsCrOrLf(ChatTranslationApiKey.get()) || containsCrOrLf(ChatTranslationExtraHeader.get()))
+	{
+		error = "ChatTranslationApiKey/ChatTranslationExtraHeader must be one line";
+		return false;
+	}
+
+	_Model = trim(ChatTranslationModel.get());
+
+	std::vector<std::string> keepWords = builtInKeepWords();
+	const std::string keepFile = trim(ChatTranslationKeepFile.get());
+	if (!keepFile.empty() && !readKeepFile(keepFile, keepWords, error))
+		return false;
+	_KeepList = joinKeepWords(keepWords);
+
+	_Initialised = true;
+	return true;
+}
+
+void COpenAICompatProvider::release()
+{
+	_Initialised = false;
+	_BaseUrl.clear();
+	_Model.clear();
+	_KeepList.clear();
+}
+
+std::string COpenAICompatProvider::buildSystemPrompt(const std::string &targetLang) const
+{
+	std::string prompt;
+	prompt += "You are a game chat translator for the MMORPG Ryzom, set on the planet Atys.\n";
+	prompt += "Translate the user message to " + targetLang + ". Keep it short and chat-like.\n";
+	prompt += "Never translate these proper nouns, copy them as-is: " + _KeepList + ".\n";
+	prompt += "Output exactly two lines. First line: the source language code, one of DE, EN, FR, ES, RU, JA, or UNKNOWN if the message has no real language or you cannot tell. Second line: the translation. Nothing else.";
+	return prompt;
+}
+
+std::string COpenAICompatProvider::buildRequestBody(const CRequest &request) const
+{
+	CJsonValue systemMessage = CJsonValue::object();
+	systemMessage.set("role", "system");
+	systemMessage.set("content", buildSystemPrompt(request.TargetLang));
+
+	CJsonValue userMessage = CJsonValue::object();
+	userMessage.set("role", "user");
+	userMessage.set("content", request.Text);
+
+	CJsonValue messages = CJsonValue::array();
+	messages.push(systemMessage);
+	messages.push(userMessage);
+
+	CJsonValue root = CJsonValue::object();
+	if (!_Model.empty())
+		root.set("model", _Model);
+	root.set("messages", messages);
+	root.set("temperature", CJsonValue(0.0));
+	root.set("max_tokens", CJsonValue(s_MaxTokens));
+	root.set("stream", CJsonValue(false));
+	return root.toString();
+}
+
+bool COpenAICompatProvider::extractContent(const std::string &response, std::string &content, CResult &result) const
+{
+	uint32 status = 200;
+	std::string body;
+	splitHttpResponse(response, status, body);
+	if (status < 200 || status >= 300)
+	{
+		result.Status = CResult::Failed;
+		result.Reason = CResult::HttpError;
+		result.Error = NLMISC::toString("provider answered HTTP %u", status);
+		return false;
+	}
+
+	CJsonValue root;
+	std::string parseError;
+	if (!root.parse(body, parseError) || !root.isObject())
+	{
+		result.Status = CResult::Failed;
+		result.Reason = CResult::BadEnvelope;
+		result.Error = "invalid JSON response";
+		return false;
+	}
+
+	if (root.has("error"))
+	{
+		result.Status = CResult::Failed;
+		result.Reason = CResult::HttpError;
+		result.Error = "provider returned an error";
+		return false;
+	}
+
+	const CJsonValue &choices = root.get("choices");
+	if (!choices.isArray() || choices.size() == 0)
+	{
+		result.Status = CResult::Failed;
+		result.Reason = CResult::BadEnvelope;
+		result.Error = "no choices in provider response";
+		return false;
+	}
+
+	const CJsonValue &choice = choices.at(0);
+	if (!choice.isObject())
+	{
+		result.Status = CResult::Failed;
+		result.Reason = CResult::BadEnvelope;
+		result.Error = "invalid choice in provider response";
+		return false;
+	}
+
+	const CJsonValue &message = choice.get("message");
+	if (message.isObject() && message.has("content") && contentFromJsonValue(message.get("content"), content))
+		return true;
+
+	const CJsonValue &text = choice.get("text");
+	if (text.isString())
+	{
+		content = text.getString();
+		return true;
+	}
+
+	result.Status = CResult::Failed;
+	result.Reason = CResult::BadEnvelope;
+	result.Error = "no message content in provider response";
+	return false;
+}
+
+CResult COpenAICompatProvider::translate(const CRequest &request)
+{
+	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+	CResult result;
+
+	if (!_Initialised || !_Transport)
+	{
+		result.Status = CResult::Failed;
+		result.Reason = CResult::NotInitialised;
+		result.Error = "openai provider is not initialised";
+		result.ElapsedMs = elapsedMs(start);
+		return result;
+	}
+	if (request.Text.empty())
+	{
+		result.Status = CResult::Skipped;
+		result.Reason = CResult::Empty;
+		result.Error = "empty request text";
+		result.ElapsedMs = elapsedMs(start);
+		return result;
+	}
+	if (!isSupportedTargetLang(request.TargetLang))
+	{
+		result.Status = CResult::Skipped;
+		result.Reason = CResult::Unsupported;
+		result.Error = "unsupported target language";
+		result.ElapsedMs = elapsedMs(start);
+		return result;
+	}
+	if (request.Text.size() > s_MaxOpenAITextLength)
+	{
+		result.Status = CResult::Skipped;
+		result.Reason = CResult::TooLong;
+		result.Error = "request text over provider limit";
+		result.ElapsedMs = elapsedMs(start);
+		return result;
+	}
+
+	std::vector<std::string> headers;
+	headers.push_back("Content-Type: application/json");
+	headers.push_back("Accept: application/json");
+	const std::string apiKey = trim(ChatTranslationApiKey.get());
+	if (!apiKey.empty())
+		headers.push_back("Authorization: Bearer " + apiKey);
+	const std::string extraHeader = trim(ChatTranslationExtraHeader.get());
+	if (!extraHeader.empty())
+		headers.push_back(extraHeader);
+
+	std::string response;
+	std::string transportError;
+	if (!_Transport->postJson(_BaseUrl + "/v1/chat/completions", buildRequestBody(request), headers, ChatTranslationTimeoutMs.get(), response, transportError))
+	{
+		result.Status = CResult::Failed;
+		result.Reason = CResult::Transport;
+		result.Error = transportError.empty() ? "transport failed" : transportError;
+		result.ElapsedMs = elapsedMs(start);
+		return result;
+	}
+
+	std::string content;
+	if (!extractContent(response, content, result))
+	{
+		result.ElapsedMs = elapsedMs(start);
+		return result;
+	}
+
+	parseTranslationContent(content, result);
+	result.ElapsedMs = elapsedMs(start);
+	return result;
+}
+
+//-----------------------------------------------
+//_FACTORY and the two-line parser
+//-----------------------------------------------
+
+IProvider *createProvider(const std::string &kind)
+{
+	const std::string clean = toLowerAscii(trim(kind));
+	if (clean == "none")
+		return new CNullProvider();
+	if (clean == "openai")
+		return new COpenAICompatProvider();
+	return 0;
+}
+
+bool parseTranslationContent(const std::string &content, CResult &result)
+{
+	result.Status = CResult::Failed;
+	result.Reason = CResult::None;
+	result.SourceLanguage.clear();
+	result.Text.clear();
+	result.Error.clear();
+
+	std::string text = content;
+	// a leading UTF-8 BOM is transport noise, not a language; everything else stays strict
+	if (text.size() >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF)
+		text.erase(0, 3);
+
+	std::string firstLine = text;
+	std::string rest;
+	const std::string::size_type newline = text.find('\n');
+	if (newline != std::string::npos)
+	{
+		firstLine = text.substr(0, newline);
+		rest = text.substr(newline + 1);
+	}
+	if (!firstLine.empty() && firstLine[firstLine.size() - 1] == '\r')
+		firstLine.erase(firstLine.size() - 1);
+
+	if (firstLine == "UNKNOWN")
+	{
+		result.Status = CResult::Skipped;
+		result.Reason = CResult::Undetected;
+		result.Error = "model reported UNKNOWN";
+		return true;
+	}
+	if (!isLanguageCodeLine(firstLine))
+	{
+		result.Status = CResult::Skipped;
+		result.Reason = CResult::Unparsed;
+		result.Error = "first line is not a language code";
+		return true;
+	}
+
+	result.SourceLanguage = toLowerAscii(firstLine);
+	result.Text = trim(rest);
+	if (result.Text.empty())
+	{
+		result.Status = CResult::Skipped;
+		result.Reason = CResult::Empty;
+		result.Error = "empty translation";
+		result.Text.clear();
+		return true;
+	}
+
+	result.Status = CResult::Ok;
+	result.Reason = CResult::None;
+	return true;
+}
+
+} // namespace TRANSLATION
+
+/* End of chat_translation_provider.cpp */
