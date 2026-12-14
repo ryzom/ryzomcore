@@ -3141,3 +3141,67 @@ TEST(MtledCtrl, TheNameOfANode)
 		EXPECT_FALSE(modelCheck.get("allowed").getBool()) << modelCheck.toString();
 	});
 }
+
+// The levels of a multi-LOD shape in scene.nodes: the node with the LOD list has lod_levels, the nodes of its slots in their order
+// (itself the first) with the distance each reaches and whether it is a coarse mesh; its LOD node has lod_level and lod_coarse beside
+// lod_of and lod; every other node has none of them. The plant has one LOD node, a coarse mesh
+TEST(MtledCtrl, TheLevelsOfAMultiLodShapeInSceneNodes)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	CCtrlFixture f;
+	QString error;
+	const QString file = "stuff/fyros/decors/vegetations/fy_s2_papaleaf_a.max";
+	ASSERT_TRUE(f.Editor.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", CJsonValue::object().set("path", file.toStdString()).set("timeout_ms", 150000), 160000);
+		const CJsonValue all = ok(client, "scene.nodes", json("{\"limit\": 5000}"));
+		const CJsonValue &nodes = all.get("nodes");
+		ASSERT_GT(nodes.size(), 2u) << all.toString().substr(0, 400);
+		// the node with the list
+		int owner = -1;
+		for (uint i = 0; i < nodes.size(); ++i)
+		{
+			if (nodes.at(i).get("lod_levels").isNull())
+				continue;
+			EXPECT_EQ(owner, -1) << "a second node with levels: " << nodes.at(i).toString();
+			owner = (int)i;
+		}
+		ASSERT_GE(owner, 0) << "no node of the plant has lod_levels: " << all.toString().substr(0, 600);
+		const CJsonValue &master = nodes.at((uint)owner);
+		const sint64 masterId = master.get("id").getInt(0);
+		const CJsonValue &levels = master.get("lod_levels");
+		ASSERT_EQ(levels.size(), 2u) << master.toString();
+		EXPECT_EQ(levels.at(0).get("level").getInt(0), 1) << master.toString();
+		EXPECT_EQ(levels.at(0).get("node").getInt(0), masterId) << "the first level is the node with the list: " << master.toString();
+		EXPECT_FALSE(levels.at(0).get("coarse").getBool()) << master.toString();
+		EXPECT_GT(levels.at(0).get("dist_max").getNumber(), 0.0) << master.toString();
+		EXPECT_EQ(levels.at(1).get("level").getInt(0), 2) << master.toString();
+		EXPECT_TRUE(levels.at(1).get("coarse").getBool()) << "the LOD node of this plant is a coarse mesh: " << master.toString();
+		EXPECT_GE(levels.at(1).get("dist_max").getNumber(), levels.at(0).get("dist_max").getNumber() - 1e-3) << master.toString();
+		EXPECT_TRUE(master.get("lod_level").isNull()) << master.toString();
+		EXPECT_TRUE(master.get("lod_of").isNull()) << master.toString();
+		// its LOD node, and no other node with a level
+		const sint64 lodId = levels.at(1).get("node").getInt(0);
+		ASSERT_NE(lodId, masterId) << master.toString();
+		bool found = false;
+		for (uint i = 0; i < nodes.size(); ++i)
+		{
+			const CJsonValue &n = nodes.at(i);
+			if (n.get("id").getInt(0) != lodId)
+			{
+				if ((int)i != owner)
+					EXPECT_TRUE(n.get("lod_level").isNull() && n.get("lod_coarse").isNull() && n.get("lod_of").isNull()) << n.toString();
+				continue;
+			}
+			found = true;
+			EXPECT_EQ(n.get("lod_level").getInt(0), 2) << n.toString();
+			EXPECT_TRUE(n.get("lod_coarse").getBool()) << n.toString();
+			EXPECT_EQ(n.get("lod_of").getInt(0), masterId) << n.toString();
+			EXPECT_EQ(n.get("lod").getInt(0), 1) << "the first name of the list: " << n.toString();
+			EXPECT_TRUE(n.get("lod_levels").isNull()) << n.toString();
+		}
+		EXPECT_TRUE(found) << "the node of the second level is not in scene.nodes: " << lodId;
+	});
+}
