@@ -454,6 +454,7 @@ void testDriverReport(CDriverIT<D> &)
 	EXPECT_EQ(report.isYes("lens_flares"), drv->supportOcclusionQuery());
 	EXPECT_EQ(report.isYes("monitor_colors"), drv->supportMonitorColorProperties());
 	EXPECT_EQ(report.getValue("texture_stages"), toString("%u", drv->getNbTextureStages()));
+	EXPECT_EQ(report.isYes("blend_constant_alpha"), drv->supportBlendConstantAlpha());
 	// a feature that is not there says why
 	for (size_t i = 0; i < report.Entries.size(); ++i)
 	{
@@ -4859,7 +4860,7 @@ void testMultiLodFlatCount(CDriverIT<D> &)
 // a group of the load balancing whose budget no model reaches, asks for no faces, whatever the budget, and is at its
 // last level past the end of that level's blend zone, at a blend factor of 0. A last level that does not blend out is
 // drawn there, alone; one that blends out shows nothing (drawn in the transparent pass at an alpha of 0: a driver
-// without a blend constant color does not apply that alpha to an unlit material). A count below zero made the group's
+// without a blend constant alpha does not apply that alpha to an unlit material). A count below zero made the group's
 // total and ratio negative, and the first level was drawn.
 template <TTestDriver D>
 void testMultiLodCountBeyondLastLevel(CDriverIT<D> &)
@@ -4928,7 +4929,7 @@ void testMultiLodCountBeyondLastLevel(CDriverIT<D> &)
 		// the last level blends at a factor of 0, in the transparent pass alone
 		EXPECT_FALSE(scene.Instance->isOpaque()) << "camera at " << distance << " m";
 		EXPECT_TRUE(scene.Instance->isTransparent()) << "camera at " << distance << " m";
-		if (drv->supportBlendConstantColor())
+		if (drv->supportBlendConstantAlpha())
 			EXPECT_EQ(right, 0u) << "camera at " << distance << " m: the last level shows at a blend factor of 0";
 	}
 }
@@ -5101,6 +5102,143 @@ void testMultiLodSlotWithoutMesh(CDriverIT<D> &)
 	}
 }
 
+/// A quad of a metre centred at (x, 0, 0) as lodQuadGeom, of 2 triangles, or of 4 around its centre: no pixel is drawn
+/// twice, so that a level that blends shows its alpha once. With normals towards the camera and texture coordinates,
+/// and at its corners a color when one is given: the vertices of a level drawn lit, textured or with the colors of its
+/// vertices
+CMeshGeom *lodQuadGeomFor(bool fourTriangles, float x, const CRGBA *vertexColor)
+{
+	CMesh::CMeshBuild build;
+	build.VertexFlags = CVertexBuffer::PositionFlag | CVertexBuffer::NormalFlag | CVertexBuffer::TexCoord0Flag;
+	if (vertexColor)
+		build.VertexFlags |= CVertexBuffer::PrimaryColorFlag;
+	build.Vertices.push_back(CVector(x - 0.5f, 0.f, -0.5f));
+	build.Vertices.push_back(CVector(x + 0.5f, 0.f, -0.5f));
+	build.Vertices.push_back(CVector(x + 0.5f, 0.f, 0.5f));
+	build.Vertices.push_back(CVector(x - 0.5f, 0.f, 0.5f));
+	build.Vertices.push_back(CVector(x, 0.f, 0.f));
+	const sint32 twoCorners[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
+	const sint32 fourCorners[4][3] = { { 0, 1, 4 }, { 1, 2, 4 }, { 2, 3, 4 }, { 3, 0, 4 } };
+	const uint triangles = fourTriangles ? 4 : 2;
+	build.Faces.resize(triangles);
+	for (uint f = 0; f < triangles; ++f)
+	{
+		build.Faces[f].MaterialId = 0;
+		for (uint k = 0; k < 3; ++k)
+		{
+			CMesh::CCorner &corner = build.Faces[f].Corner[k];
+			corner.Vertex = fourTriangles ? fourCorners[f][k] : twoCorners[f][k];
+			corner.Normal = CVector(0.f, -1.f, 0.f);
+			corner.Uvws[0] = CUVW(0.5f, 0.5f, 0.f);
+			if (vertexColor)
+				corner.Color = *vertexColor;
+		}
+	}
+	CMeshGeom *geom = new CMeshGeom();
+	geom->build(build, 1);
+	return geom;
+}
+
+// A level that blends is drawn at its blend factor whatever its material: lit or unlit, its color from the material or
+// from its vertices, with a texture whose alpha the material does not blend with. At 7.5 m, in the blend zone of the
+// first level (5 to 10 m), the first level blends out and the second blends in, each at a half: each quad is halfway
+// between the background and the color of the material, as the quads of a lit material without a texture are. (A
+// driver without a constant alpha to blend with has the alpha of the level in the opacity of the material, the diffuse
+// alpha of a lit one: an unlit material is drawn opaque, and the alpha of a texture or of the vertices weighs in.)
+template <TTestDriver D>
+void testMultiLodBlendingMaterials(CDriverIT<D> &)
+{
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	CLogCapture &log = CDriverIT<D>::s_Driver->log();
+	const CRGBA color(220, 120, 40);
+	const CRGBA white(255, 255, 255);
+	// a texture white in its colors, with an alpha of a quarter
+	const CSmartPtr<ITexture> quarterAlpha = makeSolid(CRGBA(255, 255, 255, 64));
+	enum TKind
+	{
+		Lit,
+		Unlit,
+		UnlitVertexColor,
+		LitTextured,
+		UnlitTextured,
+		KindCount
+	};
+	const char *names[KindCount] = { "lit, its emissive color", "unlit, its color", "unlit, the color of its vertices",
+		"lit, a texture whose alpha it does not blend with", "unlit, a texture whose alpha it does not blend with" };
+	// every driver of the tests has it on a device of today
+	EXPECT_TRUE(drv->supportBlendConstantAlpha()) << "the driver has no constant alpha to blend a level with";
+	const float distance = 7.5f;
+	// the view is 3 m high: a point of each quad, inside one of its triangles (0.2 m right and 0.1 m up of its centre,
+	// 0.7 m from the middle), in the picture
+	const float metre = (float)s_Size / 3.f;
+	const uint leftX = (uint)(s_Size / 2 + (-0.7f + 0.2f) * metre);
+	const uint rightX = (uint)(s_Size / 2 + (0.7f + 0.2f) * metre);
+	const uint pointY = (uint)(s_Size / 2 + 0.1f * metre);
+	CRGBA drawn[KindCount][2];
+	for (uint k = 0; k < KindCount; ++k)
+	{
+		CMeshMultiLod::CMeshMultiLodBuild build;
+		build.BaseMesh.Materials.resize(1);
+		CMaterial &material = build.BaseMesh.Materials[0];
+		const bool lit = k == Lit || k == LitTextured;
+		if (lit)
+		{
+			material.initLighted();
+			material.setLighting(true, color, CRGBA::Black, CRGBA(0, 0, 0, 255), CRGBA::Black);
+		}
+		else
+		{
+			material.initUnlit();
+			material.setColor(k == UnlitVertexColor ? white : color);
+		}
+		if (k == LitTextured || k == UnlitTextured)
+			material.setTexture(0, quarterAlpha);
+		material.setDoubleSided(true);
+		const uint8 blend = (uint8)(s_LodBlendIn | s_LodBlendOut | s_LodOpaque);
+		// the first level of 4 triangles on the left, the second of 2 on the right
+		const float x[2] = { -0.7f, 0.7f };
+		const float distMax[2] = { 10.f, 20.f };
+		build.LodMeshes.resize(2);
+		for (uint l = 0; l < 2; ++l)
+		{
+			build.LodMeshes[l].MeshGeom = lodQuadGeomFor(l == 0, x[l], k == UnlitVertexColor ? &color : nullptr);
+			build.LodMeshes[l].DistMax = distMax[l];
+			build.LodMeshes[l].BlendLength = 5.f;
+			build.LodMeshes[l].Flags = blend;
+		}
+		CMeshMultiLod *mesh = new CMeshMultiLod();
+		mesh->build(build);
+		CLodScene scene(drv, mesh);
+		ASSERT_TRUE(scene.Instance != nullptr);
+		scene.setFieldOfView(2.f * atanf(1.5f / distance));
+		const size_t first = log.size();
+		CBitmap picture;
+		scene.frame(distance);
+		scene.frame(distance, &picture);
+		EXPECT_EQ(assertionsSince(log, first), 0u) << names[k];
+		EXPECT_TRUE(scene.Instance->isTransparent()) << names[k] << ": the levels do not blend";
+		drawn[k][0] = pixelAt(picture, leftX, pointY);
+		drawn[k][1] = pixelAt(picture, rightX, pointY);
+		savePicture(picture, toString("%s_multi_lod_blending_material_%u.tga", testDriverName(D), k));
+		for (uint side = 0; side < 2; ++side)
+		{
+			const CRGBA &p = drawn[k][side];
+			// the share of the color of the material in the pixel, in its red and in its green
+			const float red = ((float)p.R - s_Background.R) / ((float)color.R - s_Background.R);
+			const float green = ((float)p.G - s_Background.G) / ((float)color.G - s_Background.G);
+			std::cout << "  " << names[k] << ", the " << (side == 0 ? "first" : "second") << " level: " << (uint)p.R << " " << (uint)p.G << " "
+			          << (uint)p.B << ", the color of the material at " << red << " in red, " << green << " in green" << std::endl;
+			EXPECT_NEAR(red, 0.5f, 0.05f) << names[k] << ", the " << (side == 0 ? "first" : "second") << " level";
+			EXPECT_NEAR(green, 0.5f, 0.05f) << names[k] << ", the " << (side == 0 ? "first" : "second") << " level";
+			if (k != Lit)
+				EXPECT_TRUE(nearColor(p, drawn[Lit][side], 3)) << names[k] << ", the " << (side == 0 ? "first" : "second") << " level: " << (uint)p.R
+				                                               << " " << (uint)p.G << " " << (uint)p.B << ", the lit material without a texture "
+				                                               << (uint)drawn[Lit][side].R << " " << (uint)drawn[Lit][side].G << " "
+				                                               << (uint)drawn[Lit][side].B;
+		}
+	}
+}
+
 } // namespace
 
 // ***************************************************************************
@@ -5153,3 +5291,4 @@ NL_DRIVER_TEST(multiLodBlendingLevelPass, testMultiLodBlendingLevelPass)
 NL_DRIVER_TEST(multiLodFlatCount, testMultiLodFlatCount)
 NL_DRIVER_TEST(multiLodCountBeyondLastLevel, testMultiLodCountBeyondLastLevel)
 NL_DRIVER_TEST(multiLodSlotWithoutMesh, testMultiLodSlotWithoutMesh)
+NL_DRIVER_TEST(multiLodBlendingMaterials, testMultiLodBlendingMaterials)

@@ -709,12 +709,16 @@ public:
 
 	CFXCache		*FXCache;
 
+	// SrcBlend or DstBlend is the blend factor, which holds the alpha of the Blend Constant Color
+	bool BlendConstantAlpha;
+
 	CMaterialDrvInfosD3D(IDriver *drv, ItMatDrvInfoPtrList it) : IMaterialDrvInfos(drv, it)
 	{
 		H_AUTO_D3D(CMaterialDrvInfosD3D_CMaterialDrvInfosD3D);
 		PixelShader = NULL;
 		PixelShaderUnlightedNoVertexColor = NULL;
 		SpecularEnabled = FALSE;
+		BlendConstantAlpha = false;
 		memset(&Material, 0, sizeof(Material));
 		std::fill(RGBPipe, RGBPipe + IDRV_MAT_MAXTEXTURES, true);
 		std::fill(AlphaPipe, AlphaPipe + IDRV_MAT_MAXTEXTURES, true);
@@ -1137,9 +1141,12 @@ public:
 	virtual bool			supportIndexOffset() const { return true; /* always supported with D3D driver */ }
 
 	// Blend
+	// clang-format off
 	virtual	bool			supportBlendConstantColor() const;
+	virtual	bool			supportBlendConstantAlpha() const;
 	virtual	void			setBlendConstantColor(NLMISC::CRGBA col);
 	virtual	NLMISC::CRGBA	getBlendConstantColor() const;
+	// clang-format on
 
 	// Monitor properties
 	virtual bool			supportMonitorColorProperties () const;
@@ -2584,6 +2591,12 @@ private:
 	uint32					_MaxVertexIndex;
 	uint					_MaxNumPerStageConstantLighted;
 	uint					_MaxNumPerStageConstantUnlighted;
+
+	// The device blends with the blend factor (D3DBLEND_BLENDFACTOR, D3DBLEND_INVBLENDFACTOR) as source and destination
+	bool _BlendConstantAlphaSupported;
+	// The Blend Constant Color (setBlendConstantColor): its alpha is the blend factor of a material that blends with the
+	// constant alpha
+	NLMISC::CRGBA _BlendConstantColor;
 
 	// Profiling
 	// clang-format off

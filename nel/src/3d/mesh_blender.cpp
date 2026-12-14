@@ -47,8 +47,10 @@ void		CMeshBlender::prepareRenderForGlobalAlpha(CMaterial &material, IDriver *dr
 	_BkSrcBlend= material.getSrcBlend();
 	_BkDstBlend= material.getDstBlend();
 
-	// 2 ways: if Blend Constant Color is supported or not.
-	if(drv->supportBlendConstantColor())
+	// 2 ways: if the Blend Constant Alpha is supported or not. With it, every material fades alike, whatever it is lit,
+	// its colour and the alpha of its texture or of its vertices; without it, the alpha goes into the opacity, which is
+	// the alpha of a lit material alone (an unlit one is drawn opaque).
+	if (drv->supportBlendConstantAlpha())
 	{
 		// Set opacity to 255 => If AlphaTest is used, AlphaTexture will be multiplied by 1.
 		material.setOpacity ( 255 );
@@ -106,8 +108,8 @@ void		CMeshBlender::restoreRender(CMaterial &material, IDriver *drv, bool gaDisa
 	material.setSrcBlend(_BkSrcBlend);
 	material.setDstBlend(_BkDstBlend);
 
-	// 2 ways: if Blend Constant Color is supported or not.
-	if(drv->supportBlendConstantColor())
+	// 2 ways: if the Blend Constant Alpha is supported or not.
+	if (drv->supportBlendConstantAlpha())
 	{
 		// nop
 	}
@@ -140,8 +142,8 @@ void		CMeshBlender::prepareRenderForGlobalAlphaCoarseMesh(CMaterial &material, I
 	_BkSrcBlend= material.getSrcBlend();
 	_BkDstBlend= material.getDstBlend();
 
-	// 2 ways: if Blend Constant Color is supported or not.
-	if(drv->supportBlendConstantColor())
+	// 2 ways: if the Blend Constant Alpha is supported or not.
+	if (drv->supportBlendConstantAlpha())
 	{
 		// Set opacity to 255 => AlphaTexture will be multiplied by 1.
 		color.A= 255;
@@ -185,8 +187,8 @@ void		CMeshBlender::restoreRenderCoarseMesh(CMaterial &material, IDriver *drv, b
 	// Reset blend
 	material.setBlend (false);
 
-	// 2 ways: if Blend Constant Color is supported or not.
-	if(drv->supportBlendConstantColor())
+	// 2 ways: if the Blend Constant Alpha is supported or not.
+	if (drv->supportBlendConstantAlpha())
 	{
 		// nop
 	}
