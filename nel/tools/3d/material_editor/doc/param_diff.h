@@ -120,11 +120,13 @@ bool isPlacementRow(NLMTL::TTexField field);
 /// What the user is told of the placement of texture slot `slot` (from 0) of a material with these parameters,
 /// beside its values: where the export does not give the texture the placement its rows show (it reads the texture
 /// coordinates of an earlier texture; the file sets something beside the coordinates that the export does not do,
-/// a mirror, an environment mapping, other axes; a
-/// coordinate is animated and the material does not export its texture matrix, or is driven by a controller the
-/// export does not read). One sentence or two per remark, joined by a space; empty when the placement is exported as
-/// the rows show it, and for a slot that gives no texture with texture coordinates of the mesh. The rows of the
-/// placement show it in their tooltip, the endpoint gives it as "placement_note" of those parameters.
+/// a mirror, an environment mapping, other axes; a coordinate is driven by a controller the export does not read),
+/// and what becomes of an animated coordinate: where the material does not export its texture matrix (a Standard
+/// material has none), where it does and the animation needs the switches of the nodes, and for a turn about U or V,
+/// which no export animates. One sentence or two per remark, joined by a space; empty when the placement is exported
+/// as the rows show it and nothing of it is animated, and for a slot that gives no texture with texture coordinates
+/// of the mesh. The rows of the placement show it in their tooltip, the endpoint gives it as "placement_note" of those
+/// parameters.
 std::string placementNote(const NLMTL::CMaterialParams &params, uint slot);
 
 } /* namespace NLMTLDOC */

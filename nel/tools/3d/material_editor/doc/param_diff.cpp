@@ -167,11 +167,31 @@ std::string placementNote(const CMaterialParams &params, uint slot)
 		    + ". The 3ds Max plugin exports that setting, so its shapes differ. ";
 	if (!texture.Facts.UnreadNotKnown.empty())
 		note += "The file sets " + texture.Facts.UnreadNotKnown + " for this map, which is not exported" + alone + ". ";
-	const std::string animated = animatedPlacementText(texture);
-	if (!animated.empty() && !params.bExportTextureMatrix)
-		note += "Animated in the file: " + animated
+	// An animation of the placement plays in the game through the animated material of a shape: the tracks of the
+	// offsets, tilings and W angle of a NeL Material that exports its texture matrix, in the default animation of a node
+	// with Export animated materials, which the shape process writes for a node with Allow automatic animation. No
+	// track turns a map about U or V (CAnimatedMaterial has none), and a Standard material has no texture matrix
+	CTextureSlot keyed = texture;
+	keyed.Facts.AnimatedRead.clear();
+	const std::string tracked = animatedPlacementText(keyed);
+	const std::string where = " (in the Animation rollout of the Node page; the shape process writes the animation of a node with Allow automatic animation)";
+	if (!tracked.empty() && params.Kind != MaterialNel)
+		note += "Animated in the file: " + tracked
+		    + ". A Standard material has no texture matrix, so the export puts the value at frame 0 into the texture coordinates and the texture does not "
+		      "move. A NeL Material with Export texture matrix exports the animation. ";
+	else if (!tracked.empty() && !params.bExportTextureMatrix)
+		note += "Animated in the file: " + tracked
 		    + ". The material does not export its texture matrix, so the export puts the value at frame 0 into the texture coordinates and the texture "
-		      "does not move: turn on Export texture matrix to export the animation. ";
+		      "does not move. To export the animation, turn on Export texture matrix, and Export animated materials on the nodes that show the material"
+		    + where + ". ";
+	else if (!tracked.empty())
+		note += "Animated in the file: " + tracked
+		    + ". The texture matrix of the material starts at the value at frame 0, and the animation moves it on a node with Export animated materials" + where
+		    + "; on another node the texture does not move. ";
+	if (!texture.Facts.AnimatedRead.empty())
+		note += "Animated in the file: " + texture.Facts.AnimatedRead + ". No export animates a turn about U or V: the value at frame 0 goes into "
+		    + (params.Kind == MaterialNel && params.bExportTextureMatrix ? "the texture matrix of the material" : "the texture coordinates")
+		    + ", and the texture does not turn. ";
 	if (!texture.Facts.AnimatedNotRead.empty())
 		note += "Driven by a controller the export does not read: " + texture.Facts.AnimatedNotRead
 		    + ". The export uses 0 for such an offset or angle and 1 for such a tiling; a Linear Float or Bezier Float controller is read. ";

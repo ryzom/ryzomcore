@@ -774,7 +774,7 @@ bool has(const std::string &text, const char *part)
 } // namespace
 
 // What the rows of a placement say beside their values: nothing where the export gives the texture the placement the
-// rows show, and one remark for each case where it does not
+// rows show and nothing of it is animated, one remark for each case where it does not, and what becomes of an animation
 TEST(CUTMtledDocPlacementNote, SaysWhereTheExportDoesNotFollowTheRows)
 {
 	// the rows that say it: the placement and the map channel, not the crop or the kind of the map
@@ -839,21 +839,40 @@ TEST(CUTMtledDocPlacementNote, SaysWhereTheExportDoesNotFollowTheRows)
 	unread.Slots[0].Enabled = false;
 	EXPECT_EQ("", placementNote(unread, 0));
 
-	// an animated coordinate: frame 0 is in the texture coordinates unless the texture matrix is exported; a
-	// controller that is not read is said in both cases
+	// an animated coordinate with a track (named from it, with the value its keys give at frame 0): frame 0 is in the
+	// texture coordinates unless the texture matrix is exported, and the animation plays only with the texture matrix
+	// and the switches of the nodes, which both cases name; a controller that is not read is said in both cases
 	CMaterialParams animated = twoBitmaps();
-	animated.Slots[0].Facts.AnimatedRead = "V offset (Linear Float, 0.25 at frame 0)";
+	animated.Slots[0].Tracks[TexMatUOffset].Keys.push_back(CTrackKey(0, 0.5f));
+	animated.Slots[0].Tracks[TexMatUOffset].Keys.push_back(CTrackKey(1600, 1.5f));
 	const std::string still = placementNote(animated, 0);
-	EXPECT_TRUE(has(still, "Animated in the file: V offset (Linear Float, 0.25 at frame 0).")) << still;
-	EXPECT_TRUE(has(still, "the value at frame 0")) << still;
-	EXPECT_TRUE(has(still, "turn on Export texture matrix")) << still;
+	EXPECT_TRUE(has(still, "Animated in the file: U offset (Linear Float, 0.5 at frame 0).")) << still;
+	EXPECT_TRUE(has(still, "the value at frame 0 into the texture coordinates")) << still;
+	EXPECT_TRUE(has(still, "turn on Export texture matrix, and Export animated materials on the nodes that show the material")) << still;
+	EXPECT_TRUE(has(still, "Allow automatic animation")) << still;
 	animated.bExportTextureMatrix = true;
-	EXPECT_EQ("", placementNote(animated, 0));
-	// (a coordinate with keys is named from its track, with the value its keys give at frame 0)
-	CMaterialParams keyed = twoBitmaps();
-	keyed.Slots[0].Tracks[TexMatUOffset].Keys.push_back(CTrackKey(0, 0.5f));
-	keyed.Slots[0].Tracks[TexMatUOffset].Keys.push_back(CTrackKey(1600, 1.5f));
-	EXPECT_TRUE(has(placementNote(keyed, 0), "Animated in the file: U offset (Linear Float, 0.5 at frame 0).")) << placementNote(keyed, 0);
+	const std::string moving = placementNote(animated, 0);
+	EXPECT_TRUE(has(moving, "Animated in the file: U offset (Linear Float, 0.5 at frame 0).")) << moving;
+	EXPECT_TRUE(has(moving, "The texture matrix of the material starts at the value at frame 0")) << moving;
+	EXPECT_TRUE(has(moving, "on a node with Export animated materials")) << moving;
+	EXPECT_FALSE(has(moving, "turn on Export texture matrix")) << moving;
+	// (the Diffuse map of a Standard material, which has no texture matrix: no switch of its own to name)
+	CMaterialParams standard = animated;
+	standard.Kind = MaterialOther;
+	standard.bExportTextureMatrix = false;
+	const std::string standardNote = placementNote(standard, 0);
+	EXPECT_TRUE(has(standardNote, "A Standard material has no texture matrix")) << standardNote;
+	EXPECT_FALSE(has(standardNote, "turn on Export texture matrix")) << standardNote;
+	// a turn about U or V with keys, which no track animates: in the texture coordinates or the texture matrix at
+	// frame 0, with no switch to turn on
+	CMaterialParams turned = twoBitmaps();
+	turned.Slots[0].Facts.AnimatedRead = "U angle (Bezier Float, 0.25 at frame 0)";
+	const std::string turn = placementNote(turned, 0);
+	EXPECT_TRUE(has(turn, "Animated in the file: U angle (Bezier Float, 0.25 at frame 0). No export animates a turn about U or V")) << turn;
+	EXPECT_TRUE(has(turn, "goes into the texture coordinates")) << turn;
+	EXPECT_FALSE(has(turn, "Export texture matrix")) << turn;
+	turned.bExportTextureMatrix = true;
+	EXPECT_TRUE(has(placementNote(turned, 0), "goes into the texture matrix of the material")) << placementNote(turned, 0);
 	animated.Slots[0].Facts.AnimatedNotRead = "U angle (TCB Float)";
 	const std::string notRead = placementNote(animated, 0);
 	EXPECT_TRUE(has(notRead, "Driven by a controller the export does not read: U angle (TCB Float).")) << notRead;
