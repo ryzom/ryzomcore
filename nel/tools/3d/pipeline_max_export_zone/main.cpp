@@ -219,10 +219,13 @@ struct SLigoOutputs
 {
 	std::string ZonesDir;     // <out>/zones
 	std::string ZoneLigosDir; // <out>/zoneligos
-	// The paths of the files the flow wrote, each named before it is written: what the flow made, whatever else its
-	// folders hold
+	// The paths of the files the flow began to write, each named before it is written: what the flow may have made
+	// (a file it could not finish too), whatever else its folders hold
 	std::vector<std::string> ZoneFiles;
 	std::vector<std::string> ZoneLigoFiles;
+	// Of those, the files the flow wrote in full, each named once it is written
+	std::vector<std::string> WrittenZoneFiles;
+	std::vector<std::string> WrittenZoneLigoFiles;
 };
 
 static bool writeLigoBrick(MAXZONE::SExportedZone &brick, SLigoOutputs &out, std::string &err)
@@ -233,6 +236,7 @@ static bool writeLigoBrick(MAXZONE::SExportedZone &brick, SLigoOutputs &out, std
 	std::string zonePath = out.ZonesDir + "/" + brick.Name + ".zone";
 	out.ZoneFiles.push_back(zonePath);
 	if (!writeZoneV4(zone, zonePath)) { err = "cannot write " + zonePath; return false; }
+	out.WrittenZoneFiles.push_back(zonePath);
 
 	// The .ligozone
 	std::string ligozonePath = out.ZoneLigosDir + "/" + brick.Name + ".ligozone";
@@ -242,6 +246,7 @@ static bool writeLigoBrick(MAXZONE::SExportedZone &brick, SLigoOutputs &out, std
 		err = "cannot write " + ligozonePath;
 		return false;
 	}
+	out.WrittenZoneLigoFiles.push_back(ligozonePath);
 
 	if (g_verbose) printf("OK %s (%s)\n", zonePath.c_str(), ligozonePath.c_str());
 	return true;
@@ -527,7 +532,7 @@ static bool pmbMakeRunFolder(std::string &folder)
 	return false;
 }
 
-// What the run wrote, and then its folders, removed; every fault is said, the rest is still removed
+// What the run began to write, and then its folders, removed; every fault is said, the rest is still removed
 static bool pmbRemoveRunFolder(const std::string &folder, const SLigoOutputs &out)
 {
 	bool removed = true;
@@ -633,8 +638,9 @@ int pmbExportZonesForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 	SLigoOutputs out;
 	out.ZonesDir = tmpDir + "/zones";
 	out.ZoneLigosDir = tmpDir + "/zoneligos";
-	// 0 the flow made its files, -1 it refused the file (with the files of the bricks it wrote all the same, as the tool
-	// writes them), -2 a folder or a file of the run could not be made, read back or removed
+	// 0 the flow made its files, -1 it refused the file or did not write a file of it (with the files it wrote all the
+	// same, as the tool writes them; its error lines say which, and why), -2 a folder of the run could not be made or
+	// removed, or a file the run wrote could not be read back
 	int result = 0;
 	std::vector<std::pair<std::string, std::vector<uint8> > > files;
 	try
@@ -645,7 +651,7 @@ int pmbExportZonesForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 		{
 			if (exportLigoFile(inputBase, scene, config, bankPath, out) != 0)
 				result = -1;
-			if (!pmbCollectFiles(out.ZoneFiles, "zones/", files) || !pmbCollectFiles(out.ZoneLigoFiles, "zoneligos/", files))
+			if (!pmbCollectFiles(out.WrittenZoneFiles, "zones/", files) || !pmbCollectFiles(out.WrittenZoneLigoFiles, "zoneligos/", files))
 				result = -2;
 		}
 	}

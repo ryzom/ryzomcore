@@ -1748,10 +1748,11 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		std::vector<SPmbZoneProxy> proxies;
 		int nZones = pmbExportZonesForGltf(maxPath, lm, g_zoneBank, g_zoneCellSize, g_zoneSnap,
 		                                   zoneFiles, &proxies);
-		// A file the flow refuses (its error lines say why) fails the run once the file is written, as it fails the zone
-		// tool's; the glTF carries the files of the bricks that were built, the files the tool writes (the other bricks of a
-		// transition). A folder of the run that cannot be made or removed is a fault of the run, not of the file (its error
-		// line says the path and the remedy): the run fails, and nel_zones is not written
+		// A file the flow refuses, or a file of a brick it does not write (its error lines say why), fails the run once the
+		// file is written, as it fails the zone tool's; the glTF carries the files of the bricks that were written, the files
+		// the tool writes (the other bricks of a transition). A folder of the run that cannot be made or removed, or a file it
+		// wrote that cannot be read back, is a fault of the run, not of the file (its error line says the path and the
+		// remedy): the run fails, and nel_zones is not written
 		if (nZones == -1)
 		{
 			fprintf(stderr, "ERROR: %s: not every ligo zone of the file is in the glTF (the lines above say which is not, and why): it carries %u files\n",

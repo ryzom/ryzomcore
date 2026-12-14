@@ -129,6 +129,59 @@ struct SConversion
 	}
 };
 
+/// An environment variable set for the programs a test runs, put back as it was when the object goes
+class CScopedEnvironment
+{
+public:
+	CScopedEnvironment(const char *name, const std::string &value)
+	    : m_Name(name)
+	{
+		const char *old = getenv(name);
+		m_Had = old != nullptr;
+		if (old)
+			m_Old = old;
+		set(value);
+	}
+	~CScopedEnvironment()
+	{
+		if (m_Had)
+			set(m_Old);
+		else
+		{
+#ifdef NL_OS_WINDOWS
+			_putenv_s(m_Name.c_str(), "");
+#else
+			unsetenv(m_Name.c_str());
+#endif
+		}
+	}
+
+private:
+	void set(const std::string &value)
+	{
+#ifdef NL_OS_WINDOWS
+		_putenv_s(m_Name.c_str(), value.c_str());
+#else
+		setenv(m_Name.c_str(), value.c_str(), 1);
+#endif
+	}
+
+	std::string m_Name;
+	std::string m_Old;
+	bool m_Had;
+};
+
+/// Whether a file of that path can be made (it is removed again)
+bool canMakeFile(const std::string &path)
+{
+	FILE *f = NLMISC::nlfopen(path, "wb");
+	if (!f)
+		return false;
+	fclose(f);
+	NLMISC::CFile::deleteFile(path);
+	return true;
+}
+
 /// Runs the converter on a file into a folder of the scratch (with the graphics folder as its database when given, and
 /// the arguments given before the file)
 void convert(const std::string &graphics, const std::string &maxPath, const CScratchDir &scratch, const std::string &sub, SConversion &out,
@@ -444,6 +497,59 @@ TEST_F(CUTMaxGltfConverterCorpus, ALigoZoneThatIsNotBuiltFailsTheRun)
 		expected.push_back(std::string("zones/desert-hautdesert-desert_hautdesert-") + brick + ".zone");
 	for (const char *brick : { "3", "6", "7", "8" })
 		expected.push_back(std::string("zoneligos/desert-hautdesert-desert_hautdesert-") + brick + ".ligozone");
+	EXPECT_EQ(expected, names);
+}
+
+// The same transition with the temporary folder, where the zone flow of the converter writes its files, at a depth where
+// the path of each .zone file is short enough for the system and the path of each .ligozone file is not (a path of 260
+// characters or more is refused where the system does not take long paths; the test is skipped where it takes them): the
+// flow writes the .zone files of the four bricks, says which .ligozone file it does not write, and the converter carries
+// the four .zone files and fails its run
+TEST_F(CUTMaxGltfConverterCorpus, ALigoZoneFileThatIsNotWrittenFailsTheRun)
+{
+	CScratchDir scratch("max_gltf_converter_zone_unwritten");
+	// the folder of the run is <temp>pipeline_max_export_gltf_zone.<process>.<seconds>.<n>, 43 characters and the
+	// process number (of 3 to 7 digits) after the temporary folder; a .zone file is 49 characters after it, a .ligozone
+	// file 57: with a temporary folder of 159 characters (its last '/' included) every .zone path has 258 characters at
+	// most and every .ligozone path 262 at least
+	std::string temp = scratch.dir();
+	if (temp.size() + 2 > 159)
+		GTEST_SKIP() << "the path of the scratch folder is too long for this test: " << temp;
+	while (159 - temp.size() > 42)
+		temp += std::string(40, 'd') + "/";
+	temp += std::string(159 - temp.size() - 1, 'd') + "/";
+	ASSERT_TRUE(NLMISC::CFile::createDirectoryTree(temp)) << temp;
+	ASSERT_TRUE(canMakeFile(temp + std::string(258 - temp.size(), 'a'))) << "a path of 258 characters is refused here";
+	if (canMakeFile(temp + std::string(262 - temp.size(), 'b')))
+		GTEST_SKIP() << "the system takes paths of 260 characters or more here";
+	const std::string bank = scratch.dir() + "missing.smallbank";
+	SConversion c;
+	{
+		CScopedEnvironment tempVariable("TEMP", temp), tmpVariable("TMP", temp);
+		convert(m_Graphics, m_Graphics + "landscape/ligo/desert/max/zonetransition-desert-hautdesert-desert_hautdesert.max", scratch, "out", c,
+		    "--zone-bank \"" + bank + "\"");
+	}
+	EXPECT_EQ(1, c.ExitCode) << c.Output;
+	for (const char *brick : { "3", "6", "7", "8" })
+	{
+		const std::string name = std::string("desert-hautdesert-desert_hautdesert-") + brick;
+		const std::string::size_type at = c.Output.find("ERROR: " + name + ": cannot write " + temp + "pipeline_max_export_gltf_zone.");
+		ASSERT_NE(std::string::npos, at) << c.Output;
+		const std::string line = c.Output.substr(at, c.Output.find('\n', at) - at);
+		const std::string end = "/zoneligos/" + name + ".ligozone";
+		EXPECT_EQ(end, line.substr(line.size() - std::min(line.size(), end.size()))) << line;
+	}
+	EXPECT_EQ(std::string::npos, c.Output.find("cannot read back")) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: " + m_Graphics + "landscape/ligo/desert/max/zonetransition-desert-hautdesert-desert_hautdesert.max: not "
+	                                                                    "every ligo zone of the file is in the glTF (the lines above say which is not, and why): "
+	                                                                    "it carries 4 files\n"))
+	    << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	std::vector<std::string> names;
+	EXPECT_TRUE(c.listNames("nel_zones", names));
+	std::vector<std::string> expected;
+	for (const char *brick : { "3", "6", "7", "8" })
+		expected.push_back(std::string("zones/desert-hautdesert-desert_hautdesert-") + brick + ".zone");
 	EXPECT_EQ(expected, names);
 }
 
