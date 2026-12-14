@@ -1175,9 +1175,11 @@ TEST(CUTMtledDocSession, TheGraphicsFolderOfARootAtTheTopOfADrive)
 	EXPECT_EQ(QString("Q:/graphics"), CSession::graphicsOfRoot("Q:/"));
 	EXPECT_EQ(QString("X:/projects/ryzom/graphics"), CSession::graphicsOfRoot("X:/projects/ryzom/"));
 	EXPECT_EQ(QString("X:/projects/ryzom/graphics"), CSession::graphicsOfRoot("X:/projects/ryzom"));
-#endif
-	// on a system without drives the top of the file system is the root of the project
+#else
+	// on a system without drives the top of the file system is the root of the project (with drives, '/' is the top
+	// of the drive of the current folder, and the answer has the letter of that drive)
 	EXPECT_EQ(QString("/graphics"), CSession::graphicsOfRoot("/"));
+#endif
 	EXPECT_TRUE(CSession::graphicsOfRoot(QString()).isEmpty());
 }
 
