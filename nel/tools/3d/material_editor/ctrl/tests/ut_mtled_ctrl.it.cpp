@@ -2088,6 +2088,191 @@ TEST(MtledCtrl, TheFilesChangedTellTheFilesThatDoNotLoad)
 		EXPECT_TRUE(ok(client, "scene.nodes", json("{\"kind\": \"particles\"}")).get("nodes").at(0).get("particles").get("problem").isNull());
 	});
 }
+
+// What the window says of a particle system file that changed on disk follows what the view draws, in every way the file can change:
+// files_changed (changed, vanished, not_loaded), the error lines and the passing message of the status bar, the node (particles of
+// scene.nodes and its Export line) and the Messages tab say the same. The candle of the table in the particle folder sfx/buildings, and
+// for two of the cases a file of its name in a second particle folder: not there at the opening, then written whole or broken; there,
+// then written as another system or broken; gone, with no other file of its name, with another that loads, with another that does not
+TEST(MtledCtrl, WhatTheFilesChangedSayFollowsWhatTheViewDraws)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	struct SCase
+	{
+		const char *Name;
+		/// the candle's file in sfx/buildings and in sfx/later at the opening: "whole", "broken" or nullptr (none)
+		const char *First;
+		const char *Second;
+		/// what happens to the file in sfx/buildings once the scene is open: "whole", "broken", "other" (another system), "remove"
+		const char *Change;
+		bool Changed;
+		bool Vanished;
+		/// the file of not_loaded (a folder of the graphics folder), nullptr for none
+		const char *NotLoaded;
+		/// the folder of the file the node names then
+		const char *NodeFile;
+		bool InView;
+		/// words of particles.problem of the node, nullptr where it has none
+		const char *Problem;
+		/// words of the error line of the status bar that the change adds (each of them), nullptr for none
+		const char *Error;
+		const char *ErrorToo;
+	};
+	const SCase cases[] = {
+		{ "appears and loads", nullptr, nullptr, "whole", true, false, nullptr, "sfx/buildings", true, nullptr, nullptr, nullptr },
+		{ "appears and does not load", nullptr, nullptr, "broken", true, false, "sfx/buildings", "sfx/buildings", false, "which does not load (", "does not load (",
+		    "the view draws none until the file loads" },
+		{ "changes and loads", "whole", nullptr, "other", true, false, nullptr, "sfx/buildings", true, nullptr, nullptr, nullptr },
+		{ "changes and does not load", "whole", nullptr, "broken", true, false, "sfx/buildings", "sfx/buildings", true, "the view keeps the particle system it read last",
+		    "does not load (", "the view keeps the particle system it read last until the file loads" },
+		{ "goes", "whole", nullptr, "remove", false, true, nullptr, "sfx/buildings", true, "which is no longer on disk", "is no longer on disk",
+		    "the view keeps the particle system it read last until the file is back" },
+		{ "goes, another file of its name loads", "whole", "whole", "remove", false, true, nullptr, "sfx/later", true, nullptr, "is no longer on disk",
+		    "the file of its name in another particle folder" },
+		{ "goes, another file of its name does not load", "whole", "broken", "remove", false, true, "sfx/later", "sfx/later", false, "which does not load (",
+		    "the file of its name in another particle folder, does not load (", "so the view draws none" },
+	};
+	QByteArray other;
+	{
+		QFile in(corpusGraphics() + "/sfx/buildings/brazierc.ps");
+		ASSERT_TRUE(in.open(QIODevice::ReadOnly));
+		other = in.readAll();
+	}
+	const char *table = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
+	for (const SCase &c : cases)
+	{
+		SCOPED_TRACE(c.Name);
+		CCtrlFixture f;
+		QString error;
+		ASSERT_TRUE(f.Editor.Project.copyCorpusFile(table, error)) << error.toStdString();
+		const QString ps = f.Editor.Project.file("sfx/buildings/fy_candle_flame.ps");
+		const QString later = f.Editor.Project.file("sfx/later/fy_candle_flame.ps");
+		QFile in(ps);
+		ASSERT_TRUE(in.open(QIODevice::ReadOnly));
+		const QByteArray good = in.readAll();
+		in.close();
+		const auto bytesOf = [&](const char *kind) { return std::string(kind) == "whole" ? good : (std::string(kind) == "other" ? other : good.left(good.size() / 3)); };
+		const auto write = [](const QString &file, const QByteArray &bytes) {
+			QDir().mkpath(QFileInfo(file).absolutePath());
+			QSaveFile out(file);
+			return out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size() && out.commit();
+		};
+		if (c.First)
+			ASSERT_TRUE(write(ps, bytesOf(c.First)));
+		else
+			ASSERT_TRUE(QFile::remove(ps));
+		if (c.Second)
+		{
+			ASSERT_TRUE(write(later, bytesOf(c.Second)));
+			f.Editor.Project.writeWorkspaceProject(CIntegrationProject::ParticleWorkspaceProject,
+			    "PsSourceDirectories = [ ]\nPsSourceDirectories += [ \"sfx/buildings\" ]\nPsSourceDirectories += [ \"sfx/later\" ]\n");
+		}
+		ASSERT_TRUE(f.start(error)) << error.toStdString();
+		if (!f.Editor.viewReady())
+			GTEST_SKIP() << f.Editor.window()->viewport()->problem().toStdString();
+		f.run([&](CCtrlTestClient &client) {
+			// (the steps run on a thread of their own)
+			SCOPED_TRACE(c.Name);
+			ok(client, "doc.open", CJsonValue::object().set("path", std::string(table)).set("timeout_ms", 150000), 160000);
+			const auto errorLines = [&]() {
+				const CJsonValue state = ok(client, "app.state");
+				std::vector<std::string> lines;
+				if (!state.get("error").isNull())
+					lines.push_back(state.get("error").getString());
+				for (uint k = 0; k < state.get("earlier_errors").size(); ++k)
+					lines.push_back(state.get("earlier_errors").at(k).getString());
+				return lines;
+			};
+			const std::vector<std::string> before = errorLines();
+			uint64 from = nextEvent(client);
+			if (std::string(c.Change) == "remove")
+				ASSERT_TRUE(QFile::remove(ps));
+			else
+				ASSERT_TRUE(write(ps, bytesOf(c.Change)));
+			CJsonValue data;
+			{
+				const CJsonValue list = events(client, std::vector<std::string> { "files_changed" }, from, 10000);
+				for (uint i = 0; i < list.size() && data.isNull(); ++i)
+					if (list.at(i).get("kind").getString() == "files_changed")
+						data = list.at(i).get("data");
+			}
+			ASSERT_FALSE(data.isNull()) << "no files_changed";
+			const std::string text = NLMISC::toLowerAscii(data.toString());
+			EXPECT_EQ(c.Changed, NLMISC::toLowerAscii(data.get("changed").toString()).find("sfx/buildings/fy_candle_flame.ps") != std::string::npos) << text;
+			EXPECT_EQ(c.Vanished, NLMISC::toLowerAscii(data.get("vanished").toString()).find("sfx/buildings/fy_candle_flame.ps") != std::string::npos) << text;
+			if (c.NotLoaded)
+			{
+				EXPECT_EQ(data.get("not_loaded").size(), 1u) << text;
+				if (data.get("not_loaded").size() == 1u)
+				{
+					EXPECT_EQ(NLMISC::toLowerAscii(data.get("not_loaded").at(0).get("file").getString()), std::string(c.NotLoaded) + "/fy_candle_flame.ps") << text;
+					EXPECT_EQ(data.get("not_loaded").at(0).get("why").getString().find("does not load ("), 0u) << text;
+				}
+			}
+			else
+			{
+				EXPECT_EQ(data.get("not_loaded").size(), 0u) << text;
+			}
+
+			// the node: the file it names, whether the view draws it, why not, its Export line saying the same
+			const CJsonValue scene = ok(client, "scene.nodes", json("{\"kind\": \"particles\"}"));
+			ASSERT_EQ(scene.get("nodes").size(), 1u) << scene.toString();
+			const CJsonValue &node = scene.get("nodes").at(0);
+			const CJsonValue &particles = node.get("particles");
+			EXPECT_NE(NLMISC::toLowerAscii(QDir::fromNativeSeparators(QString::fromStdString(particles.get("file").getString())).toStdString())
+			              .find(std::string(c.NodeFile) + "/fy_candle_flame.ps"),
+			    std::string::npos)
+			    << node.toString();
+			EXPECT_EQ(c.InView, particles.get("in_view").getBool()) << node.toString();
+			if (c.Problem)
+			{
+				ASSERT_FALSE(particles.get("problem").isNull()) << node.toString();
+				const std::string problem = particles.get("problem").getString();
+				EXPECT_NE(problem.find(c.Problem), std::string::npos) << node.toString();
+				EXPECT_NE(node.get("export_text").getString().find(problem), std::string::npos) << "the Export line says what particles.problem says: " << node.toString();
+			}
+			else
+			{
+				EXPECT_TRUE(particles.get("problem").isNull()) << node.toString();
+			}
+
+			// the Messages tab: a message of the node where it has a problem, none otherwise (the notes of what the view does not
+			// show of a system it draws, its sound, are no message of the node)
+			const CJsonValue tab = ok(client, "app.messages");
+			std::string said;
+			for (uint k = 0; k < tab.get("messages").size(); ++k)
+			{
+				const std::string line = tab.get("messages").at(k).get("text").getString();
+				if (line.compare(0, 6, "Node '") == 0 && NLMISC::toLowerAscii(line).find("fy_candle_flame.ps") != std::string::npos)
+					said += line + "\n";
+			}
+			if (c.Problem)
+				EXPECT_NE(said.find(c.Problem), std::string::npos) << said;
+			else
+				EXPECT_TRUE(said.empty()) << said;
+
+			// the status bar: the error line the change added, or the passing message of a file shown as it is now
+			std::string added;
+			for (const std::string &line : errorLines())
+				if (std::find(before.begin(), before.end(), line) == before.end())
+					added += line + "\n";
+			if (c.Error)
+			{
+				EXPECT_NE(added.find(c.Error), std::string::npos) << added;
+				EXPECT_NE(added.find(c.ErrorToo), std::string::npos) << added;
+				EXPECT_EQ(added.find("the view shows it as it is now"), std::string::npos) << added;
+			}
+			else
+			{
+				EXPECT_TRUE(added.empty()) << added;
+				EXPECT_NE(NLMISC::toLowerAscii(ok(client, "app.state").get("status").getString()).find("fy_candle_flame.ps changed on disk: the view shows it as it is now"),
+				    std::string::npos)
+				    << ok(client, "app.state").get("status").toString();
+			}
+		});
+	}
+}
 #endif
 
 TEST(MtledCtrl, WhatAnEndpointWithUntrustedContentRefuses)

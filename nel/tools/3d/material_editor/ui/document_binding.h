@@ -241,7 +241,7 @@ public:
 	std::map<std::string, std::string> zoneCasterTextureFiles(QStringList &missing) const override;
 	std::vector<SPreviewParticleSystem> previewParticles() const override;
 	SDependencies viewDependencies() const override;
-	QStringList dependenciesChanged(const QStringList &changed, const QStringList &vanished) override;
+	std::vector<NLMTLDOC::SParticleFileNote> dependenciesChanged(const QStringList &changed, const QStringList &vanished) override;
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
 	QString loadSummary() const override;
 	QVector<SLoadMessage> loadMessages() const override;

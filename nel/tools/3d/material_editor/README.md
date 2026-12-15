@@ -609,7 +609,11 @@ read-back, and the three kinds of test. What each needs beyond that:
   system it read last, which its Export line and the warning of the load in the Messages tab say until the file is back and loads
   (`SDocParticleSystem::Stale`); a system that did not load is drawn once its file loads, and its node no longer has the problem mark. The log has a line for each file, with what it is
   to the model; the status bar says it, and a file gone or a system that does not load is an error line of the status bar (which the
-  log has too). The endpoint has the event `files_changed` (`changed`, `vanished`, and `not_loaded`: the changed files that do not load, with why). The work is done when a change has
+  log has too), which says what the view shows meanwhile as the node says it (`SParticleFileNote`, a note of
+  `rereadParticleSystems` for every file whose system the view does not draw as the file is now): the system read last, none (a file
+  that appeared and does not load, a system that never loaded), or the other file of its name read in place of a file gone, which
+  does not load or which the view shows. The endpoint has the event `files_changed` (`changed`, `vanished`, and `not_loaded`: the files
+  there that do not load, with why: those that changed or appeared, and another file of the name of a file gone read in its place). The work is done when a change has
   settled, never at a frame. A file the view looked for and did not find is watched for too, and taken when it appears: for a
   particle system no particle folder has a file of, the file of its name in each particle folder (read then as the load reads it);
   for a texture the path rules find no file of, of a material or of a particle, its name and its stem with each extension the rules
@@ -1154,8 +1158,9 @@ nl_material_editor --offscreen --root=<root> --settings=<ini> --ctrl-listen[=<na
 `document_closed`, `document_saved` (with the model's NeL metadata sidecar), `document_reloaded`, `rebuild_failed`,
 `dirty_changed`, `undo_changed`, `material_changed`, `materials_changed`, `disk_changed`, `files_changed` (files the view reads
 besides the model changed on disk and were taken again, once the model took them: `changed`, every file that changed; `vanished`;
-`not_loaded`, of the changed files those that do not load, each with `file` and `why`: the view keeps what it read last of them, a
-particle system; the others it shows as they are now), `lightmaps_finished`,
+`not_loaded`, the particle system files there that do not load, each with `file` and `why`: of the changed files (one that appeared
+among them), and another file of the name of a vanished one, read in its place; the view keeps the system it read last of such a
+file where it had one, else draws none, as `particles` of the node says; the others it shows as they are now), `lightmaps_finished`,
 `landscape_lighting` (the state of the lighting of the landscape zones: off, waiting, calculating, done,
 failed, none), `landscape_lighting_finished` (its end: state, zones done and total, seconds, failures, the
 shadow textures not found),

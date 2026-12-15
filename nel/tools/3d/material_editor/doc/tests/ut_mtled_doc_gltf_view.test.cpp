@@ -315,7 +315,7 @@ TEST_F(CUTMtledDocGltfView, TheParticleSystemOfAConvertedFileFollowsItsFileAsTha
 	};
 	// a file of the folders read again by both documents, as the watch of the view gives it to them
 	const auto reread = [&](const QString &file) {
-		QStringList maxNotes, gltfNotes;
+		std::vector<SParticleFileNote> maxNotes, gltfNotes;
 		const bool maxRead = max->rereadParticleSystems(QStringList() << file, maxNotes);
 		const bool gltfRead = gltf->rereadParticleSystems(QStringList() << file, gltfNotes);
 		EXPECT_EQ(maxRead, gltfRead);

@@ -393,10 +393,12 @@ public:
 	/// Files of the particle systems changed on disk: each system read from one of them reads it again, and has a new revision
 	/// when it reads. A file that is gone is looked up again in the particle folders listed again: another file of its name there
 	/// is read, as the load would have found it. A file that is gone (with no other) or does not read leaves the system as it was
-	/// read last, with why in its Stale and in notes ("'<file>' <why>", once for each file). What the export makes of the nodes
-	/// and what the load said of them follow the systems as they are now (particleSystemState; sceneNodesChanged,
-	/// sceneHelpersChanged, messagesChanged). True when a system was read again.
-	bool rereadParticleSystems(const QStringList &files, QStringList &notes);
+	/// read last, with why in its Stale. What the export makes of the nodes and what the load said of them follow the systems as
+	/// they are now (particleSystemState; sceneNodesChanged, sceneHelpersChanged, messagesChanged). Every file whose system the
+	/// view does not draw as the file is now has a note, once for each file, which says why and what the view shows meanwhile: a
+	/// file that does not load (changed, or appeared where none was found), a file gone (also when another file of its name is read
+	/// in its place, which the note names, with why when it does not load). True when a system was read again.
+	bool rereadParticleSystems(const QStringList &files, std::vector<SParticleFileNote> &notes);
 	/// The particle folders of the project of the session (the PsSourceDirectories of its build workspace, as the session reads
 	/// it); none without a session. The thread of the window.
 	SParticleFolders particleFolders() const;

@@ -694,13 +694,39 @@ QString particleSystemError(NL3D::IShape &shape)
 	return system ? QString() : error;
 }
 
+/// Why the file a particle system found does not load, as a file read again that does not load is said ("does not load (...)");
+/// empty when the view draws its system
+QString foundFileWhy(const SDocParticleSystem &system)
+{
+	if (!system.Found.Shape)
+		return QString("does not load (%1)").arg(system.Found.ReadError);
+	if (!system.SystemError.isEmpty())
+		return QString("does not load (its system does not load: %1)").arg(system.SystemError);
+	return QString();
+}
+
 } // namespace
 
-bool CDocument::rereadParticleSystems(const QStringList &files, QStringList &notes)
+bool CDocument::rereadParticleSystems(const QStringList &files, std::vector<SParticleFileNote> &notes)
 {
 	bool read = false;
 	bool changed = false;
+	const QString goneWhy("is no longer on disk");
+	// (once for a file however many nodes place it)
 	QSet<QString> said;
+	const auto note = [&notes, &said, &goneWhy](const QString &file, const QString &why, const QString &meanwhile, const QString &other, const QString &otherWhy) {
+		if (said.contains(file.toLower()))
+			return;
+		said.insert(file.toLower());
+		SParticleFileNote n;
+		n.File = file;
+		n.Why = why;
+		n.Gone = why == goneWhy;
+		n.Meanwhile = meanwhile;
+		n.Other = other;
+		n.OtherWhy = otherWhy;
+		notes.push_back(n);
+	};
 	// the particle folders listed again, once, when a file is gone: another file of its name there is the one now
 	std::unique_ptr<CParticleFiles> listed;
 	for (SDocParticleSystem &system : m_ParticleSystems)
@@ -725,6 +751,10 @@ bool CDocument::rereadParticleSystems(const QStringList &files, QStringList &not
 			system.SystemError = found.Shape ? particleSystemError(*found.Shape) : QString();
 			++system.Revision;
 			read = true;
+			// (it appeared and does not load: the view draws none of it)
+			const QString why = foundFileWhy(system);
+			if (!why.isEmpty())
+				note(found.File, why, QString("the view draws none until the file loads"), QString(), QString());
 			continue;
 		}
 		bool named = false;
@@ -735,7 +765,8 @@ bool CDocument::rereadParticleSystems(const QStringList &files, QStringList &not
 		NLMISC::CSmartPtr<NL3D::IShape> shape;
 		QString error;
 		const SFileStamp stamp = SFileStamp::of(system.Found.File);
-		if (!QFileInfo(system.Found.File).isFile())
+		const bool gone = !QFileInfo(system.Found.File).isFile();
+		if (gone)
 		{
 			if (!listed)
 				listed.reset(new CParticleFiles(particleFolders()));
@@ -743,28 +774,37 @@ bool CDocument::rereadParticleSystems(const QStringList &files, QStringList &not
 			if (!found.File.isEmpty())
 			{
 				// what the load would have found, said as at the load (describeParticleSystems)
+				const QString before = system.Found.File;
 				system.Found = found;
 				system.Stale.clear();
 				system.SystemError = found.Shape ? particleSystemError(*found.Shape) : QString();
 				++system.Revision;
 				read = true;
+				const QString why = foundFileWhy(system);
+				if (why.isEmpty())
+					note(before, goneWhy, QString("the view shows '%1', the file of its name in another particle folder").arg(pathInText(found.File)), QString(), QString());
+				else
+					note(before, goneWhy, QString("'%1', the file of its name in another particle folder, %2, so the view draws none").arg(pathInText(found.File), why),
+					    found.File, why);
 				continue;
 			}
-			error = "is no longer on disk";
+			error = goneWhy;
 		}
 		else if (!readParticleShape(system.Found.File, shape, error))
-			error = QString("does not load (%1)").arg(error);
+			error = QString("does not load (%1)").arg(error.endsWith('.') ? error.left(error.size() - 1) : error);
 		else if (!(error = particleSystemError(*shape)).isEmpty())
 			error = QString("does not load (its system does not load: %1)").arg(error);
 		system.Found.Read = stamp;
 		if (!error.isEmpty())
 		{
-			// (the system read last stays; once for the file however many nodes place it)
-			if (!said.contains(system.Found.File.toLower()))
-				notes << QString("'%1' %2").arg(pathInText(system.Found.File), error);
-			said.insert(system.Found.File.toLower());
+			// (the system read last stays, which the view draws where it loaded)
 			changed = changed || system.Stale != error;
 			system.Stale = error;
+			const bool kept = particleSystemState(system).Drawn;
+			note(system.Found.File, error,
+			    kept ? QString("the view keeps the particle system it read last until the file %1").arg(gone ? "is back" : "loads")
+			         : QString("the view draws none until the file %1").arg(gone ? "is back and loads" : "loads"),
+			    QString(), QString());
 			continue;
 		}
 		system.Found.Shape = shape;

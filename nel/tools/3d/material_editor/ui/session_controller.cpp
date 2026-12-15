@@ -1674,7 +1674,7 @@ void CSessionController::onDependenciesChanged(const QStringList &changed, const
 	// the model takes them (the materials that read them, the particle systems, the flares), then the driver reads the textures
 	// of the files that are there again, and the panoply colors make their variants of them again (a variant is named after the
 	// stamps of its files)
-	const QStringList kept = document->dependenciesChanged(changed, vanished);
+	const std::vector<NLMTLDOC::SParticleFileNote> notes = document->dependenciesChanged(changed, vanished);
 	m_Scene->reloadTextures(changed);
 	for (const QString &file : vanished)
 		m_VanishedDependencies.insert(file, m_DependencyUses.value(file));
@@ -1686,43 +1686,51 @@ void CSessionController::onDependenciesChanged(const QStringList &changed, const
 		const QStringList what = m_DependencyUses.value(file);
 		return what.isEmpty() ? QString() : QString(" (%1)").arg(what.join("; "));
 	};
-	// (a file the view could not take, a particle system that does not load, is said by its note alone)
-	const auto noted = [&kept](const QString &file) {
-		for (const QString &note : kept)
-			if (note.startsWith(QString("'%1'").arg(NLMTLDOC::pathInText(file))))
-				return true;
-		return false;
+	// (a particle system file the view does not draw as it is now is said by its note alone, with what the view shows meanwhile)
+	const auto noteOf = [&notes](const QString &file) -> const NLMTLDOC::SParticleFileNote * {
+		for (const NLMTLDOC::SParticleFileNote &note : notes)
+			if (QDir::cleanPath(QDir::fromNativeSeparators(note.File)).compare(QDir::cleanPath(QDir::fromNativeSeparators(file)), Qt::CaseInsensitive) == 0)
+				return &note;
+		return nullptr;
 	};
 	QStringList shown, notLoaded, reasons;
 	for (const QString &file : changed)
 	{
-		if (!noted(file))
-		{
+		if (!noteOf(file))
 			shown << file;
-			continue;
-		}
-		notLoaded << file;
-		for (const QString &note : kept)
-			if (note.startsWith(QString("'%1' ").arg(NLMTLDOC::pathInText(file))))
-				reasons << note.mid(NLMTLDOC::pathInText(file).size() + 3);
 	}
 	for (const QString &file : shown)
 		nlinfo("Material editor: '%s' changed on disk: the view shows it as it is now%s", NLMTLDOC::pathInText(file).toUtf8().constData(), uses(file).toUtf8().constData());
 	QStringList gone;
 	for (const QString &file : vanished)
 	{
-		// what the view shows meanwhile: a particle system it read stays, a texture is what the path rules find now
-		const QString meanwhile = noted(file) ? QString("the view keeps the particle system it read last until the file is back")
-		                                      : QString("the view shows magenta checks in its place until it is back, or the file the texture folders give for its name");
+		// what the view shows meanwhile: what the note of a particle system file says, a texture is what the path rules find now
+		const NLMTLDOC::SParticleFileNote *note = noteOf(file);
+		const QString meanwhile = note ? note->Meanwhile
+		                               : QString("the view shows magenta checks in its place until it is back, or the file the texture folders give for its name");
 		gone << QString("'%1' is no longer on disk%2: %3.").arg(NLMTLDOC::pathInText(file), uses(file), meanwhile);
 	}
-	for (const QString &note : kept)
+	// the files there that do not load: those that changed or appeared, and another file read in place of one gone
+	for (const NLMTLDOC::SParticleFileNote &note : notes)
 	{
-		bool vanishedNote = false;
+		if (!note.Gone)
+		{
+			gone << QString("'%1' %2: %3.").arg(NLMTLDOC::pathInText(note.File), note.Why, note.Meanwhile);
+			notLoaded << note.File;
+			reasons << note.Why;
+			continue;
+		}
+		bool told = false;
 		for (const QString &file : vanished)
-			vanishedNote = vanishedNote || note.startsWith(QString("'%1'").arg(NLMTLDOC::pathInText(file)));
-		if (!vanishedNote)
-			gone << QString("%1: the view keeps the particle system it read last until the file loads.").arg(note);
+			told = told || noteOf(file) == &note;
+		// (a file gone by the time the model read it again)
+		if (!told)
+			gone << QString("'%1' %2: %3.").arg(NLMTLDOC::pathInText(note.File), note.Why, note.Meanwhile);
+		if (!note.Other.isEmpty())
+		{
+			notLoaded << note.Other;
+			reasons << note.OtherWhy;
+		}
 	}
 	if (!shown.isEmpty())
 		m_Window->showHint(shown.size() == 1 ? QString("%1 changed on disk: the view shows it as it is now").arg(fileNameOf(shown[0]))
