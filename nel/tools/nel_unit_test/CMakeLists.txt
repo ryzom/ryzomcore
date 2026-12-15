@@ -310,6 +310,7 @@ if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_glt
             ut_max_shape_compare.test.cpp
             ut_max_node_matrix.test.cpp
             ut_max_object_matrix.test.cpp
+            ut_max_matrix_arithmetic.test.cpp
             ut_max_transform_reader.test.cpp
             ut_pipeline_scratch.h
             ut_max_edit_copy.h

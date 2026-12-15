@@ -71,10 +71,12 @@ Matrix3M operator*(const Matrix3M &a, const Matrix3M &b)
 Matrix3M inverseM3(const Matrix3M &a)
 {
 	// The inverse the modelling program makes of a matrix, to the bit: the cofactors in single precision, the
-	// determinant expanded along the first column (a00 c00 + a10 c01 + a20 c02, the first row of the adjugate against
-	// the first column of the matrix), its reciprocal in single precision multiplied in, the translation -T * inv3x3.
-	// Expanded along the first row the determinant rounds otherwise, and the inverse of a turned and scaled matrix
-	// (the zorai council hall's) is off by one unit in the last place in most of its entries.
+	// determinant expanded along the first column with its last two terms added first (a00 c00 + (a10 c01 + a20 c02),
+	// the first row of the adjugate against the first column of the matrix), its reciprocal in single precision
+	// multiplied in, the translation -T * inv3x3. Expanded along the first row the determinant rounds otherwise, and the
+	// inverse of a turned and scaled matrix (the zorai council hall's) is off by one unit in the last place in most of its
+	// entries; with its terms added from left to right, the inverses of 7 of the 112 matrices whose inverse the program
+	// printed are (a lacustre lantern's among them).
 	Matrix3M r;
 	r.m[0][0] = a.m[1][1] * a.m[2][2] - a.m[1][2] * a.m[2][1];
 	r.m[0][1] = a.m[0][2] * a.m[2][1] - a.m[0][1] * a.m[2][2];
@@ -85,7 +87,7 @@ Matrix3M inverseM3(const Matrix3M &a)
 	r.m[2][0] = a.m[1][0] * a.m[2][1] - a.m[1][1] * a.m[2][0];
 	r.m[2][1] = a.m[0][1] * a.m[2][0] - a.m[0][0] * a.m[2][1];
 	r.m[2][2] = a.m[0][0] * a.m[1][1] - a.m[0][1] * a.m[1][0];
-	float det = a.m[0][0] * r.m[0][0] + a.m[1][0] * r.m[0][1] + a.m[2][0] * r.m[0][2];
+	float det = a.m[0][0] * r.m[0][0] + (a.m[1][0] * r.m[0][1] + a.m[2][0] * r.m[0][2]);
 	float ooDet = 1.0f / det;
 	for (int i = 0; i < 3; ++i)
 		for (int j = 0; j < 3; ++j)
