@@ -976,6 +976,9 @@ struct SZoneNode
 {
 	CNodeImpl *Node;
 	bool Frozen;
+	/// Whether the modifiers of the node give a mesh (an Edit Mesh modifier on its stack): the class of the
+	/// node is then a mesh for the ligo export script, which selects the nodes of class RklPatch
+	bool GivesMesh;
 };
 
 static bool nodeIsRklPatch(CNodeImpl *node)
@@ -989,6 +992,28 @@ static bool nodeIsRklPatch(CNodeImpl *node)
 		obj = derived->baseObject();
 	}
 	return obj && dynamic_cast<CRklPatchObject *>(obj);
+}
+
+/// Whether a modifier of the node's stack is an Edit Mesh (class (0x50, 0)), which gives a mesh whatever its input. The
+/// ligo export script selects its patches by the class of the node (`classof i == RklPatch`), the class of what the
+/// modifiers give, so a patch under an Edit Mesh is a mesh to it and is not selected.
+static bool nodeStackGivesMesh(CNodeImpl *node)
+{
+	CSceneClass *obj = dynamic_cast<CSceneClass *>(node->getReference(1));
+	int guard = 8;
+	while (obj && guard-- > 0)
+	{
+		CDerivedObject *derived = dynamic_cast<CDerivedObject *>(obj);
+		if (!derived) break;
+		for (uint i = 0; i < derived->modifierCount(); ++i)
+		{
+			CSceneClass *mod = derived->modifier(i);
+			if (mod && mod->classDesc()->classId() == NLMISC::CClassId(0x00000050, 0x00000000))
+				return true;
+		}
+		obj = derived->baseObject();
+	}
+	return false;
 }
 
 // The ligo maxscript deletes "[NELLIGO]*" debug markers before selecting patches.
@@ -1011,6 +1036,7 @@ static void collectZoneNodes(CScene &scene, std::vector<SZoneNode> &out)
 		SZoneNode zn;
 		zn.Node = node;
 		zn.Frozen = isNodeFrozen(node);
+		zn.GivesMesh = nodeStackGivesMesh(node);
 		out.push_back(zn);
 	}
 }

@@ -26,10 +26,6 @@ zonetransition-*/zonespecial-* protocol files like the maxscript), and runs test
           intermediates at pack boundaries), same family as the ig POS_EPS whitelist.
 
 Known budgeted deviations (see pipeline_max_design.md section 10h):
-  - zonematerial-converted-202_dy (lacustre): two non-frozen RklPatch nodes (202_DY +
-    leftover copy 202_DY01) — the original exporter errors on this too ("multiple
-    NelPatchMesh"); the existing reference predates the copy. The tool's refusal is the
-    correct current behavior.
   - zonematerial-foret-25_landmark_d_ring2 (jungle), zonematerial-converted-200_dz
     (lacustre): stacked NeL Edit + Paint + NeL Edit modifier chains where a handful of
     tangent handles differ at cm scale — the in-Max evaluation of stacked patch modifiers
@@ -56,7 +52,6 @@ OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
 # Known budgeted deviations (path substring -> reason)
 BUDGET = {
-    "zonematerial-converted-202_dy": "duplicate non-frozen RklPatch (202_DY01); original errors too, reference predates the copy",
     "zonematerial-foret-25_landmark_d_ring2": "stacked Edit+Paint+Edit chain, cm-scale tangent refresh unpinned",
     "zonematerial-converted-200_dz": "stacked Edit+Paint+Edit chain, cm-scale tangent refresh unpinned",
 }

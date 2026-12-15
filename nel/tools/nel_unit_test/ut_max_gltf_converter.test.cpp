@@ -936,22 +936,24 @@ TEST_F(CUTMaxGltfConverterCorpus, ALigoZoneFlowWithoutAFolderOfItsRunFailsTheRun
 	EXPECT_FALSE(c.listNames("nel_zones", names));
 }
 
-// A ligo brick with two patches to export: the zone tool refuses the file and writes nothing; the converter carries no
-// zone, says the file, and fails as well
-TEST_F(CUTMaxGltfConverterCorpus, ALigoBrickTheZoneToolRefusesFailsTheRun)
+// A ligo brick with its patch and a copy of it under an Edit Mesh modifier, which gives a mesh: the export script selects
+// the patches by the class the modifiers give, so the copy is no patch of the brick; the zone tool builds the zone of the
+// patch, and the converter carries it
+TEST_F(CUTMaxGltfConverterCorpus, ALigoBrickWithACopyOfItsPatchUnderAnEditMeshCarriesTheZoneOfThePatch)
 {
-	CScratchDir scratch("max_gltf_converter_zone_refused");
+	CScratchDir scratch("max_gltf_converter_zone_edit_mesh");
 	const std::string file = m_Graphics + "landscape/ligo/lacustre/max/zonematerial-converted-202_dy.max";
 	SConversion c;
 	convert(m_Graphics, file, scratch, "out", c);
-	EXPECT_EQ(1, c.ExitCode) << c.Output;
-	EXPECT_NE(std::string::npos, c.Output.find("ERROR: zonematerial-converted-202_dy: multiple NelPatchMesh (2), can't export\n")) << c.Output;
-	EXPECT_NE(std::string::npos, c.Output.find("ERROR: " + file + ": not every ligo zone of the file is in the glTF (the lines above say which is not, and why): it "
-	                                                              "carries 0 files\n"))
-	    << c.Output;
+	EXPECT_EQ(0, c.ExitCode) << c.Output;
+	EXPECT_EQ(std::string::npos, c.Output.find("multiple NelPatchMesh")) << c.Output;
 	ASSERT_TRUE(c.Written) << c.Output;
 	std::vector<std::string> names;
-	EXPECT_FALSE(c.listNames("nel_zones", names));
+	ASSERT_TRUE(c.listNames("nel_zones", names)) << c.Output;
+	bool zone = false;
+	for (size_t i = 0; i < names.size(); ++i)
+		zone = zone || names[i].find("converted-202_dy.zone") != std::string::npos;
+	EXPECT_TRUE(zone) << c.Output;
 }
 
 /* end of file */
