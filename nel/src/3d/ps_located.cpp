@@ -2783,8 +2783,14 @@ void CPSLocatedBindable::serial(NLMISC::IStream &f)
 	NL_PS_FUNC(CPSLocatedBindable_IStream )
 	sint ver = f.serialVersion(4);
 	f.serialPtr(_Owner);
+	// A bound object read alone has no located (the particle editors copy one so), and then acts on no other located
+	// (unbinding releases them); read with its located, the located checks that it is its owner (CPSLocated::serial)
 	if (f.isReading())
-		checkPSRead(f, isPSReadObjectOf(_Owner), "a bound object without its located");
+	{
+		checkPSRead(f, !_Owner || isPSReadObjectOf(_Owner), "a bound object whose located is not a located");
+		const CPSTargetLocatedBindable *target = dynamic_cast<const CPSTargetLocatedBindable *>(this);
+		checkPSRead(f, _Owner || !target || target->getNbTargets() == 0, "a bound object without its located that acts on a located");
+	}
 	if (ver > 1) f.serialEnum(_LOD);
 	if (f.isReading())
 		checkPSReadEnum(f, (uint32)_LOD, (uint32)PSLod2 + 1, "a level of detail");
@@ -2990,8 +2996,10 @@ void CPSTargetLocatedBindable::serial(NLMISC::IStream &f)
 	f.serialContPolyPtr(_Targets);
 	if (f.isReading())
 	{
-		// as attachTarget leaves them: a located, each once, of a bindable of a located
-		checkPSRead(f, isPSReadObjectOf(_Owner), "a force or a zone without its located");
+		// as attachTarget leaves them: a located, each once; read alone, a force or a zone has no located and no target (as a
+		// bound object)
+		checkPSRead(f, !_Owner || isPSReadObjectOf(_Owner), "a force or a zone whose located is not a located");
+		checkPSRead(f, _Owner || _Targets.empty(), "a bound object without its located that acts on a located");
 		for (TTargetCont::iterator it = _Targets.begin(); it != _Targets.end(); ++it)
 			checkPSRead(f, isPSReadObjectOf(*it) && std::find(_Targets.begin(), it, *it) == it, "a force or a zone whose targets are not each a located once");
 	}

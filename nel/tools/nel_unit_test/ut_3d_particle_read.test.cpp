@@ -29,6 +29,7 @@
 #include <gtest/gtest.h>
 
 #include <nel/misc/types_nl.h>
+#include <nel/misc/class_registry.h>
 #include <nel/misc/debug.h>
 #include <nel/misc/displayer.h>
 #include <nel/misc/log.h>
@@ -40,6 +41,7 @@
 #include <nel/3d/particle_system_shape.h>
 #include <nel/3d/ps_color.h>
 #include <nel/3d/ps_dot.h>
+#include <nel/3d/ps_emitter.h>
 #include <nel/3d/ps_force.h>
 #include <nel/3d/ps_located.h>
 #include <nel/3d/ps_zone.h>
@@ -48,6 +50,7 @@
 #include <nel/3d/shape.h>
 #include <nel/3d/shape_bank.h>
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -177,6 +180,44 @@ std::string readError(const std::string &bytes)
 	return std::string();
 }
 
+/// The copy of a bound object as the particle editors make one (DupPSLocatedBindable of the object viewer and of Studio):
+/// one of a located is unbound from a copy of its system, one without a located (a copy, pasted) is written and read alone.
+/// NULL with the stream error when it does not read.
+NL3D::CPSLocatedBindable *editorCopy(NL3D::CPSLocatedBindable *in, std::string &error)
+{
+	try
+	{
+		NLMISC::CMemStream ms(false);
+		NL3D::CParticleSystem *source = in->getOwner() ? in->getOwner()->getOwner() : nullptr;
+		if (!source)
+			ms.serialPolyPtr(in);
+		else
+			ms.serialPtr(source);
+		std::vector<uint8> datas(ms.buffer(), ms.buffer() + ms.length());
+		ms.resetPtrTable();
+		ms.invert();
+		ms.fill(&datas[0], (uint32)datas.size());
+		if (!source)
+		{
+			NL3D::CPSLocatedBindable *copy = nullptr;
+			ms.serialPolyPtr(copy);
+			return copy;
+		}
+		NL3D::CParticleSystem *system = nullptr;
+		ms.serialPtr(system);
+		std::unique_ptr<NL3D::CParticleSystem> copied(system);
+		// (the scene is not written; unbinding a mesh particle takes it)
+		copied->setScene(source->getScene());
+		NL3D::CPSLocated *located = NLMISC::safe_cast<NL3D::CPSLocated *>(copied->getProcess(source->getIndexOf(*in->getOwner())));
+		return located->unbind(in->getOwner()->getIndexOf(in));
+	}
+	catch (const NLMISC::EStream &e)
+	{
+		error = e.what();
+	}
+	return nullptr;
+}
+
 /// The warnings logged while it lives
 class CWarnings
 {
@@ -298,6 +339,139 @@ TEST(CUTParticleRead, AnInputOfAUserParameterASystemDoesNotHaveIsAStreamError)
 	EXPECT_EQ(std::string(), readError(bytes)) << "the last user parameter";
 	bytes[differ[0]] = (char)NL3D::MaxPSUserParam;
 	EXPECT_NE(std::string::npos, readError(bytes).find("the user parameter 4, and a system has 4")) << readError(bytes);
+}
+
+// A bound object of each class, copied and pasted as the particle editors do it: the copy is unbound from a copy of its
+// system, the paste writes and reads the copy alone, without a located; the located that takes the paste is its owner
+TEST(CUTParticleRead, ABoundObjectCopiedAndPastedAsTheParticleEditorsDoItReadsAgain)
+{
+	// the particles, forces, emitters, zones, the sound and the light (CPSUtil::registerSerialParticleSystem); the sound last
+	static const char *const classes[] = { "CPSFanLight", "CPSTailDot", "CPSRibbon", "CPSRibbonLookAt", "CPSShockWave", "CPSFace", "CPSMesh",
+		"CPSConstraintMesh", "CPSDot", "CPSFaceLookAt", "CPSSpring", "CPSDirectionnalForce", "CPSGravity", "CPSBrownianForce", "CPSCentralGravity",
+		"CPSFluidFriction", "CPSTurbul", "CPSCylindricVortex", "CPSMagneticForce", "CPSEmitterOmni", "CPSEmitterDirectionnal", "CPSEmitterRectangle",
+		"CPSEmitterConic", "CPSSphericalEmitter", "CPSRadialEmitter", "CPSZonePlane", "CPSZoneSphere", "CPSZoneDisc", "CPSZoneRectangle",
+		"CPSZoneCylinder", "CPSLight", "CPSSound" };
+	NL3D::CScene::registerBasics();
+	NL3D::CScene scene(false);
+	scene.initDefaultRoots();
+	for (size_t k = 0; k < sizeof(classes) / sizeof(classes[0]); ++k)
+	{
+		SCOPED_TRACE(classes[k]);
+		NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+		system->setScene(&scene);
+		NL3D::CPSLocated *a = new NL3D::CPSLocated;
+		NL3D::CPSLocated *b = new NL3D::CPSLocated;
+		system->attach(a);
+		system->attach(b);
+		NLMISC::IClassable *created = NLMISC::CClassRegistry::create(classes[k]);
+		NL3D::CPSLocatedBindable *bound = dynamic_cast<NL3D::CPSLocatedBindable *>(created);
+		ASSERT_TRUE(bound);
+		ASSERT_TRUE(a->bind(bound));
+		// a force or a zone acts on the other located, an emitter emits it
+		if (NL3D::CPSTargetLocatedBindable *target = dynamic_cast<NL3D::CPSTargetLocatedBindable *>(bound))
+			target->attachTarget(b);
+		if (NL3D::CPSEmitter *emitter = dynamic_cast<NL3D::CPSEmitter *>(bound))
+			emitter->setEmittedType(b);
+		a->resize(10);
+		b->resize(10);
+
+		std::string error;
+		NL3D::CPSLocatedBindable *copy = editorCopy(bound, error);
+		ASSERT_TRUE(copy) << error;
+		EXPECT_EQ(nullptr, copy->getOwner());
+		NL3D::CPSLocatedBindable *pasted = editorCopy(copy, error);
+		EXPECT_EQ(std::string(), error);
+		ASSERT_TRUE(pasted);
+		EXPECT_EQ(std::string(classes[k]), pasted->getClassName());
+		EXPECT_EQ(nullptr, pasted->getOwner());
+		EXPECT_TRUE(b->bind(pasted));
+		EXPECT_EQ(b, pasted->getOwner());
+		delete copy;
+		delete system;
+	}
+}
+
+namespace {
+
+/// A bound object of the class T that can be written as if it had no located
+template <class T>
+struct COwnerless : public T
+{
+	NL3D::CPSLocated *forgetOwner()
+	{
+		NL3D::CPSLocated *owner = this->_Owner;
+		this->_Owner = nullptr;
+		return owner;
+	}
+	void restoreOwner(NL3D::CPSLocated *owner) { this->_Owner = owner; }
+};
+
+/// The bytes of a system of two locateds, the first holding a bound object of the class T that acts on the second (act), written
+/// as if the bound object had no located
+template <class T, class TAct>
+std::string ownerlessActingBytes(TAct act)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *a = new NL3D::CPSLocated;
+	NL3D::CPSLocated *b = new NL3D::CPSLocated;
+	system->attach(a);
+	system->attach(b);
+	COwnerless<T> *bound = new COwnerless<T>;
+	a->bind(bound);
+	act(*bound, b);
+	NL3D::CPSLocated *owner = bound->forgetOwner();
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	bound->restoreOwner(owner);
+	delete system;
+	return std::string((const char *)s.buffer(), s.length());
+}
+
+} // namespace
+
+// A bound object that names no located and acts on one (a force or a zone on its targets, an emitter on the located it emits) is
+// a stream error: read alone, as the particle editors paste one, a bound object acts on none
+TEST(CUTParticleRead, ABoundObjectWithoutItsLocatedThatActsOnALocatedIsAStreamError)
+{
+	const std::string force = ownerlessActingBytes<NL3D::CPSGravity>([](NL3D::CPSGravity &g, NL3D::CPSLocated *b) { g.attachTarget(b); });
+	EXPECT_NE(std::string::npos, readError(force).find("a bound object without its located that acts on a located")) << readError(force);
+	const std::string zone = ownerlessActingBytes<NL3D::CPSZonePlane>([](NL3D::CPSZonePlane &z, NL3D::CPSLocated *b) { z.attachTarget(b); });
+	EXPECT_NE(std::string::npos, readError(zone).find("a bound object without its located that acts on a located")) << readError(zone);
+	const std::string emitter = ownerlessActingBytes<NL3D::CPSEmitterOmni>([](NL3D::CPSEmitterOmni &e, NL3D::CPSLocated *b) { e.setEmittedType(b); });
+	EXPECT_NE(std::string::npos, readError(emitter).find("a bound object without its located that emits a located")) << readError(emitter);
+}
+
+namespace {
+
+/// A dot that can be written as if it had no located
+struct COwnerlessDot : public NL3D::CPSDot
+{
+	NL3D::CPSLocated *forgetOwner()
+	{
+		NL3D::CPSLocated *owner = _Owner;
+		_Owner = nullptr;
+		return owner;
+	}
+	void restoreOwner(NL3D::CPSLocated *owner) { _Owner = owner; }
+};
+
+} // namespace
+
+// A bound object that a located holds and that names no located is refused by the located
+TEST(CUTParticleRead, ABoundObjectOfALocatedThatNamesNoLocatedIsAStreamError)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *located = new NL3D::CPSLocated;
+	system->attach(located);
+	COwnerlessDot *dot = new COwnerlessDot;
+	located->bind(dot);
+	NL3D::CPSLocated *owner = dot->forgetOwner();
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	dot->restoreOwner(owner);
+	delete system;
+	const std::string bytes((const char *)s.buffer(), s.length());
+	EXPECT_NE(std::string::npos, readError(bytes).find("a bound object of a located that is not its owner")) << readError(bytes);
 }
 
 // A shape whose system does not read: its instanciation gives none, told once by an asset error with the name of the shape,

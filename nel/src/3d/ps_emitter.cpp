@@ -1931,6 +1931,9 @@ void CPSEmitter::serial(NLMISC::IStream &f)
 	CPSLocatedBindable::serial(f);
 
 	f.serialPolyPtr(_EmittedType);
+	// (read alone, without its located, an emitter emits none: CPSLocatedBindable::serial)
+	if (f.isReading())
+		checkPSRead(f, _Owner || !_EmittedType, "a bound object without its located that emits a located");
 	f.serial(_Phase);
 	f.serial(_SpeedInheritanceFactor);
 
