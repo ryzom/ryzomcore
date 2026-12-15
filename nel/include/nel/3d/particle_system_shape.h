@@ -153,6 +153,8 @@ public:
 
 	/// Whether the bytes of the system were found not to read (instanciatePS gives none)
 	bool			isSystemRefused() const { return _SystemRefused; }
+	/// Why the bytes of the system do not read (the error of their read), once they were found not to
+	const std::string &getSystemRefusal() const { return _SystemRefusal; }
 public:
 	/// inherited from ishape
 	virtual void				flushTextures (IDriver &driver, uint selectedTexture) NL_OVERRIDE;

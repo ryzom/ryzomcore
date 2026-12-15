@@ -474,6 +474,46 @@ TEST(CUTParticleRead, ABoundObjectOfALocatedThatNamesNoLocatedIsAStreamError)
 	EXPECT_NE(std::string::npos, readError(bytes).find("a bound object of a located that is not its owner")) << readError(bytes);
 }
 
+// The particle editors load a system in edition mode (CParticleWorkspace::CNode::setup of the object viewer,
+// CWorkspaceNode::setup of Studio), which throws nothing: a system that does not read gives none, and its shape says why,
+// which the editors report
+TEST(CUTParticleRead, AShapeWhoseSystemDoesNotReadSaysWhyToTheParticleEditors)
+{
+	NL3D::CParticleSystem *source = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *located = new NL3D::CPSLocated;
+	source->attach(located);
+	located->bind(new NL3D::CPSDot);
+	NL3D::CParticleSystemShape *built = new NL3D::CParticleSystemShape;
+	built->buildFromPS(*source);
+	delete source;
+	NLMISC::CMemStream written(false);
+	NL3D::CShapeStream(built).serial(written);
+	delete built;
+	// (a class the registry does not know)
+	const std::string bytes = replaced(std::string((const char *)written.buffer(), written.length()), "CPSDot", "CPSDox");
+
+	NL3D::CScene::registerBasics();
+	NL3D::CScene scene(false);
+	scene.initDefaultRoots();
+	NL3D::CShapeBank bank;
+	scene.setShapeBank(&bank);
+	NLMISC::CMemStream read(true);
+	read.fill((const uint8 *)bytes.data(), (uint32)bytes.size());
+	NL3D::CShapeStream stream;
+	stream.serial(read);
+	bank.add("r27_editor.ps", stream.getShapePointer());
+	CWarnings warnings;
+	NL3D::CParticleSystemModel *model = dynamic_cast<NL3D::CParticleSystemModel *>(scene.createInstance("r27_editor.ps"));
+	ASSERT_TRUE(model);
+	model->setEditionMode(true);
+	EXPECT_EQ(nullptr, model->getPS());
+	const NL3D::CParticleSystemShape *shape = NLMISC::safe_cast<NL3D::CParticleSystemShape *>((NL3D::IShape *)model->Shape);
+	EXPECT_TRUE(shape->isSystemRefused());
+	EXPECT_NE(std::string::npos, shape->getSystemRefusal().find("CPSDox")) << shape->getSystemRefusal();
+	EXPECT_EQ(1u, warnings.assetErrors().size());
+	scene.deleteInstance(model);
+}
+
 // A shape whose system does not read: its instanciation gives none, told once by an asset error with the name of the shape,
 // and the model of an instance draws none, as a system that is gone
 TEST(CUTParticleRead, AShapeWhoseSystemDoesNotReadGivesNoneAndSaysItOnce)
