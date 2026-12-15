@@ -137,7 +137,6 @@ using namespace PIPELINE::MAX::NELPATCH;
 using namespace MAXMATH;
 
 #include "../pipeline_max_export_common/patch_eval.h"
-#include "../nel_gltf/export_stream_versions.h"
 
 #include "paint_core.h"
 #include "context_display.h"
@@ -160,16 +159,8 @@ bool writeZone(NL3D::CZone &zone, const std::string &path)
 	nlassert(!mem.isReading());
 	zone.serial(mem);
 	if (mem.length() < 1) return false;
+	// as CZone::serial writes it, of its current version (5), which the zone tool writes
 	std::vector<uint8> buf(mem.buffer(), mem.buffer() + mem.length());
-	// the stream version of the export tools (nel_gltf/export_stream_versions.h): version 4 differs from the 5 of
-	// CZone::serial only in its version byte
-	if (NLGLTF::exportStreamVersions().OldZone)
-	{
-		if (buf[0] != 5)
-			fprintf(stderr, "WARNING: unexpected CZone serial version %u, version byte left untouched\n", buf[0]);
-		else
-			buf[0] = 4;
-	}
 	NLMISC::COFile f;
 	if (!f.open(path)) return false;
 	f.serialBuffer(nlVectorData(buf), (uint)buf.size());

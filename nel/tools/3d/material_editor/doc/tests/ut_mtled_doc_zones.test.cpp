@@ -120,15 +120,13 @@ protected:
 		return nodes;
 	}
 
-	/// The zone as the zone exporter writes it: CZone::build of the patches, of the stream version of the export tools.
+	/// The zone as the zone exporter writes it: CZone::build of the patches, as CZone::serial writes it.
 	static std::vector<uint8> zoneBytes(const SDocZone &zone)
 	{
 		NL3D::CZone built;
 		built.build((uint16)zone.ZoneId, zone.Patches, std::vector<NL3D::CBorderVertex>());
 		std::vector<uint8> bytes;
-		std::string warning;
-		EXPECT_TRUE(MAXZONE::serialZoneForExport(built, bytes, warning));
-		EXPECT_TRUE(warning.empty()) << warning;
+		EXPECT_TRUE(MAXZONE::serialZone(built, bytes));
 		return bytes;
 	}
 

@@ -33,9 +33,9 @@
 // The zones are built in memory by zone_export.cpp (library pipeline_max_export_zone_lib, which the
 // NeL Material Editor shares to show the zones of a scene); this file writes them.
 //
-// The .zone is written of the stream version of the export tools (nel_gltf/export_stream_versions.h; current
-// CZone::serial writes 5, which differs from 4 only in the version byte itself — verified by roundtripping reference
-// zones through the current serializer).
+// The .zone is written as CZone::serial writes it, of its current version (5), which the reference export holds (the
+// export plugin of 2004 wrote version 4, which differs only in the version byte itself — verified by roundtripping
+// reference zones through the current serializer).
 
 /*
  * Copyright (C) 2026  by authors
@@ -132,17 +132,12 @@ using namespace MAXMATH;
 static bool g_verbose = false;
 
 // ---------------------------------------------------------------------------------------------
-// Zone writing: the stream version of the export tools (nel_gltf/export_stream_versions.h,
-// MAXZONE::serialZoneForExport). Current CZone::serial writes version 5; version 4, of the export plugin of 2004,
-// differs only in the version byte (verified by reference roundtrip).
+// Zone writing: as CZone::serial writes it (MAXZONE::serialZone), of its current version (5).
 
 static bool writeZone(NL3D::CZone &zone, const std::string &path)
 {
 	std::vector<uint8> buf;
-	std::string warning;
-	if (!MAXZONE::serialZoneForExport(zone, buf, warning)) return false;
-	if (!warning.empty())
-		fprintf(stderr, "%s\n", warning.c_str());
+	if (!MAXZONE::serialZone(zone, buf)) return false;
 	NLMISC::COFile f;
 	if (!f.open(path)) return false;
 	try

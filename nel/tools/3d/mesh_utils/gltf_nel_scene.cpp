@@ -6,8 +6,8 @@
  * rebuilt from primitive attributes + nel_vertex_ids, materials from the nel_* extras codec.
  * The shape build then replays exactly what pipeline_max_export_shape's buildShapeForNode does
  * for the mesh path (CMesh / CMeshMRM(Skinned) via the same NL3D calls, optimizeMaterialUsage,
- * animated-material names, auto-anim, dist-max, the stream versions of the export tools
- * (nel_gltf/export_stream_versions.h)) — identical inputs through identical code, so
+ * animated-material names, auto-anim, dist-max, the current stream versions of every class, as
+ * shapeToExportFileBytes writes them) — identical inputs through identical code, so
  * the output .shape is byte-identical to the direct route's on the same host.
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5

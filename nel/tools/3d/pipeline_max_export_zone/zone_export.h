@@ -162,17 +162,10 @@ bool buildAuthoredPatches(PIPELINE::MAX::BUILTIN::CNodeImpl *node, sint32 zoneId
 /// does not evaluate or is empty.
 bool patchNodeCenter(PIPELINE::MAX::BUILTIN::CNodeImpl *node, float center[3]);
 
-/// A built zone as CZone::serial writes it at version 4 (the version of the export plugin of 2004; the current serial
-/// writes 5, which differs only in that byte). False when the stream is empty; warning is set when the
-/// version byte is not the one expected (then left as it is).
-bool serialZoneV4(NL3D::CZone &zone, std::vector<uint8> &bytes, std::string &warning);
-
-/// A built zone of the stream version given (NLGLTF::SStreamVersions::OldZone: serialZoneV4; else CZone::serial as
-/// it is). False when the stream is empty, with warning set as serialZoneV4 sets it.
-bool serialZone(NL3D::CZone &zone, bool oldVersion, std::vector<uint8> &bytes, std::string &warning);
-
-/// A built zone as the tool writes it: of the stream version of the export tools (nel_gltf/export_stream_versions.h).
-bool serialZoneForExport(NL3D::CZone &zone, std::vector<uint8> &bytes, std::string &warning);
+/// A built zone as the tool writes it: as CZone::serial writes it, of its current version (5), which the export plugin
+/// built on the NeL of this tree writes (the reference export holds it; the plugin of 2004 wrote version 4, which
+/// differs only in that byte). False when the stream is empty.
+bool serialZone(NL3D::CZone &zone, std::vector<uint8> &bytes);
 
 } // namespace MAXZONE
 

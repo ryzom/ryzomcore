@@ -44,3 +44,12 @@ outputs must be given it, and fails naming the folder otherwise:
 - the smallbanks (`ecosystems/<eco>/smallbank`): such an export keeps the ones it was made with in `_inputs`.
 
 Every other output folder of the older reference made by the program has the same files in the new reference.
+
+## Stream versions
+
+The export tools write every class of the current version its serializer writes, as the export plugin built on the NeL
+of this tree does, which the reference export holds: the vertex buffer header of version 4 and the index buffer of
+version 3, CMeshBase of version 10, CWaterShape of version 7 and CZone of version 5. An older export (the plugin of 2004)
+holds older versions of them, which every reader reads. The compare modes compare a file of an older version with one of
+the current version by their fields, never by their bytes: the older exports hold uninitialised bytes, so a byte
+comparison with them means nothing.
