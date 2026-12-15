@@ -40,6 +40,7 @@
 #include "../pipeline_max/builtin/control_transform.h"
 #include "../pipeline_max/builtin/derived_object.h"
 #include "../pipeline_max/builtin/nel_objects.h"
+#include "../pipeline_max/builtin/root_node.h"
 
 #include "export_ids.h"
 
@@ -1441,7 +1442,7 @@ bool pacsPrimitive(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache, SPa
 bool isLigoDebugMarker(PIPELINE::MAX::BUILTIN::INode &node)
 {
 	CNodeImpl *impl = dynamic_cast<CNodeImpl *>(&node);
-	if (!impl)
+	if (!impl || !dynamic_cast<CRootNode *>(impl->parent()))
 		return false;
 	const std::string name = ucstring(impl->userName()).toUtf8();
 	return name.compare(0, 9, "[NELLIGO]") == 0;

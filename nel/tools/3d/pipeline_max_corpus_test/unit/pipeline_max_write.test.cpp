@@ -2227,9 +2227,9 @@ TEST(PipelineMaxWriteSample, ANodeIsFrozenAsTheTestSceneFrozeIt)
 
 // The patches of a ligo brick the zone export builds its bricks from and the instance group export places on the transition
 // scheme (MAXSCENE::ligoSelectsPatch, as the ligo export script selects them): of the four patches of the test scene, the
-// brick 1_AA; not the frozen 2_AA and 3_AA, nor the debug marker. Of zonematerial-converted-202_dy.max, 202_DY; not its copy
-// 202_DY01 under an Edit Mesh, which the reference export does not take (its zone of the brick is that of 202_DY), nor a
-// frozen neighbour.
+// brick 1_AA; not the frozen 2_AA and 3_AA, nor the debug marker while it is a child of the root node. Of
+// zonematerial-converted-202_dy.max, 202_DY; not its copy 202_DY01 under an Edit Mesh, which the reference export does not
+// take (its zone of the brick is that of 202_DY), nor a frozen neighbour.
 TEST(PipelineMaxWriteCorpus, ThePatchesOfALigoBrickAreThoseTheExportScriptSelects)
 {
 	struct SCase
@@ -2250,6 +2250,16 @@ TEST(PipelineMaxWriteCorpus, ThePatchesOfALigoBrickAreThoseTheExportScriptSelect
 			EXPECT_EQ(c.Selected, MAXSCENE::ligoSelectsPatch(*node)) << c.Node;
 			EXPECT_FALSE(MAXSCENE::stackGivesMesh(*node)) << c.Node;
 		}
+		// the script deletes the markers among the children of the root node alone: the marker linked to another node is
+		// kept, and selected as any other patch
+		uint32 index = 0;
+		CNodeImpl *marker = nodeNamed(doc, "[NELLIGO] Left help zone", index);
+		CNodeImpl *dummy = nodeNamed(doc, "dflt_dummy", index);
+		ASSERT_TRUE(marker && dummy);
+		EXPECT_TRUE(MAXSCENE::isLigoDebugMarker(*marker));
+		marker->setParent(dummy);
+		EXPECT_FALSE(MAXSCENE::isLigoDebugMarker(*marker));
+		EXPECT_TRUE(MAXSCENE::ligoSelectsPatch(*marker));
 	}
 	const char *graphics = getenv("NEL_GRAPHICS_DIR");
 	if (!graphics || !graphics[0])

@@ -560,8 +560,9 @@ bool pacsPrimitive(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache, SPa
 // markers): the zone export builds its bricks from them, and the instance group export checks that a transition brick
 // places each of them on the transition scheme. Both ask ligoSelectsPatch, so that the two take the same nodes.
 
-// The node is a debug marker of the ligo export, which the script deletes before it selects: its name starts with
-// "[NELLIGO]".
+// The node is a debug marker of the ligo export, which the script deletes before it selects: a child of the root node
+// whose name starts with "[NELLIGO]". The script (DeleteDebugMarkersFn of nel_ligo_export.ms) goes through the children
+// of the root node alone, so a node of that name under another node is kept, and selected as any other patch.
 bool isLigoDebugMarker(PIPELINE::MAX::BUILTIN::INode &node);
 
 // A modifier of the node's stack gives a mesh: an Edit Mesh (class (0x50, 0)), which gives a mesh whatever its input.
