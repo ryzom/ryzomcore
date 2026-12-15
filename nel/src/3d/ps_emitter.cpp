@@ -35,6 +35,10 @@ static const uint  EMITTER_BUFF_SIZE = 512;			   // number of emitter to be proc
 static const float EMIT_PERIOD_THRESHOLD = 1.f / 75.f; // assuming the same behaviour than with a 75 hz rendering
 bool CPSEmitter::_BypassEmitOnDeath = false;
 
+// The particles one emission makes at most: those a located holds (CPSLocated::resize). A count beyond it, read or
+// given by an attribute maker, makes no more
+static const uint32 PSMaxEmission = (1 << 16) - 1;
+
 
 //////////////////////
 // STATIC FUNCTIONS //
@@ -125,6 +129,8 @@ inline void CPSEmitter::processEmit(uint32 index, sint nbToGenerate)
 	NL_PS_FUNC(CPSEmitter_processEmit)
 	NLMISC::CVector speed, pos;
 	nlassert(_Owner);
+	// one emission makes no more particles than a located holds: a count an attribute maker gives beyond it is that
+	nbToGenerate = std::min(nbToGenerate, (sint)PSMaxEmission);
 	if (!_SpeedBasisEmission)
 	{
 		if (_SpeedInheritanceFactor == 0.f)
@@ -150,8 +156,9 @@ inline void CPSEmitter::processEmit(uint32 index, sint nbToGenerate)
 		}
 		else
 		{
-			while (nbToGenerate --)
+			while (nbToGenerate > 0)
 			{
+				nbToGenerate --;
 				emit(_Owner->getPos()[index], index, pos, speed);
 				_EmittedType->postNewElement(pos, speed + _SpeedInheritanceFactor * _Owner->getSpeed()[index], *this->_Owner, 0, _Owner->getMatrixMode(), 0.f);
 			}
@@ -172,8 +179,9 @@ inline void CPSEmitter::processEmit(uint32 index, sint nbToGenerate)
 		}
 		else
 		{
-			while (nbToGenerate --)
+			while (nbToGenerate > 0)
 			{
+				nbToGenerate --;
 				emit(_Owner->getPos()[index], index, pos, speed);
 				_EmittedType->postNewElement(pos, m * speed + _SpeedInheritanceFactor * _Owner->getSpeed()[index], *this->_Owner, index, _Owner->getMatrixMode(), 0.f);
 			}
@@ -188,6 +196,8 @@ void CPSEmitter::processEmitOutsideSimLoop(uint32 index,sint nbToGenerate)
 	NL_PS_FUNC(CPSEmitter_processEmitOutsideSimLoop)
 	NLMISC::CVector speed, pos;
 	nlassert(_Owner);
+	// one emission makes no more particles than a located holds: a count an attribute maker gives beyond it is that
+	nbToGenerate = std::min(nbToGenerate, (sint)PSMaxEmission);
 	if (!_SpeedBasisEmission)
 	{
 		if (_SpeedInheritanceFactor == 0.f)
@@ -213,8 +223,9 @@ void CPSEmitter::processEmitOutsideSimLoop(uint32 index,sint nbToGenerate)
 		}
 		else
 		{
-			while (nbToGenerate --)
+			while (nbToGenerate > 0)
 			{
+				nbToGenerate --;
 				emit(_Owner->getPos()[index], index, pos, speed);
 				_EmittedType->newElement(pos, speed + _SpeedInheritanceFactor * _Owner->getSpeed()[index], this->_Owner, 0, _Owner->getMatrixMode(), true);
 			}
@@ -235,8 +246,9 @@ void CPSEmitter::processEmitOutsideSimLoop(uint32 index,sint nbToGenerate)
 		}
 		else
 		{
-			while (nbToGenerate --)
+			while (nbToGenerate > 0)
 			{
+				nbToGenerate --;
 				emit(_Owner->getPos()[index], index, pos, speed);
 				_EmittedType->newElement(pos, m * speed + _SpeedInheritanceFactor * _Owner->getSpeed()[index], this->_Owner, index, _Owner->getMatrixMode(), true);
 			}
@@ -253,6 +265,8 @@ inline void CPSEmitter::processEmitConsistent(const NLMISC::CVector &emitterPos,
 	NL_PS_FUNC(CPSEmitter_processEmitConsistent)
 	static NLMISC::CVector speed, pos; /// speed and pos of emittee
 	nlassert(_Owner);
+	// one emission makes no more particles than a located holds: a count an attribute maker gives beyond it is that
+	nbToGenerate = std::min(nbToGenerate, (sint)PSMaxEmission);
 	if (!_SpeedBasisEmission)
 	{
 		if (_SpeedInheritanceFactor == 0.f)
@@ -278,8 +292,9 @@ inline void CPSEmitter::processEmitConsistent(const NLMISC::CVector &emitterPos,
 		}
 		else
 		{
-			while (nbToGenerate --)
+			while (nbToGenerate > 0)
 			{
+				nbToGenerate --;
 				emit(emitterPos, index, pos, speed);
 				_EmittedType->postNewElement(pos, speed + _SpeedInheritanceFactor * _Owner->getSpeed()[index], *this->_Owner, index, _Owner->getMatrixMode(), deltaT);
 			}
@@ -300,8 +315,9 @@ inline void CPSEmitter::processEmitConsistent(const NLMISC::CVector &emitterPos,
 		}
 		else
 		{
-			while (nbToGenerate --)
+			while (nbToGenerate > 0)
 			{
+				nbToGenerate --;
 				emit(emitterPos, index, pos, speed);
 				_EmittedType->postNewElement(pos, m * speed + _SpeedInheritanceFactor * _Owner->getSpeed()[index], *this->_Owner, index, _Owner->getMatrixMode(), deltaT);
 			}
