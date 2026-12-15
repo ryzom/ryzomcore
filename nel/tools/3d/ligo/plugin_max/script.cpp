@@ -1739,10 +1739,10 @@ bool MakeSnapShot (NLMISC::CBitmap &snapshot, const NL3D::CTileBank &tileBank, c
 			// Create a Landscape.
 			CLandscapeModel	*theLand= (CLandscapeModel*)CNELU::Scene->createModel(LandscapeModelId);
 
-			// Build the scene
+			// Build the scene, at the time the exports evaluate at
 			CExportNelOptions options;
 			CExportNel export_ (errorInDialog, false, true, MAXScript_interface, "Snapshot ligozone", &options);
-			export_.buildScene (*CNELU::Scene, *CNELU::ShapeBank, *CNELU::Driver, 0, &theLand->Landscape, NULL, false, false, false);
+			export_.buildScene(*CNELU::Scene, *CNELU::ShapeBank, *CNELU::Driver, CExportNel::getExportTime(), &theLand->Landscape, NULL, false, false, false);
 
 			theLand->Landscape.setTileNear (50.f);
 			theLand->Landscape.TileBank=tileBank;
@@ -1855,8 +1855,9 @@ Value* make_snapshot_cf (Value** arg_list, int count)
 	type_check(arg_list[5], Integer, message);
 	type_check(arg_list[6], Boolean, message);
 
-	// Get a good interface pointer
-	Interface *ip = MAXScript_interface;
+	// The time the exports evaluate at: the snapshot is a picture of the zone as it is exported, its scene is built at
+	// that time too (MakeSnapShot)
+	TimeValue time = CExportNel::getExportTime();
 
 	// The first arg
 	INode *node = arg_list[0]->to_node();
@@ -1875,13 +1876,13 @@ Value* make_snapshot_cf (Value** arg_list, int count)
 	bool errorInDialog = (arg_list[6]->to_bool() != FALSE);
 
 	// Get a Object pointer
-	ObjectState os=node->EvalWorldState(ip->GetTime()); 
+	ObjectState os = node->EvalWorldState(time);
 
 	// Ok ?
 	if (os.obj)
 	{
 		// Convert in 3ds NeL patch mesh
-		RPO *tri = (RPO *) os.obj->ConvertToType(ip->GetTime(), RYKOLPATCHOBJ_CLASS_ID);
+		RPO *tri = (RPO *)os.obj->ConvertToType(time, RYKOLPATCHOBJ_CLASS_ID);
 		if (tri)
 		{
 			// Load the ligofile
