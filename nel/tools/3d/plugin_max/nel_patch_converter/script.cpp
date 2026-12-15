@@ -603,15 +603,16 @@ set_vertex_count_cf(Value** arg_list, int count)
 	type_check(arg_list[0], MAXNode, _M("GetRykolVertexCount [Object]"));
 	//type_check(arg_list[1], Integer, "SetRykolPatchSteps [Object]");
 
-	// Get a good interface pointer
-	Interface *ip = MAXScript_interface;
+	// The time of the script: the time slider, or the time of an "at time" context (the ligoscape utility places its
+	// error markers at time 0, where the zone is checked)
+	TimeValue time = MAXScript_time();
 
 	// Get a INode pointer from the argument passed to us
 	INode *node = arg_list[0]->to_node();
 	nlassert (node);
 
 	// Get a Object pointer
-	ObjectState os=node->EvalWorldState(ip->GetTime()); 
+	ObjectState os = node->EvalWorldState(time);
 
 	// ok ?
 	int nRet=-1;
@@ -619,8 +620,7 @@ set_vertex_count_cf(Value** arg_list, int count)
 	if (os.obj)
 	{
 		// Get class id
-		RPO *tri = (RPO *) os.obj->ConvertToType(ip->GetTime(), 
-			RYKOLPATCHOBJ_CLASS_ID);
+		RPO *tri = (RPO *)os.obj->ConvertToType(time, RYKOLPATCHOBJ_CLASS_ID);
 		if (tri)
 		{
 			nRet=tri->patch.numVerts;
@@ -783,15 +783,16 @@ get_vertex_pos_cf(Value** arg_list, int count)
 	type_check(arg_list[0], MAXNode, _M("GetRykolVertexPos [Object]"));
 	//type_check(arg_list[1], Integer, "SetRykolPatchSteps [Object]");
 
-	// Get a good interface pointer
-	Interface *ip = MAXScript_interface;
+	// The time of the script: the time slider, or the time of an "at time" context (the ligoscape utility places its
+	// error markers at time 0, where the zone is checked)
+	TimeValue time = MAXScript_time();
 
 	// Get a INode pointer from the argument passed to us
 	INode *node = arg_list[0]->to_node();
 	nlassert (node);
 
 	// Get a Object pointer
-	ObjectState os=node->EvalWorldState(ip->GetTime()); 
+	ObjectState os = node->EvalWorldState(time);
 
 	// ok ?
 	Value *vRet=NULL;
@@ -799,8 +800,7 @@ get_vertex_pos_cf(Value** arg_list, int count)
 	if (os.obj)
 	{
 		// Get class id
-		RPO *tri = (RPO *) os.obj->ConvertToType(ip->GetTime(), 
-			RYKOLPATCHOBJ_CLASS_ID);
+		RPO *tri = (RPO *)os.obj->ConvertToType(time, RYKOLPATCHOBJ_CLASS_ID);
 		if (tri)
 		{
 			int nVertex=arg_list[1]->to_int()-1;
