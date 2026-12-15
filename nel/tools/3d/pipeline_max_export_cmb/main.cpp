@@ -162,7 +162,7 @@ struct SRawFaceFromCreated
 
 struct SModOp
 {
-	int Type; // 0 = Edit Mesh, 1 = Mirror
+	int Type; // 0 = Edit Mesh, 1 = Mirror, 2 = XForm
 	EDITMESH::SEdits Edits;
 	MAXMATH::Matrix3M GizmoTM;
 	MAXMATH::Matrix3M CtxTM;
@@ -216,6 +216,24 @@ void applyMirror(const SModOp &op, std::vector<NLMISC::CVector> &verts, std::vec
 			std::swap(faces[i].V[1], faces[i].V[2]);
 			bool v0 = faces[i].Vis0; faces[i].Vis0 = faces[i].Vis1; faces[i].Vis1 = v0;
 		}
+	}
+}
+
+// XForm modifier ((0x25215824, 0)): every vertex through its gizmo in the frame of its mod context,
+// v * ctxTM * gizmo * ctxTM^-1, in the arithmetic of the shape export's evaluation (MESHEVAL's XForm), so that both
+// exports put a vertex at the same place
+void applyXForm(const SModOp &op, std::vector<NLMISC::CVector> &verts)
+{
+	const MAXMATH::Matrix3M full = op.CtxTM * op.GizmoTM * MAXMATH::inverseM3(op.CtxTM);
+	for (size_t i = 0; i < verts.size(); ++i)
+	{
+		NLMISC::CVector &v = verts[i];
+		const float x = v.x * full.m[0][0] + v.y * full.m[1][0] + v.z * full.m[2][0] + full.m[3][0];
+		const float y = v.x * full.m[0][1] + v.y * full.m[1][1] + v.z * full.m[2][1] + full.m[3][1];
+		const float z = v.x * full.m[0][2] + v.y * full.m[1][2] + v.z * full.m[2][2] + full.m[3][2];
+		v.x = x;
+		v.y = y;
+		v.z = z;
 	}
 }
 
@@ -331,6 +349,30 @@ bool extractObjectMesh(INode &node, CSceneClass *rawObj, std::vector<NLMISC::CVe
 						MAXMATH::Point3M gp = MAXSCENE::posValueAt0(dynamic_cast<CSceneClass *>(prm->positionController()));
 						MAXMATH::QuatM gr = MAXSCENE::rotValueAt0(dynamic_cast<CSceneClass *>(prm->rotationController()));
 						MAXMATH::ScaleValueM gs = MAXSCENE::scaleValueAt0(dynamic_cast<CSceneClass *>(prm->scaleController()));
+						op.GizmoTM = MAXMATH::composePRS(gp, gr, gs);
+					}
+				}
+				CDerivedObject::modAppContextTM(app, &op.CtxTM.m[0][0]);
+				opStack.push_back(op);
+			}
+			else if (mcid == NLMISC::CClassId(0x25215824, 0x00000000)) // XForm
+			{
+				// the gizmo is the PRS among the modifier's references, over the mod-context TM of its mod app
+				SModOp op;
+				op.Type = 2;
+				op.GizmoTM = MAXMATH::Matrix3M::identity();
+				op.CtxTM = MAXMATH::Matrix3M::identity();
+				op.MirrorAxis = 0;
+				op.MirrorOffset = 0.0f;
+				op.MirrorCopy = false;
+				CReferenceMaker *xrm = dynamic_cast<CReferenceMaker *>(derived->modifier(m));
+				for (uint r = 0; xrm && r < xrm->nbReferences(); ++r)
+				{
+					if (CControlPRS *prs = dynamic_cast<CControlPRS *>(xrm->getReference(r)))
+					{
+						MAXMATH::Point3M gp = MAXSCENE::posValueAt0(dynamic_cast<CSceneClass *>(prs->positionController()));
+						MAXMATH::QuatM gr = MAXSCENE::rotValueAt0(dynamic_cast<CSceneClass *>(prs->rotationController()));
+						MAXMATH::ScaleValueM gs = MAXSCENE::scaleValueAt0(dynamic_cast<CSceneClass *>(prs->scaleController()));
 						op.GizmoTM = MAXMATH::composePRS(gp, gr, gs);
 					}
 				}
@@ -512,14 +554,18 @@ bool extractObjectMesh(INode &node, CSceneClass *rawObj, std::vector<NLMISC::CVe
 					(uint)op.Edits.FaceAttribs.size(), (uint)op.Edits.CreatedVerts.size(),
 					(uint)op.Edits.CreatedFacesA.size(), (uint)op.Edits.DelVerts.size(),
 					(uint)op.Edits.DelFaces.size());
-			else
+			else if (op.Type == 1)
 				fprintf(stderr, "  op[%u] Mirror axis=%d offset=%g copy=%d\n",
 					i - 1, op.MirrorAxis, op.MirrorOffset, op.MirrorCopy ? 1 : 0);
+			else
+				fprintf(stderr, "  op[%u] XForm\n", i - 1);
 		}
 		if (opStack[i - 1].Type == 0)
 			applyEditMeshEdits(opStack[i - 1].Edits, verts, faces, ucstring(node.userName()).toUtf8());
-		else
+		else if (opStack[i - 1].Type == 1)
 			applyMirror(opStack[i - 1], verts, faces);
+		else
+			applyXForm(opStack[i - 1], verts);
 		if (dbgThis)
 			fprintf(stderr, "    -> %u verts, %u faces\n", (uint)verts.size(), (uint)faces.size());
 	}

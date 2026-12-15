@@ -375,3 +375,50 @@ TEST(CUTMaxCollisionMesh, TheEdgesInsideACapAreInvisible)
 	}
 }
 #endif
+
+#ifdef PMB_CMB_EXPORTER
+namespace {
+
+// The collision mesh FY_CN_bridge_D02_MZ_bridge of the brick landscape/ligo/desert/max/zonematerial-converted-bridge_a.max
+// as the reference holds it: its vertices 28 to 39, the first ones of the node FY_CN_bridge_D02_MZ_colint, an
+// editable mesh under an XForm modifier, bit for bit
+// clang-format off
+const uint32 s_BridgeVerts[][3] = {
+	{ 0x43a05d36u, 0x42874095u, 0x4015a50au },
+	{ 0x439effdau, 0x428c860fu, 0x4013f31au },
+	{ 0x439c2ca9u, 0x426bcbeau, 0x4015a50au },
+	{ 0x439acf4eu, 0x427656e0u, 0x4013f31au },
+	{ 0x439cb164u, 0x42956edfu, 0x4013f31au },
+	{ 0x439880d8u, 0x42841440u, 0x4013f31au },
+	{ 0x439a724cu, 0x429e1c52u, 0x4013f31au },
+	{ 0x439641c0u, 0x428cc1b2u, 0x4013f31au },
+	{ 0x439d291cu, 0x42642da3u, 0x4015a50au },
+	{ 0x43a159a8u, 0x42837172u, 0x4015a50au },
+	{ 0x43928e7eu, 0x42bc9655u, 0x4015a50au },
+	{ 0x43913122u, 0x42c1dbd0u, 0x4013f31au },
+};
+// clang-format on
+
+} // namespace
+
+// The XForm modifier of a collision node moves its vertices through its gizmo: the vertices are those of the reference
+TEST(CUTMaxCollisionMesh, TheXFormOfACollisionNodeMovesItsVertices)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	NLUTPIPELINE::CScratchDir scratch("max_collision_mesh_bridge");
+	std::string output;
+	ASSERT_TRUE(exportBrick(scratch, "landscape/ligo/desert/max/zonematerial-converted-bridge_a.max", output)) << output;
+	NLMISC::CIFile f;
+	ASSERT_TRUE(f.open(scratch.dir() + "FY_CN_bridge_D02_MZ_bridge.cmb")) << output;
+	std::vector<NLMISC::CVector> vertices;
+	f.serialCont(vertices);
+	ASSERT_EQ(130u, vertices.size());
+	for (size_t i = 0; i < sizeof(s_BridgeVerts) / sizeof(s_BridgeVerts[0]); ++i)
+	{
+		EXPECT_EQ(s_BridgeVerts[i][0], toBits(vertices[28 + i].x)) << "vertex " << 28 + i;
+		EXPECT_EQ(s_BridgeVerts[i][1], toBits(vertices[28 + i].y)) << "vertex " << 28 + i;
+		EXPECT_EQ(s_BridgeVerts[i][2], toBits(vertices[28 + i].z)) << "vertex " << 28 + i;
+	}
+}
+#endif
