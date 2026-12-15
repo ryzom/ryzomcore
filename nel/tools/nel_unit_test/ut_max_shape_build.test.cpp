@@ -1354,6 +1354,44 @@ TEST(CUTMaxShapeBuild, FacesWhoseSmoothingGroupsAreLinkedThroughAnotherShareTheN
 	}
 }
 
+// The normal of a face is rounded as the modelling program rounds it: the two triangles of a flat quad of a mission
+// post have normals one ulp apart in the reference export, so each of the two corners they share is two vertices of the
+// shape, where a normal computed with more precision gives both triangles the same normal and the shape two vertices
+// fewer
+TEST(CUTMaxShapeBuild, TheFaceNormalIsRoundedAsTheModellingProgramRoundsIt)
+{
+	MESHEVAL::SEvalMesh mesh;
+	mesh.Verts.push_back(MAXMATH::Point3M { -0.150000006f, -0.149999991f, -0.157179281f });
+	mesh.Verts.push_back(MAXMATH::Point3M { 0.150000006f, -0.149999991f, -0.157179281f });
+	mesh.Verts.push_back(MAXMATH::Point3M { 0.0986842141f, -0.0986842066f, 0.592820704f });
+	mesh.Verts.push_back(MAXMATH::Point3M { -0.0986842141f, -0.0986842066f, 0.592820704f });
+	const uint32 corners[2][3] = { { 0, 1, 2 }, { 2, 3, 0 } };
+	for (uint f = 0; f < 2; ++f)
+	{
+		MESHEVAL::SEvalFace face;
+		for (uint c = 0; c < 3; ++c)
+			face.V[c] = corners[f][c];
+		face.SmGroup = 0;
+		face.Flags = 0;
+		mesh.Faces.push_back(face);
+	}
+	std::vector<float> normals;
+	MESHBUILD::localCornerNormals(mesh, normals);
+	ASSERT_EQ(18u, normals.size());
+	// the normals of the two faces in the reference export, exactly
+	const float expected[2][3] = { { 0.f, -0.997667551f, 0.0682614595f }, { 0.f, -0.997667491f, 0.068261452f } };
+	for (uint f = 0; f < 2; ++f)
+	{
+		for (uint c = 0; c < 3; ++c)
+		{
+			const float *n = &normals[(f * 3 + c) * 3];
+			EXPECT_EQ(expected[f][0], n[0]) << "face " << f << " corner " << c;
+			EXPECT_EQ(expected[f][1], n[1]) << "face " << f << " corner " << c;
+			EXPECT_EQ(expected[f][2], n[2]) << "face " << f << " corner " << c;
+		}
+	}
+}
+
 // Of the nodes that have the name of a pivot, the nearest is the one taken; of several at the same distance, the first
 TEST(CUTMaxShapeBuild, TheNearestOfTheNodesOfAPivotNameIsTheFirstAtTheLeastDistance)
 {

@@ -89,27 +89,43 @@ struct SRenderNormals
 	std::vector<std::vector<SRNormal> > VertexNormals;
 };
 
+// Single precision operations, rounded once from their exact value in double precision
+static float floatMul(float a, float b)
+{
+	return (float)((double)a * (double)b);
+}
+
+static float floatSub(float a, float b)
+{
+	return (float)((double)a - (double)b);
+}
+
 static void computeFaceNormal(const SEvalMesh &mesh, uint face, float out[3], bool normalize)
 {
 	const SEvalFace &f = mesh.Faces[face];
 	const Point3M &v0 = mesh.Verts[f.V[0]];
 	const Point3M &v1 = mesh.Verts[f.V[1]];
 	const Point3M &v2 = mesh.Verts[f.V[2]];
-	// x87-flavored arithmetic: extended-precision intermediates, float at the Point3 stores
-	// (the reference plugin is a 32-bit x87 build; double emulates the 80-bit temporaries).
-	long double ax = (long double)v1.x - v0.x, ay = (long double)v1.y - v0.y, az = (long double)v1.z - v0.z;
-	long double bx = (long double)v2.x - v1.x, by = (long double)v2.y - v1.y, bz = (long double)v2.z - v1.z;
-	float nx = (float)(ay * bz - az * by);
-	float ny = (float)(az * bx - ax * bz);
-	float nz = (float)(ax * by - ay * bx);
+	// The face normal of the modelling program, rounded as it rounds it: the edges and the cross product in single
+	// precision, each product and each difference rounded to float; normalized by multiplying with the reciprocal of
+	// the length (the length from the sum of the squares in double precision, rounded to float, and its reciprocal
+	// rounded to float). Each operation is done in double and rounded to float explicitly, so that extended registers
+	// do not change the result, and the product of two floats is exact in double, so that a fused multiply-add does
+	// not either. A normal one ulp off splits the vertices of two faces of a plane, or joins those the program split.
+	const float ax = floatSub(v1.x, v0.x), ay = floatSub(v1.y, v0.y), az = floatSub(v1.z, v0.z);
+	const float bx = floatSub(v2.x, v1.x), by = floatSub(v2.y, v1.y), bz = floatSub(v2.z, v1.z);
+	float nx = floatSub(floatMul(ay, bz), floatMul(az, by));
+	float ny = floatSub(floatMul(az, bx), floatMul(ax, bz));
+	float nz = floatSub(floatMul(ax, by), floatMul(ay, bx));
 	if (normalize)
 	{
-		long double len = sqrtl((long double)nx * nx + (long double)ny * ny + (long double)nz * nz);
-		if (len > 0.0)
+		const float len = (float)sqrt((double)nx * nx + (double)ny * ny + (double)nz * nz);
+		if (len > 0.f)
 		{
-			nx = (float)(nx / len);
-			ny = (float)(ny / len);
-			nz = (float)(nz / len);
+			const float inv = (float)(1.0 / (double)len);
+			nx = floatMul(nx, inv);
+			ny = floatMul(ny, inv);
+			nz = floatMul(nz, inv);
 		}
 	}
 	out[0] = nx;
