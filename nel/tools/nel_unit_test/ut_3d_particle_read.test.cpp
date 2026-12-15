@@ -184,6 +184,25 @@ std::string groupedTextureSystemBytes(std::string &reference)
 	return bytes;
 }
 
+/// The bytes of a system of a located whose dots live forever, or one second when finite, of the environment preset; or of no
+/// preset with the values of that one
+std::string presetSystemBytes(bool finite, bool preset)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *located = new NL3D::CPSLocated;
+	system->attach(located);
+	located->bind(new NL3D::CPSDot);
+	if (finite)
+		located->setInitialLife(1.f);
+	system->activatePresetBehaviour(NL3D::CParticleSystem::EnvironmentFX);
+	if (!preset)
+		system->setAnimType(system->getAnimType()); // (any setter leaves the system of no preset)
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	delete system;
+	return std::string((const char *)s.buffer(), s.length());
+}
+
 /// The system read from bytes as CParticleSystemShape::instanciatePS reads it
 NL3D::CParticleSystem *readSystem(const std::string &bytes)
 {
@@ -368,6 +387,30 @@ TEST(CUTParticleRead, AnInputOfAUserParameterASystemDoesNotHaveIsAStreamError)
 	EXPECT_EQ(std::string(), readError(bytes)) << "the last user parameter";
 	bytes[differ[0]] = (char)NL3D::MaxPSUserParam;
 	EXPECT_NE(std::string::npos, readError(bytes).find("the user parameter 4, and a system has 4")) << readError(bytes);
+}
+
+// The spell preset bypasses the limit of the integration steps of a system, which one that cannot finish does not take
+// (CParticleSystem::setBypassMaxNumIntegrationSteps)
+TEST(CUTParticleRead, TheSpellPresetForASystemThatCannotFinishIsAStreamError)
+{
+	for (int finite = 0; finite < 2; ++finite)
+	{
+		// (the preset: the one byte where the systems of the environment preset and of none differ)
+		const std::string environment = presetSystemBytes(finite != 0, true), none = presetSystemBytes(finite != 0, false);
+		ASSERT_EQ(environment.size(), none.size());
+		std::vector<size_t> differ;
+		for (size_t k = 0; k < environment.size(); ++k)
+			if (environment[k] != none[k])
+				differ.push_back(k);
+		ASSERT_EQ(1u, differ.size());
+		EXPECT_EQ(std::string(), readError(environment));
+		std::string spell = environment;
+		spell[differ[0]] = (char)NL3D::CParticleSystem::SpellFX;
+		if (finite)
+			EXPECT_EQ(std::string(), readError(spell)) << "a system that finishes";
+		else
+			EXPECT_NE(std::string::npos, readError(spell).find("a system that cannot finish and bypasses the limit of its integration steps")) << readError(spell);
+	}
 }
 
 // A reference of the stream to an object read before that is not a texture, where an animated texture reads its textures:

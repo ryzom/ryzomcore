@@ -1087,6 +1087,10 @@ void CParticleSystem::serial(NLMISC::IStream &f)
 	{
 		//notifyMaxNumFacesChanged();
 		updateNumWantedTris();
+		// A system that cannot finish does not bypass the limit of its integration steps (setBypassMaxNumIntegrationSteps,
+		// which asserts on one): the spell preset bypasses it, as the flag read does for a system of no preset
+		const bool bypass = _PresetBehaviour == SpellFX || (_PresetBehaviour == UserBehaviour && _BypassIntegrationStepLimit);
+		checkPSRead(f, !bypass || canFinish(), "a system that cannot finish and bypasses the limit of its integration steps");
 		activatePresetBehaviour(_PresetBehaviour); // apply behaviour changes
 		updateProcessIndices();
 	}
