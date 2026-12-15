@@ -511,6 +511,9 @@ private:
 	/// The default animations of the shapes a glTF of the converter holds as the shape process wrote them (nel_shape_anims), by the
 	/// names of their nodes: the bytes of each NL3D::CAnimation (readModelFile).
 	std::map<std::string, std::vector<uint8>> m_ShapeAnims;
+	/// The entries of nel_shape_anims the view does not play, which do not read or fail a check of the view: the name of the node
+	/// and why (readModelFile; said with the load).
+	std::vector<std::pair<std::string, std::string>> m_ShapeAnimProblems;
 	//@}
 	/// A glTF of the converter, after describeNode: what the export makes of a node whose object the file does not
 	/// carry on the node (a light, a PACS primitive, a particle system, a member of an instance group), said from the

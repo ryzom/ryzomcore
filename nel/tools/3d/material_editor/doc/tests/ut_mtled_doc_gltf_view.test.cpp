@@ -29,8 +29,11 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cfloat>
 #include <cstring>
 #include <iostream>
+#include <map>
+#include <memory>
 #include <set>
 
 #include <QDir>
@@ -39,8 +42,12 @@
 
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
+#include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
+#include <nel/3d/animation.h>
+#include <nel/3d/register_3d.h>
 #include <nel/3d/texture_file.h>
+#include <nel/3d/track.h>
 #include <nel/pipeline/asset_paths.h>
 
 #include "doc/document.h"
@@ -51,6 +58,9 @@
 
 #include "doc_compare.h"
 #include "doc_test_util.h"
+
+#include "../../../nel_gltf/hex_blob.h"
+#include "../../../nel_gltf/json_value.h"
 
 #if defined(NL_MTLED_WITH_MAX) && defined(NL_MTLED_WITH_ASSIMP)
 
@@ -377,6 +387,147 @@ TEST_F(CUTMtledDocGltfView, TheParticleSystemOfAConvertedFileFollowsItsFileAsTha
 	same();
 	session.close(gltf);
 	session.close(max);
+}
+
+namespace {
+
+/// The bytes of an animation as CAnimation::serial writes them, with the ids of the names and the objects of the tracks as given
+std::vector<uint8> animationBytes(const std::map<std::string, uint32> &ids, std::vector<NLMISC::IStreamable *> objects)
+{
+	NLMISC::CMemStream f(false);
+	f.serialCheck(NELID("_LEN"));
+	f.serialCheck(NELID("MINA"));
+	f.serialVersion(2);
+	std::string name("damaged");
+	f.serial(name);
+	std::map<std::string, uint32> map(ids);
+	f.serialCont(map);
+	f.serialContPolyPtr(objects);
+	float minEnd = -FLT_MAX;
+	f.serial(minEnd);
+	std::vector<std::string> shapes;
+	f.serialCont(shapes);
+	return std::vector<uint8>(f.buffer(), f.buffer() + f.length());
+}
+
+} // namespace
+
+// The default animation of a shape that a glTF of the converter holds (nel_shape_anims, here the animated material of an aura), its
+// bytes damaged in the file: cut in half, followed by more bytes, an animation whose name of a track has the number of no track, one
+// whose track holds no object, one whose track of the place of the node gives a number. The load says that the animation of the
+// shape does not load, naming the file and the shape, with why, and the view plays none on the shape; the shapes and the file are
+// shown as they are. The file as the converter wrote it plays its animation.
+TEST_F(CUTMtledDocGltfView, ADefaultAnimationThatDoesNotLoadIsSaidAndNotPlayed)
+{
+	NL3D::registerSerial3d();
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *max = open(session, m_Graphics + "sfx/3dsmax_projects/aura_divinity_growth.max");
+	ASSERT_TRUE(max);
+	std::string said;
+	const std::string converted = convert(*max, said);
+	ASSERT_FALSE(converted.empty()) << said;
+	session.close(max);
+	const std::string text = fileText(converted);
+	std::string name, data;
+	{
+		NLGLTF::CJsonValue root;
+		std::string err;
+		ASSERT_TRUE(root.parse(text, &err)) << err;
+		const NLGLTF::CJsonValue *asset = root.get("asset");
+		const NLGLTF::CJsonValue *extras = asset ? asset->get("extras") : nullptr;
+		const NLGLTF::CJsonValue *anims = extras ? extras->get("nel_shape_anims") : nullptr;
+		ASSERT_TRUE(anims && anims->isArray() && anims->size() == 1u) << "the file holds one default animation";
+		name = anims->at(0)->getString("name", std::string());
+		data = anims->at(0)->getString("data", std::string());
+	}
+	ASSERT_FALSE(data.empty());
+	ASSERT_NE(text.find(data), std::string::npos);
+	std::vector<uint8> bytes;
+	ASSERT_TRUE(NLGLTF::hexToBytes(data, bytes));
+	const auto shapeOf = [&name](const CDocument &doc) -> const SDocShape * {
+		for (const SDocShape &shape : doc.shapes())
+			if (toUtf8(shape.Name) == name)
+				return &shape;
+		return nullptr;
+	};
+	const std::string file = NLMISC::CFile::getFilename(converted);
+	const std::string message = "The default animation of '" + name + "' that '" + file + "' holds (nel_shape_anims) does not load (";
+	const auto saidOf = [&message](const CDocument &doc) {
+		std::string lines;
+		for (const SProblem &problem : doc.messages())
+			if (toUtf8(problem.Text).find(message) == 0)
+				lines += toUtf8(problem.Text) + " " + toUtf8(problem.Remedy) + "\n";
+		return lines;
+	};
+	{
+		CDocument *whole = open(session, converted);
+		ASSERT_TRUE(whole);
+		const SDocShape *shape = shapeOf(*whole);
+		ASSERT_TRUE(shape) << name;
+		EXPECT_TRUE(shape->HasAnimation);
+		std::unique_ptr<NL3D::CAnimation> played(whole->buildDefaultAnimation((int)(shape - &whole->shapes()[0])));
+		EXPECT_TRUE(played) << "the animation the converter wrote plays";
+		EXPECT_TRUE(saidOf(*whole).empty()) << saidOf(*whole);
+		session.close(whole);
+	}
+
+	NL3D::CTrackDefaultVector *pos = new NL3D::CTrackDefaultVector();
+	std::vector<uint8> cut(bytes.begin(), bytes.begin() + bytes.size() / 2), more(bytes);
+	more.insert(more.end(), 4, 0);
+	std::vector<uint8> numbered;
+	{
+		NL3D::CAnimation animation;
+		animation.addTrack("pos", new NL3D::CTrackDefaultFloat());
+		NLMISC::CMemStream f(false);
+		animation.serial(f);
+		numbered.assign(f.buffer(), f.buffer() + f.length());
+	}
+	const struct
+	{
+		const char *Case;
+		std::vector<uint8> Bytes;
+		const char *Why;
+	} cases[] = {
+		{ "cut", cut, "" },
+		{ "followed", more, "4 bytes follow the animation" },
+		{ "no such track", animationBytes({ { "pos", 3 } }, { pos }), "the track 'pos' is number 3 of 1 tracks" },
+		{ "no object", animationBytes({ { "pos", 0 } }, { nullptr }), "track 0 holds no object" },
+		{ "another type", numbered, "its track 'pos' gives a value of another type than the channel of its name" },
+	};
+	delete pos;
+	for (const auto &c : cases)
+	{
+		SCOPED_TRACE(c.Case);
+		// the file with the bytes of the case in place of those of the animation, beside the buffers of the file
+		const std::string folder = m_Scratch.mkdir(std::string("anim_") + c.Case);
+		for (const std::string &other : { std::string(".bin") })
+		{
+			const std::string buffer = NLMISC::CFile::getPath(converted) + NLMISC::CFile::getFilenameWithoutExtension(converted) + other;
+			if (NLMISC::CFile::fileExists(buffer))
+				ASSERT_TRUE(NLMISC::CFile::copyFile(folder + NLMISC::CFile::getFilename(buffer), buffer));
+		}
+		std::string damaged = text;
+		damaged.replace(damaged.find(data), data.size(), NLGLTF::bytesToHex(c.Bytes));
+		const std::string path = folder + file;
+		{
+			QFile out(QString::fromStdString(path));
+			ASSERT_TRUE(out.open(QIODevice::WriteOnly));
+			out.write(damaged.c_str(), (qint64)damaged.size());
+		}
+		CDocument *doc = open(session, path);
+		ASSERT_TRUE(doc);
+		const std::string lines = saidOf(*doc);
+		EXPECT_NE(lines.find(message), std::string::npos) << lines;
+		EXPECT_NE(lines.find(c.Why), std::string::npos) << lines;
+		EXPECT_NE(lines.find("Save the .max file as glTF again."), std::string::npos) << lines;
+		const SDocShape *shape = shapeOf(*doc);
+		ASSERT_TRUE(shape) << name;
+		EXPECT_TRUE(shape->Shape) << "the shape is shown";
+		EXPECT_FALSE(shape->HasAnimation);
+		EXPECT_FALSE(std::unique_ptr<NL3D::CAnimation>(doc->buildDefaultAnimation((int)(shape - &doc->shapes()[0]))));
+		session.close(doc);
+	}
 }
 
 #endif
