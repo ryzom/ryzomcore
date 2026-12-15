@@ -43,6 +43,7 @@
 #include <nel/3d/ps_dot.h>
 #include <nel/3d/ps_emitter.h>
 #include <nel/3d/ps_face_look_at.h>
+#include <nel/3d/ps_float.h>
 #include <nel/3d/ps_force.h>
 #include <nel/3d/ps_int.h>
 #include <nel/3d/ps_located.h>
@@ -54,6 +55,7 @@
 #include <nel/3d/texture_file.h>
 #include <nel/3d/texture_grouped.h>
 
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -541,6 +543,74 @@ TEST(CUTParticleRead, TriggeredEmittersWithACountSchemeEachEmitTheirSchemesCount
 	EXPECT_EQ(0u, sizes.back()[0]) << "the particle that pulls the trigger is gone";
 	EXPECT_EQ(5u, sizes.back()[1]);
 	EXPECT_EQ(15u, sizes.back()[2]) << "five emitters of three particles each";
+}
+
+// A number of cycles of an attribute maker that is not finite is a stream error; a negative one, which valid systems hold,
+// reads
+TEST(CUTParticleRead, ANumberOfCyclesThatIsNotFiniteIsAStreamError)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *located = new NL3D::CPSLocated;
+	system->attach(located);
+	NL3D::CPSDot *dot = new NL3D::CPSDot;
+	located->bind(dot);
+	NL3D::CPSColorBlender *color = new NL3D::CPSColorBlender(NLMISC::CRGBA::Black, NLMISC::CRGBA::White);
+	color->setNbCycles(7.5f);
+	dot->setColorScheme(color);
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	delete system;
+	const std::string bytes((const char *)s.buffer(), s.length());
+	EXPECT_EQ(std::string(), readError(bytes));
+	EXPECT_EQ(std::string(), readError(replaced(bytes, rawBytes(7.5f), rawBytes(-10.f)))) << "a negative count";
+	const float cycles[] = { std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() };
+	for (int k = 0; k < 3; ++k)
+	{
+		const std::string error = readError(replaced(bytes, rawBytes(7.5f), rawBytes(cycles[k])));
+		EXPECT_NE(std::string::npos, error.find("that is not finite")) << error;
+	}
+}
+
+// The index of the table of an attribute maker: a time of [0, 1] its place, a time out of it (a negative number of cycles,
+// which valid systems hold, with a clamped input; the fractional part of a very large input) the nearest end
+TEST(CUTParticleRead, ATimeOutOfItsRangeTakesTheNearestEndOfATable)
+{
+	EXPECT_EQ(0u, NL3D::PSTableIndex(0.f, 4));
+	EXPECT_EQ(2u, NL3D::PSTableIndex(0.5f, 4));
+	EXPECT_EQ(4u, NL3D::PSTableIndex(1.f, 4));
+	EXPECT_EQ(0u, NL3D::PSTableIndex(-5.f, 4));
+	EXPECT_EQ(4u, NL3D::PSTableIndex(7.f, 4));
+	EXPECT_EQ(4u, NL3D::PSTableIndex(4e18f, 4));
+	EXPECT_EQ(0u, NL3D::PSTableIndex(std::numeric_limits<float>::quiet_NaN(), 4));
+}
+
+// An input of an attribute maker so large that its fractional part is out of [0, 1] (the speed of a particle here) takes the
+// nearest end of the attribute's table
+TEST(CUTParticleRead, AnInputOfAnAttributeMakerOutOfItsRangeTakesTheEndOfItsTable)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *emitting = new NL3D::CPSLocated;
+	NL3D::CPSLocated *emitted = new NL3D::CPSLocated;
+	system->attach(emitting);
+	system->attach(emitted);
+	emitting->resize(1);
+	emitted->resize(10);
+	emitted->setInitialLife(10.f);
+	NL3D::CPSEmitterOmni *emitter = new NL3D::CPSEmitterOmni;
+	emitting->bind(emitter);
+	emitter->setEmittedType(emitted);
+	emitter->setPeriod(0.01f);
+	const float speeds[] = { 1.f, 2.f, 3.f };
+	NL3D::CPSFloatGradient *speed = new NL3D::CPSFloatGradient(speeds, 3, 4);
+	NL3D::CPSInputType input;
+	input.InputType = NL3D::CPSInputType::attrSpeed;
+	speed->setInput(input);
+	emitter->setEmitteeSpeedScheme(speed);
+	emitting->newElement(NLMISC::CVector::Null, NLMISC::CVector(0.f, 0.f, 1e12f), nullptr, 0, NL3D::PSFXWorldMatrix);
+	const std::vector<std::vector<uint32> > sizes = stepSizes(system, 3);
+	ASSERT_EQ(3u, sizes.size());
+	ASSERT_EQ(2u, sizes.back().size());
+	EXPECT_LT(0u, sizes.back()[1]) << "the emission goes on";
 }
 
 // An emitter emits at once no more particles than a located holds
