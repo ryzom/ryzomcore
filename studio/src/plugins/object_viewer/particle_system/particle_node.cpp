@@ -308,7 +308,18 @@ bool CWorkspaceNode::loadPS()
 	{
 		Modules::psEdit().getScene()->setShapeBank(oldSB);
 	}
-	setup(*psm);
+	try
+	{
+		setup(*psm);
+	}
+	catch (...)
+	{
+		// a system that does not read (setup throws): its instance is not kept, and the system loaded before stays
+		Modules::psEdit().getScene()->setShapeBank(sb.get());
+		Modules::psEdit().getScene()->deleteInstance(psm);
+		Modules::psEdit().getScene()->setShapeBank(oldSB);
+		throw;
+	}
 	unload();
 	// commit new values
 	_PS = psm->getPS();

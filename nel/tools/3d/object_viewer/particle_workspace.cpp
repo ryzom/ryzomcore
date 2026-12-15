@@ -321,15 +321,26 @@ bool CParticleWorkspace::CNode::loadPS()
 		NL3D::CNELU::Scene->setShapeBank(oldSB);
 		return false;
 	}
-	NL3D::CNELU::Scene->setShapeBank(oldSB);		
-	setup(*psm);
+	NL3D::CNELU::Scene->setShapeBank(oldSB);
+	try
+	{
+		setup(*psm);
+	}
+	catch (...)
+	{
+		// a system that does not read (setup throws): its instance is not kept, and the system loaded before stays
+		NL3D::CNELU::Scene->setShapeBank(sb.get());
+		NL3D::CNELU::Scene->deleteInstance(psm);
+		NL3D::CNELU::Scene->setShapeBank(oldSB);
+		throw;
+	}
 	unload();
 	// commit new values
 	_PS = psm->getPS();
 	_PSM = psm;
 	_ShapeBank = sb.release();
 	_Modified = false;
-	return true; 
+	return true;
 }
 
 
