@@ -44,6 +44,7 @@
 #include <nel/3d/ps_emitter.h>
 #include <nel/3d/ps_face_look_at.h>
 #include <nel/3d/ps_force.h>
+#include <nel/3d/ps_int.h>
 #include <nel/3d/ps_located.h>
 #include <nel/3d/ps_zone.h>
 #include <nel/3d/register_3d.h>
@@ -201,6 +202,31 @@ std::string presetSystemBytes(bool finite, bool preset)
 	s.serialPtr(system);
 	delete system;
 	return std::string((const char *)s.buffer(), s.length());
+}
+
+/// A system of one particle that emits, as often as it can, into a located of 10 places: genNb particles at once, or, with a
+/// scheme, the count of an attribute maker; the emitted particles inherit its speed
+NL3D::CParticleSystem *emittingSystem(uint32 genNb, bool scheme)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *emitting = new NL3D::CPSLocated;
+	NL3D::CPSLocated *emitted = new NL3D::CPSLocated;
+	system->attach(emitting);
+	system->attach(emitted);
+	emitting->resize(1);
+	emitted->resize(10);
+	emitted->setInitialLife(0.1f);
+	NL3D::CPSEmitterOmni *emitter = new NL3D::CPSEmitterOmni;
+	emitting->bind(emitter);
+	emitter->setEmittedType(emitted);
+	emitter->setPeriod(0.01f);
+	emitter->setSpeedInheritanceFactor(1.f);
+	if (scheme)
+		emitter->setGenNbScheme(new NL3D::CPSUIntBlender(genNb, genNb));
+	else
+		emitter->setGenNb(genNb);
+	emitting->newElement(NLMISC::CVector::Null, NLMISC::CVector(0.f, 0.f, 1.f), nullptr, 0, NL3D::PSFXWorldMatrix);
+	return system;
 }
 
 /// The system read from bytes as CParticleSystemShape::instanciatePS reads it
@@ -411,6 +437,85 @@ TEST(CUTParticleRead, TheSpellPresetForASystemThatCannotFinishIsAStreamError)
 		else
 			EXPECT_NE(std::string::npos, readError(spell).find("a system that cannot finish and bypasses the limit of its integration steps")) << readError(spell);
 	}
+}
+
+// An emitter emits at once no more particles than a located holds
+TEST(CUTParticleRead, AnEmitterThatEmitsMoreParticlesAtOnceThanALocatedHoldsIsAStreamError)
+{
+	NL3D::CParticleSystem *system = emittingSystem(4243, false);
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	delete system;
+	const std::string bytes((const char *)s.buffer(), s.length());
+	EXPECT_EQ(std::string(), readError(bytes));
+	EXPECT_EQ(std::string(), readError(replaced(bytes, rawBytes((uint32)4243), rawBytes((uint32)65535)))) << "the most a located holds";
+	const std::string error = readError(replaced(bytes, rawBytes((uint32)4243), rawBytes((uint32)0xFF000001)));
+	EXPECT_NE(std::string::npos, error.find("the particles an emitter emits at once: 4278190081, more than 65535")) << error;
+}
+
+// A count of particles to emit at once that an attribute maker gives beyond what a located holds, or that is not positive as an
+// int, makes no more particles than the emitted located takes: the steps of the system end
+TEST(CUTParticleRead, AnEmissionOfAnAttributeMakersCountBeyondALocatedMakesWhatTheLocatedTakes)
+{
+	NL3D::CScene::registerBasics();
+	const uint32 counts[] = { 0x40000000u, 0x80000000u };
+	for (int k = 0; k < 2; ++k)
+	{
+		SCOPED_TRACE(counts[k]);
+		NL3D::CParticleSystem *source = emittingSystem(counts[k], true);
+		NL3D::CParticleSystemShape *shape = new NL3D::CParticleSystemShape;
+		shape->buildFromPS(*source);
+		delete source;
+		NL3D::CScene scene(false);
+		scene.initDefaultRoots();
+		NL3D::CShapeBank bank;
+		scene.setShapeBank(&bank);
+		bank.add("r27_emission.ps", shape);
+		NL3D::CParticleSystemModel *model = dynamic_cast<NL3D::CParticleSystemModel *>(scene.createInstance("r27_emission.ps"));
+		ASSERT_TRUE(model);
+		model->forceInstanciate();
+		NL3D::CParticleSystem *system = model->getPS();
+		ASSERT_TRUE(system);
+		double time = 0.;
+		for (int step = 0; step < 3; ++step)
+		{
+			time += 0.04;
+			scene.animate(time, 0); // (a system steps once a frame)
+			system->setSysMat(&NLMISC::CMatrix::Identity);
+			system->setUserMatrix(&NLMISC::CMatrix::Identity);
+			system->setViewMat(NLMISC::CMatrix::Identity);
+			system->step(NL3D::CParticleSystem::Anim, 0.04f, *shape, *model);
+		}
+		const NL3D::CPSLocated *emitted = NLMISC::safe_cast<const NL3D::CPSLocated *>(system->getProcess(1));
+		EXPECT_EQ(k == 0 ? 10u : 0u, emitted->getSize());
+		scene.deleteInstance(model);
+	}
+}
+
+// A time threshold of the integration that is not positive, or a limit of no integration step, is a stream error (a step makes a
+// pass for each time threshold of the time it is given, and no fewer than one pass at its limit)
+TEST(CUTParticleRead, AnIntegrationOfNoStepIsAStreamError)
+{
+	const float threshold = 0.0123f;
+	const uint32 most = 7;
+	NL3D::CPSLocated *first = nullptr;
+	NL3D::CParticleSystem *system = testSystem(first);
+	system->enableAccurateIntegration(true);
+	system->setAccurateIntegrationParams(threshold, most, false, false);
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	delete system;
+	const std::string bytes((const char *)s.buffer(), s.length());
+	const std::string both = rawBytes(threshold) + rawBytes(most);
+	EXPECT_EQ(std::string(), readError(bytes));
+	const float thresholds[] = { 0.f, -0.0123f };
+	for (int k = 0; k < 2; ++k)
+	{
+		const std::string error = readError(replaced(bytes, both, rawBytes(thresholds[k]) + rawBytes(most)));
+		EXPECT_NE(std::string::npos, error.find("a time threshold of the integration that is not positive")) << error;
+	}
+	const std::string error = readError(replaced(bytes, both, rawBytes(threshold) + rawBytes((uint32)0)));
+	EXPECT_NE(std::string::npos, error.find("a limit of no integration step")) << error;
 }
 
 // A reference of the stream to an object read before that is not a texture, where an animated texture reads its textures:

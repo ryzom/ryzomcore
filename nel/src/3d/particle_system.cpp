@@ -901,6 +901,12 @@ void CParticleSystem::serial(NLMISC::IStream &f)
 			f.serial(canSlowDown);
 			_CanSlowDown = canSlowDown;
 			f.serial(_TimeThreshold, _MaxNbIntegrations);
+			if (f.isReading())
+			{
+				// (step makes a pass for each time threshold of the time given, and no fewer than one pass at its limit)
+				checkPSRead(f, _TimeThreshold > 0.f, "a time threshold of the integration that is not positive");
+				checkPSRead(f, _MaxNbIntegrations > 0, "a limit of no integration step");
+			}
 		}
 		f.serial(_InvMaxViewDist, _LODRatio);
 		_MaxViewDist = 1.f / _InvMaxViewDist;
