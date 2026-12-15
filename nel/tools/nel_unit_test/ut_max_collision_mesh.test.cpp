@@ -422,3 +422,58 @@ TEST(CUTMaxCollisionMesh, TheXFormOfACollisionNodeMovesItsVertices)
 	}
 }
 #endif
+
+#ifdef PMB_CMB_EXPORTER
+namespace {
+
+// The collision mesh tr_villagec of the brick landscape/ligo/lacustre/max/zonematerial-bassin-new_village_c.max as the
+// reference holds it: its vertices 822 to 833, the first ones of the node col_exterieur, a cylinder of negative height
+// (-30.73, radius 31.35, 12 sides) under an Edit Mesh that keeps and clones vertices of its rings
+// clang-format off
+const uint32 s_VillageCVerts[][3] = {
+	{ 0x431576fdu, 0x42a7dffau, 0xbfefcfc0u },
+	{ 0x42f1b421u, 0x42afc0e2u, 0xbfefcfc0u },
+	{ 0x4303797bu, 0x42d468feu, 0xbfefcfc0u },
+	{ 0x43151a71u, 0x42cb211fu, 0xbfefcfc0u },
+	{ 0x431f4782u, 0x42dc466au, 0xbfefcfc0u },
+	{ 0x4326e88fu, 0x42d40ea2u, 0xbfefcfc0u },
+	{ 0x433158e1u, 0x42af84bdu, 0xbfefcfc0u },
+	{ 0x43313d60u, 0x429f5d38u, 0xbfefcfc0u },
+	{ 0x4331cb87u, 0x4285f80au, 0xbfefcfc0u },
+	{ 0x431f28dfu, 0x42640467u, 0xbfefcfc0u },
+	{ 0x430a8e1du, 0x42632c65u, 0xbfefcfc0u },
+	{ 0x43054800u, 0x42954bb2u, 0xbfefcfc0u },
+};
+// clang-format on
+
+float fromBits(uint32 bits)
+{
+	float f;
+	memcpy(&f, &bits, sizeof(f));
+	return f;
+}
+
+} // namespace
+
+// The rings of a cylinder of negative height run clockwise: the vertices of the cylinder's node are those of the
+// reference within a ten-thousandth (on the counter-clockwise rings, the vertices with a y off the axis are mirrored,
+// up to 62 units away)
+TEST(CUTMaxCollisionMesh, TheRingsOfACylinderOfNegativeHeightRunClockwise)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	NLUTPIPELINE::CScratchDir scratch("max_collision_mesh_village_c");
+	std::string output;
+	ASSERT_TRUE(exportBrick(scratch, "landscape/ligo/lacustre/max/zonematerial-bassin-new_village_c.max", output)) << output;
+	NLMISC::CIFile f;
+	ASSERT_TRUE(f.open(scratch.dir() + "tr_villagec.cmb")) << output;
+	std::vector<NLMISC::CVector> vertices;
+	f.serialCont(vertices);
+	ASSERT_EQ(887u, vertices.size());
+	for (size_t i = 0; i < sizeof(s_VillageCVerts) / sizeof(s_VillageCVerts[0]); ++i)
+	{
+		const NLMISC::CVector r(fromBits(s_VillageCVerts[i][0]), fromBits(s_VillageCVerts[i][1]), fromBits(s_VillageCVerts[i][2]));
+		EXPECT_LT((vertices[822 + i] - r).norm(), 1e-4f) << "vertex " << 822 + i;
+	}
+}
+#endif

@@ -251,12 +251,16 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 		sint hs = std::max(1, paramInt(params, 2));
 		sint sides = std::max(3, paramInt(params, 4));
 		float dz = h / hs;
+		// a cylinder of negative height runs its rings the other way round (clockwise), which keeps its faces turned
+		// outwards: the collision mesh of col_exterieur (zonematerial-bassin-new_village_c, height -30.73) has the
+		// vertices its Edit Mesh kept and cloned there
+		const double turn = h < 0.0f ? -1.0 : 1.0;
 		verts.clear();
 		verts.push_back(NLMISC::CVector(0.0f, 0.0f, 0.0f));
 		for (sint v = 0; v <= hs; ++v)
 			for (sint k = 0; k < sides; ++k)
 			{
-				double a = 2.0 * NLMISC::Pi * k / sides;
+				double a = turn * 2.0 * NLMISC::Pi * k / sides;
 				verts.push_back(NLMISC::CVector(r * (float)cos(a), r * (float)sin(a), dz * v));
 			}
 		uint32 tc = (uint32)verts.size();
