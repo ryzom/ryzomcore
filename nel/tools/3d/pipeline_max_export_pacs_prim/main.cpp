@@ -20,9 +20,11 @@
 //     with the 12 custom params above in that MAXScript declaration order (param id == index,
 //     no explicit `id:` in nel_pacs_box.ms/nel_pacs_cylinder.ms) — corpus-confirmed byte-exact
 //     against ~/pipeline_export/*/pacs_prim references (2026-07-08 session).
-//   - reads the delegate's own dimension params via the old ParamBlock (Box: index 0=length,
-//     1=width, 2=height; Cylinder: index 0=radius, 1=height — same index scheme already
-//     established by pipeline_max_export_ig's buildParametricMesh).
+//   - reads the delegate's own dimension params (Box: index 0=length, 1=width, 2=height;
+//     Cylinder: index 0=radius, 1=height — the parameter ids of istdplug.h, same index scheme
+//     already established by pipeline_max_export_ig's buildParametricMesh) from the delegate's
+//     parameter block at the time of the node matrix, tick 0; the files this tool reads, saved
+//     by program versions before 20, store them in the old ParamBlock.
 //   - Position = the node's world transform (GetNodeTM) translation; Orientation = getZRot of
 //     the world I-axis for boxes (the signed angle to global X, ignoring Z), always 0 for
 //     cylinders (2D-oriented primitives only rotate about Z, and a cylinder's cross-section is

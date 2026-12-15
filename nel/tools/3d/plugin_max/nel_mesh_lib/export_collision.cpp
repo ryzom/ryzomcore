@@ -501,6 +501,42 @@ float	CExportNel::getZRot (const NLMISC::CVector &i)
 }
 
 // ***************************************************************************
+// A size of the box or the cylinder a PACS primitive extends, at the time given. The PACS primitives are plugins of the
+// program's script that extend its box and its cylinder (scripts/startup/nel_pacs_box.ms, nel_pacs_cylinder.ms): the
+// object of the node holds the box or the cylinder as a sub-animatable, which keeps its sizes in its parameter block,
+// by the parameter ids of istdplug.h. False when there is no such box or cylinder, or no such parameter
+static bool getPacsPrimitiveSize(Object &primitive, bool box, int paramId, TimeValue time, float &value)
+{
+	// The box or the cylinder the primitive extends
+	const Class_ID extendedClassId = box ? Class_ID(BOXOBJ_CLASS_ID, 0) : Class_ID(CYLINDER_CLASS_ID, 0);
+	Animatable *extended = NULL;
+	for (int i = 0; i < primitive.NumSubs(); ++i)
+	{
+		Animatable *sub = primitive.SubAnim(i);
+		if (sub && (sub->SuperClassID() == GEOMOBJECT_CLASS_ID) && (sub->ClassID() == extendedClassId))
+		{
+			extended = sub;
+			break;
+		}
+	}
+	if (!extended)
+		return false;
+
+	Interval valid = FOREVER;
+#if MAX_VERSION_MAJOR >= 20
+	// Since version 20 of the program, the box and the cylinder keep their sizes in a parameter block 2
+	IParamBlock2 *params = extended->GetParamBlockByID(box ? BOXOBJ_PARAMBLOCK_ID : CYLINDER_PARAMBLOCK_ID);
+	return params && params->GetValue((ParamID)paramId, time, value, valid);
+#else
+	// Before, in a parameter block of the first kind, which the object gives as an array
+	BaseObject *object = static_cast<BaseObject *>(extended);
+	IParamArray *params = object->GetParamBlock();
+	const int index = object->GetParamBlockIndex(paramId);
+	return params && (index >= 0) && params->GetValue(index, time, value, valid);
+#endif
+}
+
+// ***************************************************************************
 bool	CExportNel::buildPrimitiveBlock (TimeValue time, std::vector<INode*> objects, NLPACS::CPrimitiveBlock &primitiveBlock)
 {
 	// Reserve some memory
@@ -516,9 +552,6 @@ bool	CExportNel::buildPrimitiveBlock (TimeValue time, std::vector<INode*> object
 	{
 		// Get a ref on the node
 		INode *node = objects[o];
-
-		// Select the node
-		_Ip->SelectNode (node);
 
 		// Get a pointer on the object's node
 		//Object *obj = node->EvalWorldState(time).obj;
@@ -547,49 +580,56 @@ bool	CExportNel::buildPrimitiveBlock (TimeValue time, std::vector<INode*> object
 				uint userdata2;
 				uint userdata3;
 				float absorbtion;
-				bool error = 
-					(!CExportNel::getValueByNameUsingParamBlock2(*node, "Reaction", (ParamType2)TYPE_INT, &reaction, 0)) ||
-					(!CExportNel::getValueByNameUsingParamBlock2(*node, "Obstacle", (ParamType2)TYPE_BOOL, &obstacle, 0)) ||
-					(!CExportNel::getValueByNameUsingParamBlock2(*node, "EnterTrigger", (ParamType2)TYPE_BOOL, &enterTrigger, 0)) ||
-					(!CExportNel::getValueByNameUsingParamBlock2(*node, "ExitTrigger", (ParamType2)TYPE_BOOL, &exitTrigger, 0)) ||
-					(!CExportNel::getValueByNameUsingParamBlock2(*node, "OverlapTrigger", (ParamType2)TYPE_BOOL, &overlap, 0)) ||
-					(!CExportNel::getValueByNameUsingParamBlock2(*node, "CollisionMask", (ParamType2)TYPE_INT, &collision, 0)) ||
-					(!CExportNel::getValueByNameUsingParamBlock2(*node, "OcclusionMask", (ParamType2)TYPE_INT, &occlusion, 0)) ||
-					(!CExportNel::getValueByNameUsingParamBlock2(*node, "UserData0", (ParamType2)TYPE_INT, &userdata0, 0)) ||
-					(!CExportNel::getValueByNameUsingParamBlock2(*node, "UserData1", (ParamType2)TYPE_INT, &userdata1, 0)) ||
-					(!CExportNel::getValueByNameUsingParamBlock2(*node, "UserData2", (ParamType2)TYPE_INT, &userdata2, 0)) ||
-					(!CExportNel::getValueByNameUsingParamBlock2(*node, "UserData3", (ParamType2)TYPE_INT, &userdata3, 0)) ||
-					(!CExportNel::getValueByNameUsingParamBlock2(*node, "Absorbtion", (ParamType2)TYPE_FLOAT, &absorbtion, 0));
+				// clang-format off
+				bool error =
+					(!CExportNel::getValueByNameUsingParamBlock2(*node, "Reaction", (ParamType2)TYPE_INT, &reaction, time)) ||
+					(!CExportNel::getValueByNameUsingParamBlock2(*node, "Obstacle", (ParamType2)TYPE_BOOL, &obstacle, time)) ||
+					(!CExportNel::getValueByNameUsingParamBlock2(*node, "EnterTrigger", (ParamType2)TYPE_BOOL, &enterTrigger, time)) ||
+					(!CExportNel::getValueByNameUsingParamBlock2(*node, "ExitTrigger", (ParamType2)TYPE_BOOL, &exitTrigger, time)) ||
+					(!CExportNel::getValueByNameUsingParamBlock2(*node, "OverlapTrigger", (ParamType2)TYPE_BOOL, &overlap, time)) ||
+					(!CExportNel::getValueByNameUsingParamBlock2(*node, "CollisionMask", (ParamType2)TYPE_INT, &collision, time)) ||
+					(!CExportNel::getValueByNameUsingParamBlock2(*node, "OcclusionMask", (ParamType2)TYPE_INT, &occlusion, time)) ||
+					(!CExportNel::getValueByNameUsingParamBlock2(*node, "UserData0", (ParamType2)TYPE_INT, &userdata0, time)) ||
+					(!CExportNel::getValueByNameUsingParamBlock2(*node, "UserData1", (ParamType2)TYPE_INT, &userdata1, time)) ||
+					(!CExportNel::getValueByNameUsingParamBlock2(*node, "UserData2", (ParamType2)TYPE_INT, &userdata2, time)) ||
+					(!CExportNel::getValueByNameUsingParamBlock2(*node, "UserData3", (ParamType2)TYPE_INT, &userdata3, time)) ||
+					(!CExportNel::getValueByNameUsingParamBlock2(*node, "Absorbtion", (ParamType2)TYPE_FLOAT, &absorbtion, time));
+				// clang-format on
 
 				// Get the node matrix
 				CMatrix mt;
 				convertMatrix (mt, node->GetNodeTM (time));
 
-				// Retrieve specific parameters
-				float height;
-				float length[2];
-				float orientation;
+				// Retrieve specific parameters, the sizes at the time of the node matrix
+				float height = 0.f;
+				float length[2] = { 0.f, 0.f };
+				float orientation = 0.f;
+				bool sizeError;
 				if ( (clid.PartA() == NEL_PACS_BOX_CLASS_ID_A) && (clid.PartB() == NEL_PACS_BOX_CLASS_ID_B) )
 				{
 					// For boxes
-					nlverify (scriptEvaluate ("$.box.height", &height, scriptFloat));
-					nlverify (scriptEvaluate ("$.box.width", &length[0], scriptFloat));
-					nlverify (scriptEvaluate ("$.box.length", &length[1], scriptFloat));
-					
+					sizeError = !getPacsPrimitiveSize(*obj, true, BOXOBJ_HEIGHT, time, height)
+					    || !getPacsPrimitiveSize(*obj, true, BOXOBJ_WIDTH, time, length[0])
+					    || !getPacsPrimitiveSize(*obj, true, BOXOBJ_LENGTH, time, length[1]);
+
 					// Get the orientation
 					orientation = getZRot (mt.getI());
 				}
 				else
 				{
 					// For cylinders
-					nlverify (scriptEvaluate ("$.cylinder.height", &height, scriptFloat));
-					nlverify (scriptEvaluate ("$.cylinder.radius", &length[0], scriptFloat));
-					length[1] = 0;
-					orientation = 0;
+					sizeError = !getPacsPrimitiveSize(*obj, false, CYLINDER_HEIGHT, time, height)
+					    || !getPacsPrimitiveSize(*obj, false, CYLINDER_RADIUS, time, length[0]);
 				}
 
+				// The size can't be read
+				if (sizeError)
+				{
+					nlwarning("The size of the PACS primitive \"%s\" can't be read from the box or the cylinder it extends", getName(*node).c_str());
+					ok = false;
+				}
 				// No error?
-				if (!error)
+				else if (!error)
 				{
 					// Fill the structure
 					CPrimitiveDesc &desc = primitiveBlock.Primitives[o];
@@ -631,11 +671,7 @@ bool	CExportNel::buildPrimitiveBlock (TimeValue time, std::vector<INode*> object
 	}
 
 	// Failed
-	if (ok)
-	{
-		_Ip->ForceCompleteRedraw ();
-	}
-	else
+	if (!ok)
 	{
 		primitiveBlock.Primitives.clear ();
 	}
