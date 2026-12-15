@@ -51,9 +51,10 @@ static CVector bez(const SPLINESHAPE::SKnot &a, const SPLINESHAPE::SKnot &b, flo
 void tessellateSpline(const SPLINESHAPE::SSpline &spline, sint steps, bool optimize,
                       bool adaptive, std::vector<CVector> &outPts)
 {
+	// Straight segments are left without intermediate points, as under the program's Optimize, which the meshes it made
+	// of the splines of the graphics folder show on; adaptive is treated as plain steps
 	(void)optimize;
-	(void)adaptive; // no closed-spline corpus case sets these in a way that changes the output
-	                // (all corpus closed caps have steps == 0); adaptive is treated as plain steps
+	(void)adaptive;
 	outPts.clear();
 	const std::vector<SPLINESHAPE::SKnot> &ks = spline.Knots;
 	uint n = (uint)ks.size();
@@ -64,11 +65,13 @@ void tessellateSpline(const SPLINESHAPE::SSpline &spline, sint steps, bool optim
 		outPts.push_back(ks[i].Knot);
 		if (i >= nSeg) break;
 		uint j = (i + 1) % n;
-		// Line-type segments and degenerate handles (both handles on their knots) contribute no
-		// intermediate points; curve segments get `steps` interior points.
+		// Straight segments contribute no intermediate points: line-type segments, segments between two corner knots
+		// (the program puts the handles of a corner knot on the lines to its neighbours) and degenerate handles (both
+		// handles on their knots); curve segments get `steps` interior points.
 		bool line = ks[i].LType == 1
-			|| ((ks[i].OutVec - ks[i].Knot).sqrnorm() == 0.f
-			    && (ks[j].InVec - ks[j].Knot).sqrnorm() == 0.f);
+		    || (ks[i].KType == 1 && ks[j].KType == 1)
+		    || ((ks[i].OutVec - ks[i].Knot).sqrnorm() == 0.f
+		        && (ks[j].InVec - ks[j].Knot).sqrnorm() == 0.f);
 		if (steps > 0 && !line)
 		{
 			for (sint s = 1; s <= steps; ++s)

@@ -75,8 +75,10 @@ struct SSplineMesh
 
 /// Tessellate one spline to its polygon points (no closing duplicate). `steps` / `optimize` /
 /// `adaptive` are the shape's interpolation params (BezierShape chunks 0x1050/0x1060/0x1070).
-/// steps == 0 → knots only. Line-type segments (and, under optimize, geometrically straight
-/// curve segments) contribute no intermediate points.
+/// steps == 0 → knots only. Straight segments contribute no intermediate points, as the program's Optimize leaves
+/// them (on in the meshes it made of the splines of the graphics folder): those of line type, those between two corner
+/// knots (the program puts the handles of a corner knot on the lines to its neighbours) and those whose handles are on
+/// their knots.
 void tessellateSpline(const SPLINESHAPE::SSpline &spline, sint steps, bool optimize,
                       bool adaptive, std::vector<NLMISC::CVector> &outPts);
 

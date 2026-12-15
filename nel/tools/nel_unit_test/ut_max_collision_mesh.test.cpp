@@ -163,7 +163,24 @@ TEST(CUTMaxCollisionMesh, ACurveInsideAnotherIsSaid)
 	EXPECT_EQ(72u, s.RecordedVerts);
 	EXPECT_EQ(72u, s.RecordedFaces);
 	EXPECT_EQ(1u, s.Mesh.NestedCurves);
+	EXPECT_EQ(s.RecordedVerts, s.Mesh.Verts.size());
 	EXPECT_NE(s.RecordedFaces, s.Mesh.Faces.size());
+}
+
+// A curve segment between two corner knots is straight and has no steps: the spline of 39 corner knots (nine segments
+// of curve type, the shape's steps 6) and two open curves of two knots each is converted to the 43 vertices and 37
+// faces the program's Edit Mesh over it recorded (the collision node ma_com_col_ext of the matis shop)
+TEST(CUTMaxCollisionMesh, ASegmentBetweenTwoCornerKnotsHasNoSteps)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	SSplineUnderEditMesh s;
+	std::string why;
+	ASSERT_TRUE(splineUnderEditMesh("stuff/matis/decors/constructions/module-commerce/ma_module_commerce04.max", "ma_com_col_ext", s, why)) << why;
+	EXPECT_EQ(43u, s.RecordedVerts);
+	EXPECT_EQ(37u, s.RecordedFaces);
+	EXPECT_EQ(s.RecordedVerts, s.Mesh.Verts.size());
+	EXPECT_EQ(s.RecordedFaces, s.Mesh.Faces.size());
 }
 
 #ifdef PMB_CMB_EXPORTER
