@@ -113,6 +113,8 @@ public:
 	/// The Lightmaps switch, the line of the preview's state, the layers of the shown model (their
 	/// switches and, for the file's, their colours) and the layer rule.
 	QCheckBox *lightmapsCheck() const { return m_Lightmaps; }
+	/// The settings of the calculation beside the switch: as the project builds them, or fast (SLighting::LightmapSettings).
+	QComboBox *lightmapSettingsCombo() const { return m_LightmapSettings; }
 	QLabel *lightmapStatus() const { return m_LightmapStatus; }
 	/// The list of the receivers whose calculation failed, each with its reason, which "Show them" of the status opens.
 	QPlainTextEdit *lightmapFailures() const { return m_LightmapFailures; }
@@ -177,6 +179,7 @@ private:
 	QLabel *m_FileMessage = nullptr;
 	QLabel *m_Summary = nullptr;
 	QCheckBox *m_Lightmaps = nullptr;
+	QComboBox *m_LightmapSettings = nullptr;
 	QLabel *m_LightmapStatus = nullptr;
 	QPlainTextEdit *m_LightmapFailures = nullptr;
 	QWidget *m_Layers = nullptr;

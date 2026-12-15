@@ -632,6 +632,10 @@ TEST(CUTMtledDocExport, theShapeOptionsAreReadFromProcessPy)
 	ASSERT_EQ(1, o.Notes.size());
 	EXPECT_NE(-1, o.Notes[0].indexOf("Line 10")) << o.Notes[0].toStdString();
 	EXPECT_NE(-1, o.Notes[0].indexOf("SomeName")) << o.Notes[0].toStdString();
+	// and why the options are not all the project's, with the remedy (the lightmap preview says it)
+	ASSERT_EQ(1, o.Problems.size());
+	EXPECT_NE(-1, o.Problems[0].indexOf("Line 10")) << o.Problems[0].toStdString();
+	EXPECT_NE(-1, o.Problems[0].indexOf("give it as a plain value")) << o.Problems[0].toStdString();
 	const QStringList a = lightmapperArguments(o);
 	EXPECT_EQ("--lumel-size 0.5 --oversampling 4 --no-shadow --lightmap-log", a.join(' ').toStdString());
 	EXPECT_TRUE(lightmapperArguments(SShapeOptions()).isEmpty()) << "the tool's defaults are not given";
@@ -654,12 +658,16 @@ TEST(CUTMtledDocExport, theShapeOptionsComeFromTheProjectThatExportsTheFolder)
 	SShapeOptions o = shapeOptionsFor(graphics + "/stuff/lake/decors/hut.max", root, graphics);
 	EXPECT_EQ("continents/lake", o.Project.toStdString());
 	EXPECT_EQ(8, o.Oversampling);
-	// a folder no project exports: the tool's own options, said
+	EXPECT_TRUE(o.Problems.isEmpty()) << o.Problems.join("\n").toStdString();
+	// a folder no project exports: the tool's own options, said, and why with the remedy
 	o = shapeOptionsFor(graphics + "/stuff/other/hut.max", root, graphics);
 	EXPECT_TRUE(o.Project.isEmpty());
 	EXPECT_EQ(1, o.Oversampling);
 	ASSERT_EQ(1, o.Notes.size());
 	EXPECT_NE(-1, o.Notes[0].indexOf("No project of the build workspace"));
+	ASSERT_EQ(1, o.Problems.size());
+	EXPECT_NE(-1, o.Problems[0].indexOf("No project of the build workspace exports the folder 'stuff/other'")) << o.Problems[0].toStdString();
+	EXPECT_NE(-1, o.Problems[0].indexOf("add it to the ShapeSourceDirectories")) << o.Problems[0].toStdString();
 }
 
 // ---------------------------------------------------------------------------------------------

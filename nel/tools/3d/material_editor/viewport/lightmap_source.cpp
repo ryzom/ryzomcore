@@ -32,7 +32,10 @@
 
 #include "doc/backend.h"
 #include "doc/document.h"
+#include "doc/scene_export.h"
 #include "doc/session.h"
+
+#include <nel/misc/string_common.h>
 
 SLightmapSource createLightmapSceneSource(IEditorDocument *document)
 {
@@ -57,5 +60,31 @@ SLightmapSource createLightmapSceneSource(IEditorDocument *document)
 		if (session)
 			session->sharedBuildReleased();
 	};
+	return result;
+}
+
+SLightmapProjectSettings lightmapProjectSettings(IEditorDocument *document)
+{
+	SLightmapProjectSettings result;
+	CDocumentBindingDocument *bound = dynamic_cast<CDocumentBindingDocument *>(document);
+	const NLMTLDOC::CDocument *model = bound ? bound->document() : nullptr;
+	const NLMTLDOC::CSession *session = model ? model->session() : nullptr;
+	if (!model || !session || !session->initialised())
+	{
+		result.Problems << QString("The scene is in no project, whose build workspace would give its settings: open it from its project.");
+		return result;
+	}
+	// what the build gives shape_lightmapper (NLMTLDOC::lightmapperArguments), as it reads its arguments
+	const NLMTLDOC::SShapeOptions options = NLMTLDOC::shapeOptionsFor(model->path(), session->root(), session->graphics());
+	result.Project = options.Project;
+	result.File = options.File;
+	result.OtherProjects = options.OtherProjects;
+	result.Problems = options.Problems;
+	result.Known = !options.Project.isEmpty() && options.Problems.isEmpty();
+	result.ExportLighting = options.ExportLighting;
+	result.Options.bShadow = options.Shadow;
+	NLMISC::fromString(options.LumelSize.toStdString(), result.Options.rLumelSize);
+	result.Options.nOverSampling = options.Oversampling;
+	result.Options.nExportLighting = options.LightingLimit;
 	return result;
 }

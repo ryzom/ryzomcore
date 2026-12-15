@@ -342,6 +342,14 @@ SLighting CEditorSettings::lighting() const
 	lighting.Ambient = colourValue(m_Store, "lighting/ambient", lighting.Ambient, m_Problems);
 	lighting.LightsPerModel = countValue(m_Store, "lighting/lightsPerModel", lighting.LightsPerModel, 1, SLighting::MostLightsPerModel, m_Problems);
 	lighting.Lightmaps = switchValue(m_Store, "lighting/lightmaps", lighting.Lightmaps, m_Problems);
+	if (m_Store->contains("lighting/lightmapSettings"))
+	{
+		const QString settings = m_Store->value("lighting/lightmapSettings").toString();
+		if (!lightmapSettingsFromName(settings.toStdString(), lighting.LightmapSettings))
+			m_Problems << QString("Settings: 'lighting/lightmapSettings' in '%1' is '%2', not one of project, fast; the lightmaps are calculated as the "
+			                      "project builds them until one is chosen")
+			                  .arg(m_Store->fileName(), settings);
+	}
 	for (SLight &light : lighting.Lights)
 	{
 		if (!light.builtin())
@@ -372,6 +380,7 @@ void CEditorSettings::setLighting(const SLighting &lighting)
 	m_Store->setValue("lighting/ambient", colourText(lighting.Ambient));
 	m_Store->setValue("lighting/lightsPerModel", (int)lighting.LightsPerModel);
 	m_Store->setValue("lighting/lightmaps", lighting.Lightmaps);
+	m_Store->setValue("lighting/lightmapSettings", QString::fromLatin1(lightmapSettingsName(lighting.LightmapSettings)));
 	for (const SLight &light : lighting.Lights)
 	{
 		if (!light.builtin())

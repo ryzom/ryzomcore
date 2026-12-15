@@ -320,7 +320,31 @@ void SLighting::setFileLights(const std::vector<SLight> &lights)
 
 bool SLighting::operator==(const SLighting &other) const
 {
-	return Lights == other.Lights && sameRgb(Ambient, other.Ambient) && LightsPerModel == other.LightsPerModel && Lightmaps == other.Lightmaps;
+	return Lights == other.Lights && sameRgb(Ambient, other.Ambient) && LightsPerModel == other.LightsPerModel && Lightmaps == other.Lightmaps
+	    && LightmapSettings == other.LightmapSettings;
+}
+
+const char *lightmapSettingsName(TLightmapSettings settings)
+{
+	return settings == LightmapSettingsFast ? "fast" : "project";
+}
+
+bool lightmapSettingsFromName(const std::string &name, TLightmapSettings &settings)
+{
+	for (int i = 0; i < LightmapSettingsCount; ++i)
+	{
+		if (name == lightmapSettingsName((TLightmapSettings)i))
+		{
+			settings = (TLightmapSettings)i;
+			return true;
+		}
+	}
+	return false;
+}
+
+const char *lightmapSettingsLabel(TLightmapSettings settings)
+{
+	return settings == LightmapSettingsFast ? "Fast" : "As the project builds them";
 }
 
 std::vector<SLight> builtinLights()
@@ -558,8 +582,10 @@ void resetLighting(SLighting &lighting)
 		}
 	}
 	const bool lightmaps = lighting.Lightmaps;
+	const TLightmapSettings settings = lighting.LightmapSettings;
 	lighting = SLighting();
 	lighting.Lightmaps = lightmaps;
+	lighting.LightmapSettings = settings;
 	lighting.Lights.insert(lighting.Lights.end(), files.begin(), files.end());
 }
 

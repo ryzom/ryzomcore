@@ -83,6 +83,8 @@ public:
 	void setLightsPerModel(uint count);
 	/// The Lightmaps switch (SLighting::Lightmaps; the settings keep it).
 	void setLightmaps(bool enabled);
+	/// The settings of its calculation (SLighting::LightmapSettings; the settings keep them).
+	void setLightmapSettings(TLightmapSettings settings);
 	void applyPreset(TLightingPreset preset);
 	/// Reset Lighting.
 	void reset();

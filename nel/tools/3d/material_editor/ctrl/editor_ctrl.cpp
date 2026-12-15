@@ -244,6 +244,8 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 			data.set("receivers_done", (uint32)status.Done).set("receivers_total", (uint32)status.Total).set("lit", (uint32)status.Lit);
 			if (status.DoneSeconds >= 0.0)
 				data.set("seconds", status.DoneSeconds);
+			// the settings it was made with: those asked, and whether the options were the project's
+			data.set("settings", lightmapSettingsName(status.Settings.Asked)).set("from_project", status.Settings.FromProject);
 			if (!status.Reason.isEmpty())
 				data.set("reason", windowJson(*this, status.Reason));
 		}

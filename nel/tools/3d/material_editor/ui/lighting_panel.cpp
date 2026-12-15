@@ -82,6 +82,15 @@ const char *s_ColourNames[3] = { "Diffuse", "Ambient", "Specular" };
 const char *s_LightmapsTip = "On: LightMap materials show their lightmaps, calculated in the background from the lightmap lights of the file "
                              "and the Scene lights that are on; lightmapped surfaces take only the camera light besides, as in the game. Off: "
                              "LightMap materials are drawn as Normal materials lit by every light that is on.";
+/// What each setting of the lightmaps shows and costs, in the order of TLightmapSettings
+const char *s_LightmapSettingsTips[LightmapSettingsCount] = {
+	"As the project builds them: the lightmap settings the build gives the project that exports this file (shadows, lumel size, oversampling, "
+	"lighting limit from its process.py), so that the view shows the lightmaps the export writes. Oversampling (8 calculates each lumel 64 "
+	"times) and the soft shadows of the directional lights (lighting limit 1: 8 rays where a hard shadow takes 1) can make an outdoor scene "
+	"take ten times as long or more; an interior lit by its lamps takes about as long as with Fast.",
+	"Fast: the lightmapper's defaults (shadows, lumels of 0.25 m, no oversampling, lighting limit 0): hard shadows with unsmoothed edges, "
+	"quicker, for a first look at the lighting."
+};
 
 QColor toQColor(const NLMISC::CRGBA &colour)
 {
@@ -254,6 +263,16 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 	m_Lightmaps->setObjectName("lightingLightmaps");
 	m_Lightmaps->setToolTip(s_LightmapsTip);
 	lightmaps->addWidget(m_Lightmaps);
+	// the settings of the calculation: the project's or the fast ones (a view setting, kept for the next start)
+	m_LightmapSettings = new QComboBox();
+	m_LightmapSettings->setObjectName("lightingLightmapSettings");
+	for (int i = 0; i < LightmapSettingsCount; ++i)
+	{
+		m_LightmapSettings->addItem(lightmapSettingsLabel((TLightmapSettings)i), QString::fromLatin1(lightmapSettingsName((TLightmapSettings)i)));
+		m_LightmapSettings->setItemData(i, QString::fromLatin1(s_LightmapSettingsTips[i]), Qt::ToolTipRole);
+	}
+	m_LightmapSettings->setToolTip(QString("The settings the lightmaps are calculated with.\n\n%1\n\n%2").arg(s_LightmapSettingsTips[0], s_LightmapSettingsTips[1]));
+	lightmaps->addWidget(m_LightmapSettings);
 	lightmaps->addStretch(1);
 	layout->addLayout(lightmaps);
 	m_LightmapStatus = new QLabel();
@@ -277,6 +296,10 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 		refreshLightmaps();
 	});
 	connect(m_Lightmaps, &QCheckBox::clicked, this, [this](bool checked) { m_Controller->setLightmaps(checked); });
+	connect(m_LightmapSettings, QOverload<int>::of(&QComboBox::activated), this, [this](int index) {
+		if (index >= 0 && index < LightmapSettingsCount)
+			m_Controller->setLightmapSettings((TLightmapSettings)index);
+	});
 
 	// ambient and the per-model limit
 	QHBoxLayout *globals = new QHBoxLayout();
@@ -791,6 +814,7 @@ void CLightingPanel::refreshLightmaps()
 	const SLighting &lighting = m_Controller->lighting();
 	CLightmapPreview *preview = m_Controller->lightmapPreview();
 	m_Lightmaps->setChecked(lighting.Lightmaps);
+	m_LightmapSettings->setCurrentIndex((int)lighting.LightmapSettings);
 	QString unavailable;
 	const bool available = preview && m_Controller->lightmapsAvailable(&unavailable);
 	// a model with neither a lightmap receiver nor landscape zones to light: the switch is disabled, with what each misses
@@ -800,6 +824,11 @@ void CLightingPanel::refreshLightmaps()
 	if (preview && lighting.Lightmaps && preview->status().State != LightmapUnavailable && preview->status().State != LightmapNoModel)
 		status += " " + preview->layerRule();
 	QString details = preview ? preview->limits() : QString();
+	// the settings of one of several projects that export the folder of the file
+	const SLightmapSettingsUse *settings = preview && lighting.Lightmaps ? &preview->status().Settings : nullptr;
+	if (settings && settings->FromProject && !settings->OtherProjects.isEmpty())
+		details += (details.isEmpty() ? QString() : QString("\n\n"))
+		    + QString("The projects %1 export the folder too: the settings of '%2' are used.").arg(settings->OtherProjects.join(", "), settings->Project);
 	if (preview && !preview->status().Notes.isEmpty())
 	{
 		// the lists are long: the line says there are some, the tooltip has them

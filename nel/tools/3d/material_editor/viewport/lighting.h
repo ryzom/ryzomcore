@@ -213,6 +213,24 @@ enum TLightSetState
 	SetOn
 };
 
+/// The settings the lightmap preview calculates with (SLighting::LightmapSettings).
+enum TLightmapSettings
+{
+	/// As the project builds them: the lightmap options the shape process gives the lightmapper for the workspace project
+	/// that exports the file (ShapeExportOpt* of its process.py), so that the view shows the lightmaps its export writes.
+	LightmapSettingsProject = 0,
+	/// The lightmapper's defaults (shape_lightmapper without options): quicker where the project oversamples or softens
+	/// the shadows of the directional lights.
+	LightmapSettingsFast,
+	LightmapSettingsCount
+};
+
+/// "project", "fast"; false for another name.
+const char *lightmapSettingsName(TLightmapSettings settings);
+bool lightmapSettingsFromName(const std::string &name, TLightmapSettings &settings);
+/// "As the project builds them", "Fast".
+const char *lightmapSettingsLabel(TLightmapSettings settings);
+
 /// The lighting of the view: the built-in lights (View and Scene sets), the lights of the open
 /// model (File set), the global ambient and the engine's per-model limit.
 struct SLighting
@@ -232,6 +250,8 @@ struct SLighting
 	/// The Lightmaps switch: LightMap materials are drawn with lightmaps calculated in the background
 	/// (lightmap_preview.h) instead of their Normal stand-in. Not a light: the presets and Reset keep it.
 	bool Lightmaps = false;
+	/// The settings of that calculation: the project's or the fast ones. Not a light either: the presets and Reset keep it.
+	TLightmapSettings LightmapSettings = LightmapSettingsProject;
 
 	/// The defaults: the built-in lights in their places with the Neutral Studio preset, no lights
 	/// of a file.

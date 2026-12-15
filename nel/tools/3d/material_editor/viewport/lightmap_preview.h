@@ -86,6 +86,28 @@ enum TLightmapState
 /// "failed".
 const char *lightmapStateName(TLightmapState state);
 
+/// The options a calculation of the preview runs with, and where they come from (SLighting::LightmapSettings).
+struct SLightmapSettingsUse
+{
+	/// The setting of the view.
+	TLightmapSettings Asked = LightmapSettingsProject;
+	/// The options are the project's (asked for, and read whole); false: the lightmapper's defaults.
+	bool FromProject = false;
+	NL3D::CMeshLightmapper::COptions Options;
+	/// Asked for the project's: the project, its process.py and the other projects that export the folder, as far as known.
+	QString Project;
+	QString File;
+	QStringList OtherProjects;
+	/// Asked for the project's: the project exports the file without lighting, so its export has no lightmaps (none is
+	/// calculated).
+	bool NoLighting = false;
+	/// Asked for the project's, and they are not known: why, each with its remedy (the calculation runs with the defaults).
+	QStringList Problems;
+};
+
+/// The options in words: "shadows, lumels of 0.25 m, no oversampling, lighting limit 0".
+QString lightmapOptionsText(const NL3D::CMeshLightmapper::COptions &options);
+
 struct SLightmapStatus
 {
 	TLightmapState State = LightmapOff;
@@ -102,6 +124,8 @@ struct SLightmapStatus
 	/// From the start of the calculation: to the first receiver shown, to the last; -1 before.
 	double FirstSeconds = -1.0;
 	double DoneSeconds = -1.0;
+	/// The settings of the calculation, those the results shown are of.
+	SLightmapSettingsUse Settings;
 	/// One line for the panel and the status bar.
 	QString Text;
 	/// What the collection of the scene found wrong with it (ILightmapSceneSource::notes), one line each.
@@ -204,10 +228,19 @@ struct SLightmapReceiverState
 /**
  * The Lightmaps switch of the lighting (SLighting::Lightmaps) is the preview's. On, the shown model's
  * lightmaps are calculated in the background (lightmap_job.h) from the lightmap scene its document
- * gives (lightmap_source.h) with the build options of the standalone lightmapper (shadows on, 0.25 m
- * lumels, no oversampling, normal lighting; a node's lumel size multiplier and compression settings
- * are in the scene), and each receiver shows its lightmapped shape when its result lands
+ * gives (lightmap_source.h), and each receiver shows its lightmapped shape when its result lands
  * (CSceneBinding::setLightmappedShape). Off, the view shows the stand-ins again, exactly as before.
+ *
+ * Settings (SLighting::LightmapSettings): as the project builds them, the options the shape process gives
+ * the lightmapper for the workspace project that exports the file (lightmapProjectSettings: shadows,
+ * lumel size, oversampling, lighting limit), read when the switch goes on, when the setting changes to
+ * them and when the model is loaded again; or fast, the options of the standalone lightmapper without
+ * options (shadows on, 0.25 m lumels, no oversampling, normal lighting). A node's lumel size multiplier
+ * and compression settings are in the scene. Where the project's are asked for and not known (a file in
+ * no project, a process.py that is not read), the fast ones are used and the status says so, with why and
+ * the remedy; where the project exports the file without lighting, nothing is calculated and the status
+ * says so. The results of one set of options are never shown for another: a change of the options
+ * calculates every receiver again (a change of the setting that gives the same options keeps them).
  *
  * Layers: the lightmapper makes a layer per light group and animated light; the view gives each layer
  * a light group of its own and switches and tints it with the scene's group colours, without a
@@ -241,6 +274,7 @@ class CLightmapPreview : public QObject, public ILightmapListener
 
 public:
 	typedef std::function<SLightmapSource(IEditorDocument *document)> TSourceFactory;
+	typedef std::function<SLightmapProjectSettings(IEditorDocument *document)> TSettingsFactory;
 
 	CLightmapPreview(CLightingController *lighting, CSceneBinding *scene, CViewportCore *core, QObject *parent = nullptr);
 	/// Cancels every calculation and waits for their threads.
@@ -256,6 +290,8 @@ public:
 	void setDocument(IEditorDocument *document);
 	/// The sources of the models (createLightmapSceneSource by default; the tests give their own).
 	void setSourceFactory(const TSourceFactory &factory) { m_Factory = factory; }
+	/// The settings the build gives the models (lightmapProjectSettings by default; the tests give their own).
+	void setSettingsFactory(const TSettingsFactory &factory) { m_SettingsFactory = factory; }
 	/// The time the changes settle in before a calculation starts, in milliseconds (250 by default).
 	void setSettleDelay(int msecs) { m_Settle.setInterval(msecs); }
 	/// The threads of a calculation (0: as many as the machine has cores but one).
@@ -383,6 +419,14 @@ private:
 		/// The switches and colours of the file's layers, by layer id, for the run of the editor.
 		std::map<std::string, bool> LayerOff;
 		std::map<std::string, NLMISC::CRGBA> LayerColour;
+		/// The settings the project gives the model as last read, whether they were read for this state (the switch on, the setting
+		/// asking for them, this load of the model), and the setting they were read for.
+		SLightmapProjectSettings Project;
+		bool ProjectRead = false;
+		TLightmapSettings Asked = LightmapSettingsProject;
+		/// The settings the results are of and the next run takes; set once the switch is on.
+		SLightmapSettingsUse Settings;
+		bool SettingsSet = false;
 		SLightmapStatus Status;
 		QElapsedTimer Clock;
 	};
@@ -396,6 +440,10 @@ private:
 	/// Asks the shown model's document whether it gives a lightmap scene, once per load of it.
 	void probe(SDoc &doc);
 	SBake wantedBake(const SDoc &doc) const;
+	/// The settings the lighting asks for the model (the project's read when they are not).
+	SLightmapSettingsUse wantedSettings(SDoc &doc);
+	/// Other options than those of the results: every receiver is calculated again, none of the results is shown.
+	void invalidateSettings(SDoc &doc);
 	/// The editor's Scene light as the lightmapper takes it.
 	NL3D::CLightmapLight editorLight(const SLight &light, uint32 group, bool white) const;
 	void invalidate(SDoc &doc, bool collect);
@@ -421,6 +469,7 @@ private:
 	CSceneBinding *m_Scene;
 	CViewportCore *m_Core;
 	TSourceFactory m_Factory;
+	TSettingsFactory m_SettingsFactory;
 	QPointer<IEditorDocument> m_Shown;
 	std::vector<std::unique_ptr<SDoc>> m_Docs;
 	/// The works of closed models whose runs still end, with what their collection releases.

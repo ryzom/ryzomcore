@@ -910,7 +910,8 @@ bank (`CLightingController::lightmapsAvailable`). Disabled, its tooltip says wha
 ("Lightmaps has nothing to light in this scene. Shapes: ... Landscape: ..."). The status bar and the panel's status
 line show the two together, the shapes' line above the landscape's (`CLightingController::lightmapStatusLines`); a
 scene whose landscape alone is lit shows the landscape's line alone. `view.state` says it as `lighting.lightmaps.available`
-and `unavailable`.
+and `unavailable`. Beside the switch, the panel's Lightmaps settings (`SLighting::LightmapSettings`, a view setting the
+settings keep, `lighting/lightmapSettings`: `project` or `fast`) choose the options of the shapes' lightmaps (below).
 
 - **The calculation.** The shown model's document gives its lightmap scene
   (`NLMTLDOC::ILightmapSceneSource`, `doc/backend.h`): for a `.max` file what
@@ -923,14 +924,31 @@ and `unavailable`.
   `NL3D::CLightmapContext` per open model (`viewport/lightmap_job.h`) prepares the scene once and
   calculates the receivers on the machine's cores but one, those in view started first, then the
   largest ones, each result taken as soon as it is finished (`CLightmapContext::ResultsAsFinished`),
-  with the options of `shape_lightmapper` without options (shadows, 0.25 m lumels, no
-  oversampling, normal lighting; the nodes' lumel size multipliers and compression settings are in
+  with the options of the settings (the nodes' lumel size multipliers and compression settings are in
   the scene). Nothing is written: the results come to the window as queued events, each receiver's
   lightmapped shape built as the standalone lightmapper builds it, stripped of every texture of the
   calculation's scene, its lightmaps made into textures of the view there (`CLightmapTexture`).
   Each receiver shows its lightmaps when its result lands (`CSceneBinding::setLightmappedShape`; the
   stand-in stays, hidden, for when the switch goes off). The panel and the status bar say what runs
-  (reading the scene, preparing it, receivers done of all) and what came of it.
+  (reading the scene, preparing it, receivers done of all) and what came of it, each line with the settings
+  ("Lightmaps (as the project builds them): 4 of 4 receivers lit, in 3.1 s, with the settings of continents/fyros:
+  shadows, lumels of 0.25 m, no oversampling, lighting limit 1.").
+- **The settings.** As the project builds them (`project`, the default): the options the shape process gives the
+  lightmapper for the workspace project whose `ShapeSourceDirectories` hold the file's folder, read from its
+  `process.py` as Export Scene and Lightmaps reads them (`viewport/lightmap_source.h`: `lightmapProjectSettings`,
+  over `NLMTLDOC::shapeOptionsFor`: `ShapeExportOptShadow`, `ShapeExportOptLumelSize`, `ShapeExportOptOversampling`,
+  `ShapeExportOptLightingLimit`, which softens the shadows of the directional lights), so that the view shows the
+  lightmaps the export writes. Fast (`fast`): the options of `shape_lightmapper` without options (shadows, 0.25 m
+  lumels, no oversampling, lighting limit 0). The project's are read when the switch goes on, when the setting
+  changes to them and when the model is loaded again. Where they are asked for and not known (a file in no
+  project of the build workspace, no workspace, a `process.py` that cannot be read or not to its end, an option it
+  gives that the reader does not follow: `SShapeOptions::Problems`), the fast ones are used and the status says so,
+  why and the remedy ("Lightmaps (fast: the project's settings are not known): ..."). A project that exports the
+  file without lighting (`ShapeExportOptExportLighting` false) gives it no lightmaps: nothing is calculated, the
+  stand-ins stay, and the state is `unavailable` with that reason and the remedy (Fast). The lightmaps of one set of
+  options are never shown for another: other options drop every result at once and calculate every receiver
+  again, with the scene as it was collected and prepared; a change of the setting that gives the same options (a
+  project with the tool's defaults) keeps the lightmaps and changes only what the status says.
 - **The landscape zones** (`viewport/zone_light_preview.h`: `CZoneLightPreview`): with the switch on, the zones
   of the shown model are lit as the zone_light process lights them, with `NL3D::CZoneLighter` (the zone
   lighter's library code) in a child process of the editor (`--zone-light <request>`, `runZoneLightChild`:
@@ -1207,7 +1225,8 @@ nearest one and the angle to it, the heading, pitch and roll in degrees, directi
 "ambient", "specular", "azimuth", "elevation", "distance", "attenuation"}`; the ids are `view.key`,
 `view.fill`, `view.camera`, `scene.sun`, `scene.fill`, `scene.back` and `file.<n>`; a light of the file
 keeps the file's place, the camera light takes `attenuation` [begin, end] in metres instead of a place),
-applied in that order, then `lightmaps` (the switch) and `layers` (a list of `{"id": ..., "enabled",
+applied in that order, then `lightmaps` (the switch), `lightmap_settings` (`project` or `fast`, the settings
+of the panel beside the switch) and `layers` (a list of `{"id": ..., "enabled",
 "color"}` of the shown model's lightmap layers as they are, none of which calculates again), and
 `background`. Every argument is checked before anything is applied. The
 answer is `view.state`, whose `lighting` gives the ambient, the lights per model, the matching preset
@@ -1215,13 +1234,17 @@ answer is `view.state`, whose `lighting` gives the ambient, the lights per model
 colours, place, attenuation, light group, lightmap data, where the last frame placed it and the models
 it had in reach and lit (`engine` has the counts of that frame) and `lightmap_use`, what it does with
 Lightmaps on; `lightmaps` names the light the panel marks LM (`view.camera`) and the engine's rule for
-lightmapped surfaces, the switch (`enabled`), the state of the calculation (`off`, `no_model`,
+lightmapped surfaces, the switch (`enabled`), the settings (`settings`), the state of the calculation (`off`, `no_model`,
 `unavailable` with the reason, `waiting`, `collecting`, `preparing`, `calculating` with
-`receivers_done` of `receivers_total`, `done`, `failed` with the reason), the times to the
+`receivers_done` of `receivers_total`, `done`, `failed` with the reason), the options of the calculation
+(`options`, from the first calculation of the shown model: `settings`, `from_project`, `project`, `process_py`,
+`other_projects`, `export_lighting`, `shadows`, `lumel_size`, `oversampling`, `lighting_limit`, and
+`not_from_project`, why the project's were asked for and the fast ones are used, with the remedy), the times to the
 first receiver and to the end, the layer rule and how the Scene lights enter (`scene_lights`), the
 layers (id, name, group, animated light, lights, switch, color, the factor drawn now, receivers) and
 the receivers it did not lightmap with the reason. The event `lightmaps_finished` tells the end of a
-calculation of the shown model (done, failed).
+calculation of the shown model (done, failed), with the settings it was made with (`settings`, `from_project`).
+`app.settings` gives the kept setting as `view.lighting.lightmap_settings`.
 
 The ui input goes through Qt events on the editor's own widgets, as a user's mouse and keyboard: a
 control in a closed rollout, a disabled one (with its tooltip), one behind a modal dialog or one covered

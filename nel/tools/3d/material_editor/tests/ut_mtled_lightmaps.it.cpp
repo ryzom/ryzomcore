@@ -29,6 +29,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
@@ -1256,9 +1257,19 @@ public:
 	}
 };
 
+/// The options of the standalone lightmapper without options (shape_lightmapper's defaults, the fast settings of the preview).
+CMeshLightmapper::COptions toolDefaults()
+{
+	CMeshLightmapper::COptions options;
+	options.bShadow = true;
+	options.rLumelSize = 0.25f;
+	options.nOverSampling = 1;
+	return options;
+}
+
 /// Compares the lightmaps the preview holds with the standalone lightmapper's files for the scene of
-/// the shown model at the tool's settings: through its file (.lmscene) or in memory.
-void compareWithTool(CEditorFixture &f, bool throughFile)
+/// the shown model at the options given (the tool's defaults unless said): through its file (.lmscene) or in memory.
+void compareWithTool(CEditorFixture &f, bool throughFile, const CMeshLightmapper::COptions &options = toolDefaults())
 {
 	CLightmapPreview *preview = previewOf(f);
 	QString reason;
@@ -1280,10 +1291,6 @@ void compareWithTool(CEditorFixture &f, bool throughFile)
 	CLightmapContext context;
 	const std::string project = scene.ProjectName;
 	context.swapScene(scene);
-	CMeshLightmapper::COptions options;
-	options.bShadow = true;
-	options.rLumelSize = 0.25f;
-	options.nOverSampling = 1;
 	context.setOptions(options);
 	ASSERT_TRUE(context.prepare());
 	CToolFiles files;
@@ -1571,6 +1578,146 @@ TEST(CUTMtledLightmaps, sameLightmapsAsTheStandaloneLightmapper)
 		if (file == s_StainedGlass)
 			compareWithTool(f, false);
 	}
+}
+
+/// The settings of the lightmaps. As the project builds them, the default: the lightmapper takes the options the process.py of the
+/// project that exports the folder of the file gives the shape process, here an oversampling of 2 and the soft shadows of the
+/// directional lights (lighting limit 1), and the lightmaps are those of the standalone lightmapper with them. Fast: those of the
+/// lightmapper's defaults. The two differ; a change of the setting calculates every receiver again and shows none of the lightmaps of
+/// the other meanwhile. A project that exports the file without lighting gives it no lightmaps: none is calculated, and the status says
+/// so with the remedy.
+TEST(CUTMtledLightmaps, theProjectSettingsOrTheFastOnes)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(openCorpus(f, s_Atelier, error)) << error.toStdString();
+	// the project of the folder of the file, and its options of the shape process
+	const QString workspaceProject = "integration/lightmaps";
+	f.Project.writeWorkspaceProject(workspaceProject, "ShapeSourceDirectories = [ ]\nShapeSourceDirectories += [ \"stuff/generique/decors/constructions\" ]\n");
+	const QString options = "ProcessToComplete = [ \"shape\" ]\nShapeExportOptShadow = \"true\"\nShapeExportOptLightingLimit = 1\n"
+	                        "ShapeExportOptLumelSize = \"0.25\"\nShapeExportOptOversampling = 2\n";
+	f.Project.writeWorkspaceProcess(workspaceProject, "ShapeExportOptExportLighting = \"true\"\n" + options);
+	CLightmapPreview *preview = previewOf(f);
+	EXPECT_EQ(f.window()->lighting()->lighting().LightmapSettings, LightmapSettingsProject) << "the project's settings are not the default";
+	f.window()->lighting()->setLightmaps(true);
+	ASSERT_TRUE(waitForLightmaps(f)) << preview->status().Text.toStdString();
+	ASSERT_EQ(preview->status().State, LightmapDone) << preview->status().Text.toStdString();
+	const SLightmapSettingsUse project = preview->status().Settings;
+	EXPECT_TRUE(project.FromProject) << preview->status().Text.toStdString();
+	EXPECT_EQ(project.Project.toStdString(), workspaceProject.toStdString());
+	EXPECT_TRUE(project.Problems.isEmpty()) << project.Problems.join("\n").toStdString();
+	EXPECT_TRUE(project.Options.bShadow);
+	EXPECT_EQ(project.Options.rLumelSize, 0.25f);
+	EXPECT_EQ(project.Options.nOverSampling, 2);
+	EXPECT_EQ(project.Options.nExportLighting, 1);
+	EXPECT_TRUE(preview->status().Text.startsWith("Lightmaps (as the project builds them): ")) << preview->status().Text.toStdString();
+	EXPECT_TRUE(preview->status().Text.contains("with the settings of integration/lightmaps: shadows, lumels of 0.25 m, oversampling 2, lighting limit 1."))
+	    << preview->status().Text.toStdString();
+	// the lightmapper got the project's options: the lightmaps are those of the standalone lightmapper with them
+	CMeshLightmapper::COptions projectOptions = toolDefaults();
+	projectOptions.nOverSampling = 2;
+	projectOptions.nExportLighting = 1;
+	compareWithTool(f, true, projectOptions);
+	const std::vector<std::vector<NLMISC::CBitmap>> projectMaps = heldLightmaps(*preview);
+	ASSERT_FALSE(projectMaps.empty());
+
+	// fast: the receivers are calculated again, and the lightmaps of the project's options go at once
+	const uint runs = preview->counters().Runs;
+	f.window()->lighting()->setLightmapSettings(LightmapSettingsFast);
+	ASSERT_TRUE(waitUntil([preview]() { return preview->status().State != LightmapDone; }, 5000)) << preview->status().Text.toStdString();
+	for (const SLightmapReceiverState &receiver : preview->receivers())
+		EXPECT_FALSE(receiver.Shown) << receiver.Node.toStdString() << ": a lightmap of the other settings is shown";
+	ASSERT_TRUE(waitForLightmaps(f)) << preview->status().Text.toStdString();
+	ASSERT_EQ(preview->status().State, LightmapDone) << preview->status().Text.toStdString();
+	EXPECT_GT(preview->counters().Runs, runs);
+	const SLightmapSettingsUse fast = preview->status().Settings;
+	EXPECT_EQ(fast.Asked, LightmapSettingsFast);
+	EXPECT_FALSE(fast.FromProject);
+	EXPECT_TRUE(fast.Problems.isEmpty());
+	EXPECT_EQ(fast.Options.nOverSampling, 1);
+	EXPECT_EQ(fast.Options.nExportLighting, 0);
+	EXPECT_TRUE(preview->status().Text.startsWith("Lightmaps (fast): ")) << preview->status().Text.toStdString();
+	EXPECT_TRUE(preview->status().Text.contains("with the lightmapper's defaults: shadows, lumels of 0.25 m, no oversampling, lighting limit 0."))
+	    << preview->status().Text.toStdString();
+	compareWithTool(f, true);
+	const std::vector<std::vector<NLMISC::CBitmap>> fastMaps = heldLightmaps(*preview);
+	ASSERT_EQ(fastMaps.size(), projectMaps.size());
+	uint differing = 0;
+	for (size_t r = 0; r < fastMaps.size(); ++r)
+		differing += sameLightmaps(fastMaps[r], projectMaps[r]) ? 0 : 1;
+	EXPECT_GT(differing, 0u) << "the project's settings and the fast ones give the same lightmaps";
+	std::cout << differing << " of " << fastMaps.size() << " receivers have other lightmaps with the fast settings" << std::endl;
+
+	// the project's again, whose process.py now exports the file without lighting: no lightmaps, said
+	f.Project.writeWorkspaceProcess(workspaceProject, "ShapeExportOptExportLighting = \"false\"\n" + options);
+	f.window()->lighting()->setLightmapSettings(LightmapSettingsProject);
+	ASSERT_TRUE(waitUntil([preview]() { return preview->status().State == LightmapUnavailable && !preview->runningWorks(); }, 60000))
+	    << preview->status().Text.toStdString();
+	EXPECT_TRUE(preview->status().Text.contains("The project 'integration/lightmaps' exports this file without lighting")) << preview->status().Text.toStdString();
+	EXPECT_TRUE(preview->status().Text.contains("choose Fast")) << preview->status().Text.toStdString();
+	for (const SLightmapReceiverState &receiver : preview->receivers())
+		EXPECT_FALSE(receiver.Shown) << receiver.Node.toStdString();
+	// the switch stays there for it
+	EXPECT_TRUE(preview->available());
+}
+
+/// A file in no project of the build workspace: asked for the project's settings, the lightmaps are calculated with the fast ones, and
+/// the status says so, why and the remedy; Fast then gives the same options, which keep the lightmaps and drop the note. The panel's
+/// setting drives it, and the settings keep it.
+TEST(CUTMtledLightmaps, aFileInNoProjectIsLitWithTheFastSettingsAndSaysWhy)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(openCorpus(f, s_Interior, error)) << error.toStdString();
+	// a build workspace whose one project exports another folder
+	f.Project.writeWorkspaceProject("integration/other", "ShapeSourceDirectories = [ \"stuff/other\" ]\n");
+	f.Project.writeWorkspaceProcess("integration/other", "ShapeExportOptOversampling = 8\n");
+	CLightmapPreview *preview = previewOf(f);
+	f.window()->lighting()->setLightmaps(true);
+	ASSERT_TRUE(waitForLightmaps(f)) << preview->status().Text.toStdString();
+	ASSERT_EQ(preview->status().State, LightmapDone) << preview->status().Text.toStdString();
+	const SLightmapSettingsUse settings = preview->status().Settings;
+	EXPECT_EQ(settings.Asked, LightmapSettingsProject);
+	EXPECT_FALSE(settings.FromProject);
+	EXPECT_EQ(settings.Options.nOverSampling, 1);
+	EXPECT_EQ(settings.Options.nExportLighting, 0);
+	EXPECT_TRUE(settings.Options.bShadow);
+	ASSERT_EQ(settings.Problems.size(), 1) << settings.Problems.join("\n").toStdString();
+	EXPECT_TRUE(settings.Problems[0].contains("No project of the build workspace exports the folder 'stuff/matis/decors/constructions'"))
+	    << settings.Problems[0].toStdString();
+	EXPECT_TRUE(settings.Problems[0].contains("add it to the ShapeSourceDirectories")) << settings.Problems[0].toStdString();
+	const QString text = preview->status().Text;
+	EXPECT_TRUE(text.startsWith("Lightmaps (fast: the project's settings are not known): ")) << text.toStdString();
+	EXPECT_TRUE(text.contains(settings.Problems[0])) << text.toStdString();
+	EXPECT_TRUE(text.contains("Choose Fast")) << text.toStdString();
+	compareWithTool(f, true);
+	// the panel shows the setting, and its choice is the controller's
+	f.window()->showLightingPanel();
+	CLightingPanel *panel = f.window()->lightingPopup()->panel();
+	panel->refresh();
+	QApplication::processEvents();
+	ASSERT_TRUE(panel->lightmapSettingsCombo());
+	EXPECT_EQ(panel->lightmapSettingsCombo()->currentIndex(), (int)LightmapSettingsProject);
+	EXPECT_EQ(panel->lightmapSettingsCombo()->currentText().toStdString(), "As the project builds them");
+	EXPECT_TRUE(panel->lightmapStatus()->text().contains("the project's settings are not known")) << panel->lightmapStatus()->text().toStdString();
+	const uint runs = preview->counters().Runs;
+	emit panel->lightmapSettingsCombo()->activated((int)LightmapSettingsFast);
+	f.settle(400);
+	EXPECT_EQ(f.window()->lighting()->lighting().LightmapSettings, LightmapSettingsFast);
+	EXPECT_EQ(f.settings().lighting().LightmapSettings, LightmapSettingsFast) << "the settings do not keep the choice";
+	// the same options: nothing is calculated again, the lightmaps stay, the note goes
+	EXPECT_EQ(preview->counters().Runs, runs);
+	EXPECT_EQ(preview->status().State, LightmapDone) << preview->status().Text.toStdString();
+	EXPECT_TRUE(preview->status().Text.startsWith("Lightmaps (fast): ")) << preview->status().Text.toStdString();
+	EXPECT_FALSE(preview->status().Text.contains("not known")) << preview->status().Text.toStdString();
+	panel->refresh();
+	QApplication::processEvents();
+	EXPECT_EQ(panel->lightmapSettingsCombo()->currentIndex(), (int)LightmapSettingsFast);
+	f.window()->lightingPopup()->hide();
 }
 
 /// The receivers whose calculation failed, in the window: the Lighting panel's lightmap status lists them with their
@@ -2110,5 +2257,43 @@ TEST(CUTMtledLightmaps, timingOfLargeScenes)
 		std::cout << "TIMING " << file << ": " << s.Total << " receivers, threads " << preview->threadCount() << ", collected after " << collected
 		          << " s, first receiver shown after " << s.FirstSeconds << " s, done after " << s.DoneSeconds << " s (" << s.Text.toStdString() << ")"
 		          << std::endl;
+	}
+}
+
+/// The time of the two settings of the lightmaps on files of projects with soft shadows or oversampling, opened where they are in the
+/// project of the graphics checkout (its build workspace gives their settings; only with NL_MTLED_LIGHTMAP_TIMING set: a run of
+/// minutes): fast from the switch on (the scene read and prepared), then as the project builds them and fast again (the receivers
+/// calculated again, the scene as it was).
+TEST(CUTMtledLightmaps, timingOfTheTwoSettings)
+{
+	if (corpusGraphics().isEmpty() || qEnvironmentVariableIsEmpty("NL_MTLED_LIGHTMAP_TIMING"))
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR and NL_MTLED_LIGHTMAP_TIMING are needed";
+	const char *files[] = { s_StainedGlass, s_MultiGroup, "landscape/ligo/jungle/max/zonematerial-foret-21_village_d.max",
+		"landscape/ligo/lacustre/max/zonematerial-bassin-village_nb_01.max", "landscape/ligo/desert/max/zonematerial-converted-1_mz_city.max" };
+	for (const char *file : files)
+	{
+		CEditorFixture f;
+		QString error;
+		if (!f.start(error, false) || !f.openFile(corpusGraphics() + "/" + file, error))
+		{
+			std::cout << "TIMING " << file << ": not opened: " << error.toStdString() << std::endl;
+			continue;
+		}
+		f.settle();
+		CLightmapPreview *preview = previewOf(f);
+		const TLightmapSettings order[] = { LightmapSettingsFast, LightmapSettingsProject, LightmapSettingsFast };
+		for (size_t i = 0; i < 3; ++i)
+		{
+			int finished = 0;
+			const QMetaObject::Connection counting = QObject::connect(preview, &CLightmapPreview::finished, preview, [&finished](const QString &) { ++finished; });
+			f.window()->lighting()->setLightmapSettings(order[i]);
+			if (i == 0)
+				f.window()->lighting()->setLightmaps(true);
+			waitUntil([preview, &finished]() { return finished > 0 && !preview->runningWorks(); }, 3600000);
+			QObject::disconnect(counting);
+			const SLightmapStatus &s = preview->status();
+			std::cout << "TIMING " << file << " " << lightmapSettingsName(order[i]) << (i == 0 ? " from the switch on" : " again") << ": " << s.Total
+			          << " receivers, threads " << preview->threadCount() << ", done after " << s.DoneSeconds << " s (" << s.Text.toStdString() << ")" << std::endl;
+		}
 	}
 }

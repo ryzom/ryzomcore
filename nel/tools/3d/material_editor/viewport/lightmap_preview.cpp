@@ -29,6 +29,7 @@
 // before the NeL headers, which bring the X11 ones on Linux
 #include <QByteArray>
 #include <QDateTime>
+#include <QDir>
 #include <QFileInfo>
 
 #include "viewport/lightmap_preview.h"
@@ -71,8 +72,8 @@ std::string editorIdOf(const std::string &name)
 
 const char *s_SceneIds[3] = { "scene.sun", "scene.fill", "scene.back" };
 
-/// The build options of the standalone lightmapper (shape_lightmapper without options): shadows on,
-/// 0.25 m lumels, no oversampling, normal lighting.
+/// The fast settings, the build options of the standalone lightmapper (shape_lightmapper without options):
+/// shadows on, 0.25 m lumels, no oversampling, normal lighting.
 NL3D::CMeshLightmapper::COptions toolOptions()
 {
 	NL3D::CMeshLightmapper::COptions options;
@@ -88,7 +89,31 @@ QString statusOf(NL3D::CMeshLightmapper::TStatus status)
 	return QString::fromLatin1(NL3D::CMeshLightmapper::statusName(status));
 }
 
+/// Two sets of options give the same lightmaps.
+bool sameOptions(const NL3D::CMeshLightmapper::COptions &a, const NL3D::CMeshLightmapper::COptions &b)
+{
+	return a.bShadow == b.bShadow && a.rLumelSize == b.rLumelSize && a.nOverSampling == b.nOverSampling && a.nExportLighting == b.nExportLighting
+	    && a.bShowLumel == b.bShowLumel;
+}
+
+/// The settings in a few words, for the status: "as the project builds them", "fast".
+QString settingsLabel(const SLightmapSettingsUse &settings)
+{
+	if (settings.FromProject)
+		return "as the project builds them";
+	return settings.Asked == LightmapSettingsFast ? QString("fast") : QString("fast: the project's settings are not known");
+}
+
 } // namespace
+
+QString lightmapOptionsText(const NL3D::CMeshLightmapper::COptions &options)
+{
+	return QString("%1, lumels of %2 m, %3, lighting limit %4")
+	    .arg(options.bShadow ? "shadows" : "no shadows")
+	    .arg((double)options.rLumelSize, 0, 'g', 4)
+	    .arg(options.nOverSampling > 1 ? QString("oversampling %1").arg(options.nOverSampling) : QString("no oversampling"))
+	    .arg(options.nExportLighting);
+}
 
 const char *lightmapStateName(TLightmapState state)
 {
@@ -160,6 +185,7 @@ CLightmapPreview::CLightmapPreview(CLightingController *lighting, CSceneBinding 
     , m_Scene(scene)
     , m_Core(core)
     , m_Factory(createLightmapSceneSource)
+    , m_SettingsFactory(lightmapProjectSettings)
 {
 	m_Update.setSingleShot(true);
 	m_Update.setInterval(0);
@@ -264,6 +290,8 @@ CLightmapPreview::SDoc &CLightmapPreview::track(IEditorDocument *document)
 			changed->Fingerprints.clear();
 			changed->Unavailable.clear();
 			changed->Probed = false;
+			// (the settings of its project are read again with the new load)
+			changed->ProjectRead = false;
 			invalidate(*changed, true);
 		}
 		schedule();
@@ -429,6 +457,57 @@ CLightmapPreview::SBake CLightmapPreview::wantedBake(const SDoc &doc) const
 	return bake;
 }
 
+SLightmapSettingsUse CLightmapPreview::wantedSettings(SDoc &doc)
+{
+	SLightmapSettingsUse settings;
+	settings.Asked = m_Lighting->lighting().LightmapSettings;
+	settings.Options = toolOptions();
+	if (settings.Asked == LightmapSettingsFast || !doc.Document)
+		return settings;
+	if (!doc.ProjectRead)
+	{
+		doc.Project = m_SettingsFactory ? m_SettingsFactory(doc.Document) : SLightmapProjectSettings();
+		doc.ProjectRead = true;
+	}
+	const SLightmapProjectSettings &project = doc.Project;
+	settings.Project = project.Project;
+	settings.File = project.File;
+	settings.OtherProjects = project.OtherProjects;
+	if (!project.Known)
+	{
+		// the fast ones, said with why
+		settings.Problems = project.Problems;
+		if (settings.Problems.isEmpty())
+			settings.Problems << QString("The settings of the project of this file cannot be read.");
+		return settings;
+	}
+	if (!project.ExportLighting)
+	{
+		settings.NoLighting = true;
+		return settings;
+	}
+	settings.FromProject = true;
+	settings.Options = project.Options;
+	return settings;
+}
+
+void CLightmapPreview::invalidateSettings(SDoc &doc)
+{
+	// the scene and the lights the work holds stay prepared when they are of this state: the options do not change what is prepared
+	const bool workCurrent = !doc.Running && doc.WorkGeneration == doc.Generation;
+	++doc.Generation;
+	if (workCurrent)
+		doc.WorkGeneration = doc.Generation;
+	if (doc.Running)
+		doc.Work->cancel();
+	dropResults(doc);
+	doc.Pending = true;
+	doc.Status = SLightmapStatus();
+	doc.Status.State = LightmapWaiting;
+	if (doc.Document == m_Shown)
+		m_Settle.start();
+}
+
 void CLightmapPreview::invalidate(SDoc &doc, bool collect)
 {
 	++doc.Generation;
@@ -502,6 +581,9 @@ void CLightmapPreview::update()
 			}
 			doc->Pending = false;
 			doc->Status = SLightmapStatus();
+			// the settings of the project are read again when the switch goes on
+			doc->ProjectRead = false;
+			doc->SettingsSet = false;
 		}
 		restoreStandIns();
 		m_Core->setLightGroupColors(std::vector<NLMISC::CRGBA>());
@@ -530,6 +612,42 @@ void CLightmapPreview::update()
 		emit changed();
 		return;
 	}
+	// the settings: the project's are read again when the setting changes to them, and other options than those of the results
+	// calculate every receiver again
+	if (lighting.LightmapSettings != doc.Asked)
+	{
+		doc.Asked = lighting.LightmapSettings;
+		doc.ProjectRead = false;
+	}
+	const SLightmapSettingsUse settings = wantedSettings(doc);
+	if (settings.NoLighting)
+	{
+		// the build of the project gives the file no lightmaps: none is calculated, and what was is not shown
+		if (doc.Running || doc.Pending || !doc.Results.empty())
+		{
+			++doc.Generation;
+			if (doc.Running)
+				doc.Work->cancel();
+			dropResults(doc);
+		}
+		restoreStandIns();
+		doc.Pending = false;
+		doc.Settings = settings;
+		doc.SettingsSet = true;
+		doc.Status = SLightmapStatus();
+		doc.Status.State = LightmapUnavailable;
+		doc.Status.Reason = QString("The project '%1' exports this file without lighting (ShapeExportOptExportLighting of '%2'), so its build gives it no "
+		                            "lightmaps: choose Fast to see the lightmaps the file would have.")
+		                        .arg(settings.Project, QDir::toNativeSeparators(settings.File));
+		updateStatus(doc);
+		m_Status = doc.Status;
+		emit changed();
+		return;
+	}
+	if (doc.SettingsSet && !sameOptions(settings.Options, doc.Settings.Options))
+		invalidateSettings(doc);
+	doc.Settings = settings;
+	doc.SettingsSet = true;
 	const SBake wanted = wantedBake(doc);
 	if (doc.NeedsCollect && !doc.Pending && (doc.Running || !doc.Results.empty() || doc.WorkGeneration == doc.Generation))
 		invalidate(doc, true);
@@ -620,7 +738,13 @@ void CLightmapPreview::startRun(SDoc &doc)
 		run.EditorLights.push_back(candidate);
 	}
 	run.Limit = m_Core->lightmapsPerMaterial();
-	run.Options = toolOptions();
+	// the options of the setting (update() sets them, and calculates again when they change)
+	if (!doc.SettingsSet)
+	{
+		doc.Settings = wantedSettings(doc);
+		doc.SettingsSet = true;
+	}
+	run.Options = doc.Settings.Options;
 	run.Threads = threadCount();
 	run.TestFailReceiver = m_TestFailReceiver;
 	run.TestFailure = m_TestFailure;
@@ -1306,42 +1430,55 @@ void CLightmapPreview::updateStatus(SDoc &doc)
 	}
 	s.Done = (uint32)doc.Results.size();
 	s.Total = (uint32)doc.Receivers.size();
+	s.Settings = doc.Settings;
 	const int percent = (int)(s.Fraction * 100.f + 0.5f);
 	QString others;
 	if (s.Unlit)
 		others += QString(", %1 without lightmaps").arg(s.Unlit);
 	if (s.Failed)
 		others += QString(", %1 failed").arg(s.Failed);
+	// the settings of the calculation, in the line of each of its states
+	const QString lead = QString("Lightmaps (%1)").arg(settingsLabel(doc.Settings));
+	const QString with = doc.Settings.FromProject
+	    ? QString("the settings of %1: %2").arg(doc.Settings.Project, lightmapOptionsText(doc.Settings.Options))
+	    : QString("the lightmapper's defaults: %1").arg(lightmapOptionsText(doc.Settings.Options));
+	bool calculation = true;
 	switch (s.State)
 	{
 	case LightmapOff:
 		s.Text = "Lightmaps off: LightMap materials are drawn as their Normal stand-ins.";
+		calculation = false;
 		break;
 	case LightmapUnavailable:
 		s.Text = QString("Lightmaps: none for this scene. %1").arg(s.Reason);
+		calculation = false;
 		break;
 	case LightmapWaiting:
 		s.Text = "Lightmaps: calculating again when the changes settle.";
 		break;
 	case LightmapCollecting:
-		s.Text = QString("Lightmaps: reading the scene (%1%).").arg(percent);
+		s.Text = QString("%1: reading the scene (%2%).").arg(lead).arg(percent);
 		break;
 	case LightmapPreparing:
-		s.Text = QString("Lightmaps: preparing the scene (%1%).").arg(percent);
+		s.Text = QString("%1: preparing the scene (%2%).").arg(lead).arg(percent);
 		break;
 	case LightmapCalculating:
-		s.Text = QString("Lightmaps: %1 of %2 receivers (%3%).").arg(s.Done).arg(s.Total).arg(percent);
+		s.Text = QString("%1: %2 of %3 receivers (%4%).").arg(lead).arg(s.Done).arg(s.Total).arg(percent);
 		break;
 	case LightmapDone:
-		s.Text = QString("Lightmaps: %1 of %2 receivers lit%3, in %4 s.").arg(s.Lit).arg(s.Total).arg(others).arg(s.DoneSeconds, 0, 'f', 1);
+		s.Text = QString("%1: %2 of %3 receivers lit%4, in %5 s, with %6.").arg(lead).arg(s.Lit).arg(s.Total).arg(others).arg(s.DoneSeconds, 0, 'f', 1).arg(with);
 		break;
 	case LightmapFailed:
 		s.Text = QString("Lightmaps failed: %1").arg(s.Reason);
 		break;
 	default:
 		s.Text = "Lightmaps: no scene is open.";
+		calculation = false;
 		break;
 	}
+	// the project's settings asked for and not known: the fast ones run, said with why and the remedy
+	if (calculation && !doc.Settings.Problems.isEmpty())
+		s.Text += " " + doc.Settings.Problems.join(" ") + " Choose Fast to calculate with these settings without this note.";
 }
 
 QByteArray CLightmapPreview::fingerprint(IEditorDocument *document, quint64 material) const

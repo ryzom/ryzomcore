@@ -124,6 +124,13 @@ struct SShapeOptions
 	QString File;
 	/// What to know: the other projects that export the folder, lines of process.py that were not understood.
 	QStringList Notes;
+	/// The other projects that export the folder, whose options are not taken.
+	QStringList OtherProjects;
+	/// Why the options are not all the project's, each a sentence with its remedy, without what the export makes of it
+	/// (Notes say that): no root folder or no build workspace, no project that exports the folder, a process.py that
+	/// cannot be read or not to its end, an option it gives that the editor does not read. Empty when every option is the
+	/// project's (an option process.py does not set keeps the tool's default).
+	QStringList Problems;
 };
 /// The options for file of the project at root (the workspace '<root>/leveldesign/workspace'). graphics is the
 /// project's graphics folder. Always gives options; Project tells where they come from.

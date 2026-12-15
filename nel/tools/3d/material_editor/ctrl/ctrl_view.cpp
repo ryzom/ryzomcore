@@ -132,6 +132,7 @@ CJsonValue lightmapPreviewJson(CEditorCtrl &ctrl, CJsonValue &lightmaps)
 {
 	CLightmapPreview *preview = ctrl.window()->lighting()->lightmapPreview();
 	lightmaps.set("enabled", ctrl.window()->lighting()->lighting().Lightmaps);
+	lightmaps.set("settings", lightmapSettingsName(ctrl.window()->lighting()->lighting().LightmapSettings));
 	// whether the switch has something to light: a lightmap receiver, or landscape zones with their tile bank
 	QString unavailable;
 	lightmaps.set("available", ctrl.window()->lighting()->lightmapsAvailable(&unavailable));
@@ -158,6 +159,26 @@ CJsonValue lightmapPreviewJson(CEditorCtrl &ctrl, CJsonValue &lightmaps)
 		lightmaps.set("first_receiver_seconds", QString::number(status.FirstSeconds, 'f', 3).toDouble());
 	if (status.DoneSeconds >= 0.0)
 		lightmaps.set("done_seconds", QString::number(status.DoneSeconds, 'f', 3).toDouble());
+	// the options of the calculation, those of the lightmaps shown, and where they come from (none before a calculation of the shown model)
+	if ((status.State != LightmapOff && status.State != LightmapNoModel && status.State != LightmapUnavailable) || status.Settings.NoLighting)
+	{
+		const SLightmapSettingsUse &settings = status.Settings;
+		CJsonValue options = CJsonValue::object();
+		options.set("settings", lightmapSettingsName(settings.Asked));
+		options.set("from_project", settings.FromProject);
+		options.set("project", settings.Project.isEmpty() ? CJsonValue() : toJson(settings.Project));
+		options.set("process_py", settings.File.isEmpty() ? CJsonValue() : windowJson(ctrl, settings.File));
+		if (!settings.OtherProjects.isEmpty())
+			options.set("other_projects", toJson(settings.OtherProjects));
+		options.set("export_lighting", !settings.NoLighting);
+		options.set("shadows", settings.Options.bShadow);
+		options.set("lumel_size", (double)settings.Options.rLumelSize);
+		options.set("oversampling", (sint32)settings.Options.nOverSampling);
+		options.set("lighting_limit", (sint32)settings.Options.nExportLighting);
+		if (!settings.Problems.isEmpty())
+			options.set("not_from_project", windowJson(ctrl, settings.Problems.join(" ")));
+		lightmaps.set("options", options);
+	}
 	const char *modes[] = { "unknown", "separate", "shared", "none" };
 	lightmaps.set("scene_lights", modes[(int)preview->sceneMode()]);
 	lightmaps.set("layer_rule", windowJson(ctrl, preview->layerRule()));
@@ -954,6 +975,11 @@ void methodLighting(CEditorCtrl &ctrl, CCtrlCall &call)
 	}
 	if (!args.get("lightmaps").isNull())
 		next.Lightmaps = args.get("lightmaps").getBool(false);
+	if (!args.get("lightmap_settings").isNull() && !lightmapSettingsFromName(args.get("lightmap_settings").getString(std::string()), next.LightmapSettings))
+	{
+		call.fail("lightmap_settings must be one of project, fast");
+		return;
+	}
 	// the layers of the shown model's lightmaps, as they are now
 	CLightmapPreview *preview = controller->lightmapPreview();
 	const CJsonValue &layerChanges = args.get("layers");
@@ -1326,10 +1352,14 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "view.click", "A left click at a point of the view, as in the window: it selects the material under it for the Material panel.", pointArgs(), 0,
 	    [c](CCtrlCall &call) { methodClick(*c, call); });
 	addMethod(ctrl, "view.lighting",
-	    "Sets the background and the lighting of the view as View > Background Color and the Lighting panel do (the settings keep the built-in lights and the "
-	    "Lightmaps switch; the lights of the file are on whenever a model opens), in this order: reset, preset, ambient, lights_per_model, sets, lights, "
-	    "lightmaps, layers. Everything is checked first: a refused argument applies nothing. Answers with view.state, whose lighting.lightmaps has the light that "
-	    "reaches lightmapped surfaces (the panel's LM marker) and the engine's rule, the switch and whether it has something to light (available: a lightmap receiver, or landscape zones with their tile bank; unavailable says what each misses), the state of the calculation of the shapes' lightmaps (off, no_model, unavailable with "
+	    "Sets the background and the lighting of the view as View > Background Color and the Lighting panel do (the settings keep the built-in lights, the "
+	    "Lightmaps switch and its settings; the lights of the file are on whenever a model opens), in this order: reset, preset, ambient, lights_per_model, sets, "
+	    "lights, lightmaps, lightmap_settings, layers. Everything is checked first: a refused argument applies nothing. Answers with view.state, whose "
+	    "lighting.lightmaps has the light that "
+	    "reaches lightmapped surfaces (the panel's LM marker) and the engine's rule, the switch and whether it has something to light (available: a lightmap receiver, or landscape zones with their tile bank; unavailable says what each misses), "
+	    "the settings (project or fast) and the options of the calculation (options: the setting, whether they are the project's with the project, its "
+	    "process.py and the other projects that export the folder, shadows, lumel_size, oversampling, lighting_limit, export_lighting, and not_from_project: why "
+	    "the project's were asked for and the fast ones are used, with the remedy), the state of the calculation of the shapes' lightmaps (off, no_model, unavailable with "
 	    "the reason, waiting, collecting, preparing, calculating with receivers done and total, done, failed with the reason), the layer rule, the "
 	    "layers (id, name, group, animated light, lights, on or off, color, the factor drawn now) and the receivers shown; every light has its lightmap_use "
 	    "(baked into a layer, baking, dynamic, reaches_lightmaps, not_used, no_room, off). The event lightmaps_finished tells the end of a calculation.",
@@ -1347,6 +1377,10 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	            "attenuation [begin, end] (0 to 1000 m).",
 	            256)
 	        .boolean("lightmaps", "The Lightmaps switch: LightMap materials with their lightmaps, calculated in the background (false: their Normal stand-ins).")
+	        .choice("lightmap_settings", "project|fast",
+	            "The settings of the lightmaps: project, as the project that exports the file builds them (the ShapeExportOpt* options of its process.py: "
+	            "shadows, lumel size, oversampling, lighting limit); fast, the lightmapper's defaults (shadows, lumels of 0.25 m, no oversampling, lighting "
+	            "limit 0). Other options calculate every receiver again.")
 	        .list("layers",
 	            "Switches and colors of the layers of the shown model's lightmaps as they are now: objects with the id of a layer (lighting.lightmaps.layers) "
 	            "and enabled (true or false) and/or color ([r, g, b] 0 to 255); a Scene light's layer is its light (its check and diffuse color). None of them "

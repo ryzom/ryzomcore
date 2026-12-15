@@ -93,9 +93,10 @@ public:
 	SViewportOptions viewportOptions() const;
 	void setViewportOptions(const SViewportOptions &options);
 
-	/// The lighting of the view: the built-in lights (switch, colours, place), the global ambient
-	/// and the per-model limit. The lights of a file are not kept: they are on whenever a model
-	/// opens. A value that cannot be used is a problem (takeProblems) and its default is taken.
+	/// The lighting of the view: the built-in lights (switch, colours, place), the global ambient,
+	/// the per-model limit, the Lightmaps switch and the settings of its calculation. The lights of a
+	/// file are not kept: they are on whenever a model opens. A value that cannot be used is a problem
+	/// (takeProblems) and its default is taken.
 	SLighting lighting() const;
 	void setLighting(const SLighting &lighting);
 

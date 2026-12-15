@@ -115,6 +115,8 @@ public:
 	void writeConfig();
 	/// A project of the build workspace: '<root>/leveldesign/workspace/<project>/directories.py' with the text.
 	void writeWorkspaceProject(const QString &project, const QString &text);
+	/// Its '<root>/leveldesign/workspace/<project>/process.py' with the text.
+	void writeWorkspaceProcess(const QString &project, const QString &text);
 
 private:
 	CScratchDir m_Scratch;

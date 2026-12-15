@@ -233,12 +233,13 @@ void methodSettings(CEditorCtrl &ctrl, CCtrlCall &call)
 	CJsonValue view = CJsonValue::object();
 	view.set("background", colourJson(options.Background));
 	// the lighting the settings keep: the built-in lights, the ambient, the per-model limit, the
-	// Lightmaps switch
+	// Lightmaps switch and the settings of its calculation
 	const SLighting lighting = settings->lighting();
 	CJsonValue kept = CJsonValue::object();
 	kept.set("ambient", colourJson(lighting.Ambient));
 	kept.set("lights_per_model", (uint32)lighting.LightsPerModel);
 	kept.set("lightmaps", lighting.Lightmaps);
+	kept.set("lightmap_settings", lightmapSettingsName(lighting.LightmapSettings));
 	CJsonValue lights = CJsonValue::array();
 	for (const SLight &light : lighting.Lights)
 	{

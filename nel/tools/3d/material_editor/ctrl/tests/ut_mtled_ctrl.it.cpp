@@ -672,7 +672,14 @@ TEST(MtledCtrl, Lighting)
 		EXPECT_TRUE(refused(client, "view.lighting", json("{\"sets\": {\"sky\": true}}")).find("view, scene and file") != std::string::npos);
 		EXPECT_TRUE(refused(client, "view.lighting", json("{\"preset\": \"noon\"}")).find("neutral") != std::string::npos);
 		EXPECT_TRUE(refused(client, "view.lighting", json("{\"lights_per_model\": 7}")).find("1 to 6") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.lighting", json("{\"lightmap_settings\": \"slow\"}")).find("project") != std::string::npos);
 		EXPECT_EQ(ok(client, "view.state").get("lighting").get("lights").toString(), before);
+		// the settings of the lightmaps, as the Lighting panel chooses them, in the state
+		EXPECT_EQ(ok(client, "view.state").get("lighting").get("lightmaps").get("settings").getString(), "project");
+		EXPECT_EQ(ok(client, "view.lighting", json("{\"lightmap_settings\": \"fast\"}")).get("lighting").get("lightmaps").get("settings").getString(), "fast");
+		EXPECT_EQ(ok(client, "view.lighting", json("{\"lightmap_settings\": \"project\"}")).get("lighting").get("lightmaps").get("settings").getString(), "project");
+		// no calculation (the switch is off): no options of one
+		EXPECT_FALSE(ok(client, "view.state").get("lighting").get("lightmaps").has("options"));
 		// null is an argument not given
 		ok(client, "view.lighting", json("{\"preset\": null, \"lights_per_model\": null, \"ambient\": null, \"background\": null, \"lights\": [{\"id\": \"view.key\", \"diffuse\": null}]}"));
 		EXPECT_EQ(ok(client, "view.state").get("lighting").get("lights").toString(), before);
@@ -712,6 +719,59 @@ TEST(MtledCtrl, Lighting)
 		const CJsonValue kept = ok(client, "app.settings").get("view").get("lighting");
 		EXPECT_EQ(kept.get("lights").size(), 6u) << kept.toString();
 		EXPECT_EQ(kept.get("lights_per_model").getInt(0), 4);
+		EXPECT_EQ(kept.get("lightmap_settings").getString(), "project") << kept.toString();
+	});
+}
+
+// The settings of the lightmaps through the endpoint: lightmap_settings of view.lighting; in view.state the options of the calculation
+// and where they come from (the process.py of the project that exports the folder of the file, or the fast ones), and the settings in the
+// event that ends a calculation
+TEST(MtledCtrl, TheLightmapSettingsOfTheProjectOrTheFastOnes)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	CCtrlFixture f;
+	QString error;
+	const std::string file = "stuff/generique/decors/constructions/gen_bt_atelier.max";
+	ASSERT_TRUE(f.Editor.Project.copyCorpusFile(QString::fromStdString(file), error)) << error.toStdString();
+	f.Editor.Project.writeWorkspaceProject("integration/lightmaps", "ShapeSourceDirectories = [ \"stuff/generique/decors/constructions\" ]\n");
+	f.Editor.Project.writeWorkspaceProcess("integration/lightmaps", "ShapeExportOptLightingLimit = 1\nShapeExportOptOversampling = 2\n");
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", CJsonValue::object().set("path", file).set("timeout_ms", 150000), 160000);
+		uint64 from = nextEvent(client);
+		ok(client, "view.lighting", json("{\"lightmaps\": true}"));
+		CJsonValue finished = events(client, std::vector<std::string> { "lightmaps_finished" }, from, 300000);
+		EXPECT_TRUE(hasEvent(finished, "lightmaps_finished", "\"settings\":\"project\"")) << finished.toString();
+		EXPECT_TRUE(hasEvent(finished, "lightmaps_finished", "\"from_project\":true")) << finished.toString();
+		CJsonValue lightmaps = ok(client, "view.state").get("lighting").get("lightmaps");
+		EXPECT_EQ(lightmaps.get("state").getString(), "done") << lightmaps.toString();
+		EXPECT_EQ(lightmaps.get("settings").getString(), "project");
+		CJsonValue options = lightmaps.get("options");
+		EXPECT_EQ(options.get("settings").getString(), "project") << options.toString();
+		EXPECT_TRUE(options.get("from_project").getBool()) << options.toString();
+		EXPECT_EQ(options.get("project").getString(), "integration/lightmaps");
+		EXPECT_TRUE(options.get("export_lighting").getBool());
+		EXPECT_TRUE(options.get("shadows").getBool());
+		EXPECT_EQ(options.get("lumel_size").getNumber(), 0.25);
+		EXPECT_EQ(options.get("oversampling").getInt(0), 2);
+		EXPECT_EQ(options.get("lighting_limit").getInt(-1), 1);
+		EXPECT_FALSE(options.has("not_from_project"));
+		// the fast settings: the receivers calculated again with the lightmapper's defaults
+		from = nextEvent(client);
+		ok(client, "view.lighting", json("{\"lightmap_settings\": \"fast\"}"));
+		finished = events(client, std::vector<std::string> { "lightmaps_finished" }, from, 300000);
+		EXPECT_TRUE(hasEvent(finished, "lightmaps_finished", "\"settings\":\"fast\"")) << finished.toString();
+		EXPECT_TRUE(hasEvent(finished, "lightmaps_finished", "\"from_project\":false")) << finished.toString();
+		lightmaps = ok(client, "view.state").get("lighting").get("lightmaps");
+		EXPECT_EQ(lightmaps.get("state").getString(), "done") << lightmaps.toString();
+		options = lightmaps.get("options");
+		EXPECT_EQ(options.get("settings").getString(), "fast") << options.toString();
+		EXPECT_FALSE(options.get("from_project").getBool());
+		EXPECT_EQ(options.get("oversampling").getInt(0), 1);
+		EXPECT_EQ(options.get("lighting_limit").getInt(-1), 0);
+		EXPECT_TRUE(lightmaps.get("text").getString().find("Lightmaps (fast): ") == 0) << lightmaps.toString();
+		ok(client, "view.lighting", json("{\"lightmaps\": false, \"lightmap_settings\": \"project\"}"));
 	});
 }
 

@@ -333,7 +333,12 @@ void parseShapeOptions(const QByteArray &bytes, const QString &file, SShapeOptio
 	SWorkspaceProcess process;
 	QString error;
 	if (!parseWorkspaceProcess(bytes, process, error))
+	{
 		options.Notes << QString("'%1' is not read to its end (%2): the shape options it sets after that are not known.").arg(native(file), error);
+		options.Problems << QString("'%1' is not read to its end (%2), so the shape options it sets after that are not known: keep the file to what "
+		                            "the editor reads (assignments of strings, numbers and lists).")
+		                        .arg(native(file), error);
+	}
 	// each option and where it goes: a switch, a whole number, a number kept as written
 	const struct
 	{
@@ -374,9 +379,16 @@ void parseShapeOptions(const QByteArray &bytes, const QString &file, SShapeOptio
 				*o.Written = v.Text;
 		}
 		if (!ok)
+		{
+			const QString given = literal ? QString("'%1'").arg(v.Text) : v.Reason;
 			options.Notes << QString("Line %1 of '%2' gives %3 what the editor does not read (%4): the export uses the tools' default for it.")
 			                     .arg(v.Line)
-			                     .arg(native(file), QLatin1String(o.Name), literal ? QString("'%1'").arg(v.Text) : v.Reason);
+			                     .arg(native(file), QLatin1String(o.Name), given);
+			options.Problems << QString("Line %1 of '%2' gives %3 what the editor does not read (%4): give it as a plain value, as %5.")
+			                        .arg(v.Line)
+			                        .arg(native(file), QLatin1String(o.Name), given,
+			                            QLatin1String(o.Switch ? "ShapeExportOptShadow = \"true\"" : (o.Whole ? "ShapeExportOptOversampling = 8" : "ShapeExportOptLumelSize = \"0.25\"")));
+		}
 	}
 }
 
@@ -389,12 +401,15 @@ SShapeOptions shapeOptionsFor(const QString &file, const QString &root, const QS
 	if (root.isEmpty())
 	{
 		options.Notes << QString("The project has no root folder, so no build workspace: %1.").arg(defaults);
+		options.Problems << QString("The project is given by its graphics folder alone, so it has no build workspace: give its root folder too "
+		                            "(--root, the folder with .nel and leveldesign).");
 		return options;
 	}
 	const SWorkspace workspace = readWorkspace(workspaceFolderOfRoot(root));
 	if (!workspace.Exists)
 	{
 		options.Notes << QString("The project has no build workspace ('%1'): %2.").arg(native(workspace.Folder), defaults);
+		options.Problems << QString("The project has no build workspace ('%1'): put the leveldesign checkout of the project there.").arg(native(workspace.Folder));
 		return options;
 	}
 	QStringList projects;
@@ -416,6 +431,9 @@ SShapeOptions shapeOptionsFor(const QString &file, const QString &root, const QS
 	if (!first)
 	{
 		options.Notes << QString("No project of the build workspace exports the folder '%1' (ShapeSourceDirectories): %2.").arg(relative, defaults);
+		options.Problems << QString("No project of the build workspace exports the folder '%1': add it to the ShapeSourceDirectories of the "
+		                            "directories.py of the project that builds it.")
+		                        .arg(relative);
 		return options;
 	}
 	options.Project = first->Name;
@@ -424,12 +442,14 @@ SShapeOptions shapeOptionsFor(const QString &file, const QString &root, const QS
 	if (!process.open(QIODevice::ReadOnly))
 	{
 		options.Notes << QString("The project '%1' exports the folder, but its '%2' cannot be read: %3.").arg(first->Name, native(options.File), defaults);
+		options.Problems << QString("The project '%1' exports the folder, but its '%2' cannot be read: put it there, readable.").arg(first->Name, native(options.File));
 		options.Project.clear();
 		options.File.clear();
 		return options;
 	}
 	// one byte past the reader's bound, which it then refuses with the reason
 	parseShapeOptions(process.read(WorkspaceFileBytes + 1), options.File, options);
+	options.OtherProjects = projects;
 	if (!projects.isEmpty())
 		options.Notes << QString("The projects %1 export the folder too: the options of '%2' are used.").arg(projects.join(", "), first->Name);
 	return options;

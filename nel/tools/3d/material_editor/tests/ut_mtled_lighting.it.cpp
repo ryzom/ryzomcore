@@ -699,6 +699,7 @@ TEST(CUTMtledLighting, settingsRoundTripAndDamage)
 	lighting.find("view.key")->Specular = NLMISC::CRGBA(1, 2, 3);
 	lighting.Ambient = NLMISC::CRGBA(9, 8, 7);
 	lighting.LightsPerModel = 5;
+	lighting.LightmapSettings = LightmapSettingsFast;
 	// a light of a file is not kept
 	lighting.setFileLights(std::vector<SLight>(1));
 	{
@@ -713,6 +714,7 @@ TEST(CUTMtledLighting, settingsRoundTripAndDamage)
 		SLighting read = settings.lighting();
 		EXPECT_TRUE(settings.takeProblems().isEmpty());
 		EXPECT_EQ(read.lightsOf(LightSetFile).size(), 0u);
+		EXPECT_EQ(read.LightmapSettings, LightmapSettingsFast);
 		lighting.setFileLights(std::vector<SLight>());
 		EXPECT_TRUE(read == lighting);
 		// the keys of the former single key light are gone
@@ -730,9 +732,11 @@ TEST(CUTMtledLighting, settingsRoundTripAndDamage)
 	store.setValue("lighting/scene.fill/elevation", 400);
 	store.setValue("lighting/scene.back/distance", -1);
 	store.setValue("lighting/view.fill/specular", "#102030");
+	store.setValue("lighting/lightmapSettings", "slow");
 	CEditorSettings settings(&store);
 	const SLighting read = settings.lighting();
 	const SLighting defaults;
+	EXPECT_EQ(read.LightmapSettings, LightmapSettingsProject);
 	EXPECT_TRUE(read.Ambient == defaults.Ambient);
 	EXPECT_EQ(read.LightsPerModel, defaults.LightsPerModel);
 	EXPECT_EQ(read.find("view.key")->Enabled, defaults.find("view.key")->Enabled);
@@ -743,9 +747,9 @@ TEST(CUTMtledLighting, settingsRoundTripAndDamage)
 	// a usable value next to them is taken
 	EXPECT_TRUE(read.find("view.fill")->Specular == NLMISC::CRGBA(16, 32, 48));
 	const QStringList problems = settings.takeProblems();
-	EXPECT_EQ(problems.size(), 7) << problems.join("\n").toStdString();
+	EXPECT_EQ(problems.size(), 8) << problems.join("\n").toStdString();
 	const char *keys[] = { "lighting/ambient", "lighting/lightsPerModel", "lighting/view.key/enabled", "lighting/view.key/diffuse",
-		"lighting/scene.sun/azimuth", "lighting/scene.fill/elevation", "lighting/scene.back/distance" };
+		"lighting/scene.sun/azimuth", "lighting/scene.fill/elevation", "lighting/scene.back/distance", "lighting/lightmapSettings" };
 	for (const char *key : keys)
 	{
 		bool found = false;

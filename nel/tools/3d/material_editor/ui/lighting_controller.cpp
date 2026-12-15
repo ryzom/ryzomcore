@@ -54,7 +54,7 @@ QString switchKey(const SLight &light)
 bool sameBuiltin(const SLighting &a, const SLighting &b)
 {
 	if (a.LightsPerModel != b.LightsPerModel || a.Ambient.R != b.Ambient.R || a.Ambient.G != b.Ambient.G || a.Ambient.B != b.Ambient.B
-	    || a.Lightmaps != b.Lightmaps)
+	    || a.Lightmaps != b.Lightmaps || a.LightmapSettings != b.LightmapSettings)
 		return false;
 	for (const SLight &light : a.Lights)
 	{
@@ -179,6 +179,13 @@ void CLightingController::setLightmaps(bool enabled)
 {
 	SLighting next = m_Lighting;
 	next.Lightmaps = enabled;
+	commit(next);
+}
+
+void CLightingController::setLightmapSettings(TLightmapSettings settings)
+{
+	SLighting next = m_Lighting;
+	next.LightmapSettings = settings;
 	commit(next);
 }
 
