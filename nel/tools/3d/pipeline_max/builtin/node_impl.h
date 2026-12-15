@@ -134,8 +134,13 @@ public:
 	/// fy_s1_baobab_a.max, the last also as the program itself saved it again). A node on a hidden
 	/// layer stores nothing of it: the layer does (not read by this library).
 	bool isHidden() const;
+	/// Whether the node is frozen: bit 0x00200000 of the flags the parent chunk stores (parentFlags), set on the nodes
+	/// of the test scene the program froze. A frozen node also stores an empty chunk 0x0976, which the zone and
+	/// instance group exports read before: over the 512627 nodes of the 8634 files of the graphics folder the bit and
+	/// the chunk agree on every node (26345 frozen).
+	bool isFrozen() const;
 	/// The flags the parent chunk stores beside the parent (bit 0x00100000: hidden, isHidden;
-	/// bit 0x00200000: frozen, by the same scene; the other bits not established).
+	/// bit 0x00200000: frozen, isFrozen; the other bits not established).
 	inline uint32 parentFlags() const { return m_ParentFlags; }
 	/// Rendering-control flags (chunk 0x099c, first dword; e.g. bit 0x200 = cast shadows).
 	bool renderFlags(uint32 &flags) const;

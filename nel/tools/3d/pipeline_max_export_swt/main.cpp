@@ -118,7 +118,7 @@ int pmbExportSwtForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 		bool firstOfCategory = false;
 		if (node->objectCategory(category) && category >= 0x10 && category <= 0x50)
 			firstOfCategory = categoriesSeen.insert(category).second;
-		const bool frozen = (node->parentFlags() & 0x00200000) != 0;
+		const bool frozen = node->isFrozen();
 		std::string flag;
 		if (!getNodeScriptAppDataString(node, NEL3D_APPDATA_EXPORT_SWT, flag)) continue;
 		if (atoi(flag.c_str()) == 0) continue; // BST_UNCHECKED

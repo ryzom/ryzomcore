@@ -2194,6 +2194,36 @@ TEST(PipelineMaxWriteCorpus, ANodeIsHiddenAsTheProgramReportsIt)
 	}
 }
 
+// Whether a node is frozen (CNodeImpl::isFrozen, the frozen bit of the flags its parent chunk stores): the script of the test
+// scene froze the patches 2_AA and 3_AA (the second under an XForm) and no other node. The empty chunk 0x0976, which the zone
+// and instance group exports read before, is on the same nodes.
+TEST(PipelineMaxWriteSample, ANodeIsFrozenAsTheTestSceneFrozeIt)
+{
+	CMaxDocument doc;
+	std::string err;
+	ASSERT_TRUE(doc.load(PIPELINE_MAX_TEST_SCENE, err)) << err;
+	CSceneClassContainer *container = doc.scene()->container();
+	std::vector<std::string> frozen;
+	uint nodes = 0;
+	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+	{
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(container->getByStorageIndex(i));
+		if (!node)
+			continue;
+		++nodes;
+		const std::string name = ucstring(node->userName()).toUtf8();
+		bool chunk = false;
+		const CStorageContainer::TStorageObjectContainer &orphans = node->orphanedChunks();
+		for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
+			chunk = chunk || it->first == 0x0976;
+		EXPECT_EQ(chunk, node->isFrozen()) << name;
+		if (node->isFrozen())
+			frozen.push_back(name);
+	}
+	EXPECT_GT(nodes, 200u);
+	EXPECT_EQ(frozen, std::vector<std::string>({ "2_AA", "3_AA" }));
+}
+
 TEST_F(CSampleFile, AClassEntryAndADefinitionAddedAreSavedAndTakenOutGiveTheFileBack)
 {
 	CMaxDocument doc;

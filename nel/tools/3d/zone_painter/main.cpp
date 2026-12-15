@@ -24,7 +24,7 @@
  * Scene-assembly rules (paint_core sees this shape): eligible RklPatches -> evalNodePatch +
  * object TM at t=0 -> buildPatchInfo in AUTHORED space. Cross-zone open-edge weld
  * (WELD_THRESOLD, session-only) -> CZone::build -> CZoneCornerSmoother -> Landscape.addZone.
- * Frozen (0x0976) nodes are display+weld only.
+ * Frozen nodes (CNodeImpl::isFrozen) are display+weld only.
  *
  * NODES AND OBJECTS (the tool's node/object model). An SPaintZone is a NODE: an object plus a
  * transform. Several nodes may carry the same Node pointer, which is the OBJECT - one storage,

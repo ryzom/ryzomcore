@@ -188,7 +188,7 @@ bool writeZone(NL3D::CZone &zone, const std::string &path)
 // - otherwise (direct ExportRykolZone / continent .max): first RklPatch that is not
 // DONOTEXPORT and has a findID-parseable name (exportDirectZone loop); rest RO.
 //
-// File-frozen (0x0976) always remain frozen. --all-zones is an escape hatch only
+// File-frozen (CNodeImpl::isFrozen) always remain frozen. --all-zones is an escape hatch only
 // (open-everything); not the authoring default.
 // Eligibility only affects paint targets; writeBack still covers every unfrozen carrier
 // of editable files; null-edit round-trips the whole file.
@@ -204,8 +204,8 @@ void computeZoneEligibility(const std::vector<SZoneNode> &nodes,
 	if (g_AllZones)
 	{
 		for (size_t i = 0; i < nodes.size(); ++i)
-			eligible[i] = !nodes[i].Frozen; // still respect 0x0976 under --all-zones?
-		// Today open-everything = non-0x0976 only. Match that.
+			eligible[i] = !nodes[i].Frozen; // still respect frozen under --all-zones?
+		// Today open-everything = non-frozen only. Match that.
 		return;
 	}
 
@@ -340,7 +340,7 @@ bool boardSkipEmbedded()
  * carriers never rewritten because AnyUnfrozen stays false).
  * fileBasename: used for exporter-faithful eligibility.
  *
- * Board authority: when boardSkipEmbedded(), non-eligible and 0x0976 nodes are NOT
+ * Board authority: when boardSkipEmbedded(), non-eligible and frozen nodes are NOT
  * displayed (logged and skipped). Neighbor files under the same rule only surface their
  * eligible zone(s) as RO. Legacy direct-.max and --embedded-context keep display of
  * embedded RO copies. Save still round-trips every carrier byte-faithfully (load-time
@@ -372,7 +372,7 @@ bool buildPaintZones(CScene &scene, std::vector<SPaintZone> &zones,
 		const bool fileFrozen = nodes[i].Frozen;
 		const bool isEligible = (i < eligible.size() && eligible[i]);
 
-		// Board authority: never display embedded 0x0976 or non-eligible nodes.
+		// Board authority: never display embedded frozen or non-eligible nodes.
 		// Neighbor load (forceFrozen) under board: only eligible zone(s) as RO.
 		if (skipEmb)
 		{
@@ -380,7 +380,7 @@ bool buildPaintZones(CScene &scene, std::vector<SPaintZone> &zones,
 			{
 				if (nSkipped++) skippedNames += ", ";
 				skippedNames += name;
-				if (fileFrozen) skippedNames += "[0x0976]";
+				if (fileFrozen) skippedNames += "[frozen]";
 				else skippedNames += "[ineligible]";
 				continue;
 			}
@@ -397,7 +397,7 @@ bool buildPaintZones(CScene &scene, std::vector<SPaintZone> &zones,
 		Matrix3M objectTM = getObjectTM(node, tmCache);
 		SPaintZone pz;
 		pz.Node = node;
-		// Neighbor files / non-eligible / 0x0976 → read-only context (when displayed).
+		// Neighbor files / non-eligible / frozen → read-only context (when displayed).
 		const bool ineligible = !forceFrozen && !isEligible;
 		pz.Frozen = forceFrozen || fileFrozen || ineligible;
 		pz.Editable = !pz.Frozen;

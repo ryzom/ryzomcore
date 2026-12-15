@@ -180,6 +180,11 @@ bool CNodeImpl::isHidden() const
 	return (m_ParentFlags & 0x00100000) != 0;
 }
 
+bool CNodeImpl::isFrozen() const
+{
+	return (m_ParentFlags & 0x00200000) != 0;
+}
+
 bool CNodeImpl::renderFlags(uint32 &flags) const
 {
 	if (!m_HasRenderFlags) return false;

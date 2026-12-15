@@ -93,10 +93,6 @@ static const NLMISC::CClassId CLASSID_NEL_EDIT_PATCH(0x4dd14a3c, 0x4ac23c0c);
 // (PaintPatchData::Apply).
 static const NLMISC::CClassId CLASSID_NEL_PATCH_PAINT(0x0c49560f, 0x3c3d68e7);
 
-// Node frozen marker: empty chunk 0x0976 on the node (corpus-established: the boundary
-// reference zones carry it, the exported zone does not; transition cells carry none).
-#define NODE_FROZEN_CHUNK_ID 0x0976
-
 // ---------------------------------------------------------------------------------------------
 // Node TM at the time of the file: the common reader's (MAXSCENE::getNodeTM), the transform every export of the tools
 // reads, at the time the file was saved at (the zone export of the export plugin takes the node matrix at the time slider of
@@ -149,14 +145,6 @@ static Matrix3M getObjectTM(CNodeImpl *node, SNodeTMCache &cache)
 	Matrix3M nodeTM = MAXSCENE::getNodeTM(node, cache);
 	if (!any) return nodeTM;
 	return objectMatrix(nodeTM, pos, rot, scale);
-}
-
-static bool isNodeFrozen(CNodeImpl *node)
-{
-	const CStorageContainer::TStorageObjectContainer &orphans = node->orphanedChunks();
-	for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
-		if (it->first == NODE_FROZEN_CHUNK_ID) return true;
-	return false;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -975,6 +963,7 @@ static bool exportZoneToPatchInfo(const SEvalPatch &ep, const Matrix3M &objectTM
 struct SZoneNode
 {
 	CNodeImpl *Node;
+	/// The node is frozen (CNodeImpl::isFrozen): a neighbour brick, which the ligo export never writes
 	bool Frozen;
 	/// Whether the modifiers of the node give a mesh (an Edit Mesh modifier on its stack): the class of the
 	/// node is then a mesh for the ligo export script, which selects the nodes of class RklPatch
@@ -1035,7 +1024,7 @@ static void collectZoneNodes(CScene &scene, std::vector<SZoneNode> &out)
 		if (isDebugMarker(node)) continue;
 		SZoneNode zn;
 		zn.Node = node;
-		zn.Frozen = isNodeFrozen(node);
+		zn.Frozen = node->isFrozen();
 		zn.GivesMesh = nodeStackGivesMesh(node);
 		out.push_back(zn);
 	}

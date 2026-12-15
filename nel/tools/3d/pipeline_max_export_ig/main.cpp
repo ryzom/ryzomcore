@@ -258,14 +258,6 @@ static Matrix3M buildTransitionMatrixObj(const Matrix3M &mt, int transitionZone,
 	return mt * copyMt;
 }
 
-static bool nodeIsFrozen(CNodeImpl *node)
-{
-	const CStorageContainer::TStorageObjectContainer &orphans = node->orphanedChunks();
-	for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
-		if (it->first == 0x0976) return true;
-	return false;
-}
-
 // The bbox center of an RklPatch node's own (pre-modifier) patch vertices, for 160m-cell grid
 // classification only (the maxscript's node.center via getTransitionZoneCoordinates). Using the
 // RklPatch's raw stored vertices rather than evaluating the NeL Edit/Paint modifier stack is
@@ -314,7 +306,7 @@ static bool classifyTransitionGrid(CSceneClassContainer *ssc, SNodeTMCache &tmCa
 	{
 		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
 		if (!node) continue;
-		if (nodeIsFrozen(node)) continue;
+		if (node->isFrozen()) continue;
 		CSceneClass *obj = baseObjectOf(*node);
 		NELPATCH::CRklPatchObject *rpo = dynamic_cast<NELPATCH::CRklPatchObject *>(obj);
 		if (!rpo) continue;

@@ -16,8 +16,8 @@
 //                                      exported through a mirrored/rotated/translated instance
 //                                      transform with the symmetry/rotate appdata set
 //   zonespecial-<name>.max          -> one brick, material "special"
-// Frozen RklPatch nodes are boundary-repetition references, never exported (frozen marker =
-// empty node chunk 0x0976, established corpus-wide). The direct zone process
+// Frozen RklPatch nodes are boundary-repetition references, never exported (CNodeImpl::isFrozen, the
+// frozen bit of the node's flags). The direct zone process
 // (processes/zone/maxscript/zone_export.ms, ExportRykolZone) exports the first RklPatch in
 // scene order with the zone id derived from the node name (findID).
 //
