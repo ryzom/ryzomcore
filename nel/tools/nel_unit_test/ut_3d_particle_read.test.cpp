@@ -62,6 +62,17 @@
 #include <string>
 #include <vector>
 
+/// A dot read by its own class name, deleted with its located: the live ones are counted
+class CUTCountedDot : public NL3D::CPSDot
+{
+public:
+	static int Live;
+	CUTCountedDot() { ++Live; }
+	~CUTCountedDot() override { --Live; }
+	NLMISC_DECLARE_CLASS(CUTCountedDot);
+};
+int CUTCountedDot::Live = 0;
+
 namespace {
 
 class CRegister : public testing::Environment
@@ -71,6 +82,7 @@ public:
 	{
 		NLMISC::INelContext::getInstance();
 		NL3D::registerSerial3d();
+		NLMISC_REGISTER_CLASS(CUTCountedDot);
 	}
 };
 testing::Environment *const s_Register = testing::AddGlobalTestEnvironment(new CRegister);
@@ -1139,6 +1151,83 @@ TEST(CUTParticleRead, ALocatedPastedWithAnExternIDIsRegisteredInTheSystemThatTak
 	// (each system deleted unregisters the ids it holds once)
 	delete target;
 	delete source;
+}
+
+// A merge that cannot be done, as a system that must finish takes one whose particles last forever: the system keeps its processes
+// as they were, the ids of the processes that joined it before leave with them, and nothing the merge read is left; the shape
+// merges again
+TEST(CUTParticleRead, AMergeThatCannotBeDoneLeavesTheSystemAsItWas)
+{
+	// the system merged, each located with a counted dot: a located of particles that finish, one that emits the first (by the
+	// extern id 'R29M') and pushes it by a force, one whose particles last forever, and one after it that finishes
+	NL3D::CParticleSystem *source = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *finishing = new NL3D::CPSLocated;
+	NL3D::CPSLocated *pushing = new NL3D::CPSLocated;
+	NL3D::CPSLocated *forever = new NL3D::CPSLocated;
+	NL3D::CPSLocated *after = new NL3D::CPSLocated;
+	source->attach(finishing);
+	source->attach(pushing);
+	source->attach(forever);
+	source->attach(after);
+	after->setInitialLife(1.f);
+	after->bind(new CUTCountedDot);
+	finishing->setInitialLife(1.f);
+	finishing->bind(new CUTCountedDot);
+	pushing->setInitialLife(1.f);
+	pushing->bind(new CUTCountedDot);
+	NL3D::CPSEmitterOmni *emitter = new NL3D::CPSEmitterOmni;
+	pushing->bind(emitter);
+	emitter->setEmittedType(finishing);
+	emitter->setExternID(NELID("R29M"));
+	NL3D::CPSDirectionnalForce *force = new NL3D::CPSDirectionnalForce;
+	pushing->bind(force);
+	force->attachTarget(finishing);
+	forever->bind(new CUTCountedDot);
+	std::unique_ptr<NL3D::CParticleSystemShape> shape(new NL3D::CParticleSystemShape);
+	shape->buildFromPS(*source);
+	delete source;
+	ASSERT_EQ(0, CUTCountedDot::Live);
+
+	NL3D::CScene::registerBasics();
+	NL3D::CScene scene(false);
+	scene.initDefaultRoots();
+	// the system that must finish: a located of particles of a second, whose dot has the extern id 'R29O'
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	system->setScene(&scene);
+	NL3D::CPSLocated *own = new NL3D::CPSLocated;
+	system->attach(own);
+	own->setInitialLife(1.f);
+	NL3D::CPSDot *dot = new NL3D::CPSDot;
+	own->bind(dot);
+	dot->setExternID(NELID("R29O"));
+	system->setBypassMaxNumIntegrationSteps(true);
+	ASSERT_EQ(1u, system->getNumLocatedBindableByExternID(NELID("R29O")));
+
+	EXPECT_FALSE(system->merge(shape.get()));
+	ASSERT_EQ(1u, system->getNbProcess());
+	EXPECT_EQ(own, system->getProcess(0));
+	EXPECT_EQ(system, own->getOwner());
+	EXPECT_EQ(0u, system->getIndexOf(*own));
+	EXPECT_EQ(1u, system->getNumLocatedBindableByExternID(NELID("R29O")));
+	EXPECT_EQ(0u, system->getNumLocatedBindableByExternID(NELID("R29M"))) << "the id of the located that joined leaves with it";
+	EXPECT_TRUE(system->canFinish());
+	EXPECT_EQ(0, CUTCountedDot::Live) << "the locateds the merge read are deleted";
+
+	// the shape merges into a system that need not finish, its four locateds after the one of the system
+	NL3D::CParticleSystem *open = new NL3D::CParticleSystem;
+	open->setScene(&scene);
+	NL3D::CPSLocated *openOwn = new NL3D::CPSLocated;
+	open->attach(openOwn);
+	ASSERT_TRUE(open->merge(shape.get()));
+	ASSERT_EQ(5u, open->getNbProcess());
+	EXPECT_EQ(4, CUTCountedDot::Live);
+	EXPECT_EQ(openOwn, open->getProcess(0));
+	for (uint32 k = 0; k < open->getNbProcess(); ++k)
+		EXPECT_EQ(k, open->getIndexOf(*open->getProcess(k)));
+	EXPECT_EQ(1u, open->getNumLocatedBindableByExternID(NELID("R29M")));
+	delete open;
+	EXPECT_EQ(0, CUTCountedDot::Live);
+	delete system;
 }
 
 // An attribute of a located with less room than the located's capacity is a stream error: a new particle finds no place in it

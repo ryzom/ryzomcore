@@ -1445,30 +1445,34 @@ bool CParticleSystem::merge(CParticleSystemShape *pss)
 	if (!duplicate) // (its system does not read, which instanciatePS says)
 		return false;
 	// now we transfer the located of the duplicated ps to this object...
-	for (TProcessVect::iterator it = duplicate->_ProcessVect.begin(); it != duplicate->_ProcessVect.end(); ++it)
+	// The duplicate lists its processes until the merge is done: those that joined this system leave it again when the merge
+	// cannot be done, and the duplicate deletes them with those that did not join
+	TProcessVect::iterator it = duplicate->_ProcessVect.begin();
+	bool merged = true;
+	for (; it != duplicate->_ProcessVect.end(); ++it)
 	{
 		if (!attach(*it))
 		{
-			for (TProcessVect::iterator clearIt = duplicate->_ProcessVect.begin(); clearIt != it; ++it)
-			{
-				detach(getIndexOf(**it));
-			}
-			nlwarning("<CParticleSystem::merge> Can't do the merge : this causes the system to last forever, and it has been flagged with 'BypassMaxNumIntegrationSteps'. Merge is not done.");
-			return false;
+			// (attach deleted the process it refused)
+			it = duplicate->_ProcessVect.erase(it);
+			merged = false;
+			break;
 		}
 	}
-	//
-	if (getBypassMaxNumIntegrationSteps())
+	if (merged && getBypassMaxNumIntegrationSteps() && !canFinish())
+		merged = false;
+	if (!merged)
 	{
-		if (!canFinish())
+		// the last that joined leaves first, so that the indices of those before it stay right
+		while (it != duplicate->_ProcessVect.begin())
 		{
-			for (TProcessVect::iterator it = duplicate->_ProcessVect.begin(); it != duplicate->_ProcessVect.end(); ++it)
-			{
-				detach(getIndexOf(**it));
-			}
-			nlwarning("<CParticleSystem::merge> Can't do the merge : this causes the system to last forever, and it has been flagged with 'BypassMaxNumIntegrationSteps'. Merge is not done.");
-			return false;
+			--it;
+			detach(getIndexOf(**it));
 		}
+		delete duplicate;
+		nlwarning("<CParticleSystem::merge> Can't do the merge : this causes the system to last forever, and it has been flagged with 'BypassMaxNumIntegrationSteps'. Merge is not done.");
+		CHECK_INTEGRITY
+		return false;
 	}
 	//
 	duplicate->_ProcessVect.clear();
