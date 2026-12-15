@@ -56,6 +56,9 @@ namespace SPLINEMESH {
 struct SCapTri
 {
 	uint32 V[3];
+	/// The visible edges, as the edge visibility bits of a face (1: V0-V1, 2: V1-V2, 4: V2-V0): the edges along the
+	/// curve, not those inside the cap
+	uint32 EdgeVis;
 };
 
 /// Result of the shape→mesh conversion. Empty (0 verts / 0 faces) is a VALID result — open
@@ -91,7 +94,8 @@ bool capPolygon(const std::vector<NLMISC::CVector> &pts, std::vector<SCapTri> &o
 /// Otherwise, as the counts the Edit Mesh modifiers of the graphics folder record and the reference collision meshes
 /// show: the points of every curve, open ones included, are vertices in curve order; each closed curve is capped,
 /// its faces in curve order (a curve inside another one by itself, see SSplineMesh::NestedCurves); a closed curve is
-/// laid counter-clockwise in XY, its points reversed when it runs clockwise, and a hole clockwise.
+/// laid counter-clockwise in XY, its points reversed when it runs clockwise, and a hole clockwise; the edges along a
+/// curve are visible, those inside a cap not.
 bool buildSplineMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool adaptive,
                      SSplineMesh &out);
 

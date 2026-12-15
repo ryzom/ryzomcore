@@ -189,7 +189,7 @@ namespace {
 // The collision mesh fy_module_village_nb_01 of the brick landscape/ligo/desert/max/zonematerial-desert-nb01.max as the
 // reference holds it: its 52 vertices bit for bit (the 37 first ones those of fy_module_col_nb01, an XRef object of the
 // node Shape01 of stuff/fyros/decors/constructions/village_nb/fy_cn_module.max, a spline of one closed curve running
-// clockwise under an Edit Mesh that moves 35 of its vertices)
+// clockwise under an Edit Mesh that moves 35 of its vertices), and its 49 faces
 // clang-format off
 const uint32 s_ModuleVerts[][3] = {
 	{ 0x42b249bau, 0x425f4bc1u, 0x427b60e9u },
@@ -245,6 +245,65 @@ const uint32 s_ModuleVerts[][3] = {
 	{ 0x42bba00bu, 0x424bc03du, 0x427b627du },
 	{ 0x42b21970u, 0x425cba2au, 0x427b52f9u },
 };
+
+struct SModuleFace
+{
+	uint32 V[3];
+	bool Visibility[3];
+	sint32 Surface, Material;
+};
+
+const SModuleFace s_ModuleFaces[] = {
+	{ { 35, 36, 0 }, { 1, 0, 1 }, -1, 0 },
+	{ { 3, 4, 5 }, { 1, 0, 1 }, -1, 0 },
+	{ { 19, 20, 21 }, { 1, 0, 1 }, -1, 0 },
+	{ { 18, 19, 21 }, { 0, 0, 1 }, -1, 0 },
+	{ { 18, 21, 22 }, { 1, 0, 0 }, -1, 0 },
+	{ { 22, 23, 24 }, { 1, 0, 1 }, -1, 0 },
+	{ { 22, 24, 25 }, { 1, 0, 0 }, -1, 0 },
+	{ { 22, 25, 26 }, { 1, 0, 0 }, -1, 0 },
+	{ { 18, 22, 26 }, { 0, 0, 0 }, -1, 0 },
+	{ { 18, 26, 27 }, { 1, 0, 0 }, -1, 0 },
+	{ { 18, 27, 28 }, { 1, 0, 0 }, -1, 0 },
+	{ { 16, 17, 18 }, { 1, 0, 1 }, -1, 0 },
+	{ { 15, 16, 18 }, { 0, 0, 1 }, -1, 0 },
+	{ { 14, 15, 18 }, { 0, 0, 1 }, -1, 0 },
+	{ { 14, 18, 28 }, { 0, 0, 0 }, -1, 0 },
+	{ { 13, 14, 28 }, { 0, 0, 1 }, -1, 0 },
+	{ { 12, 13, 28 }, { 0, 0, 1 }, -1, 0 },
+	{ { 12, 28, 29 }, { 1, 0, 0 }, -1, 0 },
+	{ { 11, 12, 29 }, { 0, 0, 1 }, -1, 0 },
+	{ { 11, 29, 30 }, { 1, 0, 0 }, -1, 0 },
+	{ { 11, 30, 31 }, { 1, 0, 0 }, -1, 0 },
+	{ { 11, 31, 32 }, { 1, 0, 0 }, -1, 0 },
+	{ { 11, 32, 33 }, { 1, 0, 0 }, -1, 0 },
+	{ { 11, 33, 34 }, { 1, 0, 0 }, -1, 0 },
+	{ { 11, 34, 35 }, { 1, 0, 0 }, -1, 0 },
+	{ { 10, 11, 35 }, { 0, 0, 1 }, -1, 0 },
+	{ { 9, 10, 35 }, { 0, 0, 1 }, -1, 0 },
+	{ { 8, 9, 35 }, { 0, 0, 1 }, -1, 0 },
+	{ { 7, 8, 35 }, { 0, 0, 1 }, -1, 0 },
+	{ { 1, 35, 0 }, { 0, 1, 0 }, -1, 0 },
+	{ { 7, 35, 1 }, { 0, 0, 0 }, -1, 0 },
+	{ { 2, 3, 5 }, { 0, 0, 1 }, -1, 0 },
+	{ { 1, 2, 5 }, { 0, 0, 0 }, -1, 0 },
+	{ { 7, 1, 5 }, { 0, 0, 0 }, -1, 0 },
+	{ { 6, 7, 5 }, { 0, 1, 1 }, -1, 0 },
+	{ { 38, 37, 39 }, { 0, 0, 0 }, 1, 0 },
+	{ { 40, 39, 37 }, { 0, 1, 0 }, 1, 0 },
+	{ { 38, 41, 42 }, { 1, 0, 1 }, 1, 0 },
+	{ { 43, 38, 42 }, { 0, 1, 0 }, 1, 0 },
+	{ { 37, 38, 43 }, { 0, 0, 0 }, 1, 0 },
+	{ { 44, 39, 40 }, { 0, 1, 1 }, 1, 0 },
+	{ { 46, 45, 43 }, { 0, 1, 0 }, 1, 0 },
+	{ { 37, 43, 45 }, { 0, 1, 0 }, 1, 0 },
+	{ { 49, 47, 48 }, { 0, 1, 0 }, 1, 0 },
+	{ { 47, 49, 50 }, { 1, 1, 0 }, 1, 0 },
+	{ { 48, 47, 46 }, { 0, 1, 0 }, 1, 0 },
+	{ { 45, 46, 47 }, { 0, 1, 0 }, 1, 0 },
+	{ { 51, 2, 39 }, { 0, 1, 0 }, 1, 0 },
+	{ { 38, 39, 2 }, { 0, 1, 0 }, 1, 0 },
+};
 // clang-format on
 
 /// Exports the collision meshes of a ligo brick (relative to the graphics folder) into the scratch folder; false with
@@ -276,6 +335,43 @@ TEST(CUTMaxCollisionMesh, AClockwiseCurveIsLaidInReverse)
 		EXPECT_EQ(s_ModuleVerts[i][0], toBits(vertices[i].x)) << "vertex " << i;
 		EXPECT_EQ(s_ModuleVerts[i][1], toBits(vertices[i].y)) << "vertex " << i;
 		EXPECT_EQ(s_ModuleVerts[i][2], toBits(vertices[i].z)) << "vertex " << i;
+	}
+}
+#endif
+
+#ifdef PMB_CMB_EXPORTER
+// The edges of a cap along its curve are visible, those inside it not: the faces of the collision mesh, their
+// vertices, visibility, surface and material, are those of the reference
+TEST(CUTMaxCollisionMesh, TheEdgesInsideACapAreInvisible)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	NLUTPIPELINE::CScratchDir scratch("max_collision_mesh_module_faces");
+	std::string output;
+	ASSERT_TRUE(exportBrick(scratch, "landscape/ligo/desert/max/zonematerial-desert-nb01.max", output)) << output;
+	NLMISC::CIFile f;
+	ASSERT_TRUE(f.open(scratch.dir() + "fy_module_village_nb_01.cmb")) << output;
+	std::vector<NLMISC::CVector> vertices;
+	f.serialCont(vertices);
+	uint32 faceCount = 0;
+	f.serial(faceCount);
+	ASSERT_EQ(sizeof(s_ModuleFaces) / sizeof(s_ModuleFaces[0]), faceCount);
+	for (uint32 i = 0; i < faceCount; ++i)
+	{
+		uint32 v[3];
+		bool visibility[3];
+		sint32 surface, material;
+		f.serial(v[0], v[1], v[2]);
+		f.serial(visibility[0], visibility[1], visibility[2]);
+		f.serial(surface, material);
+		const SModuleFace &r = s_ModuleFaces[i];
+		for (uint k = 0; k < 3; ++k)
+		{
+			EXPECT_EQ(r.V[k], v[k]) << "face " << i << ", corner " << k;
+			EXPECT_EQ(r.Visibility[k], visibility[k]) << "face " << i << ", edge " << k;
+		}
+		EXPECT_EQ(r.Surface, surface) << "face " << i;
+		EXPECT_EQ(r.Material, material) << "face " << i;
 	}
 }
 #endif

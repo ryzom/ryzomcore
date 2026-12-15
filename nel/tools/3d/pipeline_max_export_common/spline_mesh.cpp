@@ -104,6 +104,20 @@ static bool insideXY(const CVector &pt, const std::vector<CVector> &poly)
 	return in;
 }
 
+// The edges of a cap triangle that lie on the curve of n points (two points next to each other on it), as the edge
+// visibility bits of a face: 1 for V0-V1, 2 for V1-V2, 4 for V2-V0
+static uint32 curveEdges(const SCapTri &t, uint n)
+{
+	uint32 vis = 0;
+	for (uint e = 0; e < 3; ++e)
+	{
+		const uint32 a = t.V[e], b = t.V[(e + 1) % 3];
+		if ((a + 1) % n == b || (b + 1) % n == a)
+			vis |= 1u << e;
+	}
+	return vis;
+}
+
 bool capPolygon(const std::vector<CVector> &ptsIn, std::vector<SCapTri> &outTris)
 {
 	outTris.clear();
@@ -191,6 +205,7 @@ bool capPolygon(const std::vector<CVector> &ptsIn, std::vector<SCapTri> &outTris
 		t.V[0] = a;
 		t.V[1] = v;
 		t.V[2] = c;
+		t.EdgeVis = curveEdges(t, n);
 		outTris.push_back(t);
 		ring.erase(ring.begin() + best);
 	}
@@ -205,6 +220,7 @@ bool capPolygon(const std::vector<CVector> &ptsIn, std::vector<SCapTri> &outTris
 		if (k == 0) { t.V[0] = c; t.V[1] = a; t.V[2] = b; }
 		else if (k == 1) { t.V[0] = a; t.V[1] = b; t.V[2] = c; }
 		else { t.V[0] = b; t.V[1] = c; t.V[2] = a; }
+		t.EdgeVis = curveEdges(t, n);
 		outTris.push_back(t);
 	}
 	return true;

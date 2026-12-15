@@ -365,7 +365,7 @@ bool extractObjectMesh(INode &node, CSceneClass *rawObj, std::vector<NLMISC::CVe
 
 	if (splineUnderModifiers)
 	{
-		// all edges visible, material id 0, as the shape export's cap faces
+		// material id 0, the edges along the curves visible, those inside the caps not
 		SPLINESHAPE::SShape shape;
 		if (!SPLINESHAPE::decodeShapeObject(obj, shape))
 		{
@@ -390,7 +390,9 @@ bool extractObjectMesh(INode &node, CSceneClass *rawObj, std::vector<NLMISC::CVe
 			faces[i].V[1] = sm.Faces[i].V[1];
 			faces[i].V[2] = sm.Faces[i].V[2];
 			faces[i].MatId = 0;
-			faces[i].Vis0 = faces[i].Vis1 = faces[i].Vis2 = true;
+			faces[i].Vis0 = (sm.Faces[i].EdgeVis & 2) != 0; // EDGE_B
+			faces[i].Vis1 = (sm.Faces[i].EdgeVis & 4) != 0; // EDGE_C
+			faces[i].Vis2 = (sm.Faces[i].EdgeVis & 1) != 0; // EDGE_A
 		}
 	}
 	else if (gb && gb->triVertices() && gb->triFaces())
