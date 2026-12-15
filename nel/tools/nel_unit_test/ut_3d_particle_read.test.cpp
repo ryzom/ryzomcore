@@ -1230,6 +1230,54 @@ TEST(CUTParticleRead, AMergeThatCannotBeDoneLeavesTheSystemAsItWas)
 	delete system;
 }
 
+// A bound object unbound from a located of a system takes its extern id along, as a located detached from it does: a trigger no
+// longer finds it there, and bound again in the system it is registered once; a bind that a system that must finish refuses
+// leaves no id
+TEST(CUTParticleRead, ABoundObjectUnboundTakesItsExternIDAlong)
+{
+	const uint32 id = NELID("R30U");
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *first = new NL3D::CPSLocated;
+	NL3D::CPSLocated *second = new NL3D::CPSLocated;
+	system->attach(first);
+	system->attach(second);
+	first->setInitialLife(1.f);
+	second->setInitialLife(1.f);
+	NL3D::CPSEmitterOmni *emitter = new NL3D::CPSEmitterOmni;
+	ASSERT_TRUE(first->bind(emitter));
+	emitter->setEmittedType(second);
+	emitter->setExternID(id);
+	ASSERT_EQ(1u, system->getNumLocatedBindableByExternID(id));
+
+	NL3D::CPSLocatedBindable *unbound = first->unbind(first->getIndexOf(emitter));
+	ASSERT_EQ(emitter, unbound);
+	EXPECT_EQ(nullptr, unbound->getOwner());
+	EXPECT_EQ(id, unbound->getExternID());
+	EXPECT_EQ(0u, system->getNumLocatedBindableByExternID(id));
+	EXPECT_EQ(nullptr, system->getLocatedBindableByExternID(id, 0));
+
+	// bound again in the same system, it is found once, and leaves again with its id
+	ASSERT_TRUE(second->bind(unbound));
+	EXPECT_EQ(1u, system->getNumLocatedBindableByExternID(id));
+	EXPECT_EQ(unbound, system->getLocatedBindableByExternID(id, 0));
+	unbound = second->unbind(second->getIndexOf(unbound));
+	EXPECT_EQ(0u, system->getNumLocatedBindableByExternID(id));
+	delete unbound;
+
+	// a system that must finish refuses dots that last forever: the refused dot leaves no id
+	system->setBypassMaxNumIntegrationSteps(true);
+	NL3D::CPSLocated *forever = new NL3D::CPSLocated;
+	ASSERT_TRUE(system->attach(forever));
+	NL3D::CPSDot *dot = new NL3D::CPSDot;
+	dot->setExternID(id);
+	EXPECT_FALSE(forever->bind(dot));
+	EXPECT_EQ(nullptr, dot->getOwner());
+	EXPECT_EQ(0u, forever->getNbBoundObjects());
+	EXPECT_EQ(0u, system->getNumLocatedBindableByExternID(id));
+	delete dot;
+	delete system;
+}
+
 // An attribute of a located with less room than the located's capacity is a stream error: a new particle finds no place in it
 // (CPSLocated::newElement), or a particle that dies none to remove
 TEST(CUTParticleRead, AnAttributeOfALocatedWithLessRoomThanItsCapacityIsAStreamError)

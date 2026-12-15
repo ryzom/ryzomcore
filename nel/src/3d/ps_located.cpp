@@ -902,6 +902,12 @@ bool CPSLocated::bind(CPSLocatedBindable *lb)
 	if (_Owner)
 	{
 		CParticleSystem *ps = _Owner;
+		// if there's an extern id, register in lb list (unbind unregisters it)
+		if (lb->getExternID() != 0)
+		{
+			// register in ID list
+			ps->registerLocatedBindableExternID(lb->getExternID(), lb);
+		}
 		if (ps->getBypassMaxNumIntegrationSteps())
 		{
 			if (!ps->canFinish())
@@ -910,12 +916,6 @@ bool CPSLocated::bind(CPSLocatedBindable *lb)
 				nlwarning("<CPSLocated::bind> Can't bind the located : this causes the system to last forever, and it has been flagged with 'BypassMaxNumIntegrationSteps'. Located is not bound.");
 				return false;
 			}
-		}
-		// if there's an extern id, register in lb list
-		if (lb->getExternID() != 0)
-		{
-			// register in ID list
-			ps->registerLocatedBindableExternID(lb->getExternID(), lb);
 		}
 		_Owner->systemDurationChanged();
 	}
@@ -2706,6 +2706,9 @@ CPSLocatedBindable *CPSLocated::unbind(uint index)
 	CHECK_PS_INTEGRITY
 	nlassert(index < _LocatedBoundCont.size());
 	CPSLocatedBindable *lb = _LocatedBoundCont[index];
+	// its extern id leaves the system with it, as those of a located that leaves the system (CParticleSystem::detach)
+	if (_Owner && lb->getExternID() != 0)
+		_Owner->unregisterLocatedBindableExternID(lb);
 	lb->setOwner(nullptr);
 	_LocatedBoundCont.erase(_LocatedBoundCont.begin() + index);
 	CHECK_PS_INTEGRITY
