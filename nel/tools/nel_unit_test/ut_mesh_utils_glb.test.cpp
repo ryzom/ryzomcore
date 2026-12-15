@@ -46,6 +46,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <map>
+#include <memory>
 #include <new>
 #include <regex>
 #include <set>
@@ -891,6 +892,79 @@ TEST_F(CUTMeshUtilsGlb, TheExportWritesADefaultAnimationOnlyWhenItsBytesHoldItAl
 	std::map<std::string, std::string> outputs = filesUnder(out);
 	ASSERT_EQ(2u, outputs.size()) << err;
 	EXPECT_TRUE(outputs["shape_anim/tri.anim"] == std::string(whole.begin(), whole.end()));
+	EXPECT_EQ(std::string("\x01\x02", 2), outputs["shape/tri.swt"]);
+}
+
+/// The bytes of an animation of one track, named name, as NeL writes the file; the animation deletes the track
+std::vector<uint8> animationBytesOf(const std::string &name, NL3D::ITrack *track)
+{
+	NL3D::CAnimation animation;
+	animation.addTrack(name, track);
+	NLMISC::CMemStream stream(false);
+	animation.serial(stream);
+	return std::vector<uint8>(stream.buffer(), stream.buffer() + stream.length());
+}
+
+// A default animation a file of the converter holds (nel_shape_anims) whose track gives a value of another type than the channel an
+// instance of the shape binds it to by its name (of its transform, of an animated material, of a morph target) is refused by the check
+// the load of the material editor takes it with: the export writes no file of it, with an error that names the file, the node, the
+// entry, the track and the remedy, and fails; an animation whose tracks are of the types of their channels, or of a name of no
+// channel, is written as it is, and the other outputs of the file are written
+TEST_F(CUTMeshUtilsGlb, TheExportWritesNoDefaultAnimationWhoseTrackIsOfAnotherTypeThanItsChannel)
+{
+	const std::vector<uint8> whole = animationBytes("pos");
+	const std::vector<uint8> unbound = animationBytes("not_a_channel");
+	const std::vector<uint8> transform = animationBytesOf("pos", new NL3D::CTrackDefaultFloat());
+	const std::vector<uint8> material = animationBytesOf("skin.shininess", new NL3D::CTrackDefaultVector());
+	const std::vector<uint8> morph = animationBytesOf("smileMorphFactor", new NL3D::CTrackDefaultVector());
+	// what the check says of each, as the load of the editor reads them
+	const struct
+	{
+		const char *Node;
+		const std::vector<uint8> *Bytes;
+		const char *Track;
+	} cases[] = {
+		{ "tri", &whole, NULL },
+		{ "unbound", &unbound, NULL },
+		{ "transform", &transform, "pos" },
+		{ "material", &material, "skin.shininess" },
+		{ "morph", &morph, "smileMorphFactor" },
+	};
+	std::string anims = "\"nel_shape_anims\":[";
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+	{
+		SCOPED_TRACE(cases[i].Node);
+		std::string why;
+		std::unique_ptr<NL3D::CAnimation> read(readNelGltfShapeAnimationBytes(*cases[i].Bytes, why));
+		ASSERT_TRUE(read) << why;
+		EXPECT_EQ(!cases[i].Track, checkNelGltfShapeAnimationChannels(*read, why));
+		if (cases[i].Track)
+			EXPECT_EQ(std::string("its track '") + cases[i].Track + "' gives a value of another type than the channel of its name", why);
+		anims += std::string(i ? "," : "") + "{\"name\":\"" + cases[i].Node + "\",\"data\":\"" + NLGLTF::bytesToHex(*cases[i].Bytes) + "\"}";
+	}
+	anims += "],\"nel_swt\":{\"name\":\"tri\",\"data\":\"0102\"}";
+	const std::string path = m_Scratch.write("anim_types/tri.gltf", triangleGltf(std::string(s_Marked) + "," + anims, "[" + dataUri(s_Triangle) + "]"));
+	const std::string out = m_Scratch.dir() + "anim_types/out/";
+	std::string err;
+	EXPECT_EQ(EXIT_FAILURE, exportCaptured(exportSettings(path, out), err)) << err;
+	const std::vector<std::string> errors = linesStartingWith(err, "ERROR: ");
+	ASSERT_EQ(3u, errors.size()) << err;
+	for (size_t i = 2; i < sizeof(cases) / sizeof(cases[0]); ++i)
+	{
+		SCOPED_TRACE(cases[i].Node);
+		const std::string &error = errors[i - 2];
+		EXPECT_NE(std::string::npos, error.find(path)) << error;
+		EXPECT_NE(std::string::npos, error.find(std::string("node '") + cases[i].Node + "'")) << error;
+		EXPECT_NE(std::string::npos, error.find(NLMISC::toString("asset.extras.nel_shape_anims[%u]", (uint)i))) << error;
+		EXPECT_NE(std::string::npos, error.find(std::string("is refused (its track '") + cases[i].Track + "' gives a value of another type than the channel of its name)"))
+		    << error;
+		EXPECT_NE(std::string::npos, error.find("it is not written. Write the file again with the converter")) << error;
+	}
+	// the animations whose tracks play, as they are, and the other output of the file
+	std::map<std::string, std::string> outputs = filesUnder(out);
+	ASSERT_EQ(3u, outputs.size()) << err;
+	EXPECT_TRUE(outputs["shape_anim/tri.anim"] == std::string(whole.begin(), whole.end()));
+	EXPECT_TRUE(outputs["shape_anim/unbound.anim"] == std::string(unbound.begin(), unbound.end()));
 	EXPECT_EQ(std::string("\x01\x02", 2), outputs["shape/tri.swt"]);
 }
 

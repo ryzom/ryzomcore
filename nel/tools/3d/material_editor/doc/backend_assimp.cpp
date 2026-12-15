@@ -38,8 +38,6 @@
 #include <nel/misc/path.h>
 #include <nel/misc/string_common.h>
 #include <nel/3d/animated_material.h>
-#include <nel/3d/animated_morph.h>
-#include <nel/3d/animated_value.h>
 #include <nel/3d/animation.h>
 #include <nel/3d/flare_shape.h>
 #include <nel/3d/lightmap_scene.h>
@@ -53,7 +51,6 @@
 #include <nel/3d/seg_remanence_shape.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/track.h>
-#include <nel/3d/transformable.h>
 #include <nel/3d/water_shape.h>
 #include <nel/3d/track_keyframer.h>
 #include <nel/pipeline/tool_logger.h>
@@ -61,7 +58,6 @@
 #include <algorithm>
 #include <memory>
 #include <set>
-#include <typeinfo>
 
 #include "document.h"
 #include "gltf_files.h"
@@ -85,79 +81,16 @@ namespace NLMTLDOC {
 
 namespace {
 
-/// The transform of an instance as an animatable: the values of its channels, by their names (no track of its own)
-class CTransformValues : public NL3D::ITransformable
-{
-public:
-	NL3D::ITrack *getDefaultTrack(uint valueId) override
-	{
-		(void)valueId;
-		return nullptr;
-	}
-	void registerToChannelMixer(NL3D::CChannelMixer *mixer, const std::string &prefix) override
-	{
-		(void)mixer;
-		(void)prefix;
-	}
-};
-
-/// The type of the value of each channel the view binds a default animation to (registerToChannelMixer of the instance of a
-/// shape, CSceneBinding::bindAnimation), by the name of the channel: those of the transform ("pos", "rotquat"...); of an
-/// animated material, which the instance names "<material>.<value>"; of a morph target, "<target>MorphFactor". Null for a
-/// name of none of them.
-const std::type_info *channelValueType(const std::string &name)
-{
-	static std::map<std::string, const std::type_info *> s_Transform, s_Material, s_Morph;
-	if (s_Transform.empty())
-	{
-		CTransformValues transform;
-		for (uint id = NL3D::ITransformable::OwnerBit + 1; id < NL3D::ITransformable::AnimValueLast; ++id)
-			s_Transform[transform.getValueName(id)] = &typeid(*transform.getValue(id));
-		NL3D::CMaterialBase base;
-		NL3D::CAnimatedMaterial material(&base);
-		for (uint id = NL3D::CAnimatedMaterial::OwnerBit + 1; id < NL3D::CAnimatedMaterial::AnimValueLast; ++id)
-			s_Material[material.getValueName(id)] = &typeid(*material.getValue(id));
-		NL3D::CMorphBase morphBase;
-		NL3D::CAnimatedMorph morph(&morphBase);
-		s_Morph[morph.getValueName(NL3D::CAnimatedMorph::FactorValue)] = &typeid(*morph.getValue(NL3D::CAnimatedMorph::FactorValue));
-	}
-	std::map<std::string, const std::type_info *>::const_iterator it = s_Transform.find(name);
-	if (it != s_Transform.end())
-		return it->second;
-	for (const std::pair<const std::string, const std::type_info *> &m : s_Morph)
-		if (name.size() > m.first.size() && name.compare(name.size() - m.first.size(), m.first.size(), m.first) == 0)
-			return m.second;
-	const std::string::size_type dot = name.rfind('.');
-	if (dot != std::string::npos && (it = s_Material.find(name.substr(dot + 1))) != s_Material.end())
-		return it->second;
-	return nullptr;
-}
-
-/// Reads the default animation of a shape that a glTF of the converter holds (nel_shape_anims) and checks it as the view plays it:
-/// the bytes hold the animation and nothing after it, as mesh_export takes them (readNelGltfShapeAnimationBytes, which NeL's reader
-/// of the tracks is part of: CAnimation::serial), and the value of each track the view binds to a channel is of the type of that
-/// channel. Null, with why, when it does not read or a check fails; the caller owns it.
+/// Reads the default animation of a shape that a glTF of the converter holds (nel_shape_anims) and checks it as the view plays it,
+/// as mesh_export takes them: the bytes hold the animation and nothing after it (readNelGltfShapeAnimationBytes, which NeL's reader
+/// of the tracks is part of: CAnimation::serial), and the value of each track the view binds to a channel (CSceneBinding::bindAnimation)
+/// is of the type of that channel (checkNelGltfShapeAnimationChannels). Null, with why, when it does not read or a check fails; the
+/// caller owns it.
 NL3D::CAnimation *readShapeAnimation(const std::vector<uint8> &bytes, std::string &why)
 {
 	std::unique_ptr<NL3D::CAnimation> animation(readNelGltfShapeAnimationBytes(bytes, why));
-	if (!animation)
+	if (!animation || !checkNelGltfShapeAnimationChannels(*animation, why))
 		return nullptr;
-	std::set<std::string> names;
-	animation->getTrackNames(names);
-	for (const std::string &name : names)
-	{
-		const std::type_info *channel = channelValueType(name);
-		if (!channel)
-			continue;
-		NL3D::ITrack *track = animation->getTrack(animation->getIdTrackByName(name));
-		NL3D::CAnimatedValueBlock block;
-		const NL3D::IAnimatedValue &value = track->eval(track->getBeginTime(), block);
-		if (typeid(value) != *channel)
-		{
-			why = NLMISC::toString("its track '%s' gives a value of another type than the channel of its name", name.c_str());
-			return nullptr;
-		}
-	}
 	return animation.release();
 }
 
@@ -679,8 +612,8 @@ void CAssimpBackend::readModelFile()
 		lightmapMaterialsOf(root, m_LightmapMaterials);
 	// the default animations of the shapes the file holds as the shape process wrote them (nel_shape_anims), by the names of their
 	// nodes (an entry that is not the bytes of a file refuses the file: the export and its build of the shapes for the view say so).
-	// The export writes their bytes as they are; the view plays an animation that reads and passes the checks of
-	// readShapeAnimation, and the load says why of another, whose shape plays none
+	// The view plays an animation that reads and passes the checks of readShapeAnimation, which the export writes as it is, and the
+	// load says why of another, whose shape plays none and of which the export writes no file
 	m_ShapeAnims.clear();
 	m_ShapeAnimProblems.clear();
 	const NLGLTF::CJsonValue *asset = m_NelSource ? root.get("asset") : nullptr;

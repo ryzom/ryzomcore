@@ -45,6 +45,7 @@
 #include <new>
 #include <set>
 #include <string>
+#include <typeinfo>
 #include <vector>
 
 #include <nel/misc/base64.h>
@@ -52,6 +53,9 @@
 #include <nel/misc/file.h>
 #include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
+#include <nel/3d/animated_material.h>
+#include <nel/3d/animated_morph.h>
+#include <nel/3d/animated_value.h>
 #include <nel/3d/animation.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_mrm.h>
@@ -61,6 +65,8 @@
 #include <nel/3d/register_3d.h>
 #include <nel/3d/seg_remanence_shape.h>
 #include <nel/3d/shape.h>
+#include <nel/3d/track.h>
+#include <nel/3d/transformable.h>
 #include <nel/3d/vertex_buffer.h>
 #include <nel/3d/index_buffer.h>
 
@@ -3132,15 +3138,24 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				break;
 			if (!usableOutputName(settings.SourceFilePath, name + ".anim", "default animation", name, ret))
 				continue;
-			// written only when the bytes hold the animation alone, as a reader of the file takes it (the load of the material
-			// editor reads them so too)
+			// written only when the bytes hold the animation alone, as a reader of the file takes it, and the value of each of its
+			// tracks an instance of the shape binds to a channel is of the type of that channel (the load of the material editor
+			// reads and checks them so too)
 			std::string why;
 			CAnimation *animation = readNelGltfShapeAnimationBytes(bytes, why);
-			const bool readable = animation != NULL;
-			delete animation;
-			if (!readable)
+			if (!animation)
 			{
 				fprintf(stderr, "ERROR: %s: node '%s': its default animation (%s) does not read (%s): it is not written. Write the file again with the converter\n",
+				    settings.SourceFilePath.c_str(), printableName(name).c_str(), jsonPlace("asset.extras.nel_shape_anims", i).c_str(),
+				    printableName(why).c_str());
+				ret = EXIT_FAILURE;
+				continue;
+			}
+			const bool playable = checkNelGltfShapeAnimationChannels(*animation, why);
+			delete animation;
+			if (!playable)
+			{
+				fprintf(stderr, "ERROR: %s: node '%s': its default animation (%s) is refused (%s): it is not written. Write the file again with the converter\n",
 				    settings.SourceFilePath.c_str(), printableName(name).c_str(), jsonPlace("asset.extras.nel_shape_anims", i).c_str(),
 				    printableName(why).c_str());
 				ret = EXIT_FAILURE;
@@ -3415,6 +3430,91 @@ CAnimation *readNelGltfShapeAnimationBytes(const std::vector<uint8> &bytes, std:
 		return animation;
 	delete animation;
 	return NULL;
+}
+
+namespace {
+
+// The transform of an instance as an animatable: the values of its channels, by their names (no track of its own)
+class CTransformValues : public ITransformable
+{
+public:
+	virtual ITrack *getDefaultTrack(uint valueId) NL_OVERRIDE
+	{
+		(void)valueId;
+		return NULL;
+	}
+	virtual void registerToChannelMixer(CChannelMixer *mixer, const std::string &prefix) NL_OVERRIDE
+	{
+		(void)mixer;
+		(void)prefix;
+	}
+};
+
+// The type of the value of each channel an instance of a shape binds its default animation to (registerToChannelMixer of the
+// instance), by the name of the channel: those of the transform ("pos", "rotquat"...); of an animated material, which the
+// instance names "<material>.<value>"; of a morph target, "<target>MorphFactor"
+class CShapeAnimationChannels
+{
+public:
+	CShapeAnimationChannels()
+	{
+		CTransformValues transform;
+		for (uint id = ITransformable::OwnerBit + 1; id < ITransformable::AnimValueLast; ++id)
+			m_Transform[transform.getValueName(id)] = &typeid(*transform.getValue(id));
+		CMaterialBase base;
+		CAnimatedMaterial material(&base);
+		for (uint id = CAnimatedMaterial::OwnerBit + 1; id < CAnimatedMaterial::AnimValueLast; ++id)
+			m_Material[material.getValueName(id)] = &typeid(*material.getValue(id));
+		CMorphBase morphBase;
+		CAnimatedMorph morph(&morphBase);
+		m_MorphSuffix = morph.getValueName(CAnimatedMorph::FactorValue);
+		m_Morph = &typeid(*morph.getValue(CAnimatedMorph::FactorValue));
+	}
+
+	// The type of the channel of the name; NULL for a name of none of them
+	const std::type_info *typeOf(const std::string &name) const
+	{
+		std::map<std::string, const std::type_info *>::const_iterator it = m_Transform.find(name);
+		if (it != m_Transform.end())
+			return it->second;
+		if (name.size() > m_MorphSuffix.size() && name.compare(name.size() - m_MorphSuffix.size(), m_MorphSuffix.size(), m_MorphSuffix) == 0)
+			return m_Morph;
+		const std::string::size_type dot = name.rfind('.');
+		if (dot != std::string::npos && (it = m_Material.find(name.substr(dot + 1))) != m_Material.end())
+			return it->second;
+		return NULL;
+	}
+
+private:
+	std::map<std::string, const std::type_info *> m_Transform, m_Material;
+	std::string m_MorphSuffix;
+	const std::type_info *m_Morph;
+};
+
+} // namespace
+
+bool checkNelGltfShapeAnimationChannels(CAnimation &animation, std::string &why)
+{
+	why.clear();
+	// (made once: the loads of the material editor run in threads of their own)
+	static const CShapeAnimationChannels s_Channels;
+	std::set<std::string> names;
+	animation.getTrackNames(names);
+	for (std::set<std::string>::const_iterator it = names.begin(); it != names.end(); ++it)
+	{
+		const std::type_info *channel = s_Channels.typeOf(*it);
+		if (!channel)
+			continue;
+		ITrack *track = animation.getTrack(animation.getIdTrackByName(*it));
+		CAnimatedValueBlock block;
+		const IAnimatedValue &value = track->eval(track->getBeginTime(), block);
+		if (typeid(value) != *channel)
+		{
+			why = NLMISC::toString("its track '%s' gives a value of another type than the channel of its name", it->c_str());
+			return false;
+		}
+	}
+	return true;
 }
 
 bool buildNelGltfShapes(const SNelGltfBuild &build, std::vector<SNelGltfShape> &shapes, std::vector<std::string> &lines, std::string &error)

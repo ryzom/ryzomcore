@@ -113,8 +113,9 @@ bool isNelGltfFile(const std::string &filePath);
 /// is said as WARNING lines. A file that cannot be written and a node whose shape the build cannot make or the export
 /// does not write (its name, a property changed since the conversion, the numbers of an MRM, the trail of a remanence,
 /// a shape the file holds as its bytes that readNelGltfShapeBytes refuses) are errors of their own (an ERROR line each,
-/// with the place), and so is a default animation of a shape that readNelGltfShapeAnimationBytes refuses: no file of
-/// it is written, and the export goes on with the others; the classes the route leaves out as the direct exporter does
+/// with the place), and so is a default animation of a shape that readNelGltfShapeAnimationBytes or
+/// checkNelGltfShapeAnimationChannels refuses: no file of it is written, and the export goes on with the others; the
+/// classes the route leaves out as the direct exporter does
 /// (the converter's nel_skip_class, a skinned mesh past the vertex limit, a node without a mesh) are said by the SKIP
 /// and SKIPCLASS lines and are not errors.
 int exportNelGltfScene(const CMeshUtilsSettings &settings);
@@ -130,6 +131,12 @@ bool readNelGltfShapeBytes(const std::vector<uint8> &bytes, NLMISC::CSmartPtr<NL
 /// a track names one of them). Null, with why, when they do not; the caller owns the animation. The export writes no file
 /// of such an entry (an error that names the node).
 NL3D::CAnimation *readNelGltfShapeAnimationBytes(const std::vector<uint8> &bytes, std::string &why);
+/// Whether a default animation of a shape plays on an instance of the shape: the value of each of its tracks the instance
+/// binds to a channel (those of its transform, "pos", "rotquat"...; "<material>.<value>" of an animated material;
+/// "<target>MorphFactor" of a morph target) is of the type of that channel. False, with why ("its track 'pos' gives a value
+/// of another type than the channel of its name"), when one is not. The export writes no file of such an animation (an
+/// error that names the node), and the material editor plays none of it.
+bool checkNelGltfShapeAnimationChannels(NL3D::CAnimation &animation, std::string &why);
 
 /// A caller of buildNelGltfShapes that gives the materials of the shapes itself (the material editor builds them from the
 /// parameters it holds, as they are edited): the material of a material of the file, by its index in the "materials" of the
