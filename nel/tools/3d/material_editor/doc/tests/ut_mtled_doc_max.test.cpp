@@ -2601,4 +2601,97 @@ TEST(CUTMtledDocMax, ARevertLoadsInTheBackground)
 	EXPECT_FALSE(doc->reloading());
 }
 
+// A copy of the file of the probe P_keyed_default (saved with the time slider at frame 50) whose stored time says frame 25, where
+// its controllers with keys hold the values of frame 50 and none of frame 25: the document opens, the boxes without keys have their
+// shapes, and each box with keys gives none, with an error that names it, its controller and the frame
+namespace {
+
+/// A copy of a scene file of the repository, under the project's graphics folder as rel, whose stored time says the given
+/// ticks instead of those it has (the leaf 0x0070 of the time configuration of the Config stream, which the file has once)
+void copyAtTime(const CScratchProject &project, const std::string &source, sint32 storedTicks, sint32 ticks, const std::string &rel, std::string &copy)
+{
+	PIPELINE::MAX::CMaxDocument file;
+	std::string err;
+	ASSERT_TRUE(file.load(std::string(NEL_REPO_SOURCE) + source, err, false)) << err;
+	ASSERT_TRUE(file.stream("Config"));
+	std::vector<uint8> config = *file.stream("Config");
+	const uint8 leaf[] = { 0x70, 0x00, 0x0a, 0x00, 0x00, 0x00, (uint8)(storedTicks & 0xff), (uint8)((storedTicks >> 8) & 0xff),
+		(uint8)((storedTicks >> 16) & 0xff), (uint8)((storedTicks >> 24) & 0xff) };
+	std::vector<size_t> found;
+	for (size_t i = 0; i + sizeof(leaf) <= config.size(); ++i)
+		if (memcmp(&config[i], leaf, sizeof(leaf)) == 0)
+			found.push_back(i);
+	ASSERT_EQ(1u, found.size());
+	for (uint b = 0; b < 4; ++b)
+		config[found[0] + 6 + b] = (uint8)((ticks >> (8 * b)) & 0xff);
+	copy = project.write(rel, std::string());
+	PIPELINE::MAX::CMaxDocument::SSaveOptions options;
+	options.ReplaceStreams.push_back(PIPELINE::MAX::CMaxDocument::TStream("Config", config));
+	ASSERT_TRUE(file.saveCopy(copy, err, options)) << err;
+}
+
+} // namespace
+
+TEST(CUTMtledDocMax, AValueTheFileDoesNotGiveAtItsTimeLeavesItsNodeOut)
+{
+	CScratchProject project("doc_max_file_time");
+	// frame 50 is 8000 ticks, frame 25 4000
+	std::string copy;
+	copyAtTime(project, "nel/tools/3d/pipeline_max/test_scene/keyed_default_50.max", 8000, 4000, "max/keyed_default_25.max", copy);
+	ASSERT_FALSE(copy.empty());
+
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	EXPECT_EQ("frame 25", doc->timeText().toStdString());
+	std::set<std::string> withShape;
+	for (const SDocShape &shape : doc->shapes())
+		withShape.insert(shape.Name.toStdString());
+	EXPECT_EQ(1u, withShape.count("K1_prekey"));
+	EXPECT_EQ(1u, withShape.count("K5_nokeys"));
+	for (const char *keyed : { "K2_twokeys", "K3_key100", "K4_editoff" })
+	{
+		EXPECT_EQ(0u, withShape.count(keyed)) << keyed;
+		bool said = false;
+		for (const SProblem &message : doc->messages())
+			if (message.Severity == SeverityError && message.Node == QString::fromUtf8(keyed) && message.Text.contains("has no value at frame 25 that the tools read"))
+				said = true;
+		EXPECT_TRUE(said) << keyed;
+	}
+	bool note = false;
+	for (const SProblem &message : doc->messages())
+		note = note || message.Text.startsWith("The file was saved with the time slider at frame 25:");
+	EXPECT_TRUE(note);
+}
+
+// A copy of the test scene whose stored time says frame 25: the NeL Material nel_onoff, whose Export texture matrix an On/Off
+// controller with a key at frame 10 drives, is read at frame 0 only: it is not read, takes no edit, and says why
+TEST(CUTMtledDocMax, AMaterialTheFileDoesNotGiveAtItsTimeIsNotRead)
+{
+	CScratchProject project("doc_max_file_time_material");
+	std::string copy;
+	copyAtTime(project, "nel/tools/3d/pipeline_max/test_scene/test_scene.max", 0, 4000, "max/test_scene_25.max", copy);
+	ASSERT_FALSE(copy.empty());
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	const CMaterialNode *onOff = nullptr;
+	for (TNodeId id : doc->nodeIds())
+		if (doc->node(id)->name() == "nel_onoff")
+			onOff = doc->node(id);
+	ASSERT_TRUE(onOff);
+	EXPECT_EQ(NodeUnsupported, onOff->kind());
+	EXPECT_TRUE(onOff->readOnlyReason().startsWith("The material is not read at the time the file was saved at: its On/Off controller"))
+	    << onOff->readOnlyReason().toStdString();
+	bool said = false;
+	for (const SProblem &problem : onOff->problems())
+		said = said || (problem.Severity == SeverityError && problem.Text.contains("has no value at frame 25 that the tools read"));
+	EXPECT_TRUE(said);
+	// its node gives no shape
+	for (const SDocShape &shape : doc->shapes())
+		EXPECT_NE("nel_onoff_node", shape.Name.toStdString());
+}
+
 #endif

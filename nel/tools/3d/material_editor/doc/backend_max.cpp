@@ -282,7 +282,17 @@ struct CNodeMaker
 			return;
 		NL3D::CMaterial material;
 		MATBUILD::SMaterialInfo info;
-		MATBUILD::buildSceneMaterial(material, info, mtl, false);
+		try
+		{
+			MATBUILD::buildSceneMaterial(material, info, mtl, false);
+		}
+		catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &)
+		{
+			// (a material of it is not read at the time of the file, which that material says: the view shows the default
+			// material in its place, as for that material)
+			material.initLighted();
+			material.setLighting(true, NLMISC::CRGBA::Black, NLMISC::CRGBA::White, NLMISC::CRGBA::White, NLMISC::CRGBA::Black);
+		}
 		Fixed[node.id()] = material;
 		node.addProblem(SProblem(SeverityInfo, ProblemLoad, s_NestedMulti));
 	}
@@ -339,6 +349,43 @@ struct CNodeMaker
 		FixedInfo[node.id()] = info;
 		// why this Standard material takes no edit, in the library's words, after the artist's
 		node.setReadOnlyReason(editable && standard && !why.empty() ? QString("%1 (%2)").arg(reason, fromUtf8(why)) : reason);
+	}
+
+	/// Whether the material takes its values at the time the file was saved at, as the export builds it. In a file saved
+	/// at tick 0 it does. One whose controller has no value the tools read at that time
+	/// (PIPELINE::MAX::BUILTIN::EValueAtTime) is not read: no value of it is shown, it takes no edit, the view shows the
+	/// default material in its place, and the shapes made with it are left out with the same error (the shape export
+	/// fails on them)
+	bool readableAtFileTime(CMaterialNode &node, CSceneClass *mtl)
+	{
+		sint32 ticks = 0;
+		std::string why;
+		if (mtl->fileTime(ticks, why) && ticks == 0)
+			return true;
+		try
+		{
+			NL3D::CMaterial material;
+			MATBUILD::SMaterialInfo info;
+			MATBUILD::buildSceneMaterial(material, info, mtl, false);
+			return true;
+		}
+		catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
+		{
+			node.setKind(NodeUnsupported);
+			NLMTL::CMaterialParams none;
+			none.Kind = NLMTL::MaterialOther;
+			node.setParams(none);
+			node.setName(node.name());
+			NL3D::CMaterial material;
+			material.initLighted();
+			material.setLighting(true, NLMISC::CRGBA::Black, NLMISC::CRGBA::White, NLMISC::CRGBA::White, NLMISC::CRGBA::Black);
+			Fixed[node.id()] = material;
+			node.setReadOnlyReason(QString("The material is not read at the time the file was saved at: %1.").arg(QString::fromUtf8(e.what())));
+			node.addProblem(SProblem(SeverityError, ProblemLoad,
+			    QString("The material is not read at the time the file was saved at, and the view shows the default material in its place: %1.")
+			        .arg(QString::fromUtf8(e.what()))));
+			return false;
+		}
 	}
 
 	TNodeId add(CSceneClass *mtl, bool inMulti)
@@ -403,6 +450,10 @@ struct CNodeMaker
 				        .arg(node.storedSubCount())));
 			if (inMulti)
 				markNested(node, mtl);
+		}
+		else if (!readableAtFileTime(node, mtl))
+		{
+			// (no value of it is read: readableAtFileTime)
 		}
 		else if (MATBUILD::isNelMaterialObject(mtl))
 		{
@@ -559,6 +610,15 @@ const uint32 s_UnresolvedXRef = 0x92aab38c;
 
 } // namespace
 
+void CMaxBackend::CTransformGapMessages::valueAtTime(const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
+{
+	if (!m_Said.insert(std::string(e.what())).second)
+		return;
+	Problems.push_back(SProblem(SeverityError, ProblemLoad, QString::fromUtf8(e.what()) + QString(". The view leaves out what it is part of, and the export fails on it.")));
+	if (!e.Node.empty())
+		Problems.back().Node = QString::fromUtf8(e.Node.c_str());
+}
+
 void CMaxBackend::CTransformGapMessages::transformGap(const MAXSCENE::STransformGap &gap)
 {
 	const std::string what = MAXSCENE::transformGapWhat(gap);
@@ -636,6 +696,15 @@ void CMaxBackend::readSceneData()
 	}
 }
 
+/// When the instance group export places the instances of a file (and the particle systems they are): at tick 0, as the export
+/// plugin places them whatever the time it exports at; in a file saved at tick 0 that is the time of the file
+static MAXSCENE::TKeyValue instancesTime(const PMAXLOAD::SLoadedMax &scene)
+{
+	sint32 ticks = 0;
+	std::string why;
+	return scene.Scene && scene.Scene->fileTime(ticks, why) && ticks == 0 ? MAXSCENE::KeyValueAtFileTime : MAXSCENE::KeyValueAtTick0;
+}
+
 /// The time the scene is read at, as the notes say it: "frame 0", "frame 50" (the time the file stores)
 static QString timeOfScene(const PMAXLOAD::SLoadedMax &scene)
 {
@@ -675,41 +744,48 @@ void CMaxBackend::readFileLights()
 		idOf[m_SceneNodeObjects[i]] = (TSceneNodeId)i + 1;
 	for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
 	{
-		PIPELINE::MAX::BUILTIN::CNodeImpl *node = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(it->second);
-		if (!node)
-			continue;
-		// an XRef wrapper reports another superclass: resolve first, then look for lights
-		CSceneClass *object = SCENELIB::baseObjectOf(*node, nullptr, nullptr);
-		if (!object || object->classDesc()->classId().a() == s_UnresolvedXRef || object->classDesc()->superClassId() != s_LightSuperClass)
-			continue;
-		SFileLight light;
-		light.Name = SCENELIB::nodeName(*node);
-		light.Realtime = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_EXPORT_REALTIME_LIGHT, 1) == 1;
-		light.Lightmapped = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_EXPORT_LIGHTMAP_LIGHT, 1) == 1;
-		light.Sun = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_EXPORT_AS_SUN_LIGHT, 0) == 1;
-		light.Decoded = LMSCENE::convertLightmapLight(light.Light, *node, tmCache, nodeByHandle);
-		if (!light.Decoded)
+		try
 		{
-			light.Light = NL3D::CLightmapLight();
-			bool sun = false;
-			light.RealtimeDecoded = LMSCENE::convertRealtimeLight(light.RealtimeLight, *node, object, tmCache, sun);
-		}
-		// for the view, which draws every light node: the node, where it is (as the decode places a light it reads) and
-		// where the node it looks at is
-		const std::map<const INode *, TSceneNodeId>::const_iterator id = idOf.find(node);
-		light.Node = id != idOf.end() ? id->second : NoSceneNode;
-		const MAXMATH::Matrix3M nodeTM = SCENELIB::getNodeTM(node, tmCache);
-		light.Position = NLMISC::CVector(nodeTM.m[3][0], nodeTM.m[3][1], nodeTM.m[3][2]);
-		if (PIPELINE::MAX::BUILTIN::CControlLookAt *lookAt = dynamic_cast<PIPELINE::MAX::BUILTIN::CControlLookAt *>(node->getReference(0)))
-		{
-			if (INode *target = dynamic_cast<INode *>(lookAt->targetNode()))
+			PIPELINE::MAX::BUILTIN::CNodeImpl *node = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(it->second);
+			if (!node)
+				continue;
+			// an XRef wrapper reports another superclass: resolve first, then look for lights
+			CSceneClass *object = SCENELIB::baseObjectOf(*node, nullptr, nullptr);
+			if (!object || object->classDesc()->classId().a() == s_UnresolvedXRef || object->classDesc()->superClassId() != s_LightSuperClass)
+				continue;
+			SFileLight light;
+			light.Name = SCENELIB::nodeName(*node);
+			light.Realtime = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_EXPORT_REALTIME_LIGHT, 1) == 1;
+			light.Lightmapped = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_EXPORT_LIGHTMAP_LIGHT, 1) == 1;
+			light.Sun = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_EXPORT_AS_SUN_LIGHT, 0) == 1;
+			light.Decoded = LMSCENE::convertLightmapLight(light.Light, *node, tmCache, nodeByHandle);
+			if (!light.Decoded)
 			{
-				const MAXMATH::Matrix3M targetTM = SCENELIB::getNodeTM(target, tmCache);
-				light.HasTarget = true;
-				light.Target = NLMISC::CVector(targetTM.m[3][0], targetTM.m[3][1], targetTM.m[3][2]);
+				light.Light = NL3D::CLightmapLight();
+				bool sun = false;
+				light.RealtimeDecoded = LMSCENE::convertRealtimeLight(light.RealtimeLight, *node, object, tmCache, sun);
 			}
+			// for the view, which draws every light node: the node, where it is (as the decode places a light it reads) and
+			// where the node it looks at is
+			const std::map<const INode *, TSceneNodeId>::const_iterator id = idOf.find(node);
+			light.Node = id != idOf.end() ? id->second : NoSceneNode;
+			const MAXMATH::Matrix3M nodeTM = SCENELIB::getNodeTM(node, tmCache);
+			light.Position = NLMISC::CVector(nodeTM.m[3][0], nodeTM.m[3][1], nodeTM.m[3][2]);
+			if (PIPELINE::MAX::BUILTIN::CControlLookAt *lookAt = dynamic_cast<PIPELINE::MAX::BUILTIN::CControlLookAt *>(node->getReference(0)))
+			{
+				if (INode *target = dynamic_cast<INode *>(lookAt->targetNode()))
+				{
+					const MAXMATH::Matrix3M targetTM = SCENELIB::getNodeTM(target, tmCache);
+					light.HasTarget = true;
+					light.Target = NLMISC::CVector(targetTM.m[3][0], targetTM.m[3][1], targetTM.m[3][2]);
+				}
+			}
+			m_FileLights.push_back(light);
 		}
-		m_FileLights.push_back(light);
+		catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
+		{
+			m_TransformGaps.valueAtTime(e);
+		}
 	}
 	m_FileLightsRead = true;
 }
@@ -732,7 +808,17 @@ void CMaxBackend::readPacsPrimitives()
 		primitive.Node = (TSceneNodeId)i + 1;
 		MAXSCENE::SPacsPrimitive read;
 		std::string why;
-		if (MAXSCENE::pacsPrimitive(*node, tmCache, read, why))
+		bool placed = false;
+		try
+		{
+			placed = MAXSCENE::pacsPrimitive(*node, tmCache, read, why);
+		}
+		catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
+		{
+			m_TransformGaps.valueAtTime(e);
+			continue;
+		}
+		if (placed)
 		{
 			primitive.Placement = read.Placement;
 			m_PacsPrimitives.push_back(primitive);
@@ -809,6 +895,9 @@ QStringList evalWarningWords(const PMAXLOAD::SLoadedMax &scene, const std::vecto
 	QStringList words;
 	for (const std::string &w : warnings)
 	{
+		// (a value not read at the time of the file is no part the editor leaves out: the message of the shape says it, timeError)
+		if (w.compare(0, 5, "time:") == 0)
+			continue;
 		const size_t colon = w.find(':');
 		const std::string kind = w.substr(0, colon), what = colon == std::string::npos ? std::string() : w.substr(colon + 1);
 		QString text;
@@ -891,6 +980,8 @@ QString skipWords(const std::string &reason)
 		       "are at most 65536)";
 	if (reason == "xref-source")
 		return "the object of another file its XRef object shows is not found, and the file holds no copy of it";
+	if (reason == "value-at-time")
+		return "a value it is made of is not read at the time the file was saved at";
 	return fromUtf8(reason);
 }
 
@@ -937,8 +1028,19 @@ SPacsExport pacsExportOf(PIPELINE::MAX::CSceneClassContainer *container, MAXSCEN
 		pacs.Taken.insert(node);
 		MAXSCENE::SPacsPrimitive primitive;
 		std::string why;
-		if (MAXSCENE::pacsPrimitive(*node, tmCache, primitive, why))
-			continue;
+		try
+		{
+			if (MAXSCENE::pacsPrimitive(*node, tmCache, primitive, why))
+				continue;
+		}
+		catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
+		{
+			// (the export fails on it, and writes nothing of the file: as a primitive it stops on; said without the node,
+			// which the words of the node are about)
+			PIPELINE::MAX::BUILTIN::EValueAtTime own = e;
+			own.Node.clear();
+			why = own.text();
+		}
 		SPacsExport::SUnread &unread = pacs.Unread[node];
 		unread.Stop = primitive.Stop;
 		unread.Why = why;
@@ -1232,19 +1334,29 @@ void CMaxBackend::runZoneExport(PIPELINE::MAX::CScene &scene, SZoneRun &run) con
 	if (run.PatchNodes.empty())
 		return;
 	run.Bank = findZoneBank(m_Context.Graphics, m_Context.Path).Path;
-	if (run.Protocol != MAXZONE::LigoNone)
+	try
 	{
-		NLLIGO::CLigoConfig config;
-		config.CellSize = 160.f;
-		config.Snap = 1.f;
-		run.Rc = MAXZONE::buildLigoZones(run.Base, scene, config, toUtf8(run.Bank), run.Exported, run.Messages);
+		if (run.Protocol != MAXZONE::LigoNone)
+		{
+			NLLIGO::CLigoConfig config;
+			config.CellSize = 160.f;
+			config.Snap = 1.f;
+			run.Rc = MAXZONE::buildLigoZones(run.Base, scene, config, toUtf8(run.Bank), run.Exported, run.Messages);
+		}
+		else
+		{
+			MAXZONE::SExportedZone zone;
+			run.Rc = MAXZONE::buildDirectZone(scene, toUtf8(run.Bank), -1, zone, run.Messages);
+			if (run.Rc == 0)
+				run.Exported.push_back(zone);
+		}
 	}
-	else
+	catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
 	{
-		MAXZONE::SExportedZone zone;
-		run.Rc = MAXZONE::buildDirectZone(scene, toUtf8(run.Bank), -1, zone, run.Messages);
-		if (run.Rc == 0)
-			run.Exported.push_back(zone);
+		// a value the file does not give at its time: the zone process fails with this line, and writes no zone
+		run.Rc = 1;
+		run.Exported.clear();
+		run.Messages.push_back(std::string("ERROR: ") + e.what() + "; nothing more of the file is written");
 	}
 }
 
@@ -2037,6 +2149,9 @@ void CMaxBackend::readSceneHelpers(const std::vector<NLSCENEPROPS::SNodeNameRefe
 		return;
 	SCENELIB::SNodeTMCache tmCache;
 	tmCache.Sink = &m_TransformGaps;
+	SCENELIB::SNodeTMCache instanceCache;
+	instanceCache.Sink = &m_TransformGaps;
+	instanceCache.KeyValue = instancesTime(m_Scene);
 	std::vector<sint32> boneOf(m_SceneNodeObjects.size(), -1);
 	for (size_t b = 0; b < m_SkeletonBones.size(); ++b)
 		if (m_SkeletonBones[b].Node != NoSceneNode && m_SkeletonBones[b].Node <= boneOf.size())
@@ -2059,9 +2174,16 @@ void CMaxBackend::readSceneHelpers(const std::vector<NLSCENEPROPS::SNodeNameRefe
 		}
 		else if (nodePlaceRead(*node, at))
 		{
-			const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(node, tmCache);
-			places[i] = NLMISC::CVector(tm.m[3][0], tm.m[3][1], tm.m[3][2]);
-			placeOf[i] = true;
+			try
+			{
+				const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(node, tmCache);
+				places[i] = NLMISC::CVector(tm.m[3][0], tm.m[3][1], tm.m[3][2]);
+				placeOf[i] = true;
+			}
+			catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
+			{
+				m_TransformGaps.valueAtTime(e);
+			}
 		}
 		else if (tree != m_TreePlaces.end())
 		{
@@ -2103,9 +2225,19 @@ void CMaxBackend::readSceneHelpers(const std::vector<NLSCENEPROPS::SNodeNameRefe
 			std::string at;
 			if (kind == SceneHelperInstance && boneOf[i] < 0 && nodePlaceRead(*node, at))
 			{
-				const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(node, tmCache);
-				for (int a = 0; a < 3; ++a)
-					helper.Axes.push_back(places[i] + NLMISC::CVector(tm.m[a][0], tm.m[a][1], tm.m[a][2]) * 0.5f);
+				// where the instance group export places the instance (at tick 0: instancesTime)
+				try
+				{
+					const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(node, instanceCache);
+					helper.Position = NLMISC::CVector(tm.m[3][0], tm.m[3][1], tm.m[3][2]);
+					for (int a = 0; a < 3; ++a)
+						helper.Axes.push_back(helper.Position + NLMISC::CVector(tm.m[a][0], tm.m[a][1], tm.m[a][2]) * 0.5f);
+				}
+				catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
+				{
+					m_TransformGaps.valueAtTime(e);
+					continue;
+				}
 			}
 			m_SceneHelpers.push_back(helper);
 		}
@@ -2200,7 +2332,17 @@ void CMaxBackend::readSkeleton()
 			idOf[m_SceneNodeObjects[i]] = (TSceneNodeId)i + 1;
 	std::vector<PMAX_RIG::Bone> bones;
 	std::string several;
-	m_SkeletonRoot = PMAX_RIG::walkSkeleton(*m_Scene.Scene, *m_Scene.Cd, bones, &several);
+	try
+	{
+		m_SkeletonRoot = PMAX_RIG::walkSkeleton(*m_Scene.Scene, *m_Scene.Cd, bones, &several);
+	}
+	catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
+	{
+		// (the skeleton export fails on the same: no skeleton is shown)
+		m_TransformGaps.valueAtTime(e);
+		m_SkeletonRoot = false;
+		bones.clear();
+	}
 	m_SkeletonSeveral = QString::fromStdString(several);
 	PMAX_RIG::clearRigState();
 	for (const PMAX_RIG::Bone &bone : bones)
@@ -2238,14 +2380,23 @@ void CMaxBackend::readSkeleton()
 		// (a top node of the scene: its parent is the scene, whose world is the identity)
 		NLMISC::CMatrix identity;
 		identity.identity();
-		if (biped)
+		try
 		{
-			PMAX_RIG::walkNode(top, -1, identity, m_Scene.Scene->container(), tree, nameSet);
-			PMAX_RIG::patchFootstepsGround(tree);
+			if (biped)
+			{
+				PMAX_RIG::walkNode(top, -1, identity, m_Scene.Scene->container(), tree, nameSet);
+				PMAX_RIG::patchFootstepsGround(tree);
+			}
+			else
+			{
+				PMAX_RIG::walkNodeMax(top, -1, identity, m_Scene.Scene->container(), tree, nameSet);
+			}
 		}
-		else
+		catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
 		{
-			PMAX_RIG::walkNodeMax(top, -1, identity, m_Scene.Scene->container(), tree, nameSet);
+			// (the tree has no places then)
+			m_TransformGaps.valueAtTime(e);
+			tree.clear();
 		}
 		for (const PMAX_RIG::Bone &bone : tree)
 		{
@@ -2346,6 +2497,7 @@ void CMaxBackend::readParticleSystems(SLoadResult &result)
 	// says why (describeSceneNodes)
 	SCENELIB::SNodeTMCache tmCache;
 	tmCache.Sink = &m_TransformGaps;
+	tmCache.KeyValue = instancesTime(m_Scene);
 	for (size_t i = 0; i < m_SceneNodeObjects.size() && i < m_ParticleFiles.size(); ++i)
 	{
 		INode *node = m_SceneNodeObjects[i];
@@ -2358,7 +2510,15 @@ void CMaxBackend::readParticleSystems(SLoadResult &result)
 		system.Found = particleLookup(m_ParticleFiles[i]);
 		NLMISC::CVector scale, pos;
 		NLMISC::CQuat rot;
-		MAXSCENE::decompMatrix(scale, rot, pos, MAXSCENE::getNodeTM(node, tmCache));
+		try
+		{
+			MAXSCENE::decompMatrix(scale, rot, pos, MAXSCENE::getNodeTM(node, tmCache));
+		}
+		catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
+		{
+			m_TransformGaps.valueAtTime(e);
+			continue;
+		}
 		system.Matrix.identity();
 		system.Matrix.setPos(pos);
 		system.Matrix.setRot(rot);
@@ -3011,6 +3171,15 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		{
 			// the exports fail on such a node, whatever its object would be: what the record names and the rule that looks for it
 			result.Messages.push_back(SProblem(SeverityError, ProblemLoad, QString("Node '%1' gives no shape: %2: %3. The export fails on it.").arg(name, skipWords(shapes.Skipped[i].Reason), fromUtf8(xrefError))));
+		}
+		else if (shapes.Skipped[i].Reason == "value-at-time")
+		{
+			// the export fails on it too: the error names the node, the controller and the time
+			QString error;
+			for (const std::string &w : shapes.Skipped[i].EvalWarnings)
+				if (w.compare(0, 5, "time:") == 0)
+					error = fromUtf8(w.substr(5));
+			result.Messages.push_back(SProblem(SeverityError, ProblemLoad, QString("Node '%1' gives no shape: %2 (%3). The export fails on it.").arg(name, skipWords(shapes.Skipped[i].Reason), error)));
 		}
 		else if (!skippedUnexported[i])
 		{

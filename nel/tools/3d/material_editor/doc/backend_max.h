@@ -70,6 +70,7 @@
 
 #include "backend.h"
 
+#include "../../pipeline_max/builtin/control_keyframer.h"
 #include "../../pipeline_max/builtin/nel_mtl.h"
 #include "../../pipeline_max_export_common/max_load.h"
 #include "../../pipeline_max_export_common/max_scene.h"
@@ -411,6 +412,9 @@ private:
 	{
 	public:
 		void transformGap(const MAXSCENE::STransformGap &gap) override;
+		/// A value of the scene the file does not give at the time it was saved at, which left out what a read was placing
+		/// (PIPELINE::MAX::BUILTIN::EValueAtTime): an error, said once, with the node where the error names it
+		void valueAtTime(const PIPELINE::MAX::BUILTIN::EValueAtTime &e);
 		std::vector<SProblem> Problems;
 
 	private:

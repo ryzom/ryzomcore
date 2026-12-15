@@ -573,7 +573,14 @@ bool CMaxMaterialWriter::materialCheckUncached(uint32 index, std::string &reason
 		e.Id = (uint16)pid;
 		expected.push_back(e);
 	}
-	return CScriptedPlugin::checkDefinitionIds(m_NelDef, expected, reason);
+	if (!CScriptedPlugin::checkDefinitionIds(m_NelDef, expected, reason)) return false;
+	// A material whose controller has no value the tools read at the time the file was saved at is not read
+	// (fileParams), and takes no edit. In a file saved at tick 0 every controller is read
+	sint32 ticks = 0;
+	std::string noTime;
+	if (mtl->fileTime(ticks, noTime) && ticks == 0) return true;
+	CMaterialParams params;
+	return fileParams(index, params, reason);
 }
 
 bool CMaxMaterialWriter::materialWritable(uint32 index, std::string &reason) const
@@ -591,9 +598,17 @@ bool CMaxMaterialWriter::fileParams(uint32 index, CMaterialParams &params, std::
 	}
 	CSceneClass *sc = nelMaterial(index);
 	std::vector<std::string> messages;
-	if (!sc || !MATBUILD::extractNelMaterial(sc, params, messages))
+	try
 	{
-		err = messages.empty() ? std::string("not a NeL Material") : messages.back();
+		if (!sc || !MATBUILD::extractNelMaterial(sc, params, messages))
+		{
+			err = messages.empty() ? std::string("not a NeL Material") : messages.back();
+			return false;
+		}
+	}
+	catch (const EValueAtTime &e)
+	{
+		err = std::string("the material is not read at the time the file was saved at: ") + e.what();
 		return false;
 	}
 	m_ParamsCache[index] = params;
