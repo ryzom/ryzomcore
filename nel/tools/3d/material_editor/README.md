@@ -1402,7 +1402,10 @@ and one switched off), and until then the editor's path of that switch runs end 
   space of the node with the LOD list, as the level of the shape is built (its exact data, with the normals in
   `nel_normals` where they differ from the ones a viewer draws), and its viewing tier in the node's own space; the
   tools refuse a multi-LOD shape with a level of a LOD node from a file of an earlier layout
-  (`NLGLTF::LodLevelsPlacedLayout`). The tools build
+  (`NLGLTF::LodLevelsPlacedLayout`). The layout 7 is that of a file converted from a `.max` file saved at another time
+  than its first frame: it says that time (`nel_time`, `nel_frame_rate`) and marks the placement tracks whose value
+  there the material holds (`atTime`); the converter writes a file saved at tick 0 with the layout 6, as before, so a
+  sample of the graphics folder has the layout 6 (`NLGLTF::FileTimeLayout`). The tools build
   from such a file with what it holds (they refuse a multi-LOD shape of the first layout, and a layout newer than
   theirs), which is not what this test expects of the files: the test says so at its start and asks for a new
   sample. Disabled by default: the property

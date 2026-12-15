@@ -1315,7 +1315,8 @@ TEST_F(CUTMtledDocModelNodeProps, AModelOfWhichNoNodeTakesEditsSaysSoFirst)
 		EXPECT_EQ(1u, tried);
 	};
 	const std::vector<std::string> samples = converterSamples(3000000);
-	const std::string layoutOfThisBuild = "\"nel_layout\":" + NLMISC::toString(NLGLTF::NelDataLayout);
+	// (the samples are converted from files saved at tick 0: the layout before the one that says a time)
+	const std::string layoutOfThisBuild = "\"nel_layout\":" + NLMISC::toString(NLGLTF::FileTimeLayout - 1);
 	std::string sample;
 	for (size_t i = 0; i < samples.size() && sample.empty(); ++i)
 	{

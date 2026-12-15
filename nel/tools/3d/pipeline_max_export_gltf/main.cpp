@@ -640,8 +640,31 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	CGltfBuilder b;
 	b.assetExtras()->setString("nel_source", NLMISC::CFile::getFilename(maxPath));
 	// The layout of the NeL data of the file, for a reader to tell a file it cannot build from as it would build
-	// from this one (NLGLTF::NelDataLayout says what each number means)
-	b.assetExtras()->setInt("nel_layout", NLGLTF::NelDataLayout);
+	// from this one (NLGLTF::NelDataLayout says what each number means). A .max file saved at another time than tick 0
+	// is converted at that time, which the file says (nel_time, nel_frame_rate: NLGLTF::FileTimeLayout); one saved at
+	// tick 0 is written as before, with the layout before that one
+	{
+		sint32 ticks = 0;
+		std::string why;
+		const bool known = lm.Scene->fileTime(ticks, why);
+		if (known && ticks == 0)
+		{
+			b.assetExtras()->setInt("nel_layout", NLGLTF::FileTimeLayout - 1);
+		}
+		else if (known)
+		{
+			b.assetExtras()->setInt("nel_layout", NLGLTF::NelDataLayout);
+			b.assetExtras()->setInt("nel_time", ticks);
+			b.assetExtras()->setInt("nel_frame_rate", lm.Scene->frameRate());
+		}
+		else
+		{
+			// (a value a controller with keys drives is not read then, and its node says so; every other value is the
+			// same at every time)
+			fprintf(stderr, "WARNING: %s: %s; the glTF says no time\n", maxPath.c_str(), why.c_str());
+			b.assetExtras()->setInt("nel_layout", NLGLTF::FileTimeLayout - 1);
+		}
+	}
 
 	// Pass 1: every scene node becomes a glTF node (bit-exact TRS extras). TRS + world matrices
 	// come from a hierarchy walk so biped rig nodes get their figure-mode rest pose — see

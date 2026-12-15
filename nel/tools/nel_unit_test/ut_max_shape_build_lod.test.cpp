@@ -901,7 +901,8 @@ TEST_F(CUTMaxShapeLodCorpus, TheBuildRefusesALodLevelOfAFileOfAnEarlierLayout)
 	SGltfFile gltf;
 	ASSERT_TRUE(gltf.load(gltfDir + base + ".gltf", why)) << why;
 	ASSERT_TRUE(gltf.Json.get("asset") && gltf.Json.get("asset")->get("extras"));
-	EXPECT_EQ(NLGLTF::NelDataLayout, (int)gltf.Json.get("asset")->get("extras")->getInt("nel_layout", 1));
+	// (a file saved at tick 0: the layout before the one that says a time)
+	EXPECT_EQ(NLGLTF::FileTimeLayout - 1, (int)gltf.Json.get("asset")->get("extras")->getInt("nel_layout", 1));
 	EXPECT_EQ(5, NLGLTF::LodLevelsPlacedLayout);
 	EXPECT_GE(NLGLTF::NelDataLayout, NLGLTF::LodLevelsPlacedLayout);
 

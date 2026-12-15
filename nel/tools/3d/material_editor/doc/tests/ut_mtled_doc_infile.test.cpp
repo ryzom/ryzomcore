@@ -951,9 +951,12 @@ TEST_F(CUTMtledDocInFile, FilesOfTheMaxConverter)
 		const std::string first = fileText(samples[0]);
 		const std::string::size_type at = first.find("\"nel_layout\":");
 		const int layout = at == std::string::npos ? 1 : atoi(first.c_str() + at + 13);
-		ASSERT_EQ(NLGLTF::NelDataLayout, layout)
+		// (the files of the sample are converted from .max files saved at tick 0, which the converter writes with the layout
+		// before the one that says a time)
+		ASSERT_EQ(NLGLTF::FileTimeLayout - 1, layout)
 		    << "the glTF files of NEL_GLTF_SAMPLE_DIR have the layout " << layout << " of the NeL data, and the converter of this build writes the layout "
-		    << NLGLTF::NelDataLayout << ": make the sample again with pipeline_max_export_gltf of this build (the README says how, under the tests)";
+		    << NLGLTF::FileTimeLayout - 1 << " for a .max file saved at tick 0: make the sample again with pipeline_max_export_gltf of this build (the README "
+		    << "says how, under the tests)";
 	}
 	uint edited = 0, nullSaves = 0, lightmapped = 0;
 	for (size_t f = 0; f < samples.size() && f < 60 && (edited < 2 || nullSaves < 2 || lightmapped < 1); ++f)

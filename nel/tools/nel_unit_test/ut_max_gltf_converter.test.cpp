@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 
+#include "../3d/nel_gltf/gltf_node_props.h"
 #include "../3d/nel_gltf/json_value.h"
 #include "../3d/nel_scene_props/scene_props.h"
 
@@ -369,6 +370,47 @@ TEST_F(CUTMaxGltfConverterCorpus, AFileWithNothingOfMostKindsConvertsWithoutAWar
 // The path of the file in another spelling the system takes, its folders separated by '/' and then by '\' (on Windows,
 // where both separate the folders of a path): the converter names the glTF after the file, as with one kind of
 // separator, and its lines name the file with '/'
+// A .max file saved with the time slider at frame 50 (the file of the probe P_keyed_default) is converted at that time,
+// which the glTF says with the layout that says it; a file saved at tick 0 is written as before, with the layout before
+// that one and no time. The node of K2_twokeys stands where the program printed its position at frame 50
+TEST(CUTMaxGltfConverter, AFileIsConvertedAtTheTimeItWasSavedAt)
+{
+	CScratchDir scratch("max_gltf_converter_time");
+	SConversion keyed;
+	convert("", PIPELINE_MAX_TEST_KEYED_50, scratch, "keyed", keyed);
+	EXPECT_EQ(0, keyed.ExitCode) << keyed.Output;
+	ASSERT_TRUE(keyed.Written) << keyed.Output;
+	const NLGLTF::CJsonValue *extras = keyed.Doc.get("asset") ? keyed.Doc.get("asset")->get("extras") : nullptr;
+	ASSERT_TRUE(extras != nullptr);
+	EXPECT_EQ(7, NLGLTF::FileTimeLayout);
+	EXPECT_EQ(NLGLTF::FileTimeLayout, extras->getInt("nel_layout", 0));
+	EXPECT_EQ(8000, extras->getInt("nel_time", -1));
+	EXPECT_EQ(30, extras->getInt("nel_frame_rate", -1));
+	const NLGLTF::CJsonValue *nodes = keyed.Doc.get("nodes");
+	bool found = false;
+	for (size_t i = 0; nodes && i < nodes->size(); ++i)
+	{
+		if (nodes->at(i)->getString("name", "") != "K2_twokeys")
+			continue;
+		found = true;
+		const NLGLTF::CJsonValue *t = nodes->at(i)->get("translation");
+		ASSERT_TRUE(t && t->size() == 3) << "no translation";
+		EXPECT_EQ(2.0, t->at(0)->asDouble());
+		EXPECT_EQ(0.0, t->at(1)->asDouble());
+		EXPECT_EQ(0.0, t->at(2)->asDouble());
+	}
+	EXPECT_TRUE(found);
+
+	SConversion street;
+	convert("", s_Street, scratch, "street", street);
+	ASSERT_TRUE(street.Written) << street.Output;
+	extras = street.Doc.get("asset") ? street.Doc.get("asset")->get("extras") : nullptr;
+	ASSERT_TRUE(extras != nullptr);
+	EXPECT_EQ(NLGLTF::FileTimeLayout - 1, extras->getInt("nel_layout", 0));
+	EXPECT_TRUE(extras->get("nel_time") == nullptr);
+	EXPECT_TRUE(extras->get("nel_frame_rate") == nullptr);
+}
+
 TEST(CUTMaxGltfConverter, APathThatMixesSeparatorsNamesTheGltfAfterTheFile)
 {
 #ifndef NL_OS_WINDOWS

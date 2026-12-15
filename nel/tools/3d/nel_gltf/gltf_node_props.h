@@ -59,7 +59,17 @@ namespace NLGLTF {
 /// 6: a node the .max file hides says so (nel_hidden), and a particle system names the file its object holds
 /// (nel_ps_file; a system without one carries none); a file of before says neither (NodeStateLayout). Nothing a build
 /// writes reads them.
-const int NelDataLayout = 6;
+/// 7: a file converted from a .max file saved with the time slider at another time than tick 0 says that time, which
+/// every value of the file was taken at (nel_time in asset.extras, in ticks, and nel_frame_rate, its frames a second),
+/// and the track of a map's placement whose value at that time the material holds, which its keys do not give, says
+/// so (atTime of the track in the material script); a reader of an earlier layout would take that value from the keys
+/// at frame 0. A file converted from a .max file saved at tick 0 holds neither, and is written with the layout 6, as
+/// before (FileTimeLayout).
+const int NelDataLayout = 7;
+
+/// The first layout that says the time a file was converted at, written only for a .max file saved at another time than
+/// tick 0: a file of an earlier layout was taken at tick 0, from every converter (those of before took every value there)
+const int FileTimeLayout = 7;
 
 /// The first layout whose nodes say whether the .max file hides them and whose particle systems name their file: a reader
 /// of a file of before cannot tell a node that is shown, or a system that names no file, from one the file does not say.
