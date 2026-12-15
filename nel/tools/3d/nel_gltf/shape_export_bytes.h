@@ -36,8 +36,6 @@
 #include <string>
 #include <vector>
 
-#include "export_stream_versions.h"
-
 namespace NL3D {
 	class IShape;
 }
@@ -66,16 +64,11 @@ bool closeOutputFile(NLMISC::COFile &file, const std::string &path, std::string 
 /// The two around the bytes.
 bool writeOutputFile(const std::string &path, const std::vector<uint8> &bytes, std::string *err);
 
-/// Serialize a shape to the exact bytes the export pipeline writes for it, of the stream versions
-/// exportStreamVersions() says (export_stream_versions.h): shapeToFileBytes with those. Returns false with *err set on
-/// failure.
+/// Serialize a shape to the exact bytes the export pipeline writes for it: those of the serializer of NeL, of the
+/// current stream versions of every class, which the export plugin built on the NeL of this tree writes (the
+/// reference export holds them), through a temporary file (CMeshMRMGeom::save seeks back and forward to patch per-lod
+/// offsets — CMemStream rejects the forward seek). Returns false with *err set on failure.
 bool shapeToExportFileBytes(NL3D::IShape *shape, std::vector<uint8> &out, std::string *err);
-
-/// Serialize a shape to the bytes of the stream versions given: the switches of the buffers set for the call (and put
-/// back after), the temp-file COFile route (CMeshMRMGeom::save seeks back and forward to patch per-lod offsets —
-/// CMemStream rejects the forward seek), then for an older version of a class its version byte (CWaterShape v7 -> v4
-/// and its last 14 bytes cut) — see the implementation for the rationale. Returns false with *err set on failure.
-bool shapeToFileBytes(NL3D::IShape *shape, const SStreamVersions &versions, std::vector<uint8> &out, std::string *err);
 
 /// shapeToExportFileBytes + write the bytes to outPath (writeOutputFile).
 bool writeShapeExportFile(NL3D::IShape *shape, const std::string &outPath, std::string *err);

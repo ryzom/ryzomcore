@@ -58,11 +58,6 @@ namespace NLGLTF {
 
 bool shapeToExportFileBytes(IShape *shape, std::vector<uint8> &out, std::string *err)
 {
-	return shapeToFileBytes(shape, exportStreamVersions(), out, err);
-}
-
-bool shapeToFileBytes(IShape *shape, const SStreamVersions &versions, std::vector<uint8> &out, std::string *err)
-{
 	std::string tmpPath = CPath::getTemporaryDirectory() + toString("nel_gltf_shape_bytes.%d.tmp", (int)NLGLTF_SEB_GETPID());
 	bool ok = false;
 	try
@@ -98,21 +93,6 @@ bool shapeToFileBytes(IShape *shape, const SStreamVersions &versions, std::vecto
 			ifile.close();
 		}
 		CFile::deleteFile(tmpPath);
-		std::string className = shape->getClassName();
-		uint32 len = (uint32)out.size();
-		// CWaterShape: reference-era exports are stream version 4 (2004 plugin build). Our v7
-		// adds RealtimeReflection (1 byte) + fresnel bias/scale/power (12 bytes) +
-		// EnvMapCalcReflectivity (1 byte) at the END of the serial, in that order. To emit a v4
-		// stream from a v7 in-memory shape: patch the version byte + truncate the trailing 14
-		// bytes. Safe because those 4 fields sit right at the end and aren't referenced by any
-		// later field. For a plain-IShape-derived shape there's no inner class version, so the
-		// version byte sits right at the end of the class name (no +1 offset).
-		uint32 waterVerOff = 4 + 8 + 4 + (uint32)className.size();
-		if (versions.OldWaterShape && className == "CWaterShape" && waterVerOff < len && out[waterVerOff] == 7 && len > 14)
-		{
-			out[waterVerOff] = 4;
-			out.resize(len - 14);
-		}
 		ok = true;
 	}
 	catch (const NLMISC::Exception &e)
