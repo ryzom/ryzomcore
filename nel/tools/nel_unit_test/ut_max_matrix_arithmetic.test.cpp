@@ -4,7 +4,8 @@
  * nodes with turned scale axes, Euler XYZ rotations and Look At nodes under turned fathers, and nodes of the graphics
  * folder (the turned scale axes of a door, banners, a council hall, lanterns and a lift; pontoons; the node of three
  * animation files whose stored rotation has a length squared of 3.3e-36), with the inverses the program made of their
- * matrices. The values as constants; no file is read. Always run.
+ * matrices; the node matrices of Euler XYZ rotations (MAXSCENE::prsMatrix) and the look of target cameras whose targets
+ * are under turned fathers. The values as constants; no file is read. Always run.
  * uthor Jan Boon (Kaetemi)
  * uthor Claude Opus 5.5
  */
@@ -36,6 +37,7 @@
 #include <string>
 
 #include "../3d/pipeline_max_export_common/max_math.h"
+#include "../3d/pipeline_max_export_common/max_scene.h"
 
 namespace {
 
@@ -60,6 +62,40 @@ MAXMATH::Matrix3M matrix(const uint32 *rows)
 		for (int j = 0; j < 3; ++j)
 			m.m[i][j] = fromBits(rows[i * 3 + j]);
 	return m;
+}
+
+MAXMATH::Point3M point(const uint32 *v)
+{
+	MAXMATH::Point3M p;
+	p.x = fromBits(v[0]);
+	p.y = fromBits(v[1]);
+	p.z = fromBits(v[2]);
+	return p;
+}
+
+MAXMATH::ScaleValueM scaleValue(const uint32 *s, const uint32 *axis)
+{
+	MAXMATH::ScaleValueM v;
+	v.s = point(s);
+	v.q.x = axis ? fromBits(axis[0]) : 0.0f;
+	v.q.y = axis ? fromBits(axis[1]) : 0.0f;
+	v.q.z = axis ? fromBits(axis[2]) : 0.0f;
+	v.q.w = axis ? fromBits(axis[3]) : 1.0f;
+	return v;
+}
+
+// The values of a node with an Euler XYZ rotation controller (axis order XYZ) as the reader gives them
+MAXSCENE::SLocalPRS eulerPRS(const uint32 *pos, const uint32 *angles, const uint32 *scale, const uint32 *axis)
+{
+	MAXSCENE::SLocalPRS prs;
+	prs.Pos = point(pos);
+	prs.Scale = scaleValue(scale, axis);
+	prs.RotRead = true;
+	prs.Euler.Read = true;
+	prs.Euler.Order = 0;
+	for (int i = 0; i < 3; ++i)
+		prs.Euler.Angles[i] = fromBits(angles[i]);
+	return prs;
 }
 
 void expectBits(const uint32 *expected, const MAXMATH::Matrix3M &m, const std::string &what)
@@ -359,6 +395,172 @@ const SInverseCase s_InverseCases[] = {
 };
 // clang-format on
 
+// Nodes with an Euler XYZ rotation controller (made-up nodes, made-up fathers, and the targets of Look At nodes under
+// turned fathers, without a turned scale axis): the angles of the controller (radians), the position and the scale, the
+// matrix of the father the program printed (the identity for a node at the top), and the node matrix it printed
+struct SEulerCase
+{
+	const char *Name;
+	uint32 Angles[3];
+	uint32 Pos[3];
+	uint32 Scale[3];
+	uint32 Father[12];
+	uint32 Node[12];
+};
+
+// clang-format off
+const SEulerCase s_EulerCases[] = {
+	{ "D_euler1",
+		{ 0x00000000u, 0x00000000u, 0x00000000u }, { 0x40400000u, 0x00000000u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x40400000u, 0x00000000u, 0x00000000u } },
+	{ "D_euler2",
+		{ 0x3c47a252u, 0x00000000u, 0x00000000u }, { 0x40c00000u, 0x00000000u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f7ffb23u, 0x3c47a10eu, 0x00000000u, 0xbc47a10eu, 0x3f7ffb23u, 0x40c00000u, 0x00000000u, 0x00000000u } },
+	{ "D_euler3",
+		{ 0x00000000u, 0x3c47a252u, 0x00000000u }, { 0x41100000u, 0x00000000u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f7ffb23u, 0x00000000u, 0xbc47a10eu, 0x00000000u, 0x3f800000u, 0x00000000u, 0x3c47a10eu, 0x00000000u, 0x3f7ffb23u, 0x41100000u, 0x00000000u, 0x00000000u } },
+	{ "D_euler4",
+		{ 0x00000000u, 0x00000000u, 0x3c47a252u }, { 0x41400000u, 0x00000000u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f7ffb23u, 0x3c47a10eu, 0x00000000u, 0xbc47a10eu, 0x3f7ffb23u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x41400000u, 0x00000000u, 0x00000000u } },
+	{ "D_euler5",
+		{ 0x3b47a252u, 0x3bc7a252u, 0x3c15b9beu }, { 0x41700000u, 0x00000000u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f7ffc0cu, 0x3c15b87fu, 0xbbc7a201u, 0xbc156b31u, 0x3f7ffcf8u, 0x3b47a14bu, 0x3bc88925u, 0xbb43fa0eu, 0x3f7ffe7bu, 0x41700000u, 0x00000000u, 0x00000000u } },
+	{ "D_euler6",
+		{ 0xbd541c77u, 0x3cd41c77u, 0x3c60969du }, { 0x41900000u, 0x00000000u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f7fe3e1u, 0x3c60818au, 0xbcd41666u, 0xbc763bf7u, 0x3f7fa0cbu, 0xbd53f201u, 0x3ccdf88eu, 0x3d5572b8u, 0x3f7f9235u, 0x41900000u, 0x00000000u, 0x00000000u } },
+	{ "D_euler7",
+		{ 0x00000000u, 0x3ce0969du, 0x00000000u }, { 0x41a80000u, 0x00000000u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f7fe75fu, 0x00000000u, 0xbce08f69u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x3ce08f69u, 0x00000000u, 0x3f7fe75fu, 0x41a80000u, 0x00000000u, 0x00000000u } },
+	{ "D_euler8",
+		{ 0x00000000u, 0x3ce09039u, 0x00000000u }, { 0x41c00000u, 0x00000000u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f7fe761u, 0x00000000u, 0xbce08906u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x3ce08906u, 0x00000000u, 0x3f7fe761u, 0x41c00000u, 0x00000000u, 0x00000000u } },
+	{ "D_euler9",
+		{ 0x3d19f7c0u, 0xbc8d7d9bu, 0x3b31aca0u }, { 0x41d80000u, 0x00000000u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f7ff5fcu, 0x3b31a5cau, 0x3c8d7bceu, 0xbb5c15cau, 0x3f7fd158u, 0x3d19e898u, 0xbc8c8c6bu, 0xbd1a1f63u, 0x3f7fc7f0u, 0x41d80000u, 0x00000000u, 0x00000000u } },
+	{ "D_euler10",
+		{ 0x3d60969du, 0x00000000u, 0x3d60969du }, { 0x41f00000u, 0x00000000u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f7f9d82u, 0x3d6079cfu, 0x00000000u, 0xbd602372u, 0x3f7f3b2au, 0x3d6079cfu, 0x3b44d564u, 0xbd602372u, 0x3f7f9d82u, 0x41f00000u, 0x00000000u, 0x00000000u } },
+	{ "D_euler11",
+		{ 0x38bfa612u, 0x00000000u, 0x00000000u }, { 0x42040000u, 0x00000000u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x38bfa612u, 0x00000000u, 0xb8bfa612u, 0x3f800000u, 0x42040000u, 0x00000000u, 0x00000000u } },
+	{ "D_euler12",
+		{ 0x3c312cddu, 0x3b748d3eu, 0xbcb30bfbu }, { 0x42100000u, 0x00000000u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f7fefe4u, 0xbcb30803u, 0xbb748d19u, 0x3cb35a42u, 0x3f7fec75u, 0x3c312baau, 0x3b64fd8bu, 0xbc32772eu, 0x3f7ffbb6u, 0x42100000u, 0x00000000u, 0x00000000u } },
+	{ "D_by_quat",
+		{ 0x3f2c4220u, 0x3e0fd459u, 0x3e3e66cfu }, { 0x42429df0u, 0x41127069u, 0xc0dffecfu }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f791c15u, 0x3e3b712au, 0xbe0f5b66u, 0xbd70f21cu, 0x3f48e0a8u, 0x3f1dfaacu, 0x3e642926u, 0xbf179e6fu, 0x3f463a3bu, 0x42429df0u, 0x41127069u, 0xc0dffecfu } },
+	{ "E_tcb_under.target",
+		{ 0x00000000u, 0x80000000u, 0x00000000u }, { 0x42e00000u, 0x40c00000u, 0x3f800000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x42e00000u, 0x40c00000u, 0x3f800000u } },
+	{ "E_euler_father",
+		{ 0xbf2727e0u, 0xbe6617a0u, 0xbd774f00u }, { 0x43480000u, 0x00000000u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f791c15u, 0xbd70f1f0u, 0x3e642934u, 0x3e3b7129u, 0x3f48e0abu, 0xbf179e6eu, 0xbe0f5b78u, 0x3f1dfaaau, 0x3f463a3bu, 0x43480000u, 0x00000000u, 0x00000000u } },
+	{ "E_euler_under.target",
+		{ 0x00000000u, 0x80000000u, 0x00000000u }, { 0x43540000u, 0x40c00000u, 0x3f800000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x43540000u, 0x40c00000u, 0x3f800000u } },
+	{ "E_tcb_x30_targetUnder.target",
+		{ 0x3f060a93u, 0x80000000u, 0x00000000u }, { 0x42700000u, 0x407520ccu, 0x40576cf7u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f5db3d7u, 0xbf000001u, 0x00000000u, 0x3f000001u, 0x3f5db3d7u, 0x43960000u, 0x00000000u, 0x00000000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x43b40000u, 0x40a00000u, 0x3f800000u } },
+	{ "E_tcb_x30_under.target",
+		{ 0x00000000u, 0x80000000u, 0x00000000u }, { 0x439c0000u, 0x40c00000u, 0x3f800000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x439c0000u, 0x40c00000u, 0x3f800000u } },
+	{ "E_tcb_y30_targetUnder.target",
+		{ 0x00000000u, 0x3f060a93u, 0x00000000u }, { 0x4251d888u, 0x40a00000u, 0xc1e91258u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f5db3d7u, 0x00000000u, 0x3f000001u, 0x00000000u, 0x3f800000u, 0x00000000u, 0xbf000001u, 0x00000000u, 0x3f5db3d7u, 0x43c80000u, 0x00000000u, 0x00000000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x43e5fffeu, 0x40a00000u, 0x3f7fff00u } },
+	{ "E_tcb_y30_under.target",
+		{ 0x00000000u, 0x80000000u, 0x00000000u }, { 0x43ce0000u, 0x40c00000u, 0x3f800000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x43ce0000u, 0x40c00000u, 0x3f800000u } },
+	{ "E_tcb_z30_targetUnder.target",
+		{ 0x00000000u, 0x80000000u, 0x3f060a93u }, { 0x4245d898u, 0x42095208u, 0x3f800000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f5db3d7u, 0xbf000001u, 0x00000000u, 0x3f000001u, 0x3f5db3d7u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x43fa0000u, 0x00000000u, 0x00000000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x440c0000u, 0x409fffdcu, 0x3f800000u } },
+	{ "E_tcb_z30_under.target",
+		{ 0x00000000u, 0x80000000u, 0x00000000u }, { 0x44000000u, 0x40c00000u, 0x3f800000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x44000000u, 0x40c00000u, 0x3f800000u } },
+	{ "E_tcb_general_under.target",
+		{ 0x00000000u, 0x80000000u, 0x00000000u }, { 0x44190000u, 0x40c00000u, 0x3f800000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x44190000u, 0x40c00000u, 0x3f800000u } },
+};
+// clang-format on
+
+// Target cameras at the top of their scenes whose targets are under turned fathers (the fathers turned by a TCB
+// rotation, one by an Euler XYZ rotation): the father's position and rotation (its quaternion, or its Euler XYZ angles),
+// the target's position, Euler XYZ angles, scale and scale axis, the camera's eye and scale, and the rows the program
+// printed for the camera
+struct SLookAtCase
+{
+	const char *Name;
+	bool FatherEuler;
+	uint32 FatherPos[3];
+	uint32 FatherRot[4];
+	uint32 FatherAngles[3];
+	uint32 FatherScale[3];
+	uint32 TargetPos[3];
+	uint32 TargetAngles[3];
+	uint32 TargetScale[3];
+	uint32 TargetAxis[4];
+	uint32 Eye[3];
+	uint32 Scale[3];
+	uint32 Node[12];
+};
+
+// clang-format off
+const SLookAtCase s_LookAtCases[] = {
+	{ "E_tcb_targetUnder", false,
+		{ 0x42c80000u, 0x00000000u, 0x00000000u }, { 0x3ea4bbd3u, 0x3dc5ae31u, 0x3d83c976u, 0x3f708fb2u }, { 0x00000000u, 0x00000000u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x42694148u, 0x41650662u, 0xc091476cu }, { 0x3f2c4222u, 0x3e0fd459u, 0x3e3e66cfu }, { 0x3f800000u, 0x3f7fffffu, 0x3f7fffffu }, { 0x33000000u, 0x3e335442u, 0xbca866eau, 0x3f7bfd24u },
+		{ 0x43160000u, 0x00000000u, 0x40a00000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3ee4f94eu, 0xbf64f926u, 0x00000000u, 0x3e9a43c3u, 0x3e1a43deu, 0x3f7109b0u, 0xbf579737u, 0xbed7975du, 0x3eac7928u, 0x43160000u, 0x00000000u, 0x40a00000u } },
+	{ "E_euler_targetUnder", true,
+		{ 0x43480000u, 0x00000000u, 0x00000000u }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u }, { 0xbf2727e0u, 0xbe6617a0u, 0xbd774f00u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x42694144u, 0x4165065cu, 0xc0914788u }, { 0x3f2c421eu, 0x3e0fd46cu, 0x3e3e66cfu }, { 0x3f800000u, 0x3f800000u, 0x3f800000u }, { 0x31000000u, 0x31880000u, 0x80000000u, 0x3f7ffffeu },
+		{ 0x437a0000u, 0x00000000u, 0x40a00000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3ee4f950u, 0xbf64f926u, 0x00000000u, 0x3e9a43bcu, 0x3e1a43d8u, 0x3f7109b2u, 0xbf579738u, 0xbed79760u, 0x3eac7920u, 0x437a0000u, 0x00000000u, 0x40a00000u } },
+	{ "E_tcb_x30_targetUnder", false,
+		{ 0x43960000u, 0x00000000u, 0x00000000u }, { 0x3e8483eeu, 0x00000000u, 0x00000000u, 0x3f7746eau }, { 0x00000000u, 0x00000000u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x42700000u, 0x407520ccu, 0x40576cf7u }, { 0x3f060a93u, 0x80000000u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u }, { 0x80000000u, 0x80000000u, 0x80000000u, 0x3f800000u },
+		{ 0x43af0000u, 0x00000000u, 0x40a00000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3ee4f92eu, 0xbf64f92eu, 0x00000000u, 0x3e9a43a8u, 0x3e1a43a8u, 0x3f7109b7u, 0xbf579745u, 0xbed79745u, 0x3eac7904u, 0x43af0000u, 0x00000000u, 0x40a00000u } },
+	{ "E_tcb_y30_targetUnder", false,
+		{ 0x43c80000u, 0x00000000u, 0x00000000u }, { 0x00000000u, 0x3e8483eeu, 0x00000000u, 0x3f7746eau }, { 0x00000000u, 0x00000000u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x4251d888u, 0x40a00000u, 0xc1e91258u }, { 0x00000000u, 0x3f060a93u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u }, { 0x80000000u, 0x80000000u, 0x80000000u, 0x3f800000u },
+		{ 0x43e10000u, 0x00000000u, 0x40a00000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3ee4f978u, 0xbf64f91cu, 0x00000000u, 0x3e9a43e9u, 0x3e1a4427u, 0x3f7109a7u, 0xbf579725u, 0xbed7977cu, 0x3eac795bu, 0x43e10000u, 0x00000000u, 0x40a00000u } },
+	{ "E_tcb_z30_targetUnder", false,
+		{ 0x43fa0000u, 0x00000000u, 0x00000000u }, { 0x00000000u, 0x00000000u, 0x3e8483eeu, 0x3f7746eau }, { 0x00000000u, 0x00000000u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x4245d898u, 0x42095208u, 0x3f800000u }, { 0x00000000u, 0x80000000u, 0x3f060a93u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u }, { 0x80000000u, 0x80000000u, 0x80000000u, 0x3f800000u },
+		{ 0x44098000u, 0x00000000u, 0x40a00000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3ee4f905u, 0xbf64f938u, 0x00000000u, 0x3e9a43b5u, 0x3e1a4393u, 0x3f7109b5u, 0xbf57974du, 0xbed7971du, 0x3eac790bu, 0x44098000u, 0x00000000u, 0x40a00000u } },
+	{ "E_tcb_general_targetUnder", false,
+		{ 0x44160000u, 0x00000000u, 0x00000000u }, { 0x3ebf7766u, 0xbe3f7766u, 0x3eec2453u, 0x3f485902u }, { 0x00000000u, 0x00000000u, 0x00000000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x41d02ce0u, 0x420e8f50u, 0x4223e2a8u }, { 0x3f10caf9u, 0xbf30ff38u, 0x3f5b44c4u }, { 0x3f800000u, 0x3f800000u, 0x3f7fffffu }, { 0x3e42e4a8u, 0xbe1efde7u, 0x80000000u, 0x3f782850u },
+		{ 0x44228000u, 0x00000000u, 0x40a00000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u },
+		{ 0x3ee4f983u, 0xbf64f919u, 0x00000000u, 0x3e9a43c9u, 0x3e1a4410u, 0x3f7109adu, 0xbf579728u, 0xbed7978cu, 0x3eac7938u, 0x44228000u, 0x00000000u, 0x40a00000u } },
+};
+// clang-format on
+
 } // namespace
 
 // The inverse of a matrix is the program's to the bit: its determinant expands along the first column with the last two
@@ -367,4 +569,42 @@ TEST(CUTMaxMatrixArithmetic, TheInverseIsTheProgramsToTheBit)
 {
 	for (const SInverseCase &c : s_InverseCases)
 		expectBits(c.Inverse, MAXMATH::inverseM3(matrix(c.M)), c.Name);
+}
+
+// A node with an Euler XYZ rotation controller is turned by the matrix of its angles, Rx * Ry * Rz with the cosines and
+// sines rounded to single precision, not by the matrix of the quaternion made of them: its node matrix is the program's
+// to the bit
+TEST(CUTMaxMatrixArithmetic, AnEulerRotationTurnsTheNodeByTheMatrixOfItsAngles)
+{
+	for (const SEulerCase &c : s_EulerCases)
+		expectBits(c.Node, MAXSCENE::prsMatrix(eulerPRS(c.Pos, c.Angles, c.Scale, nullptr), matrix(c.Father)), c.Name);
+}
+
+// A target camera whose target is under a turned father looks at the target where the program places it: the father's
+// matrix, the target's place on it, and the look toward it are the program's to the bit
+TEST(CUTMaxMatrixArithmetic, ALookAtNodeLooksAtATargetUnderATurnedFather)
+{
+	for (const SLookAtCase &c : s_LookAtCases)
+	{
+		MAXSCENE::SLocalPRS father;
+		if (c.FatherEuler)
+			father = eulerPRS(c.FatherPos, c.FatherAngles, c.FatherScale, nullptr);
+		else
+		{
+			father.Pos = point(c.FatherPos);
+			father.Rot.x = fromBits(c.FatherRot[0]);
+			father.Rot.y = fromBits(c.FatherRot[1]);
+			father.Rot.z = fromBits(c.FatherRot[2]);
+			father.Rot.w = fromBits(c.FatherRot[3]);
+			father.Scale = scaleValue(c.FatherScale, nullptr);
+			father.RotRead = true;
+		}
+		const MAXMATH::Matrix3M fatherTM = MAXSCENE::prsMatrix(father, MAXMATH::Matrix3M::identity());
+		const MAXMATH::Matrix3M targetTM = MAXSCENE::prsMatrix(eulerPRS(c.TargetPos, c.TargetAngles, c.TargetScale, c.TargetAxis), fatherTM);
+		const MAXMATH::Point3M target = { targetTM.m[3][0], targetTM.m[3][1], targetTM.m[3][2] };
+		MAXMATH::Matrix3M m;
+		MAXSCENE::STransformGap::TKind why;
+		ASSERT_TRUE(MAXSCENE::lookAtMatrix(point(c.Eye), target, 2, false, 0.0f, scaleValue(c.Scale, nullptr), m, why)) << c.Name;
+		expectBits(c.Node, m, c.Name);
+	}
 }

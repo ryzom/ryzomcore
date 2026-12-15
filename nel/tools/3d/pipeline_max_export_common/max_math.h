@@ -88,6 +88,9 @@ Matrix3M composePRS(const Point3M &pos, const QuatM &rot, const ScaleValueM &sca
 // arithmetic of the modelling program: the position moves the translation, the rotation matrix multiplies from the
 // left, the scale multiplies the rows. A scale whose axis system is turned goes through composeWithTurnedScaleAxis.
 Matrix3M applyPRS(const Matrix3M &base, const Point3M &pos, const QuatM &rot, const ScaleValueM &scale);
+// The same with the rotation given as its matrix (the matrix of the angles of an Euler XYZ controller, which the program
+// turns its node by instead of the matrix of the controller's quaternion)
+Matrix3M applyPRS(const Matrix3M &base, const Point3M &pos, const Matrix3M &rotation, const ScaleValueM &scale);
 
 // The object matrix of a node: its object offset applied to its node matrix as applyPRS applies a node's values (an
 // offset without rotation leaves the rotation's product out)
@@ -99,6 +102,7 @@ bool scaleAxisTurned(const ScaleValueM &scale);
 // The one place of a scale whose axis system is turned, whose arithmetic in the modelling program is not determined
 // (see max_math.cpp): the stretch times the rotation, the position set
 Matrix3M composeWithTurnedScaleAxis(const Point3M &pos, const QuatM &rot, const ScaleValueM &scale);
+Matrix3M composeWithTurnedScaleAxis(const Point3M &pos, const Matrix3M &rotation, const ScaleValueM &scale);
 
 // Max Point3 * Matrix3 (row-vector convention).
 Point3M transformPoint(const Point3M &v, const Matrix3M &m);

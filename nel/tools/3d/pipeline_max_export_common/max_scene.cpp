@@ -208,8 +208,33 @@ static Point3M readPos(CSceneClass *ctrl, const SReadCtx &c)
 	return p;
 }
 
+Matrix3M eulerMatrix(const SEulerRotation &euler)
+{
+	// The rotation axes of the first, second and third angle per axis order. The order is stored plus 100 (except order
+	// 0) in newer files, where references 0, 1, 2 are the x, y and z angles and the six orders of three different axes
+	// take their angles per axis; older files store the plain order with the references in angle order. The repeating
+	// orders (XYX, YZY, ZXZ) use reference order in both.
+	static const int s_Orders[9][3] = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 2, 0 }, { 1, 0, 2 }, { 2, 0, 1 },
+		{ 2, 1, 0 }, { 0, 1, 0 }, { 1, 2, 1 }, { 2, 0, 2 } };
+	const bool perAxis = euler.Order >= 100;
+	const sint32 order = euler.Order % 100;
+	Matrix3M m = Matrix3M::identity();
+	if (euler.Order < 0 || order > 8)
+		return m;
+	for (int i = 0; i < 3; ++i)
+		m = rotateAxisM3(m, s_Orders[order][i], perAxis && order < 6 ? euler.Angles[s_Orders[order][i]] : euler.Angles[i]);
+	return m;
+}
+
+Matrix3M prsMatrix(const SLocalPRS &prs, const Matrix3M &parentTM)
+{
+	if (prs.Euler.Read)
+		return applyPRS(parentTM, prs.Pos, eulerMatrix(prs.Euler), prs.Scale);
+	return applyPRS(parentTM, prs.Pos, prs.Rot, prs.Scale);
+}
+
 // read: the rotation is the value of a controller, not the identity of a gap or of a slot without controller
-static QuatM readRot(CSceneClass *ctrl, const SReadCtx &c, bool &read)
+static QuatM readRot(CSceneClass *ctrl, const SReadCtx &c, bool &read, SEulerRotation *euler)
 {
 	QuatM q = { 0.0f, 0.0f, 0.0f, 1.0f };
 	read = false;
@@ -231,13 +256,7 @@ static QuatM readRot(CSceneClass *ctrl, const SReadCtx &c, bool &read)
 	}
 	else if (ctrl && ctrl->classDesc()->classId() == CLASSID_EULER_XYZ)
 	{
-		// The rotation axes of the first, second and third angle per axis order. The order is stored plus
-		// 100 (except order 0) in newer files, where references 0, 1, 2 are the x, y and z angles and the
-		// six orders of three different axes take their angles per axis; older files store the plain order
-		// with the references in angle order. The repeating orders (XYX, YZY, ZXZ) use reference order
-		// in both.
-		static const int s_Orders[9][3] = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 2, 0 }, { 1, 0, 2 }, { 2, 0, 1 },
-		                                    { 2, 1, 0 }, { 0, 1, 0 }, { 1, 2, 1 }, { 2, 0, 2 } };
+		// The axis order as stored (see eulerMatrix)
 		sint32 stored = 0;
 		const CStorageContainer::TStorageObjectContainer &orphans = ctrl->orphanedChunks();
 		for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
@@ -246,9 +265,7 @@ static QuatM readRot(CSceneClass *ctrl, const SReadCtx &c, bool &read)
 			if (raw && raw->Value.size() >= 4)
 				memcpy(&stored, &raw->Value[0], 4);
 		}
-		const bool perAxis = stored >= 100;
-		const sint32 order = stored % 100;
-		if (stored < 0 || order > 8)
+		if (stored < 0 || stored % 100 > 8)
 		{
 			if (c.Gaps)
 			{
@@ -263,12 +280,15 @@ static QuatM readRot(CSceneClass *ctrl, const SReadCtx &c, bool &read)
 			}
 			return q;
 		}
-		const float ang[3] = { componentValue(ctrl, 0, 0.0f, c, STransformGap::Rotation), componentValue(ctrl, 1, 0.0f, c, STransformGap::Rotation),
-			componentValue(ctrl, 2, 0.0f, c, STransformGap::Rotation) };
-		Matrix3M m = Matrix3M::identity();
-		for (int i = 0; i < 3; ++i)
-			m = rotateAxisM3(m, s_Orders[order][i], perAxis && order < 6 ? ang[s_Orders[order][i]] : ang[i]);
-		q = rotationToQuat(m);
+		SEulerRotation e;
+		e.Read = true;
+		e.Order = stored;
+		e.Angles[0] = componentValue(ctrl, 0, 0.0f, c, STransformGap::Rotation);
+		e.Angles[1] = componentValue(ctrl, 1, 0.0f, c, STransformGap::Rotation);
+		e.Angles[2] = componentValue(ctrl, 2, 0.0f, c, STransformGap::Rotation);
+		q = rotationToQuat(eulerMatrix(e));
+		if (euler)
+			*euler = e;
 		read = true;
 	}
 	else if (ctrl)
@@ -321,7 +341,7 @@ QuatM rotValueAt0(CSceneClass *ctrl)
 {
 	SReadCtx c = { KeyValueAt0, nullptr };
 	bool read;
-	return readRot(ctrl, c, read);
+	return readRot(ctrl, c, read, nullptr);
 }
 
 ScaleValueM scaleValueAt0(CSceneClass *ctrl)
@@ -340,7 +360,7 @@ QuatM rotValue(CSceneClass *ctrl, TKeyValue keyValue, std::vector<STransformGap>
 {
 	SReadCtx c = { keyValue, &gaps };
 	bool read;
-	return readRot(ctrl, c, read);
+	return readRot(ctrl, c, read, nullptr);
 }
 
 ScaleValueM scaleValue(CSceneClass *ctrl, TKeyValue keyValue, std::vector<STransformGap> &gaps)
@@ -539,7 +559,7 @@ void localPRS(INode *node, TKeyValue keyValue, SLocalPRS &prs, std::vector<STran
 	if (CControlPRS *ctrl = dynamic_cast<CControlPRS *>(tm))
 	{
 		prs.Pos = readPos(dynamic_cast<CSceneClass *>(ctrl->positionController()), c);
-		prs.Rot = readRot(dynamic_cast<CSceneClass *>(ctrl->rotationController()), c, prs.RotRead);
+		prs.Rot = readRot(dynamic_cast<CSceneClass *>(ctrl->rotationController()), c, prs.RotRead, &prs.Euler);
 		prs.Scale = readScale(dynamic_cast<CSceneClass *>(ctrl->scaleController()), c);
 	}
 	else if (CControlLookAt *la = dynamic_cast<CControlLookAt *>(tm))
@@ -804,7 +824,7 @@ Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
 			sayTransformGaps(gaps, cache.Sink);
 			cache.Gaps[node] = gaps;
 		}
-		world = applyPRS(getNodeTM(node->parent(), cache), prs.Pos, prs.Rot, prs.Scale);
+		world = prsMatrix(prs, getNodeTM(node->parent(), cache));
 	}
 	// a node placed while a placement came back to a Look At node being placed is not kept: it was placed with that node
 	// at the identity

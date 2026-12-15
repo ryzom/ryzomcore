@@ -199,6 +199,21 @@ public:
 // Says the gaps: to the sink, else to the standard error as WARNING lines, each text once in the run of the program.
 void sayTransformGaps(const std::vector<STransformGap> &gaps, ITransformGapSink *sink);
 
+// The rotation of an Euler XYZ controller: the axis order as the controller stores it (plus 100 in newer files) and its
+// three angles in radians, as references 0, 1 and 2 give them
+struct SEulerRotation
+{
+	bool Read;
+	sint32 Order;
+	float Angles[3];
+	SEulerRotation()
+	    : Read(false)
+	    , Order(0)
+	{
+		Angles[0] = Angles[1] = Angles[2] = 0.0f;
+	}
+};
+
 // The local position, rotation and scale of the transform controller of a node.
 struct SLocalPRS
 {
@@ -208,6 +223,9 @@ struct SLocalPRS
 	MAXMATH::ScaleValueM Scale;
 	// Rot is the value of a controller (a Look At node has none)
 	bool RotRead;
+	// The rotation controller is an Euler XYZ controller: its angles. The program turns the node by the matrix of the angles
+	// (eulerMatrix), not by the matrix of the quaternion Rot made of it (prsMatrix)
+	SEulerRotation Euler;
 	// The transform controller is a Look At controller: Pos and Scale are the ones of its position and its scale
 	// controller, Rot is the identity and stands for the rotation toward the target, which a caller that places the node
 	// and its target evaluates (lookAtMatrix)
@@ -237,6 +255,17 @@ struct SLocalPRS
 	}
 };
 
+// The rotation matrix of the angles of an Euler XYZ controller: the turns about the axes in its order, each the matrix of
+// the angle's cosine and sine rounded to single precision, multiplied onto the identity in turn (rotateAxisM3), every
+// operation in single precision. The program's node matrix of such a controller turns by this matrix (for the axis order
+// XYZ, Rx * Ry * Rz), not by the matrix of its quaternion: to the bit on the 23 Euler XYZ nodes without a turned scale
+// axis it printed, where the quaternion's matrix is a float step off in some entries of most of them.
+MAXMATH::Matrix3M eulerMatrix(const SEulerRotation &euler);
+
+// The matrix of a node's position, rotation and scale on the matrix of its father (applyPRS), the rotation the matrix of
+// the angles of an Euler XYZ controller where the node has one, else the matrix of the quaternion Rot.
+MAXMATH::Matrix3M prsMatrix(const SLocalPRS &prs, const MAXMATH::Matrix3M &parentTM);
+
 // Reads the transform controller of a node: a Position/Rotation/Scale controller through its three, a Look At controller
 // through its position, its roll and its scale controller, its settings and its target. What it does not read gives the
 // identity of its part and is appended to gaps, with the name of the node: a transform controller of another class, a
@@ -258,11 +287,14 @@ void localPRS(PIPELINE::MAX::BUILTIN::INode *node, TKeyValue keyValue, SLocalPRS
 // scale controller first: S * Rz * R for row vectors. The rotation and the scale of the father do not enter (the father
 // places only the eye). Confirmed by the program's matrices of the test scene's target camera and target lights and of the
 // probe P_lookat (rolled, scaled, under a turned and under a scaled father, straight up and down and near it, a tape
-// measure): bit for bit on 22 of the probe's 24 nodes, the one under the scaled father among them. Off are the node under
-// the turned father (its place exact, its rows up to 2 float steps off; the program's X row has a Z of -1.49e-8, which a
-// level axis does not) and the node without a father whose target is under the turned father (the target's place up to 2
-// float steps off, the rows up to 10). The matrix of that father, of an Euler XYZ rotation controller, is itself a float
-// step off in 5 of its 9 rotation values. How the program evaluates a Look At under a turned father is not known.
+// measure) and of a second probe's target cameras whose targets are under turned fathers: bit for bit on 21 of the first
+// probe's 24 nodes and on all six of the second's (fathers turned by TCB and by Euler XYZ rotations; the father's matrix of
+// an Euler XYZ controller the matrix of its angles, see eulerMatrix). Off are the nodes under a turned father (the eye in
+// place, the rows up to 2 float steps off; the program's X row of the first probe's has a Z of -1.49e-8, which a level
+// axis does not) and under a scaled father (the eye a float step off in z): how the program places and turns a Look At
+// under a turned or scaled father is not known (the one under the scaled father came out bit for bit while that father's
+// matrix was itself a float step off); and the node whose target, under the turned father, has a turned scale axis (the
+// target's place a float step off: see composeWithTurnedScaleAxis).
 // The other axis settings (axis 0 X, 1 Y, 2 Z; flip: the positive side of the axis toward the target) as the probe found
 // them, bit for bit: the axes are made as above from the look turned around for a flipped axis, and the rows of the node
 // are, with Xb, Yb, Zb those axes, (Zb, Yb, -Xb) for the X axis and (Xb, Zb, -Yb) for the Y axis. Not evaluated (false,

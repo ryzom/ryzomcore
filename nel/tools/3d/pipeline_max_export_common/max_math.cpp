@@ -183,6 +183,11 @@ bool scaleAxisTurned(const ScaleValueM &scale)
 
 Matrix3M composeWithTurnedScaleAxis(const Point3M &pos, const QuatM &rot, const ScaleValueM &scale)
 {
+	return composeWithTurnedScaleAxis(pos, quatToMatrix3(rot), scale);
+}
+
+Matrix3M composeWithTurnedScaleAxis(const Point3M &pos, const Matrix3M &rotation, const ScaleValueM &scale)
+{
 	// NOT DETERMINED: how the modelling program applies a scale whose axis system is turned. The values it printed for
 	// seven such nodes (a door, a banner, a council hall, and four nodes made for the purpose) are matched by no
 	// single order tried: the door's node matrix is matched to the bit by the matrix turned by the axis system's
@@ -197,7 +202,7 @@ Matrix3M composeWithTurnedScaleAxis(const Point3M &pos, const QuatM &rot, const 
 	// default scales of five bones, a float step or two off where the former arithmetic gave the reference's: Dummy
 	// aile L of fy_mo_frahar, ElytreD of tr_mo_kitimandib_big, Box02 of tr_mo_varinx_big, and box_arme_gauche of
 	// zo_hof_skel and zo_hof_skel_mid_slim.
-	Matrix3M m = stretchM3(scale) * quatToMatrix3(rot);
+	Matrix3M m = stretchM3(scale) * rotation;
 	m.m[3][0] = pos.x;
 	m.m[3][1] = pos.y;
 	m.m[3][2] = pos.z;
@@ -226,8 +231,13 @@ static void scaleRows(Matrix3M &m, const Point3M &s)
 
 Matrix3M applyPRS(const Matrix3M &base, const Point3M &pos, const QuatM &rot, const ScaleValueM &scale)
 {
+	return applyPRS(base, pos, quatToMatrix3(rot), scale);
+}
+
+Matrix3M applyPRS(const Matrix3M &base, const Point3M &pos, const Matrix3M &rotation, const ScaleValueM &scale)
+{
 	if (scaleAxisTurned(scale))
-		return composeWithTurnedScaleAxis(pos, rot, scale) * base;
+		return composeWithTurnedScaleAxis(pos, rotation, scale) * base;
 	// The position, the rotation and the scale applied to the matrix in turn, as the modelling program's position,
 	// rotation and scale controllers apply their values to the matrix they are given: the position moves its
 	// translation, the rotation matrix multiplies it from the left (a full product, every term rounded), the scale
@@ -236,7 +246,7 @@ Matrix3M applyPRS(const Matrix3M &base, const Point3M &pos, const QuatM &rot, co
 	// bits: the order with the father is not decided by them).
 	Matrix3M m = base;
 	preTranslate(m, pos);
-	m = quatToMatrix3(rot) * m;
+	m = rotation * m;
 	scaleRows(m, scale.s);
 	return m;
 }
