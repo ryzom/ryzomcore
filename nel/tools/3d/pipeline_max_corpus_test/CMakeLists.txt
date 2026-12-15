@@ -34,6 +34,8 @@ IF(COMMAND add_test_executable)
 		PRIVATE
 		PIPELINE_MAX_TEST_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/../../../samples/3d/cluster_viewer/max/street.max"
 		PIPELINE_MAX_TEST_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/pipeline_max_write_test_scratch"
+		PIPELINE_MAX_TEST_SCENE="${CMAKE_CURRENT_SOURCE_DIR}/../pipeline_max/test_scene/test_scene.max"
+		PIPELINE_MAX_TEST_KEYED_50="${CMAKE_CURRENT_SOURCE_DIR}/../pipeline_max/test_scene/keyed_default_50.max"
 	)
 ENDIF()
 

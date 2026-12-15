@@ -152,6 +152,11 @@ public:
 	static bool layoutVersionKnown(uint16 version, std::string &why);
 	/// Return the scene container, NULL for an object made without a scene
 	inline CSceneClassContainer *container() const { return m_Scene ? m_Scene->container() : nullptr; }
+	/// The time of the file of this object (CScene::fileTime), the time its animated values are read at; an object
+	/// made without a scene is at tick 0. False with why when the file does not store its time.
+	bool fileTime(sint32 &ticks, std::string &why) const;
+	/// A time as a message says it, in the frames of the file of this object (CScene::timeText)
+	std::string timeText(sint32 ticks) const;
 	//@}
 
 	//! \name Container-bit preservation

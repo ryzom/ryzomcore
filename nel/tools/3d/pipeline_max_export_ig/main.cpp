@@ -2467,6 +2467,12 @@ int main(int argc, char **argv)
 	CScene scene(&reg, &dll, &cd);
 	{ std::vector<uint8> b; if (!in.readStream("Scene", b)) { std::cerr << "ERROR: no Scene stream\n"; return 1; } CStorageStream st(b); scene.serial(st); }
 	scene.parse(VersionUnknown);
+	// the time the file was saved at, which the readers of the scene ask it for
+	{
+		std::vector<uint8> b;
+		const bool hasConfig = in.readStream("Config", b);
+		scene.readFileTime(hasConfig ? &b : NULL);
+	}
 
 	CSceneClassContainer *ssc = scene.container();
 	SNodeTMCache tmCache;

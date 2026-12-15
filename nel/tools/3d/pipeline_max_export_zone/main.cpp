@@ -751,6 +751,12 @@ int main(int argc, char **argv)
 		{ CStorageStream st(b); scene.serial(st); }
 		scene.parse(VersionUnknown);
 	}
+	// the time the file was saved at, which the readers of the scene ask it for
+	{
+		std::vector<uint8> b;
+		const bool hasConfig = in.readStream("Config", b);
+		scene.readFileTime(hasConfig ? &b : NULL);
+	}
 
 	std::string inputBase = NLMISC::CFile::getFilenameWithoutExtension(input);
 

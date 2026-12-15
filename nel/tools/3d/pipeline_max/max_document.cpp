@@ -619,6 +619,11 @@ bool CMaxDocument::loadImage(const std::string &path, const std::vector<uint8> &
 			}
 		}
 	}
+	// The time the file was saved at, which every reader of the scene asks it for
+	if (m_Config)
+		m_Scene->readFileTime(*m_Config);
+	else
+		m_Scene->readFileTime(stream("Config"));
 
 	// A save of this file writes the Scene rebuilt from the parsed graph: it must give the stored
 	// bytes back before an edit can be saved

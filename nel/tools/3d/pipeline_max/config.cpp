@@ -721,6 +721,32 @@ bool CConfig::removeLastScriptClass(uint32 superClassId, const NLMISC::CClassId 
 	return false;
 }
 
+const CConfigTime *CConfig::timeConfiguration() const
+{
+	for (TStorageObjectConstIt it = m_Chunks.begin(), end = m_Chunks.end(); it != end; ++it)
+	{
+		if (it->first != 0x20b0) continue;
+		if (const CConfigTime *time = dynamic_cast<const CConfigTime *>(it->second)) return time;
+	}
+	return NULL;
+}
+
+bool CConfig::storedTime(sint32 &ticks, std::string &why) const
+{
+	const CConfigTime *time = timeConfiguration();
+	if (!time)
+	{
+		why = "the Config stream of the file holds no time configuration (container 0x20b0)";
+		return false;
+	}
+	if (!time->currentTime(ticks))
+	{
+		why = "the time configuration of the file (container 0x20b0 of its Config stream) holds no time (a 4-byte leaf 0x0070)";
+		return false;
+	}
+	return true;
+}
+
 IStorageObject *CConfig::createChunkById(uint16 id, bool container)
 {
 	if (container)
@@ -729,6 +755,8 @@ IStorageObject *CConfig::createChunkById(uint16 id, bool container)
 		{
 		case 0x20a0: // unknown
 			return new CConfig20a0();
+		case 0x20b0: // CConfigTime
+			return new CConfigTime();
 		case 0x2180: // CConfigScript
 			return new CConfigScript();
 		}
@@ -899,6 +927,77 @@ IStorageObject *CConfig20a0Entry::createChunkById(uint16 id, bool container)
 		}
 	}
 	return CStorageContainer::createChunkById(id, container);
+}
+
+////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////
+
+CConfigTime::CConfigTime()
+{
+}
+
+CConfigTime::~CConfigTime()
+{
+}
+
+std::string CConfigTime::className() const
+{
+	return "ConfigTime";
+}
+
+void CConfigTime::toString(std::ostream &ostream, const std::string &pad) const
+{
+	CStorageContainer::toString(ostream, pad);
+}
+
+void CConfigTime::parse(uint16 version, uint filter)
+{
+	CStorageContainer::parse(version);
+}
+
+void CConfigTime::clean()
+{
+	CStorageContainer::clean();
+}
+
+void CConfigTime::build(uint16 version, uint filter)
+{
+	CStorageContainer::build(version);
+}
+
+void CConfigTime::disown()
+{
+	CStorageContainer::disown();
+}
+
+bool CConfigTime::leafValue(uint16 id, sint32 &value) const
+{
+	for (TStorageObjectConstIt it = m_Chunks.begin(), end = m_Chunks.end(); it != end; ++it)
+	{
+		if (it->first != id) continue;
+		const CStorageRaw *raw = dynamic_cast<const CStorageRaw *>(it->second);
+		uint32 v;
+		if (!raw || !raw->getU32(v)) return false;
+		value = (sint32)v;
+		return true;
+	}
+	return false;
+}
+
+bool CConfigTime::frameRate(sint32 &framesPerSecond) const
+{
+	return leafValue(0x0010, framesPerSecond);
+}
+
+bool CConfigTime::animationRange(sint32 &start, sint32 &end) const
+{
+	return leafValue(0x0050, start) && leafValue(0x0060, end);
+}
+
+bool CConfigTime::currentTime(sint32 &ticks) const
+{
+	return leafValue(0x0070, ticks);
 }
 
 ////////////////////////////////////////////////////////////////////////

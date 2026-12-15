@@ -77,6 +77,24 @@ bool CSceneClass::layoutVersionKnown(uint16 version, std::string &why)
 	return false;
 }
 
+bool CSceneClass::fileTime(sint32 &ticks, std::string &why) const
+{
+	if (!m_Scene)
+	{
+		ticks = 0;
+		return true;
+	}
+	return m_Scene->fileTime(ticks, why);
+}
+
+std::string CSceneClass::timeText(sint32 ticks) const
+{
+	if (m_Scene) return m_Scene->timeText(ticks);
+	// (30 frames a second, as a scene without a file)
+	if (ticks % 160 == 0) return NLMISC::toString("frame %d", (int)(ticks / 160));
+	return NLMISC::toString("tick %d", (int)ticks);
+}
+
 CSceneClass::CSceneClass(CScene *scene) : m_Scene(scene), m_ReadAsLeaf(false)
 {
 

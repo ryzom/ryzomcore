@@ -45,6 +45,8 @@
 namespace PIPELINE {
 namespace MAX {
 
+class CConfigTime;
+
 /// A value of the stored definition of a scripted plugin class. The Config stream keeps a definition as a
 /// tree of these, each a chunk of the id of its kind: the blocks of the class, each with its name, block
 /// id, reference index, keywords and parameters, each parameter with its name and its keywords ("type",
@@ -215,6 +217,12 @@ public:
 	bool canRemoveLastScriptClass(uint32 superClassId, const NLMISC::CClassId &classId, std::string &err) const;
 	//@}
 
+	/// The time configuration of the file (container 0x20b0), NULL when the stream holds none
+	const CConfigTime *timeConfiguration() const;
+	/// The time the file was saved at, in ticks (CConfigTime::currentTime). False with why when the stream holds no
+	/// time configuration, or no time in it.
+	bool storedTime(sint32 &ticks, std::string &why) const;
+
 protected:
 	virtual IStorageObject *createChunkById(uint16 id, bool container) NL_OVERRIDE;
 
@@ -223,6 +231,43 @@ private:
 	bool m_MadeDefinitionsContainer;
 
 }; /* class CConfig */
+
+/**
+ * \brief CConfigTime
+ * The time configuration of a file, container 0x20b0 of the Config stream: the frame rate (leaf 0x0010, in frames a
+ * second), the animation range (0x0050 its start, 0x0060 its end, in ticks: 4800 a second) and the time the time slider
+ * was at when the file was saved (0x0070, in ticks), which is the time the file opens at. The two files of the probe
+ * P_keyed_default, saved with the time slider at frame 50 and at frame 0 of a range of 0 to 100 frames at 30 frames a
+ * second, hold 30, 0, 16000, and 8000 and 0 there, and differ in the Config stream in 0x0070 only. The other chunks of
+ * the container are not read. Every chunk stays as it is stored: a value is read from its leaf, and the leaves are
+ * written back unchanged.
+ */
+class CConfigTime : public CStorageContainer
+{
+public:
+	CConfigTime();
+	virtual ~CConfigTime() NL_OVERRIDE;
+
+	// inherited
+	virtual std::string className() const NL_OVERRIDE;
+	virtual void toString(std::ostream &ostream, const std::string &pad = "") const NL_OVERRIDE;
+	virtual void parse(uint16 version, uint filter = 0) NL_OVERRIDE;
+	virtual void clean() NL_OVERRIDE;
+	virtual void build(uint16 version, uint filter = 0) NL_OVERRIDE;
+	virtual void disown() NL_OVERRIDE;
+
+	/// The frame rate, in frames a second; false when the container holds no 4-byte leaf 0x0010
+	bool frameRate(sint32 &framesPerSecond) const;
+	/// The start and the end of the animation range, in ticks; false without both 4-byte leaves
+	bool animationRange(sint32 &start, sint32 &end) const;
+	/// The time the time slider was at when the file was saved, in ticks; false without its 4-byte leaf
+	bool currentTime(sint32 &ticks) const;
+
+private:
+	/// The value of the 4-byte leaf of the id; false when the container holds none
+	bool leafValue(uint16 id, sint32 &value) const;
+
+}; /* class CConfigTime */
 
 /**
  * \brief CConfig20a0

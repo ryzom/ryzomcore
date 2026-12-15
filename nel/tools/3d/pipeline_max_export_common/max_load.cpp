@@ -128,15 +128,22 @@ bool loadMaxFile(const std::string &path, SLoadedMax &lm, bool loadConfig)
 		return false;
 	}
 	CConfig *config = nullptr;
-	if (loadConfig)
 	{
+		// The Config stream: the time the file was saved at, which every reader of the scene asks it for, and with
+		// loadConfig the definitions of the scripted classes
 		std::vector<uint8> b;
-		if (in.readStream("Config", b))
+		const bool hasConfig = in.readStream("Config", b);
+		if (hasConfig && loadConfig)
 		{
 			config = new CConfig();
 			CStorageStream st(b);
 			config->serial(st);
 			config->parse(VersionUnknown);
+			scene->readFileTime(*config);
+		}
+		else
+		{
+			scene->readFileTime(hasConfig ? &b : NULL);
 		}
 	}
 	lm.Dll = dll;

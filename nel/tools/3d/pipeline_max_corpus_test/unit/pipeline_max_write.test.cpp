@@ -57,6 +57,8 @@
 #include "../../pipeline_max/storage_object.h"
 #include "../../pipeline_max/class_directory_3.h"
 #include "../../pipeline_max/config.h"
+#include "../../pipeline_max/dll_directory.h"
+#include "../../pipeline_max/full_registry.h"
 #include "../../pipeline_max/scene.h"
 #include "../../pipeline_max/scene_class_unknown.h"
 #include "../../pipeline_max/builtin/mtl_base.h"
@@ -1069,6 +1071,86 @@ TEST(PipelineMaxWrite, ConfigScriptSchema)
 	EXPECT_TRUE(all.empty());
 	EXPECT_FALSE(CNelMaterial::definition(empty, def, err));
 	EXPECT_FALSE(err.empty());
+}
+
+// The time a file was saved at, which its load gives its scene: the file of the probe P_keyed_default saved with the
+// time slider at frame 50 (30 frames a second, a range of 0 to 100 frames), the test scene saved at frame 0, a scene
+// not read from a file, and Config streams that do not hold the time
+TEST(PipelineMaxWrite, TheTimeAFileWasSavedAt)
+{
+	std::string err, why;
+	sint32 ticks = -1;
+	{
+		// read by the load, with or without the Config stream parsed for the document
+		for (int withConfig = 0; withConfig < 2; ++withConfig)
+		{
+			CMaxDocument doc(fullSceneClassRegistry());
+			ASSERT_TRUE(doc.load(PIPELINE_MAX_TEST_KEYED_50, err, withConfig != 0)) << err;
+			ASSERT_TRUE(doc.scene()->fileTime(ticks, why)) << why;
+			EXPECT_EQ(8000, ticks);
+			EXPECT_EQ(30, doc.scene()->frameRate());
+			EXPECT_EQ("frame 50", doc.scene()->timeText(ticks));
+			EXPECT_EQ("tick 8010 (frame 50.06)", doc.scene()->timeText(8010));
+		}
+	}
+	{
+		// the time configuration as a class of the Config stream, which writes the stream back as it is stored
+		CStorageOleIn in;
+		ASSERT_TRUE(in.open(PIPELINE_MAX_TEST_KEYED_50));
+		TBytes stored;
+		ASSERT_TRUE(in.readStream("Config", stored));
+		CConfig config;
+		readObject(config, stored);
+		const CConfigTime *time = config.timeConfiguration();
+		ASSERT_TRUE(time != NULL);
+		sint32 rate = 0, start = -1, end = -1;
+		EXPECT_TRUE(time->frameRate(rate));
+		EXPECT_EQ(30, rate);
+		EXPECT_TRUE(time->animationRange(start, end));
+		EXPECT_EQ(0, start);
+		EXPECT_EQ(16000, end);
+		EXPECT_TRUE(time->currentTime(ticks));
+		EXPECT_EQ(8000, ticks);
+		EXPECT_TRUE(config.storedTime(ticks, why)) << why;
+		EXPECT_EQ(8000, ticks);
+		EXPECT_EQ(stored, writeObject(config));
+	}
+	{
+		CMaxDocument doc(fullSceneClassRegistry());
+		ASSERT_TRUE(doc.load(PIPELINE_MAX_TEST_SCENE, err, false)) << err;
+		ASSERT_TRUE(doc.scene()->fileTime(ticks, why)) << why;
+		EXPECT_EQ(0, ticks);
+	}
+	{
+		// a scene not read from a file is at tick 0; a file without a Config stream, or whose Config stream holds no
+		// time configuration or no time in it, gives no time and says why
+		CDllDirectory dll;
+		CClassDirectory3 cd(&dll);
+		CScene scene(fullSceneClassRegistry(), &dll, &cd);
+		ticks = -1;
+		ASSERT_TRUE(scene.fileTime(ticks, why)) << why;
+		EXPECT_EQ(0, ticks);
+		scene.readFileTime(NULL);
+		EXPECT_FALSE(scene.fileTime(ticks, why));
+		EXPECT_NE(std::string::npos, why.find("no Config stream")) << why;
+		const TBytes noTimeConfiguration = concat({ leaf(0x2090, TBytes(4, 0)), leaf(0x2180, TBytes()) });
+		scene.readFileTime(&noTimeConfiguration);
+		EXPECT_FALSE(scene.fileTime(ticks, why));
+		EXPECT_NE(std::string::npos, why.find("0x20b0")) << why;
+		TBytes rateOnly;
+		put32(rateOnly, 30);
+		const TBytes noTime = concat({ cont(0x20b0, { leaf(0x0010, rateOnly) }) });
+		scene.readFileTime(&noTime);
+		EXPECT_FALSE(scene.fileTime(ticks, why));
+		EXPECT_NE(std::string::npos, why.find("0x0070")) << why;
+		TBytes at36;
+		put32(at36, 36 * 160);
+		const TBytes withTime = concat({ cont(0x20b0, { leaf(0x0010, rateOnly), leaf(0x0070, at36) }) });
+		scene.readFileTime(&withTime);
+		ASSERT_TRUE(scene.fileTime(ticks, why)) << why;
+		EXPECT_EQ(36 * 160, ticks);
+		EXPECT_EQ("frame 36", scene.timeText(ticks));
+	}
 }
 
 TEST(PipelineMaxWrite, ParamBlock2TabSetters)

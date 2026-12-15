@@ -162,3 +162,30 @@ none holds any. The paths they contain belong to the machines, not to a person:
 - the Python of the build environment, which `redact_summary.py` names in its usage note.
 
 The textures themselves are not part of the scene. The NeL Material Editor reports them as not found.
+
+## A file saved at frame 50: `keyed_default_50.max`
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `keyed_default_50.max` | 233,472 | `46CE7A935E5DF02D4865DA4B782A3FE14D9A9E92B48D13FE589374D138DDCF34` |
+
+The file of the probe `P_keyed_default` (2026-12-08, version 9 of the program) that was saved with the time slider at
+frame 50, redacted by `redact_summary.py` as above (14 bytes blanked; the file as saved had the SHA-256
+`F37D4C7E...54D2FE`). The probe made five boxes from nothing, each on a Bezier Position, a TCB Rotation and a Bezier
+Scale controller, in an animation range of 0 to 100 frames at 30 frames a second, and saved the scene at frame 50 and
+then at frame 0. The two files differ in their Config stream in the time only (leaf 0x0070 of container 0x20b0: 8000
+and 0 ticks), and in the stored values of the controllers that have keys (chunks 0x2503, 0x2504, 0x2505, with the
+interval 0x2500 they hold for: 8000 to 8000, and 0 to 0). The tests read the time of the file and the values of its
+controllers at frames 0, 50 and 100 here, and compare them with what the program printed of them before the saves
+(the bits of each float, in hex):
+
+| Node | Keys | Frame 0 | Frame 50 | Frame 100 |
+|---|---|---|---|---|
+| `K1_prekey` | none | position `40800000 40a00000 40c00000`, rotation `0 0 bf000000 3f5db3d7`, scale `3f99999a 3f4ccccd 3f800000` | the same | the same |
+| `K2_twokeys` | position, rotation and scale at frames 0 and 100 | position `3f800000 0 0`, rotation `0 0 bdb27eb5 3f7f069e`, scale `3f800000` (x3) | position `40000000 0 0`, rotation `0 0 bed8616c 3f6803c9`, scale `3fc00000` (x3) | position `40400000 0 0`, rotation `0 0 bf3504f4 3f3504f3`, scale `40000000` (x3) |
+| `K3_key100` | position and scale at frames 0 and 100 | position `40c00000 0 0`, scale `3f000000` (x3) | position `40c00000 40000000 0`, scale `3f800000` (x3) | position `40c00000 40800000 0`, scale `3fc00000` (x3) |
+| `K4_editoff` | position and scale at frames 0 and 100 | position `41100000 3f800000 0`, scale `3e800000` (x3) | position `41100000 40600000 0`, scale `3ec00000` (x3) | position `41100000 40c00000 0`, scale `3f000000` (x3) |
+| `K5_nokeys` | none | position `41400000 0 0`, rotation `bd1c3301 be41d9eb be750aa1 3f7398af`, scale `3f666666 3f4ccccd 3f333333` | the same | the same |
+
+The rotations are the controller's value, in the convention the file stores (the inverse of the turn of the node).
+`K3_key100` and `K4_editoff` have no key on their rotation: the identity at every frame.

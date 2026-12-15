@@ -56,6 +56,7 @@ class CSceneClassRegistry;
 class CDllDirectory;
 class CClassDirectory3;
 class CSceneClassContainer;
+class CConfig;
 
 /**
  * \brief CScene
@@ -81,6 +82,28 @@ public:
 	uint16 version();
 	CSceneClassContainer *container();
 
+	//! \name The time of the file
+	//! The time the time slider was at when the file was saved, which is the time the file opens at and the time the
+	//! export plugin evaluates the scene at (CConfig::storedTime), in ticks (4800 a second), and the frame rate of the
+	//! file. The load of a file reads them from its Config stream (readFileTime); every reader of the scene asks here.
+	//! A scene that was not read from a file is at tick 0 at 30 frames a second, the time and rate of a new scene of the
+	//! modelling program.
+	//@{
+	/// The time of the file; false with why when the file does not store it (a reader cannot then tell which value of
+	/// an animated controller the scene has)
+	bool fileTime(sint32 &ticks, std::string &why) const;
+	/// The frame rate of the file, in frames a second (30 when the file stores none)
+	sint32 frameRate() const;
+	/// A time as a message says it, in the frames of the file: "frame 50", or "tick 8010 (frame 50.06)" between two
+	/// frames
+	std::string timeText(sint32 ticks) const;
+	/// Reads the time and the frame rate from the bytes of the Config stream of the file; NULL for a file without
+	/// one. A stream that cannot be read, or that holds no time, leaves the time unknown, with why.
+	void readFileTime(const std::vector<uint8> *configStream);
+	/// The same from a Config stream that is parsed already
+	void readFileTime(const CConfig &config);
+	//@}
+
 protected:
 	virtual IStorageObject *createChunkById(uint16 id, bool container) NL_OVERRIDE;
 
@@ -88,6 +111,11 @@ private:
 	const CSceneClassRegistry *m_SceneClassRegistry;
 	CDllDirectory *m_DllDirectory;
 	CClassDirectory3 *m_ClassDirectory3;
+
+	bool m_FileTimeKnown;
+	sint32 m_FileTime;
+	sint32 m_FrameRate;
+	std::string m_FileTimeUnknown;
 
 }; /* class CScene */
 

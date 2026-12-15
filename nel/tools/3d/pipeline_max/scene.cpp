@@ -38,9 +38,11 @@
 
 // NeL includes
 // #include <nel/misc/debug.h>
+#include <nel/misc/common.h>
 #include <nel/misc/ucstring.h>
 
 // Project includes
+#include "config.h"
 #include "dll_directory.h"
 #include "class_directory_3.h"
 #include "scene_class_registry.h"
@@ -61,7 +63,13 @@ namespace MAX {
 ////////////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////////
 
-CScene::CScene(const CSceneClassRegistry *sceneClassRegistry, CDllDirectory *dllDirectory, CClassDirectory3 *classDirectory3) : m_SceneClassRegistry(sceneClassRegistry), m_DllDirectory(dllDirectory), m_ClassDirectory3(classDirectory3)
+CScene::CScene(const CSceneClassRegistry *sceneClassRegistry, CDllDirectory *dllDirectory, CClassDirectory3 *classDirectory3)
+    : m_SceneClassRegistry(sceneClassRegistry)
+    , m_DllDirectory(dllDirectory)
+    , m_ClassDirectory3(classDirectory3)
+    , m_FileTimeKnown(true)
+    , m_FileTime(0)
+    , m_FrameRate(30)
 {
 
 }
@@ -113,6 +121,74 @@ CSceneClassContainer *CScene::container()
 {
 	nlassert(m_Chunks.size() == 1);
 	return static_cast<CSceneClassContainer *>(m_Chunks.begin()->second);
+}
+
+bool CScene::fileTime(sint32 &ticks, std::string &why) const
+{
+	if (!m_FileTimeKnown)
+	{
+		why = m_FileTimeUnknown;
+		return false;
+	}
+	ticks = m_FileTime;
+	return true;
+}
+
+sint32 CScene::frameRate() const
+{
+	return m_FrameRate;
+}
+
+std::string CScene::timeText(sint32 ticks) const
+{
+	const sint32 perFrame = m_FrameRate > 0 && 4800 % m_FrameRate == 0 ? 4800 / m_FrameRate : 0;
+	if (perFrame && ticks % perFrame == 0)
+		return NLMISC::toString("frame %d", (int)(ticks / perFrame));
+	if (m_FrameRate > 0)
+		return NLMISC::toString("tick %d (frame %.2f)", (int)ticks, (double)ticks * m_FrameRate / 4800.0);
+	return NLMISC::toString("tick %d", (int)ticks);
+}
+
+void CScene::readFileTime(const CConfig &config)
+{
+	std::string why;
+	sint32 ticks = 0;
+	if (!config.storedTime(ticks, why))
+	{
+		m_FileTimeKnown = false;
+		m_FileTimeUnknown = why;
+		return;
+	}
+	m_FileTimeKnown = true;
+	m_FileTime = ticks;
+	m_FileTimeUnknown.clear();
+	sint32 rate = 0;
+	const CConfigTime *time = config.timeConfiguration();
+	m_FrameRate = time && time->frameRate(rate) && rate > 0 ? rate : 30;
+}
+
+void CScene::readFileTime(const std::vector<uint8> *configStream)
+{
+	if (!configStream)
+	{
+		m_FileTimeKnown = false;
+		m_FileTimeUnknown = "the file has no Config stream, which stores the time it was saved at";
+		return;
+	}
+	CConfig config;
+	try
+	{
+		CStorageStream stream(*configStream);
+		config.serial(stream);
+		config.parse(VersionUnknown);
+	}
+	catch (const std::exception &e)
+	{
+		m_FileTimeKnown = false;
+		m_FileTimeUnknown = std::string("the Config stream of the file, which stores the time it was saved at, cannot be read: ") + e.what();
+		return;
+	}
+	readFileTime(config);
 }
 
 IStorageObject *CScene::createChunkById(uint16 id, bool container)
