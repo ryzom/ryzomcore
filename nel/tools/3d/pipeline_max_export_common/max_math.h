@@ -89,7 +89,8 @@ struct ScaleValueM
 // The stretch of a scale with its axis system: Inverse(srtm) * stm * srtm for row vectors, srtm the rotation of the axis
 // system and stm the matrix of the three factors. The identity axis system gives the factors on the diagonal, as they
 // are. The diagonal of this matrix is the scale the reference export writes for a stored scale (its factors turned by the
-// axis system, then read along the axes). composePRS composes with it.
+// axis system, then read along the axes). A scale whose axis system is not turned is applied as this matrix; a turned
+// one, see applyScale.
 Matrix3M stretchM3(const ScaleValueM &scale);
 
 // The local matrix of a position, a rotation and a scale with its axis system, as the modelling program composes it:
@@ -99,7 +100,7 @@ Matrix3M composePRS(const Point3M &pos, const QuatM &rot, const ScaleValueM &sca
 
 // A position, a rotation and a scale applied to a matrix (the father's node matrix, or the identity), in the order and
 // arithmetic of the modelling program: the position moves the translation, the rotation matrix multiplies from the
-// left, the scale multiplies the rows. A scale whose axis system is turned goes through composeWithTurnedScaleAxis.
+// left, the scale is applied (applyScale).
 Matrix3M applyPRS(const Matrix3M &base, const Point3M &pos, const QuatM &rot, const ScaleValueM &scale);
 // The same with the rotation given as its matrix (the matrix of the angles of an Euler XYZ controller, which the program
 // turns its node by instead of the matrix of the controller's quaternion)
@@ -109,13 +110,19 @@ Matrix3M applyPRS(const Matrix3M &base, const Point3M &pos, const Matrix3M &rota
 // offset without rotation leaves the rotation's product out)
 Matrix3M objectMatrix(const Matrix3M &nodeTM, const Point3M &pos, const QuatM &rot, const ScaleValueM &scale);
 
-// Whether the axis system of a scale is turned (its quaternion's vector part is not zero)
+// Whether the axis system of a scale is turned (its quaternion's vector part is not zero), and whether it is turned enough
+// for the modelling program to turn by it (scaleAxisApplied, see max_math.cpp)
 bool scaleAxisTurned(const ScaleValueM &scale);
+bool scaleAxisApplied(const ScaleValueM &scale);
 
-// The one place of a scale whose axis system is turned, whose arithmetic in the modelling program is not determined
-// (see max_math.cpp): the stretch times the rotation, the position set
-Matrix3M composeWithTurnedScaleAxis(const Point3M &pos, const QuatM &rot, const ScaleValueM &scale);
-Matrix3M composeWithTurnedScaleAxis(const Point3M &pos, const Matrix3M &rotation, const ScaleValueM &scale);
+// A scale applied to the matrix the rotation left, as the modelling program applies it: not at all for factors of one,
+// its factors on the rows for an axis system that is not turned (or by almost nothing: scaleAxisApplied), and through
+// composeWithTurnedScaleAxis otherwise
+Matrix3M applyScale(const Matrix3M &m, const ScaleValueM &scale);
+
+// A scale whose axis system is turned applied to a matrix: turned by the axis system's quaternion matrix, the rows
+// scaled, turned back by the matrix of the inverse quaternion (see max_math.cpp for what is not determined)
+Matrix3M composeWithTurnedScaleAxis(const Matrix3M &m, const ScaleValueM &scale);
 
 // Max Point3 * Matrix3 (row-vector convention).
 Point3M transformPoint(const Point3M &v, const Matrix3M &m);

@@ -175,8 +175,8 @@ Matrix3M composePRS(const Point3M &pos, const QuatM &rot, const ScaleValueM &sca
 {
 	// The modelling program composes a position, a rotation and a scale as the scale first, then the rotation, then
 	// the position: M = S * R * T in this row-vector convention, S being the stretch along the axes of the scale's
-	// axis system (Inverse(srtm) * stm * srtm). A scale applied along world axes after a rotation is stored as such a
-	// turned stretch and composed the same way: "rotation, then scale in the parent frame" describes how such a stored
+	// axis system (applyScale). A scale applied along world axes after a rotation is stored as such a turned stretch
+	// and composed the same way: "rotation, then scale in the parent frame" describes how such a stored
 	// value comes about, not how a stored value is composed.
 	//
 	// This order and the input adapter of decompAffine belong together. With both, the matrix is the modelling
@@ -186,8 +186,6 @@ Matrix3M composePRS(const Point3M &pos, const QuatM &rot, const ScaleValueM &sca
 	// non-uniform scale do not commute get their scale along the wrong axes; with the rotation first and the rows of
 	// the matrix copied into the decomposition, they are right but the matrix itself is not (a mesh through an object
 	// offset or a modifier gizmo, the level of a LOD node, a collision mesh, the world matrix of a child).
-	if (scaleAxisTurned(scale))
-		return composeWithTurnedScaleAxis(pos, rot, scale);
 	return applyPRS(Matrix3M::identity(), pos, rot, scale);
 }
 
@@ -196,32 +194,13 @@ bool scaleAxisTurned(const ScaleValueM &scale)
 	return scale.q.x != 0.0f || scale.q.y != 0.0f || scale.q.z != 0.0f;
 }
 
-Matrix3M composeWithTurnedScaleAxis(const Point3M &pos, const QuatM &rot, const ScaleValueM &scale)
+bool scaleAxisApplied(const ScaleValueM &scale)
 {
-	return composeWithTurnedScaleAxis(pos, quatToMatrix3(rot), scale);
-}
-
-Matrix3M composeWithTurnedScaleAxis(const Point3M &pos, const Matrix3M &rotation, const ScaleValueM &scale)
-{
-	// NOT DETERMINED: how the modelling program applies a scale whose axis system is turned. The values it printed for
-	// seven such nodes (a door, a banner, a council hall, and four nodes made for the purpose) are matched by no
-	// single order tried: the door's node matrix is matched to the bit by the matrix turned by the axis system's
-	// rotation, its rows scaled, then turned back by the inverse of that rotation, the other six by none of the orders
-	// tried (each off by one to three units in the last place in a few entries). Until it is known, such a scale is
-	// composed in the order it was before: the stretch along the turned axes times the rotation, the position set, the
-	// whole then multiplied onto the matrix it applies to (see applyPRS and objectMatrix), with the quaternion matrix and
-	// the inverse used everywhere else. Shapes that wait for the composition: the two banners of the matis meeting
-	// hall at x = 20192 (ma_banniere_hall_reunion_03 and _05) and tr_saucisse_lanterne_portes_village_b, whose object
-	// offsets move by up to half a float step of their place in this order and arithmetic, where the former quaternion
-	// matrix and inverse left them within float noise of the reference (and 29 others the other way round); and the
-	// default scales of five bones, a float step or two off where the former arithmetic gave the reference's: Dummy
-	// aile L of fy_mo_frahar, ElytreD of tr_mo_kitimandib_big, Box02 of tr_mo_varinx_big, and box_arme_gauche of
-	// zo_hof_skel and zo_hof_skel_mid_slim.
-	Matrix3M m = stretchM3(scale) * rotation;
-	m.m[3][0] = pos.x;
-	m.m[3][1] = pos.y;
-	m.m[3][2] = pos.z;
-	return m;
+	// The council hall and a jungle lift, whose axis quaternions have vector parts of 3e-8 and 3e-9 (and a w of one), and
+	// a helmet whose vector part is 1.5e-7 (and w a float step below one) are their rows scaled: the program does not
+	// turn by them. The smallest axis it was seen to turn by has a vector part of 2.6e-3. The tolerance between the two
+	// is not known; 1e-6 per component is assumed.
+	return fabs(scale.q.x) >= 1e-6f || fabs(scale.q.y) >= 1e-6f || fabs(scale.q.z) >= 1e-6f;
 }
 
 // The translation of a matrix moved by a position given in the matrix's own frame (pos * 3x3 added to the
@@ -244,6 +223,59 @@ static void scaleRows(Matrix3M &m, const Point3M &s)
 			m.m[i][j] = m.m[i][j] * f[i];
 }
 
+// The inverse of a quaternion as the modelling program makes it: the conjugate divided by the length squared, the length
+// squared and the quotients in double precision, each component rounded once (the matrix of this quaternion is the
+// program's on 22 of the 23 axis systems it printed; the 23rd, see composeWithTurnedScaleAxis)
+static QuatM inverseQuat(const QuatM &q)
+{
+	const double n = (double)q.w * q.w + (double)q.x * q.x + (double)q.y * q.y + (double)q.z * q.z;
+	QuatM r;
+	r.x = (float)(-q.x / n);
+	r.y = (float)(-q.y / n);
+	r.z = (float)(-q.z / n);
+	r.w = (float)(q.w / n);
+	return r;
+}
+
+Matrix3M composeWithTurnedScaleAxis(const Matrix3M &m, const ScaleValueM &scale)
+{
+	// The modelling program applies a scale whose axis system is turned to the matrix the rotation left (or the Look At
+	// made): it turns the matrix by the matrix of the axis system's quaternion, scales its rows, and turns it back by the
+	// matrix of the inverse quaternion (not the inverse of the matrix, not the conjugate's matrix), every product in
+	// single precision. The probe P_scale_axis2 made the candidates with the program's own operations: this one, and
+	// the same as preRotate, preScale and preRotate by the inverse, are its node matrix on all 23 nodes made for the
+	// purpose; with the program's own axis matrices and inverse quaternion matrices it is bit for bit on all of them.
+	//
+	// NOT DETERMINED: the arithmetic of the two quaternion matrices for some axis systems. With the quaternion matrix of
+	// quatToMatrix3 (the length squared summed (xx + yy) + (zz + ww)) and the inverse of inverseQuat, the composition is
+	// the program's on 29 of the 31 printed nodes with a turned axis system and on 5 of the 6 Look At nodes under turned
+	// fathers (their scale has a turned axis system). Off: A_axis_111_50 and A_child_of_axis (up to 5 entries a float
+	// step off), and E_tcb_general_under. The program's matrix of the axis quaternion matches the length summed from w
+	// first ((ww + xx) + yy) + zz on all 23 printed axis systems, against 22 for this order, but that order loses one of
+	// the Look At nodes; and the matrix of the inverse quaternion of A_child_of_axis is matched by neither order with any
+	// inverse within a float step of this one.
+	const QuatM back = inverseQuat(scale.q);
+	Matrix3M t = quatToMatrix3(scale.q) * m;
+	scaleRows(t, scale.s);
+	return quatToMatrix3(back) * t;
+}
+
+Matrix3M applyScale(const Matrix3M &m, const ScaleValueM &scale)
+{
+	// A scale of one is not applied, whatever its axis system (an Euler XYZ node with factors of one and an axis system
+	// turned by 1e-8 radians is its rotated matrix to the bit, and keeps the program's mark of a matrix without scale,
+	// see inverseM3); an axis system turned by almost nothing is not turned (scaleAxisApplied).
+	if (scale.s.x == 1.0f && scale.s.y == 1.0f && scale.s.z == 1.0f)
+		return m;
+	Matrix3M r = m;
+	if (!scaleAxisApplied(scale))
+	{
+		scaleRows(r, scale.s);
+		return r;
+	}
+	return composeWithTurnedScaleAxis(r, scale);
+}
+
 Matrix3M applyPRS(const Matrix3M &base, const Point3M &pos, const QuatM &rot, const ScaleValueM &scale)
 {
 	return applyPRS(base, pos, quatToMatrix3(rot), scale);
@@ -251,8 +283,6 @@ Matrix3M applyPRS(const Matrix3M &base, const Point3M &pos, const QuatM &rot, co
 
 Matrix3M applyPRS(const Matrix3M &base, const Point3M &pos, const Matrix3M &rotation, const ScaleValueM &scale)
 {
-	if (scaleAxisTurned(scale))
-		return composeWithTurnedScaleAxis(pos, rotation, scale) * base;
 	// The position, the rotation and the scale applied to the matrix in turn, as the modelling program's position,
 	// rotation and scale controllers apply their values to the matrix they are given: the position moves its
 	// translation, the rotation matrix multiplies it from the left (a full product, every term rounded), the scale
@@ -262,14 +292,11 @@ Matrix3M applyPRS(const Matrix3M &base, const Point3M &pos, const Matrix3M &rota
 	Matrix3M m = base;
 	preTranslate(m, pos);
 	m = rotation * m;
-	scaleRows(m, scale.s);
-	return m;
+	return applyScale(m, scale);
 }
 
 Matrix3M objectMatrix(const Matrix3M &nodeTM, const Point3M &pos, const QuatM &rot, const ScaleValueM &scale)
 {
-	if (scaleAxisTurned(scale))
-		return composeWithTurnedScaleAxis(pos, rot, scale) * nodeTM;
 	// The object offset applied to the node matrix as applyPRS applies a node's values, except that an offset without
 	// rotation turns nothing: the rotation's product is left out, as the program's object matrices show (with it the
 	// signs of the node matrix's zeros change). To the bit on the ten object matrices the program printed.
@@ -277,8 +304,7 @@ Matrix3M objectMatrix(const Matrix3M &nodeTM, const Point3M &pos, const QuatM &r
 	preTranslate(m, pos);
 	if (rot.x != 0.0f || rot.y != 0.0f || rot.z != 0.0f)
 		m = quatToMatrix3(rot) * m;
-	scaleRows(m, scale.s);
-	return m;
+	return applyScale(m, scale);
 }
 
 Point3M transformPoint(const Point3M &v, const Matrix3M &m)

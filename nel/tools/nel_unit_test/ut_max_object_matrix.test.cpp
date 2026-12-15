@@ -370,22 +370,11 @@ TEST(CUTMaxObjectMatrix, TheMatrixOfAQuaternionIsTheProgramsToTheBit)
 
 // The node matrix of a node at the top of its scene is the program's to the bit, the signs of zero included: the
 // position moves the translation of the identity, the rotation matrix multiplies it from the left, the scale multiplies
-// the rows. The three nodes whose scale's axis system is turned are left out: the program's arithmetic for them is not
-// known (MAXMATH::composeWithTurnedScaleAxis)
+// the rows, the three nodes whose scale's axis system is turned among them (MAXMATH::applyScale)
 TEST(CUTMaxObjectMatrix, TheNodeMatrixIsTheProgramsToTheBit)
 {
-	int turned = 0;
 	for (const SNodeCase &c : s_NodeCases)
-	{
-		const MAXMATH::ScaleValueM scale = scaleValue(c.Scale, c.Axis);
-		if (MAXMATH::scaleAxisTurned(scale))
-		{
-			++turned;
-			continue;
-		}
-		expectBits(c.Node, MAXMATH::applyPRS(MAXMATH::Matrix3M::identity(), point(c.Pos), quat(c.Rot), scale), c.Name);
-	}
-	EXPECT_EQ(3, turned);
+		expectBits(c.Node, MAXMATH::applyPRS(MAXMATH::Matrix3M::identity(), point(c.Pos), quat(c.Rot), scaleValue(c.Scale, c.Axis)), c.Name);
 }
 
 // The object matrix is the object offset applied to the program's node matrix the same way, without the rotation's

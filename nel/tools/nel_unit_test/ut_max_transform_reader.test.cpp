@@ -359,9 +359,8 @@ TEST(CUTMaxTransformReader, EveryKindOfGapSaysWhatWasNotReadAndWhatWasUsed)
 // ---------------------------------------------------------------------------------------------
 // The stretch of a scale
 
-// The stretch of a scale with its axis system is the 3x3 composePRS multiplies the rotation with: for the case of the
-// modelling program's matrices with a turned axis system and a general one (the values of the node matrix test), and
-// for the identity axis system, the factors on the diagonal as they are.
+// The stretch of a scale whose axis system is not turned is the 3x3 composePRS composes: the factors on the diagonal as
+// they are. (A turned axis system is applied otherwise, by turning, scaling and turning back: MAXMATH::applyScale.)
 TEST(CUTMaxTransformReader, TheStretchOfAScaleIsWhatComposePRSComposes)
 {
 	struct SCase
@@ -370,8 +369,6 @@ TEST(CUTMaxTransformReader, TheStretchOfAScaleIsWhatComposePRSComposes)
 		uint32 Axis[4];
 	};
 	const SCase cases[] = {
-		{ { 0x3f800000, 0x3f19999a, 0x3f800000 }, { 0xb215a900, 0xbeb3ff3c, 0xb2a4d41d, 0x3f6fa89d } },
-		{ { 0x3f2dd2f2, 0x3f2e147b, 0x3f9f9db2 }, { 0xbd9544e5, 0xbcc70a25, 0x3edb8e09, 0x3f666e23 } },
 		{ { 0x3f19999a, 0x3f800000, 0x40000000 }, { 0x00000000, 0x00000000, 0x00000000, 0x3f800000 } },
 	};
 	for (const SCase &c : cases)
