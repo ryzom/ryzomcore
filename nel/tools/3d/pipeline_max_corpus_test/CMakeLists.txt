@@ -353,6 +353,12 @@ IF (Python3_Interpreter_FOUND)
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_cmb_corpus PROPERTIES SKIP_RETURN_CODE 77)
 
+	# cmb_corpus_test.py: the report of the ligo tier of cmb_corpus.py, the .cmb files that differ and the bricks whose
+	# export fails each named (needs neither binaries nor an asset checkout).
+	ADD_TEST(NAME pipeline_max_cmb_corpus_report
+		COMMAND ${Python3_EXECUTABLE} cmb_corpus_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 	# clod_corpus.py: T1/T2 over ClodSourceDirectories (lod_fauna + lod_characters) + T3
 	# field-compare against <reference>/common/{fauna,characters}/clod_export.
 	# Last surface format (§10z-clod, 2026-07-10): 105/105 refs produced, 0 export failures.

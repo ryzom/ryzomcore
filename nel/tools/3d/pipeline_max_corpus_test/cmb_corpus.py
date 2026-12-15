@@ -119,6 +119,31 @@ def cmp_close(a_path, b_path):
     return True
 
 
+def ligo_report(results):
+    """The counts of the ligo tier and its lines, from the results of the bricks in their order: each
+    {"path", "eco", "igs": [(name, status)]} or {"path", "eco", "exportfail": the end of its error
+    output}. A .cmb of a name two bricks write is counted once, as the first writes it. A line names
+    each .cmb that differs and the brick that writes it, and each brick whose export fails with the
+    last line of its error output."""
+    counts = {"match": 0, "close": 0, "diff": 0, "noref": 0, "exportfail": 0}
+    lines = []
+    seen = set()
+    for res in results:
+        if "exportfail" in res:
+            counts["exportfail"] += 1
+            tail = res["exportfail"].strip().splitlines()
+            lines.append("    LIGO EXPORT FAIL %s: %s" % (res["path"], tail[-1] if tail else "(no error output)"))
+            continue
+        for name, status in res.get("igs", []):
+            if name in seen:
+                continue
+            seen.add(name)
+            counts[status] += 1
+            if status == "diff":
+                lines.append("    LIGO DIFF %s/%s (%s)" % (res["eco"], name, os.path.basename(res["path"])))
+    return counts, lines
+
+
 def enumerate_ligo(graphics_dir):
     files = []
     for eco in ECOSYSTEMS:
@@ -278,7 +303,7 @@ def main():
             os.makedirs(outdir, exist_ok=True)
             r = subprocess.run([export_bin, "--ligo", path, outdir], capture_output=True, text=True)
             if r.returncode not in (0, 3):
-                return {"exportfail": (path, r.stderr[-200:] if r.stderr else "")}
+                return {"path": path, "eco": eco, "exportfail": r.stderr[-200:] if r.stderr else ""}
             refdir = os.path.join(args.ref, "ecosystems", eco, "ligo_es", "cmb")
             igs = []
             for name in sorted(f for f in os.listdir(outdir) if f.endswith(".cmb")):
@@ -290,27 +315,15 @@ def main():
                     c = cmp_close(ours, ref)
                     igs.append((name, "match" if c is True and open(ours, "rb").read() == open(ref, "rb").read()
                                  else ("close" if c is True else "diff")))
-            return {"igs": igs}
+            return {"path": path, "eco": eco, "igs": igs}
 
         with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
             lresults = list(ex.map(process_ligo, enumerate(ligo_corpus)))
-        seen = set()
-        for res in lresults:
-            if "exportfail" in res:
-                ligo_exportfail += 1
-                continue
-            for name, status in res.get("igs", []):
-                if name in seen:
-                    continue
-                seen.add(name)
-                if status == "match":
-                    ligo_match += 1
-                elif status == "close":
-                    ligo_close += 1
-                elif status == "noref":
-                    ligo_noref += 1
-                else:
-                    ligo_diff += 1
+        counts, lines = ligo_report(lresults)
+        for line in lines:
+            print(line)
+        ligo_match, ligo_close, ligo_diff, ligo_noref, ligo_exportfail = (
+            counts[k] for k in ("match", "close", "diff", "noref", "exportfail"))
         print("ligo T3: %d byte-identical, %d within float tolerance, %d differ, %d without ref, %d export failures"
               % (ligo_match, ligo_close, ligo_diff, ligo_noref, ligo_exportfail))
 
