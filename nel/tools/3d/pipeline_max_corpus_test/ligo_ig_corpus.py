@@ -43,10 +43,11 @@ Known open diff classes (--gate-t3 budgets these; not silently passed — see DI
     clusterize link test producing a different containment verdict for a small number of
     borderline meshes; not yet root-caused.
 
-The export reads the particle systems of the FX instances from the particle folders: those given by
---ps-path, or else the folders of PsSourceDirectories of the workspace's projects (--workspace) in
-the graphics folder, from which the ps process copies them (corpus_folders.py). A folder given that
-is not there is an error (exit 2), as is a missing --ref for T3.
+The particle folders (those given by --ps-path, or else the folders of PsSourceDirectories of the
+workspace's projects (--workspace) in the graphics folder, corpus_folders.py) are passed to the
+export, which no longer reads them (and says so): the clusterize link test reads the particle
+system of an FX instance where the instance stores it, in the graphics folder, as the export plugin
+opens it. A folder given that is not there is an error (exit 2), as is a missing --ref for T3.
 
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """

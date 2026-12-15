@@ -94,4 +94,36 @@ TEST(CUTMaxLigoInstanceGroup, TheXFormOfANodeMovesTheMeshItsClustersAreTestedWit
 	EXPECT_EQ(std::vector<uint32>(clusters03, clusters03 + 3), ig.getInstance(int03).Clusters);
 	EXPECT_EQ(std::vector<uint32>(clusters04, clusters04 + 2), ig.getInstance(int04).Clusters);
 }
+
+// The file of a particle system is read where the system stores it, as the export plugin opens it: a path of the
+// graphics folder (R:/graphics/SFX/buildings/BrazierA.ps) gives the shape, whose box is tested against the clusters; a
+// file of another machine (//Amiga/3D/Database/SFX/BrazierB.ps), a path of the graphics folder without the file
+// (R:/graphics/SFX/Lucioles.ps) and a bare file name (BrazierE.ps) give none, and the helper's mesh is tested. The
+// instances are linked to the clusters of the reference (the city brick's sheriff and street)
+TEST(CUTMaxLigoInstanceGroup, AParticleSystemFileIsReadWhereTheSystemStoresIt)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	NLUTPIPELINE::CScratchDir scratch("max_ligo_ig_city");
+	NL3D::CInstanceGroup sheriff;
+	std::string output;
+	ASSERT_TRUE(exportBrickGroup(scratch, "landscape/ligo/desert/max/zonematerial-converted-1_mz_city.max", "fy_sheriff", sheriff, output)) << output;
+	NL3D::CInstanceGroup street;
+	NLMISC::CIFile f;
+	ASSERT_TRUE(f.open(scratch.dir() + "street.ig"));
+	f.serial(street);
+	const sint shape = instanceNamed(sheriff, "Nel particle system17_fy_sheriff02");
+	const sint otherMachine = instanceNamed(sheriff, "Nel particle system16_fy_sheriff");
+	const sint notThere = instanceNamed(street, "Nel particle Lucioles41");
+	const sint bareName = instanceNamed(street, "Nel particle system13");
+	ASSERT_GE(shape, 0);
+	ASSERT_GE(otherMachine, 0);
+	ASSERT_GE(notThere, 0);
+	ASSERT_GE(bareName, 0);
+	const uint32 shapeClusters[] = { 1, 4 };
+	EXPECT_EQ(std::vector<uint32>(shapeClusters, shapeClusters + 2), sheriff.getInstance(shape).Clusters);
+	EXPECT_EQ(std::vector<uint32>(1, 3), sheriff.getInstance(otherMachine).Clusters);
+	EXPECT_EQ(std::vector<uint32>(1, 121), street.getInstance(notThere).Clusters);
+	EXPECT_EQ(std::vector<uint32>(1, 95), street.getInstance(bareName).Clusters);
+}
 #endif

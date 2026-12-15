@@ -135,9 +135,6 @@ static const TSClassId SCLASS_CAMERA = 0x00000020;
 static const TSClassId SCLASS_HELPER = 0x00000050;
 
 static bool g_verbose = false;
-// Search directories for .ps shapes (the clusterize link test needs the FX AABBox, like the
-// reference exporter's CPath::lookup of ps_file_name); set via --ps-path, repeatable.
-static std::vector<std::string> g_psSearchPaths;
 // Database root for XRef resolution (the ryzomcore_graphics checkout) lives in DBPATH now
 // (shared with pipeline_max_export_shape) — deduced from the input path or passed via --db;
 // --path-alias registers additional DBPATH::addAlias() roots for corpus content that doesn't
@@ -675,30 +672,41 @@ static bool extractObjectMesh(CSceneClass *obj, std::vector<NLMISC::CVector> &ve
 	return false;
 }
 
-// FX instances: the clusterize test uses the .ps shape's AABBox corners transformed to world
-// (the reference reads ps_file_name via ParamBlock2, loads the shape through CPath, and takes
-// CParticleSystemShape::getAABBox; fallback is the helper mesh). Returns false when the shape
-// cannot be resolved so the caller falls back to the placeholder mesh.
-static bool psShapeBBoxVerts(INode &node, CSceneClass *obj, SNodeTMCache &tmCache, std::vector<NLMISC::CVector> &out)
+// FX instances: the clusterize test uses the .ps shape's AABBox corners transformed to world, the
+// CParticleSystemShape::getAABBox of the file the object's ps_file_name names (its ParamBlock2). The export plugin
+// opens that path as it is stored: a path of the graphics folder (R:\graphics\... where the reference was made) opens,
+// and is found here in the graphics folder by the rule of the XRef objects (DBPATH); a bare file name, a path of another
+// machine or a file the folder does not have at that place does not open, and the plugin tests the helper's mesh
+// instead, as the reference instance groups show (the city bricks' braziers and fireflies). Without a ps_file_name the
+// plugin looks the object's name up in its search paths, of which the export sets none: the helper's mesh too.
+// Returns false when the shape is not read, why then says why, and the caller tests the helper's mesh.
+static bool psShapeBBoxVerts(INode &node, CSceneClass *obj, SNodeTMCache &tmCache, std::vector<NLMISC::CVector> &out, std::string &why)
 {
-	std::string psFilePath;
-	if (!MAXSCENE::particleSystemFile(obj, psFilePath) || psFilePath.empty())
-		psFilePath = instanceShapeName(node);
-	if (psFilePath.empty()) return false;
-	std::string base = NLMISC::toLowerAscii(NLMISC::CFile::getFilename(psFilePath));
-	std::string found;
-	for (uint i = 0; i < g_psSearchPaths.size() && found.empty(); ++i)
+	std::string stored;
+	if (!MAXSCENE::particleSystemFile(obj, stored) || stored.empty())
 	{
-		std::string cand = g_psSearchPaths[i] + "/" + base;
-		if (NLMISC::CFile::fileExists(cand)) found = cand;
+		why = "it names no file (ps_file_name)";
+		return false;
 	}
-	if (found.empty()) return false;
+	std::string found;
+	if (!DBPATH::resolve(stored, found))
+	{
+		why = "its file '" + stored + "' is not in the graphics folder"
+		    + (DBPATH::defaultRoot().empty() ? std::string(" (none is given: --db)") : " '" + DBPATH::defaultRoot() + "'")
+		    + " (the drive and the first folder 'graphics' or 'database' of the path dropped), and the export plugin opens "
+		      "the path as it is stored; give the system the path of its file in the graphics folder to have its shape read";
+		return false;
+	}
 
 	NL3D::CParticleSystemShape *pss = nullptr;
 	try
 	{
 		NLMISC::CIFile f;
-		if (!f.open(found)) return false;
+		if (!f.open(found))
+		{
+			why = "its file '" + found + "' does not open";
+			return false;
+		}
 		NL3D::CShapeStream ss;
 		f.serial(ss);
 		pss = dynamic_cast<NL3D::CParticleSystemShape *>(ss.getShapePointer());
@@ -706,13 +714,14 @@ static bool psShapeBBoxVerts(INode &node, CSceneClass *obj, SNodeTMCache &tmCach
 		{
 			fprintf(stderr, "ERROR: Node %s shape is not a FX\n", ucstring(node.userName()).toUtf8().c_str());
 			delete ss.getShapePointer();
+			why = "its file '" + found + "' holds no particle system";
 			return false;
 		}
 	}
 	catch (const NLMISC::Exception &e)
 	{
-		fprintf(stderr, "WARNING: %s\n", e.what());
 		delete pss;
+		why = "its file '" + found + "' is not read: " + e.what();
 		return false;
 	}
 
@@ -1371,9 +1380,12 @@ static NL3D::CInstanceGroup *buildInstanceGroup(const std::vector<INode *> &vect
 				bool haveVerts = false;
 				if (isParticleSystemObject(baseObj))
 				{
-					haveVerts = psShapeBBoxVerts(*pNode, baseObj, tmCache, mesh.Vertices);
+					std::string why;
+					haveVerts = psShapeBBoxVerts(*pNode, baseObj, tmCache, mesh.Vertices, why);
 					if (!haveVerts)
-						fprintf(stderr, "ERROR: Can't get bbox of a particle system from its shape, using helper bbox instead\n");
+						fprintf(stderr, "WARNING: particle system '%s': its helper's mesh is tested against the clusters, as the "
+						                "export plugin does without a shape of the system: %s\n",
+						    ucstring(pNode->userName()).toUtf8().c_str(), why.c_str());
 				}
 				if (!haveVerts)
 					haveVerts = nodeWorldMesh(*pNode, tmCache, mesh);
@@ -2211,11 +2223,17 @@ static int infoIg(const char *path)
 // ---------------------------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------------------------
-// Companion setter for the entry below: the .ps shape search paths (the standalone tool's
-// --ps-path flag) — the FX-instance clusterize test resolves .ps shapes through these.
+// A particle folder given to the export (the standalone tool's --ps-path flag): no longer read. The FX-instance
+// clusterize test reads the file each particle system stores (psShapeBBoxVerts), as the export plugin does; a folder
+// given is said once, so that the caller drops it.
 void pmbIgAddPsSearchPath(const std::string &path)
 {
-	g_psSearchPaths.push_back(path);
+	static bool s_Said = false;
+	if (!s_Said)
+		fprintf(stderr, "WARNING: the particle folder '%s' (--ps-path) is not read: a particle system's file is read where "
+		                "the particle system stores it, in the graphics folder (--db), as the export plugin opens it\n",
+		    path.c_str());
+	s_Said = true;
 }
 
 // The bytes of an instance group as its file holds them, added to the list under the name of the file (without the
@@ -2333,7 +2351,11 @@ int main(int argc, char **argv)
 				DBPATH::addAlias(kv.substr(0, eq), kv.substr(eq + 1));
 			argi += 2;
 		}
-		else if (arg == "--ps-path" && argi + 1 < argc) { g_psSearchPaths.push_back(argv[argi + 1]); argi += 2; }
+		else if (arg == "--ps-path" && argi + 1 < argc)
+		{
+			pmbIgAddPsSearchPath(argv[argi + 1]);
+			argi += 2;
+		}
 		else if (arg == "--ligo" && argi + 1 < argc) { ligoOutDir = argv[argi + 1]; argi += 2; }
 		else if (arg == "--cellsize" && argi + 1 < argc) { NLMISC::fromString(argv[argi + 1], cellSize); argi += 2; }
 		else if (arg == "--dump-prim" && argi + 2 < argc)
