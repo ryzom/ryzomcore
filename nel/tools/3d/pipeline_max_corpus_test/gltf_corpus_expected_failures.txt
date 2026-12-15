@@ -122,13 +122,6 @@ shape:stuff/tryker/agents/monsters/aquatique/animation/anims/tr_mo_clapclap_occu
 cmb:stuff/matis/decors/constructions/ma_mairie_annexe.max
 cmb:landscape/ligo/jungle/max/zonematerial-foret-18_village_a.max
 cmb:landscape/ligo/jungle/max/zonematerial-foret-mz_ilot_butte_new.max
-# - an outline, a shape object (a spline or a line) under an Edit Mesh modifier (the colext outlines)
-cmb:stuff/fyros/decors/constructions/fy_cn_taverne_clusterized.max
-cmb:stuff/matis/decors/constructions/ma_bourgeon_atelier.max
-cmb:stuff/matis/decors/constructions/ma_module_commerce.max
-cmb:stuff/zorai/decors/constructions/zo_cn_mairie.max
-cmb:landscape/ligo/desert/max/zonematerial-converted-brandon.max
-cmb:landscape/ligo/jungle/max/zonematerial-foret-ruines_newbieland.max
 # - a parametric primitive without its parameter block
 cmb:stuff/generique/decors/constructions/gen_bt_caravane.max
 
@@ -237,10 +230,4 @@ gltf:stuff/tryker/agents/monsters/aquatique/animation/anims/tr_mo_clapclap_occup
 gltf:stuff/matis/decors/constructions/ma_mairie_annexe.max
 gltf:landscape/ligo/jungle/max/zonematerial-foret-18_village_a.max
 gltf:landscape/ligo/jungle/max/zonematerial-foret-mz_ilot_butte_new.max
-gltf:stuff/fyros/decors/constructions/fy_cn_taverne_clusterized.max
-gltf:stuff/matis/decors/constructions/ma_bourgeon_atelier.max
-gltf:stuff/matis/decors/constructions/ma_module_commerce.max
-gltf:stuff/zorai/decors/constructions/zo_cn_mairie.max
-gltf:landscape/ligo/desert/max/zonematerial-converted-brandon.max
-gltf:landscape/ligo/jungle/max/zonematerial-foret-ruines_newbieland.max
 gltf:stuff/generique/decors/constructions/gen_bt_caravane.max
