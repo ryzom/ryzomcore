@@ -226,6 +226,7 @@ BOOL CEmitterDlg::OnInitDialog()
 	// setup the dialog that helps tuning the number of particle being emitted at a time
 
 	_GenNbDlg = new CAttribDlgUInt("EMISSION_GEN_NB",  _Node, 1, 11);
+	_GenNbDlg->enableUpperBound(NL3D::PSMaxEmission, false); // (the most a system reads)
 	_GenNbWrapper.E = _Emitter;
 	_GenNbWrapper.Node = _Node;
 	_GenNbWrapper.SSPS = _ParticleDlg->StartStopDlg;

@@ -463,6 +463,11 @@ void CAttribUIntWidget::setRange(uint32 minValue, uint32 maxValue)
 	_ui.constRangeUIntWidget->setRange(_MinRange, _MaxRange);
 }
 
+void CAttribUIntWidget::enableUpperBound(uint32 upperBound, bool upperBoundExcluded)
+{
+	_ui.constRangeUIntWidget->enableUpperBound(upperBound, upperBoundExcluded);
+}
+
 void CAttribUIntWidget::setWrapper(IPSWrapper<uint32> *wrapper)
 {
 	nlassert(wrapper);

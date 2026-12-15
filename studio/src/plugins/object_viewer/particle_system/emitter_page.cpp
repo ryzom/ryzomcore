@@ -46,6 +46,7 @@ CEmitterPage::CEmitterPage(QWidget *parent)
 
 	// setup the dialog that helps tuning the number of particle being emitted at a time
 	_ui.genNbWidget->setRange(1, 11);
+	_ui.genNbWidget->enableUpperBound(NL3D::PSMaxEmission, false); // (the most a system reads)
 	_ui.genNbWidget->setWrapper(&_GenNbWrapper);
 	_ui.genNbWidget->setSchemeWrapper(&_GenNbWrapper);
 	_ui.genNbWidget->init();

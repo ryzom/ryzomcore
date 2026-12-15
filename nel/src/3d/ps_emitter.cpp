@@ -35,11 +35,6 @@ static const uint  EMITTER_BUFF_SIZE = 512;			   // number of emitter to be proc
 static const float EMIT_PERIOD_THRESHOLD = 1.f / 75.f; // assuming the same behaviour than with a 75 hz rendering
 bool CPSEmitter::_BypassEmitOnDeath = false;
 
-// The particles one emission makes at most: those a located holds (CPSLocated::resize). A count read beyond it is a stream
-// error; one an attribute maker gives beyond it makes no more
-static const uint32 PSMaxEmission = (1 << 16) - 1;
-
-
 //////////////////////
 // STATIC FUNCTIONS //
 //////////////////////

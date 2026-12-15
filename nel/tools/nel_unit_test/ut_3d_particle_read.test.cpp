@@ -613,17 +613,21 @@ TEST(CUTParticleRead, AnInputOfAnAttributeMakerOutOfItsRangeTakesTheEndOfItsTabl
 	EXPECT_LT(0u, sizes.back()[1]) << "the emission goes on";
 }
 
-// An emitter emits at once no more particles than a located holds
+// An emitter emits at once no more particles than a located holds, PSMaxEmission, the bound of the count field of the particle
+// editors
 TEST(CUTParticleRead, AnEmitterThatEmitsMoreParticlesAtOnceThanALocatedHoldsIsAStreamError)
 {
+	EXPECT_EQ(65535u, NL3D::PSMaxEmission);
 	NL3D::CParticleSystem *system = emittingSystem(4243, false);
 	NLMISC::CMemStream s(false);
 	s.serialPtr(system);
 	delete system;
 	const std::string bytes((const char *)s.buffer(), s.length());
 	EXPECT_EQ(std::string(), readError(bytes));
-	EXPECT_EQ(std::string(), readError(replaced(bytes, rawBytes((uint32)4243), rawBytes((uint32)65535)))) << "the most a located holds";
-	const std::string error = readError(replaced(bytes, rawBytes((uint32)4243), rawBytes((uint32)0xFF000001)));
+	EXPECT_EQ(std::string(), readError(replaced(bytes, rawBytes((uint32)4243), rawBytes(NL3D::PSMaxEmission)))) << "the most a located holds";
+	std::string error = readError(replaced(bytes, rawBytes((uint32)4243), rawBytes(NL3D::PSMaxEmission + 1)));
+	EXPECT_NE(std::string::npos, error.find("the particles an emitter emits at once: 65536, more than 65535")) << error;
+	error = readError(replaced(bytes, rawBytes((uint32)4243), rawBytes((uint32)0xFF000001)));
 	EXPECT_NE(std::string::npos, error.find("the particles an emitter emits at once: 4278190081, more than 65535")) << error;
 }
 

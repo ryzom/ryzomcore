@@ -28,6 +28,9 @@
 
 namespace NL3D {
 
+/// The particles one emission makes at most: those a located holds (CPSLocated::resize). A constant count read beyond it is a
+/// stream error, and the particle editors take none beyond it; a count an attribute maker gives beyond it makes no more.
+const uint32 PSMaxEmission = (1 << 16) - 1;
 
 /**
  * Base class for all emitters in a particle system.

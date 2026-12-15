@@ -327,6 +327,8 @@ public:
 	~CAttribUIntWidget();
 
 	void setRange(uint32 minValue = 0, uint32 maxValue = 10);
+	/// The bound of the constant value (as CEditRangeUIntWidget::enableUpperBound)
+	void enableUpperBound(uint32 upperBound, bool upperBoundExcluded);
 	void setWrapper(IPSWrapper<uint32> *wrapper);
 
 	// inherited from CAttribWidget
