@@ -370,12 +370,12 @@ public:
 	/// Destructor, logs the animated controllers that were not reported yet
 	~CExportNel();
 
-	/// The time every export evaluates the scene at: time 0, whatever the time slider shows. The time slider is no
-	/// authoring component, and an export of a file from the menu, from a batch script or by the headless exporters
-	/// (pipeline_max_export_*, which read every value of the scene at tick 0: the controller values at t=0 and the node
-	/// matrices at t=0) must give the same files. The animation export samples the key ranges of its controllers
-	/// instead, and the view shows the scene at the time slider.
-	static TimeValue getExportTime() { return 0; }
+	/// The time every export evaluates the scene at: the time the time slider shows, which is the time a file opens at
+	/// (the file stores it). An artist who keeps variants of a mesh along the animation of a file exports, and views,
+	/// the one the slider is on. One place gives the time, so that an export of a file from the menu, from a script, the
+	/// view and the checks of the ligo plugin evaluate the scene at the same time. The animation export samples the key
+	/// ranges of its controllers instead.
+	static TimeValue getExportTime();
 
 	// *********************
 	// *** Export mesh

@@ -417,9 +417,10 @@ fn show_errors node debug id =
 		-- Debug ?
 		if debug == true then
 		(
-			-- Number of patch vertices. The markers are placed where the zone was checked, at time 0: the checks and the
-			-- exports evaluate the scene at time 0, and the vertex functions of the patch converter at the time of the context
-			vertCount = at time 0 (GetRykolVertexCount node)
+			-- Number of patch vertices. The markers are placed where the zone was checked: the checks and the exports
+			-- evaluate the scene at the time slider's time, which is the time of this script and of the vertex functions of
+			-- the patch converter
+			vertCount = GetRykolVertexCount node
 
 			-- Create a box for each vertex error
 			error_array = #()
@@ -439,8 +440,8 @@ fn show_errors node debug id =
 			-- Get the snap
 			snap = NeLLigoGetSnap ()
 
-			-- The node tm, at time 0
-			tm = at time 0 (node.objectTransform)
+			-- The node tm
+			tm = node.objectTransform
 
 			-- Draw a box for each errors
 			for i=1 to vertCount do
@@ -453,8 +454,8 @@ fn show_errors node debug id =
 					if error_array[i] <= ErrorColor.count then
 						boxColor = ErrorColor[error_array[i]]
 
-					-- Create a box, on the vertex at time 0
-					Box name:("[NELLIGO] " + NeLLigoGetErrorString error_array[i]) lengthsegs:1 widthsegs:1 heightsegs:1 length:snap width:snap height:snap pos:((at time 0 (GetRykolVertexPos node i)) * tm) isSelected:off wirecolor:boxColor
+					-- Create a box
+					Box name:("[NELLIGO] " + NeLLigoGetErrorString error_array[i]) lengthsegs:1 widthsegs:1 heightsegs:1 length:snap width:snap height:snap pos:((GetRykolVertexPos node i) * tm) isSelected:off wirecolor:boxColor
 				)
 			)
 		)

@@ -51,6 +51,14 @@ const char* CExportNel::ErrorMessage[CodeCount]=
 
 // --------------------------------------------------
 
+TimeValue CExportNel::getExportTime()
+{
+	// The time slider's time, from the interface of the program (the same one the exports are given)
+	return GetCOREInterface()->GetTime();
+}
+
+// --------------------------------------------------
+
 CExportNel::CExportNel (bool errorInDialog, bool view, bool absolutePath, Interface *ip, std::string errorTitle, CExportNelOptions *opt)
 {
 	_Ip = ip;

@@ -604,7 +604,7 @@ set_vertex_count_cf(Value** arg_list, int count)
 	//type_check(arg_list[1], Integer, "SetRykolPatchSteps [Object]");
 
 	// The time of the script: the time slider, or the time of an "at time" context (the ligoscape utility places its
-	// error markers at time 0, where the zone is checked)
+	// error markers at the time slider's time, where the zone is checked)
 	TimeValue time = MAXScript_time();
 
 	// Get a INode pointer from the argument passed to us
@@ -784,7 +784,7 @@ get_vertex_pos_cf(Value** arg_list, int count)
 	//type_check(arg_list[1], Integer, "SetRykolPatchSteps [Object]");
 
 	// The time of the script: the time slider, or the time of an "at time" context (the ligoscape utility places its
-	// error markers at time 0, where the zone is checked)
+	// error markers at the time slider's time, where the zone is checked)
 	TimeValue time = MAXScript_time();
 
 	// Get a INode pointer from the argument passed to us
