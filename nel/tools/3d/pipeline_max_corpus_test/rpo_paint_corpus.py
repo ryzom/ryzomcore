@@ -14,8 +14,10 @@ Two tiers over every OLE .max under the graphics + snowballs workspaces:
                require EVERY stream byte-identical — the painter's save path must be a
                no-op for a null edit.
 
-Gate floors pin corpus coverage (2026-07-18 landing sweep: 8743 files, 7190 rpo + 1660
-snapshots, all v9). Self-skips (exit 77) when the asset workspaces aren't present.
+Gate floors pin corpus coverage (2026-12-16, root_develop without the snowballs sources: 8634
+files, 7088 rpo + 1658 snapshots; the 2026-07-18 landing sweep counted 8743 files of an earlier
+graphics folder and the snowballs sources, 7190 + 1660). Self-skips (exit 77) when the asset
+workspaces aren't present.
 """
 
 import argparse, concurrent.futures, os, re, subprocess, sys, tempfile
@@ -62,8 +64,8 @@ def main():
     ap.add_argument("--snowballs", default=DEF_SNOWBALLS)
     ap.add_argument("--bin", default=DEF_BIN)
     ap.add_argument("--gate", action="store_true")
-    ap.add_argument("--min-rpo", type=int, default=7190)
-    ap.add_argument("--min-snapshots", type=int, default=1660)
+    ap.add_argument("--min-rpo", type=int, default=7088)
+    ap.add_argument("--min-snapshots", type=int, default=1658)
     ap.add_argument("--filter", default=None)
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()

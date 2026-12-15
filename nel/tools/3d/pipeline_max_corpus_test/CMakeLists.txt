@@ -239,10 +239,14 @@ IF (Python3_Interpreter_FOUND)
 	# lightmapped shape (before, only what the mask left of its materials, so a shape whose geometry differs counted as
 	# lightmap-verified): 335 ident + 1299 floateq + 650 lightmap-verified + 113 mapext-verified = 2397 good; 551 differ +
 	# 615 lightmap-diff + 12 mapext-diff = 1178 charged.
+	# Measured 2026-12-16 against the reference export of the modelling program (with the 53 shapes of its weld lists
+	# exported again) and root_develop, the graphics folder it was made from, each name compared as the first file of its
+	# project writes it: 468 ident + 1489 floateq + 1040 lightmap-verified + 136 mapext-verified = 3133 good; 275 differ
+	# + 181 lightmap-diff + 0 mapext-diff = 456 charged.
 	# The exports expected to fail are the shape entries of gltf_corpus_expected_failures.txt, each with its reason; a
 	# file that fails and is not listed fails the test, and so does a listed file that does not fail.
 	ADD_TEST(NAME pipeline_max_shape_corpus
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 2397 --max-diff 1178
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3133 --max-diff 456
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -254,17 +258,17 @@ IF (Python3_Interpreter_FOUND)
 	# glTF hop is lossless by design; any float-eq is an encoding leak and fails). Direct-only
 	# shapes are the staged-coverage classes (skinned/multilod/...), tracked in the summary.
 	# The sweep unions the shape+ig corpora with the 4524-file anim corpus (nel_anim blob) and
-	# the ligo zone corpus (nel_zones blob; per-ecosystem smallbank), ~7370 files total. The
-	# floors pin coverage (2026-07-15 skel sweep: 30244 byte-identical shapes + 626 igs +
-	# 5329 anims + 2640 zone files + 6266 process files (skel/swt/pacs_prim/veget/clod/cmb), 0 direct-only,
-	# 0 via-only — TOTAL co-production; the only skips, mesh-eval=253 and skinned-maxverts=1,
-	# are identical on both routes).
+	# the ligo zone corpus (nel_zones blob; per-ecosystem smallbank), 7782 files of root_develop. The
+	# floors pin coverage (2026-12-16: 30251 byte-identical shapes + 613 igs + 5331 anims + 2642 zone files
+	# + 6379 process files (skel/swt/pacs_prim/veget/clod/cmb), 0 direct-only, 0 via-only — TOTAL
+	# co-production; the 2026-07-15 skel sweep, on an earlier graphics folder, counted 30244 + 626 + 5329 + 2640
+	# + 6266).
 	# The tools expected to fail on files, each with its reason, are in gltf_corpus_expected_failures.txt
 	# (a tool that fails on another file fails the test, and so does an expected failure that does not
 	# happen): a node a tool is asked to write and does not write fails its run; the list holds the nodes
 	# the reference plugin refuses as well and the object kinds not built yet.
 	ADD_TEST(NAME pipeline_max_gltf_corpus
-		COMMAND ${Python3_EXECUTABLE} gltf_corpus.py --gate --min-identical 29880 --min-anims 5040 --min-zones 2630 --min-singles 6300
+		COMMAND ${Python3_EXECUTABLE} gltf_corpus.py --gate --min-identical 30251 --min-anims 5331 --min-zones 2642 --min-singles 6379
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --smallbanks ${NEL_CORPUS_SMALLBANKS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -309,9 +313,9 @@ IF (Python3_Interpreter_FOUND)
 	# Same shape corpus through the VS2008/Wine x87 reference-codegen build, same rationale as
 	# the other *_vs2008 gates: T1/T2 byte-identity is codegen-independent, and the T3 FLOATEQ
 	# tier (2e-6/32-ULP, normals 1e-4) must hold under the Max-2010-matching compiler/float
-	# model too. Self-skips (exit 77) without that build tree.
+	# model too (the floors of the x64 build). Self-skips (exit 77) without that build tree.
 	ADD_TEST(NAME pipeline_max_shape_corpus_vs2008
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 2397 --max-diff 1178
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3133 --max-diff 456
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin ${NEL_CORPUS_VS2008_BIN}
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -322,11 +326,11 @@ IF (Python3_Interpreter_FOUND)
 	# equal bytes are a shortcut, a byte or size difference is no evidence). Serial-equal counting
 	# (per-file outdirs — the first-pass driver's shared-outdir snapshots raced under -j and
 	# inflated the exported count nondeterministically; the §10z-onze recorded numbers were
-	# that artifact). Floors: of the 126 files, at least 124 equal as parsed and at most 2 that differ,
-	# one in its vertices and triangles and one in its normals. The earlier floors counted files of
-	# equal size as equal.
+	# that artifact). Floors (2026-12-16, the reference export of the modelling program): of the 126 files, at least 125
+	# equal as parsed and at most 1 that differs (Ju_DebrisFeuillesA, its vertex count). The earlier floors counted files
+	# of equal size as equal.
 	ADD_TEST(NAME pipeline_max_veget_corpus
-		COMMAND ${Python3_EXECUTABLE} veget_corpus.py --all --gate-t3 --min-identical 124 --max-diff 2
+		COMMAND ${Python3_EXECUTABLE} veget_corpus.py --all --gate-t3 --min-identical 125 --max-diff 1
 			--graphics ${NEL_CORPUS_GRAPHICS} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_veget>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -404,12 +408,14 @@ IF (Python3_Interpreter_FOUND)
 	# classes — 99 field-exact (FLOATEQ, 2 of them mapext-UV-masked), 6 residual (the RVertex
 	# merge-order dedup family: kitinega x2 / warlord / vampignon x2, + 1 chaotic-sign
 	# cancellation vert on sagass_selle — all codegen-stable under VS2008/x87).
+	# Floors (2026-12-16, the reference export of the modelling program): 102 field-exact (2 of them mapext-UV-masked),
+	# 3 residual (GO_MO_kitinega_LOD and TR_MO_kitinega_LOD, a vertex more; TR_MO_sagass_selle, a normal).
 	# The exports expected to fail are the clod entries of gltf_corpus_expected_failures.txt, each with
 	# its reason (a character LOD without skinning, which the reference plugin refuses as well; a refused
 	# node fails the run); a file that fails and is not listed fails the test, and so does a listed file
 	# that does not fail, unless its entry says the files of the graphics folders differ.
 	ADD_TEST(NAME pipeline_max_clod_corpus
-		COMMAND ${Python3_EXECUTABLE} clod_corpus.py --all --gate-t3 --min-floateq 99 --max-diff 6
+		COMMAND ${Python3_EXECUTABLE} clod_corpus.py --all --gate-t3 --min-floateq 102 --max-diff 3
 			--max-not-produced 0 --expected-tool-failures gltf_corpus_expected_failures.txt
 			--graphics ${NEL_CORPUS_GRAPHICS} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_clod>
@@ -420,10 +426,10 @@ IF (Python3_Interpreter_FOUND)
 	# pipeline_max_skel_corpus_vs2008: confirms T1/T2 byte-identity and the T3 floor hold under
 	# the Max-2010-matching compiler/float model (measured identical buckets to x64 on
 	# 2026-07-10: 99 field-exact + 6 residual, same file list — the residual classes are model
-	# gaps, not codegen); the same expected export failures. Self-skips (exit 77) without that build
-	# tree.
+	# gaps, not codegen); the same expected export failures and the floors of the x64 build. Self-skips (exit 77) without
+	# that build tree.
 	ADD_TEST(NAME pipeline_max_clod_corpus_vs2008
-		COMMAND ${Python3_EXECUTABLE} clod_corpus.py --all --gate-t3 --min-floateq 99 --max-diff 6
+		COMMAND ${Python3_EXECUTABLE} clod_corpus.py --all --gate-t3 --min-floateq 102 --max-diff 3
 			--max-not-produced 0 --expected-tool-failures gltf_corpus_expected_failures.txt
 			--graphics ${NEL_CORPUS_GRAPHICS} --ref ${NEL_CORPUS_REFERENCE}
 			--bin ${NEL_CORPUS_VS2008_BIN}
@@ -444,18 +450,19 @@ IF (Python3_Interpreter_FOUND)
 	# Standalone lightmapper (design doc §11-lm / §11-lm-bis): export --lm-scene per shape
 	# source, run shape_lightmapper, compare lightmapped shapes + lightmap TGAs + light-list
 	# logs against the reference shape_not_optimized / shape_lightmap_not_optimized sets.
-	# Budgets = the 2026-07-10 landing sweep (108 scenes / 1012 single-mesh receivers;
-	# multi-lod receivers deferred): shapes 7 identical + 309 floateq + 93 repacked + 603
-	# diff (inherits every pre-existing unmapped-export diff class); TGAs 445 byte-identical
-	# + 97 near + 615 repacked (sorted-channel quantile tier) + 865 diff (median quantile
-	# 2.75 — a long near-tolerance tail); logs 837 match + 33 diff. harness-error 1 = the
-	# fy_cn_forge_clusterized receiver that exceeds the 3600s per-scene timeout (compute-
-	# bound O(n^2) face grouping, same cost the in-Max exporter had). Tighten as classes
-	# close. RUNTIME: the full sweep takes ~60-75 minutes (dominated by big interiors).
+	# Budgets measured 2026-12-16 against the reference export of the modelling program and root_develop (109 scenes,
+	# 1296 receivers, 275 of them multi-LOD, whose shapes, TGAs and logs are in the counts and counted again under
+	# ml-*): shapes 28 identical + 696 floateq + 377 repacked + 195 diff (142 of them multi-LOD); TGAs 1525
+	# byte-identical + 524 near + 1148 repacked + 333 diff (133 of them multi-LOD); logs 1489 match + 1 diff
+	# (zonematerial-converted-1_mz_city_TissuB02); no lightmapper failure and no harness error (every scene finishes
+	# within the per-scene timeout of 3600 s, the clusterized forge among them). The budgets of 2026-07-10 (603 shapes,
+	# 865 TGAs, 33 logs differing, harness-error 1 for that forge) counted the 1012 single-mesh receivers against the
+	# earlier reference, the multi-LOD receivers deferred. Tighten as classes close. RUNTIME: about 15 minutes with the
+	# default jobs (cores - 2), dominated by the big interiors.
 	ADD_TEST(NAME pipeline_max_lightmap_corpus
 		COMMAND ${Python3_EXECUTABLE} lightmap_corpus.py --gate
-			--max-shape-diff 610 --max-tga-diff 875 --max-log-diff 35
-			--max-lm-fail 0 --max-harness-error 1 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
+			--max-shape-diff 195 --max-tga-diff 333 --max-log-diff 1
+			--max-lm-fail 0 --max-harness-error 0 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_lightmap_corpus PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 10800)
@@ -464,10 +471,12 @@ IF (Python3_Interpreter_FOUND)
 	# corpus-wide decode->encode byte-identity on every 0x08FD / 0x4001 blob (--rpo-selftest)
 	# plus the whole-file NULL-EDIT save proof on every blob-carrying file
 	# (--rpo-modify-save-test: every blob pushed through the write path in place, whole .max
-	# rewritten, every stream must stay byte-identical). Floors pin the 2026-07-18 landing
-	# coverage (7190 rpo + 1660 snapshots over 8743 files).
+	# rewritten, every stream must stay byte-identical). Floors pin the coverage of root_develop, the graphics folder of
+	# the reference, without the snowballs sources (2026-12-16: 7088 rpo + 1658 snapshots in 1244 carriers of 8634
+	# files; the script's defaults are the same). The floors of 2026-07-18 (7190 + 1660 over 8743 files) counted the
+	# snowballs sources and an earlier graphics folder.
 	ADD_TEST(NAME pipeline_max_rpo_paint_corpus
-		COMMAND ${Python3_EXECUTABLE} rpo_paint_corpus.py --gate --graphics ${NEL_CORPUS_GRAPHICS}
+		COMMAND ${Python3_EXECUTABLE} rpo_paint_corpus.py --gate --min-rpo 7088 --min-snapshots 1658 --graphics ${NEL_CORPUS_GRAPHICS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_corpus_test>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_rpo_paint_corpus PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600)
@@ -476,10 +485,11 @@ IF (Python3_Interpreter_FOUND)
 	# NULL-EDIT proof on every file (--pm-modify-save-test: every base stream and every
 	# modifier 0x1140 decoded and written back through encodePatchMesh in place, whole .max
 	# rewritten, every stream must stay byte-identical). Decode->encode is the identity
-	# BEFORE any topological op exists. Floors pin the Tier B survey coverage (6943 base +
-	# 1539 modifier copies over the ligo corpus).
+	# BEFORE any topological op exists. Floors pin the coverage of root_develop without the snowballs sources
+	# (2026-12-16: 7088 base + 1658 modifier copies over 8634 files; the script's defaults are the same; the Tier B
+	# survey counted 6943 + 1539 over the ligo corpus).
 	ADD_TEST(NAME pipeline_max_pm_encode_corpus
-		COMMAND ${Python3_EXECUTABLE} pm_encode_corpus.py --gate --graphics ${NEL_CORPUS_GRAPHICS}
+		COMMAND ${Python3_EXECUTABLE} pm_encode_corpus.py --gate --min-base 7088 --min-mod 1658 --graphics ${NEL_CORPUS_GRAPHICS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_corpus_test>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_pm_encode_corpus PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600)
@@ -490,7 +500,10 @@ IF (Python3_Interpreter_FOUND)
 	# save through the document class of the library (max_document.h) and one surgical edit of each kind
 	# (--mtl-edit-test: name, string, bitmap path, texture reference, placement values, Linear and
 	# Bezier Float keys, On/Off controller; reload, read back, locality, edit back, identity).
-	# Floors: files on which each edit kind passed in the 2026-11-29 run of the local checkout.
+	# Floors: files of root_develop on which each edit kind passed on 2026-12-16 (no edit failed on any of its 8634
+	# files; the floors of 2026-11-29 counted the 8635 files of an earlier graphics folder). The On/Off edit of
+	# tr_mo_cute_a_atk_02.max, saved at frame 36, is refused since the readers take the values at the frame a file was
+	# saved at: on-off passes on one file fewer.
 	# The edits of keys a file saved away from frame 0 locks are refused by the library and counted apart; each is one
 	# mtl_write_expected_refusals.txt lists with its reason, and each it lists happens.
 	# Scratch copies go to the build tree.
@@ -499,9 +512,9 @@ IF (Python3_Interpreter_FOUND)
 			--bin $<TARGET_FILE_DIR:pipeline_max_corpus_test>
 			--scratch ${CMAKE_CURRENT_BINARY_DIR}/mtl_write_scratch
 			--expected-refusals mtl_write_expected_refusals.txt
-			--min-edit name=8635 --min-edit string=8635 --min-edit bitmap-path=7105
-			--min-edit texture-reference=6495 --min-edit placement=7106
-			--min-edit keys-linear-float=69 --min-edit keys-bezier-float=329 --min-edit on-off=2549
+			--min-edit name=8634 --min-edit string=8634 --min-edit bitmap-path=7103
+			--min-edit texture-reference=6493 --min-edit placement=7104
+			--min-edit keys-linear-float=69 --min-edit keys-bezier-float=327 --min-edit on-off=2544
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_mtl_write_corpus PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 10800)
 

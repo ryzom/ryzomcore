@@ -12,10 +12,10 @@ One tier over every OLE .max under the graphics + snowballs workspaces:
                   topological op exists. Max 3 streams (reconstructed edge tables) are
                   counted and skipped: their edge data is derived at decode.
 
-Gate floors pin corpus coverage (2026-07-29 landing sweep over graphics + snowballs:
-6943 base + 1539 modifier copies from the Tier B survey are the ligo minimum; the floors
-sit slightly under the observed totals so a moved workspace fails loud, a grown one not at
-all). Self-skips (exit 77) when the asset workspaces aren't present.
+Gate floors pin corpus coverage (2026-12-16, root_develop without the snowballs sources: 8634
+files, 7088 base + 1658 modifier copies; a moved workspace fails loud, a grown one not at all;
+the 2026-07-29 floors, 6900 + 1500, sat under the 6943 + 1539 of the Tier B survey of the ligo
+corpus). Self-skips (exit 77) when the asset workspaces aren't present.
 """
 
 import argparse, concurrent.futures, os, subprocess, sys, re, tempfile
@@ -61,8 +61,8 @@ def main():
     ap.add_argument("--snowballs", default=DEF_SNOWBALLS)
     ap.add_argument("--bin", default=DEF_BIN)
     ap.add_argument("--gate", action="store_true")
-    ap.add_argument("--min-base", type=int, default=6900)
-    ap.add_argument("--min-mod", type=int, default=1500)
+    ap.add_argument("--min-base", type=int, default=7088)
+    ap.add_argument("--min-mod", type=int, default=1658)
     ap.add_argument("--filter", default=None)
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
