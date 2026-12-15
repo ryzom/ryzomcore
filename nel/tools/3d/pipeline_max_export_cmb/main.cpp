@@ -100,6 +100,8 @@
 #include "../pipeline_max_export_common/edit_mesh_mod.h"
 #include "../pipeline_max_export_common/xref_resolve.h"
 #include "../pipeline_max_export_common/parametric_mesh.h"
+#include "../pipeline_max_export_common/spline_shape.h"
+#include "../pipeline_max_export_common/spline_mesh.h"
 #include "../pipeline_max_export_common/db_path.h"
 #include "../pipeline_max_export_common/max_load.h"
 
@@ -347,17 +349,47 @@ bool extractObjectMesh(INode &node, CSceneClass *rawObj, std::vector<NLMISC::CVe
 	}
 	if (!obj) { err = "no base object found"; return false; }
 
+	// A spline under modifiers (an Edit Mesh over a SplineShape, as the source nodes of some XRef objects of the ligo
+	// bricks are) is geometry once converted: the mesh of its closed curve with its cap, as the shape export builds it
+	// (SPLINEMESH), which the modifiers below then edit
+	const bool splineUnderModifiers = obj->classDesc()->superClassId() == 0x00000040 && !opStack.empty(); // SHAPE_CLASS_ID
 	CGeomObject *geom = dynamic_cast<CGeomObject *>(obj);
-	if (!geom)
+	if (!geom && !splineUnderModifiers)
 	{
 		err = "base object is not a GeomObject (class " + obj->classDesc()->classId().toString()
 		    + ", superclass " + NLMISC::toString(obj->classDesc()->superClassId()) + ")";
 		return false;
 	}
 	NLMISC::CClassId baseCid = obj->classDesc()->classId();
-	STORAGE::CGeomBuffers *gb = geom->geomBuffers();
+	STORAGE::CGeomBuffers *gb = geom ? geom->geomBuffers() : nullptr;
 
-	if (gb && gb->triVertices() && gb->triFaces())
+	if (splineUnderModifiers)
+	{
+		// all edges visible, material id 0, as the shape export's cap faces
+		SPLINESHAPE::SShape shape;
+		if (!SPLINESHAPE::decodeShapeObject(obj, shape))
+		{
+			err = "its spline (class " + baseCid.toString() + ") is not read";
+			return false;
+		}
+		SPLINEMESH::SSplineMesh sm;
+		if (!SPLINEMESH::buildSplineMesh(shape, shape.HaveSteps ? shape.Steps : 0, /*optimize*/ true, /*adaptive*/ false, sm))
+		{
+			err = "the mesh of its spline (class " + baseCid.toString() + ") is not built";
+			return false;
+		}
+		verts = sm.Verts;
+		faces.resize(sm.Faces.size());
+		for (size_t i = 0; i < sm.Faces.size(); ++i)
+		{
+			faces[i].V[0] = sm.Faces[i].V[0];
+			faces[i].V[1] = sm.Faces[i].V[1];
+			faces[i].V[2] = sm.Faces[i].V[2];
+			faces[i].MatId = 0;
+			faces[i].Vis0 = faces[i].Vis1 = faces[i].Vis2 = true;
+		}
+	}
+	else if (gb && gb->triVertices() && gb->triFaces())
 	{
 		// EditableMesh path: tri buffers (0x0914 vertices / 0x0912 faces). Vis bits + matID pack
 		// into the face's flags/smoothingGroups word (matID at high 16 bits).
