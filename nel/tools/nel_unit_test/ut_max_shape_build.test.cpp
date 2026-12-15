@@ -91,6 +91,8 @@
 #include "../3d/pipeline_max_export_common/max_scene.h"
 #include "../3d/pipeline_max_export_common/db_path.h"
 #include "../3d/pipeline_max_export_common/biped_rig.h"
+#include "../3d/pipeline_max_export_common/map_extender_mod.h"
+#include "../3d/pipeline_max_export_common/xref_resolve.h"
 #include "../3d/nel_gltf/shape_export_bytes.h"
 #include "../3d/nel_gltf/mesh_shape_build.h"
 #include "../3d/nel_gltf/gltf_node_props.h"
@@ -4073,6 +4075,202 @@ TEST_F(CUTMaxShapeCorpus, TheAnimationOfABipedUnderAnotherNodeWithoutItsLinkPair
 	NLMISC::CVector p;
 	ASSERT_TRUE(pos->interpolate(pos->getBeginTime(), p));
 	EXPECT_GT((p - NLMISC::CVector(0.000111647540f, 7.32475031e-06f, -0.000271072999f)).norm(), 0.5f);
+}
+
+// ---------------------------------------------------------------------------------------------
+// XRef objects: the object of a node of another file, evaluated there through its own modifiers
+
+namespace {
+
+// A village brick whose node ma_imm_ext-NB_01 shows MA_immeuble_exterieur of ma_immeuble_exterieur.max, an Editable Mesh
+// under a Map Extender and an Edit Mesh in that file
+#define CORPUS_XREF_VILLAGE "landscape/ligo/jungle/max/zonematerial-foret-village_nb_01.max"
+#define CORPUS_XREF_SOURCE "stuff/matis/decors/constructions/immeuble_exterieur/ma_immeuble_exterieur.max"
+// A village whose two nodes ZO_bar_omni07_zo_bar_village_b both name ZO_bar_omni07 of zo_bt_bar.max, which has two
+// nodes of that name, and whose records hold no handle
+#define CORPUS_XREF_TWO_NAMED "landscape/ligo/jungle/max/zonematerial-jungle-18_village_b.max"
+// A brick whose node FY_acc_ascenseur_nb01 shows FY_acc_ascenseur of fy_cn_module.max, itself an XRef object of
+// fy_acc_ascenseur.max
+#define CORPUS_XREF_NESTED "landscape/ligo/desert/max/zonematerial-desert-nb01.max"
+
+CNodeImpl *nodeNamed(PMAXLOAD::SLoadedMax &lm, const std::string &name, uint nth = 0)
+{
+	for (CStorageContainer::TStorageObjectConstIt it = lm.Scene->container()->chunks().begin(); it != lm.Scene->container()->chunks().end(); ++it)
+	{
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
+		if (node && ucstring(node->userName()).toUtf8() == name && nth-- == 0)
+			return node;
+	}
+	return nullptr;
+}
+
+} // namespace
+
+TEST_F(CUTMaxShapeCorpus, TheObjectOfAnXRefIsTheObjectOfItsSourceNodeThroughItsOwnModifiers)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + CORPUS_XREF_VILLAGE, lm));
+	CNodeImpl *node = nodeNamed(lm, "ma_imm_ext-NB_01");
+	ASSERT_TRUE(node != nullptr);
+
+	// the record: the file and the node it names, no handle; the file holds no copy of the object
+	const CXRefObject *xref = dynamic_cast<const CXRefObject *>(SCENELIB::objectRefOf(*node));
+	ASSERT_TRUE(xref != nullptr);
+	ASSERT_TRUE(xref->valid()) << xref->layoutError();
+	EXPECT_EQ("R:\\graphics\\stuff\\matis\\decors\\constructions\\immeuble_exterieur\\ma_immeuble_exterieur.max", xref->fileName());
+	EXPECT_EQ("MA_immeuble_exterieur", xref->objectName());
+	EXPECT_EQ(0u, xref->sourceHandle());
+	EXPECT_TRUE(xref->storedObject() == nullptr);
+
+	// the source: that node of that file in the graphics folder, loaded once for the run
+	XREFRESOLVE::SSource source;
+	std::string error;
+	ASSERT_TRUE(XREFRESOLVE::findSource(SCENELIB::objectRefOf(*node), source, error)) << error;
+	{
+		// (the folder as given, with its final slash, then the rest)
+		std::string found = NLMISC::toLowerAscii(NLMISC::CPath::standardizePath(source.Path, false));
+		for (std::string::size_type p; (p = found.find("//", 1)) != std::string::npos;)
+			found.erase(p, 1);
+		EXPECT_EQ(NLMISC::toLowerAscii(m_Graphics + CORPUS_XREF_SOURCE), found);
+	}
+	ASSERT_TRUE(source.Node != nullptr);
+	EXPECT_EQ("MA_immeuble_exterieur", ucstring(source.Node->userName()).toUtf8());
+	EXPECT_TRUE(source.Warning.empty()) << source.Warning;
+	EXPECT_TRUE(PMAXLOAD::loadMaxFileCached(source.Path) == PMAXLOAD::loadMaxFileCached(source.Path));
+
+	// the chain goes on into the source's stack: its two modifiers, held by the source node
+	std::vector<CSceneClass *> mods;
+	std::vector<CStorageContainer *> modApps;
+	std::vector<INode *> modNodes;
+	CSceneClass *base = SCENELIB::baseObjectOf(*node, &mods, &modApps, &modNodes);
+	ASSERT_TRUE(base != nullptr);
+	EXPECT_EQ(SCENELIB::CLASSID_EDITABLE_MESH, base->classDesc()->classId());
+	ASSERT_EQ(2u, mods.size());
+	ASSERT_EQ(2u, modNodes.size());
+	EXPECT_EQ(NLMISC::CClassId(0x00000050, 0x00000000), mods[0]->classDesc()->classId()); // Edit Mesh, on top
+	EXPECT_TRUE(MAPEXT::isMapExtenderModifier(mods[1]));
+	EXPECT_TRUE(modNodes[0] == source.Node && modNodes[1] == source.Node);
+
+	// evaluated, the node gives the mesh its source node gives in its own file: the same vertices, faces and map channels
+	MESHEVAL::SEvalMesh shown, own;
+	std::vector<std::string> shownWarnings, ownWarnings;
+	ASSERT_TRUE(MESHEVAL::evalNodeMesh(*node, shown, &shownWarnings));
+	ASSERT_TRUE(MESHEVAL::evalNodeMesh(*source.Node, own, &ownWarnings));
+	EXPECT_TRUE(shownWarnings.empty() && ownWarnings.empty());
+	ASSERT_EQ(own.Verts.size(), shown.Verts.size());
+	ASSERT_EQ(own.Faces.size(), shown.Faces.size());
+	EXPECT_EQ(0, memcmp(&own.Verts[0], &shown.Verts[0], own.Verts.size() * sizeof(own.Verts[0])));
+	for (size_t f = 0; f < own.Faces.size(); ++f)
+		ASSERT_TRUE(own.Faces[f].V[0] == shown.Faces[f].V[0] && own.Faces[f].V[1] == shown.Faces[f].V[1] && own.Faces[f].V[2] == shown.Faces[f].V[2]
+		    && own.Faces[f].Flags == shown.Faces[f].Flags && own.Faces[f].SmGroup == shown.Faces[f].SmGroup)
+		    << "face " << f;
+	ASSERT_EQ(own.Maps.size(), shown.Maps.size());
+	ASSERT_TRUE(own.mapSupport(1));
+	for (std::map<int, MESHEVAL::SMapChannel>::const_iterator it = own.Maps.begin(); it != own.Maps.end(); ++it)
+	{
+		ASSERT_TRUE(shown.mapSupport(it->first)) << it->first;
+		const MESHEVAL::SMapChannel &a = it->second, &b = shown.Maps[it->first];
+		ASSERT_EQ(a.Verts.size(), b.Verts.size()) << it->first;
+		ASSERT_EQ(a.Faces.size(), b.Faces.size()) << it->first;
+		if (!a.Verts.empty())
+			EXPECT_EQ(0, memcmp(&a.Verts[0], &b.Verts[0], a.Verts.size() * sizeof(a.Verts[0]))) << it->first;
+		if (!a.Faces.empty())
+			EXPECT_EQ(0, memcmp(&a.Faces[0], &b.Faces[0], a.Faces.size() * sizeof(a.Faces[0]))) << it->first;
+	}
+	freeScene(lm);
+}
+
+TEST_F(CUTMaxShapeCorpus, AnXRefWhoseSourceIsNotFoundIsAnErrorAndGivesNoShape)
+{
+	// the brick alone in a graphics folder of its own: none of the files its XRef objects show is there
+	CScratchDir scratch("max_shape_build_xref_missing");
+	const std::string root = scratch.mkdir("graphics");
+	const std::string copy = root + CORPUS_XREF_VILLAGE;
+	NLMISC::CFile::createDirectoryTree(NLMISC::CFile::getPath(copy));
+	ASSERT_TRUE(NLMISC::CFile::copyFile(copy, m_Graphics + CORPUS_XREF_VILLAGE));
+
+	// the error names the node, the stored path and the rule; the exporter writes no shape of the node and fails
+	const std::string outDir = scratch.mkdir("out");
+	std::string output;
+	EXPECT_EQ(1, runExporter(copy, outDir, root, output));
+	EXPECT_NE(std::string::npos,
+	    output.find("ERROR: node 'ma_imm_ext-NB_01': the XRef object shows the node 'MA_immeuble_exterieur' of "
+	                "'R:\\graphics\\stuff\\matis\\decors\\constructions\\immeuble_exterieur\\ma_immeuble_exterieur.max', and that file is not found: "
+	                "the drive and the first folder 'graphics' (or 'database') of the stored path are dropped and the rest is looked up without "
+	                "case in the graphics folder"))
+	    << output;
+	EXPECT_FALSE(NLMISC::CFile::fileExists(outDir + "ma_imm_ext-nb_01.shape"));
+
+	// the shared build gives the node no shape, for that reason, and does not read the object of another file
+	MAXSHAPE::setDatabaseRoot(root);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(copy, lm));
+	MAXSHAPE::SSceneShapes shapes;
+	testing::internal::CaptureStderr();
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	testing::internal::GetCapturedStderr();
+	bool skipped = false;
+	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
+		skipped |= shapes.Skipped[i].NodeName == "ma_imm_ext-NB_01" && shapes.Skipped[i].Reason == "xref-source";
+	EXPECT_TRUE(skipped);
+	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+		EXPECT_NE("ma_imm_ext-NB_01", shapes.Shapes[i].NodeName);
+	std::vector<std::string> cached;
+	PMAXLOAD::cachedFiles(cached);
+	EXPECT_TRUE(cached.empty());
+	freeScene(lm);
+}
+
+TEST_F(CUTMaxShapeCorpus, ANameSeveralNodesOfTheSourceHaveIsTheFirstOfThemInTheFileWithAWarning)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + CORPUS_XREF_TWO_NAMED, lm));
+	for (uint nth = 0; nth < 2; ++nth)
+	{
+		SCOPED_TRACE(nth);
+		CNodeImpl *node = nodeNamed(lm, "ZO_bar_omni07_zo_bar_village_b", nth);
+		ASSERT_TRUE(node != nullptr);
+		XREFRESOLVE::SSource source;
+		std::string error;
+		ASSERT_TRUE(XREFRESOLVE::findSource(SCENELIB::objectRefOf(*node), source, error)) << error;
+		EXPECT_EQ(0u, source.Handle);
+		// the first of the two nodes of that name in the file, which the reference export's lights have at both places
+		PMAXLOAD::SLoadedMax *file = PMAXLOAD::loadMaxFileCached(source.Path);
+		ASSERT_TRUE(file != nullptr);
+		PMAXLOAD::SLoadedMax view = *file;
+		EXPECT_TRUE(source.Node == nodeNamed(view, "ZO_bar_omni07", 0));
+		EXPECT_TRUE(nodeNamed(view, "ZO_bar_omni07", 1) != nullptr);
+		EXPECT_NE(std::string::npos, source.Warning.find("has 2 nodes of that name")) << source.Warning;
+		std::vector<std::string> warnings;
+		ASSERT_TRUE(XREFRESOLVE::checkXRefsOf(*node, error, warnings)) << error;
+		ASSERT_EQ(1u, warnings.size());
+		EXPECT_EQ(0u, warnings[0].find("node 'ZO_bar_omni07_zo_bar_village_b': ")) << warnings[0];
+	}
+	freeScene(lm);
+}
+
+TEST_F(CUTMaxShapeCorpus, AnXRefOfAnXRefIsFollowedIntoTheFileOfTheSecond)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + CORPUS_XREF_NESTED, lm));
+	CNodeImpl *node = nodeNamed(lm, "FY_acc_ascenseur_nb01");
+	ASSERT_TRUE(node != nullptr);
+	std::vector<XREFRESOLVE::SSource> sources;
+	std::string error;
+	ASSERT_TRUE(XREFRESOLVE::xrefSourcesOf(*node, sources, error)) << error;
+	ASSERT_EQ(2u, sources.size());
+	EXPECT_EQ("fy_cn_module.max", NLMISC::toLowerAscii(NLMISC::CFile::getFilename(sources[0].Path)));
+	EXPECT_EQ("FY_acc_ascenseur", sources[0].ObjectName);
+	EXPECT_TRUE(XREFRESOLVE::isXRefObject(sources[0].Object));
+	EXPECT_EQ("fy_acc_ascenseur.max", NLMISC::toLowerAscii(NLMISC::CFile::getFilename(sources[1].Path)));
+	// the object at the bottom is that of the second file's node
+	CSceneClass *base = SCENELIB::baseObjectOf(*node);
+	EXPECT_TRUE(base != nullptr && !XREFRESOLVE::isXRefObject(base));
+	EXPECT_TRUE(base == SCENELIB::baseObjectOf(*sources[1].Node));
+	freeScene(lm);
 }
 
 /* end of file */
