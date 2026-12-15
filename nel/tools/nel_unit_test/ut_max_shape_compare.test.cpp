@@ -389,13 +389,10 @@ TEST(CUTMaxShapeCompare, AShapeThatCannotBeReadDiffers)
 }
 
 // A shape of the current stream versions (a vertex buffer of version 4, an index buffer of version 3) is read by the
-// compare mode with the switches of the old versions set, as the shape tool sets them for the files it writes
+// compare mode, and a vertex an ulp away is said
 TEST(CUTMaxShapeCompare, AShapeOfTheCurrentStreamVersionsIsRead)
 {
 	NLUTPIPELINE::CScratchDir scratch("shape_compare_current_versions");
-	const bool oldVertices = NL3D::CVertexBuffer::SerialOldPreferredMemory, oldIndices = NL3D::CIndexBuffer::SerialOldPreferredMemory;
-	NL3D::CVertexBuffer::SerialOldPreferredMemory = false;
-	NL3D::CIndexBuffer::SerialOldPreferredMemory = false;
 	std::vector<SLevel> moved = threeLevels();
 	moved[1].MoveUlp = 1;
 	NL3D::IShape *a = multiLod(threeLevels());
@@ -404,12 +401,8 @@ TEST(CUTMaxShapeCompare, AShapeOfTheCurrentStreamVersionsIsRead)
 	save(b, scratch.dir() + "b.shape");
 	delete a;
 	delete b;
-	NL3D::CVertexBuffer::SerialOldPreferredMemory = true;
-	NL3D::CIndexBuffer::SerialOldPreferredMemory = true;
 	std::string output;
 	const int result = SHAPECOMPARE::compareShapeFiles(scratch.dir() + "a.shape", scratch.dir() + "b.shape", SHAPECOMPARE::MaskNone, output);
-	NL3D::CVertexBuffer::SerialOldPreferredMemory = oldVertices;
-	NL3D::CIndexBuffer::SerialOldPreferredMemory = oldIndices;
 	EXPECT_EQ(0, result) << output;
 	EXPECT_FALSE(contains(output, "cannot be read")) << output;
 	EXPECT_TRUE(contains(output, "  class: CMeshMultiLod vs CMeshMultiLod\n")) << output;
@@ -1202,10 +1195,24 @@ NL3D::IShape *versionTestShape(int s)
 	}
 }
 
-/// Writes the shapes made twice, of two choices of stream versions, and compares each pair of files: read by the compare
-/// mode and by loadShapeFile (whatever the switches of the buffers are set to), their fields are equal (the strict
-/// verdict of compareShapes with the stream versions of the files). The shapes: versionTestShape; bytesDiffer: which
-/// of them the two choices write other bytes of
+/// Two files of a shape read by the compare mode and by loadShapeFile: their fields are equal (the strict verdict of
+/// compareShapes with the stream versions of the files)
+void expectFieldsEqual(const std::string &a, const std::string &b)
+{
+	std::string output;
+	EXPECT_EQ(0, SHAPECOMPARE::compareShapeFiles(a, b, SHAPECOMPARE::MaskNone, output)) << output;
+	NL3D::IShape *sa = SHAPECOMPARE::loadShapeFile(a), *sb = SHAPECOMPARE::loadShapeFile(b);
+	ASSERT_TRUE(sa && sb);
+	SHAPECOMPARE::CComparison c;
+	SHAPECOMPARE::compareShapes(sa, sb, SHAPECOMPARE::MaskNone, c, SHAPECOMPARE::shapeStreamVersion(fileBytes(a)), SHAPECOMPARE::shapeStreamVersion(fileBytes(b)));
+	EXPECT_EQ(SHAPECOMPARE::VerdictEqual, c.Verdict) << c.Text;
+	delete sa;
+	delete sb;
+}
+
+/// Writes the shapes made twice, of two choices of stream versions, and compares each pair of files: their fields are
+/// equal (expectFieldsEqual). The shapes: versionTestShape; bytesDiffer: which of them the two choices write other bytes
+/// of
 void expectTwoVersionsEqual(const char *scratchName, const NLGLTF::SStreamVersions &first, const NLGLTF::SStreamVersions &second, const bool bytesDiffer[4])
 {
 	NLUTPIPELINE::CScratchDir scratch(scratchName);
@@ -1223,40 +1230,96 @@ void expectTwoVersionsEqual(const char *scratchName, const NLGLTF::SStreamVersio
 			delete shape;
 		}
 		EXPECT_EQ(bytesDiffer[s], fileBytes(a) != fileBytes(b));
-		for (int old = 0; old < 2; ++old)
-		{
-			NLGLTF::CScopedStreamVersions switches(NLGLTF::SStreamVersions(old != 0, false, false, false));
-			std::string output;
-			EXPECT_EQ(0, SHAPECOMPARE::compareShapeFiles(a, b, SHAPECOMPARE::MaskNone, output)) << output;
-			NL3D::IShape *sa = SHAPECOMPARE::loadShapeFile(a), *sb = SHAPECOMPARE::loadShapeFile(b);
-			ASSERT_TRUE(sa && sb);
-			SHAPECOMPARE::CComparison c;
-			SHAPECOMPARE::compareShapes(sa, sb, SHAPECOMPARE::MaskNone, c, SHAPECOMPARE::shapeStreamVersion(fileBytes(a)),
-			    SHAPECOMPARE::shapeStreamVersion(fileBytes(b)));
-			EXPECT_EQ(SHAPECOMPARE::VerdictEqual, c.Verdict) << c.Text;
-			delete sa;
-			delete sb;
-		}
+		expectFieldsEqual(a, b);
 	}
 }
 
+/// A quad of two triangles over its four corners, of positions only
+NL3D::CMesh::CMeshBuild quad()
+{
+	NL3D::CMesh::CMeshBuild build;
+	build.VertexFlags = NL3D::CVertexBuffer::PositionFlag;
+	build.Vertices.push_back(NLMISC::CVector(0.f, 0.f, 0.f));
+	build.Vertices.push_back(NLMISC::CVector(1.f, 0.f, 0.f));
+	build.Vertices.push_back(NLMISC::CVector(0.f, 0.f, 1.f));
+	build.Vertices.push_back(NLMISC::CVector(1.f, 0.f, 1.f));
+	build.Faces.resize(2);
+	for (uint f = 0; f < 2; ++f)
+	{
+		build.Faces[f].MaterialId = 0;
+		for (uint k = 0; k < 3; ++k)
+			build.Faces[f].Corner[k].Vertex = (sint32)(f + k);
+	}
+	return build;
+}
+
+/// plainShape(quad()) as the export plugin of 2004 wrote it: CMeshBase of version 9, the header of its vertex buffer of
+/// version 3 and its index buffer of version 2 (the use of a buffer as the older enum of preferred memory). The engine
+/// writes only the current versions of the buffers.
+const uint8 s_QuadOfThePluginOf2004[] = {
+	0x53, 0x48, 0x41, 0x50, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00,
+	0x43, 0x4d, 0x65, 0x73, 0x68, 0x06, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x80, 0x3f, 0x00, 0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x80, 0x3f,
+	0x01, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00,
+	0x00, 0x03, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff,
+	0xff, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00,
+	0xff, 0x00, 0x00, 0x20, 0x41, 0x00, 0x00, 0x00, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x02, 0x01, 0x02, 0x01,
+	0x02, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+	0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x02, 0x01, 0x02, 0x01, 0x02, 0xff, 0xff, 0xff, 0xff, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00,
+	0x02, 0x01, 0x02, 0x01, 0x02, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x02, 0x01, 0x02, 0x01, 0x02, 0xff,
+	0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x01, 0x00, 0x00, 0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x03, 0x01, 0x00, 0x07, 0x07, 0x04, 0x04, 0x04, 0x04, 0x04,
+	0x04, 0x04, 0x04, 0x0c, 0x0c, 0x0a, 0x0c, 0x01, 0x01, 0x04, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x80, 0x3f, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x3f, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x01,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x02, 0x06, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00,
+	0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3f, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3f, 0x00, 0x00, 0x00, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x3f, 0x00
+};
+
 } // namespace
 
-// The same shapes written with the buffers of the export plugin of 2004 (a vertex buffer of version 3, an index buffer
-// of version 2) and with those of the current versions compare as equal
-TEST(CUTMaxShapeCompare, ShapesOfOlderBuffersAndOfCurrentBuffersAreEqual)
+// The quad as the export plugin of 2004 wrote it (its stored bytes: the buffers and CMeshBase of their older versions) and
+// as the export writes it compare as equal by their fields
+TEST(CUTMaxShapeCompare, AMeshOfThePluginOf2004AndTheSameOfTheExportAreEqual)
 {
-	// (a skinned MRM keeps its vertices without a vertex buffer: of the same bytes)
-	const bool bytesDiffer[4] = { true, true, true, false };
-	expectTwoVersionsEqual("shape_compare_buffer_versions", NLGLTF::SStreamVersions(true, false, false, false), NLGLTF::SStreamVersions(false, false, false, false), bytesDiffer);
+	NLUTPIPELINE::CScratchDir scratch("shape_compare_plugin_2004_mesh");
+	const std::string older = scratch.dir() + "older.shape", current = scratch.dir() + "current.shape";
+	std::string error;
+	ASSERT_TRUE(NLGLTF::writeOutputFile(older, std::vector<uint8>(s_QuadOfThePluginOf2004, s_QuadOfThePluginOf2004 + sizeof(s_QuadOfThePluginOf2004)), &error))
+	    << error;
+	NL3D::IShape *shape = plainShape(quad());
+	EXPECT_TRUE(NLGLTF::writeShapeExportFile(shape, current, &error)) << error;
+	delete shape;
+	const std::vector<uint8> olderBytes = fileBytes(older), currentBytes = fileBytes(current);
+	EXPECT_EQ(9, olderBytes[4 + 8 + 4 + 5 + 1]) << "the version byte of CMeshBase";
+	EXPECT_EQ(10, currentBytes[4 + 8 + 4 + 5 + 1]) << "the version byte of CMeshBase";
+	EXPECT_TRUE(olderBytes != currentBytes);
+	expectFieldsEqual(older, current);
 }
 
 namespace {
 
-/// The bytes the serializer of NeL writes of a shape with the switches of the buffers off, its current versions
+/// The bytes the serializer of NeL writes of a shape, its current versions
 std::vector<uint8> currentSerializerBytes(NL3D::IShape *shape, const std::string &path)
 {
-	NLGLTF::CScopedStreamVersions switches(NLGLTF::SStreamVersions(false, false, false, false));
 	save(shape, path);
 	return fileBytes(path);
 }
@@ -1300,7 +1363,7 @@ TEST(CUTMaxShapeCompare, TheExportWritesAMeshAsTheCurrentSerializer)
 TEST(CUTMaxShapeCompare, ShapesOfOlderMeshBaseAndOfCurrentMeshBaseAreEqual)
 {
 	const bool bytesDiffer[4] = { true, true, true, true };
-	expectTwoVersionsEqual("shape_compare_mesh_base_versions", NLGLTF::SStreamVersions(false, true, false, false), NLGLTF::SStreamVersions(false, false, false, false), bytesDiffer);
+	expectTwoVersionsEqual("shape_compare_mesh_base_versions", NLGLTF::SStreamVersions(true, false, false), NLGLTF::SStreamVersions(false, false, false), bytesDiffer);
 }
 
 // The export writes a water shape as the serializer of NeL writes it, of its current stream version (7, with the realtime

@@ -35,10 +35,6 @@ namespace NL3D
 
 // --------------------------------------------------
 
-bool CVertexBuffer::SerialOldPreferredMemory = false;
-
-// --------------------------------------------------
-
 namespace /* anonymous */ {
 
 /** True when the vertices of a vertex buffer are to be read from the driver, and may be:
@@ -861,8 +857,7 @@ void		CVertexBuffer::serialHeader(NLMISC::IStream &f)
 	Version 0:
 		- base verison of the header serialisation.
 	*/
-	// (the switch chooses the version written; a reader takes every version of the class, whatever the switch)
-	sint ver = f.serialVersion((SerialOldPreferredMemory && !f.isReading()) ? 3 : 4);
+	sint	ver= f.serialVersion(4);
 
 	// Serial VBuffers format/size.
 	//=============================
@@ -979,23 +974,8 @@ void		CVertexBuffer::serialHeader(NLMISC::IStream &f)
 		}
 		else
 		{
-			// Write the old format (SerialOldPreferredMemory compatibility mode; the version
-			// byte above is 3 in that mode): TBufferUsage mapped back to TPreferredMemory.
-			nlassert(SerialOldPreferredMemory);
-			sint32 oldPref;
-			switch (_BufferUsage)
-			{
-			case CpuReadWrite: oldPref = 0; break;         // RAMPreferred
-			case FullRewrite:
-			case PartialWrite:
-			case UnsynchronizedWrite: oldPref = 1; break;  // AGPPreferred
-			case Immutable: oldPref = 2; break;            // StaticPreferred
-			case SmallStream: oldPref = 3; break;          // RAMVolatile
-			case FullStream: oldPref = 4; break;           // AGPVolatile
-			default: oldPref = 0; break;
-			}
-			f.serial(oldPref);
-			f.serial(_Name);
+			// Should not write old format
+			nlstop;
 		}
 	}
 	else

@@ -2904,9 +2904,6 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 		return EXIT_FAILURE;
 	}
 
-	// the stream versions the export tools write (nel_gltf/export_stream_versions.h), as the direct exporter writes them
-	NLGLTF::CScopedStreamVersions streamVersions(NLGLTF::exportStreamVersions());
-
 	std::string outDir = CPath::standardizePath(settings.DestinationDirectoryPath, true);
 	std::string coarseDir = settings.ShapeCoarseDirectoryPath.empty() ? outDir
 		: CPath::standardizePath(settings.ShapeCoarseDirectoryPath, true);

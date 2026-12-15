@@ -30,10 +30,6 @@ using namespace NLMISC;
 namespace NL3D
 {
 
-// --------------------------------------------------
-
-bool CIndexBuffer::SerialOldPreferredMemory = false;
-
 // ***************************************************************************
 
 namespace /* anonymous */ {
@@ -448,8 +444,7 @@ void CIndexBuffer::serial(NLMISC::IStream &f)
 	  * Version 0 : primitive block
 	  */
 
-	// (the switch chooses the version written; a reader takes every version of the class, whatever the switch)
-	sint ver = f.serialVersion((SerialOldPreferredMemory && !f.isReading()) ? 2 : 3);
+	sint ver = f.serialVersion(3);
 
 	// A resident index buffer that is read into leaves the driver first. At the end of
 	// the read it would take back the indices that the driver has, over the ones read.
@@ -525,23 +520,8 @@ void CIndexBuffer::serial(NLMISC::IStream &f)
 			}
 			else
 			{
-				// Write the old format (SerialOldPreferredMemory compatibility mode; the
-				// version byte above is 2 in that mode): TBufferUsage mapped back to
-				// TPreferredMemory.
-				nlassert(SerialOldPreferredMemory);
-				sint32 oldPref;
-				switch (_BufferUsage)
-				{
-				case CpuReadWrite: oldPref = 0; break;         // RAMPreferred
-				case FullRewrite:
-				case PartialWrite:
-				case UnsynchronizedWrite: oldPref = 1; break;  // AGPPreferred
-				case Immutable: oldPref = 2; break;            // StaticPreferred
-				case SmallStream: oldPref = 3; break;          // RAMVolatile
-				case FullStream: oldPref = 4; break;           // AGPVolatile
-				default: oldPref = 0; break;
-				}
-				f.serial(oldPref);
+				// Should not write old format
+				nlstop;
 			}
 		}
 

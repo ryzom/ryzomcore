@@ -72,7 +72,6 @@
 #include <windows.h>
 #endif
 
-#include "../3d/nel_gltf/export_stream_versions.h"
 #include "../3d/shape_lightmapper/lightmap_writer.h"
 #include "ut_pipeline_scratch.h"
 
@@ -103,8 +102,6 @@ public:
 	void SetUp() override
 	{
 		NL3D::registerSerial3d();
-		// the stream versions the tool writes (nel_gltf/export_stream_versions.h)
-		NLGLTF::useExportStreamVersions();
 	}
 };
 testing::Environment *const s_Register3d = testing::AddGlobalTestEnvironment(new CRegister3d);
@@ -964,8 +961,7 @@ TEST_F(CUTLightmapper, InMemoryResultsWriteTheToolsFiles)
 }
 
 // The tool writes its shapes of the stream versions the reference export holds, those of the serializer of NeL: each
-// shape it writes (a mesh and a multi-LOD shape), read and written again by the serializer with the switches of the
-// buffers off, gives its bytes back
+// shape it writes (a mesh and a multi-LOD shape), read and written again by the serializer, gives its bytes back
 TEST_F(CUTLightmapper, TheToolWritesItsShapesAsTheCurrentSerializer)
 {
 	CLightmapScene scene = makeRoom(true, true);
@@ -977,7 +973,6 @@ TEST_F(CUTLightmapper, TheToolWritesItsShapesAsTheCurrentSerializer)
 	ASSERT_EQ(0, NLMISC::launchProgramAndWaitForResult(SLM_TOOL, args, false));
 	const std::vector<std::string> files = filesOf(shapes);
 	ASSERT_FALSE(files.empty());
-	NLGLTF::CScopedStreamVersions current(NLGLTF::SStreamVersions(false, false, false, false));
 	for (size_t i = 0; i < files.size(); ++i)
 	{
 		const std::vector<uint8> written = fileBytes(shapes + files[i]);

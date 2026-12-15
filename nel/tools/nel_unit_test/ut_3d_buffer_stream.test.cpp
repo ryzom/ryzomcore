@@ -1,7 +1,7 @@
 /**
  * \file ut_3d_buffer_stream.test.cpp
- * \brief The stream versions of the vertex and index buffers: the switch of the export tools (SerialOldPreferredMemory)
- * chooses the version written, and a buffer of either version reads back whatever the switch.
+ * \brief The stream versions of the vertex and index buffers: the current versions are written and read back, and a
+ * vertex and an index buffer of the older versions (stored bytes, as the export plugin of 2004 wrote them) are read.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -32,28 +32,6 @@
 
 namespace {
 
-/// The switches of the old versions set for the life of the object, put back after
-class CScopedOldVersions
-{
-public:
-	explicit CScopedOldVersions(bool old)
-	    : m_VertexBuffer(NL3D::CVertexBuffer::SerialOldPreferredMemory)
-	    , m_IndexBuffer(NL3D::CIndexBuffer::SerialOldPreferredMemory)
-	{
-		NL3D::CVertexBuffer::SerialOldPreferredMemory = old;
-		NL3D::CIndexBuffer::SerialOldPreferredMemory = old;
-	}
-	~CScopedOldVersions()
-	{
-		NL3D::CVertexBuffer::SerialOldPreferredMemory = m_VertexBuffer;
-		NL3D::CIndexBuffer::SerialOldPreferredMemory = m_IndexBuffer;
-	}
-
-private:
-	bool m_VertexBuffer;
-	bool m_IndexBuffer;
-};
-
 /// A buffer of three positions, static
 void makeVertexBuffer(NL3D::CVertexBuffer &vb)
 {
@@ -78,27 +56,22 @@ void makeIndexBuffer(NL3D::CIndexBuffer &ib)
 		((uint32 *)write.getPtr())[i] = 2 - i;
 }
 
-/// Writes a vertex and an index buffer with the switch as given, and reads them back with the other setting; checks
-/// the version bytes written and the content read
-void roundTrip(bool oldWhenWritten, bool oldWhenRead)
-{
-	NLMISC::CMemStream stream;
-	{
-		CScopedOldVersions versions(oldWhenWritten);
-		NL3D::CVertexBuffer vb;
-		makeVertexBuffer(vb);
-		NL3D::CIndexBuffer ib;
-		makeIndexBuffer(ib);
-		stream.serial(vb);
-		stream.serial(ib);
-	}
-	// the version of the vertex buffer header is the second byte of the stream, after the version of the buffer
-	ASSERT_GT(stream.length(), 1u);
-	EXPECT_EQ(2, (int)stream.buffer()[0]);
-	EXPECT_EQ(oldWhenWritten ? 3 : 4, (int)stream.buffer()[1]);
+/// The buffers of makeVertexBuffer and makeIndexBuffer as the export plugin of 2004 wrote them: the vertex buffer of
+/// version 2 with its header of version 3 (the use of the buffer as the older enum of preferred memory: 2,
+/// StaticPreferred), then the index buffer of version 2 (the same enum). The engine writes only the current versions.
+const uint8 s_OlderBuffers[] = {
+	0x02, 0x03, 0x01, 0x00, 0x07, 0x07, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0c, 0x0c,
+	0x0a, 0x0c, 0x01, 0x01, 0x03, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x80, 0x3f, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x40, 0x40, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00,
+	0x80, 0x40, 0x00, 0x00, 0xc0, 0x40, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x02, 0x03,
+	0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00
+};
 
-	stream.invert();
-	CScopedOldVersions versions(oldWhenRead);
+/// Reads a vertex and an index buffer from a stream and checks what makeVertexBuffer and makeIndexBuffer put in them
+void expectBuffersRead(NLMISC::CMemStream &stream)
+{
 	NL3D::CVertexBuffer vb;
 	NL3D::CIndexBuffer ib;
 	ASSERT_NO_THROW(stream.serial(vb));
@@ -119,25 +92,34 @@ void roundTrip(bool oldWhenWritten, bool oldWhenRead)
 
 } // namespace
 
-// The buffers of the current versions read back with the switch of the old versions set: the switch chooses what is
-// written, and a reader takes every version of the class (a tool that writes the old versions reads the files of the
-// current ones)
-TEST(CUT3DBufferStream, TheCurrentVersionsReadWithTheSwitchOfTheOldVersionsSet)
+// The buffers are written of the current versions (the header of the vertex buffer of version 4, the index buffer of
+// version 3) and read back
+TEST(CUT3DBufferStream, TheCurrentVersionsAreWrittenAndReadBack)
 {
-	roundTrip(false, true);
+	NLMISC::CMemStream stream;
+	{
+		NL3D::CVertexBuffer vb;
+		makeVertexBuffer(vb);
+		NL3D::CIndexBuffer ib;
+		makeIndexBuffer(ib);
+		stream.serial(vb);
+		stream.serial(ib);
+	}
+	// the version of the vertex buffer header is the second byte of the stream, after the version of the buffer
+	ASSERT_GT(stream.length(), 1u);
+	EXPECT_EQ(2, (int)stream.buffer()[0]);
+	EXPECT_EQ(4, (int)stream.buffer()[1]);
+	stream.invert();
+	expectBuffersRead(stream);
 }
 
-// The buffers of the old versions read back with the switch off
-TEST(CUT3DBufferStream, TheOldVersionsReadWithTheSwitchOff)
+// The buffers of the older versions, as the export plugin of 2004 wrote them, are read: the same vertices, indices and
+// use (the older enum of preferred memory taken to the use of a buffer)
+TEST(CUT3DBufferStream, TheOlderVersionsAreRead)
 {
-	roundTrip(true, false);
-}
-
-// Each version read with the switch as it was written
-TEST(CUT3DBufferStream, EachVersionReadsBackAsWritten)
-{
-	roundTrip(false, false);
-	roundTrip(true, true);
+	NLMISC::CMemStream stream(true);
+	stream.fill(s_OlderBuffers, (uint32)sizeof(s_OlderBuffers));
+	expectBuffersRead(stream);
 }
 
 /* end of file */

@@ -65,7 +65,6 @@
 #include "../pipeline_max_export_common/max_scene.h"
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/node_props.h"
-#include "../nel_gltf/export_stream_versions.h"
 
 #include "../pipeline_max/builtin/scene_impl.h"
 #include "../pipeline_max/builtin/i_node.h"
@@ -229,8 +228,7 @@ static bool buildVegetableShape(INode &node, SNodeTMCache &tmCache, NL3D::CVeget
 // ---------------------------------------------------------------------------------------------
 // Per-file export — the whole-file flow shared by the standalone tool and the max2gltf writer
 // (PMB_VEGET_NO_MAIN + nel_vegets blob list): one code path, the blob and the tool's files
-// cannot drift. Serialization uses the stream versions of the export tools (set for the call and put back — the
-// writer process doesn't set them globally like this tool's main does).
+// cannot drift.
 
 int pmbExportVegetsForGltf(PMAXLOAD::SLoadedMax &lm, bool exportLighting,
                            std::vector<std::pair<std::string, std::vector<uint8> > > &out,
@@ -247,9 +245,6 @@ int pmbExportVegetsForGltf(PMAXLOAD::SLoadedMax &lm, bool exportLighting,
 		if (!node) continue;
 		allNodes.push_back(node);
 	}
-
-	// the stream versions the export tools write (nel_gltf/export_stream_versions.h), put back at the end
-	NLGLTF::CScopedStreamVersions streamVersions(NLGLTF::exportStreamVersions());
 
 	for (uint i = 0; i < allNodes.size(); ++i)
 	{
@@ -294,9 +289,6 @@ int main(int argc, char **argv)
 	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	NLMISC::CApplicationContext appContext;
 	NL3D::registerSerial3d();
-
-	// the stream versions the export tools write (nel_gltf/export_stream_versions.h)
-	NLGLTF::useExportStreamVersions();
 
 	std::string input, outDir, dbRoot;
 	bool exportLighting = true;

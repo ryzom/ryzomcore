@@ -659,7 +659,7 @@ static int dumpMesh(const std::string &path)
  *	exporter's whole per-file flow in lightmap-scene-only mode over the caller's already-parsed
  *	scene and return the .lmscene bytes — byte-identical to a direct
  *	`pipeline_max_export_shape --lm-scene` run on the same file. The caller owns process-wide
- *	setup (registerSerial3d, SerialOldPreferredMemory, database root). Returns 1 with bytes,
+ *	setup (registerSerial3d, database root). Returns 1 with bytes,
  *	3 when the scene has no lightmap receivers, -1 on error.
  */
 int pmbExportLmSceneForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
@@ -685,9 +685,6 @@ int main(int argc, char **argv)
 	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	NLMISC::CApplicationContext appContext;
 	NL3D::registerSerial3d();
-
-	// the stream versions the export tools write (nel_gltf/export_stream_versions.h)
-	NLGLTF::useExportStreamVersions();
 
 	std::string input, outDir, outDirCoarse, animDir, dbRoot, lmSceneDir;
 	bool exportLighting = true;

@@ -30,21 +30,17 @@
 #define NL_GLTF_EXPORT_STREAM_VERSIONS_H
 
 #include <nel/misc/types_nl.h>
-#include <nel/3d/index_buffer.h>
-#include <nel/3d/vertex_buffer.h>
 
 namespace NLGLTF {
 
 /** The stream versions a file is written with, where the serializers of NeL write a later one than an export of
  *	another time holds. Each older version holds the same fields as the later one, or fewer, and every reader of NeL
- *	and of these tools reads both.
+ *	and of these tools reads both. (The buffers of the export plugin of 2004, a vertex buffer header of version 3 and
+ *	an index buffer of version 2, the engine no longer writes: it writes their current versions, which the reference
+ *	export holds, and reads both.)
  */
 struct SStreamVersions
 {
-	/// The header of a vertex buffer of version 3 and an index buffer of version 2 (the switches
-	/// CVertexBuffer::SerialOldPreferredMemory and CIndexBuffer::SerialOldPreferredMemory) in place of 4 and 3: the
-	/// use of the buffer as the older enum of preferred memory, and no name
-	bool OldBuffers;
 	/// CMeshBase of version 9 in place of 10 (the version byte only: version 10 adds no field)
 	bool OldMeshBase;
 	/// CWaterShape of version 4 in place of 7 (its last four fields, 14 bytes, not written: the realtime reflection,
@@ -53,19 +49,18 @@ struct SStreamVersions
 	/// CZone of version 4 in place of 5 (the version byte only: version 5 adds no field)
 	bool OldZone;
 
-	SStreamVersions(bool oldBuffers, bool oldMeshBase, bool oldWaterShape, bool oldZone)
-	    : OldBuffers(oldBuffers)
-	    , OldMeshBase(oldMeshBase)
+	SStreamVersions(bool oldMeshBase, bool oldWaterShape, bool oldZone)
+	    : OldMeshBase(oldMeshBase)
 	    , OldWaterShape(oldWaterShape)
 	    , OldZone(oldZone)
 	{
 	}
 };
 
-/// The versions of the export plugin of 2004, which wrote the older reference export: every one older
+/// The versions of the classes of the export plugin of 2004, which wrote the older reference export: every one older
 inline SStreamVersions olderPluginStreamVersions()
 {
-	return SStreamVersions(true, true, true, true);
+	return SStreamVersions(true, true, true);
 }
 
 /// The versions the export tools write: those the export plugin built on the NeL of this tree writes, which the
@@ -74,39 +69,7 @@ inline SStreamVersions olderPluginStreamVersions()
 /// version 7 and its 1321 zones of version 5; each shape and vegetable read and written again gives its bytes back.
 inline SStreamVersions exportStreamVersions()
 {
-	return SStreamVersions(false, false, false, false);
-}
-
-/// Sets the switches of the buffers to the versions given, for the life of the object, and puts them back after
-class CScopedStreamVersions
-{
-public:
-	explicit CScopedStreamVersions(const SStreamVersions &versions)
-	    : m_VertexBuffer(NL3D::CVertexBuffer::SerialOldPreferredMemory)
-	    , m_IndexBuffer(NL3D::CIndexBuffer::SerialOldPreferredMemory)
-	{
-		NL3D::CVertexBuffer::SerialOldPreferredMemory = versions.OldBuffers;
-		NL3D::CIndexBuffer::SerialOldPreferredMemory = versions.OldBuffers;
-	}
-	~CScopedStreamVersions()
-	{
-		NL3D::CVertexBuffer::SerialOldPreferredMemory = m_VertexBuffer;
-		NL3D::CIndexBuffer::SerialOldPreferredMemory = m_IndexBuffer;
-	}
-
-private:
-	CScopedStreamVersions(const CScopedStreamVersions &);
-	CScopedStreamVersions &operator=(const CScopedStreamVersions &);
-	bool m_VertexBuffer;
-	bool m_IndexBuffer;
-};
-
-/// Sets the switches of the buffers to the versions the export tools write, for the rest of the program (the main of
-/// an export tool)
-inline void useExportStreamVersions()
-{
-	NL3D::CVertexBuffer::SerialOldPreferredMemory = exportStreamVersions().OldBuffers;
-	NL3D::CIndexBuffer::SerialOldPreferredMemory = exportStreamVersions().OldBuffers;
+	return SStreamVersions(false, false, false);
 }
 
 } /* namespace NLGLTF */

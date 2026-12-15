@@ -63,8 +63,6 @@ bool shapeToExportFileBytes(IShape *shape, std::vector<uint8> &out, std::string 
 
 bool shapeToFileBytes(IShape *shape, const SStreamVersions &versions, std::vector<uint8> &out, std::string *err)
 {
-	// the buffers of the versions given (export_stream_versions.h), the switches put back at the end
-	CScopedStreamVersions streamVersions(versions);
 	std::string tmpPath = CPath::getTemporaryDirectory() + toString("nel_gltf_shape_bytes.%d.tmp", (int)NLGLTF_SEB_GETPID());
 	bool ok = false;
 	try
