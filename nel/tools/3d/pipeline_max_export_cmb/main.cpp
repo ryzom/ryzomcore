@@ -551,9 +551,11 @@ bool extractNodeMesh(INode &node, CSceneClass *rawObj, MAXSCENE::SNodeTMCache &t
 	NLMISC::CMatrix worldMat;
 	MAXSCENE::convertMatrix(worldMat, objectTM);
 
+	// the plugin's ToWorldSpace * CVector in the arithmetic of its 32-bit build (CExportNel::createCollisionMeshBuild),
+	// in which the reference collision meshes were made
 	out.Verts.resize(objVerts.size());
 	for (size_t i = 0; i < objVerts.size(); ++i)
-		out.Verts[i] = worldMat * objVerts[i];
+		out.Verts[i] = MAXSCENE::pluginTransformPoint(worldMat, objVerts[i]);
 
 	out.FaceV0.resize(objFaces.size()); out.FaceV1.resize(objFaces.size()); out.FaceV2.resize(objFaces.size());
 	out.FaceVis0.resize(objFaces.size()); out.FaceVis1.resize(objFaces.size()); out.FaceVis2.resize(objFaces.size());

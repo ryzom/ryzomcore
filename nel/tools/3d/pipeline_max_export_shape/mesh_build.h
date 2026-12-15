@@ -53,26 +53,6 @@ void buildBaseMeshInterface(NL3D::CMeshBase::CMeshBaseBuild &buildMesh, MATBUILD
 // faces). 3 floats a corner, face by face (the normals buildMeshInterface transforms).
 void localCornerNormals(const MESHEVAL::SEvalMesh &mesh, std::vector<float> &out);
 
-// The point and normal transforms of the export plugin's 32-bit build, in which the reference exports were made: the
-// NeL functions it calls (NLMISC::CMatrix * CVector, CMatrix::invert through CMatrix::slowInvert33, CPlane * CMatrix,
-// CVector::normalize) compiled with their expressions evaluated in double precision and each assignment to a float
-// rounding once, where the same NeL code built for 64 bits rounds every operation. NeL is not changed: these follow
-// it in the arithmetic of that build.
-
-// The plugin's CMatrix * CVector of a matrix that has a rotation part: each coordinate the dot product of the point
-// with a row of the 3x3 in double precision, rounded, then plus the translation when the matrix has one, rounded
-NLMISC::CVector pluginTransformPoint(const NLMISC::CMatrix &m, const NLMISC::CVector &v);
-
-// The 3x3 of the inverse of a matrix as the plugin's CMatrix::slowInvert33 makes it: a[i][j] is the entry a(i+1)(j+1)
-struct SPluginInverse33
-{
-	float a[3][3];
-};
-void pluginInverse33(const NLMISC::CMatrix &m, SPluginInverse33 &inv);
-
-// A normal through the inverse as the plugin turns it: CPlane(n, 0) * inverse, getNormal, normalize
-NLMISC::CVector pluginTransformNormal(const SPluginInverse33 &inv, const float n[3]);
-
 // buildMeshInterface replication over the evaluated mesh. Vertices land in the node-offset
 // local space (objectToLocal) for plain meshes, or in WORLD space (objectTM) when `skinned` —
 // the reference exports skinned meshes in world space (export_mesh.cpp:671); the runtime

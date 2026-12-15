@@ -3,8 +3,9 @@
  * \brief The matrices of nodes of the graphics folder to the bit, against the values the modelling program (version 9)
  * printed for them, each float as its 32 bits: the rotation matrix of a quaternion (MAXMATH::quatToMatrix3), the
  * node matrix and the object matrix (MAXMATH::applyPRS, MAXMATH::objectMatrix), the inverse (MAXMATH::inverseM3); and,
- * against the reference shapes, the plugin's vertex and normal transforms (MESHBUILD::pluginTransformPoint,
- * pluginTransformNormal) and the face normal. The values as constants; no file is read. Always run.
+ * against the reference shapes, the plugin's vertex and normal transforms (MAXSCENE::pluginTransformPoint,
+ * pluginTransformNormal) and the face normal. The values as constants; no file is read, but for the collision mesh the
+ * collision export makes of a file of the graphics folder (NEL_GRAPHICS_DIR, skipped without it).
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -31,13 +32,17 @@
 #include <gtest/gtest.h>
 
 #include <nel/misc/types_nl.h>
+#include <nel/misc/file.h>
+#include <nel/misc/path.h>
 #include <nel/misc/matrix.h>
 #include <nel/misc/vector.h>
 
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
 
+#include "ut_pipeline_scratch.h"
 #include "../3d/pipeline_max_export_common/max_math.h"
 #include "../3d/pipeline_max_export_common/max_scene.h"
 #include "../3d/pipeline_max_export_shape/mesh_build.h"
@@ -412,7 +417,7 @@ TEST(CUTMaxObjectMatrix, AVertexIsTransformedAsThePluginTransformsIt)
 		NLMISC::CMatrix m;
 		MAXSCENE::convertMatrix(m, matrix(c.M));
 		const NLMISC::CVector v(fromBits(c.V[0]), fromBits(c.V[1]), fromBits(c.V[2]));
-		const NLMISC::CVector r = MESHBUILD::pluginTransformPoint(m, v);
+		const NLMISC::CVector r = MAXSCENE::pluginTransformPoint(m, v);
 		EXPECT_EQ(c.Expected[0], toBits(r.x)) << c.Name;
 		EXPECT_EQ(c.Expected[1], toBits(r.y)) << c.Name;
 		EXPECT_EQ(c.Expected[2], toBits(r.z)) << c.Name;
@@ -427,10 +432,10 @@ TEST(CUTMaxObjectMatrix, ANormalIsTurnedAsThePluginTurnsIt)
 	{
 		NLMISC::CMatrix m;
 		MAXSCENE::convertMatrix(m, matrix(c.M));
-		MESHBUILD::SPluginInverse33 inv;
-		MESHBUILD::pluginInverse33(m, inv);
+		MAXSCENE::SPluginInverse33 inv;
+		MAXSCENE::pluginInverse33(m, inv);
 		const float n[3] = { fromBits(c.N[0]), fromBits(c.N[1]), fromBits(c.N[2]) };
-		const NLMISC::CVector r = MESHBUILD::pluginTransformNormal(inv, n);
+		const NLMISC::CVector r = MAXSCENE::pluginTransformNormal(inv, n);
 		EXPECT_EQ(c.Expected[0], toBits(r.x)) << c.Name;
 		EXPECT_EQ(c.Expected[1], toBits(r.y)) << c.Name;
 		EXPECT_EQ(c.Expected[2], toBits(r.z)) << c.Name;
@@ -459,3 +464,69 @@ TEST(CUTMaxObjectMatrix, TheNormalOfAFaceIsTheProgramsToTheBit)
 			EXPECT_EQ(c.Expected[k], toBits(normals[k])) << c.Name << ", coordinate " << k;
 	}
 }
+
+#ifdef PMB_CMB_EXPORTER
+// The vertices of the collision mesh zo_comm_2_village_c of the brick landscape/ligo/jungle/max/
+// zonematerial-jungle-19_village_c.max as the reference holds them, bit for bit
+// clang-format off
+const uint32 s_CollisionVerts[][3] = {
+	{ 0x432108e0u, 0x438802e5u, 0xc095e14bu },
+	{ 0x432139f4u, 0x43881f20u, 0xc0891480u },
+	{ 0x4321ae99u, 0x43886237u, 0xc0891482u },
+	{ 0x431fad1bu, 0x43889a0du, 0xc095e14cu },
+	{ 0x431fde2fu, 0x4388b648u, 0xc0891480u },
+	{ 0x432052d4u, 0x4388f95fu, 0xc0891480u },
+	{ 0x4321d822u, 0x43887a1bu, 0xc0891482u },
+	{ 0x43207c5du, 0x43891143u, 0xc0891480u },
+	{ 0x431f2149u, 0x4389a81eu, 0xc0891461u },
+	{ 0x432333e7u, 0x4387e2f3u, 0xc0891466u },
+	{ 0x432272b3u, 0x438b90b0u, 0xc0891462u },
+	{ 0x43268551u, 0x4389cb85u, 0xc0891466u },
+	{ 0x4325f96fu, 0x43897b10u, 0xc0891466u },
+	{ 0x43253522u, 0x43890a27u, 0xc0891466u },
+	{ 0x43212303u, 0x438acf9bu, 0xc0891461u },
+	{ 0x4321e6d5u, 0x438b403du, 0xc0891461u },
+	{ 0x4325a4d3u, 0x4389a029u, 0xc089146bu },
+	{ 0x43223d2au, 0x438b1a8fu, 0xc0891468u },
+	{ 0x4324e003u, 0x43892f1au, 0xc0891468u },
+	{ 0x43217988u, 0x438aaa13u, 0xc0891463u },
+	{ 0x4323843cu, 0x438ba8b0u, 0xc0891462u },
+	{ 0x43268e16u, 0x438a5699u, 0xc0891464u },
+	{ 0x43277938u, 0x438addd7u, 0xc0891464u },
+	{ 0x43246f5du, 0x438c2feeu, 0xc0891463u },
+	{ 0x431ddb50u, 0x438979ccu, 0xc095e12eu },
+	{ 0x431fc231u, 0x4388a62eu, 0xc095e14cu },
+	{ 0x43211df6u, 0x43880f06u, 0xc095e14bu },
+	{ 0x432304d7u, 0x43873b68u, 0xc095e12eu },
+	{ 0x4323f6afu, 0x438cfd06u, 0xc095e12eu },
+	{ 0x43292036u, 0x438abea2u, 0xc095e12eu },
+};
+// clang-format on
+
+// A collision mesh has the vertices of the reference to the bit: the export takes each to the world as the plugin's
+// 32-bit build does (MAXSCENE::pluginTransformPoint), where NeL's own float arithmetic puts the y of the vertex 17 a
+// float step off (278.20752 for 278.207489). A file of the graphics folder (NEL_GRAPHICS_DIR)
+TEST(CUTMaxObjectMatrix, TheVerticesOfACollisionMeshAreTheReferences)
+{
+	const char *graphics = getenv("NEL_GRAPHICS_DIR");
+	if (!graphics || !*graphics)
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	const std::string file = NLMISC::CPath::standardizePath(graphics, true) + "landscape/ligo/jungle/max/zonematerial-jungle-19_village_c.max";
+	ASSERT_TRUE(NLMISC::CFile::fileExists(file)) << file;
+	NLUTPIPELINE::CScratchDir scratch("max_object_matrix_cmb");
+	std::string output;
+	const int rc = NLUTPIPELINE::runProgram(PMB_CMB_EXPORTER, "--ligo \"" + file + "\" \"" + scratch.dir() + "\"", output);
+	ASSERT_TRUE(rc == 0 || rc == 3) << output;
+	NLMISC::CIFile f;
+	ASSERT_TRUE(f.open(scratch.dir() + "zo_comm_2_village_c.cmb")) << output;
+	std::vector<NLMISC::CVector> vertices;
+	f.serialCont(vertices);
+	ASSERT_EQ(sizeof(s_CollisionVerts) / sizeof(s_CollisionVerts[0]), vertices.size());
+	for (size_t i = 0; i < vertices.size(); ++i)
+	{
+		EXPECT_EQ(s_CollisionVerts[i][0], toBits(vertices[i].x)) << "vertex " << i;
+		EXPECT_EQ(s_CollisionVerts[i][1], toBits(vertices[i].y)) << "vertex " << i;
+		EXPECT_EQ(s_CollisionVerts[i][2], toBits(vertices[i].z)) << "vertex " << i;
+	}
+}
+#endif

@@ -330,6 +330,26 @@ void decompMatrix(NLMISC::CVector &nelScale, NLMISC::CQuat &nelRot, NLMISC::CVec
 // same state bits (MAT_ROT|MAT_SCALEANY, MAT_TRANS when |P|>0) the .skel/.shape serializers key on.
 void convertMatrix(NLMISC::CMatrix &nelMatrix, const MAXMATH::Matrix3M &maxMatrix);
 
+// The point and normal transforms of the export plugin's 32-bit build, in which the reference exports were made: the
+// NeL functions it calls (NLMISC::CMatrix * CVector, CMatrix::invert through CMatrix::slowInvert33, CPlane * CMatrix,
+// CVector::normalize) compiled with their expressions evaluated in double precision and each assignment to a float
+// rounding once, where the same NeL code built for 64 bits rounds every operation. NeL is not changed: these follow
+// it in the arithmetic of that build.
+
+// The plugin's CMatrix * CVector of a matrix that has a rotation part: each coordinate the dot product of the point
+// with a row of the 3x3 in double precision, rounded, then plus the translation when the matrix has one, rounded
+NLMISC::CVector pluginTransformPoint(const NLMISC::CMatrix &m, const NLMISC::CVector &v);
+
+// The 3x3 of the inverse of a matrix as the plugin's CMatrix::slowInvert33 makes it: a[i][j] is the entry a(i+1)(j+1)
+struct SPluginInverse33
+{
+	float a[3][3];
+};
+void pluginInverse33(const NLMISC::CMatrix &m, SPluginInverse33 &inv);
+
+// A normal through the inverse as the plugin turns it: CPlane(n, 0) * inverse, getNormal, normalize
+NLMISC::CVector pluginTransformNormal(const SPluginInverse33 &inv, const float n[3]);
+
 // Where a PACS primitive of the scene is and how large, as the collision takes it (NLPACS::CPrimitiveDesc): a
 // primitive is upright whatever its node is turned by, a box is turned about Z by the angle of the I axis of its
 // node, and the height goes up from the position. The sizes are those of tick 0, the time the matrix of the node is

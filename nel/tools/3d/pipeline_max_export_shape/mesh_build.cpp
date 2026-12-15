@@ -143,7 +143,7 @@ static long double cornerAngle(const SEvalMesh &mesh, const SEvalFace &f, uint c
 	const Point3M &b = mesh.Verts[f.V[(c + 1) % 3]];
 	const Point3M &d = mesh.Verts[f.V[(c + 2) % 3]];
 	// NOT DETERMINED: the arithmetic of the angle, of the weighted sum and of its normalisation. Judged by the
-	// reference shapes through the plugin's turn of a normal (pluginTransformNormal), this angle in extended precision
+	// reference shapes through the plugin's turn of a normal (MAXSCENE::pluginTransformNormal), this angle in extended precision
 	// gives 559 of the 2,280 smoothed corners of nine shapes; the angle in single precision (the edges normalised as
 	// the face normal is, the dot product with each product and sum rounded, the arc cosine rounded to float, the
 	// weighted normal rounded) gives 1,820 of them, the grouping being right for all (the rest differ by a few units in
@@ -299,66 +299,6 @@ static void getLocalNormal(const SEvalMesh &mesh, const SRenderNormals &rn, uint
 		}
 	}
 	memcpy(out, &rn.FaceNormals[face * 3], 12);
-}
-
-NLMISC::CVector pluginTransformPoint(const NLMISC::CMatrix &m, const NLMISC::CVector &v)
-{
-	// CMatrix::mulPoint: ret.x = a11*v.x + a12*v.y + a13*v.z, then ret.x += a14 when the matrix has a translation
-	// (setPos keeps the flag only for a translation that is not zero); in the 32-bit build the products of floats are
-	// exact and the sums double, the assignment rounds
-	const NLMISC::CVector i = m.getI(), j = m.getJ(), k = m.getK(), p = m.getPos();
-	NLMISC::CVector r;
-	r.x = (float)((double)i.x * v.x + (double)j.x * v.y + (double)k.x * v.z);
-	r.y = (float)((double)i.y * v.x + (double)j.y * v.y + (double)k.y * v.z);
-	r.z = (float)((double)i.z * v.x + (double)j.z * v.y + (double)k.z * v.z);
-	if (p.x != 0.f || p.y != 0.f || p.z != 0.f)
-	{
-		r.x = (float)((double)r.x + p.x);
-		r.y = (float)((double)r.y + p.y);
-		r.z = (float)((double)r.z + p.z);
-	}
-	return r;
-}
-
-void pluginInverse33(const NLMISC::CMatrix &m, SPluginInverse33 &inv)
-{
-	// CMatrix::slowInvert33: the cofactors (each a difference of two products, rounded once when stored), the
-	// determinant and its reciprocal in double, each entry the cofactor times it, rounded
-	const NLMISC::CVector i = m.getI(), j = m.getJ(), k = m.getK();
-	const float invi[3] = { (float)((double)j.y * k.z - (double)k.y * j.z), (float)((double)j.z * k.x - (double)k.z * j.x),
-		(float)((double)j.x * k.y - (double)k.x * j.y) };
-	const float invj[3] = { (float)((double)k.y * i.z - (double)i.y * k.z), (float)((double)k.z * i.x - (double)i.z * k.x),
-		(float)((double)k.x * i.y - (double)i.x * k.y) };
-	const float invk[3] = { (float)((double)i.y * j.z - (double)j.y * i.z), (float)((double)i.z * j.x - (double)j.z * i.x),
-		(float)((double)i.x * j.y - (double)j.x * i.y) };
-	double s = (double)invi[0] * i.x + (double)invj[0] * j.x + (double)invk[0] * k.x;
-	s = 1.0 / s;
-	for (uint c = 0; c < 3; ++c)
-	{
-		inv.a[0][c] = (float)(invi[c] * s);
-		inv.a[1][c] = (float)(invj[c] * s);
-		inv.a[2][c] = (float)(invk[c] * s);
-	}
-}
-
-NLMISC::CVector pluginTransformNormal(const SPluginInverse33 &inv, const float n[3])
-{
-	// CPlane * CMatrix: ret.a = p.a*m.a11 + p.b*m.a21 + p.c*m.a31 + p.d*m.a41 with p.d and m.a41 zero, in double and
-	// rounded once; CVector::normalize: the sum of the squares rounded to float, its square root, the reciprocal of that
-	// rounded to float, each coordinate times it
-	NLMISC::CVector r;
-	r.x = (float)((double)n[0] * inv.a[0][0] + (double)n[1] * inv.a[1][0] + (double)n[2] * inv.a[2][0] + 0.0);
-	r.y = (float)((double)n[0] * inv.a[0][1] + (double)n[1] * inv.a[1][1] + (double)n[2] * inv.a[2][1] + 0.0);
-	r.z = (float)((double)n[0] * inv.a[0][2] + (double)n[1] * inv.a[1][2] + (double)n[2] * inv.a[2][2] + 0.0);
-	const float len = sqrtf((float)((double)r.x * r.x + (double)r.y * r.y + (double)r.z * r.z));
-	if (len != 0.f)
-	{
-		const float f = (float)(1.0 / (double)len);
-		r.x = (float)((double)r.x * f);
-		r.y = (float)((double)r.y * f);
-		r.z = (float)((double)r.z * f);
-	}
-	return r;
 }
 
 void localCornerNormals(const SEvalMesh &mesh, std::vector<float> &out)
@@ -654,7 +594,7 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 	// objectTM * Inverse(nodeTM). DefaultPos/Rot/Scale stay the node's local transform in
 	// both cases (buildBaseMeshInterface is unconditional in the reference too).
 	NLMISC::CMatrix toExportSpace;
-	SPluginInverse33 fromExportSpace;
+	MAXSCENE::SPluginInverse33 fromExportSpace;
 	SRadialNormals radial;
 	{
 		Matrix3M nodeTM = getNodeTM(&node, tmCache);
@@ -683,7 +623,7 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 				toExportSpace = toExportSpace * (*morphFinalSpace);
 		}
 		// the normals turn through the inverse as the plugin inverts the matrix (FromExportSpace.invert())
-		pluginInverse33(toExportSpace, fromExportSpace);
+		MAXSCENE::pluginInverse33(toExportSpace, fromExportSpace);
 	}
 
 	// RGB vertices
@@ -717,7 +657,7 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 	for (uint vertex = 0; vertex < nNumVertices; vertex++)
 	{
 		NLMISC::CVector v(mesh.Verts[vertex].x, mesh.Verts[vertex].y, mesh.Verts[vertex].z);
-		buildMesh.Vertices[vertex] = pluginTransformPoint(toExportSpace, v);
+		buildMesh.Vertices[vertex] = MAXSCENE::pluginTransformPoint(toExportSpace, v);
 	}
 
 	// Does this object use a vertex program that needs vertex colors?
@@ -776,7 +716,7 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 			{
 				getLocalNormal(mesh, renderNormals, face, corner, vNormal);
 			}
-			pCorner.Normal = pluginTransformNormal(fromExportSpace, vNormal);
+			pCorner.Normal = MAXSCENE::pluginTransformNormal(fromExportSpace, vNormal);
 
 			// UVs
 			uint nNumChannelUsed = (uint)matInfo.RemapChannel.size();
