@@ -186,6 +186,13 @@ IF (Python3_Interpreter_FOUND)
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_zone_corpus PROPERTIES SKIP_RETURN_CODE 77)
 
+	# zone_compare_test.py: the comparison of zone_corpus.py takes a zone of version 4 (the export plugin of 2004) and the
+	# same of version 5 (the export tools and the current plugin) as equal, and one that differs in a field as not (needs
+	# neither binaries nor an asset checkout).
+	ADD_TEST(NAME pipeline_max_zone_compare
+		COMMAND ${Python3_EXECUTABLE} zone_compare_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 	# Same zone corpus, driven through the VS2008/Wine x87 reference-codegen build (see the "VS2008
 	# x87 reference build" wiki page), same rationale as pipeline_max_skel_corpus_vs2008 /
 	# pipeline_max_anim_corpus_vs2008: the .zone format quantizes patch control points into sint16

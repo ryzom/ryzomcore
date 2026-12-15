@@ -264,6 +264,27 @@ TEST(ZonePainterSave, NullEditOverTheLigoFilesIsIdentical)
 	          << std::endl;
 }
 
+// The zones the painter writes (--dump-zones) are of the stream version the export tools write, that of the reference
+// export: CZone of version 5, its first byte
+TEST(ZonePainterSave, TheDumpedZonesAreOfTheVersionOfTheExport)
+{
+	const std::string graphics = graphicsDir();
+	const std::string source = graphics + "landscape/ligo/lacustre/max/zonematerial-bassin-ilot_croix.max";
+	if (graphics.empty() || !NLMISC::CFile::fileExists(source))
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not hold the lacustre fixture";
+	const std::string dir = scratchDir("dump_zones");
+	ASSERT_EQ(0, runPainter({ source, "--dump-zones", dir + "zones" }, dir + "dump.log")) << tail(dir + "dump.log", 6);
+	std::vector<std::string> files;
+	NLMISC::CPath::getPathContent(dir + "zones", false, false, true, files);
+	ASSERT_FALSE(files.empty()) << tail(dir + "dump.log", 6);
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		const std::vector<uint8> bytes = bytesOf(files[i]);
+		ASSERT_FALSE(bytes.empty()) << files[i];
+		EXPECT_EQ(5, (int)bytes[0]) << files[i];
+	}
+}
+
 TEST(ZonePainterSave, ScriptedPaintUndoAndOverwrite)
 {
 	const std::string graphics = graphicsDir();

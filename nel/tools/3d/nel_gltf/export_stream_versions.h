@@ -69,13 +69,12 @@ inline SStreamVersions olderPluginStreamVersions()
 }
 
 /// The versions the export tools write: those the export plugin built on the NeL of this tree writes, which the
-/// reference export holds (made by that plugin on 2026-12-14). The buffers, CMeshBase and CWaterShape: every vertex and
-/// index buffer of its 3601 shapes and 126 vegetables is of the current versions, the CMeshBase of its 3286 meshes of
-/// version 10 and its 220 water shapes of version 7; each file read and written again gives its bytes back. CZone: that
-/// of the export plugin of 2004.
+/// reference export holds (made by that plugin on 2026-12-14): every vertex and index buffer of its 3601 shapes and 126
+/// vegetables is of the current versions, the CMeshBase of its 3286 meshes of version 10, its 220 water shapes of
+/// version 7 and its 1321 zones of version 5; each shape and vegetable read and written again gives its bytes back.
 inline SStreamVersions exportStreamVersions()
 {
-	return SStreamVersions(false, false, false, true);
+	return SStreamVersions(false, false, false, false);
 }
 
 /// Sets the switches of the buffers to the versions given, for the life of the object, and puts them back after

@@ -156,8 +156,10 @@ def zone_masks(d):
 
 def compare_zone(refPath, gotPath):
     """Return (status, detail): status in {'exact', 'x87', 'diff', 'error'}."""
-    a = open(refPath, 'rb').read()
-    b = open(gotPath, 'rb').read()
+    with open(refPath, 'rb') as f:
+        a = f.read()
+    with open(gotPath, 'rb') as f:
+        b = f.read()
     if len(a) != len(b):
         return 'diff', 'size %d vs %d' % (len(a), len(b))
     try:

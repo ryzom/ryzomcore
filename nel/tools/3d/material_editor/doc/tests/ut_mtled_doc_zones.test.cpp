@@ -543,6 +543,9 @@ TEST_F(CUTMtledDocZones, ARenameOfAPatchSaysTheZoneTheExportWritesAndTheZonesFol
 		ASSERT_EQ(0, rc) << tag << ": " << output.toStdString();
 		ASSERT_TRUE(doc->zones()[zones[0]].Exported) << tag << ": the zone the export writes is shown as authored";
 		EXPECT_TRUE(zoneBytes(doc->zones()[zones[0]]) == fileBytes(out)) << tag << ": the zone of the document is not the exporter's";
+		// of the stream version of the export, that of the reference export: CZone of version 5
+		ASSERT_FALSE(fileBytes(out).empty()) << tag;
+		EXPECT_EQ(5, (int)fileBytes(out)[0]) << tag;
 #else
 		(void)tag;
 #endif

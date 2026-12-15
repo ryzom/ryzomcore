@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Tests of the comparison of .zone files of zone_corpus.py (compare_zone): a zone of version 4, as the export plugin of
+2004 wrote it, and the same of version 5, as the export tools and the current plugin write it, compare as equal by their
+fields; a zone that differs in a field does not.
+
+  zone_compare_test.py
+
+Builds its zones in the system's temporary folder; needs no binaries and no asset checkout. Exit 0 when every case
+holds, 1 otherwise.
+"""
+
+import os
+import shutil
+import struct
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)  # the folder of the script is not on the path of every Python (the embeddable builds leave it off)
+
+import zone_corpus
+
+
+def zone_bytes(version, vertices=4):
+    """A zone without patches as CZone::serial writes it: its version, the magic, the zone id, the box (its version, its
+    centre and half size), the bias and scale of the patches, the number of vertices, and no border vertex, patch or
+    connection"""
+    out = bytes([version]) + b"ZONE" + struct.pack("<H", 17)
+    out += bytes([0]) + struct.pack("<6f", 1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
+    out += struct.pack("<3f", 0.5, 0.25, 0.125) + struct.pack("<f", 2.0)
+    out += struct.pack("<I", vertices) + struct.pack("<I", 0) + struct.pack("<I", 0) + struct.pack("<I", 0)
+    return out
+
+
+class ZoneCompareTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="zone_compare_test_")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def write(self, name, data):
+        path = os.path.join(self.dir, name)
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def test_a_zone_of_version_4_and_the_same_of_version_5_are_equal(self):
+        current = self.write("current.zone", zone_bytes(5))
+        older = self.write("older.zone", zone_bytes(4))
+        self.assertNotEqual(zone_bytes(5), zone_bytes(4))
+        self.assertEqual("exact", zone_corpus.compare_zone(current, older)[0])
+        self.assertEqual("exact", zone_corpus.compare_zone(older, current)[0])
+
+    def test_a_zone_that_differs_in_a_field_is_not_equal(self):
+        current = self.write("current.zone", zone_bytes(5))
+        other = self.write("other.zone", zone_bytes(4, vertices=5))
+        self.assertNotEqual("exact", zone_corpus.compare_zone(current, other)[0])
+
+
+if __name__ == "__main__":
+    sys.exit(0 if unittest.main(exit=False).result.wasSuccessful() else 1)
