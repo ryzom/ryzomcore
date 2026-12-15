@@ -3654,14 +3654,14 @@ void CObjectViewer::loadAnimation(const std::string &fileName, uint instance)
 		// Get the animation name
 		std::string name = NLMISC::CFile::getFilenameWithoutExtension(fileName);
 
-		// Make an animation
-		CAnimation *anim=new CAnimation;
+		// Make an animation (deleted when its read throws)
+		CUniquePtr<CAnimation> anim(new CAnimation);
 
 		// Serial it
 		anim->serial (file);
 
 		// Add the animation
-		addAnimation (anim, fileName, name, instance);
+		addAnimation (anim.release(), fileName, name, instance);
 	}
 	else
 	{
@@ -3681,14 +3681,14 @@ void CObjectViewer::loadSWT (const std::string &fileName, uint instance)
 		// Get the animation name
 		std::string name = NLMISC::CFile::getFilenameWithoutExtension(fileName);
 
-		// Get the skeleton pointer
-		CSkeletonWeight* skel=new CSkeletonWeight;
+		// Get the skeleton pointer (deleted when its read throws)
+		CUniquePtr<CSkeletonWeight> skel(new CSkeletonWeight);
 
 		// Serial it
 		skel->serial (file);
 
 		// Add an animation
-		_ListInstance[instance]->AnimationSet.addSkeletonWeight (name.c_str(), skel);
+		_ListInstance[instance]->AnimationSet.addSkeletonWeight (name.c_str(), skel.release());
 
 		// Add the filename in the list
 		_ListInstance[instance]->Saved.SWTFileName.push_back (fileName);
