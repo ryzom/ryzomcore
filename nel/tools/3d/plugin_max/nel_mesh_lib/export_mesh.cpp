@@ -1438,7 +1438,7 @@ IMeshGeom *CExportNel::buildMeshGeom (INode& node, TimeValue time, const TInodeP
 	if (InfoLog)
 		InfoLog->display("buildMeshGeom : %d ms\n", timeGetTime()-t);
 	if (InfoLog)
-		InfoLog->display("End of %s \n", node.GetName());
+		InfoLog->display("End of %s \n", MCharStrToUtf8(node.GetName()).c_str());
 
 	// Return the shape pointer or NULL if an error occurred.
 	return meshGeom;
@@ -1498,7 +1498,7 @@ void CExportNel::buildMeshMorph (CMesh::CMeshBuild& buildMesh, INode &node, Time
 		if (vertexCount != pMB->Vertices.size())
 		{
 			char message[512];
-			smprintf (message, 512, "The morph target \"%s\" in slot %d has not the same vertex count than the original object \"%s\".", pNode->GetName(), i+1, node.GetName());
+			smprintf(message, 512, "The morph target \"%s\" in slot %d has not the same vertex count than the original object \"%s\".", MCharStrToUtf8(pNode->GetName()).c_str(), i + 1, MCharStrToUtf8(node.GetName()).c_str());
 			outputErrorMessage (message);
 			continue;
 		}
@@ -1507,7 +1507,7 @@ void CExportNel::buildMeshMorph (CMesh::CMeshBuild& buildMesh, INode &node, Time
 		if (polyCount != pMB->Faces.size())
 		{
 			char message[512];
-			smprintf (message, 512, "The morph target \"%s\" in slot %d has not the same polygon count than the original object \"%s\".", pNode->GetName(), i+1, node.GetName());
+			smprintf(message, 512, "The morph target \"%s\" in slot %d has not the same polygon count than the original object \"%s\".", MCharStrToUtf8(pNode->GetName()).c_str(), i + 1, MCharStrToUtf8(node.GetName()).c_str());
 			outputErrorMessage (message);
 			continue;
 		}
@@ -1794,7 +1794,7 @@ NL3D::IShape				*CExportNel::buildWaterShape(INode& node, TimeValue time)
 
 		if (!(mapEnable1!=0) || !(mapEnable5!=0) || !(mapEnable6!=0))
 		{
-			nlinfo("ERROR : BuildWaterShape : didn't found all required map when exporting water node %s , see material.txt for help", node.GetName());
+			nlinfo("ERROR : BuildWaterShape : didn't found all required map when exporting water node %s , see material.txt for help", MCharStrToUtf8(node.GetName()).c_str());
 			// need these maps to do the job
 			return NULL;
 		}
@@ -1817,17 +1817,17 @@ NL3D::IShape				*CExportNel::buildWaterShape(INode& node, TimeValue time)
 
 		if (!maxDisplaceMap || !isClassIdCompatible(*maxDisplaceMap, Class_ID (BMTEX_CLASS_ID,0))) 
 		{
-			nlinfo("ERROR : BuildWaterShape : displace map is not a valid bitmap (when exporting water node : %s)", node.GetName());
+			nlinfo("ERROR : BuildWaterShape : displace map is not a valid bitmap (when exporting water node : %s)", MCharStrToUtf8(node.GetName()).c_str());
 			return NULL;
 		}
 		if (!maxBumpMap || !isClassIdCompatible(*maxBumpMap, Class_ID (BMTEX_CLASS_ID,0)))
 		{
-			nlinfo("ERROR : BuildWaterShape : bump map is not a valid bitmap (when exporting water node : %s)", node.GetName());
+			nlinfo("ERROR : BuildWaterShape : bump map is not a valid bitmap (when exporting water node : %s)", MCharStrToUtf8(node.GetName()).c_str());
 			return NULL;
 		}
 		if (!maxEnvMap || !isClassIdCompatible(*maxEnvMap, Class_ID (BMTEX_CLASS_ID,0)))
 		{
-			nlinfo("ERROR : BuildWaterShape : env map is not a valid bitmap (when exporting water node : %s)", node.GetName());
+			nlinfo("ERROR : BuildWaterShape : env map is not a valid bitmap (when exporting water node : %s)", MCharStrToUtf8(node.GetName()).c_str());
 			return NULL;
 		}
 
@@ -1835,7 +1835,7 @@ NL3D::IShape				*CExportNel::buildWaterShape(INode& node, TimeValue time)
 		{
 			if (!isClassIdCompatible(*maxDiffuseMap, Class_ID (BMTEX_CLASS_ID,0))) 
 			{
-				nlinfo("ERROR : BuildWaterShape : diffuse map is not a valid bitmap (when exporting water node : %s)", node.GetName());
+				nlinfo("ERROR : BuildWaterShape : diffuse map is not a valid bitmap (when exporting water node : %s)", MCharStrToUtf8(node.GetName()).c_str());
 				return NULL;
 			}
 		}
@@ -1844,7 +1844,7 @@ NL3D::IShape				*CExportNel::buildWaterShape(INode& node, TimeValue time)
 		{
 			if (!isClassIdCompatible(*maxEnvMap2, Class_ID (BMTEX_CLASS_ID,0))) 
 			{
-				nlinfo("ERROR : BuildWaterShape : refraction map is not a valid bitmap (when exporting water node : %s)", node.GetName());
+				nlinfo("ERROR : BuildWaterShape : refraction map is not a valid bitmap (when exporting water node : %s)", MCharStrToUtf8(node.GetName()).c_str());
 				return NULL;
 			}
 		}
@@ -1854,7 +1854,7 @@ NL3D::IShape				*CExportNel::buildWaterShape(INode& node, TimeValue time)
 		{
 			if (!isClassIdCompatible(*maxEnvMapUnderWater, Class_ID (BMTEX_CLASS_ID,0))) 
 			{
-				nlinfo("ERROR : BuildWaterShape : spcular map is not a valid bitmap (when exporting water node : %s)", node.GetName());
+				nlinfo("ERROR : BuildWaterShape : spcular map is not a valid bitmap (when exporting water node : %s)", MCharStrToUtf8(node.GetName()).c_str());
 				return NULL;
 			}
 		}
@@ -1863,7 +1863,7 @@ NL3D::IShape				*CExportNel::buildWaterShape(INode& node, TimeValue time)
 		{
 			if (!isClassIdCompatible(*maxEnvMapUnderWater2, Class_ID (BMTEX_CLASS_ID,0))) 
 			{
-				nlinfo("ERROR : BuildWaterShape : opacity map is not a valid bitmap (when exporting water node : %s)", node.GetName());
+				nlinfo("ERROR : BuildWaterShape : opacity map is not a valid bitmap (when exporting water node : %s)", MCharStrToUtf8(node.GetName()).c_str());
 				return NULL;
 			}
 		}
@@ -1973,7 +1973,7 @@ NL3D::IShape				*CExportNel::buildWaterShape(INode& node, TimeValue time)
 		{
 			if (pMesh->getNumTVerts() == 0) // no mapping
 			{
-				nlinfo("ERROR : BuildWaterShape : diffuse map found, but no mapping has been applied (when exporting water node : %s)", node.GetName());
+				nlinfo("ERROR : BuildWaterShape : diffuse map found, but no mapping has been applied (when exporting water node : %s)", MCharStrToUtf8(node.GetName()).c_str());
 				return NULL;
 			}
 			ws->setColorMap((ITexture *) colorMap);
@@ -2128,7 +2128,7 @@ NL3D::IShape				*CExportNel::buildWaterShape(INode& node, TimeValue time)
 	}
 	else
 	{
-		nlinfo("ERROR : BuildWaterShape : must have a NeL material : %s)", node.GetName());
+		nlinfo("ERROR : BuildWaterShape : must have a NeL material : %s)", MCharStrToUtf8(node.GetName()).c_str());
 		return NULL;
 	}
 }

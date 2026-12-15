@@ -87,7 +87,7 @@ bool CNelExport::exportMesh (const std::string &sPath, INode& node, TimeValue ti
 
 			DWORD t = timeGetTime();
 			if (InfoLog)
-				InfoLog->display("Beg buildShape %s \n", node.GetName());
+				InfoLog->display("Beg buildShape %s \n", MCharStrToUtf8(node.GetName()).c_str());
 			// Export in mesh format
 			IShape *pShape = _ExportNel->buildShape(node, time, mapIdPtr, true);
 			if (InfoLog)

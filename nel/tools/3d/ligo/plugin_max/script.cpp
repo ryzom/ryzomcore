@@ -244,7 +244,7 @@ Value* export_material_cf (Value** arg_list, int count)
 										{
 											// Error message
 											char tmp[512];
-											smprintf (tmp, 512, "Can't open the file %s for writing.", path);
+											smprintf(tmp, 512, "Can't open the file %s for writing.", path.c_str());
 											CMaxToLigo::errorMessage (tmp, "NeL Ligo export material", *MAXScript_interface, errorInDialog);
 											ok = false;
 										}
@@ -253,7 +253,7 @@ Value* export_material_cf (Value** arg_list, int count)
 									{
 										// Error message
 										char tmp[512];
-										smprintf (tmp, 512, "Can't open the file %s for writing.", fileName);
+										smprintf(tmp, 512, "Can't open the file %s for writing.", fileName.c_str());
 										CMaxToLigo::errorMessage (tmp, "NeL Ligo export material", *MAXScript_interface, errorInDialog);
 										ok = false;
 									}
@@ -262,7 +262,7 @@ Value* export_material_cf (Value** arg_list, int count)
 								{
 									// Error message
 									char tmp[512];
-									smprintf (tmp, 512, "Error while save the file %s : %s", fileName, e.what());
+									smprintf(tmp, 512, "Error while save the file %s : %s", fileName.c_str(), e.what());
 									CMaxToLigo::errorMessage (tmp, "NeL Ligo export material", *MAXScript_interface, errorInDialog);
 									ok = false;
 								}
@@ -434,7 +434,7 @@ Value* export_transition_cf (Value** arg_list, int count)
 						{
 							// Error message
 							char tmp[2048];
-							smprintf (tmp, 2048, "Error while loading material file %s : %s", matFilename[mat], e.what());
+							smprintf(tmp, 2048, "Error while loading material file %s : %s", matFilename[mat].c_str(), e.what());
 							CMaxToLigo::errorMessage (tmp, "NeL Ligo export transition", *MAXScript_interface, errorInDialog);
 							ok = false;
 						}
@@ -443,7 +443,7 @@ Value* export_transition_cf (Value** arg_list, int count)
 					{
 						// Error message
 						char tmp[512];
-						smprintf (tmp, 512, "Can't open the file %s for reading.", matFilename[mat]);
+						smprintf(tmp, 512, "Can't open the file %s for reading.", matFilename[mat].c_str());
 						CMaxToLigo::errorMessage (tmp, "NeL Ligo export transition", *MAXScript_interface, errorInDialog);
 						ok = false;
 					}
@@ -526,7 +526,7 @@ Value* export_transition_cf (Value** arg_list, int count)
 												{
 													// Error message
 													char tmp[512];
-													smprintf (tmp, 512, "Can't open the file %s for writing.", path);
+													smprintf(tmp, 512, "Can't open the file %s for writing.", path.c_str());
 													CMaxToLigo::errorMessage (tmp, "NeL Ligo export transition", *MAXScript_interface, errorInDialog);
 													ok = false;
 												}
@@ -536,7 +536,7 @@ Value* export_transition_cf (Value** arg_list, int count)
 										{
 											// Error message
 											char tmp[512];
-											smprintf (tmp, 512, "Can't open the file %s for writing.", fileName);
+											smprintf(tmp, 512, "Can't open the file %s for writing.", fileName.c_str());
 											CMaxToLigo::errorMessage (tmp, "NeL Ligo export transition", *MAXScript_interface, errorInDialog);
 											ok = false;
 										}
@@ -545,7 +545,7 @@ Value* export_transition_cf (Value** arg_list, int count)
 									{
 										// Error message
 										char tmp[512];
-										smprintf (tmp, 512, "Error while save the file %s : %s", fileName, e.what());
+										smprintf(tmp, 512, "Error while save the file %s : %s", fileName.c_str(), e.what());
 										CMaxToLigo::errorMessage (tmp, "NeL Ligo export transition", *MAXScript_interface, errorInDialog);
 										ok = false;
 									}
@@ -774,7 +774,7 @@ Value* check_zone_with_material_cf (Value** arg_list, int count)
 							{
 								// Error message
 								char tmp[512];
-								smprintf (tmp, 512, "Can't open the zone template file %s for reading.", fileName);
+								smprintf(tmp, 512, "Can't open the zone template file %s for reading.", fileName.c_str());
 								CMaxToLigo::errorMessage (tmp, "NeL Ligo check zone", *MAXScript_interface, errorInDialog);
 							}
 						}
@@ -782,7 +782,7 @@ Value* check_zone_with_material_cf (Value** arg_list, int count)
 						{
 							// Error message
 							char tmp[512];
-							smprintf (tmp, 512, "Error while loading the file %s : %s", fileName, e.what());
+							smprintf(tmp, 512, "Error while loading the file %s : %s", fileName.c_str(), e.what());
 							CMaxToLigo::errorMessage (tmp, "NeL Ligo check zone", *MAXScript_interface, errorInDialog);
 						}
 					}
@@ -897,7 +897,7 @@ Value* check_zone_with_transition_cf (Value** arg_list, int count)
 						{
 							// Error message
 							char tmp[512];
-							smprintf (tmp, 512, "Can't open the transition template file %s for reading.", fileName);
+							smprintf(tmp, 512, "Can't open the transition template file %s for reading.", fileName.c_str());
 							CMaxToLigo::errorMessage (tmp, "NeL Ligo check zone", *MAXScript_interface, errorInDialog);
 						}
 					}
@@ -905,7 +905,7 @@ Value* check_zone_with_transition_cf (Value** arg_list, int count)
 					{
 						// Error message
 						char tmp[512];
-						smprintf (tmp, 512, "Error while loading the file %s : %s", fileName, e.what());
+						smprintf(tmp, 512, "Error while loading the file %s : %s", fileName.c_str(), e.what());
 						CMaxToLigo::errorMessage (tmp, "NeL Ligo check zone", *MAXScript_interface, errorInDialog);
 					}
 				}
@@ -1195,7 +1195,7 @@ Value* export_zone_cf (Value** arg_list, int count)
 											{
 												// Error message
 												char tmp[512];
-												smprintf (tmp, 512, "Can't open the tga file %s for writing.", outputFilenameSnapShot);
+												smprintf(tmp, 512, "Can't open the tga file %s for writing.", outputFilenameSnapShot.c_str());
 												CMaxToLigo::errorMessage (tmp, "NeL Ligo export zone", *MAXScript_interface, errorInDialog);
 												cont = false;
 											}
@@ -1204,7 +1204,7 @@ Value* export_zone_cf (Value** arg_list, int count)
 										{
 											// Error message
 											char tmp[512];
-											smprintf (tmp, 512, "Can't open the farbank file %s for reading.", farBankPathName );
+											smprintf(tmp, 512, "Can't open the farbank file %s for reading.", farBankPathName.c_str());
 											CMaxToLigo::errorMessage (tmp, "NeL Ligo export zone", *MAXScript_interface, errorInDialog);
 											cont = false;
 										}
@@ -1224,7 +1224,7 @@ Value* export_zone_cf (Value** arg_list, int count)
 											{
 												// Error message
 												char tmp[512];
-												smprintf (tmp, 512, "Can't open the NeL zone file %s for writing.", outputFilenameZone);
+												smprintf(tmp, 512, "Can't open the NeL zone file %s for writing.", outputFilenameZone.c_str());
 												CMaxToLigo::errorMessage (tmp, "NeL Ligo export zone", *MAXScript_interface, errorInDialog);
 											}
 										}
@@ -1296,7 +1296,7 @@ Value* export_zone_cf (Value** arg_list, int count)
 												{
 													// Error message
 													char tmp[512];
-													smprintf (tmp, 512, "Can't open the ligozone file %s for writing.", outputFilenameLigozone );
+													smprintf(tmp, 512, "Can't open the ligozone file %s for writing.", outputFilenameLigozone.c_str());
 													CMaxToLigo::errorMessage (tmp, "NeL Ligo export zone", *MAXScript_interface, errorInDialog);
 												}
 											}
@@ -1304,7 +1304,7 @@ Value* export_zone_cf (Value** arg_list, int count)
 											{
 												// Error message
 												char tmp[512];
-												smprintf (tmp, 512, "Error while writing the file %s : %s", outputFilenameLigozone, e.what());
+												smprintf(tmp, 512, "Error while writing the file %s : %s", outputFilenameLigozone.c_str(), e.what());
 												CMaxToLigo::errorMessage (tmp, "NeL Ligo export zone", *MAXScript_interface, errorInDialog);
 											}
 										}
@@ -2029,7 +2029,7 @@ Value* make_snapshot_cf (Value** arg_list, int count)
 										{
 											// Error message
 											char tmp[512];
-											smprintf (tmp, 512, "Error while loading the file %s : %s", fileName, e.what());
+											smprintf (tmp, 512, "Error while loading the file %s : %s", fileName.c_str(), e.what());
 											CMaxToLigo::errorMessage (tmp, "NeL Ligo export zone", *MAXScript_interface, errorInDialog);
 										}
 #endif
@@ -2038,7 +2038,7 @@ Value* make_snapshot_cf (Value** arg_list, int count)
 									{
 										// Error message
 										char tmp[512];
-										smprintf (tmp, 512, "Can't open the NeL snapshot file %s for writing.", outputFilenameSnapShot);
+										smprintf(tmp, 512, "Can't open the NeL snapshot file %s for writing.", outputFilenameSnapShot.c_str());
 										CMaxToLigo::errorMessage (tmp, "NeL Ligo export zone", *MAXScript_interface, errorInDialog);
 									}
 								}
@@ -2047,7 +2047,7 @@ Value* make_snapshot_cf (Value** arg_list, int count)
 							{
 								// Error message
 								char tmp[512];
-								smprintf (tmp, 512, "Can't open the farbank file %s for reading.", farBankPathName );
+								smprintf(tmp, 512, "Can't open the farbank file %s for reading.", farBankPathName.c_str());
 								CMaxToLigo::errorMessage (tmp, "NeL Ligo export zone", *MAXScript_interface, errorInDialog);
 							}
 						}

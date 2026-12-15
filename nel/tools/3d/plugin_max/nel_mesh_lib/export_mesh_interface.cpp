@@ -687,7 +687,7 @@ static bool BuildMeshInterfaces(const char *cMaxFileName, std::vector<CMeshInter
 void CExportNel::applyInterfaceToMeshBuild(INode &node, CMesh::CMeshBuild &mbuild, const NLMISC::CMatrix &toWorldMat, TimeValue time)
 {
 	nldebug("===============================================");
-	nldebug("Applying interface on : %s", node.GetName());
+	nldebug("Applying interface on : %s", MCharStrToUtf8(node.GetName()).c_str());
 	std::string interfaceFile = CExportNel::getScriptAppData(&node, NEL3D_APPDATA_INTERFACE_FILE, "");
 	if (interfaceFile.empty()) return;
 

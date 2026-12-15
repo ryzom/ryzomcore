@@ -2147,7 +2147,7 @@ void appendLightmapLog (COFile &outputLog, const char *lightmapName, const vecto
 bool CExportNel::calculateLM( CMesh::CMeshBuild *pZeMeshBuild, CMeshBase::CMeshBaseBuild *pZeMeshBaseBuild, INode& ZeNode, 
 							TimeValue tvTime, uint firstMaterial, bool outputLightmapLog)
 {
-	nldebug("Calculate LM: '%s'", ZeNode.GetName());
+	nldebug("Calculate LM: '%s'", MCharStrToUtf8(ZeNode.GetName()).c_str());
 
 	DWORD t = timeGetTime();
 

@@ -1648,13 +1648,13 @@ load_bank_cf(Value** arg_list, int count)
 			}
 			else
 			{
-				mprintf (_M("Error: can't open bank file %s\n"), bankName.c_str());
+				mprintf(_M("Error: can't open bank file %s\n"), MaxTStrFromUtf8(bankName).data());
 			}
 		}
 		catch (const Exception& e)
 		{
 			// Error message
-			mprintf (_M("Error: %s\n"), e.what());
+			mprintf(_M("Error: %s\n"), MaxTStrFromUtf8(e.what()).data());
 		}
 	}
 

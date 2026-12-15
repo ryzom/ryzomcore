@@ -653,19 +653,19 @@ bool	CExportNel::buildPrimitiveBlock (TimeValue time, std::vector<INode*> object
 				}
 				else
 				{
-					nlwarning ("Some properties are missing in objects \"%s\"", node->GetName());
+					nlwarning("Some properties are missing in objects \"%s\"", MCharStrToUtf8(node->GetName()).c_str());
 					ok = false;
 				}
 			}
 			else
 			{
-				nlwarning ("\"%s\" is not a PACS primitive", node->GetName());
+				nlwarning("\"%s\" is not a PACS primitive", MCharStrToUtf8(node->GetName()).c_str());
 				ok = false;
 			}
 		}
 		else
 		{
-			nlwarning ("Can't evaluate object \"%s\"", node->GetName());
+			nlwarning("Can't evaluate object \"%s\"", MCharStrToUtf8(node->GetName()).c_str());
 			ok = false;
 		}
 	}

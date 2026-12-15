@@ -35,7 +35,7 @@ using namespace NLMISC;
 static void buildRemanenceError(CExportNel *en, INode &node, const char *mess)
 {
 	char message[512];
-	smprintf (message, 512, mess, node.GetName());
+	smprintf(message, 512, mess, MCharStrToUtf8(node.GetName()).c_str());
 	en->outputErrorMessage (message);
 }
 

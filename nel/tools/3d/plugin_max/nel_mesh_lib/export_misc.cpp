@@ -801,7 +801,7 @@ void CExportNel::outputErrorMessage(const std::string &message)
 	}
 	mprintf(_M("%s\n"), MaxTStrFromUtf8(message).data());
 
-	nlwarning("Error in max file %s : ", _Ip->GetCurFilePath());
+	nlwarning("Error in max file %s : ", MaxTStrToUtf8(_Ip->GetCurFilePath()).c_str());
 	nlwarning("%s", message.c_str());
 }
 
@@ -815,7 +815,7 @@ void CExportNel::outputWarningMessage(const std::string &message)
 	}
 	mprintf(_M("%s\n"), MaxTStrFromUtf8(message).data());
 
-	nlwarning("Warning in max file %s : ", _Ip->GetCurFilePath());
+	nlwarning("Warning in max file %s : ", MaxTStrToUtf8(_Ip->GetCurFilePath()).c_str());
 	nlwarning("%s", message.c_str());
 }
 
