@@ -623,7 +623,9 @@ void CSessionController::onLoadFinished(const QString &path)
 	setSceneState(SceneOpen, QString());
 	// what is wrong with the model as a whole, in one line (no dialog per texture)
 	const QString summary = document->loadSummary();
-	m_Window->showHint(QString("%1 open").arg(fileNameOf(path)), 5000);
+	// (a file saved at another time than its first frame: the time it is shown at, which the Messages tab explains)
+	const QString shownAt = document->shownAtText();
+	m_Window->showHint(shownAt.isEmpty() ? QString("%1 open").arg(fileNameOf(path)) : QString("%1 open at %2").arg(fileNameOf(path), shownAt), 5000);
 	if (!summary.isEmpty())
 		m_Window->showError(summary);
 	// every message, the warnings and notes too: the Messages tab, a line of the status bar that leads there, the log

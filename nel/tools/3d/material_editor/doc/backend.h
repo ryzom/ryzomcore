@@ -170,10 +170,20 @@ struct SLoadResult
 	/// changes it. False: TopLevel is every material of the model, in the order of the file (an import).
 	bool TopLevelFromNodes;
 
+	/// The time the scene is shown at, which the file stores: the time of the time slider when it was saved, the time the
+	/// export plugin exports it at (a .max file); "frame 50". Empty for a file that does not store one, and for a model of
+	/// another kind
+	QString TimeText;
+	/// The same in ticks (4800 a second), for a file that stores it
+	bool TimeKnown;
+	sint32 TimeTicks;
+
 	SLoadResult()
 	    : Ok(false)
 	    , ReadOnlyOnDisk(false)
 	    , TopLevelFromNodes(false)
+	    , TimeKnown(false)
+	    , TimeTicks(0)
 	{
 	}
 };
@@ -516,7 +526,7 @@ public:
 	}
 	/// What the export of this file makes of the keys of the placement of a map (material: the material of the document the
 	/// note is about, params: its parameters): the sentences of placementNote after "Animated in the file: <the keys>."
-	/// (turn: keys on a turn about U or V), with what the export takes at frame 0, whether the texture moves in the game and
+	/// (turn: keys on a turn about U or V), with what the export takes at the time of the file, whether the texture moves in the game and
 	/// what to do for it to move. The default is the reading of a .max file (maxPlacementAnimationNote).
 	virtual std::string placementAnimationNote(const CDocument &document, TNodeId material, const NLMTL::CMaterialParams &params, bool turn) const
 	{

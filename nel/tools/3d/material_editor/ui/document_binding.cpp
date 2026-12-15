@@ -1909,6 +1909,11 @@ std::vector<SPreviewNode> CDocumentBindingDocument::previewNodes() const
 	return nodes;
 }
 
+QString CDocumentBindingDocument::shownAtText() const
+{
+	return m_Document && m_Document->timeKnown() && m_Document->timeTicks() != 0 ? m_Document->timeText() : QString();
+}
+
 QString CDocumentBindingDocument::loadSummary() const
 {
 	if (!m_Document)

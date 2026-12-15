@@ -4259,6 +4259,9 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	clearSelection();
 	m_Messages.insert(m_Messages.end(), result.Messages.begin(), result.Messages.end());
 	m_ReadOnlyReason = result.ReadOnlyReason;
+	m_TimeText = result.TimeText;
+	m_TimeKnown = result.TimeKnown;
+	m_TimeTicks = result.TimeTicks;
 	m_ReadOnlyOnDisk = !m_ReadOnlyReason.isEmpty() && result.ReadOnlyOnDisk;
 	if (!result.SidecarPath.isEmpty())
 		m_SidecarPath = result.SidecarPath;
@@ -4362,7 +4365,17 @@ bool CDocument::loadNow(QString *error)
 	}
 	SLoadResult result;
 	stampBeforeRead();
-	const bool ok = m_Backend->load(loadContext(), result);
+	bool ok = false;
+	try
+	{
+		ok = m_Backend->load(loadContext(), result);
+	}
+	catch (const std::exception &e)
+	{
+		// as the load in a thread says it (startBackgroundLoad): a value the file does not give at its time, among others
+		ok = false;
+		result.Error = QString("Loading '%1' stopped: %2").arg(m_Path, QString::fromUtf8(e.what()));
+	}
 	return finishLoad(ok, result, error);
 }
 

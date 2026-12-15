@@ -135,10 +135,11 @@ std::string placementNote(const NLMTL::CMaterialParams &params, uint slot);
 /// or V, which no export animates; else keys on an offset, a tiling or the W angle.
 typedef std::function<std::string(const NLMTL::CMaterialParams &params, bool turn)> TPlacementAnimationNote;
 std::string placementNote(const NLMTL::CMaterialParams &params, uint slot, const TPlacementAnimationNote &animation);
-/// Those sentences for a .max file: the shape process puts the value at frame 0 into the texture coordinates of a
-/// material without a texture matrix, and writes the tracks of a texture matrix into the default animation of a node
-/// with Export animated materials.
+/// Those sentences for a .max file: the shape process puts the value at the time of the file (at: "frame 0", the time of
+/// a file saved there) into the texture coordinates of a material without a texture matrix, and writes the tracks of a
+/// texture matrix into the default animation of a node with Export animated materials.
 std::string maxPlacementAnimationNote(const NLMTL::CMaterialParams &params, bool turn);
+std::string maxPlacementAnimationNoteAt(const NLMTL::CMaterialParams &params, bool turn, const std::string &at);
 
 } /* namespace NLMTLDOC */
 

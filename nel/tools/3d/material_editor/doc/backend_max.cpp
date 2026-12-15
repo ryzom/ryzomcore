@@ -636,6 +636,16 @@ void CMaxBackend::readSceneData()
 	}
 }
 
+/// The time the scene is read at, as the notes say it: "frame 0", "frame 50" (the time the file stores)
+static QString timeOfScene(const PMAXLOAD::SLoadedMax &scene)
+{
+	sint32 ticks = 0;
+	std::string why;
+	if (scene.Scene && scene.Scene->fileTime(ticks, why))
+		return QString::fromStdString(scene.Scene->timeText(ticks));
+	return QString("the time of the file");
+}
+
 void CMaxBackend::readFileLights()
 {
 	// under the shared build: an XRef resolves through the process-wide cache of referenced scenes
@@ -2841,6 +2851,30 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		        .arg(m_Scene.Scene->version(), 4, 16, QChar('0'))));
 		nlwarning("Material editor: '%s': %s", path.c_str(), PMAXLOAD::unsupportedVersionWarning(m_Scene).c_str());
 	}
+	// The time the file was saved at, which the scene is read at (PIPELINE::MAX::CScene::fileTime): the view, the samples
+	// and the exports take every animated value there, as the export plugin does
+	{
+		sint32 ticks = 0;
+		std::string why;
+		result.TimeKnown = m_Scene.Scene->fileTime(ticks, why);
+		if (result.TimeKnown)
+		{
+			result.TimeTicks = ticks;
+			result.TimeText = QString::fromStdString(m_Scene.Scene->timeText(ticks));
+			if (ticks != 0)
+				result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
+				    QString("The file was saved with the time slider at %1: the view, the samples and every export show and write the scene at that "
+				            "time, as the export plugin exports it.")
+				        .arg(result.TimeText)));
+		}
+		else
+		{
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("The file does not store the time it was saved at (%1): a value an animation controller with keys drives is not read, and "
+			            "what is made of one is not shown.")
+			        .arg(QString::fromStdString(why))));
+		}
+	}
 	if (s_LoadHook)
 		s_LoadHook();
 	// The file as loaded, parsed again for the writer's capability queries
@@ -3862,7 +3896,7 @@ QString CMaxBackend::nodePropNote(const CDocument &document, TSceneNodeId node, 
 
 std::string CMaxBackend::placementAnimationNote(const CDocument &document, TNodeId material, const NLMTL::CMaterialParams &params, bool turn) const
 {
-	const std::string note = maxPlacementAnimationNote(params, turn);
+	const std::string note = maxPlacementAnimationNoteAt(params, turn, timeOfScene(m_Scene).toUtf8().constData());
 	// (a turn, and a material without a texture matrix, move nowhere: said already)
 	const CMaterialNode *m = document.node(material);
 	if (turn || params.Kind != NLMTL::MaterialNel || !params.bExportTextureMatrix || !m)
@@ -3900,8 +3934,8 @@ QString CMaxBackend::nodePropConsequence(const CDocument &document, TSceneNodeId
 	const QString animation = QString("The texture animation of %1").arg(wordList(names));
 	if (!rows->value(AnimatedMaterials).asBool())
 		return QString("%1 does not play on this node until Export animated materials is on: the shape process writes the tracks of the texture "
-		               "matrix of a material into the animation of a node with this switch alone. Until then the texture stays at its value at frame 0.")
-		    .arg(animation);
+		               "matrix of a material into the animation of a node with this switch alone. Until then the texture stays at its value at %2.")
+		    .arg(animation, timeOfScene(m_Scene));
 	// the shape process writes the animation of a node with Allow automatic animation that is not flagged not to export nor a collision
 	// mesh (SHAPEANIM::isAnimToBeExported)
 	QString why;
@@ -3913,8 +3947,8 @@ QString CMaxBackend::nodePropConsequence(const CDocument &document, TSceneNodeId
 		why = "the node is a collision mesh";
 	if (why.isEmpty())
 		return QString();
-	return QString("%1 does not play on this node: %2, so the shape process writes no animation of it, and the texture stays at its value at frame 0.")
-	    .arg(animation, why);
+	return QString("%1 does not play on this node: %2, so the shape process writes no animation of it, and the texture stays at its value at %3.")
+	    .arg(animation, why, timeOfScene(m_Scene));
 }
 
 void CMaxBackend::nodePropsChanged(const CDocument &document, const std::vector<TNodePropRef> &changed)

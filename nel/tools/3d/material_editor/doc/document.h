@@ -145,6 +145,11 @@ public:
 	/// Why the backend takes no further edit and no save of the document (IBackend::structureError, with the remedy: a
 	/// reload); empty when it does.
 	const QString &structureError() const { return m_StructureError; }
+	/// The time the scene is shown at, which the file stores (SLoadResult::TimeText: "frame 50"); empty when it stores none
+	/// or is no .max file
+	const QString &timeText() const { return m_TimeText; }
+	bool timeKnown() const { return m_TimeKnown; }
+	sint32 timeTicks() const { return m_TimeTicks; }
 	const SBackendCapabilities &capabilities() const { return m_Capabilities; }
 	/// Why the view draws no light, or no PACS primitive, of a file of this kind whatever it holds of them
 	/// (IBackend::lightsNotShown, pacsPrimitivesNotShown); empty when it draws them.
@@ -778,6 +783,10 @@ private:
 	};
 	std::vector<SReplacedText> m_Replaced;
 	QString m_ReadOnlyReason;
+	/// The time of the file as the last load gave it (timeText)
+	QString m_TimeText;
+	bool m_TimeKnown = false;
+	sint32 m_TimeTicks = 0;
 	/// IBackend::structureError as last taken (refreshStructureError); cleared by a load.
 	QString m_StructureError;
 	/// m_ReadOnlyReason is the model file being read-only on disk alone (SLoadResult::ReadOnlyOnDisk).

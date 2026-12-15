@@ -3664,3 +3664,45 @@ TEST(MtledCtrl, TheLevelsOfAMultiLodShapeInSceneNodes)
 		EXPECT_TRUE(found) << "the node of the second level is not in scene.nodes: " << lodId;
 	});
 }
+
+#ifdef NL_MTLED_WITH_MAX
+// A .max file saved with the time slider at another frame than 0 (the file of the probe P_keyed_default saved at frame 50):
+// the state of the scene gives the time it is shown at, and the Messages tab says it; a file saved at frame 0 gives the time
+// and says nothing of it
+TEST(MtledCtrl, TheTimeOfAMaxFile)
+{
+	CCtrlFixture f;
+	const QString keyed = QString::fromUtf8(MTLED_REPO_SOURCE) + "nel/tools/3d/pipeline_max/test_scene/keyed_default_50.max";
+	const QString street = QString::fromUtf8(MTLED_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max";
+	QDir().mkpath(f.Editor.Project.file("max"));
+	ASSERT_TRUE(QFile::copy(keyed, f.Editor.Project.file("max/keyed_default_50.max"))) << keyed.toStdString();
+	ASSERT_TRUE(QFile::copy(street, f.Editor.Project.file("max/street.max"))) << street.toStdString();
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		EXPECT_TRUE(ok(client, "doc.open", json("{\"path\": \"max/keyed_default_50.max\", \"timeout_ms\": 60000}"), 70000).get("loaded").getBool());
+		CJsonValue scene = ok(client, "app.state").get("scene");
+		EXPECT_EQ(scene.get("time").get("ticks").getInt(-1), 8000) << scene.toString();
+		EXPECT_EQ(scene.get("time").get("text").getString(), "frame 50") << scene.toString();
+		const CJsonValue tab = ok(client, "app.messages");
+		uint said = 0;
+		for (uint k = 0; k < tab.get("messages").size(); ++k)
+		{
+			if (tab.get("messages").at(k).get("text").getString()
+			    == "The file was saved with the time slider at frame 50: the view, the samples and every export show and write the scene at that "
+			       "time, as the export plugin exports it.")
+				++said;
+		}
+		EXPECT_EQ(said, 1u) << tab.toString();
+
+		ok(client, "doc.close");
+		EXPECT_TRUE(ok(client, "doc.open", json("{\"path\": \"max/street.max\", \"timeout_ms\": 60000}"), 70000).get("loaded").getBool());
+		scene = ok(client, "app.state").get("scene");
+		EXPECT_EQ(scene.get("time").get("ticks").getInt(-1), 0) << scene.toString();
+		EXPECT_EQ(scene.get("time").get("text").getString(), "frame 0") << scene.toString();
+		const CJsonValue streetTab = ok(client, "app.messages");
+		for (uint k = 0; k < streetTab.get("messages").size(); ++k)
+			EXPECT_EQ(streetTab.get("messages").at(k).get("text").getString().find("time slider"), std::string::npos) << streetTab.toString();
+	});
+}
+#endif

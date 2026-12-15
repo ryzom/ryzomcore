@@ -616,6 +616,14 @@ CJsonValue sceneJson(CEditorCtrl &ctrl)
 			d.set("read_only_reason", windowJson(ctrl, doc->readOnlyReason()));
 		if (!doc->sidecarPath().isEmpty())
 			d.set("sidecar", toJson(relativeToGraphics(ctrl, doc->sidecarPath())));
+		// the time the scene is shown at, which the file stores (a .max file): {"ticks": 8000, "text": "frame 50"}
+		if (doc->timeKnown())
+		{
+			CJsonValue time = CJsonValue::object();
+			time.set("ticks", (sint32)doc->timeTicks());
+			time.set("text", toJson(doc->timeText()));
+			d.set("time", time);
+		}
 	}
 	if (IEditorDocument *document = controller->activeDocument())
 	{

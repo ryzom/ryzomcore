@@ -144,24 +144,30 @@ bool isPlacementRow(TTexField field)
 
 std::string maxPlacementAnimationNote(const CMaterialParams &params, bool turn)
 {
+	return maxPlacementAnimationNoteAt(params, turn, "frame 0");
+}
+
+std::string maxPlacementAnimationNoteAt(const CMaterialParams &params, bool turn, const std::string &at)
+{
 	// An animation of the placement plays in the game through the animated material of a shape: the tracks of the
 	// offsets, tilings and W angle of a NeL Material that exports its texture matrix, in the default animation of a node
 	// with Export animated materials, which the shape process writes for a node with Allow automatic animation. No
 	// track turns a map about U or V (CAnimatedMaterial has none), and a Standard material has no texture matrix
 	if (turn)
-		return std::string("No export animates a turn about U or V: the value at frame 0 goes into ")
+		return "No export animates a turn about U or V: the value at " + at + " goes into "
 		    + (params.Kind == MaterialNel && params.bExportTextureMatrix ? "the texture matrix of the material" : "the texture coordinates")
 		    + ", and the texture does not turn.";
 	const std::string where = " (in the Animation rollout of the Node page; the shape process writes the animation of a node with Allow automatic animation)";
 	if (params.Kind != MaterialNel)
-		return "A Standard material has no texture matrix, so the export puts the value at frame 0 into the texture coordinates and the texture does not "
-		       "move. A NeL Material with Export texture matrix exports the animation.";
+		return "A Standard material has no texture matrix, so the export puts the value at " + at
+		    + " into the texture coordinates and the texture does not move. A NeL Material with Export texture matrix exports the animation.";
 	if (!params.bExportTextureMatrix)
-		return "The material does not export its texture matrix, so the export puts the value at frame 0 into the texture coordinates and the texture "
-		       "does not move. To export the animation, turn on Export texture matrix, and Export animated materials on the nodes that show the material"
+		return "The material does not export its texture matrix, so the export puts the value at " + at
+		    + " into the texture coordinates and the texture does not move. To export the animation, turn on Export texture matrix, and Export "
+		      "animated materials on the nodes that show the material"
 		    + where + ".";
-	return "The texture matrix of the material starts at the value at frame 0, and the animation moves it on a node with Export animated materials" + where
-	    + "; on another node the texture does not move.";
+	return "The texture matrix of the material starts at the value at " + at + ", and the animation moves it on a node with Export animated materials"
+	    + where + "; on another node the texture does not move.";
 }
 
 std::string placementNote(const CMaterialParams &params, uint slot)

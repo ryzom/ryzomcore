@@ -244,6 +244,7 @@ public:
 	std::vector<NLMTLDOC::SParticleFileNote> dependenciesChanged(const QStringList &changed, const QStringList &vanished) override;
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
 	QString loadSummary() const override;
+	QString shownAtText() const override;
 	QVector<SLoadMessage> loadMessages() const override;
 	QStringList saveNotes() const override;
 	quint64 contentRevision() const override { return m_ContentRevision; }

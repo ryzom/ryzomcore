@@ -867,6 +867,9 @@ public:
 	/// the details (what the path rules said), for the tooltip of the status bar and the log. The window
 	/// shows it once, the materials say the rest.
 	virtual QString loadSummary() const { return QString(); }
+	/// The time the scene is shown at where the file was saved at another time than its first frame ("frame 50"), which
+	/// the status bar says once it is open; empty otherwise
+	virtual QString shownAtText() const { return QString(); }
 	/// Every message of the last load, the errors first, then the warnings, then the notes; in each, those about the model as
 	/// a whole before those of its materials (in the order of the file). The Messages tab of the window lists them, and the
 	/// log has them at their levels.
