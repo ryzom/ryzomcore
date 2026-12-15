@@ -95,6 +95,23 @@ bool containsCrOrLf(const std::string &text)
 	return text.find('\r') != std::string::npos || text.find('\n') != std::string::npos;
 }
 
+// One "Name: value" line without control characters. curl writes a header line as given, so a CR or
+// LF inside a value would splice a header of its own into the request (header injection); a NUL would
+// cut the line short. init() checks the two header cvars, but they are re-read on every call, so the
+// transport checks the finished line as well: a value changed at runtime never skips the check.
+bool isValidHeaderLine(const std::string &header)
+{
+	if (header.empty() || header.find(':') == std::string::npos)
+		return false;
+	for (std::string::size_type i = 0; i < header.size(); ++i)
+	{
+		const unsigned char c = (unsigned char)header[i];
+		if (c < 0x20 || c == 0x7F) // includes CR, LF and NUL
+			return false;
+	}
+	return true;
+}
+
 bool isSupportedTargetLang(const std::string &targetLang)
 {
 	const std::string code = toLowerAscii(trim(targetLang));
@@ -301,6 +318,15 @@ bool CCurlTransport::postJson(const std::string &url, const std::string &body, c
 {
 	response.clear();
 	error.clear();
+	for (std::vector<std::string>::const_iterator it = headers.begin(); it != headers.end(); ++it)
+	{
+		if (!isValidHeaderLine(*it))
+		{
+			error = "invalid HTTP header";
+			return false;
+		}
+	}
+
 	NLWEB::CCurlHttpClient client; // per call: no shared state, worker and translateDirect run in parallel safely
 
 	if (!client.connect(url))
@@ -746,6 +772,18 @@ void parseTranslationContent(const std::string &content, CResult &result)
 		result.Reason = CResult::Empty;
 		result.Error = "empty translation";
 		return;
+	}
+	// no control characters: a chat line has none, and a NUL (reachable through a \u0000 escape in a
+	// hostile or broken answer) would travel as a length-prefixed wire string nobody expects it in
+	for (std::string::size_type i = 0; i < result.Text.size(); ++i)
+	{
+		const unsigned char c = (unsigned char)result.Text[i];
+		if (c < 0x20 && c != '\t')
+		{
+			result.Error = "control character in the translation";
+			result.Text.clear();
+			return;
+		}
 	}
 
 	result.Status = CResult::Ok;

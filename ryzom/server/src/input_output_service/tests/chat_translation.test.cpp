@@ -219,6 +219,42 @@ TEST(ChatTranslationParser, EmptyTranslationIsEmpty)
 	EXPECT_EQ(result.SourceLanguage, "fr");
 }
 
+TEST(ChatTranslationParser, HostileAnswersAreRefused)
+{
+	// an endpoint is not trusted: it may be a proxy, a patched model or an attacker on the local
+	// network. None of these may crash the worker, and none may smuggle a second line or markup in.
+	CResult result;
+
+	// nesting far past the parser's depth limit: refused, not a stack exhaustion
+	std::string nested = "{\"source\":\"DE\",\"translation\":";
+	nested.append(400, '[');
+	nested.append(400, ']');
+	nested += "}";
+	parseTranslationContent(nested, result);
+	EXPECT_EQ(result.Status, CResult::Skipped);
+	EXPECT_EQ(result.Reason, CResult::Unparsed);
+
+	// a NUL reached through an escape would travel as a length-prefixed wire string
+	parseTranslationContent("{\"source\":\"DE\",\"translation\":\"a\\u0000b\"}", result);
+	EXPECT_EQ(result.Status, CResult::Skipped);
+	EXPECT_EQ(result.Reason, CResult::Unparsed);
+	EXPECT_TRUE(result.Text.empty());
+
+	// other control characters are no chat line either (an escape for vertical tab here)
+	parseTranslationContent("{\"source\":\"DE\",\"translation\":\"a\\u000bb\"}", result);
+	EXPECT_EQ(result.Status, CResult::Skipped);
+	EXPECT_EQ(result.Reason, CResult::Unparsed);
+
+	// bytes that are not UTF-8 are copied as they are here; the translator's UTF-8 round trip
+	// refuses them one layer later, so the client never reads a ucstring built from them
+	std::string invalid = "{\"source\":\"DE\",\"translation\":\"a";
+	invalid += (char)0xFF;
+	invalid += "b\"}";
+	parseTranslationContent(invalid, result);
+	EXPECT_EQ(result.Status, CResult::Ok);
+	EXPECT_EQ(result.Text.size(), 3u);
+}
+
 TEST(ChatTranslationProvider, NullProviderSkips)
 {
 	IProvider *provider = createProvider("none");
@@ -305,6 +341,55 @@ TEST(ChatTranslationProvider, OpenAIExtraHeaderIsSent)
 	provider.translate(CRequest("Hallo", "en"));
 	EXPECT_TRUE(hasHeader(transport, "X-Internal: shard"));
 	provider.release();
+}
+
+TEST(ChatTranslationProvider, OpenAIInitRefusesHeaderInjection)
+{
+	// a CR/LF in the extra header would splice a header of its own into the request
+	setProviderConfig();
+	ChatTranslationExtraHeader.set("X-Internal: 1\r\nX-Evil: 1");
+
+	CFakeTransport transport;
+	COpenAICompatProvider provider(&transport);
+	std::string error;
+	EXPECT_FALSE(provider.init(error));
+	EXPECT_FALSE(error.empty());
+	EXPECT_EQ(transport.Calls, 0);
+
+	ChatTranslationApiKey.set("token\r\nX-Evil: 1");
+	EXPECT_FALSE(provider.init(error));
+	EXPECT_EQ(transport.Calls, 0);
+
+	ChatTranslationApiKey.set("");
+	ChatTranslationExtraHeader.set("");
+}
+
+TEST(ChatTranslationProvider, TransportRefusesHeaderInjection)
+{
+	// The header cvars are re-read on every call, so a value changed after init() never passes the
+	// init-time check: the transport validates the finished line at the boundary. Validation runs
+	// before connect, so this test needs no listening socket.
+	TRANSLATION::CCurlTransport transport;
+	const std::string url = "http://127.0.0.1:1/v1/chat/completions";
+	std::string response;
+	std::string error;
+
+	std::vector<std::string> headers;
+	headers.push_back("X-Inject: 1\r\nX-Evil: 1");
+	EXPECT_FALSE(transport.postJson(url, "{}", headers, 100, response, error));
+	EXPECT_EQ(error, "invalid HTTP header");
+
+	headers[0] = std::string("X-Nul: a\0b", 10); // a NUL cuts the line short for curl
+	EXPECT_FALSE(transport.postJson(url, "{}", headers, 100, response, error));
+	EXPECT_EQ(error, "invalid HTTP header");
+
+	headers[0] = "Content-Type application/json"; // not a header line without the colon
+	EXPECT_FALSE(transport.postJson(url, "{}", headers, 100, response, error));
+	EXPECT_EQ(error, "invalid HTTP header");
+
+	headers[0] = "";
+	EXPECT_FALSE(transport.postJson(url, "{}", headers, 100, response, error));
+	EXPECT_EQ(error, "invalid HTTP header");
 }
 
 TEST(ChatTranslationProvider, OpenAITransportFailureIsFailed)
@@ -976,6 +1061,36 @@ TEST(ChatTranslator, MarkupInAnswerIsUnparsed)
 	ASSERT_TRUE(drained);
 	EXPECT_EQ(g_Results[0].Status, CTranslationResult::Skipped);
 	EXPECT_EQ(g_Results[0].Reason, CTranslationResult::Unparsed);
+	CChatTranslator::release();
+	delete provider;
+}
+
+TEST(ChatTranslator, InvalidUtf8AnswerIsDropped)
+{
+	// an answer that is not UTF-8 cannot be a ucstring; it is refused before it reaches the wire
+	CStaticProvider *provider = new CStaticProvider();
+	provider->AnswerText = "Hallo ";
+	provider->AnswerText += (char)0xFF;
+	provider->AnswerText += " Welt";
+
+	g_Results.clear();
+	EnableChatTranslation.set(true);
+	CChatTranslator::setResultCallback(&collectResult);
+	CChatTranslator::setProviderForTest(provider);
+	ASSERT_TRUE(CChatTranslator::init());
+
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "Hallo Welt", "en")));
+	bool drained = false;
+	for (int i = 0; i < 200 && !drained; ++i)
+	{
+		CChatTranslator::update();
+		drained = !g_Results.empty();
+		if (!drained)
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+	ASSERT_TRUE(drained);
+	EXPECT_EQ(g_Results[0].Status, CTranslationResult::Skipped);
+	EXPECT_EQ(g_Results[0].Reason, CTranslationResult::Empty);
 	CChatTranslator::release();
 	delete provider;
 }

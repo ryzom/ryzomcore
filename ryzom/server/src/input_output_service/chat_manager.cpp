@@ -1829,6 +1829,18 @@ void CChatManager::sendChatTranslation( const TDataSetRow &receiver, const CChat
 	if( itCl->second->getId().getType() != RYZOMID::player )
 		return;
 
+	// The receiver list is a snapshot from enqueue time and a dataset row can be recycled while the
+	// request is in flight, so the settings are checked again for whoever holds the row now: a
+	// translation is never delivered to a player who did not ask for it (feature off, another target
+	// language since, or the source language on their opt-out list) and never in the wrong language.
+	CChatClient *client = itCl->second;
+	if( !client->chatTranslationEnabled() )
+		return;
+	if( client->chatTranslationTargetLanguage() != translation.TargetLanguage )
+		return;
+	if( !translation.SourceLanguage.empty() && client->chatTranslationOptOutContains( translation.SourceLanguage ) )
+		return;
+
 	CMessage msgout( "IMPULS_CH_ID" );
 	CEntityId destId = receiverInfos->EntityId;
 	uint8 channel = 1;
