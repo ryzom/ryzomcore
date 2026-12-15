@@ -69,6 +69,12 @@ IF(WIN32)
 ELSE()
 	SET(NEL_CORPUS_HOME "$ENV{HOME}")
 ENDIF()
+IF(NEL_CORPUS_HOME STREQUAL "")
+	MESSAGE(WARNING "Corpus gates: the home folder is not known (USERPROFILE on Windows, HOME elsewhere, is not set): the "
+		"defaults of the corpus folders and of the VS2008 build of the *_vs2008 gates are under the root of the drive")
+ENDIF()
+# The programs of the VS2008/Wine build the *_vs2008 gates run (a build tree of its own, under the home folder)
+SET(NEL_CORPUS_VS2008_BIN "${NEL_CORPUS_HOME}/build_vs2008_wine_pipeline/winebin")
 IF(NOT "$ENV{NEL_GRAPHICS_DIR}" STREQUAL "")
 	FILE(TO_CMAKE_PATH "$ENV{NEL_GRAPHICS_DIR}" NEL_CORPUS_GRAPHICS_DEFAULT)
 ELSE()
@@ -92,15 +98,15 @@ IF (Python3_Interpreter_FOUND)
 	# Same corpus, driven through the VS2008/Wine x87 reference-codegen build (see the "VS2008
 	# x87 reference build" wiki page) via the winebin/ wrapper scripts, which translate Unix
 	# paths to Windows form so the native x64 harness can drive the .exe under Wine. This is a
-	# second, independent build tree (not part of this CMake project — ~/build_vs2008_wine_pipeline
-	# is a personal path, hence hardcoded rather than a CMake target reference) that matches the
+	# second, independent build tree (not part of this CMake project — ~/build_vs2008_wine_pipeline,
+	# NEL_CORPUS_VS2008_BIN, is a personal path rather than a CMake target reference) that matches the
 	# Max 2010 reference exporter's own compiler/float model. Confirms T1/T2 byte-identity and the
 	# T3 accuracy floor hold independently of SSE-vs-x87 codegen, not just on the x64/SSE build —
 	# self-skips (exit 77) on any machine without that build, same as every other line here.
 	ADD_TEST(NAME pipeline_max_skel_corpus_vs2008
 		COMMAND ${Python3_EXECUTABLE} skel_corpus.py --all --gate-t3 ${CORPUS_GW}
 			--ref-biped ${NEL_CORPUS_REFERENCE}/common/characters/skel --ref-nonbiped ${NEL_CORPUS_REFERENCE}/common/fauna/skel
-			--bin $ENV{HOME}/build_vs2008_wine_pipeline/winebin
+			--bin ${NEL_CORPUS_VS2008_BIN}
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_skel_corpus_vs2008 PROPERTIES SKIP_RETURN_CODE 77)
 
@@ -153,7 +159,7 @@ IF (Python3_Interpreter_FOUND)
 	# are what's actually gated here. Self-skips (exit 77) on any machine without that build.
 	ADD_TEST(NAME pipeline_max_anim_corpus_vs2008
 		COMMAND ${Python3_EXECUTABLE} anim_corpus.py --all --gate-t3 ${CORPUS_GW} ${CORPUS_ANIM_REFS}
-			--bin $ENV{HOME}/build_vs2008_wine_pipeline/winebin
+			--bin ${NEL_CORPUS_VS2008_BIN}
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_anim_corpus_vs2008 PROPERTIES SKIP_RETURN_CODE 77)
 
@@ -217,7 +223,7 @@ IF (Python3_Interpreter_FOUND)
 	# without that build tree, same convention as every other *_vs2008 line here.
 	ADD_TEST(NAME pipeline_max_zone_corpus_vs2008
 		COMMAND ${Python3_EXECUTABLE} zone_corpus.py --all --gate-t3 ${CORPUS_ZONE_REFS}
-			--bin $ENV{HOME}/build_vs2008_wine_pipeline/winebin
+			--bin ${NEL_CORPUS_VS2008_BIN}
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_zone_corpus_vs2008 PROPERTIES SKIP_RETURN_CODE 77)
 
@@ -308,7 +314,7 @@ IF (Python3_Interpreter_FOUND)
 	ADD_TEST(NAME pipeline_max_shape_corpus_vs2008
 		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 2397 --max-diff 1178
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
-			--bin $ENV{HOME}/build_vs2008_wine_pipeline/winebin
+			--bin ${NEL_CORPUS_VS2008_BIN}
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_shape_corpus_vs2008 PROPERTIES SKIP_RETURN_CODE 77)
 
@@ -407,7 +413,7 @@ IF (Python3_Interpreter_FOUND)
 		COMMAND ${Python3_EXECUTABLE} clod_corpus.py --all --gate-t3 --min-floateq 99 --max-diff 6
 			--max-not-produced 0 --expected-tool-failures gltf_corpus_expected_failures.txt
 			--graphics ${NEL_CORPUS_GRAPHICS} --ref ${NEL_CORPUS_REFERENCE}
-			--bin $ENV{HOME}/build_vs2008_wine_pipeline/winebin
+			--bin ${NEL_CORPUS_VS2008_BIN}
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_clod_corpus_vs2008 PROPERTIES SKIP_RETURN_CODE 77)
 
