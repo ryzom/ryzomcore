@@ -59,20 +59,16 @@ DIRECT_SOURCES = [
 # (tighten the budget when it does — track budget-vs-actual in the same doc section that landed
 # each fix).
 #
-# Direct tier (16 files, 16 igs):
-#   Zo_bt_Hall_Conseil — 80/80 verts, 0 face diffs, ~0.05 unit vertex offset (Y-preserved X/Z
-#                        diverge; root cause unresolved, precision ruled out via VS2008/x87).
-#   (FY_hall_reunion + Zo_bt_hall_Reunion_vitrine CLOSED 2026-07-10 — created-vert records with
-#    srcTag != -1 are CLONE+OFFSET, resolved against the source vertex's pre-move position; both
-#    files are byte-identical now. Design doc §10z-quinze.)
-DIRECT_DIFF_BUDGET = 1
+# Direct tier (16 files, 16 igs): every file byte-identical to the reference of 2026-12-14.
+DIRECT_DIFF_BUDGET = 0
 
-# Ligo tier (1201 bricks, ~221 igs measured against reference): documented open classes are
-# XRef sources resolving to classes cmb doesn't yet build a mesh for (unregistered scripted
-# plugins, Shape/SplineShape superclass 0x40), and the shared cluster-containment / selection-
-# order classes ligo_ig_corpus.py documents on the same brick set. Tighten as diffs close;
-# regressions past this fail --gate-t3 the same way ligo_ig_corpus.py's DIFF_BUDGET does.
-LIGO_DIFF_BUDGET = 95
+# Ligo tier (1201 bricks, 183 collision meshes compared with the reference of 2026-12-14), the files that differ and the
+# bricks that fail: the collision meshes FY_CN_caravanserail_A_brandon and zo_mairie_village_a, whose spline has a closed
+# curve inside another (the modelling program caps it as a hole of the curve around it, which is not built), and the
+# bricks zonematerial-foret-18_village_a and zonematerial-foret-mz_ilot_butte_new, whose collision node ma_annexe_col_int
+# is a Boolean compound object (not built). Regressions past this fail --gate-t3 the same way ligo_ig_corpus.py's
+# DIFF_BUDGET does.
+LIGO_DIFF_BUDGET = 4
 
 # float32 position tolerance for the direct tier's "close" classification (x87-vs-SSE /
 # operation-order noise — same POS_EPS-style tier already established for ig/zone/shape).

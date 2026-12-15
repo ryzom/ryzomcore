@@ -30,18 +30,8 @@ and take up to ~70s each (each name re-walks the scene through the existing, unm
 buildInstanceGroup — legitimate additional work, not a regression); the per-file subprocess call
 below has no built-in timeout so a full sweep still completes, just unevenly.
 
-Known open diff classes (--gate-t3 budgets these; not silently passed — see DIFF_BUDGET):
-  - Selection-order divergence on a subset of files (desert-nb01..05, jungle foret-18..21
-    village_a/b/c/d and a couple of ilot_butte igs): our geometry/light/helper pass walks nodes
-    in Scene-stream storage order; the reference walks Max's live per-category node array, which
-    is usually the same order but can diverge on these specific files (same instance COUNT and
-    NAME SET, different sequence — confirmed by diffing --info listings) for a reason not yet
-    pinned. Same open-issue class as the shape exporter's "candide" duplicate-node-name note in
-    pipeline_max_design.md section 10i.
-  - A handful of accelerator cluster-membership mismatches (e.g. fy_mairie's decorative
-    "_puit_carre" well meshes: reference says 1 cluster, ours says 0) — the vertex-in-volume
-    clusterize link test producing a different containment verdict for a small number of
-    borderline meshes; not yet root-caused.
+Against the reference of 2026-12-14 every group is byte-identical or differs only in the bytes the
+reference leaves uninitialised (--gate-t3 fails on any other difference, see DIFF_BUDGET).
 
 The particle folders (those given by --ps-path, or else the folders of PsSourceDirectories of the
 workspace's projects (--workspace) in the graphics folder, corpus_folders.py) are passed to the
@@ -69,18 +59,10 @@ DEF_BIN = os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin")
 ECOSYSTEMS = ["desert", "jungle", "lacustre", "primes_racines"]
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
-# Known-open diff budget (see the module docstring). Regression guard: any count beyond this
-# fails --gate-t3. Retire by fixing diffs and re-tightening — don't raise. Tightened 2026-07-08
-# (§10w): 89 -> 8 in one session. 89 -> 28 after the Edit Mesh 0x0130 created-verts decode +
-# tree-ordered per-category walk + ligo XRef-first pass; then 28 -> 8 after the ligo XRef pre-
-# pass gained the single-step source-resolution + source-superclass filter (Kaetemi's Max 9
-# gen_ig_selorder_probe.ms run pinned the maxscript's actual criterion: source XRef → skip
-# (nested), source superclass ∉ {Geom, Helper, Light} → skip). Remaining 8 = ~5-6 PS-instance
-# clusterize AABBox corners landing within CLUSTERPRECISION=5mm of a cluster plane (x64/SSE vs
-# x87, LOW real-content risk — extra cluster links harden visibility culling rather than drop
-# content) + 2-3 unclassified singleton file cases (taverne.ig Scale, jungle-2.ig Pos,
-# fy_cn_fortress_a_brandon.ig Scale+Clusters) not yet triaged.
-DIFF_BUDGET = 8
+# Diff budget (see the module docstring). Regression guard: any count beyond this fails --gate-t3. The last five
+# differences closed with the particle system files read where the systems store them, the XForm modifier in the mesh
+# the clusters are tested with, and a group several bricks write compared as the last writes it.
+DIFF_BUDGET = 0
 
 
 def enumerate_corpus(graphics_dir):
