@@ -135,16 +135,10 @@ class CRTWorld
 	//vector<SDirGrid> dirAccel;	// One grid by light (directionnal only)
 	NLMISC::CVector	GlobalTrans;
 
-	static std::map<INode *, std::pair<NL3D::CMesh::CMeshBuild *, NL3D::CMeshBase::CMeshBaseBuild *>> s_WorldCache;
-	static std::map<INode *, NLMISC::CAABBox> s_WorldCacheAABBox;
-	static INode *s_WorldCacheRoot;
-	static std::string s_WorldCacheFile;
-	// The time the cached meshes were taken at: a world for another time takes them again
-	static TimeValue s_WorldCacheTime;
-
 public:
 
-	// time: the time the lightmap is calculated at, which the meshes of the world are taken at
+	// time: the time the lightmap is calculated at, which the meshes of the world are taken at (kept for the next
+	// worlds of the same scene and time, CLightmapWorldCache)
 	CRTWorld(bool errorInDialog, bool view, bool absolutePath, Interface *ip, std::string errorTitle, CExportNel *exp, TimeValue time);
 	~CRTWorld();
 	// Build meshes from lights (if a mesh interact with at least one light except ambient)

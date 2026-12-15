@@ -334,6 +334,9 @@ static INT_PTR CALLBACK CNelExportDlgProc(HWND hWnd, UINT msg, WPARAM wParam, LP
 					// The time the exports evaluate at
 					TimeValue time = CExportNel::getExportTime();
 
+					// The lightmaps take the meshes of the scene as they are now, an edit since the last export included
+					CLightmapWorldCache::instance().clear();
+
 					// Get node count
 					int nNumSelNode=theCNelExport._Ip->GetSelNodeCount();
 
@@ -547,6 +550,9 @@ static INT_PTR CALLBACK CNelExportDlgProc(HWND hWnd, UINT msg, WPARAM wParam, LP
 
 					// Get time
 					TimeValue time=theCNelExport._Ip->GetTime();
+
+					// The lightmaps take the meshes of the scene as they are now, an edit since the last view included
+					CLightmapWorldCache::instance().clear();
 
 					// View mesh
 					theCNelExport.viewMesh (time);

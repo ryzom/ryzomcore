@@ -546,6 +546,10 @@ static bool SelectVerticesInMeshFromInterfaces(const std::vector<CMeshInterface>
   */
 static bool BuildMeshInterfaces(const char *cMaxFileName, std::vector<CMeshInterface> &meshInterfaces, CExportNel &exportNel, TimeValue tvTime)
 {
+	// The merge of the interface file and the deletion of its nodes leave the scene as it was, the meshes the lightmap
+	// worlds took stay right; unless something fails before the nodes are deleted
+	CLightmapWorldCache::CRestoredSceneChange sceneChange;
+
 	std::string maxFileName(cMaxFileName);
 	// make a set of current scene nodes	
 	std::vector<INode *> nodes;
@@ -684,6 +688,7 @@ static bool BuildMeshInterfaces(const char *cMaxFileName, std::vector<CMeshInter
 	{
 		exportNel.getInterface()->DeleteNode(*it, FALSE);
 	}
+	sceneChange.restored();
 
 	return true;
 }

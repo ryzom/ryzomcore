@@ -23,20 +23,149 @@
 #include "export_appdata.h"
 #include "calc_lm_rt.h"
 
+#include <notify.h>
+
 using namespace std;
 using namespace NL3D;
 using namespace NLMISC;
 
 
 // ***********************************************************************************************
-// CRTWorld
+// CLightmapWorldCache
 // ***********************************************************************************************
 
-std::map<INode *, std::pair<NL3D::CMesh::CMeshBuild *, NL3D::CMeshBase::CMeshBaseBuild *>> CRTWorld::s_WorldCache;
-std::map<INode *, NLMISC::CAABBox> CRTWorld::s_WorldCacheAABBox;
-INode *CRTWorld::s_WorldCacheRoot;
-std::string CRTWorld::s_WorldCacheFile;
-TimeValue CRTWorld::s_WorldCacheTime;
+namespace {
+
+// The scene notifications that empty the cache: the scene is replaced (a reset, a new scene, a file opened), gets the
+// nodes of another file (a merge, sent before it whether it succeeds or not; the cache takes no mesh while it runs) or
+// loses a node, whose address a new node can take. The shutdown deletes the meshes while the program is there
+const int s_LightmapWorldCacheNotifications[] = {
+	NOTIFY_SYSTEM_PRE_RESET,
+	NOTIFY_SYSTEM_PRE_NEW,
+	NOTIFY_FILE_PRE_OPEN,
+	NOTIFY_FILE_PRE_MERGE,
+	NOTIFY_SCENE_PRE_DELETED_NODE,
+	NOTIFY_SYSTEM_SHUTDOWN,
+};
+const uint s_LightmapWorldCacheNotificationCount = sizeof(s_LightmapWorldCacheNotifications) / sizeof(s_LightmapWorldCacheNotifications[0]);
+
+} /* anonymous namespace */
+
+// -----------------------------------------------------------------------------------------------
+CLightmapWorldCache &CLightmapWorldCache::instance()
+{
+	// Made at the first use, deleted when the module is unloaded
+	static CLightmapWorldCache s_Instance;
+	return s_Instance;
+}
+
+// -----------------------------------------------------------------------------------------------
+CLightmapWorldCache::CLightmapWorldCache()
+    : m_Root(NULL)
+    , m_Time(0)
+    , m_Registered(false)
+    , m_RestoredChanges(0)
+{
+}
+
+// -----------------------------------------------------------------------------------------------
+CLightmapWorldCache::~CLightmapWorldCache()
+{
+	// After the shutdown of the program, nothing is registered and the cache is empty
+	if (m_Registered)
+		unregisterNotifications();
+	clear();
+}
+
+// -----------------------------------------------------------------------------------------------
+void CLightmapWorldCache::prepare(INode *root, const std::string &filePath, TimeValue time)
+{
+	if (!m_Registered)
+		registerNotifications();
+
+	if (!m_Registered || root != m_Root || filePath != m_FilePath || time != m_Time)
+	{
+		clear();
+		m_Root = root;
+		m_FilePath = filePath;
+		m_Time = time;
+	}
+}
+
+// -----------------------------------------------------------------------------------------------
+void CLightmapWorldCache::clear()
+{
+	for (TMeshBuilds::iterator it(MeshBuilds.begin()), end(MeshBuilds.end()); it != end; ++it)
+	{
+		delete it->second.first;
+		delete it->second.second;
+	}
+	MeshBuilds.clear();
+	AABBoxes.clear();
+}
+
+// -----------------------------------------------------------------------------------------------
+void CLightmapWorldCache::notified(void *param, NotifyInfo *info)
+{
+	CLightmapWorldCache *cache = static_cast<CLightmapWorldCache *>(param);
+	if (info->intcode == NOTIFY_SYSTEM_SHUTDOWN)
+	{
+		cache->clear();
+		cache->unregisterNotifications();
+	}
+	else if (cache->m_RestoredChanges == 0)
+	{
+		cache->clear();
+	}
+}
+
+// -----------------------------------------------------------------------------------------------
+void CLightmapWorldCache::registerNotifications()
+{
+	bool registered = true;
+	for (uint i = 0; i < s_LightmapWorldCacheNotificationCount; ++i)
+	{
+		if (!RegisterNotification(notified, this, s_LightmapWorldCacheNotifications[i]))
+			registered = false;
+	}
+	if (registered)
+	{
+		m_Registered = true;
+	}
+	else
+	{
+		unregisterNotifications();
+		nlwarning("The lightmap world can't register the scene notifications that empty its cache of meshes: each lightmap takes the meshes of the scene again");
+	}
+}
+
+// -----------------------------------------------------------------------------------------------
+void CLightmapWorldCache::unregisterNotifications()
+{
+	for (uint i = 0; i < s_LightmapWorldCacheNotificationCount; ++i)
+		UnRegisterNotification(notified, this, s_LightmapWorldCacheNotifications[i]);
+	m_Registered = false;
+}
+
+// -----------------------------------------------------------------------------------------------
+CLightmapWorldCache::CRestoredSceneChange::CRestoredSceneChange()
+    : m_Restored(false)
+{
+	++CLightmapWorldCache::instance().m_RestoredChanges;
+}
+
+// -----------------------------------------------------------------------------------------------
+CLightmapWorldCache::CRestoredSceneChange::~CRestoredSceneChange()
+{
+	CLightmapWorldCache &cache = CLightmapWorldCache::instance();
+	--cache.m_RestoredChanges;
+	if (!m_Restored)
+		cache.clear();
+}
+
+// ***********************************************************************************************
+// CRTWorld
+// ***********************************************************************************************
 
 // -----------------------------------------------------------------------------------------------
 CRTWorld::CRTWorld(bool errorInDialog, bool view, bool absolutePath, Interface *ip, std::string errorTitle, CExportNel *exp, TimeValue time)
@@ -75,6 +204,8 @@ void CRTWorld::build (vector<SLightBuild> &AllLights, CVector &trans, bool bExcl
 	DWORD t = timeGetTime();
 
 	GlobalTrans = trans;
+	// The meshes the worlds took already, when they were taken from this scene at this time
+	CLightmapWorldCache::instance().prepare(_Ip->GetRootNode(), MaxTStrToUtf8(_Ip->GetCurFilePath()), _Time);
 	// Get all the nodes in the scene
 	if( bExcludeNonSelected )
 		getAllSelectedNode (vMB, vMBB, vINode, AllLights, excludeNode, includeNode);
@@ -361,19 +492,18 @@ void CRTWorld::addNode (INode *pNode, vector< CMesh::CMeshBuild* > &Meshes,  vec
 	if (!RPO::isZone(*pNode, tvTime)
 		&& CExportNel::isMesh(*pNode, tvTime))
 	{
-		// Nel export
-		nlassert(_Ip->GetRootNode() == s_WorldCacheRoot);
+		// Nel export, of the meshes the worlds did not take yet
+		CLightmapWorldCache &cache = CLightmapWorldCache::instance();
 		CAABBox aabbox;
-		std::map<INode *, CAABBox>::iterator aabboxIt = s_WorldCacheAABBox.find(pNode);
-		if (aabboxIt == s_WorldCacheAABBox.end())
+		CLightmapWorldCache::TAABBoxes::iterator aabboxIt = cache.AABBoxes.find(pNode);
+		if (aabboxIt == cache.AABBoxes.end())
 		{
 			CExportNel exportNel(_ErrorInDialog, _View, true, _Ip, _ErrorTitle, NULL);
 			exportNel.buildMeshAABBox(*pNode, aabbox, tvTime);
-			s_WorldCacheAABBox[pNode] = aabbox;
+			cache.AABBoxes[pNode] = aabbox;
 		}
 		else
 		{
-			// FIXME: This breaks repeated exports while the file is open and being changed!!! Not an issue for now
 			aabbox = aabboxIt->second;
 		}
 		aabbox.setCenter(aabbox.getCenter() + GlobalTrans);
@@ -397,12 +527,10 @@ void CRTWorld::addNode (INode *pNode, vector< CMesh::CMeshBuild* > &Meshes,  vec
 			int nAccelType = CExportNel::getScriptAppData(pNode, NEL3D_APPDATA_ACCEL, 32);
 			if ((nAccelType & 3) == 0) // If not an accelerator
 			{
-				nlassert(_Ip->GetRootNode() == s_WorldCacheRoot);
-
 				CMesh::CMeshBuild *pMB;
 				CMeshBase::CMeshBaseBuild *pMBB;
-				std::map<INode *, std::pair<NL3D::CMesh::CMeshBuild *, NL3D::CMeshBase::CMeshBaseBuild *>>::iterator buildIt = s_WorldCache.find(pNode);
-				if (buildIt == s_WorldCache.end())
+				CLightmapWorldCache::TMeshBuilds::iterator buildIt = cache.MeshBuilds.find(pNode);
+				if (buildIt == cache.MeshBuilds.end())
 				{
 					CExportNel exportNel(_ErrorInDialog, _View, true, _Ip, _ErrorTitle, NULL);
 					pMB = exportNel.createMeshBuild(*pNode, tvTime, pMBB);
@@ -413,11 +541,10 @@ void CRTWorld::addNode (INode *pNode, vector< CMesh::CMeshBuild* > &Meshes,  vec
 						delete pMBB; // No interaction so delete the mesh
 						pMBB = NULL;
 					}
-					s_WorldCache[pNode] = std::make_pair(pMB ? new CMesh::CMeshBuild(*pMB) : NULL, pMBB ? new CMeshBase::CMeshBaseBuild(*pMBB) : NULL);
+					cache.MeshBuilds[pNode] = std::make_pair(pMB ? new CMesh::CMeshBuild(*pMB) : NULL, pMBB ? new CMeshBase::CMeshBaseBuild(*pMBB) : NULL);
 				}
 				else
 				{
-					// FIXME: This breaks repeated exports while the file is open and being changed!!! Not an issue for now
 					pMB = buildIt->second.first ? new CMesh::CMeshBuild(*buildIt->second.first) : NULL;
 					pMBB = buildIt->second.second ? new CMeshBase::CMeshBaseBuild(*buildIt->second.second) : NULL;
 				}
@@ -439,21 +566,6 @@ void CRTWorld::getAllSelectedNode	(vector< CMesh::CMeshBuild* > &Meshes,
 									vector< INode* > &INodes,
 									vector<SLightBuild> &AllLights, const set<INode*> &excludeNode, const set<INode*> &includeNode)
 {
-	if (_Ip->GetRootNode() != s_WorldCacheRoot || MaxTStrToUtf8(_Ip->GetCurFileName()) != s_WorldCacheFile || _Time != s_WorldCacheTime) // FIXME: This breaks repeated exports while the file is open and being changed!!! Not an issue for now
-	{
-		// Erase all cached builds
-		for (std::map<INode *, std::pair<NL3D::CMesh::CMeshBuild *, NL3D::CMeshBase::CMeshBaseBuild *>>::iterator it(s_WorldCache.begin()), end(s_WorldCache.end()); it != end; ++it)
-		{
-			delete it->second.first;
-			delete it->second.second;
-		}
-		s_WorldCache.clear();
-		s_WorldCacheAABBox.clear();
-		s_WorldCacheRoot = _Ip->GetRootNode();
-		s_WorldCacheFile = MaxTStrToUtf8(_Ip->GetCurFileName());
-		s_WorldCacheTime = _Time;
-	}
-
 	// The time of the world
 	TimeValue tvTime = _Time;
 
@@ -492,21 +604,6 @@ void CRTWorld::getAllNodeInScene	(vector< CMesh::CMeshBuild* > &Meshes,
 									vector<SLightBuild> &AllLights, const set<INode*> &excludeNode,
 									INode* pNode)
 {
-	if (_Ip->GetRootNode() != s_WorldCacheRoot || MaxTStrToUtf8(_Ip->GetCurFileName()) != s_WorldCacheFile || _Time != s_WorldCacheTime) // FIXME: This breaks repeated exports while the file is open and being changed!!! Not an issue for now
-	{
-		// Erase all cached builds
-		for (std::map<INode *, std::pair<NL3D::CMesh::CMeshBuild *, NL3D::CMeshBase::CMeshBaseBuild *>>::iterator it(s_WorldCache.begin()), end(s_WorldCache.end()); it != end; ++it)
-		{
-			delete it->second.first;
-			delete it->second.second;
-		}
-		s_WorldCache.clear();
-		s_WorldCacheAABBox.clear();
-		s_WorldCacheRoot = _Ip->GetRootNode();
-		s_WorldCacheFile = MaxTStrToUtf8(_Ip->GetCurFileName());
-		s_WorldCacheTime = _Time;
-	}
-
 	if( pNode == NULL )
 		pNode = _Ip->GetRootNode();
 

@@ -260,6 +260,87 @@ public:
 
 // ***************************************************************************
 
+struct NotifyInfo;
+
+/**
+ * The meshes of the scene that the worlds of the lightmaps take (CRTWorld), and their bounding boxes, kept from one
+ * lightmap to the next: a batch export calls NelExportShapeEx once for each node of the file it loaded, and the world of
+ * each lightmap takes the same shadow casters. One cache for each module of the plugins (instance), deleted with the
+ * module; the program's shutdown deletes its meshes before.
+ *
+ * The meshes are kept for one scene, by its root node and the full path of its file, and one time: a world of another
+ * scene or time takes them again. The cache is emptied by the scene notifications, before a reset, a new scene, the
+ * opening or the merge of a file, when a node is deleted, and at the shutdown, and at the start of the export and the
+ * view commands of the export utility. Not seen: an edit of the scene between two calls of the script functions on the
+ * same scene (a mesh, a material, a node added); a lightmap of the second call takes the meshes as they were before it.
+ */
+class CLightmapWorldCache
+{
+public:
+	typedef std::map<INode *, std::pair<NL3D::CMesh::CMeshBuild *, NL3D::CMeshBase::CMeshBaseBuild *> > TMeshBuilds;
+	typedef std::map<INode *, NLMISC::CAABBox> TAABBoxes;
+
+	/// The cache of this module
+	static CLightmapWorldCache &instance();
+
+	/// Before a world takes meshes: empties the cache, unless its meshes were taken from this scene at this time. At the
+	/// first world, registers the scene notifications that empty it; without them, it keeps no mesh for the next world
+	void prepare(INode *root, const std::string &filePath, TimeValue time);
+
+	/// Empties the cache
+	void clear();
+
+	/// While one exists, the scene notifications do not empty the cache: around a change of the scene that the exporter
+	/// undoes before it returns (the merge of an interface file, whose nodes it deletes again). The cache is emptied when
+	/// the object is destroyed without restored() having been called
+	class CRestoredSceneChange
+	{
+	public:
+		CRestoredSceneChange();
+		~CRestoredSceneChange();
+		/// The scene is as it was
+		void restored() { m_Restored = true; }
+
+	private:
+		bool m_Restored;
+		CRestoredSceneChange(const CRestoredSceneChange &);
+		CRestoredSceneChange &operator=(const CRestoredSceneChange &);
+	};
+
+	/// The builds of the meshes by node, both NULL for a mesh that casts no shadow
+	TMeshBuilds MeshBuilds;
+
+	/// The bounding boxes of the meshes by node
+	TAABBoxes AABBoxes;
+
+private:
+	friend class CRestoredSceneChange;
+
+	CLightmapWorldCache();
+	~CLightmapWorldCache();
+
+	static void notified(void *param, NotifyInfo *info);
+	void registerNotifications();
+	void unregisterNotifications();
+
+	// The scene and the time the meshes were taken from
+	INode *m_Root;
+	std::string m_FilePath;
+	TimeValue m_Time;
+
+	// The scene notifications are registered
+	bool m_Registered;
+
+	// The changes of the scene the exporter is making and will undo
+	uint m_RestoredChanges;
+
+	// It deletes the builds it holds: not copied
+	CLightmapWorldCache(const CLightmapWorldCache &);
+	CLightmapWorldCache &operator=(const CLightmapWorldCache &);
+};
+
+// ***************************************************************************
+
 /**
  * 3dsmax to NeL export interface for other things that landscape.
  * \author Cyril Corvazier
