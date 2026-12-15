@@ -1,8 +1,9 @@
 /**
  * \file ut_max_object_matrix.test.cpp
  * \brief The matrices of nodes of the graphics folder to the bit, against the values the modelling program (version 9)
- * printed for them, each float as its 32 bits: the rotation matrix of a quaternion (MAXMATH::quatToMatrix3). The
- * values as constants; no file is read. Always run.
+ * printed for them, each float as its 32 bits: the rotation matrix of a quaternion (MAXMATH::quatToMatrix3), the
+ * node matrix and the object matrix (MAXMATH::applyPRS, MAXMATH::objectMatrix). The values as constants; no file is
+ * read. Always run.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -31,6 +32,7 @@
 #include <nel/misc/types_nl.h>
 
 #include <cstring>
+#include <string>
 
 #include "../3d/pipeline_max_export_common/max_math.h"
 
@@ -107,6 +109,101 @@ const SQuatCase s_QuatCases[] = {
 };
 // clang-format on
 
+// The stored position, rotation, scale and scale axis of each node, its stored object offset (the same four), and the
+// node matrix and object matrix the program printed, rows 1 to 4
+struct SNodeCase
+{
+	const char *Name;
+	uint32 Pos[3];
+	uint32 Rot[4];
+	uint32 Scale[3];
+	uint32 Axis[4];
+	uint32 OffPos[3];
+	uint32 OffRot[4];
+	uint32 OffScale[3];
+	uint32 OffAxis[4];
+	uint32 Node[12];
+	uint32 Object[12];
+};
+
+// clang-format off
+const SNodeCase s_NodeCases[] = {
+	{ "ZO_chaise_02", { 0x469f03dcu, 0xc3d97267u, 0x3e7ff2a4u }, { 0x00000000u, 0x00000000u, 0xbf7cabcbu, 0xbe2499b0u }, { 0x3e9916f9u, 0x3e9916f9u, 0x3eea3a30u }, { 0x80000000u, 0x80000000u, 0x80000000u, 0x3f800000u },
+		{ 0xb5c9d1cau, 0x4189999du, 0x3f0ccccdu }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u },
+		{ 0xbe912dbcu, 0xbdc24de8u, 0x80000000u, 0x3dc24de8u, 0xbe912dbcu, 0x00000000u, 0x00000000u, 0x00000000u, 0x3eea3a30u, 0x469f03dcu, 0xc3d97267u, 0x3e7ff2a4u },
+		{ 0xbe912dbcu, 0xbdc24de8u, 0x80000000u, 0x3dc24de8u, 0xbe912dbcu, 0x00000000u, 0x00000000u, 0x00000000u, 0x3eea3a30u, 0x469f0720u, 0xc3dbe2acu, 0x3f006643u } },
+	{ "Zo_Wea_Pistolet", { 0x00000000u, 0x00000000u, 0x00000000u }, { 0xbf3504f3u, 0xb284c062u, 0xb31ce2abu, 0x3f3504f3u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u }, { 0x80000000u, 0x80000000u, 0x80000000u, 0x3f800000u },
+		{ 0xbe10509fu, 0x3e508a8eu, 0x3d99e5cfu }, { 0x3f000000u, 0x3f000000u, 0x3f000001u, 0x3effffffu }, { 0x3f800000u, 0x3f800000u, 0x3f800000u }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u },
+		{ 0x3f800000u, 0x339dde98u, 0x33000001u, 0xb3000001u, 0x00000000u, 0x3f800000u, 0x339dde98u, 0xbf800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0xb34442d0u, 0xbf800000u, 0xa7800001u, 0x3f800000u, 0xb28885a0u, 0xb3c00000u, 0x337fffffu, 0x27eccde4u, 0x3f800000u, 0xbe10509fu, 0xbd99e5d0u, 0x3e508a8eu } },
+	{ "FY_acc_ascenseur_porte", { 0xbd3bb2dcu, 0xbf5ec60cu, 0x3fa7da81u }, { 0x00000000u, 0x00000000u, 0xba64c65cu, 0x3f7ffffau }, { 0x3f800000u, 0x3f83d70bu, 0x3f800000u }, { 0x80000000u, 0x80000000u, 0xbb2b93dfu, 0x3f7fffc5u },
+		{ 0x3fc8eb5cu, 0xbf4859e2u, 0x4118a747u }, { 0x00000000u, 0x00000000u, 0x3f35926bu, 0x3f348b77u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u },
+		{ 0x3f7ffff9u, 0x3ad02f9cu, 0x00000000u, 0xbb001d08u, 0x3f83d6f5u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0xbd3bb2dcu, 0xbf5ec60cu, 0x3fa7da81u },
+		{ 0xbb73ad75u, 0xbf83d6b6u, 0x00000000u, 0x3f7fffa5u, 0xbb8b6cddu, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x3fc33fe2u, 0xbfd63f8du, 0x412da297u } },
+	{ "GE_Mission_borne", { 0x00000000u, 0x00000000u, 0x00000000u }, { 0x80000000u, 0x80000000u, 0x80000000u, 0x3f800000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u }, { 0x80000000u, 0x80000000u, 0x80000000u, 0x3f800000u },
+		{ 0x00000000u, 0x00000000u, 0x00000000u }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u } },
+	{ "GE_Mission_3_Caisses", { 0x00000000u, 0xb216f1b9u, 0x00000000u }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u }, { 0x80000000u, 0x80000000u, 0x80000000u, 0x3f800000u },
+		{ 0xbf849ac0u, 0xc0227b63u, 0x3c454e00u }, { 0x00000000u, 0x00000000u, 0x3f279d18u, 0x3f417f9du }, { 0x3f800000u, 0x3f800000u, 0x3f800000u }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0xb216f1b9u, 0x00000000u },
+		{ 0x3e120d54u, 0xbf7d61fau, 0x00000000u, 0x3f7d61fau, 0x3e120d54u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0xbf849ac0u, 0xc0227b63u, 0x3c454e00u } },
+	{ "ma_fx_rat00", { 0xb6980000u, 0x00000000u, 0x00000000u }, { 0x00000000u, 0x00000000u, 0xbf3504f3u, 0x3f3504f3u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u },
+		{ 0x00000000u, 0x00000000u, 0x00000000u }, { 0x00000000u, 0x00000000u, 0x3f3504f3u, 0x3f3504f3u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u },
+		{ 0x00000000u, 0x3f800000u, 0x00000000u, 0xbf800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0xb6980000u, 0x00000000u, 0x00000000u },
+		{ 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0xb6980000u, 0x00000000u, 0x00000000u } },
+	{ "MA_appart_banniere_00", { 0x469c7765u, 0xc3d546c0u, 0x4069b279u }, { 0x00000000u, 0x00000000u, 0xbf51d4bcu, 0x3f12a70eu }, { 0x3ca09701u, 0x3cd0c44fu, 0x3ca09701u }, { 0x00000000u, 0x00000000u, 0xbeb34e6eu, 0x3f6fc9bdu },
+		{ 0xc3990fcbu, 0x42d8d395u, 0xc403999au }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u },
+		{ 0xbb9fa716u, 0x3cb27ad6u, 0x00000000u, 0xbca86188u, 0xbc2e0a24u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3ca09701u, 0x469c7765u, 0xc3d546c0u, 0x4069b279u },
+		{ 0xbb9fa716u, 0x3cb27ad6u, 0x00000000u, 0xbca86188u, 0xbc2e0a24u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3ca09701u, 0x469c75ecu, 0xc3d92fdcu, 0xc0d55d46u } },
+	{ "MA_appart_coffre", { 0x469c601fu, 0xc3dbabe6u, 0x40096c74u }, { 0x00000000u, 0x00000000u, 0xbf480375u, 0xbf1fc872u }, { 0x3cd2008cu, 0x3cd2008cu, 0x3cd2008cu }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u },
+		{ 0xc413c4ebu, 0x42a1138bu, 0xc223f361u }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u },
+		{ 0xbbb987e2u, 0xbcccd0dcu, 0x80000000u, 0x3cccd0dcu, 0xbbb987e2u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3cd2008cu, 0x469c601fu, 0xc3dbabe6u, 0x40096c74u },
+		{ 0xbbb987e2u, 0xbcccd0dcu, 0x80000000u, 0x3cccd0dcu, 0xbbb987e2u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3cd2008cu, 0x469c6ad7u, 0xc3d482adu, 0x3f8c5ae9u } },
+	{ "ZO_Hall_Conseil", { 0x469fbe36u, 0xc3d9d2dbu, 0x3e62db70u }, { 0x80000000u, 0xbf3504f3u, 0xb304c063u, 0x3f3504f4u }, { 0x3f7ffffeu, 0x3f9eb852u, 0x3f9eb850u }, { 0xb290637au, 0xb3000000u, 0x32bbbd26u, 0x3f800000u },
+		{ 0xc1d756a4u, 0xc11d572eu, 0xb5800000u }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u },
+		{ 0x337ffffeu, 0x333bbd2eu, 0xbf7ffffeu, 0xb368cbdeu, 0x3f9eb852u, 0x3368cbddu, 0x3f9eb850u, 0x3368cbdau, 0x339eb850u, 0x469fbe36u, 0xc3d9d2dbu, 0x3e62db70u },
+		{ 0x337ffffeu, 0x333bbd2eu, 0xbf7ffffeu, 0xb368cbdeu, 0x3f9eb852u, 0x3368cbddu, 0x3f9eb850u, 0x3368cbdau, 0x339eb850u, 0x469fbe36u, 0xc3dfebacu, 0x41d91c59u } },
+	{ "ma_imm_ext-NB_01", { 0x422f7047u, 0x42bc7717u, 0xc032683cu }, { 0x00000000u, 0x00000000u, 0x3e8788adu, 0x3f76de1fu }, { 0x3f800000u, 0x3f800000u, 0x3f800000u }, { 0x80000000u, 0x80000000u, 0x80000000u, 0x3f800000u },
+		{ 0x400c79c7u, 0x3e36acfbu, 0x00000000u }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u }, { 0x3f800000u, 0x3f800000u, 0x3f800000u }, { 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u },
+		{ 0x3f5c1f48u, 0xbf02b2efu, 0x00000000u, 0x3f02b2efu, 0x3f5c1f48u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x422f7047u, 0x42bc7717u, 0xc032683cu },
+		{ 0x3f5c1f48u, 0xbf02b2efu, 0x00000000u, 0x3f02b2efu, 0x3f5c1f48u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x42375a28u, 0x42ba87e0u, 0xc032683cu } },
+};
+// clang-format on
+
+MAXMATH::Point3M point(const uint32 *v)
+{
+	MAXMATH::Point3M p;
+	p.x = fromBits(v[0]);
+	p.y = fromBits(v[1]);
+	p.z = fromBits(v[2]);
+	return p;
+}
+
+MAXMATH::ScaleValueM scaleValue(const uint32 *scale, const uint32 *axis)
+{
+	MAXMATH::ScaleValueM s;
+	s.s = point(scale);
+	s.q = quat(axis);
+	return s;
+}
+
+MAXMATH::Matrix3M matrix(const uint32 *rows)
+{
+	MAXMATH::Matrix3M m;
+	for (int i = 0; i < 4; ++i)
+		for (int j = 0; j < 3; ++j)
+			m.m[i][j] = fromBits(rows[i * 3 + j]);
+	return m;
+}
+
+void expectBits(const uint32 *expected, const MAXMATH::Matrix3M &m, const std::string &what)
+{
+	for (int i = 0; i < 4; ++i)
+		for (int j = 0; j < 3; ++j)
+			EXPECT_EQ(expected[i * 3 + j], toBits(m.m[i][j])) << what << ", row " << i << ", column " << j;
+}
+
 } // namespace
 
 // The rotation matrix of a quaternion is the program's to the bit, the signs of zero included, also for a stored
@@ -122,4 +219,34 @@ TEST(CUTMaxObjectMatrix, TheMatrixOfAQuaternionIsTheProgramsToTheBit)
 		for (int j = 0; j < 3; ++j)
 			EXPECT_EQ(0u, toBits(m.m[3][j])) << c.Name << ", translation " << j;
 	}
+}
+
+// The node matrix of a node at the top of its scene is the program's to the bit, the signs of zero included: the
+// position moves the translation of the identity, the rotation matrix multiplies it from the left, the scale multiplies
+// the rows. The three nodes whose scale's axis system is turned are left out: the program's arithmetic for them is not
+// known (MAXMATH::composeWithTurnedScaleAxis)
+TEST(CUTMaxObjectMatrix, TheNodeMatrixIsTheProgramsToTheBit)
+{
+	int turned = 0;
+	for (const SNodeCase &c : s_NodeCases)
+	{
+		const MAXMATH::ScaleValueM scale = scaleValue(c.Scale, c.Axis);
+		if (MAXMATH::scaleAxisTurned(scale))
+		{
+			++turned;
+			continue;
+		}
+		expectBits(c.Node, MAXMATH::applyPRS(MAXMATH::Matrix3M::identity(), point(c.Pos), quat(c.Rot), scale), c.Name);
+	}
+	EXPECT_EQ(3, turned);
+}
+
+// The object matrix is the object offset applied to the program's node matrix the same way, without the rotation's
+// product for an offset that turns nothing: the program's to the bit on all ten nodes
+TEST(CUTMaxObjectMatrix, TheObjectMatrixIsTheProgramsToTheBit)
+{
+	for (const SNodeCase &c : s_NodeCases)
+		expectBits(c.Object,
+		    MAXMATH::objectMatrix(matrix(c.Node), point(c.OffPos), quat(c.OffRot), scaleValue(c.OffScale, c.OffAxis)),
+		    c.Name);
 }

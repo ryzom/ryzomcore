@@ -596,8 +596,7 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 		QuatM orot;
 		ScaleValueM oscale;
 		readObjectOffset(n, opos, orot, oscale);
-		Matrix3M offsetTM = composePRS(opos, orot, oscale);
-		Matrix3M objectTM = offsetTM * nodeTM;
+		Matrix3M objectTM = objectMatrix(nodeTM, opos, orot, oscale);
 		buildRadialNormals(node, tmCache, objectTM, radial);
 		if (skinned)
 		{

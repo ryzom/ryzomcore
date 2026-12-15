@@ -258,8 +258,11 @@ void localPRS(PIPELINE::MAX::BUILTIN::INode *node, TKeyValue keyValue, SLocalPRS
 // scale controller first: S * Rz * R for row vectors. The rotation and the scale of the father do not enter (the father
 // places only the eye). Confirmed by the program's matrices of the test scene's target camera and target lights and of the
 // probe P_lookat (rolled, scaled, under a turned and under a scaled father, straight up and down and near it, a tape
-// measure): bit for bit on every node without a father, a few float steps off under a father (the arithmetic of the
-// program's evaluation there is not known).
+// measure): bit for bit on 22 of the probe's 24 nodes, the one under the scaled father among them. Off are the node under
+// the turned father (its place exact, its rows up to 2 float steps off; the program's X row has a Z of -1.49e-8, which a
+// level axis does not) and the node without a father whose target is under the turned father (the target's place up to 2
+// float steps off, the rows up to 10). The matrix of that father, of an Euler XYZ rotation controller, is itself a float
+// step off in 5 of its 9 rotation values. How the program evaluates a Look At under a turned father is not known.
 // The other axis settings (axis 0 X, 1 Y, 2 Z; flip: the positive side of the axis toward the target) as the probe found
 // them, bit for bit: the axes are made as above from the look turned around for a flipped axis, and the rows of the node
 // are, with Xb, Yb, Zb those axes, (Zb, Yb, -Xb) for the X axis and (Xb, Zb, -Yb) for the Y axis. Not evaluated (false,

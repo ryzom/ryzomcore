@@ -784,7 +784,7 @@ Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
 			}
 		}
 		if (!placed)
-			world = composePRS(prs.Pos, unitRotation(), prs.Scale) * parentTM; // by its position and its scale, as below
+			world = applyPRS(parentTM, prs.Pos, unitRotation(), prs.Scale); // by its position and its scale, as below
 		if (!gaps.empty())
 		{
 			sayTransformGaps(gaps, cache.Sink);
@@ -804,7 +804,7 @@ Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
 			sayTransformGaps(gaps, cache.Sink);
 			cache.Gaps[node] = gaps;
 		}
-		world = composePRS(prs.Pos, prs.Rot, prs.Scale) * getNodeTM(node->parent(), cache);
+		world = applyPRS(getNodeTM(node->parent(), cache), prs.Pos, prs.Rot, prs.Scale);
 	}
 	// a node placed while a placement came back to a Look At node being placed is not kept: it was placed with that node
 	// at the identity

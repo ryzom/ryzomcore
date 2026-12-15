@@ -547,7 +547,7 @@ bool extractNodeMesh(INode &node, CSceneClass *rawObj, MAXSCENE::SNodeTMCache &t
 	MAXMATH::Point3M offPos; MAXMATH::QuatM offRot; MAXMATH::ScaleValueM offScale;
 	bool hasOffset = MAXSCENE::readObjectOffset(&node, offPos, offRot, offScale);
 	MAXMATH::Matrix3M nodeTM = MAXSCENE::getNodeTM(&node, tmCache);
-	MAXMATH::Matrix3M objectTM = hasOffset ? (MAXMATH::composePRS(offPos, offRot, offScale) * nodeTM) : nodeTM;
+	MAXMATH::Matrix3M objectTM = hasOffset ? MAXMATH::objectMatrix(nodeTM, offPos, offRot, offScale) : nodeTM;
 	NLMISC::CMatrix worldMat;
 	MAXSCENE::convertMatrix(worldMat, objectTM);
 

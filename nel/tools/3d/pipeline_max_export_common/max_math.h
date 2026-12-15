@@ -80,9 +80,25 @@ struct ScaleValueM
 Matrix3M stretchM3(const ScaleValueM &scale);
 
 // The local matrix of a position, a rotation and a scale with its axis system, as the modelling program composes it:
-// M = S * R * T for row vectors (the scale first). It belongs together with the input adapter of decompAffine (see
-// max_math.cpp): never change one of the two alone.
+// M = S * R * T for row vectors (the scale first), applyPRS on the identity. It belongs together with the input adapter
+// of decompAffine (see max_math.cpp): never change one of the two alone.
 Matrix3M composePRS(const Point3M &pos, const QuatM &rot, const ScaleValueM &scale);
+
+// A position, a rotation and a scale applied to a matrix (the father's node matrix, or the identity), in the order and
+// arithmetic of the modelling program: the position moves the translation, the rotation matrix multiplies from the
+// left, the scale multiplies the rows. A scale whose axis system is turned goes through composeWithTurnedScaleAxis.
+Matrix3M applyPRS(const Matrix3M &base, const Point3M &pos, const QuatM &rot, const ScaleValueM &scale);
+
+// The object matrix of a node: its object offset applied to its node matrix as applyPRS applies a node's values (an
+// offset without rotation leaves the rotation's product out)
+Matrix3M objectMatrix(const Matrix3M &nodeTM, const Point3M &pos, const QuatM &rot, const ScaleValueM &scale);
+
+// Whether the axis system of a scale is turned (its quaternion's vector part is not zero)
+bool scaleAxisTurned(const ScaleValueM &scale);
+
+// The one place of a scale whose axis system is turned, whose arithmetic in the modelling program is not determined
+// (see max_math.cpp): the stretch times the rotation, the position set
+Matrix3M composeWithTurnedScaleAxis(const Point3M &pos, const QuatM &rot, const ScaleValueM &scale);
 
 // Max Point3 * Matrix3 (row-vector convention).
 Point3M transformPoint(const Point3M &v, const Matrix3M &m);

@@ -66,7 +66,7 @@ NLMISC::CMatrix interfaceToWorldMat(INode &node, SNodeTMCache &tmCache, bool ski
 	QuatM orot;
 	ScaleValueM oscale;
 	readObjectOffset(n, opos, orot, oscale);
-	Matrix3M objectTM = composePRS(opos, orot, oscale) * nodeTM;
+	Matrix3M objectTM = objectMatrix(nodeTM, opos, orot, oscale);
 	Matrix3M objectToLocal = objectTM * inverseM3(nodeTM);
 	NLMISC::CMatrix toWorld, fromExportSpace;
 	MAXSCENE::convertMatrix(toWorld, objectTM);
@@ -260,7 +260,7 @@ static const std::vector<SMeshInterface> *loadInterfaces(const std::string &auth
 		MAXMATH::QuatM orot;
 		MAXMATH::ScaleValueM oscale;
 		readObjectOffset(node, opos, orot, oscale);
-		Matrix3M objectTM = composePRS(opos, orot, oscale) * nodeTM;
+		Matrix3M objectTM = objectMatrix(nodeTM, opos, orot, oscale);
 		CMatrix toWorld;
 		MAXSCENE::convertMatrix(toWorld, objectTM);
 
@@ -425,7 +425,7 @@ static void addNodeFaces(const CAABBox &delimiter, std::vector<SNodeFace> &dest,
 				MAXMATH::QuatM orot;
 				MAXMATH::ScaleValueM oscale;
 				readObjectOffset(n, opos, orot, oscale);
-				Matrix3M objectTM = composePRS(opos, orot, oscale) * nodeTM;
+				Matrix3M objectTM = objectMatrix(nodeTM, opos, orot, oscale);
 				CMatrix toWorld;
 				MAXSCENE::convertMatrix(toWorld, objectTM);
 				// node bbox test (reference buildMeshAABBox gate) folded into per-face tests:

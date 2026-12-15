@@ -286,7 +286,7 @@ static bool rklPatchCenter(NELPATCH::CRklPatchObject *rpo, CNodeImpl *node, SNod
 	offScale.q.x = offScale.q.y = offScale.q.z = 0.0f;
 	offScale.q.w = 1.0f;
 	bool hasOffset = readObjectOffset(node, offPos, offRot, offScale);
-	Matrix3M objectTM = hasOffset ? (composePRS(offPos, offRot, offScale) * getNodeTM(node, tmCache)) : getNodeTM(node, tmCache);
+	Matrix3M objectTM = hasOffset ? objectMatrix(getNodeTM(node, tmCache), offPos, offRot, offScale) : getNodeTM(node, tmCache);
 	float bbMin[3] = { 0, 0, 0 }, bbMax[3] = { 0, 0, 0 };
 	bool first = true;
 	for (size_t i = 0; i < pm.Verts.size(); ++i)
@@ -963,8 +963,7 @@ static bool nodeWorldMesh(INode &node, SNodeTMCache &tmCache, SMeshData &out)
 	QuatM orot;
 	ScaleValueM oscale;
 	readObjectOffset(n, opos, orot, oscale);
-	Matrix3M offsetTM = composePRS(opos, orot, oscale);
-	Matrix3M objectTM = offsetTM * nodeTM;
+	Matrix3M objectTM = objectMatrix(nodeTM, opos, orot, oscale);
 	Matrix3M objectToLocal = objectTM * inverseM3(nodeTM);
 
 	// convertMatrix: Max row-vector Matrix3 -> NeL column CMatrix

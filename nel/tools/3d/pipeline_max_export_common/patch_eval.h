@@ -147,8 +147,7 @@ static Matrix3M getObjectTM(CNodeImpl *node, SNodeTMCache &cache)
 	bool any = MAXSCENE::readObjectOffset(node, pos, rot, scale);
 	Matrix3M nodeTM = MAXSCENE::getNodeTM(node, cache);
 	if (!any) return nodeTM;
-	Matrix3M offsetTM = composePRS(pos, rot, scale);
-	return offsetTM * nodeTM;
+	return objectMatrix(nodeTM, pos, rot, scale);
 }
 
 static bool isNodeFrozen(CNodeImpl *node)

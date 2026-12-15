@@ -2104,7 +2104,7 @@ static Matrix3M objectTMAt0(CNodeImpl *n, SNodeTMCache &cache)
 	QuatM orot;
 	ScaleValueM oscale;
 	readObjectOffset(n, opos, orot, oscale);
-	return composePRS(opos, orot, oscale) * getNodeTM(n, cache);
+	return objectMatrix(getNodeTM(n, cache), opos, orot, oscale);
 }
 
 // ---------------------------------------------------------------------------------------------

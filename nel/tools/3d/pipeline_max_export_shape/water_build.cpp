@@ -343,8 +343,7 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 		QuatM orot;
 		ScaleValueM oscale;
 		MAXSCENE::readObjectOffset(n, opos, orot, oscale);
-		Matrix3M offsetTM = composePRS(opos, orot, oscale);
-		Matrix3M objectTM = offsetTM * nodeTM;
+		Matrix3M objectTM = objectMatrix(nodeTM, opos, orot, oscale);
 		objectToLocal = objectTM * inverseM3(nodeTM);
 		convertMatrix(toExportSpace, objectToLocal);
 	}
