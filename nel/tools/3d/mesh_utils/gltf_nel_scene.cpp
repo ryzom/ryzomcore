@@ -3344,6 +3344,42 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 	return ret;
 }
 
+namespace {
+
+// Reads the shape a file holds as the bytes of its file (nel_shape_blob), checked as a reader of the file takes it: the bytes
+// hold the shape and nothing after it. False, with why, when they do not read or a check fails.
+bool readShapeBlob(const std::vector<uint8> &blob, NLMISC::CSmartPtr<IShape> &shape, std::string &why)
+{
+	shape = NULL;
+	try
+	{
+		NLMISC::CMemStream stream(true);
+		stream.fill(&blob[0], (uint32)blob.size());
+		CShapeStream read;
+		read.serial(stream);
+		NLMISC::CSmartPtr<IShape> held = read.getShapePointer();
+		if ((uint32)stream.getPos() != (uint32)blob.size())
+		{
+			why = NLMISC::toString("%u bytes follow the shape", (uint)(blob.size() - (uint32)stream.getPos()));
+			return false;
+		}
+		shape = held;
+		return true;
+	}
+	catch (const std::bad_alloc &)
+	{
+		why = "it asks for more memory than there is";
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		// (a stream error, a class of shape not registered)
+		why = e.what();
+	}
+	return false;
+}
+
+} // namespace
+
 bool buildNelGltfShapes(const SNelGltfBuild &build, std::vector<SNelGltfShape> &shapes, std::vector<std::string> &lines, std::string &error)
 {
 	shapes.clear();
@@ -3443,19 +3479,8 @@ bool buildNelGltfShapes(const SNelGltfBuild &build, std::vector<SNelGltfShape> &
 			shape.Shape = built.Special;
 			break;
 		case SNodeShape::KindBlob:
-			try
-			{
-				// (the bytes of the file of the shape, as the export writes them)
-				NLMISC::CMemStream stream(true);
-				stream.fill(&built.Blob[0], (uint32)built.Blob.size());
-				CShapeStream read;
-				read.serial(stream);
-				shape.Shape = read.getShapePointer();
-			}
-			catch (const NLMISC::Exception &e)
-			{
-				shape.Unread = e.what();
-			}
+			// (the bytes of the file of the shape, which the export writes as they are)
+			readShapeBlob(built.Blob, shape.Shape, shape.Unread);
 			break;
 		default:
 			break;

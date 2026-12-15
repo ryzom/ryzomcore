@@ -53,6 +53,7 @@
 #include "../3d/mesh_utils/gltf_nel_scene.h"
 #include "../3d/mesh_utils/mesh_utils.h"
 #include "../3d/nel_gltf/gltf_json_patch.h"
+#include "../3d/nel_gltf/hex_blob.h"
 #include "../3d/nel_gltf/json_value.h"
 #include "../3d/nel_gltf/shape_export_bytes.h"
 #include "ut_glb_pack.h"
@@ -683,6 +684,104 @@ TEST_F(CUTMeshUtilsGlb, TheBuildInMemoryGivesTheShapeOfANodeKeptOutWhenAsked)
 			EXPECT_NE(e.Node, shape.Node) << shape.ShapeName;
 	}
 	EXPECT_LT(0u, collision);
+}
+
+// A shape a file of the converter holds as the bytes of its file (nel_shape_blob, which the converter writes for a water, a remanence or
+// a flare whose parameters do not give it back), here that of such a node of the smallest file under 3 MB with one, put in the extras of
+// the node as its bytes: the build in memory takes it when the bytes hold the shape and nothing after it, and gives the node no shape,
+// with why, when they hold more or are cut; the export writes the bytes as they are in each case
+TEST_F(CUTMeshUtilsGlb, TheBuildInMemoryTakesAShapeHeldAsItsBytesWhenTheyHoldItAlone)
+{
+	const std::vector<std::pair<size_t, std::string>> samples = converterSamples();
+	if (samples.empty())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR is not set (the glTF files of the .max converter)";
+	std::string chosen, text;
+	for (const std::pair<size_t, std::string> &s : samples)
+	{
+		if (s.first > 3000000)
+			break;
+		if (NLUTGLB::readFileBytes(s.second, text)
+		    && (text.find("\"nel_shape_class\":\"water\"") != std::string::npos || text.find("\"nel_shape_class\":\"remanence\"") != std::string::npos
+		        || text.find("\"nel_shape_class\":\"flare\"") != std::string::npos))
+		{
+			chosen = s.second;
+			break;
+		}
+	}
+	if (chosen.empty())
+		GTEST_SKIP() << "no file of the sample under 3 MB has a water, a remanence or a flare";
+	SNelGltfBuild build;
+	build.Path = chosen;
+	std::vector<SNelGltfShape> shapes;
+	std::vector<std::string> lines;
+	std::string error;
+	ASSERT_TRUE(buildNelGltfShapes(build, shapes, lines, error)) << error;
+	// the bytes of the file of the first such shape, as the export writes it
+	uint node = 0;
+	std::string shapeName;
+	std::vector<uint8> bytes;
+	for (const SNelGltfShape &shape : shapes)
+	{
+		if (!bytes.empty() || !shape.Shape || dynamic_cast<NL3D::CMeshBase *>(shape.Shape.getPtr()))
+			continue;
+		node = shape.Node;
+		shapeName = shape.ShapeName;
+		ASSERT_TRUE(NLGLTF::shapeToExportFileBytes(shape.Shape, bytes, &error)) << error;
+	}
+	ASSERT_FALSE(bytes.empty()) << "no water, remanence or flare is built";
+	std::vector<uint8> followed(bytes), cut(bytes.begin(), bytes.begin() + bytes.size() / 2);
+	followed.insert(followed.end(), 4, 0);
+	const struct
+	{
+		const char *Name;
+		const std::vector<uint8> *Bytes;
+		/// why the node has no shape, nullptr where it has one, empty for any reason
+		const char *Why;
+	} cases[] = { { "whole", &bytes, nullptr }, { "followed", &followed, "4 bytes follow the shape" }, { "cut", &cut, "" } };
+	for (const auto &c : cases)
+	{
+		SCOPED_TRACE(c.Name);
+		// the file with the bytes of the case in the extras of the node
+		NLGLTF::CGltfExtrasPatch patch;
+		ASSERT_TRUE(patch.init(text, error)) << error;
+		NLGLTF::CJsonValue blob;
+		blob.setString(NLGLTF::bytesToHex(*c.Bytes));
+		const std::vector<std::pair<std::string, const NLGLTF::CJsonValue *>> members(1, std::make_pair(std::string("nel_shape_blob"), &blob));
+		ASSERT_TRUE(patch.setNodeExtrasMembers(node, members, error)) << error;
+		std::string patched = text;
+		ASSERT_TRUE(patch.apply(patched, error)) << error;
+		build.Bytes = &patched;
+		ASSERT_TRUE(buildNelGltfShapes(build, shapes, lines, error)) << error;
+		const SNelGltfShape *built = nullptr;
+		for (const SNelGltfShape &shape : shapes)
+			if (shape.Node == node)
+				built = &shape;
+		ASSERT_TRUE(built) << "the node gives no shape of the build in memory";
+		if (!c.Why)
+		{
+			ASSERT_TRUE(built->Shape) << built->Unread;
+			std::vector<uint8> again;
+			ASSERT_TRUE(NLGLTF::shapeToExportFileBytes(built->Shape, again, &error)) << error;
+			EXPECT_TRUE(again == bytes) << "the shape read is not the one of the bytes";
+		}
+		else
+		{
+			EXPECT_FALSE(built->Shape) << "a shape is taken from bytes that do not hold it alone";
+			EXPECT_FALSE(built->Unread.empty());
+			if (*c.Why)
+				EXPECT_EQ(std::string(c.Why), built->Unread);
+		}
+		// the export writes the bytes as they are
+		const std::string rel = std::string("blob_") + c.Name + "/";
+		const std::string folder = m_Scratch.mkdir(rel);
+		copyConverterFile(chosen, folder);
+		const std::string copy = m_Scratch.write(rel + NLMISC::CFile::getFilename(chosen), patched);
+		std::string err;
+		EXPECT_EQ(EXIT_SUCCESS, exportCaptured(exportSettings(copy, folder + "out/"), err)) << err;
+		std::string written;
+		ASSERT_TRUE(NLUTGLB::readFileBytes(folder + "out/shape/" + shapeName + ".shape", written)) << err;
+		EXPECT_TRUE(written == std::string(c.Bytes->begin(), c.Bytes->end())) << "the export does not write the bytes as they are";
+	}
 }
 
 TEST_F(CUTMeshUtilsGlb, TheExactRouteReadsEveryLayoutOfTheBuffers)

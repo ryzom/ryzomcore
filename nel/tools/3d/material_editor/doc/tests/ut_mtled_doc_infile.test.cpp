@@ -57,6 +57,7 @@
 #include "../../../nel_gltf/gltf_json_patch.h"
 #include "../../../nel_gltf/gltf_material.h"
 #include "../../../nel_gltf/gltf_node_props.h"
+#include "../../../nel_gltf/hex_blob.h"
 #include "../../../nel_gltf/json_value.h"
 #include "../../../nel_material/material_logic.h"
 
@@ -1151,6 +1152,94 @@ TEST_F(CUTMtledDocInFile, ALightmapSceneWithBytesAfterIt)
 	std::string error;
 	EXPECT_FALSE(source->collect(scene, error, nullptr, std::function<void(float)>()));
 	EXPECT_NE(std::string::npos, error.find("does not read")) << error;
+}
+
+/// A shape a glTF of the .max converter holds as the bytes of its file (nel_shape_blob, which the converter writes for a water, a
+/// remanence or a flare whose parameters do not give it back), here that of such a node of the smallest file with one, put in the
+/// extras of the node: the view shows it when the bytes hold the shape alone; followed by more bytes, the load says that the shape
+/// does not load, naming the node, the file and why, and the view shows none of it.
+TEST_F(CUTMtledDocInFile, AShapeHeldAsItsBytesWithBytesAfterIt)
+{
+	const std::vector<std::string> samples = converterSamples(3000000);
+	if (samples.empty())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR is not set (the glTF files of the .max converter)";
+	std::string sample;
+	for (size_t f = 0; f < samples.size() && sample.empty(); ++f)
+	{
+		const std::string text = fileText(samples[f]);
+		if (text.find("\"nel_shape_class\":\"water\"") != std::string::npos || text.find("\"nel_shape_class\":\"remanence\"") != std::string::npos
+		    || text.find("\"nel_shape_class\":\"flare\"") != std::string::npos)
+			sample = samples[f];
+	}
+	if (sample.empty())
+		GTEST_SKIP() << "no glTF of the sample up to 3 MB has a water, a remanence or a flare";
+	SCOPED_TRACE(sample);
+	const std::string model = copyConverterFile(sample, m_Project.graphics() + "/converted/blob");
+	const std::string text = fileText(model);
+	// the node of the first such shape, and the bytes of the shape the build gives
+	SNelGltfBuild build;
+	build.Path = model;
+	std::vector<SNelGltfShape> shapes;
+	std::vector<std::string> lines;
+	std::string error;
+	ASSERT_TRUE(buildNelGltfShapes(build, shapes, lines, error)) << error;
+	uint node = 0;
+	std::string bytes;
+	for (const SNelGltfShape &shape : shapes)
+	{
+		if (bytes.empty() && shape.Shape && !dynamic_cast<NL3D::CMeshBase *>(shape.Shape.getPtr()))
+		{
+			node = shape.Node;
+			bytes = shapeMemoryBytes(shape.Shape.getPtr());
+		}
+	}
+	ASSERT_FALSE(bytes.empty()) << "no water, remanence or flare is built";
+	const std::string followed = bytes + std::string(4, '\0');
+	const std::string *const blobs[] = { &bytes, &followed };
+	for (const std::string *blob : blobs)
+	{
+		const bool whole = blob == &bytes;
+		SCOPED_TRACE(whole ? "whole" : "followed");
+		NLGLTF::CGltfExtrasPatch patch;
+		ASSERT_TRUE(patch.init(text, error)) << error;
+		NLGLTF::CJsonValue value;
+		value.setString(NLGLTF::bytesToHex(std::vector<uint8>(blob->begin(), blob->end())));
+		const std::vector<std::pair<std::string, const NLGLTF::CJsonValue *>> members(1, std::make_pair(std::string("nel_shape_blob"), &value));
+		ASSERT_TRUE(patch.setNodeExtrasMembers(node, members, error)) << error;
+		std::string patched = text;
+		ASSERT_TRUE(patch.apply(patched, error)) << error;
+		{
+			FILE *f = NLMISC::nlfopen(model, "wb");
+			ASSERT_TRUE(f);
+			fwrite(patched.data(), 1, patched.size(), f);
+			fclose(f);
+		}
+		CSession session;
+		ASSERT_TRUE(m_Project.initSession(session));
+		CDocument *doc = session.open(QString::fromStdString(model), OpenBlocking);
+		ASSERT_TRUE(doc && doc->isLoaded()) << doc->lastMessage().toStdString();
+		std::string said;
+		for (const SProblem &problem : doc->messages())
+			if (problem.Text.contains("(nel_shape_blob) does not load"))
+				said += toUtf8(problem.Text) + " " + toUtf8(problem.Remedy) + "\n";
+		uint unbuilt = 0;
+		for (const SDocShape &d : doc->shapes())
+			unbuilt += !d.Shape && d.SkipReason == "4 bytes follow the shape" ? 1 : 0;
+		if (whole)
+		{
+			EXPECT_TRUE(said.empty()) << said;
+			EXPECT_EQ(0u, unbuilt);
+		}
+		else
+		{
+			const std::string expected = "' that '" + NLMISC::CFile::getFilename(model)
+			    + "' holds as the bytes of its file (nel_shape_blob) does not load (4 bytes follow the shape): the view shows none of it. Save the .max file as "
+			      "glTF again.";
+			EXPECT_NE(std::string::npos, said.find(expected)) << said;
+			EXPECT_EQ(1u, unbuilt);
+		}
+		session.close(doc);
+	}
 }
 
 #endif // NL_MTLED_WITH_ASSIMP

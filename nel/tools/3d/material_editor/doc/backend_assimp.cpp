@@ -1637,6 +1637,12 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 		{
 			SDocShape d;
 			takeConverterShape(c, nullptr, d);
+			// a shape the file holds as the bytes of its file that does not load (buildNelGltfShapes), which the export writes as they are
+			if (!c.Shape)
+				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+				    QString("The shape of '%1' that '%2' holds as the bytes of its file (nel_shape_blob) does not load (%3): the view shows none of it.")
+				        .arg(d.Name, fileNameOf(m_Path), fromUtf8(c.Unread)),
+				    "Save the .max file as glTF again."));
 			result.Shapes.push_back(d);
 			m_ConverterShapeNodes.push_back((sint)c.Node);
 		}

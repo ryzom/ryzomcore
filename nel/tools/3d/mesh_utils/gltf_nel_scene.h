@@ -168,8 +168,8 @@ struct SNelGltfShape
 	/// The switch of the node that keeps it out of the export (NLSCENEPROPS::TNodeShapeSwitch); NodeGivesShape for a shape the
 	/// export writes.
 	NLSCENEPROPS::TNodeShapeSwitch Switch;
-	/// A shape the file holds as its bytes that the build in memory cannot read back (Shape is NULL then): why. The export
-	/// writes the bytes as they are.
+	/// A shape the file holds as its bytes that the build in memory cannot read back, or whose bytes hold more than the shape
+	/// (Shape is NULL then): why. The export writes the bytes as they are.
 	std::string Unread;
 
 	SNelGltfShape()
