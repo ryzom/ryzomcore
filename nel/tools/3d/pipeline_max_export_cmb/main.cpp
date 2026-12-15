@@ -488,8 +488,8 @@ bool extractObjectMesh(INode &node, CSceneClass *rawObj, std::vector<NLMISC::CVe
 	{
 		// Parametric primitive path: locate the ref-0 old-style ParamBlock (superclass 0x8),
 		// drive PRIMMESH::buildParametricMesh for ground-truth-exact topology (see design doc
-		// §10g's primitive dataset round). All-edges-visible + matID 0 — matches the default
-		// smGroup=1 primitive convention shape's extractParametricPrimitive uses. Base collision
+		// §10g's primitive dataset round). MatID 0, the edges the primitive shows visible (the
+		// cylinder hides the spokes of its caps and the diagonals of its side quads). Base collision
 		// nodes are frequently plain Boxes with an Edit Mesh modifier stack on top (§10g), so
 		// the modifier evaluation pass below still gets to run.
 		CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(obj);
@@ -522,7 +522,9 @@ bool extractObjectMesh(INode &node, CSceneClass *rawObj, std::vector<NLMISC::CVe
 			faces[i].V[1] = ptris[i].V[1];
 			faces[i].V[2] = ptris[i].V[2];
 			faces[i].MatId = 0;
-			faces[i].Vis0 = faces[i].Vis1 = faces[i].Vis2 = true;
+			faces[i].Vis0 = (ptris[i].HiddenEdges & 2) == 0; // EDGE_B
+			faces[i].Vis1 = (ptris[i].HiddenEdges & 4) == 0; // EDGE_C
+			faces[i].Vis2 = (ptris[i].HiddenEdges & 1) == 0; // EDGE_A
 		}
 	}
 	else

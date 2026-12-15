@@ -538,3 +538,74 @@ TEST(CUTMaxCollisionMesh, TheVerticesOfACylinderAreThePrograms)
 	}
 }
 #endif
+
+#ifdef PMB_CMB_EXPORTER
+namespace {
+
+// The collision mesh tr_villagea of the brick landscape/ligo/lacustre/max/zonematerial-converted-village_a.max as the
+// reference holds it: its faces 3414 to 3431, the faces of the bottom cap of the cylinder col_externe (18 sides) that
+// its Edit Mesh keeps (one of them with an edge it hides itself)
+// clang-format off
+const SModuleFace s_VillageAFaces[] = {
+	{ { 2976, 2963, 2964 }, { 1, 0, 0 }, -1, 665 },
+	{ { 2976, 3094, 2965 }, { 1, 0, 0 }, -1, 665 },
+	{ { 2976, 3093, 2966 }, { 1, 0, 0 }, -1, 665 },
+	{ { 2976, 2966, 1565 }, { 0, 0, 0 }, -1, 665 },
+	{ { 2976, 3089, 2967 }, { 1, 0, 0 }, -1, 665 },
+	{ { 2976, 3090, 2968 }, { 1, 0, 0 }, -1, 665 },
+	{ { 2976, 2968, 2969 }, { 1, 0, 0 }, -1, 665 },
+	{ { 2976, 2969, 2970 }, { 1, 0, 0 }, -1, 665 },
+	{ { 2976, 2970, 2971 }, { 1, 0, 0 }, -1, 665 },
+	{ { 2976, 2971, 2291 }, { 1, 0, 0 }, -1, 665 },
+	{ { 2976, 3091, 2972 }, { 1, 0, 0 }, -1, 665 },
+	{ { 2976, 3092, 2296 }, { 1, 0, 0 }, -1, 665 },
+	{ { 2976, 2296, 2973 }, { 1, 0, 0 }, -1, 665 },
+	{ { 2976, 2973, 2974 }, { 1, 0, 0 }, -1, 665 },
+	{ { 2976, 2974, 2304 }, { 1, 0, 0 }, -1, 665 },
+	{ { 2976, 2304, 2975 }, { 1, 0, 0 }, -1, 665 },
+	{ { 2976, 2975, 2234 }, { 1, 0, 0 }, -1, 665 },
+	{ { 2976, 2234, 2963 }, { 1, 0, 0 }, -1, 665 },
+};
+// clang-format on
+
+} // namespace
+
+// A cylinder hides the spokes of its caps: the faces of the bottom cap an Edit Mesh keeps show the edge on the ring
+// only, as in the reference
+TEST(CUTMaxCollisionMesh, ACylinderHidesTheSpokesOfItsCaps)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	NLUTPIPELINE::CScratchDir scratch("max_collision_mesh_village_a");
+	std::string output;
+	ASSERT_TRUE(exportBrick(scratch, "landscape/ligo/lacustre/max/zonematerial-converted-village_a.max", output)) << output;
+	NLMISC::CIFile f;
+	ASSERT_TRUE(f.open(scratch.dir() + "tr_villagea.cmb")) << output;
+	std::vector<NLMISC::CVector> vertices;
+	f.serialCont(vertices);
+	uint32 faceCount = 0;
+	f.serial(faceCount);
+	ASSERT_EQ(3685u, faceCount);
+	const uint32 first = 3414;
+	const uint32 count = (uint32)(sizeof(s_VillageAFaces) / sizeof(s_VillageAFaces[0]));
+	for (uint32 i = 0; i < first + count; ++i)
+	{
+		uint32 v[3];
+		bool visibility[3];
+		sint32 surface, material;
+		f.serial(v[0], v[1], v[2]);
+		f.serial(visibility[0], visibility[1], visibility[2]);
+		f.serial(surface, material);
+		if (i < first)
+			continue;
+		const SModuleFace &r = s_VillageAFaces[i - first];
+		for (uint k = 0; k < 3; ++k)
+		{
+			EXPECT_EQ(r.V[k], v[k]) << "face " << i << ", corner " << k;
+			EXPECT_EQ(r.Visibility[k], visibility[k]) << "face " << i << ", edge " << k;
+		}
+		EXPECT_EQ(r.Surface, surface) << "face " << i;
+		EXPECT_EQ(r.Material, material) << "face " << i;
+	}
+}
+#endif

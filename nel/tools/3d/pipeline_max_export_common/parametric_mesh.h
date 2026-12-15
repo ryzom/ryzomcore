@@ -53,12 +53,15 @@ namespace PRIMMESH {
 /// smoothing-group bitmask.
 ///
 /// Old callers that read only `V[]` (cmb's collision face builder, which fills its own MatId=0 and
-/// full edge visibility per its own conventions) keep working — the new fields are additive.
+/// takes the edge visibility from HiddenEdges) keep working — the new fields are additive.
 struct SPrimTri
 {
 	uint32 V[3];
 	uint32 MatId;   ///< 0-based; MAXScript convention = MatId + 1
 	uint32 SmGroup; ///< smoothing-group bitmask, one bit per group
+	/// The hidden edges (1: V0-V1, 2: V1-V2, 4: V2-V0): the cylinder hides the diagonals of its side quads and the
+	/// spokes of its caps; 0 (every edge visible) for the other primitives
+	uint32 HiddenEdges;
 };
 
 /// Well-known parametric-primitive class ids.

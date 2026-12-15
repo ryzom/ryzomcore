@@ -283,6 +283,9 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 		//   top cap:    matId 0, sg 0x01 (mid=1)
 		uint32 curMat = 0;
 		uint32 curSg = 0;
+		// The hidden edges: the spokes of the caps, as the reference collision meshes of the lacustre villages have them
+		// on the bottom caps, and the diagonals of the side quads (1: V0-V1, 4: V2-V0)
+		uint32 curHidden = 0;
 		// Max "Generate Mapping Coords" for Cylinder unwraps the whole cylinder onto a strip:
 		//   u = fract(0.75 + k/N) — offset places the seam at k = N/4 (Y+ direction), the
 		//     conventional Max cylinder UV origin. Corpus-validated against primuv_cyl (sides=8):
@@ -298,8 +301,9 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 		#define CYL_U_BASE(k) (0.75f + (float)((k) % sides) / (float)sides)
 		#define CYL_V_SIDE(v) ((float)(v) / (float)hs)
 		float cylTriUV[3] = { 0.f, 0.f, 0.f };
+		// clang-format off
 		#define CYL_TRI(a, b, c) do { \
-			SPrimTri _t = { { (uint32)(a), (uint32)(b), (uint32)(c) }, curMat, curSg }; \
+			SPrimTri _t = { { (uint32)(a), (uint32)(b), (uint32)(c) }, curMat, curSg, curHidden }; \
 			tris.push_back(_t); \
 			if (uvVerts) { \
 				uvVerts->push_back(NLMISC::CVector(cylTriUV[0], 0.f, 0.f)); \
@@ -309,7 +313,7 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 		} while (0)
 		// Fill (u, v) into the two-buffer output. If uvVerts is null, the tri push doesn't read.
 		#define CYL_TRI_UV(a, b, c, ua, va, ub, vb, uc, vc) do { \
-			SPrimTri _t = { { (uint32)(a), (uint32)(b), (uint32)(c) }, curMat, curSg }; \
+			SPrimTri _t = { { (uint32)(a), (uint32)(b), (uint32)(c) }, curMat, curSg, curHidden }; \
 			tris.push_back(_t); \
 			if (uvVerts) { \
 				float _uA = (ua), _uB = (ub), _uC = (uc); \
@@ -323,8 +327,10 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 				uvVerts->push_back(NLMISC::CVector(_uC, (vc), 0.f)); \
 			} \
 		} while (0)
+		// clang-format on
 		(void)cylTriUV; // silence unused
 		curMat = 1; curSg = 0x01;
+		curHidden = 1 | 4;
 		for (sint k = 0; k < sides; ++k)
 		{
 			// Bottom cap fan tri (center, ring[k+1], ring[k]) — v=0 for cap corners.
@@ -337,16 +343,19 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 		for (sint v = 0; v < hs; ++v)
 			for (sint k = 0; k < sides; ++k)
 			{
+				curHidden = 1;
 				CYL_TRI_UV(CYL_RING(v, k), CYL_RING(v + 1, k + 1), CYL_RING(v + 1, k),
 				           CYL_U_BASE(k), CYL_V_SIDE(v),
 				           CYL_U_BASE(k + 1), CYL_V_SIDE(v + 1),
 				           CYL_U_BASE(k), CYL_V_SIDE(v + 1));
+				curHidden = 4;
 				CYL_TRI_UV(CYL_RING(v, k), CYL_RING(v, k + 1), CYL_RING(v + 1, k + 1),
 				           CYL_U_BASE(k), CYL_V_SIDE(v),
 				           CYL_U_BASE(k + 1), CYL_V_SIDE(v),
 				           CYL_U_BASE(k + 1), CYL_V_SIDE(v + 1));
 			}
 		curMat = 0; curSg = 0x01;
+		curHidden = 1 | 4;
 		for (sint k = 0; k < sides; ++k)
 		{
 			// Top cap fan tri (topCenter, ring[k], ring[k+1]) — v=1 for cap corners.
