@@ -542,6 +542,41 @@ TEST(CUTMaxShapeBuild, DatabaseRootIsReset)
 	EXPECT_TRUE(DBPATH::defaultRoot().empty());
 }
 
+// A database root or an alias root given with a trailing slash (or with backslashes, on Windows) gives each file the spelling
+// it has under the root given without: a second spelling, with "//", would be a second entry in the caches keyed by path
+TEST(CUTMaxShapeBuild, ARootWithATrailingSlashGivesEachFileOneSpelling)
+{
+	CScratchDir scratch("max_shape_build_dbroot_slash");
+	scratch.write("db/stuff/in_db.max", "x");
+	scratch.write("aliased/in_alias.max", "x");
+	const std::string db = scratch.dir() + "db";
+	const std::string aliased = scratch.dir() + "aliased";
+	std::vector<std::pair<std::string, std::string> > roots;
+	roots.push_back(std::make_pair(db, aliased));
+	roots.push_back(std::make_pair(db + "/", aliased + "/"));
+	roots.push_back(std::make_pair(db + "//", aliased + "//"));
+#ifdef NL_OS_WINDOWS
+	std::string dbBack = db + "\\";
+	std::string aliasedBack = aliased + "\\";
+	std::replace(dbBack.begin(), dbBack.end(), '/', '\\');
+	std::replace(aliasedBack.begin(), aliasedBack.end(), '/', '\\');
+	roots.push_back(std::make_pair(dbBack, aliasedBack));
+#endif
+	for (size_t i = 0; i < roots.size(); ++i)
+	{
+		SCOPED_TRACE(roots[i].first);
+		MAXSHAPE::setDatabaseRoot(roots[i].first);
+		DBPATH::addAlias("Q:\\somewhere\\", roots[i].second);
+		EXPECT_EQ(db, DBPATH::defaultRoot());
+		std::string out;
+		EXPECT_TRUE(DBPATH::resolve("R:\\graphics\\stuff\\in_db.max", out));
+		EXPECT_EQ(db + "/stuff/in_db.max", out);
+		EXPECT_TRUE(DBPATH::resolve("Q:\\somewhere\\in_alias.max", out));
+		EXPECT_EQ(aliased + "/in_alias.max", out);
+	}
+	MAXSHAPE::setDatabaseRoot("");
+}
+
 TEST(CUTMaxShapeBuild, BuildsANodeSubsetAgainAndRefusesATruncatedFile)
 {
 	// One scene built whole and then without its first node; the file truncated on disk does not

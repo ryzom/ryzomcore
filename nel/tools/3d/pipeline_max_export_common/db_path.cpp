@@ -62,6 +62,16 @@ std::string rstripSlash(const std::string &path)
 	return s;
 }
 
+// A root as resolve joins the paths under it: forward slashes and no trailing slash (the root of a disk, "/", is kept). A root
+// given as "C:\db\" or "C:/db/" gives each file the spelling it has under "C:/db", not a second one with "//", which would be a
+// second entry in the caches keyed by path.
+std::string normalizeRoot(const std::string &root)
+{
+	std::string s = normalizeSlashes(root);
+	while (s.size() > 1 && s[s.size() - 1] == '/') s.resize(s.size() - 1);
+	return s;
+}
+
 // Case-insensitive resolution under root: directory components lowercased (the checkout is
 // lowercase on disk except possibly some filenames), filename lowercase first then verbatim.
 bool resolvePathCI(const std::string &root, const std::string &relative, std::string &out)
@@ -70,7 +80,7 @@ bool resolvePathCI(const std::string &root, const std::string &relative, std::st
 	NLMISC::splitString(relative, "/", parts);
 	while (!parts.empty() && parts[0].empty()) parts.erase(parts.begin());
 	if (parts.empty()) return false;
-	std::string dir = root;
+	std::string dir = rstripSlash(root); // (the root of a disk, "/", joins as "")
 	for (uint i = 0; i + 1 < parts.size(); ++i)
 	{
 		if (parts[i].empty()) continue;
@@ -96,7 +106,7 @@ bool resolvePathCI(const std::string &root, const std::string &relative, std::st
 
 void setDefaultRoot(const std::string &root)
 {
-	g_defaultRoot = root;
+	g_defaultRoot = normalizeRoot(root);
 }
 
 const std::string &defaultRoot()
@@ -108,7 +118,7 @@ void addAlias(const std::string &windowsPrefix, const std::string &replacementRo
 {
 	SAlias a;
 	a.Prefix = NLMISC::toLowerAscii(rstripSlash(normalizeSlashes(windowsPrefix)));
-	a.Root = replacementRoot;
+	a.Root = normalizeRoot(replacementRoot);
 	g_aliases.push_back(a);
 }
 
