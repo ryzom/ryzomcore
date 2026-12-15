@@ -128,12 +128,15 @@ Matrix3M quatToMatrix3(const QuatM &q)
 {
 	// The rotation matrix the modelling program makes of a quaternion, to the bit: its quaternions follow the inverse
 	// convention relative to the standard column-vector R(q) (the row matrix is the transpose of the usual form), and
-	// the quaternion's length is divided out: s = 2 / n with n = (xx + yy) + (zz + ww), every operation in single
-	// precision in this order. A stored quaternion is not always of unit length (an object offset of 1.00044 squared):
-	// without the division its matrix scales by n. A quaternion of length zero gives the identity.
+	// the quaternion's length is divided out: s = 2 / n with n = ((yy + zz) + ww) + xx, every operation in single
+	// precision in this order. The probe P_quat_matrix printed the matrices of 413 quaternions (unit, a few float steps
+	// off unit, far from unit with squares that overflow or underflow single precision, with denormal components):
+	// this order gives all of them, the next best 377. A stored quaternion is not always of unit length (an object
+	// offset of 1.00044 squared): without the division its matrix scales by n. A quaternion of length zero gives the
+	// identity, and one whose square overflows (n infinite) as well.
 	Matrix3M r = Matrix3M::identity();
 	const float x = q.x, y = q.y, z = q.z, w = q.w;
-	const float n = (x * x + y * y) + (z * z + w * w);
+	const float n = ((y * y + z * z) + w * w) + x * x;
 	const float s = n > 0.0f ? 2.0f / n : 0.0f;
 	const float xs = x * s, ys = y * s, zs = z * s;
 	const float wx = w * xs, wy = w * ys, wz = w * zs;
@@ -223,13 +226,21 @@ static void scaleRows(Matrix3M &m, const Point3M &s)
 			m.m[i][j] = m.m[i][j] * f[i];
 }
 
-// The inverse of a quaternion as the modelling program makes it: the conjugate divided by the length squared, the length
-// squared and the quotients in double precision, each component rounded once (the matrix of this quaternion is the
-// program's on 22 of the 23 axis systems it printed; the 23rd, see composeWithTurnedScaleAxis)
-static QuatM inverseQuat(const QuatM &q)
+QuatM inverseQuat(const QuatM &q)
 {
+	// The inverse of a quaternion as the modelling program makes it: the conjugate divided by the length squared, the
+	// length squared and the quotients in double precision, each component rounded once; a quaternion of length zero
+	// gives its conjugate. The four components of the 413 inverses the probe P_quat_matrix printed, to the bit.
 	const double n = (double)q.w * q.w + (double)q.x * q.x + (double)q.y * q.y + (double)q.z * q.z;
 	QuatM r;
+	if (n == 0.0)
+	{
+		r.x = -q.x;
+		r.y = -q.y;
+		r.z = -q.z;
+		r.w = q.w;
+		return r;
+	}
 	r.x = (float)(-q.x / n);
 	r.y = (float)(-q.y / n);
 	r.z = (float)(-q.z / n);
@@ -244,16 +255,10 @@ Matrix3M composeWithTurnedScaleAxis(const Matrix3M &m, const ScaleValueM &scale)
 	// matrix of the inverse quaternion (not the inverse of the matrix, not the conjugate's matrix), every product in
 	// single precision. The probe P_scale_axis2 made the candidates with the program's own operations: this one, and
 	// the same as preRotate, preScale and preRotate by the inverse, are its node matrix on all 23 nodes made for the
-	// purpose; with the program's own axis matrices and inverse quaternion matrices it is bit for bit on all of them.
-	//
-	// NOT DETERMINED: the arithmetic of the two quaternion matrices for some axis systems. With the quaternion matrix of
-	// quatToMatrix3 (the length squared summed (xx + yy) + (zz + ww)) and the inverse of inverseQuat, the composition is
-	// the program's on 29 of the 31 printed nodes with a turned axis system and on 5 of the 6 Look At nodes under turned
-	// fathers (their scale has a turned axis system). Off: A_axis_111_50 and A_child_of_axis (up to 5 entries a float
-	// step off), and E_tcb_general_under. The program's matrix of the axis quaternion matches the length summed from w
-	// first ((ww + xx) + yy) + zz on all 23 printed axis systems, against 22 for this order, but that order loses one of
-	// the Look At nodes; and the matrix of the inverse quaternion of A_child_of_axis is matched by neither order with any
-	// inverse within a float step of this one.
+	// purpose; with the program's own axis matrices and inverse quaternion matrices it is bit for bit on all of them. The
+	// two quaternion matrices are those of quatToMatrix3 and inverseQuat (both determined by the probe P_quat_matrix):
+	// the composition is then the program's on the 31 printed nodes with a turned axis system and on the 6 Look At nodes
+	// under turned fathers (their scale has a turned axis system).
 	const QuatM back = inverseQuat(scale.q);
 	Matrix3M t = quatToMatrix3(scale.q) * m;
 	scaleRows(t, scale.s);

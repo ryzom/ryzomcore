@@ -75,6 +75,9 @@ Matrix3M inverseM3(const Matrix3M &m);
 // withoutScale: the matrix has the mark (see MAXSCENE::nodeTMWithoutScale).
 Matrix3M inverseM3(const Matrix3M &m, bool withoutScale);
 Matrix3M quatToMatrix3(const QuatM &q); // Max Quat::MakeMatrix (rotation rows, zero translation)
+// The inverse of a quaternion as the modelling program makes it (the conjugate divided by the length squared in double
+// precision; a quaternion of length zero gives its conjugate)
+QuatM inverseQuat(const QuatM &q);
 // Post-multiply by a rotation about X, Y or Z (0, 1, 2), row vectors (v' = v * M): the rotate-about-axis
 // step of the gizmo deformers and the Euler rotation controller.
 Matrix3M rotateAxisM3(const Matrix3M &m, int axis, double angle);
@@ -121,7 +124,7 @@ bool scaleAxisApplied(const ScaleValueM &scale);
 Matrix3M applyScale(const Matrix3M &m, const ScaleValueM &scale);
 
 // A scale whose axis system is turned applied to a matrix: turned by the axis system's quaternion matrix, the rows
-// scaled, turned back by the matrix of the inverse quaternion (see max_math.cpp for what is not determined)
+// scaled, turned back by the matrix of the inverse quaternion (inverseQuat)
 Matrix3M composeWithTurnedScaleAxis(const Matrix3M &m, const ScaleValueM &scale);
 
 // Max Point3 * Matrix3 (row-vector convention).
