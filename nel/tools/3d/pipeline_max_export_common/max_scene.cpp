@@ -38,6 +38,7 @@
 #include "../pipeline_max/builtin/reference_maker.h"
 #include "../pipeline_max/builtin/control_keyframer.h"
 #include "../pipeline_max/builtin/control_transform.h"
+#include "../pipeline_max/builtin/derived_object.h"
 #include "../pipeline_max/builtin/nel_objects.h"
 
 #include "export_ids.h"
@@ -1432,6 +1433,44 @@ bool pacsPrimitive(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache, SPa
 
 	primitive.Stop = SPacsPrimitive::StopNone;
 	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The patches of a ligo brick
+
+bool isLigoDebugMarker(PIPELINE::MAX::BUILTIN::INode &node)
+{
+	CNodeImpl *impl = dynamic_cast<CNodeImpl *>(&node);
+	if (!impl)
+		return false;
+	const std::string name = ucstring(impl->userName()).toUtf8();
+	return name.compare(0, 9, "[NELLIGO]") == 0;
+}
+
+bool stackGivesMesh(PIPELINE::MAX::BUILTIN::INode &node)
+{
+	CSceneClass *object = dynamic_cast<CSceneClass *>(node.getReference(1));
+	std::set<CSceneClass *> seen;
+	while (object && seen.insert(object).second)
+	{
+		CDerivedObject *derived = dynamic_cast<CDerivedObject *>(object);
+		if (!derived)
+			break;
+		for (uint i = 0; i < derived->modifierCount(); ++i)
+		{
+			CSceneClass *modifier = derived->modifier(i);
+			if (modifier && modifier->classDesc()->classId() == NLMISC::CClassId(0x00000050, 0x00000000))
+				return true;
+		}
+		object = derived->baseObject();
+	}
+	return false;
+}
+
+bool ligoSelectsPatch(PIPELINE::MAX::BUILTIN::INode &node)
+{
+	CNodeImpl *impl = dynamic_cast<CNodeImpl *>(&node);
+	return impl && !isLigoDebugMarker(node) && !impl->isFrozen() && !stackGivesMesh(node);
 }
 
 } /* namespace MAXSCENE */

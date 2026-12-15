@@ -556,6 +556,28 @@ void pacsPrimitiveNodes(PIPELINE::MAX::CSceneClassContainer *container, std::vec
 bool pacsPrimitive(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache, SPacsPrimitive &primitive, std::string &err);
 
 // ---------------------------------------------------------------------------------------------
+// The patches of a ligo brick, as the ligo export script selects them (selectAllPatch, after it deletes its debug
+// markers): the zone export builds its bricks from them, and the instance group export checks that a transition brick
+// places each of them on the transition scheme. Both ask ligoSelectsPatch, so that the two take the same nodes.
+
+// The node is a debug marker of the ligo export, which the script deletes before it selects: its name starts with
+// "[NELLIGO]".
+bool isLigoDebugMarker(PIPELINE::MAX::BUILTIN::INode &node);
+
+// A modifier of the node's stack gives a mesh: an Edit Mesh (class (0x50, 0)), which gives a mesh whatever its input.
+// The script selects by the class of what the stack gives (classof node == RklPatch), so a patch under an Edit Mesh is
+// not selected: the reference export builds the zone of zonematerial-converted-202_dy.max from its patch 202_DY, not
+// from the copy 202_DY01 under an Edit Mesh. Of the other modifiers above a patch object in the graphics folder, NeL Edit
+// Patch, NeL Patch Painter, Noise and Spherify give a patch (the reference export holds the zones of the bricks whose
+// one patch is under a Noise or a Spherify); UVW Map occurs only on a stack that has an Edit Mesh, and no other class
+// occurs. Another class is taken as giving a patch until a file shows otherwise.
+bool stackGivesMesh(PIPELINE::MAX::BUILTIN::INode &node);
+
+// The script selects the node, whose object is a NeL patch object, as a patch of its brick: it is no debug marker, it is
+// not frozen (CNodeImpl::isFrozen), and its stack gives a patch (stackGivesMesh is false).
+bool ligoSelectsPatch(PIPELINE::MAX::BUILTIN::INode &node);
+
+// ---------------------------------------------------------------------------------------------
 // The instances of an instance group, as the instance group export takes them (CExportNel::buildInstanceGroup and
 // getNelObjectName of the reference plugin). The object of a node is its base object through the derived objects and
 // the XRef objects (XREFRESOLVE::baseObjectOf: XREFRESOLVE::configure is called first). The plugin evaluates the object

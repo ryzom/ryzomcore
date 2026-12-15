@@ -965,9 +965,9 @@ struct SZoneNode
 	CNodeImpl *Node;
 	/// The node is frozen (CNodeImpl::isFrozen): a neighbour brick, which the ligo export never writes
 	bool Frozen;
-	/// Whether the modifiers of the node give a mesh (an Edit Mesh modifier on its stack): the class of the
-	/// node is then a mesh for the ligo export script, which selects the nodes of class RklPatch
-	bool GivesMesh;
+	/// The ligo export script selects the node as a patch of its brick (MAXSCENE::ligoSelectsPatch): not frozen, and
+	/// its modifiers give a patch, not a mesh
+	bool Selected;
 };
 
 static bool nodeIsRklPatch(CNodeImpl *node)
@@ -983,36 +983,7 @@ static bool nodeIsRklPatch(CNodeImpl *node)
 	return obj && dynamic_cast<CRklPatchObject *>(obj);
 }
 
-/// Whether a modifier of the node's stack is an Edit Mesh (class (0x50, 0)), which gives a mesh whatever its input. The
-/// ligo export script selects its patches by the class of the node (`classof i == RklPatch`), the class of what the
-/// modifiers give, so a patch under an Edit Mesh is a mesh to it and is not selected.
-static bool nodeStackGivesMesh(CNodeImpl *node)
-{
-	CSceneClass *obj = dynamic_cast<CSceneClass *>(node->getReference(1));
-	int guard = 8;
-	while (obj && guard-- > 0)
-	{
-		CDerivedObject *derived = dynamic_cast<CDerivedObject *>(obj);
-		if (!derived) break;
-		for (uint i = 0; i < derived->modifierCount(); ++i)
-		{
-			CSceneClass *mod = derived->modifier(i);
-			if (mod && mod->classDesc()->classId() == NLMISC::CClassId(0x00000050, 0x00000000))
-				return true;
-		}
-		obj = derived->baseObject();
-	}
-	return false;
-}
-
-// The ligo maxscript deletes "[NELLIGO]*" debug markers before selecting patches.
-static bool isDebugMarker(CNodeImpl *node)
-{
-	std::string name = ucstring(node->userName()).toUtf8();
-	return name.size() >= 9 && name.compare(0, 9, "[NELLIGO]") == 0;
-}
-
-// Scene-order RklPatch nodes.
+// Scene-order RklPatch nodes, but the debug markers the ligo export script deletes (MAXSCENE::isLigoDebugMarker).
 static void collectZoneNodes(CScene &scene, std::vector<SZoneNode> &out)
 {
 	CSceneClassContainer *ssc = scene.container();
@@ -1021,11 +992,11 @@ static void collectZoneNodes(CScene &scene, std::vector<SZoneNode> &out)
 		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
 		if (!node) continue;
 		if (!nodeIsRklPatch(node)) continue;
-		if (isDebugMarker(node)) continue;
+		if (MAXSCENE::isLigoDebugMarker(*node)) continue;
 		SZoneNode zn;
 		zn.Node = node;
 		zn.Frozen = node->isFrozen();
-		zn.GivesMesh = nodeStackGivesMesh(node);
+		zn.Selected = MAXSCENE::ligoSelectsPatch(*node);
 		out.push_back(zn);
 	}
 }

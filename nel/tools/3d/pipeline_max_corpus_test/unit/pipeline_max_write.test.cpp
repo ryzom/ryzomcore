@@ -75,6 +75,7 @@
 #include "../../pipeline_max/builtin/storage/app_data.h"
 #include "../../pipeline_max/builtin/storage/geom_buffers.h"
 #include "../../pipeline_max/max_document.h"
+#include "../../pipeline_max_export_common/max_scene.h"
 
 #ifdef NL_OS_WINDOWS
 #ifndef NOMINMAX
@@ -2222,6 +2223,53 @@ TEST(PipelineMaxWriteSample, ANodeIsFrozenAsTheTestSceneFrozeIt)
 	}
 	EXPECT_GT(nodes, 200u);
 	EXPECT_EQ(frozen, std::vector<std::string>({ "2_AA", "3_AA" }));
+}
+
+// The patches of a ligo brick the zone export builds its bricks from and the instance group export places on the transition
+// scheme (MAXSCENE::ligoSelectsPatch, as the ligo export script selects them): of the four patches of the test scene, the
+// brick 1_AA; not the frozen 2_AA and 3_AA, nor the debug marker. Of zonematerial-converted-202_dy.max, 202_DY; not its copy
+// 202_DY01 under an Edit Mesh, which the reference export does not take (its zone of the brick is that of 202_DY), nor a
+// frozen neighbour.
+TEST(PipelineMaxWriteCorpus, ThePatchesOfALigoBrickAreThoseTheExportScriptSelects)
+{
+	struct SCase
+	{
+		const char *Node;
+		bool Selected;
+	};
+	{
+		CMaxDocument doc;
+		std::string err;
+		ASSERT_TRUE(doc.load(PIPELINE_MAX_TEST_SCENE, err)) << err;
+		const SCase cases[] = { { "1_AA", true }, { "2_AA", false }, { "[NELLIGO] Left help zone", false }, { "3_AA", false } };
+		for (const SCase &c : cases)
+		{
+			uint32 index = 0;
+			CNodeImpl *node = nodeNamed(doc, c.Node, index);
+			ASSERT_TRUE(node) << c.Node;
+			EXPECT_EQ(c.Selected, MAXSCENE::ligoSelectsPatch(*node)) << c.Node;
+			EXPECT_FALSE(MAXSCENE::stackGivesMesh(*node)) << c.Node;
+		}
+	}
+	const char *graphics = getenv("NEL_GRAPHICS_DIR");
+	if (!graphics || !graphics[0])
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the brick with a patch under an Edit Mesh is a file of the corpus";
+	const std::string source = NLMISC::CPath::standardizePath(graphics) + "landscape/ligo/lacustre/max/zonematerial-converted-202_dy.max";
+	if (!NLMISC::CFile::fileExists(source))
+		GTEST_SKIP() << source << " is not in the graphics folder";
+	CMaxDocument doc;
+	std::string err;
+	ASSERT_TRUE(doc.load(source, err)) << err;
+	const SCase cases[] = { { "202_DY", true }, { "202_DY01", false }, { "201_DX", false } };
+	for (const SCase &c : cases)
+	{
+		uint32 index = 0;
+		CNodeImpl *node = nodeNamed(doc, c.Node, index);
+		ASSERT_TRUE(node) << c.Node;
+		EXPECT_EQ(c.Selected, MAXSCENE::ligoSelectsPatch(*node)) << c.Node;
+	}
+	uint32 index = 0;
+	EXPECT_TRUE(MAXSCENE::stackGivesMesh(*nodeNamed(doc, "202_DY01", index)));
 }
 
 TEST_F(CSampleFile, AClassEntryAndADefinitionAddedAreSavedAndTakenOutGiveTheFileBack)

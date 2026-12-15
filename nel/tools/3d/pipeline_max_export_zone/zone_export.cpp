@@ -366,10 +366,10 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 
 	if (tokens.size() == 3 && tokens[0] == "zonematerial")
 	{
-		// Single brick: the one non-frozen patch (a patch under an Edit Mesh is a mesh to the script's selection).
+		// Single brick: the one patch the script selects (not frozen; a patch under an Edit Mesh is a mesh to it).
 		std::vector<SZoneNode> sel;
 		for (size_t i = 0; i < nodes.size(); ++i)
-			if (!nodes[i].Frozen && !nodes[i].GivesMesh) sel.push_back(nodes[i]);
+			if (nodes[i].Selected) sel.push_back(nodes[i]);
 		if (sel.size() > 1)
 		{
 			messages.push_back(NLMISC::toString("ERROR: %s: multiple NelPatchMesh (%u), can't export", inputBase.c_str(), (uint)sel.size()));
@@ -414,11 +414,11 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 	{
 		// Nine bricks from the transition scheme grid.
 		int rc = 0;
-		// Classify the non-frozen patches on the grid.
+		// Classify the patches the script selects on the grid.
 		CNodeImpl *transitionZone[9] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
 		for (size_t i = 0; i < nodes.size(); ++i)
 		{
-			if (nodes[i].Frozen || nodes[i].GivesMesh) continue;
+			if (!nodes[i].Selected) continue;
 			CNodeImpl *node = nodes[i].Node;
 			SEvalPatch ep;
 			std::string err;
@@ -503,7 +503,7 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 	{
 		std::vector<SZoneNode> sel;
 		for (size_t i = 0; i < nodes.size(); ++i)
-			if (!nodes[i].Frozen && !nodes[i].GivesMesh) sel.push_back(nodes[i]);
+			if (nodes[i].Selected) sel.push_back(nodes[i]);
 		if (sel.size() > 1)
 		{
 			messages.push_back(NLMISC::toString("ERROR: %s: multiple NelPatchMesh (%u), can't export", inputBase.c_str(), (uint)sel.size()));
@@ -590,6 +590,8 @@ int buildDirectZone(CScene &scene, const std::string &bankPath, int zoneIdOverri
 	for (size_t i = 0; i < nodes.size(); ++i)
 	{
 		CNodeImpl *node = nodes[i].Node;
+		// the zone export script takes the first node of class RklPatch: a patch under an Edit Mesh is a mesh to it
+		if (MAXSCENE::stackGivesMesh(*node)) continue;
 		// ExportRykolZone: don't-export appdata check
 		if (getScriptAppDataInt(node, NEL3D_APPDATA_DONOTEXPORT, 0)) continue;
 

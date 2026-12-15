@@ -297,19 +297,19 @@ static bool rklPatchCenter(NELPATCH::CRklPatchObject *rpo, CNodeImpl *node, SNod
 	return true;
 }
 
-// True if every non-frozen RklPatch node in the scene classifies into a valid transition grid
-// cell (the maxscript's getTransitionZoneCoordinates gate: exportInstanceGroupFromZone only runs
-// per zone when this holds for the whole file, same as the .ligozone export it runs alongside).
+// True if every RklPatch node the script selects (MAXSCENE::ligoSelectsPatch, the zone export's selection) classifies
+// into a valid transition grid cell (the maxscript's getTransitionZoneCoordinates gate: exportInstanceGroupFromZone only
+// runs per zone when this holds for the whole file, same as the .ligozone export it runs alongside).
 static bool classifyTransitionGrid(CSceneClassContainer *ssc, SNodeTMCache &tmCache, float cellSize, std::string &err)
 {
 	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
 	{
 		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
 		if (!node) continue;
-		if (node->isFrozen()) continue;
 		CSceneClass *obj = baseObjectOf(*node);
 		NELPATCH::CRklPatchObject *rpo = dynamic_cast<NELPATCH::CRklPatchObject *>(obj);
 		if (!rpo) continue;
+		if (!MAXSCENE::ligoSelectsPatch(*node)) continue;
 		float center[3];
 		if (!rklPatchCenter(rpo, node, tmCache, center))
 		{
