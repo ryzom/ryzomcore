@@ -512,6 +512,96 @@ TEST(CUTMtledDependencies, aParticleSystemReplacedOnDiskIsTheNewOne)
 	EXPECT_FALSE(saidInMessages("")) << "the Messages tab follows";
 }
 
+// The particle system of a candle's flame whose name two particle folders have, the folder of the table's flame listed first: a load
+// draws the file of the first folder when it is there, else the file of the other. The view follows the files as a load finds them,
+// without a new load: the file of the first folder, not there at the opening, drawn once it is written in place of the other; gone,
+// the other read in its place; back, drawn again
+TEST(CUTMtledDependencies, theParticleSystemOfTheFirstFolderWithItsNameIsDrawn)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	const QString first = f.Project.file("sfx/buildings/fy_candle_flame.ps");
+	QFile in(first);
+	ASSERT_TRUE(in.open(QIODevice::ReadOnly)) << first.toStdString();
+	const QByteArray flame = in.readAll();
+	in.close();
+	// another system of the checkout under the same name in a second particle folder, listed after the first
+	QFile brazier(corpusGraphics() + "/sfx/buildings/brazierc.ps");
+	ASSERT_TRUE(brazier.open(QIODevice::ReadOnly));
+	const QByteArray other = brazier.readAll();
+	ASSERT_NE(flame, other);
+	const QString second = f.Project.file("sfx/other/fy_candle_flame.ps");
+	ASSERT_TRUE(QDir().mkpath(QFileInfo(second).absolutePath()));
+	ASSERT_TRUE(writeInPlace(second, other));
+	f.Project.writeWorkspaceProject(CIntegrationProject::ParticleWorkspaceProject,
+	    "PsSourceDirectories = [ ]\nPsSourceDirectories += [ \"sfx/buildings\" ]\nPsSourceDirectories += [ \"sfx/other\" ]\n");
+	// (not in the first folder at the opening)
+	ASSERT_TRUE(QFile::remove(first));
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	NLMTLDOC::CDocument *doc = f.document();
+	CSceneBinding *binding = f.controller()->scene();
+	CDependencyWatcher *watcher = f.controller()->dependencies();
+	ASSERT_EQ(1u, doc->particleSystems().size());
+	const auto drawsFile = [&](const QString &path) { return QDir::cleanPath(path).compare(doc->particleSystems()[0].Found.File, Qt::CaseInsensitive) == 0; };
+	// the shape the document holds is the one of the file
+	const auto readFrom = [&](const QString &path) {
+		NLMISC::CSmartPtr<NL3D::IShape> expected;
+		QString why;
+		if (!doc->particleSystems()[0].Found.Shape || !NLMTLDOC::readParticleShape(path, expected, why))
+			return false;
+		NLMISC::CMemStream a(false), b(false);
+		NL3D::CShapeStream sa(doc->particleSystems()[0].Found.Shape), sb(expected);
+		sa.serial(a);
+		sb.serial(b);
+		return a.length() == b.length() && memcmp(a.buffer(), b.buffer(), a.length()) == 0;
+	};
+	ASSERT_TRUE(drawsFile(second)) << doc->particleSystems()[0].Found.File.toStdString();
+	const quint32 view = HelperViewNodeBase + doc->particleSystems()[0].SceneNode;
+	ASSERT_NE(0u, binding->particleInstance(view));
+	ASSERT_TRUE(waitUntil([&]() { return watcher->files().contains(QDir::cleanPath(first), Qt::CaseInsensitive); }, 5000))
+	    << "the file of its name in the folder listed first is not watched for";
+
+	// written in the first folder: drawn in place of the other
+	uint32 revision = doc->particleSystems()[0].Revision;
+	ASSERT_TRUE(writeInPlace(first, flame));
+	EXPECT_TRUE(waitUntil([&]() { return drawsFile(first); }, 5000)) << "the view stays on " << doc->particleSystems()[0].Found.File.toStdString();
+	f.settle(200);
+	EXPECT_GT(doc->particleSystems()[0].Revision, revision);
+	EXPECT_TRUE(readFrom(first));
+	EXPECT_EQ(QStringList() << QDir::cleanPath(second).toLower(), QStringList() << doc->particleSystems()[0].Found.Others.value(0).toLower());
+	EXPECT_TRUE(binding->isParticleSystemDrawn(view));
+	const NL3D::IShape *firstShape = f.window()->viewport()->core().shape(binding->particleInstance(view));
+
+	// gone: the other read in its place
+	revision = doc->particleSystems()[0].Revision;
+	ASSERT_TRUE(QFile::remove(first));
+	ASSERT_TRUE(waitUntil([&]() { return drawsFile(second); }, 5000)) << "the file of the other folder was not read in place of the one gone";
+	f.settle(200);
+	EXPECT_GT(doc->particleSystems()[0].Revision, revision);
+	EXPECT_TRUE(readFrom(second));
+	ASSERT_NE(0u, binding->particleInstance(view));
+	EXPECT_NE(firstShape, f.window()->viewport()->core().shape(binding->particleInstance(view)));
+	EXPECT_TRUE(binding->isParticleSystemDrawn(view));
+
+	// back: drawn again
+	revision = doc->particleSystems()[0].Revision;
+	ASSERT_TRUE(writeInPlace(first, flame));
+	EXPECT_TRUE(waitUntil([&]() { return drawsFile(first); }, 5000)) << "the view stays on " << doc->particleSystems()[0].Found.File.toStdString();
+	f.settle(200);
+	EXPECT_GT(doc->particleSystems()[0].Revision, revision);
+	EXPECT_TRUE(doc->particleSystems()[0].Stale.isEmpty()) << doc->particleSystems()[0].Stale.toStdString();
+	EXPECT_TRUE(readFrom(first));
+	EXPECT_TRUE(binding->isParticleSystemDrawn(view));
+	EXPECT_TRUE(watcher->files().contains(QDir::cleanPath(first), Qt::CaseInsensitive)) << "the file that is back is not watched";
+}
+
 // A particle system written after the load read it and before the watch of the view started (here as the scene becomes open,
 // before the view's files are listed for the watch; an endpoint client that writes the file once doc.open answers does the same)
 // is taken: the view keeps the system it read and says the file does not load; written whole again, it is read

@@ -2272,18 +2272,19 @@ IEditorDocument::SDependencies CDocumentBindingDocument::viewDependencies() cons
 		for (const QString &file : flareTextureFiles((int)s))
 			use(file, QString("a texture of the flare '%1'").arg(m_Document->shapes()[s].Name));
 	// the particle systems and the texture files of their particles; for a system whose file no particle folder has, the file of
-	// its name in each particle folder, which is read when it appears
+	// its name in each particle folder, which is read when it appears; for one whose file was found, the file of its name in each
+	// particle folder listed before the folder of that file, which is read in its place when it appears (as a load finds it)
 	QStringList particleFolders;
 	bool particleFoldersRead = false;
 	for (const NLMTLDOC::SDocParticleSystem &system : m_Document->particleSystems())
 	{
 		const NLMTLDOC::SSceneNode *node = m_Document->sceneNode((NLMTLDOC::TSceneNodeId)system.SceneNode);
+		if (!particleFoldersRead)
+			particleFolders = NLMTLDOC::particleFolderPaths(m_Document->particleFolders());
+		particleFoldersRead = true;
+		const QString name = QString::fromUtf8(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(system.Authored, false)).c_str());
 		if (system.Found.File.isEmpty())
 		{
-			if (!particleFoldersRead)
-				particleFolders = NLMTLDOC::particleFolderPaths(m_Document->particleFolders());
-			particleFoldersRead = true;
-			const QString name = QString::fromUtf8(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(system.Authored, false)).c_str());
 			for (const QString &folder : particleFolders)
 			{
 				// (no particle folder had a file of the name when the model looked for it)
@@ -2292,6 +2293,16 @@ IEditorDocument::SDependencies CDocumentBindingDocument::viewDependencies() cons
 				dependencies.ParticleSystems << folder + "/" + name;
 			}
 			continue;
+		}
+		const QString foundFolder = dependencyKey(QFileInfo(system.Found.File).absolutePath());
+		for (const QString &folder : particleFolders)
+		{
+			if (dependencyKey(folder) == foundFolder)
+				break;
+			// (no file of the name was there when the model looked for it)
+			use(folder + "/" + name, QString("the particle system of '%1', in a particle folder before the one of '%2'").arg(node ? node->Name : QString(), QFileInfo(system.Found.File).fileName()));
+			dependencies.Read.insert(folder + "/" + name, NLMTLDOC::SFileStamp());
+			dependencies.ParticleSystems << folder + "/" + name;
 		}
 		use(system.Found.File, QString("the particle system of '%1'").arg(node ? node->Name : QString()));
 		dependencies.Read.insert(system.Found.File, system.Found.Read);

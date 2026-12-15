@@ -757,9 +757,37 @@ bool CDocument::rereadParticleSystems(const QStringList &files, std::vector<SPar
 				note(found.File, why, QString("the view draws none until the file loads"), QString(), QString());
 			continue;
 		}
-		bool named = false;
+		// a file of its name that appeared in a particle folder listed before the folder of the file read (the view watches the file
+		// of its name there; the file read may be one of a later folder read in place of a file gone): the file a load finds now, read
+		// in its place, as a file of its name that appeared is read for a system that had none
+		const QString name = fromUtf8(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(system.Authored, false)));
+		bool named = false, another = false;
 		for (const QString &file : files)
-			named = named || QDir::cleanPath(QDir::fromNativeSeparators(file)).compare(system.Found.File, Qt::CaseInsensitive) == 0;
+		{
+			const bool same = QDir::cleanPath(QDir::fromNativeSeparators(file)).compare(system.Found.File, Qt::CaseInsensitive) == 0;
+			named = named || same;
+			another = another || (!same && QFileInfo(file).fileName().compare(name, Qt::CaseInsensitive) == 0);
+		}
+		if (another)
+		{
+			if (!listed)
+				listed.reset(new CParticleFiles(particleFolders()));
+			const QStringList now = listed->find(system.Authored);
+			if (!now.isEmpty() && now.first().compare(system.Found.File, Qt::CaseInsensitive) != 0)
+			{
+				const SParticleFileLookup found = lookUpParticleFile(*listed, system.Authored);
+				system.Found = found;
+				system.Stale.clear();
+				system.SystemError = found.Shape ? particleSystemError(*found.Shape) : QString();
+				++system.Revision;
+				read = true;
+				// (it does not load: the view draws none of it, as a load would)
+				const QString why = foundFileWhy(system);
+				if (!why.isEmpty())
+					note(found.File, why, QString("the view draws none until the file loads"), QString(), QString());
+				continue;
+			}
+		}
 		if (!named)
 			continue;
 		NLMISC::CSmartPtr<NL3D::IShape> shape;

@@ -600,7 +600,8 @@ read-back, and the three kinds of test. What each needs beyond that:
   again. Then (`IEditorDocument::dependenciesChanged`, `CSceneBinding::reloadTextures`):
   the path rules list their folders again; a particle system reads its file again (`CDocument::rereadParticleSystems`; a file that is
   gone is looked up again in the particle folders listed again, and another file of its name there is read, as the load would have
-  found it and said as the load says it) and the view
+  found it and said as the load says it; a file of its name that appears in a particle folder listed before the folder of the file
+  read, among them the file gone that is back, is read in place of that file, as the load would find it) and the view
   makes its system and its instances again, as does a system whose textures changed; the problems of the textures of every material
   are found again (`CDocument::refreshTextureProblems`), and each material that reads a changed file is told as changed without shapes
   to build (`IMaterialList::materialChanged`): the view builds it again, its sample is drawn again, the Material panel and the Messages
@@ -620,6 +621,7 @@ read-back, and the three kinds of test. What each needs beyond that:
   there that do not load, with why: those that changed or appeared, and another file of the name of a file gone read in its place). The work is done when a change has
   settled, never at a frame. A file the view looked for and did not find is watched for too, and taken when it appears: for a
   particle system no particle folder has a file of, the file of its name in each particle folder (read then as the load reads it);
+  for one whose file was found, the file of its name in each particle folder listed before the folder of that file (read in its place);
   for a texture the path rules find no file of, of a material or of a particle, its name and its stem with each extension the rules
   try (png, tga, dds, jpg) in each texture folder of `graphics/nel.cfg`, where the rules look for a name (`missingTextureFiles`).
   That costs one change handle per texture folder, shared by every texture not found, and five names per texture not found and
