@@ -76,6 +76,12 @@ const char *const ShapeMaterial = "shape.material";
 /// The parameters of each material the view binds to a shape, by the members of its NeL Material record
 /// (NLMTL::scriptParamsToJson), one fact a member ("<material>.<member>")
 const char *const MaterialParams = "material.params";
+/// A water shape as the view draws it (the water its material builds, else the shape as the document holds it): the maps as the
+/// exporters name them, the waves, the color map, the flags, the outline (a hash of its points by their bits) and a hash of the bytes
+/// of the shape. A water shape has no material of the document bound to a slot (shape.materials)
+const char *const ShapeWater = "shape.water";
+/// The material of the document the view builds a water shape of (CDocument::waterMaterial), "-" for none
+const char *const ShapeWaterMaterial = "shape.water_material";
 /// Where the view draws the shape (its matrix)
 const char *const ShapePlace = "shape.place";
 /// The default animation the view plays on it (its begin and end, each track by its name, its class and a hash of what it holds:

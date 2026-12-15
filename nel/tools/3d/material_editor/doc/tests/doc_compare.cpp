@@ -30,6 +30,8 @@
 #include <nel/misc/matrix.h>
 #include <nel/misc/path.h>
 #include <nel/misc/mem_stream.h>
+#include <nel/misc/polygon.h>
+#include <nel/misc/vector_2f.h>
 #include <nel/3d/animation.h>
 #include <nel/3d/flare_shape.h>
 #include <nel/3d/index_buffer.h>
@@ -338,6 +340,59 @@ void putMaterial(TDocFacts &facts, const std::string &subject, CDocument &docume
 	put(facts, aspect, subject + " serial", hex(fnv(stream.buffer(), (size_t)stream.length())));
 }
 
+std::string vector2Text(const NLMISC::CVector2f &v)
+{
+	return num(v.x) + "," + num(v.y);
+}
+
+/// A water shape as the view draws it: the water its material builds (CDocument::buildWaterShape, with its textures as the exporters
+/// name them), else the shape as the document holds it. A fact a field ("<subject> <field>"), the outline and the whole shape hashed by
+/// their bits; and the material it is built of
+void putWater(TDocFacts &facts, const std::string &subject, CDocument &document, int shape)
+{
+	const char *const aspect = DocAspect::ShapeWater;
+	NLMISC::CSmartPtr<NL3D::IShape> drawn = document.shapes()[shape].Shape;
+	const TNodeId material = document.waterMaterial(shape);
+	put(facts, DocAspect::ShapeWaterMaterial, subject, material != NoNode ? toUtf8(document.node(material)->name()) : std::string("-"));
+	if (material != NoNode)
+	{
+		QString error;
+		if (!document.buildWaterShape(shape, TexturesAsExported, drawn, &error))
+		{
+			put(facts, aspect, subject + " built", "not built: " + toUtf8(error));
+			return;
+		}
+	}
+	NL3D::CWaterShape *water = dynamic_cast<NL3D::CWaterShape *>(drawn.getPtr());
+	if (!water)
+	{
+		put(facts, aspect, subject + " built", s_None);
+		return;
+	}
+	put(facts, aspect, subject + " maps",
+	    "env=" + textureText(water->getEnvMap(0)) + " | " + textureText(water->getEnvMap(1)) + " height=" + textureText(water->getHeightMap(0)) + " | "
+	        + textureText(water->getHeightMap(1)) + " color=" + textureText(water->getColorMap())
+	        + NLMISC::toString(" scene_env=%d%d", water->getUseSceneWaterEnvMap(0) ? 1 : 0, water->getUseSceneWaterEnvMap(1) ? 1 : 0));
+	put(facts, aspect, subject + " waves",
+	    "scale=" + vector2Text(water->getHeightMapScale(0)) + " | " + vector2Text(water->getHeightMapScale(1)) + " speed=" + vector2Text(water->getHeightMapSpeed(0))
+	        + " | " + vector2Text(water->getHeightMapSpeed(1)) + " factor=" + num(water->getWaveHeightFactor())
+	        + NLMISC::toString(" pool=%u", water->getWaterPoolID()) + " transition=" + num(water->getTransitionRatio()));
+	NLMISC::CVector2f column0, column1, position;
+	water->getColorMapMat(column0, column1, position);
+	put(facts, aspect, subject + " color_map", vector2Text(column0) + " " + vector2Text(column1) + " " + vector2Text(position));
+	put(facts, aspect, subject + " flags",
+	    NLMISC::toString("lightmap=%d splash=%d reflection=%d env_calc=%d fresnel=", water->isLightMappingEnabled() ? 1 : 0, water->isSplashEnabled() ? 1 : 0,
+	        water->isRealtimeReflectionEnabled() ? 1 : 0, water->isEnvMapCalcReflectivityEnabled() ? 1 : 0)
+	        + num(water->getReflectivityFresnelBias()) + "/" + num(water->getReflectivityFresnelScale()) + "/" + num(water->getReflectivityFresnelPower()));
+	const std::vector<NLMISC::CVector2f> &points = water->getShape().Vertices;
+	put(facts, aspect, subject + " outline",
+	    NLMISC::toString("%u:", (uint)points.size()) + (points.empty() ? std::string("0") : hex(fnv(&points[0], points.size() * sizeof(NLMISC::CVector2f)))));
+	NLMISC::CMemStream stream(false);
+	NL3D::CShapeStream bytes(water);
+	bytes.serial(stream);
+	put(facts, aspect, subject + " serial", hex(fnv(stream.buffer(), (size_t)stream.length())));
+}
+
 std::string helperBits(uint32 mask)
 {
 	static const struct
@@ -474,6 +529,8 @@ TDocFacts documentFacts(CDocument &document)
 			}
 		}
 		put(facts, DocAspect::ShapeMaterials, subject, bound.empty() ? std::string("-") : bound);
+		if (dynamic_cast<NL3D::CWaterShape *>(d.Shape.getPtr()))
+			putWater(facts, subject, document, (int)s);
 		put(facts, DocAspect::ShapePlace, subject, matrixText(d.WorldMatrix));
 		std::string animation = d.HasAnimation ? "animated" : "-";
 		if (d.HasAnimation)

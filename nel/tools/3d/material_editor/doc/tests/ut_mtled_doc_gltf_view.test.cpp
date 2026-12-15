@@ -196,12 +196,16 @@ const std::vector<SScene> &scenes()
 		{ "stuff/fyros/decors/constructions/fy_cn_hall_reunion_vitrine/fy_hall_reunion.max", "a building with particle systems and flares",
 		    { Light, Marker, Node, NodeAssign, NodeExport, NodeHelpers, NodeMaterials, NodeText, Scene, ShapeMaterial, ShapePlace, MaterialParams },
 		    { Node, NodeText, Shape, ShapeGeometry, ShapeMaterials, ShapeMaterial, MaterialParams, ShapePlace, Light, Particles } },
-		{ "landscape/water/meshes/desert/waterfyrosoasis.max", "water over zones", { NodeAssign, NodeExport, NodeMaterials, NodeText, Scene, Zone },
-		    { Node, NodeText, Shape, ShapeGeometry, ShapePlace, Zone } },
+		// (the water of a glTF is held by the parameters of its node, nel_water_*, which its export builds it of: its document builds
+		// it of no material, where that of the .max file builds it of the NeL Material of the water, shape.water_material; what the
+		// view draws of it, shape.water, is the same)
+		{ "landscape/water/meshes/desert/waterfyrosoasis.max", "water over zones",
+		    { NodeAssign, NodeExport, NodeMaterials, NodeText, Scene, ShapeWaterMaterial, Zone },
+		    { Node, NodeText, Shape, ShapeGeometry, ShapeWater, ShapePlace, Zone } },
 		{ "landscape/ligo/jungle/max/zonematerial-jungle-2_waterfall.max", "a ligo brick with a waterfall and particle systems",
 		    { Ligo, Marker, Node, NodeAssign, NodeExport, NodeHelpers, NodeLod, NodeMaterials, NodeProps, NodeShapes, NodeText, Scene, ShapeMaterial,
-		        Zone, MaterialParams },
-		    { Node, NodeText, Shape, ShapeGeometry, ShapeMaterials, ShapeMaterial, MaterialParams, ShapePlace, Zone, Ligo, Particles } },
+		        ShapeWaterMaterial, Zone, MaterialParams },
+		    { Node, NodeText, Shape, ShapeGeometry, ShapeMaterials, ShapeMaterial, MaterialParams, ShapeWater, ShapePlace, Zone, Ligo, Particles } },
 		{ "landscape/ligo/jungle/max/zonematerial-jungle-1.max", "a ligo brick",
 		    { Ligo, Node, NodeAssign, NodeExport, NodeHelpers, NodeLod, NodeMaterials, NodeProps, NodeShapes, NodeText, Scene, Zone },
 		    { Node, NodeText, Zone, Ligo } },
