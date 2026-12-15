@@ -184,7 +184,9 @@ bool writeZone(NL3D::CZone &zone, const std::string &path)
 // - zonematerial- / zonespecial-: export requires exactly one. If multiple non-frozen,
 // prefer node name matching the cell token (case-insensitive); otherwise first
 // non-frozen is eligible, rest RO.
-// - zonetransition-: exception: all non-frozen (9-slot transition scheme at export).
+// - zonetransition-: exception: every patch the export classifies on the 9-slot transition
+// scheme, the patches the script selects (SZoneNode::Selected, MAXSCENE::ligoSelectsPatch:
+// not frozen, and a stack that gives a patch).
 // - otherwise (direct ExportRykolZone / continent .max): first RklPatch that is not
 // DONOTEXPORT and has a findID-parseable name (exportDirectZone loop); rest RO.
 //
@@ -266,9 +268,14 @@ void computeZoneEligibility(const std::vector<SZoneNode> &nodes,
 	}
 	if (t0 == "zonetransition")
 	{
-		// All non-frozen (exporter classifies on transition grid)
+		// The patches the export classifies on the transition grid: those the script selects
+		for (size_t i = 0; i < nodes.size(); ++i)
+			eligible[i] = nodes[i].Selected;
 		for (size_t k = 0; k < nonFrozen.size(); ++k)
-			eligible[nonFrozen[k]] = true;
+			if (!eligible[nonFrozen[k]])
+				printf("eligibility: '%s' node '%s' non-export → read-only context\n",
+				    fileBasename.c_str(),
+				    ucstring(nodes[nonFrozen[k]].Node->userName()).toUtf8().c_str());
 		return;
 	}
 

@@ -960,14 +960,14 @@ int main(int argc, char **argv)
 	            "resolve for the open bank are offered by SeasonNext / the panel button; painting "
 	            "data is season-independent.");
 	args.addArg("", "all-zones", "",
-            "Escape hatch: open every non-frozen (non-0x0976) RklPatch as a paint target "
-            "(legacy open-everything). Default is by design ONE editable zone per .max "
-            "(exporter-faithful): zonematerial-/zonespecial- → single non-frozen "
-            "RklPatch (name-match cell token when multiple); zonetransition- → all "
-            "non-frozen (9-slot scheme exception); else ExportRykolZone first findID-able "
-            "node. Other zones load as read-only context. [NELLIGO] markers skipped. "
-            "Null-edit / write-back still whole-file; paint-script zone ids address "
-            "PAINTABLE zones only.");
+	    "Escape hatch: open every non-frozen (non-0x0976) RklPatch as a paint target "
+	    "(legacy open-everything). Default is by design ONE editable zone per .max "
+	    "(exporter-faithful): zonematerial-/zonespecial- → single non-frozen "
+	    "RklPatch (name-match cell token when multiple); zonetransition- → every "
+	    "patch the export places on the 9-slot scheme; else ExportRykolZone first findID-able "
+	    "node. Other zones load as read-only context. [NELLIGO] markers skipped. "
+	    "Null-edit / write-back still whole-file; paint-script zone ids address "
+	    "PAINTABLE zones only.");
 args.addArg("", "place", "dx,dy[,rot][,m]",
 	            "Ecosystem: place a self-instance whose TRANSFORMED footprint block has min-corner "
 	            "at fine cell (dx,dy) relative to the primary footprint origin (0,0). Optional "

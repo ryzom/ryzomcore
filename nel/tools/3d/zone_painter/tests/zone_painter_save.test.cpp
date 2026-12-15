@@ -9,7 +9,8 @@
  * - --null-edit over every .max under landscape/ligo of the graphics folder (NEL_GRAPHICS_DIR):
  *   every stream comes back, and the file is the one the document class writes for it;
  * - a scripted paint: only the tiles painted change, an undo gives the null edit back, and the
- *   overwrite path keeps a .bak of the file it replaced.
+ *   overwrite path keeps a .bak of the file it replaced;
+ * - the paint targets of a transition file (--dump-zone-props) are the patches the export takes.
  * The tests are skipped when NEL_GRAPHICS_DIR is not set.
  */
 
@@ -283,6 +284,24 @@ TEST(ZonePainterSave, TheDumpedZonesAreOfTheVersionOfTheExport)
 		ASSERT_FALSE(bytes.empty()) << files[i];
 		EXPECT_EQ(5, (int)bytes[0]) << files[i];
 	}
+}
+
+// The paint targets of a transition file are the patches the export places on the transition scheme, those the script
+// selects: the brick zonematerial-converted-202_dy.max, copied under a transition name, has besides its patch 202_DY
+// and frozen neighbours a copy 202_DY01 under an Edit Mesh, which the script does not select (--dump-zone-props)
+TEST(ZonePainterSave, ThePaintTargetsOfATransitionAreThePatchesTheExportTakes)
+{
+	const std::string graphics = graphicsDir();
+	const std::string source = graphics + "landscape/ligo/lacustre/max/zonematerial-converted-202_dy.max";
+	if (graphics.empty() || !NLMISC::CFile::fileExists(source))
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not hold the lacustre brick with a patch under an Edit Mesh";
+	const std::string dir = scratchDir("transition_targets");
+	const std::string src = dir + "zonetransition-lacustre-converted-202.max";
+	ASSERT_TRUE(NLMISC::CFile::copyFile(src, source));
+	ASSERT_EQ(0, runPainter({ "--dump-zone-props", src }, dir + "props.log")) << tail(dir + "props.log", 12);
+	EXPECT_TRUE(logHas(dir + "props.log", "zone '202_DY' frozen=0 eligible=1")) << tail(dir + "props.log", 12);
+	EXPECT_TRUE(logHas(dir + "props.log", "zone '202_DY01' frozen=0 eligible=0")) << tail(dir + "props.log", 12);
+	EXPECT_TRUE(logHas(dir + "props.log", "zone '201_DX' frozen=1 eligible=0")) << tail(dir + "props.log", 12);
 }
 
 TEST(ZonePainterSave, ScriptedPaintUndoAndOverwrite)
