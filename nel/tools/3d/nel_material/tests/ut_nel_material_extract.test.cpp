@@ -40,8 +40,11 @@
 #include <nel/misc/path.h>
 #include <nel/3d/material.h>
 
+#include <nel/misc/file.h>
+
 #include "../../pipeline_max/scene.h"
 #include "../../pipeline_max_export_common/max_load.h"
+#include "../../../nel_unit_test/ut_max_material_block.h"
 #include "../../pipeline_max_export_shape/material_build.h"
 #include "../material_build.h"
 #include "../material_catalogue.h"
@@ -297,30 +300,35 @@ std::vector<INode *> sceneNodes(const PMAXLOAD::SLoadedMax &lm)
 
 } // namespace
 
-// The one file of the graphics folder whose NeL Materials do not match the definition it stores (25 materials that
-// lack the block 'slot6' of that definition, read by the reader by position into other values than the modelling
-// program shows: shader type Normal for Specular, the stage operand 255 for 3): with the definition, none of them is
-// read, the build makes the default material of each, and every node with one of them is named; without it (a
-// caller that does not load the file's Config stream) they read as before.
+// A file whose NeL Materials do not match the definition it stores: a copy of ma_hof_armor01.max whose 25 materials
+// do not hold the block 'slot6' of that definition at its reference 9 (a file of the graphics folder of an older time
+// had its materials so; that folder's file has them whole): with the definition, none of them is read, the build makes
+// the default material of each, and every node with one of them is named; without it (a caller that does not load the
+// file's Config stream) they read as before.
 TEST(NelMaterialExtract, BlocksThatDoNotMatchTheStoredDefinitionAreNotRead)
 {
 	const std::string graphics = graphicsDir();
 	if (graphics.empty())
 		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	const std::string copy = NLMISC::CPath::getTemporaryDirectory() + "nel_material_extract_without_slot6.max";
+	uint changed = 0;
+	std::string why;
+	ASSERT_TRUE(NLUTPIPELINE::materialsWithoutBlockCopy(graphics + "stuff/matis/agents/actors/female/ma_hof_armor01.max", copy, "slot6", changed, why)) << why;
+	EXPECT_EQ(25u, changed);
 	PMAXLOAD::SLoadedMax lm;
-	ASSERT_TRUE(PMAXLOAD::loadMaxFile(graphics + "stuff/matis/agents/actors/female/ma_hof_armor01.max", lm, true));
+	const bool loaded = PMAXLOAD::loadMaxFile(copy, lm, true);
+	NLMISC::CFile::deleteFile(copy);
+	ASSERT_TRUE(loaded);
 	ASSERT_TRUE(lm.Config != nullptr);
 	const std::vector<CSceneClass *> nel = nelMaterials(lm);
 	ASSERT_EQ(nel.size(), 25u);
-	std::string why;
 	for (size_t i = 0; i < nel.size(); ++i)
 	{
 		SCOPED_TRACE(MATBUILD::materialName(nel[i]));
 		CMaterialParams p;
 		std::vector<std::string> messages;
 		EXPECT_FALSE(MATBUILD::nelMaterialBlocksMismatch(nel[i], why));
-		ASSERT_TRUE(MATBUILD::extractNelMaterial(nel[i], p, messages));
-		EXPECT_EQ(p.Stages[0].iAlphaArg0Operand, 255);
+		EXPECT_TRUE(MATBUILD::extractNelMaterial(nel[i], p, messages));
 	}
 	{
 		MATBUILD::CMaterialConfigScope scope(lm.Config);
