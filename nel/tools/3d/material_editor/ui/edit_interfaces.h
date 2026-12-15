@@ -52,6 +52,7 @@
 
 #include "doc/doc_types.h"
 #include "doc/node_props.h"
+#include "doc/particle_system.h"
 #include "doc/scene_node.h"
 #include "viewport/helper_overlay.h"
 #include "viewport/viewport_options.h"
@@ -839,13 +840,14 @@ public:
 	/// reads them again, so that the view, the samples, the panels and the Messages tab follow (a material whose textures
 	/// name one is told as changed, IMaterialList::materialChanged without shapes to build, its problems found again; a
 	/// particle system reads its file again, particlesChanged; a flare is built again, nodesRebuilt). Nothing of the model
-	/// changes and no undo step is made. Returns the files the view could not take, whose particle system stays as it was read
-	/// last, a line each ("'<file>' does not load (...)", "'<file>' is no longer on disk"). Nothing by default.
-	virtual QStringList dependenciesChanged(const QStringList &changed, const QStringList &vanished)
+	/// changes and no undo step is made. Returns a note for each particle system file the view does not draw as it is now (one
+	/// that changed or appeared and does not load, one gone), with why and what the view shows meanwhile
+	/// (CDocument::rereadParticleSystems). Nothing by default.
+	virtual std::vector<NLMTLDOC::SParticleFileNote> dependenciesChanged(const QStringList &changed, const QStringList &vanished)
 	{
 		Q_UNUSED(changed);
 		Q_UNUSED(vanished);
-		return QStringList();
+		return std::vector<NLMTLDOC::SParticleFileNote>();
 	}
 	/// The files of their alpha-test textures by the names the shapes give them; missing: those not found.
 	virtual std::map<std::string, std::string> zoneCasterTextureFiles(QStringList &missing) const

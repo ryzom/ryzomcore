@@ -46,10 +46,34 @@ ENDIF()
 # against the recorded accuracy floor (--gate-t3: bone map and levels of detail 100%, biped bone
 # set 100%, drot exact >= 97%, dpos exact+close >= 72%, non-biped bit-exact) so decode regressions
 # fail while byte-exactness remains an aspiration, not a requirement.
+
+# The folders the corpus gates read, each given to the scripts as an option (no script takes one from another place;
+# a folder given that is not there fails the test with exit code 2 and a line naming the folder and the option; a
+# missing graphics folder or workspace skips it). The defaults are the folders under the home folder the scripts used
+# before (Python's ~: USERPROFILE on Windows, HOME elsewhere). See README.md beside the scripts for what a reference
+# export made by the modelling program holds and what it lacks by construction.
+#   NEL_CORPUS_GRAPHICS    the graphics folder the reference was exported from
+#   NEL_CORPUS_WORKSPACE   the build workspace (the source folders of each process, the particle folders of the
+#                          ps process: PsSourceDirectories)
+#   NEL_CORPUS_REFERENCE   the reference export, laid out as the pipeline's export tree (<group>/<project>/<folder>)
+#   NEL_CORPUS_SMALLBANKS  the folder holding ecosystems/<eco>/smallbank/<eco>.smallbank: the reference itself for an
+#                          export of the pipeline, its _inputs folder for an export made by the modelling program
+IF(WIN32)
+	FILE(TO_CMAKE_PATH "$ENV{USERPROFILE}" NEL_CORPUS_HOME)
+ELSE()
+	SET(NEL_CORPUS_HOME "$ENV{HOME}")
+ENDIF()
+SET(NEL_CORPUS_GRAPHICS "${NEL_CORPUS_HOME}/ryzomcore_graphics" CACHE PATH "Corpus gates: the graphics folder the reference was exported from")
+SET(NEL_CORPUS_WORKSPACE "${NEL_CORPUS_HOME}/ryzomcore_leveldesign/workspace" CACHE PATH "Corpus gates: the build workspace")
+SET(NEL_CORPUS_REFERENCE "${NEL_CORPUS_HOME}/pipeline_export" CACHE PATH "Corpus gates: the reference export")
+SET(NEL_CORPUS_SMALLBANKS "${NEL_CORPUS_HOME}/pipeline_export" CACHE PATH "Corpus gates: the folder holding ecosystems/<eco>/smallbank")
+SET(CORPUS_GW --graphics ${NEL_CORPUS_GRAPHICS} --workspace ${NEL_CORPUS_WORKSPACE})
+
 FIND_PACKAGE(Python3 COMPONENTS Interpreter)
 IF (Python3_Interpreter_FOUND)
 	ADD_TEST(NAME pipeline_max_skel_corpus
-		COMMAND ${Python3_EXECUTABLE} skel_corpus.py --all --gate-t3
+		COMMAND ${Python3_EXECUTABLE} skel_corpus.py --all --gate-t3 ${CORPUS_GW}
+			--ref-biped ${NEL_CORPUS_REFERENCE}/common/characters/skel --ref-nonbiped ${NEL_CORPUS_REFERENCE}/common/fauna/skel
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_skel>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_skel_corpus PROPERTIES SKIP_RETURN_CODE 77)
@@ -63,7 +87,8 @@ IF (Python3_Interpreter_FOUND)
 	# T3 accuracy floor hold independently of SSE-vs-x87 codegen, not just on the x64/SSE build —
 	# self-skips (exit 77) on any machine without that build, same as every other line here.
 	ADD_TEST(NAME pipeline_max_skel_corpus_vs2008
-		COMMAND ${Python3_EXECUTABLE} skel_corpus.py --all --gate-t3
+		COMMAND ${Python3_EXECUTABLE} skel_corpus.py --all --gate-t3 ${CORPUS_GW}
+			--ref-biped ${NEL_CORPUS_REFERENCE}/common/characters/skel --ref-nonbiped ${NEL_CORPUS_REFERENCE}/common/fauna/skel
 			--bin $ENV{HOME}/build_vs2008_wine_pipeline/winebin
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_skel_corpus_vs2008 PROPERTIES SKIP_RETURN_CODE 77)
@@ -88,13 +113,17 @@ IF (Python3_Interpreter_FOUND)
 	# against the direct reference .swt (era-tolerant for nodes flagged after the reference
 	# export; see the ERA_EXTRA_NODES list in the driver).
 	ADD_TEST(NAME pipeline_max_swt_corpus
-		COMMAND ${Python3_EXECUTABLE} swt_corpus.py
+		COMMAND ${Python3_EXECUTABLE} swt_corpus.py ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}/common/characters/swt
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_swt>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_swt_corpus PROPERTIES SKIP_RETURN_CODE 77)
 
+	# The direct references are the anim_export folders of the reference; no optimized tier (it compares with the
+	# client data of an older export, kept out of the gates).
+	SET(CORPUS_ANIM_REFS --ref-direct ${NEL_CORPUS_REFERENCE}/common/characters/anim_export
+		${NEL_CORPUS_REFERENCE}/common/fauna/anim_export ${NEL_CORPUS_REFERENCE}/common/sky/anim_export --ref-optimized)
 	ADD_TEST(NAME pipeline_max_anim_corpus
-		COMMAND ${Python3_EXECUTABLE} anim_corpus.py --all --gate-t3
+		COMMAND ${Python3_EXECUTABLE} anim_corpus.py --all --gate-t3 ${CORPUS_GW} ${CORPUS_ANIM_REFS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_anim>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_anim_corpus PROPERTIES SKIP_RETURN_CODE 77)
@@ -112,17 +141,17 @@ IF (Python3_Interpreter_FOUND)
 	# design doc. The direct tier (byte-identity for nonbiped, structural-floor for biped) and T1/T2
 	# are what's actually gated here. Self-skips (exit 77) on any machine without that build.
 	ADD_TEST(NAME pipeline_max_anim_corpus_vs2008
-		COMMAND ${Python3_EXECUTABLE} anim_corpus.py --all --gate-t3
+		COMMAND ${Python3_EXECUTABLE} anim_corpus.py --all --gate-t3 ${CORPUS_GW} ${CORPUS_ANIM_REFS}
 			--bin $ENV{HOME}/build_vs2008_wine_pipeline/winebin
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_anim_corpus_vs2008 PROPERTIES SKIP_RETURN_CODE 77)
 
 	# ig_corpus.py: T1/T2 over the IgOtherSourceDirectories/IgLandSourceDirectories sources +
-	# T3 export with the two-tier reference comparison (direct raw intermediates under
-	# ~/pipeline_export with the uninitialized-bytes mask, processed client data under
-	# ~/core4_data with lighting/elevation masked). --gate-t3 fails on T1/T2 mismatches, export
-	# failures, and direct-tier field-compare failures beyond the recorded known-deviation
-	# budget (--max-direct-diff, currently 1: the mirror-modifier default-gizmo case).
+	# T3 export compared with the raw intermediates of the reference (--igref) under the
+	# uninitialized-bytes mask; the particle systems of the FX instances are read from the particle
+	# folders of the workspace (PsSourceDirectories). The processed tier (--ref, client data) is not
+	# run by the gate. --gate-t3 fails on T1/T2 mismatches, export failures, and direct-tier
+	# field-compare failures beyond --max-direct-diff (0).
 	# prim_check.py: parametric primitive topology (--dump-prim) vs the Max 9 ground-truth
 	# dump in ~/prim_mesh_dataset (gen_prim_mesh_dataset.ms) — exact face indices, vertex
 	# positions to manifest precision. Self-skips without the dataset.
@@ -133,7 +162,7 @@ IF (Python3_Interpreter_FOUND)
 	SET_TESTS_PROPERTIES(pipeline_max_prim_mesh PROPERTIES SKIP_RETURN_CODE 77)
 
 	ADD_TEST(NAME pipeline_max_ig_corpus
-		COMMAND ${Python3_EXECUTABLE} ig_corpus.py --all --gate-t3
+		COMMAND ${Python3_EXECUTABLE} ig_corpus.py --all --gate-t3 ${CORPUS_GW} --igref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_ig>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_ig_corpus PROPERTIES SKIP_RETURN_CODE 77)
@@ -141,16 +170,18 @@ IF (Python3_Interpreter_FOUND)
 	# ligo_ig_corpus.py: the ligo-brick side of ig export (build_gamedata processes/ligo's
 	# exportInstanceGroupFromZone), as opposed to ig_corpus.py's standalone processes/ig path —
 	# zonematerial/zonespecial/zonetransition .max under landscape/ligo/<eco>/max, compared
-	# against ~/pipeline_export/ecosystems/<eco>/ligo_es/igs. --gate-t3 budgets the known
-	# selection-order and cluster-membership diff classes (DIFF_BUDGET; see the script docstring).
+	# against <reference>/ecosystems/<eco>/ligo_es/igs, the particle systems read from the particle
+	# folders of the workspace. --gate-t3 budgets the known selection-order and cluster-membership
+	# diff classes (DIFF_BUDGET; see the script docstring).
 	ADD_TEST(NAME pipeline_max_ligo_ig_corpus
-		COMMAND ${Python3_EXECUTABLE} ligo_ig_corpus.py --all --gate-t3
+		COMMAND ${Python3_EXECUTABLE} ligo_ig_corpus.py --all --gate-t3 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_ig>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_ligo_ig_corpus PROPERTIES SKIP_RETURN_CODE 77)
 
+	SET(CORPUS_ZONE_REFS --graphics ${NEL_CORPUS_GRAPHICS} --ref ${NEL_CORPUS_REFERENCE} --smallbanks ${NEL_CORPUS_SMALLBANKS})
 	ADD_TEST(NAME pipeline_max_zone_corpus
-		COMMAND ${Python3_EXECUTABLE} zone_corpus.py --all --gate-t3
+		COMMAND ${Python3_EXECUTABLE} zone_corpus.py --all --gate-t3 ${CORPUS_ZONE_REFS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_zone>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_zone_corpus PROPERTIES SKIP_RETURN_CODE 77)
@@ -167,7 +198,7 @@ IF (Python3_Interpreter_FOUND)
 	# codegen (the chunk parser/writer never recomputes a float). Self-skips (exit 77) on any machine
 	# without that build tree, same convention as every other *_vs2008 line here.
 	ADD_TEST(NAME pipeline_max_zone_corpus_vs2008
-		COMMAND ${Python3_EXECUTABLE} zone_corpus.py --all --gate-t3
+		COMMAND ${Python3_EXECUTABLE} zone_corpus.py --all --gate-t3 ${CORPUS_ZONE_REFS}
 			--bin $ENV{HOME}/build_vs2008_wine_pipeline/winebin
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_zone_corpus_vs2008 PROPERTIES SKIP_RETURN_CODE 77)
@@ -189,7 +220,7 @@ IF (Python3_Interpreter_FOUND)
 	# file that fails and is not listed fails the test, and so does a listed file that does not fail.
 	ADD_TEST(NAME pipeline_max_shape_corpus
 		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 2397 --max-diff 1178
-			--expected-tool-failures gltf_corpus_expected_failures.txt
+			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_shape_corpus PROPERTIES SKIP_RETURN_CODE 77)
@@ -211,7 +242,7 @@ IF (Python3_Interpreter_FOUND)
 	# the reference plugin refuses as well and the object kinds not built yet.
 	ADD_TEST(NAME pipeline_max_gltf_corpus
 		COMMAND ${Python3_EXECUTABLE} gltf_corpus.py --gate --min-identical 29880 --min-anims 5040 --min-zones 2630 --min-singles 6300
-			--expected-tool-failures gltf_corpus_expected_failures.txt
+			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --smallbanks ${NEL_CORPUS_SMALLBANKS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_gltf_corpus PROPERTIES SKIP_RETURN_CODE 77)
@@ -220,7 +251,7 @@ IF (Python3_Interpreter_FOUND)
 	# loader (materials-only .gltf, name-bound nel_* materials — plan decision 2026-07-14).
 	# One-fixture test: bind-all / fallback / partial / tamper-fails / stacking / exact-ignores.
 	ADD_TEST(NAME pipeline_max_materials_sidecar
-		COMMAND ${Python3_EXECUTABLE} materials_sidecar_test.py
+		COMMAND ${Python3_EXECUTABLE} materials_sidecar_test.py --graphics ${NEL_CORPUS_GRAPHICS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_materials_sidecar PROPERTIES SKIP_RETURN_CODE 77)
@@ -229,7 +260,7 @@ IF (Python3_Interpreter_FOUND)
 	# skin objects + IBMs, biped figure-mode rest pose on the rig nodes). One skinned fixture:
 	# coverage / exact extras match / rest-pose skinning identity / non-degenerate rig.
 	ADD_TEST(NAME pipeline_max_gltf_skins
-		COMMAND ${Python3_EXECUTABLE} gltf_skins_test.py
+		COMMAND ${Python3_EXECUTABLE} gltf_skins_test.py --graphics ${NEL_CORPUS_GRAPHICS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_gltf_skins PROPERTIES SKIP_RETURN_CODE 77)
@@ -238,7 +269,7 @@ IF (Python3_Interpreter_FOUND)
 	# tracks from the nel_anim blob, 30 fps LINEAR, blob authoritative). One-clip fixture:
 	# presence / channel shape / well-formedness / unit hemisphere-aligned quaternions.
 	ADD_TEST(NAME pipeline_max_gltf_anim_channels
-		COMMAND ${Python3_EXECUTABLE} gltf_anim_channels_test.py
+		COMMAND ${Python3_EXECUTABLE} gltf_anim_channels_test.py --graphics ${NEL_CORPUS_GRAPHICS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_gltf_anim_channels PROPERTIES SKIP_RETURN_CODE 77)
@@ -247,7 +278,7 @@ IF (Python3_Interpreter_FOUND)
 	# deltas + weights + targetNames from the nel_bs_* data; exact-tier streams authoritative).
 	# Visage fixture: counts / names / weights / float-exact POSITION deltas.
 	ADD_TEST(NAME pipeline_max_gltf_morph_targets
-		COMMAND ${Python3_EXECUTABLE} gltf_morph_targets_test.py
+		COMMAND ${Python3_EXECUTABLE} gltf_morph_targets_test.py --graphics ${NEL_CORPUS_GRAPHICS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_gltf_morph_targets PROPERTIES SKIP_RETURN_CODE 77)
@@ -258,13 +289,13 @@ IF (Python3_Interpreter_FOUND)
 	# model too. Self-skips (exit 77) without that build tree.
 	ADD_TEST(NAME pipeline_max_shape_corpus_vs2008
 		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 2397 --max-diff 1178
-			--expected-tool-failures gltf_corpus_expected_failures.txt
+			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $ENV{HOME}/build_vs2008_wine_pipeline/winebin
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_shape_corpus_vs2008 PROPERTIES SKIP_RETURN_CODE 77)
 
 	# veget_corpus.py: T1/T2 over the VegetSourceDirectories microveget sources + T3 export
-	# compared against ~/pipeline_export/ecosystems/<eco>/veget as parsed content (veget_parse.py;
+	# compared against <reference>/ecosystems/<eco>/veget as parsed content (veget_parse.py;
 	# equal bytes are a shortcut, a byte or size difference is no evidence). Serial-equal counting
 	# (per-file outdirs — the first-pass driver's shared-outdir snapshots raced under -j and
 	# inflated the exported count nondeterministically; the §10z-onze recorded numbers were
@@ -273,6 +304,7 @@ IF (Python3_Interpreter_FOUND)
 	# equal size as equal.
 	ADD_TEST(NAME pipeline_max_veget_corpus
 		COMMAND ${Python3_EXECUTABLE} veget_corpus.py --all --gate-t3 --min-identical 124 --max-diff 2
+			--graphics ${NEL_CORPUS_GRAPHICS} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_veget>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_veget_corpus PROPERTIES SKIP_RETURN_CODE 77)
@@ -289,6 +321,13 @@ IF (Python3_Interpreter_FOUND)
 		COMMAND ${Python3_EXECUTABLE} lightmap_corpus_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+	# corpus_folders_test.py: the particle folders of a workspace, the smallbanks, and a reference folder given that is
+	# not there, which every gate script refuses (exit 2, naming the folder and the option), on folders the test makes
+	# (needs neither binaries nor an asset checkout).
+	ADD_TEST(NAME pipeline_max_corpus_folders
+		COMMAND ${Python3_EXECUTABLE} corpus_folders_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 	# anim_skel_compare_test.py: the parsed comparisons of .anim files (anim_corpus.py) and .skel files
 	# (skel_corpus.py), on files the test builds (needs neither binaries nor an asset checkout).
 	ADD_TEST(NAME pipeline_max_anim_skel_compare
@@ -296,11 +335,11 @@ IF (Python3_Interpreter_FOUND)
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 	# pacs_prim_corpus.py: T1/T2 over PacsPrimSourceDirectories (stuff/<race>/decors/vegetations)
-	# + T3 export against ~/pipeline_export/ecosystems/<eco>/pacs_prim, compared as parsed XML trees
+	# + T3 export against <reference>/ecosystems/<eco>/pacs_prim, compared as parsed XML trees
 	# where the bytes differ (xml_compare.py; only a parsed difference fails). Landing state:
 	# 509 corpus files, 493 with PACS primitives, all byte-identical.
 	ADD_TEST(NAME pipeline_max_pacs_prim_corpus
-		COMMAND ${Python3_EXECUTABLE} pacs_prim_corpus.py --all --gate-t3
+		COMMAND ${Python3_EXECUTABLE} pacs_prim_corpus.py --all --gate-t3 --graphics ${NEL_CORPUS_GRAPHICS} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_pacs_prim>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_pacs_prim_corpus PROPERTIES SKIP_RETURN_CODE 77)
@@ -309,13 +348,19 @@ IF (Python3_Interpreter_FOUND)
 	# (gated, DIRECT_DIFF_BUDGET) plus an informational (non-gated) sweep of the ligo brick
 	# corpus via --ligo. See the script docstring for the known open diff classes.
 	ADD_TEST(NAME pipeline_max_cmb_corpus
-		COMMAND ${Python3_EXECUTABLE} cmb_corpus.py --t1 --t2 --t3 --gate-t3
+		COMMAND ${Python3_EXECUTABLE} cmb_corpus.py --t1 --t2 --t3 --gate-t3 --graphics ${NEL_CORPUS_GRAPHICS} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_cmb>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_cmb_corpus PROPERTIES SKIP_RETURN_CODE 77)
 
+	# cmb_corpus_test.py: the report of the ligo tier of cmb_corpus.py, the .cmb files that differ and the bricks whose
+	# export fails each named (needs neither binaries nor an asset checkout).
+	ADD_TEST(NAME pipeline_max_cmb_corpus_report
+		COMMAND ${Python3_EXECUTABLE} cmb_corpus_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 	# clod_corpus.py: T1/T2 over ClodSourceDirectories (lod_fauna + lod_characters) + T3
-	# field-compare against ~/pipeline_export/common/{fauna,characters}/clod_export.
+	# field-compare against <reference>/common/{fauna,characters}/clod_export.
 	# Last surface format (§10z-clod, 2026-07-10): 105/105 refs produced, 0 export failures.
 	# Coverage-audit round (same day): the Physique link-tree root / NULL-end / COM-skip decode
 	# + the float-Point3 normal-delta accumulation closed the bone-set and doubled-face-normal
@@ -329,6 +374,7 @@ IF (Python3_Interpreter_FOUND)
 	ADD_TEST(NAME pipeline_max_clod_corpus
 		COMMAND ${Python3_EXECUTABLE} clod_corpus.py --all --gate-t3 --min-floateq 99 --max-diff 6
 			--max-not-produced 0 --expected-tool-failures gltf_corpus_expected_failures.txt
+			--graphics ${NEL_CORPUS_GRAPHICS} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_clod>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_clod_corpus PROPERTIES SKIP_RETURN_CODE 77)
@@ -342,16 +388,17 @@ IF (Python3_Interpreter_FOUND)
 	ADD_TEST(NAME pipeline_max_clod_corpus_vs2008
 		COMMAND ${Python3_EXECUTABLE} clod_corpus.py --all --gate-t3 --min-floateq 99 --max-diff 6
 			--max-not-produced 0 --expected-tool-failures gltf_corpus_expected_failures.txt
+			--graphics ${NEL_CORPUS_GRAPHICS} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $ENV{HOME}/build_vs2008_wine_pipeline/winebin
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_clod_corpus_vs2008 PROPERTIES SKIP_RETURN_CODE 77)
 
 	# export_nodes_test.py: the nodes an export tool takes (those the export script of its process gives
 	# the reference plugin) and what it does with one it takes and does not write. Cases on files of the
-	# graphics folder named by NEL_GRAPHICS_DIR (skipped without one), with node properties set on a copy
+	# graphics folder NEL_CORPUS_GRAPHICS (skipped without one), with node properties set on a copy
 	# by pipeline_max_node_props. Scratch in the build tree.
 	ADD_TEST(NAME pipeline_max_export_nodes
-		COMMAND ${Python3_EXECUTABLE} export_nodes_test.py
+		COMMAND ${Python3_EXECUTABLE} export_nodes_test.py --graphics ${NEL_CORPUS_GRAPHICS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_clod>
 			--scratch ${CMAKE_CURRENT_BINARY_DIR}/export_nodes_scratch
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -371,7 +418,7 @@ IF (Python3_Interpreter_FOUND)
 	ADD_TEST(NAME pipeline_max_lightmap_corpus
 		COMMAND ${Python3_EXECUTABLE} lightmap_corpus.py --gate
 			--max-shape-diff 610 --max-tga-diff 875 --max-log-diff 35
-			--max-lm-fail 0 --max-harness-error 1
+			--max-lm-fail 0 --max-harness-error 1 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_lightmap_corpus PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 10800)
@@ -383,7 +430,7 @@ IF (Python3_Interpreter_FOUND)
 	# rewritten, every stream must stay byte-identical). Floors pin the 2026-07-18 landing
 	# coverage (7190 rpo + 1660 snapshots over 8743 files).
 	ADD_TEST(NAME pipeline_max_rpo_paint_corpus
-		COMMAND ${Python3_EXECUTABLE} rpo_paint_corpus.py --gate
+		COMMAND ${Python3_EXECUTABLE} rpo_paint_corpus.py --gate --graphics ${NEL_CORPUS_GRAPHICS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_corpus_test>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_rpo_paint_corpus PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600)
@@ -395,13 +442,13 @@ IF (Python3_Interpreter_FOUND)
 	# BEFORE any topological op exists. Floors pin the Tier B survey coverage (6943 base +
 	# 1539 modifier copies over the ligo corpus).
 	ADD_TEST(NAME pipeline_max_pm_encode_corpus
-		COMMAND ${Python3_EXECUTABLE} pm_encode_corpus.py --gate
+		COMMAND ${Python3_EXECUTABLE} pm_encode_corpus.py --gate --graphics ${NEL_CORPUS_GRAPHICS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_corpus_test>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_pm_encode_corpus PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600)
 
-	# mtl_write_corpus.py: the material write gates over the graphics folder named by the
-	# environment variable NEL_GRAPHICS_DIR (skipped without it): the ParamBlock2 / old ParamBlock /
+	# mtl_write_corpus.py: the material write gates over the graphics folder NEL_CORPUS_GRAPHICS
+	# (skipped without it): the ParamBlock2 / old ParamBlock /
 	# AppData re-encode selftests and --modify-save-test on every file, then on every file a null
 	# save through the document class of the library (max_document.h) and one surgical edit of each kind
 	# (--mtl-edit-test: name, string, bitmap path, texture reference, placement values, Linear and
@@ -409,7 +456,7 @@ IF (Python3_Interpreter_FOUND)
 	# Floors: files on which each edit kind passed in the 2026-11-29 run of the local checkout.
 	# Scratch copies go to the build tree.
 	ADD_TEST(NAME pipeline_max_mtl_write_corpus
-		COMMAND ${Python3_EXECUTABLE} mtl_write_corpus.py
+		COMMAND ${Python3_EXECUTABLE} mtl_write_corpus.py --graphics ${NEL_CORPUS_GRAPHICS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_corpus_test>
 			--scratch ${CMAKE_CURRENT_BINARY_DIR}/mtl_write_scratch
 			--min-edit name=8635 --min-edit string=8635 --min-edit bitmap-path=7105
@@ -422,7 +469,7 @@ IF (Python3_Interpreter_FOUND)
 	# schemas, texmaps in NeL material slots, animated parameters, storage layouts); fails when a
 	# file cannot be read by the census.
 	ADD_TEST(NAME pipeline_max_mtl_census
-		COMMAND ${Python3_EXECUTABLE} mtl_census.py
+		COMMAND ${Python3_EXECUTABLE} mtl_census.py --graphics ${NEL_CORPUS_GRAPHICS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_corpus_test>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_mtl_census PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600)

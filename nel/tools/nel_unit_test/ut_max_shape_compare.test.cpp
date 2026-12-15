@@ -34,6 +34,7 @@
 #include <nel/misc/types_nl.h>
 #include <nel/misc/file.h>
 
+#include <nel/3d/flare_shape.h>
 #include <nel/3d/material.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_mrm.h>
@@ -1035,4 +1036,131 @@ TEST(CUTMaxShapeCompare, MovedVerticesDifferUnderTheLightmapMask)
 	c = comparedUnderTheLightmapMask(plainShape(lightmappedGrid(LightmapShared)), plainShape(lightmappedGrid(LightmapOtherUvs)));
 	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
 	EXPECT_TRUE(contains(c.Text, "  without the lightmap UVs: ")) << c.Text;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Flares: every field CFlareShape::serial saves is compared, by its kind
+
+namespace {
+
+/// A flare of two textured flares, attenuable, with a dazzle, at a finite distance, with an occlusion test mesh
+NL3D::CFlareShape *flareShape()
+{
+	NL3D::CFlareShape *flare = new NL3D::CFlareShape();
+	flare->setColor(NLMISC::CRGBA(255, 200, 100, 255));
+	flare->setPersistence(0.5f);
+	flare->setFlareSpacing(1.5f);
+	flare->setAttenuable(true);
+	flare->setAttenuationRange(0.75f);
+	for (uint k = 0; k < 2; ++k)
+	{
+		flare->setTexture(k, new NL3D::CTextureFile(NLMISC::toString("flare_%u.tga", k)));
+		flare->setSize(k, 0.25f + k);
+		flare->setRelativePos(k, 0.5f * k);
+	}
+	flare->setFlareAtInfiniteDist(false);
+	flare->setMaxViewDist(300.f);
+	flare->setMaxViewDistRatio(0.8f);
+	flare->enableDazzle(true);
+	flare->setDazzleColor(NLMISC::CRGBA(10, 20, 30, 255));
+	flare->setDazzleAttenuationRange(0.25f);
+	flare->setOcclusionTestMeshName("flare_occlusion.shape");
+	flare->setScaleWhenDisappear(true);
+	flare->setSizeDisappear(0.5f);
+	flare->setAngleDisappear(10.f);
+	return flare;
+}
+
+} // namespace
+
+// Two equal flares are equal
+TEST(CUTMaxShapeCompare, TwoEqualFlaresAreEqual)
+{
+	const SHAPECOMPARE::CComparison c = compared(flareShape(), flareShape());
+	EXPECT_EQ(SHAPECOMPARE::VerdictEqual, c.Verdict) << c.Text;
+	EXPECT_FALSE(contains(c.Text, "are not compared")) << c.Text;
+}
+
+// A colour of another value differs: the colour of the flares and that of the dazzle
+TEST(CUTMaxShapeCompare, AFlareOfAnotherColourDiffers)
+{
+	NL3D::CFlareShape *b = flareShape();
+	b->setColor(NLMISC::CRGBA(255, 200, 101, 255));
+	SHAPECOMPARE::CComparison c = compared(flareShape(), b);
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  flare colour: (255 200 100 255) vs (255 200 101 255)\n")) << c.Text;
+	b = flareShape();
+	b->setDazzleColor(NLMISC::CRGBA(10, 20, 31, 255));
+	c = compared(flareShape(), b);
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  dazzle colour: ")) << c.Text;
+}
+
+// A float an ulp away is float noise, one further away differs: the size and the position of a flare, the spacing, the
+// persistence, the ranges, the view distances and the disappearance
+TEST(CUTMaxShapeCompare, AFlareFloatAnUlpAwayIsNoiseAndFurtherDiffers)
+{
+	NL3D::CFlareShape *b = flareShape();
+	b->setSize(1, nextafterf(1.25f, 2.f));
+	SHAPECOMPARE::CComparison c = compared(flareShape(), b);
+	EXPECT_EQ(SHAPECOMPARE::VerdictFloatNoise, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  flare 1 size: ")) << c.Text;
+	b = flareShape();
+	b->setRelativePos(1, 0.75f);
+	b->setFlareSpacing(2.f);
+	b->setPersistence(1.f);
+	b->setAttenuationRange(0.5f);
+	b->setMaxViewDist(200.f);
+	b->setMaxViewDistRatio(0.5f);
+	b->setDazzleAttenuationRange(0.5f);
+	b->setSizeDisappear(0.25f);
+	b->setAngleDisappear(20.f);
+	c = compared(flareShape(), b);
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	for (const char *field : { "  flare 1 position: ", "  flare spacing: ", "  persistence: ", "  attenuation range: ", "  max view distance: ",
+	         "  max view distance ratio: ", "  dazzle attenuation range: ", "  size when disappeared: ", "  angle when disappeared: " })
+		EXPECT_TRUE(contains(c.Text, field)) << field << "\n"
+		                                     << c.Text;
+}
+
+// A switch of another state differs; a field the stream holds under a switch that is off is not compared
+TEST(CUTMaxShapeCompare, AFlareSwitchDiffersAndAFieldUnderASwitchOffIsNotCompared)
+{
+	NL3D::CFlareShape *b = flareShape();
+	b->enableDazzle(false);
+	b->setLookAtMode(false);
+	b->setFirstFlareKeepSize(true);
+	SHAPECOMPARE::CComparison c = compared(flareShape(), b);
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  dazzle: 1 vs 0\n")) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  look-at mode: 1 vs 0\n")) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  first flare keeps its size: 0 vs 1\n")) << c.Text;
+	EXPECT_FALSE(contains(c.Text, "dazzle colour")) << c.Text;
+	NL3D::CFlareShape *a = flareShape();
+	b = flareShape();
+	a->setAttenuable(false);
+	b->setAttenuable(false);
+	b->setAttenuationRange(0.5f);
+	c = compared(a, b);
+	EXPECT_EQ(SHAPECOMPARE::VerdictEqual, c.Verdict) << c.Text;
+}
+
+// A texture of another file, or a flare without its texture, differs; so does another occlusion test mesh
+TEST(CUTMaxShapeCompare, AFlareOfAnotherTextureOrOcclusionMeshDiffers)
+{
+	NL3D::CFlareShape *b = flareShape();
+	b->setTexture(1, new NL3D::CTextureFile("other.tga"));
+	SHAPECOMPARE::CComparison c = compared(flareShape(), b);
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  flare 1 texture: file 'flare_1.tga' vs 'other.tga'\n")) << c.Text;
+	b = flareShape();
+	b->setTexture(1, NULL);
+	c = compared(flareShape(), b);
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  flare 1 texture: ")) << c.Text;
+	b = flareShape();
+	b->setOcclusionTestMeshName("other_occlusion.shape");
+	c = compared(flareShape(), b);
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  occlusion test mesh: 'flare_occlusion.shape' vs 'other_occlusion.shape'\n")) << c.Text;
 }

@@ -8,7 +8,10 @@ git-lfs stubs, and runs three test tiers:
   T1  structural roundtrip:  the pipeline_max_corpus_test binary, no --parse.
   T2  parse/build roundtrip: the pipeline_max_corpus_test binary with --parse.
   T3  .skel export:          pipeline_max_export_skel, compared bone by bone with the reference
-                             in --ref (defaults to ~/core4_data/characters_skeletons if present):
+                             in --ref-biped or --ref-nonbiped (by default ~/core4_data/
+                             characters_skeletons and fauna_skeletons; a reference export holds
+                             them in common/characters/skel and common/fauna/skel; a folder that
+                             is not there is an error, exit 2):
                              the bone set (count and names in order) and every stored field, then
                              what follows the bones (the bone map and the levels of detail) and
                              the end of the file.
@@ -21,6 +24,9 @@ Defaults are the layout on Kaetemi's machine; override via CLI when running else
 
 import argparse, os, re, struct, subprocess, sys, collections, tempfile
 from concurrent.futures import ThreadPoolExecutor
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders  # the reference folders, required
 
 # Autotools/CTest skip convention: exit 77 means "test could not run here", distinct from a real
 # failure (exit 1). Used when the private asset checkouts (ryzomcore_graphics, core4_data,
@@ -487,18 +493,21 @@ def main():
               f"this corpus test only runs where Kaetemi's private ryzomcore_graphics / "
               f"ryzomcore_leveldesign checkouts are available")
         sys.exit(SKIP_CODE)
+    ref_biped = ref_nonbiped = None
+    if args.t3:
+        try:
+            ref_biped = corpus_folders.require_dir(args.ref_biped, "--ref-biped")
+            ref_nonbiped = corpus_folders.require_dir(args.ref_nonbiped, "--ref-nonbiped")
+        except corpus_folders.FolderError as e:
+            print(e)
+            sys.exit(2)
+        print(f"references: {ref_biped} (--ref-biped), {ref_nonbiped} (--ref-nonbiped)")
 
     files = enumerate_corpus(args.graphics, args.workspace)
     print(f"corpus: {len(files)} .max files across {len(set(d for d,_,_ in files))} dirs")
     if not files:
         print("SKIP: enumerated 0 .max files — check --graphics / --workspace paths")
         sys.exit(SKIP_CODE)
-
-    ref_biped = args.ref_biped if os.path.isdir(args.ref_biped) else None
-    ref_nonbiped = args.ref_nonbiped if os.path.isdir(args.ref_nonbiped) else None
-    if args.t3:
-        if not ref_biped: print(f"note: T3 biped-ref dir {args.ref_biped} not present")
-        if not ref_nonbiped: print(f"note: T3 nonbiped-ref dir {args.ref_nonbiped} not present")
 
     buckets = run_tests(args.bin, files, args.t1, args.t2, args.t3, ref_biped, ref_nonbiped, args.output, args.jobs)
     report(buckets, args.t1, args.t2, args.t3, args.verbose)

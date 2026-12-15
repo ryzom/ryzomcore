@@ -53,6 +53,7 @@
 #include <nel/3d/texture_multi_file.h>
 #include <nel/3d/vertex_buffer.h>
 #include <nel/3d/water_shape.h>
+#include <nel/3d/flare_shape.h>
 
 #include <algorithm>
 #include <cmath>
@@ -1092,6 +1093,11 @@ private:
 	void compareMeshBaseFields(NL3D::CMeshBase *ma, NL3D::CMeshBase *mb);
 	void compareTexture(const char *label, NL3D::ITexture *ta, NL3D::ITexture *tb);
 	void compareWaterShape(NL3D::CWaterShape *wa, NL3D::CWaterShape *wb);
+	void compareFlareShape(NL3D::CFlareShape *fa, NL3D::CFlareShape *fb);
+	/// A float field equal, or within float noise; a switch or count equal; a colour equal
+	void floatField(const char *what, float a, float b);
+	void exactField(const char *what, int a, int b);
+	void colourField(const char *what, NLMISC::CRGBA a, NLMISC::CRGBA b);
 	void compareRemanence(NL3D::CSegRemanenceShape *ra, NL3D::CSegRemanenceShape *rb);
 	void compareMeshGeom(const NL3D::CMeshGeom &ga, const NL3D::CMeshGeom &gb);
 	void compareMeshGeomFields(const NL3D::CMeshGeom &ga, const NL3D::CMeshGeom &gb);
@@ -1775,6 +1781,95 @@ void CComparer::compareWaterShape(NL3D::CWaterShape *wa, NL3D::CWaterShape *wb)
 		{
 			line("  reflectivity of the environment maps: %d vs %d", (int)wa->isEnvMapCalcReflectivityEnabled(), (int)wb->isEnvMapCalcReflectivityEnabled());
 			raiseVerdict(2);
+		}
+	}
+}
+
+// The fields of a flare as CFlareShape::serial saves them: the colours and the switches equal, the floats within float
+// noise, the textures as compareTexture compares them, the name of the occlusion test mesh equal; a field the stream
+// holds only under a switch (the attenuation range, the view distances, the dazzle) when both hold it, and those of the
+// later versions of the class (2: the dist max, 4: the occlusion test mesh and the disappearance, 5: the size of the
+// first flare) where both files hold them
+void CComparer::floatField(const char *what, float a, float b)
+{
+	if (a == b) return;
+	line("  %s: %.9g vs %.9g", what, a, b);
+	raiseVerdict(floatNoise(a, b) ? 1 : 2);
+}
+
+void CComparer::exactField(const char *what, int a, int b)
+{
+	if (a == b) return;
+	line("  %s: %d vs %d", what, a, b);
+	raiseVerdict(2);
+}
+
+void CComparer::colourField(const char *what, NLMISC::CRGBA a, NLMISC::CRGBA b)
+{
+	if (a == b) return;
+	line("  %s: (%u %u %u %u) vs (%u %u %u %u)", what, (uint)a.R, (uint)a.G, (uint)a.B, (uint)a.A, (uint)b.R, (uint)b.G, (uint)b.B, (uint)b.A);
+	raiseVerdict(2);
+}
+
+void CComparer::compareFlareShape(NL3D::CFlareShape *fa, NL3D::CFlareShape *fb)
+{
+	colourField("flare colour", fa->getColor(), fb->getColor());
+	floatField("persistence", fa->getPersistence(), fb->getPersistence());
+	floatField("flare spacing", fa->getFlareSpacing(), fb->getFlareSpacing());
+	exactField("attenuable", fa->getAttenuable(), fb->getAttenuable());
+	if (fa->getAttenuable() && fb->getAttenuable())
+		floatField("attenuation range", fa->getAttenuationRange(), fb->getAttenuationRange());
+	{
+		const bool differs = fa->getFirstFlareKeepSize() != fb->getFirstFlareKeepSize();
+		if (bothHold(5, differs, "first flare keeps its size", NLMISC::toString("%d vs %d", (int)fa->getFirstFlareKeepSize(), (int)fb->getFirstFlareKeepSize())))
+			exactField("first flare keeps its size", fa->getFirstFlareKeepSize(), fb->getFirstFlareKeepSize());
+	}
+	for (uint k = 0; k < NL3D::MaxFlareNum; ++k)
+	{
+		const std::string texture = NLMISC::toString("flare %u texture", k);
+		compareTexture(texture.c_str(), fa->getTexture(k), fb->getTexture(k));
+		floatField(NLMISC::toString("flare %u size", k).c_str(), fa->getSize(k), fb->getSize(k));
+		floatField(NLMISC::toString("flare %u position", k).c_str(), fa->getRelativePos(k), fb->getRelativePos(k));
+	}
+	exactField("at infinite distance", fa->getFlareAtInfiniteDist(), fb->getFlareAtInfiniteDist());
+	if (!fa->getFlareAtInfiniteDist() && !fb->getFlareAtInfiniteDist())
+	{
+		floatField("max view distance", fa->getMaxViewDist(), fb->getMaxViewDist());
+		floatField("max view distance ratio", fa->getMaxViewDistRatio(), fb->getMaxViewDistRatio());
+	}
+	exactField("dazzle", fa->hasDazzle(), fb->hasDazzle());
+	if (fa->hasDazzle() && fb->hasDazzle())
+	{
+		colourField("dazzle colour", fa->getDazzleColor(), fb->getDazzleColor());
+		floatField("dazzle attenuation range", fa->getDazzleAttenuationRange(), fb->getDazzleAttenuationRange());
+	}
+	{
+		const bool differs = fa->getDistMax() != fb->getDistMax();
+		if (bothHold(2, differs, "dist max", NLMISC::toString("%g vs %g", fa->getDistMax(), fb->getDistMax())))
+			floatField("dist max", fa->getDistMax(), fb->getDistMax());
+	}
+	{
+		const bool differs = NLMISC::toLowerAscii(fa->getOcclusionTestMeshName()) != NLMISC::toLowerAscii(fb->getOcclusionTestMeshName())
+		    || fa->getScaleWhenDisappear() != fb->getScaleWhenDisappear() || fa->getSizeDisappear() != fb->getSizeDisappear()
+		    || fa->getAngleDisappear() != fb->getAngleDisappear()
+		    || fa->getOcclusionTestMeshInheritScaleRot() != fb->getOcclusionTestMeshInheritScaleRot() || fa->getLookAtMode() != fb->getLookAtMode();
+		const std::string values = NLMISC::toString("mesh '%s', scale %d, size %g, angle %g, inherits %d, look-at %d vs mesh '%s', scale %d, size %g, angle %g, inherits %d, look-at %d",
+		    fa->getOcclusionTestMeshName().c_str(), (int)fa->getScaleWhenDisappear(), fa->getSizeDisappear(), fa->getAngleDisappear(),
+		    (int)fa->getOcclusionTestMeshInheritScaleRot(), (int)fa->getLookAtMode(), fb->getOcclusionTestMeshName().c_str(),
+		    (int)fb->getScaleWhenDisappear(), fb->getSizeDisappear(), fb->getAngleDisappear(), (int)fb->getOcclusionTestMeshInheritScaleRot(),
+		    (int)fb->getLookAtMode());
+		if (bothHold(4, differs, "occlusion test mesh and disappearance", values))
+		{
+			if (NLMISC::toLowerAscii(fa->getOcclusionTestMeshName()) != NLMISC::toLowerAscii(fb->getOcclusionTestMeshName()))
+			{
+				line("  occlusion test mesh: '%s' vs '%s'", fa->getOcclusionTestMeshName().c_str(), fb->getOcclusionTestMeshName().c_str());
+				raiseVerdict(2);
+			}
+			exactField("scale when disappearing", fa->getScaleWhenDisappear(), fb->getScaleWhenDisappear());
+			floatField("size when disappeared", fa->getSizeDisappear(), fb->getSizeDisappear());
+			floatField("angle when disappeared", fa->getAngleDisappear(), fb->getAngleDisappear());
+			exactField("occlusion test mesh inherits scale and rotation", fa->getOcclusionTestMeshInheritScaleRot(), fb->getOcclusionTestMeshInheritScaleRot());
+			exactField("look-at mode", fa->getLookAtMode(), fb->getLookAtMode());
 		}
 	}
 }
@@ -2601,6 +2696,13 @@ void CComparer::compareFields(NL3D::IShape *sa, NL3D::IShape *sb)
 	if (ra && rb)
 	{
 		compareRemanence(ra, rb);
+		return;
+	}
+	NL3D::CFlareShape *fla = dynamic_cast<NL3D::CFlareShape *>(sa);
+	NL3D::CFlareShape *flb = dynamic_cast<NL3D::CFlareShape *>(sb);
+	if (fla && flb)
+	{
+		compareFlareShape(fla, flb);
 		return;
 	}
 	NL3D::CMeshMRM *mrma = dynamic_cast<NL3D::CMeshMRM *>(sa);

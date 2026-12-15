@@ -1,6 +1,7 @@
 # The tools gltf_corpus.py, clod_corpus.py and shape_corpus.py expect to fail on files of the graphics folder
 # (--expected-tool-failures, read by tool_failures.py): one <tool>:<path> per line, the path
-# relative to the graphics folder; '#' starts a comment. A tool name followed by '?'
+# relative to the graphics folder; '#' starts a comment. The list is that of the graphics folder the
+# reference export was made from (NEL_CORPUS_GRAPHICS). A tool name followed by '?'
 # (<tool>?:<path>) is for a file that fails in one version of the graphics folder and builds in
 # another: it may fail or not, and a failure is expected. A file whose failing tools are those
 # listed for it is listed apart; a tool that fails on another file, or an expected failure that
@@ -12,13 +13,6 @@
 # clod: the one node of the file flagged as a character LOD, TR_MO_sagass_selle, has no skinning,
 # which the reference plugin's character LOD build requires
 clod:stuff/lod_actors/lod_fauna/tr_mo_sagass_lod.max
-
-# clod: the character LOD meshes of these files have no skinning (no Physique or Skin modifier) in
-# some versions of the graphics folder, which the reference plugin's character LOD build requires,
-# and have it in others: the files differ by folder, so the export may fail or not
-clod?:stuff/lod_actors/lod_fauna/tr_mo_kami_warlord_lod.max
-clod?:stuff/lod_actors/lod_fauna/tr_mo_kitin_queen_lod.max
-clod?:stuff/lod_actors/lod_fauna/tr_mo_mektoub_hom_lod.max
 
 # shape: the files with a Circle spline, which the reference plugin builds as a capped disc and the
 # shape export does not build: the plugin chooses the triangles of the cap among equal ones by the
@@ -139,13 +133,10 @@ cmb:landscape/ligo/jungle/max/zonematerial-foret-ruines_newbieland.max
 cmb:stuff/generique/decors/constructions/gen_bt_caravane.max
 
 # gltf: the converter fails its run where an export tool fails its own on the file (a node the tool is asked
-# to write and does not build, a file the zone tool refuses), once the glTF is written with what was built;
-# these are the files above, for the reasons given there, and a ligo brick the zone tool refuses
-# - clod: a character LOD without skinning (with '?' where the files differ by graphics folder)
+# to write and does not build), once the glTF is written with what was built;
+# these are the files above, for the reasons given there
+# - clod: a character LOD without skinning
 gltf:stuff/lod_actors/lod_fauna/tr_mo_sagass_lod.max
-gltf?:stuff/lod_actors/lod_fauna/tr_mo_kami_warlord_lod.max
-gltf?:stuff/lod_actors/lod_fauna/tr_mo_kitin_queen_lod.max
-gltf?:stuff/lod_actors/lod_fauna/tr_mo_mektoub_hom_lod.max
 # - shape: a Circle spline, an object kind not built yet (the triangles of its cap are not reproduced)
 gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_ad_idle_attente1.max
 gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_ad_idle_attente2.max
@@ -253,14 +244,3 @@ gltf:stuff/zorai/decors/constructions/zo_cn_mairie.max
 gltf:landscape/ligo/desert/max/zonematerial-converted-brandon.max
 gltf:landscape/ligo/jungle/max/zonematerial-foret-ruines_newbieland.max
 gltf:stuff/generique/decors/constructions/gen_bt_caravane.max
-# - zone: the brick holds two patch meshes to export ("multiple NelPatchMesh (2)"), which the zone tool refuses: it
-#   writes nothing for it and fails its run
-zone:landscape/ligo/lacustre/max/zonematerial-converted-202_dy.max
-gltf:landscape/ligo/lacustre/max/zonematerial-converted-202_dy.max
-
-# shape, gltf: six nodes of the file have a material whose stored data does not match the NeL Material definition the
-# file stores (Material #25 on MA_HOF_armor01_gilet and four others, Material #45 on MA_HOF_visage): the material is
-# not read, and neither the shape export nor the converter writes those nodes. The five the shape export is asked to
-# write fail both runs; MA_HOF_visage is flagged not to export, and the converter says it with a SKIP line
-shape:stuff/matis/agents/actors/female/ma_hof_armor01.max
-gltf:stuff/matis/agents/actors/female/ma_hof_armor01.max

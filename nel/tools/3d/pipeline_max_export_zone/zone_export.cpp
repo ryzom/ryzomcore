@@ -366,10 +366,10 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 
 	if (tokens.size() == 3 && tokens[0] == "zonematerial")
 	{
-		// Single brick: the one non-frozen patch.
+		// Single brick: the one non-frozen patch (a patch under an Edit Mesh is a mesh to the script's selection).
 		std::vector<SZoneNode> sel;
 		for (size_t i = 0; i < nodes.size(); ++i)
-			if (!nodes[i].Frozen) sel.push_back(nodes[i]);
+			if (!nodes[i].Frozen && !nodes[i].GivesMesh) sel.push_back(nodes[i]);
 		if (sel.size() > 1)
 		{
 			messages.push_back(NLMISC::toString("ERROR: %s: multiple NelPatchMesh (%u), can't export", inputBase.c_str(), (uint)sel.size()));
@@ -418,7 +418,7 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 		CNodeImpl *transitionZone[9] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
 		for (size_t i = 0; i < nodes.size(); ++i)
 		{
-			if (nodes[i].Frozen) continue;
+			if (nodes[i].Frozen || nodes[i].GivesMesh) continue;
 			CNodeImpl *node = nodes[i].Node;
 			SEvalPatch ep;
 			std::string err;
@@ -503,7 +503,7 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 	{
 		std::vector<SZoneNode> sel;
 		for (size_t i = 0; i < nodes.size(); ++i)
-			if (!nodes[i].Frozen) sel.push_back(nodes[i]);
+			if (!nodes[i].Frozen && !nodes[i].GivesMesh) sel.push_back(nodes[i]);
 		if (sel.size() > 1)
 		{
 			messages.push_back(NLMISC::toString("ERROR: %s: multiple NelPatchMesh (%u), can't export", inputBase.c_str(), (uint)sel.size()));

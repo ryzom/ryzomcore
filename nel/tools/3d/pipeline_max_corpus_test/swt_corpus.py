@@ -10,13 +10,18 @@ an in-order subset of ours and every extra node is in the documented era list be
 
 import argparse, os, struct, subprocess, sys, tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders  # the reference folder, required
+
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
-# Nodes whose SWT flag postdates the reference export (max file authoritative, see
-# pipeline_max_design.md T3 triage rules). Keyed by source basename.
+# Nodes an older reference export does not hold, keyed by source basename (max file authoritative, see
+# pipeline_max_design.md T3 triage rules): box_arme and box_arme_gauche were flagged after it was made, and the
+# flagged helpers (Dummy01..14, Dummy23, name) were not taken by its export, which did not show the helper category.
+# The reference made by the current export plugin and script holds all of them.
 ERA_EXTRA_NODES = {
-    "max_top": {"box_arme", "box_arme_gauche"},
+    "max_top": {"box_arme", "box_arme_gauche", "name", "Dummy23"} | {"Dummy%02d" % i for i in range(1, 15)},
 }
 
 def parse_workspace_dirs(path, key):
@@ -56,9 +61,15 @@ def main():
         os.path.normpath(p) for p in (args.graphics, args.workspace, args.bin, args.ref))
 
     if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
-        print("SKIP: asset checkouts not present")
+        print("SKIP: asset checkouts not present: %s (--graphics), %s (--workspace)" % (args.graphics, args.workspace))
         sys.exit(SKIP_CODE)
-    corpus_test = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
+    try:
+        args.ref = corpus_folders.require_dir(args.ref, "--ref")
+    except corpus_folders.FolderError as e:
+        print(e)
+        sys.exit(2)
+    print("reference: %s (--ref)" % args.ref)
+    corpus_test =os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
     export_swt = os.path.join(args.bin, "pipeline_max_export_swt" + EXE)
     for b in (corpus_test, export_swt):
         if not os.path.isfile(b):

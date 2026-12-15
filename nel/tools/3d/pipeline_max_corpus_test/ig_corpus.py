@@ -13,11 +13,16 @@ build_gamedata processes/ig/1_export.py drives), and runs test tiers:
           stage outputs of the original pipeline, run on the Max side). Byte-identity is
           the target; a field compare with --mask-uninit (SunContribution/Light[] are
           uninitialized memory in the reference exporter) classifies near-misses.
-        - processed tier: structural compare (pipeline_max_export_ig --compare
-          --mask-lighting) against the FINAL client data references under --ref
-          (~/core4_data/*_ig + outgame + sky) — these are elevated + lighted, so lighting
-          fields are masked (lights compared as subset) and Pos.z differences are masked
-          (heightmap elevation class).
+        - processed tier, when --ref is given: structural compare (pipeline_max_export_ig
+          --compare --mask-lighting) against the FINAL client data references under --ref
+          (a core4_data folder: *_ig + outgame + sky) — these are elevated + lighted, so
+          lighting fields are masked (lights compared as subset) and Pos.z differences are
+          masked (heightmap elevation class).
+
+The export reads the particle systems of the FX instances (the clusterize link test needs their
+bounding boxes) from the particle folders: those given by --ps-path, or else the folders of
+PsSourceDirectories of the workspace's projects in the graphics folder, from which the ps process
+copies them (corpus_folders.py). A folder given that is not there is an error (exit 2).
 
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
@@ -25,12 +30,14 @@ Defaults are the layout on Kaetemi's machine; override via CLI when running else
 import argparse, os, re, subprocess, sys, collections, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders
+
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
 DEF_GRAPHICS = os.path.expanduser("~/ryzomcore_graphics")
 DEF_WORKSPACE = os.path.expanduser("~/ryzomcore_leveldesign/workspace")
-DEF_REF = os.path.expanduser("~/core4_data")
 DEF_IGREF = os.path.expanduser("~/pipeline_export")
 DEF_BIN = os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin")
 
@@ -114,8 +121,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--graphics", default=DEF_GRAPHICS)
     ap.add_argument("--workspace", default=DEF_WORKSPACE)
-    ap.add_argument("--ref", default=DEF_REF)
-    ap.add_argument("--igref", default=DEF_IGREF)
+    ap.add_argument("--ref", default=None, help="core4_data folder of the processed tier (not run without it)")
+    ap.add_argument("--igref", default=DEF_IGREF, help="the reference export (the direct tier)")
+    ap.add_argument("--ps-path", action="append", default=None,
+                    help="a particle folder (repeatable); default: PsSourceDirectories of the workspace's projects")
     ap.add_argument("--bin", default=DEF_BIN)
     ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "ig_corpus_out.%d" % os.getpid()))
     ap.add_argument("--t1", action="store_true")
@@ -129,8 +138,8 @@ def main():
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
-    args.graphics, args.workspace, args.ref, args.igref, args.bin, args.out = (
-        os.path.normpath(p) for p in (args.graphics, args.workspace, args.ref, args.igref, args.bin, args.out))
+    args.graphics, args.workspace, args.igref, args.bin, args.out = (
+        os.path.normpath(p) for p in (args.graphics, args.workspace, args.igref, args.bin, args.out))
     if args.all:
         args.t1 = args.t2 = args.t3 = True
     if not (args.t1 or args.t2 or args.t3):
@@ -139,8 +148,20 @@ def main():
     corpus_bin = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
     export_bin = os.path.join(args.bin, "pipeline_max_export_ig" + EXE)
     if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
-        print("SKIP: asset checkouts not present")
+        print("SKIP: asset checkouts not present: %s (--graphics), %s (--workspace)" % (args.graphics, args.workspace))
         return SKIP_CODE
+    try:
+        if args.t3:
+            args.igref = corpus_folders.require_dir(args.igref, "--igref")
+            if args.ref:
+                args.ref = corpus_folders.require_dir(args.ref, "--ref")
+        ps_paths, ps_text = corpus_folders.particle_paths(args.ps_path, args.graphics, args.workspace)
+    except corpus_folders.FolderError as e:
+        print(e)
+        return 2
+    if args.t3:
+        print("reference: %s (--igref)%s" % (args.igref, "; processed tier: %s (--ref)" % args.ref if args.ref else "; processed tier not run (no --ref)"))
+        print("particles: %s" % ps_text)
     for b in (corpus_bin, export_bin):
         if not os.path.isfile(b):
             print("SKIP: binaries not built: no %s" % b)
@@ -153,11 +174,7 @@ def main():
         print("SKIP: no corpus files found")
         return SKIP_CODE
 
-    refs = find_refs(args.ref) if os.path.isdir(args.ref) else {}
-
-    # .ps shape dirs for the clusterize FX-bbox path (export-era shapes first)
-    ps_paths = [d for d in (os.path.join(args.igref, "common", "sfx", "ps"),
-                            os.path.join(args.ref, "sfx")) if os.path.isdir(d)]
+    refs = find_refs(args.ref) if args.ref else {}
 
     t1_pass = t1_fail = t2_pass = t2_fail = 0
     stubs = 0
@@ -322,9 +339,12 @@ def main():
               % (direct_match, direct_near, direct_diff, len(direct_noref)))
         if direct_field_counter:
             print("    direct diff fields: %s" % ", ".join("%s=%d" % kv for kv in direct_field_counter.most_common()))
-        print("    processed-ref (final client data, lighting+z masked): %d match, %d differ" % (struct_match, struct_diff))
-        if noref:
-            print("    no reference found: %s" % ", ".join("%s:%s" % (p, f) for p, f in noref[:10]))
+        if args.ref:
+            print("    processed-ref (final client data, lighting+z masked): %d match, %d differ" % (struct_match, struct_diff))
+            if noref:
+                print("    no reference found: %s" % ", ".join("%s:%s" % (p, f) for p, f in noref[:10]))
+        if direct_noref:
+            print("    no direct reference: %s" % ", ".join("%s:%s" % (p, f) for p, f in direct_noref[:10]))
         if field_counter:
             print("    struct diff fields: %s" % ", ".join("%s=%d" % kv for kv in field_counter.most_common()))
         for d in diff_details[:40]:

@@ -29,6 +29,7 @@
 #include <gtest/gtest.h>
 
 #include <nel/misc/types_nl.h>
+#include <nel/misc/class_registry.h>
 #include <nel/misc/debug.h>
 #include <nel/misc/displayer.h>
 #include <nel/misc/log.h>
@@ -40,14 +41,22 @@
 #include <nel/3d/particle_system_shape.h>
 #include <nel/3d/ps_color.h>
 #include <nel/3d/ps_dot.h>
+#include <nel/3d/ps_emitter.h>
+#include <nel/3d/ps_face_look_at.h>
+#include <nel/3d/ps_float.h>
 #include <nel/3d/ps_force.h>
+#include <nel/3d/ps_int.h>
 #include <nel/3d/ps_located.h>
 #include <nel/3d/ps_zone.h>
 #include <nel/3d/register_3d.h>
 #include <nel/3d/scene.h>
 #include <nel/3d/shape.h>
 #include <nel/3d/shape_bank.h>
+#include <nel/3d/texture_file.h>
+#include <nel/3d/texture_grouped.h>
 
+#include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -152,6 +161,154 @@ std::string userParamSystemBytes(uint32 userParam)
 	return std::string((const char *)s.buffer(), s.length());
 }
 
+/// The bytes of a system of a located whose face particles take an animated texture of one texture twice: the second is
+/// written as a reference to the first, which reference is given as by
+std::string groupedTextureSystemBytes(std::string &reference)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *located = new NL3D::CPSLocated;
+	system->attach(located);
+	NL3D::CPSFaceLookAt *face = new NL3D::CPSFaceLookAt;
+	located->bind(face);
+	NLMISC::CSmartPtr<NL3D::ITexture> textures[2];
+	textures[0] = textures[1] = new NL3D::CTextureFile("r27_grouped.tga");
+	NL3D::CTextureGrouped *grouped = new NL3D::CTextureGrouped;
+	grouped->setTextures(textures, 2, false);
+	static_cast<NL3D::CPSTexturedParticle *>(face)->setTextureGroup(grouped);
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	delete system;
+	const std::string bytes((const char *)s.buffer(), s.length());
+	// (the id of the texture is written before its class name, and alone where it is named again)
+	const size_t name = bytes.find(stringBytes("CTextureFile"));
+	EXPECT_NE(std::string::npos, name);
+	EXPECT_GE(name, sizeof(uint64));
+	reference = bytes.substr(name - sizeof(uint64), sizeof(uint64));
+	return bytes;
+}
+
+/// The bytes of a system of a located whose dots live forever, or one second when finite, of the environment preset; or of no
+/// preset with the values of that one
+std::string presetSystemBytes(bool finite, bool preset)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *located = new NL3D::CPSLocated;
+	system->attach(located);
+	located->bind(new NL3D::CPSDot);
+	if (finite)
+		located->setInitialLife(1.f);
+	system->activatePresetBehaviour(NL3D::CParticleSystem::EnvironmentFX);
+	if (!preset)
+		system->setAnimType(system->getAnimType()); // (any setter leaves the system of no preset)
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	delete system;
+	return std::string((const char *)s.buffer(), s.length());
+}
+
+/// A system of one particle that emits, as often as it can, into a located of 10 places: genNb particles at once, or, with a
+/// scheme, the count of an attribute maker; the emitted particles inherit its speed
+NL3D::CParticleSystem *emittingSystem(uint32 genNb, bool scheme)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *emitting = new NL3D::CPSLocated;
+	NL3D::CPSLocated *emitted = new NL3D::CPSLocated;
+	system->attach(emitting);
+	system->attach(emitted);
+	emitting->resize(1);
+	emitted->resize(10);
+	emitted->setInitialLife(0.1f);
+	NL3D::CPSEmitterOmni *emitter = new NL3D::CPSEmitterOmni;
+	emitting->bind(emitter);
+	emitter->setEmittedType(emitted);
+	emitter->setPeriod(0.01f);
+	emitter->setSpeedInheritanceFactor(1.f);
+	if (scheme)
+		emitter->setGenNbScheme(new NL3D::CPSUIntBlender(genNb, genNb));
+	else
+		emitter->setGenNb(genNb);
+	emitting->newElement(NLMISC::CVector::Null, NLMISC::CVector(0.f, 0.f, 1.f), nullptr, 0, NL3D::PSFXWorldMatrix);
+	return system;
+}
+
+/// The particles of each located of a system after each of steps animation steps of 0.04 s, the system instanced in a
+/// scene as a model of its shape (the source is deleted)
+std::vector<std::vector<uint32> > stepSizes(NL3D::CParticleSystem *source, int steps)
+{
+	NL3D::CScene::registerBasics();
+	NL3D::CParticleSystemShape *shape = new NL3D::CParticleSystemShape;
+	shape->buildFromPS(*source);
+	delete source;
+	NL3D::CScene scene(false);
+	scene.initDefaultRoots();
+	NL3D::CShapeBank bank;
+	scene.setShapeBank(&bank);
+	bank.add("r27_steps.ps", shape);
+	std::vector<std::vector<uint32> > sizes;
+	NL3D::CParticleSystemModel *model = dynamic_cast<NL3D::CParticleSystemModel *>(scene.createInstance("r27_steps.ps"));
+	EXPECT_TRUE(model);
+	if (!model)
+		return sizes;
+	model->forceInstanciate();
+	NL3D::CParticleSystem *system = model->getPS();
+	EXPECT_TRUE(system);
+	double time = 0.;
+	for (int step = 0; system && step < steps; ++step)
+	{
+		time += 0.04;
+		scene.animate(time, 0); // (a system steps once a frame)
+		system->setSysMat(&NLMISC::CMatrix::Identity);
+		system->setUserMatrix(&NLMISC::CMatrix::Identity);
+		system->setViewMat(NLMISC::CMatrix::Identity);
+		system->step(NL3D::CParticleSystem::Anim, 0.04f, *shape, *model);
+		sizes.push_back(std::vector<uint32>());
+		for (uint32 p = 0; p < system->getNbProcess(); ++p)
+			if (const NL3D::CPSLocated *located = dynamic_cast<const NL3D::CPSLocated *>(system->getProcess(p)))
+				sizes.back().push_back(located->getSize());
+	}
+	scene.deleteInstance(model);
+	return sizes;
+}
+
+/// A system of one particle that emits, at its first step, five particles at once into a located of 20 places, each of which
+/// emits once (emitOnce) or when the trigger of its extern id is pulled (externEmit), as many particles as its count scheme
+/// gives, 3, into a third located of 100 places (the counts read as a batch); the first located's particle dies at the first
+/// step and pulls the trigger of the id 'R27T'
+NL3D::CParticleSystem *batchEmittingSystem(NL3D::CPSEmitter::TEmissionType type)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *root = new NL3D::CPSLocated;
+	NL3D::CPSLocated *batch = new NL3D::CPSLocated;
+	NL3D::CPSLocated *emitted = new NL3D::CPSLocated;
+	system->attach(root);
+	system->attach(batch);
+	system->attach(emitted);
+	root->resize(1);
+	batch->resize(20);
+	emitted->resize(100);
+	batch->setInitialLife(10.f);
+	emitted->setInitialLife(10.f);
+	NL3D::CPSEmitterOmni *first = new NL3D::CPSEmitterOmni;
+	root->bind(first);
+	first->setEmittedType(batch);
+	first->setEmissionType(NL3D::CPSEmitter::once);
+	first->setGenNb(5);
+	NL3D::CPSEmitterOmni *second = new NL3D::CPSEmitterOmni;
+	batch->bind(second);
+	second->setEmittedType(emitted);
+	second->setEmissionType(type);
+	second->setGenNbScheme(new NL3D::CPSUIntBlender(3, 3));
+	if (type == NL3D::CPSEmitter::externEmit)
+	{
+		second->setExternID(NELID("R27T"));
+		root->setInitialLife(0.02f);
+		root->enableTriggerOnDeath(true);
+		root->setTriggerEmitterID(NELID("R27T"));
+	}
+	root->newElement(NLMISC::CVector::Null, NLMISC::CVector::Null, nullptr, 0, NL3D::PSFXWorldMatrix);
+	return system;
+}
+
 /// The system read from bytes as CParticleSystemShape::instanciatePS reads it
 NL3D::CParticleSystem *readSystem(const std::string &bytes)
 {
@@ -175,6 +332,44 @@ std::string readError(const std::string &bytes)
 	}
 	// (another exception fails the test)
 	return std::string();
+}
+
+/// The copy of a bound object as the particle editors make one (DupPSLocatedBindable of the object viewer and of Studio):
+/// one of a located is unbound from a copy of its system, one without a located (a copy, pasted) is written and read alone.
+/// NULL with the stream error when it does not read.
+NL3D::CPSLocatedBindable *editorCopy(NL3D::CPSLocatedBindable *in, std::string &error)
+{
+	try
+	{
+		NLMISC::CMemStream ms(false);
+		NL3D::CParticleSystem *source = in->getOwner() ? in->getOwner()->getOwner() : nullptr;
+		if (!source)
+			ms.serialPolyPtr(in);
+		else
+			ms.serialPtr(source);
+		std::vector<uint8> datas(ms.buffer(), ms.buffer() + ms.length());
+		ms.resetPtrTable();
+		ms.invert();
+		ms.fill(&datas[0], (uint32)datas.size());
+		if (!source)
+		{
+			NL3D::CPSLocatedBindable *copy = nullptr;
+			ms.serialPolyPtr(copy);
+			return copy;
+		}
+		NL3D::CParticleSystem *system = nullptr;
+		ms.serialPtr(system);
+		std::unique_ptr<NL3D::CParticleSystem> copied(system);
+		// (the scene is not written; unbinding a mesh particle takes it)
+		copied->setScene(source->getScene());
+		NL3D::CPSLocated *located = NLMISC::safe_cast<NL3D::CPSLocated *>(copied->getProcess(source->getIndexOf(*in->getOwner())));
+		return located->unbind(in->getOwner()->getIndexOf(in));
+	}
+	catch (const NLMISC::EStream &e)
+	{
+		error = e.what();
+	}
+	return nullptr;
 }
 
 /// The warnings logged while it lives
@@ -298,6 +493,483 @@ TEST(CUTParticleRead, AnInputOfAUserParameterASystemDoesNotHaveIsAStreamError)
 	EXPECT_EQ(std::string(), readError(bytes)) << "the last user parameter";
 	bytes[differ[0]] = (char)NL3D::MaxPSUserParam;
 	EXPECT_NE(std::string::npos, readError(bytes).find("the user parameter 4, and a system has 4")) << readError(bytes);
+}
+
+// The spell preset bypasses the limit of the integration steps of a system, which one that cannot finish does not take
+// (CParticleSystem::setBypassMaxNumIntegrationSteps)
+TEST(CUTParticleRead, TheSpellPresetForASystemThatCannotFinishIsAStreamError)
+{
+	for (int finite = 0; finite < 2; ++finite)
+	{
+		// (the preset: the one byte where the systems of the environment preset and of none differ)
+		const std::string environment = presetSystemBytes(finite != 0, true), none = presetSystemBytes(finite != 0, false);
+		ASSERT_EQ(environment.size(), none.size());
+		std::vector<size_t> differ;
+		for (size_t k = 0; k < environment.size(); ++k)
+			if (environment[k] != none[k])
+				differ.push_back(k);
+		ASSERT_EQ(1u, differ.size());
+		EXPECT_EQ(std::string(), readError(environment));
+		std::string spell = environment;
+		spell[differ[0]] = (char)NL3D::CParticleSystem::SpellFX;
+		if (finite)
+			EXPECT_EQ(std::string(), readError(spell)) << "a system that finishes";
+		else
+			EXPECT_NE(std::string::npos, readError(spell).find("a system that cannot finish and bypasses the limit of its integration steps")) << readError(spell);
+	}
+}
+
+// Emitters made in one step that emit once take, each, the count their scheme gives it
+TEST(CUTParticleRead, EmittersMadeTogetherThatEmitOnceEachTakeTheirSchemesCount)
+{
+	const std::vector<std::vector<uint32> > sizes = stepSizes(batchEmittingSystem(NL3D::CPSEmitter::once), 3);
+	ASSERT_EQ(3u, sizes.size());
+	for (size_t k = 0; k < sizes.size(); ++k)
+	{
+		SCOPED_TRACE(k);
+		ASSERT_EQ(3u, sizes[k].size());
+		EXPECT_EQ(5u, sizes[k][1]);
+		EXPECT_EQ(15u, sizes[k][2]) << "five emitters of three particles each";
+	}
+}
+
+// Emitters with a count scheme whose trigger is pulled (a located that triggers them when its particle dies) each emit the
+// count their scheme gives them, and the step ends
+TEST(CUTParticleRead, TriggeredEmittersWithACountSchemeEachEmitTheirSchemesCount)
+{
+	const std::vector<std::vector<uint32> > sizes = stepSizes(batchEmittingSystem(NL3D::CPSEmitter::externEmit), 3);
+	ASSERT_EQ(3u, sizes.size());
+	ASSERT_EQ(3u, sizes.back().size());
+	EXPECT_EQ(0u, sizes.back()[0]) << "the particle that pulls the trigger is gone";
+	EXPECT_EQ(5u, sizes.back()[1]);
+	EXPECT_EQ(15u, sizes.back()[2]) << "five emitters of three particles each";
+}
+
+// A number of cycles of an attribute maker that is not finite is a stream error; a negative one, which valid systems hold,
+// reads
+TEST(CUTParticleRead, ANumberOfCyclesThatIsNotFiniteIsAStreamError)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *located = new NL3D::CPSLocated;
+	system->attach(located);
+	NL3D::CPSDot *dot = new NL3D::CPSDot;
+	located->bind(dot);
+	NL3D::CPSColorBlender *color = new NL3D::CPSColorBlender(NLMISC::CRGBA::Black, NLMISC::CRGBA::White);
+	color->setNbCycles(7.5f);
+	dot->setColorScheme(color);
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	delete system;
+	const std::string bytes((const char *)s.buffer(), s.length());
+	EXPECT_EQ(std::string(), readError(bytes));
+	EXPECT_EQ(std::string(), readError(replaced(bytes, rawBytes(7.5f), rawBytes(-10.f)))) << "a negative count";
+	const float cycles[] = { std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() };
+	for (int k = 0; k < 3; ++k)
+	{
+		const std::string error = readError(replaced(bytes, rawBytes(7.5f), rawBytes(cycles[k])));
+		EXPECT_NE(std::string::npos, error.find("that is not finite")) << error;
+	}
+}
+
+// The index of the table of an attribute maker: a time of [0, 1] its place, a time out of it (a negative number of cycles,
+// which valid systems hold, with a clamped input; the fractional part of a very large input) the nearest end
+TEST(CUTParticleRead, ATimeOutOfItsRangeTakesTheNearestEndOfATable)
+{
+	EXPECT_EQ(0u, NL3D::PSTableIndex(0.f, 4));
+	EXPECT_EQ(2u, NL3D::PSTableIndex(0.5f, 4));
+	EXPECT_EQ(4u, NL3D::PSTableIndex(1.f, 4));
+	EXPECT_EQ(0u, NL3D::PSTableIndex(-5.f, 4));
+	EXPECT_EQ(4u, NL3D::PSTableIndex(7.f, 4));
+	EXPECT_EQ(4u, NL3D::PSTableIndex(4e18f, 4));
+	EXPECT_EQ(0u, NL3D::PSTableIndex(std::numeric_limits<float>::quiet_NaN(), 4));
+}
+
+// An input of an attribute maker so large that its fractional part is out of [0, 1] (the speed of a particle here) takes the
+// nearest end of the attribute's table
+TEST(CUTParticleRead, AnInputOfAnAttributeMakerOutOfItsRangeTakesTheEndOfItsTable)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *emitting = new NL3D::CPSLocated;
+	NL3D::CPSLocated *emitted = new NL3D::CPSLocated;
+	system->attach(emitting);
+	system->attach(emitted);
+	emitting->resize(1);
+	emitted->resize(10);
+	emitted->setInitialLife(10.f);
+	NL3D::CPSEmitterOmni *emitter = new NL3D::CPSEmitterOmni;
+	emitting->bind(emitter);
+	emitter->setEmittedType(emitted);
+	emitter->setPeriod(0.01f);
+	const float speeds[] = { 1.f, 2.f, 3.f };
+	NL3D::CPSFloatGradient *speed = new NL3D::CPSFloatGradient(speeds, 3, 4);
+	NL3D::CPSInputType input;
+	input.InputType = NL3D::CPSInputType::attrSpeed;
+	speed->setInput(input);
+	emitter->setEmitteeSpeedScheme(speed);
+	emitting->newElement(NLMISC::CVector::Null, NLMISC::CVector(0.f, 0.f, 1e12f), nullptr, 0, NL3D::PSFXWorldMatrix);
+	const std::vector<std::vector<uint32> > sizes = stepSizes(system, 3);
+	ASSERT_EQ(3u, sizes.size());
+	ASSERT_EQ(2u, sizes.back().size());
+	EXPECT_LT(0u, sizes.back()[1]) << "the emission goes on";
+}
+
+// An emitter emits at once no more particles than a located holds
+TEST(CUTParticleRead, AnEmitterThatEmitsMoreParticlesAtOnceThanALocatedHoldsIsAStreamError)
+{
+	NL3D::CParticleSystem *system = emittingSystem(4243, false);
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	delete system;
+	const std::string bytes((const char *)s.buffer(), s.length());
+	EXPECT_EQ(std::string(), readError(bytes));
+	EXPECT_EQ(std::string(), readError(replaced(bytes, rawBytes((uint32)4243), rawBytes((uint32)65535)))) << "the most a located holds";
+	const std::string error = readError(replaced(bytes, rawBytes((uint32)4243), rawBytes((uint32)0xFF000001)));
+	EXPECT_NE(std::string::npos, error.find("the particles an emitter emits at once: 4278190081, more than 65535")) << error;
+}
+
+// A count of particles to emit at once that an attribute maker gives beyond what a located holds, or that is not positive as an
+// int, makes no more particles than the emitted located takes: the steps of the system end
+TEST(CUTParticleRead, AnEmissionOfAnAttributeMakersCountBeyondALocatedMakesWhatTheLocatedTakes)
+{
+	NL3D::CScene::registerBasics();
+	const uint32 counts[] = { 0x40000000u, 0x80000000u };
+	for (int k = 0; k < 2; ++k)
+	{
+		SCOPED_TRACE(counts[k]);
+		NL3D::CParticleSystem *source = emittingSystem(counts[k], true);
+		NL3D::CParticleSystemShape *shape = new NL3D::CParticleSystemShape;
+		shape->buildFromPS(*source);
+		delete source;
+		NL3D::CScene scene(false);
+		scene.initDefaultRoots();
+		NL3D::CShapeBank bank;
+		scene.setShapeBank(&bank);
+		bank.add("r27_emission.ps", shape);
+		NL3D::CParticleSystemModel *model = dynamic_cast<NL3D::CParticleSystemModel *>(scene.createInstance("r27_emission.ps"));
+		ASSERT_TRUE(model);
+		model->forceInstanciate();
+		NL3D::CParticleSystem *system = model->getPS();
+		ASSERT_TRUE(system);
+		double time = 0.;
+		for (int step = 0; step < 3; ++step)
+		{
+			time += 0.04;
+			scene.animate(time, 0); // (a system steps once a frame)
+			system->setSysMat(&NLMISC::CMatrix::Identity);
+			system->setUserMatrix(&NLMISC::CMatrix::Identity);
+			system->setViewMat(NLMISC::CMatrix::Identity);
+			system->step(NL3D::CParticleSystem::Anim, 0.04f, *shape, *model);
+		}
+		const NL3D::CPSLocated *emitted = NLMISC::safe_cast<const NL3D::CPSLocated *>(system->getProcess(1));
+		EXPECT_EQ(k == 0 ? 10u : 0u, emitted->getSize());
+		scene.deleteInstance(model);
+	}
+}
+
+// A time threshold of the integration that is not positive, or a limit of no integration step, is a stream error (a step makes a
+// pass for each time threshold of the time it is given, and no fewer than one pass at its limit)
+TEST(CUTParticleRead, AnIntegrationOfNoStepIsAStreamError)
+{
+	const float threshold = 0.0123f;
+	const uint32 most = 7;
+	NL3D::CPSLocated *first = nullptr;
+	NL3D::CParticleSystem *system = testSystem(first);
+	system->enableAccurateIntegration(true);
+	system->setAccurateIntegrationParams(threshold, most, false, false);
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	delete system;
+	const std::string bytes((const char *)s.buffer(), s.length());
+	const std::string both = rawBytes(threshold) + rawBytes(most);
+	EXPECT_EQ(std::string(), readError(bytes));
+	const float thresholds[] = { 0.f, -0.0123f };
+	for (int k = 0; k < 2; ++k)
+	{
+		const std::string error = readError(replaced(bytes, both, rawBytes(thresholds[k]) + rawBytes(most)));
+		EXPECT_NE(std::string::npos, error.find("a time threshold of the integration that is not positive")) << error;
+	}
+	const std::string error = readError(replaced(bytes, both, rawBytes(threshold) + rawBytes((uint32)0)));
+	EXPECT_NE(std::string::npos, error.find("a limit of no integration step")) << error;
+}
+
+// A reference of the stream to an object read before that is not a texture, where an animated texture reads its textures:
+// the system (which the stream reads first), or a located
+TEST(CUTParticleRead, ATextureThatNamesAnObjectOfAnotherClassIsAStreamError)
+{
+	std::string reference;
+	const std::string bytes = groupedTextureSystemBytes(reference);
+	ASSERT_EQ(sizeof(uint64), reference.size());
+	const size_t name = bytes.find(stringBytes("CTextureFile"));
+	const size_t again = bytes.find(reference, name + stringBytes("CTextureFile").size());
+	ASSERT_NE(std::string::npos, again);
+	EXPECT_EQ(std::string(), readError(bytes)) << "the texture named again";
+	const size_t locatedName = bytes.find(stringBytes("CPSLocated"));
+	ASSERT_NE(std::string::npos, locatedName);
+	const std::string others[] = { rawBytes((uint64)1), bytes.substr(locatedName - sizeof(uint64), sizeof(uint64)) };
+	const char *const classes[] = { "CParticleSystem", "CPSLocated" };
+	for (int k = 0; k < 2; ++k)
+	{
+		std::string damaged = bytes;
+		damaged.replace(again, sizeof(uint64), others[k]);
+		const std::string error = readError(damaged);
+		EXPECT_NE(std::string::npos, error.find("which is not the class its reader takes")) << error;
+		EXPECT_NE(std::string::npos, error.find(classes[k])) << error;
+	}
+}
+
+// A bound object of each class, copied and pasted as the particle editors do it: the copy is unbound from a copy of its
+// system, the paste writes and reads the copy alone, without a located; the located that takes the paste is its owner
+TEST(CUTParticleRead, ABoundObjectCopiedAndPastedAsTheParticleEditorsDoItReadsAgain)
+{
+	// the particles, forces, emitters, zones, the sound and the light (CPSUtil::registerSerialParticleSystem); the sound last
+	static const char *const classes[] = { "CPSFanLight", "CPSTailDot", "CPSRibbon", "CPSRibbonLookAt", "CPSShockWave", "CPSFace", "CPSMesh",
+		"CPSConstraintMesh", "CPSDot", "CPSFaceLookAt", "CPSSpring", "CPSDirectionnalForce", "CPSGravity", "CPSBrownianForce", "CPSCentralGravity",
+		"CPSFluidFriction", "CPSTurbul", "CPSCylindricVortex", "CPSMagneticForce", "CPSEmitterOmni", "CPSEmitterDirectionnal", "CPSEmitterRectangle",
+		"CPSEmitterConic", "CPSSphericalEmitter", "CPSRadialEmitter", "CPSZonePlane", "CPSZoneSphere", "CPSZoneDisc", "CPSZoneRectangle",
+		"CPSZoneCylinder", "CPSLight", "CPSSound" };
+	NL3D::CScene::registerBasics();
+	NL3D::CScene scene(false);
+	scene.initDefaultRoots();
+	for (size_t k = 0; k < sizeof(classes) / sizeof(classes[0]); ++k)
+	{
+		SCOPED_TRACE(classes[k]);
+		NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+		system->setScene(&scene);
+		NL3D::CPSLocated *a = new NL3D::CPSLocated;
+		NL3D::CPSLocated *b = new NL3D::CPSLocated;
+		system->attach(a);
+		system->attach(b);
+		NLMISC::IClassable *created = NLMISC::CClassRegistry::create(classes[k]);
+		NL3D::CPSLocatedBindable *bound = dynamic_cast<NL3D::CPSLocatedBindable *>(created);
+		ASSERT_TRUE(bound);
+		ASSERT_TRUE(a->bind(bound));
+		// a force or a zone acts on the other located, an emitter emits it
+		if (NL3D::CPSTargetLocatedBindable *target = dynamic_cast<NL3D::CPSTargetLocatedBindable *>(bound))
+			target->attachTarget(b);
+		if (NL3D::CPSEmitter *emitter = dynamic_cast<NL3D::CPSEmitter *>(bound))
+			emitter->setEmittedType(b);
+		a->resize(10);
+		b->resize(10);
+
+		std::string error;
+		NL3D::CPSLocatedBindable *copy = editorCopy(bound, error);
+		ASSERT_TRUE(copy) << error;
+		EXPECT_EQ(nullptr, copy->getOwner());
+		NL3D::CPSLocatedBindable *pasted = editorCopy(copy, error);
+		EXPECT_EQ(std::string(), error);
+		ASSERT_TRUE(pasted);
+		EXPECT_EQ(std::string(classes[k]), pasted->getClassName());
+		EXPECT_EQ(nullptr, pasted->getOwner());
+		EXPECT_TRUE(b->bind(pasted));
+		EXPECT_EQ(b, pasted->getOwner());
+		delete copy;
+		delete system;
+	}
+}
+
+namespace {
+
+/// A bound object of the class T that can be written as if it had no located
+template <class T>
+struct COwnerless : public T
+{
+	NL3D::CPSLocated *forgetOwner()
+	{
+		NL3D::CPSLocated *owner = this->_Owner;
+		this->_Owner = nullptr;
+		return owner;
+	}
+	void restoreOwner(NL3D::CPSLocated *owner) { this->_Owner = owner; }
+};
+
+/// The bytes of a system of two locateds, the first holding a bound object of the class T that acts on the second (act), written
+/// as if the bound object had no located
+template <class T, class TAct>
+std::string ownerlessActingBytes(TAct act)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *a = new NL3D::CPSLocated;
+	NL3D::CPSLocated *b = new NL3D::CPSLocated;
+	system->attach(a);
+	system->attach(b);
+	COwnerless<T> *bound = new COwnerless<T>;
+	a->bind(bound);
+	act(*bound, b);
+	NL3D::CPSLocated *owner = bound->forgetOwner();
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	bound->restoreOwner(owner);
+	delete system;
+	return std::string((const char *)s.buffer(), s.length());
+}
+
+} // namespace
+
+// A bound object that names no located and acts on one (a force or a zone on its targets, an emitter on the located it emits) is
+// a stream error: read alone, as the particle editors paste one, a bound object acts on none
+TEST(CUTParticleRead, ABoundObjectWithoutItsLocatedThatActsOnALocatedIsAStreamError)
+{
+	const std::string force = ownerlessActingBytes<NL3D::CPSGravity>([](NL3D::CPSGravity &g, NL3D::CPSLocated *b) { g.attachTarget(b); });
+	EXPECT_NE(std::string::npos, readError(force).find("a bound object without its located that acts on a located")) << readError(force);
+	const std::string zone = ownerlessActingBytes<NL3D::CPSZonePlane>([](NL3D::CPSZonePlane &z, NL3D::CPSLocated *b) { z.attachTarget(b); });
+	EXPECT_NE(std::string::npos, readError(zone).find("a bound object without its located that acts on a located")) << readError(zone);
+	const std::string emitter = ownerlessActingBytes<NL3D::CPSEmitterOmni>([](NL3D::CPSEmitterOmni &e, NL3D::CPSLocated *b) { e.setEmittedType(b); });
+	EXPECT_NE(std::string::npos, readError(emitter).find("a bound object without its located that emits a located")) << readError(emitter);
+}
+
+namespace {
+
+/// A dot that can be written as if it had no located
+struct COwnerlessDot : public NL3D::CPSDot
+{
+	NL3D::CPSLocated *forgetOwner()
+	{
+		NL3D::CPSLocated *owner = _Owner;
+		_Owner = nullptr;
+		return owner;
+	}
+	void restoreOwner(NL3D::CPSLocated *owner) { _Owner = owner; }
+};
+
+} // namespace
+
+// A bound object that a located holds and that names no located is refused by the located
+TEST(CUTParticleRead, ABoundObjectOfALocatedThatNamesNoLocatedIsAStreamError)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *located = new NL3D::CPSLocated;
+	system->attach(located);
+	COwnerlessDot *dot = new COwnerlessDot;
+	located->bind(dot);
+	NL3D::CPSLocated *owner = dot->forgetOwner();
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	dot->restoreOwner(owner);
+	delete system;
+	const std::string bytes((const char *)s.buffer(), s.length());
+	EXPECT_NE(std::string::npos, readError(bytes).find("a bound object of a located that is not its owner")) << readError(bytes);
+}
+
+// The particle editors load a system in edition mode (CParticleWorkspace::CNode::setup of the object viewer,
+// CWorkspaceNode::setup of Studio), which throws nothing: a system that does not read gives none, and its shape says why,
+// which the editors report
+TEST(CUTParticleRead, AShapeWhoseSystemDoesNotReadSaysWhyToTheParticleEditors)
+{
+	NL3D::CParticleSystem *source = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *located = new NL3D::CPSLocated;
+	source->attach(located);
+	located->bind(new NL3D::CPSDot);
+	NL3D::CParticleSystemShape *built = new NL3D::CParticleSystemShape;
+	built->buildFromPS(*source);
+	delete source;
+	NLMISC::CMemStream written(false);
+	NL3D::CShapeStream(built).serial(written);
+	delete built;
+	// (a class the registry does not know)
+	const std::string bytes = replaced(std::string((const char *)written.buffer(), written.length()), "CPSDot", "CPSDox");
+
+	NL3D::CScene::registerBasics();
+	NL3D::CScene scene(false);
+	scene.initDefaultRoots();
+	NL3D::CShapeBank bank;
+	scene.setShapeBank(&bank);
+	NLMISC::CMemStream read(true);
+	read.fill((const uint8 *)bytes.data(), (uint32)bytes.size());
+	NL3D::CShapeStream stream;
+	stream.serial(read);
+	bank.add("r27_editor.ps", stream.getShapePointer());
+	CWarnings warnings;
+	NL3D::CParticleSystemModel *model = dynamic_cast<NL3D::CParticleSystemModel *>(scene.createInstance("r27_editor.ps"));
+	ASSERT_TRUE(model);
+	model->setEditionMode(true);
+	EXPECT_EQ(nullptr, model->getPS());
+	const NL3D::CParticleSystemShape *shape = NLMISC::safe_cast<NL3D::CParticleSystemShape *>((NL3D::IShape *)model->Shape);
+	EXPECT_TRUE(shape->isSystemRefused());
+	EXPECT_NE(std::string::npos, shape->getSystemRefusal().find("CPSDox")) << shape->getSystemRefusal();
+	EXPECT_EQ(1u, warnings.assetErrors().size());
+	scene.deleteInstance(model);
+}
+
+namespace {
+
+/// A dot whose color scheme can be set to another's, as a damaged file names one
+struct CSharingDot : public NL3D::CPSDot
+{
+	void setSchemeOnly(NL3D::CPSAttribMaker<NLMISC::CRGBA> *scheme) { _ColorScheme = scheme; }
+};
+
+/// A located that can hold a bound object twice, as a damaged file names one
+struct CTwiceLocated : public NL3D::CPSLocated
+{
+	void holdAgain(NL3D::CPSLocatedBindable *bound) { _LocatedBoundCont.push_back(bound); }
+	void forgetLast() { _LocatedBoundCont.pop_back(); }
+};
+
+} // namespace
+
+// An attribute maker that a second object names, which would hold it as well, is a stream error
+TEST(CUTParticleRead, AnAttributeMakerTwoObjectsHoldIsAStreamError)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *located = new NL3D::CPSLocated;
+	system->attach(located);
+	CSharingDot *first = new CSharingDot;
+	CSharingDot *second = new CSharingDot;
+	located->bind(first);
+	located->bind(second);
+	first->setColorScheme(new NL3D::CPSColorBlender(NLMISC::CRGBA::Black, NLMISC::CRGBA::White));
+	second->setSchemeOnly(first->getColorScheme());
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	second->setSchemeOnly(nullptr);
+	delete system;
+	const std::string error = readError(std::string((const char *)s.buffer(), s.length()));
+	EXPECT_NE(std::string::npos, error.find("names again is held by the reader of its first place")) << error;
+}
+
+// A bound object a located holds twice is a stream error
+TEST(CUTParticleRead, ABoundObjectALocatedHoldsTwiceIsAStreamError)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	CTwiceLocated *located = new CTwiceLocated;
+	system->attach(located);
+	NL3D::CPSDot *dot = new NL3D::CPSDot;
+	located->bind(dot);
+	located->holdAgain(dot);
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	located->forgetLast();
+	delete system;
+	const std::string error = readError(std::string((const char *)s.buffer(), s.length()));
+	EXPECT_NE(std::string::npos, error.find("a bound object a located holds twice")) << error;
+}
+
+// A process a system holds twice is a stream error
+TEST(CUTParticleRead, AProcessASystemHoldsTwiceIsAStreamError)
+{
+	CNamesRead names(true);
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	system->setName("R27_SYS");
+	NL3D::CPSLocated *located = new NL3D::CPSLocated;
+	system->attach(located);
+	located->bind(new NL3D::CPSDot);
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	delete system;
+	std::string bytes((const char *)s.buffer(), s.length());
+	EXPECT_EQ(std::string(), readError(bytes));
+	// (the processes: their count, then the first written whole, its id before its class name; the name of the system after them)
+	const size_t className = bytes.find(stringBytes("CPSLocated"));
+	ASSERT_NE(std::string::npos, className);
+	ASSERT_GE(className, sizeof(uint64) + sizeof(uint32));
+	const std::string id = bytes.substr(className - sizeof(uint64), sizeof(uint64));
+	ASSERT_EQ(rawBytes((uint32)1), bytes.substr(className - sizeof(uint64) - sizeof(uint32), sizeof(uint32)));
+	bytes.replace(className - sizeof(uint64) - sizeof(uint32), sizeof(uint32), rawBytes((uint32)2));
+	const size_t name = bytes.find(stringBytes("R27_SYS"));
+	ASSERT_NE(std::string::npos, name);
+	bytes.insert(name, id);
+	const std::string error = readError(bytes);
+	EXPECT_NE(std::string::npos, error.find("a process a system holds twice")) << error;
 }
 
 // A shape whose system does not read: its instanciation gives none, told once by an asset error with the name of the shape,

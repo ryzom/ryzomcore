@@ -737,8 +737,8 @@ inline void    CPSAttribMakerBinOp<T>::serial		  (NLMISC::IStream &f)
 	}
 	f.serialVersion(1);
 	f.serialEnum(_Op);
-	f.serialPolyPtr(_Arg[0]);
-	f.serialPolyPtr(_Arg[1]);
+	f.serialHeldPolyPtr(_Arg[0]);
+	f.serialHeldPolyPtr(_Arg[1]);
 	f.serial(_Size, _MaxSize);
 	if (f.isReading())
 	{

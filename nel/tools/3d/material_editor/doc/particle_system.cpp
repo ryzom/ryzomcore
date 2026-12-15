@@ -385,7 +385,10 @@ SParticleFileLookup lookUpParticleFile(const CParticleFiles &files, const std::s
 	lookup.Read = SFileStamp::of(lookup.File);
 	QString error;
 	if (!readParticleShape(lookup.File, lookup.Shape, error))
-		lookup.Problem = QString("which does not load (%1), so the view draws none").arg(error.endsWith('.') ? error.left(error.size() - 1) : error);
+	{
+		lookup.ReadError = error.endsWith('.') ? error.left(error.size() - 1) : error;
+		lookup.Problem = QString("which does not load (%1), so the view draws none").arg(lookup.ReadError);
+	}
 	return lookup;
 }
 

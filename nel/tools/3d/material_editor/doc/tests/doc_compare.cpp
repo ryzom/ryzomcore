@@ -45,6 +45,7 @@
 #include <nel/3d/texture_cube.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/texture_multi_file.h>
+#include <nel/3d/track.h>
 #include <nel/3d/vertex_buffer.h>
 #include <nel/3d/water_shape.h>
 #include <nel/3d/zone.h>
@@ -120,18 +121,50 @@ std::string matrixText(const NLMISC::CMatrix &m)
 	return out;
 }
 
-/// The vertices of a buffer: count, format, size, a hash of the positions
+/// The vertices of a buffer: count, format, and a hash of each value of the vertices (the positions, the normals, each set of
+/// texture coordinates, the colors, the skin weights and matrices...), each by its bits
 std::string vertexText(const NL3D::CVertexBuffer &vb)
 {
+	static const char *const s_Values[NL3D::CVertexBuffer::NumValue] = { "pos", "normal", "uv0", "uv1", "uv2", "uv3", "uv4", "uv5", "uv6", "uv7", "color",
+		"specular", "weight", "palette", "fog", "tangent" };
 	std::string out = NLMISC::toString("v=%u fmt=%x", (uint)vb.getNumVertices(), (uint)vb.getVertexFormat());
-	if (vb.getNumVertices() && (vb.getVertexFormat() & NL3D::CVertexBuffer::PositionFlag))
+	if (vb.getVertexFormat() & (NL3D::CVertexBuffer::PrimaryColorFlag | NL3D::CVertexBuffer::SecondaryColorFlag))
+		out += NLMISC::toString(" colors=%d", (int)vb.getVertexColorFormat());
+	if (!vb.getNumVertices())
+		return out;
+	NL3D::CVertexBufferRead read;
+	vb.lock(read);
+	for (uint v = 0; v < NL3D::CVertexBuffer::NumValue; ++v)
 	{
-		NL3D::CVertexBufferRead read;
-		vb.lock(read);
+		if (!(vb.getVertexFormat() & (1 << v)))
+			continue;
+		const uint size = NL3D::CVertexBuffer::SizeType[vb.getValueType(v)];
 		uint64 h = 1469598103934665603ULL;
 		for (uint i = 0; i < vb.getNumVertices(); ++i)
-			h = fnv(read.getVertexCoordPointer(i), sizeof(NLMISC::CVector), h);
-		out += " pos=" + hex(h);
+			h = fnv(read.getValueEx((NL3D::CVertexBuffer::TValue)v, i), size, h);
+		out += std::string(" ") + s_Values[v] + "=" + hex(h);
+	}
+	return out;
+}
+
+/// The skin of a mesh: the bones it names and, where it keeps them besides its vertices, the weights of each vertex
+std::string skinText(const std::vector<std::string> &bones, const std::vector<NL3D::CMesh::CSkinWeight> &weights)
+{
+	if (bones.empty() && weights.empty())
+		return std::string();
+	uint64 h = 1469598103934665603ULL;
+	for (const std::string &bone : bones)
+		h = fnv(bone.c_str(), bone.size() + 1, h);
+	std::string out = NLMISC::toString(" bones=%u:", (uint)bones.size()) + hex(h);
+	if (!weights.empty())
+	{
+		h = 1469598103934665603ULL;
+		for (const NL3D::CMesh::CSkinWeight &w : weights)
+		{
+			h = fnv(w.MatrixId, sizeof(w.MatrixId), h);
+			h = fnv(w.Weights, sizeof(w.Weights), h);
+		}
+		out += NLMISC::toString(" skin=%u:", (uint)weights.size()) + hex(h);
 	}
 	return out;
 }
@@ -166,7 +199,8 @@ std::string geomText(NL3D::IMeshGeom *geom)
 		return s_None;
 	if (NL3D::CMeshGeom *mesh = dynamic_cast<NL3D::CMeshGeom *>(geom))
 	{
-		std::string out = "mesh " + vertexText(mesh->getVertexBuffer());
+		// (the weights of a mesh are values of its vertices)
+		std::string out = "mesh " + vertexText(mesh->getVertexBuffer()) + skinText(mesh->getBonesName(), std::vector<NL3D::CMesh::CSkinWeight>());
 		for (uint b = 0; b < mesh->getNbMatrixBlock(); ++b)
 			for (uint p = 0; p < mesh->getNbRdrPass(b); ++p)
 				out += NLMISC::toString(" [%u.%u m%u ", b, p, (uint)mesh->getRdrPassMaterial(b, p)) + indexText(mesh->getRdrPassPrimitiveBlock(b, p)) + "]";
@@ -174,7 +208,7 @@ std::string geomText(NL3D::IMeshGeom *geom)
 	}
 	if (NL3D::CMeshMRMGeom *mrm = dynamic_cast<NL3D::CMeshMRMGeom *>(geom))
 	{
-		std::string out = "mrm " + vertexText(mrm->getVertexBuffer()) + NLMISC::toString(" lods=%u", mrm->getNbLod());
+		std::string out = "mrm " + vertexText(mrm->getVertexBuffer()) + skinText(mrm->getBonesName(), mrm->getSkinWeights()) + NLMISC::toString(" lods=%u", mrm->getNbLod());
 		for (uint l = 0; l < mrm->getNbLod(); ++l)
 			for (uint p = 0; p < mrm->getNbRdrPass(l); ++p)
 				out += NLMISC::toString(" [%u.%u m%u ", l, p, (uint)mrm->getRdrPassMaterial(l, p)) + indexText(mrm->getRdrPassPrimitiveBlock(l, p)) + "]";
@@ -184,7 +218,9 @@ std::string geomText(NL3D::IMeshGeom *geom)
 	{
 		NL3D::CVertexBuffer vb;
 		skinned->getVertexBuffer(vb);
-		std::string out = "mrm_skinned " + vertexText(vb) + NLMISC::toString(" lods=%u", skinned->getNbLod());
+		std::vector<NL3D::CMesh::CSkinWeight> weights;
+		skinned->getSkinWeights(weights);
+		std::string out = "mrm_skinned " + vertexText(vb) + skinText(skinned->getBonesName(), weights) + NLMISC::toString(" lods=%u", skinned->getNbLod());
 		for (uint l = 0; l < skinned->getNbLod(); ++l)
 			for (uint p = 0; p < skinned->getNbRdrPass(l); ++p)
 			{
@@ -445,11 +481,17 @@ TDocFacts documentFacts(CDocument &document)
 			std::unique_ptr<NL3D::CAnimation> built(document.buildDefaultAnimation((int)s));
 			if (built)
 			{
+				// each track by its name, its class and what it holds (its keys, their times and values, by their bits)
 				std::set<std::string> tracks;
 				built->getTrackNames(tracks);
-				animation += NLMISC::toString(" %u tracks", (uint)tracks.size());
+				animation += NLMISC::toString(" %u tracks from %s to %s", (uint)tracks.size(), num(built->getBeginTime()).c_str(), num(built->getEndTime()).c_str());
 				for (const std::string &t : tracks)
-					animation += " " + t;
+				{
+					NL3D::ITrack *track = built->getTrack(built->getIdTrackByName(t));
+					NLMISC::CMemStream held(false);
+					track->serial(held);
+					animation += " " + t + "=" + track->getClassName() + ":" + hex(fnv(held.buffer(), (size_t)held.length()));
+				}
 			}
 			else
 			{
@@ -473,10 +515,17 @@ TDocFacts documentFacts(CDocument &document)
 	for (size_t z = 0; z < document.zones().size(); ++z)
 	{
 		const SDocZone &zone = document.zones()[z];
+		// (every control point of each patch: its corners, its tangents and its interior points)
 		uint64 h = 1469598103934665603ULL;
 		for (const NL3D::CPatchInfo &p : zone.Patches)
+		{
 			for (uint v = 0; v < 4; ++v)
 				h = fnv(&p.Patch.Vertices[v], sizeof(NLMISC::CVector), h);
+			for (uint t = 0; t < 8; ++t)
+				h = fnv(&p.Patch.Tangents[t], sizeof(NLMISC::CVector), h);
+			for (uint i = 0; i < 4; ++i)
+				h = fnv(&p.Patch.Interiors[i], sizeof(NLMISC::CVector), h);
+		}
 		put(facts, DocAspect::Zone, toUtf8(zone.Name),
 		    NLMISC::toString("node=%s id=%d patches=%u%s pos=", nodeName(zone.SceneNode).c_str(), (int)zone.ZoneId, (uint)zone.Patches.size(),
 		        zone.Exported ? " exported" : "")

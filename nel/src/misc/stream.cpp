@@ -125,7 +125,14 @@ void IStream::swap(IStream &other)
 
 
 // ======================================================================================================
-void			IStream::serialIStreamable(IStreamable* &ptr)
+std::string IStream::idObjectError(uint64 node, const CIdObject &entry)
+{
+	const std::string className = entry.Streamable ? entry.Streamable->getClassName() : std::string(entry.Type ? entry.Type->name() : "?");
+	return toString("the object %" NL_I64 "u the stream names is of the class %s, which is not the class its reader takes", node, className.c_str());
+}
+
+// ======================================================================================================
+void			IStream::serialIStreamable(IStreamable* &ptr, bool (*isOfClass)(const IStreamable *), bool held)
 {
 	uint64	node=0;
 
@@ -173,6 +180,13 @@ void			IStream::serialIStreamable(IStreamable* &ptr)
 					delete created;
 					throw EUnregisteredClass(className);
 				}
+				// A class the reader does not take (a damaged class name) is not read
+				if (!isOfClass(ptr))
+				{
+					delete created;
+					ptr = nullptr;
+					throw EStream(*this, "an object of the class " + className + ", which is not the class its reader takes");
+				}
 
 
 				#ifdef NL_DEBUG
@@ -180,7 +194,7 @@ void			IStream::serialIStreamable(IStreamable* &ptr)
 				#endif
 
 				// Insert the node.
-				_IdMap.insert( ValueIdMap(node, ptr) );
+				_IdMap.insert(ValueIdMap(node, idObject(ptr, ptr, nullptr)));
 
 				// Read the object!
 				if (m_OwnedReadDepth)
@@ -206,10 +220,22 @@ void			IStream::serialIStreamable(IStreamable* &ptr)
 			}
 			else
 			{
-				ptr= static_cast<IStreamable*>(it->second);
-
 				// Close the node header
 				xmlPushEnd ();
+
+				// An object its reader alone holds is read once (a damaged id can name one another reader holds)
+				if (held)
+				{
+					ptr = nullptr;
+					throw EStream(*this, toString("the object %" NL_I64 "u the stream names again is held by the reader of its first place", node));
+				}
+				// The object an id names is of the class the reader takes (a damaged id can name another)
+				if (!it->second.Streamable || !isOfClass(it->second.Streamable))
+				{
+					ptr = nullptr;
+					throw EStream(*this, idObjectError(node, it->second));
+				}
+				ptr = it->second.Streamable;
 			}
 		}
 	}
@@ -250,7 +276,7 @@ void			IStream::serialIStreamable(IStreamable* &ptr)
 				serial(node);
 
 				// Insert the pointer in the map with the id
-				_IdMap.insert( ValueIdMap((uint64)/*(uint)*/ptr, (void*)/*(uint)*/node) );
+				_IdMap.insert(ValueIdMap((uint64) /*(uint)*/ ptr, idObject((void *) /*(uint)*/ node, nullptr, nullptr)));
 
 				#ifdef NL_DEBUG
 					nlassert(CClassRegistry::checkObject(ptr));
@@ -273,7 +299,7 @@ void			IStream::serialIStreamable(IStreamable* &ptr)
 			{
 				// Write only the object id
 				xmlSetAttrib ("id");
-				node = (uint64)/*(uint)*/(it->second);
+				node = (uint64) /*(uint)*/ (it->second.Object);
 				serial(node);
 				xmlPushEnd ();
 			}
@@ -284,17 +310,17 @@ void			IStream::serialIStreamable(IStreamable* &ptr)
 	xmlPop ();
 }
 // ======================================================================================================
-void IStream::serialOwnedIStreamable(IStreamable *&ptr)
+void IStream::serialOwnedIStreamable(IStreamable *&ptr, bool (*isOfClass)(const IStreamable *))
 {
 	if (!isReading())
 	{
-		serialIStreamable(ptr);
+		serialIStreamable(ptr, isOfClass, false);
 		return;
 	}
 	++m_OwnedReadDepth;
 	try
 	{
-		serialIStreamable(ptr);
+		serialIStreamable(ptr, isOfClass, false);
 	}
 	catch (...)
 	{

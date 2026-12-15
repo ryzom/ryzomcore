@@ -27,6 +27,12 @@ path relative to the graphics folder, '#' starts a comment). A file whose failin
 those it is expected to fail with is listed apart, and an expected failure that does not
 happen fails the run, so the list stays true.
 Tools: shape, gltf, mesh_export, ig, anim, zone, swt, pacs_prim, veget, clod, cmb, skel.
+
+No reference is compared. Two folders are read besides the graphics folder and the workspace: the smallbanks of the
+ligo ecosystems for the zones (--smallbanks: the folder holding ecosystems/<eco>/smallbank/<eco>.smallbank, the _inputs
+folder of an export made by the modelling program), and the particle folders both routes read the FX instances'
+particle systems from (--ps-path, repeatable; by default the folders of PsSourceDirectories of the workspace's projects,
+corpus_folders.py). A folder or smallbank given that is not there is an error (exit 2).
 """
 
 import argparse, os, shutil, subprocess, sys, collections, tempfile
@@ -43,6 +49,7 @@ import clod_corpus   # character-lod source enumeration
 import cmb_corpus    # collision-mesh source lists (DIRECT_SOURCES; ligo bricks = zone corpus)
 import skel_corpus   # skeleton source enumeration (SkelSourceDirectories)
 import tool_failures # the list of the tools expected to fail on files
+import corpus_folders  # the smallbank and particle folders
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -69,6 +76,10 @@ def main():
     ap.add_argument("--graphics", default=shape_corpus.DEF_GRAPHICS)
     ap.add_argument("--workspace", default=shape_corpus.DEF_WORKSPACE)
     ap.add_argument("--bin", default=shape_corpus.DEF_BIN)
+    ap.add_argument("--smallbanks", default=zone_corpus.DEF_REF,
+                    help="the folder holding ecosystems/<eco>/smallbank/<eco>.smallbank")
+    ap.add_argument("--ps-path", action="append", default=None,
+                    help="a particle folder (repeatable); default: PsSourceDirectories of the workspace's projects")
     ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "gltf_corpus_out.%d" % os.getpid()))
     ap.add_argument("--only", default=None, help="substring filter on the .max path")
     ap.add_argument("--project", default=None, help="substring filter on the project")
@@ -88,8 +99,8 @@ def main():
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
-    args.graphics, args.workspace, args.bin, args.out = (
-        os.path.normpath(p) for p in (args.graphics, args.workspace, args.bin, args.out))
+    args.graphics, args.workspace, args.bin, args.out, args.smallbanks = (
+        os.path.normpath(p) for p in (args.graphics, args.workspace, args.bin, args.out, args.smallbanks))
     expected_fail = {}
     if args.expected_tool_failures:
         expected_fail, error = tool_failures.read(args.expected_tool_failures, [t for t, _ in TOOL_RC])
@@ -110,8 +121,14 @@ def main():
     cmb_bin = os.path.join(args.bin, "pipeline_max_export_cmb" + EXE)
     skel_bin = os.path.join(args.bin, "pipeline_max_export_skel" + EXE)
     if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
-        print("SKIP: asset checkouts not present")
+        print("SKIP: asset checkouts not present: %s (--graphics), %s (--workspace)" % (args.graphics, args.workspace))
         return SKIP_CODE
+    try:
+        ps_paths, ps_text = corpus_folders.particle_paths(args.ps_path, args.graphics, args.workspace)
+    except corpus_folders.FolderError as e:
+        print(e)
+        return 2
+    print("particles: %s" % ps_text)
     for b in (shape_bin, gltf_bin, import_bin, ig_bin, anim_bin, zone_bin, swt_bin, pacs_bin, veget_bin, clod_bin, cmb_bin,
               skel_bin):
         if not os.path.isfile(b):
@@ -145,9 +162,18 @@ def main():
     # direct pipeline_max_export_zone --ligo vs the blob re-emission. Per-ecosystem smallbank.
     zone_banks = {}
     zone_extra = []
-    for (eco, path) in zone_corpus.enumerate_corpus(args.graphics):
-        zone_banks[path] = os.path.normpath(os.path.join(zone_corpus.DEF_REF,
-                                                         "ecosystems", eco, "smallbank", eco + ".smallbank"))
+    zone_files = zone_corpus.enumerate_corpus(args.graphics)
+    if args.only:
+        zone_files = [(e, p) for e, p in zone_files if args.only.replace("/", os.sep) in p]
+    try:
+        banks = corpus_folders.require_smallbanks(args.smallbanks, sorted(set(e for e, p in zone_files)))
+    except corpus_folders.FolderError as e:
+        print(e)
+        return 2
+    if banks:
+        print("smallbanks: %s" % ", ".join(banks[e] for e in sorted(banks)))
+    for (eco, path) in zone_files:
+        zone_banks[path] = banks[eco]
         if path not in seen_paths:
             seen_paths.add(path)
             zone_extra.append(("zone/" + eco, path))
@@ -223,8 +249,6 @@ def main():
     if not corpus:
         print("SKIP: no corpus files found")
         return SKIP_CODE
-
-    ps_paths = [d for d in (os.path.normpath(os.path.expanduser("~/pipeline_export/common/sfx/ps")),) if os.path.isdir(d)]
 
     os.makedirs(args.out, exist_ok=True)
 

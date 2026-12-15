@@ -1573,7 +1573,7 @@ TEST_F(CUTMtledDocMaxCorpus, WhatANodeSaysOfItsParticleSystemFollowsTheSystem)
 	}
 
 	// fixed on disk: drawn, nothing said
-	QStringList notes;
+	std::vector<SParticleFileNote> notes;
 	ASSERT_FALSE(writeParticleFile(ps, 0, new NL3D::CTextureFile("r26.tga")).isEmpty());
 	EXPECT_TRUE(doc->rereadParticleSystems(QStringList() << ps, notes));
 	{
@@ -1666,7 +1666,7 @@ TEST_F(CUTMtledDocMaxCorpus, AParticleSystemWhoseFileIsGoneTakesAnotherFileOfIts
 	EXPECT_EQ(1, duplicates());
 
 	ASSERT_TRUE(QFile::remove(first));
-	QStringList notes;
+	std::vector<SParticleFileNote> notes;
 	EXPECT_TRUE(doc->rereadParticleSystems(QStringList() << first, notes));
 	const SDocParticleSystem &system = doc->particleSystems()[0];
 	EXPECT_TRUE(system.Found.File.endsWith("sfx/bbb/twice.ps")) << toUtf8(system.Found.File);
@@ -1674,7 +1674,12 @@ TEST_F(CUTMtledDocMaxCorpus, AParticleSystemWhoseFileIsGoneTakesAnotherFileOfIts
 	EXPECT_TRUE(system.Stale.isEmpty()) << toUtf8(system.Stale);
 	EXPECT_EQ(1u, system.Revision);
 	EXPECT_TRUE(particleSystemState(system).Drawn);
-	EXPECT_TRUE(notes.isEmpty()) << toUtf8(notes.join("\n"));
+	// the file gone is said with the file the view shows in its place, which loads
+	ASSERT_EQ(1u, notes.size());
+	EXPECT_EQ(first, notes[0].File);
+	EXPECT_TRUE(notes[0].Gone);
+	EXPECT_EQ(QString("the view shows '%1', the file of its name in another particle folder").arg(pathInText(system.Found.File)), notes[0].Meanwhile);
+	EXPECT_TRUE(notes[0].Other.isEmpty()) << toUtf8(notes[0].Other);
 	const SSceneNode *n = doc->sceneNode((TSceneNodeId)system.SceneNode);
 	ASSERT_TRUE(n);
 	EXPECT_TRUE(n->ExportText.contains(QString("the view shows '%1'").arg(pathInText(system.Found.File)))) << toUtf8(n->ExportText);
@@ -1701,7 +1706,7 @@ TEST_F(CUTMtledDocMaxCorpus, AParticleSystemNotFoundIsReadWhenItsFileAppears)
 	ASSERT_TRUE(n);
 	EXPECT_NE(0u, n->HelperProblems & SceneHelperParticles);
 
-	QStringList notes;
+	std::vector<SParticleFileNote> notes;
 	const QString other = QString::fromStdString(project.write("sfx/aaa/other.ps", fileText(m_Graphics + "sfx/buildings/fy_candle_flame.ps")));
 	EXPECT_FALSE(doc->rereadParticleSystems(QStringList() << other, notes)) << "a file of another name";
 	const QString late = QString::fromStdString(project.write("sfx/aaa/LATE.ps", fileText(m_Graphics + "sfx/buildings/fy_candle_flame.ps")));

@@ -52,6 +52,7 @@ target_compile_definitions(nel_misc_test
 
 if (WITH_3D)
     add_test_executable(nel_3d_test
+            ut_3d_animation_read.test.cpp
             ut_3d_buffer_stream.test.cpp
             ut_3d_driver_report.test.cpp
             ut_3d_glsl_block_struct_reads.test.cpp

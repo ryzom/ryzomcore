@@ -46,6 +46,7 @@
 
 #include "ut_pipeline_scratch.h"
 #include "ut_max_edit_copy.h"
+#include "ut_max_material_block.h"
 
 using NLSCENEPROPS::CPropValue;
 using NLUTPIPELINE::CScratchDir;
@@ -261,6 +262,19 @@ protected:
 		return path;
 	}
 
+	/// A copy of a file of the graphics folder as edited makes it, whose NeL Materials do not hold the block 'slot6' of the
+	/// definition the file stores (materialsWithoutBlockCopy): their stored data does not match it, and they are not read
+	std::string editedWithoutSlot6(const CScratchDir &scratch, const std::string &file, const std::string &name, const std::vector<SPropEdit> &edits)
+	{
+		const std::string whole = edited(scratch, file, "whole_" + name, edits);
+		const std::string path = scratch.dir() + name;
+		uint changed = 0;
+		std::string why;
+		EXPECT_TRUE(NLUTPIPELINE::materialsWithoutBlockCopy(whole, path, "slot6", changed, why)) << why;
+		EXPECT_LT(0u, changed);
+		return path;
+	}
+
 	std::string m_Graphics;
 };
 
@@ -390,9 +404,10 @@ TEST_F(CUTMaxGltfConverterCorpus, ANodeASwitchKeepsOutDoesNotFailTheRun)
 	EXPECT_FALSE(c.hasMesh("Box01"));
 }
 
-// Six nodes of ma_hof_armor01.max have a material that is not read (its stored data does not match the definition the
-// file stores); MA_HOF_visage is flagged not to export, and the other five are flagged so in the copy: the shape exporter
-// is asked to write none of them and does not fail, and neither does the converter, which says each with a SKIP line
+// Six nodes of a copy of ma_hof_armor01.max whose NeL Materials do not hold the block 'slot6' (editedWithoutSlot6) have a
+// material that is not read (its stored data does not match the definition the file stores); MA_HOF_visage is flagged
+// not to export, and the other five are flagged so in the copy: the shape exporter is asked to write none of them and
+// does not fail, and neither does the converter, which says each with a SKIP line
 TEST_F(CUTMaxGltfConverterCorpus, AMaterialThatIsNotReadOfANodeASwitchKeepsOutDoesNotFailTheRun)
 {
 	CScratchDir scratch("max_gltf_converter_unread_switched_off");
@@ -400,7 +415,7 @@ TEST_F(CUTMaxGltfConverterCorpus, AMaterialThatIsNotReadOfANodeASwitchKeepsOutDo
 	std::vector<SPropEdit> edits;
 	for (const char *node : switchedOff)
 		edits.push_back(SPropEdit(node, "instance.dont_export", CPropValue::fromBool(true)));
-	const std::string copy = edited(scratch, "stuff/matis/agents/actors/female/ma_hof_armor01.max", "ma_hof_armor01.max", edits);
+	const std::string copy = editedWithoutSlot6(scratch, "stuff/matis/agents/actors/female/ma_hof_armor01.max", "ma_hof_armor01.max", edits);
 	SConversion c;
 	convert(m_Graphics, copy, scratch, "out", c);
 	EXPECT_EQ(0, c.ExitCode) << c.Output;
@@ -413,13 +428,13 @@ TEST_F(CUTMaxGltfConverterCorpus, AMaterialThatIsNotReadOfANodeASwitchKeepsOutDo
 	EXPECT_FALSE(c.hasMesh("MA_HOF_visage"));
 }
 
-// The nodes of ma_hof_armor01.max the shape exporter is asked to write with a material that is not read, MA_HOF_armor01_gilet
-// flagged for its default animation as well: the shape exporter fails its run, and so does the converter, with an error line
-// for each node and one for the default animation, each naming the file
+// The nodes of the copy of ma_hof_armor01.max without the block 'slot6' the shape exporter is asked to write with a material
+// that is not read, MA_HOF_armor01_gilet flagged for its default animation as well: the shape exporter fails its run, and so
+// does the converter, with an error line for each node and one for the default animation, each naming the file
 TEST_F(CUTMaxGltfConverterCorpus, AMaterialThatIsNotReadFailsTheRun)
 {
 	CScratchDir scratch("max_gltf_converter_unread");
-	const std::string copy = edited(scratch, "stuff/matis/agents/actors/female/ma_hof_armor01.max", "ma_hof_armor01.max",
+	const std::string copy = editedWithoutSlot6(scratch, "stuff/matis/agents/actors/female/ma_hof_armor01.max", "ma_hof_armor01.max",
 	    std::vector<SPropEdit>(1, SPropEdit("MA_HOF_armor01_gilet", "animation.automatic", CPropValue::fromBool(true))));
 	SConversion c;
 	convert(m_Graphics, copy, scratch, "out", c);
@@ -434,10 +449,10 @@ TEST_F(CUTMaxGltfConverterCorpus, AMaterialThatIsNotReadFailsTheRun)
 	EXPECT_FALSE(c.hasMesh("MA_HOF_armor01_gilet"));
 }
 
-// ma_hof_armor01.max with four of the nodes whose material is not read flagged not to export, and the fifth,
-// MA_HOF_armor01_hand, a LOD node of MA_HOF_visage: no node that lists it gives a shape (the switch of
-// MA_HOF_visage keeps it out), so the shape exporter is not asked for it, and the converter says with a SKIP line that it
-// is not carried for the material of the node that lists it
+// The copy of ma_hof_armor01.max without the block 'slot6' with four of the nodes whose material is not read flagged not
+// to export, and the fifth, MA_HOF_armor01_hand, a LOD node of MA_HOF_visage: no node that lists it gives a shape (the
+// switch of MA_HOF_visage keeps it out), so the shape exporter is not asked for it, and the converter says with a SKIP line
+// that it is not carried for the material of the node that lists it
 TEST_F(CUTMaxGltfConverterCorpus, ALodNodeOfANodeASwitchKeepsOutIsSaidWithASkipLine)
 {
 	CScratchDir scratch("max_gltf_converter_unread_lod_switched_off");
@@ -445,7 +460,7 @@ TEST_F(CUTMaxGltfConverterCorpus, ALodNodeOfANodeASwitchKeepsOutIsSaidWithASkipL
 	for (const char *node : { "MA_HOF_armor01_gilet", "MA_HOF_armor01_bottes", "MA_HOF_armor01_pantabottes", "MA_HOF_armor01_armpad" })
 		edits.push_back(SPropEdit(node, "instance.dont_export", CPropValue::fromBool(true)));
 	edits.push_back(SPropEdit("MA_HOF_visage", "lod.names", CPropValue::fromStringList(std::vector<std::string>(1, "MA_HOF_armor01_hand"))));
-	const std::string copy = edited(scratch, "stuff/matis/agents/actors/female/ma_hof_armor01.max", "ma_hof_armor01.max", edits);
+	const std::string copy = editedWithoutSlot6(scratch, "stuff/matis/agents/actors/female/ma_hof_armor01.max", "ma_hof_armor01.max", edits);
 	SConversion c;
 	convert(m_Graphics, copy, scratch, "out", c);
 	EXPECT_EQ(0, c.ExitCode) << c.Output;
@@ -936,22 +951,24 @@ TEST_F(CUTMaxGltfConverterCorpus, ALigoZoneFlowWithoutAFolderOfItsRunFailsTheRun
 	EXPECT_FALSE(c.listNames("nel_zones", names));
 }
 
-// A ligo brick with two patches to export: the zone tool refuses the file and writes nothing; the converter carries no
-// zone, says the file, and fails as well
-TEST_F(CUTMaxGltfConverterCorpus, ALigoBrickTheZoneToolRefusesFailsTheRun)
+// A ligo brick with its patch and a copy of it under an Edit Mesh modifier, which gives a mesh: the export script selects
+// the patches by the class the modifiers give, so the copy is no patch of the brick; the zone tool builds the zone of the
+// patch, and the converter carries it
+TEST_F(CUTMaxGltfConverterCorpus, ALigoBrickWithACopyOfItsPatchUnderAnEditMeshCarriesTheZoneOfThePatch)
 {
-	CScratchDir scratch("max_gltf_converter_zone_refused");
+	CScratchDir scratch("max_gltf_converter_zone_edit_mesh");
 	const std::string file = m_Graphics + "landscape/ligo/lacustre/max/zonematerial-converted-202_dy.max";
 	SConversion c;
 	convert(m_Graphics, file, scratch, "out", c);
-	EXPECT_EQ(1, c.ExitCode) << c.Output;
-	EXPECT_NE(std::string::npos, c.Output.find("ERROR: zonematerial-converted-202_dy: multiple NelPatchMesh (2), can't export\n")) << c.Output;
-	EXPECT_NE(std::string::npos, c.Output.find("ERROR: " + file + ": not every ligo zone of the file is in the glTF (the lines above say which is not, and why): it "
-	                                                              "carries 0 files\n"))
-	    << c.Output;
+	EXPECT_EQ(0, c.ExitCode) << c.Output;
+	EXPECT_EQ(std::string::npos, c.Output.find("multiple NelPatchMesh")) << c.Output;
 	ASSERT_TRUE(c.Written) << c.Output;
 	std::vector<std::string> names;
-	EXPECT_FALSE(c.listNames("nel_zones", names));
+	ASSERT_TRUE(c.listNames("nel_zones", names)) << c.Output;
+	bool zone = false;
+	for (size_t i = 0; i < names.size(); ++i)
+		zone = zone || names[i].find("converted-202_dy.zone") != std::string::npos;
+	EXPECT_TRUE(zone) << c.Output;
 }
 
 /* end of file */

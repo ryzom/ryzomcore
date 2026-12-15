@@ -244,6 +244,67 @@ TEST(CUTMtledDependencies, theWatcherStartsFromTheFilesAsTheyWereRead)
 	EXPECT_TRUE(spy.Calls[1].second.isEmpty());
 }
 
+// The watch running on files a model read, the files read again by a new load (a revert, another model that reads them), then
+// changed after that read: the watch takes the changes for the model that read them before; when the result of the new load is
+// taken, its reads handed to the watch, each file the new load saw otherwise than the watch took it (written, gone, there since)
+// is taken again for it, once it has settled, and one it saw as the watch took it is not
+TEST(CUTMtledDependencies, aFileWatchedAlreadyIsTakenAgainForAReadThatSawItBeforeItsChange)
+{
+	CScratchDir scratch;
+	const QString written = scratch.filePath("sfx/written.ps");
+	const QString gone = scratch.filePath("sfx/gone.ps");
+	const QString appeared = scratch.filePath("sfx/appeared.ps");
+	const QString same = scratch.filePath("sfx/same.ps");
+	QDir().mkpath(QFileInfo(written).absolutePath());
+	ASSERT_TRUE(writeInPlace(written, QByteArray(100, 'a')));
+	ASSERT_TRUE(writeInPlace(gone, QByteArray(100, 'b')));
+	ASSERT_TRUE(writeInPlace(same, QByteArray(100, 'c')));
+	const QStringList files = QStringList() << written << gone << appeared << same;
+	const auto reads = [&]() {
+		QMap<QString, NLMTLDOC::SFileStamp> read;
+		for (const QString &file : files)
+			read.insert(file, NLMTLDOC::SFileStamp::of(file));
+		return read;
+	};
+	// the watch running, from the files as the first load read them
+	CDependencyWatcher watcher;
+	SChanges spy(&watcher);
+	watcher.setFiles(files, reads());
+	ASSERT_TRUE(waitUntil([&watcher]() { return !watcher.hasPending(); }, 5000));
+	ASSERT_EQ(0, spy.count());
+
+	// the new load reads the files; then they change, and the watch takes the changes (for the model that read them first)
+	const QMap<QString, NLMTLDOC::SFileStamp> again = reads();
+	ASSERT_TRUE(writeInPlace(written, QByteArray(60, 'a')));
+	ASSERT_TRUE(QFile::remove(gone));
+	ASSERT_TRUE(writeInPlace(appeared, QByteArray(100, 'd')));
+	const auto filesTaken = [&spy]() {
+		int count = 0;
+		for (const std::pair<QStringList, QStringList> &call : spy.Calls)
+			count += call.first.size() + call.second.size();
+		return count;
+	};
+	ASSERT_TRUE(waitUntil([&]() { return filesTaken() == 3 && !watcher.hasPending(); }, 5000));
+	const int taken = spy.count();
+
+	// the result of the new load taken: what it read is handed to the watch
+	watcher.setFiles(files, again);
+	ASSERT_TRUE(waitUntil([&]() { return spy.count() > taken; }, 5000)) << "the files changed after the new load read them were not taken again for it";
+	ASSERT_TRUE(waitUntil([&watcher]() { return !watcher.hasPending(); }, 5000));
+	ASSERT_EQ(taken + 1, spy.count());
+	QStringList changed = spy.Calls.back().first;
+	changed.sort(Qt::CaseInsensitive);
+	QStringList expected = QStringList() << QDir::cleanPath(appeared) << QDir::cleanPath(written);
+	expected.sort(Qt::CaseInsensitive);
+	EXPECT_EQ(expected, changed);
+	EXPECT_EQ(QStringList() << QDir::cleanPath(gone), spy.Calls.back().second);
+
+	// the reads of a load that saw the files as the watch took them: nothing to take
+	watcher.setFiles(files, reads());
+	EXPECT_FALSE(watcher.hasPending());
+	EXPECT_EQ(taken + 1, spy.count());
+}
+
 // A texture of a material the view shows, changed on disk while the model is open: written in place, replaced by a rename,
 // deleted (the material says it is not found, the view shows the magenta checks) and created again; each time the view shows the
 // file as it is, the camera and the selection stay, the log says it; a file half written is never shown; a file beside it that

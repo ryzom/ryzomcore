@@ -200,7 +200,7 @@ public:
 		#ifdef NL_DEBUG
 			nlassert(time >= 0.f && time <= 1.f);
 		#endif
-		return _Values[NLMISC::OptFastFloor(time * n)];
+		return _Values[PSTableIndex(time, n)];
 	}
 
 	/// restrieve the start and end Value
@@ -302,7 +302,7 @@ public:
 		#ifdef NL_DEBUG
 			nlassert(time >= 0.f && time <= 1.f);
 		#endif
-		return _Tab[NLMISC::OptFastFloor(time * _NbValues)];
+		return _Tab[PSTableIndex(time, _NbValues)];
 	}
 
 	/// copy the keys values in the specified table

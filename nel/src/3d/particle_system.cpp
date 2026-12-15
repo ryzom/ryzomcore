@@ -901,6 +901,12 @@ void CParticleSystem::serial(NLMISC::IStream &f)
 			f.serial(canSlowDown);
 			_CanSlowDown = canSlowDown;
 			f.serial(_TimeThreshold, _MaxNbIntegrations);
+			if (f.isReading())
+			{
+				// (step makes a pass for each time threshold of the time given, and no fewer than one pass at its limit)
+				checkPSRead(f, _TimeThreshold > 0.f, "a time threshold of the integration that is not positive");
+				checkPSRead(f, _MaxNbIntegrations > 0, "a limit of no integration step");
+			}
 		}
 		f.serial(_InvMaxViewDist, _LODRatio);
 		_MaxViewDist = 1.f / _InvMaxViewDist;
@@ -984,7 +990,7 @@ void CParticleSystem::serial(NLMISC::IStream &f)
 		bool keepEllapsedTimeForLifeUpdate = _KeepEllapsedTimeForLifeUpdate;
 		f.serial(keepEllapsedTimeForLifeUpdate);
 		_KeepEllapsedTimeForLifeUpdate = keepEllapsedTimeForLifeUpdate;
-		f.serialPolyPtr(_ColorAttenuationScheme);
+		f.serialHeldPolyPtr(_ColorAttenuationScheme);
 	}
 
 	if (version >= 11)
@@ -1087,6 +1093,10 @@ void CParticleSystem::serial(NLMISC::IStream &f)
 	{
 		//notifyMaxNumFacesChanged();
 		updateNumWantedTris();
+		// A system that cannot finish does not bypass the limit of its integration steps (setBypassMaxNumIntegrationSteps,
+		// which asserts on one): the spell preset bypasses it, as the flag read does for a system of no preset
+		const bool bypass = _PresetBehaviour == SpellFX || (_PresetBehaviour == UserBehaviour && _BypassIntegrationStepLimit);
+		checkPSRead(f, !bypass || canFinish(), "a system that cannot finish and bypasses the limit of its integration steps");
 		activatePresetBehaviour(_PresetBehaviour); // apply behaviour changes
 		updateProcessIndices();
 	}

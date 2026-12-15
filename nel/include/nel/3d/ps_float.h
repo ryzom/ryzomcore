@@ -159,7 +159,7 @@ class CPSFloatCurveFunctor
 			#ifdef NL_DEBUG
 				nlassert(time >= 0.f && time <= 1.f);
 			#endif
-			return _Tab[NLMISC::OptFastFloor(time * _NumSamples)];
+			return _Tab[PSTableIndex(time, _NumSamples)];
 		}
 
 		/// compute an exact value at the given date, which must be in [0, 1[

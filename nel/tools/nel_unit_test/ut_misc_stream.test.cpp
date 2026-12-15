@@ -16,7 +16,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cstring>
 #include <string>
+#include <vector>
 
 #include <nel/misc/stream.h>
 #include <nel/misc/bit_mem_stream.h>
@@ -169,4 +171,230 @@ TEST_F(CUTMiscStreamTest, memStreamSwap)
 	EXPECT_EQ(s, "foo1");
 	ms2.serial(s);
 	EXPECT_EQ(s, "foo2");
+}
+
+namespace {
+
+// A fruit and an apple, which is one, and a stone, which is not: polymorphic classes of the registry
+class CUTStreamFruit : public NLMISC::IStreamable
+{
+public:
+	NLMISC_DECLARE_CLASS(CUTStreamFruit);
+	sint32 Value;
+	CUTStreamFruit()
+	    : Value(0)
+	{
+	}
+	void serial(NLMISC::IStream &f) override { f.serial(Value); }
+};
+
+class CUTStreamApple : public CUTStreamFruit
+{
+public:
+	NLMISC_DECLARE_CLASS(CUTStreamApple);
+};
+
+class CUTStreamStone : public NLMISC::IStreamable
+{
+public:
+	NLMISC_DECLARE_CLASS(CUTStreamStone);
+	float Weight;
+	CUTStreamStone()
+	    : Weight(0.f)
+	{
+	}
+	void serial(NLMISC::IStream &f) override { f.serial(Weight); }
+};
+
+// Two classes that are not polymorphic
+struct CUTStreamCount
+{
+	uint32 Value;
+	CUTStreamCount()
+	    : Value(0)
+	{
+	}
+	void serial(NLMISC::IStream &f) { f.serial(Value); }
+};
+
+struct CUTStreamName
+{
+	std::string Value;
+	void serial(NLMISC::IStream &f) { f.serial(Value); }
+};
+
+void registerStreamClasses()
+{
+	static bool registered = false;
+	if (registered)
+		return;
+	registered = true;
+	NLMISC_REGISTER_CLASS(CUTStreamFruit);
+	NLMISC_REGISTER_CLASS(CUTStreamApple);
+	NLMISC_REGISTER_CLASS(CUTStreamStone);
+}
+
+/// The stream of what a write wrote, for reading
+void toReading(NLMISC::CMemStream &s)
+{
+	std::vector<uint8> bytes(s.buffer(), s.buffer() + s.length());
+	s.clear();
+	s.resetPtrTable();
+	s.invert();
+	s.fill(&bytes[0], (uint32)bytes.size());
+}
+
+} // namespace
+
+// An object a reader takes by its class name or by the id of an object read before is of the class it takes it for; another
+// is a stream error (a damaged stream), whether the objects are polymorphic or not
+TEST_F(CUTMiscStreamTest, aPointerReadIsOfTheClassItsReaderTakes)
+{
+	registerStreamClasses();
+	CUTStreamFruit *fruit = new CUTStreamFruit;
+	CUTStreamStone *stone = new CUTStreamStone;
+	NLMISC::IStreamable *anything = stone;
+	CUTStreamCount *count = new CUTStreamCount;
+	CUTStreamName *name = new CUTStreamName;
+
+	// a reference to the stone where a fruit is read
+	{
+		NLMISC::CMemStream s(false);
+		s.serialPolyPtr(fruit);
+		s.serialPolyPtr(stone);
+		s.serialPolyPtr(stone);
+		toReading(s);
+		CUTStreamFruit *readFruit = nullptr, *readOther = nullptr;
+		CUTStreamStone *readStone = nullptr;
+		s.serialPolyPtr(readFruit);
+		s.serialPolyPtr(readStone);
+		std::string error;
+		try
+		{
+			s.serialPolyPtr(readOther);
+		}
+		catch (const NLMISC::EStream &e)
+		{
+			error = e.what();
+		}
+		EXPECT_NE(std::string::npos, error.find("is of the class CUTStreamStone, which is not the class its reader takes")) << error;
+		EXPECT_EQ(nullptr, readOther);
+		delete readFruit;
+		delete readStone;
+	}
+	// a stone where a fruit is read
+	{
+		NLMISC::CMemStream s(false);
+		s.serialPolyPtr(anything);
+		toReading(s);
+		CUTStreamFruit *read = nullptr;
+		std::string error;
+		try
+		{
+			s.serialPolyPtr(read);
+		}
+		catch (const NLMISC::EStream &e)
+		{
+			error = e.what();
+		}
+		EXPECT_NE(std::string::npos, error.find("an object of the class CUTStreamStone, which is not the class its reader takes")) << error;
+		EXPECT_EQ(nullptr, read);
+	}
+	// a reference to the name where a count is read, and to the stone where a count is read
+	{
+		NLMISC::CMemStream s(false);
+		s.serialPtr(count);
+		s.serialPtr(name);
+		s.serialPolyPtr(stone);
+		s.serialPtr(name);
+		s.serialPolyPtr(stone);
+		toReading(s);
+		CUTStreamCount *readCount = nullptr, *other = nullptr, *third = nullptr;
+		CUTStreamName *readName = nullptr;
+		CUTStreamStone *readStone = nullptr;
+		s.serialPtr(readCount);
+		s.serialPtr(readName);
+		s.serialPolyPtr(readStone);
+		EXPECT_THROW(s.serialPtr(other), NLMISC::EStream);
+		EXPECT_EQ(nullptr, other);
+		EXPECT_THROW(s.serialPtr(third), NLMISC::EStream);
+		EXPECT_EQ(nullptr, third);
+		delete readCount;
+		delete readName;
+		delete readStone;
+	}
+	delete fruit;
+	delete stone;
+	delete count;
+	delete name;
+}
+
+// An object read by serialPtr is named again by serialPolyPtr as an object of a class it is, and the other way round, as the
+// readers of the particle systems name the located they read
+TEST_F(CUTMiscStreamTest, aPointerReadOnceIsNamedAgainAsAnObjectOfAClassItIs)
+{
+	registerStreamClasses();
+	CUTStreamApple *apple = new CUTStreamApple;
+	apple->Value = 7;
+	CUTStreamFruit *asFruit = apple;
+	CUTStreamApple *second = new CUTStreamApple;
+	second->Value = 9;
+	NLMISC::CMemStream s(false);
+	s.serialPtr(apple);
+	s.serialPolyPtr(asFruit);
+	s.serialPolyPtr(second);
+	s.serialPtr(second);
+	const uint32 written = s.length();
+	toReading(s);
+	CUTStreamApple *readApple = nullptr, *readSecondAgain = nullptr;
+	CUTStreamFruit *readFruit = nullptr, *readSecond = nullptr;
+	s.serialPtr(readApple);
+	s.serialPolyPtr(readFruit);
+	s.serialPolyPtr(readSecond);
+	s.serialPtr(readSecondAgain);
+	ASSERT_TRUE(readApple);
+	EXPECT_EQ(7, readApple->Value);
+	EXPECT_EQ(static_cast<CUTStreamFruit *>(readApple), readFruit);
+	ASSERT_TRUE(readSecond);
+	EXPECT_EQ(9, readSecond->Value);
+	EXPECT_EQ(readSecond, static_cast<CUTStreamFruit *>(readSecondAgain));
+	EXPECT_EQ(written, (uint32)s.getPos());
+	delete readApple;
+	delete readSecond;
+	delete apple;
+	delete second;
+}
+
+// An object its reader alone holds is written as serialPolyPtr writes it, and read once: an id that names it again, where
+// another reader would hold it, is a stream error
+TEST_F(CUTMiscStreamTest, anObjectItsReaderAloneHoldsIsReadOnce)
+{
+	registerStreamClasses();
+	CUTStreamFruit *fruit = new CUTStreamFruit;
+	fruit->Value = 5;
+	NLMISC::CMemStream held(false), plain(false);
+	held.serialHeldPolyPtr(fruit);
+	held.serialHeldPolyPtr(fruit);
+	plain.serialPolyPtr(fruit);
+	plain.serialPolyPtr(fruit);
+	ASSERT_EQ(plain.length(), held.length());
+	EXPECT_EQ(0, memcmp(plain.buffer(), held.buffer(), plain.length()));
+	toReading(held);
+	CUTStreamFruit *first = nullptr, *second = nullptr;
+	held.serialHeldPolyPtr(first);
+	ASSERT_TRUE(first);
+	EXPECT_EQ(5, first->Value);
+	std::string error;
+	try
+	{
+		held.serialHeldPolyPtr(second);
+	}
+	catch (const NLMISC::EStream &e)
+	{
+		error = e.what();
+	}
+	EXPECT_NE(std::string::npos, error.find("names again is held by the reader of its first place")) << error;
+	EXPECT_EQ(nullptr, second);
+	delete first;
+	delete fruit;
 }

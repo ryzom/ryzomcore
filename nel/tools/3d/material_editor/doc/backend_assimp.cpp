@@ -38,6 +38,8 @@
 #include <nel/misc/path.h>
 #include <nel/misc/string_common.h>
 #include <nel/3d/animated_material.h>
+#include <nel/3d/animated_morph.h>
+#include <nel/3d/animated_value.h>
 #include <nel/3d/animation.h>
 #include <nel/3d/flare_shape.h>
 #include <nel/3d/lightmap_scene.h>
@@ -50,6 +52,8 @@
 #include <nel/3d/register_3d.h>
 #include <nel/3d/seg_remanence_shape.h>
 #include <nel/3d/texture_file.h>
+#include <nel/3d/track.h>
+#include <nel/3d/transformable.h>
 #include <nel/3d/water_shape.h>
 #include <nel/3d/track_keyframer.h>
 #include <nel/pipeline/tool_logger.h>
@@ -57,6 +61,7 @@
 #include <algorithm>
 #include <memory>
 #include <set>
+#include <typeinfo>
 
 #include "document.h"
 #include "gltf_files.h"
@@ -79,6 +84,104 @@ using namespace NLMTL;
 namespace NLMTLDOC {
 
 namespace {
+
+/// The transform of an instance as an animatable: the values of its channels, by their names (no track of its own)
+class CTransformValues : public NL3D::ITransformable
+{
+public:
+	NL3D::ITrack *getDefaultTrack(uint valueId) override
+	{
+		(void)valueId;
+		return nullptr;
+	}
+	void registerToChannelMixer(NL3D::CChannelMixer *mixer, const std::string &prefix) override
+	{
+		(void)mixer;
+		(void)prefix;
+	}
+};
+
+/// The type of the value of each channel the view binds a default animation to (registerToChannelMixer of the instance of a
+/// shape, CSceneBinding::bindAnimation), by the name of the channel: those of the transform ("pos", "rotquat"...); of an
+/// animated material, which the instance names "<material>.<value>"; of a morph target, "<target>MorphFactor". Null for a
+/// name of none of them.
+const std::type_info *channelValueType(const std::string &name)
+{
+	static std::map<std::string, const std::type_info *> s_Transform, s_Material, s_Morph;
+	if (s_Transform.empty())
+	{
+		CTransformValues transform;
+		for (uint id = NL3D::ITransformable::OwnerBit + 1; id < NL3D::ITransformable::AnimValueLast; ++id)
+			s_Transform[transform.getValueName(id)] = &typeid(*transform.getValue(id));
+		NL3D::CMaterialBase base;
+		NL3D::CAnimatedMaterial material(&base);
+		for (uint id = NL3D::CAnimatedMaterial::OwnerBit + 1; id < NL3D::CAnimatedMaterial::AnimValueLast; ++id)
+			s_Material[material.getValueName(id)] = &typeid(*material.getValue(id));
+		NL3D::CMorphBase morphBase;
+		NL3D::CAnimatedMorph morph(&morphBase);
+		s_Morph[morph.getValueName(NL3D::CAnimatedMorph::FactorValue)] = &typeid(*morph.getValue(NL3D::CAnimatedMorph::FactorValue));
+	}
+	std::map<std::string, const std::type_info *>::const_iterator it = s_Transform.find(name);
+	if (it != s_Transform.end())
+		return it->second;
+	for (const std::pair<const std::string, const std::type_info *> &m : s_Morph)
+		if (name.size() > m.first.size() && name.compare(name.size() - m.first.size(), m.first.size(), m.first) == 0)
+			return m.second;
+	const std::string::size_type dot = name.rfind('.');
+	if (dot != std::string::npos && (it = s_Material.find(name.substr(dot + 1))) != s_Material.end())
+		return it->second;
+	return nullptr;
+}
+
+/// Reads the default animation of a shape that a glTF of the converter holds (nel_shape_anims) and checks it as the view plays it:
+/// the bytes hold the animation and nothing after it, and the value of each track the view binds to a channel is of the type of
+/// that channel (NeL's reader checks the tracks themselves: CAnimation::serial). Null, with why, when it does not read or a check
+/// fails; the caller owns it.
+NL3D::CAnimation *readShapeAnimation(const std::vector<uint8> &bytes, std::string &why)
+{
+	std::unique_ptr<NL3D::CAnimation> animation(new NL3D::CAnimation());
+	try
+	{
+		// the classes of the tracks
+		NL3D::registerSerial3d();
+		NLMISC::CMemStream stream(true);
+		stream.fill(bytes.empty() ? nullptr : &bytes[0], (uint32)bytes.size());
+		animation->serial(stream);
+		if ((uint32)stream.getPos() != (uint32)bytes.size())
+		{
+			why = NLMISC::toString("%u bytes follow the animation", (uint)(bytes.size() - (uint32)stream.getPos()));
+			return nullptr;
+		}
+	}
+	catch (const std::bad_alloc &)
+	{
+		why = "it asks for more memory than there is";
+		return nullptr;
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		// (a stream error, a class of track not registered)
+		why = e.what();
+		return nullptr;
+	}
+	std::set<std::string> names;
+	animation->getTrackNames(names);
+	for (const std::string &name : names)
+	{
+		const std::type_info *channel = channelValueType(name);
+		if (!channel)
+			continue;
+		NL3D::ITrack *track = animation->getTrack(animation->getIdTrackByName(name));
+		NL3D::CAnimatedValueBlock block;
+		const NL3D::IAnimatedValue &value = track->eval(track->getBeginTime(), block);
+		if (typeid(value) != *channel)
+		{
+			why = NLMISC::toString("its track '%s' gives a value of another type than the channel of its name", name.c_str());
+			return nullptr;
+		}
+	}
+	return animation.release();
+}
 
 /// The kind of a node by the word a converter's file has for its object (SCENELIB::nodeObjectKind), as the kinds
 /// of a node of a .max file are told.
@@ -597,8 +700,11 @@ void CAssimpBackend::readModelFile()
 	if (m_NelSource)
 		lightmapMaterialsOf(root, m_LightmapMaterials);
 	// the default animations of the shapes the file holds as the shape process wrote them (nel_shape_anims), by the names of their
-	// nodes (an entry that is not the bytes of a file refuses the file: the export and its build of the shapes for the view say so)
+	// nodes (an entry that is not the bytes of a file refuses the file: the export and its build of the shapes for the view say so).
+	// The export writes their bytes as they are; the view plays an animation that reads and passes the checks of
+	// readShapeAnimation, and the load says why of another, whose shape plays none
 	m_ShapeAnims.clear();
+	m_ShapeAnimProblems.clear();
 	const NLGLTF::CJsonValue *asset = m_NelSource ? root.get("asset") : nullptr;
 	const NLGLTF::CJsonValue *assetExtras = asset && asset->isObject() ? asset->get("extras") : nullptr;
 	const NLGLTF::CJsonValue *anims = assetExtras && assetExtras->isObject() ? assetExtras->get("nel_shape_anims") : nullptr;
@@ -607,8 +713,15 @@ void CAssimpBackend::readModelFile()
 		const NLGLTF::CJsonValue *entry = anims->at(i);
 		const NLGLTF::CJsonValue *data = entry && entry->isObject() ? entry->get("data") : nullptr;
 		std::vector<uint8> bytes;
-		if (data && data->isString() && NLGLTF::hexToBytes(data->asString(), bytes) && !bytes.empty())
-			m_ShapeAnims[entry->getString("name", std::string())] = bytes;
+		if (!data || !data->isString() || !NLGLTF::hexToBytes(data->asString(), bytes) || bytes.empty())
+			continue;
+		const std::string name = entry->getString("name", std::string());
+		std::string why;
+		std::unique_ptr<NL3D::CAnimation> animation(readShapeAnimation(bytes, why));
+		if (animation)
+			m_ShapeAnims[name] = bytes;
+		else
+			m_ShapeAnimProblems.push_back(std::make_pair(name, why));
 	}
 }
 
@@ -1514,6 +1627,12 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 			result.Messages.push_back(SProblem(SeverityError, ProblemLoad, QString("The export refuses this glTF, so the view shows none of its shapes: %1").arg(refused)));
 		for (const std::string &line : lines)
 			result.Messages.push_back(exportLineProblem(line));
+		// the default animations the view does not play (readModelFile)
+		for (const std::pair<std::string, std::string> &problem : m_ShapeAnimProblems)
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("The default animation of '%1' that '%2' holds (nel_shape_anims) does not load (%3): the view plays none of it.")
+			        .arg(fromUtf8(problem.first), fileNameOf(m_Path), fromUtf8(problem.second)),
+			    "Save the .max file as glTF again."));
 		for (const SNelGltfShape &c : converter)
 		{
 			SDocShape d;
@@ -3661,23 +3780,12 @@ NL3D::CAnimation *CAssimpBackend::buildAnimation(const CDocument &document, int 
 		std::map<std::string, std::vector<uint8>>::const_iterator bytes = d.HasAnimation ? m_ShapeAnims.find(toUtf8(d.Name)) : m_ShapeAnims.end();
 		if (bytes == m_ShapeAnims.end())
 			return nullptr;
-		NL3D::CAnimation *animation = new NL3D::CAnimation();
-		try
-		{
-			// the classes of the tracks
-			NL3D::registerSerial3d();
-			NLMISC::CMemStream stream(true);
-			stream.fill(&bytes->second[0], (uint32)bytes->second.size());
-			animation->serial(stream);
-		}
-		catch (const NLMISC::Exception &e)
-		{
-			// a stream error, a class of track not registered
-			nlwarning("Material editor: the default animation of '%s' that '%s' holds (nel_shape_anims) does not read back (%s): it does not play.",
-			    toUtf8(d.Name).c_str(), m_Path.c_str(), e.what());
-			delete animation;
-			return nullptr;
-		}
+		// (the bytes the load read and checked)
+		std::string why;
+		NL3D::CAnimation *animation = readShapeAnimation(bytes->second, why);
+		if (!animation)
+			nlwarning("Material editor: the default animation of '%s' that '%s' holds (nel_shape_anims) does not load (%s): it does not play.", toUtf8(d.Name).c_str(),
+			    m_Path.c_str(), why.c_str());
 		return animation;
 	}
 	NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>((NL3D::IShape *)d.Shape);

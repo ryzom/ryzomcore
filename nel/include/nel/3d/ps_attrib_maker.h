@@ -18,12 +18,16 @@
 #define NL_PS_ATTRIB_MAKER_H
 
 #include "nel/misc/types_nl.h"
+#include "nel/misc/fast_floor.h"
 #include "nel/misc/object_arena_allocator.h"
 #include "nel/3d/ps_located.h"
 #include "nel/3d/ps_attrib.h"
+#include "nel/3d/ps_read_check.h"
 #include "nel/3d/vertex_buffer.h"
 #include "nel/3d/ps_spawn_info.h"
 #include "nel/misc/stream.h"
+
+#include <limits>
 
 
 namespace NL3D {
@@ -77,6 +81,19 @@ struct CPSInputType
 // The max value for inputs of an attribute maker.
 const float MaxInputValue = 1.0f;
 
+/** The index of a table of count + 1 values that a time of [0, 1] gives (NLMISC::OptFastFloor(time * count)). A time out
+  * of [0, 1], which the fractional part of a very large input gives (NLMISC::OptFastFractionnalPart takes no more than an
+  * int), or an input beyond the life of a particle, gives the nearest end of the table.
+  */
+inline uint32 PSTableIndex(float time, uint32 count)
+{
+	const sint32 index = (sint32)NLMISC::OptFastFloor(time * count);
+	if ((uint32)index <= count)
+		return (uint32)index;
+	// before the start (or not a number), or beyond the end (or beyond an int)
+	return time > 0.f ? count : 0;
+}
+
 /**
   * this is the base for attribute makers. It allows to duplicate an attribute maker, and to querry its type
   */
@@ -124,6 +141,9 @@ public:
 		{
 			f.serialVersion(1);
 			f.serial(_NbCycles);
+			// (the input is multiplied by it; valid systems hold negative counts, which setNbCycles does not take)
+			if (f.isReading() && !(_NbCycles >= -(std::numeric_limits<float>::max)() && _NbCycles <= (std::numeric_limits<float>::max)()))
+				throw NLMISC::EStream(f, NLMISC::toString("particle system: a number of cycles of an attribute, %g, that is not finite", _NbCycles));
 		}
 
 		/// inherited from CPSAttribMakerBase. Template specialization will do the job

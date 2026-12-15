@@ -169,6 +169,12 @@ void CParticleWorkspace::CNode::setup(NL3D::CParticleSystemModel &psm)
 	psm.setMatrix(NLMISC::CMatrix::Identity);					
 	nlassert(_WS->getObjectViewer());
 	psm.setEditionMode(true); // this also force the system instanciation
+	if (!psm.getPS())
+	{
+		// a system that does not read gives none (CParticleSystemShape::instanciatePS): the caller reports why
+		const NL3D::CParticleSystemShape *shape = NLMISC::safe_cast<NL3D::CParticleSystemShape *>((NL3D::IShape *) psm.Shape);
+		throw NLMISC::EStream(getFilename() + ": the particle system does not read: " + shape->getSystemRefusal());
+	}
 	for(uint k = 0; k < NL3D::MaxPSUserParam; ++k)
 	{
 		psm.bypassGlobalUserParamValue(k);

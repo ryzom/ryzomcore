@@ -152,6 +152,9 @@ struct SParticleFileLookup
 	/// Why the view draws none, as words of what the export makes of the node ("in none of the particle folders of the
 	/// project", the reader's error); empty when the shape was read.
 	QString Problem;
+	/// The reader's error when File does not read (readParticleShape), without its final period; empty when it reads or when no
+	/// file has the name.
+	QString ReadError;
 };
 
 /// Finds the file of an authored path in the particle folders and reads its shape. Any thread.
@@ -198,6 +201,30 @@ struct SParticleSystemState
 /// node and its Export line (the backend), the messages of the load, the count of the systems not drawn in View > Show, the
 /// helpers that start hidden, the systems the view makes (previewParticles) and particles.problem of the endpoint.
 SParticleSystemState particleSystemState(const SDocParticleSystem &system);
+
+/// What a reading of particle system files again (CDocument::rereadParticleSystems) says of a file the watch gave whose system
+/// the view does not draw as the file is now: a file that changed or appeared and does not load, a file gone. The status bar,
+/// the log and files_changed of the endpoint say it, as the node says particleSystemState after the same reading.
+struct SParticleFileNote
+{
+	/// The file, absolute ('/' separators).
+	QString File;
+	/// Why, words that follow the file: "does not load (...)", "is no longer on disk".
+	QString Why;
+	/// The file is gone (Why "is no longer on disk").
+	bool Gone = false;
+	/// What the view shows meanwhile, words that follow a colon ("the view keeps the particle system it read last until the file
+	/// loads", "the view draws none until the file loads", the other file of its name read in place of a file gone).
+	QString Meanwhile;
+	/// Another file of the name of a file gone, read in its place, when it does not load (absolute), with why ("does not load
+	/// (...)"); empty otherwise.
+	QString Other;
+	QString OtherWhy;
+	bool operator==(const SParticleFileNote &o) const
+	{
+		return File == o.File && Why == o.Why && Gone == o.Gone && Meanwhile == o.Meanwhile && Other == o.Other && OtherWhy == o.OtherWhy;
+	}
+};
 
 /// Reads the shape of a .ps file: false with the reason (the file cannot be opened, the reader's error, a shape of
 /// another kind). Any thread: it copies the bytes of the system and makes none of its objects.

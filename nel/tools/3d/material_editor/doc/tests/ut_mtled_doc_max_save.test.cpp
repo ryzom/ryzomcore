@@ -90,6 +90,7 @@
 #include "doc/backend_max.h"
 #include "doc/max_writer.h"
 #include "doc/param_diff.h"
+#include "../../../../nel_unit_test/ut_max_material_block.h"
 
 #include "../../../pipeline_max/class_directory_3.h"
 #include "../../../pipeline_max/config.h"
@@ -665,18 +666,22 @@ TEST_F(CUTMtledDocMaxSave, NullSaveIsByteIdentical)
 	}
 }
 
-// A file whose NeL Materials' stored data does not match the NeL Material definition the file stores (they lack its
-// block 'slot6', and the reader by position took other values from them than the modelling program shows: Normal
-// for Specular, the stage operand 255 for 3) opens: each such material is marked with that and the remedy, shows no
-// values (none is read, so no value of it is marked either), cannot be edited, and its shapes show the default
-// material
+// A file whose NeL Materials' stored data does not match the NeL Material definition the file stores (a copy of
+// ma_hof_armor01.max whose 25 materials do not hold its block 'slot6' at reference 9, as a file of the graphics folder
+// of an older time had them) opens: each such material is marked with that and the remedy, shows no values (none is
+// read, so no value of it is marked either), cannot be edited, and its shapes show the default material
 TEST_F(CUTMtledDocMaxSave, MaterialsThatDoNotMatchTheStoredDefinitionAreMarked)
 {
 	CSession session;
 	ASSERT_TRUE(init(session));
-	std::string copy;
-	CDocument *doc = openCopy(session, "stuff/matis/agents/actors/female/ma_hof_armor01.max", copy);
-	ASSERT_TRUE(doc);
+	const std::string copy = m_Scratch.dir() + "files/ma_hof_armor01.max";
+	NLMISC::CFile::createDirectoryTree(NLMISC::CFile::getPath(copy));
+	uint changed = 0;
+	std::string why;
+	ASSERT_TRUE(NLUTPIPELINE::materialsWithoutBlockCopy(m_Graphics + "stuff/matis/agents/actors/female/ma_hof_armor01.max", copy, "slot6", changed, why)) << why;
+	EXPECT_EQ(25u, changed);
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
 	EXPECT_FALSE(doc->shapes().empty());
 	const QString mark = "The stored data of this NeL Material does not match the NeL Material definition stored in the file (the stored "
 	                     "definition has a block 'slot6' at reference 9, which the object does not hold): its values are not read, and the "

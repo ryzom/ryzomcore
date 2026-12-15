@@ -2302,9 +2302,9 @@ IEditorDocument::SDependencies CDocumentBindingDocument::viewDependencies() cons
 	return dependencies;
 }
 
-QStringList CDocumentBindingDocument::dependenciesChanged(const QStringList &changed, const QStringList &vanished)
+std::vector<NLMTLDOC::SParticleFileNote> CDocumentBindingDocument::dependenciesChanged(const QStringList &changed, const QStringList &vanished)
 {
-	QStringList said;
+	std::vector<NLMTLDOC::SParticleFileNote> said;
 	if (!m_Document)
 		return said;
 	QSet<QString> keys;

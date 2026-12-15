@@ -69,7 +69,9 @@ public:
 	/// watched already stays: what changed meanwhile is taken at its settling. A file new to the watch that read gives (by any
 	/// spelling of its path), as it was when it was read, starts from that and is pending at once: when it differs from it once
 	/// it has settled (written, replaced, gone or there since the read, before or after the system watches it), it is taken as
-	/// changed, as its reader did not see it so. A file read does not give starts from how it is now.
+	/// changed, as its reader did not see it so. A file read does not give starts from how it is now. A file watched already
+	/// that read gives otherwise than the watch last took it (read again, and changed since by a change the watch took for
+	/// what had read it before: a revert, another model that reads the file) is taken the same way, from the stamp of the read.
 	void setFiles(const QStringList &files, const QMap<QString, NLMTLDOC::SFileStamp> &read = QMap<QString, NLMTLDOC::SFileStamp>());
 	/// The files watched, with '/' separators.
 	QStringList files() const;

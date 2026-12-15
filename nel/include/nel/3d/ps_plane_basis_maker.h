@@ -184,7 +184,7 @@ class CSpinnerFunctor
 {
 public:
 	CSpinnerFunctor();
-	const CPlaneBasis &operator()(float date) const { return _PBTab[NLMISC::OptFastFloor(date * _NbSamples)]; }
+	const CPlaneBasis &operator()(float date) const { return _PBTab[PSTableIndex(date, _NbSamples)]; }
 	/// set the rotation axis
 	void					setAxis(const NLMISC::CVector &axis);
 	/// get the rotation axis
