@@ -86,6 +86,20 @@ static inline double cr2(const double *o, const double *a, const double *b)
 	return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
 }
 
+// Whether the point lies inside the closed polygon, in XY (even-odd crossings of a ray along +X)
+static bool insideXY(const CVector &pt, const std::vector<CVector> &poly)
+{
+	bool in = false;
+	const uint n = (uint)poly.size();
+	for (uint i = 0, j = n - 1; i < n; j = i++)
+	{
+		const double xi = poly[i].x, yi = poly[i].y, xj = poly[j].x, yj = poly[j].y;
+		if ((yi > pt.y) != (yj > pt.y) && pt.x < (xj - xi) * (pt.y - yi) / (yj - yi) + xi)
+			in = !in;
+	}
+	return in;
+}
+
 bool capPolygon(const std::vector<CVector> &ptsIn, std::vector<SCapTri> &outTris)
 {
 	outTris.clear();
@@ -197,22 +211,50 @@ bool buildSplineMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize
 {
 	out.Verts.clear();
 	out.Faces.clear();
-	// First closed curve with ≥3 knots caps; open-only shapes (and failed caps) stay empty —
-	// both are valid, Max-matching results.
-	for (uint c = 0; c < shape.Curves.size(); ++c)
+	out.NestedCurves = 0;
+	// The points of every curve, and which are capped (closed, three points or more)
+	const uint nc = (uint)shape.Curves.size();
+	std::vector<std::vector<CVector> > pts(nc);
+	std::vector<bool> capped(nc, false);
+	bool anyCap = false;
+	for (uint c = 0; c < nc; ++c)
 	{
-		const SPLINESHAPE::SSpline &sp = shape.Curves[c];
-		if (!sp.Closed || sp.Knots.size() < 3) continue;
-		std::vector<CVector> pts;
-		tessellateSpline(sp, steps, optimize, adaptive, pts);
-		std::vector<SCapTri> tris;
-		if (!capPolygon(pts, tris))
-			return true; // cap failed → empty mesh (shape02/03 class)
-		out.Verts.swap(pts);
-		out.Faces.swap(tris);
-		return true;
+		tessellateSpline(shape.Curves[c], steps, optimize, adaptive, pts[c]);
+		capped[c] = shape.Curves[c].Closed && pts[c].size() >= 3;
+		anyCap = anyCap || capped[c];
 	}
-	return true; // no closed curve → empty mesh
+	if (!anyCap)
+		return true; // no closed curve → empty mesh
+	for (uint c = 0; c < nc; ++c)
+	{
+		std::vector<CVector> &p = pts[c];
+		const uint32 base = (uint32)out.Verts.size();
+		if (capped[c])
+		{
+			// A curve inside another capped curve is a hole of the cap around it
+			for (uint o = 0; o < nc; ++o)
+				if (o != c && capped[o] && insideXY(p[0], pts[o]))
+				{
+					++out.NestedCurves;
+					break;
+				}
+			std::vector<SCapTri> tris;
+			if (!capPolygon(p, tris))
+			{
+				out.Verts.clear();
+				out.Faces.clear();
+				return true; // cap failed → empty mesh (shape02/03 class)
+			}
+			for (uint i = 0; i < tris.size(); ++i)
+			{
+				for (uint k = 0; k < 3; ++k)
+					tris[i].V[k] += base;
+				out.Faces.push_back(tris[i]);
+			}
+		}
+		out.Verts.insert(out.Verts.end(), p.begin(), p.end());
+	}
+	return true;
 }
 
 } /* namespace SPLINEMESH */

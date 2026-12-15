@@ -64,6 +64,13 @@ struct SSplineMesh
 {
 	std::vector<NLMISC::CVector> Verts;
 	std::vector<SCapTri> Faces;
+	/// The closed curves that lie inside another: the modelling program makes holes of them in the cap around them,
+	/// which is not known here; they are capped by themselves (the caller says so)
+	uint32 NestedCurves;
+	SSplineMesh()
+	    : NestedCurves(0)
+	{
+	}
 };
 
 /// Tessellate one spline to its polygon points (no closing duplicate). `steps` / `optimize` /
@@ -78,9 +85,10 @@ void tessellateSpline(const SPLINESHAPE::SSpline &spline, sint steps, bool optim
 /// Emitted triangles index into `pts`.
 bool capPolygon(const std::vector<NLMISC::CVector> &pts, std::vector<SCapTri> &outTris);
 
-/// Full conversion: decoded shape (+ interpolation params) → mesh. Open or failed-cap →
-/// empty mesh, exactly like Max's TriObject conversion. Only the FIRST closed curve caps
-/// (multi-curve hole capping has no corpus instance; a warning is emitted by the caller).
+/// Full conversion: decoded shape (+ interpolation params) → mesh. No closed curve, or a failed cap → empty mesh.
+/// Otherwise, as the counts the Edit Mesh modifiers of the graphics folder record and the reference collision meshes
+/// show: the points of every curve, open ones included, are vertices in curve order; each closed curve is capped,
+/// its faces in curve order (a curve inside another one by itself, see SSplineMesh::NestedCurves).
 bool buildSplineMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool adaptive,
                      SSplineMesh &out);
 

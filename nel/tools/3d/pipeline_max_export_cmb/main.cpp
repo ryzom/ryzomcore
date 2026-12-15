@@ -378,6 +378,10 @@ bool extractObjectMesh(INode &node, CSceneClass *rawObj, std::vector<NLMISC::CVe
 			err = "the mesh of its spline (class " + baseCid.toString() + ") is not built";
 			return false;
 		}
+		if (sm.NestedCurves)
+			fprintf(stderr, "WARNING: node '%s': its spline has %u closed curves inside others, which the modelling program caps "
+			                "as holes; each is capped by itself\n",
+			    ucstring(node.userName()).toUtf8().c_str(), sm.NestedCurves);
 		verts = sm.Verts;
 		faces.resize(sm.Faces.size());
 		for (size_t i = 0; i < sm.Faces.size(); ++i)

@@ -2917,17 +2917,13 @@ static bool extractSplineMesh(CSceneClass *base, SEvalMesh &out, const std::stri
 				        sp.Knots[k].Flags);
 		}
 	}
-	uint nClosed = 0;
-	for (uint c = 0; c < shape.Curves.size(); ++c)
-		if (shape.Curves[c].Closed && shape.Curves[c].Knots.size() >= 3)
-			++nClosed;
-	if (nClosed > 1)
-		fprintf(stderr, "WARNING: shape-class '%s' has %u closed curves; capping the first only "
-		                "(hole capping has no corpus instance)\n", name.c_str(), nClosed);
-
 	SPLINEMESH::SSplineMesh sm;
 	SPLINEMESH::buildSplineMesh(shape, shape.HaveSteps ? shape.Steps : 0,
 	                            /*optimize*/ true, /*adaptive*/ false, sm);
+	if (sm.NestedCurves)
+		fprintf(stderr, "WARNING: shape-class '%s' has %u closed curves inside others, which the modelling program caps as "
+		                "holes; each is capped by itself\n",
+		    name.c_str(), sm.NestedCurves);
 	out.Verts.resize(sm.Verts.size());
 	if (!sm.Verts.empty()) memcpy(&out.Verts[0], &sm.Verts[0], sm.Verts.size() * 12);
 	out.Faces.resize(sm.Faces.size());
