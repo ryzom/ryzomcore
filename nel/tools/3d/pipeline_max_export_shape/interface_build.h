@@ -65,7 +65,8 @@ bool useInterfaceMesh(PIPELINE::MAX::BUILTIN::INode &node);
 /// for skinned meshes (their VBs are already world space), else worldObjectTM * FromExportSpace
 /// (maps the build's local/offset-space verts back to world). `newBasis`: the basis the mesh was built with
 /// (MESHBUILD::buildMeshInterface), part of the export space it maps back from (export_mesh.cpp:1118-1122).
-NLMISC::CMatrix interfaceToWorldMat(PIPELINE::MAX::BUILTIN::INode &node,
+/// The product and the inverse are the plugin's (MAXSCENE::SPluginMatrix).
+MAXSCENE::SPluginMatrix interfaceToWorldMat(PIPELINE::MAX::BUILTIN::INode &node,
     SCENELIB::SNodeTMCache &tmCache, bool skinned,
     const MAXSCENE::SPluginMatrix *newBasis = nullptr);
 
@@ -74,11 +75,14 @@ NLMISC::CMatrix interfaceToWorldMat(PIPELINE::MAX::BUILTIN::INode &node,
 /// worldObjectTM * Inverse(toExportSpace), same as the reference call sites). Reads the
 /// interface file / threshold / scene-normals appdata off `node`; no-op when absent, warns
 /// and skips on invalid threshold or unresolvable interface file. `tmCache` is the CURRENT
-/// scene's TM cache (for the scene-normals variant's face sweep).
+/// scene's TM cache (for the scene-normals variant's face sweep). Every matrix, vector and distance is computed in the
+/// arithmetic of the plugin's 32-bit build (MAXSCENE::SPluginMatrix, pluginCross, pluginNorm, pluginNormed), the corners
+/// of the faces of the scene as the modelling program transforms a point, and the candidate faces of a corner are those
+/// of the plugin's quad grid in the order it selects them, which is the order their normals are added in.
 void applyInterfaceToMeshBuild(PIPELINE::MAX::BUILTIN::INode &node,
-                               NL3D::CMesh::CMeshBuild &buildMesh,
-                               const NLMISC::CMatrix &toWorldMat,
-                               SCENELIB::SNodeTMCache &tmCache);
+    NL3D::CMesh::CMeshBuild &buildMesh,
+    const MAXSCENE::SPluginMatrix &toWorldMat,
+    SCENELIB::SNodeTMCache &tmCache);
 
 /// Drop all cached interface scenes (per-process cache; call between files if memory matters).
 void clearInterfaceCache();

@@ -451,6 +451,18 @@ void pluginRows33(const SPluginMatrix &m, SPluginInverse33 &rows);
 // product in double, rounded; then plus the translation, rounded, when the state has one
 NLMISC::CVector pluginTransformPoint(const SPluginMatrix &m, const NLMISC::CVector &v);
 NLMISC::CVector pluginTransformVector(const SPluginMatrix &m, const NLMISC::CVector &v);
+// CMatrix::setPos(CVector::Null) then CMatrix::transpose of a matrix without translation: the 3x3 transposed
+SPluginMatrix pluginWithoutPos(const SPluginMatrix &m);
+SPluginMatrix pluginTransposed33(const SPluginMatrix &m);
+
+// The CVector operations of the plugin's 32-bit build that round otherwise than NeL's own float arithmetic: the cross
+// product (each coordinate the difference of its two products in double, rounded once), the norm (the sum of the squares
+// in double, rounded to float, its square root) and the normalisation (each coordinate times the reciprocal of the norm
+// rounded to float; a vector of norm zero is left as it is). A sum, a difference or a product by a float rounds once in
+// both and is written as the float operation it is.
+NLMISC::CVector pluginCross(const NLMISC::CVector &a, const NLMISC::CVector &b);
+float pluginNorm(const NLMISC::CVector &v);
+NLMISC::CVector pluginNormed(const NLMISC::CVector &v);
 
 // Where a PACS primitive of the scene is and how large, as the collision takes it (NLPACS::CPrimitiveDesc): a
 // primitive is upright whatever its node is turned by, a box is turned about Z by the angle of the I axis of its

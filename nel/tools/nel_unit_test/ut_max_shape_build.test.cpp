@@ -970,6 +970,55 @@ TEST_F(CUTMaxShapeCorpus, TheColorMapOfAWaterTakesEachCornerToItsCoordinates)
 	freeScene(lm);
 }
 
+// The normals a mesh interface gives the corners that weld to it from the faces of the scene are computed as the export
+// plugin's 32-bit build computes them: the matrices of the weld, the polygons of the interface, the distances and the
+// area-weighted sum of the normals of the faces in its arithmetic, the candidate faces in the order its quad grid selects
+// them. Two welded corners of fyros leg armour have the normals of the reference shape to the bit, which NeL's own float
+// arithmetic and the faces in the order of the scene put a few float steps off.
+TEST_F(CUTMaxShapeCorpus, TheNormalsOfCornersWeldedFromTheSceneAreThoseOfThePlugin)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + "stuff/fyros/agents/actors/male/fy_hom_armor01.max", lm));
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	NL3D::CMeshMRMSkinned *mesh = nullptr;
+	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+		if (NLMISC::toLowerAscii(shapes.Shapes[i].NodeName) == "fy_hom_armor01_pantabottes")
+			mesh = dynamic_cast<NL3D::CMeshMRMSkinned *>((NL3D::IShape *)shapes.Shapes[i].Shape);
+	ASSERT_TRUE(mesh != nullptr) << "no skinned MRM shape";
+	NL3D::CVertexBuffer vb;
+	mesh->getMeshGeom().getVertexBuffer(vb);
+	ASSERT_TRUE((vb.getVertexFormat() & NL3D::CVertexBuffer::NormalFlag) && (vb.getVertexFormat() & NL3D::CVertexBuffer::TexCoord0Flag));
+	// position, texture coordinates and the reference's normal of each corner, as their bits
+	const uint32 corners[2][8] = {
+		{ 0x3d818103u, 0xbda30146u, 0x3f86b90du, 0x3f24b000u, 0x3d840000u, 0x3e65e1ccu, 0xbf319563u, 0x3f2f355eu },
+		{ 0xbdce819du, 0x3d87810fu, 0x3f892112u, 0x3f4ca800u, 0x3d85c000u, 0xbf05730bu, 0x3e9a4935u, 0x3f4c6399u },
+	};
+	NL3D::CVertexBufferRead vba;
+	vb.lock(vba);
+	for (uint c = 0; c < 2; ++c)
+	{
+		SCOPED_TRACE(c);
+		uint found = 0, same = 0;
+		for (uint32 i = 0; i < vb.getNumVertices(); ++i)
+		{
+			uint32 p[3], uv[2], n[3];
+			memcpy(p, vba.getVertexCoordPointer(i), 12);
+			memcpy(uv, vba.getTexCoordPointer(i, 0), 8);
+			if (memcmp(p, corners[c], 12) != 0 || memcmp(uv, corners[c] + 3, 8) != 0)
+				continue;
+			++found;
+			memcpy(n, vba.getNormalCoordPointer(i), 12);
+			if (memcmp(n, corners[c] + 5, 12) == 0)
+				++same;
+		}
+		EXPECT_GT(found, 0u) << "no vertex at the corner";
+		EXPECT_GT(same, 0u) << "no vertex at the corner has the normal of the reference";
+	}
+	freeScene(lm);
+}
+
 // The switches of the material of a water that the plugin reads by name: whether the water takes the environment map
 // of the scene above it and under it (bWaterUseSceneEnvMapAbove, bWaterUseSceneEnvMapUnder) and its splash
 // (bEnableWaterSplash), as the reference shapes have them: the water of the tryker island takes the map of the scene

@@ -33,9 +33,11 @@
 #include <set>
 
 #include <nel/misc/aabbox.h>
+#include <nel/misc/common.h>
 #include <nel/misc/file.h>
 #include <nel/misc/path.h>
 #include <nel/3d/mesh_mrm_skinned.h>
+#include <nel/3d/quad_grid.h>
 
 #include "mesh_eval.h"
 #include "../pipeline_max_export_common/parametric_mesh.h"
@@ -56,10 +58,10 @@ namespace IFACEBUILD {
 
 // ---------------------------------------------------------------------------------------------
 
-NLMISC::CMatrix interfaceToWorldMat(INode &node, SNodeTMCache &tmCache, bool skinned, const MAXSCENE::SPluginMatrix *newBasis)
+MAXSCENE::SPluginMatrix interfaceToWorldMat(INode &node, SNodeTMCache &tmCache, bool skinned, const MAXSCENE::SPluginMatrix *newBasis)
 {
 	if (skinned)
-		return NLMISC::CMatrix::Identity;
+		return MAXSCENE::SPluginMatrix();
 	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
 	Matrix3M nodeTM = getNodeTM(&node, tmCache);
 	Point3M opos;
@@ -68,13 +70,11 @@ NLMISC::CMatrix interfaceToWorldMat(INode &node, SNodeTMCache &tmCache, bool ski
 	readObjectOffset(n, opos, orot, oscale);
 	Matrix3M objectTM = objectMatrix(nodeTM, opos, orot, oscale);
 	Matrix3M objectToLocal = objectTM * inverseNodeTM(&node, tmCache);
-	NLMISC::CMatrix toWorld, fromExportSpace;
-	MAXSCENE::convertMatrix(toWorld, objectTM);
-	MAXSCENE::convertMatrix(fromExportSpace, objectToLocal);
-	if (newBasis)
-		fromExportSpace = newBasis->toMatrix() * fromExportSpace;
-	fromExportSpace.invert();
-	return toWorld * fromExportSpace;
+	// `toWorld * FromExportSpace` (export_mesh.cpp:1120), the export space as MESHBUILD::buildMeshInterface makes it, in
+	// the plugin's arithmetic
+	const MAXSCENE::SPluginMatrix toExportSpace = MAXSCENE::pluginMul(
+	    MAXSCENE::pluginMul(newBasis ? *newBasis : MAXSCENE::SPluginMatrix(), MAXSCENE::pluginMatrix(objectToLocal)), MAXSCENE::SPluginMatrix());
+	return MAXSCENE::pluginMul(MAXSCENE::pluginMatrix(objectTM), MAXSCENE::pluginInverted(toExportSpace));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -95,7 +95,7 @@ struct SMeshInterface
 	{
 		for (uint k = 0; k < Verts.size(); ++k)
 		{
-			if ((pos - Verts[k].Pos).norm() < threshold)
+			if (MAXSCENE::pluginNorm(pos - Verts[k].Pos) < threshold)
 			{
 				snapTo = k;
 				return true;
@@ -139,28 +139,26 @@ struct SSeg
 	}
 };
 
-// World-space face corner fetch helper over an evaluated mesh.
-static inline CVector worldVert(const SEvalMesh &mesh, uint vi, const CMatrix &toWorld)
+// World-space corner of an interface polygon: the plugin's CMatrix * CVector of the object matrix (export_misc.cpp:1068)
+static inline CVector worldVert(const SEvalMesh &mesh, uint vi, const MAXSCENE::SPluginMatrix &toWorld)
 {
 	const MAXMATH::Point3M &p = mesh.Verts[vi];
-	return toWorld * CVector(p.x, p.y, p.z);
+	return MAXSCENE::pluginTransformPoint(toWorld, CVector(p.x, p.y, p.z));
 }
 
-static void meshToOrderedPoly(const SEvalMesh &mesh, const CMatrix &toWorld,
-                              std::vector<CVector> &dest, CVector &avgNormal)
+static void meshToOrderedPoly(const SEvalMesh &mesh, const MAXSCENE::SPluginMatrix &toWorld,
+    std::vector<CVector> &dest, CVector &avgNormal)
 {
 	avgNormal.set(0, 0, 0);
 	typedef std::map<SSeg, uint> TSegMap;
 	TSegMap segs;
 	for (uint k = 0; k < mesh.Faces.size(); ++k)
 	{
-		// face normal in world (reference getMaxFaceNormal: (c1-c0)^(c2-c1), normalized)
+		// face normal in world (reference getMaxFaceNormal: (c1-c0)^(c2-c1), normalized), in the plugin's arithmetic
 		CVector c0 = worldVert(mesh, mesh.Faces[k].V[0], toWorld);
 		CVector c1 = worldVert(mesh, mesh.Faces[k].V[1], toWorld);
 		CVector c2 = worldVert(mesh, mesh.Faces[k].V[2], toWorld);
-		CVector n = (c1 - c0) ^ (c2 - c1);
-		n.normalize();
-		avgNormal += n;
+		avgNormal += MAXSCENE::pluginNormed(MAXSCENE::pluginCross(c1 - c0, c2 - c1));
 		for (uint l = 0; l < 3; ++l)
 		{
 			SSeg seg(mesh.Faces[k].V[l], mesh.Faces[k].V[(l + 1) % 3]);
@@ -171,7 +169,7 @@ static void meshToOrderedPoly(const SEvalMesh &mesh, const CMatrix &toWorld,
 				segs[seg] = 1;
 		}
 	}
-	avgNormal.normalize();
+	avgNormal = MAXSCENE::pluginNormed(avgNormal);
 
 	std::list<SSeg> borderSegs;
 	for (TSegMap::const_iterator it = segs.begin(); it != segs.end(); ++it)
@@ -261,8 +259,7 @@ static const std::vector<SMeshInterface> *loadInterfaces(const std::string &auth
 		MAXMATH::ScaleValueM oscale;
 		readObjectOffset(node, opos, orot, oscale);
 		Matrix3M objectTM = objectMatrix(nodeTM, opos, orot, oscale);
-		CMatrix toWorld;
-		MAXSCENE::convertMatrix(toWorld, objectTM);
+		const MAXSCENE::SPluginMatrix toWorld = MAXSCENE::pluginMatrix(objectTM);
 
 		std::vector<CVector> poly;
 		CVector polyNormal;
@@ -276,9 +273,9 @@ static const std::vector<SMeshInterface> *loadInterfaces(const std::string &auth
 			mi.Verts[k].Pos = poly[k];
 		for (uint k = 0; k < numVerts; ++k)
 		{
-			CVector prevNorm = (mi.Verts[k].Pos - mi.Verts[(k + numVerts - 1) % numVerts].Pos) ^ polyNormal;
-			CVector nextNorm = (mi.Verts[(k + 1) % numVerts].Pos - mi.Verts[k].Pos) ^ polyNormal;
-			mi.Verts[k].Normal = (prevNorm + nextNorm).normed();
+			CVector prevNorm = MAXSCENE::pluginCross(mi.Verts[k].Pos - mi.Verts[(k + numVerts - 1) % numVerts].Pos, polyNormal);
+			CVector nextNorm = MAXSCENE::pluginCross(mi.Verts[(k + 1) % numVerts].Pos - mi.Verts[k].Pos, polyNormal);
+			mi.Verts[k].Normal = MAXSCENE::pluginNormed(prevNorm + nextNorm);
 		}
 		out.push_back(mi);
 	}
@@ -296,15 +293,12 @@ static const std::vector<SMeshInterface> *loadInterfaces(const std::string &auth
 // linked vertex through the CMeshMRMSkinned packed-vertex round-trip.
 
 static void applyForMRM(const std::vector<SMeshInterface> &interfaces,
-                        NL3D::CMesh::CMeshBuild &mbuild, const CMatrix &toWorldMat,
-                        float threshold)
+    NL3D::CMesh::CMeshBuild &mbuild, const MAXSCENE::SPluginMatrix &toWorldMat,
+    float threshold)
 {
-	CMatrix toObjectMat = toWorldMat;
-	toObjectMat.invert();
-	CMatrix toObjectMatNormal = toObjectMat;
-	toObjectMatNormal.setPos(CVector::Null);
-	toObjectMatNormal.invert();
-	toObjectMatNormal.transpose();
+	// the matrices and the products in the plugin's arithmetic (export_mesh_interface.cpp:202-223)
+	const MAXSCENE::SPluginMatrix toObjectMat = MAXSCENE::pluginInverted(toWorldMat);
+	const MAXSCENE::SPluginMatrix toObjectMatNormal = MAXSCENE::pluginTransposed33(MAXSCENE::pluginInverted(MAXSCENE::pluginWithoutPos(toObjectMat)));
 
 	mbuild.Interfaces.resize(interfaces.size());
 	for (uint m = 0; m < interfaces.size(); ++m)
@@ -312,9 +306,8 @@ static void applyForMRM(const std::vector<SMeshInterface> &interfaces,
 		mbuild.Interfaces[m].Vertices.resize(interfaces[m].Verts.size());
 		for (uint k = 0; k < mbuild.Interfaces[m].Vertices.size(); ++k)
 		{
-			mbuild.Interfaces[m].Vertices[k].Pos = toObjectMat * interfaces[m].Verts[k].Pos;
-			mbuild.Interfaces[m].Vertices[k].Normal = toObjectMatNormal * interfaces[m].Verts[k].Normal;
-			mbuild.Interfaces[m].Vertices[k].Normal.normalize();
+			mbuild.Interfaces[m].Vertices[k].Pos = MAXSCENE::pluginTransformPoint(toObjectMat, interfaces[m].Verts[k].Pos);
+			mbuild.Interfaces[m].Vertices[k].Normal = MAXSCENE::pluginNormed(MAXSCENE::pluginTransformPoint(toObjectMatNormal, interfaces[m].Verts[k].Normal));
 		}
 	}
 
@@ -325,7 +318,7 @@ static void applyForMRM(const std::vector<SMeshInterface> &interfaces,
 		for (uint m = 0; m < interfaces.size(); ++m)
 		{
 			uint snapTo;
-			if (interfaces[m].canWeld(toWorldMat * mbuild.Vertices[k], threshold, snapTo))
+			if (interfaces[m].canWeld(MAXSCENE::pluginTransformPoint(toWorldMat, mbuild.Vertices[k]), threshold, snapTo))
 			{
 				mbuild.InterfaceLinks[k].InterfaceId = m;
 				mbuild.InterfaceLinks[k].InterfaceVertexId = snapTo;
@@ -348,10 +341,10 @@ static void applyForMRM(const std::vector<SMeshInterface> &interfaces,
 // SNAP position to the interface vertex and take its normal (both back in object space).
 
 static void applyUsingInterfaceNormals(const std::vector<SMeshInterface> &interfaces,
-                                       NL3D::CMesh::CMeshBuild &mbuild,
-                                       const CMatrix &toWorldMat, float threshold)
+    NL3D::CMesh::CMeshBuild &mbuild,
+    const MAXSCENE::SPluginMatrix &toWorldMat, float threshold)
 {
-	CMatrix invMat = toWorldMat.inverted();
+	const MAXSCENE::SPluginMatrix invMat = MAXSCENE::pluginInverted(toWorldMat);
 	for (uint k = 0; k < mbuild.Faces.size(); ++k)
 	{
 		for (uint l = 0; l < 3; ++l)
@@ -360,10 +353,10 @@ static void applyUsingInterfaceNormals(const std::vector<SMeshInterface> &interf
 			{
 				CVector &vert = mbuild.Vertices[mbuild.Faces[k].Corner[l].Vertex];
 				uint snapTo;
-				if (interfaces[m].canWeld(toWorldMat * vert, threshold, snapTo))
+				if (interfaces[m].canWeld(MAXSCENE::pluginTransformPoint(toWorldMat, vert), threshold, snapTo))
 				{
-					vert = invMat * interfaces[m].Verts[snapTo].Pos;
-					mbuild.Faces[k].Corner[l].Normal = invMat.mulVector(interfaces[m].Verts[snapTo].Normal);
+					vert = MAXSCENE::pluginTransformPoint(invMat, interfaces[m].Verts[snapTo].Pos);
+					mbuild.Faces[k].Corner[l].Normal = MAXSCENE::pluginTransformVector(invMat, interfaces[m].Verts[snapTo].Normal);
 				}
 			}
 		}
@@ -373,14 +366,16 @@ static void applyUsingInterfaceNormals(const std::vector<SMeshInterface> &interf
 // ---------------------------------------------------------------------------------------------
 // Normal correction, variant 1 (corpus-dominant) — ApplyMeshInterfacesUsingSceneNormals: for
 // each welding corner, area-weighted normal of every scene face sharing a smoothing group and
-// having any vertex within threshold. Faces come from the whole CURRENT scene, tree order.
+// having any vertex within threshold. Faces come from the whole CURRENT scene, put into a quad grid in tree order and
+// taken in the order its selection gives them, as the plugin takes them.
 
 struct SNodeFace
 {
 	CVector P[3];
 	uint32 SmoothGroup;
-	CVector getNormal() const { return ((P[1] - P[0]) ^ (P[2] - P[1])).normed(); }
-	float getArea() const { return 0.5f * ((P[1] - P[0]) ^ (P[2] - P[0])).norm(); }
+	// (in the plugin's arithmetic)
+	CVector getNormal() const { return MAXSCENE::pluginNormed(MAXSCENE::pluginCross(P[1] - P[0], P[2] - P[1])); }
+	float getArea() const { return 0.5f * MAXSCENE::pluginNorm(MAXSCENE::pluginCross(P[1] - P[0], P[2] - P[0])); }
 	void buildBBox(CAABBox &dest) const
 	{
 		CVector minV(P[0]), maxV(P[0]);
@@ -390,10 +385,12 @@ struct SNodeFace
 	}
 };
 
-// Tree-order collection of world-space faces intersecting the delimiter (the reference's
-// AddNodeToQuadGrid semantics: node bbox test, per-face bbox test, recurse into children).
-static void addNodeFaces(const CAABBox &delimiter, std::vector<SNodeFace> &dest, INode *node,
-                         CSceneClassContainer *ssc, SNodeTMCache &tmCache)
+typedef NL3D::CQuadGrid<SNodeFace> TNodeFaceQG;
+
+// The world-space faces intersecting the delimiter put into the quad grid in tree order (the reference's AddNodeToQuadGrid:
+// node bbox test, per-face bbox test, recurse into children). The corners as the modelling program transforms a point.
+static void addNodeFaces(const CAABBox &delimiter, TNodeFaceQG &dest, INode *node,
+    CSceneClassContainer *ssc, SNodeTMCache &tmCache)
 {
 	CNodeImpl *n = dynamic_cast<CNodeImpl *>(node);
 	if (n)
@@ -426,8 +423,6 @@ static void addNodeFaces(const CAABBox &delimiter, std::vector<SNodeFace> &dest,
 				MAXMATH::ScaleValueM oscale;
 				readObjectOffset(n, opos, orot, oscale);
 				Matrix3M objectTM = objectMatrix(nodeTM, opos, orot, oscale);
-				CMatrix toWorld;
-				MAXSCENE::convertMatrix(toWorld, objectTM);
 				// node bbox test (reference buildMeshAABBox gate) folded into per-face tests:
 				// per-face bbox intersect delimiter decides insertion either way, and skipping
 				// the coarse node gate only costs time, not correctness.
@@ -436,12 +431,16 @@ static void addNodeFaces(const CAABBox &delimiter, std::vector<SNodeFace> &dest,
 				for (uint k = 0; k < mesh.Faces.size(); ++k)
 				{
 					for (uint m = 0; m < 3; ++m)
-						f.P[m] = worldVert(mesh, mesh.Faces[k].V[m], toWorld);
+					{
+						// `Point3 pos = nodeMat * mesh.getVert(...)` (export_mesh_interface.cpp:354)
+						const Point3M p = transformPoint(mesh.Verts[mesh.Faces[k].V[m]], objectTM);
+						f.P[m].set(p.x, p.y, p.z);
+					}
 					f.buildBBox(faceBBox);
-					if (delimiter.intersect(faceBBox))
+					if (faceBBox.intersect(delimiter))
 					{
 						f.SmoothGroup = mesh.Faces[k].SmGroup;
-						dest.push_back(f);
+						dest.insert(faceBBox.getMin(), faceBBox.getMax(), f);
 					}
 				}
 			}
@@ -453,13 +452,13 @@ static void addNodeFaces(const CAABBox &delimiter, std::vector<SNodeFace> &dest,
 }
 
 static void applyUsingSceneNormals(const std::vector<SMeshInterface> &interfaces,
-                                   NL3D::CMesh::CMeshBuild &mbuild, const CMatrix &toWorldMat,
-                                   float threshold, INode *sceneRoot,
-                                   CSceneClassContainer *ssc, SNodeTMCache &tmCache)
+    NL3D::CMesh::CMeshBuild &mbuild, const MAXSCENE::SPluginMatrix &toWorldMat,
+    float threshold, INode *sceneRoot,
+    CSceneClassContainer *ssc, SNodeTMCache &tmCache)
 {
-	CMatrix toWorldMatInv = toWorldMat.inverted();
+	const MAXSCENE::SPluginMatrix toWorldMatInv = MAXSCENE::pluginInverted(toWorldMat);
 	std::vector<const SNodeFace *> candidateFaces;
-	std::vector<SNodeFace> sceneFaces;
+	TNodeFaceQG sceneQG;
 	for (uint k = 0; k < interfaces.size(); ++k)
 	{
 		CAABBox iBBox;
@@ -468,37 +467,52 @@ static void applyUsingSceneNormals(const std::vector<SMeshInterface> &interfaces
 		// the min corner is NOT extended (export_mesh_interface.cpp:432 `iBBox.extend(
 		// iBBox.getMax() + CVector(threshold,...))`). Replicated as-is.
 		iBBox.extend(iBBox.getMax() + CVector(threshold, threshold, threshold));
-		sceneFaces.clear();
-		addNodeFaces(iBBox, sceneFaces, sceneRoot, ssc, tmCache);
+		// The faces of the scene in a quad grid made as BuildNodeFacesQuadGrid makes it (16 cells across the largest side
+		// of the delimiter, in the plane x z), whose selection gives the candidate faces of a corner, and the order the
+		// normal of the corner sums them in
+		sceneQG.clear();
+		NLMISC::CMatrix qgBasis;
+		qgBasis.identity();
+		qgBasis.setRot(NLMISC::CVector::I, NLMISC::CVector::K, -NLMISC::CVector::J, true);
+		sceneQG.changeBase(qgBasis);
+		const NLMISC::CVector halfSize = iBBox.getHalfSize();
+		float width = 2.f * NLMISC::maxof(halfSize.x, halfSize.y, halfSize.z);
+		if (width == 0.f)
+			width = 0.1f;
+		const uint numQuads = 16;
+		sceneQG.create(numQuads, width / numQuads);
+		addNodeFaces(iBBox, sceneQG, sceneRoot, ssc, tmCache);
 
 		for (uint l = 0; l < mbuild.Faces.size(); ++l)
 		{
 			for (uint m = 0; m < 3; ++m)
 			{
 				candidateFaces.clear();
-				CVector vert = toWorldMat * mbuild.Vertices[mbuild.Faces[l].Corner[m].Vertex];
+				const CVector vert = MAXSCENE::pluginTransformPoint(toWorldMat, mbuild.Vertices[mbuild.Faces[l].Corner[m].Vertex]);
 				if (interfaces[k].canWeld(vert, threshold))
 				{
-					for (uint f = 0; f < sceneFaces.size(); ++f)
+					sceneQG.select(vert - CVector(threshold, threshold, threshold), vert + CVector(threshold, threshold, threshold));
+					for (TNodeFaceQG::CIterator it = sceneQG.begin(); it != sceneQG.end(); ++it)
 					{
-						if ((sceneFaces[f].SmoothGroup & mbuild.Faces[l].SmoothGroup) == 0)
+						const SNodeFace &face = *it;
+						if ((face.SmoothGroup & mbuild.Faces[l].SmoothGroup) == 0)
 							continue;
 						for (uint n2 = 0; n2 < 3; ++n2)
 						{
-							if ((sceneFaces[f].P[n2] - vert).norm() <= threshold)
+							if (MAXSCENE::pluginNorm(face.P[n2] - vert) <= threshold)
 							{
-								candidateFaces.push_back(&sceneFaces[f]);
+								candidateFaces.push_back(&face);
 								break;
 							}
 						}
 					}
 					if (!candidateFaces.empty())
 					{
+						// BuildNormalFromNodeFaces: each area times the normal, added, normalised; back by the inverse
 						CVector dest = CVector::Null;
 						for (uint c = 0; c < candidateFaces.size(); ++c)
 							dest += candidateFaces[c]->getArea() * candidateFaces[c]->getNormal();
-						dest.normalize();
-						mbuild.Faces[l].Corner[m].Normal = toWorldMatInv.mulVector(dest);
+						mbuild.Faces[l].Corner[m].Normal = MAXSCENE::pluginTransformVector(toWorldMatInv, MAXSCENE::pluginNormed(dest));
 					}
 				}
 			}
@@ -516,7 +530,7 @@ bool useInterfaceMesh(INode &node)
 }
 
 void applyInterfaceToMeshBuild(INode &node, NL3D::CMesh::CMeshBuild &buildMesh,
-                               const CMatrix &toWorldMat, SNodeTMCache &tmCache)
+    const MAXSCENE::SPluginMatrix &toWorldMat, SNodeTMCache &tmCache)
 {
 	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
 	std::string interfaceFile = getScriptAppDataStr(n, NEL3D_APPDATA_INTERFACE_FILE, "");

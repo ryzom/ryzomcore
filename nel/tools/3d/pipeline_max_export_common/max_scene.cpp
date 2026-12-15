@@ -1220,6 +1220,45 @@ NLMISC::CVector pluginTransformPoint(const SPluginMatrix &m, const NLMISC::CVect
 	return r;
 }
 
+SPluginMatrix pluginWithoutPos(const SPluginMatrix &m)
+{
+	SPluginMatrix r = m;
+	r.setPos(NLMISC::CVector::Null);
+	return r;
+}
+
+SPluginMatrix pluginTransposed33(const SPluginMatrix &m)
+{
+	// CMatrix::transpose: the 3x3 swapped when the state has it; nothing else moves without a translation
+	nlassert(!m.hasTrans());
+	SPluginMatrix r = m;
+	if (m.hasRot())
+		for (uint i = 0; i < 3; ++i)
+			for (uint j = 0; j < 3; ++j)
+				r.a[i][j] = m.a[j][i];
+	return r;
+}
+
+NLMISC::CVector pluginCross(const NLMISC::CVector &a, const NLMISC::CVector &b)
+{
+	return NLMISC::CVector((float)((double)a.y * b.z - (double)a.z * b.y), (float)((double)a.z * b.x - (double)a.x * b.z),
+	    (float)((double)a.x * b.y - (double)a.y * b.x));
+}
+
+float pluginNorm(const NLMISC::CVector &v)
+{
+	return sqrtf((float)((double)v.x * v.x + (double)v.y * v.y + (double)v.z * v.z));
+}
+
+NLMISC::CVector pluginNormed(const NLMISC::CVector &v)
+{
+	const float n = pluginNorm(v);
+	if (n == 0.f)
+		return v;
+	const float f = (float)(1.0 / (double)n);
+	return NLMISC::CVector(v.x * f, v.y * f, v.z * f);
+}
+
 // CExportNel::getZRot (nel_mesh_lib/export_collision.cpp): the signed angle in [0, 2pi) from
 // global X to the (Z-flattened, normalized) I axis.
 static float getZRot(const NLMISC::CVector &i)

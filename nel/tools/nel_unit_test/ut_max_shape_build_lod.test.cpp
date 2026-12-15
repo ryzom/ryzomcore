@@ -997,10 +997,10 @@ TEST(CUTMaxShapeLod, TheBasisOfANodeOfItsOwnOfASkinnedListerAndOfTheWeld)
 	EXPECT_LT(matrixDistance(NLMISC::CMatrix::Identity, MESHBUILD::lodNodeBasis(*portal, *sphere, cache, true).toMatrix()), 1e-5f);
 	const MAXSCENE::SPluginMatrix basis = MESHBUILD::lodNodeBasis(*portal, *sphere, cache, false);
 	EXPECT_GT(matrixDistance(NLMISC::CMatrix::Identity, basis.toMatrix()), 1.f);
-	EXPECT_LT(matrixDistance(IFACEBUILD::interfaceToWorldMat(*portal, cache, false) * basis.toMatrix().inverted(),
-	              IFACEBUILD::interfaceToWorldMat(*portal, cache, false, &basis)),
+	EXPECT_LT(matrixDistance(IFACEBUILD::interfaceToWorldMat(*portal, cache, false).toMatrix() * basis.toMatrix().inverted(),
+	              IFACEBUILD::interfaceToWorldMat(*portal, cache, false, &basis).toMatrix()),
 	    1e-4f);
-	EXPECT_EQ(0.f, matrixDistance(NLMISC::CMatrix::Identity, IFACEBUILD::interfaceToWorldMat(*portal, cache, true, &basis)));
+	EXPECT_EQ(0.f, matrixDistance(NLMISC::CMatrix::Identity, IFACEBUILD::interfaceToWorldMat(*portal, cache, true, &basis).toMatrix()));
 	freeLoaded(lm);
 }
 
