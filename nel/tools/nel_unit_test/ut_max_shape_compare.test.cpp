@@ -332,6 +332,39 @@ TEST(CUTMaxShapeCompare, TheLevelsOfTwoEqualMultiLodShapesAreEqual)
 	EXPECT_TRUE(contains(c.Text, "  level 2 (CMeshGeom):\n    VB: 4 vs 4 verts")) << c.Text;
 }
 
+// Under the masks of the lightmaps and of the mapping plugin, a level without normals in either shape (as the vertex
+// format of a coarse mesh is) is compared as any other: two multi-LOD shapes of the same levels of positions only are
+// equal; a mesh with normals and the same without them differ in the base flags of their vertices
+TEST(CUTMaxShapeCompare, ALevelWithoutNormalsInEitherShapeIsEqualUnderTheMasks)
+{
+	const SHAPECOMPARE::TMask masks[] = { SHAPECOMPARE::MaskLightmap, SHAPECOMPARE::MaskMapExt };
+	for (SHAPECOMPARE::TMask mask : masks)
+	{
+		SCOPED_TRACE((int)mask);
+		NL3D::IShape *a = multiLod(threeLevels());
+		NL3D::IShape *b = multiLod(threeLevels());
+		SHAPECOMPARE::CComparison c;
+		SHAPECOMPARE::compareShapes(a, b, mask, c);
+		delete a;
+		delete b;
+		EXPECT_EQ(SHAPECOMPARE::VerdictEqual, c.Verdict) << c.Text;
+		EXPECT_FALSE(contains(c.Text, "base flags")) << c.Text;
+
+		NL3D::CMeshBase::CMeshBaseBuild base = oneMaterial();
+		NL3D::CMesh::CMeshBuild mb = grid(false);
+		mb.VertexFlags &= ~NL3D::CVertexBuffer::NormalFlag;
+		NL3D::CMesh *withoutNormals = new NL3D::CMesh();
+		withoutNormals->build(base, mb);
+		NL3D::IShape *withNormals = plainMesh();
+		SHAPECOMPARE::CComparison d;
+		SHAPECOMPARE::compareShapes(withNormals, withoutNormals, mask, d);
+		delete withNormals;
+		delete withoutNormals;
+		EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, d.Verdict) << d.Text;
+		EXPECT_TRUE(contains(d.Text, "  VB base flags 0x3 vs 0x1 under the mask")) << d.Text;
+	}
+}
+
 // A vertex of a level an ulp away is the float noise of two builds, as in the mesh of a plain shape; from the files, the
 // pair is FLOATEQ
 TEST(CUTMaxShapeCompare, ALevelWhoseVertexIsAnUlpAwayIsFloatNoise)

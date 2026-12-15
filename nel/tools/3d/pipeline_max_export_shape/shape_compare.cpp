@@ -1180,13 +1180,14 @@ void CComparer::compareVB(const NL3D::CVertexBuffer &va, const NL3D::CVertexBuff
 		// The lightmapper adds a second UV set (VB format bit 3) and re-deduplicates verts
 		// against the lightmap UV; positions/normals are still the same source data, but the
 		// vert order + count follow the lightmap-UV dedup we can't reproduce headlessly.
-		// Verify only: reference VB has AT LEAST the base flags (position + normal + primary UV),
-		// vertex counts differ but reference has AT LEAST as many (dedup adds boundaries).
+		// Verify only: both have positions and the same of the base flags (position + normal; a
+		// coarse mesh level has no normal in either), vertex counts differ but reference has AT
+		// LEAST as many (dedup adds boundaries).
 		uint32 baseFlags = NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::NormalFlag;
-		if ((va.getVertexFormat() & baseFlags) != baseFlags
-		    || (vb.getVertexFormat() & baseFlags) != baseFlags)
+		if (!(va.getVertexFormat() & NL3D::CVertexBuffer::PositionFlag)
+		    || (va.getVertexFormat() & baseFlags) != (vb.getVertexFormat() & baseFlags))
 		{
-			line("  VB missing base flags under lightmap mask");
+			line("  VB base flags 0x%x vs 0x%x under the mask", va.getVertexFormat() & baseFlags, vb.getVertexFormat() & baseFlags);
 			raiseVerdict(2);
 		}
 		// Under the lightmap mask the values of the vertices are compared as a set without the lightmap UVs
