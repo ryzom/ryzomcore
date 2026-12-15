@@ -229,6 +229,84 @@ NL3D::CParticleSystem *emittingSystem(uint32 genNb, bool scheme)
 	return system;
 }
 
+/// The particles of each located of a system after each of steps animation steps of 0.04 s, the system instanced in a
+/// scene as a model of its shape (the source is deleted)
+std::vector<std::vector<uint32> > stepSizes(NL3D::CParticleSystem *source, int steps)
+{
+	NL3D::CScene::registerBasics();
+	NL3D::CParticleSystemShape *shape = new NL3D::CParticleSystemShape;
+	shape->buildFromPS(*source);
+	delete source;
+	NL3D::CScene scene(false);
+	scene.initDefaultRoots();
+	NL3D::CShapeBank bank;
+	scene.setShapeBank(&bank);
+	bank.add("r27_steps.ps", shape);
+	std::vector<std::vector<uint32> > sizes;
+	NL3D::CParticleSystemModel *model = dynamic_cast<NL3D::CParticleSystemModel *>(scene.createInstance("r27_steps.ps"));
+	EXPECT_TRUE(model);
+	if (!model)
+		return sizes;
+	model->forceInstanciate();
+	NL3D::CParticleSystem *system = model->getPS();
+	EXPECT_TRUE(system);
+	double time = 0.;
+	for (int step = 0; system && step < steps; ++step)
+	{
+		time += 0.04;
+		scene.animate(time, 0); // (a system steps once a frame)
+		system->setSysMat(&NLMISC::CMatrix::Identity);
+		system->setUserMatrix(&NLMISC::CMatrix::Identity);
+		system->setViewMat(NLMISC::CMatrix::Identity);
+		system->step(NL3D::CParticleSystem::Anim, 0.04f, *shape, *model);
+		sizes.push_back(std::vector<uint32>());
+		for (uint32 p = 0; p < system->getNbProcess(); ++p)
+			if (const NL3D::CPSLocated *located = dynamic_cast<const NL3D::CPSLocated *>(system->getProcess(p)))
+				sizes.back().push_back(located->getSize());
+	}
+	scene.deleteInstance(model);
+	return sizes;
+}
+
+/// A system of one particle that emits, at its first step, five particles at once into a located of 20 places, each of which
+/// emits once (emitOnce) or when the trigger of its extern id is pulled (externEmit), as many particles as its count scheme
+/// gives, 3, into a third located of 100 places (the counts read as a batch); the first located's particle dies at the first
+/// step and pulls the trigger of the id 'R27T'
+NL3D::CParticleSystem *batchEmittingSystem(NL3D::CPSEmitter::TEmissionType type)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *root = new NL3D::CPSLocated;
+	NL3D::CPSLocated *batch = new NL3D::CPSLocated;
+	NL3D::CPSLocated *emitted = new NL3D::CPSLocated;
+	system->attach(root);
+	system->attach(batch);
+	system->attach(emitted);
+	root->resize(1);
+	batch->resize(20);
+	emitted->resize(100);
+	batch->setInitialLife(10.f);
+	emitted->setInitialLife(10.f);
+	NL3D::CPSEmitterOmni *first = new NL3D::CPSEmitterOmni;
+	root->bind(first);
+	first->setEmittedType(batch);
+	first->setEmissionType(NL3D::CPSEmitter::once);
+	first->setGenNb(5);
+	NL3D::CPSEmitterOmni *second = new NL3D::CPSEmitterOmni;
+	batch->bind(second);
+	second->setEmittedType(emitted);
+	second->setEmissionType(type);
+	second->setGenNbScheme(new NL3D::CPSUIntBlender(3, 3));
+	if (type == NL3D::CPSEmitter::externEmit)
+	{
+		second->setExternID(NELID("R27T"));
+		root->setInitialLife(0.02f);
+		root->enableTriggerOnDeath(true);
+		root->setTriggerEmitterID(NELID("R27T"));
+	}
+	root->newElement(NLMISC::CVector::Null, NLMISC::CVector::Null, nullptr, 0, NL3D::PSFXWorldMatrix);
+	return system;
+}
+
 /// The system read from bytes as CParticleSystemShape::instanciatePS reads it
 NL3D::CParticleSystem *readSystem(const std::string &bytes)
 {
@@ -436,6 +514,20 @@ TEST(CUTParticleRead, TheSpellPresetForASystemThatCannotFinishIsAStreamError)
 			EXPECT_EQ(std::string(), readError(spell)) << "a system that finishes";
 		else
 			EXPECT_NE(std::string::npos, readError(spell).find("a system that cannot finish and bypasses the limit of its integration steps")) << readError(spell);
+	}
+}
+
+// Emitters made in one step that emit once take, each, the count their scheme gives it
+TEST(CUTParticleRead, EmittersMadeTogetherThatEmitOnceEachTakeTheirSchemesCount)
+{
+	const std::vector<std::vector<uint32> > sizes = stepSizes(batchEmittingSystem(NL3D::CPSEmitter::once), 3);
+	ASSERT_EQ(3u, sizes.size());
+	for (size_t k = 0; k < sizes.size(); ++k)
+	{
+		SCOPED_TRACE(k);
+		ASSERT_EQ(3u, sizes[k].size());
+		EXPECT_EQ(5u, sizes[k][1]);
+		EXPECT_EQ(15u, sizes[k][2]) << "five emitters of three particles each";
 	}
 }
 
