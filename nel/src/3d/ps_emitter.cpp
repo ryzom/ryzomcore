@@ -2806,7 +2806,8 @@ void CPSEmitter::doEmitOnce(uint firstInstanceIndex)
 		while (leftToDo)
 		{
 			uint toProcess = std::min((uint) BATCH_SIZE, leftToDo);
-			uint32 *numToEmitPtr = (uint32 *) _GenNbScheme->make(_Owner, k, numToEmit, sizeof(uint32), true);
+			// (the count of each emitter of the batch)
+			uint32 *numToEmitPtr = (uint32 *) _GenNbScheme->make(_Owner, k, numToEmit, sizeof(uint32), toProcess, true);
 			leftToDo -= toProcess;
 			while (toProcess)
 			{
@@ -2888,7 +2889,8 @@ void CPSEmitter::updateEmitTrigger()
 		while (leftToDo)
 		{
 			uint toProcess = std::min(BATCH_SIZE, leftToDo);
-			uint32 *numToEmitPtr = (uint32 *) _GenNbScheme->make(_Owner, k, numToEmit, sizeof(uint32), true);
+			// (the count of each emitter of the batch)
+			uint32 *numToEmitPtr = (uint32 *) _GenNbScheme->make(_Owner, k, numToEmit, sizeof(uint32), toProcess, true);
 			while (toProcess)
 			{
 				uint32 nbToGenerate = (sint32) (emitLOD * *numToEmitPtr);
