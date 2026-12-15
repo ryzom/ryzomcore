@@ -1273,6 +1273,66 @@ TEST_F(CUTMaxShapeLodCorpus, TheBasisOfALevelIsMadeAsThePluginMakesIt)
 	freeLoaded(lm);
 }
 
+namespace {
+
+// clang-format off
+// The distinct positions of the first level of the lamp tr_lampiote_arche_saucisse_02_village_d of a lacustre brick, each
+// coordinate as its 32 bits, as the reference shape holds them
+const uint32 s_LampioteArche02Level0[][3] = {
+	{ 0x4150ef3fu, 0x41ba180du, 0x3e0f6ec1u }, { 0x41510236u, 0xc1ba46a2u, 0x3e0f6ec1u }, { 0x41515e98u, 0x41ba0fbbu, 0xbdd485b6u },
+	{ 0x41517021u, 0xc1ba3a72u, 0xbdd485b6u }, { 0x4153982cu, 0xc1b74d70u, 0x3e0f6ec1u }, { 0x4153d14du, 0xc1b77df2u, 0xbdd485b6u },
+	{ 0x4153edc8u, 0x41b737cdu, 0x3e0f6ec1u }, { 0x41542004u, 0x41b76a2eu, 0xbdd485b6u }, { 0x41557aceu, 0x41bc6813u, 0x3e0f6ec1u },
+	{ 0x41558d63u, 0x41bc308eu, 0xbdd485b6u }, { 0x4155dd88u, 0xc1bc6ca0u, 0x3e0f6ec1u }, { 0x4155e852u, 0xc1bc3498u, 0xbdd485b6u },
+	{ 0x415663e0u, 0x41b9afb0u, 0x3ea244efu }, { 0x415663e0u, 0x41b9afb0u, 0xbea244deu }, { 0x415664e1u, 0xc1b9add0u, 0x3ea244efu },
+	{ 0x415664e1u, 0xc1b9add0u, 0xbea244deu }, { 0x4159c1ffu, 0xc1b7c728u, 0xbdd485b6u }, { 0x415a02c8u, 0x41b7e841u, 0xbdd485b6u },
+	{ 0x415a0c98u, 0xc1b79cfeu, 0x3e0f6ec1u }, { 0x415a5316u, 0x41b7c0ccu, 0x3e0f6ec1u }, { 0x415ae498u, 0x41badbb9u, 0xbdd485b6u },
+	{ 0x415b0ca5u, 0xc1bab0e8u, 0xbdd485b6u }, { 0x415b4876u, 0x41baf5b7u, 0x3e0f6ec1u }, { 0x415b73e4u, 0xc1bac75au, 0x3e0f6ec1u },
+	{ 0x41d3aa3cu, 0xbb4ca000u, 0x3e0f6ec1u }, { 0x41d3e286u, 0xbb3ce000u, 0xbdd485b6u }, { 0x41d58c3cu, 0x3ea75680u, 0x3e0f6ec1u },
+	{ 0x41d597f4u, 0xbea86800u, 0x3e0f6ec1u }, { 0x41d59e19u, 0x3e99fdc0u, 0xbdd485b6u }, { 0x41d5a8e2u, 0xbe9afc00u, 0xbdd485b6u },
+	{ 0x41d66c46u, 0xb8f00000u, 0x3ea244efu }, { 0x41d66c46u, 0xb8f00000u, 0xbea244deu }, { 0x41d8769au, 0x3e412280u, 0xbdd485b6u },
+	{ 0x41d87d45u, 0xbe3cc780u, 0xbdd485b6u }, { 0x41d8a3dau, 0x3e51e080u, 0x3e0f6ec1u }, { 0x41d8ab19u, 0xbe4d2000u, 0x3e0f6ec1u },
+	{ 0xc1510464u, 0xc1ba3820u, 0x3e0f6ec1u }, { 0xc1510696u, 0x41ba4691u, 0x3e0f6ec1u }, { 0xc15172b8u, 0xc1ba2ce8u, 0xbdd485b6u },
+	{ 0xc1517486u, 0x41ba3a62u, 0xbdd485b6u }, { 0xc1539c8au, 0x41b74d5fu, 0x3e0f6ec1u }, { 0xc153b4ceu, 0xc1b744d4u, 0x3e0f6ec1u },
+	{ 0xc153d5aeu, 0x41b77de0u, 0xbdd485b6u }, { 0xc153ec42u, 0xc1b775d2u, 0xbdd485b6u }, { 0xc155cc52u, 0xc1bc68e4u, 0x3e0f6ec1u },
+	{ 0xc155d912u, 0xc1bc30f4u, 0xbdd485b6u }, { 0xc155e1e6u, 0x41bc6c8eu, 0x3e0f6ec1u }, { 0xc155ecb2u, 0x41bc3486u, 0xbdd485b6u },
+	{ 0xc1566942u, 0x41b9adbfu, 0x3ea244efu }, { 0xc1566942u, 0x41b9adbfu, 0xbea244deu }, { 0xc1566c30u, 0xc1b9ab5cu, 0x3ea244efu },
+	{ 0xc1566c30u, 0xc1b9ab5cu, 0xbea244deu }, { 0xc159c65eu, 0x41b7c717u, 0xbdd485b6u }, { 0xc159da24u, 0xc1b7cc4cu, 0xbdd485b6u },
+	{ 0xc15a10f8u, 0x41b79cecu, 0x3e0f6ec1u }, { 0xc15a2636u, 0xc1b7a2cau, 0x3e0f6ec1u }, { 0xc15b0abau, 0xc1bab8d0u, 0xbdd485b6u },
+	{ 0xc15b1106u, 0x41bab0d6u, 0xbdd485b6u }, { 0xc15b712cu, 0xc1bad028u, 0x3e0f6ec1u }, { 0xc15b7846u, 0x41bac748u, 0x3e0f6ec1u },
+	{ 0xc1d3aa34u, 0x3b260000u, 0x3e0f6ec1u }, { 0xc1d3e27eu, 0x3b164000u, 0xbdd485b6u }, { 0xc1d58c34u, 0xbea7a3c0u, 0x3e0f6ec1u },
+	{ 0xc1d597eeu, 0x3ea81ac0u, 0x3e0f6ec1u }, { 0xc1d59e12u, 0xbe9a4b40u, 0xbdd485b6u }, { 0xc1d5a8dcu, 0x3e9aae40u, 0xbdd485b6u },
+	{ 0xc1d66c40u, 0xb9f90000u, 0x3ea244efu }, { 0xc1d66c40u, 0xb9f90000u, 0xbea244deu }, { 0xc1d87692u, 0xbe41bd00u, 0xbdd485b6u },
+	{ 0xc1d87d3cu, 0x3e3c2d00u, 0xbdd485b6u }, { 0xc1d8a3d2u, 0xbe527b80u, 0x3e0f6ec1u }, { 0xc1d8ab10u, 0x3e4c8580u, 0x3e0f6ec1u },
+};
+// clang-format on
+
+} // namespace
+
+// The first level of a multi-LOD shape, the mesh of the node with the list, is built in the basis the plugin makes of the
+// node's own local matrix, inverse(local) * local in its arithmetic (MESHBUILD::listerBasis), which is not the identity:
+// the first level of a lamp of a lacustre brick, at (130.8, 235.2, 4.1) in the world, has the positions of the reference
+// shape to the bit, where the mesh alone puts 72 of them a float step off in z.
+TEST_F(CUTMaxShapeLodCorpus, TheFirstLevelIsInTheBasisThePluginMakesOfItsOwnNode)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(m_Graphics + "landscape/ligo/lacustre/max/zonematerial-converted-village_d.max", lm));
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	const MAXSHAPE::SBuiltShape *shape = findShape(shapes, "tr_lampiote_arche_saucisse_02_village_d");
+	ASSERT_TRUE(shape);
+	NL3D::CMeshMultiLod *ml = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)shape->Shape);
+	ASSERT_TRUE(ml);
+	bool coarse = false;
+	SVertices level;
+	ASSERT_TRUE(vertices(ml->getSlotMesh(0, coarse), level));
+	std::set<std::vector<uint32>> reference;
+	for (size_t i = 0; i < sizeof(s_LampioteArche02Level0) / sizeof(s_LampioteArche02Level0[0]); ++i)
+		reference.insert(std::vector<uint32>(s_LampioteArche02Level0[i], s_LampioteArche02Level0[i] + 3));
+	EXPECT_TRUE(positionBits(level.Positions) == reference) << "the positions of the first level are not those of the reference shape to the bit";
+	freeLoaded(lm);
+}
+
 // ---------------------------------------------------------------------------------------------
 // The stream versions a multi-LOD shape is written with
 

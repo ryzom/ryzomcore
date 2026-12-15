@@ -879,6 +879,13 @@ MAXSCENE::SPluginMatrix lodNodeBasis(INode &lodNode, INode &lister, SNodeTMCache
 	return lodNodeBasis(getLocalMatrix(lodNode, tmCache), getNodeTM(&lodNode, tmCache), scale, rot, pos, listerSkinned);
 }
 
+MAXSCENE::SPluginMatrix listerBasis(INode &lister, SNodeTMCache &tmCache)
+{
+	// buildMeshGeom of the first slot, with the node's own local matrix as the parent (export_mesh.cpp:240, :1358)
+	const MAXSCENE::SPluginMatrix local = MAXSCENE::pluginMatrix(getLocalMatrix(lister, tmCache));
+	return MAXSCENE::pluginMul(MAXSCENE::pluginInverted(local), local);
+}
+
 bool isCoarseMeshSlot(CSceneClass *node)
 {
 	return NODEPROPS::nodePropBool(node, NLSCENEPROPS::LodCoarseMesh);

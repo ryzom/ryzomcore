@@ -222,10 +222,11 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 
 /// Evaluates a node's mesh and fills the mesh build against the given base build (base materials
 /// and transform stay with the caller). Counts "mesh-eval" in stats and returns false when the
-/// mesh does not evaluate. skinned: vertices in world space.
+/// mesh does not evaluate. skinned: vertices in world space. newBasis: the basis of a level of a multi-LOD shape
+/// (MESHBUILD::buildMeshInterface).
 bool evalAndBuildMesh(INode &node, SNodeTMCache &tmCache, const NL3D::CMeshBase::CMeshBaseBuild &buildBaseMesh,
     const MATBUILD::SMaxMeshBaseBuild &maxBaseBuild, NL3D::CMesh::CMeshBuild &buildMesh,
-    SBuildStats &stats, bool skinned);
+    SBuildStats &stats, bool skinned, const MAXSCENE::SPluginMatrix *newBasis = nullptr);
 
 // ---------------------------------------------------------------------------------------------
 // Scene build for a tool that keeps the scene open

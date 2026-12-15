@@ -94,6 +94,11 @@ MAXSCENE::SPluginMatrix lodNodeBasis(INode &lodNode, INode &lister, SNodeTMCache
 // and the position, rotation and scale of the default transform of the node with the list.
 MAXSCENE::SPluginMatrix lodNodeBasis(const MAXMATH::Matrix3M &lodLocal, const MAXMATH::Matrix3M &lodNodeTM, const NLMISC::CVector &listerScale,
     const NLMISC::CQuat &listerRot, const NLMISC::CVector &listerPos, bool listerSkinned);
+// The basis of the first level of a multi-LOD shape, the mesh of the node with the list itself: the plugin builds it as it
+// builds the others, with the node's own local matrix as the parent, inverse(local) * local, which its arithmetic does not
+// make the identity (export_mesh.cpp:240, :1358): a node far from its father has the vertices of its first level up to a
+// float step of its distance away from those of the mesh alone. A skinned first level is in world space and takes none.
+MAXSCENE::SPluginMatrix listerBasis(INode &lister, SNodeTMCache &tmCache);
 // The index of the nearest of candidates, given as their squared distances (the first of those at the least distance
 // when several are at it); \a tied: how many others are at that same distance. 0 for none.
 size_t nearestOfSquaredDistances(const std::vector<double> &squared, uint &tied);

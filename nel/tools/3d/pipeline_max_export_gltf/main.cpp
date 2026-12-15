@@ -1032,7 +1032,9 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			else
 			{
 				// The mesh of a LOD node is in the space of the node with its LOD list, as the slot of the shape is
-				// built (MESHBUILD::lodNodeBasis); of several, the one slaveOwner names (the first that gives a shape)
+				// built (MESHBUILD::lodNodeBasis); of several, the one slaveOwner names (the first that gives a shape).
+				// The mesh of the node with the list, the first level, in the basis the plugin makes of its own local
+				// matrix (MESHBUILD::listerBasis)
 				MAXSCENE::SPluginMatrix lodBasis;
 				const MAXSCENE::SPluginMatrix *basis = nullptr;
 				if (isSlave)
@@ -1041,6 +1043,11 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 					std::vector<CSceneClass *> ownerMods;
 					baseObjectOf(*owner, &ownerMods, nullptr);
 					lodBasis = lodNodeBasis(node, *owner, tmCache, PHYSIQUESKIN::hasSkinModifier(ownerMods));
+					basis = &lodBasis;
+				}
+				else if (lodCount > 0)
+				{
+					lodBasis = listerBasis(node, tmCache);
 					basis = &lodBasis;
 				}
 				NL3D::CMesh::CMeshBuild mb;

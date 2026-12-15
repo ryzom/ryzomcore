@@ -186,10 +186,10 @@ static void dumpPhysiquePayload(const CStorageContainer *app)
 // noteMapExt/noteLightmap for the harness tags. The base node's CMeshBaseBuild is what feeds
 // UVRouting + material count; a multi-lod slave rides on that same base.
 bool evalAndBuildMesh(INode &node, SNodeTMCache &tmCache,
-                      const NL3D::CMeshBase::CMeshBaseBuild &buildBaseMesh,
-                      const SMaxMeshBaseBuild &maxBaseBuild,
-                      NL3D::CMesh::CMeshBuild &buildMesh, SBuildStats &stats,
-                      bool skinned)
+    const NL3D::CMeshBase::CMeshBaseBuild &buildBaseMesh,
+    const SMaxMeshBaseBuild &maxBaseBuild,
+    NL3D::CMesh::CMeshBuild &buildMesh, SBuildStats &stats,
+    bool skinned, const MAXSCENE::SPluginMatrix *newBasis)
 {
 	std::string name = nodeName(node);
 	SEvalMesh mesh;
@@ -201,7 +201,7 @@ bool evalAndBuildMesh(INode &node, SNodeTMCache &tmCache,
 		stats.skip("mesh-eval");
 		return false;
 	}
-	buildMeshInterface(mesh, buildMesh, buildBaseMesh, maxBaseBuild, node, tmCache, skinned);
+	buildMeshInterface(mesh, buildMesh, buildBaseMesh, maxBaseBuild, node, tmCache, skinned, nullptr, newBasis);
 	return true;
 }
 
@@ -632,13 +632,15 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 			NL3D::CMesh::CMeshBuild buildMesh;
 			const bool coarse0 = isCoarseMeshSlot(n);
 			const bool skin0 = hasPhysique && !coarse0;
+			// the first level in the space of its own node as the plugin makes it, which is not the mesh alone
+			const MAXSCENE::SPluginMatrix basis0 = listerBasis(node, tmCache);
 			if (evalAndBuildMesh(node, tmCache, buildBaseMesh, maxBaseBuild, buildMesh, stats,
-			        skin0))
+			        skin0, &basis0))
 			{
 				if (skin0 && !tryApplyPhysique(node, buildMesh, mods, modApps, ssc, stats))
 					return nullptr;
 				anySkinned |= skin0;
-				tryApplyInterface(node, buildMesh, tmCache, skin0);
+				tryApplyInterface(node, buildMesh, tmCache, skin0, &basis0);
 				if (coarse0)
 					buildMesh.VertexFlags = coarseMeshVertexFormat();
 				NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;
