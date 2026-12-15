@@ -187,15 +187,12 @@ export_zone_cf (Value** arg_list, int count)
 	type_check(arg_list[0], MAXNode, _M("ExportRykolZone [Object]"));
 	//type_check(arg_list[1], Integer, "SetRykolPatchSteps [Object]");
 
-	// Get a good interface pointer
-	Interface *ip = MAXScript_interface;
-
 	// Get a INode pointer from the argument passed to us
 	INode *node = arg_list[0]->to_node();
 	nlassert (node);
 
-	// Get a Object pointer
-	ObjectState os=node->EvalWorldState(ip->GetTime()); 
+	// Get a Object pointer, at the time the exports evaluate at
+	ObjectState os = node->EvalWorldState(CExportNel::getExportTime());
 
 	// ok ?
 	Boolean *ret=&false_value;
@@ -207,8 +204,7 @@ export_zone_cf (Value** arg_list, int count)
 	if (os.obj)
 	{
 		// Get class id
-		RPO *tri = (RPO *) os.obj->ConvertToType(ip->GetTime(), 
-			RYKOLPATCHOBJ_CLASS_ID);
+		RPO *tri = (RPO *)os.obj->ConvertToType(CExportNel::getExportTime(), RYKOLPATCHOBJ_CLASS_ID);
 		if (tri)
 		{
 			int nZone=arg_list[2]->to_int ();

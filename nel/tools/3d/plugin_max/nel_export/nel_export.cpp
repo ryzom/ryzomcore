@@ -331,8 +331,8 @@ static INT_PTR CALLBACK CNelExportDlgProc(HWND hWnd, UINT msg, WPARAM wParam, LP
 					// Register 3d models
 					// done in dllentry registerSerial3d();
 
-					// Get time
-					TimeValue time=theCNelExport._Ip->GetTime();
+					// The time the exports evaluate at
+					TimeValue time = CExportNel::getExportTime();
 
 					// Get node count
 					int nNumSelNode=theCNelExport._Ip->GetSelNodeCount();
@@ -492,8 +492,8 @@ static INT_PTR CALLBACK CNelExportDlgProc(HWND hWnd, UINT msg, WPARAM wParam, LP
 					nlassert (theIP);
 					theCNelExport.init (false, true, theIP, true);
 
-					// Get time
-					TimeValue time=theCNelExport._Ip->GetTime();
+					// The time the exports evaluate at
+					TimeValue time = CExportNel::getExportTime();
 
 					// Get node count
 					int nNumSelNode=theCNelExport._Ip->GetSelNodeCount();
@@ -690,7 +690,7 @@ static INT_PTR CALLBACK CNelExportDlgProc(HWND hWnd, UINT msg, WPARAM wParam, LP
 						if (theCNelExport.SelectFileForSave (hWnd, _T("Save skeleton..."), skeletonFilter, sSavePath))
 						{
 							// Export the zone
-							if (!theCNelExport.exportSkeleton (sSavePath, pNode, theCNelExport._Ip->GetTime()))
+							if (!theCNelExport.exportSkeleton(sSavePath, pNode, CExportNel::getExportTime()))
 							{
 								// Error message
 								std::string sErrorMsg = toString("Error exporting skeleton %s in the file\n%s", MCharStrToUtf8(pNode->GetName()).c_str(), sSavePath.c_str());

@@ -411,9 +411,10 @@ NLMISC::CVector boneScale(const MAXMATH::ScaleValueM &scale);
 // The three factors of a scale as a scale without a turned axis system
 MAXMATH::ScaleValueM plainStretch(const NLMISC::CVector &scale);
 // The local transform of a node as the skeleton export takes it: the common reader (MAXSCENE::localPRS) in its
-// stored-value mode, as the reference export evaluates a skeleton at the time its file was saved at (for the 22 breast and
-// wrist bones of 19 skeleton files the value at tick 0 and the stored value differ by up to 1.4, and the reference
-// holds the stored value). The rotation is in the convention of a NeL quat (inverted). What the reader did not read is
+// stored-value mode: for the 22 breast and wrist bones of 19 skeleton files the value at tick 0 and the stored value
+// differ by up to 1.4, and the reference holds the stored value. Every skeleton file is saved with the time slider at
+// tick 0, so the reference export evaluated them at tick 0; what the stored value is where it differs from the value at
+// tick 0 is not verified. The rotation is in the convention of a NeL quat (inverted). What the reader did not read is
 // appended to gaps (none is said here: the callers say them once, sayBoneGaps). The controllers of the biped itself
 // (BipDriven, the COM's, the footsteps') are the biped reconstruction's: the footsteps node gives the identity here, as
 // the walk places it on the ground; the others go to the reader as any controller it does not read. The rotation of a Look

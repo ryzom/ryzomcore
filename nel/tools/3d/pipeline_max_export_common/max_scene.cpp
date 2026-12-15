@@ -881,8 +881,8 @@ bool pacsPlacement(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache, SPa
 	placement.Box = prim->isBox();
 
 	// The sizes of the primitive: a box 0 length, 1 width, 2 height; a cylinder 0 radius, 1 height. A size a controller
-	// drives is read at tick 0, the time the node's matrix below is read at (the reference exporter plugin reads both
-	// at the scene's current time)
+	// drives is read at tick 0, the time the node's matrix below is read at (the exporter plugin reads both at tick 0;
+	// before, at the time slider's, which is tick 0 in every file of the graphics folder but two animation sources)
 	float size[3];
 	placement.SizeAnimated = false;
 	if (!prim->sizeAt0(size, err, &placement.SizeAnimated)) return false;

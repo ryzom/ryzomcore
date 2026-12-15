@@ -289,6 +289,13 @@ public:
 	/// Destructor, logs the animated controllers that were not reported yet
 	~CExportNel();
 
+	/// The time every export evaluates the scene at: time 0, whatever the time slider shows. The time slider is no
+	/// authoring component, and an export of a file from the menu, from a batch script or by the headless exporters
+	/// (pipeline_max_export_*, which read every value of the scene at tick 0: the controller values at t=0 and the node
+	/// matrices at t=0) must give the same files. The animation export samples the key ranges of its controllers
+	/// instead, and the view shows the scene at the time slider.
+	static TimeValue getExportTime() { return 0; }
+
 	// *********************
 	// *** Export mesh
 	// *********************

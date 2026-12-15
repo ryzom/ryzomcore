@@ -12,8 +12,8 @@
 // the NEL3D_APPDATA_BONE_LOD_DISTANCE AppData, same algorithm as CSkeletonShape::build).
 // Non-biped bones take their local transforms from the common reader of a node's transform
 // (MAXSCENE::localPRS) in its stored-value mode: the value a key controller of the position, rotation and
-// scale stores of its own (the value the modelling program holds of it at the time the file was saved at,
-// which is what the reference export evaluates), and the components of a Position XYZ, Euler XYZ or
+// scale stores of its own (the value the reference skeletons hold; every skeleton file is saved at tick 0, and
+// what it is where it differs from the key at tick 0 is not verified), and the components of a Position XYZ, Euler XYZ or
 // Scale XYZ controller in the same way. What the reader does not read (a controller of another class, the
 // rotation toward the target of a Look At node) is said as a warning per node and controller, with the
 // value the walk uses for it; no skeleton is refused for it. Biped bones are reconstructed from the

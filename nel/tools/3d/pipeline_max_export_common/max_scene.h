@@ -88,8 +88,8 @@ bool readObjectOffset(PIPELINE::MAX::BUILTIN::INode *node,
 
 // Which value of a key controller the reader takes. KeyValueAt0 is the value at tick 0: the key table bracketed at tick 0
 // (a Linear Position interpolated between the two keys around it), else the stored value. KeyValueStored is the value the
-// controller stores of its own, whatever its keys: the one the skeleton export takes (the reference export evaluates
-// at the time its file was saved at, which is the time the stored value is written for). The Position XYZ, Euler XYZ and
+// controller stores of its own, whatever its keys: the one the skeleton export takes, which the reference skeletons hold
+// (saved at tick 0; what it is where it differs from the key at tick 0 is not verified). The Position XYZ, Euler XYZ and
 // Scale XYZ controllers give the value of their components in the same mode.
 enum TKeyValue
 {

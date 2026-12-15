@@ -45,7 +45,7 @@ using namespace NLMISC;
 bool CNelExport::exportInstanceGroup(string filename, vector<INode*>& vectNode)
 {
 	vector<INode*> resultInstanceNode;
-	CInstanceGroup *pIG = _ExportNel->buildInstanceGroup (vectNode, resultInstanceNode, _Ip->GetTime());
+	CInstanceGroup *pIG = _ExportNel->buildInstanceGroup(vectNode, resultInstanceNode, CExportNel::getExportTime());
 
 	if (pIG != NULL)
 	{

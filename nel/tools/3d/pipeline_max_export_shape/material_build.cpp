@@ -297,8 +297,9 @@ static void addToList(std::string &list, const std::string &text)
 // The placement: its map channel, its wrap flags and its coordinates. A coordinate a controller drives is taken at
 // its value at frame 0 where the library evaluates the controller (a Linear Float or Bezier Float controller, with
 // or without keys), as the headless exporters read every animated value at tick 0 (the node matrices, the sizes of a
-// PACS primitive). The reference exporter plugin takes the placement at the scene's current time when it exports,
-// which is the time the file was saved at (the build scripts do not move it) and need not be frame 0. The two give
+// PACS primitive). The exporter plugin takes the placement at time 0 too. The reference export took it at the time
+// slider's time, the time the file was saved at (the build scripts do not move it), which is frame 0 in every file of
+// the graphics folder but two animation sources. The two give
 // the same for every animated placement of the corpus on a material that does not export its texture matrix: there
 // are four, each with a key at frame 0 (both roots, by the placement scan of the material editor tests); two are on
 // nodes the shape process writes (flashmask.max), whose shapes in the shipped client have the texture coordinates of

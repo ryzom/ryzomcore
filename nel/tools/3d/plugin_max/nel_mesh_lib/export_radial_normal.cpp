@@ -82,11 +82,11 @@ void CRadialVertices::init (INode *node, Mesh *mesh, TimeValue time, Interface &
 			_SmoothingGroupMask |= (1<<app);
 
 			// The nodes of that name. Which one a lookup by name gives when several have it is in nothing the file stores, so
-			// the nearest of them to this node is taken, by the translations of their transforms at the time of the export,
-			// and a warning says so. On a tie the first of them depth first in the hierarchy is taken (nodesOfName). The
-			// headless exporters take the nearest as well, but by the transforms the controllers of the file give at time
-			// 0, and on a tie the first in the order the file stores its nodes, which is not the depth first order in
-			// general
+			// the nearest of them to this node is taken, by the translations of their transforms at the time of the export
+			// (time 0, CExportNel::getExportTime; the view takes the time slider's), and a warning says so. On a tie the
+			// first of them depth first in the hierarchy is taken (nodesOfName). The headless exporters take the nearest as
+			// well, by the transforms the controllers of the file give at time 0, but on a tie the first in the order the
+			// file stores its nodes, which is not the depth first order in general
 			std::vector<INode *> found;
 			nodesOfName (ip.GetRootNode (), NLMISC::toLowerAscii (pivotName), found);
 			CVector &nelPivot = _Pivot[app-NEL3D_RADIAL_FIRST_SM];

@@ -164,9 +164,10 @@ public:
 	/// size an animation controller drives: an edit has one value to show and to write
 	bool size(float out[3], std::string &why) const;
 	/// The size as an export reads it, at tick 0, the time the export tools read the node's matrix at: the stored
-	/// value, or for a size a controller drives its value there (the reference exporter plugin evaluates the size at
-	/// the scene's current time when it exports). A Bezier track gives the value of its key at or before tick 0,
-	/// not the curve between two keys. \a animated, when given, receives whether a controller drives a size
+	/// value, or for a size a controller drives its value there (the exporter plugin evaluates the size at time 0 too;
+	/// before, at the time slider's, which is tick 0 in every file of the graphics folder but two animation sources). A
+	/// Bezier track gives the value of its key at or before tick 0, not the curve between two keys. \a animated, when
+	/// given, receives whether a controller drives a size
 	bool sizeAt0(float out[3], std::string &why, bool *animated = NULL) const;
 	bool canSetSize(std::string &why) const;
 	/// Writes the sizes that differ. False with why for a size that is not positive

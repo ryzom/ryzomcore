@@ -112,7 +112,7 @@ Value* export_shape_cf (Value** arg_list, int count)
 
 		// Export
 		theCNelExport._ExportNel->deleteLM( *node);
-		if (theCNelExport.exportMesh (sPath, *node, ip->GetTime()))
+		if (theCNelExport.exportMesh(sPath, *node, CExportNel::getExportTime()))
 			ret = &true_value;
 	}
 	catch (const Exception &e)
@@ -187,7 +187,7 @@ Value* export_shape_ex_cf (Value** arg_list, int count)
 	{
 		// Export
 		theCNelExport._ExportNel->deleteLM( *node );
-		if (theCNelExport.exportMesh (sPath.c_str(), *node, ip->GetTime()))
+		if (theCNelExport.exportMesh(sPath.c_str(), *node, CExportNel::getExportTime()))
 			ret = &true_value;
 	}
 	catch (const Exception &e)
@@ -231,7 +231,7 @@ Value* export_skeleton_cf (Value** arg_list, int count)
 	try
 	{
 		// Export
-		if (theCNelExport.exportSkeleton (sPath, node, ip->GetTime()))
+		if (theCNelExport.exportSkeleton(sPath, node, CExportNel::getExportTime()))
 			ret = &true_value;
 	}
 	catch (const Exception &e)
@@ -555,7 +555,7 @@ Value* export_vegetable_cf (Value** arg_list, int count)
 	try
 	{
 		// Export
-		if (theCNelExport.exportVegetable (sPath, *node, ip->GetTime()))
+		if (theCNelExport.exportVegetable(sPath, *node, CExportNel::getExportTime()))
 			ret = &true_value;
 	}
 	catch (const Exception &e)
@@ -620,9 +620,9 @@ Value* export_collision_cf (Value** arg_list, int count)
 	// Export path 
 	string sPath = MCharStrToUtf8(arg_list[1]->to_string());
 
-	// Get time
-	TimeValue time = MAXScript_interface->GetTime();
-	
+	// The time the exports evaluate at
+	TimeValue time = CExportNel::getExportTime();
+
 	// Get array
 	Array* array=(Array*)arg_list[0];
 
@@ -679,9 +679,9 @@ Value* export_pacs_primitives_cf (Value** arg_list, int count)
 	// Export path 
 	string sPath = MCharStrToUtf8(arg_list[1]->to_string());
 
-	// Get time
-	TimeValue time = MAXScript_interface->GetTime();
-	
+	// The time the exports evaluate at
+	TimeValue time = CExportNel::getExportTime();
+
 	// Get array
 	Array* array=(Array*)arg_list[0];
 
@@ -752,7 +752,7 @@ Value* export_lod_character_cf (Value** arg_list, int count)
 	try
 	{
 		// Export
-		if (theCNelExport.exportLodCharacter (sPath, *node, ip->GetTime()))
+		if (theCNelExport.exportLodCharacter(sPath, *node, CExportNel::getExportTime()))
 			ret = &true_value;
 	}
 	catch (const Exception &e)

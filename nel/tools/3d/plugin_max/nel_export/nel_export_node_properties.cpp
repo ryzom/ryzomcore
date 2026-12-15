@@ -1208,9 +1208,9 @@ void	lmcAutoSetup(CLodDialogBoxParam *currentParam, bool visibleOnly)
 {
 	uint	i;
 
-	// get all lightmap lights
+	// get all lightmap lights, as the exports take them
 	std::vector<SLightBuild>		lights;
-	getLightmapLightBuilds(lights, theCNelExport._Ip->GetTime(), *theCNelExport._Ip, visibleOnly);
+	getLightmapLightBuilds(lights, CExportNel::getExportTime(), *theCNelExport._Ip, visibleOnly);
 
 	// mean all light, by lightgroup
 	CRGBAF		sumAmbient[CLodDialogBoxParam::NumLightGroup];
