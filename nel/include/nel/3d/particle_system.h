@@ -1080,6 +1080,9 @@ private:
 	void					updateNumWantedTris();
 	// update index of all the process
 	void					updateProcessIndices();
+	// Registers the extern ids of the bound objects of a located that joins the system (attach), or unregisters them when it
+	// leaves (detach, remove): a located read without its system, as the particle editors paste one, has none registered
+	void registerExternIDsOf(CParticleSystemProcess *process, bool joins);
 	// for debug only
 	void					checkIntegrity();
 	// map that contain global value that can be affected to user param

@@ -1122,6 +1122,7 @@ bool CParticleSystem::attach(CParticleSystemProcess *ptr)
 	_ProcessVect.push_back(ptr);
 	ptr->setOwner(this);
 	ptr->setIndex((uint32)_ProcessVect.size() - 1);
+	registerExternIDsOf(ptr, true);
 	//notifyMaxNumFacesChanged();
 	if (getBypassMaxNumIntegrationSteps())
 	{
@@ -1142,11 +1143,31 @@ void CParticleSystem::remove(CParticleSystemProcess *ptr)
 	NL_PS_FUNC_MAIN(CParticleSystem_remove)
 	TProcessVect::iterator it = std::find(_ProcessVect.begin(), _ProcessVect.end(), ptr);
 	nlassert(it != _ProcessVect.end() );
+	registerExternIDsOf(ptr, false);
 	ptr->setOwner(nullptr);
 	_ProcessVect.erase(it);
 	delete ptr;
 	systemDurationChanged();
 	updateProcessIndices();
+}
+
+///=======================================================================================
+void CParticleSystem::registerExternIDsOf(CParticleSystemProcess *process, bool joins)
+{
+	NL_PS_FUNC_MAIN(CParticleSystem_registerExternIDsOf)
+	if (!process->isLocated())
+		return;
+	CPSLocated *located = static_cast<CPSLocated *>(process);
+	for (uint32 k = 0; k < located->getNbBoundObjects(); ++k)
+	{
+		CPSLocatedBindable *bound = located->getBoundObject(k);
+		if (!bound->getExternID())
+			continue;
+		if (joins)
+			registerLocatedBindableExternID(bound->getExternID(), bound);
+		else
+			unregisterLocatedBindableExternID(bound);
+	}
 }
 
 ///=======================================================================================
@@ -1551,6 +1572,7 @@ CParticleSystemProcess *CParticleSystem::detach(uint index)
 	}
 	// erase from the vector
 	_ProcessVect.erase(_ProcessVect.begin() + index);
+	registerExternIDsOf(proc, false);
 	proc->setOwner(nullptr);
 	//
 	systemDurationChanged();

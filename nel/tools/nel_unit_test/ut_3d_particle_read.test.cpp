@@ -1039,6 +1039,102 @@ TEST(CUTParticleRead, AProcessASystemHoldsTwiceIsAStreamError)
 	EXPECT_NE(std::string::npos, error.find("a process a system holds twice")) << error;
 }
 
+namespace {
+
+/// The copy of a located as the particle editors make one (DupPSLocated of the object viewer and of Studio): one of a system is
+/// detached from a copy of its system, one without a system (a copy, pasted) is written and read alone. NULL with the stream error
+/// when it does not read.
+NL3D::CParticleSystemProcess *editorLocatedCopy(NL3D::CParticleSystemProcess *in, std::string &error)
+{
+	try
+	{
+		NLMISC::CMemStream ms(false);
+		NL3D::CParticleSystem *source = in->getOwner();
+		if (!source)
+			ms.serialPolyPtr(in);
+		else
+			ms.serialPtr(source);
+		std::vector<uint8> datas(ms.buffer(), ms.buffer() + ms.length());
+		ms.resetPtrTable();
+		ms.invert();
+		ms.fill(&datas[0], (uint32)datas.size());
+		if (!source)
+		{
+			NL3D::CParticleSystemProcess *copy = nullptr;
+			ms.serialPolyPtr(copy);
+			return copy;
+		}
+		NL3D::CParticleSystem *system = nullptr;
+		ms.serialPtr(system);
+		std::unique_ptr<NL3D::CParticleSystem> copied(system);
+		copied->setScene(source->getScene());
+		return copied->detach(source->getIndexOf(*in));
+	}
+	catch (const NLMISC::EStream &e)
+	{
+		error = e.what();
+	}
+	return nullptr;
+}
+
+/// The bytes of a system of two locateds, the first holding an emitter of the extern id 'R28X' that emits the second
+std::string externIDSystemBytes()
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *a = new NL3D::CPSLocated;
+	NL3D::CPSLocated *b = new NL3D::CPSLocated;
+	system->attach(a);
+	system->attach(b);
+	NL3D::CPSEmitterOmni *emitter = new NL3D::CPSEmitterOmni;
+	a->bind(emitter);
+	emitter->setEmittedType(b);
+	emitter->setEmissionType(NL3D::CPSEmitter::externEmit);
+	emitter->setExternID(NELID("R28X"));
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	delete system;
+	return std::string((const char *)s.buffer(), s.length());
+}
+
+} // namespace
+
+// A located whose bound object has an extern id, copied and pasted into a system as the particle editors do it: the system that
+// takes it registers the id of the pasted object (a trigger finds it) and unregisters it when the located leaves, by its removal
+// or when the system is deleted; a located detached from a system takes its ids along
+TEST(CUTParticleRead, ALocatedPastedWithAnExternIDIsRegisteredInTheSystemThatTakesIt)
+{
+	const uint32 id = NELID("R28X");
+	const std::string bytes = externIDSystemBytes();
+	NL3D::CParticleSystem *source = readSystem(bytes);
+	ASSERT_TRUE(source);
+	EXPECT_EQ(1u, source->getNumLocatedBindableByExternID(id));
+	std::string error;
+	NL3D::CParticleSystemProcess *copy = editorLocatedCopy(source->getProcess(0), error);
+	ASSERT_TRUE(copy) << error;
+	EXPECT_EQ(nullptr, copy->getOwner());
+	NL3D::CParticleSystemProcess *pasted = editorLocatedCopy(copy, error);
+	ASSERT_TRUE(pasted) << error;
+	delete copy;
+	NL3D::CParticleSystem *target = readSystem(bytes);
+	ASSERT_TRUE(target);
+	ASSERT_TRUE(target->attach(pasted));
+	ASSERT_EQ(2u, target->getNumLocatedBindableByExternID(id));
+	const NL3D::CPSLocated *pastedLocated = NLMISC::safe_cast<NL3D::CPSLocated *>(pasted);
+	const NL3D::CPSLocatedBindable *found[] = { target->getLocatedBindableByExternID(id, 0), target->getLocatedBindableByExternID(id, 1) };
+	EXPECT_TRUE(found[0] == pastedLocated->getBoundObject(0) || found[1] == pastedLocated->getBoundObject(0)) << "a trigger finds the pasted emitter";
+	// the located leaves by its removal: its id goes with it
+	target->remove(pasted);
+	EXPECT_EQ(1u, target->getNumLocatedBindableByExternID(id));
+	// a located detached takes its ids along, and the system it joins registers them
+	NL3D::CParticleSystemProcess *detached = target->detach(0);
+	EXPECT_EQ(0u, target->getNumLocatedBindableByExternID(id));
+	ASSERT_TRUE(source->attach(detached));
+	EXPECT_EQ(2u, source->getNumLocatedBindableByExternID(id));
+	// (each system deleted unregisters the ids it holds once)
+	delete target;
+	delete source;
+}
+
 // A shape whose system does not read: its instanciation gives none, told once by an asset error with the name of the shape,
 // and the model of an instance draws none, as a system that is gone
 TEST(CUTParticleRead, AShapeWhoseSystemDoesNotReadGivesNoneAndSaysItOnce)
