@@ -1266,6 +1266,34 @@ TEST(CUTParticleRead, LightsAndSoundsOfALocatedWithParticlesReadBackAsWritten)
 	}
 }
 
+// A located with parametric motion copied and pasted as the particle editors do it: the paste, read without a system, dates the
+// motion of its particles at 0 as a system read with it does, and the system that takes it moves them
+TEST(CUTParticleRead, ALocatedWithParametricMotionIsPastedAsTheParticleEditorsDoIt)
+{
+	NL3D::CParticleSystem *source = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *located = new NL3D::CPSLocated;
+	source->attach(located);
+	located->resize(10);
+	located->bind(new NL3D::CPSDot);
+	located->newElement(NLMISC::CVector::Null, NLMISC::CVector::I, nullptr, 0, NL3D::PSFXWorldMatrix);
+	located->enableParametricMotion(true);
+	ASSERT_TRUE(located->isParametricMotionEnabled());
+	std::string error;
+	NL3D::CParticleSystemProcess *copy = editorLocatedCopy(located, error);
+	ASSERT_TRUE(copy) << error;
+	NL3D::CParticleSystemProcess *pasted = editorLocatedCopy(copy, error);
+	ASSERT_TRUE(pasted) << error;
+	delete copy;
+	NL3D::CPSLocated *pastedLocated = NLMISC::safe_cast<NL3D::CPSLocated *>(pasted);
+	EXPECT_TRUE(pastedLocated->isParametricMotionEnabled());
+	ASSERT_EQ(1u, pastedLocated->getSize());
+	ASSERT_TRUE(source->attach(pasted));
+	// one second after the date of its motion, the particle that left the origin at the speed I is at I
+	pastedLocated->performParametricMotion(1.f);
+	EXPECT_EQ(NLMISC::CVector::I, pastedLocated->getPos()[0]);
+	delete source;
+}
+
 // A shape whose system does not read: its instanciation gives none, told once by an asset error with the name of the shape,
 // and the model of an instance draws none, as a system that is gone
 TEST(CUTParticleRead, AShapeWhoseSystemDoesNotReadGivesNoneAndSaysItOnce)

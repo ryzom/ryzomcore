@@ -356,8 +356,9 @@ void  CPSLocated::allocateParametricInfos(void)
 	CHECK_PS_INTEGRITY
 	if (_ParametricMotion) return;
 	nlassert(supportParametricMotion());
-	nlassert(_Owner);
-	const float date = _Owner->getSystemDate();
+	// A located without its system (read alone, as the particle editors paste one) dates the motion of its particles at 0, as
+	// the system a located is read with is at its date 0
+	const float date = _Owner ? _Owner->getSystemDate() : 0.f;
 	_PInfo.resize(_MaxSize);
 	// copy back infos from current position and speeds
 	TPSAttribVector::const_iterator posIt = _Pos.begin(), endPosIt = _Pos.end();
@@ -1647,7 +1648,7 @@ void CPSLocated::serial(NLMISC::IStream &f)
 		if (_ParametricMotion)
 		{
 			// (the forces and zones read so far are among those it had when it was written)
-			checkPSRead(f, supportParametricMotion() && _Owner, "a located with parametric motion that a force or a zone prevents, or without a system");
+			checkPSRead(f, supportParametricMotion(), "a located with parametric motion that a force or a zone prevents");
 			_ParametricMotion = false;
 			allocateParametricInfos();
 			_ParametricMotion = true;
