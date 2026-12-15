@@ -1166,3 +1166,135 @@ TEST(CUTMaxShapeCompare, AFlareOfAnotherTextureOrOcclusionMeshDiffers)
 	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
 	EXPECT_TRUE(contains(c.Text, "  occlusion test mesh: 'flare_occlusion.shape' vs 'other_occlusion.shape'\n")) << c.Text;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Stream versions of the export: a file of an older version and the same of the current one compare as equal
+
+namespace {
+
+/// The bytes of a file
+std::vector<uint8> fileBytes(const std::string &path)
+{
+	std::vector<uint8> bytes;
+	NLMISC::CIFile in;
+	if (in.open(path))
+	{
+		bytes.resize(in.getFileSize());
+		if (!bytes.empty())
+			in.serialBuffer(&bytes[0], (uint)bytes.size());
+	}
+	return bytes;
+}
+
+/// The shapes of the tests of the stream versions: a multi-LOD of three levels, a plain mesh, an MRM and a skinned MRM
+NL3D::IShape *versionTestShape(int s)
+{
+	switch (s)
+	{
+	case 0:
+		return multiLod(threeLevels());
+	case 1:
+		return plainShape(grid(false));
+	case 2:
+		return mrmShape(grid(false));
+	default:
+		return mrmShape(grid(true));
+	}
+}
+
+/// Writes the shapes made twice, of two choices of stream versions, and compares each pair of files: read by the compare
+/// mode and by loadShapeFile (whatever the switches of the buffers are set to), their fields are equal (the strict
+/// verdict of compareShapes with the stream versions of the files). The shapes: versionTestShape; bytesDiffer: which
+/// of them the two choices write other bytes of
+void expectTwoVersionsEqual(const char *scratchName, const NLGLTF::SStreamVersions &first, const NLGLTF::SStreamVersions &second, const bool bytesDiffer[4])
+{
+	NLUTPIPELINE::CScratchDir scratch(scratchName);
+	for (int s = 0; s < 4; ++s)
+	{
+		SCOPED_TRACE(s);
+		const std::string a = scratch.dir() + NLMISC::toString("%d_first.shape", s), b = scratch.dir() + NLMISC::toString("%d_second.shape", s);
+		for (int k = 0; k < 2; ++k)
+		{
+			NL3D::IShape *shape = versionTestShape(s);
+			std::vector<uint8> bytes;
+			std::string error;
+			EXPECT_TRUE(NLGLTF::shapeToFileBytes(shape, k ? second : first, bytes, &error)) << error;
+			EXPECT_TRUE(NLGLTF::writeOutputFile(k ? b : a, bytes, &error)) << error;
+			delete shape;
+		}
+		EXPECT_EQ(bytesDiffer[s], fileBytes(a) != fileBytes(b));
+		for (int old = 0; old < 2; ++old)
+		{
+			NLGLTF::CScopedStreamVersions switches(NLGLTF::SStreamVersions(old != 0, false, false, false));
+			std::string output;
+			EXPECT_EQ(0, SHAPECOMPARE::compareShapeFiles(a, b, SHAPECOMPARE::MaskNone, output)) << output;
+			NL3D::IShape *sa = SHAPECOMPARE::loadShapeFile(a), *sb = SHAPECOMPARE::loadShapeFile(b);
+			ASSERT_TRUE(sa && sb);
+			SHAPECOMPARE::CComparison c;
+			SHAPECOMPARE::compareShapes(sa, sb, SHAPECOMPARE::MaskNone, c, SHAPECOMPARE::shapeStreamVersion(fileBytes(a)),
+			    SHAPECOMPARE::shapeStreamVersion(fileBytes(b)));
+			EXPECT_EQ(SHAPECOMPARE::VerdictEqual, c.Verdict) << c.Text;
+			delete sa;
+			delete sb;
+		}
+	}
+}
+
+} // namespace
+
+// The same shapes written with the buffers of the export plugin of 2004 (a vertex buffer of version 3, an index buffer
+// of version 2) and with those of the current versions compare as equal
+TEST(CUTMaxShapeCompare, ShapesOfOlderBuffersAndOfCurrentBuffersAreEqual)
+{
+	// (a skinned MRM keeps its vertices without a vertex buffer: of the same bytes)
+	const bool bytesDiffer[4] = { true, true, true, false };
+	expectTwoVersionsEqual("shape_compare_buffer_versions", NLGLTF::SStreamVersions(true, false, false, false), NLGLTF::SStreamVersions(false, false, false, false), bytesDiffer);
+}
+
+namespace {
+
+/// The bytes the serializer of NeL writes of a shape with the switches of the buffers off, its current versions
+std::vector<uint8> currentSerializerBytes(NL3D::IShape *shape, const std::string &path)
+{
+	NLGLTF::CScopedStreamVersions switches(NLGLTF::SStreamVersions(false, false, false, false));
+	save(shape, path);
+	return fileBytes(path);
+}
+
+/// The offsets at which two byte strings of one size differ
+std::vector<size_t> differingOffsets(const std::vector<uint8> &a, const std::vector<uint8> &b)
+{
+	std::vector<size_t> out;
+	for (size_t i = 0; i < a.size() && i < b.size(); ++i)
+		if (a[i] != b[i])
+			out.push_back(i);
+	return out;
+}
+
+} // namespace
+
+// The export writes the buffers of a shape as the serializer of NeL writes them, of their current versions (a vertex
+// buffer of version 4, an index buffer of version 3): its bytes are those of the serializer but for the version byte of
+// CMeshBase, which it writes as the export plugin of 2004 did (9 for 10)
+TEST(CUTMaxShapeCompare, TheExportWritesTheBuffersOfTheCurrentSerializer)
+{
+	NLUTPIPELINE::CScratchDir scratch("shape_compare_export_buffers");
+	for (int s = 0; s < 3; ++s)
+	{
+		SCOPED_TRACE(s);
+		NL3D::IShape *shape = versionTestShape(s);
+		std::vector<uint8> exported;
+		std::string error;
+		ASSERT_TRUE(NLGLTF::shapeToExportFileBytes(shape, exported, &error)) << error;
+		const std::vector<uint8> current = currentSerializerBytes(shape, scratch.dir() + "current.shape");
+		const std::string className = shape->getClassName();
+		delete shape;
+		ASSERT_EQ(current.size(), exported.size());
+		const size_t meshBaseVersion = 4 + 8 + 4 + className.size() + 1;
+		const std::vector<size_t> offsets = differingOffsets(current, exported);
+		ASSERT_EQ(1u, offsets.size());
+		EXPECT_EQ(meshBaseVersion, offsets[0]);
+		EXPECT_EQ(10, current[meshBaseVersion]);
+		EXPECT_EQ(9, exported[meshBaseVersion]);
+	}
+}
