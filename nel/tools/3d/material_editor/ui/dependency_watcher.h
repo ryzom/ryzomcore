@@ -79,6 +79,9 @@ public:
 	bool hasPending() const { return !m_Pending.isEmpty(); }
 	/// The folders the system is asked to watch for missing files, and the files it is asked to watch (the tests).
 	QStringList watchedPaths() const;
+	/// A file as the watch knows it, by any spelling of its path: cleaned, with '/' separators, and in lower case where the
+	/// system compares paths so (Windows).
+	static QString keyOf(const QString &path);
 
 signals:
 	/// Files whose change settled: those that are there (written, replaced, created again) and those that are gone.
@@ -103,7 +106,6 @@ private:
 		bool SeenOnce = false;
 	};
 
-	static QString keyOf(const QString &path);
 	static SStamp stampOf(const QString &path);
 	/// The file can be opened for reading (a writer that keeps it to itself is not done).
 	static bool readable(const QString &path);

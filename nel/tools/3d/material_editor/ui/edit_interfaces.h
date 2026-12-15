@@ -831,6 +831,10 @@ public:
 		/// (one that is there now and was not, or the other way round, too). The others are watched from how they are when the
 		/// watch starts.
 		QMap<QString, NLMTLDOC::SFileStamp> Read;
+		/// The files that are particle systems to the model, as Files has them: the file each system read, and the file of its
+		/// name in each particle folder for a system none of them has. Never a texture, whether the view draws the system or not;
+		/// every other file is one.
+		QStringList ParticleSystems;
 	};
 	/// The files the view reads besides the model: the texture files of every material as the path rules find them (every
 	/// texture set of a multi bitmap, the faces of a cube), of the flares, the .ps files of the particle systems and the

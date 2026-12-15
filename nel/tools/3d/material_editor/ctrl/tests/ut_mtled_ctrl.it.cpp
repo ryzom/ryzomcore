@@ -2091,9 +2091,11 @@ TEST(MtledCtrl, TheFilesChangedTellTheFilesThatDoNotLoad)
 
 // What the window says of a particle system file that changed on disk follows what the view draws, in every way the file can change:
 // files_changed (changed, vanished, not_loaded), the error lines and the passing message of the status bar, the node (particles of
-// scene.nodes and its Export line) and the Messages tab say the same. The candle of the table in the particle folder sfx/buildings, and
-// for two of the cases a file of its name in a second particle folder: not there at the opening, then written whole or broken; there,
-// then written as another system or broken; gone, with no other file of its name, with another that loads, with another that does not
+// scene.nodes and its Export line) and the Messages tab say the same, and neither the log nor the Messages tab says the file is read as
+// a picture (a .ps file is no texture, whether the view draws its system or not). The candle of the table in the particle folder
+// sfx/buildings, and for two of the cases a file of its name in a second particle folder: not there at the opening, then written whole
+// or broken; there, then written as another system or broken; gone, with no other file of its name, with another that loads, with
+// another that does not (and in these two, back while the view reads the other)
 TEST(MtledCtrl, WhatTheFilesChangedSayFollowsWhatTheViewDraws)
 {
 	if (corpusGraphics().isEmpty())
@@ -2186,6 +2188,7 @@ TEST(MtledCtrl, WhatTheFilesChangedSayFollowsWhatTheViewDraws)
 			};
 			const std::vector<std::string> before = errorLines();
 			uint64 from = nextEvent(client);
+			const uint64 logFrom = (uint64)ok(client, "ctrl.log", json("{\"last\": 1}")).get("next_idx").getInt(1);
 			if (std::string(c.Change) == "remove")
 				ASSERT_TRUE(QFile::remove(ps));
 			else
@@ -2269,6 +2272,36 @@ TEST(MtledCtrl, WhatTheFilesChangedSayFollowsWhatTheViewDraws)
 				EXPECT_NE(NLMISC::toLowerAscii(ok(client, "app.state").get("status").getString()).find("fy_candle_flame.ps changed on disk: the view shows it as it is now"),
 				    std::string::npos)
 				    << ok(client, "app.state").get("status").toString();
+			}
+
+			// a .ps file is no texture: no line of the log nor of the Messages tab says it is read as a picture, after the change nor
+			// after what the watch takes once the view reads the files of its name (a while for that)
+			const auto picturesSince = [&](uint64 index) {
+				ok(client, "ctrl.log", CJsonValue::object().set("from_idx", index).set("contains", "is not a picture NeL reads").set("wait_ms", (sint32)2000), 15000);
+				const auto readAsPicture = [](const std::string &text) {
+					const std::string lower = NLMISC::toLowerAscii(text);
+					return lower.find("fy_candle_flame.ps") != std::string::npos && (lower.find("image") != std::string::npos || lower.find("picture") != std::string::npos);
+				};
+				std::string pictures;
+				const CJsonValue logged = ok(client, "ctrl.log", CJsonValue::object().set("from_idx", index).set("max", (sint32)5000)).get("lines");
+				for (uint k = 0; k < logged.size(); ++k)
+					if (readAsPicture(logged.at(k).get("text").getString()))
+						pictures += logged.at(k).get("text").getString() + "\n";
+				const CJsonValue messages = ok(client, "app.messages").get("messages");
+				for (uint k = 0; k < messages.size(); ++k)
+					if (readAsPicture(messages.at(k).get("text").getString()))
+						pictures += messages.at(k).get("text").getString() + "\n";
+				return pictures;
+			};
+			EXPECT_EQ(picturesSince(logFrom), std::string());
+			// (a file gone while the view reads another file of its name, back: still a particle system to the model)
+			if (std::string(c.Change) == "remove" && c.Second)
+			{
+				const uint64 backFrom = nextEvent(client);
+				const uint64 backLog = (uint64)ok(client, "ctrl.log", json("{\"last\": 1}")).get("next_idx").getInt(1);
+				ASSERT_TRUE(write(ps, good));
+				EXPECT_TRUE(hasEvent(events(client, std::vector<std::string> { "files_changed" }, backFrom, 10000), "files_changed")) << "the file back is not taken";
+				EXPECT_EQ(picturesSince(backLog), std::string()) << "back";
 			}
 		});
 	}

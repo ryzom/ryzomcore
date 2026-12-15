@@ -606,7 +606,8 @@ read-back, and the three kinds of test. What each needs beyond that:
   to build (`IMaterialList::materialChanged`): the view builds it again, its sample is drawn again, the Material panel and the Messages
   tab follow; a water shape of such a material and a flare that reads a file are made again (`nodesRebuilt`); the driver reads each
   texture file that is there again into the texture it shares among every texture of its name (`CViewportCore::reloadTexture`, the
-  request to make a shared texture again), the stand-ins of the Textures switch are made again, and the panoply colors make their
+  request to make a shared texture again; a file that is a particle system to the model, found or looked for, or one of them that went
+  until it is back, is no texture, whether the view draws its system or not: `SDependencies::ParticleSystems`), the stand-ins of the Textures switch are made again, and the panoply colors make their
   variants again. A texture that is gone shows the magenta checks, or the file the texture folders give for its name, and its material
   says it is not found, until it is back; a particle system whose file is gone or does not load (its shape or its system) keeps the
   system it read last, which its Export line and the warning of the load in the Messages tab say until the file is back and loads

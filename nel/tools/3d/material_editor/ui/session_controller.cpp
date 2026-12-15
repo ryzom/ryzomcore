@@ -1649,9 +1649,15 @@ void CSessionController::updateDependencies()
 	IEditorDocument *document = m_Scene->document();
 	const IEditorDocument::SDependencies dependencies = document ? document->viewDependencies() : IEditorDocument::SDependencies();
 	if (document != m_DependencyDocument)
+	{
 		m_VanishedDependencies.clear();
+		m_VanishedParticleSystems.clear();
+	}
 	m_DependencyDocument = document;
 	m_DependencyUses = dependencies.Uses;
+	m_DependencyParticleSystems.clear();
+	for (const QString &file : dependencies.ParticleSystems)
+		m_DependencyParticleSystems.insert(CDependencyWatcher::keyOf(file));
 	QStringList files = dependencies.Files;
 	// (and those that went, until they are back)
 	for (QMap<QString, QStringList>::const_iterator it = m_VanishedDependencies.constBegin(); it != m_VanishedDependencies.constEnd(); ++it)
@@ -1662,6 +1668,7 @@ void CSessionController::updateDependencies()
 			m_DependencyUses.insert(it.key(), it.value());
 		}
 	}
+	m_DependencyParticleSystems.unite(m_VanishedParticleSystems);
 	// (from the files as the model read them, where it knows)
 	m_Dependencies->setFiles(files, dependencies.Read);
 }
@@ -1673,13 +1680,24 @@ void CSessionController::onDependenciesChanged(const QStringList &changed, const
 		return;
 	// the model takes them (the materials that read them, the particle systems, the flares), then the driver reads the textures
 	// of the files that are there again, and the panoply colors make their variants of them again (a variant is named after the
-	// stamps of its files)
+	// stamps of its files). A file that is a particle system to the model is no texture, whether the view draws its system or not
 	const std::vector<NLMTLDOC::SParticleFileNote> notes = document->dependenciesChanged(changed, vanished);
-	m_Scene->reloadTextures(changed);
-	for (const QString &file : vanished)
-		m_VanishedDependencies.insert(file, m_DependencyUses.value(file));
+	QStringList textures;
 	for (const QString &file : changed)
+		if (!m_DependencyParticleSystems.contains(CDependencyWatcher::keyOf(file)))
+			textures << file;
+	m_Scene->reloadTextures(textures);
+	for (const QString &file : vanished)
+	{
+		m_VanishedDependencies.insert(file, m_DependencyUses.value(file));
+		if (m_DependencyParticleSystems.contains(CDependencyWatcher::keyOf(file)))
+			m_VanishedParticleSystems.insert(CDependencyWatcher::keyOf(file));
+	}
+	for (const QString &file : changed)
+	{
 		m_VanishedDependencies.remove(file);
+		m_VanishedParticleSystems.remove(CDependencyWatcher::keyOf(file));
+	}
 	m_Panoply->setChoice(m_Panoply->enabled(), m_Panoply->colors());
 	// said in the log, a line for each file, and in the status bar
 	const auto uses = [this](const QString &file) {

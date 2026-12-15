@@ -35,6 +35,7 @@
 
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -388,9 +389,14 @@ private:
 	CDependencyWatcher *m_Dependencies;
 	QTimer *m_DependencyTimer;
 	QMap<QString, QStringList> m_DependencyUses;
+	/// The files of the watch that are particle systems to the model (IEditorDocument::SDependencies::ParticleSystems, and those
+	/// of them that went until they are back), by CDependencyWatcher::keyOf: never read as textures.
+	QSet<QString> m_DependencyParticleSystems;
 	/// The files that went from disk, watched until they come back (the path rules find no file of a texture that is gone, so
-	/// that it is no longer among the files the view reads), for the model they were read for.
+	/// that it is no longer among the files the view reads), for the model they were read for; and which of them were particle
+	/// systems to it (by CDependencyWatcher::keyOf).
 	QMap<QString, QStringList> m_VanishedDependencies;
+	QSet<QString> m_VanishedParticleSystems;
 	QPointer<IEditorDocument> m_DependencyDocument;
 	void updateDependencies();
 	/// Files the view reads changed on disk: the model, the view, the panels and the Messages tab take them again, and the log

@@ -204,7 +204,8 @@ public:
 	/// flares that read them made again): each is read again into the driver's texture of its share name, which every
 	/// texture of the view of that file uses (the materials, the particles, the water, the samples), and the stand-ins of
 	/// the Textures switch are made again from the textures as they are now. The camera, the selection and the eyes stay.
-	/// The .ps file of a particle system is left out: the document reads it (particlesChanged).
+	/// The files are textures: the caller leaves out the files that are particle systems to the model, which the document reads
+	/// (IEditorDocument::SDependencies::ParticleSystems, particlesChanged).
 	void reloadTextures(const QStringList &files);
 	/// How many times reloadTextures read a texture again into the driver (the tests).
 	int textureReloads() const { return m_TextureReloads; }

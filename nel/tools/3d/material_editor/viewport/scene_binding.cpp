@@ -444,16 +444,11 @@ void collectMaterialTextureFiles(const NL3D::CMaterial &material, std::map<std::
 
 void CSceneBinding::reloadTextures(const QStringList &files)
 {
-	// (the .ps file of a particle system is no texture: its system is made again from the document)
-	std::set<std::string> systems;
-	for (std::map<quint32, SParticleInstance>::const_iterator it = m_Particles.begin(); it != m_Particles.end(); ++it)
-		systems.insert(textureFileKey(it->second.Source.File.toUtf8().constData()));
 	std::set<std::string> wanted;
 	for (const QString &file : files)
 	{
-		const std::string key = textureFileKey(file.toUtf8().constData());
-		if (QFileInfo(file).isFile() && !systems.count(key))
-			wanted.insert(key);
+		if (QFileInfo(file).isFile())
+			wanted.insert(textureFileKey(file.toUtf8().constData()));
 	}
 	if (!wanted.empty())
 	{

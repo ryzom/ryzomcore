@@ -2289,11 +2289,13 @@ IEditorDocument::SDependencies CDocumentBindingDocument::viewDependencies() cons
 				// (no particle folder had a file of the name when the model looked for it)
 				use(folder + "/" + name, QString("the particle system of '%1', which is not found yet").arg(node ? node->Name : QString()));
 				dependencies.Read.insert(folder + "/" + name, NLMTLDOC::SFileStamp());
+				dependencies.ParticleSystems << folder + "/" + name;
 			}
 			continue;
 		}
 		use(system.Found.File, QString("the particle system of '%1'").arg(node ? node->Name : QString()));
 		dependencies.Read.insert(system.Found.File, system.Found.Read);
+		dependencies.ParticleSystems << system.Found.File;
 		if (!system.Found.Shape)
 			continue;
 		for (const QString &file : particleView(system).TextureFiles)
