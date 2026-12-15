@@ -879,6 +879,8 @@ QString skipWords(const std::string &reason)
 	if (reason == "remanence-trail")
 		return "its remanence has more points in its trail than can be drawn: give it fewer slices or fewer corners (the corners times the slices plus one "
 		       "are at most 65536)";
+	if (reason == "xref-source")
+		return "the object of another file its XRef object shows is not found, and the file holds no copy of it";
 	return fromUtf8(reason);
 }
 
@@ -2970,7 +2972,13 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
 	{
 		const QString name = fromUtf8(shapes.Skipped[i].NodeName);
-		if (!skippedUnexported[i])
+		std::string xrefError;
+		if (shapes.Skipped[i].Reason == "xref-source" && shapes.Skipped[i].Node && XREFRESOLVE::unresolvedXRefOf(*shapes.Skipped[i].Node, xrefError))
+		{
+			// the exports fail on such a node, whatever its object would be: what the record names and the rule that looks for it
+			result.Messages.push_back(SProblem(SeverityError, ProblemLoad, QString("Node '%1' gives no shape: %2: %3. The export fails on it.").arg(name, skipWords(shapes.Skipped[i].Reason), fromUtf8(xrefError))));
+		}
+		else if (!skippedUnexported[i])
 		{
 			result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad, QString("Node '%1' gives no shape: %2.").arg(name, skipWords(shapes.Skipped[i].Reason))));
 		}
