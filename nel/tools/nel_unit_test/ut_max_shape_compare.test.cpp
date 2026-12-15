@@ -1302,3 +1302,19 @@ TEST(CUTMaxShapeCompare, ShapesOfOlderMeshBaseAndOfCurrentMeshBaseAreEqual)
 	const bool bytesDiffer[4] = { true, true, true, true };
 	expectTwoVersionsEqual("shape_compare_mesh_base_versions", NLGLTF::SStreamVersions(false, true, false, false), NLGLTF::SStreamVersions(false, false, false, false), bytesDiffer);
 }
+
+// The export writes a water shape as the serializer of NeL writes it, of its current stream version (7, with the realtime
+// reflection, the fresnel terms and the reflectivity of the environment map): its bytes are those of the serializer
+TEST(CUTMaxShapeCompare, TheExportWritesAWaterShapeAsTheCurrentSerializer)
+{
+	NLUTPIPELINE::CScratchDir scratch("shape_compare_export_water");
+	NL3D::CWaterShape *water = waterShape();
+	std::vector<uint8> exported;
+	std::string error;
+	ASSERT_TRUE(NLGLTF::shapeToExportFileBytes(water, exported, &error)) << error;
+	const std::vector<uint8> current = currentSerializerBytes(water, scratch.dir() + "current.shape");
+	delete water;
+	EXPECT_TRUE(current == exported) << current.size() << " vs " << exported.size() << " bytes";
+	ASSERT_GT(exported.size(), 4u + 8u + 4u + 11u);
+	EXPECT_EQ(7, exported[4 + 8 + 4 + 11]) << "the version byte of CWaterShape";
+}
