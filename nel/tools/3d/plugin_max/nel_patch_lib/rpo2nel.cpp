@@ -612,7 +612,7 @@ bool RPatchMesh::exportZone(INode* pNode, PatchMesh* pPM, NL3D::CZone& zone, CZo
 			uint i;
 			for (i=0; i<error.Errors.size (); i++)
 			{
-				mprintf(_M("%s\n"), MaxTStrFromUtf8(error.Errors[i]));
+				mprintf(_M("%s\n"), MaxTStrFromUtf8(error.Errors[i]).data());
 			}
 			return false;
 		}

@@ -59,7 +59,7 @@ public:
 		_BlockAllocated++;
 
 		// Some trace
-		nldebug ("Allocate, %d blocks %d max\n", _BlockAllocated, _ArrayList.size());
+		nldebug("Allocate, %u blocks %u max\n", _BlockAllocated, (uint)_ArrayList.size());
 
 		// Look for a free element
 		ListArray::iterator	ite=_ArrayList.begin();
@@ -95,7 +95,7 @@ public:
 		_BlockAllocated--;
 
 		// Some trace
-		nldebug ("Allocate, %d blocks %d max\n", _BlockAllocated, _ArrayList.size());
+		nldebug("Allocate, %u blocks %u max\n", _BlockAllocated, (uint)_ArrayList.size());
 
 		// Look for the good array
 		ListArray::iterator	ite=_ArrayList.begin();

@@ -656,7 +656,7 @@ static bool BuildMeshInterfaces(const char *cMaxFileName, std::vector<CMeshInter
 		{
 			if (!meshInterface.Verts.empty())
 			{			
-				nldebug("adding interface %d from %s", meshInterfaces.size(), exportNel.getNelObjectName(**it).c_str());
+				nldebug("adding interface %u from %s", (uint)meshInterfaces.size(), exportNel.getNelObjectName(**it).c_str());
 				// well we could avoid a vector copy
 				meshInterfaces.push_back(meshInterface);
 			}
