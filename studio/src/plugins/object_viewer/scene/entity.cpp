@@ -117,21 +117,33 @@ CEntity::~CEntity(void)
 	}
 }
 
-void CEntity::loadAnimation(const std::string &fileName)
+bool CEntity::loadAnimation(const std::string &fileName)
 {
 	uint id = _AnimationSet->addAnimation(fileName.c_str(),CFile::getFilenameWithoutExtension(fileName).c_str());
+	if (id == UAnimationSet::NotFound)
+	{
+		nlwarning("The animation file '%s' is refused (it is not found, or does not read) and not added: export it again or choose another file", fileName.c_str());
+		return false;
+	}
 	_AnimationList.push_back(_AnimationSet->getAnimationName(id));
 	_AnimationSet->build();
 	if (!_Skeleton.empty())
 		_PlayList->registerTransform(_Skeleton);
 	else
 		_PlayList->registerTransform(_Instance);
+	return true;
 }
 
-void CEntity::loadSWT(const std::string &fileName)
+bool CEntity::loadSWT(const std::string &fileName)
 {
 	uint id = _AnimationSet->addSkeletonWeight(fileName.c_str(),CFile::getFilenameWithoutExtension(fileName).c_str());
+	if (id == UAnimationSet::NotFound)
+	{
+		nlwarning("The skeleton weight file '%s' is refused (it is not found, or does not read) and not added: export it again or choose another file", fileName.c_str());
+		return false;
+	}
 	_SWTList.push_back(_AnimationSet->getSkeletonWeightName(id));
+	return true;
 }
 
 void CEntity::addAnimToPlayList(const std::string &name)

@@ -113,10 +113,12 @@ public:
 
 	/// Loads a file animations
 	/// @param fileName - name animation file
-	void loadAnimation(std::string &fileName);
-	
+	/// @return false for a file the animation set refuses (not found, or it does not read), which is said and not listed
+	bool loadAnimation(std::string &fileName);
+
 	/// Loads a file skeleton weight
-	void loadSWT(std::string &fileName);
+	/// @return false for a file the animation set refuses (not found, or it does not read), which is said and not listed
+	bool loadSWT(std::string &fileName);
 	
 	/// Adds an animation to a playlist
 	/// @param name - name loaded animations

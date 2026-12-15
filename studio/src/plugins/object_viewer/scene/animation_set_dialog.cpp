@@ -22,6 +22,7 @@
 
 // Qt includes
 #include <QFileDialog>
+#include <QMessageBox>
 
 // NeL includes
 
@@ -155,19 +156,24 @@ void CAnimationSetDialog::loadAnim()
 
 	setCursor(Qt::WaitCursor);
 
+	QStringList refused;
 	if (!fileNames.isEmpty())
 	{
 		QStringList list = fileNames;
 		QStringList::Iterator it = list.begin();
 		while(it != list.end())
 		{
-			entity.loadAnimation(it->toUtf8().constData());
+			if (!entity.loadAnimation(it->toUtf8().constData()))
+				refused.append(*it);
 			++it;
 		}
 		updateListAnim();
 	}
 
 	setCursor(Qt::ArrowCursor);
+	if (!refused.isEmpty())
+		QMessageBox::warning(this, tr("Animation files refused"),
+		    tr("These animation files are not found or do not read, and are not added (the log says why); export them again or choose others:\n%1").arg(refused.join("\n")));
 }
 
 void CAnimationSetDialog::loadSwt()
@@ -180,19 +186,24 @@ void CAnimationSetDialog::loadSwt()
 
 	setCursor(Qt::WaitCursor);
 
+	QStringList refused;
 	if (!fileNames.isEmpty())
 	{
 		QStringList list = fileNames;
 		QStringList::Iterator it = list.begin();
 		while(it != list.end())
 		{
-			entity.loadSWT(it->toUtf8().constData());
+			if (!entity.loadSWT(it->toUtf8().constData()))
+				refused.append(*it);
 			++it;
 		}
 		updateListAnim();
 	}
 
 	setCursor(Qt::ArrowCursor);
+	if (!refused.isEmpty())
+		QMessageBox::warning(this, tr("Skeleton weight files refused"),
+		    tr("These skeleton weight files are not found or do not read, and are not added (the log says why); export them again or choose others:\n%1").arg(refused.join("\n")));
 }
 
 void CAnimationSetDialog::resetAnim()
