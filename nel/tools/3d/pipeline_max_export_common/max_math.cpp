@@ -105,18 +105,24 @@ Matrix3M rotateAxisM3(const Matrix3M &m, int axis, double angle)
 
 Matrix3M quatToMatrix3(const QuatM &q)
 {
-	// Max Quat::MakeMatrix(mat, flag=false). Max quats follow the inverse convention relative
-	// to the standard column-vector R(q): the row matrix is the transpose of the usual form.
-	// Validated against Max 2010 geom.dll MakeMatrix gold (2026-07-09) for unit quats.
-	// Non-unit inputs are normalized first (Max does the same).
+	// The rotation matrix the modelling program makes of a quaternion, to the bit: its quaternions follow the inverse
+	// convention relative to the standard column-vector R(q) (the row matrix is the transpose of the usual form), and
+	// the quaternion's length is divided out: s = 2 / n with n = (xx + yy) + (zz + ww), every operation in single
+	// precision in this order. A stored quaternion is not always of unit length (an object offset of 1.00044 squared):
+	// without the division its matrix scales by n. A quaternion of length zero gives the identity.
 	Matrix3M r = Matrix3M::identity();
-	float x = q.x, y = q.y, z = q.z, w = q.w;
-	float xx = x * x, yy = y * y, zz = z * z;
-	float xy = x * y, xz = x * z, yz = y * z;
-	float wx = w * x, wy = w * y, wz = w * z;
-	r.m[0][0] = 1.0f - 2.0f * (yy + zz); r.m[0][1] = 2.0f * (xy - wz);        r.m[0][2] = 2.0f * (xz + wy);
-	r.m[1][0] = 2.0f * (xy + wz);        r.m[1][1] = 1.0f - 2.0f * (xx + zz); r.m[1][2] = 2.0f * (yz - wx);
-	r.m[2][0] = 2.0f * (xz - wy);        r.m[2][1] = 2.0f * (yz + wx);        r.m[2][2] = 1.0f - 2.0f * (xx + yy);
+	const float x = q.x, y = q.y, z = q.z, w = q.w;
+	const float n = (x * x + y * y) + (z * z + w * w);
+	const float s = n > 0.0f ? 2.0f / n : 0.0f;
+	const float xs = x * s, ys = y * s, zs = z * s;
+	const float wx = w * xs, wy = w * ys, wz = w * zs;
+	const float xx = x * xs, xy = x * ys, xz = x * zs;
+	const float yy = y * ys, yz = y * zs, zz = z * zs;
+	// clang-format off
+	r.m[0][0] = 1.0f - (yy + zz); r.m[0][1] = xy - wz;          r.m[0][2] = xz + wy;
+	r.m[1][0] = xy + wz;          r.m[1][1] = 1.0f - (xx + zz); r.m[1][2] = yz - wx;
+	r.m[2][0] = xz - wy;          r.m[2][1] = yz + wx;          r.m[2][2] = 1.0f - (xx + yy);
+	// clang-format on
 	r.m[3][0] = r.m[3][1] = r.m[3][2] = 0.0f;
 	return r;
 }
