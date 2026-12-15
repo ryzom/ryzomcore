@@ -151,8 +151,8 @@ Value* export_material_cf (Value** arg_list, int count)
 	type_check(arg_list[2], Boolean, message);
 	type_check(arg_list[3], Boolean, message);
 
-	// Get a good interface pointer
-	Interface *ip = MAXScript_interface;
+	// The time the exports evaluate at
+	TimeValue time = CExportNel::getExportTime();
 
 	// The first arg
 	INode *node = arg_list[0]->to_node();
@@ -168,13 +168,13 @@ Value* export_material_cf (Value** arg_list, int count)
 	bool errorInDialog = (arg_list[3]->to_bool() != FALSE);
 
 	// Get a Object pointer
-	ObjectState os=node->EvalWorldState(ip->GetTime()); 
+	ObjectState os = node->EvalWorldState(time);
 
 	// Ok ?
 	if (os.obj)
 	{
 		// Convert in 3ds NeL patch mesh
-		RPO *tri = (RPO *) os.obj->ConvertToType(ip->GetTime(), RYKOLPATCHOBJ_CLASS_ID);
+		RPO *tri = (RPO *)os.obj->ConvertToType(time, RYKOLPATCHOBJ_CLASS_ID);
 		if (tri)
 		{
 			// Load the ligofile
@@ -191,7 +191,7 @@ Value* export_material_cf (Value** arg_list, int count)
 				CZoneTemplate zoneTemplate;
 
 				// Build the zone template
-				bool res = CMaxToLigo::buildZoneTemplate (node, tri->patch, zoneTemplate, config, ScriptErrors[0], ip->GetTime());
+				bool res = CMaxToLigo::buildZoneTemplate(node, tri->patch, zoneTemplate, config, ScriptErrors[0], time);
 
 				// Success ?
 				if (res)
@@ -317,8 +317,8 @@ Value* export_transition_cf (Value** arg_list, int count)
 	type_check(arg_list[4], Boolean, message);
 	type_check(arg_list[5], Boolean, message);
 
-	// Get a good interface pointer
-	Interface *ip = MAXScript_interface;
+	// The time the exports evaluate at
+	TimeValue time = CExportNel::getExportTime();
 
 	// The first arg
 	Array *nodes = (Array*)arg_list[0];
@@ -377,20 +377,20 @@ Value* export_transition_cf (Value** arg_list, int count)
 					bool builded = false;
 					
 					// Get a Object pointer
-					ObjectState os=arrayNode[i]->EvalWorldState(ip->GetTime()); 
+					ObjectState os = arrayNode[i]->EvalWorldState(time);
 
 					// Ok ?
 					if (os.obj)
 					{
 						// Convert in 3ds NeL patch mesh
-						arrayTri[i] = (RPO *) os.obj->ConvertToType(ip->GetTime(), RYKOLPATCHOBJ_CLASS_ID);
+						arrayTri[i] = (RPO *)os.obj->ConvertToType(time, RYKOLPATCHOBJ_CLASS_ID);
 						if (arrayTri[i])
 						{
 							// Build a zone template
 							CZoneTemplate zoneTemplate;
 
 							// Build the zone template
-							if (CMaxToLigo::buildZoneTemplate (arrayNode[i], arrayTri[i]->patch, arrayTemplate[i], config, ScriptErrors[i], ip->GetTime()))
+							if (CMaxToLigo::buildZoneTemplate(arrayNode[i], arrayTri[i]->patch, arrayTemplate[i], config, ScriptErrors[i], time))
 							{
 								// Success, put the pointer
 								arrayTemplatePtr[i] = &arrayTemplate[i];
@@ -692,8 +692,8 @@ Value* check_zone_with_material_cf (Value** arg_list, int count)
 	type_check(arg_list[1], String, message);
 	type_check(arg_list[2], Boolean, message);
 
-	// Get a good interface pointer
-	Interface *ip = MAXScript_interface;
+	// The time the exports evaluate at
+	TimeValue time = CExportNel::getExportTime();
 
 	// The first arg
 	INode *node = arg_list[0]->to_node();
@@ -706,13 +706,13 @@ Value* check_zone_with_material_cf (Value** arg_list, int count)
 	bool errorInDialog = (arg_list[2]->to_bool() != FALSE);
 
 	// Get a Object pointer
-	ObjectState os=node->EvalWorldState(ip->GetTime()); 
+	ObjectState os = node->EvalWorldState(time);
 
 	// Ok ?
 	if (os.obj)
 	{
 		// Convert in 3ds NeL patch mesh
-		RPO *tri = (RPO *) os.obj->ConvertToType(ip->GetTime(), RYKOLPATCHOBJ_CLASS_ID);
+		RPO *tri = (RPO *)os.obj->ConvertToType(time, RYKOLPATCHOBJ_CLASS_ID);
 		if (tri)
 		{
 			// Load the ligofile
@@ -729,7 +729,7 @@ Value* check_zone_with_material_cf (Value** arg_list, int count)
 				CZoneTemplate zoneTemplate;
 
 				// Build the zone template
-				bool res = CMaxToLigo::buildZoneTemplate (node, tri->patch, zoneTemplate, config, ScriptErrors[0], ip->GetTime());
+				bool res = CMaxToLigo::buildZoneTemplate(node, tri->patch, zoneTemplate, config, ScriptErrors[0], time);
 
 				// Success ?
 				if (res)
@@ -826,8 +826,8 @@ Value* check_zone_with_transition_cf (Value** arg_list, int count)
 	type_check(arg_list[2], Integer, message);
 	type_check(arg_list[3], Boolean, message);
 
-	// Get a good interface pointer
-	Interface *ip = MAXScript_interface;
+	// The time the exports evaluate at
+	TimeValue time = CExportNel::getExportTime();
 
 	// The first arg
 	INode *node = arg_list[0]->to_node();
@@ -843,13 +843,13 @@ Value* check_zone_with_transition_cf (Value** arg_list, int count)
 	bool errorInDialog = (arg_list[3]->to_bool() != FALSE);
 
 	// Get a Object pointer
-	ObjectState os=node->EvalWorldState(ip->GetTime()); 
+	ObjectState os = node->EvalWorldState(time);
 
 	// Ok ?
 	if (os.obj)
 	{
 		// Convert in 3ds NeL patch mesh
-		RPO *tri = (RPO *) os.obj->ConvertToType(ip->GetTime(), RYKOLPATCHOBJ_CLASS_ID);
+		RPO *tri = (RPO *)os.obj->ConvertToType(time, RYKOLPATCHOBJ_CLASS_ID);
 		if (tri)
 		{
 			// Load the ligofile
@@ -866,7 +866,7 @@ Value* check_zone_with_transition_cf (Value** arg_list, int count)
 				CZoneTemplate zoneTemplate;
 
 				// Build the zone template
-				bool res = CMaxToLigo::buildZoneTemplate (node, tri->patch, zoneTemplate, config, ScriptErrors[0], ip->GetTime());
+				bool res = CMaxToLigo::buildZoneTemplate(node, tri->patch, zoneTemplate, config, ScriptErrors[0], time);
 
 				// Success ?
 				if (res)
@@ -994,8 +994,8 @@ Value* export_zone_cf (Value** arg_list, int count)
 	type_check(arg_list[3], Boolean, message);
 	type_check(arg_list[4], Boolean, message);
 
-	// Get a good interface pointer
-	Interface *ip = MAXScript_interface;
+	// The time the exports evaluate at
+	TimeValue time = CExportNel::getExportTime();
 
 	// The first arg
 	INode *node = arg_list[0]->to_node();
@@ -1052,13 +1052,13 @@ Value* export_zone_cf (Value** arg_list, int count)
 		}
 
 		// Get a Object pointer
-		ObjectState os=node->EvalWorldState(ip->GetTime()); 
+		ObjectState os = node->EvalWorldState(time);
 
 		// Ok ?
 		if (os.obj)
 		{
 			// Convert in 3ds NeL patch mesh
-			RPO *tri = (RPO *) os.obj->ConvertToType(ip->GetTime(), RYKOLPATCHOBJ_CLASS_ID);
+			RPO *tri = (RPO *)os.obj->ConvertToType(time, RYKOLPATCHOBJ_CLASS_ID);
 			if (tri)
 			{
 				// Load the ligofile
@@ -1116,7 +1116,7 @@ Value* export_zone_cf (Value** arg_list, int count)
 							CZoneTemplate zoneTemplate;
 
 							// Build the zone template
-							bool res = CMaxToLigo::buildZoneTemplate (node, tri->patch, zoneTemplate, config, ScriptErrors[0], ip->GetTime());
+							bool res = CMaxToLigo::buildZoneTemplate(node, tri->patch, zoneTemplate, config, ScriptErrors[0], time);
 
 							// Success ?
 							if (res)
@@ -1392,8 +1392,8 @@ Value* get_zone_mask_cf (Value** arg_list, int count)
 	type_check(arg_list[3], Array, message);
 	type_check(arg_list[4], Boolean, message);
 
-	// Get a good interface pointer
-	Interface *ip = MAXScript_interface;
+	// The time the exports evaluate at
+	TimeValue time = CExportNel::getExportTime();
 
 	// The first arg
 	INode *node = arg_list[0]->to_node();
@@ -1412,13 +1412,13 @@ Value* get_zone_mask_cf (Value** arg_list, int count)
 	bool errorInDialog = (arg_list[4]->to_bool() != FALSE);
 
 	// Get a Object pointer
-	ObjectState os=node->EvalWorldState(ip->GetTime()); 
+	ObjectState os = node->EvalWorldState(time);
 
 	// Ok ?
 	if (os.obj)
 	{
 		// Convert in 3ds NeL patch mesh
-		RPO *tri = (RPO *) os.obj->ConvertToType(ip->GetTime(), RYKOLPATCHOBJ_CLASS_ID);
+		RPO *tri = (RPO *)os.obj->ConvertToType(time, RYKOLPATCHOBJ_CLASS_ID);
 		if (tri)
 		{
 			// Load the ligofile
@@ -1444,7 +1444,7 @@ Value* get_zone_mask_cf (Value** arg_list, int count)
 				{
 					// Get the object matrix
 					Matrix3 nodeTM;
-					nodeTM = node->GetObjectTM (ip->GetTime());
+					nodeTM = node->GetObjectTM(time);
 
 					// max x and y
 					int maxx = 0x80000000;
@@ -1553,8 +1553,8 @@ Value* get_zone_size_cf (Value** arg_list, int count)
 	type_check(arg_list[4], Array, message);
 	type_check(arg_list[5], Boolean, message);
 
-	// Get a good interface pointer
-	Interface *ip = MAXScript_interface;
+	// The time the exports evaluate at
+	TimeValue time = CExportNel::getExportTime();
 
 	// The first arg
 	INode *node = arg_list[0]->to_node();
@@ -1576,13 +1576,13 @@ Value* get_zone_size_cf (Value** arg_list, int count)
 	bool errorInDialog = (arg_list[5]->to_bool() != FALSE);
 
 	// Get a Object pointer
-	ObjectState os=node->EvalWorldState(ip->GetTime()); 
+	ObjectState os = node->EvalWorldState(time);
 
 	// Ok ?
 	if (os.obj)
 	{
 		// Convert in 3ds NeL patch mesh
-		RPO *tri = (RPO *) os.obj->ConvertToType(ip->GetTime(), RYKOLPATCHOBJ_CLASS_ID);
+		RPO *tri = (RPO *)os.obj->ConvertToType(time, RYKOLPATCHOBJ_CLASS_ID);
 		if (tri)
 		{
 			// Load the ligofile
@@ -1608,7 +1608,7 @@ Value* get_zone_size_cf (Value** arg_list, int count)
 				{
 					// Get the object matrix
 					Matrix3 nodeTM;
-					nodeTM = node->GetObjectTM (ip->GetTime());
+					nodeTM = node->GetObjectTM(time);
 
 					// max x and y
 					int minx = 0x7fffffff;
