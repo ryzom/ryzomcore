@@ -197,6 +197,8 @@ void freeLoadedMax(SLoadedMax &lm)
 }
 
 static std::map<std::string, SLoadedMax> g_loadedScenes;
+// One more each time a cached load is dropped
+static uint g_cacheGeneration = 0;
 
 // What the file looked like when it was read, to find out later whether it changed.
 struct SFileStamp
@@ -245,6 +247,12 @@ static void dropEntry(std::map<std::string, SLoadedMax>::iterator it)
 	delete it->second.Dll;
 	g_loadedStamps.erase(it->first);
 	g_loadedScenes.erase(it);
+	++g_cacheGeneration;
+}
+
+uint cacheGeneration()
+{
+	return g_cacheGeneration;
 }
 
 static bool samePath(const std::string &a, const std::string &b)

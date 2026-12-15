@@ -129,6 +129,10 @@ uint dropChangedCachedFiles();
 // Drops every cached load.
 void clearCache();
 
+// A number that changes each time a cached load is dropped (clearCache, dropCachedFile, dropChangedCachedFiles): what a
+// caller keeps of the scenes of the cache, under the number it read, is stale once the number differs.
+uint cacheGeneration();
+
 } /* namespace PMAXLOAD */
 
 #endif /* PIPELINE_MAX_EXPORT_COMMON_MAX_LOAD_H */

@@ -38,6 +38,7 @@
 #include <nel/misc/ucstring.h>
 
 #include <cstring>
+#include <map>
 #include <set>
 #include <string>
 
@@ -65,6 +66,43 @@ bool nodeHandle(const CNodeImpl *node, uint32 &out)
 std::string nodeName(const CNodeImpl *node)
 {
 	return ucstring(node->userName()).toUtf8();
+}
+
+/// The nodes of a loaded source file by their name without case (in the file's storage order) and by their handle: many
+/// XRef objects name few files, and each walk of a node's chain asks again
+struct SNodeIndex
+{
+	std::map<std::string, std::vector<CNodeImpl *> > ByName;
+	std::map<uint32, CNodeImpl *> ByHandle;
+};
+
+/// The index of each source scene of the load cache, for as long as the cache drops none (PMAXLOAD::cacheGeneration)
+std::map<CScene *, SNodeIndex> s_Indexes;
+uint s_IndexesGeneration = 0;
+
+const SNodeIndex &nodeIndexOf(CScene *scene)
+{
+	if (s_IndexesGeneration != PMAXLOAD::cacheGeneration())
+	{
+		s_Indexes.clear();
+		s_IndexesGeneration = PMAXLOAD::cacheGeneration();
+	}
+	std::map<CScene *, SNodeIndex>::iterator found = s_Indexes.find(scene);
+	if (found != s_Indexes.end())
+		return found->second;
+	SNodeIndex &index = s_Indexes[scene];
+	CSceneClassContainer *ssc = scene->container();
+	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
+	{
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
+		if (!node)
+			continue;
+		index.ByName[NLMISC::toLowerAscii(nodeName(node))].push_back(node);
+		uint32 handle;
+		if (nodeHandle(node, handle) && !index.ByHandle.count(handle))
+			index.ByHandle[handle] = node;
+	}
+	return index;
 }
 
 /// How the rule maps a stored path, for the error texts
@@ -108,21 +146,11 @@ bool findSource(CSceneClass *xrefObj, SSource &out, std::string &error)
 		error = names + ", found as '" + out.Path + "', which does not load as a scene";
 		return false;
 	}
-	const std::string wantLower = NLMISC::toLowerAscii(out.ObjectName);
-	std::vector<CNodeImpl *> named;
-	CNodeImpl *byHandle = NULL;
-	CSceneClassContainer *ssc = lm->Scene->container();
-	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
-	{
-		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
-		if (!node)
-			continue;
-		if (NLMISC::toLowerAscii(nodeName(node)) == wantLower)
-			named.push_back(node);
-		uint32 handle;
-		if (out.Handle && !byHandle && nodeHandle(node, handle) && handle == out.Handle)
-			byHandle = node;
-	}
+	const SNodeIndex &index = nodeIndexOf(lm->Scene);
+	std::map<std::string, std::vector<CNodeImpl *> >::const_iterator byName = index.ByName.find(NLMISC::toLowerAscii(out.ObjectName));
+	const std::vector<CNodeImpl *> named = byName != index.ByName.end() ? byName->second : std::vector<CNodeImpl *>();
+	std::map<uint32, CNodeImpl *>::const_iterator handleIt = out.Handle ? index.ByHandle.find(out.Handle) : index.ByHandle.end();
+	CNodeImpl *byHandle = handleIt != index.ByHandle.end() ? handleIt->second : NULL;
 	if (named.empty())
 	{
 		error = names + ", found as '" + out.Path + "', which has no node of that name (names compared without case)";
