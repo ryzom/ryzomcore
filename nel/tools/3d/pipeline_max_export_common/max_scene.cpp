@@ -706,11 +706,15 @@ bool lookAtMatrix(const Point3M &eye, const Point3M &target, uint32 axis, bool f
 	}
 	// the roll turns the node about its own Z axis (a rotation of its local frame: the roll before the look), X toward Y for a
 	// positive roll; the scale of the node comes first, as in a Position/Rotation/Scale controller: S * Rz * R, as the probe
-	// P_lookat's rolled and scaled nodes have it (Rz * S * R is 0.008 off on the one both rolled and scaled)
+	// P_lookat's rolled and scaled nodes have it (Rz * S * R is 0.008 off on the one both rolled and scaled). A scale
+	// whose axis system is turned (a Look At made under a turned father has one) is applied as a Position/Rotation/Scale
+	// controller applies it (MAXMATH::applyScale)
 	if (roll != 0.0f)
 		m = rotateAxisM3(Matrix3M::identity(), 2, roll) * m;
 	const bool scaled = scale.s.x != 1.0f || scale.s.y != 1.0f || scale.s.z != 1.0f;
-	if (scaled)
+	if (scaled && scaleAxisApplied(scale))
+		m = composeWithTurnedScaleAxis(m, scale);
+	else if (scaled)
 		m = stretchM3(scale) * m;
 	m.m[3][0] = eye.x;
 	m.m[3][1] = eye.y;

@@ -1083,6 +1083,36 @@ const STurnedCase s_TurnedCases[] = {
 };
 // clang-format on
 
+// Target cameras under turned fathers: their scale has a turned axis system (factors a float step from one). The eye and
+// the target's place the program printed, the scale with its axis system as stored, and the camera's matrix printed.
+// Determined: the library gives it to the bit (one is not, see MAXMATH::composeWithTurnedScaleAxis)
+struct STurnedLookAtCase
+{
+	const char *Name;
+	bool Determined;
+	uint32 Eye[3];
+	uint32 Target[3];
+	uint32 Scale[7];
+	uint32 Node[12];
+};
+
+// clang-format off
+const STurnedLookAtCase s_TurnedLookAtCases[] = {
+	{ "E_euler_under", true, { 0x434b0001u, 0x3ffffff0u, 0x40a0000bu }, { 0x43540000u, 0x40c00000u, 0x3f800000u }, { 0x3f7ffffeu, 0x3f800000u, 0x3f800000u, 0x80000000u, 0x3c5a8e14u, 0x3e343781u, 0x3f7bfb26u },
+		{ 0x3ecff17au, 0xbf69ef87u, 0x33400000u, 0x3eb00e10u, 0x3e1c7e5au, 0x3f6d2f41u, 0xbf58bdeeu, 0xbec0a8efu, 0x3ec0a8fau, 0x434b0001u, 0x3ffffff0u, 0x40a0000bu } },
+	{ "E_tcb_general_under", false, { 0x4416c000u, 0x3fffffe1u, 0x40a0003au }, { 0x44190000u, 0x40c00000u, 0x3f800000u }, { 0x3f800000u, 0x3f800000u, 0x3f7fffffu, 0x3ea645d8u, 0xbe4f4d1cu, 0xb3600000u, 0x3f6c835fu },
+		{ 0x3ecff16cu, 0xbf69ef8bu, 0xb3800000u, 0x3eb00e3bu, 0x3e1c7e7eu, 0x3f6d2f36u, 0xbf58bde9u, 0xbec0a8dcu, 0x3ec0a926u, 0x4416c000u, 0x3fffffe1u, 0x40a0003au } },
+	{ "E_tcb_under", true, { 0x42ce0000u, 0x40000000u, 0x40a00000u }, { 0x42e00000u, 0x40c00000u, 0x3f800000u }, { 0x3f800001u, 0x3f800001u, 0x3f800000u, 0x3d5b67e6u, 0x3e2a03d1u, 0x80000000u, 0x3f7c12fdu },
+		{ 0x3ecff164u, 0xbf69ef90u, 0x00000000u, 0x3eb00dfcu, 0x3e1c7e35u, 0x3f6d2f48u, 0xbf58bdf9u, 0xbec0a8e0u, 0x3ec0a8dfu, 0x42ce0000u, 0x40000000u, 0x40a00000u } },
+	{ "E_tcb_x30_under", true, { 0x43978000u, 0x3fffffffu, 0x40a00000u }, { 0x439c0000u, 0x40c00000u, 0x3f800000u }, { 0x3f800000u, 0x3f800000u, 0x3f7ffffeu, 0xbd7a2070u, 0x3e2412eeu, 0x80000000u, 0x3f7c355du },
+		{ 0x3ecff162u, 0xbf69ef8fu, 0xb2000000u, 0x3eb00dfau, 0x3e1c7e34u, 0x3f6d2f46u, 0xbf58bdf7u, 0xbec0a8e0u, 0x3ec0a8deu, 0x43978000u, 0x3fffffffu, 0x40a00000u } },
+	{ "E_tcb_y30_under", true, { 0x43c98000u, 0x40000000u, 0x40a00002u }, { 0x43ce0000u, 0x40c00000u, 0x3f800000u }, { 0x3f800000u, 0x3f800001u, 0x3f800000u, 0xbda953e1u, 0x80000000u, 0x80000000u, 0x3f7f1f9du },
+		{ 0x3ecff161u, 0xbf69ef8eu, 0x00000000u, 0x3eb00dfdu, 0x3e1c7e36u, 0x3f6d2f46u, 0xbf58bdf8u, 0xbec0a8ddu, 0x3ec0a8e0u, 0x43c98000u, 0x40000000u, 0x40a00002u } },
+	{ "E_tcb_z30_under", true, { 0x43fb8000u, 0x40000002u, 0x40a00000u }, { 0x44000000u, 0x40c00000u, 0x3f800000u }, { 0x3f800000u, 0x3f800000u, 0x3f7fffffu, 0x3dae49aau, 0x3e052bdau, 0x33000000u, 0x3f7ce3a4u },
+		{ 0x3ecff160u, 0xbf69ef90u, 0x32800000u, 0x3eb00dfcu, 0x3e1c7e34u, 0x3f6d2f45u, 0xbf58bdf9u, 0xbec0a8dcu, 0x3ec0a8dcu, 0x43fb8000u, 0x40000002u, 0x40a00000u } },
+};
+// clang-format on
+
 } // namespace
 
 // The inverse of a matrix is the program's to the bit: its determinant expands along the first column with the last two
@@ -1157,4 +1187,24 @@ TEST(CUTMaxMatrixArithmetic, AScaleAlongATurnedAxisSystemTurnsScalesAndTurnsBack
 		expectBits(c.Node, MAXMATH::applyPRS(matrix(c.Father), point(c.Pos), rot, scaleValue(c.Scale, c.Scale + 3)), c.Name);
 	}
 	EXPECT_EQ(2, open);
+}
+
+// A Look At under a turned father applies its scale, whose axis system is turned, by turning, scaling and turning back:
+// the camera's matrix is the program's to the bit
+TEST(CUTMaxMatrixArithmetic, ALookAtUnderATurnedFatherAppliesItsTurnedScale)
+{
+	int open = 0;
+	for (const STurnedLookAtCase &c : s_TurnedLookAtCases)
+	{
+		if (!c.Determined)
+		{
+			++open;
+			continue;
+		}
+		MAXMATH::Matrix3M m;
+		MAXSCENE::STransformGap::TKind why;
+		ASSERT_TRUE(MAXSCENE::lookAtMatrix(point(c.Eye), point(c.Target), 2, false, 0.0f, scaleValue(c.Scale, c.Scale + 3), m, why)) << c.Name;
+		expectBits(c.Node, m, c.Name);
+	}
+	EXPECT_EQ(1, open);
 }

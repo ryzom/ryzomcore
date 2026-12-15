@@ -289,12 +289,13 @@ void localPRS(PIPELINE::MAX::BUILTIN::INode *node, TKeyValue keyValue, SLocalPRS
 // probe P_lookat (rolled, scaled, under a turned and under a scaled father, straight up and down and near it, a tape
 // measure) and of a second probe's target cameras whose targets are under turned fathers: bit for bit on 21 of the first
 // probe's 24 nodes and on all six of the second's (fathers turned by TCB and by Euler XYZ rotations; the father's matrix of
-// an Euler XYZ controller the matrix of its angles, see eulerMatrix). Off are the nodes under a turned father (the eye in
-// place, the rows up to 2 float steps off; the program's X row of the first probe's has a Z of -1.49e-8, which a level
-// axis does not) and under a scaled father (the eye a float step off in z): how the program places and turns a Look At
-// under a turned or scaled father is not known (the one under the scaled father came out bit for bit while that father's
-// matrix was itself a float step off); and the node whose target, under the turned father, has a turned scale axis (the
-// target's place a float step off: see composeWithTurnedScaleAxis).
+// an Euler XYZ controller the matrix of its angles, see eulerMatrix). A Look At made under a turned father has a scale
+// whose axis system is turned and whose factors are a float step from one; that scale is applied as a Position/Rotation/
+// Scale controller applies it (MAXMATH::applyScale): bit for bit then on 5 of the second probe's 6 cameras under turned
+// fathers (off: E_tcb_general_under, in the arithmetic of the axis system's quaternion matrices, see
+// composeWithTurnedScaleAxis), whose eye is the father's matrix applied to the position (transformPoint) on all six. The
+// first probe's nodes under a turned and under a scaled father (rows up to 2 float steps off, the eye under the scaled
+// father a float step off in z) and the node whose target has a turned scale axis were not measured again since.
 // The other axis settings (axis 0 X, 1 Y, 2 Z; flip: the positive side of the axis toward the target) as the probe found
 // them, bit for bit: the axes are made as above from the look turned around for a flipped axis, and the rows of the node
 // are, with Xb, Yb, Zb those axes, (Zb, Yb, -Xb) for the X axis and (Xb, Zb, -Yb) for the Y axis. Not evaluated (false,
