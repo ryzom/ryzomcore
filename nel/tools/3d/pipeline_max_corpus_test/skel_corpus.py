@@ -22,7 +22,7 @@ git-lfs stubs, and runs three test tiers:
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
-import argparse, os, re, struct, subprocess, sys, collections, tempfile
+import argparse, os, re, shutil, struct, subprocess, sys, collections, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
@@ -276,6 +276,16 @@ def run_tests(bin_dir, files, do_t1, do_t2, do_t3, ref_biped, ref_nonbiped, outp
         sys.exit(SKIP_CODE)
     if do_t3 and output_dir:
         os.makedirs(output_dir, exist_ok=True)
+    # without an output folder the skeletons go to a folder of this run's own in the temporary folder, removed at the end
+    scratch = tempfile.mkdtemp(prefix="skel_corpus_") if do_t3 and not output_dir else None
+    try:
+        return _run_tests(corpus_test, export_skel, files, do_t1, do_t2, do_t3, ref_biped, ref_nonbiped,
+                          output_dir or scratch, jobs, numbered=not output_dir)
+    finally:
+        if scratch:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+def _run_tests(corpus_test, export_skel, files, do_t1, do_t2, do_t3, ref_biped, ref_nonbiped, output_dir, jobs, numbered):
 
     buckets = collections.defaultdict(lambda: {"total": 0, "t1_pass": 0, "t1_fail": [],
                                                 "t2_pass": 0, "t2_fail": [],
@@ -297,8 +307,8 @@ def run_tests(bin_dir, files, do_t1, do_t2, do_t3, ref_biped, ref_nonbiped, outp
             pr["t12_out"] = r.stdout.strip(); pr["t12_err"] = r.stderr.strip()
         if do_t3:
             base = os.path.splitext(name)[0]
-            out_skel = (os.path.join(output_dir, base + ".skel") if output_dir
-                        else os.path.join(tempfile.gettempdir(), "skel_test_%d.skel" % idx))
+            # (numbered in the folder of the run: two files of one name in two folders run side by side)
+            out_skel = os.path.join(output_dir, base + ("_%d.skel" % idx if numbered else ".skel"))
             r = subprocess.run([export_skel, full, out_skel], capture_output=True, text=True, timeout=120)
             pr["t3_rc"] = r.returncode; pr["t3_err"] = r.stderr.strip(); pr["out_skel"] = out_skel
         return pr
