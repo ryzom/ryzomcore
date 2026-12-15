@@ -276,16 +276,17 @@ bool extractObjectMesh(INode &node, CSceneClass *rawObj, std::vector<NLMISC::CVe
 	int guard = 16;
 	while (obj && guard-- > 0)
 	{
-		// XRefObject anywhere in the walk resolves to the referenced scene's own base object
-		// (nested XRefs handled by resolveXRefObject's recursion) — the EvalWorldState semantics
-		// the reference exporter gets from Max. --ligo mode's collision nodes routinely land on
+		// An XRef object anywhere in the walk goes on into the object of its source node, whose
+		// modifiers are collected as those of the node (a nested XRef is the next step of the walk):
+		// the object the export plugin evaluates. --ligo mode's collision nodes routinely land on
 		// XRef sources; without this, ~6 of the 1201 brick files produced no output at all
 		// (design-doc §10v). Shared with pipeline_max_export_ig via xref_resolve.h.
 		if (isXRefObject(obj))
 		{
-			CSceneClass *resolved = resolveXRefObject(obj, 0);
-			if (!resolved) { err = "unresolvable XRefObject"; return false; }
-			obj = resolved;
+			XREFRESOLVE::SSource source;
+			if (!XREFRESOLVE::findSource(obj, source, err))
+				return false;
+			obj = source.Object;
 			continue;
 		}
 		CDerivedObject *derived = dynamic_cast<CDerivedObject *>(obj);
@@ -510,7 +511,8 @@ bool isGeometryNode(CSceneClass *rawObj)
 	{
 		if (isXRefObject(obj))
 		{
-			CSceneClass *resolved = resolveXRefObject(obj, 0);
+			// the object of the source node, with its modifiers
+			CSceneClass *resolved = resolveXRefObject(obj);
 			if (!resolved)
 				return true;
 			obj = resolved;
@@ -718,11 +720,9 @@ int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm,
     std::vector<std::pair<std::string, std::vector<uint8> > > &filesOut, uint &notRead)
 {
 	// XRef resolution: shared with pipeline_max_export_ig. --ligo mode's collision nodes are
-	// routinely XRefs into other .max files (§10v open); the registry drives every scene we
-	// pull in as an XRef source — the shared one the caller's scene was parsed with. Deduce
-	// the DB root from the input path when --db was not passed — same convention as
-	// pipeline_max_export_ig.
-	XREFRESOLVE::configure(PMAXLOAD::sceneRegistry());
+	// routinely XRefs into other .max files (§10v open), loaded through the shared cache of
+	// PMAXLOAD. Deduce the DB root from the input path when --db was not passed — same
+	// convention as pipeline_max_export_ig.
 	if (DBPATH::defaultRoot().empty())
 	{
 		// Strip "/stuff/..." or "/landscape/..." tail to find the DB root the input lives under.

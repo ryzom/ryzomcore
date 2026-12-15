@@ -83,6 +83,7 @@
 
 #include "scene_lib.h"
 #include "../pipeline_max_export_common/db_path.h"
+#include "../pipeline_max_export_common/xref_resolve.h"
 #include "mesh_eval.h"
 #include "material_build.h"
 #include "mesh_build.h"
@@ -235,6 +236,27 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 	{
 		INode &node = *allNodes[i];
 		std::string name = nodeName(node);
+
+		// The XRef objects of the node (XREFRESOLVE): one whose source is not found is an error of the run, as the file
+		// holds no copy of the object the export plugin reads from that source (the node gives no shape, no light and
+		// no occluder here); a source found by the rule the reference shows for a name several nodes have is said
+		{
+			std::string xrefError;
+			std::vector<std::string> xrefWarnings;
+			const bool xrefRead = XREFRESOLVE::checkXRefsOf(node, xrefError, xrefWarnings);
+			if (!lmOnly)
+			{
+				for (size_t w = 0; w < xrefWarnings.size(); ++w)
+					fprintf(stderr, "WARNING: %s\n", xrefWarnings[w].c_str());
+				if (!xrefRead)
+				{
+					fprintf(stderr, "ERROR: %s; nothing of the node is exported\n", xrefError.c_str());
+					ret = 1;
+				}
+			}
+			if (!xrefRead)
+				continue;
+		}
 
 		// Geometry or shape, through the shared standalone-node selection gate (scene_lib: Bip
 		// parts, special classes, accelerators, DONOTEXPORT/COLLISION flags), not a LOD slave

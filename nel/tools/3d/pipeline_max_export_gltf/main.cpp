@@ -63,6 +63,7 @@
 
 #include "../pipeline_max_export_shape/scene_lib.h"
 #include "../pipeline_max_export_common/db_path.h"
+#include "../pipeline_max_export_common/xref_resolve.h"
 #include "../pipeline_max_export_shape/mesh_eval.h"
 #include "../pipeline_max_export_shape/material_build.h"
 #include "../pipeline_max_export_shape/mesh_build.h"
@@ -730,6 +731,22 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 					                "each is carried as '_'\n",
 					    name.c_str(), undefined, NLSCENEPROPS::nodePropDesc((NLSCENEPROPS::TNodeProp)p).Key);
 			}
+		}
+
+		// The XRef objects of the node (XREFRESOLVE): one whose source is not found leaves the node's object unknown, as the
+		// file holds no copy of the object the export plugin reads from that source: the node is carried without it and
+		// the conversion fails once the file is written. A source found by the rule the reference shows for a name several
+		// nodes have is said.
+		{
+			std::string xrefError;
+			std::vector<std::string> xrefWarnings;
+			if (!XREFRESOLVE::checkXRefsOf(node, xrefError, xrefWarnings))
+			{
+				fprintf(stderr, "ERROR: %s: %s; the node is carried without its object\n", maxPath.c_str(), xrefError.c_str());
+				unbuiltShapes = true;
+			}
+			for (size_t w = 0; w < xrefWarnings.size(); ++w)
+				fprintf(stderr, "WARNING: %s: %s\n", maxPath.c_str(), xrefWarnings[w].c_str());
 		}
 
 		// IG membership tag (artist-visible; the byte-exact ig data rides the asset-level

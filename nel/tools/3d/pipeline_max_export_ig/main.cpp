@@ -867,10 +867,10 @@ static bool nodeWorldMesh(INode &node, SNodeTMCache &tmCache, SMeshData &out)
 		int guard = 16;
 		while (obj && guard-- > 0)
 		{
-			NLMISC::CClassId cid = obj->classDesc()->classId();
-			if (cid.a() == 0x92aab38c)
+			if (XREFRESOLVE::isXRefObject(obj))
 			{
-				CSceneClass *resolved = XREFRESOLVE::resolveXRefObject(obj, 0);
+				// the object of the source node: the walk goes on through its modifiers (XREFRESOLVE)
+				CSceneClass *resolved = XREFRESOLVE::resolveXRefObject(obj);
 				if (!resolved) break;
 				obj = resolved;
 				continue;
@@ -1022,7 +1022,14 @@ static bool nodeWorldMesh(INode &node, SNodeTMCache &tmCache, SMeshData &out)
 struct SIgBuildStats
 {
 	uint UnimplementedAccel;
-	SIgBuildStats() : UnimplementedAccel(0) { }
+	/// The last group asked of exportIgForName is not built: a node of it shows an XRef object whose source is not
+	/// found (an error line says which)
+	bool NotBuilt;
+	SIgBuildStats()
+	    : UnimplementedAccel(0)
+	    , NotBuilt(false)
+	{
+	}
 };
 
 static NL3D::CInstanceGroup *buildInstanceGroup(const std::vector<INode *> &vectNode, SNodeTMCache &tmCache, SIgBuildStats &stats)
@@ -1454,6 +1461,33 @@ static NL3D::CInstanceGroup *exportIgForName(CSceneClassContainer *ssc, SNodeTMC
 	std::map<INode *, int> treeOrder;
 	buildTreeOrder(ssc, tmCache.SceneRoot, treeOrder);
 
+	// A node of the group whose XRef object's source is not found: the file holds no copy of the object the export
+	// plugin reads from that source, so whether and how the node is in the group is not known; the group is not built.
+	// A source found by the rule the reference shows for a name several nodes have is said.
+	stats.NotBuilt = false;
+	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
+	{
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
+		if (!node)
+			continue;
+		std::string ig = getScriptAppDataStr(node, NEL3D_APPDATA_IGNAME, "");
+		if (lowercaseCompare)
+			ig = NLMISC::toLowerAscii(ig);
+		if (ig != want)
+			continue;
+		std::string error;
+		std::vector<std::string> warnings;
+		if (!XREFRESOLVE::checkXRefsOf(*node, error, warnings))
+		{
+			std::cerr << "ERROR: instance group '" << igNameMatch << "' is not built: " << error << "\n";
+			stats.NotBuilt = true;
+		}
+		for (size_t w = 0; w < warnings.size(); ++w)
+			std::cerr << "WARNING: instance group '" << igNameMatch << "': " << warnings[w] << "\n";
+	}
+	if (stats.NotBuilt)
+		return nullptr;
+
 	std::vector<INode *> vectNode;
 	std::set<INode *> picked;
 
@@ -1487,8 +1521,8 @@ static NL3D::CInstanceGroup *exportIgForName(CSceneClassContainer *ssc, SNodeTMC
 			// Single-step XRef source resolution. The maxscript's `GetSourceObject false` never
 			// unwraps a nested XRef — it returns the direct target object as stored on the XRef,
 			// which may itself be an XRefObject if the source .max chains a reference: the OBJECT
-			// REFERENCE of the source node, not its fully-unwrapped base (XREFRESOLVE::sourceObject).
-			CSceneClass *source = XREFRESOLVE::sourceObject(directObj);
+			// REFERENCE of the source node, not its fully-unwrapped base (XREFRESOLVE::resolveXRefObject).
+			CSceneClass *source = XREFRESOLVE::resolveXRefObject(directObj);
 			if (!source) continue; // unresolvable → maxscript's `sourceObject == undefined` fall-through
 			// Nested-XRef check: maxscript raises "FAIL XREF STILL XREF" and skips.
 			if (source->classDesc()->classId().a() == 0x92aab38c) continue;
@@ -1665,6 +1699,8 @@ static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const 
 				continue;
 			}
 			NL3D::CInstanceGroup *ig = exportIgForName(ssc, tmCache, igNames[i], /*lowercaseCompare*/ true, -1, cellSize, stats, /*includeXRefFirst*/ true);
+			if (stats.NotBuilt)
+				ret = 1;
 			if (!ig) continue;
 			if (!sink.take(igNames[i], *ig))
 				ret = 1;
@@ -1684,6 +1720,8 @@ static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const 
 		{
 			std::string zoneBaseName = tokens[1] + "-" + tokens[2] + "-" + tokens[3] + "-" + NLMISC::toString(zone);
 			NL3D::CInstanceGroup *ig = exportIgForName(ssc, tmCache, zoneBaseName, /*lowercaseCompare*/ true, zone, cellSize, stats, /*includeXRefFirst*/ true);
+			if (stats.NotBuilt)
+				ret = 1;
 			if (!ig) continue;
 			if (!sink.take(NLMISC::toLowerAscii(zoneBaseName), *ig))
 				ret = 1;
@@ -2180,9 +2218,6 @@ struct CLigoIgBytes : public ILigoIgSink
 int pmbExportIgsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, bool ligoMode, float cellSize,
     std::vector<std::pair<std::string, std::vector<uint8> > > &igsOut)
 {
-	// The XRef objects are resolved against the shared registry the caller's scene was parsed with.
-	XREFRESOLVE::configure(PMAXLOAD::sceneRegistry());
-
 	CSceneClassContainer *ssc = lm.Scene->container();
 	SNodeTMCache tmCache;
 	tmCache.SceneRoot = ssc->scene()->rootNode();
@@ -2214,6 +2249,8 @@ int pmbExportIgsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, 
 		                                            /*lowercaseCompare*/ false, /*transitionZone*/ -1,
 		                                            /*cellSize*/ 160.0f, stats,
 		                                            /*includeXRefFirst*/ false);
+		if (stats.NotBuilt)
+			ret = 1;
 		if (!ig) continue;
 		if (!igToBytes(igNames[igIdx], *ig, igsOut))
 			ret = 1;
@@ -2335,7 +2372,6 @@ int main(int argc, char **argv)
 	EPOLY::CEPoly::registerClasses(&reg);
 	BIPED::CBiped::registerClasses(&reg);
 	NELPATCH::CNelPatch::registerClasses(&reg);
-	XREFRESOLVE::configure(&reg);
 
 	// Deduce the database root for XRef resolution when not passed: the ancestor directory of
 	// the input that holds the database tree (contains "stuff").
@@ -2427,6 +2463,8 @@ int main(int argc, char **argv)
 		NL3D::CInstanceGroup *ig = exportIgForName(ssc, tmCache, igName, /*lowercaseCompare*/ false,
 		                                            /*transitionZone*/ -1, /*cellSize*/ 160.0f, stats,
 		                                            /*includeXRefFirst*/ false);
+		if (stats.NotBuilt)
+			ret = 1;
 		if (!ig) continue;
 
 		std::string outPath = NLMISC::CPath::standardizePath(outDir, true) + igName + ".ig";

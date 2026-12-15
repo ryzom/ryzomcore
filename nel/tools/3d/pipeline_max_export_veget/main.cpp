@@ -62,6 +62,7 @@
 #include "../pipeline_max_export_shape/material_build.h"
 #include "../pipeline_max_export_shape/mesh_build.h"
 #include "../pipeline_max_export_common/db_path.h"
+#include "../pipeline_max_export_common/xref_resolve.h"
 #include "../pipeline_max_export_common/max_scene.h"
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/node_props.h"
@@ -249,8 +250,24 @@ int pmbExportVegetsForGltf(PMAXLOAD::SLoadedMax &lm, bool exportLighting,
 	for (uint i = 0; i < allNodes.size(); ++i)
 	{
 		INode &node = *allNodes[i];
+		// A node flagged as a vegetable whose XRef object's source is not found (XREFRESOLVE): the file holds no copy of
+		// the object the export plugin reads from that source, so its vegetable is not built
+		std::string xrefError;
+		std::vector<std::string> xrefWarnings;
+		if (!XREFRESOLVE::checkXRefsOf(node, xrefError, xrefWarnings))
+		{
+			CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
+			if (n && NODEPROPS::nodePropBool(n, NLSCENEPROPS::Vegetable) && !NODEPROPS::nodePropBool(n, NLSCENEPROPS::DontExport))
+			{
+				fprintf(stderr, "ERROR: %s; its vegetable is not built\n", xrefError.c_str());
+				++skipped;
+			}
+			continue;
+		}
 		if (!isToBeExported(node))
 			continue;
+		for (size_t w = 0; w < xrefWarnings.size(); ++w)
+			fprintf(stderr, "WARNING: %s\n", xrefWarnings[w].c_str());
 
 		std::string name = nodeName(node);
 

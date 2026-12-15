@@ -289,10 +289,16 @@ CSceneClass *objectRefOf(INode &node);
 // Unwrap derived-object wrappers and XRefs down to the base object. When mods is non-NULL,
 // collects the modifier scene objects (outermost wrapper first, reference order within each
 // wrapper) and their per-node mod-app 0x2500 containers (parallel array, NULL when absent).
+// An XRef object goes on into the object of its source node (XREFRESOLVE::findSource), whose
+// modifiers follow those of the node: the source's object evaluated through its own stack, then
+// the modifiers of the node on top. modNodes (parallel array) gets the node whose stack holds
+// each modifier: the node itself, or the source node of the XRef object the walk went through
+// (NULL from the overload without a node, until an XRef object). An XRef object whose source is
+// not found is returned as it is (XREFRESOLVE::unresolvedXRefOf says why).
 CSceneClass *baseObjectOf(CSceneClass *obj, std::vector<CSceneClass *> *mods = nullptr,
-                          std::vector<CStorageContainer *> *modApps = nullptr);
+    std::vector<CStorageContainer *> *modApps = nullptr, std::vector<INode *> *modNodes = nullptr);
 CSceneClass *baseObjectOf(INode &node, std::vector<CSceneClass *> *mods = nullptr,
-                          std::vector<CStorageContainer *> *modApps = nullptr);
+    std::vector<CStorageContainer *> *modApps = nullptr, std::vector<INode *> *modNodes = nullptr);
 
 // The XRef object of the node's object chain (reference 1, through derived-object wrappers): the file its record names
 // and the name of the node of that file whose object it shows, as written. False when the chain has no XRef object or

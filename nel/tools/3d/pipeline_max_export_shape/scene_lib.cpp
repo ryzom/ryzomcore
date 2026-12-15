@@ -65,6 +65,7 @@
 #include "../pipeline_max/builtin/control_on_off.h"
 
 #include "../pipeline_max_export_common/db_path.h"
+#include "../pipeline_max_export_common/xref_resolve.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -346,89 +347,10 @@ CSceneClass *objectRefOf(INode &node)
 	return dynamic_cast<CSceneClass *>(node.getReference(1));
 }
 
-// XRef resolution: 0x0170 record = source file (0x0100, UTF-16) + source node name (0x0110).
-static bool xrefChildString(CStorageContainer *cont, uint16 id, std::string &out)
-{
-	for (CStorageContainer::TStorageObjectConstIt it = cont->chunks().begin(); it != cont->chunks().end(); ++it)
-	{
-		if (it->first != id) continue;
-		CStorageRaw *raw = dynamic_cast<CStorageRaw *>(it->second);
-		if (!raw) return false;
-		ucstring us;
-		us.resize(raw->Value.size() / 2);
-		if (!us.empty()) memcpy(&us[0], nlVectorData(raw->Value), us.size() * 2);
-		out = us.toUtf8();
-		return true;
-	}
-	return false;
-}
-
-static bool isXRefObject(CSceneClass *obj)
-{
-	return obj && obj->classDesc()->classId().a() == 0x92aab38c;
-}
-
-// The 0x0170 record of an XRef object: false with why when it has none or an incomplete one
-static bool xrefRecord(CSceneClass *xrefObj, std::string &file, std::string &objName, const char *&why)
-{
-	CStorageContainer *rec = nullptr;
-	const CStorageContainer::TStorageObjectContainer &orphans = xrefObj->orphanedChunks();
-	for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
-	{
-		if (it->first != 0x0170) continue;
-		rec = dynamic_cast<CStorageContainer *>(it->second);
-		break;
-	}
-	if (!rec)
-	{
-		why = "no 0x0170 record on XRefObject";
-		return false;
-	}
-	if (!xrefChildString(rec, 0x0100, file) || !xrefChildString(rec, 0x0110, objName))
-	{
-		why = "incomplete 0x0170 record";
-		return false;
-	}
-	return true;
-}
-
-static CSceneClass *resolveXRefObject(CSceneClass *xrefObj, int depth)
-{
-	if (depth > 8)
-	{
-		fprintf(stderr, "WARNING: xref: recursion depth exceeded\n");
-		return nullptr;
-	}
-	std::string file, objName;
-	const char *why = nullptr;
-	if (!xrefRecord(xrefObj, file, objName, why))
-	{
-		fprintf(stderr, "WARNING: xref: %s\n", why);
-		return nullptr;
-	}
-	std::string resolved;
-	if (!resolveDbPath(file, resolved))
-	{
-		fprintf(stderr, "WARNING: xref: cannot resolve '%s' under db root '%s'\n", file.c_str(), DBPATH::defaultRoot().c_str());
-		return nullptr;
-	}
-	SLoadedMax *lm = loadMaxFileCached(resolved);
-	if (!lm) return nullptr;
-	CSceneClassContainer *ssc = lm->Scene->container();
-	std::string wantLower = NLMISC::toLowerAscii(objName);
-	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
-	{
-		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
-		if (!node) continue;
-		if (NLMISC::toLowerAscii(ucstring(node->userName()).toUtf8()) != wantLower) continue;
-		return baseObjectOf(dynamic_cast<CSceneClass *>(node->getReference(1)), nullptr, nullptr);
-	}
-	fprintf(stderr, "WARNING: xref: node '%s' not found in %s\n", objName.c_str(), resolved.c_str());
-	return nullptr;
-}
-
-CSceneClass *baseObjectOf(CSceneClass *obj, std::vector<CSceneClass *> *mods,
-                          std::vector<CStorageContainer *> *modApps)
+// The object chain through the XRef objects (pipeline_max_export_common/xref_resolve.h): an XRef object goes on into the
+// object of its source node, whose modifiers follow those of the node.
+static CSceneClass *objectChainOf(CSceneClass *obj, INode *owner, std::vector<CSceneClass *> *mods,
+    std::vector<CStorageContainer *> *modApps, std::vector<INode *> *modNodes)
 {
 	// Deep OSM chains exist in the corpus (cococlaw LOD: 20+ nested OSM Derived wrappers
 	// before the Editable Mesh). Guard must clear that depth; a seen-set breaks pure cycles.
@@ -438,11 +360,15 @@ CSceneClass *baseObjectOf(CSceneClass *obj, std::vector<CSceneClass *> *mods,
 	{
 		if (!seen.insert(obj).second)
 			break; // cycle
-		if (isXRefObject(obj))
+		if (XREFRESOLVE::isXRefObject(obj))
 		{
-			CSceneClass *resolved = resolveXRefObject(obj, 0);
-			if (!resolved) return obj; // unresolvable: keep the wrapper
-			obj = resolved;
+			// the object of the source node, evaluated through its own stack: its modifiers and their node follow
+			XREFRESOLVE::SSource source;
+			std::string error;
+			if (!XREFRESOLVE::findSource(obj, source, error))
+				return obj; // not resolved: the XRef object (XREFRESOLVE::unresolvedXRefOf says why)
+			obj = source.Object;
+			owner = source.Node;
 			continue;
 		}
 		CDerivedObject *d = dynamic_cast<CDerivedObject *>(obj);
@@ -451,6 +377,7 @@ CSceneClass *baseObjectOf(CSceneClass *obj, std::vector<CSceneClass *> *mods,
 		{
 			if (mods) mods->push_back(d->modifier(i));
 			if (modApps) modApps->push_back(d->modApp(i));
+			if (modNodes) modNodes->push_back(owner);
 		}
 		// This walk only descends into GeomObject / Shape / nested-wrapper / XRef bases; a
 		// Helper or Camera base (the corpus "MO" wrapper class) stops it and returns the
@@ -460,17 +387,23 @@ CSceneClass *baseObjectOf(CSceneClass *obj, std::vector<CSceneClass *> *mods,
 		TSClassId scid = base->classDesc()->superClassId();
 		if (scid != SCLASS_GEOMOBJECT && scid != SCLASS_SHAPE
 		    && !dynamic_cast<CDerivedObject *>(base)
-		    && base->classDesc()->classId().a() != 0x92aab38c)
+		    && !XREFRESOLVE::isXRefObject(base))
 			break;
 		obj = base;
 	}
 	return obj;
 }
 
-CSceneClass *baseObjectOf(INode &node, std::vector<CSceneClass *> *mods,
-                          std::vector<CStorageContainer *> *modApps)
+CSceneClass *baseObjectOf(CSceneClass *obj, std::vector<CSceneClass *> *mods,
+    std::vector<CStorageContainer *> *modApps, std::vector<INode *> *modNodes)
 {
-	return baseObjectOf(objectRefOf(node), mods, modApps);
+	return objectChainOf(obj, nullptr, mods, modApps, modNodes);
+}
+
+CSceneClass *baseObjectOf(INode &node, std::vector<CSceneClass *> *mods,
+    std::vector<CStorageContainer *> *modApps, std::vector<INode *> *modNodes)
+{
+	return objectChainOf(objectRefOf(node), &node, mods, modApps, modNodes);
 }
 
 bool xrefSourceOf(INode &node, std::string &file, std::string &objectName)
@@ -479,10 +412,12 @@ bool xrefSourceOf(INode &node, std::string &file, std::string &objectName)
 	std::set<CSceneClass *> seen;
 	while (obj && seen.insert(obj).second)
 	{
-		if (isXRefObject(obj))
+		const CXRefObject *xref = dynamic_cast<const CXRefObject *>(obj);
+		if (xref)
 		{
-			const char *why = nullptr;
-			return xrefRecord(obj, file, objectName, why);
+			file = xref->fileName();
+			objectName = xref->objectName();
+			return xref->valid();
 		}
 		CDerivedObject *d = dynamic_cast<CDerivedObject *>(obj);
 		if (!d)

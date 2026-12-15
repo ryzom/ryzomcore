@@ -270,7 +270,8 @@ struct SSkippedNode
 {
 	std::string NodeName;
 	INode *Node;
-	/// The reason ("mesh-eval", "skinned-physique", "water", "no-shape-builder", ...).
+	/// The reason ("mesh-eval", "skinned-physique", "water", "no-shape-builder", "xref-source" for a node whose XRef
+	/// object's source is not found, whatever its object would be: XREFRESOLVE::unresolvedXRefOf says why, ...).
 	std::string Reason;
 	/// What the mesh evaluation could not evaluate (SBuildStats::EvalWarnings).
 	std::vector<std::string> EvalWarnings;

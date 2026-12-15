@@ -3,6 +3,7 @@
  * \brief See xref_resolve.h.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 4.7 (1M context)
+ * \author Claude Opus 5.5
  */
 
 /*
@@ -27,22 +28,17 @@
 #include "xref_resolve.h"
 
 #include "db_path.h"
+#include "max_load.h"
 
 #include "../pipeline_max/storage_object.h"
-#include "../pipeline_max/storage_ole.h"
-#include "../pipeline_max/storage_stream.h"
-#include "../pipeline_max/dll_directory.h"
-#include "../pipeline_max/class_directory_3.h"
 #include "../pipeline_max/scene.h"
-#include "../pipeline_max/builtin/node_impl.h"
-#include "../pipeline_max/builtin/reference_maker.h"
 #include "../pipeline_max/builtin/derived_object.h"
 
 #include <nel/misc/common.h>
 #include <nel/misc/ucstring.h>
 
-#include <cstdio>
-#include <map>
+#include <cstring>
+#include <set>
 #include <string>
 
 using namespace PIPELINE::MAX;
@@ -50,182 +46,158 @@ using namespace PIPELINE::MAX::BUILTIN;
 
 namespace XREFRESOLVE {
 
-// One loaded (cached) referenced .max: directories + parsed scene; failures cache as empty.
-struct SLoadedMax
-{
-	CDllDirectory *Dll;
-	CClassDirectory3 *Cd;
-	CScene *Scene;
-	SLoadedMax() : Dll(nullptr)
-	    , Cd(nullptr)
-	    , Scene(nullptr) { }
-};
+namespace {
 
-// Only pointers to the loaded scenes; the SLoadedMax entries themselves live in a static map so a
-// failure ("Scene = NULL") is cached too (repeated resolveXRefObject on the same broken path
-// doesn't re-attempt the load).
-static CSceneClassRegistry *g_registry = nullptr;
-static std::map<std::string, SLoadedMax> g_scenes;
-
-void configure(CSceneClassRegistry *registry)
+/// The handle of a node in its file (node chunk 0x0a32), false when it stores none
+bool nodeHandle(const CNodeImpl *node, uint32 &out)
 {
-	g_registry = registry;
-	// Whenever the registry changes (or is reset by a new tool invocation) the cached scenes are
-	// stale (they hold parsed CSceneClass instances registered against the old registry). Clear.
-	clearCache();
-}
-
-void clearCache()
-{
-	for (std::map<std::string, SLoadedMax>::iterator it = g_scenes.begin(); it != g_scenes.end(); ++it)
+	const CStorageContainer::TStorageObjectContainer &orphans = node->orphanedChunks();
+	for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
 	{
-		delete it->second.Scene;
-		delete it->second.Cd;
-		delete it->second.Dll;
-	}
-	g_scenes.clear();
-}
-
-static SLoadedMax *loadMaxFileCached(const std::string &path)
-{
-	std::map<std::string, SLoadedMax>::iterator it = g_scenes.find(path);
-	if (it != g_scenes.end()) return it->second.Scene ? &it->second : nullptr;
-	SLoadedMax &lm = g_scenes[path]; // inserted empty; failure is cached too
-	CStorageOleIn in;
-	if (!in.open(path)) { fprintf(stderr, "WARNING: xref: not an OLE compound file: %s\n", path.c_str()); return nullptr; }
-	CDllDirectory *dll = new CDllDirectory();
-	CClassDirectory3 *cd = new CClassDirectory3(dll);
-	CScene *scene = new CScene(g_registry, dll, cd);
-	bool ok = true;
-	{ std::vector<uint8> b; if (in.readStream("DllDirectory", b)) { CStorageStream st(b); dll->serial(st); dll->parse(VersionUnknown); } else ok = false; }
-	if (ok) { std::vector<uint8> b; if (in.readStream("ClassDirectory3", b)) { CStorageStream st(b); cd->serial(st); cd->parse(VersionUnknown); } else ok = false; }
-	if (ok) { std::vector<uint8> b; if (in.readStream("Scene", b)) { CStorageStream st(b); scene->serial(st); scene->parse(VersionUnknown); } else ok = false; }
-	if (!ok)
-	{
-		fprintf(stderr, "WARNING: xref: missing streams in %s\n", path.c_str());
-		delete scene; delete cd; delete dll;
-		return nullptr;
-	}
-	lm.Dll = dll;
-	lm.Cd = cd;
-	lm.Scene = scene;
-	return &lm;
-}
-
-static bool xrefChildString(CStorageContainer *cont, uint16 id, std::string &out)
-{
-	for (CStorageContainer::TStorageObjectConstIt it = cont->chunks().begin(); it != cont->chunks().end(); ++it)
-	{
-		if (it->first != id) continue;
-		CStorageRaw *raw = dynamic_cast<CStorageRaw *>(it->second);
-		if (!raw) return false;
-		ucstring us;
-		us.resize(raw->Value.size() / 2);
-		if (!us.empty()) memcpy(&us[0], nlVectorData(raw->Value), us.size() * 2);
-		out = us.toUtf8();
-		return true;
+		if (it->first != 0x0a32)
+			continue;
+		const CStorageRaw *raw = dynamic_cast<const CStorageRaw *>(it->second);
+		return raw && raw->getU32(out);
 	}
 	return false;
 }
 
-CSceneClass *resolveXRefObject(CSceneClass *xrefObj, int depth)
+std::string nodeName(const CNodeImpl *node)
 {
-	if (depth > 8)
+	return ucstring(node->userName()).toUtf8();
+}
+
+/// How the rule maps a stored path, for the error texts
+std::string ruleText()
+{
+	const std::string &root = DBPATH::defaultRoot();
+	return "the drive and the first folder 'graphics' (or 'database') of the stored path are dropped and the rest is looked up "
+	       "without case in the graphics folder"
+	    + (root.empty() ? std::string(" (none was given)") : " '" + root + "'") + ", a prefix given by --path-alias first";
+}
+
+} /* anonymous namespace */
+
+bool findSource(CSceneClass *xrefObj, SSource &out, std::string &error)
+{
+	out = SSource();
+	const CXRefObject *xref = dynamic_cast<const CXRefObject *>(xrefObj);
+	if (!xref)
 	{
-		fprintf(stderr, "WARNING: xref: recursion depth exceeded\n");
-		return nullptr;
+		error = isXRefObject(xrefObj) ? "the XRef object is of a class the library does not read" : "the object is no XRef object";
+		return false;
 	}
-	if (!g_registry)
+	if (!xref->valid())
 	{
-		fprintf(stderr, "WARNING: xref: not configured (call XREFRESOLVE::configure at startup)\n");
-		return nullptr;
+		error = "the XRef object is not read: " + xref->layoutError();
+		return false;
 	}
-	CStorageContainer *rec = nullptr;
-	const CStorageContainer::TStorageObjectContainer &orphans = xrefObj->orphanedChunks();
-	for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
+	out.StoredFile = xref->fileName();
+	out.ObjectName = xref->objectName();
+	out.Handle = xref->sourceHandle();
+	const std::string names = "the XRef object shows the node '" + out.ObjectName + "' of '" + out.StoredFile + "'";
+	if (!DBPATH::resolve(out.StoredFile, out.Path))
 	{
-		if (it->first != 0x0170) continue;
-		rec = dynamic_cast<CStorageContainer *>(it->second);
-		break;
+		error = names + ", and that file is not found: " + ruleText()
+		    + ". Give the graphics folder the scene was made against, or make the XRef point at a file of it in the modelling program";
+		return false;
 	}
-	if (!rec) { fprintf(stderr, "WARNING: xref: no 0x0170 record on XRefObject\n"); return nullptr; }
-	std::string file, objName;
-	if (!xrefChildString(rec, 0x0100, file) || !xrefChildString(rec, 0x0110, objName))
+	PMAXLOAD::SLoadedMax *lm = PMAXLOAD::loadMaxFileCached(out.Path);
+	if (!lm || !lm->Scene)
 	{
-		fprintf(stderr, "WARNING: xref: incomplete 0x0170 record\n");
-		return nullptr;
+		error = names + ", found as '" + out.Path + "', which does not load as a scene";
+		return false;
 	}
-	std::string resolved;
-	if (!DBPATH::resolve(file, resolved))
-	{
-		fprintf(stderr, "WARNING: xref: cannot resolve '%s' under db root '%s'\n",
-		        file.c_str(), DBPATH::defaultRoot().c_str());
-		return nullptr;
-	}
-	SLoadedMax *lm = loadMaxFileCached(resolved);
-	if (!lm) return nullptr;
+	const std::string wantLower = NLMISC::toLowerAscii(out.ObjectName);
+	std::vector<CNodeImpl *> named;
+	CNodeImpl *byHandle = NULL;
 	CSceneClassContainer *ssc = lm->Scene->container();
-	std::string wantLower = NLMISC::toLowerAscii(objName);
 	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
 	{
 		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
-		if (!node) continue;
-		if (NLMISC::toLowerAscii(ucstring(node->userName()).toUtf8()) != wantLower) continue;
-		return baseObjectOfObj(dynamic_cast<CSceneClass *>(node->getReference(1)), depth + 1);
+		if (!node)
+			continue;
+		if (NLMISC::toLowerAscii(nodeName(node)) == wantLower)
+			named.push_back(node);
+		uint32 handle;
+		if (out.Handle && !byHandle && nodeHandle(node, handle) && handle == out.Handle)
+			byHandle = node;
 	}
-	fprintf(stderr, "WARNING: xref: node '%s' not found in %s\n", objName.c_str(), resolved.c_str());
-	return nullptr;
+	if (named.empty())
+	{
+		error = names + ", found as '" + out.Path + "', which has no node of that name (names compared without case)";
+		return false;
+	}
+	if (named.size() > 1)
+	{
+		for (size_t i = 0; i < named.size() && !out.Node; ++i)
+			if (named[i] == byHandle)
+				out.Node = byHandle;
+		if (!out.Node && out.Handle)
+		{
+			error = names + ", found as '" + out.Path + "', which has " + NLMISC::toString((uint)named.size())
+			    + " nodes of that name (names compared without case), and the handle " + NLMISC::toString(out.Handle)
+			    + " the record holds is that of none of them: which one the modelling program shows is not known. Make the XRef again "
+			      "in the modelling program";
+			return false;
+		}
+		if (!out.Node)
+		{
+			// the rule the reference shows (xref_resolve.h): the first of them in the file's storage order
+			out.Node = named[0];
+			out.Warning = names + ", found as '" + out.Path + "', which has " + NLMISC::toString((uint)named.size())
+			    + " nodes of that name (names compared without case) and the record holds no handle: the first of them in the "
+			      "file is taken, as the export plugin takes it. Rename the nodes of that file apart";
+		}
+	}
+	else
+	{
+		out.Node = named[0];
+		if (out.Handle && byHandle != out.Node)
+		{
+			error = names + ", found as '" + out.Path + "', and holds the handle " + NLMISC::toString(out.Handle) + ", which is "
+			    + (byHandle ? "that of the node '" + nodeName(byHandle) + "'" : std::string("the handle of no node")) + " of that file: "
+			    + "which of the two the modelling program shows is not known. Make the XRef again in the modelling program";
+			out.Node = NULL;
+			return false;
+		}
+	}
+	out.Object = dynamic_cast<CSceneClass *>(out.Node->getReference(1));
+	if (!out.Object)
+	{
+		error = names + ", found as '" + out.Path + "', and that node has no object";
+		out.Node = NULL;
+		return false;
+	}
+	return true;
 }
 
-CSceneClass *sourceObject(CSceneClass *xrefObj)
+CSceneClass *resolveXRefObject(CSceneClass *xrefObj)
 {
-	if (!g_registry)
-	{
-		fprintf(stderr, "WARNING: xref: not configured (call XREFRESOLVE::configure at startup)\n");
-		return nullptr;
-	}
-	// (the record and the file as resolveXRefObject reads them; a record, a path or a node not found is no warning)
-	CStorageContainer *rec = nullptr;
-	const CStorageContainer::TStorageObjectContainer &orphans = xrefObj->orphanedChunks();
-	for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
-	{
-		if (it->first != 0x0170) continue;
-		rec = dynamic_cast<CStorageContainer *>(it->second);
-		break;
-	}
-	std::string file, objName, resolved;
-	SLoadedMax *lm = nullptr;
-	if (rec && xrefChildString(rec, 0x0100, file) && xrefChildString(rec, 0x0110, objName) && DBPATH::resolve(file, resolved))
-		lm = loadMaxFileCached(resolved);
-	if (!lm) return nullptr;
-	CSceneClassContainer *ssc = lm->Scene->container();
-	std::string wantLower = NLMISC::toLowerAscii(objName);
-	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
-	{
-		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
-		if (!node) continue;
-		if (NLMISC::toLowerAscii(ucstring(node->userName()).toUtf8()) != wantLower) continue;
-		return dynamic_cast<CSceneClass *>(node->getReference(1));
-	}
-	return nullptr;
+	SSource source;
+	std::string error;
+	return findSource(xrefObj, source, error) ? source.Object : NULL;
 }
 
-CSceneClass *baseObjectOfObj(CSceneClass *obj, int depth)
+CSceneClass *baseObjectOfObj(CSceneClass *obj)
 {
-	int guard = 16;
-	while (obj && guard-- > 0)
+	std::set<CSceneClass *> seen;
+	while (obj && seen.insert(obj).second)
 	{
 		if (isXRefObject(obj))
 		{
-			CSceneClass *resolved = resolveXRefObject(obj, depth);
-			if (!resolved) return obj; // unresolvable: keep the wrapper for the caller to classify
-			obj = resolved;
+			CSceneClass *source = resolveXRefObject(obj);
+			if (!source)
+				return obj; // not resolved: the XRef object, for the caller to tell apart (unresolvedXRefOf says why)
+			obj = source;
 			continue;
 		}
 		CDerivedObject *derived = dynamic_cast<CDerivedObject *>(obj);
-		if (!derived) break;
+		if (!derived)
+			break;
 		CSceneClass *base = derived->baseObject();
-		if (!base) break;
+		if (!base)
+			break;
 		obj = base;
 	}
 	return obj;
@@ -233,7 +205,60 @@ CSceneClass *baseObjectOfObj(CSceneClass *obj, int depth)
 
 CSceneClass *baseObjectOf(INode &node)
 {
-	return baseObjectOfObj(dynamic_cast<CSceneClass *>(node.getReference(1)), 0);
+	return baseObjectOfObj(dynamic_cast<CSceneClass *>(node.getReference(1)));
+}
+
+bool xrefSourcesOf(INode &node, std::vector<SSource> &sources, std::string &error)
+{
+	sources.clear();
+	CSceneClass *obj = dynamic_cast<CSceneClass *>(node.getReference(1));
+	std::set<CSceneClass *> seen;
+	while (obj)
+	{
+		if (!seen.insert(obj).second)
+		{
+			error = "node '" + ucstring(node.userName()).toUtf8() + "': its object comes back to itself through the XRef objects";
+			for (size_t i = 0; i < sources.size(); ++i)
+				error += std::string(i ? "," : "") + " '" + sources[i].StoredFile + "' (node '" + sources[i].ObjectName + "')";
+			error += ": the modelling program cannot show it either. Make the XRef point at another node";
+			return false;
+		}
+		if (isXRefObject(obj))
+		{
+			SSource source;
+			std::string why;
+			if (!findSource(obj, source, why))
+			{
+				error = "node '" + ucstring(node.userName()).toUtf8() + "': " + why;
+				return false;
+			}
+			sources.push_back(source);
+			obj = source.Object;
+			continue;
+		}
+		CDerivedObject *derived = dynamic_cast<CDerivedObject *>(obj);
+		if (!derived)
+			break;
+		obj = derived->baseObject();
+	}
+	return true;
+}
+
+bool unresolvedXRefOf(INode &node, std::string &error)
+{
+	std::vector<SSource> sources;
+	return !xrefSourcesOf(node, sources, error);
+}
+
+bool checkXRefsOf(INode &node, std::string &error, std::vector<std::string> &warnings)
+{
+	std::vector<SSource> sources;
+	if (!xrefSourcesOf(node, sources, error))
+		return false;
+	for (size_t i = 0; i < sources.size(); ++i)
+		if (!sources[i].Warning.empty())
+			warnings.push_back("node '" + ucstring(node.userName()).toUtf8() + "': " + sources[i].Warning);
+	return true;
 }
 
 } /* namespace XREFRESOLVE */

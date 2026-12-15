@@ -134,11 +134,9 @@ void prepareSharedState(const std::string &graphics)
 	}
 	else
 	{
+		// (the files the XRef objects show are in that cache too: one that changed is read anew)
 		MAXSHAPE::dropChangedSceneCaches();
 	}
-	// the XRef objects the reading of the instances resolves (XREFRESOLVE, as the instance group export does) are read
-	// anew with each load: a referenced file may have changed
-	XREFRESOLVE::configure(PMAXLOAD::sceneRegistry());
 }
 
 bool vertexBufferHasColors(const NL3D::CVertexBuffer &vb)

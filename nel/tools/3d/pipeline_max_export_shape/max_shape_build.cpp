@@ -1082,6 +1082,18 @@ void buildSceneShapes(PMAXLOAD::SLoadedMax &scene, const SSceneBuildOptions &opt
 		INode &node = *nodes.AllNodes[i];
 		if (!only.empty() && !only.count(&node))
 			continue;
+		// a node whose XRef object's source is not found: its object is not known (XREFRESOLVE::unresolvedXRefOf says
+		// why), and the shape exporter fails on it
+		std::string xrefError;
+		if (XREFRESOLVE::unresolvedXRefOf(node, xrefError))
+		{
+			SSkippedNode skipped;
+			skipped.NodeName = nodeName(node);
+			skipped.Node = &node;
+			skipped.Reason = "xref-source";
+			out.Skipped.push_back(skipped);
+			continue;
+		}
 		CSceneClass *base = baseObjectOf(node, nullptr, nullptr);
 		if (!isGeometryOrShape(base))
 			continue;
@@ -1446,7 +1458,6 @@ void setDatabaseRoot(const std::string &graphicsRoot)
 void resetSceneCaches()
 {
 	PMAXLOAD::clearCache();
-	XREFRESOLVE::clearCache();
 	IFACEBUILD::clearInterfaceCache();
 	PMAX_RIG::clearRigState();
 }

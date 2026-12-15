@@ -68,6 +68,7 @@
 #include "../pipeline_max_export_common/spline_mesh.h"
 #include "../pipeline_max_export_common/spline_shape.h"
 #include "../pipeline_max_export_common/uvw_map_mod.h"
+#include "../pipeline_max_export_common/xref_resolve.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -2947,8 +2948,19 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 	std::string name = nodeName(node);
 	std::vector<CSceneClass *> mods;
 	std::vector<CStorageContainer *> modApps;
-	CSceneClass *base = baseObjectOf(node, &mods, &modApps);
+	// the node whose stack holds each modifier: the node, or the source node of an XRef object
+	std::vector<INode *> modNodes;
+	CSceneClass *base = baseObjectOf(node, &mods, &modApps, &modNodes);
 	if (!base) return false;
+	if (XREFRESOLVE::isXRefObject(base))
+	{
+		// an XRef object whose source is not found: the file holds no copy of the object
+		std::string error;
+		XREFRESOLVE::unresolvedXRefOf(node, error);
+		fprintf(stderr, "WARNING: mesh '%s' is not read: %s\n", name.c_str(), error.c_str());
+		if (warnings) warnings->push_back("xref-source");
+		return false;
+	}
 
 	NLMISC::CClassId cid = base->classDesc()->classId();
 	if (cid == CLASSID_EDITABLE_MESH)
@@ -3002,6 +3014,7 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 	{
 		CSceneClass *mod = mods[i - 1];
 		CStorageContainer *app = (i - 1) < modApps.size() ? modApps[i - 1] : nullptr;
+		INode &modNode = modNodes[i - 1] ? *modNodes[i - 1] : node;
 		NLMISC::CClassId mcid = mod->classDesc()->classId();
 		if (modifierSwitchedOff(mod, name))
 		{
@@ -3082,6 +3095,15 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 				        name.c_str());
 				if (warnings) warnings->push_back("modifier:ffdbinding");
 			}
+			else if (&modNode != &node)
+			{
+				// the binding of the source node of an XRef object (no file of the graphics folder has one): where the
+				// modelling program places the space warp of the other file for this node is not known
+				fprintf(stderr, "WARNING: mesh '%s' FFD Binding of '%s', the source node of its XRef object, not supported; "
+				                "evaluated without it\n",
+				    name.c_str(), nodeName(modNode).c_str());
+				if (warnings) warnings->push_back("modifier:ffdbinding");
+			}
 			else
 			{
 				applyFFDBinding(mod, node, out, name, warnings);
@@ -3121,7 +3143,7 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 		}
 		else if (mcid == NLMISC::CClassId(0x02df2e3a, 0x72ba4e1f) && mod->classDesc()->superClassId() == 0x810)
 		{
-			applyUnwrapUvw(mod, node, out, name, warnings);
+			applyUnwrapUvw(mod, modNode, out, name, warnings);
 		}
 		else if (mcid == NLMISC::CClassId(0xef92aa7c, 0x511bbe75) && mod->classDesc()->superClassId() == 0x810)
 		{
