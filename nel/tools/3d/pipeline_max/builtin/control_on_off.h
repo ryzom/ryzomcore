@@ -121,6 +121,9 @@ public:
 	/// Replace the keys with these times and flags (as toggleTimes and keyFlags returned them), to
 	/// put back keys read from the same file.
 	bool setToggleKeys(const std::vector<sint32> &times, const std::vector<uint32> &flags, std::string &err);
+	/// Whether the edits above may be made: a controller with keys (now, or after the edit when keysAfter) is edited in a
+	/// file saved at tick 0 only, as its state is read with keys at frame 0 only (stateAtFileTime). why says so otherwise
+	bool keysWritableAtFileTime(bool keysAfter, std::string &why) const;
 	//@}
 
 protected:

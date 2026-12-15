@@ -2351,6 +2351,12 @@ TEST(PipelineMaxWrite, ValuesOfKeyControllersAtATime)
 	}
 	EXPECT_THROW(k2.Rot->rotValueAt(4000, q), EValueAtTime);
 	EXPECT_THROW(k2.Scale->scaleValueAt(20000, s), EValueAtTime);
+	// the keys of a file saved at another time than tick 0 are not edited: the stored value of that time would stay
+	std::string why;
+	EXPECT_FALSE(k2.Pos->keyTableWritable(why));
+	EXPECT_EQ("the file was saved at frame 50, and stores the value of the controller there, which an edit of its keys would leave as it was: its "
+	          "keys are edited in a file saved with the time slider at frame 0",
+	    why);
 
 	// keys at frames 0 and 100 on the position and the scale, none on the rotation
 	SKeyedNode k3, k4;

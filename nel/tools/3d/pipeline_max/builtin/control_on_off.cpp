@@ -223,9 +223,22 @@ bool COnOffController::stateAtFileTime(bool &state) const
 	throw EValueAtTime(ucstring(classDesc()->displayName()).toUtf8(), classDesc()->classId(), ticks, known ? timeText(ticks) : std::string("the time of its file"), why);
 }
 
+bool COnOffController::keysWritableAtFileTime(bool keysAfter, std::string &why) const
+{
+	if (m_Times.empty() && !keysAfter) return true;
+	sint32 ticks = 0;
+	std::string noTime;
+	const bool known = fileTime(ticks, noTime);
+	if (known && ticks == 0) return true;
+	why = "the file was saved at " + (known ? timeText(ticks) : std::string("a time it does not store"))
+	    + ", and the state of an On/Off controller with keys is read at frame 0 only: its keys and its state are edited in a file saved with the "
+	      "time slider at frame 0";
+	return false;
+}
+
 bool COnOffController::setInitialState(bool state, std::string &err)
 {
-	if (!layoutVersionKnown(err)) return false;
+	if (!layoutVersionKnown(err) || !keysWritableAtFileTime(false, err)) return false;
 	if (!m_Valid)
 	{
 		err = m_LayoutError;
@@ -237,7 +250,7 @@ bool COnOffController::setInitialState(bool state, std::string &err)
 
 bool COnOffController::setStateAt0(bool state, std::string &err)
 {
-	if (!layoutVersionKnown(err)) return false;
+	if (!layoutVersionKnown(err) || !keysWritableAtFileTime(false, err)) return false;
 	if (!m_Valid)
 	{
 		err = m_LayoutError;
@@ -249,7 +262,7 @@ bool COnOffController::setStateAt0(bool state, std::string &err)
 
 bool COnOffController::setToggleTimes(const std::vector<sint32> &times, std::string &err)
 {
-	if (!layoutVersionKnown(err)) return false;
+	if (!layoutVersionKnown(err) || !keysWritableAtFileTime(!times.empty(), err)) return false;
 	if (!m_Valid)
 	{
 		err = m_LayoutError;
@@ -264,7 +277,7 @@ bool COnOffController::setToggleTimes(const std::vector<sint32> &times, std::str
 
 bool COnOffController::setToggleKeys(const std::vector<sint32> &times, const std::vector<uint32> &flags, std::string &err)
 {
-	if (!layoutVersionKnown(err)) return false;
+	if (!layoutVersionKnown(err) || !keysWritableAtFileTime(!times.empty(), err)) return false;
 	if (!m_Valid)
 	{
 		err = m_LayoutError;
