@@ -916,7 +916,8 @@ TEST(PipelineMaxWrite, PolyMapChannels)
 		EXPECT_EQ((*c2.Faces)[1], (std::vector<uint32> { 0, 4, 2 }));
 
 		// The triangles by corner, and by vertex through the corners: the quad 3 0 4 1 cut from its corner 0 to its
-		// corner 2 gives the corners (1 2 0) and (2 3 0), the triangle 2 4 0 the corners (1 2 0)
+		// corner 2 gives the corners (1 2 0) and (2 3 0), the triangle 2 4 0 its corners in their order (0 1 2), as the
+		// modelling program gives them
 		const std::vector<STORAGE::CGeomPolyFaceInfo> *faces = r.Buffers.polyFaces();
 		ASSERT_TRUE(faces && faces->size() == 2);
 		std::vector<STORAGE::CGeomTriIndex> tris, corners;
@@ -928,8 +929,8 @@ TEST(PipelineMaxWrite, PolyMapChannels)
 		tris.clear();
 		CGeomObject::triangulatePolyFaceCorners(corners, (*faces)[1]);
 		CGeomObject::triangulatePolyFace(tris, (*faces)[1]);
-		EXPECT_EQ(flat(corners), (std::vector<uint32> { 1, 2, 0 }));
-		EXPECT_EQ(flat(tris), (std::vector<uint32> { 4, 0, 2 }));
+		EXPECT_EQ(flat(corners), (std::vector<uint32> { 0, 1, 2 }));
+		EXPECT_EQ(flat(tris), (std::vector<uint32> { 2, 4, 0 }));
 	}
 
 	// A negative index is a hidden channel: read as such, without a problem
