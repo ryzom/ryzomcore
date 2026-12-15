@@ -73,6 +73,8 @@ def main():
     corpus_test =os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
     export_swt = os.path.join(args.bin, "pipeline_max_export_swt" + EXE)
     skip = corpus_folders.skip_missing_programs([corpus_test, export_swt])
+    # the project of the characters lists the folders of the skeleton weight sources (SwtSourceDirectories)
+    skip = skip or corpus_folders.skip_missing_file(args.workspace, "--workspace", "common/characters/directories.py")
     if skip:
         print(skip)
         sys.exit(SKIP_CODE)

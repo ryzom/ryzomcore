@@ -168,6 +168,21 @@ class CorpusFoldersTest(unittest.TestCase):
             self.assertIn("NEL_CORPUS_WORKSPACE", out, script)
             self.assertNotIn(self.graphics + " (", out, script)  # the graphics folder is there: not named as missing
 
+    def test_the_skeleton_weight_script_skips_a_workspace_without_the_project_of_the_characters(self):
+        # the workspace of the test has no common/characters/directories.py; the programs are there (files that are never
+        # started), so that the script comes to the folders of its sources
+        ref = os.path.join(self.root, "ref")
+        os.makedirs(ref)
+        bin_dir = os.path.join(self.root, "bin")
+        suffix = ".exe" if os.name == "nt" else ""
+        write(os.path.join(bin_dir, "pipeline_max_corpus_test" + suffix), "")
+        write(os.path.join(bin_dir, "pipeline_max_export_swt" + suffix), "")
+        code, out = self.run_script("swt_corpus.py", ["--graphics", self.graphics, "--workspace", self.workspace, "--ref", ref, "--bin", bin_dir])
+        self.assertEqual(code, 77, out[-400:])
+        self.assertIn(os.path.join(self.workspace, "common", "characters", "directories.py"), out)
+        self.assertIn("NEL_CORPUS_WORKSPACE", out)
+        self.assertNotIn("Traceback", out)
+
     def test_the_scripts_run_without_graphics_option_read_the_environment_and_say_so(self):
         bin_missing = os.path.join(self.root, "no_bin")
         scratch = os.path.join(self.root, "scratch")
