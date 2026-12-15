@@ -2,8 +2,9 @@
  * \file ut_max_object_matrix.test.cpp
  * \brief The matrices of nodes of the graphics folder to the bit, against the values the modelling program (version 9)
  * printed for them, each float as its 32 bits: the rotation matrix of a quaternion (MAXMATH::quatToMatrix3), the
- * node matrix and the object matrix (MAXMATH::applyPRS, MAXMATH::objectMatrix), the inverse (MAXMATH::inverseM3).
- * The values as constants; no file is read. Always run.
+ * node matrix and the object matrix (MAXMATH::applyPRS, MAXMATH::objectMatrix), the inverse (MAXMATH::inverseM3); and,
+ * against the reference shapes, the plugin's vertex and normal transforms (MESHBUILD::pluginTransformPoint,
+ * pluginTransformNormal) and the face normal. The values as constants; no file is read. Always run.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -30,11 +31,17 @@
 #include <gtest/gtest.h>
 
 #include <nel/misc/types_nl.h>
+#include <nel/misc/matrix.h>
+#include <nel/misc/vector.h>
 
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "../3d/pipeline_max_export_common/max_math.h"
+#include "../3d/pipeline_max_export_common/max_scene.h"
+#include "../3d/pipeline_max_export_shape/mesh_build.h"
+#include "../3d/pipeline_max_export_shape/mesh_eval.h"
 
 namespace {
 
@@ -271,6 +278,67 @@ const SInverseCase s_InverseCases[] = {
 };
 // clang-format on
 
+// Vertices of three nodes in their object space, the object-to-local matrix the program printed (rows 1 to 4), and the
+// vertex in the reference shape: positions the plugin's transform (each dot product in double, rounded, then the
+// translation added) gives and a transform rounding every operation does not
+struct SPointCase
+{
+	const char *Name;
+	uint32 M[12];
+	uint32 V[3];
+	uint32 Expected[3];
+};
+
+// clang-format off
+const SPointCase s_PointCases[] = {
+	{ "Zo_Wea_Pistolet vertex 7", { 0xb4000000u, 0x00000000u, 0x3f800000u, 0x3f800000u, 0xb4000000u, 0x33c00000u, 0x33c00000u, 0x3f800000u, 0x9b800000u, 0xbe10509fu, 0x3e508a8eu, 0x3d99e5cfu }, { 0xbd1d66ccu, 0x3cb053a6u, 0xbdf77f34u }, { 0xbdf48c55u, 0x3da995e8u, 0x3d1664d3u } },
+	{ "Zo_Wea_Pistolet vertex 20", { 0xb4000000u, 0x00000000u, 0x3f800000u, 0x3f800000u, 0xb4000000u, 0x33c00000u, 0x33c00000u, 0x3f800000u, 0x9b800000u, 0xbe10509fu, 0x3e508a8eu, 0x3d99e5cfu }, { 0xbdad1201u, 0x3dc5948fu, 0xbe14e6e1u }, { 0xbd36195eu, 0x3d6e8eb0u, 0xbc196188u } },
+	{ "Zo_Wea_Pistolet vertex 29", { 0xb4000000u, 0x00000000u, 0x3f800000u, 0x3f800000u, 0xb4000000u, 0x33c00000u, 0x33c00000u, 0x3f800000u, 0x9b800000u, 0xbe10509fu, 0x3e508a8eu, 0x3d99e5cfu }, { 0xbd3107ceu, 0x3e2a182au, 0xbdcb3998u }, { 0x3cce3c58u, 0x3dd5db81u, 0x3d02c3d4u } },
+	{ "FY_acc_ascenseur_porte vertex 2", { 0xbbb9e500u, 0xbf7ffef4u, 0x00000000u, 0x3f7ffef3u, 0xbbb9e500u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x3fc8eb5cu, 0xbf4859e3u, 0x4118a747u }, { 0xbf403a5fu, 0xbf108a6au, 0xc12dab82u }, { 0x3f813209u, 0xbce9cc60u, 0xbfa821d8u } },
+	{ "FY_acc_ascenseur_porte vertex 6", { 0xbbb9e500u, 0xbf7ffef4u, 0x00000000u, 0x3f7ffef3u, 0xbbb9e500u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x3fc8eb5cu, 0xbf4859e3u, 0x4118a747u }, { 0xbf403a60u, 0xbf108a69u, 0xc10358dfu }, { 0x3f81320au, 0xbce9cc40u, 0x3faa7340u } },
+	{ "GE_Mission_3_Caisses vertex 1", { 0x3e120d54u, 0xbf7d61fau, 0x00000000u, 0x3f7d61fau, 0x3e120d54u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0xbf849ac0u, 0xc0227b63u, 0x3c454e00u }, { 0xc02bb0f0u, 0x402899c0u, 0xbc307f00u }, { 0x3f982c46u, 0x3efc0270u, 0x3aa67800u } },
+	{ "GE_Mission_3_Caisses vertex 5", { 0x3e120d54u, 0xbf7d61fau, 0x00000000u, 0x3f7d61fau, 0x3e120d54u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0xbf849ac0u, 0xc0227b63u, 0x3c454e00u }, { 0xc02bb0f0u, 0x402899beu, 0x3f7d3e02u }, { 0x3f982c42u, 0x3efc0268u, 0x3f80299du } },
+	{ "GE_Mission_3_Caisses vertex 9", { 0x3e120d54u, 0xbf7d61fau, 0x00000000u, 0x3f7d61fau, 0x3e120d54u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0xbf849ac0u, 0xc0227b63u, 0x3c454e00u }, { 0xc02bb0f0u, 0x402899c0u, 0x3eb7d8dau }, { 0x3f982c46u, 0x3efc0270u, 0x3ebe034au } },
+};
+// clang-format on
+
+// Corners of faces without a smoothing group: the object-to-local matrix, the face normal the program printed, and the
+// corner's normal in the reference shape, which the plugin's turn of a normal gives and NeL's float operations do not
+struct SNormalCase
+{
+	const char *Name;
+	uint32 M[12];
+	uint32 N[3];
+	uint32 Expected[3];
+};
+
+// clang-format off
+const SNormalCase s_NormalCases[] = {
+	{ "Zo_Wea_Pistolet face 27", { 0xb4000000u, 0x00000000u, 0x3f800000u, 0x3f800000u, 0xb4000000u, 0x33c00000u, 0x33c00000u, 0x3f800000u, 0x9b800000u, 0xbe10509fu, 0x3e508a8eu, 0x3d99e5cfu }, { 0x3f7d51c0u, 0x3e13ccf1u, 0x00000000u }, { 0x3e13ccecu, 0xb25db363u, 0x3f7d51c2u } },
+	{ "Zo_Wea_Pistolet face 31", { 0xb4000000u, 0x00000000u, 0x3f800000u, 0x3f800000u, 0xb4000000u, 0x33c00000u, 0x33c00000u, 0x3f800000u, 0x9b800000u, 0xbe10509fu, 0x3e508a8eu, 0x3d99e5cfu }, { 0x33e696b3u, 0x3411c202u, 0xbf800000u }, { 0x328e100bu, 0xbf800000u, 0x33e696b3u } },
+	{ "Zo_Wea_Pistolet face 36", { 0xb4000000u, 0x00000000u, 0x3f800000u, 0x3f800000u, 0xb4000000u, 0x33c00000u, 0x33c00000u, 0x3f800000u, 0x9b800000u, 0xbe10509fu, 0x3e508a8eu, 0x3d99e5cfu }, { 0xb4a30ef7u, 0xb4ce2472u, 0xbf800000u }, { 0xb5071239u, 0xbf800000u, 0xb4a30ef9u } },
+	{ "FY_acc_ascenseur_porte face 1", { 0xbbb9e500u, 0xbf7ffef4u, 0x00000000u, 0x3f7ffef3u, 0xbbb9e500u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x3fc8eb5cu, 0xbf4859e3u, 0x4118a747u }, { 0x3f7fff71u, 0x3b8763d7u, 0x32c0c232u }, { 0xbaca053cu, 0xbf7fffecu, 0x32c0c233u } },
+	{ "FY_acc_ascenseur_porte face 2", { 0xbbb9e500u, 0xbf7ffef4u, 0x00000000u, 0x3f7ffef3u, 0xbbb9e500u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x3fc8eb5cu, 0xbf4859e3u, 0x4118a747u }, { 0x3f7fff70u, 0x3b876419u, 0x00000000u }, { 0xbaca0432u, 0xbf7fffedu, 0x00000000u } },
+	{ "FY_acc_ascenseur_porte face 3", { 0xbbb9e500u, 0xbf7ffef4u, 0x00000000u, 0x3f7ffef3u, 0xbbb9e500u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x3fc8eb5cu, 0xbf4859e3u, 0x4118a747u }, { 0xbf7fff70u, 0xbb87d29cu, 0x2fcd63fau }, { 0x3ac84a27u, 0x3f7fffedu, 0x2fcd63fbu } },
+};
+// clang-format on
+
+// Faces of the chair (object space vertices) and the face normal the program printed: the signs of its zeros follow
+// the edges v2 - v1 and v0 - v1
+struct SFaceCase
+{
+	const char *Name;
+	uint32 V[9];
+	uint32 Expected[3];
+};
+
+// clang-format off
+const SFaceCase s_FaceCases[] = {
+	{ "ZO_chaise_02 face 1", { 0xbf800000u, 0xc191999fu, 0xbf8cccccu, 0x3f7ffffeu, 0xc181999fu, 0xbf8cccccu, 0x3f800001u, 0xc191999fu, 0xbf8cccccu }, { 0x00000000u, 0x80000000u, 0xbf800000u } },
+	{ "ZO_chaise_02 face 2", { 0x3f7ffffeu, 0xc181999fu, 0xbf8cccccu, 0xbf800000u, 0xc191999fu, 0xbf8cccccu, 0xbf800001u, 0xc181999fu, 0xbf8cccccu }, { 0x00000000u, 0x00000000u, 0xbf800000u } },
+};
+// clang-format on
+
 void expectBits(const uint32 *expected, const MAXMATH::Matrix3M &m, const std::string &what)
 {
 	for (int i = 0; i < 4; ++i)
@@ -332,4 +400,62 @@ TEST(CUTMaxObjectMatrix, TheInverseIsTheProgramsToTheBit)
 {
 	for (const SInverseCase &c : s_InverseCases)
 		expectBits(c.Inverse, MAXMATH::inverseM3(matrix(c.M)), c.Name);
+}
+
+// A vertex goes to the local space as the plugin's 32-bit build sends it: each coordinate the dot product of the
+// vertex with the matrix in double precision, rounded, then the translation added, rounded; to the bit of the
+// reference shapes
+TEST(CUTMaxObjectMatrix, AVertexIsTransformedAsThePluginTransformsIt)
+{
+	for (const SPointCase &c : s_PointCases)
+	{
+		NLMISC::CMatrix m;
+		MAXSCENE::convertMatrix(m, matrix(c.M));
+		const NLMISC::CVector v(fromBits(c.V[0]), fromBits(c.V[1]), fromBits(c.V[2]));
+		const NLMISC::CVector r = MESHBUILD::pluginTransformPoint(m, v);
+		EXPECT_EQ(c.Expected[0], toBits(r.x)) << c.Name;
+		EXPECT_EQ(c.Expected[1], toBits(r.y)) << c.Name;
+		EXPECT_EQ(c.Expected[2], toBits(r.z)) << c.Name;
+	}
+}
+
+// The normal of a corner turns through the inverse of the matrix as the plugin's 32-bit build turns it (its inverse,
+// the plane product, the normalisation); to the bit of the reference shapes
+TEST(CUTMaxObjectMatrix, ANormalIsTurnedAsThePluginTurnsIt)
+{
+	for (const SNormalCase &c : s_NormalCases)
+	{
+		NLMISC::CMatrix m;
+		MAXSCENE::convertMatrix(m, matrix(c.M));
+		MESHBUILD::SPluginInverse33 inv;
+		MESHBUILD::pluginInverse33(m, inv);
+		const float n[3] = { fromBits(c.N[0]), fromBits(c.N[1]), fromBits(c.N[2]) };
+		const NLMISC::CVector r = MESHBUILD::pluginTransformNormal(inv, n);
+		EXPECT_EQ(c.Expected[0], toBits(r.x)) << c.Name;
+		EXPECT_EQ(c.Expected[1], toBits(r.y)) << c.Name;
+		EXPECT_EQ(c.Expected[2], toBits(r.z)) << c.Name;
+	}
+}
+
+// The normal of a face is the program's to the bit, the signs of its zeros included
+TEST(CUTMaxObjectMatrix, TheNormalOfAFaceIsTheProgramsToTheBit)
+{
+	for (const SFaceCase &c : s_FaceCases)
+	{
+		MESHEVAL::SEvalMesh mesh;
+		for (int k = 0; k < 3; ++k)
+			mesh.Verts.push_back(MAXMATH::Point3M { fromBits(c.V[k * 3]), fromBits(c.V[k * 3 + 1]), fromBits(c.V[k * 3 + 2]) });
+		MESHEVAL::SEvalFace face;
+		face.V[0] = 0;
+		face.V[1] = 1;
+		face.V[2] = 2;
+		face.SmGroup = 0;
+		face.Flags = 0;
+		mesh.Faces.push_back(face);
+		std::vector<float> normals;
+		MESHBUILD::localCornerNormals(mesh, normals);
+		ASSERT_EQ(9u, normals.size());
+		for (int k = 0; k < 3; ++k)
+			EXPECT_EQ(c.Expected[k], toBits(normals[k])) << c.Name << ", coordinate " << k;
+	}
 }
