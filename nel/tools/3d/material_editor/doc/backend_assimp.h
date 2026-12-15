@@ -64,9 +64,12 @@
 #include <vector>
 
 #include "backend.h"
+#include "particle_system.h"
 #include "sidecar.h"
 
+#include "../../mesh_utils/gltf_nel_scene.h"
 #include "../../mesh_utils/mesh_utils.h"
+#include "../../nel_gltf/gltf_node_props.h"
 
 namespace NLGLTF {
 class CGltfExtrasPatch;
@@ -74,7 +77,7 @@ class CGltfExtrasPatch;
 
 namespace NLMTLDOC {
 
-class CAssimpBackend : public IBackend, public IMeshUtilsMaterialHook, public IMeshUtilsNodePropsHook
+class CAssimpBackend : public IBackend, public IMeshUtilsMaterialHook, public IMeshUtilsNodePropsHook, public INelGltfMaterialSource
 {
 public:
 	CAssimpBackend();
@@ -84,6 +87,15 @@ public:
 	SBackendCapabilities capabilities() const override;
 	QString lightsNotShown() const override;
 	QString pacsPrimitivesNotShown() const override;
+	/// A glTF of the converter: the levels of its multi-LOD shapes, as the export's own build makes them (SceneHelperLodLevel),
+	/// and its particle systems (SceneHelperParticles, of the layouts that name their files). Another model: none.
+	uint32 markersRead() const override
+	{
+		return m_NelSource ? (uint32)SceneHelperLodLevel | (m_ConverterLayout >= NLGLTF::NodeStateLayout ? (uint32)SceneHelperParticles : 0u) : 0u;
+	}
+	/// A glTF of the converter: the nodes that place the particle systems say them as the document holds them now, and so do
+	/// the messages of the load, as the .max backend says them of the nodes of the .max file (particleSystemState).
+	bool particleSystemsChanged(const CDocument &document, const std::vector<SDocParticleSystem> &systems, SRebuildResult &result) override;
 	bool load(const SLoadContext &context, SLoadResult &result) override;
 	uint32 refineRebuild(const CDocument &document, const SMaterialChange &change, uint32 generic) const override;
 	void meshCarries(bool &crop, bool &placement) const override;
@@ -173,6 +185,9 @@ public:
 	void bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMaterial &material) override;
 	// IMeshUtilsNodePropsHook: during a rebuild, the properties the document has for a node that takes edits
 	const NLSCENEPROPS::INodePropSource *nodeProps(sint fileNode, const std::string &name) override;
+	// INelGltfMaterialSource: during a rebuild of the shapes of a glTF of the converter, a material the document edited since the
+	// load, as its parameters build it for the shapes (the others are the materials of the file, as the view shows them)
+	bool nelGltfMaterial(uint fileMaterial, NL3D::CMaterial &material) override;
 
 	/// The node id of an assimp material index.
 	static TNodeId nodeIdOf(uint materialIndex) { return (TNodeId)(materialIndex + 1); }
@@ -464,17 +479,75 @@ private:
 	/// After a save: the files hold what the document has.
 	void nodePropsSaved(const CDocument &document);
 	/// A node of the import as the document describes it (readSceneNodes), with the shapes of the document it
-	/// builds (docShape: per shape of the import, its index in the document's shapes, -1: none).
+	/// builds (docShape: per shape of the import, its index in the document's shapes, -1: none). A glTF of the converter
+	/// (converter given): the shapes are those of the export's own build (docShape: per shape of converter), the node one
+	/// it builds a shape of, or a level of the multi-LOD shape of another node, as the export builds them.
 	void describeNode(const CMeshUtilsScene &scene, size_t index, const std::vector<int> &docShape, const std::vector<std::string> &converted,
-	    SSceneNode &s) const;
+	    SSceneNode &s, const std::vector<SNelGltfShape> *converter = nullptr) const;
+
+	//! \name The shapes of a glTF of the converter: built by the export's own build (buildNelGltfShapes), not by the import
+	//@{
+	/// The shapes the export builds of the file as loaded or last saved; with a document, of the file as a save would write
+	/// the properties of its nodes, and with the materials it edited (m_Building set to it, nelGltfMaterial). lines: what the
+	/// export says of the nodes. False with the reason when the export refuses the file, or does not read it.
+	bool buildConverterShapes(const CDocument *document, std::vector<SNelGltfShape> &shapes, std::vector<std::string> &lines, QString &error);
+	/// A shape of that build as the document holds it: named after its node, placed where the import places the node, its
+	/// materials those of the document the materials of the file are, its levels the nodes of the scene (m_ConverterNodes;
+	/// rows: the properties of its node, which tell a portal from a cluster).
+	void takeConverterShape(const SNelGltfShape &shape, const CNodePropValues *rows, SDocShape &d) const;
+	/// The material of the document of a material of the file (its index in "materials"); NoNode for one it does not have.
+	TNodeId documentMaterialOfFile(uint fileMaterial) const;
+	/// Per node of the file (its index in "nodes"), the node of the import it is (as the load read it): its index in the
+	/// nodes of the import (-1: none), the name it has in the scene, and where the import places it.
+	struct SConverterNode
+	{
+		sint Scene = -1;
+		QString Name;
+		NLMISC::CMatrix World;
+	};
+	std::vector<SConverterNode> m_ConverterNodes;
+	/// Per shape of the document of a glTF of the converter: the node of the file it is built from.
+	std::vector<sint> m_ConverterShapeNodes;
+	/// The default animations of the shapes a glTF of the converter holds as the shape process wrote them (nel_shape_anims), by the
+	/// names of their nodes: the bytes of each NL3D::CAnimation (readModelFile).
+	std::map<std::string, std::vector<uint8>> m_ShapeAnims;
+	//@}
 	/// A glTF of the converter, after describeNode: what the export makes of a node whose object the file does not
 	/// carry on the node (a light, a PACS primitive, a particle system, a member of an instance group), said from the
 	/// rows the node stores as the .max backend says it of the same node, with the outputs the file holds as they
 	/// were written that the export writes it from and leaves out once a row that went into them is changed (the table
 	/// of the notes of the rows: m_KeptOutputsChangedBy, m_KeptOutputs). objectKind: what the converter says the
-	/// object of the node was (CMeshUtilsNode::ObjectKind). Another node, and a node that says something already, is
-	/// left as it is.
-	void describeKeptData(SSceneNode &s, const std::string &objectKind, const CNodePropValues *rows) const;
+	/// object of the node was (CMeshUtilsNode::ObjectKind); particleFile: the file a particle system names
+	/// (CMeshUtilsNode::ParticleFile), whose system the view runs where it finds the file, as for the .max file, with the
+	/// marker of Particle Systems (the problem mark where the view draws none: particleSystemState of the system as the
+	/// document holds it now). Another node, and a node that says something already, is left as it is.
+	void describeKeptData(SSceneNode &s, const std::string &objectKind, const std::string &particleFile, const CNodePropValues *rows) const;
+	/// The particle folders of the project (those of the load's context, as the .max backend takes them) and what was found of
+	/// each file a particle system names (lookUpParticleFile), listed at the first particle system a load meets.
+	mutable std::unique_ptr<CParticleFiles> m_ParticleFolders;
+	mutable std::map<std::string, SParticleFileLookup> m_ParticleLookups;
+	const SParticleFileLookup &particleLookup(const std::string &authored) const;
+	/// The particle systems as the document holds them now (particleSystemsChanged), by the string the file stores; and the
+	/// system of a string as the document holds it, else as the load found its file.
+	std::map<std::string, SDocParticleSystem> m_ParticleSystemsNow;
+	SDocParticleSystem particleSystemNow(const std::string &authored) const;
+	/// A node of a glTF of the converter that places the particle system of a file: the node as describeNode said it, before
+	/// describeKeptData says its system, what the converter says its object was and the file; by the id of the node. The load
+	/// and each rebuild of the nodes keep them (keepParticleNode), particleSystemsChanged says them again.
+	struct SParticleNode
+	{
+		SSceneNode Described;
+		std::string ObjectKind;
+		std::string File;
+	};
+	std::map<TSceneNodeId, SParticleNode> m_ParticleNodes;
+	/// Keeps the node s as an SParticleNode when describeKeptData said it places the particle system of a file (described: the
+	/// node as describeNode said it), else forgets the node of its id.
+	void keepParticleNode(const SSceneNode &described, const SSceneNode &s, const std::string &objectKind, const std::string &particleFile);
+	/// What the load says of the particle systems of the nodes (not found, not loaded, several files of a name), as they are
+	/// now, as the load of the .max file says it of its nodes; and what it said last.
+	std::vector<SProblem> particleMessages() const;
+	std::vector<SProblem> m_ParticleMessages;
 	/// What the extras of the nodes of a converter's file say of the shape process, per node of the file.
 	void convertedWords(std::vector<std::string> &converted, std::vector<SProblem> *messages) const;
 };

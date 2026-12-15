@@ -363,13 +363,14 @@ static bool xrefChildString(CStorageContainer *cont, uint16 id, std::string &out
 	return false;
 }
 
-static CSceneClass *resolveXRefObject(CSceneClass *xrefObj, int depth)
+static bool isXRefObject(CSceneClass *obj)
 {
-	if (depth > 8)
-	{
-		fprintf(stderr, "WARNING: xref: recursion depth exceeded\n");
-		return nullptr;
-	}
+	return obj && obj->classDesc()->classId().a() == 0x92aab38c;
+}
+
+// The 0x0170 record of an XRef object: false with why when it has none or an incomplete one
+static bool xrefRecord(CSceneClass *xrefObj, std::string &file, std::string &objName, const char *&why)
+{
 	CStorageContainer *rec = nullptr;
 	const CStorageContainer::TStorageObjectContainer &orphans = xrefObj->orphanedChunks();
 	for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
@@ -380,13 +381,29 @@ static CSceneClass *resolveXRefObject(CSceneClass *xrefObj, int depth)
 	}
 	if (!rec)
 	{
-		fprintf(stderr, "WARNING: xref: no 0x0170 record on XRefObject\n");
+		why = "no 0x0170 record on XRefObject";
+		return false;
+	}
+	if (!xrefChildString(rec, 0x0100, file) || !xrefChildString(rec, 0x0110, objName))
+	{
+		why = "incomplete 0x0170 record";
+		return false;
+	}
+	return true;
+}
+
+static CSceneClass *resolveXRefObject(CSceneClass *xrefObj, int depth)
+{
+	if (depth > 8)
+	{
+		fprintf(stderr, "WARNING: xref: recursion depth exceeded\n");
 		return nullptr;
 	}
 	std::string file, objName;
-	if (!xrefChildString(rec, 0x0100, file) || !xrefChildString(rec, 0x0110, objName))
+	const char *why = nullptr;
+	if (!xrefRecord(xrefObj, file, objName, why))
 	{
-		fprintf(stderr, "WARNING: xref: incomplete 0x0170 record\n");
+		fprintf(stderr, "WARNING: xref: %s\n", why);
 		return nullptr;
 	}
 	std::string resolved;
@@ -421,7 +438,7 @@ CSceneClass *baseObjectOf(CSceneClass *obj, std::vector<CSceneClass *> *mods,
 	{
 		if (!seen.insert(obj).second)
 			break; // cycle
-		if (obj->classDesc()->classId().a() == 0x92aab38c)
+		if (isXRefObject(obj))
 		{
 			CSceneClass *resolved = resolveXRefObject(obj, 0);
 			if (!resolved) return obj; // unresolvable: keep the wrapper
@@ -454,6 +471,25 @@ CSceneClass *baseObjectOf(INode &node, std::vector<CSceneClass *> *mods,
                           std::vector<CStorageContainer *> *modApps)
 {
 	return baseObjectOf(objectRefOf(node), mods, modApps);
+}
+
+bool xrefSourceOf(INode &node, std::string &file, std::string &objectName)
+{
+	CSceneClass *obj = objectRefOf(node);
+	std::set<CSceneClass *> seen;
+	while (obj && seen.insert(obj).second)
+	{
+		if (isXRefObject(obj))
+		{
+			const char *why = nullptr;
+			return xrefRecord(obj, file, objectName, why);
+		}
+		CDerivedObject *d = dynamic_cast<CDerivedObject *>(obj);
+		if (!d)
+			return false;
+		obj = d->baseObject();
+	}
+	return false;
 }
 
 CSceneClass *materialOf(INode &node)

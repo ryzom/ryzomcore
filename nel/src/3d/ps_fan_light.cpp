@@ -402,6 +402,12 @@ void CPSFanLight::serial(NLMISC::IStream &f)
 	CPSSizedParticle::serialSizeScheme(f);
 	CPSRotated2DParticle::serialAngle2DScheme(f);
 	f.serial(_NbFans);
+	if (f.isReading())
+	{
+		// (a fan light is made of three fans or more)
+		checkPSRead(f, _NbFans >= 3, "a fan light of fewer than three fans");
+		checkPSReadCount(f, _NbFans, PSMaxReadElements, 0, "the fans of a fan light");
+	}
 	serialMaterial(f);
 	if (ver > 1)
 	{

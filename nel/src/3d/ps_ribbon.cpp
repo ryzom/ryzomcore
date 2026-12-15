@@ -209,9 +209,10 @@ void CPSRibbon::serial(NLMISC::IStream &f)
 
 		_NbSegs = tailNbSegs >> 1;
 		if (_NbSegs < 1) _NbSegs = 2;
+		checkPSReadCount(f, _NbSegs, PSMaxReadRibbonSegments, 0, "the segments of a ribbon");
 		setInterpolationMode(Linear);
 
-		nlassert(_Owner);
+		checkPSRead(f, isPSReadObjectOf(_Owner), "a ribbon without its located");
 		resize(_Owner->getMaxSize());
 		initDateVect();
 		resetFromOwner();
@@ -250,6 +251,8 @@ void CPSRibbon::serial(NLMISC::IStream &f)
 		f.serial(braceMode);
 		_BraceMode = braceMode;
 		f.serialEnum(_Orientation);
+		if (f.isReading())
+			checkPSReadEnum(f, (uint32)_Orientation, (uint32)OrientationCount, "an orientation of a ribbon");
 	}
 
 	if (f.isReading())

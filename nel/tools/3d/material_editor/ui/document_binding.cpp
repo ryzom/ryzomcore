@@ -1208,13 +1208,24 @@ uint32 markerCategories(uint32 helpers)
 	return categories;
 }
 
-/// Whether a category is one of markers, which the editor reads of a .max file only
+/// Whether a category is one of markers, which the editor reads of a .max file (and those of the levels of multi-LOD shapes of a
+/// glTF of the converter)
 bool isMarkerCategory(TShowCategory category)
 {
 	for (const SMarkerKind &marker : s_MarkerKinds)
 		if (helperShowCategory(marker.Kind) == category)
 			return true;
 	return false;
+}
+
+/// The markers a category shows (TSceneHelperKind bits)
+uint32 markerBitsOf(TShowCategory category)
+{
+	uint32 bits = 0;
+	for (const SMarkerKind &marker : s_MarkerKinds)
+		if (helperShowCategory(marker.Kind) == category)
+			bits |= marker.Bit;
+	return bits;
 }
 
 /// A shape the export does not write whose node the file hides starts hidden in the view, until its eye shows it
@@ -1330,8 +1341,9 @@ QString CDocumentBindingScene::showCategoryNotShown(TShowCategory category) cons
 		return doc->lightsNotShown();
 	if (category == ShowPacs)
 		return doc->pacsPrimitivesNotShown();
-	// the markers and the landscape zones are read of a .max file only
-	if ((isMarkerCategory(category) || category == ShowZones) && doc->kind() != NLMTLDOC::DocumentMax)
+	// the landscape zones are read of a .max file only, the markers of a category where the load of the file reads them (of a
+	// glTF of the converter the levels of its multi-LOD shapes, which the export's own build makes)
+	if ((isMarkerCategory(category) && !(doc->markersRead() & markerBitsOf(category))) || (category == ShowZones && doc->kind() != NLMTLDOC::DocumentMax))
 		return QString("The editor shows these for a .max file only.");
 	return QString();
 }
@@ -1666,9 +1678,14 @@ std::vector<SViewHelper> CDocumentBindingDocument::previewHelpers() const
 	// the PACS primitives of a .max file, as the PACS primitive export places them
 	std::vector<SViewHelper> helpers;
 	const NLMTLDOC::CMaxBackend *backend = m_Document ? dynamic_cast<const NLMTLDOC::CMaxBackend *>(m_Document->backend()) : nullptr;
-	if (!backend)
+	if (!m_Document)
 		return helpers;
-	for (const NLMTLDOC::CMaxBackend::SPacsPrimitive &primitive : backend->pacsPrimitives())
+	// (the primitives and the markers of the scene are read of a .max file; the rows of the levels of the multi-LOD shapes and the
+	// cells of the ligo grid, below, are of the document, whatever its file)
+	static const std::vector<NLMTLDOC::CMaxBackend::SPacsPrimitive> s_NoPrimitives;
+	static const std::vector<NLMTLDOC::SSceneHelper> s_NoMarkers;
+	const std::vector<NLMTLDOC::SSceneHelper> &markers = backend ? backend->sceneHelpers() : s_NoMarkers;
+	for (const NLMTLDOC::CMaxBackend::SPacsPrimitive &primitive : backend ? backend->pacsPrimitives() : s_NoPrimitives)
 	{
 		SViewHelper helper;
 		helper.ViewNode = HelperViewNodeBase + (quint32)primitive.Node;
@@ -1681,7 +1698,7 @@ std::vector<SViewHelper> CDocumentBindingDocument::previewHelpers() const
 		helpers.push_back(helper);
 	}
 	// the markers of the scene, each as the helper of its kind (the problem marks of the LOD lists go into the rows of the levels, below)
-	for (const NLMTLDOC::SSceneHelper &marker : backend->sceneHelpers())
+	for (const NLMTLDOC::SSceneHelper &marker : markers)
 	{
 		if (marker.Kind == NLMTLDOC::SceneHelperLodLevel)
 			continue;
@@ -1762,7 +1779,7 @@ std::vector<SViewHelper> CDocumentBindingDocument::previewHelpers() const
 	// multi-LOD shape of the node with the list, else (the node gives no such shape: a name several nodes have builds none) at the
 	// node; under the view node of the node with the list, whose Node page says which name
 	std::map<quint32, uint> problemsOf;
-	for (const NLMTLDOC::SSceneHelper &marker : backend->sceneHelpers())
+	for (const NLMTLDOC::SSceneHelper &marker : markers)
 	{
 		if (marker.Kind != NLMTLDOC::SceneHelperLodLevel)
 			continue;
@@ -1965,24 +1982,16 @@ QVector<SLoadMessage> CDocumentBindingDocument::loadMessages() const
 		message.Node = problem.Node;
 		return message;
 	};
-	// what the view does not show of its particle systems as the game does, once for each file
+	// what the view does not show of its particle systems as the game does, once for each file (a system it draws none of, and a
+	// file changed on disk that was not read again, are said by the load's messages of their nodes: particleSystemState)
 	QVector<SLoadMessage> particles;
 	QSet<QString> particleFiles;
 	for (const NLMTLDOC::SDocParticleSystem &system : m_Document->particleSystems())
 	{
-		if (!system.Found.Shape || particleFiles.contains(system.Found.File))
+		if (!NLMTLDOC::particleSystemState(system).Drawn || particleFiles.contains(system.Found.File))
 			continue;
 		particleFiles.insert(system.Found.File);
 		particles += particleView(system).Messages;
-		// (a file changed on disk that was not read again)
-		if (!system.Stale.isEmpty())
-		{
-			SLoadMessage message;
-			message.Level = ProblemWarning;
-			message.Text = QString("'%1' %2: the view keeps the particle system it read last until the file is back and loads.")
-			                   .arg(NLMTLDOC::pathInText(system.Found.File), system.Stale);
-			particles.append(message);
-		}
 	}
 	for (int level = ProblemError; level >= ProblemInformation; --level)
 	{
@@ -2091,6 +2100,9 @@ const CDocumentBindingDocument::SParticleView &CDocumentBindingDocument::particl
 	});
 	view.Shape = preview.Shape;
 	view.TextureFiles = preview.TextureFiles;
+	// (and the files a texture not found would be: the view is made again when one appears)
+	for (const QString &missing : preview.MissingTextures)
+		view.TextureFiles << missingTextureFiles(missing.toUtf8().constData());
 	// what the view does not show of it as the game does, once for the file however many nodes place it
 	const auto say = [&view, &file](TProblemLevel level, const QString &sentence) {
 		view.Notes << sentence;
@@ -2099,11 +2111,9 @@ const CDocumentBindingDocument::SParticleView &CDocumentBindingDocument::particl
 		message.Text = QString("Particle system '%1': %2").arg(file, sentence);
 		view.Messages.append(message);
 	};
+	// (a system that does not load is no system of the view, which the document says: particleSystemState)
 	if (!preview.Shape)
-	{
-		say(ProblemWarning, QString("its system does not load (%1), so the view draws none of it. Save it again from the particle editor (Object Viewer).").arg(preview.Error));
 		return view;
-	}
 	for (int k = 0; k < preview.MissingTextures.size(); ++k)
 		say(ProblemWarning, QString("its texture '%1' is not found (%2): the view shows magenta checks in its place.").arg(preview.MissingTextures[k], preview.MissingReasons[k]));
 	for (const std::string &mesh : preview.Needs.Meshes)
@@ -2131,7 +2141,7 @@ std::vector<SPreviewParticleSystem> CDocumentBindingDocument::previewParticles()
 		return systems;
 	for (const NLMTLDOC::SDocParticleSystem &system : m_Document->particleSystems())
 	{
-		if (!system.Found.Shape)
+		if (!NLMTLDOC::particleSystemState(system).Drawn)
 			continue;
 		const SParticleView &view = particleView(system);
 		if (!view.Shape)
@@ -2188,9 +2198,31 @@ QStringList CDocumentBindingDocument::materialTextureFiles(NLMTLDOC::TNodeId id)
 			const NLPIPELINE::CAssetPathResult found = m_Document->resolveTexture(authored);
 			if (found.ok())
 				files << QDir::cleanPath(QString::fromUtf8(found.Path.c_str()));
+			else
+				files << missingTextureFiles(authored);
 		}
 	}
 	files.removeDuplicates();
+	return files;
+}
+
+QStringList CDocumentBindingDocument::missingTextureFiles(const std::string &authored) const
+{
+	QStringList files;
+	if (!m_Session || !m_Session->initialised())
+		return files;
+	// (as findTexture: the name, then the stem with each extension, in each texture folder)
+	const QString name = QString::fromUtf8(NLPIPELINE::CAssetPaths::bareName(NLMISC::CPath::standardizePath(authored, false)).c_str());
+	if (name.isEmpty())
+		return files;
+	const QString stem = QFileInfo(name).completeBaseName();
+	QStringList names = QStringList() << name;
+	for (const char *extension : { "png", "tga", "dds", "jpg" })
+		if (!names.contains(stem + "." + extension, Qt::CaseInsensitive))
+			names << stem + "." + extension;
+	for (const std::string &folder : m_Session->assetPaths().textureFolders())
+		for (const QString &file : names)
+			files << QDir::cleanPath(QString::fromUtf8(folder.c_str()) + "/" + file);
 	return files;
 }
 
@@ -2239,13 +2271,29 @@ IEditorDocument::SDependencies CDocumentBindingDocument::viewDependencies() cons
 	for (size_t s = 0; s < m_Document->shapes().size(); ++s)
 		for (const QString &file : flareTextureFiles((int)s))
 			use(file, QString("a texture of the flare '%1'").arg(m_Document->shapes()[s].Name));
-	// the particle systems and the texture files of their particles
+	// the particle systems and the texture files of their particles; for a system whose file no particle folder has, the file of
+	// its name in each particle folder, which is read when it appears
+	QStringList particleFolders;
+	bool particleFoldersRead = false;
 	for (const NLMTLDOC::SDocParticleSystem &system : m_Document->particleSystems())
 	{
-		if (system.Found.File.isEmpty())
-			continue;
 		const NLMTLDOC::SSceneNode *node = m_Document->sceneNode((NLMTLDOC::TSceneNodeId)system.SceneNode);
+		if (system.Found.File.isEmpty())
+		{
+			if (!particleFoldersRead)
+				particleFolders = NLMTLDOC::particleFolderPaths(m_Document->particleFolders());
+			particleFoldersRead = true;
+			const QString name = QString::fromUtf8(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(system.Authored, false)).c_str());
+			for (const QString &folder : particleFolders)
+			{
+				// (no particle folder had a file of the name when the model looked for it)
+				use(folder + "/" + name, QString("the particle system of '%1', which is not found yet").arg(node ? node->Name : QString()));
+				dependencies.Read.insert(folder + "/" + name, NLMTLDOC::SFileStamp());
+			}
+			continue;
+		}
 		use(system.Found.File, QString("the particle system of '%1'").arg(node ? node->Name : QString()));
+		dependencies.Read.insert(system.Found.File, system.Found.Read);
 		if (!system.Found.Shape)
 			continue;
 		for (const QString &file : particleView(system).TextureFiles)

@@ -294,6 +294,11 @@ CSceneClass *baseObjectOf(CSceneClass *obj, std::vector<CSceneClass *> *mods = n
 CSceneClass *baseObjectOf(INode &node, std::vector<CSceneClass *> *mods = nullptr,
                           std::vector<CStorageContainer *> *modApps = nullptr);
 
+// The XRef object of the node's object chain (reference 1, through derived-object wrappers): the file its record names
+// and the name of the node of that file whose object it shows, as written. False when the chain has no XRef object or
+// its record is incomplete.
+bool xrefSourceOf(INode &node, std::string &file, std::string &objectName);
+
 // The material of a node (CNodeImpl::material, reference 3), NULL if none.
 CSceneClass *materialOf(INode &node);
 

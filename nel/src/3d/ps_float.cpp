@@ -158,6 +158,10 @@ void CPSFloatCurveFunctor::serial(NLMISC::IStream &f)
 	f.serialCont(_CtrlPoints);
 	if (f.isReading())
 	{
+		// (setNumSamples takes one sample or more; updateTab makes a table of samples + 1, each sample a search of the control
+		// points)
+		checkPSRead(f, _NumSamples > 0, "a curve of no sample");
+		checkPSReadCount(f, _NumSamples, PSMaxReadElements, 0, "the samples of a curve");
 		updateTab();
 	}
 }

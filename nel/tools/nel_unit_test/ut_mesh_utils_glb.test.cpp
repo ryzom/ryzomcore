@@ -36,6 +36,8 @@
 #include <nel/misc/path.h>
 // (mesh_utils.h holds smart pointers of shapes)
 #include <nel/3d/shape.h>
+#include <nel/3d/mesh_base.h>
+#include <nel/3d/mesh_multi_lod.h>
 
 #include <algorithm>
 #include <atomic>
@@ -43,6 +45,7 @@
 #include <map>
 #include <new>
 #include <regex>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -51,6 +54,7 @@
 #include "../3d/mesh_utils/mesh_utils.h"
 #include "../3d/nel_gltf/gltf_json_patch.h"
 #include "../3d/nel_gltf/json_value.h"
+#include "../3d/nel_gltf/shape_export_bytes.h"
 #include "ut_glb_pack.h"
 #include "ut_pipeline_scratch.h"
 
@@ -514,6 +518,171 @@ TEST_F(CUTMeshUtilsGlb, AGlbTwinOfConverterFilesExportsWhatTheGltfExports)
 	EXPECT_LT(0u, shapes);
 	RecordProperty("twins", (int)chosen.size());
 	RecordProperty("files", (int)files);
+}
+
+// The build in memory of the shapes of a file of the converter (buildNelGltfShapes, what the material editor shows of such a file)
+// gives the shapes the export writes, by the same code: each shape serialized as the export serializes it is the file the export
+// wrote, the nodes of the levels of a multi-LOD shape are those of its LOD list, and every material of a mesh is a material of the
+// file; the lines it says of the nodes are those the export prints of them
+TEST_F(CUTMeshUtilsGlb, TheBuildInMemoryGivesTheShapesTheExportWrites)
+{
+	const std::vector<std::pair<size_t, std::string>> samples = converterSamples();
+	if (samples.empty())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR is not set (the glTF files of the .max converter)";
+	// the smallest files with the data of a shape, and the smallest under 3 MB with a multi-LOD shape, a water, a remanence, a flare,
+	// an MRM, a vertex program
+	std::vector<std::string> chosen;
+	for (size_t i = 0; i < samples.size() && chosen.size() < 12; ++i)
+	{
+		std::string text;
+		if (NLUTGLB::readFileBytes(samples[i].second, text) && text.find("\"nel_shape_name\":") != std::string::npos)
+			chosen.push_back(samples[i].second);
+	}
+	const char *kinds[] = { "\"nel_lod_count\":", "\"nel_shape_class\":\"water\"", "\"nel_shape_class\":\"remanence\"", "\"nel_shape_class\":\"flare\"",
+		"\"nel_lod_mrm\":true", "\"vertex_program.type\":1" };
+	for (const char *kind : kinds)
+	{
+		for (const std::pair<size_t, std::string> &s : samples)
+		{
+			if (s.first > 3000000)
+				break;
+			std::string text;
+			if (!NLUTGLB::readFileBytes(s.second, text) || text.find(kind) == std::string::npos)
+				continue;
+			if (std::find(chosen.begin(), chosen.end(), s.second) == chosen.end())
+				chosen.push_back(s.second);
+			break;
+		}
+	}
+	uint compared = 0, multiLod = 0, special = 0;
+	for (size_t i = 0; i < chosen.size(); ++i)
+	{
+		SCOPED_TRACE(chosen[i]);
+		const std::string out = m_Scratch.mkdir(NLMISC::toString("memory%u", (uint)i));
+		std::string err;
+		exportCaptured(exportSettings(chosen[i], out), err);
+		SNelGltfBuild build;
+		build.Path = chosen[i];
+		std::vector<SNelGltfShape> shapes;
+		std::vector<std::string> lines;
+		std::string error;
+		ASSERT_TRUE(buildNelGltfShapes(build, shapes, lines, error)) << error;
+		// each shape is the file the export wrote, and the export wrote no other shape
+		std::map<std::string, std::string> written = filesUnder(out + "shape/");
+		const std::map<std::string, std::string> coarse = filesUnder(out + "coarse/");
+		written.insert(coarse.begin(), coarse.end());
+		size_t writtenShapes = 0;
+		for (const std::pair<const std::string, std::string> &f : written)
+			writtenShapes += NLMISC::toLowerAscii(NLMISC::CFile::getExtension(f.first)) == "shape" ? 1 : 0;
+		EXPECT_EQ(writtenShapes, shapes.size()) << err;
+		NLGLTF::CJsonValue root;
+		{
+			std::string text;
+			ASSERT_TRUE(NLUTGLB::readFileBytes(chosen[i], text));
+			ASSERT_TRUE(root.parse(text, &error)) << error;
+		}
+		const NLGLTF::CJsonValue *nodes = root.get("nodes");
+		const NLGLTF::CJsonValue *materials = root.get("materials");
+		for (const SNelGltfShape &shape : shapes)
+		{
+			SCOPED_TRACE(shape.ShapeName);
+			ASSERT_TRUE(shape.Shape) << shape.Unread;
+			EXPECT_EQ(NLSCENEPROPS::NodeGivesShape, shape.Switch);
+			std::map<std::string, std::string>::const_iterator file = written.find(shape.ShapeName + ".shape");
+			ASSERT_NE(written.end(), file) << "the export wrote no file of the shape";
+			std::vector<uint8> bytes;
+			ASSERT_TRUE(NLGLTF::shapeToExportFileBytes(shape.Shape, bytes, &error)) << error;
+			EXPECT_TRUE(std::string(bytes.begin(), bytes.end()) == file->second) << "the shape built in memory is not the file the export wrote";
+			++compared;
+			const NLGLTF::CJsonValue *extras = nodes->at(shape.Node)->get("extras");
+			ASSERT_TRUE(extras);
+			EXPECT_EQ(extras->getString("nel_shape_name", ""), shape.ShapeName);
+			if (NL3D::CMeshMultiLod *multi = dynamic_cast<NL3D::CMeshMultiLod *>(shape.Shape.getPtr()))
+			{
+				++multiLod;
+				ASSERT_EQ(multi->getNumSlotMesh(), shape.Levels.size());
+				// (the first level the node itself when its own mesh is a slot, the others nodes its LOD list names)
+				std::set<std::string> listed;
+				for (uint l = 0; l < 10; ++l)
+					listed.insert(NLMISC::toLowerAscii(extras->getString(NLMISC::toString("nel_lod_name_%u", l).c_str(), "")));
+				for (size_t l = 0; l < shape.Levels.size(); ++l)
+				{
+					const NLGLTF::CJsonValue *level = nodes->at(shape.Levels[l]);
+					const NLGLTF::CJsonValue *levelExtras = level->get("extras");
+					const std::string name = NLMISC::toLowerAscii(levelExtras ? levelExtras->getString("nel_name", level->getString("name", "")) : level->getString("name", ""));
+					EXPECT_TRUE(shape.Levels[l] == shape.Node || listed.count(name)) << "level " << l << " is the node " << shape.Levels[l];
+				}
+			}
+			else
+			{
+				EXPECT_TRUE(shape.Levels.empty());
+			}
+			if (NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(shape.Shape.getPtr()))
+			{
+				ASSERT_EQ(mesh->getNbMaterial(), shape.Materials.size());
+				for (size_t m = 0; m < shape.Materials.size(); ++m)
+					EXPECT_TRUE(shape.Materials[m] >= 0 && materials && (size_t)shape.Materials[m] < materials->size()) << "material " << m;
+			}
+			else
+			{
+				++special;
+				EXPECT_TRUE(shape.Materials.empty());
+			}
+		}
+		// what it says of the nodes is what the export prints of them
+		for (const std::string &line : lines)
+			EXPECT_NE(std::string::npos, err.find(line + "\n")) << line;
+		NLUTPIPELINE::removeTree(out);
+	}
+	EXPECT_LT(10u, compared);
+	EXPECT_LT(0u, multiLod) << "no file of the sample under 3 MB has a multi-LOD shape";
+	EXPECT_LT(0u, special) << "no file of the sample under 3 MB has a water, a remanence or a flare";
+	RecordProperty("shapes", (int)compared);
+}
+
+// A node whose own switches keep it out of the export gives a shape of the build in memory only when the view asks for it, built as
+// the export would build it without them, with the switch that keeps it out; the export says nothing of it
+TEST_F(CUTMeshUtilsGlb, TheBuildInMemoryGivesTheShapeOfANodeKeptOutWhenAsked)
+{
+	const std::vector<std::pair<size_t, std::string>> samples = converterSamples();
+	if (samples.empty())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR is not set (the glTF files of the .max converter)";
+	// the smallest file under 3 MB with a collision mesh of its own switch
+	std::string chosen;
+	for (const std::pair<size_t, std::string> &s : samples)
+	{
+		std::string text;
+		if (s.first > 3000000)
+			break;
+		if (NLUTGLB::readFileBytes(s.second, text) && text.find("\"collision.mesh\":true") != std::string::npos)
+		{
+			chosen = s.second;
+			break;
+		}
+	}
+	if (chosen.empty())
+		GTEST_SKIP() << "no file of the sample under 3 MB has a collision mesh";
+	SNelGltfBuild build;
+	build.Path = chosen;
+	std::vector<SNelGltfShape> exported, all;
+	std::vector<std::string> linesExported, linesAll;
+	std::string error;
+	ASSERT_TRUE(buildNelGltfShapes(build, exported, linesExported, error)) << error;
+	build.UnexportedShapes = true;
+	ASSERT_TRUE(buildNelGltfShapes(build, all, linesAll, error)) << error;
+	EXPECT_EQ(linesExported, linesAll);
+	ASSERT_LT(exported.size(), all.size());
+	uint collision = 0;
+	for (const SNelGltfShape &shape : all)
+	{
+		if (shape.Switch == NLSCENEPROPS::NodeGivesShape)
+			continue;
+		EXPECT_TRUE(shape.Shape) << shape.ShapeName;
+		collision += shape.Switch == NLSCENEPROPS::NodeCollisionMesh || shape.Switch == NLSCENEPROPS::NodeCollisionMeshExterior ? 1 : 0;
+		for (const SNelGltfShape &e : exported)
+			EXPECT_NE(e.Node, shape.Node) << shape.ShapeName;
+	}
+	EXPECT_LT(0u, collision);
 }
 
 TEST_F(CUTMeshUtilsGlb, TheExactRouteReadsEveryLayoutOfTheBuffers)

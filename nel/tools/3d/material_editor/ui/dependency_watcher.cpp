@@ -70,9 +70,13 @@ bool CDependencyWatcher::readable(const QString &path)
 	return file.open(QIODevice::ReadOnly);
 }
 
-void CDependencyWatcher::setFiles(const QStringList &files)
+void CDependencyWatcher::setFiles(const QStringList &files, const QMap<QString, NLMTLDOC::SFileStamp> &read)
 {
+	QMap<QString, NLMTLDOC::SFileStamp> readByKey;
+	for (QMap<QString, NLMTLDOC::SFileStamp>::const_iterator it = read.constBegin(); it != read.constEnd(); ++it)
+		readByKey.insert(keyOf(it.key()), it.value());
 	QMap<QString, SFile> kept;
+	QStringList fromRead;
 	for (const QString &path : files)
 	{
 		const QString key = keyOf(path);
@@ -86,12 +90,30 @@ void CDependencyWatcher::setFiles(const QStringList &files)
 		}
 		SFile file;
 		file.Path = QDir::cleanPath(QDir::fromNativeSeparators(path));
-		file.Taken = stampOf(file.Path);
+		QMap<QString, NLMTLDOC::SFileStamp>::const_iterator wasRead = readByKey.constFind(key);
+		if (wasRead != readByKey.constEnd())
+		{
+			// from the file as it was read, compared once it has settled, which is after the system watches it: a change made
+			// between the read and the start of the watch, which no notification of the system tells, is taken then
+			if (wasRead.value().Exists)
+			{
+				file.Taken.Exists = true;
+				file.Taken.Size = wasRead.value().Size;
+				file.Taken.Modified = wasRead.value().Modified;
+			}
+			fromRead << key;
+		}
+		else
+		{
+			file.Taken = stampOf(file.Path);
+		}
 		kept.insert(key, file);
 	}
 	m_Files.swap(kept);
 	for (QSet<QString>::iterator it = m_Pending.begin(); it != m_Pending.end();)
 		it = m_Files.contains(*it) ? ++it : m_Pending.erase(it);
+	for (const QString &key : fromRead)
+		markPending(key);
 	updateWatched();
 	if (m_Pending.isEmpty())
 		m_Timer.stop();

@@ -717,7 +717,8 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 	}
 
 	// 7. The instance groups: of a ligo brick by its protocol, else of the nodes that name one
-	const QStringList ps = particleFolders(content.Graphics);
+	// (the particle folders of the build workspace, where the view finds the systems)
+	const QStringList ps = particleFolderPaths(readParticleFolders(content.Root, content.Graphics));
 	QStringList psArguments;
 	for (const QString &f : ps)
 		psArguments << "--ps-path" << native(f);
@@ -1028,7 +1029,7 @@ std::vector<SToolStep> gltfConverterSteps(const SExportContent &content)
 	// what the export plan gives the tools for the same file: the particle systems for the instance groups, the
 	// ecosystem's tile bank of a ligo brick, no lighting where the project says so
 	convert.Arguments << "--db" << native(content.Graphics);
-	for (const QString &f : particleFolders(content.Graphics))
+	for (const QString &f : particleFolderPaths(readParticleFolders(content.Root, content.Graphics)))
 		convert.Arguments << "--ps-path" << native(f);
 	if (isLigoFile(content.File))
 	{

@@ -24,6 +24,23 @@
 namespace NL3D
 {
 
+// ***********************************************************************************
+void CPSInputType::serial(NLMISC::IStream &f)
+{
+	f.serialEnum(InputType);
+	if (f.isReading())
+		checkPSReadEnum(f, (uint32)InputType, (uint32)attrClampedSquareLOD + 1, "an input of an attribute");
+	switch (InputType)
+	{
+	case attrUserParam:
+		f.serial(UserParamNum);
+		// (the running system reads the user parameter of the index: CParticleSystem::getUserParam)
+		if (f.isReading() && UserParamNum >= MaxPSUserParam)
+			throw NLMISC::EStream(f, NLMISC::toString("particle system: an input of an attribute reads the user parameter %u, and a system has %u", UserParamNum, MaxPSUserParam));
+		break;
+	default: break;
+	}
+}
 
 // ***********************************************************************************
 void CPSAttribMakerMemory<uint32>::serial(NLMISC::IStream &f)

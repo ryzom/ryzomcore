@@ -74,6 +74,7 @@
 #include "../pipeline_max_export_common/physique_skin.h"
 #include "../pipeline_max_export_common/biped_rig.h"
 #include "../pipeline_max_export_common/export_ids.h"
+#include "../pipeline_max_export_common/max_scene.h"
 #include "../pipeline_max_export_common/node_props.h"
 #include "../pipeline_max_export_zone/pmb_zone_gltf.h"
 #include "../pipeline_max_export_zone/zone_export.h"
@@ -760,6 +761,17 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			const CNodeImpl *impl = dynamic_cast<const CNodeImpl *>(&node);
 			if (impl && impl->showsXRefObject())
 				extras->setBool("nel_xref", true);
+		}
+		// whether the file hides the node (its own hidden flag), and the file of a particle system as its object stores it, which
+		// the instance group export names the instance of the system after (MAXSCENE::instanceShapeName; a system without one
+		// carries none)
+		if (n && n->isHidden())
+			extras->setBool("nel_hidden", true);
+		if (MAXSCENE::isParticleSystemObject(base))
+		{
+			std::string psFile;
+			if (MAXSCENE::particleSystemFile(base, psFile) && !psFile.empty())
+				extras->setString("nel_ps_file", psFile);
 		}
 		if (!isGeometryOrShape(base))
 			continue;

@@ -294,6 +294,8 @@ void			CPSSound::serial(NLMISC::IStream &f)
 	{
 		f.serial(nbSounds); // we are very unlikely to save a system with sounds being played in it,
 							// but we need to keep datas coherency.
+		// (one sound for each particle of its located at most, which CPSLocatedBindable::serial read)
+		checkPSRead(f, nbSounds >= 0 && (uint32)nbSounds <= _Owner->getMaxSize(), "a sound emitter with more sounds than its located has places");
 		if (_Owner)
 		{
 			_Sounds.resize(_Owner->getMaxSize());

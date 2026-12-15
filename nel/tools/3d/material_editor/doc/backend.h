@@ -86,6 +86,9 @@ struct SLoadContext
 	/// The project's graphics folder (no trailing slash) and path rules (those of Project).
 	QString Graphics;
 	const NLPIPELINE::CAssetPaths *AssetPaths;
+	/// The particle folders of the project (the PsSourceDirectories of its build workspace), read on the thread of the window
+	/// before the load; null for a load without a session, which has no workspace.
+	std::shared_ptr<const SParticleFolders> ParticleFolders;
 	SDocumentOptions Options;
 	/// The place a model that holds NeL data in neither place starts with (IBackend::metadataStorage):
 	/// the model file itself, else its sidecar (the editor's setting, setPreferredMetadataStorage).
@@ -337,6 +340,9 @@ public:
 	/// file of the .max converter the node of a primitive is there without its shape and its size, which the file
 	/// keeps in a block of the export, and another model file holds none. Empty: a .max file.
 	virtual QString pacsPrimitivesNotShown() const { return QString(); }
+	/// The markers of the scene the load reads of a file of this kind (a mask of TSceneHelperKind bits): the view filter says
+	/// of the category of another marker that the view shows none for this kind of file. The default: none.
+	virtual uint32 markersRead() const { return 0; }
 	//@}
 
 	/// Reads and builds the file. A revert calls it again; it then drops everything an earlier load
@@ -400,6 +406,18 @@ public:
 	virtual TRebuildOutcome tryRebuild(const CDocument &document, const SRebuildRequest &request, SRebuildResult &result, QString &error)
 	{
 		return tryRebuildShapes(document, request, result.Updates, error);
+	}
+
+	/// The particle systems of the document as they are now (read again, or their systems found not to load on the thread of
+	/// the window): what the export makes of their nodes and what the load said of them, as particleSystemState decides
+	/// (SRebuildResult::SceneNodes of the nodes that changed, HelpersChanged, MessagesChanged). False when nothing changed
+	/// (the default: a backend without particle systems).
+	virtual bool particleSystemsChanged(const CDocument &document, const std::vector<SDocParticleSystem> &systems, SRebuildResult &result)
+	{
+		(void)document;
+		(void)systems;
+		(void)result;
+		return false;
 	}
 
 	/// Whether a node of the scene (a primitive of it, -1: the node's material or every primitive of it)

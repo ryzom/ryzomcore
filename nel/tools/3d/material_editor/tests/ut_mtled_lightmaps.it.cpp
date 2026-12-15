@@ -29,6 +29,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -72,6 +73,8 @@
 #include <nel/misc/path.h>
 
 #include <nel/3d/driver_user.h>
+#include <nel/3d/material.h>
+#include <nel/3d/texture_file.h>
 #include <nel/3d/lightmap_scene.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_base_instance.h>
@@ -209,7 +212,8 @@ const CVector s_TableInSun(3.4f, 2.0f, 0.02f);
 
 /// A multi-LOD receiver as the export writes one: a level per slot, the first of two quads, the second of one, each
 /// with the material of its node (the base holds the first level's, then the second's), each an occluder of the scene
-/// too, apart from the other's raytrace world.
+/// too, apart from the other's raytrace world. The second level's node receives no shadows: its lightmaps have no
+/// shadow of the pillar, the first level's have one.
 void addTable(CLightmapScene &scene)
 {
 	CLightmapReceiver recv;
@@ -241,7 +245,7 @@ void addTable(CLightmapScene &scene)
 		geom.FirstMaterial = l;
 		geom.NumMaterials = 1;
 		geom.CastShadows = true;
-		geom.RcvShadows = true;
+		geom.RcvShadows = l == 0;
 		geom.ExcludeOccluders.insert(s_TableLevels[1 - l]);
 		recv.Geoms.push_back(geom);
 		CLightmapSceneMesh occ;
@@ -716,7 +720,8 @@ quint32 viewNodeOf(CSceneBinding &binding, const char *name)
 }
 
 /// A multi-LOD receiver is lightmapped level by level: each level the LOD level selector shows has the lightmaps of its own
-/// node (the shadow of the pillar on the strip, at the first level and at the second), none is its stand-in
+/// node (the shadow of the pillar on the strip at the first level, whose node receives shadows; none at the second, whose
+/// node does not: the second level drawn with the first's lightmaps would show it), none is its stand-in
 void checkMultiLodLevels(TViewportDriver driver)
 {
 	CCodeView v(driver, true);
@@ -763,16 +768,58 @@ void checkMultiLodLevels(TViewportDriver driver)
 		ASSERT_TRUE(v.frame(frame));
 		CSampleRenderer::toImage(frame).save(lightmapReviewDir() + QString("/code_%1_multi_lod_level_%2.png").arg(tag).arg(level));
 		EXPECT_EQ((uint)(level - 1), v.Binding.lodShownOfNode(table));
-		// the pillar's shadow on the strip: the level is drawn with its lightmaps, not as the stand-in
+		// the pillar's shadow on the strip at the first level: the level is drawn with its lightmaps, not as the stand-in;
+		// none at the second, drawn with its own
 		const float shadow = v.luma(frame, s_TableInShadow);
 		const float sun = v.luma(frame, s_TableInSun);
-		EXPECT_LT(shadow * 2.f, sun) << "shadow " << shadow << " sun " << sun;
+		if (level == 1)
+			EXPECT_LT(shadow * 2.f, sun) << "shadow " << shadow << " sun " << sun;
+		else
+			EXPECT_GT(shadow, sun * 0.8f) << "shadow " << shadow << " sun " << sun;
 	}
 }
 
 #endif
 
 } // namespace
+
+// What the preview keys a material by holds the size and time of the texture file of a blended or alpha tested occluder, whose alpha
+// makes its shadow: a texture changed on disk (the materials that read it are told as changed) has the scene collected again, the
+// ray tracer reading the textures of the new scene; an opaque material's key does not follow its texture's file
+TEST(CUTMtledLightmaps, theKeyOfABlendedOccluderFollowsItsTextureFile)
+{
+	CScratchDir dir;
+	ASSERT_TRUE(dir.isValid());
+	const QString path = dir.filePath("leaf.tga");
+	const auto write = [&path](const QByteArray &bytes) {
+		QFile out(path);
+		ASSERT_TRUE(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+		out.write(bytes);
+	};
+	write(QByteArray(64, 'a'));
+	{
+		// (an hour ago: the file written again below has another time)
+		QFile old(path);
+		ASSERT_TRUE(old.open(QIODevice::ReadWrite));
+		ASSERT_TRUE(old.setFileTime(QDateTime::currentDateTime().addSecs(-3600), QFileDevice::FileModificationTime));
+	}
+	NL3D::CMaterial tested, blended, opaque;
+	for (NL3D::CMaterial *material : { &tested, &blended, &opaque })
+	{
+		material->initUnlit();
+		material->setTexture(0, new NL3D::CTextureFile(path.toUtf8().constData()));
+	}
+	tested.setAlphaTest(true);
+	blended.setBlend(true);
+	const QByteArray testedBefore = CLightmapPreview::materialFingerprint(tested);
+	const QByteArray blendedBefore = CLightmapPreview::materialFingerprint(blended);
+	const QByteArray opaqueBefore = CLightmapPreview::materialFingerprint(opaque);
+	EXPECT_EQ(testedBefore, CLightmapPreview::materialFingerprint(tested)) << "the same file, the same key";
+	write(QByteArray(96, 'b'));
+	EXPECT_NE(testedBefore, CLightmapPreview::materialFingerprint(tested));
+	EXPECT_NE(blendedBefore, CLightmapPreview::materialFingerprint(blended));
+	EXPECT_EQ(opaqueBefore, CLightmapPreview::materialFingerprint(opaque));
+}
 
 #ifdef NL_OS_WINDOWS
 
@@ -794,6 +841,30 @@ TEST(CUTMtledLightmaps, multiLodLevelsOpenGl3)
 TEST(CUTMtledLightmaps, multiLodLevelsDirect3d)
 {
 	checkMultiLodLevels(ViewportDirect3d);
+}
+
+// A node twice a level of a multi-LOD shape: the export writes one set of lightmaps for both, the view shows each level
+// with its own; the panel's notes say it, naming the node, the shape and the remedy
+TEST(CUTMtledLightmaps, levelsWhoseLightmapsAreNamedAlikeAreANote)
+{
+	CCodeView v(ViewportOpenGl, true);
+	if (!v.Ready)
+	{
+		if (v.Error.find("cannot be loaded") != std::string::npos)
+			GTEST_SKIP() << v.Error;
+		FAIL() << v.Error;
+	}
+	ASSERT_EQ(std::string(s_TableLevels[0]), v.Scene.Receivers.back().NodeName);
+	v.Scene.Receivers.back().Geoms[1].NodeName = s_TableLevels[0];
+	v.Lighting->setLightmaps(true);
+	ASSERT_TRUE(v.waitDone()) << v.Preview->status().Text.toStdString();
+	const QStringList notes = v.Preview->status().Notes;
+	ASSERT_EQ(1, notes.size()) << notes.join("\n").toStdString();
+	EXPECT_TRUE(notes[0].startsWith("In the export, the lightmaps of 'table' (level 1 of 'table') and 'table' (level 2 of 'table') are named "
+	                                "alike (r_table_<n>.tga)"))
+	    << notes[0].toStdString();
+	EXPECT_TRUE(notes[0].contains("Give each level a node of its own. The view shows each with the lightmaps calculated for it."))
+	    << notes[0].toStdString();
 }
 
 TEST(CUTMtledLightmaps, codeSceneOpenGl3)

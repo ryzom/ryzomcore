@@ -7,6 +7,8 @@ IF(NOT COMMAND add_test_executable)
 ENDIF()
 
 add_test_executable(nl_material_editor_doc_test
+  doc_compare.cpp
+  doc_compare.h
   doc_test_environment.cpp
   doc_test_util.cpp
   doc_test_util.h
@@ -16,6 +18,7 @@ add_test_executable(nl_material_editor_doc_test
   ut_mtled_doc_commands.test.cpp
   ut_mtled_doc_export.test.cpp
   ut_mtled_doc_glb.test.cpp
+  ut_mtled_doc_gltf_view.test.cpp
   ut_mtled_doc_infile.test.cpp
   ut_mtled_doc_max.test.cpp
   ut_mtled_doc_max_audit.test.cpp

@@ -23,6 +23,7 @@
 #include "nel/misc/stream.h"
 #include "nel/3d/animation_time.h"
 #include "nel/3d/ps_allocator.h"
+#include "nel/3d/ps_read_check.h"
 #include "nel/misc/vector.h"
 #include "nel/misc/rgba.h"
 #include "nel/misc/common.h"
@@ -210,6 +211,8 @@ public:
 			clear();
 			uint32 size, maxsize;
 			f.serial(size, maxsize);
+			checkPSReadCount(f, maxsize, PSMaxReadElements, 0, "the capacity of a container");
+			checkPSReadCount(f, size, PSMaxReadElements, 1, "the elements of a container");
 			reserve(maxsize);
 			for (uint k = 0; k < size; ++k)
 			{
@@ -443,8 +446,10 @@ void CPSAttrib<T>::serial(NLMISC::IStream &f)
 			uint32 size;
 			f.serial(size);
 			f.serial(_MaxSize);
+			checkPSReadCount(f, _MaxSize, PSMaxReadElements, 0, "the capacity of an attribute");
 			_Tab.reserve(_MaxSize);
 			f.serial(size); // useless but, we were previously doing a serialCont... compatibility purpose only
+			checkPSReadCount(f, size, PSMaxReadElements, 1, "the elements of an attribute");
 			T tmp;
 			// Read the vector
 			for(uint i = 0; i < size; i++)
@@ -470,7 +475,8 @@ void CPSAttrib<T>::serial(NLMISC::IStream &f)
 
 	if (ver == 2) // this version didn't work well, it relied on the capacity of the container to store the max number of instances
 	{
-		nlassert(0);
+		// (only read: the attributes are written in the current version)
+		checkPSRead(f, false, "an attribute of version 2, which is not read");
 	/*	f.serial(_Tab);
 		if (f.isReading())
 		{
@@ -481,6 +487,8 @@ void CPSAttrib<T>::serial(NLMISC::IStream &f)
 	if (ver >= 3)
 	{
 		f.serial(_MaxSize);
+		if (f.isReading())
+			checkPSReadCount(f, _MaxSize, PSMaxReadElements, 0, "the capacity of an attribute");
 		_Tab.reserve(_MaxSize);
 		//f.serial(_Tab);
 
@@ -492,6 +500,7 @@ void CPSAttrib<T>::serial(NLMISC::IStream &f)
 			if (ver == 3)
 			{
 				f.serial(size, maxsize);
+				checkPSReadCount(f, maxsize, PSMaxReadElements, 0, "the capacity of an attribute");
 				//_Tab.reserve(maxsize);
 			}
 			else
@@ -499,6 +508,7 @@ void CPSAttrib<T>::serial(NLMISC::IStream &f)
 				f.serial(size);
 				maxsize = _MaxSize;
 			}
+			checkPSReadCount(f, size, PSMaxReadElements, 1, "the elements of an attribute");
 			if (ver > 4)
 			{
 				_Tab.resize(size);

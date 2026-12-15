@@ -1483,6 +1483,7 @@ void CPSConstraintMesh::serial(NLMISC::IStream &f)
 	{
 		uint32 nbConfigurations;
 		f.serial(nbConfigurations);
+		checkPSRead(f, nbConfigurations <= ConstraintMeshMaxNumPrerotatedModels, "a mesh particle of more prerotated models than it can hold");
 		if (nbConfigurations)
 		{
 			f.serial(_MinAngularVelocity, _MaxAngularVelocity);

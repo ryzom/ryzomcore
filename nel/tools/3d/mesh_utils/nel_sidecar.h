@@ -122,6 +122,11 @@ struct CNodeProperties
 	std::string ObjectKind;
 	std::string ObjectClassName;
 	bool XRef;
+	/// nel_hidden, nel_ps_file: the file a converter made this one from hides the node; the file the particle system of
+	/// the node names (NLGLTF::NodeStateLayout). False and empty: the file does not say. For what a node is shown as: no
+	/// build reads them.
+	bool Hidden;
+	std::string ParticleFile;
 	/// nel_name: the name the node has in the scene a converter made the file from, where the file writes the node
 	/// under another name (a node before it has that name). Empty: the name of the file is its name. For what a
 	/// node is shown as: the import knows a node by the name of the file.
@@ -139,6 +144,7 @@ struct CNodeProperties
 	    , HasLodDisableDistance(false)
 	    , LodDisableDistance(0.f)
 	    , XRef(false)
+	    , Hidden(false)
 	{
 	}
 	/// The place gave at least one key.

@@ -39,6 +39,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "scene_lib.h"
 
@@ -64,6 +65,25 @@ struct SCollector
 	SCollector() : CurrentCoarse(false) {}
 };
 
+/// The entries of a light's exclusion list that exclude no node of the exported scene (convertLightmapLight)
+struct SLightExclusionNotes
+{
+	/// Handles of the list of a light of the scene's own file that no node of the scene has
+	std::vector<uint32> Unresolved;
+	/// The light is the light of an XRef object: its light object, with its list, comes from the file the XRef names
+	/// (XRefFile, as written; XRefObject, the node of that file it shows). The list names nodes of that file by their
+	/// handles there (XRefNames: their names in that file, "handle <n>" for a handle no node of it has); no node of the
+	/// exported scene is one of them.
+	bool FromXRef;
+	std::string XRefFile;
+	std::string XRefObject;
+	std::vector<std::string> XRefNames;
+	SLightExclusionNotes()
+	    : FromXRef(false)
+	{
+	}
+};
+
 /** Decode one lightmap light from a light node (superclass 0x30 object), replicating
  *	SLightBuild::convertFromMaxLight on stored data. Returns false when the node is not a
  *	light or is unchecked for lightmap export (NEL3D_APPDATA_EXPORT_LIGHTMAP_LIGHT).
@@ -79,14 +99,24 @@ struct SCollector
  *	EXCLUSION LIST (decoded off zo_cn_mairie's zo_mairie_omniamb/omniamb01 against the
  *	reference lightmap logs): light-object chunk 0x2800 = { 0x03e9 = uint32 count,
  *	0x03ea = count × uint32 NODE HANDLES, 0x03ec = uint32 flags (6 = exclude
- *	illumination+shadow observed corpus-wide) }. Handles resolve through node chunk
+ *	illumination+shadow: all 1031 lists of the 10 lightmap projects) }. Handles resolve through node chunk
  *	0x0a32 (the persistent Max node handle) — nodeByHandle carries that map. The
  *	reference's convertFromMaxLight inserts every ExclList entry as an exclusion NAME
- *	regardless of the include/exclude flag bits; reproduced as-is.
+ *	regardless of the include/exclude flag bits; reproduced as-is. It skips an entry that
+ *	finds no node (its NULL check).
+ *
+ *	A list holds the handles of the file it was saved in. The light of an XRef object comes
+ *	with its list from the XRef's file: its handles name nodes of that file, which the
+ *	exported scene does not hold (the 10 lightmap projects: 1202 entries on 177 such lights,
+ *	each a node of the XRef's file, none a handle of a node of the exported file). They are
+ *	not looked up in nodeByHandle and exclude nothing; notes, when given, says what they name.
+ *	An entry of a light of the exported file that no node of the scene has goes to
+ *	notes->Unresolved (none in those projects: their 101881 entries on 854 lights all resolve).
  */
 bool convertLightmapLight(NL3D::CLightmapLight &out, PIPELINE::MAX::BUILTIN::INode &node,
-                          SCENELIB::SNodeTMCache &tmCache,
-                          const std::map<uint32, std::string> &nodeByHandle);
+    SCENELIB::SNodeTMCache &tmCache,
+    const std::map<uint32, std::string> &nodeByHandle,
+    SLightExclusionNotes *notes = NULL);
 
 /// Node chunk 0x0a32 = the persistent Max node handle (used by light exclusion lists).
 bool nodeHandle(PIPELINE::MAX::BUILTIN::CNodeImpl *n, uint32 &out);

@@ -320,8 +320,9 @@ void appendMorph(const std::vector<NL3D::CBlendShape> &shapes, const std::vector
 	}
 }
 
-/// The finest level of an MRM view; with morph, the deltas of its blend shapes at each vertex (CFinestVertex::Morph)
-void resolveFinest(const CMrmView &view, CFinestLevel &level, bool morph)
+/// The finest level of an MRM view; with morph, the deltas of its blend shapes at each vertex (CFinestVertex::Morph). The
+/// values of the buffer whose flags leftOut holds are left out of the vertices.
+void resolveFinest(const CMrmView &view, CFinestLevel &level, bool morph, uint leftOut = 0)
 {
 	level.OutOfBuffer = 0;
 	if (view.Lods.empty())
@@ -384,7 +385,7 @@ void resolveFinest(const CMrmView &view, CFinestLevel &level, bool morph)
 		const uint8 *bytes = (const uint8 *)read.getVertexCoordPointer(wedge);
 		for (uint value = 0; value < NL3D::CVertexBuffer::NumValue; ++value)
 		{
-			if (!(format & (1 << value)))
+			if (!(format & (1 << value)) || (leftOut & (1 << value)))
 				continue;
 			const NL3D::CVertexBuffer::TType type = vb.getValueType(value);
 			const uint8 *data = bytes + vb.getValueOffEx((NL3D::CVertexBuffer::TValue)value);
@@ -855,6 +856,117 @@ void compareFinest(const CFinestLevel &a, const CFinestLevel &b, const CFinestTo
 			++c.TrianglesOnlyB;
 }
 
+/// The bytes of every value of a vertex, for the vertices equal in all of them
+std::string vertexKey(const CFinestVertex &v)
+{
+	std::string key((const char *)&v.Pos, sizeof(v.Pos));
+	const uint32 sizes[5] = { (uint32)v.Normal.size(), (uint32)v.Uv.size(), (uint32)v.Colour.size(), (uint32)v.Morph.size(), (uint32)v.Other.size() };
+	key.append((const char *)sizes, sizeof(sizes));
+	if (!v.Normal.empty())
+		key.append((const char *)&v.Normal[0], v.Normal.size() * sizeof(float));
+	if (!v.Uv.empty())
+		key.append((const char *)&v.Uv[0], v.Uv.size() * sizeof(float));
+	if (!v.Colour.empty())
+		key.append((const char *)&v.Colour[0], v.Colour.size());
+	if (!v.Morph.empty())
+		key.append((const char *)&v.Morph[0], v.Morph.size() * sizeof(float));
+	if (!v.Other.empty())
+		key.append((const char *)&v.Other[0], v.Other.size());
+	for (size_t w = 0; w < v.Weights.size(); ++w)
+	{
+		key += v.Weights[w].first;
+		key.append(1, '\0');
+		key.append((const char *)&v.Weights[w].second, sizeof(float));
+	}
+	return key;
+}
+
+/// The vertices of a level equal in every value made one, the triangles over them: a buffer split on values left out
+/// gives its vertices once
+void mergeEqualVertices(CFinestLevel &level)
+{
+	std::map<std::string, uint32> indexOfKey;
+	std::vector<uint32> remap(level.Vertices.size());
+	std::vector<CFinestVertex> merged;
+	for (size_t v = 0; v < level.Vertices.size(); ++v)
+	{
+		const std::pair<std::map<std::string, uint32>::iterator, bool> it = indexOfKey.insert(std::make_pair(vertexKey(level.Vertices[v]), (uint32)merged.size()));
+		if (it.second)
+			merged.push_back(level.Vertices[v]);
+		remap[v] = it.first->second;
+	}
+	level.Vertices.swap(merged);
+	for (size_t t = 0; t < level.Triangles.size(); ++t)
+		for (uint k = 0; k < 3; ++k)
+			level.Triangles[t].Vertex[k] = remap[level.Triangles[t].Vertex[k]];
+}
+
+/// Whether two levels have the same vertices and the same triangles of the same materials, every value bit for bit
+bool finestExactlyEqual(const CFinestLevel &a, const CFinestLevel &b)
+{
+	if (a.Vertices.size() != b.Vertices.size() || a.Triangles.size() != b.Triangles.size() || a.OutOfBuffer || b.OutOfBuffer)
+		return false;
+	std::vector<std::string> keysA(a.Vertices.size()), keysB(b.Vertices.size());
+	for (size_t v = 0; v < a.Vertices.size(); ++v)
+		keysA[v] = vertexKey(a.Vertices[v]);
+	for (size_t v = 0; v < b.Vertices.size(); ++v)
+		keysB[v] = vertexKey(b.Vertices[v]);
+	std::vector<std::string> trianglesA, trianglesB;
+	for (uint pass = 0; pass < 2; ++pass)
+	{
+		const CFinestLevel &level = pass ? b : a;
+		const std::vector<std::string> &keys = pass ? keysB : keysA;
+		std::vector<std::string> &out = pass ? trianglesB : trianglesA;
+		for (size_t t = 0; t < level.Triangles.size(); ++t)
+		{
+			const CFinestTriangle &triangle = level.Triangles[t];
+			// the corners turned so that the least key comes first, the winding kept
+			uint first = 0;
+			for (uint k = 1; k < 3; ++k)
+				if (keys[triangle.Vertex[k]] < keys[triangle.Vertex[first]])
+					first = k;
+			std::string text((const char *)&triangle.Material, sizeof(triangle.Material));
+			for (uint k = 0; k < 3; ++k)
+			{
+				const std::string &key = keys[triangle.Vertex[(first + k) % 3]];
+				const uint32 size = (uint32)key.size();
+				text.append((const char *)&size, sizeof(size));
+				text += key;
+			}
+			out.push_back(text);
+		}
+	}
+	std::sort(keysA.begin(), keysA.end());
+	std::sort(keysB.begin(), keysB.end());
+	std::sort(trianglesA.begin(), trianglesA.end());
+	std::sort(trianglesB.begin(), trianglesB.end());
+	return keysA == keysB && trianglesA == trianglesB;
+}
+
+/// A plain mesh geometry as an MRM view of one level: its buffer, and the passes of all its matrix blocks
+void meshGeomView(const NL3D::CMeshGeom &geom, CMrmView &view)
+{
+	view.Packed = false;
+	view.PositionStep = 0.f;
+	view.Skinned = geom.isSkinned();
+	view.VB = geom.getVertexBuffer();
+	view.Bones = geom.getBonesName();
+	view.Lods.resize(1);
+	for (uint block = 0; block < geom.getNbMatrixBlock(); ++block)
+	{
+		for (uint p = 0; p < geom.getNbRdrPass(block); ++p)
+		{
+			view.Lods[0].Passes.push_back(CMrmView::CPass());
+			view.Lods[0].Passes.back().Material = geom.getRdrPassMaterial(block, p);
+			readIndices(geom.getRdrPassPrimitiveBlock(block, p), view.Lods[0].Passes.back());
+		}
+	}
+	view.BBox = geom.getBoundingBox();
+	view.Morpher = geom.getMeshMorpher();
+	view.VertexProgram = geom.getMeshVertexProgram();
+	view.ShadowSkin = nullptr;
+}
+
 /// The shadow skin of an MRM as a set: its vertices by their positions and the names of their bones, its triangles over
 /// them (a triangle of a vertex that is not there counts as a corner outside the buffer)
 void shadowSkinLevel(const NL3D::CShadowSkin &skin, const std::vector<std::string> &bones, CFinestLevel &level)
@@ -968,6 +1080,7 @@ private:
 	/// A field that does not follow from the collapse differs, which a line of the strict comparison said
 	void otherDiffers() { m_OtherVerdict = VerdictDiffers; }
 	bool uvMask() const { return m_Mask != MaskNone; }
+	bool lightmapMask() const { return m_Mask == MaskLightmap; }
 	/** Whether both files hold a field of the class of the shape that its stream holds from that version on. Else a
 	 *	field that differs is said with the versions, as a field that the file of the older version does not hold (it
 	 *	reads as the default of the class there), and is no difference of the pair; false then.
@@ -991,6 +1104,7 @@ private:
 	void compareMrmStrict(const CMrmView &a, const CMrmView &b);
 	void compareMrmFields(const CMrmView &a, const CMrmView &b);
 	void compareMrmFinest(const CMrmView &a, const CMrmView &b);
+	void compareLightmapGeometry(const CMrmView &a, const CMrmView &b);
 	void compareMultiLod(NL3D::CMeshMultiLod *ma, NL3D::CMeshMultiLod *mb);
 	uint compareLevel(NL3D::CMeshMultiLod *ma, NL3D::CMeshMultiLod *mb, uint level);
 
@@ -1067,6 +1181,15 @@ void CComparer::compareVB(const NL3D::CVertexBuffer &va, const NL3D::CVertexBuff
 		    || (vb.getVertexFormat() & baseFlags) != baseFlags)
 		{
 			line("  VB missing base flags under lightmap mask");
+			raiseVerdict(2);
+		}
+		// Under the lightmap mask the values of the vertices are compared as a set without the lightmap UVs
+		// (compareLightmapGeometry), and the formats agree but for the lightmap UVs
+		else if (lightmapMask()
+		    && (va.getVertexFormat() & ~NL3D::CVertexBuffer::TexCoord1Flag) != (vb.getVertexFormat() & ~NL3D::CVertexBuffer::TexCoord1Flag))
+		{
+			line("  VB format 0x%x vs 0x%x besides the lightmap UVs", va.getVertexFormat() & ~NL3D::CVertexBuffer::TexCoord1Flag,
+			    vb.getVertexFormat() & ~NL3D::CVertexBuffer::TexCoord1Flag);
 			raiseVerdict(2);
 		}
 		return;
@@ -1793,8 +1916,9 @@ void CComparer::compareMeshGeom(const NL3D::CMeshGeom &ga, const NL3D::CMeshGeom
 			else if (!uvMask())
 			{
 				// Under lightmap mask, index CONTENT will legitimately differ because the
-				// vert list was re-deduplicated on the lightmap UV — the count is what
-				// tells us the topology matches. In normal mode, content must match too.
+				// vert list was re-deduplicated on the lightmap UV: the triangles are
+				// compared over the vertices without their lightmap UVs below (compareLightmapGeometry).
+				// In normal mode, content must match too.
 				NL3D::CIndexBufferRead ira, irb;
 				ia.lock(ira);
 				ib.lock(irb);
@@ -1808,7 +1932,45 @@ void CComparer::compareMeshGeom(const NL3D::CMeshGeom &ga, const NL3D::CMeshGeom
 			}
 		}
 	}
+	if (lightmapMask())
+	{
+		CMrmView va, vb;
+		meshGeomView(ga, va);
+		meshGeomView(gb, vb);
+		compareLightmapGeometry(va, vb);
+	}
 	compareMeshGeomFields(ga, gb);
+}
+
+// Under the lightmap mask: the vertices of a geometry (of an MRM, its finest level, the mesh before the collapse) without
+// their lightmap UVs, those equal in every other value made one (the buffer is split where the lightmap UVs differ), and
+// its triangles over them per material, as sets within the float noise. The lightmap UVs, the split and the order of the
+// vertices and of the triangles may differ; positions, normals, the other UVs, colours, weights and the triangles not.
+void CComparer::compareLightmapGeometry(const CMrmView &a, const CMrmView &b)
+{
+	CFinestLevel fa, fb;
+	resolveFinest(a, fa, false, NL3D::CVertexBuffer::TexCoord1Flag);
+	resolveFinest(b, fb, false, NL3D::CVertexBuffer::TexCoord1Flag);
+	mergeEqualVertices(fa);
+	mergeEqualVertices(fb);
+	if (finestExactlyEqual(fa, fb))
+		return;
+	CFinestTolerance tolerance;
+	tolerance.Packed = a.Packed;
+	tolerance.PositionStep = std::max(a.PositionStep, b.PositionStep);
+	CFinestComparison c;
+	compareFinest(fa, fb, tolerance, c);
+	if (c.equal())
+	{
+		line("  without the lightmap UVs: equal as sets within float noise (%u vertices, %u triangles)", c.VerticesA, c.TrianglesA);
+		raiseVerdict(1);
+		return;
+	}
+	line("  without the lightmap UVs: %s", c.classText().c_str());
+	for (uint k = 0; k < NumKinds; ++k)
+		if (c.Kind[k])
+			line("  without the lightmap UVs: %u vertices differ in their %s only (largest difference %g)", c.Kind[k], s_KindName[k], c.Largest[k]);
+	raiseVerdict(2);
 }
 
 // The fields of a plain mesh besides its buffer and its passes: its bounding box, whether it is skinned, its bones and
@@ -1850,11 +2012,12 @@ void CComparer::compareMeshGeomFields(const NL3D::CMeshGeom &ga, const NL3D::CMe
 }
 
 // The bounding box of a mesh, of the positions of its build: within float noise, or one step of the packed positions of
-// a skinned MRM (positions that pack to the same values may be that far apart); not under a mask, where the positions of
-// the buffer are not compared either (the reference's lightmapper or its mapping moved them by more than the noise)
+// a skinned MRM (positions that pack to the same values may be that far apart); not under the mask of the mapping, where
+// the positions of the buffer are not compared either (its mapping moved them by more than the noise). Under the lightmap
+// mask the positions are compared as a set, and the box with them.
 void CComparer::compareBoundingBox(const NLMISC::CAABBoxExt &a, const NLMISC::CAABBoxExt &b, float step)
 {
-	if (uvMask())
+	if (uvMask() && !lightmapMask())
 		return;
 	const NLMISC::CVector minA = a.getMin(), maxA = a.getMax(), minB = b.getMin(), maxB = b.getMax();
 	if (minA != minB || maxA != maxB)
@@ -2025,6 +2188,12 @@ void CComparer::compareMrm(const CMrmView &a, const CMrmView &b)
 	compareMrmStrict(a, b);
 	m_InMrmGeometry = false;
 	compareMrmFields(a, b);
+	if (lightmapMask())
+	{
+		// the levels follow the collapse, which the vertices split on other lightmap UVs change: the finest level
+		compareLightmapGeometry(a, b);
+		return;
+	}
 	if (m_MrmVerdict < VerdictDiffers || uvMask())
 		return;
 	m_MrmDiffers = true;
@@ -2174,12 +2343,13 @@ void CComparer::compareMrmFields(const CMrmView &a, const CMrmView &b)
 	}
 	compareBoundingBox(a.BBox, b.BBox, std::max(a.PositionStep, b.PositionStep));
 	const NL3D::CMRMLevelDetail &la = a.LevelDetail, &lb = b.LevelDetail;
-	if (!uvMask() && la.MaxFaceUsed != lb.MaxFaceUsed)
+	// (under the lightmap mask too: the finest level is the mesh before the collapse, whatever its lightmap UVs)
+	if ((!uvMask() || lightmapMask()) && la.MaxFaceUsed != lb.MaxFaceUsed)
 	{
 		line("  level detail: %u vs %u faces at the finest level", la.MaxFaceUsed, lb.MaxFaceUsed);
 		raiseVerdict(2);
 	}
-	if (!uvMask()
+	if ((!uvMask() || lightmapMask())
 	    && (la.DistanceFinest != lb.DistanceFinest || la.DistanceMiddle != lb.DistanceMiddle || la.DistanceCoarsest != lb.DistanceCoarsest
 	        || la.OODistanceDelta != lb.OODistanceDelta || la.DistancePow != lb.DistancePow))
 	{

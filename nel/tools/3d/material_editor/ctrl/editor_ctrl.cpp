@@ -251,17 +251,23 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 			data.set("path", toJson(relativeToGraphics(*this, controller()->activeDocument()->path())));
 		addEvent("lightmaps_finished", data);
 	});
-	// files the view reads besides the model changed on disk, and were taken again (ui/dependency_watcher.h)
+	// files the view reads besides the model changed on disk, and were taken again (ui/dependency_watcher.h): once the model took
+	// them, with those of them that do not load (the view keeps what it read last of them)
 	if (controller())
 	{
-		connect(controller()->dependencies(), &CDependencyWatcher::filesChanged, this, [this](const QStringList &changed, const QStringList &vanished) {
-			CJsonValue now = CJsonValue::array(), gone = CJsonValue::array();
-			for (const QString &file : changed)
-				now.push(toJson(relativeToGraphics(*this, file)));
-			for (const QString &file : vanished)
-				gone.push(toJson(relativeToGraphics(*this, file)));
-			addEvent("files_changed", CJsonValue::object().set("changed", now).set("vanished", gone));
-		});
+		connect(controller(), &CSessionController::dependenciesTaken, this,
+		    [this](const QStringList &changed, const QStringList &vanished, const QStringList &notLoaded, const QStringList &reasons) {
+			    CJsonValue now = CJsonValue::array(), gone = CJsonValue::array(), kept = CJsonValue::array();
+			    for (const QString &file : changed)
+				    now.push(toJson(relativeToGraphics(*this, file)));
+			    for (const QString &file : vanished)
+				    gone.push(toJson(relativeToGraphics(*this, file)));
+			    for (int k = 0; k < notLoaded.size(); ++k)
+				    kept.push(CJsonValue::object()
+				            .set("file", toJson(relativeToGraphics(*this, notLoaded[k])))
+				            .set("why", windowJson(*this, k < reasons.size() ? reasons[k] : QString())));
+			    addEvent("files_changed", CJsonValue::object().set("changed", now).set("vanished", gone).set("not_loaded", kept));
+		    });
 	}
 	// the options of the view (the menu, a key, a tool button, a method)
 	connect(window(), &CMainWindow::editPageChanged, this,

@@ -740,6 +740,14 @@ inline void    CPSAttribMakerBinOp<T>::serial		  (NLMISC::IStream &f)
 	f.serialPolyPtr(_Arg[0]);
 	f.serialPolyPtr(_Arg[1]);
 	f.serial(_Size, _MaxSize);
+	if (f.isReading())
+	{
+		// (the operator works on its two arguments, the elements of a located at most: CPSLocated::resize)
+		checkPSReadEnum(f, (uint32)_Op, (uint32)CPSBinOp::last, "an operator of two attributes");
+		checkPSRead(f, _Arg[0] && _Arg[1], "an operator of two attributes without one of them");
+		checkPSReadCount(f, _MaxSize, PSMaxReadElements, 0, "the capacity of an operator of two attributes");
+		checkPSRead(f, _Size <= _MaxSize, "an operator of two attributes with more elements than its capacity");
+	}
 
 }
 

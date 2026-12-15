@@ -56,8 +56,9 @@ namespace BUILTIN {
  *
  * Corpus-established layout: PRS carries 0x7230 (4 B) + 0x7231 (4 B) on every instance,
  * 5 instances add a trailing 0x2535 (4 B); LookAt carries 0x7230 + 0x7231 then 0x0100 (4 B)
- * + 0x0201 (1 B). Claimed verbatim; the LookAt's two are read by CControlLookAt::axisSettings,
- * the others are not decoded.
+ * + 0x0201 (1 B), and an empty 0x0110 after them when its axis is flipped (none in the corpus).
+ * Claimed verbatim; the LookAt's three are read by CControlLookAt::axisSettings, the others are
+ * not decoded.
  */
 class CControlTransformBase : public CReferenceTarget
 {
@@ -87,6 +88,8 @@ public:
 	bool slotFloatValueAt0(uint slot, float &out) const;
 	//@}
 
+	/// An own chunk the controller claimed, NULL when it has none of that id
+	const IStorageObject *claimedChunk(uint16 id) const;
 	/// The bytes of an own chunk the controller claimed (a leaf), NULL when it has none of that id
 	const std::vector<uint8> *claimedLeaf(uint16 id) const;
 
@@ -195,12 +198,15 @@ public:
 	bool scaleValueAt0(float out[7]) const { return slotScaleValueAt0(3, out); }
 	//@}
 
-	/// The two settings of the controller: chunk 0x0100 (4 bytes) and chunk 0x0201 (1 byte). Every Look At of the graphics
-	/// folders holds 2 and 0, the settings the modelling program gives the controller of a target camera, a target light
-	/// and a tape measure, whose -Z axis turns toward the target. Read as the axis that turns toward the target (0 X, 1 Y,
-	/// 2 Z) and whether it is flipped: unconfirmed, no file holds another value. False when either chunk is missing or
-	/// has another size.
-	bool axisSettings(uint32 &axis, uint8 &flip) const;
+	/// The settings of the controller, as the probe P_lookat found them stored for each value it set: chunk 0x0100 (4 bytes)
+	/// the axis that turns toward the target (0 X, 1 Y, 2 Z); chunk 0x0201 (1 byte, 0 or 1) whether the target is also the
+	/// up node; and whether the axis is flipped (its positive side toward the target, else its negative side): an empty
+	/// chunk 0x0110 after them, which the controller holds only when it is. Every Look At of the graphics folders holds axis
+	/// 2, not flipped, the target not the up node: the settings the modelling program gives the controller of a target
+	/// camera, a target light and a tape measure, whose -Z axis turns toward the target. False when chunk 0x0100 or 0x0201 is
+	/// missing or has another size, 0x0201 holds another value, 0x0110 is not empty, or the controller holds a chunk of its
+	/// own that the class does not know (the claim stopped at it: it could hold a setting).
+	bool axisSettings(uint32 &axis, bool &flip, bool &upNode) const;
 
 protected:
 	virtual bool isKnownChunkId(uint16 id) const NL_OVERRIDE;

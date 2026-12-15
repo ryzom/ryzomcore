@@ -182,6 +182,18 @@ void CGeomObject::triangulatePolyFaceCorners(std::vector<STORAGE::CGeomTriIndex>
 	uint nbCuts = polyFace.Triangulation.size();
 	uint nbTriangles = 0;
 
+	// A face of three corners is its own triangle, with its corners in their order, as the modelling program makes it
+	// (the paths below would start it at its second corner)
+	if (nbVert == 3)
+	{
+		STORAGE::CGeomTriIndex tri;
+		tri.a = 0;
+		tri.b = 1;
+		tri.c = 2;
+		triangles.push_back(tri);
+		return;
+	}
+
 	// This code creates a matrix, aka a table, of all possible paths
 	// that can be traveled to get directly from one vertex to another
 	// over an egde.

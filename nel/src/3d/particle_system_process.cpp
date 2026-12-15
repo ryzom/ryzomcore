@@ -18,6 +18,7 @@
 
 #include "nel/3d/particle_system_process.h"
 #include "nel/3d/particle_system.h"
+#include "nel/3d/ps_read_check.h"
 
 #ifdef DEBUG_NEW
 #define new DEBUG_NEW
@@ -146,6 +147,8 @@ void CParticleSystemProcess::serial(NLMISC::IStream &f)
 	if (ver >= 2)
 	{
 		f.serialEnum(_MatrixMode);
+		if (f.isReading())
+			checkPSReadEnum(f, (uint32)_MatrixMode, (uint32)PSMatrixModeCount, "a matrix mode");
 	}
 }
 

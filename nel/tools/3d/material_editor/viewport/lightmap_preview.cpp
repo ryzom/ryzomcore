@@ -28,6 +28,8 @@
 
 // before the NeL headers, which bring the X11 ones on Linux
 #include <QByteArray>
+#include <QDateTime>
+#include <QFileInfo>
 
 #include "viewport/lightmap_preview.h"
 #include "ui/edit_interfaces.h"
@@ -43,6 +45,7 @@
 #include <nel/3d/material.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/shape.h>
+#include <nel/3d/texture_file.h>
 
 #include <algorithm>
 #include <thread>
@@ -711,6 +714,8 @@ void CLightmapPreview::lightmapMessage(uint64 work, const std::shared_ptr<SLight
 				for (const std::string &note : message->Source->notes())
 					doc->Notes << fromStd(note);
 			}
+			for (const std::string &note : message->SceneNotes)
+				doc->Notes << fromStd(note);
 		}
 		if (current && !message->Ok && !message->Cancelled)
 		{
@@ -1347,11 +1352,24 @@ QByteArray CLightmapPreview::fingerprint(IEditorDocument *document, quint64 mate
 	QString error;
 	if (!document->materials()->previewLightmapMaterial(material, built, error))
 		return QByteArray("error:") + error.toUtf8();
+	return materialFingerprint(built);
+}
+
+QByteArray CLightmapPreview::materialFingerprint(const NL3D::CMaterial &built)
+{
 	const NLMISC::CRGBA diffuse = built.getDiffuse();
 	NL3D::ITexture *texture = built.getTexture(0);
-	const std::string text = NLMISC::toString("%d|%d|%d|%g|%u,%u,%u,%u|%d|%d|%s", (int)built.getShader(), built.getBlend() ? 1 : 0, built.getAlphaTest() ? 1 : 0,
+	std::string text = NLMISC::toString("%d|%d|%d|%g|%u,%u,%u,%u|%d|%d|%s", (int)built.getShader(), built.getBlend() ? 1 : 0, built.getAlphaTest() ? 1 : 0,
 	    built.getAlphaTestThreshold(), (uint)diffuse.R, (uint)diffuse.G, (uint)diffuse.B, (uint)diffuse.A, built.getDoubleSided() ? 1 : 0,
 	    built.getStainedGlassWindow() ? 1 : 0, texture ? texture->getShareName().c_str() : "");
+	// the alpha of the texture of a blended or alpha tested occluder makes its shadow: its file as it is on disk now (the collection
+	// reads the file again, and the ray tracer the textures of the new scene)
+	const NL3D::CTextureFile *file = dynamic_cast<const NL3D::CTextureFile *>(texture);
+	if (file && (built.getBlend() || built.getAlphaTest()))
+	{
+		const QFileInfo info(QString::fromUtf8(file->getFileName().c_str()));
+		text += NLMISC::toString("|%lld|%lld", info.isFile() ? (long long)info.size() : -1LL, info.isFile() ? (long long)info.lastModified().toMSecsSinceEpoch() : -1LL);
+	}
 	return QByteArray(text.c_str());
 }
 

@@ -588,6 +588,8 @@ void CMeshUtilsScene::setMeshMaterials(const std::vector<sint> &meshMaterials)
 	m_Impl->Settings.MeshMaterials = meshMaterials;
 }
 
+static NLMISC::CMatrix convMatrix(const aiMatrix4x4 &m);
+
 /// The nodes of the scene as data, in pre-order (CMeshUtilsNode); parent is the index of the parent in nodes, -1
 static bool collectNodes(const CMeshUtilsContext &context, const aiNode *node, sint parent, std::vector<CMeshUtilsNode> &nodes,
     std::map<const aiNode *, uint> &index, std::string &error)
@@ -626,7 +628,15 @@ static bool collectNodes(const CMeshUtilsContext &context, const aiNode *node, s
 			n.ObjectKind = properties.ObjectKind;
 			n.ObjectClassName = properties.ObjectClassName;
 			n.XRef = properties.XRef;
+			n.Hidden = properties.Hidden;
+			n.ParticleFile = properties.ParticleFile;
 			n.SceneName = properties.SceneName;
+		}
+		{
+			aiMatrix4x4 world = node->mTransformation;
+			for (const aiNode *up = node->mParent; up; up = up->mParent)
+				world = up->mTransformation * world;
+			n.WorldMatrix = convMatrix(world);
 		}
 		std::map<const void *, uint>::const_iterator fileNode = context.ModelFileNodeIndex.find(node);
 		if (fileNode != context.ModelFileNodeIndex.end())

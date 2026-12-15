@@ -81,6 +81,7 @@
 #endif
 
 #include "../3d/pipeline_max_export_shape/max_shape_build.h"
+#include "../3d/pipeline_max_export_shape/lm_scene_build.h"
 #include "../3d/pipeline_max_export_shape/material_scene.h"
 #include "../3d/pipeline_max_export_shape/material_build.h"
 #include "../3d/pipeline_max_export_shape/mesh_build.h"
@@ -1310,6 +1311,85 @@ TEST_F(CUTMaxShapeCorpus, ARadialPivotNameSeveralNodesHaveTakesTheNearestOfThem)
 	ASSERT_TRUE(buildNodeMesh(*named, tmCache, namedMesh));
 	EXPECT_EQ(std::string::npos, testing::internal::GetCapturedStderr().find("nodes of the scene have that name"));
 	freeScene(lm);
+}
+
+// The faces of a vertex smooth together when their smoothing groups are linked by shared bits, through another face:
+// a face of groups 1 and 2 after a face of group 1 and one of group 2 brings all three into one normal, whatever the
+// order of the faces
+TEST(CUTMaxShapeBuild, FacesWhoseSmoothingGroupsAreLinkedThroughAnotherShareTheNormalOfTheVertex)
+{
+	// three faces around the corner at the origin, at right angles: their normals are +Z, +X and +Y
+	MESHEVAL::SEvalMesh mesh;
+	mesh.Verts.push_back(MAXMATH::Point3M { 0.f, 0.f, 0.f });
+	mesh.Verts.push_back(MAXMATH::Point3M { 1.f, 0.f, 0.f });
+	mesh.Verts.push_back(MAXMATH::Point3M { 0.f, 1.f, 0.f });
+	mesh.Verts.push_back(MAXMATH::Point3M { 0.f, 0.f, 1.f });
+	const uint32 corners[3][3] = { { 0, 1, 2 }, { 0, 2, 3 }, { 0, 3, 1 } };
+	const uint32 orders[2][3] = { { 1, 2, 3 }, { 3, 1, 2 } };
+	for (uint o = 0; o < 2; ++o)
+	{
+		SCOPED_TRACE(o);
+		mesh.Faces.clear();
+		for (uint f = 0; f < 3; ++f)
+		{
+			MESHEVAL::SEvalFace face;
+			for (uint c = 0; c < 3; ++c)
+				face.V[c] = corners[f][c];
+			face.SmGroup = orders[o][f];
+			face.Flags = 0;
+			mesh.Faces.push_back(face);
+		}
+		std::vector<float> normals;
+		MESHBUILD::localCornerNormals(mesh, normals);
+		ASSERT_EQ(27u, normals.size());
+		const float third = 1.f / sqrtf(3.f);
+		for (uint f = 0; f < 3; ++f)
+		{
+			// the corner at the origin: the three faces (equal angles of 90 degrees), normalized
+			const float *n = &normals[f * 9];
+			EXPECT_NEAR(third, n[0], 1e-6f) << "face " << f;
+			EXPECT_NEAR(third, n[1], 1e-6f) << "face " << f;
+			EXPECT_NEAR(third, n[2], 1e-6f) << "face " << f;
+		}
+	}
+}
+
+// The normal of a face is rounded as the modelling program rounds it: the two triangles of a flat quad of a mission
+// post have normals one ulp apart in the reference export, so each of the two corners they share is two vertices of the
+// shape, where a normal computed with more precision gives both triangles the same normal and the shape two vertices
+// fewer
+TEST(CUTMaxShapeBuild, TheFaceNormalIsRoundedAsTheModellingProgramRoundsIt)
+{
+	MESHEVAL::SEvalMesh mesh;
+	mesh.Verts.push_back(MAXMATH::Point3M { -0.150000006f, -0.149999991f, -0.157179281f });
+	mesh.Verts.push_back(MAXMATH::Point3M { 0.150000006f, -0.149999991f, -0.157179281f });
+	mesh.Verts.push_back(MAXMATH::Point3M { 0.0986842141f, -0.0986842066f, 0.592820704f });
+	mesh.Verts.push_back(MAXMATH::Point3M { -0.0986842141f, -0.0986842066f, 0.592820704f });
+	const uint32 corners[2][3] = { { 0, 1, 2 }, { 2, 3, 0 } };
+	for (uint f = 0; f < 2; ++f)
+	{
+		MESHEVAL::SEvalFace face;
+		for (uint c = 0; c < 3; ++c)
+			face.V[c] = corners[f][c];
+		face.SmGroup = 0;
+		face.Flags = 0;
+		mesh.Faces.push_back(face);
+	}
+	std::vector<float> normals;
+	MESHBUILD::localCornerNormals(mesh, normals);
+	ASSERT_EQ(18u, normals.size());
+	// the normals of the two faces in the reference export, exactly
+	const float expected[2][3] = { { 0.f, -0.997667551f, 0.0682614595f }, { 0.f, -0.997667491f, 0.068261452f } };
+	for (uint f = 0; f < 2; ++f)
+	{
+		for (uint c = 0; c < 3; ++c)
+		{
+			const float *n = &normals[(f * 3 + c) * 3];
+			EXPECT_EQ(expected[f][0], n[0]) << "face " << f << " corner " << c;
+			EXPECT_EQ(expected[f][1], n[1]) << "face " << f << " corner " << c;
+			EXPECT_EQ(expected[f][2], n[2]) << "face " << f << " corner " << c;
+		}
+	}
 }
 
 // Of the nodes that have the name of a pivot, the nearest is the one taken; of several at the same distance, the first
@@ -2880,6 +2960,87 @@ TEST_F(CUTMaxShapeCorpus, SceneLightsDecodeBothWays)
 		EXPECT_GT(realtime, 0u);
 		freeScene(lm);
 	}
+}
+
+namespace {
+
+/// The lightmap decode of the light node of a name, with the nodes of the scene by their handles as the export maps them
+/// (plus the extra entries given)
+bool decodeSceneLight(PMAXLOAD::SLoadedMax &lm, const std::string &lightName, const std::map<uint32, std::string> &extra,
+    NL3D::CLightmapLight &light, LMSCENE::SLightExclusionNotes &notes)
+{
+	MAXSHAPE::SSceneNodes nodes;
+	MAXSHAPE::collectSceneNodes(lm.Scene->container(), nodes);
+	std::map<uint32, std::string> nodeByHandle = extra;
+	PIPELINE::MAX::BUILTIN::INode *found = nullptr;
+	for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
+	{
+		PIPELINE::MAX::BUILTIN::CNodeImpl *n = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(nodes.AllNodes[i]);
+		uint32 h;
+		if (n && LMSCENE::nodeHandle(n, h))
+			nodeByHandle[h] = SCENELIB::nodeName(*n);
+		if (SCENELIB::nodeName(*nodes.AllNodes[i]) == lightName)
+			found = nodes.AllNodes[i];
+	}
+	if (!found)
+		return false;
+	SCENELIB::SNodeTMCache tmCache;
+	tmCache.SceneRoot = nullptr;
+	return LMSCENE::convertLightmapLight(light, *found, tmCache, nodeByHandle, &notes);
+}
+
+} // namespace
+
+// The exclusion list of the light of an XRef object was saved with the light in the XRef's file and names nodes of that
+// file by their handles there: it is not read against the handles of the exported scene, it excludes nothing, and the
+// export says what it names in a note. A list of a light of the file itself names nodes of the scene.
+TEST_F(CUTMaxShapeCorpus, TheExclusionListOfTheLightOfAnXRefNamesNodesOfItsOwnFile)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	const std::string village = m_Graphics + "landscape/ligo/desert/max/zonematerial-desert-nb01.max";
+	const std::string light = "Omni_applique_murale_module_nb01";
+	{
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(village, lm));
+		// the light of fy_cn_module.max excludes FY_CN_module there, its node of handle 24; no node of the village has that
+		// handle, so one is given here: the list would name it if it were read against the handles of the village
+		std::map<uint32, std::string> extra;
+		extra[24] = "a node of the village";
+		NL3D::CLightmapLight decoded;
+		LMSCENE::SLightExclusionNotes notes;
+		ASSERT_TRUE(decodeSceneLight(lm, light, extra, decoded, notes));
+		EXPECT_TRUE(decoded.setExclusion.empty()) << *decoded.setExclusion.begin();
+		EXPECT_TRUE(notes.FromXRef);
+		EXPECT_EQ("Omni_applique_murale", notes.XRefObject);
+		EXPECT_EQ("fy_cn_module.max", NLMISC::toLowerAscii(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(notes.XRefFile, false))));
+		ASSERT_EQ(1u, notes.XRefNames.size());
+		EXPECT_EQ("FY_CN_module", notes.XRefNames[0]);
+		EXPECT_TRUE(notes.Unresolved.empty());
+		freeScene(lm);
+	}
+	{
+		// a list of a light of the file: the names of the nodes of the scene
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + "stuff/zorai/decors/constructions/zo_cn_mairie.max", lm));
+		NL3D::CLightmapLight decoded;
+		LMSCENE::SLightExclusionNotes notes;
+		ASSERT_TRUE(decodeSceneLight(lm, "zo_mairie_omniamb", std::map<uint32, std::string>(), decoded, notes));
+		EXPECT_FALSE(decoded.setExclusion.empty());
+		EXPECT_FALSE(notes.FromXRef);
+		EXPECT_TRUE(notes.Unresolved.empty());
+		freeScene(lm);
+	}
+	// the export: a note on the light, no warning
+	CScratchDir scratch("max_shape_build_xref_light_exclusions");
+	const std::string outDir = scratch.mkdir("shapes");
+	const std::string sceneDir = scratch.mkdir("scenes");
+	std::string output;
+	ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, "--db \"" + m_Graphics + "\" --lm-scene \"" + sceneDir + "\" \"" + village + "\" \"" + outDir + "\"", output))
+	    << output;
+	EXPECT_NE(std::string::npos, output.find("NOTE: light '" + light + "' in " + village + " is the light 'Omni_applique_murale' of ")) << output;
+	EXPECT_NE(std::string::npos, output.find("its exclusion list holds the handles of nodes of that file (FY_CN_module), not of nodes of this scene")) << output;
+	EXPECT_EQ(std::string::npos, output.find("exclusion handle")) << output;
+	EXPECT_EQ(std::string::npos, output.find("WARNING: light")) << output;
 }
 
 TEST_F(CUTMaxShapeCorpus, LightmapsDoNotDependOnReceiverOrderOrThreads)

@@ -436,8 +436,8 @@ struct SPreviewNode
 	/// the Scene panel hides a node, so that every category shown is the scene as the modelling program shows it. (The export
 	/// writes the shape of a hidden node like any other: an exported node is shown whether the file hides it or not.)
 	bool StartsHidden = false;
-	/// The levels of a multi-LOD shape, in the order of its slots; empty for a shape that is none, and for a model file, whose import
-	/// does not join the nodes of a LOD list.
+	/// The levels of a multi-LOD shape, in the order of its slots; empty for a shape that is none, and for a model of another tool,
+	/// whose import does not join the nodes of a LOD list (a glTF of the converter has those of the export's own build).
 	std::vector<SPreviewLodLevel> LodLevels;
 };
 
@@ -825,6 +825,11 @@ public:
 		QStringList Files;
 		/// What each is, in words ("a texture of 'Rock'", "the particle system of 'Splash'"), by the file as Files has it.
 		QMap<QString, QStringList> Uses;
+		/// The files the model read or looked for itself (the particle systems), as they were then, by the file as Files has
+		/// it: the watch of a file starts from it, so that a change made between the read and the start of the watch is taken
+		/// (one that is there now and was not, or the other way round, too). The others are watched from how they are when the
+		/// watch starts.
+		QMap<QString, NLMTLDOC::SFileStamp> Read;
 	};
 	/// The files the view reads besides the model: the texture files of every material as the path rules find them (every
 	/// texture set of a multi bitmap, the faces of a cube), of the flares, the .ps files of the particle systems and the

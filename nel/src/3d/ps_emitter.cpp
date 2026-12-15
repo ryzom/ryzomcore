@@ -1939,6 +1939,8 @@ void CPSEmitter::serial(NLMISC::IStream &f)
 	_SpeedBasisEmission = speedBasisEmission;
 
 	f.serialEnum(_EmissionType);
+	if (f.isReading())
+		checkPSReadEnum(f, (uint32)_EmissionType, (uint32)numEmissionType, "an emission type");
 
 	// this is for use with serial
 	bool trueB = true, falseB = false;
@@ -2057,6 +2059,8 @@ void CPSEmitter::serial(NLMISC::IStream &f)
 		f.serial(userMatrixModeForEmissionDirection);
 		_UserMatrixModeForEmissionDirection = userMatrixModeForEmissionDirection;
 		f.serialEnum(_UserDirectionMatrixMode);
+		if (f.isReading())
+			checkPSReadEnum(f, (uint32)_UserDirectionMatrixMode, (uint32)PSMatrixModeCount, "a matrix mode of the emission direction");
 	}
 }
 

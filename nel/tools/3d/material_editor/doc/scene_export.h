@@ -195,8 +195,8 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 QString ligoTileBank(const SExportContent &content, QString *problem = nullptr);
 
 /// Save As glTF of a .max file: the step of the converter (pipeline_max_export_gltf), with the arguments the export plan
-/// gives the tools for the same file: the project's graphics folder as its database root, the particle system folders for
-/// the instance groups, the ecosystem's tile bank of a ligo brick, and no lighting where the project's shape options say
+/// gives the tools for the same file: the project's graphics folder as its database root, the particle folders (the
+/// PsSourceDirectories of the build workspace, doc/particle_system.h) for the instance groups, the ecosystem's tile bank of a ligo brick, and no lighting where the project's shape options say
 /// so. It writes '<file stem, lower case>.gltf' and its '.bin' into the step's folder "gltf" (inputs of the save, not
 /// moved into place by the job: Keep false).
 std::vector<SToolStep> gltfConverterSteps(const SExportContent &content);

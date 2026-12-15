@@ -2744,8 +2744,9 @@ TEST(CUTMtledReviewDisplay, theViewFilterSaysWhatAConvertersFileDoesNotShow)
 		const TShowCategory category = (TShowCategory)i;
 		const QAction *entry = window->showAction(category);
 		// (the lights and the PACS primitives, whose nodes do not carry them in such a file, and the markers, which the
-		// editor reads of a .max file only)
-		const bool marker = category >= ShowCameras;
+		// editor reads of a .max file only, but the levels of the multi-LOD shapes, which the export's own build gives such a
+		// file, and its particle systems, which a file of the layout 6 names)
+		const bool marker = category >= ShowCameras && category != ShowLods && category != ShowParticles;
 		const bool said = category == ShowLights || category == ShowPacs || marker;
 		EXPECT_EQ(said, entry->text().endsWith(notShown)) << entry->text().toStdString();
 		EXPECT_EQ(said, !scene->showCategoryNotShown(category).isEmpty()) << showCategoryName(category);
@@ -3428,7 +3429,7 @@ TEST(CUTMtledReviewDisplay, aParticleSystemNotFoundIsCountedAndSaid)
 		if (scene->nodeUnresolvedCategories((quint32)id) & showBit(ShowParticles))
 		{
 			++unresolved;
-			EXPECT_TRUE(n->ExportText.contains("that file is in none of the folders below")) << n->ExportText.toStdString();
+			EXPECT_TRUE(n->ExportText.contains("that file is in none of the particle folders")) << n->ExportText.toStdString();
 		}
 	}
 	ASSERT_GT(systems, 0u);
@@ -3439,7 +3440,7 @@ TEST(CUTMtledReviewDisplay, aParticleSystemNotFoundIsCountedAndSaid)
 	EXPECT_TRUE(f.window()->showAction(ShowParticles)->toolTip().contains("not drawn")) << f.window()->showAction(ShowParticles)->toolTip().toStdString();
 	uint said = 0;
 	for (const SLoadMessage &message : f.active()->loadMessages())
-		said += message.Text.contains("is in none of the folders below") && message.Text.contains("Put ") ? 1 : 0;
+		said += message.Text.contains("is in none of the particle folders") && message.Text.contains("Put ") ? 1 : 0;
 	EXPECT_EQ(unresolved, said);
 }
 

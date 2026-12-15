@@ -343,6 +343,8 @@ void CPSDirectionnalForce::serial(NLMISC::IStream &f)
 			{
 				std::string handleName;
 				f.serial(handleName);
+				// (enableGlobalVectorValue takes no handle of an empty name)
+				checkPSRead(f, !handleName.empty(), "a force that follows a global vector of no name");
 				// retrieve a handle to the global value from the particle system
 				_GlobalValueHandle = CParticleSystem::getGlobalVectorValueHandle(handleName);
 			}

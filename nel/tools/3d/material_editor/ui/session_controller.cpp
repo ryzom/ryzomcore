@@ -1662,7 +1662,8 @@ void CSessionController::updateDependencies()
 			m_DependencyUses.insert(it.key(), it.value());
 		}
 	}
-	m_Dependencies->setFiles(files);
+	// (from the files as the model read them, where it knows)
+	m_Dependencies->setFiles(files, dependencies.Read);
 }
 
 void CSessionController::onDependenciesChanged(const QStringList &changed, const QStringList &vanished)
@@ -1692,10 +1693,19 @@ void CSessionController::onDependenciesChanged(const QStringList &changed, const
 				return true;
 		return false;
 	};
-	QStringList shown;
+	QStringList shown, notLoaded, reasons;
 	for (const QString &file : changed)
+	{
 		if (!noted(file))
+		{
 			shown << file;
+			continue;
+		}
+		notLoaded << file;
+		for (const QString &note : kept)
+			if (note.startsWith(QString("'%1' ").arg(NLMTLDOC::pathInText(file))))
+				reasons << note.mid(NLMTLDOC::pathInText(file).size() + 3);
+	}
 	for (const QString &file : shown)
 		nlinfo("Material editor: '%s' changed on disk: the view shows it as it is now%s", NLMTLDOC::pathInText(file).toUtf8().constData(), uses(file).toUtf8().constData());
 	QStringList gone;
@@ -1726,6 +1736,7 @@ void CSessionController::onDependenciesChanged(const QStringList &changed, const
 		m_Window->messagesPanel()->setMessages(fileNameOf(document->path()), document->loadMessages());
 	// what the view reads now
 	m_DependencyTimer->start();
+	emit dependenciesTaken(changed, vanished, notLoaded, reasons);
 }
 
 void CSessionController::onWindowActivated()

@@ -47,6 +47,12 @@ void buildBaseMeshInterface(NL3D::CMeshBase::CMeshBaseBuild &buildMesh, MATBUILD
                             INode &node, SNodeTMCache &tmCache, const MAXMATH::Matrix3M &nodeBasis,
                             bool exportLighting);
 
+// The normal of each corner of the faces of a mesh in its object space, before the export matrix: the face normal for
+// a face without smoothing groups, else the normal its smoothing groups take at the vertex (the angle-weighted sum of
+// the normals of the faces of the vertex whose groups are linked to the face's by shared bits, through any number of
+// faces). 3 floats a corner, face by face (the normals buildMeshInterface transforms).
+void localCornerNormals(const MESHEVAL::SEvalMesh &mesh, std::vector<float> &out);
+
 // buildMeshInterface replication over the evaluated mesh. Vertices land in the node-offset
 // local space (objectToLocal) for plain meshes, or in WORLD space (objectTM) when `skinned` —
 // the reference exports skinned meshes in world space (export_mesh.cpp:671); the runtime

@@ -775,16 +775,18 @@ TEST(CUTMtledDocExport, aConvertedGltfWithANameThatCannotNameItsFileIsNotExporte
 
 TEST(CUTMtledDocExport, theConversionOfSaveAsGetsTheArgumentsOfTheExport)
 {
-	// a ligo brick of an ecosystem with its tile bank, particle systems in the graphics folder, a project without lighting
+	// a ligo brick of an ecosystem with its tile bank, particle systems in a particle folder of the workspace (and in a folder no
+	// list names), a project without lighting
 	CScratchProject project("doc_export_converter_arguments");
 	const QString root = QString::fromStdString(project.root());
 	const QString graphics = QString::fromStdString(project.graphics());
 	project.write("sfx/fx/fire.ps", "ps");
+	project.write("sfx/unlisted/smoke.ps", "ps");
 	project.write("landscape/_texture_tiles/desert/desert.bank", "bank");
 	QDir().mkpath(root + "/leveldesign/workspace/ecosystems/desert");
 	QFile d(root + "/leveldesign/workspace/ecosystems/desert/directories.py");
 	ASSERT_TRUE(d.open(QIODevice::WriteOnly));
-	d.write("ShapeSourceDirectories = [ \"landscape/ligo/desert/max\" ]\n");
+	d.write("ShapeSourceDirectories = [ \"landscape/ligo/desert/max\" ]\nPsSourceDirectories = [ \"sfx/fx\" ]\n");
 	d.close();
 	QFile p(root + "/leveldesign/workspace/ecosystems/desert/process.py");
 	ASSERT_TRUE(p.open(QIODevice::WriteOnly));
@@ -800,6 +802,7 @@ TEST(CUTMtledDocExport, theConversionOfSaveAsGetsTheArgumentsOfTheExport)
 	const QStringList &a = steps[0].Arguments;
 	EXPECT_EQ("pipeline_max_export_gltf", steps[0].Tool.toStdString());
 	EXPECT_EQ(a.indexOf("--ps-path") + 1, a.indexOf(QDir::toNativeSeparators(graphics + "/sfx/fx"))) << a.join(' ').toStdString();
+	EXPECT_FALSE(a.contains(QDir::toNativeSeparators(graphics + "/sfx/unlisted"))) << a.join(' ').toStdString();
 	EXPECT_EQ(a.indexOf("--zone-bank") + 1, a.indexOf(QDir::toNativeSeparators(graphics + "/landscape/_texture_tiles/desert/desert.bank"))) << a.join(' ').toStdString();
 	EXPECT_TRUE(a.contains("--no-lighting")) << a.join(' ').toStdString();
 	EXPECT_EQ("{stage:gltf}", a.last().toStdString());
@@ -1327,16 +1330,15 @@ TEST_F(CUTMtledDocExportCorpus, aGltfSavedFromAMaxFileHasTheSameExportedAndEvery
 		if (!doc)
 			GTEST_SKIP() << files[f] << " is not in the graphics checkout";
 		// what each shape of the .max file is to the export, by the name of its node. A water shape, a flare and
-		// a remanence are in the glTF as their parameters, without a mesh a viewer reads: the editor, which reads a
-		// glTF through the import, has no shape of them (a known limit of its view of a glTF, counted here).
+		// a remanence are in the glTF as their parameters, without a mesh a viewer reads: the editor builds the shapes
+		// of the glTF by the export's own build, which builds them of their parameters (counted here).
 		std::map<std::string, TShapeRole> ofMax;
 		uint withoutMesh = 0;
 		for (const SDocShape &shape : doc->shapes())
 		{
 			if (shape.ClassName == "water" || shape.ClassName == "flare" || shape.ClassName == "remanence")
 				++withoutMesh;
-			else
-				ofMax[NLMISC::toLowerAscii(shape.Name.toStdString())] = shape.Role;
+			ofMax[NLMISC::toLowerAscii(shape.Name.toStdString())] = shape.Role;
 		}
 		// and what each node is, by its name (a name two nodes have is left out: the glTF renames the second)
 		std::map<std::string, TSceneNodeKind> kindOfMax;
@@ -1398,7 +1400,7 @@ TEST_F(CUTMtledDocExportCorpus, aGltfSavedFromAMaxFileHasTheSameExportedAndEvery
 		EXPECT_GT(exported, 0u);
 		EXPECT_GT(others, 0u) << "the file has no node its switches keep out of the export: it shows nothing here";
 		std::cout << files[f] << ": " << exported << " exported shapes, " << others << " for Everything alone, " << withoutMesh
-		          << " shapes without a mesh in the glTF (water, flare, remanence)" << std::endl;
+		          << " of them without a mesh in the glTF (water, flare, remanence)" << std::endl;
 		// and the words of a node the export leaves out say why
 		bool flaggedOrCollision = false;
 		for (TSceneNodeId id : gltf->sceneNodeIds())

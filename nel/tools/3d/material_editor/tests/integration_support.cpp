@@ -122,6 +122,14 @@ void CIntegrationProject::writeConfig()
 	QFile out(file("nel.cfg"));
 	if (out.open(QIODevice::WriteOnly | QIODevice::Truncate))
 		out.write(text.toUtf8());
+	// the particle folders of the copied particle systems
+	if (!m_ParticleFolders.isEmpty())
+	{
+		QString ps = "PsSourceDirectories = [ ]\n";
+		for (const QString &folder : m_ParticleFolders)
+			ps += "PsSourceDirectories += [ \"" + folder + "\" ]\n";
+		writeWorkspaceProject(ParticleWorkspaceProject, ps);
+	}
 }
 
 void CIntegrationProject::writeWorkspaceProject(const QString &project, const QString &text)
@@ -309,6 +317,9 @@ bool CIntegrationProject::copyCorpusFile(const QString &relative, QString &error
 		if (!QFileInfo(file(relative)).exists())
 			QFile::copy(found, file(relative));
 		m_Copied << relative;
+		// its folder a particle folder here too (a project of the workspace lists it in PsSourceDirectories)
+		if (!m_ParticleFolders.contains(QFileInfo(relative).path(), Qt::CaseInsensitive))
+			m_ParticleFolders << QFileInfo(relative).path();
 		QString why;
 		std::unique_ptr<NL3D::CParticleSystem> particles(
 		    NLMTLDOC::instanciateParticleSystem(*static_cast<NL3D::CParticleSystemShape *>((NL3D::IShape *)system.Found.Shape), why));

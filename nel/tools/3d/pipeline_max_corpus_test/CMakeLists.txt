@@ -181,10 +181,14 @@ IF (Python3_Interpreter_FOUND)
 	# floateq + 983 lightmap-verified + 113 mapext-verified = 2573 good; 730 differ + 282
 	# lightmap-diff + 3 mapext-diff = 1015 charged. Tighten as diff classes close — against the
 	# GATE'S OWN ACCOUNTING, verified by running the gate, not the raw sweep counts.
+	# Measured 2026-12-15, the lightmap mask now comparing the vertices, the triangles and the bounding boxes of a
+	# lightmapped shape (before, only what the mask left of its materials, so a shape whose geometry differs counted as
+	# lightmap-verified): 335 ident + 1299 floateq + 650 lightmap-verified + 113 mapext-verified = 2397 good; 551 differ +
+	# 615 lightmap-diff + 12 mapext-diff = 1178 charged.
 	# The exports expected to fail are the shape entries of gltf_corpus_expected_failures.txt, each with its reason; a
 	# file that fails and is not listed fails the test, and so does a listed file that does not fail.
 	ADD_TEST(NAME pipeline_max_shape_corpus
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 2570 --max-diff 1015
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 2397 --max-diff 1178
 			--expected-tool-failures gltf_corpus_expected_failures.txt
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -253,7 +257,7 @@ IF (Python3_Interpreter_FOUND)
 	# tier (2e-6/32-ULP, normals 1e-4) must hold under the Max-2010-matching compiler/float
 	# model too. Self-skips (exit 77) without that build tree.
 	ADD_TEST(NAME pipeline_max_shape_corpus_vs2008
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 2570 --max-diff 1015
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 2397 --max-diff 1178
 			--expected-tool-failures gltf_corpus_expected_failures.txt
 			--bin $ENV{HOME}/build_vs2008_wine_pipeline/winebin
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -277,6 +281,12 @@ IF (Python3_Interpreter_FOUND)
 	# binaries nor an asset checkout).
 	ADD_TEST(NAME pipeline_max_veget_parse
 		COMMAND ${Python3_EXECUTABLE} veget_parse_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+	# lightmap_corpus_test.py: the texture folders lightmap_corpus.py gives the lightmapper and the textures it reads
+	# as not found, on folders the test makes (needs neither binaries nor an asset checkout).
+	ADD_TEST(NAME pipeline_max_lightmap_corpus_folders
+		COMMAND ${Python3_EXECUTABLE} lightmap_corpus_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 	# anim_skel_compare_test.py: the parsed comparisons of .anim files (anim_corpus.py) and .skel files

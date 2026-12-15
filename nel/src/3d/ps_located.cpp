@@ -19,6 +19,7 @@
 
 
 #include <algorithm>
+#include <map>
 #include "nel/misc/aabbox.h"
 #include "nel/misc/matrix.h"
 #include "nel/misc/common.h"
@@ -1440,9 +1441,7 @@ void CPSLocated::serial(NLMISC::IStream &f)
 	if (f.isReading() && !CParticleSystem::getSerializeIdentifierFlag())
 	{
 		// just skip the name
-		sint32 len;
-		f.serial(len);
-		f.seek(len, NLMISC::IStream::current);
+		skipPSReadName(f);
 	}
 	else
 	{
@@ -1467,6 +1466,14 @@ void CPSLocated::serial(NLMISC::IStream &f)
 	f.serial(_TimeIncrement);
 	f.serial(_Size);
 	f.serial(_MaxSize);
+	if (f.isReading())
+	{
+		// the particles of the located are the elements of each of its attributes, which have its capacity
+		checkPSReadCount(f, _MaxSize, PSMaxReadElements, 0, "the capacity of a located");
+		checkPSRead(f, _Size <= _MaxSize, "a located with more particles than its capacity");
+		checkPSRead(f, _InvMass.getSize() == _Size && _Pos.getSize() == _Size && _Speed.getSize() == _Size && _Time.getSize() == _Size && _TimeIncrement.getSize() == _Size,
+		    "a located whose attributes do not hold its particles");
+	}
 
 	bool lastForever = _LastForever;
 	f.serial(lastForever);
@@ -1533,7 +1540,7 @@ void CPSLocated::serial(NLMISC::IStream &f)
 		else
 		{
 			f.serial(_InitialMass);
-			nlassert(_InitialMass > 0);
+			checkPSRead(f, _InitialMass > 0, "a located whose mass is not positive");
 			_MassScheme = nullptr;
 		}
 	}
@@ -1570,6 +1577,11 @@ void CPSLocated::serial(NLMISC::IStream &f)
 	}
 
 	f.serialContPolyPtr(_DtorObserversVect);
+	if (f.isReading())
+	{
+		for (TDtorObserversVect::const_iterator it = _DtorObserversVect.begin(); it != _DtorObserversVect.end(); ++it)
+			checkPSRead(f, *it != nullptr, "a located whose observers hold an empty place");
+	}
 
 	if (ver < 7)
 	{
@@ -1577,7 +1589,7 @@ void CPSLocated::serial(NLMISC::IStream &f)
 		// previously, there was a request stack serialized (because system permitted loops)
 		uint32 size;
 		f.serial(size);
-		nlassert(size == 0);
+		checkPSRead(f, size == 0, "a located of a version before 7 whose request stack is not empty");
 		/*
 		for (uint32 k = 0; k < size; ++k)
 		{
@@ -1599,12 +1611,11 @@ void CPSLocated::serial(NLMISC::IStream &f)
 
 
 	// check that owners are good
-	#ifdef NL_DEBUG
-		for(uint k = 0; k < _LocatedBoundCont.size(); ++k)
-		{
-			nlassert(_LocatedBoundCont[k]->getOwner() == this);
-		}
-	#endif
+	if (f.isReading())
+	{
+		for (uint k = 0; k < _LocatedBoundCont.size(); ++k)
+			checkPSRead(f, _LocatedBoundCont[k] && _LocatedBoundCont[k]->getOwner() == this, "a bound object of a located that is not its owner");
+	}
 
 	if (ver > 1)
 	{
@@ -1627,6 +1638,8 @@ void CPSLocated::serial(NLMISC::IStream &f)
 
 		if (_ParametricMotion)
 		{
+			// (the forces and zones read so far are among those it had when it was written)
+			checkPSRead(f, supportParametricMotion() && _Owner, "a located with parametric motion that a force or a zone prevents, or without a system");
 			_ParametricMotion = false;
 			allocateParametricInfos();
 			_ParametricMotion = true;
@@ -1641,6 +1654,57 @@ void CPSLocated::serial(NLMISC::IStream &f)
 		f.serial(_TriggerID);
 	}
 	CHECK_PS_INTEGRITY
+}
+
+/// ***************************************************************************************
+void CPSLocated::checkReadLinks(const NLMISC::IStream &f, CParticleSystem &system)
+{
+	NL_PS_FUNC(CPSLocated_checkReadLinks)
+	std::vector<CPSLocated *> located;
+	for (uint32 k = 0; k < system.getNbProcess(); ++k)
+	{
+		CParticleSystemProcess *process = system.getProcess(k);
+		checkPSRead(f, process && process->getOwner() == &system, "a process that is not one of its system");
+		if (CPSLocated *l = dynamic_cast<CPSLocated *>(process))
+			located.push_back(l);
+	}
+	// the objects that name each located (attachTarget, CPSEmitter::setEmittedType), and the zones among them (CPSZone::attachTarget)
+	std::map<const CPSLocated *, std::vector<CPSLocatedBindable *> > naming;
+	std::map<const CPSLocated *, uint32> zones;
+	for (size_t k = 0; k < located.size(); ++k)
+	{
+		for (uint32 b = 0; b < located[k]->getNbBoundObjects(); ++b)
+		{
+			CPSLocatedBindable *bindable = located[k]->getBoundObject(b);
+			std::vector<const CPSLocated *> named;
+			if (const CPSTargetLocatedBindable *target = dynamic_cast<const CPSTargetLocatedBindable *>(bindable))
+			{
+				for (uint32 t = 0; t < target->getNbTargets(); ++t)
+					named.push_back(target->getTarget(t));
+				if (dynamic_cast<const CPSZone *>(bindable))
+					for (uint32 t = 0; t < target->getNbTargets(); ++t)
+						++zones[target->getTarget(t)];
+			}
+			if (const CPSEmitter *emitter = dynamic_cast<const CPSEmitter *>(bindable))
+				if (emitter->getEmittedType())
+					named.push_back(emitter->getEmittedType());
+			for (size_t n = 0; n < named.size(); ++n)
+			{
+				checkPSRead(f, std::find(located.begin(), located.end(), named[n]) != located.end(), "a force, a zone or an emitter that names a located of another system");
+				naming[named[n]].push_back(bindable);
+			}
+		}
+	}
+	for (size_t k = 0; k < located.size(); ++k)
+	{
+		const CPSLocated &l = *located[k];
+		checkPSRead(f, l._CollisionInfoNbRef == zones[&l], "a located whose count of the zones that collide with it is not theirs");
+		std::vector<CPSLocatedBindable *> told(l._DtorObserversVect.begin(), l._DtorObserversVect.end());
+		std::vector<CPSLocatedBindable *> &names = naming[&l];
+		std::sort(told.begin(), told.end());
+		std::sort(names.begin(), names.end());
+		checkPSRead(f, told == names, "a located that would tell other objects when it goes than those that name it");
+	}
 }
 
 /// ***************************************************************************************
@@ -2719,15 +2783,17 @@ void CPSLocatedBindable::serial(NLMISC::IStream &f)
 	NL_PS_FUNC(CPSLocatedBindable_IStream )
 	sint ver = f.serialVersion(4);
 	f.serialPtr(_Owner);
+	if (f.isReading())
+		checkPSRead(f, isPSReadObjectOf(_Owner), "a bound object without its located");
 	if (ver > 1) f.serialEnum(_LOD);
+	if (f.isReading())
+		checkPSReadEnum(f, (uint32)_LOD, (uint32)PSLod2 + 1, "a level of detail");
 	if (ver > 2)
 	{
 		if (f.isReading() && !CParticleSystem::getSerializeIdentifierFlag())
 		{
 			// just skip the name
-			sint32 len;
-			f.serial(len);
-			f.seek(len, NLMISC::IStream::current);
+			skipPSReadName(f);
 		}
 		else
 		{
@@ -2922,6 +2988,13 @@ void CPSTargetLocatedBindable::serial(NLMISC::IStream &f)
 		_Targets.clear();
 	}
 	f.serialContPolyPtr(_Targets);
+	if (f.isReading())
+	{
+		// as attachTarget leaves them: a located, each once, of a bindable of a located
+		checkPSRead(f, isPSReadObjectOf(_Owner), "a force or a zone without its located");
+		for (TTargetCont::iterator it = _Targets.begin(); it != _Targets.end(); ++it)
+			checkPSRead(f, isPSReadObjectOf(*it) && std::find(_Targets.begin(), it, *it) == it, "a force or a zone whose targets are not each a located once");
+	}
 }
 
 

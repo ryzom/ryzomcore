@@ -103,8 +103,11 @@ public:
 	/// Copies a file of the graphics checkout (NEL_GRAPHICS_DIR) to the same place in this project,
 	/// with every texture its materials name that resolves there, and the .ps file of each particle
 	/// system its nodes place with the textures of its particles; the folders of the textures become
-	/// texture folders of nel.cfg. False with the reason without the checkout or the file.
+	/// texture folders of nel.cfg, those of the .ps files particle folders (PsSourceDirectories of the
+	/// workspace project ParticleWorkspaceProject). False with the reason without the checkout or the file.
 	bool copyCorpusFile(const QString &relative, QString &error);
+	/// The workspace project that lists the particle folders of the copied files.
+	static constexpr const char *ParticleWorkspaceProject = "integration/particles";
 	/// The files copied by copyCorpusFile (relative to the graphics folder).
 	const QStringList &copiedFiles() const { return m_Copied; }
 
@@ -117,6 +120,7 @@ private:
 	CScratchDir m_Scratch;
 	QStringList m_TextureFolders;
 	QStringList m_Copied;
+	QStringList m_ParticleFolders;
 };
 
 /// A texture chooser that never shows a dialog: it answers with the file set before.

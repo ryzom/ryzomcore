@@ -1186,6 +1186,54 @@ TEST_F(CUTLightmapper, TheToolWritesEachLevelOfAMultiLodShape)
 	EXPECT_TRUE(multiLod->getMaterial(2)._LightMaps.empty());
 }
 
+// Geometries whose lightmaps are named alike (a node twice a level, a node of two shapes, names that differ in case or
+// spaces only) write the same files: the scene says which, and the tool warns of each with the remedy. A coarse level,
+// which has no lightmaps, is no clash.
+TEST_F(CUTLightmapper, GeometriesWhoseLightmapsAreNamedAlikeAreSaid)
+{
+	CLightmapScene scene = makeRoom(true, true);
+	const uint32 table = (uint32)scene.Receivers.size() - 1;
+	std::vector<CLightmapNameClash> clashes;
+	findLightmapNameClashes(scene, clashes);
+	EXPECT_TRUE(clashes.empty());
+
+	// the second level's node named as the first's but for its case; the coarse level as the floor; the second wall as
+	// the first but for its case and a space
+	scene.Receivers[table].Geoms[1].NodeName = "Table";
+	ASSERT_EQ(std::string("floor"), scene.Receivers[0].NodeName);
+	scene.Receivers[table].Geoms[2].NodeName = "floor";
+	ASSERT_EQ(std::string("wall_x"), scene.Receivers[1].Geoms[0].NodeName);
+	ASSERT_EQ(std::string("wall_y"), scene.Receivers[2].NodeName);
+	scene.Receivers[2].NodeName = "wall X";
+	scene.Receivers[2].Geoms[0].NodeName = "wall X";
+	findLightmapNameClashes(scene, clashes);
+	ASSERT_EQ(2u, clashes.size());
+	EXPECT_EQ(std::string("wall_x"), clashes[0].Name);
+	ASSERT_EQ(2u, clashes[0].Geoms.size());
+	EXPECT_EQ(std::make_pair((uint32)1, (uint32)0), clashes[0].Geoms[0]);
+	EXPECT_EQ(std::make_pair((uint32)2, (uint32)0), clashes[0].Geoms[1]);
+	EXPECT_EQ(std::string("table"), clashes[1].Name);
+	ASSERT_EQ(2u, clashes[1].Geoms.size());
+	EXPECT_EQ(std::make_pair(table, (uint32)0), clashes[1].Geoms[0]);
+	EXPECT_EQ(std::make_pair(table, (uint32)1), clashes[1].Geoms[1]);
+	const std::string text = lightmapNameClashText(scene, clashes[1]);
+	EXPECT_NE(std::string::npos, text.find("the lightmaps of 'table' (level 1 of 'table') and 'Table' (level 2 of 'table') are named alike (r_table_<n>.tga)"))
+	    << text;
+	EXPECT_NE(std::string::npos, text.find("Give each level a node of its own")) << text;
+	EXPECT_NE(std::string::npos, lightmapNameClashText(scene, clashes[0]).find("the lightmaps of 'wall_x' and 'wall X' are named alike (r_wall_x_<n>.tga)"))
+	    << lightmapNameClashText(scene, clashes[0]);
+
+	// the tool says each
+	const std::string scenePath = m_Scratch->dir() + "room.lmscene";
+	scene.save(scenePath);
+	const std::string shapes = m_Scratch->mkdir("shapes");
+	const std::string lightmaps = m_Scratch->mkdir("lightmaps");
+	std::string output;
+	runTool("--lightmap-log --lightmaps \"" + lightmaps + "\" --texture-path \"" + m_TextureDir + "\" \"" + scenePath + "\" \"" + shapes + "\"", output);
+	EXPECT_NE(std::string::npos, output.find("WARNING: " + scenePath + ": " + text + "\n")) << output;
+	EXPECT_NE(std::string::npos, output.find("WARNING: " + scenePath + ": the lightmaps of 'wall_x' and 'wall X' are named alike")) << output;
+}
+
 TEST_F(CUTLightmapper, TheLevelsKeepTheirVertexProgramsOnManyThreads)
 {
 	// the levels' mesh builds are copied by the workers too: their vertex programs stay with the calling thread

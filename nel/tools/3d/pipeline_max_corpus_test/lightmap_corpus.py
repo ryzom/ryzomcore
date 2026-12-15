@@ -16,7 +16,9 @@ has lightmapped receivers (an .lmscene appears), run shape_lightmapper on it and
 
 The shapes, lightmaps and logs of the multi-LOD receivers are counted again under ml-*.
 The lightmapper runs with the project's oversampling, lumel size, shadows and lighting
-limit (ShapeExportOpt* of its process.py, as the export of the reference had them).
+limit (ShapeExportOpt* of its process.py, as the export of the reference had them), and
+looks the textures up in the folders texture_folders() gives (the graphics tree's nel.cfg
+among them); each texture it does not find is a TEXTURE MISSING line (texture-missing).
 
 Per-file scratch directories (no shared-outdir races — the veget_corpus lesson).
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
@@ -179,7 +181,9 @@ def _only_lightmap_uv_diff(details):
 def _equal_but_lightmap_uvs(exporter, ours, ref, details):
     """A DIFF whose materials (their lightmap stages, names and colours) and light infos are equal and which is equal
     under the lightmap mask: the lightmap UVs differ, and the vertices the meshes keep for them (each level of a
-    multi-LOD shape is reported in lines of its own, which _only_lightmap_uv_diff does not read)."""
+    multi-LOD shape is reported in lines of its own, which _only_lightmap_uv_diff does not read). The mask compares the
+    vertices without their lightmap UVs and the triangles over them as sets, and the bounding boxes: moved vertices,
+    other normals or other first UVs stay a DIFF."""
     for d in details:
         if d.startswith("material") or d.startswith("light infos"):
             return False
@@ -208,6 +212,89 @@ def parse_lm_log(path):
             cur = (os.path.basename(s[:-2].strip()).replace("\\", "/").split("/")[-1], [])
             layers.append(cur)
     return layers
+
+
+def nel_cfg_texture_folders(graphics_dir):
+    """The entries of DatabaseTextureSearchPaths of <graphics>/nel.cfg, as absolute folders (relative entries are
+    relative to the graphics folder), in order, those that exist; [] without the file or the variable."""
+    cfg = os.path.join(graphics_dir, "nel.cfg")
+    if not os.path.isfile(cfg):
+        return []
+    with open(cfg, encoding="latin-1") as f:
+        text = f.read()
+    text = re.sub(r"//[^\n]*", "", text)
+    m = re.search(r"\bDatabaseTextureSearchPaths\s*=\s*\{(.*?)\}", text, re.S)
+    if not m:
+        return []
+    out = []
+    for entry in re.findall(r'"([^"]*)"', m.group(1)):
+        folder = os.path.normpath(entry if os.path.isabs(entry) else os.path.join(graphics_dir, entry))
+        if os.path.isdir(folder) and folder not in out:
+            out.append(folder)
+    return out
+
+
+def texture_folders(graphics_dir, path):
+    """The folders the lightmapper looks the textures of the occluders and receivers up in (their transparency), in
+    order: the textures of the file's own race or ecosystem tree, the generic textures, the file's folder, then the
+    texture folders of the graphics tree (nel.cfg's DatabaseTextureSearchPaths, the folders the editor gives it). The
+    export plugin read each texture at the path its material names; the files of the landscape use the textures of the
+    stuff trees, which only nel.cfg's folders give. A name the first folders give keeps their file (the lightmapper's
+    search takes the first folder that has a name)."""
+    out = []
+    comp = os.path.relpath(path, graphics_dir).split(os.sep)
+    for cand in (os.path.join(graphics_dir, comp[0], comp[1], "decors", "_textures") if len(comp) > 2 else None,
+                 os.path.join(graphics_dir, "stuff", "generique", "decors", "_textures"),
+                 os.path.dirname(path)):
+        if cand and os.path.isdir(cand):
+            cand = os.path.normpath(cand)
+            if cand not in out:
+                out.append(cand)
+    for folder in nel_cfg_texture_folders(graphics_dir):
+        if folder not in out:
+            out.append(folder)
+    return out
+
+
+MISSING_TEXTURE = re.compile(r"Missing textureFile: (\S+)")
+
+
+def missing_textures(output):
+    """The textures the lightmapper did not find (its 'Missing textureFile' lines), each once, in order."""
+    out = []
+    for m in MISSING_TEXTURE.finditer(output):
+        if m.group(1) not in out:
+            out.append(m.group(1))
+    return out
+
+
+def shape_file(node):
+    """The file a receiver's shape is written to: the name of its node in lower case, spaces kept, as the exporter and
+    shape_lightmapper name it."""
+    return node.lower() + ".shape"
+
+
+def lm_node(node):
+    """The part of the names of a geometry's lightmaps that is its node: the name in lower case, spaces as '_', as the
+    export plugin and shape_lightmapper name them."""
+    return node.lower().replace(" ", "_")
+
+
+RECV_LINE = re.compile(r"^RECV '(.*)' geom '(.*)' verts=")
+
+
+def receiver_geometries(returncode, stdout, stderr):
+    """The nodes of the geometries of each receiver from the lightmapper's dump of a scene (SLM_DUMP_SCENE), in order:
+    (OrderedDict receiver -> [node], None), or (None, the reason) when the dump failed."""
+    if returncode != 0:
+        last = (stderr or stdout or "").strip().splitlines()[-1:]
+        return None, "the dump of the scene ended with %d%s" % (returncode, (": " + last[0]) if last else "")
+    geoms = collections.OrderedDict()
+    for l in (stdout or "").splitlines():
+        m = RECV_LINE.match(l)
+        if m:
+            geoms.setdefault(m.group(1), []).append(m.group(2))
+    return geoms, None
 
 
 def run_file(args, proj, path, refdirs):
@@ -239,12 +326,8 @@ def run_file(args, proj, path, refdirs):
 
     # texture search paths for occluder transparency sampling
     texargs = []
-    comp = os.path.relpath(path, args.graphics).split(os.sep)
-    for cand in (os.path.join(args.graphics, comp[0], comp[1], "decors", "_textures") if len(comp) > 2 else None,
-                 os.path.join(args.graphics, "stuff", "generique", "decors", "_textures"),
-                 os.path.dirname(path)):
-        if cand and os.path.isdir(cand):
-            texargs += ["--texture-path", cand]
+    for folder in texture_folders(args.graphics, path):
+        texargs += ["--texture-path", folder]
 
     opts = PROJECT_OPTS.get(proj, {})
     optargs = []
@@ -258,6 +341,10 @@ def run_file(args, proj, path, refdirs):
         optargs += ["--lighting-limit", str(opts["limit"])]
     r = subprocess.run([lmtool, "--lightmap-log", "--lightmaps", lmdir] + texargs + optargs + [scene, out],
                        capture_output=True, text=True, timeout=3600)
+    # a texture of an occluder or receiver the folders do not give: its transparency is the dummy texture's
+    for name in missing_textures((r.stdout or "") + "\n" + (r.stderr or "")):
+        st["texture-missing"] += 1
+        lines.append("TEXTURE MISSING %s (%s, %s.max)" % (name, proj, stem))
     if r.returncode != 0:
         st["lightmapper-fail"] += 1
         lines.append("LM FAIL %s (%s): %s" % (stem, proj, (r.stderr or "").strip().splitlines()[-1:]))
@@ -267,17 +354,18 @@ def run_file(args, proj, path, refdirs):
 
     # The geometries of the receivers (the tool's dump of the scene): the node each lightmap is named after, by
     # receiver; a multi-LOD receiver has a geometry per level
-    geoms = collections.OrderedDict()
     env = dict(os.environ)
     env["SLM_DUMP_SCENE"] = "1"
     dump = subprocess.run([lmtool, scene, out], capture_output=True, text=True, timeout=600, env=env)
-    for l in (dump.stdout or "").splitlines():
-        m = re.match(r"^RECV '(.*)' geom '(.*)' verts=", l)
-        if m:
-            geoms.setdefault(m.group(1), []).append(m.group(2))
-    def lm_node(name):
-        return name.lower().replace(" ", "_")
-    multi_shapes = set(lm_node(r) + ".shape" for r, g in geoms.items() if len(g) > 1)
+    geoms, error = receiver_geometries(dump.returncode, dump.stdout, dump.stderr)
+    if error:
+        # without the geometries the lightmaps a scene is expected to give are not known: the file fails
+        st["lightmapper-fail"] += 1
+        lines.append("LM FAIL %s (%s): %s" % (stem, proj, error))
+        if not args.keep:
+            shutil.rmtree(scratch, ignore_errors=True)
+        return st, lines
+    multi_shapes = set(shape_file(r) for r, g in geoms.items() if len(g) > 1)
     multi_nodes = set(lm_node(n) for r, g in geoms.items() if len(g) > 1 for n in g)
     all_nodes = set(lm_node(n) for g in geoms.values() for n in g)
     prefix = stem[0].lower() + "_"

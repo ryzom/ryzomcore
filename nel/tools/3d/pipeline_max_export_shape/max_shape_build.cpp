@@ -1185,6 +1185,41 @@ void beginLightmapScene(const SSceneNodes &nodes, LMSCENE::SCollector &collector
 	}
 }
 
+// What a light's exclusion list held that excludes nothing in the scene (LMSCENE::convertLightmapLight), once per file.
+// The list of the light of an XRef object names nodes of the XRef's file: a NOTE, information only, since the export
+// plugin skips the entries that find no node too. An entry of a light of the file that no node of the scene has: a
+// WARNING, since the lists of the lightmap projects name nothing but nodes their files hold, so such an entry is more
+// likely a node the reader does not collect than a node deleted from the file.
+static void sayLightExclusionNotes(const std::string &light, const LMSCENE::SLightExclusionNotes &notes)
+{
+	const std::string source = MATBUILD::messageSource();
+	const std::string inSource = source.empty() ? std::string() : " in " + source;
+	if (notes.FromXRef && !notes.XRefNames.empty())
+	{
+		std::string names;
+		for (size_t i = 0; i < notes.XRefNames.size(); ++i)
+			names += (i ? ", " : "") + notes.XRefNames[i];
+		const std::string line = NLMISC::toString(
+		    "NOTE: light '%s'%s is the light '%s' of %s (an XRef object): its exclusion list holds the handles of nodes of that "
+		    "file (%s), not of nodes of this scene, so it excludes nothing here (the export plugin skips an entry that finds no node)",
+		    light.c_str(), inSource.c_str(), notes.XRefObject.c_str(), notes.XRefFile.c_str(), names.c_str());
+		if (MATBUILD::firstSaid(line))
+			fprintf(stderr, "%s\n", line.c_str());
+	}
+	if (!notes.Unresolved.empty())
+	{
+		std::string handles;
+		for (size_t i = 0; i < notes.Unresolved.size(); ++i)
+			handles += NLMISC::toString(i ? ", %u" : "%u", notes.Unresolved[i]);
+		const std::string line = NLMISC::toString(
+		    "WARNING: light '%s'%s: its exclusion list names the node handles %s, which no node of the scene has: they exclude "
+		    "nothing. A list names the nodes of its file by their handles; a node the reader does not collect would be one",
+		    light.c_str(), inSource.c_str(), handles.c_str());
+		if (MATBUILD::firstSaid(line))
+			fprintf(stderr, "%s\n", line.c_str());
+	}
+}
+
 void finishLightmapScene(CSceneClassContainer *ssc, const SSceneNodes &nodes, SNodeTMCache &tmCache,
     bool exportLighting, const std::string &projectName, LMSCENE::SCollector &collector,
     const NLMISC::CAtomicInt *cancel, ILightmapSceneProgress *progress, uint stepBase, uint stepTotal)
@@ -1229,8 +1264,12 @@ void finishLightmapScene(CSceneClassContainer *ssc, const SSceneNodes &nodes, SN
 			INode *node = stack.back();
 			stack.pop_back();
 			NL3D::CLightmapLight light;
-			if (LMSCENE::convertLightmapLight(light, *node, tmCache, nodeByHandle))
+			LMSCENE::SLightExclusionNotes notes;
+			if (LMSCENE::convertLightmapLight(light, *node, tmCache, nodeByHandle, &notes))
+			{
 				collector.Scene.Lights.push_back(light);
+				sayLightExclusionNotes(light.Name, notes);
+			}
 			std::map<INode *, std::vector<INode *> >::iterator it = kids.find(node);
 			if (it != kids.end())
 				for (std::vector<INode *>::const_reverse_iterator ki = it->second.rbegin(); ki != it->second.rend(); ++ki)

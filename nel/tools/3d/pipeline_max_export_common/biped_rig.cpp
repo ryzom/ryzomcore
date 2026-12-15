@@ -167,20 +167,37 @@ bool isBipedFootstepsNode(INode *node)
 	return tmsc && tmsc->classDesc()->classId() == CLASSID_BIPED_FOOTSTEPS_CTRL;
 }
 
+// The axes of a world matrix of the walk as the rows X, Y and Z of a matrix of the modelling program
+static MAXMATH::Matrix3M walkAxes(const NLMISC::CMatrix &world)
+{
+	MAXMATH::Matrix3M m = MAXMATH::Matrix3M::identity();
+	const NLMISC::CVector axes[3] = { world.getI(), world.getJ(), world.getK() };
+	for (int i = 0; i < 3; ++i)
+	{
+		m.m[i][0] = axes[i].x;
+		m.m[i][1] = axes[i].y;
+		m.m[i][2] = axes[i].z;
+	}
+	return m;
+}
+
 // The place of the target of a Look At node in a walk: where the walk placed the target, else its position (stored value)
 // in the world of its father where the walk placed the father, or in the world of the scene for a target at the top of the
-// scene. False when the walk has not placed the target and cannot place it from its father, with why in unplaced: a part of
-// the biped not walked yet (the biped reconstruction places it, no position of its own does), or neither the target nor its
-// father walked yet. What the reader does not read of the target is appended to gaps.
-static bool walkTargetPlace(INode *target, const SWalkPlaces &places, NLMISC::CVector &at, std::vector<MAXSCENE::STransformGap> &gaps,
-    MAXSCENE::STransformGap::TKind &unplaced)
+// scene; and whether the target is neither turned nor scaled in the world (MAXSCENE::lookAtUpNodeUnturned; false where its
+// rotation is not read). False when the walk has not placed the target and cannot place it from its father, with why in
+// unplaced: a part of the biped not walked yet (the biped reconstruction places it, no position of its own does), or neither
+// the target nor its father walked yet. What the reader does not read of the target is appended to gaps.
+static bool walkTargetPlace(INode *target, const SWalkPlaces &places, NLMISC::CVector &at, bool &unturned,
+    std::vector<MAXSCENE::STransformGap> &gaps, MAXSCENE::STransformGap::TKind &unplaced)
 {
+	unturned = false;
 	const std::vector<Bone> &bones = *places.Bones;
 	for (size_t i = 0; i < bones.size(); ++i)
 	{
 		if (bones[i].Node == target)
 		{
 			at = bones[i].WorldTM.getPos();
+			unturned = MAXSCENE::lookAtUpNodeUnturned(walkAxes(bones[i].WorldTM));
 			return true;
 		}
 	}
@@ -204,6 +221,13 @@ static bool walkTargetPlace(INode *target, const SWalkPlaces &places, NLMISC::CV
 	MAXSCENE::localPRS(target, MAXSCENE::KeyValueStored, prs, gaps);
 	const NLMISC::CVector local(prs.Pos.x, prs.Pos.y, prs.Pos.z);
 	at = top ? local : bones[fatherBone].WorldTM * local;
+	if (prs.RotRead)
+	{
+		NLMISC::CQuat rot(prs.Rot.x, prs.Rot.y, prs.Rot.z, prs.Rot.w);
+		rot.invert();
+		const NLMISC::CMatrix localTM = makeLocalTM(local, rot, prs.Scale);
+		unturned = MAXSCENE::lookAtUpNodeUnturned(walkAxes(top ? localTM : bones[fatherBone].WorldTM * localTM));
+	}
 	return true;
 }
 
@@ -237,14 +261,27 @@ static bool readLocalTransform(INode *node, NLMISC::CVector &pos, NLMISC::CQuat 
 	{
 		MAXSCENE::STransformGap gap;
 		gap.Node = ucstring(node->userName()).toUtf8();
-		gap.Target = ucstring(prs.Target->userName()).toUtf8();
-		NLMISC::CVector target;
+		if (prs.Target)
+			gap.Target = ucstring(prs.Target->userName()).toUtf8();
+		NLMISC::CVector target = NLMISC::CVector::Null;
 		// the rotation toward a target this reading does not place: a reading of the local transform alone, or a walk that has
-		// not reached the target (it says why)
+		// not reached the target (it says why); without a target the node turns toward the origin, which is that of the world
+		// only for a father at it; the target as the up node only where it is neither turned nor scaled (as getNodeTM takes them)
 		MAXSCENE::STransformGap::TKind unplaced = MAXSCENE::STransformGap::LookAtRotation;
-		if (!places || !walkTargetPlace(prs.Target, *places, target, found, unplaced))
+		bool unturned = false;
+		if (!places || (prs.Target && !walkTargetPlace(prs.Target, *places, target, unturned, found, unplaced)))
 		{
 			gap.Kind = unplaced;
+			found.push_back(gap);
+		}
+		else if (prs.LookAtUpNode && !unturned)
+		{
+			gap.Kind = MAXSCENE::STransformGap::LookAtUpNode;
+			found.push_back(gap);
+		}
+		else if (!prs.Target && places->ParentWorld.getPos() != NLMISC::CVector::Null)
+		{
+			gap.Kind = MAXSCENE::STransformGap::LookAtTarget;
 			found.push_back(gap);
 		}
 		else
@@ -254,7 +291,7 @@ static bool readLocalTransform(INode *node, NLMISC::CVector &pos, NLMISC::CQuat 
 			const MAXMATH::Point3M e = { eye.x, eye.y, eye.z };
 			const MAXMATH::Point3M t = { target.x, target.y, target.z };
 			MAXMATH::Matrix3M world;
-			if (MAXSCENE::lookAtMatrix(e, t, prs.Roll, plainStretch(NLMISC::CVector(1, 1, 1)), world))
+			if (MAXSCENE::lookAtMatrix(e, t, prs.LookAtAxis, prs.LookAtFlip, prs.Roll, plainStretch(NLMISC::CVector(1, 1, 1)), world, gap.Kind))
 			{
 				NLMISC::CMatrix m;
 				MAXSCENE::convertMatrix(m, world);
@@ -265,7 +302,8 @@ static bool readLocalTransform(INode *node, NLMISC::CVector &pos, NLMISC::CQuat 
 			}
 			else
 			{
-				gap.Kind = MAXSCENE::STransformGap::LookAtDirection;
+				gap.AxisOrder = (sint32)prs.LookAtAxis;
+				gap.Index = prs.LookAtFlip ? 1 : 0;
 				found.push_back(gap);
 			}
 		}

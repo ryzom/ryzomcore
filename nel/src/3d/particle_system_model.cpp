@@ -270,7 +270,16 @@ void CParticleSystemModel::reallocRsc()
 	#else
 		_ParticleSystem = NLMISC::safe_cast<CParticleSystemShape *>((IShape *) Shape)->instanciatePS(*_Scene);
 	#endif
-	nlassert(_ParticleSystem);
+	if (!_ParticleSystem)
+	{
+		// the system of the shape does not read (instanciatePS says it): the model draws none from now on, as a system that is
+		// gone (releaseRscAndInvalidate)
+		_Invalidated = true;
+		std::vector<IPSModelObserver *> observers(_Observers.begin(), _Observers.end());
+		for (std::vector<IPSModelObserver *>::iterator it = observers.begin(); it != observers.end(); ++it)
+			(*it)->invalidPS(this);
+		return;
+	}
 	nlassert(_Scene);
 	CParticleSystemManager &psmgt = _Scene->getParticleSystemManager();
 	_ModelHandle = psmgt.addSystemModel(this);
@@ -581,6 +590,9 @@ void	CParticleSystemModel::traverseAnimDetail()
 			nlassert(Shape);
 			reallocRsc();
 			ps = _ParticleSystem;
+			// (a shape whose system does not read gives none)
+			if (!ps)
+				return;
 		}
 	}
 

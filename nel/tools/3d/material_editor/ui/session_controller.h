@@ -301,6 +301,10 @@ public:
 signals:
 	/// The scene's file, its state or its detail changed.
 	void sceneChanged();
+	/// Files the view reads besides the model changed on disk and were taken (onDependenciesChanged): every file that changed,
+	/// those that are gone, and of the changed ones those that do not load (a particle system: the view keeps what it read last of
+	/// it), each with why.
+	void dependenciesTaken(const QStringList &changed, const QStringList &vanished, const QStringList &notLoaded, const QStringList &reasons);
 
 private:
 	void setSceneState(TSceneState state, const QString &detail);

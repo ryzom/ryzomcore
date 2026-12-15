@@ -20,6 +20,7 @@
 #include "nel/misc/types_nl.h"
 #include "nel/3d/ps_attrib_maker_helper.h"
 #include "nel/3d/ps_plane_basis.h"
+#include "nel/3d/ps_read_check.h"
 #include "nel/misc/fast_floor.h"
 #include "nel/misc/rgba.h"
 #include "nel/misc/traits_nl.h"
@@ -500,6 +501,10 @@ void CPSValueGradientFunc<T>::serial(NLMISC::IStream &f)
 
 		uint32 numVal;
 		f.serial(numVal);
+		// (setValues takes two values or more and one stage or more, and makes a table of (values - 1) * stages + 1)
+		checkPSRead(f, numVal > 1 && _NbStages > 0, "a gradient of fewer than two values or of no stage");
+		checkPSReadCount(f, numVal, PSMaxReadElements, 1, "the values of a gradient");
+		checkPSRead(f, (uint64)(numVal - 1) * _NbStages < PSMaxReadGradient, "a gradient of more stages than it can hold");
 		_NbValues = (numVal - 1) * _NbStages;
 
 		// create the table on the stack for small gradient
