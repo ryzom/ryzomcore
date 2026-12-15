@@ -38,7 +38,7 @@ bool CNelExport::exportSWT(const std::string &sPath, std::vector<INode*>& vectNo
 	CSkeletonWeight::TNodeArray aSWNodes; // Array of Skeleton Weight Node
 	int nNumNode = 0;
 
-	aSWNodes.empty();
+	aSWNodes.clear();
 
 	// Build the array of node
 	std::vector<INode*>::iterator it = vectNode.begin();

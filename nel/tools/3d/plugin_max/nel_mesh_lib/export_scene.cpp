@@ -58,8 +58,8 @@ CInstanceGroup*	CExportNel::buildInstanceGroup(const vector<INode*>& vectNode, v
 	uint32 i, nNumIG;
 	uint32 j,k,m;
 
-	aIGArray.empty ();
-	resultInstanceNode.empty ();
+	aIGArray.clear();
+	resultInstanceNode.clear();
 	aIGArray.resize (vectNode.size());
 	resultInstanceNode.resize (vectNode.size());
 
