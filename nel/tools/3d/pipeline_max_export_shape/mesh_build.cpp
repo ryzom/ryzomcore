@@ -71,8 +71,11 @@ static const NLMISC::CClassId CLASSID_MORPHER(0x17bb6854, 0xa5cba2a3);
 // Per face: face normal = Normalize(cross(v1 - v0, v2 - v1)) in float.
 // Per vertex: an RNormal list; for each adjacent face (in face order) with a non-zero smoothing
 // group, the first RNormal sharing a smoothing bit accumulates (normal += faceNormal, smGroup
-// |= face.smGroup); otherwise a new RNormal is appended. getLocalNormal picks the first RNormal
-// sharing a bit with the face's group (face normal for group 0), then the exporter normalizes.
+// |= face.smGroup); otherwise a new RNormal is appended. The groups a face joins so bring their
+// RNormals together: an RNormal whose group then shares a bit with the grown one is added into it
+// and removed (the faces of a vertex smooth together when their groups are linked by shared bits,
+// through any number of faces). getLocalNormal picks the first RNormal sharing a bit with the
+// face's group (face normal for group 0), then the exporter normalizes.
 
 struct SRNormal
 {
@@ -188,6 +191,27 @@ static void buildRenderNormals(const SEvalMesh &mesh, SRenderNormals &out)
 					if (smMode != 1)
 						rns[r].SmGroup |= face.SmGroup;
 					merged = true;
+					// The groups the face joined: the RNormals they share a bit with come into this one
+					if (smMode == 0)
+					{
+						for (uint k = 0; k < rns.size();)
+						{
+							if (k == r || !(rns[k].SmGroup & rns[r].SmGroup))
+							{
+								++k;
+								continue;
+							}
+							rns[r].N[0] = (float)((long double)rns[r].N[0] + rns[k].N[0]);
+							rns[r].N[1] = (float)((long double)rns[r].N[1] + rns[k].N[1]);
+							rns[r].N[2] = (float)((long double)rns[r].N[2] + rns[k].N[2]);
+							rns[r].SmGroup |= rns[k].SmGroup;
+							rns.erase(rns.begin() + k);
+							if (k < r)
+								--r;
+							// the grown group may now share a bit with one already passed
+							k = 0;
+						}
+					}
 					break;
 				}
 			}
@@ -253,6 +277,16 @@ static void getLocalNormal(const SEvalMesh &mesh, const SRenderNormals &rn, uint
 		}
 	}
 	memcpy(out, &rn.FaceNormals[face * 3], 12);
+}
+
+void localCornerNormals(const SEvalMesh &mesh, std::vector<float> &out)
+{
+	SRenderNormals rn;
+	buildRenderNormals(mesh, rn);
+	out.resize(mesh.Faces.size() * 9);
+	for (uint face = 0; face < (uint)mesh.Faces.size(); ++face)
+		for (uint corner = 0; corner < 3; ++corner)
+			getLocalNormal(mesh, rn, face, corner, &out[(face * 3 + corner) * 3]);
 }
 
 // ---------------------------------------------------------------------------------------------

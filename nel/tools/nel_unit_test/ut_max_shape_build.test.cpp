@@ -1313,6 +1313,47 @@ TEST_F(CUTMaxShapeCorpus, ARadialPivotNameSeveralNodesHaveTakesTheNearestOfThem)
 	freeScene(lm);
 }
 
+// The faces of a vertex smooth together when their smoothing groups are linked by shared bits, through another face:
+// a face of groups 1 and 2 after a face of group 1 and one of group 2 brings all three into one normal, whatever the
+// order of the faces
+TEST(CUTMaxShapeBuild, FacesWhoseSmoothingGroupsAreLinkedThroughAnotherShareTheNormalOfTheVertex)
+{
+	// three faces around the corner at the origin, at right angles: their normals are +Z, +X and +Y
+	MESHEVAL::SEvalMesh mesh;
+	mesh.Verts.push_back(MAXMATH::Point3M { 0.f, 0.f, 0.f });
+	mesh.Verts.push_back(MAXMATH::Point3M { 1.f, 0.f, 0.f });
+	mesh.Verts.push_back(MAXMATH::Point3M { 0.f, 1.f, 0.f });
+	mesh.Verts.push_back(MAXMATH::Point3M { 0.f, 0.f, 1.f });
+	const uint32 corners[3][3] = { { 0, 1, 2 }, { 0, 2, 3 }, { 0, 3, 1 } };
+	const uint32 orders[2][3] = { { 1, 2, 3 }, { 3, 1, 2 } };
+	for (uint o = 0; o < 2; ++o)
+	{
+		SCOPED_TRACE(o);
+		mesh.Faces.clear();
+		for (uint f = 0; f < 3; ++f)
+		{
+			MESHEVAL::SEvalFace face;
+			for (uint c = 0; c < 3; ++c)
+				face.V[c] = corners[f][c];
+			face.SmGroup = orders[o][f];
+			face.Flags = 0;
+			mesh.Faces.push_back(face);
+		}
+		std::vector<float> normals;
+		MESHBUILD::localCornerNormals(mesh, normals);
+		ASSERT_EQ(27u, normals.size());
+		const float third = 1.f / sqrtf(3.f);
+		for (uint f = 0; f < 3; ++f)
+		{
+			// the corner at the origin: the three faces (equal angles of 90 degrees), normalized
+			const float *n = &normals[f * 9];
+			EXPECT_NEAR(third, n[0], 1e-6f) << "face " << f;
+			EXPECT_NEAR(third, n[1], 1e-6f) << "face " << f;
+			EXPECT_NEAR(third, n[2], 1e-6f) << "face " << f;
+		}
+	}
+}
+
 // Of the nodes that have the name of a pivot, the nearest is the one taken; of several at the same distance, the first
 TEST(CUTMaxShapeBuild, TheNearestOfTheNodesOfAPivotNameIsTheFirstAtTheLeastDistance)
 {
