@@ -162,13 +162,15 @@ protected:
 	std::string m_Root;
 };
 
-/// A scene of each kind, and the aspects of its two documents that still differ (doc_compare.h: the facts of these aspects are
-/// printed, those of every other aspect are the same)
+/// A scene of each kind, the aspects of its two documents that still differ (doc_compare.h: the facts of these aspects are
+/// printed, those of every other aspect are the same), and the aspects such a scene has, which each document must say something
+/// of (so that two documents that say nothing of an aspect do not compare equal)
 struct SScene
 {
 	const char *File;
 	const char *Kind;
 	std::vector<std::string> Open;
+	std::vector<std::string> Present;
 };
 
 const std::vector<SScene> &scenes()
@@ -176,27 +178,47 @@ const std::vector<SScene> &scenes()
 	using namespace DocAspect;
 	static const std::vector<SScene> s_Scenes = {
 		{ "stuff/jungle/decors/vegetations/fo_s2_spiketree.max", "a multi-LOD plant",
-		    { Marker, NodeAssign, NodeHelpers, NodeMaterials, NodeText, Scene, ShapeMaterial, MaterialParams } },
+		    { Marker, NodeAssign, NodeHelpers, NodeMaterials, NodeText, Scene, ShapeMaterial, MaterialParams },
+		    { Node, NodeText, Shape, ShapeLevels, ShapeGeometry, ShapeMaterials, ShapeMaterial, MaterialParams, ShapePlace } },
 		{ "stuff/fyros/decors/vegetations/fy_s2_papaleaf_a.max", "a multi-LOD plant",
-		    { Marker, NodeAssign, NodeHelpers, NodeMaterials, NodeText, Scene, ShapeMaterial, MaterialParams } },
+		    { Marker, NodeAssign, NodeHelpers, NodeMaterials, NodeText, Scene, ShapeMaterial, MaterialParams },
+		    { Node, NodeText, Shape, ShapeLevels, ShapeGeometry, ShapeMaterials, ShapeMaterial, MaterialParams, ShapePlace } },
 		{ "stuff/fyros/agents/actors/male/fy_hom_armor01.max", "a skinned character piece with its skeleton",
 		    { Light, Marker, NodeAssign, NodeExport, NodeHelpers, NodeMaterials, NodeText, Scene, Shape, ShapeGeometry, ShapeMaterial, ShapePlace,
-		        MaterialParams } },
+		        MaterialParams },
+		    { Node, NodeText, Shape, ShapeGeometry, ShapeMaterials, ShapeMaterial, MaterialParams, ShapePlace } },
 		{ "stuff/fyros/decors/constructions/fy_cn_sheriff.max", "a building with lights, lightmaps, portals and clusters",
-		    { Light, Marker, NodeAssign, NodeHelpers, NodeMaterials, NodeText, Scene, ShapeMaterial, MaterialParams } },
+		    { Light, Marker, NodeAssign, NodeHelpers, NodeMaterials, NodeText, Scene, ShapeMaterial, MaterialParams },
+		    { Node, NodeText, Shape, ShapeGeometry, ShapeMaterials, ShapeMaterial, MaterialParams, ShapePlace, Light } },
 		{ "stuff/generique/decors/constructions/gen_bt_atelier.max", "a building with lights, lightmaps and a particle system",
-		    { Light, Marker, NodeAssign, NodeHelpers, NodeMaterials, NodeText, Scene, ShapeMaterial, MaterialParams } },
+		    { Light, Marker, NodeAssign, NodeHelpers, NodeMaterials, NodeText, Scene, ShapeMaterial, MaterialParams },
+		    { Node, NodeText, Shape, ShapeGeometry, ShapeMaterials, ShapeMaterial, MaterialParams, ShapePlace, Light, Particles } },
 		{ "stuff/fyros/decors/constructions/fy_cn_hall_reunion_vitrine/fy_hall_reunion.max", "a building with particle systems and flares",
-		    { Light, Marker, Node, NodeAssign, NodeExport, NodeHelpers, NodeMaterials, NodeText, Scene, ShapeMaterial, ShapePlace, MaterialParams } },
-		{ "landscape/water/meshes/desert/waterfyrosoasis.max", "water over zones", { NodeAssign, NodeExport, NodeMaterials, NodeText, Scene, Zone } },
+		    { Light, Marker, Node, NodeAssign, NodeExport, NodeHelpers, NodeMaterials, NodeText, Scene, ShapeMaterial, ShapePlace, MaterialParams },
+		    { Node, NodeText, Shape, ShapeGeometry, ShapeMaterials, ShapeMaterial, MaterialParams, ShapePlace, Light, Particles } },
+		{ "landscape/water/meshes/desert/waterfyrosoasis.max", "water over zones", { NodeAssign, NodeExport, NodeMaterials, NodeText, Scene, Zone },
+		    { Node, NodeText, Shape, ShapeGeometry, ShapePlace, Zone } },
 		{ "landscape/ligo/jungle/max/zonematerial-jungle-2_waterfall.max", "a ligo brick with a waterfall and particle systems",
 		    { Ligo, Marker, Node, NodeAssign, NodeExport, NodeHelpers, NodeLod, NodeMaterials, NodeProps, NodeShapes, NodeText, Scene, ShapeMaterial,
-		        Zone, MaterialParams } },
+		        Zone, MaterialParams },
+		    { Node, NodeText, Shape, ShapeGeometry, ShapeMaterials, ShapeMaterial, MaterialParams, ShapePlace, Zone, Ligo, Particles } },
 		{ "landscape/ligo/jungle/max/zonematerial-jungle-1.max", "a ligo brick",
-		    { Ligo, Node, NodeAssign, NodeExport, NodeHelpers, NodeLod, NodeMaterials, NodeProps, NodeShapes, NodeText, Scene, Zone } },
-		{ "sfx/3dsmax_projects/aura_divinity_growth.max", "an animated material", { Scene, ShapeMaterial, MaterialParams } },
+		    { Ligo, Node, NodeAssign, NodeExport, NodeHelpers, NodeLod, NodeMaterials, NodeProps, NodeShapes, NodeText, Scene, Zone },
+		    { Node, NodeText, Zone, Ligo } },
+		{ "sfx/3dsmax_projects/aura_divinity_growth.max", "an animated material", { Scene, ShapeMaterial, MaterialParams },
+		    { Node, NodeText, Shape, ShapeGeometry, ShapeMaterials, ShapeMaterial, MaterialParams, ShapePlace, ShapeAnimation } },
 	};
 	return s_Scenes;
+}
+
+/// Whether the facts say something of an aspect: a fact of it whose value is not "-" nor "(none)"
+bool says(const TDocFacts &facts, const std::string &aspect)
+{
+	const std::string prefix = aspect + " ";
+	for (TDocFacts::const_iterator it = facts.lower_bound(prefix); it != facts.end() && it->first.compare(0, prefix.size(), prefix) == 0; ++it)
+		if (!it->second.empty() && it->second != "-" && it->second != "(none)")
+			return true;
+	return false;
 }
 
 /// The aspects the differences are of
@@ -249,9 +271,18 @@ TEST_F(CUTMtledDocGltfView, EachKindOfSceneDiffersOnlyInTheAspectsLeft)
 	{
 		SCOPED_TRACE(scene.File);
 		std::vector<SDocDifference> differences;
-		if (!compareScene(scene.File, differences))
+		TDocFacts maxFacts, gltfFacts;
+		if (!compareScene(scene.File, differences, &maxFacts, &gltfFacts))
 			continue;
 		++compared;
+		// (what such a scene has, the document of the .max file says, and so does that of the glTF where the aspect is held the same;
+		// an aspect left may be one the glTF's document does not say)
+		for (const std::string &aspect : scene.Present)
+		{
+			EXPECT_TRUE(says(maxFacts, aspect)) << aspect << ": the document of the .max file says nothing of it";
+			if (std::find(scene.Open.begin(), scene.Open.end(), aspect) == scene.Open.end())
+				EXPECT_TRUE(says(gltfFacts, aspect)) << aspect << ": the document of the glTF says nothing of it";
+		}
 		const std::set<std::string> differing = aspectsOf(differences);
 		for (const std::string &aspect : differing)
 			EXPECT_TRUE(std::find(scene.Open.begin(), scene.Open.end(), aspect) != scene.Open.end())

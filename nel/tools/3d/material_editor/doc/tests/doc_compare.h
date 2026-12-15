@@ -66,7 +66,8 @@ const char *const Shape = "shape";
 /// The levels of a multi-LOD shape: the node of each, the distance it reaches, whether it is a coarse mesh
 const char *const ShapeLevels = "shape.levels";
 /// The geometry of the shape (per slot of a multi-LOD shape): the class of each geometry, its vertices (count, format, a hash of
-/// the positions), its render passes, its vertex program
+/// each of their values by its bits: the positions, the normals, each set of texture coordinates, the colors, the skin weights
+/// and matrices), the bones it names and the weights it keeps besides its vertices, its render passes, its vertex program
 const char *const ShapeGeometry = "shape.geometry";
 /// The material of the document the view binds to each material of the shape, by its name
 const char *const ShapeMaterials = "shape.materials";
@@ -77,7 +78,8 @@ const char *const ShapeMaterial = "shape.material";
 const char *const MaterialParams = "material.params";
 /// Where the view draws the shape (its matrix)
 const char *const ShapePlace = "shape.place";
-/// The default animation the view plays on it (its tracks) and the materials it animates
+/// The default animation the view plays on it (its begin and end, each track by its name, its class and a hash of what it holds:
+/// its keys, their times and values) and the materials it animates
 const char *const ShapeAnimation = "shape.animation";
 /// The particle systems the view runs: the node of each, the file it names, the file found of it, whether the view draws it and why
 /// not (particleSystemState) and where it stands
@@ -85,7 +87,7 @@ const char *const Particles = "particles";
 /// What the load says of them in the Messages tab: the text of each message (its remedy aside, which says where the file of the node
 /// is chosen: in the .max file a glTF of the converter is saved from)
 const char *const ParticleMessages = "particles.messages";
-/// The landscape zones and the cells of the ligo grid
+/// The landscape zones (their patches, a hash of every control point of each) and the cells of the ligo grid
 const char *const Zone = "zone";
 const char *const Ligo = "ligo";
 /// The lights of the file the lighting reads
