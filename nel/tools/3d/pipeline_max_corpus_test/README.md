@@ -32,6 +32,12 @@ script gives them a particle folder.
 An older reference stays usable by giving its folders. Where two references differ by the generation of the plugin
 that made them, a script compares with what it is told and says what it was told. It never guesses.
 
+## Comparing two runs
+
+The lightmap gate prints a line per file that differs from the reference and counts them against its budgets; two runs
+with the same counts can differ by their files. `lightmap_runs_compare.py`, given the output of two runs (as printed, or
+as `ctest -V` logged it), lists the files that differ in one run and not in the other, per kind of line.
+
 ## What a reference made by the modelling program lacks
 
 The reference export made by running the export processes in the modelling program (the reference since 2026-12-14)
