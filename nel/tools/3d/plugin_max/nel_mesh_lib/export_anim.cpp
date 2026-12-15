@@ -1950,38 +1950,26 @@ ITrack* CExportNel::buildATrack (CAnimation& animation, Control& c, TNelValueTyp
 
 // --------------------------------------------------
 
-bool CExportNel::getBipedKeyInfo (const char* nodeName, const char* paramName, uint key, float& res)
+bool CExportNel::getBipedInplaceMode(INode &node, const char *inplaceFunction, bool &res)
 {
-	// Make the script sequence
+	// Make the script function, of the node; the property is one of the literals of the callers
 	char script[512];
-	_snprintf (script, 512, "(biped.getKey $'%s'.controller %d).%s", nodeName, key+1, paramName);
+	_snprintf(script, 512, "fn nelExportGetBipedInplaceMode n = (n.controller.%s)", inplaceFunction);
 
 	// Call the script
-	return scriptEvaluate (script, &res, scriptFloat);
+	return scriptCall(script, node, &res, scriptBool);
 }
 
 // --------------------------------------------------
 
-bool CExportNel::getBipedInplaceMode (const char* nodeName, const char* inplaceFunction, bool &res)
+bool CExportNel::setBipedInplaceMode(INode &node, const char *inplaceFunction, bool onOff)
 {
-	// Make the script sequence
+	// Make the script function, of the node; the property is one of the literals of the callers
 	char script[512];
-	_snprintf (script, 512, "$'%s'.controller.%s", nodeName, inplaceFunction);
+	_snprintf(script, 512, "fn nelExportSetBipedInplaceMode n = (n.controller.%s = %s)", inplaceFunction, onOff ? "true" : "false");
 
 	// Call the script
-	return scriptEvaluate (script, &res, scriptBool);
-}
-
-// --------------------------------------------------
-
-bool CExportNel::setBipedInplaceMode (const char* nodeName, const char* inplaceFunction, bool onOff)
-{
-	// Make the script sequence
-	char script[512];
-	_snprintf (script, 512, "$'%s'.controller.%s = %s", nodeName, inplaceFunction, onOff ? "true" : "false");
-
-	// Call the script
-	return scriptEvaluate (script, NULL, scriptNothing);
+	return scriptCall(script, node, NULL, scriptNothing);
 }
 
 // --------------------------------------------------
@@ -2074,11 +2062,11 @@ void				CExportNel::overSampleBipedAnimation(CAnimationBuildCtx &animBuildCtx, u
 			CBipedNodePlaceMode		pm;
 			pm.Node= node;
 			// Backup inplace mode states
-			bool res = getBipedInplaceMode (getName (*node).c_str(), "inPlaceYMode", pm.InPlaceYMode);
+			bool res = getBipedInplaceMode(*node, "inPlaceYMode", pm.InPlaceYMode);
 			nlassert (res);
-			res = getBipedInplaceMode (getName (*node).c_str(), "inPlaceXMode", pm.InPlaceXMode);
+			res = getBipedInplaceMode(*node, "inPlaceXMode", pm.InPlaceXMode);
 			nlassert (res);
-			res = getBipedInplaceMode (getName (*node).c_str(), "inPlaceMode", pm.InPlaceMode);
+			res = getBipedInplaceMode(*node, "inPlaceMode", pm.InPlaceMode);
 			nlassert (res);
 
 			// If the node is in place mode
@@ -2088,9 +2076,9 @@ void				CExportNel::overSampleBipedAnimation(CAnimationBuildCtx &animBuildCtx, u
 				nodeToResetPlaceMode.push_back(pm);
 
 				// No inplace mode
-				setBipedInplaceMode (getName (*node).c_str(), "inPlaceMode", false);
-				setBipedInplaceMode (getName (*node).c_str(), "inPlaceXMode", false);
-				setBipedInplaceMode (getName (*node).c_str(), "inPlaceYMode", false);
+				setBipedInplaceMode(*node, "inPlaceMode", false);
+				setBipedInplaceMode(*node, "inPlaceXMode", false);
+				setBipedInplaceMode(*node, "inPlaceYMode", false);
 			}
 		}
 
@@ -2190,9 +2178,9 @@ void				CExportNel::overSampleBipedAnimation(CAnimationBuildCtx &animBuildCtx, u
 		CBipedNodePlaceMode		&pm= nodeToResetPlaceMode[i];
 		INode					*node= pm.Node;
 
-		setBipedInplaceMode (getName (*node).c_str(), "inPlaceYMode", pm.InPlaceYMode);
-		setBipedInplaceMode (getName (*node).c_str(), "inPlaceXMode", pm.InPlaceXMode);
-		setBipedInplaceMode (getName (*node).c_str(), "inPlaceMode", pm.InPlaceMode);
+		setBipedInplaceMode(*node, "inPlaceYMode", pm.InPlaceYMode);
+		setBipedInplaceMode(*node, "inPlaceXMode", pm.InPlaceXMode);
+		setBipedInplaceMode(*node, "inPlaceMode", pm.InPlaceMode);
 	}
 
 
@@ -2272,10 +2260,10 @@ void				CExportNel::CAnimationBuildCtx::addLimbNodeToExportPos(INode *rootNode, 
 	char script[512];
 	INode		*limbNode= NULL;
 
-	// evaluate script.
-	_snprintf (script, 512, "biped.getNode $'%s' %s", CExportNel::getName(*rootNode).c_str(), limbId);
+	// evaluate script, a function of the root node; the limb is one of the literals of the callers
+	_snprintf(script, 512, "fn nelExportGetBipedLimb n = (biped.getNode n %s)", limbId);
 	// If script is ok.
-	if( CExportNel::scriptEvaluate (script, &limbNode, scriptNode) )
+	if (CExportNel::scriptCall(script, *rootNode, &limbNode, scriptNode))
 	{
 		// add to the array if success
 		if(limbNode)

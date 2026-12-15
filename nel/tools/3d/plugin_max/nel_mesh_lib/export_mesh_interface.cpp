@@ -561,22 +561,6 @@ static bool BuildMeshInterfaces(const char *cMaxFileName, std::vector<CMeshInter
 		maxFileName += ".max";
 	}
 
-	/** don't know why, but a call to Interface::MergeFromFile freeze the application, so we
-	  * use a call to maxscript instead
-	  */
-	std::string maxFileNameWithSlash;
-	for(uint k = 0; k < maxFileName.length(); ++k)
-	{
-		if (maxFileName[k] == '\\')
-		{
-			maxFileNameWithSlash += "\\\\";
-		}
-		else
-		{
-			maxFileNameWithSlash += maxFileName[k];
-		}
-	}
-
 	// Before merging, rename the materials if in non-echec export mode and backup there original names in a map
 	map<string, string> renameMap;
 	nlassert (exportNel.getInterface ());
@@ -593,13 +577,14 @@ static bool BuildMeshInterfaces(const char *cMaxFileName, std::vector<CMeshInter
 		(*lib)[i]->SetName (MaxTStrFromUtf8(newName));
 	}
 
-	// Merge the interface project
+	/** Merge the interface project. don't know why, but a call to Interface::MergeFromFile freeze the application, so we
+	 * use a function of the program's script instead, given the path as its value
+	 */
 	bool mergeSuccess = true;
-	std::string command("mergeMAXFile \"" + maxFileNameWithSlash + "\" #noRedraw #mergeDups");
-	if (CExportNel::scriptEvaluate(command.c_str(), NULL, scriptNothing) == false)
+	if (!CExportNel::scriptCall("fn nelExportMergeInterfaceFile f = (mergeMAXFile f #noRedraw #mergeDups)", maxFileName, NULL, scriptNothing))
 	{
 		nlwarning("Unable to merge %s", maxFileName.c_str());
-		CExportNel::scriptEvaluate(("print \"Failed to load mesh interfaces " + maxFileNameWithSlash + "\"").c_str(), NULL, scriptNothing);
+		mprintf(_M("Failed to load mesh interfaces %s\n"), MaxTStrFromUtf8(maxFileName).data());
 		mergeSuccess = false;
 	}
 

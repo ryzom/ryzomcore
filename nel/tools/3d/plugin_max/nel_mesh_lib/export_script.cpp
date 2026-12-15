@@ -31,7 +31,9 @@
 
 // ***************************************************************************
 
-bool CExportNel::scriptEvaluate (const char *script, void *out, TNelScriptValueType type)
+// Evaluates the script. With a node or a text, the script is the definition of a function of one parameter, called with
+// the node or the text as its value
+static bool evaluateScript(const char *script, INode *nodeArg, const std::string *textArg, void *out, TNelScriptValueType type)
 {
 	BOOL result=TRUE;
 	init_thread_locals();
@@ -59,7 +61,20 @@ bool CExportNel::scriptEvaluate (const char *script, void *out, TNelScriptValueT
 #endif
 		);
 		vl.result = vl.code->eval();
-		
+
+		// The function, called with the value; the compiled code is not used any more, its local keeps the value from the
+		// collector
+		if (nodeArg)
+		{
+			vl.code = MAXNode::intern(nodeArg);
+			vl.result = vl.result->apply(&vl.code, 1);
+		}
+		else if (textArg)
+		{
+			vl.code = new String(MaxTStrFromUtf8(*textArg));
+			vl.result = vl.result->apply(&vl.code, 1);
+		}
+
 		vl.source->flush_whitespace();
 		vl.source->close();
 
@@ -92,6 +107,27 @@ bool CExportNel::scriptEvaluate (const char *script, void *out, TNelScriptValueT
 	pop_value_locals();
 #endif
 	return (result!=FALSE);
+}
+
+// ***************************************************************************
+
+bool CExportNel::scriptEvaluate(const char *script, void *out, TNelScriptValueType type)
+{
+	return evaluateScript(script, NULL, NULL, out, type);
+}
+
+// ***************************************************************************
+
+bool CExportNel::scriptCall(const char *function, INode &node, void *out, TNelScriptValueType type)
+{
+	return evaluateScript(function, &node, NULL, out, type);
+}
+
+// ***************************************************************************
+
+bool CExportNel::scriptCall(const char *function, const std::string &text, void *out, TNelScriptValueType type)
+{
+	return evaluateScript(function, NULL, &text, out, type);
 }
 
 // ***************************************************************************

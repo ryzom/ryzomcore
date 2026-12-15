@@ -743,8 +743,16 @@ public:
 
 	// *** Script access
 
+	// clang-format off
 	// Eval a scripted function
 	static bool						scriptEvaluate (const char *script, void *out, TNelScriptValueType type);
+
+	// Call a function of the program's script with one value, the node or the text. function is the text of the
+	// definition of a function of one parameter ("fn nelExport... v = ..."), which holds no outside value: a node name or a
+	// path is given to the function as its value, never written into the text. out and type as for scriptEvaluate
+	static bool						scriptCall (const char *function, INode &node, void *out, TNelScriptValueType type);
+	static bool						scriptCall (const char *function, const std::string &text, void *out, TNelScriptValueType type);
+	// clang-format on
 
 	// *** Appdata access
 
@@ -1063,6 +1071,7 @@ private:
 	// *** Export Animation
 	// *********************
 
+	// clang-format off
 	// Add tracks for the node
 	void							addNodeTracks (NL3D::CAnimation& animation, INode& node, const char* parentName,
 													CAnimationBuildCtx	*animBuildCtx, bool root, CSSSBuild &ssBuilder,
@@ -1084,16 +1093,12 @@ private:
 	void							addTexTracks (NL3D::CAnimation& animation, Texmap& tex, uint stage, const char* parentName);
 
 
-	// Get a biped key parameter using script
-	bool							getBipedKeyInfo (const char* nodeName, const char* paramName, uint key, float& res);
-
-	// Get inplace biped mode
-	bool							getBipedInplaceMode (const char* nodeName, const char* inplaceFunction, 
-															bool &res);
+	// Get inplace biped mode, inplaceFunction the name of the property of the biped controller
+	bool							getBipedInplaceMode (INode &node, const char* inplaceFunction, bool &res);
 
 	// Change inplace biped mode
-	bool							setBipedInplaceMode (const char* nodeName, const char* inplaceFunction, 
-															bool onOff);
+	bool							setBipedInplaceMode (INode &node, const char* inplaceFunction, bool onOff);
+	// clang-format on
 
 	// Current context for addAnimation()
 	class	CAnimationBuildCtx

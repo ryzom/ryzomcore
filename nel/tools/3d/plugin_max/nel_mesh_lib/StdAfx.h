@@ -36,11 +36,15 @@
 #include <shaders.h>
 #include <iparamb2.h>
 #include <maxversion.h>
+// clang-format off
 #if MAX_VERSION_MAJOR >= 14
 #	include <maxscript/maxscript.h>
+#	include <maxscript/maxwrapper/mxsobjects.h>
 #else
 #	include <MaxScrpt/maxscrpt.h>
+#	include <MaxScrpt/maxobj.h>
 #endif
+// clang-format on
 //#include <parser.h>
 
 // Character Studio SDK include
