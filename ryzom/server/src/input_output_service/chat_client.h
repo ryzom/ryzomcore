@@ -132,10 +132,6 @@ public :
 	bool chatTranslationEnabled() const { return _TranslationEnabled; }
 	const std::string &chatTranslationTargetLanguage() const { return _TranslationTargetLanguage; }
 	const std::vector<std::string> &chatTranslationOptOut() const { return _TranslationOptOut; }
-	bool chatTranslationOptOutContains(const std::string &code) const
-	{
-		return std::find(_TranslationOptOut.begin(), _TranslationOptOut.end(), code) != _TranslationOptOut.end();
-	}
 
 	/**
 	 * Add or remove a string filter

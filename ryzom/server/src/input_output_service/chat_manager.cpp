@@ -1831,14 +1831,16 @@ void CChatManager::sendChatTranslation( const TDataSetRow &receiver, const CChat
 
 	// The receiver list is a snapshot from enqueue time and a dataset row can be recycled while the
 	// request is in flight, so the settings are checked again for whoever holds the row now: a
-	// translation is never delivered to a player who did not ask for it (feature off, another target
-	// language since, or the source language on their opt-out list) and never in the wrong language.
+	// translation is never delivered to a player who did not ask for it and never in the wrong
+	// language. The ignore list names source languages, so it is applied to the source of the line:
+	// a line already in the target language (the player's own) or in one of the languages he added
+	// with /translation ignore arrives as it was written, never translated.
 	CChatClient *client = itCl->second;
 	if( !client->chatTranslationEnabled() )
 		return;
 	if( client->chatTranslationTargetLanguage() != translation.TargetLanguage )
 		return;
-	if( !translation.SourceLanguage.empty() && client->chatTranslationOptOutContains( translation.SourceLanguage ) )
+	if( chatTranslationSkipsSource( translation.SourceLanguage, translation.TargetLanguage, client->chatTranslationOptOut() ) )
 		return;
 
 	CMessage msgout( "IMPULS_CH_ID" );
@@ -1864,7 +1866,10 @@ void CChatManager::queueChatTranslation( const TDataSetRow &sender, CChatGroup::
 	if( !EnableChatTranslation.get() || receivers.empty() || !sender.isValid() )
 		return;
 
-	// group the audience snapshot by target language (enabled, supported, not opted out)
+	// group the audience snapshot by target language (enabled, supported). The ignore list is not
+	// consulted here: it names source languages, and the source is only known once the answer is in
+	// (sendChatTranslation). Compared with the target it could only ever hit a player who lists his
+	// own target language, which silently switched the whole feature off for him.
 	std::map<std::string, std::vector<TDataSetRow> > byTarget;
 	for( std::vector<TDataSetRow>::const_iterator it = receivers.begin(); it != receivers.end(); ++it )
 	{
@@ -1876,8 +1881,6 @@ void CChatManager::queueChatTranslation( const TDataSetRow &sender, CChatGroup::
 			continue;
 		const std::string &target = client->chatTranslationTargetLanguage();
 		if( !TRANSLATION::isSupportedLanguageCode(target) )
-			continue;
-		if( client->chatTranslationOptOutContains(target) )
 			continue;
 		byTarget[target].push_back( *it );
 	}

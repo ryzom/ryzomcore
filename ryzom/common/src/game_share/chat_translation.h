@@ -39,6 +39,14 @@ uint64 chatTextHash(const ucstring &text);
 /// surrounding whitespace is ignored.
 bool isSupportedChatTranslationLanguage(const std::string &code);
 
+/// True when a line written in \a source needs no translation for a receiver with \a target as his
+/// target language and \a optOut as his ignore list: the line is already in the target (the player's
+/// own language) or in one of the languages he added with /translation ignore, so it is delivered as
+/// it was written. Both cases are source languages; the target is never compared with the ignore
+/// list, because that list says which languages stay untranslated, not which one to translate into.
+/// Case-insensitive, surrounding whitespace is ignored; an empty source is not a skip.
+bool chatTranslationSkipsSource(const std::string &source, const std::string &target, const std::vector<std::string> &optOut);
+
 /**
  * CChatTranslationMsg
  * The translation of one chat line, sent by IOS to one client (STRING:CHAT_TRANSLATION).

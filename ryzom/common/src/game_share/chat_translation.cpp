@@ -45,7 +45,9 @@ uint64 chatTextHash(const ucstring &text)
 	return chatTextHash(text.toUtf8());
 }
 
-bool isSupportedChatTranslationLanguage(const std::string &code)
+// a language code as it is compared: no surrounding whitespace, lower case
+namespace {
+std::string normaliseChatTranslationCode(const std::string &code)
 {
 	std::string clean;
 	for (std::string::size_type i = 0; i < code.size(); ++i)
@@ -55,7 +57,29 @@ bool isSupportedChatTranslationLanguage(const std::string &code)
 			continue;
 		clean += (char)std::tolower(c);
 	}
+	return clean;
+}
+}
+
+bool isSupportedChatTranslationLanguage(const std::string &code)
+{
+	const std::string clean = normaliseChatTranslationCode(code);
 	return clean == "de" || clean == "en" || clean == "fr" || clean == "es" || clean == "ru" || clean == "ja";
+}
+
+bool chatTranslationSkipsSource(const std::string &source, const std::string &target, const std::vector<std::string> &optOut)
+{
+	const std::string code = normaliseChatTranslationCode(source);
+	if (code.empty())
+		return false;
+	if (code == normaliseChatTranslationCode(target))
+		return true;
+	for (std::vector<std::string>::const_iterator it = optOut.begin(); it != optOut.end(); ++it)
+	{
+		if (normaliseChatTranslationCode(*it) == code)
+			return true;
+	}
+	return false;
 }
 
 //-----------------------------------------------

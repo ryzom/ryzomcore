@@ -613,6 +613,33 @@ TEST(ChatTranslationSettings, TooManyOrTooLongOptOutRefuses)
 	EXPECT_FALSE(validateChatTranslationSettings(msg, "en", out, error));
 }
 
+// Which lines reach a receiver at all. The target language is the player's own, the ignore list adds
+// further source languages; nothing is compared against the target.
+TEST(ChatTranslationSettings, SkipsLinesInTheOwnOrAnIgnoredLanguage)
+{
+	const std::vector<std::string> none;
+
+	// a line already in the target language (the player's own) arrives as it was written
+	EXPECT_TRUE(chatTranslationSkipsSource("de", "de", none));
+	EXPECT_TRUE(chatTranslationSkipsSource("DE", "de", none));
+
+	const std::vector<std::string> optOut = { "en", "fr" };
+	// the languages added with /translation ignore stay untranslated as well
+	EXPECT_TRUE(chatTranslationSkipsSource("en", "de", optOut));
+	EXPECT_TRUE(chatTranslationSkipsSource(" fr\r\n", "de", optOut));
+	// every other source is translated into the target
+	EXPECT_FALSE(chatTranslationSkipsSource("es", "de", optOut));
+	// an unknown source is no skip: the translator's sender-language fallback fills it in
+	EXPECT_FALSE(chatTranslationSkipsSource("", "de", optOut));
+	EXPECT_FALSE(chatTranslationSkipsSource("xx", "de", optOut));
+
+	// the ignore list names source languages, never the target: a player who lists his own target
+	// language still gets every other language translated (the queue used to drop him entirely)
+	const std::vector<std::string> ownTarget = { "de" };
+	EXPECT_FALSE(chatTranslationSkipsSource("en", "de", ownTarget));
+	EXPECT_FALSE(chatTranslationSkipsSource("fr", "de", ownTarget));
+}
+
 //-----------------------------------------------
 //	Masking and the output guard (translator side)
 //-----------------------------------------------
