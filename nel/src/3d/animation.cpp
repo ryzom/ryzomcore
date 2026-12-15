@@ -87,10 +87,10 @@ void CAnimation::addTrack (const std::string& name, ITrack* pChannel)
 
 // ***************************************************************************
 
-// The tracks of an animation as a stream gave them, checked before anything uses them: every object read as a track is a
-// track, none is null or read twice, and every id of the name map names one of them. What is not is a stream error; an
-// object that is no track and a track read again are taken out of the list first, so that the animation deletes each
-// object it holds once.
+// The tracks of an animation as a stream gave them, checked before anything uses them: none is null or read twice, and
+// every id of the name map names one of them (that each is a track, the stream checks as it reads them). What is not is a
+// stream error; a track read again is taken out of the list first, so that the animation deletes each object it holds
+// once.
 static void checkReadTracks(const NLMISC::IStream &f, const std::map<std::string, uint32> &idByName, std::vector<ITrack *> &tracks)
 {
 	std::string error;
@@ -106,20 +106,6 @@ static void checkReadTracks(const NLMISC::IStream &f, const std::map<std::string
 		{
 			if (error.empty())
 				error = NLMISC::toString("animation: track %u is an object read before it", i);
-			tracks[i] = NULL;
-		}
-	}
-	for (uint i = 0; i < tracks.size(); ++i)
-	{
-		if (!tracks[i])
-			continue;
-		// (the object as the stream made it, which the list holds through the class it was read as)
-		NLMISC::IStreamable *object = tracks[i];
-		if (dynamic_cast<ITrack *>(object) != tracks[i])
-		{
-			if (error.empty())
-				error = NLMISC::toString("animation: track %u is an object of the class '%s', no track", i, object->getClassName().c_str());
-			delete object;
 			tracks[i] = NULL;
 		}
 	}

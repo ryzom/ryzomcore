@@ -42,6 +42,7 @@
 #include <nel/3d/ps_color.h>
 #include <nel/3d/ps_dot.h>
 #include <nel/3d/ps_emitter.h>
+#include <nel/3d/ps_face_look_at.h>
 #include <nel/3d/ps_force.h>
 #include <nel/3d/ps_located.h>
 #include <nel/3d/ps_zone.h>
@@ -49,6 +50,8 @@
 #include <nel/3d/scene.h>
 #include <nel/3d/shape.h>
 #include <nel/3d/shape_bank.h>
+#include <nel/3d/texture_file.h>
+#include <nel/3d/texture_grouped.h>
 
 #include <memory>
 #include <string>
@@ -153,6 +156,32 @@ std::string userParamSystemBytes(uint32 userParam)
 	s.serialPtr(system);
 	delete system;
 	return std::string((const char *)s.buffer(), s.length());
+}
+
+/// The bytes of a system of a located whose face particles take an animated texture of one texture twice: the second is
+/// written as a reference to the first, which reference is given as by
+std::string groupedTextureSystemBytes(std::string &reference)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *located = new NL3D::CPSLocated;
+	system->attach(located);
+	NL3D::CPSFaceLookAt *face = new NL3D::CPSFaceLookAt;
+	located->bind(face);
+	NLMISC::CSmartPtr<NL3D::ITexture> textures[2];
+	textures[0] = textures[1] = new NL3D::CTextureFile("r27_grouped.tga");
+	NL3D::CTextureGrouped *grouped = new NL3D::CTextureGrouped;
+	grouped->setTextures(textures, 2, false);
+	static_cast<NL3D::CPSTexturedParticle *>(face)->setTextureGroup(grouped);
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	delete system;
+	const std::string bytes((const char *)s.buffer(), s.length());
+	// (the id of the texture is written before its class name, and alone where it is named again)
+	const size_t name = bytes.find(stringBytes("CTextureFile"));
+	EXPECT_NE(std::string::npos, name);
+	EXPECT_GE(name, sizeof(uint64));
+	reference = bytes.substr(name - sizeof(uint64), sizeof(uint64));
+	return bytes;
 }
 
 /// The system read from bytes as CParticleSystemShape::instanciatePS reads it
@@ -339,6 +368,31 @@ TEST(CUTParticleRead, AnInputOfAUserParameterASystemDoesNotHaveIsAStreamError)
 	EXPECT_EQ(std::string(), readError(bytes)) << "the last user parameter";
 	bytes[differ[0]] = (char)NL3D::MaxPSUserParam;
 	EXPECT_NE(std::string::npos, readError(bytes).find("the user parameter 4, and a system has 4")) << readError(bytes);
+}
+
+// A reference of the stream to an object read before that is not a texture, where an animated texture reads its textures:
+// the system (which the stream reads first), or a located
+TEST(CUTParticleRead, ATextureThatNamesAnObjectOfAnotherClassIsAStreamError)
+{
+	std::string reference;
+	const std::string bytes = groupedTextureSystemBytes(reference);
+	ASSERT_EQ(sizeof(uint64), reference.size());
+	const size_t name = bytes.find(stringBytes("CTextureFile"));
+	const size_t again = bytes.find(reference, name + stringBytes("CTextureFile").size());
+	ASSERT_NE(std::string::npos, again);
+	EXPECT_EQ(std::string(), readError(bytes)) << "the texture named again";
+	const size_t locatedName = bytes.find(stringBytes("CPSLocated"));
+	ASSERT_NE(std::string::npos, locatedName);
+	const std::string others[] = { rawBytes((uint64)1), bytes.substr(locatedName - sizeof(uint64), sizeof(uint64)) };
+	const char *const classes[] = { "CParticleSystem", "CPSLocated" };
+	for (int k = 0; k < 2; ++k)
+	{
+		std::string damaged = bytes;
+		damaged.replace(again, sizeof(uint64), others[k]);
+		const std::string error = readError(damaged);
+		EXPECT_NE(std::string::npos, error.find("which is not the class its reader takes")) << error;
+		EXPECT_NE(std::string::npos, error.find(classes[k])) << error;
+	}
 }
 
 // A bound object of each class, copied and pasted as the particle editors do it: the copy is unbound from a copy of its

@@ -136,7 +136,7 @@ TEST(CUTAnimationRead, TracksThatDoNotMatchTheirNamesAreAStreamError)
 	const SCase cases[] = {
 		{ "a name of a track it does not have", animationBytes({ { "pos", 0 }, { "scale", 7 } }, { pos, scale }), "the track 'scale' is number 7 of 2 tracks" },
 		{ "a track that holds no object", animationBytes({ { "pos", 0 }, { "scale", 1 } }, { pos, nullptr }), "track 1 holds no object" },
-		{ "an object of another class", animationBytes({ { "pos", 0 }, { "scale", 1 } }, { pos, texture }), "track 1 is an object of the class 'CTextureFile', no track" },
+		{ "an object of another class", animationBytes({ { "pos", 0 }, { "scale", 1 } }, { pos, texture }), "an object of the class CTextureFile, which is not the class its reader takes" },
 		{ "one object as two tracks", animationBytes({ { "pos", 0 }, { "scale", 1 } }, { twice, twice }), "track 1 is an object read before it" },
 	};
 	delete twice;

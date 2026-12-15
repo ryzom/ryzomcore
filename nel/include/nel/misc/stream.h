@@ -502,13 +502,18 @@ public:
 						throw EStream();
 
 					// Insert the node.
-					_IdMap.insert( ValueIdMap(node, ptr) );
+					_IdMap.insert(ValueIdMap(node, idObject(ptr, asStreamable(ptr), &typeid(T))));
 
 					// Read the object!
 					serial(*ptr);
 				}
 				else
-					ptr= static_cast<T*>(it->second);
+				{
+					// The object an id names is of the class the reader takes (a damaged id can name another)
+					ptr = idObjectAs<T>(it->second);
+					if (ptr == nullptr)
+						throw EStream(*this, idObjectError(node, it->second));
+				}
 			}
 		}
 		else
@@ -538,7 +543,7 @@ public:
 					serial(node);
 
 					// Insert the pointer in the map with the id
-					_IdMap.insert( ValueIdMap((uint64)ptr, (void*)node) );
+					_IdMap.insert(ValueIdMap((uint64)ptr, idObject((void *)node, nullptr, nullptr)));
 
 					// Close the header
 					xmlPushEnd ();
@@ -549,7 +554,7 @@ public:
 				else
 				{
 					// Write only the object id
-					node = (uint64)(it->second);
+					node = (uint64)(it->second.Object);
 
 					serial(node);
 
@@ -568,12 +573,14 @@ public:
 	 * Serialize Polymorphic Objet Ptr.
 	 * Works with NULL pointers. If the same object is found mutliple time in the stream, ONLY ONE instance is written!
 	 * NB: The ptr is serialised as a uint64 (64 bit compliant).
+	 * Reading, an object of a class that is not a T, made from the class name or named by the id of an object read
+	 * before, is an EStream: the stream is damaged.
 	 * \param ptr a pointer on a IStreamable object.
 	 * \see resetPtrTable()
 	 */
 	template<class T>
 	void			serialPolyPtr(T* &ptr)
-	{ IStreamable *p=ptr; serialIStreamable(p); ptr= static_cast<T*>(p);}
+	{ IStreamable *p=ptr; serialIStreamable(p, &isStreamableOf<T>); ptr= static_cast<T*>(p);}
 
 	/**
 	 * Serialize a Polymorphic Objet Ptr as serialPolyPtr() does, for an object that will be the caller's alone (the root
@@ -586,7 +593,7 @@ public:
 	void serialOwnedPolyPtr(T *&ptr)
 	{
 		IStreamable *p = ptr;
-		serialOwnedIStreamable(p);
+		serialOwnedIStreamable(p, &isStreamableOf<T>);
 		ptr = static_cast<T *>(p);
 	}
 
@@ -996,15 +1003,57 @@ private:
 	static	bool	_ThrowOnOlder;
 	static	bool	_ThrowOnNewer;
 
+	/** An entry of the ptr registry. Writing, the id of an object written (Object). Reading, the object an id names as
+	  * its reader made it (Object), the IStreamable it is (Streamable, NULL for a class that is not one) and the class
+	  * serialPtr() made it of (Type, NULL for serialPolyPtr()): a later reference to it is checked against the class its
+	  * reader takes.
+	  */
+	struct CIdObject
+	{
+		void *Object;
+		IStreamable *Streamable;
+		const std::type_info *Type;
+	};
+	static CIdObject idObject(void *object, IStreamable *streamable, const std::type_info *type)
+	{
+		CIdObject entry;
+		entry.Object = object;
+		entry.Streamable = streamable;
+		entry.Type = type;
+		return entry;
+	}
+
 	// Ptr registry. We store 64 bit Id, to be compatible with future 64+ bits pointers.
 	uint32								_NextSerialPtrId;
-	CHashMap<uint64, void*>		_IdMap;
-	typedef CHashMap<uint64, void*>::iterator	ItIdMap;
-	typedef CHashMap<uint64, void*>::value_type	ValueIdMap;
+	CHashMap<uint64, CIdObject>		_IdMap;
+	typedef CHashMap<uint64, CIdObject>::iterator	ItIdMap;
+	typedef CHashMap<uint64, CIdObject>::value_type	ValueIdMap;
 
-	// Ptr serialization.
-	void			serialIStreamable(IStreamable* &ptr) ;
-	void serialOwnedIStreamable(IStreamable *&ptr);
+	// The IStreamable an object of a class is, asStreamable(object): NULL for a class that is not one
+	static IStreamable *asStreamable(IStreamable *object) { return object; }
+	static IStreamable *asStreamable(void *) { return nullptr; }
+	// The object of the class T an IStreamable is, streamableAs<T>(object, (T *)NULL): NULL when it is not one
+	template <class T>
+	static T *streamableAs(IStreamable *object, IStreamable *) { return dynamic_cast<T *>(object); }
+	template <class T>
+	static T *streamableAs(IStreamable *, void *) { return nullptr; }
+	// Whether an IStreamable is of the class T (serialPolyPtr())
+	template <class T>
+	static bool isStreamableOf(const IStreamable *object) { return dynamic_cast<const T *>(object) != nullptr; }
+	// The object of the class T an entry of the ptr registry is (serialPtr()): NULL when it is not one
+	template <class T>
+	static T *idObjectAs(const CIdObject &entry)
+	{
+		if (entry.Streamable)
+			return streamableAs<T>(entry.Streamable, (T *)nullptr);
+		return entry.Type && *entry.Type == typeid(T) ? static_cast<T *>(entry.Object) : nullptr;
+	}
+	// The error of a reference of the stream to an object read before that is not of the class its reader takes
+	static std::string idObjectError(uint64 node, const CIdObject &entry);
+
+	// Ptr serialization. Reading, isOfClass tells whether the object is of the class the reader takes.
+	void			serialIStreamable(IStreamable* &ptr, bool (*isOfClass)(const IStreamable *)) ;
+	void serialOwnedIStreamable(IStreamable *&ptr, bool (*isOfClass)(const IStreamable *));
 
 	// The depth of serialOwnedPolyPtr() reads in progress: within one, an object whose serial throws is deleted
 	uint32 m_OwnedReadDepth;
