@@ -87,27 +87,38 @@ void CAnimation::addTrack (const std::string& name, ITrack* pChannel)
 
 // ***************************************************************************
 
-// The tracks of an animation as a stream gave them, checked before anything uses them: none is null or read twice, and
-// every id of the name map names one of them (that each is a track, the stream checks as it reads them). What is not is a
-// stream error; a track read again is taken out of the list first, so that the animation deletes each object it holds
-// once.
-static void checkReadTracks(const NLMISC::IStream &f, const std::map<std::string, uint32> &idByName, std::vector<ITrack *> &tracks)
+// The tracks of an animation as IStream::serialContPolyPtr writes them, each read as an object the animation alone holds
+// (IStream::serialHeldPolyPtr): an id that names an object read before is a stream error where it stands. Whatever the
+// read throws, the list then holds each object once, and the animation deletes each once.
+static void readTracks(NLMISC::IStream &f, std::vector<ITrack *> &tracks)
+{
+	f.xmlPushBegin("VECTOR");
+	f.xmlSetAttrib("size");
+	sint32 len = 0;
+	f.serial(len);
+	f.xmlPushEnd();
+	if (len < 0)
+		throw NLMISC::EStream(f, NLMISC::toString("animation: a list of %d tracks", (int)len));
+	NLMISC::contReset(tracks);
+	for (sint32 i = 0; i < len; ++i)
+	{
+		ITrack *track = NULL;
+		f.serialHeldPolyPtr(track);
+		tracks.push_back(track);
+	}
+	f.xmlPop();
+}
+
+// The tracks of an animation as a stream gave them, checked before anything uses them: none is null, and every id of the
+// name map names one of them (that each is a track, and an object no other place holds, the stream checks as it reads
+// them). What is not is a stream error.
+static void checkReadTracks(const NLMISC::IStream &f, const std::map<std::string, uint32> &idByName, const std::vector<ITrack *> &tracks)
 {
 	std::string error;
-	std::set<ITrack *> seen;
-	for (uint i = 0; i < tracks.size(); ++i)
+	for (uint i = 0; i < tracks.size() && error.empty(); ++i)
 	{
 		if (!tracks[i])
-		{
-			if (error.empty())
-				error = NLMISC::toString("animation: track %u holds no object", i);
-		}
-		else if (!seen.insert(tracks[i]).second)
-		{
-			if (error.empty())
-				error = NLMISC::toString("animation: track %u is an object read before it", i);
-			tracks[i] = NULL;
-		}
+			error = NLMISC::toString("animation: track %u holds no object", i);
 	}
 	for (std::map<std::string, uint32>::const_iterator it = idByName.begin(); it != idByName.end() && error.empty(); ++it)
 	{
@@ -139,9 +150,15 @@ void CAnimation::serial (NLMISC::IStream& f)
 	f.serialCont(_IdByName);
 
 	// Serial the vector
-	f.serialContPolyPtr (_TrackVector);
 	if (f.isReading())
+	{
+		readTracks(f, _TrackVector);
 		checkReadTracks(f, _IdByName, _TrackVector);
+	}
+	else
+	{
+		f.serialContPolyPtr(_TrackVector);
+	}
 
 	// Serial the min end time
 	if (version>=1)

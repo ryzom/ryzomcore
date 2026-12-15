@@ -28,6 +28,7 @@
 #include <gtest/gtest.h>
 
 #include <nel/misc/types_nl.h>
+#include <nel/misc/class_registry.h>
 #include <nel/misc/common.h>
 #include <nel/misc/mem_stream.h>
 #include <nel/misc/stream.h>
@@ -39,6 +40,7 @@
 
 #include <cfloat>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -118,8 +120,8 @@ TEST(CUTAnimationRead, AnAnimationReadsBackAsItWasWritten)
 }
 
 // Bytes whose tracks the names do not match: a name with the number of a track the animation does not have, a track that holds no
-// object, an object read as a track that is of another class, one object read twice as two tracks. Each is a stream error that says
-// which, and the animation read so far is deleted as any other (each object it holds once)
+// object, an object read as a track that is of another class, one object named again as a second track. Each is a stream error that
+// says which, and the animation read so far is deleted as any other (each object it holds once)
 TEST(CUTAnimationRead, TracksThatDoNotMatchTheirNamesAreAStreamError)
 {
 	NL3D::registerSerial3d();
@@ -137,7 +139,7 @@ TEST(CUTAnimationRead, TracksThatDoNotMatchTheirNamesAreAStreamError)
 		{ "a name of a track it does not have", animationBytes({ { "pos", 0 }, { "scale", 7 } }, { pos, scale }), "the track 'scale' is number 7 of 2 tracks" },
 		{ "a track that holds no object", animationBytes({ { "pos", 0 }, { "scale", 1 } }, { pos, nullptr }), "track 1 holds no object" },
 		{ "an object of another class", animationBytes({ { "pos", 0 }, { "scale", 1 } }, { pos, texture }), "an object of the class CTextureFile, which is not the class its reader takes" },
-		{ "one object as two tracks", animationBytes({ { "pos", 0 }, { "scale", 1 } }, { twice, twice }), "track 1 is an object read before it" },
+		{ "one object as two tracks", animationBytes({ { "pos", 0 }, { "scale", 1 } }, { twice, twice }), "is held by the reader of its first place" },
 	};
 	delete twice;
 	delete texture;
@@ -151,5 +153,71 @@ TEST(CUTAnimationRead, TracksThatDoNotMatchTheirNamesAreAStreamError)
 		// (an animation read without the error may hold an object twice, or one that is no track: it is left)
 		if (!error.empty())
 			delete read;
+	}
+}
+
+namespace {
+
+/// The bytes of an animation of three tracks written by hand: a track, then the first track named again by its id or a second
+/// track, then an object of a class no program registers
+std::vector<uint8> namedAgainThenUnknownBytes(bool namedAgain)
+{
+	NLMISC::CMemStream f(false);
+	f.serialCheck(NELID("_LEN"));
+	f.serialCheck(NELID("MINA"));
+	f.serialVersion(2);
+	std::string name("damaged");
+	f.serial(name);
+	std::map<std::string, uint32> ids { { "a", 0 }, { "b", 1 }, { "c", 2 } };
+	f.serialCont(ids);
+	sint32 count = 3;
+	f.serial(count);
+	NL3D::CTrackDefaultFloat first;
+	NLMISC::IStreamable *object = &first;
+	f.serialPolyPtr(object);
+	NL3D::CTrackDefaultFloat second;
+	NLMISC::IStreamable *other = &second;
+	f.serialPolyPtr(namedAgain ? object : other);
+	uint64 id = 7;
+	f.serial(id);
+	std::string unknown("CNoSuchTrackClass");
+	f.serial(unknown);
+	return std::vector<uint8>(f.buffer(), f.buffer() + f.length());
+}
+
+} // namespace
+
+// An animation whose track list names its first track again and then holds a track of a class no program has, read as a program
+// reads a file (CAnimationSetUser::addAnimation: the error caught and the animation deleted): the place that names the object again
+// is the stream error, and the animation deletes each object it holds once. The same list without the second name ends at the
+// class, and deletes as well
+TEST(CUTAnimationRead, ATrackNamedAgainBeforeAFailedTrackIsDeletedOnce)
+{
+	NL3D::registerSerial3d();
+	for (const bool namedAgain : { true, false })
+	{
+		const std::vector<uint8> bytes = namedAgainThenUnknownBytes(namedAgain);
+		std::string reason;
+		{
+			std::unique_ptr<NL3D::CAnimation> animation(new NL3D::CAnimation());
+			NLMISC::CMemStream f(true);
+			f.fill(&bytes[0], (uint32)bytes.size());
+			try
+			{
+				f.serial(*animation);
+			}
+			catch (const NLMISC::EStream &e)
+			{
+				reason = e.what();
+			}
+			catch (const NLMISC::ERegistry &e)
+			{
+				reason = e.what();
+			}
+		}
+		if (namedAgain)
+			EXPECT_NE(std::string::npos, reason.find("is held by the reader of its first place")) << reason;
+		else
+			EXPECT_NE(std::string::npos, reason.find("CNoSuchTrackClass")) << reason;
 	}
 }

@@ -894,6 +894,35 @@ TEST_F(CUTMeshUtilsGlb, TheExportWritesADefaultAnimationOnlyWhenItsBytesHoldItAl
 	EXPECT_EQ(std::string("\x01\x02", 2), outputs["shape/tri.swt"]);
 }
 
+// The bytes of a default animation whose track list names its first track again and then holds a track of a class no program has:
+// the read refuses them at the second name, and deletes what it read (each track once), as the export and the load of the editor
+// read them
+TEST_F(CUTMeshUtilsGlb, ADefaultAnimationThatNamesATrackAgainIsRefusedAndDeletedOnce)
+{
+	NLMISC::CMemStream f(false);
+	f.serialCheck(NELID("_LEN"));
+	f.serialCheck(NELID("MINA"));
+	f.serialVersion(2);
+	std::string name("damaged");
+	f.serial(name);
+	std::map<std::string, uint32> ids { { "a", 0 }, { "b", 1 }, { "c", 2 } };
+	f.serialCont(ids);
+	sint32 count = 3;
+	f.serial(count);
+	NL3D::CTrackDefaultFloat first;
+	NLMISC::IStreamable *object = &first;
+	f.serialPolyPtr(object);
+	f.serialPolyPtr(object);
+	uint64 id = 7;
+	f.serial(id);
+	std::string unknown("CNoSuchTrackClass");
+	f.serial(unknown);
+	const std::vector<uint8> bytes(f.buffer(), f.buffer() + f.length());
+	std::string why;
+	EXPECT_FALSE(readNelGltfShapeAnimationBytes(bytes, why));
+	EXPECT_NE(std::string::npos, why.find("is held by the reader of its first place")) << why;
+}
+
 TEST_F(CUTMeshUtilsGlb, TheExactRouteReadsEveryLayoutOfTheBuffers)
 {
 	const std::vector<std::pair<size_t, std::string>> samples = converterSamples();
