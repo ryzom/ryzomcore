@@ -151,11 +151,12 @@ bool findSource(CSceneClass *xrefObj, SSource &out, std::string &error)
 	{
 		sint32 here = 0, there = 0;
 		std::string whyHere, whyThere;
+		// (a file that does not store its time reads what does not depend on it, and refuses the rest: EValueAtTime)
 		const bool hereKnown = xrefObj->fileTime(here, whyHere), thereKnown = lm->Scene->fileTime(there, whyThere);
-		if (!hereKnown || !thereKnown || here != there)
+		if (hereKnown && thereKnown && here != there)
 		{
-			error = names + ", found as '" + out.Path + "', which was saved at " + (thereKnown ? lm->Scene->timeText(there) : "a time it does not store")
-			    + ", while this file was saved at " + (hereKnown ? xrefObj->timeText(here) : "a time it does not store")
+			error = names + ", found as '" + out.Path + "', which was saved at " + lm->Scene->timeText(there) + ", while this file was saved at "
+			    + xrefObj->timeText(here)
 			    + ": the modelling program shows the object at the time of this file, and the tools read the other file at its own. Save both "
 			      "files at the same frame";
 			return false;

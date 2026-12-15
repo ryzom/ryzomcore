@@ -1412,13 +1412,22 @@ bool pacsPrimitive(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache, SPa
 		return false;
 	}
 
-	// (an Absorbtion ratio a controller drives: its value at the time of the file, as the sizes of the placement)
-	primitive.Stop = SPacsPrimitive::StopParameters;
-	if (!prim->values(primitive.Values, err, true)) return false;
+	// (an Absorbtion ratio a controller drives: its value at the time of the file, as the sizes of the placement; a value
+	// the file does not give there names the node)
+	try
+	{
+		primitive.Stop = SPacsPrimitive::StopParameters;
+		if (!prim->values(primitive.Values, err, true)) return false;
 
-	// Where the primitive is and how large, at the time of the file
-	primitive.Stop = SPacsPrimitive::StopPlacement;
-	if (!pacsPlacement(node, cache, primitive.Placement, err)) return false;
+		// Where the primitive is and how large, at the time of the file
+		primitive.Stop = SPacsPrimitive::StopPlacement;
+		if (!pacsPlacement(node, cache, primitive.Placement, err)) return false;
+	}
+	catch (EValueAtTime &e)
+	{
+		e.setNode(ucstring(node.userName()).toUtf8());
+		throw;
+	}
 
 	primitive.Stop = SPacsPrimitive::StopNone;
 	return true;

@@ -142,6 +142,8 @@ sint32 CScene::frameRate() const
 std::string CScene::timeText(sint32 ticks) const
 {
 	const sint32 perFrame = m_FrameRate > 0 && 4800 % m_FrameRate == 0 ? 4800 / m_FrameRate : 0;
+	if (ticks == 0)
+		return "frame 0";
 	if (perFrame && ticks % perFrame == 0)
 		return NLMISC::toString("frame %d", (int)(ticks / perFrame));
 	if (m_FrameRate > 0)

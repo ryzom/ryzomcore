@@ -77,40 +77,60 @@ std::string bitsOf(const float *v, uint n)
 	return s;
 }
 
-// A copy of the file of the probe whose Config stream says it was saved at another time (in ticks): the leaf 0x0070 of
-// the time configuration given another value, every other byte as the program saved it. Its key controllers hold the
-// values of frame 50 over 8000 to 8000, so that at the time the copy says they hold none
-bool copyAtTime(const std::string &target, sint32 ticks, std::string &err)
+// A leaf of four bytes of the time configuration of the Config stream (id, size 10: its header and the four bytes): the
+// value the file stores, and the one the copy gets
+struct SLeafEdit
+{
+	uint16 Id;
+	sint32 Stored;
+	sint32 Copy;
+};
+
+// A copy of a scene file whose Config stream says other values of its time configuration: each leaf given another value,
+// every other byte as the program saved it. A leaf is found once in the stream
+bool copyWithLeaves(const std::string &source, const std::vector<SLeafEdit> &edits, const std::string &target, std::string &err)
 {
 	CMaxDocument doc;
-	if (!doc.load(PIPELINE_MAX_TEST_KEYED_50, err, false)) return false;
+	if (!doc.load(source, err, false)) return false;
 	const std::vector<uint8> *stored = doc.stream("Config");
 	if (!stored)
 	{
 		err = "no Config stream";
 		return false;
 	}
-	// the leaf: id 0x0070, size 10 (its header and four bytes), the value 8000 of frame 50
-	static const uint8 leaf[] = { 0x70, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x40, 0x1f, 0x00, 0x00 };
 	std::vector<uint8> config = *stored;
-	size_t found = std::string::npos, count = 0;
-	for (size_t i = 0; i + sizeof(leaf) <= config.size(); ++i)
+	for (size_t e = 0; e < edits.size(); ++e)
 	{
-		if (memcmp(&config[i], leaf, sizeof(leaf)) == 0)
+		uint8 leaf[10] = { (uint8)(edits[e].Id & 0xff), (uint8)(edits[e].Id >> 8), 0x0a, 0x00, 0x00, 0x00 };
+		memcpy(&leaf[6], &edits[e].Stored, 4);
+		size_t found = std::string::npos, count = 0;
+		for (size_t i = 0; i + sizeof(leaf) <= config.size(); ++i)
 		{
-			found = i;
-			++count;
+			if (memcmp(&config[i], leaf, sizeof(leaf)) == 0)
+			{
+				found = i;
+				++count;
+			}
 		}
+		if (count != 1)
+		{
+			err = NLMISC::toString("the leaf 0x%04x is found %u times in the Config stream", (uint)edits[e].Id, (uint)count);
+			return false;
+		}
+		memcpy(&config[found + 6], &edits[e].Copy, 4);
 	}
-	if (count != 1)
-	{
-		err = NLMISC::toString("the time leaf is found %u times in the Config stream", (uint)count);
-		return false;
-	}
-	memcpy(&config[found + 6], &ticks, 4);
 	CMaxDocument::SSaveOptions options;
 	options.ReplaceStreams.push_back(CMaxDocument::TStream("Config", config));
 	return doc.saveCopy(target, err, options);
+}
+
+// A copy of the file of the probe whose Config stream says it was saved at another time (in ticks): the leaf 0x0070 of
+// the time configuration given another value. Its key controllers hold the values of frame 50 (8000 ticks) over 8000 to
+// 8000, so that at the time the copy says they hold none
+bool copyAtTime(const std::string &target, sint32 ticks, std::string &err)
+{
+	SLeafEdit time = { 0x0070, 8000, ticks };
+	return copyWithLeaves(PIPELINE_MAX_TEST_KEYED_50, std::vector<SLeafEdit>(1, time), target, err);
 }
 
 } /* anonymous namespace */
@@ -211,6 +231,48 @@ TEST(CUTMaxFileTime, AValueTheFileDoesNotGiveAtItsTimeFailsTheExportOfItsNode)
 		for (const char *name : { "k1_prekey", "k2_twokeys", "k3_key100", "k4_editoff", "k5_nokeys" })
 			EXPECT_TRUE(NLMISC::CFile::fileExists(outDir + name + ".shape")) << name << ": " << output;
 	}
+}
+
+// A value of a PACS primitive that the file does not give at its time names the node: the test scene, saved at tick 0, with
+// its stored time moved to frame 25, where the radius of the cylinder pacs_cyl_anim (a Bezier Float controller with keys at
+// frames 0 and 10, whose stored value holds at frame 0 only) holds none. The PACS primitive export fails with that error
+TEST(CUTMaxFileTime, APacsPrimitiveNotReadAtTheTimeOfTheFileNamesItsNode)
+{
+	CScratchDir scratch("max_file_time_pacs");
+	const std::string copy = scratch.dir() + "test_scene_25.max";
+	std::string err;
+	SLeafEdit time = { 0x0070, 0, 4000 };
+	ASSERT_TRUE(copyWithLeaves(PIPELINE_MAX_TEST_SCENE, std::vector<SLeafEdit>(1, time), copy, err)) << err;
+	std::string output;
+	EXPECT_NE(0, NLUTPIPELINE::runProgram(PMB_PACS_EXPORTER, "\"" + copy + "\" \"" + scratch.dir() + "test_scene_25.pacs_prim\"", output));
+	EXPECT_NE(std::string::npos, output.find("ERROR: node 'pacs_cyl_anim': its Bezier Float controller (0x00002007, 0x00000000) has no value at "
+	                                         "frame 25 that the tools read: it has 2 keys, from frame 0 to frame 10"))
+	    << output;
+	EXPECT_FALSE(NLMISC::CFile::fileExists(scratch.dir() + "test_scene_25.pacs_prim"));
+}
+
+// Tick 0 is "frame 0" at any frame rate; another time at a rate whose frames are no whole number of ticks is said in ticks
+// with its frame: a copy of the file of the probe at 7 frames a second (the leaf 0x0010), saved at 4000 ticks
+TEST(CUTMaxFileTime, TheTimeOfAFileIsSaidAtAnyFrameRate)
+{
+	CScratchDir scratch("max_file_time_rate");
+	const std::string copy = scratch.dir() + "keyed_7fps.max";
+	std::string err;
+	std::vector<SLeafEdit> edits;
+	SLeafEdit rate = { 0x0010, 30, 7 }, time = { 0x0070, 8000, 4000 };
+	edits.push_back(rate);
+	edits.push_back(time);
+	ASSERT_TRUE(copyWithLeaves(PIPELINE_MAX_TEST_KEYED_50, edits, copy, err)) << err;
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(copy, lm));
+	sint32 ticks = -1;
+	std::string why;
+	EXPECT_TRUE(lm.Scene->fileTime(ticks, why)) << why;
+	EXPECT_EQ(4000, ticks);
+	EXPECT_EQ(7, lm.Scene->frameRate());
+	EXPECT_EQ("frame 0", lm.Scene->timeText(0));
+	EXPECT_EQ("tick 4000 (frame 5.83)", lm.Scene->timeText(4000));
+	PMAXLOAD::freeLoadedMax(lm);
 }
 
 /* end of file */

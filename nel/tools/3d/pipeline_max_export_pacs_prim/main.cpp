@@ -248,8 +248,8 @@ static int exportMain(int argc, char **argv)
 	return 0;
 }
 // A value of the scene that the file does not give at the time it was saved at fails the run with its error, which names the
-// node, the controller and the time (PIPELINE::MAX::BUILTIN::EValueAtTime), rather than an output made of a value of
-// another time
+// controller and the time, and the node where the reader knows it (PIPELINE::MAX::BUILTIN::EValueAtTime), rather than an
+// output made of a value of another time
 int main(int argc, char **argv)
 {
 	try
