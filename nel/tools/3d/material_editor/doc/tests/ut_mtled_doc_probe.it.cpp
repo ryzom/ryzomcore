@@ -45,6 +45,7 @@
 #include "doc/sidecar.h"
 
 #include "doc_test_util.h"
+#include "../../../../nel_unit_test/ut_max_material_block.h"
 
 using namespace NLMTLDOC;
 using namespace MTLEDTEST;
@@ -365,17 +366,21 @@ TEST_F(CUTMtledDocProbe, AFileTheLibrariesStopOn)
 	EXPECT_FALSE(next->nodeIds().empty());
 }
 
-// The file of the graphics folder whose NeL materials do not match the definition it stores, and which stopped the
-// load before (a value NeL stops on, read from them by position): the child opens it (each such material is built as
-// the default material and marked)
-TEST_F(CUTMtledDocProbe, AFileWithValuesNeLStopsOnOpens)
+// A file whose NeL materials do not match the definition it stores: a copy of ma_hof_armor01.max whose 25 materials do
+// not hold its block 'slot6' (materialsWithoutBlockCopy; a file of the graphics folder of an older time had them so, and
+// the values a reader by position took from them stopped NeL in the load before the definition was checked). The child
+// of the probe opens it, and so does the session: each such material is built as the default material and marked
+TEST_F(CUTMtledDocProbe, AFileWhoseMaterialsDoNotMatchTheirDefinitionOpens)
 {
 	const std::string graphics = graphicsDir();
 	if (graphics.empty())
 		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
 	const std::string root = NLPIPELINE::CAssetPaths::findProjectRoot(graphics);
-	const std::string file = graphics + "stuff/matis/agents/actors/female/ma_hof_armor01.max";
-	ASSERT_TRUE(NLMISC::CFile::fileExists(file));
+	const std::string file = m_Project.scratch().dir() + "ma_hof_armor01.max";
+	uint changed = 0;
+	std::string why;
+	ASSERT_TRUE(NLUTPIPELINE::materialsWithoutBlockCopy(graphics + "stuff/matis/agents/actors/female/ma_hof_armor01.max", file, "slot6", changed, why)) << why;
+	EXPECT_EQ(25u, changed);
 	CSession session;
 	session.setProbing(true);
 	ASSERT_TRUE(session.useProject(QString::fromStdString(root), QString::fromStdString(graphics)));
@@ -385,6 +390,19 @@ TEST_F(CUTMtledDocProbe, AFileWithValuesNeLStopsOnOpens)
 	CDocument *doc = session.open(QString::fromStdString(file), OpenBlocking);
 	ASSERT_TRUE(doc);
 	EXPECT_TRUE(doc->isLoaded()) << doc->lastMessage().toStdString();
+	uint marked = 0;
+	const std::vector<TNodeId> ids = doc->nodeIds();
+	for (size_t i = 0; i < ids.size(); ++i)
+	{
+		const std::vector<SProblem> &problems = doc->node(ids[i])->problems();
+		for (size_t p = 0; p < problems.size(); ++p)
+			if (problems[p].Text.contains("does not match the NeL Material definition stored in the file"))
+			{
+				++marked;
+				break;
+			}
+	}
+	EXPECT_EQ(25u, marked);
 }
 
 #endif
