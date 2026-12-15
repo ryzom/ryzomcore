@@ -202,12 +202,15 @@ static bool colorMapMatrix(const SEvalMesh &mesh, const Matrix3M &objectToLocal,
 		// uv * placement (the modelling program's Point3 * Matrix3)
 		const float u = uv.x * placement.m[0][0] + uv.y * placement.m[1][0] + uv.z * placement.m[2][0] + placement.m[3][0];
 		const float w = uv.x * placement.m[0][1] + uv.y * placement.m[1][1] + uv.z * placement.m[2][1] + placement.m[3][1];
-		c[k].set(u * cropW + cropU, (1.f - w) * cropH + cropV, 1.f);
+		// (the crop, each coordinate one expression of the plugin, in double, rounded once)
+		c[k].set((float)((double)u * cropW + cropU), (float)((1.0 - w) * cropH + cropV), 1.f);
 	}
-	NLMISC::CMatrix ma, mc;
+	// B = C * A.inverted() in the plugin's arithmetic (MAXSCENE::SPluginMatrix: the inverse of A by its cofactors and the
+	// product, each entry rounded once)
+	MAXSCENE::SPluginMatrix ma, mc;
 	ma.setRot(a[0], a[1], a[2]);
 	mc.setRot(c[0], c[1], c[2]);
-	const NLMISC::CMatrix mb = mc * ma.inverted();
+	const MAXSCENE::SPluginMatrix mb = MAXSCENE::pluginMul(mc, MAXSCENE::pluginInverted(ma));
 	matrix[0].set(mb.getI().x, mb.getI().y);
 	matrix[1].set(mb.getJ().x, mb.getJ().y);
 	matrix[2].set(mb.getK().x, mb.getK().y);

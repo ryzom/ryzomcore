@@ -970,6 +970,39 @@ TEST_F(CUTMaxShapeCorpus, TheColorMapOfAWaterTakesEachCornerToItsCoordinates)
 	freeScene(lm);
 }
 
+// The matrix of the color map of a water is C * inverse(A) in the arithmetic of the export plugin (the inverse of A by its
+// cofactors, each entry of the product the sum of its products in double, rounded once, and the crop of each coordinate one
+// expression): the third water of the oasis of a ligo brick, which is not mapped flat, has the matrix of the reference
+// shape to the bit, where NeL's own float arithmetic puts five of its six values 2 to 587 float steps off (its small term
+// 1.45820e-5 at 1.45815e-5)
+TEST_F(CUTMaxShapeCorpus, TheColorMapMatrixOfAWaterIsMadeAsThePluginMakesIt)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + "landscape/ligo/desert/max/zonematerial-converted-154_dz.max", lm));
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	NL3D::CWaterShape *water = nullptr;
+	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+		if (NLMISC::toLowerAscii(shapes.Shapes[i].NodeName) == "fy_oasis_w2")
+			water = dynamic_cast<NL3D::CWaterShape *>((NL3D::IShape *)shapes.Shapes[i].Shape);
+	ASSERT_TRUE(water != nullptr) << "no water shape";
+	ASSERT_TRUE(water->getColorMap() != nullptr);
+	NLMISC::CVector2f mat[3];
+	water->getColorMapMat(mat[0], mat[1], mat[2]);
+	// (the reference shape's six floats, as their bits)
+	const uint32 reference[6] = { 0x3b784814u, 0x3774a549u, 0xb9057a19u, 0xbb7e6388u, 0x3ef946b6u, 0x3ec9db81u };
+	for (uint r = 0; r < 3; ++r)
+	{
+		uint32 u, v;
+		memcpy(&u, &mat[r].x, 4);
+		memcpy(&v, &mat[r].y, 4);
+		EXPECT_EQ(reference[r * 2], u) << "row " << r;
+		EXPECT_EQ(reference[r * 2 + 1], v) << "row " << r;
+	}
+	freeScene(lm);
+}
+
 // The normals a mesh interface gives the corners that weld to it from the faces of the scene are computed as the export
 // plugin's 32-bit build computes them: the matrices of the weld, the polygons of the interface, the distances and the
 // area-weighted sum of the normals of the faces in its arithmetic, the candidate faces in the order its quad grid selects
