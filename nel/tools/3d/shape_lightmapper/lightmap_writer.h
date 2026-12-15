@@ -79,7 +79,7 @@ NL3D::IShape *buildReceiverShape(const NL3D::CLightmapReceiver &receiver,
 std::string receiverShapePath(const NL3D::CLightmapReceiver &receiver, const std::string &outDir,
     const std::string &outDirCoarse);
 
-/** Writes a shape of the stream versions of the export tools (nel_gltf/export_stream_versions.h), through
+/** Writes a shape of the current stream versions, as the serializer of NeL writes it, through
  *	the temporary file tempPath (one shape at a time: the tool's is
  *	shape_lightmapper.<process id>.tmp in the temporary directory).
  */

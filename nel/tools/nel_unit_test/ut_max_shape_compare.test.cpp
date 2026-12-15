@@ -1210,30 +1210,6 @@ void expectFieldsEqual(const std::string &a, const std::string &b)
 	delete sb;
 }
 
-/// Writes the shapes made twice, of two choices of stream versions, and compares each pair of files: their fields are
-/// equal (expectFieldsEqual). The shapes: versionTestShape; bytesDiffer: which of them the two choices write other bytes
-/// of
-void expectTwoVersionsEqual(const char *scratchName, const NLGLTF::SStreamVersions &first, const NLGLTF::SStreamVersions &second, const bool bytesDiffer[4])
-{
-	NLUTPIPELINE::CScratchDir scratch(scratchName);
-	for (int s = 0; s < 4; ++s)
-	{
-		SCOPED_TRACE(s);
-		const std::string a = scratch.dir() + NLMISC::toString("%d_first.shape", s), b = scratch.dir() + NLMISC::toString("%d_second.shape", s);
-		for (int k = 0; k < 2; ++k)
-		{
-			NL3D::IShape *shape = versionTestShape(s);
-			std::vector<uint8> bytes;
-			std::string error;
-			EXPECT_TRUE(NLGLTF::shapeToFileBytes(shape, k ? second : first, bytes, &error)) << error;
-			EXPECT_TRUE(NLGLTF::writeOutputFile(k ? b : a, bytes, &error)) << error;
-			delete shape;
-		}
-		EXPECT_EQ(bytesDiffer[s], fileBytes(a) != fileBytes(b));
-		expectFieldsEqual(a, b);
-	}
-}
-
 /// A quad of two triangles over its four corners, of positions only
 NL3D::CMesh::CMeshBuild quad()
 {
@@ -1356,14 +1332,6 @@ TEST(CUTMaxShapeCompare, TheExportWritesAMeshAsTheCurrentSerializer)
 		EXPECT_TRUE(differingOffsets(current, exported).empty()) << differingOffsets(current, exported).size() << " bytes differ";
 		EXPECT_EQ(10, exported[4 + 8 + 4 + className.size() + 1]) << "the version byte of CMeshBase";
 	}
-}
-
-// The same shapes written with CMeshBase of version 9, as the export plugin of 2004 did, and of version 10 compare as
-// equal
-TEST(CUTMaxShapeCompare, ShapesOfOlderMeshBaseAndOfCurrentMeshBaseAreEqual)
-{
-	const bool bytesDiffer[4] = { true, true, true, true };
-	expectTwoVersionsEqual("shape_compare_mesh_base_versions", NLGLTF::SStreamVersions(true, false, false), NLGLTF::SStreamVersions(false, false, false), bytesDiffer);
 }
 
 // The export writes a water shape as the serializer of NeL writes it, of its current stream version (7, with the realtime

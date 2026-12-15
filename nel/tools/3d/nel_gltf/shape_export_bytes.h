@@ -73,9 +73,8 @@ bool shapeToExportFileBytes(NL3D::IShape *shape, std::vector<uint8> &out, std::s
 
 /// Serialize a shape to the bytes of the stream versions given: the switches of the buffers set for the call (and put
 /// back after), the temp-file COFile route (CMeshMRMGeom::save seeks back and forward to patch per-lod offsets —
-/// CMemStream rejects the forward seek), then for an older version of a class its version byte (CMeshBase v10 -> v9
-/// for the CMesh family and CMeshMultiLod; CWaterShape v7 -> v4 and its last 14 bytes cut) — see the implementation for
-/// the full rationale on each. Returns false with *err set on failure.
+/// CMemStream rejects the forward seek), then for an older version of a class its version byte (CWaterShape v7 -> v4
+/// and its last 14 bytes cut) — see the implementation for the rationale. Returns false with *err set on failure.
 bool shapeToFileBytes(NL3D::IShape *shape, const SStreamVersions &versions, std::vector<uint8> &out, std::string *err);
 
 /// shapeToExportFileBytes + write the bytes to outPath (writeOutputFile).

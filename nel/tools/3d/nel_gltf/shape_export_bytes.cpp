@@ -100,16 +100,6 @@ bool shapeToFileBytes(IShape *shape, const SStreamVersions &versions, std::vecto
 		CFile::deleteFile(tmpPath);
 		std::string className = shape->getClassName();
 		uint32 len = (uint32)out.size();
-		// CMeshBase version byte 10 -> 9: current NL3D writes CMeshBase version 10 ("Ryzom Core
-		// release check", 2024) which adds no fields over the export-era version 9 — same
-		// pure-version-byte class as the zone v4/v5 byte (see pipeline_max_design.md §10h).
-		// Stream layout: "SHAP" + u64 0x1 + u32 nameLen + name + classVersion byte + meshBase
-		// version byte — CMesh/CMeshMRM/CMeshMRMSkinned/CMeshMultiLod write their OWN version byte
-		// first, THEN CMeshBase's, so the "+1" skips the outer class version to reach CMeshBase's.
-		uint32 meshBaseVerOff = 4 + 8 + 4 + (uint32)className.size() + 1;
-		if (versions.OldMeshBase && (className == "CMesh" || className == "CMeshMRM" || className == "CMeshMRMSkinned" || className == "CMeshMultiLod")
-		    && meshBaseVerOff < len && out[meshBaseVerOff] == 10)
-			out[meshBaseVerOff] = 9;
 		// CWaterShape: reference-era exports are stream version 4 (2004 plugin build). Our v7
 		// adds RealtimeReflection (1 byte) + fresnel bias/scale/power (12 bytes) +
 		// EnvMapCalcReflectivity (1 byte) at the END of the serial, in that order. To emit a v4

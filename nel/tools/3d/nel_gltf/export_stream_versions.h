@@ -36,22 +36,19 @@ namespace NLGLTF {
 /** The stream versions a file is written with, where the serializers of NeL write a later one than an export of
  *	another time holds. Each older version holds the same fields as the later one, or fewer, and every reader of NeL
  *	and of these tools reads both. (The buffers of the export plugin of 2004, a vertex buffer header of version 3 and
- *	an index buffer of version 2, the engine no longer writes: it writes their current versions, which the reference
- *	export holds, and reads both.)
+ *	an index buffer of version 2, the engine no longer writes, nor do the tools write the CMeshBase of version 9 it
+ *	wrote: they write the current versions, which the reference export holds.)
  */
 struct SStreamVersions
 {
-	/// CMeshBase of version 9 in place of 10 (the version byte only: version 10 adds no field)
-	bool OldMeshBase;
 	/// CWaterShape of version 4 in place of 7 (its last four fields, 14 bytes, not written: the realtime reflection,
 	/// the fresnel bias, scale and power, and the reflectivity of the environment map)
 	bool OldWaterShape;
 	/// CZone of version 4 in place of 5 (the version byte only: version 5 adds no field)
 	bool OldZone;
 
-	SStreamVersions(bool oldMeshBase, bool oldWaterShape, bool oldZone)
-	    : OldMeshBase(oldMeshBase)
-	    , OldWaterShape(oldWaterShape)
+	SStreamVersions(bool oldWaterShape, bool oldZone)
+	    : OldWaterShape(oldWaterShape)
 	    , OldZone(oldZone)
 	{
 	}
@@ -60,7 +57,7 @@ struct SStreamVersions
 /// The versions of the classes of the export plugin of 2004, which wrote the older reference export: every one older
 inline SStreamVersions olderPluginStreamVersions()
 {
-	return SStreamVersions(true, true, true);
+	return SStreamVersions(true, true);
 }
 
 /// The versions the export tools write: those the export plugin built on the NeL of this tree writes, which the
@@ -69,7 +66,7 @@ inline SStreamVersions olderPluginStreamVersions()
 /// version 7 and its 1321 zones of version 5; each shape and vegetable read and written again gives its bytes back.
 inline SStreamVersions exportStreamVersions()
 {
-	return SStreamVersions(false, false, false);
+	return SStreamVersions(false, false);
 }
 
 } /* namespace NLGLTF */

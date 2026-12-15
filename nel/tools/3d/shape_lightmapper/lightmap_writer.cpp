@@ -26,7 +26,6 @@
  */
 
 #include "lightmap_writer.h"
-#include "../nel_gltf/export_stream_versions.h"
 
 #include <nel/misc/file.h>
 #include <nel/misc/path.h>
@@ -383,10 +382,9 @@ std::string receiverShapePath(const CLightmapReceiver &recv, const std::string &
 }
 
 // ---------------------------------------------------------------------------------------------
-// Shape stream writer of the stream versions of the export tools (nel_gltf/export_stream_versions.h) — the same
-// discipline as nel_gltf's shapeToFileBytes (see the comments there): serialize through a real temp file
-// (CMeshMRMGeom::save seeks past the CMemStream write position), then, when the tools write the older CMeshBase,
-// patch its version byte 10 -> 9 (the buffers follow the switches the tool's main set).
+// Shape stream writer of the current stream versions, as the serializer of NeL writes them — the same discipline as
+// nel_gltf's shapeToExportFileBytes (see the comments there): serialize through a real temp file (CMeshMRMGeom::save
+// seeks past the CMemStream write position).
 bool writeShapeCompat(IShape *shape, const std::string &outPath, const std::string &tmpPath)
 {
 	{
@@ -416,13 +414,6 @@ bool writeShapeCompat(IShape *shape, const std::string &outPath, const std::stri
 	CFile::deleteFile(tmpPath);
 	uint8 *buf = memBuf.empty() ? nullptr : &memBuf[0];
 	uint32 len = (uint32)memBuf.size();
-	{
-		std::string className = shape->getClassName();
-		uint32 meshBaseVerOff = 4 + 8 + 4 + (uint32)className.size() + 1;
-		if (NLGLTF::exportStreamVersions().OldMeshBase && (className == "CMesh" || className == "CMeshMRM" || className == "CMeshMRMSkinned" || className == "CMeshMultiLod")
-		    && meshBaseVerOff < len && buf[meshBaseVerOff] == 10)
-			buf[meshBaseVerOff] = 9;
-	}
 	COFile file;
 	if (!file.open(outPath))
 	{
