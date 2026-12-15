@@ -51,24 +51,34 @@
 #include <nel/misc/base64.h>
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
+#include <nel/misc/i_xml.h>
 #include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
 #include <nel/3d/animated_material.h>
 #include <nel/3d/animated_morph.h>
 #include <nel/3d/animated_value.h>
 #include <nel/3d/animation.h>
+#include <nel/3d/lod_character_shape.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_mrm.h>
 #include <nel/3d/mesh_mrm_skinned.h>
 #include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/mrm_parameters.h>
 #include <nel/3d/register_3d.h>
+#include <nel/3d/scene_group.h>
 #include <nel/3d/seg_remanence_shape.h>
 #include <nel/3d/shape.h>
+#include <nel/3d/skeleton_shape.h>
+#include <nel/3d/skeleton_weight.h>
 #include <nel/3d/track.h>
 #include <nel/3d/transformable.h>
+#include <nel/3d/vegetable_shape.h>
 #include <nel/3d/vertex_buffer.h>
 #include <nel/3d/index_buffer.h>
+#include <nel/3d/zone.h>
+#include <nel/ligo/zone_bank.h>
+#include <nel/pacs/collision_mesh_build.h>
+#include <nel/pacs/primitive_block.h>
 
 #include "../nel_gltf/json_value.h"
 #include "../nel_gltf/gltf_json_patch.h"
@@ -2086,6 +2096,21 @@ bool usableOutputName(const std::string &source, const std::string &fileName, co
 	return false;
 }
 
+// An output of another process the glTF holds as the bytes of its file (extension: of that file) is written only when they
+// read as the class of the file does (readNelGltfOutputBytes). Else an error of that entry, with the file, the entry, its
+// place in the file and why, and no file of it (as the lines of a shape and of a default animation of a node read)
+bool outputBytesRead(const std::string &source, const char *what, const std::string &name, const std::string &place, const std::string &extension,
+    const std::vector<uint8> &bytes, int &ret)
+{
+	std::string why;
+	if (readNelGltfOutputBytes(extension, bytes, why))
+		return true;
+	fprintf(stderr, "ERROR: %s: %s '%s': the bytes of its file (%s) do not read (%s): it is not written. Write the file again with the converter\n",
+	    source.c_str(), what, printableName(name).c_str(), place.c_str(), printableName(why).c_str());
+	ret = EXIT_FAILURE;
+	return false;
+}
+
 // The members of a file the export reads more than once, checked once: the arrays of the file, the asset and its layout, the
 // outputs the file holds, the nodes (false with the problem in checks; the members of a file of a layout above the one this
 // build reads are not checked)
@@ -3059,6 +3084,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 	// Instance groups: the asset-level nel_igs blob list carries each CInstanceGroup's exact
 	// serial stream (dual representation — the per-node nel_ig_name tags are the editable
 	// view; rebuilding an edited ig from them is future work, the blob is authoritative).
+	// Each of the outputs below is written as the file holds it, once its bytes read as their class does.
 	{
 		const CJsonValue *igs = assetExtras && !(staleOutputs & NLSCENEPROPS::KeptInstanceGroups) ? assetExtras->get("nel_igs") : NULL;
 		std::string igDir = settings.IGDirectoryPath.empty() ? outDir
@@ -3071,6 +3097,8 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			if (!entryBytes(*e, jsonPlace("asset.extras.nel_igs", i), bytes, checks))
 				break;
 			if (!usableOutputName(settings.SourceFilePath, name + ".ig", "instance group", name, ret))
+				continue;
+			if (!outputBytesRead(settings.SourceFilePath, "instance group", name, jsonPlace("asset.extras.nel_igs", i), ".ig", bytes, ret))
 				continue;
 			outputs.add(igDir + name + ".ig", bytes, stats.Igs, igDir + name + ".ig", ret);
 		}
@@ -3085,7 +3113,8 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 		if (anim && checks.ok() && entryBytes(*anim, "asset.extras.nel_anim", bytes, checks))
 		{
 			std::string name = anim->getString("name", "");
-			if (usableOutputName(settings.SourceFilePath, name + ".anim", "animation", name, ret))
+			if (usableOutputName(settings.SourceFilePath, name + ".anim", "animation", name, ret)
+			    && outputBytesRead(settings.SourceFilePath, "animation", name, "asset.extras.nel_anim", ".anim", bytes, ret))
 			{
 				std::string animDir = settings.AnimDirectoryPath.empty() ? outDir
 					: CPath::standardizePath(settings.AnimDirectoryPath, true);
@@ -3168,8 +3197,15 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 	// Per-node process blob lists (full parity): nel_vegets -> <name>.veget, nel_clods ->
 	// <name>.clod — exact bytes verbatim.
 	{
-		static const struct { const char *Key; const char *Ext; } kLists[] = {
-			{ "nel_vegets", ".veget" }, { "nel_clods", ".clod" }, { "nel_cmbs", ".cmb" },
+		static const struct
+		{
+			const char *Key;
+			const char *Ext;
+			const char *What;
+		} kLists[] = {
+			{ "nel_vegets", ".veget", "vegetable" },
+			{ "nel_clods", ".clod", "character LOD" },
+			{ "nel_cmbs", ".cmb", "collision mesh" },
 		};
 		static const uint32 kListKinds[3] = { NLSCENEPROPS::KeptVegetables, NLSCENEPROPS::KeptCharacterLods, NLSCENEPROPS::KeptCollision };
 		for (uint li = 0; assetExtras && checks.ok() && li < 3; ++li)
@@ -3186,6 +3222,9 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 					break;
 				if (!usableOutputName(settings.SourceFilePath, name + kLists[li].Ext, kLists[li].Key, name, ret))
 					continue;
+				if (!outputBytesRead(settings.SourceFilePath, kLists[li].What, name, jsonPlace(jsonPlace("asset.extras", kLists[li].Key), vi), kLists[li].Ext,
+				        bytes, ret))
+					continue;
 				outputs.add(outDir + name + kLists[li].Ext, bytes, stats.Others, outDir + name + kLists[li].Ext, ret);
 			}
 		}
@@ -3193,11 +3232,19 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 
 	// Single-output process blobs (full parity): nel_swt -> <name>.swt, nel_pacs_prim ->
 	// <name>.pacs_prim, nel_skel -> <name>.skel, nel_lmscene -> <name>.lmscene — the shared
-	// whole-file flows' exact bytes, re-emitted verbatim.
+	// whole-file flows' exact bytes, re-emitted verbatim. The lightmap scene is a file of the tools (the lightmapper reads
+	// it), which no reader of the engine reads: it is written as the file holds it.
 	{
-		static const struct { const char *Key; const char *Ext; } kSingles[] = {
-			{ "nel_swt", ".swt" }, { "nel_pacs_prim", ".pacs_prim" }, { "nel_skel", ".skel" },
-			{ "nel_lmscene", ".lmscene" },
+		static const struct
+		{
+			const char *Key;
+			const char *Ext;
+			const char *What;
+		} kSingles[] = {
+			{ "nel_swt", ".swt", "skeleton weight template" },
+			{ "nel_pacs_prim", ".pacs_prim", "PACS primitives" },
+			{ "nel_skel", ".skel", "skeleton" },
+			{ "nel_lmscene", ".lmscene", NULL },
 		};
 		static const uint32 kSingleKinds[4] = { NLSCENEPROPS::KeptSkeletonWeights, NLSCENEPROPS::KeptPacsPrimitives, NLSCENEPROPS::KeptSkeleton,
 			NLSCENEPROPS::KeptLightmapScene };
@@ -3213,6 +3260,9 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			if (!entryBytes(*entry, jsonPlace("asset.extras", kSingles[si].Key), bytes, checks))
 				break;
 			if (!usableOutputName(settings.SourceFilePath, name + kSingles[si].Ext, kSingles[si].Key, name, ret))
+				continue;
+			if (kSingles[si].What
+			    && !outputBytesRead(settings.SourceFilePath, kSingles[si].What, name, jsonPlace("asset.extras", kSingles[si].Key), kSingles[si].Ext, bytes, ret))
 				continue;
 			outputs.add(outDir + name + kSingles[si].Ext, bytes, stats.Others, outDir + name + kSingles[si].Ext, ret);
 		}
@@ -3246,6 +3296,8 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				continue;
 			}
 			if (!usableOutputName(settings.SourceFilePath, file, "zone", name, ret))
+				continue;
+			if (!outputBytesRead(settings.SourceFilePath, "zone", name, jsonPlace("asset.extras.nel_zones", i), "." + ext, bytes, ret))
 				continue;
 			outputs.add(zoneDir + name, bytes, stats.Zones, zoneDir + name, ret);
 		}
@@ -3515,6 +3567,95 @@ bool checkNelGltfShapeAnimationChannels(CAnimation &animation, std::string &why)
 		}
 	}
 	return true;
+}
+
+namespace {
+
+// The bytes of an output read by the serial of its class from a stream of them alone: the object and nothing after it
+template <class T>
+void readOutputObject(const std::vector<uint8> &bytes, const char *what, std::string &why)
+{
+	NLMISC::CMemStream stream(true);
+	stream.fill(bytes.empty() ? NULL : &bytes[0], (uint32)bytes.size());
+	T object;
+	object.serial(stream);
+	if ((uint32)stream.getPos() != (uint32)bytes.size())
+		why = NLMISC::toString("%u bytes follow the %s", (uint)(bytes.size() - (uint32)stream.getPos()), what);
+}
+
+// The same of an output its class writes as XML (CIXml, as the engine reads such a file: a text that does not parse is
+// a stream error)
+template <class T>
+void readXmlOutputObject(const std::vector<uint8> &bytes, std::string &why)
+{
+	NLMISC::CMemStream stream(true);
+	stream.fill(bytes.empty() ? NULL : &bytes[0], (uint32)bytes.size());
+	NLMISC::CIXml xml;
+	if (!xml.init(stream))
+	{
+		why = "its XML is not read";
+		return;
+	}
+	T object;
+	object.serial(xml);
+}
+
+} /* anonymous namespace */
+
+bool readNelGltfOutputBytes(const std::string &extension, const std::vector<uint8> &bytes, std::string &why)
+{
+	why.clear();
+	const std::string ext = toLowerAscii(extension);
+	try
+	{
+		// the classes of what the outputs hold
+		registerSerial3d();
+		if (ext == ".ig")
+			readOutputObject<CInstanceGroup>(bytes, "instance group", why);
+		else if (ext == ".anim")
+		{
+			CAnimation *animation = readNelGltfShapeAnimationBytes(bytes, why);
+			delete animation;
+		}
+		else if (ext == ".veget")
+			readOutputObject<CVegetableShape>(bytes, "vegetable", why);
+		else if (ext == ".clod")
+			readOutputObject<CLodCharacterShapeBuild>(bytes, "character LOD", why);
+		else if (ext == ".cmb")
+			readOutputObject<NLPACS::CCollisionMeshBuild>(bytes, "collision mesh", why);
+		else if (ext == ".swt")
+			readOutputObject<CSkeletonWeight>(bytes, "skeleton weight template", why);
+		else if (ext == ".zone")
+			readOutputObject<CZone>(bytes, "zone", why);
+		else if (ext == ".skel")
+		{
+			NLMISC::CSmartPtr<IShape> shape;
+			if (readNelGltfShapeBytes(bytes, shape, why) && !dynamic_cast<CSkeletonShape *>(shape.getPtr()))
+				why = "it holds a shape that is no skeleton";
+		}
+		else if (ext == ".pacs_prim")
+			readXmlOutputObject<NLPACS::CPrimitiveBlock>(bytes, why);
+		else if (ext == ".ligozone")
+			readXmlOutputObject<NLLIGO::CZoneBankElement>(bytes, why);
+		else
+			why = "no reader of the engine reads a " + ext + " file";
+	}
+	catch (const std::bad_alloc &)
+	{
+		why = "it asks for more memory than there is";
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		// (a stream error, among them XML that does not parse, whose message is followed by lines that show the place in the
+		// text: its first line is kept; a class not registered)
+		why = e.what();
+		why = why.substr(0, why.find('\n'));
+		while (!why.empty() && (why[why.size() - 1] == '\r' || why[why.size() - 1] == ' '))
+			why.resize(why.size() - 1);
+		if (why.empty())
+			why = "a stream error";
+	}
+	return why.empty();
 }
 
 bool buildNelGltfShapes(const SNelGltfBuild &build, std::vector<SNelGltfShape> &shapes, std::vector<std::string> &lines, std::string &error)

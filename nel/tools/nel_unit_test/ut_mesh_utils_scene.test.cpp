@@ -42,8 +42,10 @@
 #include <nel/3d/mesh_mrm.h>
 #include <nel/3d/register_3d.h>
 #include <nel/3d/scene.h>
+#include <nel/3d/scene_group.h>
 #include <nel/3d/shape.h>
 #include <nel/3d/skeleton_shape.h>
+#include <nel/3d/zone.h>
 #include <nel/pipeline/project_config.h>
 
 #include <algorithm>
@@ -64,6 +66,7 @@
 #include "../3d/mesh_utils/scene_context.h"
 #include "../3d/nel_gltf/gltf_material.h"
 #include "../3d/nel_gltf/gltf_node_props.h"
+#include "../3d/nel_gltf/hex_blob.h"
 #include "../3d/nel_gltf/json_value.h"
 #include "../3d/nel_gltf/nel_sidecar_name.h"
 #include "ut_pipeline_scratch.h"
@@ -1537,13 +1540,27 @@ TEST(CUTMeshUtilsGltfOfTheConverter, TheOutputsAChangeReachesAndTheShapesOfTheLe
 
 TEST_F(CUTMeshUtilsScene, TheExactRouteRefusesNamesThatCannotNameAFile)
 {
-	// A file of the converter whose names would put files into other folders, beside names that are fine
+	// A file of the converter whose names would put files into other folders, beside names that are fine (whose bytes are an
+	// instance group and a zone, as the export writes only bytes that read as their class)
 	const std::string blob = "\"data\":\"4e454c00\"";
+	std::string igBlob, zoneBlob;
+	{
+		NL3D::CInstanceGroup ig;
+		ig.build(NLMISC::CVector::Null, NL3D::CInstanceGroup::TInstanceArray(), std::vector<NL3D::CCluster>(), std::vector<NL3D::CPortal>());
+		NLMISC::CMemStream stream(false);
+		ig.serial(stream);
+		igBlob = "\"data\":\"" + NLGLTF::bytesToHex(std::vector<uint8>(stream.buffer(), stream.buffer() + stream.length())) + "\"";
+		NL3D::CZone zone;
+		zone.build(1, std::vector<NL3D::CPatchInfo>(), std::vector<NL3D::CBorderVertex>());
+		NLMISC::CMemStream zoneStream(false);
+		zone.serial(zoneStream);
+		zoneBlob = "\"data\":\"" + NLGLTF::bytesToHex(std::vector<uint8>(zoneStream.buffer(), zoneStream.buffer() + zoneStream.length())) + "\"";
+	}
 	const std::string json = "{\"asset\":{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"a.max\",\"nel_igs\":[{\"name\":\"..\\\\..\\\\escape_ig\","
-	    + blob + "},{\"name\":\"Tour d'\xC3\xA9t\xC3\xA9.v2\"," + blob + "}],\"nel_anim\":{\"name\":\"nul\"," + blob
+	    + blob + "},{\"name\":\"Tour d'\xC3\xA9t\xC3\xA9.v2\"," + igBlob + "}],\"nel_anim\":{\"name\":\"nul\"," + blob
 	    + "},\"nel_vegets\":[{\"name\":\"a/escape_veget\"," + blob + "}],\"nel_swt\":{\"name\":\"c:escape\"," + blob
 	    + "},\"nel_zones\":[{\"name\":\"zones/../../escape.zone\"," + blob + "},{\"name\":\"other/escape.zone\"," + blob
-	    + "},{\"name\":\"zones/fine.zone\"," + blob + "}]}},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+	    + "},{\"name\":\"zones/fine.zone\"," + zoneBlob + "}]}},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
 	    + "\"nodes\":[{\"name\":\"Box\",\"extras\":{\"nel_shape\":true,\"nel_shape_name\":\"../../escape_shape\"}}]}";
 	m_Scratch.write("conv/a.gltf", json);
 	CMeshUtilsSettings settings;
@@ -1957,6 +1974,22 @@ std::string converterBin(const SConverterBin &b = SConverterBin())
 const char *const s_TrianglePrimitive = "{\"attributes\":{\"POSITION\":1,\"NORMAL\":2},\"indices\":3,\"material\":0,"
                                         "\"extras\":{\"nel_material_id\":0,\"nel_vertex_ids\":4,\"nel_faces\":5,\"nel_smgroups\":6}}";
 
+/// The bytes of the instance group of the minimal glTF of the converter in hexadecimal: an empty one, as NeL writes the file
+/// (the export writes only bytes that read as their class)
+const std::string &boxIgHex()
+{
+	static std::string s_Hex;
+	if (s_Hex.empty())
+	{
+		NL3D::CInstanceGroup ig;
+		ig.build(NLMISC::CVector::Null, NL3D::CInstanceGroup::TInstanceArray(), std::vector<NL3D::CCluster>(), std::vector<NL3D::CPortal>());
+		NLMISC::CMemStream stream(false);
+		ig.serial(stream);
+		s_Hex = NLGLTF::bytesToHex(std::vector<uint8>(stream.buffer(), stream.buffer() + stream.length()));
+	}
+	return s_Hex;
+}
+
 /// A minimal glTF of the converter (its buffer converterBin, box.bin): the triangle node Box, a flare, a remanence, and
 /// a node Lod1 of the same mesh that gives no shape of its own; an instance group in the asset
 std::string converterGltf()
@@ -1996,10 +2029,11 @@ std::string converterGltf()
 	const std::string flare = "\"nel_flare_sizes\":[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0],\"nel_flare_rel_pos\":[0.0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9],"
 	                          "\"nel_flare_textures\":[\"flare.tga\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"]";
 	const std::string remanence = "\"nel_rem_num_slices\":2,\"nel_rem_corners\":[0.0,0.0,0.0,0.0,0.0,1.0],\"nel_rem_material\":" + material;
-	return "{\"asset\":{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"box.max\",\"nel_layout\":5,\"nel_igs\":[{\"name\":\"box_ig\",\"data\":\"4e454c00\"}]}},"
-	       "\"scene\":0,\"scenes\":[{\"nodes\":[0,1,2,3]}],\"nodes\":["
-	       "{\"name\":\"Box\",\"mesh\":0,\"extras\":{\"nel_class\":\"mesh\",\"nel_shape_name\":\"box\",\"nel_cast_shadows\":true}},"
-	       "{\"name\":\"Flare\",\"extras\":{\"nel_class\":\"flare\",\"nel_shape_name\":\"flare\",\"nel_shape_class\":\"flare\","
+	return "{\"asset\":{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"box.max\",\"nel_layout\":5,\"nel_igs\":[{\"name\":\"box_ig\",\"data\":\"" + boxIgHex()
+	    + "\"}]}},"
+	      "\"scene\":0,\"scenes\":[{\"nodes\":[0,1,2,3]}],\"nodes\":["
+	      "{\"name\":\"Box\",\"mesh\":0,\"extras\":{\"nel_class\":\"mesh\",\"nel_shape_name\":\"box\",\"nel_cast_shadows\":true}},"
+	      "{\"name\":\"Flare\",\"extras\":{\"nel_class\":\"flare\",\"nel_shape_name\":\"flare\",\"nel_shape_class\":\"flare\","
 	    + flare
 	    + "}},"
 	      "{\"name\":\"Trail\",\"extras\":{\"nel_class\":\"helper\",\"nel_shape_name\":\"trail\",\"nel_shape_class\":\"remanence\","
@@ -2180,7 +2214,10 @@ const std::pair<std::string, std::string> s_Skinned(
 
 /// The file without its instance group (a property of an MRM changed since the conversion makes the instance groups the
 /// file holds stale, an error of their own)
-const std::pair<std::string, std::string> s_NoKeptOutput("\"nel_layout\":5,\"nel_igs\":[{\"name\":\"box_ig\",\"data\":\"4e454c00\"}]", "\"nel_layout\":5");
+std::pair<std::string, std::string> noKeptOutput()
+{
+	return std::make_pair("\"nel_layout\":5,\"nel_igs\":[{\"name\":\"box_ig\",\"data\":\"" + boxIgHex() + "\"}]", std::string("\"nel_layout\":5"));
+}
 
 } // namespace
 
@@ -2216,7 +2253,7 @@ TEST_F(CUTMeshUtilsReaderChecks, AMemberTheConverterAlwaysWritesIsThere)
 	          "the node 'Box': materials[0].extras: nel_tex0_cube_class is not there, and a glTF of the converter has it" },
 	        { { { "\"extras\":{\"nel_material_id\":0,", "\"extras\":{" } }, {},
 	            "the node 'Box': meshes[0].primitives[0].extras.nel_material_id is not there, and a glTF of the converter has it" },
-	        { { { "{\"name\":\"box_ig\",\"data\":\"4e454c00\"}", "{\"name\":\"box_ig\"}" } }, {},
+	        { { { "{\"name\":\"box_ig\",\"data\":\"" + boxIgHex() + "\"}", "{\"name\":\"box_ig\"}" } }, {},
 	            "asset.extras.nel_igs[0].data is not there, and a glTF of the converter has it" } });
 }
 
@@ -2225,7 +2262,7 @@ TEST_F(CUTMeshUtilsReaderChecks, AnArrayOrObjectOfAnotherTypeIsRefused)
 	expectRefused("type",
 	    { { { { "\"nel_uv_stages\":[]", "\"nel_uv_stages\":{\"a\":1}" } }, {},
 	          "the node 'Box': meshes[0].extras.nel_uv_stages is an object, and it is an array in a glTF of the converter" },
-	        { { { "\"nel_igs\":[{\"name\":\"box_ig\",\"data\":\"4e454c00\"}]", "\"nel_igs\":{\"a\":{\"name\":\"box_ig\",\"data\":\"4e454c00\"}}" } }, {},
+	        { { { "\"nel_igs\":[{\"name\":\"box_ig\",\"data\":\"" + boxIgHex() + "\"}]", "\"nel_igs\":{\"a\":{\"name\":\"box_ig\",\"data\":\"" + boxIgHex() + "\"}}" } }, {},
 	            "asset.extras.nel_igs is an object, and it is an array in a glTF of the converter" },
 	        { { { "\"nel_flare_sizes\":[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0]",
 	              "\"nel_flare_sizes\":{\"a\":1,\"b\":1,\"c\":1,\"d\":1,\"e\":1,\"f\":1,\"g\":1,\"h\":1,\"i\":1,\"j\":1}" } },
@@ -2336,7 +2373,7 @@ TEST_F(CUTMeshUtilsReaderChecks, BytesThatAreNotWhatTheyNameAreRefused)
 	expectRefused("bytes",
 	    { { { { "\"name\":\"Mat\",\"extras\":{", "\"name\":\"Mat\",\"extras\":{\"nel_tex0_usermat_blob\":\"00\"," } }, {},
 	          "the node 'Box': materials[0].extras: nel_tex0_usermat_blob holds 1 bytes, which are not one matrix as NeL writes it" },
-	        { { { "\"data\":\"4e454c00\"", "\"data\":\"4e454c0\"" } }, {},
+	        { { { "\"data\":\"" + boxIgHex() + "\"", "\"data\":\"4e454c0\"" } }, {},
 	            "asset.extras.nel_igs[0].data is '4e454c0', and it is the bytes of the file in hexadecimal digits, two a byte" } });
 }
 
@@ -2559,7 +2596,7 @@ TEST_F(CUTMeshUtilsReaderChecks, TheNumbersOfAnMrmThatNoBuildTakesAreAnErrorOfTh
 		    "the steps count (11) and the divisor (0) of its MRM are 1 or more (read from nodes[0].extras.nel_mrm_nlods, nodes[0].extras.nel_mrm_divisor)", 3 },
 		{ { { "\"nel_cast_shadows\":true",
 		        "\"nel_cast_shadows\":true,\"nel_lod_mrm\":true,\"nel_props\":{\"mrm.divisor\":0},\"nel_props_converted\":{\"mrm.divisor\":20}" },
-		      s_NoKeptOutput },
+		      noKeptOutput() },
 		    "the steps count (11) and the divisor (0) of its MRM are 1 or more (read from nodes[0].extras.nel_mrm_nlods, nodes[0].extras.nel_props.mrm.divisor)",
 		    2 },
 		{ { { "\"nel_cast_shadows\":true", lodList }, { "\"nel_class\":\"mesh\"}}]", "\"nel_class\":\"mesh\",\"nel_lod_mrm\":true,\"nel_mrm_divisor\":0}}]" } },
@@ -2587,7 +2624,7 @@ TEST_F(CUTMeshUtilsReaderChecks, WhatTheDirectRouteExportsIsNotRefused)
 	const std::vector<std::vector<std::pair<std::string, std::string>>> changes = {
 		{ { "\"nel_cast_shadows\":true", "\"nel_cast_shadows\":true,\"nel_mrm_nlods\":2000" } },
 		{ { "\"nel_cast_shadows\":true", "\"nel_cast_shadows\":true,\"nel_props\":{\"mrm.steps\":2000},\"nel_props_converted\":{\"mrm.steps\":11}" },
-		    s_NoKeptOutput },
+		    noKeptOutput() },
 		{ { "\"nel_cast_shadows\":true", "\"nel_cast_shadows\":true,\"nel_lod_count\":12,\"nel_lod_name_0\":\"Lod1\"" } },
 	};
 	for (size_t i = 0; i < changes.size(); ++i)

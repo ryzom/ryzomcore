@@ -113,9 +113,12 @@ bool isNelGltfFile(const std::string &filePath);
 /// is said as WARNING lines. A file that cannot be written and a node whose shape the build cannot make or the export
 /// does not write (its name, a property changed since the conversion, the numbers of an MRM, the trail of a remanence,
 /// a shape the file holds as its bytes that readNelGltfShapeBytes refuses) are errors of their own (an ERROR line each,
-/// with the place), and so is a default animation of a shape that readNelGltfShapeAnimationBytes or
-/// checkNelGltfShapeAnimationChannels refuses: no file of it is written, and the export goes on with the others; the
-/// classes the route leaves out as the direct exporter does
+/// with the place), and so are a default animation of a shape that readNelGltfShapeAnimationBytes or
+/// checkNelGltfShapeAnimationChannels refuses and an output of another process the file holds as the bytes of its file
+/// that readNelGltfOutputBytes refuses (an instance group, the animation, a vegetable, a character LOD, a collision mesh,
+/// the skeleton weight template, the PACS primitives, the skeleton, a zone or its ligo description; the lightmap scene, a
+/// file of the tools that no reader of the engine reads, is written as the file holds it): no file of it is written, and
+/// the export goes on with the others; the classes the route leaves out as the direct exporter does
 /// (the converter's nel_skip_class, a skinned mesh past the vertex limit, a node without a mesh) are said by the SKIP
 /// and SKIPCLASS lines and are not errors.
 int exportNelGltfScene(const CMeshUtilsSettings &settings);
@@ -137,6 +140,14 @@ NL3D::CAnimation *readNelGltfShapeAnimationBytes(const std::vector<uint8> &bytes
 /// of another type than the channel of its name"), when one is not. The export writes no file of such an animation (an
 /// error that names the node), and the material editor plays none of it.
 bool checkNelGltfShapeAnimationChannels(NL3D::CAnimation &animation, std::string &why);
+/// Reads an output of another process such a file holds as the bytes of its file, by the reader of the engine for the class
+/// of a file of that extension, as a reader of the file takes it: ".ig" an instance group, ".anim" an animation, ".veget" a
+/// vegetable, ".clod" a character LOD, ".cmb" a collision mesh, ".swt" a skeleton weight template, ".zone" a zone (each the
+/// object and nothing after it), ".skel" a shape that is a skeleton, ".pacs_prim" a PACS primitive block and ".ligozone"
+/// the ligo description of a zone (each an XML text the reader parses and reads). False, with why, when they do not read
+/// (a stream error, among them an XML text that does not parse; a read that asks for more memory than there is; bytes
+/// after the object), or for an extension no reader of the engine reads. The export writes no file of such bytes.
+bool readNelGltfOutputBytes(const std::string &extension, const std::vector<uint8> &bytes, std::string &why);
 
 /// A caller of buildNelGltfShapes that gives the materials of the shapes itself (the material editor builds them from the
 /// parameters it holds, as they are edited): the material of a material of the file, by its index in the "materials" of the

@@ -34,13 +34,26 @@
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
 #include <nel/misc/mem_stream.h>
+#include <nel/misc/o_xml.h>
 #include <nel/misc/path.h>
 // (mesh_utils.h holds smart pointers of shapes)
 #include <nel/3d/shape.h>
 #include <nel/3d/animation.h>
+#include <nel/3d/bone.h>
+#include <nel/3d/flare_shape.h>
+#include <nel/3d/lod_character_shape.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/mesh_multi_lod.h>
+#include <nel/3d/register_3d.h>
+#include <nel/3d/scene_group.h>
+#include <nel/3d/skeleton_shape.h>
+#include <nel/3d/skeleton_weight.h>
 #include <nel/3d/track.h>
+#include <nel/3d/vegetable_shape.h>
+#include <nel/3d/zone.h>
+#include <nel/ligo/zone_bank.h>
+#include <nel/pacs/collision_mesh_build.h>
+#include <nel/pacs/primitive_block.h>
 
 #include <algorithm>
 #include <atomic>
@@ -830,6 +843,19 @@ std::vector<uint8> animationBytes(const std::string &name)
 	return std::vector<uint8>(stream.buffer(), stream.buffer() + stream.length());
 }
 
+/// The bytes of a skeleton weight template of one node, as NeL writes the file
+std::vector<uint8> skeletonWeightBytes()
+{
+	NL3D::CSkeletonWeight weight;
+	NL3D::CSkeletonWeight::TNodeArray nodes(1);
+	nodes[0].Name = "Bip01.rotquat";
+	nodes[0].Weight = 1.f;
+	weight.build(nodes);
+	NLMISC::CMemStream stream(false);
+	weight.serial(stream);
+	return std::vector<uint8>(stream.buffer(), stream.buffer() + stream.length());
+}
+
 // The default animations of the shapes a file of the converter holds (nel_shape_anims): the export writes each whose bytes hold the
 // animation alone, as the load of the material editor reads them, and no file of one cut short or whose name of a track names a track
 // the animation does not have, with an error for each that names the file, the node, the entry and why, and fails; the other outputs
@@ -864,9 +890,10 @@ TEST_F(CUTMeshUtilsGlb, TheExportWritesADefaultAnimationOnlyWhenItsBytesHoldItAl
 	EXPECT_FALSE(readNelGltfShapeAnimationBytes(followed, why));
 	EXPECT_EQ("3 bytes follow the animation", why);
 	// a file with the four, and another output of the file (its skeleton weight template, written as it is)
+	const std::vector<uint8> swt = skeletonWeightBytes();
 	const std::string anims = "\"nel_shape_anims\":[{\"name\":\"tri\",\"data\":\"" + NLGLTF::bytesToHex(whole) + "\"},{\"name\":\"cut\",\"data\":\""
 	    + NLGLTF::bytesToHex(cut) + "\"},{\"name\":\"far\",\"data\":\"" + NLGLTF::bytesToHex(far) + "\"},{\"name\":\"followed\",\"data\":\""
-	    + NLGLTF::bytesToHex(followed) + "\"}],\"nel_swt\":{\"name\":\"tri\",\"data\":\"0102\"}";
+	    + NLGLTF::bytesToHex(followed) + "\"}],\"nel_swt\":{\"name\":\"tri\",\"data\":\"" + NLGLTF::bytesToHex(swt) + "\"}";
 	const std::string path = m_Scratch.write("anims/tri.gltf", triangleGltf(std::string(s_Marked) + "," + anims, "[" + dataUri(s_Triangle) + "]"));
 	const std::string out = m_Scratch.dir() + "anims/out/";
 	std::string err;
@@ -892,7 +919,244 @@ TEST_F(CUTMeshUtilsGlb, TheExportWritesADefaultAnimationOnlyWhenItsBytesHoldItAl
 	std::map<std::string, std::string> outputs = filesUnder(out);
 	ASSERT_EQ(2u, outputs.size()) << err;
 	EXPECT_TRUE(outputs["shape_anim/tri.anim"] == std::string(whole.begin(), whole.end()));
-	EXPECT_EQ(std::string("\x01\x02", 2), outputs["shape/tri.swt"]);
+	EXPECT_TRUE(outputs["shape/tri.swt"] == std::string(swt.begin(), swt.end()));
+}
+
+namespace {
+
+/// An output of another process a file of the converter holds as the bytes of its file: the member of the asset extras,
+/// whether it is a list of entries, the folder of exportSettings it is written to, the extension of its file, the words of
+/// the error line, and the bytes NeL writes of one
+struct SOtherOutput
+{
+	const char *Member;
+	bool List;
+	const char *Folder;
+	const char *Ext;
+	const char *What;
+	std::vector<uint8> Bytes;
+	/// whether the bytes are XML, which a reader parses (no count of bytes after the object)
+	bool Xml;
+};
+
+/// The bytes of each kind as NeL writes the file: its serial into memory (through COXml for the two the exports write as XML)
+std::vector<SOtherOutput> otherOutputs()
+{
+	NL3D::registerSerial3d();
+	std::vector<SOtherOutput> out;
+	const auto binary = [](auto &object) {
+		NLMISC::CMemStream stream(false);
+		object.serial(stream);
+		return std::vector<uint8>(stream.buffer(), stream.buffer() + stream.length());
+	};
+	const auto xml = [](auto &object) {
+		NLMISC::CMemStream stream(false);
+		NLMISC::COXml text;
+		text.init(&stream, "1.0");
+		object.serial(text);
+		text.flush();
+		return std::vector<uint8>(stream.buffer(), stream.buffer() + stream.length());
+	};
+	{
+		NL3D::CInstanceGroup ig;
+		NL3D::CInstanceGroup::TInstanceArray instances(1);
+		instances[0].Name = "tri";
+		instances[0].InstanceName = "tri";
+		ig.build(NLMISC::CVector::Null, instances, std::vector<NL3D::CCluster>(), std::vector<NL3D::CPortal>());
+		out.push_back({ "nel_igs", true, "ig/", ".ig", "instance group", binary(ig), false });
+	}
+	out.push_back({ "nel_anim", false, "anim/", ".anim", "animation", animationBytes("pos"), false });
+	{
+		NL3D::CVegetableShape veget;
+		out.push_back({ "nel_vegets", true, "shape/", ".veget", "vegetable", binary(veget), false });
+	}
+	{
+		NL3D::CLodCharacterShapeBuild clod;
+		out.push_back({ "nel_clods", true, "shape/", ".clod", "character LOD", binary(clod), false });
+	}
+	{
+		NLPACS::CCollisionMeshBuild cmb;
+		cmb.Vertices.push_back(NLMISC::CVector(0.f, 0.f, 0.f));
+		cmb.Vertices.push_back(NLMISC::CVector(1.f, 0.f, 0.f));
+		cmb.Vertices.push_back(NLMISC::CVector(0.f, 1.f, 0.f));
+		NLPACS::CCollisionFace face;
+		face.V[0] = 0;
+		face.V[1] = 1;
+		face.V[2] = 2;
+		face.Visibility[0] = face.Visibility[1] = face.Visibility[2] = true;
+		face.Surface = NLPACS::CCollisionFace::ExteriorSurface;
+		face.Material = 0;
+		cmb.Faces.push_back(face);
+		out.push_back({ "nel_cmbs", true, "shape/", ".cmb", "collision mesh", binary(cmb), false });
+	}
+	out.push_back({ "nel_swt", false, "shape/", ".swt", "skeleton weight template", skeletonWeightBytes(), false });
+	{
+		NLPACS::CPrimitiveBlock block;
+		block.Primitives.resize(1);
+		out.push_back({ "nel_pacs_prim", false, "shape/", ".pacs_prim", "PACS primitives", xml(block), true });
+	}
+	{
+		std::vector<NL3D::CBoneBase> bones(1);
+		bones[0].Name = "Bip01";
+		NL3D::CSkeletonShape *skeleton = new NL3D::CSkeletonShape();
+		skeleton->build(bones);
+		NL3D::CShapeStream shape(skeleton);
+		NLMISC::CMemStream stream(false);
+		shape.serial(stream);
+		out.push_back({ "nel_skel", false, "shape/", ".skel", "skeleton", std::vector<uint8>(stream.buffer(), stream.buffer() + stream.length()), false });
+		delete skeleton;
+	}
+	{
+		NL3D::CZone zone;
+		zone.build(1, std::vector<NL3D::CPatchInfo>(), std::vector<NL3D::CBorderVertex>());
+		out.push_back({ "nel_zones", true, "zone/zones/", ".zone", "zone", binary(zone), false });
+	}
+	{
+		NLLIGO::CZoneBankElement brick;
+		brick.setMask(std::vector<bool>(1, true), 1, 1);
+		brick.addCategory("zone", "tri");
+		out.push_back({ "nel_zones", true, "zone/zoneligos/", ".ligozone", "zone", xml(brick), true });
+	}
+	return out;
+}
+
+/// The name of an entry of a kind: zones/<name>.zone and zoneligos/<name>.ligozone carry their folder
+std::string entryName(const SOtherOutput &o, const std::string &name)
+{
+	if (std::string(o.Ext) == ".zone")
+		return "zones/" + name + ".zone";
+	if (std::string(o.Ext) == ".ligozone")
+		return "zoneligos/" + name + ".ligozone";
+	return name;
+}
+
+/// The file an entry of a kind is written to, relative to the output folder of exportSettings
+std::string entryFile(const SOtherOutput &o, const std::string &name)
+{
+	return std::string(o.Folder) + name + o.Ext;
+}
+
+} // namespace
+
+// The outputs of other processes a file of the converter holds as the bytes of their files (instance groups, the animation,
+// vegetables, character LODs, collision meshes, the skeleton weight template, the PACS primitives, the skeleton, zones and their
+// ligo descriptions): each is read by the reader of the engine for its class before it is written, as a reader of the file takes
+// it. The export writes the bytes that read as they are, and no file of bytes cut short or followed by more, with an error for each
+// that names the file, the entry, its place and why, and fails; the other outputs of the file are written. The lightmap scene, a
+// file of the tools no reader of the engine reads, is written as the file holds it.
+TEST_F(CUTMeshUtilsGlb, TheExportWritesTheOutputsOfOtherProcessesOnlyWhenTheirBytesRead)
+{
+	const std::vector<SOtherOutput> kinds = otherOutputs();
+	// what the reader says of each kind: the whole bytes read, cut short or followed by more they do not
+	for (const SOtherOutput &o : kinds)
+	{
+		SCOPED_TRACE(o.Ext);
+		std::string why;
+		EXPECT_TRUE(readNelGltfOutputBytes(o.Ext, o.Bytes, why)) << why;
+		const std::vector<uint8> cut(o.Bytes.begin(), o.Bytes.begin() + o.Bytes.size() / 2);
+		EXPECT_FALSE(readNelGltfOutputBytes(o.Ext, cut, why));
+		EXPECT_FALSE(why.empty());
+		std::vector<uint8> followed = o.Bytes;
+		followed.insert(followed.end(), 4, 'x');
+		EXPECT_FALSE(readNelGltfOutputBytes(o.Ext, followed, why));
+		if (!o.Xml && std::string(o.Ext) != ".skel" && std::string(o.Ext) != ".anim")
+			EXPECT_EQ(std::string("4 bytes follow the ") + o.What, why);
+		EXPECT_FALSE(why.empty());
+	}
+	// a skeleton file that holds another shape, and an extension no reader of the engine reads
+	{
+		std::string why;
+		NL3D::CShapeStream shape(new NL3D::CFlareShape());
+		NLMISC::CMemStream stream(false);
+		shape.serial(stream);
+		delete shape.getShapePointer();
+		EXPECT_FALSE(readNelGltfOutputBytes(".skel", std::vector<uint8>(stream.buffer(), stream.buffer() + stream.length()), why));
+		EXPECT_EQ("it holds a shape that is no skeleton", why);
+		EXPECT_FALSE(readNelGltfOutputBytes(".lmscene", kinds[0].Bytes, why));
+		EXPECT_EQ("no reader of the engine reads a .lmscene file", why);
+	}
+
+	// a file with each kind whole, and one with each damaged (a list keeping a whole entry beside the damaged one); the lightmap
+	// scene of the second holds bytes no reader would take
+	for (int damaged = 0; damaged < 2; ++damaged)
+	{
+		SCOPED_TRACE(damaged ? "damaged" : "whole");
+		std::map<std::string, std::string> members;
+		std::vector<std::pair<std::string, std::string>> refused; // the member with its index, the name of the entry
+		std::map<std::string, uint> counts;
+		std::map<std::string, std::string> expected; // the file -> its bytes
+		for (const SOtherOutput &o : kinds)
+		{
+			std::vector<uint8> bytes = o.Bytes;
+			const std::string name = NLMISC::toString("%s%s", damaged ? "bad_" : "ok_", o.Ext + 1);
+			if (damaged)
+				bytes.resize(bytes.size() / 2);
+			const std::string entry = "{\"name\":\"" + entryName(o, name) + "\",\"data\":\"" + NLGLTF::bytesToHex(bytes) + "\"}";
+			std::string &member = members[o.Member];
+			if (o.List)
+			{
+				member += (member.empty() ? "" : ",") + entry;
+				const uint index = counts[o.Member]++;
+				if (damaged)
+				{
+					refused.push_back(std::make_pair(NLMISC::toString("asset.extras.%s[%u]", o.Member, index), entryName(o, name)));
+					// a whole one beside it
+					const std::string whole = NLMISC::toString("whole_%s", o.Ext + 1);
+					member += ",{\"name\":\"" + entryName(o, whole) + "\",\"data\":\"" + NLGLTF::bytesToHex(o.Bytes) + "\"}";
+					counts[o.Member]++;
+					expected[entryFile(o, whole)] = std::string(o.Bytes.begin(), o.Bytes.end());
+				}
+			}
+			else
+			{
+				member = entry;
+				if (damaged)
+					refused.push_back(std::make_pair(std::string("asset.extras.") + o.Member, name));
+			}
+			if (!damaged)
+				expected[entryFile(o, name)] = std::string(bytes.begin(), bytes.end());
+		}
+		const std::string lmscene = damaged ? std::string("\x01\x02\x03", 3) : std::string("LMSC", 4);
+		expected["shape/tri.lmscene"] = lmscene;
+		std::string extras = std::string(s_Marked) + ",\"nel_lmscene\":{\"name\":\"tri\",\"data\":\""
+		    + NLGLTF::bytesToHex(std::vector<uint8>(lmscene.begin(), lmscene.end())) + "\"}";
+		for (const std::pair<const std::string, std::string> &m : members)
+		{
+			const bool list = m.first == "nel_igs" || m.first == "nel_vegets" || m.first == "nel_clods" || m.first == "nel_cmbs" || m.first == "nel_zones";
+			extras += ",\"" + m.first + "\":" + (list ? "[" + m.second + "]" : m.second);
+		}
+		const std::string rel = damaged ? "outputs_damaged/" : "outputs_whole/";
+		const std::string path = m_Scratch.write(rel + "tri.gltf", triangleGltf(extras, "[" + dataUri(s_Triangle) + "]"));
+		const std::string out = m_Scratch.dir() + rel + "out/";
+		std::string err;
+		const int ret = exportCaptured(exportSettings(path, out), err);
+		EXPECT_EQ(damaged ? EXIT_FAILURE : EXIT_SUCCESS, ret) << err;
+		std::map<std::string, std::string> outputs = filesUnder(out);
+		outputs.erase("shape/tri.shape"); // the triangle's own shape
+		outputs.erase("shape/depend.log");
+		outputs.erase("shape/error.log");
+		EXPECT_EQ(expected.size(), outputs.size()) << err;
+		for (const std::pair<const std::string, std::string> &e : expected)
+		{
+			std::map<std::string, std::string>::const_iterator file = outputs.find(e.first);
+			if (file == outputs.end())
+			{
+				ADD_FAILURE() << e.first << " is not written\n"
+				              << err;
+				continue;
+			}
+			EXPECT_TRUE(file->second == e.second) << e.first << ": the export does not write the bytes as they are";
+		}
+		const std::vector<std::string> errors = linesStartingWith(err, "ERROR: ");
+		ASSERT_EQ(refused.size(), errors.size()) << err;
+		for (size_t i = 0; i < refused.size(); ++i)
+		{
+			SCOPED_TRACE(refused[i].first);
+			EXPECT_NE(std::string::npos, errors[i].find(path)) << errors[i];
+			EXPECT_NE(std::string::npos, errors[i].find("'" + refused[i].second + "': the bytes of its file (" + refused[i].first + ") do not read (")) << errors[i];
+			EXPECT_NE(std::string::npos, errors[i].find("): it is not written. Write the file again with the converter")) << errors[i];
+		}
+	}
 }
 
 /// The bytes of an animation of one track, named name, as NeL writes the file; the animation deletes the track
@@ -942,7 +1206,8 @@ TEST_F(CUTMeshUtilsGlb, TheExportWritesNoDefaultAnimationWhoseTrackIsOfAnotherTy
 			EXPECT_EQ(std::string("its track '") + cases[i].Track + "' gives a value of another type than the channel of its name", why);
 		anims += std::string(i ? "," : "") + "{\"name\":\"" + cases[i].Node + "\",\"data\":\"" + NLGLTF::bytesToHex(*cases[i].Bytes) + "\"}";
 	}
-	anims += "],\"nel_swt\":{\"name\":\"tri\",\"data\":\"0102\"}";
+	const std::vector<uint8> swt = skeletonWeightBytes();
+	anims += "],\"nel_swt\":{\"name\":\"tri\",\"data\":\"" + NLGLTF::bytesToHex(swt) + "\"}";
 	const std::string path = m_Scratch.write("anim_types/tri.gltf", triangleGltf(std::string(s_Marked) + "," + anims, "[" + dataUri(s_Triangle) + "]"));
 	const std::string out = m_Scratch.dir() + "anim_types/out/";
 	std::string err;
@@ -965,7 +1230,7 @@ TEST_F(CUTMeshUtilsGlb, TheExportWritesNoDefaultAnimationWhoseTrackIsOfAnotherTy
 	ASSERT_EQ(3u, outputs.size()) << err;
 	EXPECT_TRUE(outputs["shape_anim/tri.anim"] == std::string(whole.begin(), whole.end()));
 	EXPECT_TRUE(outputs["shape_anim/unbound.anim"] == std::string(unbound.begin(), unbound.end()));
-	EXPECT_EQ(std::string("\x01\x02", 2), outputs["shape/tri.swt"]);
+	EXPECT_TRUE(outputs["shape/tri.swt"] == std::string(swt.begin(), swt.end()));
 }
 
 // The bytes of a default animation whose track list names its first track again and then holds a track of a class no program has:

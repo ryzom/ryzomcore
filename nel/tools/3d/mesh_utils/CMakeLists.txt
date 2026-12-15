@@ -21,7 +21,9 @@ IF(NL_ASSIMP_HAS_META_INT64_UINT32)
   TARGET_COMPILE_DEFINITIONS(mesh_utils PRIVATE NL_ASSIMP_HAS_META_INT64_UINT32)
 ENDIF()
 
-TARGET_LINK_LIBRARIES(mesh_utils ${ASSIMP_LIBRARIES} nel_gltf NeL::misc NeL::pipeline NeL::3d)
+# NeL::pacs and NeL::ligo: the readers of the PACS primitives, the collision meshes and the ligo zones a glTF of the
+# .max converter holds as the bytes of their files, which the export reads before it writes them
+TARGET_LINK_LIBRARIES(mesh_utils ${ASSIMP_LIBRARIES} nel_gltf NeL::misc NeL::pipeline NeL::3d NeL::pacs NeL::ligo)
 NL_DEFAULT_PROPS(mesh_utils "NeL, Tools, 3D: Mesh Utils")
 NL_ADD_RUNTIME_FLAGS(mesh_utils)
 
