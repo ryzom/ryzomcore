@@ -32,13 +32,17 @@
 
 #include <nel/misc/types_nl.h>
 #include <nel/misc/file.h>
+#include <nel/misc/mem_stream.h>
 #include <nel/misc/string_common.h>
 #include <nel/3d/register_3d.h>
+#include <nel/3d/shape.h>
+#include <nel/3d/skeleton_shape.h>
 #include <nel/3d/zone.h>
 
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -1755,6 +1759,58 @@ TEST(CUTMaxTransformReader, ALookAtNodeOfASkeletonIsTurnedTowardItsTargetAndTheS
 	ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_SKEL_EXPORTER, "\"" + source + "\" \"" + skel + "\"", output)) << output;
 	EXPECT_TRUE(NLMISC::CFile::fileExists(skel)) << output;
 	EXPECT_EQ(output.find("node 'Camera01'"), std::string::npos) << output;
+}
+
+// The skeleton of an animation file of the mektoub with its saddle holds ten bone names twice (159 bones, 149 names): the
+// tool writes it as NeL writes a skeleton, whose bone map holds a name once, for the later bone. It wrote as many entries
+// as bones in the count of the map, which NeL did not read (the reader ran past the end of the file).
+TEST(CUTMaxTransformReader, ASkeletonWithABoneNameTwiceIsWrittenAsNeLWritesIt)
+{
+	const char *graphics = getenv("NEL_GRAPHICS_DIR");
+	if (!graphics || !*graphics)
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	const std::string source = std::string(graphics) + "/stuff/tryker/agents/monsters/cheval/animation/anims/tr_mo_mektoub_selle_straf_droite.max";
+	if (!NLMISC::CFile::fileExists(source))
+		GTEST_SKIP() << source << " is not in the graphics folder";
+	NLUTPIPELINE::CScratchDir scratch("transform_reader_skel_names");
+	const std::string skel = scratch.dir() + "straf.skel";
+	std::string output;
+	ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_SKEL_EXPORTER, "\"" + source + "\" \"" + skel + "\"", output)) << output;
+	std::vector<uint8> bytes;
+	{
+		NLMISC::CIFile file;
+		ASSERT_TRUE(file.open(skel));
+		bytes.resize(file.getFileSize());
+		file.serialBuffer(bytes.data(), (uint)bytes.size());
+	}
+	NL3D::registerSerial3d();
+	NL3D::CShapeStream read;
+	NLMISC::CMemStream in(true);
+	in.fill(bytes.data(), (uint32)bytes.size());
+	try
+	{
+		read.serial(in);
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		FAIL() << "the skeleton does not read: " << e.what();
+	}
+	NLMISC::CSmartPtr<NL3D::IShape> shape = read.getShapePointer();
+	EXPECT_EQ(bytes.size(), (size_t)in.getPos()) << "bytes follow the skeleton";
+	NL3D::CSkeletonShape *skeleton = dynamic_cast<NL3D::CSkeletonShape *>(shape.getPtr());
+	ASSERT_TRUE(skeleton);
+	std::vector<NL3D::CBoneBase> bones;
+	skeleton->retrieve(bones);
+	EXPECT_EQ(159u, bones.size());
+	std::set<std::string> names;
+	for (const NL3D::CBoneBase &b : bones)
+		names.insert(b.Name);
+	EXPECT_EQ(149u, names.size());
+	// NeL writes the skeleton it read as the file holds it
+	NL3D::CShapeStream write(skeleton);
+	NLMISC::CMemStream out(false);
+	write.serial(out);
+	EXPECT_TRUE(std::vector<uint8>(out.buffer(), out.buffer() + out.length()) == bytes);
 }
 #endif
 

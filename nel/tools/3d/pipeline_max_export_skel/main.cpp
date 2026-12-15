@@ -376,10 +376,11 @@ static void writeSkelStream(NLMISC::IStream &of, const std::vector<Bone> &bonesI
 	// _BoneMap: std::map<string, uint32>, iterated in std::map's sorted key order (not bone
 	// insertion order — that was a bug that manifested as a mismatch in the _BoneMap byte
 	// range against mesh_export's output, which uses CSkeletonShape::build's actual std::map).
-	sint32 mapCount = (sint32)bones.size();
-	of.serial(mapCount);
+	// A name two bones have is one entry, of the later bone, as in that map: the count is that of the entries.
 	std::map<std::string, uint32> boneMap;
 	for (uint32 i = 0; i < bones.size(); ++i) boneMap[bones[i].Name] = i;
+	sint32 mapCount = (sint32)boneMap.size();
+	of.serial(mapCount);
 	for (std::map<std::string, uint32>::iterator it = boneMap.begin(); it != boneMap.end(); ++it)
 	{
 		std::string n = it->first;
