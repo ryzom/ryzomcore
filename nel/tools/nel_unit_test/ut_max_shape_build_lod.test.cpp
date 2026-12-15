@@ -1218,8 +1218,9 @@ TEST_F(CUTMaxShapeLodCorpus, LevelsOfLodNodesWhoseRotationAndScaleDoNotCommuteAr
 // The stream versions a multi-LOD shape is written with
 
 // The shape tools write a multi-LOD shape with the stream versions of the reference export, as they write the other
-// classes of mesh: its mesh base of version 9 (NL3D writes 10, which holds no field 9 does not), read back from its bytes
-// after the version of the class. The bytes load, and the shape they give is written to the same bytes again.
+// classes of mesh: its mesh base of version 10 (the export plugin of 2004 wrote 9, which holds the same fields), read back
+// from its bytes after the version of the class. The bytes load, and the shape they give is written to the same bytes
+// again.
 TEST_F(CUTMaxShapeLodCorpus, AMultiLodShapeIsWrittenWithTheMeshBaseOfTheReference)
 {
 	MAXSHAPE::setDatabaseRoot(m_Graphics);
@@ -1244,7 +1245,7 @@ TEST_F(CUTMaxShapeLodCorpus, AMultiLodShapeIsWrittenWithTheMeshBaseOfTheReferenc
 	ASSERT_EQ(name.size(), (size_t)length);
 	EXPECT_EQ(name, std::string((const char *)&bytes[16], length));
 	EXPECT_EQ(0, (int)bytes[16 + length]) << "the version of the class";
-	EXPECT_EQ(9, (int)bytes[16 + length + 1]) << "the version of the mesh base";
+	EXPECT_EQ(10, (int)bytes[16 + length + 1]) << "the version of the mesh base";
 	CScratchDir scratch("max_shape_build_lod_mesh_base");
 	const std::string path = scratch.write("multi_lod.shape", std::string(bytes.begin(), bytes.end()));
 	NL3D::IShape *loaded = SHAPECOMPARE::loadShapeFile(path);

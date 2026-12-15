@@ -963,6 +963,39 @@ TEST_F(CUTLightmapper, InMemoryResultsWriteTheToolsFiles)
 	}
 }
 
+// The tool writes its shapes of the stream versions the reference export holds, those of the serializer of NeL: each
+// shape it writes (a mesh and a multi-LOD shape), read and written again by the serializer with the switches of the
+// buffers off, gives its bytes back
+TEST_F(CUTLightmapper, TheToolWritesItsShapesAsTheCurrentSerializer)
+{
+	CLightmapScene scene = makeRoom(true, true);
+	const std::string scenePath = m_Scratch->dir() + "room.lmscene";
+	scene.save(scenePath);
+	const std::string shapes = m_Scratch->mkdir("shapes");
+	const std::string lightmaps = m_Scratch->mkdir("lightmaps");
+	const std::string args = "--lightmaps \"" + lightmaps + "\" --texture-path \"" + m_TextureDir + "\" \"" + scenePath + "\" \"" + shapes + "\"";
+	ASSERT_EQ(0, NLMISC::launchProgramAndWaitForResult(SLM_TOOL, args, false));
+	const std::vector<std::string> files = filesOf(shapes);
+	ASSERT_FALSE(files.empty());
+	NLGLTF::CScopedStreamVersions current(NLGLTF::SStreamVersions(false, false, false, false));
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		const std::vector<uint8> written = fileBytes(shapes + files[i]);
+		const std::string again = m_Scratch->dir() + "again.shape";
+		{
+			NLMISC::CIFile in;
+			ASSERT_TRUE(in.open(shapes + files[i])) << files[i];
+			NL3D::CShapeStream stream;
+			stream.serial(in);
+			NLMISC::COFile out;
+			ASSERT_TRUE(out.open(again));
+			stream.serial(out);
+			delete stream.getShapePointer();
+		}
+		EXPECT_TRUE(written == fileBytes(again)) << files[i];
+	}
+}
+
 namespace {
 
 /// The tool's exit code and what it wrote (stdout and stderr).

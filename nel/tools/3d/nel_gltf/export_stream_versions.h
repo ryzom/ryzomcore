@@ -68,13 +68,14 @@ inline SStreamVersions olderPluginStreamVersions()
 	return SStreamVersions(true, true, true, true);
 }
 
-/// The versions the export tools write. The buffers: those the export plugin built on the NeL of this tree writes,
-/// which the reference export holds (made by that plugin on 2026-12-14: every vertex and index buffer of its 3601
-/// shapes and 126 vegetables is of the current versions, each file read and written again gives its bytes back). The
-/// classes: those of the export plugin of 2004.
+/// The versions the export tools write: those the export plugin built on the NeL of this tree writes, which the
+/// reference export holds (made by that plugin on 2026-12-14). The buffers and CMeshBase: every vertex and index
+/// buffer of its 3601 shapes and 126 vegetables is of the current versions, and the CMeshBase of its 3286 meshes of
+/// version 10; each file read and written again gives its bytes back. The other classes: those of the export plugin of
+/// 2004.
 inline SStreamVersions exportStreamVersions()
 {
-	return SStreamVersions(false, true, true, true);
+	return SStreamVersions(false, false, true, true);
 }
 
 /// Sets the switches of the buffers to the versions given, for the life of the object, and puts them back after

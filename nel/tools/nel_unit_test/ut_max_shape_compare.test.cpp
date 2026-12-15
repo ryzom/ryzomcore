@@ -1273,13 +1273,13 @@ std::vector<size_t> differingOffsets(const std::vector<uint8> &a, const std::vec
 
 } // namespace
 
-// The export writes the buffers of a shape as the serializer of NeL writes them, of their current versions (a vertex
-// buffer of version 4, an index buffer of version 3): its bytes are those of the serializer but for the version byte of
-// CMeshBase, which it writes as the export plugin of 2004 did (9 for 10)
-TEST(CUTMaxShapeCompare, TheExportWritesTheBuffersOfTheCurrentSerializer)
+// The export writes a mesh as the serializer of NeL writes it, of its current stream versions (a vertex buffer of
+// version 4, an index buffer of version 3, CMeshBase of version 10): a multi-LOD, a plain mesh, an MRM and a skinned MRM
+// exported are the bytes of the serializer
+TEST(CUTMaxShapeCompare, TheExportWritesAMeshAsTheCurrentSerializer)
 {
-	NLUTPIPELINE::CScratchDir scratch("shape_compare_export_buffers");
-	for (int s = 0; s < 3; ++s)
+	NLUTPIPELINE::CScratchDir scratch("shape_compare_export_mesh");
+	for (int s = 0; s < 4; ++s)
 	{
 		SCOPED_TRACE(s);
 		NL3D::IShape *shape = versionTestShape(s);
@@ -1290,11 +1290,15 @@ TEST(CUTMaxShapeCompare, TheExportWritesTheBuffersOfTheCurrentSerializer)
 		const std::string className = shape->getClassName();
 		delete shape;
 		ASSERT_EQ(current.size(), exported.size());
-		const size_t meshBaseVersion = 4 + 8 + 4 + className.size() + 1;
-		const std::vector<size_t> offsets = differingOffsets(current, exported);
-		ASSERT_EQ(1u, offsets.size());
-		EXPECT_EQ(meshBaseVersion, offsets[0]);
-		EXPECT_EQ(10, current[meshBaseVersion]);
-		EXPECT_EQ(9, exported[meshBaseVersion]);
+		EXPECT_TRUE(differingOffsets(current, exported).empty()) << differingOffsets(current, exported).size() << " bytes differ";
+		EXPECT_EQ(10, exported[4 + 8 + 4 + className.size() + 1]) << "the version byte of CMeshBase";
 	}
+}
+
+// The same shapes written with CMeshBase of version 9, as the export plugin of 2004 did, and of version 10 compare as
+// equal
+TEST(CUTMaxShapeCompare, ShapesOfOlderMeshBaseAndOfCurrentMeshBaseAreEqual)
+{
+	const bool bytesDiffer[4] = { true, true, true, true };
+	expectTwoVersionsEqual("shape_compare_mesh_base_versions", NLGLTF::SStreamVersions(false, true, false, false), NLGLTF::SStreamVersions(false, false, false, false), bytesDiffer);
 }
