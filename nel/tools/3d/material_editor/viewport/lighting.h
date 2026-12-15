@@ -230,6 +230,8 @@ const char *lightmapSettingsName(TLightmapSettings settings);
 bool lightmapSettingsFromName(const std::string &name, TLightmapSettings &settings);
 /// "As the project builds them", "Fast".
 const char *lightmapSettingsLabel(TLightmapSettings settings);
+/// What the settings show and cost, for the tooltips of the Lighting panel's list and of View > Lighting > Lightmap Settings.
+const char *lightmapSettingsTip(TLightmapSettings settings);
 
 /// The lighting of the view: the built-in lights (View and Scene sets), the lights of the open
 /// model (File set), the global ambient and the engine's per-model limit.

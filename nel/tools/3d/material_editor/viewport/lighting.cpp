@@ -347,6 +347,17 @@ const char *lightmapSettingsLabel(TLightmapSettings settings)
 	return settings == LightmapSettingsFast ? "Fast" : "As the project builds them";
 }
 
+const char *lightmapSettingsTip(TLightmapSettings settings)
+{
+	if (settings == LightmapSettingsFast)
+		return "Fast: the lightmapper's defaults (shadows, lumels of 0.25 m, no oversampling, lighting limit 0): hard shadows with unsmoothed edges, "
+		       "quicker, for a first look at the lighting.";
+	return "As the project builds them: the lightmap settings the build gives the project that exports this file (shadows, lumel size, oversampling, "
+	       "lighting limit from its process.py), so that the view shows the lightmaps the export writes. Oversampling (8 calculates each lumel 64 "
+	       "times) and the soft shadows of the directional lights (lighting limit 1: 8 rays where a hard shadow takes 1) can make an outdoor scene "
+	       "take ten times as long or more; an interior lit by its lamps takes about as long as with Fast.";
+}
+
 std::vector<SLight> builtinLights()
 {
 	std::vector<SLight> lights;

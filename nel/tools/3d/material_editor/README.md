@@ -910,8 +910,9 @@ bank (`CLightingController::lightmapsAvailable`). Disabled, its tooltip says wha
 ("Lightmaps has nothing to light in this scene. Shapes: ... Landscape: ..."). The status bar and the panel's status
 line show the two together, the shapes' line above the landscape's (`CLightingController::lightmapStatusLines`); a
 scene whose landscape alone is lit shows the landscape's line alone. `view.state` says it as `lighting.lightmaps.available`
-and `unavailable`. Beside the switch, the panel's Lightmaps settings (`SLighting::LightmapSettings`, a view setting the
-settings keep, `lighting/lightmapSettings`: `project` or `fast`) choose the options of the shapes' lightmaps (below).
+and `unavailable`. Beside the switch, the panel's Lightmaps settings (View > Lighting > Lightmap Settings;
+`SLighting::LightmapSettings`, a view setting the settings keep, `lighting/lightmapSettings`: `project` or `fast`) choose the
+options of the shapes' lightmaps (below).
 
 - **The calculation.** The shown model's document gives its lightmap scene
   (`NLMTLDOC::ILightmapSceneSource`, `doc/backend.h`): for a `.max` file what

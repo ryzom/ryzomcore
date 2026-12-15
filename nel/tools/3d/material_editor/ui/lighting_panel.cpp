@@ -82,15 +82,6 @@ const char *s_ColourNames[3] = { "Diffuse", "Ambient", "Specular" };
 const char *s_LightmapsTip = "On: LightMap materials show their lightmaps, calculated in the background from the lightmap lights of the file "
                              "and the Scene lights that are on; lightmapped surfaces take only the camera light besides, as in the game. Off: "
                              "LightMap materials are drawn as Normal materials lit by every light that is on.";
-/// What each setting of the lightmaps shows and costs, in the order of TLightmapSettings
-const char *s_LightmapSettingsTips[LightmapSettingsCount] = {
-	"As the project builds them: the lightmap settings the build gives the project that exports this file (shadows, lumel size, oversampling, "
-	"lighting limit from its process.py), so that the view shows the lightmaps the export writes. Oversampling (8 calculates each lumel 64 "
-	"times) and the soft shadows of the directional lights (lighting limit 1: 8 rays where a hard shadow takes 1) can make an outdoor scene "
-	"take ten times as long or more; an interior lit by its lamps takes about as long as with Fast.",
-	"Fast: the lightmapper's defaults (shadows, lumels of 0.25 m, no oversampling, lighting limit 0): hard shadows with unsmoothed edges, "
-	"quicker, for a first look at the lighting."
-};
 
 QColor toQColor(const NLMISC::CRGBA &colour)
 {
@@ -269,9 +260,10 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 	for (int i = 0; i < LightmapSettingsCount; ++i)
 	{
 		m_LightmapSettings->addItem(lightmapSettingsLabel((TLightmapSettings)i), QString::fromLatin1(lightmapSettingsName((TLightmapSettings)i)));
-		m_LightmapSettings->setItemData(i, QString::fromLatin1(s_LightmapSettingsTips[i]), Qt::ToolTipRole);
+		m_LightmapSettings->setItemData(i, QString::fromLatin1(lightmapSettingsTip((TLightmapSettings)i)), Qt::ToolTipRole);
 	}
-	m_LightmapSettings->setToolTip(QString("The settings the lightmaps are calculated with.\n\n%1\n\n%2").arg(s_LightmapSettingsTips[0], s_LightmapSettingsTips[1]));
+	m_LightmapSettings->setToolTip(QString("The settings the lightmaps are calculated with.\n\n%1\n\n%2")
+	                                   .arg(QString::fromLatin1(lightmapSettingsTip(LightmapSettingsProject)), QString::fromLatin1(lightmapSettingsTip(LightmapSettingsFast))));
 	lightmaps->addWidget(m_LightmapSettings);
 	lightmaps->addStretch(1);
 	layout->addLayout(lightmaps);

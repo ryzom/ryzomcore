@@ -2038,6 +2038,21 @@ void CMainWindow::createLightingMenu()
 	m_LightmapsAction->setCheckable(true);
 	m_LightmapsAction->setToolTip(s_LightmapsActionTip);
 	connect(m_LightmapsAction, &QAction::triggered, this, [this](bool checked) { m_Lighting->setLightmaps(checked); });
+	// the settings of its calculation, as the list beside the switch of the Lighting panel chooses them
+	m_LightmapSettingsMenu = menu->addMenu("Lightmap &Settings");
+	m_LightmapSettingsMenu->setObjectName("lightingMenu_lightmapSettings");
+	m_LightmapSettingsMenu->setToolTipsVisible(true);
+	m_LightmapSettingsGroup = new QActionGroup(this);
+	for (int i = 0; i < LightmapSettingsCount; ++i)
+	{
+		const TLightmapSettings settings = (TLightmapSettings)i;
+		QAction *action = new QAction(QString::fromLatin1(lightmapSettingsLabel(settings)), m_LightmapSettingsGroup);
+		action->setObjectName(QString("lightmapSettingsAction_%1").arg(QString::fromLatin1(lightmapSettingsName(settings))));
+		action->setCheckable(true);
+		action->setToolTip(QString::fromLatin1(lightmapSettingsTip(settings)));
+		connect(action, &QAction::triggered, this, [this, settings]() { m_Lighting->setLightmapSettings(settings); });
+		m_LightmapSettingsMenu->addAction(action);
+	}
 	menu->addSeparator();
 	m_PresetGroup = new QActionGroup(this);
 	for (int i = 0; i < LightingPresetCount; ++i)
@@ -2059,6 +2074,11 @@ void CMainWindow::createLightingMenu()
 	connect(m_Lighting, &CLightingController::lightmapsChanged, this, &CMainWindow::updateLightingMenu);
 	connect(m_Lighting, &CLightingController::fileLightsChanged, this, &CMainWindow::rebuildFileLightsMenu);
 	rebuildFileLightsMenu();
+}
+
+QAction *CMainWindow::lightmapSettingsAction(TLightmapSettings settings) const
+{
+	return m_LightmapSettingsGroup->actions().value((int)settings);
 }
 
 void CMainWindow::rebuildFileLightsMenu()
@@ -2116,6 +2136,10 @@ void CMainWindow::updateLightingMenu()
 	const bool available = m_Lighting->lightmapsAvailable(&unavailable);
 	m_LightmapsAction->setEnabled(available);
 	m_LightmapsAction->setToolTip(available ? QString::fromLatin1(s_LightmapsActionTip) : unavailable);
+	// the settings of the lightmaps, kept while the switch is off or has nothing to light, as the panel's list
+	const QList<QAction *> lightmapSettings = m_LightmapSettingsGroup->actions();
+	for (int i = 0; i < lightmapSettings.size(); ++i)
+		lightmapSettings[i]->setChecked(i == (int)lighting.LightmapSettings);
 	// the preset the lighting matches; none checked when it matches none
 	const int preset = m_Lighting->preset();
 	const QList<QAction *> presets = m_PresetGroup->actions();

@@ -289,6 +289,10 @@ public:
 	QToolButton *loadMessagesButton() const { return m_LoadMessages; }
 	/// View > Lighting > Lightmaps, the switch of the Lighting panel for the keyboard.
 	QAction *lightmapsAction() const { return m_LightmapsAction; }
+	/// View > Lighting > Lightmap Settings, the list beside the switch of the Lighting panel for the keyboard: the entry of each
+	/// of the settings (SLighting::LightmapSettings), the one in force checked.
+	QMenu *lightmapSettingsMenu() const { return m_LightmapSettingsMenu; }
+	QAction *lightmapSettingsAction(TLightmapSettings settings) const;
 	/// Stays until dismissed; also written to the log, whole. shown, when given, is the text the status line shows (its paths
 	/// as the window shows them, shownPath); the tooltip has the whole text. An error shown over one not dismissed yet does
 	/// not replace it: the messages not dismissed are kept, the newest shown, "+n" beside it with the others in its tooltip
@@ -492,6 +496,8 @@ private:
 	QLabel *m_LightmapStatus = nullptr;
 	QToolButton *m_LoadMessages = nullptr;
 	QAction *m_LightmapsAction = nullptr;
+	QMenu *m_LightmapSettingsMenu = nullptr;
+	QActionGroup *m_LightmapSettingsGroup = nullptr;
 	QToolButton *m_DismissError = nullptr;
 	QLabel *m_ErrorMore = nullptr;
 	/// The messages not dismissed: what the line shows and the whole text (its tooltip), the newest last.

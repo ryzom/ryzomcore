@@ -677,7 +677,20 @@ TEST(MtledCtrl, Lighting)
 		// the settings of the lightmaps, as the Lighting panel chooses them, in the state
 		EXPECT_EQ(ok(client, "view.state").get("lighting").get("lightmaps").get("settings").getString(), "project");
 		EXPECT_EQ(ok(client, "view.lighting", json("{\"lightmap_settings\": \"fast\"}")).get("lighting").get("lightmaps").get("settings").getString(), "fast");
+		// View > Lighting > Lightmap Settings shows the setting the endpoint chose (the entry in force asked to be on is left as it is), and
+		// chooses it as the endpoint does
+		EXPECT_TRUE(ok(client, "ui.action", json("{\"action\": \"View/Lighting/Lightmap Settings/Fast\", \"checked\": true}")).get("checked").getBool());
+		EXPECT_FALSE(ok(client, "ui.action", json("{\"action\": \"View/Lighting/Lightmap Settings/As the project builds them\", \"checked\": false}"))
+		                 .get("checked")
+		                 .getBool(true));
+		EXPECT_EQ(ok(client, "view.state").get("lighting").get("lightmaps").get("settings").getString(), "fast");
 		EXPECT_EQ(ok(client, "view.lighting", json("{\"lightmap_settings\": \"project\"}")).get("lighting").get("lightmaps").get("settings").getString(), "project");
+		EXPECT_FALSE(ok(client, "ui.action", json("{\"action\": \"View/Lighting/Lightmap Settings/Fast\", \"checked\": false}")).get("checked").getBool(true));
+		EXPECT_EQ(ok(client, "view.state").get("lighting").get("lightmaps").get("settings").getString(), "project");
+		ok(client, "ui.action", json("{\"action\": \"View/Lighting/Lightmap Settings/Fast\"}"));
+		EXPECT_EQ(ok(client, "view.state").get("lighting").get("lightmaps").get("settings").getString(), "fast");
+		ok(client, "ui.action", json("{\"action\": \"View/Lighting/Lightmap Settings/As the project builds them\"}"));
+		EXPECT_EQ(ok(client, "view.state").get("lighting").get("lightmaps").get("settings").getString(), "project");
 		// no calculation (the switch is off): no options of one
 		EXPECT_FALSE(ok(client, "view.state").get("lighting").get("lightmaps").has("options"));
 		// null is an argument not given

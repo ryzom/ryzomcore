@@ -1288,6 +1288,81 @@ TEST(CUTMtledLighting, panelMenuAndSettings)
 	}
 }
 
+// View > Lighting > Lightmap Settings and the list beside the Lightmaps switch of the panel choose one setting: each shows what the
+// other, or the lighting set as the control endpoint sets it (view.lighting lightmap_settings), chose; the settings keep it for the
+// next run, whose menu shows it
+TEST(CUTMtledLighting, theLightmapSettingsOfTheMenuAreThoseOfThePanel)
+{
+	CScratchDir scratch;
+	const QString iniPath = scratch.filePath("window.ini");
+	{
+		QSettings store(iniPath, QSettings::IniFormat);
+		CEditorSettings settings(&store);
+		CMainWindow window(&settings, ViewportOpenGl);
+		window.resize(900, 600);
+		window.show();
+		processEvents();
+		CLightingController *lighting = window.lighting();
+		QAction *project = window.lightmapSettingsAction(LightmapSettingsProject);
+		QAction *fast = window.lightmapSettingsAction(LightmapSettingsFast);
+		ASSERT_NE(project, nullptr);
+		ASSERT_NE(fast, nullptr);
+		// in View > Lighting, beside the switch, as in the panel
+		const QList<QAction *> entries = window.lightingMenu()->actions();
+		QAction *settingsMenu = entries.value(entries.indexOf(window.lightmapsAction()) + 1);
+		ASSERT_NE(settingsMenu, nullptr);
+		EXPECT_EQ(settingsMenu->menu(), window.lightmapSettingsMenu());
+		EXPECT_EQ(settingsMenu->text().remove('&'), QString("Lightmap Settings"));
+		EXPECT_EQ(project->text(), QString("As the project builds them"));
+		EXPECT_EQ(fast->text(), QString("Fast"));
+		EXPECT_TRUE(project->toolTip().startsWith("As the project builds them: ")) << project->toolTip().toStdString();
+		EXPECT_TRUE(fast->toolTip().startsWith("Fast: ")) << fast->toolTip().toStdString();
+		// the default, though the switch has nothing to light without a model
+		EXPECT_TRUE(project->isChecked());
+		EXPECT_FALSE(fast->isChecked());
+		EXPECT_TRUE(fast->isEnabled());
+		// the menu's choice is the lighting's and the panel's
+		fast->trigger();
+		EXPECT_EQ(lighting->lighting().LightmapSettings, LightmapSettingsFast);
+		EXPECT_TRUE(fast->isChecked());
+		EXPECT_FALSE(project->isChecked());
+		window.showLightingPanel();
+		processEvents();
+		CLightingPanel *panel = window.lightingPopup()->panel();
+		panel->refresh();
+		processEvents();
+		EXPECT_EQ(panel->lightmapSettingsCombo()->currentIndex(), (int)LightmapSettingsFast);
+		// the panel's choice shows in the menu
+		emit panel->lightmapSettingsCombo()->activated((int)LightmapSettingsProject);
+		processEvents();
+		EXPECT_EQ(lighting->lighting().LightmapSettings, LightmapSettingsProject);
+		EXPECT_TRUE(project->isChecked());
+		EXPECT_FALSE(fast->isChecked());
+		// the lighting set whole, as view.lighting sets it, shows in both
+		SLighting next = lighting->lighting();
+		next.LightmapSettings = LightmapSettingsFast;
+		lighting->setLighting(next);
+		processEvents();
+		EXPECT_TRUE(fast->isChecked());
+		EXPECT_FALSE(project->isChecked());
+		panel->refresh();
+		processEvents();
+		EXPECT_EQ(panel->lightmapSettingsCombo()->currentIndex(), (int)LightmapSettingsFast);
+		window.lightingPopup()->hide();
+		window.close();
+	}
+	// a new run reads it back, and its menu shows it
+	{
+		QSettings store(iniPath, QSettings::IniFormat);
+		CEditorSettings settings(&store);
+		CMainWindow window(&settings, ViewportOpenGl);
+		EXPECT_TRUE(settings.takeProblems().isEmpty());
+		EXPECT_EQ(window.lighting()->lighting().LightmapSettings, LightmapSettingsFast);
+		EXPECT_TRUE(window.lightmapSettingsAction(LightmapSettingsFast)->isChecked());
+		EXPECT_FALSE(window.lightmapSettingsAction(LightmapSettingsProject)->isChecked());
+	}
+}
+
 TEST(CUTMtledLighting, thePanelStaysOpenWhileTheColorSelectorEditsOneOfItsColors)
 {
 	CScratchDir scratch;
