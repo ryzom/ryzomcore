@@ -910,7 +910,7 @@ TEST_F(CUTMaxShapeCorpus, TheColorMapOfAWaterTakesEachCornerToItsCoordinates)
 		const MAXMATH::Matrix3M nodeTM = MAXSCENE::getNodeTM(built->Node, cache);
 		const MAXMATH::Matrix3M objectToLocal = MAXMATH::composePRS(opos, orot, oscale) * nodeTM * MAXMATH::inverseM3(nodeTM);
 		NLMTL::CMaterialParams params;
-		ASSERT_TRUE(MATBUILD::nelMaterialParamsAt0(SCENELIB::materialOf(*built->Node), params));
+		ASSERT_TRUE(MATBUILD::nelMaterialParamsAtFileTime(SCENELIB::materialOf(*built->Node), params));
 		const NLMTL::CTextureSlot &slot = params.Slots[6];
 		const NLMTL::CUVMatrix pm = NLMTL::placementMatrix(slot);
 		// (the coordinates of the corners of each vertex: a vertex on a seam of the mapping has several)
@@ -1161,7 +1161,7 @@ TEST_F(CUTMaxShapeCorpus, TheColorMapOfAWaterIsBuiltWithTheSwitchOfItsSlotOff)
 				ASSERT_TRUE(textures != nullptr);
 				ASSERT_TRUE(textures->setBool(MATBUILD::nelParamIdFor(material, NLMTL::enableSlotParam(6)), false));
 				NLMTL::CMaterialParams params;
-				ASSERT_TRUE(MATBUILD::nelMaterialParamsAt0(material, params));
+				ASSERT_TRUE(MATBUILD::nelMaterialParamsAtFileTime(material, params));
 				EXPECT_FALSE(params.Slots[6].Enabled);
 				EXPECT_EQ(NLMTL::TexMapBitmap, params.Slots[6].Kind);
 				++switched;
@@ -2520,7 +2520,7 @@ TEST_F(CUTMaxShapeCorpus, AnAnimatedCoordinateOfAPlacementIsReadAtFrameZero)
 		// the slot keeps what it stores, the keys are its track, and the placement the export takes is at frame 0
 		EXPECT_EQ(slot.VOffset, 0.f);
 		EXPECT_EQ(slot.Tracks[NLMTL::TexMatVOffset].Keys[0].Value, 0.25f);
-		EXPECT_EQ(NLMTL::placementAtFrame0(slot).VOffset, 0.25f);
+		EXPECT_EQ(NLMTL::placementAtFileTime(slot).VOffset, 0.25f);
 		EXPECT_EQ(NLMTL::animatedPlacementText(slot), "V offset (Linear Float, 0.25 at frame 0)");
 		EXPECT_TRUE(slot.Facts.AnimatedRead.empty());
 		EXPECT_TRUE(slot.Facts.AnimatedNotRead.empty());

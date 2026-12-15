@@ -38,6 +38,7 @@
 #include <vector>
 
 // NeL includes
+#include <nel/misc/common.h>
 
 // Project includes
 #include "reference_target.h"
@@ -45,6 +46,36 @@
 namespace PIPELINE {
 namespace MAX {
 namespace BUILTIN {
+
+/**
+ * The value of a controller at a time that the tools cannot read from its file: thrown by the readers of a value at a
+ * time (CControlKeyFramerBase::floatValueAt and the others) where the file holds neither the value the modelling
+ * program evaluated there nor keys whose value there is proven, so that no value of another time stands in for it. A
+ * reader that knows the node the controller drives sets Node (setNode), and the export of that node fails with the
+ * message.
+ */
+struct EValueAtTime : public NLMISC::Exception
+{
+	EValueAtTime(const std::string &controller, const NLMISC::CClassId &classId, sint32 ticks, const std::string &timeText, const std::string &why);
+	virtual ~EValueAtTime() NL_OVERRIDE { }
+
+	/// The display name of the class of the controller, and its class id
+	std::string Controller;
+	NLMISC::CClassId ClassId;
+	/// The time, in ticks, and as a message says it ("frame 50")
+	sint32 Ticks;
+	std::string TimeText;
+	/// Why its value there is not read
+	std::string Why;
+	/// The node whose value it is, when a reader knows it
+	std::string Node;
+
+	/// "its Bezier Float controller (0x00002007, 0x00000000) has no value at frame 50 that the tools read: why", with
+	/// "node 'NAME': " in front when the node is known (what() gives the same)
+	std::string text() const;
+	/// Names the node, for a reader that knows it and passes the exception on (a node already named stays)
+	void setNode(const std::string &node);
+};
 
 /**
  * Key record layouts as stored in the .max key-table chunks: little-endian dwords, no
@@ -226,38 +257,67 @@ public:
 	bool setDefaultFloat(float value);
 	/// The controller stores a key table chunk (a controller without keys has its value of its own)
 	inline bool hasKeyTable() const { return m_KeyTable != nullptr; }
-	/// The key table holds whole keys of this controller's key size; why otherwise
+	/// The key table holds whole keys of this controller's key size, and the file is saved at tick 0
+	/// (keysWritableAtFileTime); why otherwise
 	bool keyTableWritable(std::string &why) const;
+	/// Whether the keys can be edited: in a file saved at tick 0. A file saved at another time stores the value of the
+	/// controller at that time, which the readers take there (floatValueAt and the others) and which an edit of the keys
+	/// would leave as it was. why says so otherwise
+	bool keysWritableAtFileTime(std::string &why) const;
 	/// No range chunk, or one of 8 bytes (the start and end a key edit writes); why otherwise
 	bool rangeWritable(std::string &why) const;
 
-	//! \name Value at t=0 (tick 0)
-	//! The value this controller drives at time 0 — the key table bracketed at tick 0 (linear
-	//! interpolation between the surrounding keys for the Linear controllers), else the
-	//! default-value chunk. Raw component form (no external math types). Returns false when no
-	//! value can be produced. This is the same "eval at t=0" the export samples: a property
-	//! driven by a controller that happens to be correct at frame 0 resolves here, rather than
-	//! being read as a static field. `out` widths: float[1] / pos float[3] / rot quat float[4] /
-	//! scale float[7] (per-axis scale s[0..2] + axis-system quat q[3..6]).
+	//! \name Value at a time
+	//! The value this controller drives at a time, in ticks, as the modelling program evaluates it, read from what the
+	//! file holds (the probe P_keyed_default, whose file saved at frame 50 the tests read):
+	//! - in a file saved at tick 0, at tick 0: the key table bracketed at tick 0 (the key at tick 0, the first key
+	//!   before it, the last after it; between two keys the interpolation of a Linear Position or Linear Float, the
+	//!   earlier key of the others), else the stored value, as the tools have read every file of the graphics folder;
+	//! - a controller without keys has one value at every time, its stored value (K1 and K5 of the probe: the values
+	//!   the program printed at frames 0, 50 and 100 are the stored ones);
+	//! - the stored value is the program's own evaluation at the last time it evaluated the controller before the save,
+	//!   and holds over the interval chunk 0x2500 stores: a time in that interval takes it (the keyed controllers of
+	//!   the probe hold over 8000 to 8000 the values the program printed at frame 50, and over 0 to 0 in its file saved
+	//!   at frame 0 those of frame 0);
+	//! - at the time of a key of a Bezier Position, a Bezier Scale or a TCB Rotation controller, the value of the key
+	//!   (the probe's keys at frames 0 and 100 hold the values the program printed there);
+	//! - anywhere else the value is interpolated between the keys or follows them past the first and the last by rules
+	//!   that are not proven against the program: EValueAtTime is thrown, never a value of another time.
+	//! Raw component form (no external math types). Returns false when the controller holds no value of the width (no
+	//! stored value of the size). `out` widths: float[1] / pos float[3] / rot quat float[4] / scale float[7] (per-axis
+	//! scale s[0..2] + axis-system quat q[3..6]); the rotation in the convention the file stores.
 	//@{
-	bool floatValueAt0(float &out) const;
-	bool posValueAt0(float out[3]) const;
-	bool rotValueAt0(float out[4]) const;
-	bool scaleValueAt0(float out[7]) const;
+	bool floatValueAt(sint32 ticks, float &out) const;
+	bool posValueAt(sint32 ticks, float out[3]) const;
+	bool rotValueAt(sint32 ticks, float out[4]) const;
+	bool scaleValueAt(sint32 ticks, float out[7]) const;
+	//@}
+
+	//! \name Value at the time of the file
+	//! The value at the time the file was saved at (CSceneClass::fileTime), the time the export plugin evaluates a scene
+	//! at. For a file that does not store its time, a controller without keys gives its stored value, and one with keys
+	//! throws EValueAtTime.
+	//@{
+	bool floatValue(float &out) const;
+	bool posValue(float out[3]) const;
+	bool rotValue(float out[4]) const;
+	bool scaleValue(float out[7]) const;
 	//@}
 
 	//! \name Stored value
-	//! The value the controller holds of its own whatever keys it has: its default-value chunk, the value the skeleton
-	//! export takes. In a file saved with the time slider at frame 50 (the probe P_keyed_default), the keyed
-	//! controllers hold there their value at frame 50. Every skeleton file of the graphics folder is saved at tick 0;
-	//! what the stored value is where it differs there from the value at tick 0 (22 bones of 19 skeleton files) is not
-	//! verified. The same widths as the values at tick 0. False when the controller holds no default-value chunk of
-	//! the size.
+	//! The value the controller holds of its own whatever keys it has: its default-value chunk. It is the program's
+	//! evaluation of the controller at the last time it evaluated it before the save, over the interval of
+	//! storedInterval (see the values at a time). The skeleton export takes it in a file saved at tick 0, as the
+	//! reference skeletons hold it: for 22 bones of 19 skeleton files it differs from the key table read at tick 0. The
+	//! same widths as the values at a time. False when the controller holds no default-value chunk of the size.
 	//@{
 	bool floatStoredValue(float &out) const;
 	bool posStoredValue(float out[3]) const;
 	bool rotStoredValue(float out[4]) const;
 	bool scaleStoredValue(float out[7]) const;
+	/// The interval the stored value holds over (chunk 0x2500: its first and its last tick). False when the controller
+	/// stores no 8-byte interval.
+	bool storedInterval(sint32 &start, sint32 &end) const;
 	//@}
 
 protected:
@@ -273,6 +333,30 @@ protected:
 private:
 	bool isKnownChunkId(uint16 id) const;
 
+	/// Where the value at a time comes from
+	enum TValueSource
+	{
+		/// The key table bracketed at tick 0, in a file saved at tick 0
+		ValueBracketAt0,
+		/// The stored value
+		ValueStored,
+		/// The value of the key \a key
+		ValueKey
+	};
+	/// Where the value at the time comes from; throws EValueAtTime where none gives it
+	TValueSource valueSourceAt(sint32 ticks, uint &key) const;
+	/// The time of the file, for the values at the time of the file; false for a file that does not store it, when the
+	/// controller has no keys (its stored value is its value then); throws EValueAtTime when it has keys
+	bool timeOfFile(sint32 &ticks) const;
+	/// The controller holds no key (no key table, or an empty one)
+	bool keyless() const;
+
+	/// The key table bracketed at tick 0, else the stored value (ValueBracketAt0)
+	bool floatBracketAt0(float &out) const;
+	bool posBracketAt0(float out[3]) const;
+	bool rotBracketAt0(float out[4]) const;
+	bool scaleBracketAt0(float out[7]) const;
+
 	uint16 m_DefaultChunkId;
 	uint16 m_KeyChunkId;
 	uint m_KeySize;
@@ -284,6 +368,7 @@ private:
 	CStorageRaw *m_KeyTable;
 	CStorageRaw *m_Default;
 	CStorageRaw *m_Range;
+	CStorageRaw *m_Interval;
 
 }; /* class CControlKeyFramerBase */
 

@@ -40,6 +40,8 @@
 #include "../material_catalogue.h"
 #include "../material_logic.h"
 #include "../material_params.h"
+#include "../material_script_json.h"
+#include "../../nel_gltf/json_value.h"
 
 using namespace NLMTL;
 using NL3D::CMaterial;
@@ -694,34 +696,65 @@ TEST(NelMaterialBuild, WhatTheMeshCarriesAsATextureMatrix)
 	}
 }
 
+TEST(NelMaterialBuild, AnAnimatedCoordinateOfAFileSavedAtAnotherTimeIsTheSlotsValue)
+{
+	// A file saved at another time than frame 0: the reader put the value there into the slot and marked the track, whose
+	// keys do not give it
+	CMaterialParams p = bitmapMaterial(ShaderNormal);
+	p.Slots[0].VOffset = 0.5f;
+	CParamTrack &track = p.Slots[0].Tracks[TexMatVOffset];
+	track.Keys.push_back(CTrackKey(0, 0.25f));
+	track.Keys.push_back(CTrackKey(1600, 1.25f));
+	float v = 99.f;
+	ASSERT_TRUE(trackValueAtFileTime(track, v));
+	EXPECT_EQ(v, 0.25f);
+	track.AtTime = true;
+	EXPECT_FALSE(trackValueAtFileTime(track, v));
+	EXPECT_EQ(placementAtFileTime(p.Slots[0]).VOffset, 0.5f);
+	EXPECT_EQ(animatedPlacementText(p.Slots[0]), "");
+	EXPECT_FALSE(track.empty());
+	CParamTrack unmarked = track;
+	unmarked.AtTime = false;
+	EXPECT_TRUE(unmarked != track);
+	// the mark goes with the material script of a converted file, and comes back
+	NLGLTF::CJsonValue obj;
+	scriptParamsToJson(p, obj);
+	CMaterialParams back;
+	CScriptJsonReport report;
+	ASSERT_TRUE(scriptParamsFromJson(obj, back, report));
+	EXPECT_TRUE(back.Slots[0].Tracks[TexMatVOffset].AtTime);
+	EXPECT_TRUE(back.Slots[0].Tracks[TexMatVOffset] == track);
+	EXPECT_FALSE(back.Slots[0].Tracks[TexMatUOffset].AtTime);
+}
+
 TEST(NelMaterialBuild, AnAnimatedCoordinateIsTakenAtFrameZero)
 {
 	// the value of a track at frame 0, as the .max library reads the controller there
 	CParamTrack track;
 	float v = 99.f;
-	EXPECT_FALSE(trackValueAt0(track, v));
+	EXPECT_FALSE(trackValueAtFileTime(track, v));
 	track.Keys.push_back(CTrackKey(-800, 1.f));
 	track.Keys.push_back(CTrackKey(800, 3.f));
 	track.Keys.push_back(CTrackKey(1600, 7.f));
-	ASSERT_TRUE(trackValueAt0(track, v));
+	ASSERT_TRUE(trackValueAtFileTime(track, v));
 	EXPECT_EQ(v, 2.f); // a Linear track, between two keys
 	track.Interpolation = CParamTrack::Bezier;
-	ASSERT_TRUE(trackValueAt0(track, v));
+	ASSERT_TRUE(trackValueAtFileTime(track, v));
 	EXPECT_EQ(v, 1.f); // a Bezier track: the earlier key
 	track.Interpolation = CParamTrack::Other;
-	EXPECT_FALSE(trackValueAt0(track, v));
+	EXPECT_FALSE(trackValueAtFileTime(track, v));
 	track.Interpolation = CParamTrack::Linear;
 	track.Keys[1].Time = 0;
-	ASSERT_TRUE(trackValueAt0(track, v));
+	ASSERT_TRUE(trackValueAtFileTime(track, v));
 	EXPECT_EQ(v, 3.f); // a key at frame 0
 	track.Keys.clear();
 	track.Keys.push_back(CTrackKey(160, 0.25f));
 	track.Keys.push_back(CTrackKey(320, 0.75f));
-	ASSERT_TRUE(trackValueAt0(track, v));
+	ASSERT_TRUE(trackValueAtFileTime(track, v));
 	EXPECT_EQ(v, 0.25f); // every key after frame 0: the first
 	track.Keys[0].Time = -320;
 	track.Keys[1].Time = -160;
-	ASSERT_TRUE(trackValueAt0(track, v));
+	ASSERT_TRUE(trackValueAtFileTime(track, v));
 	EXPECT_EQ(v, 0.75f); // every key before it: the last
 
 	// the placement of the export has that value, the slot keeps the one it stores, and the build says it per map
@@ -731,7 +764,7 @@ TEST(NelMaterialBuild, AnAnimatedCoordinateIsTakenAtFrameZero)
 	p.Slots[0].Tracks[TexMatVOffset].Keys.push_back(CTrackKey(0, 0.25f));
 	p.Slots[0].Tracks[TexMatVOffset].Keys.push_back(CTrackKey(1600, 1.25f));
 	EXPECT_EQ(p.Slots[0].VOffset, 0.f);
-	EXPECT_EQ(placementAtFrame0(p.Slots[0]).VOffset, 0.25f);
+	EXPECT_EQ(placementAtFileTime(p.Slots[0]).VOffset, 0.25f);
 	EXPECT_EQ(placementMatrix(p.Slots[0]).m[3][1], -0.25f);
 	EXPECT_EQ(animatedPlacementText(p.Slots[0]), "V offset (Linear Float, 0.25 at frame 0)");
 	CMaterial m;

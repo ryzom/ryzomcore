@@ -535,7 +535,7 @@ static int pb2SelfTest(CStorageOleIn &in, CSceneClassRegistry *reg, bool verbose
 			{
 				++nAnimFloat;
 				float v;
-				if (pb2->getFloatAt0(ps[i].Id, v)) ++nAnimFloatResolved;
+				if (pb2->getFloatAtFileTime(ps[i].Id, v)) ++nAnimFloatResolved;
 			}
 		}
 	}
@@ -607,7 +607,7 @@ static int oldPbSelfTest(CStorageOleIn &in, CSceneClassRegistry *reg, bool verbo
 			if (!ps[i].Animated) continue;
 			++nAnim;
 			float v;
-			if (pb->getFloatAt0(ps[i].Index, v)) ++nAnimResolved;
+			if (pb->getFloatAtFileTime(ps[i].Index, v)) ++nAnimResolved;
 			if (verbose)
 			{
 				CSceneClass *ctrl = dynamic_cast<CSceneClass *>(pb->controllerForParam(ps[i].Index));
@@ -1431,12 +1431,12 @@ static int prsSelfTest(const char *maxFile, CStorageOleIn &in, CSceneClassRegist
 					std::cerr << "  prs SLOT MISMATCH (" << maxFile << ")\n";
 				}
 				float p[3], q[4], s7[7];
-				bool tp = prs->posValueAt0(p), tr = prs->rotValueAt0(q), ts = prs->scaleValueAt0(s7);
+				bool tp = prs->posValue(p), tr = prs->rotValue(q), ts = prs->scaleValue(s7);
 				BUILTIN::CControlKeyFramerBase *kp = dynamic_cast<BUILTIN::CControlKeyFramerBase *>(rm->getReference(0));
 				BUILTIN::CControlKeyFramerBase *kr = dynamic_cast<BUILTIN::CControlKeyFramerBase *>(rm->getReference(1));
 				BUILTIN::CControlKeyFramerBase *ks = dynamic_cast<BUILTIN::CControlKeyFramerBase *>(rm->getReference(2));
 				float p2[3], q2[4], s2[7];
-				bool rp = kp && kp->posValueAt0(p2), rr = kr && kr->rotValueAt0(q2), rs = ks && ks->scaleValueAt0(s2);
+				bool rp = kp && kp->posValue(p2), rr = kr && kr->rotValue(q2), rs = ks && ks->scaleValue(s2);
 				bool bad = (tp != rp) || (tr != rr) || (ts != rs)
 					|| (tp && memcmp(p, p2, 12)) || (tr && memcmp(q, q2, 16)) || (ts && memcmp(s7, s2, 28));
 				if (bad)
@@ -1469,7 +1469,7 @@ static int prsSelfTest(const char *maxFile, CStorageOleIn &in, CSceneClassRegist
 					std::cerr << "  lookat SLOT MISMATCH (" << maxFile << ")\n";
 				}
 				float p[3];
-				if (la->posValueAt0(p)) ++nValPos;
+				if (la->posValue(p)) ++nValPos;
 			}
 		}
 		if (isPrs || isLookAt)

@@ -34,7 +34,7 @@ namespace NLMTL {
 bool CParamTrack::operator==(const CParamTrack &o) const
 {
 	return Interpolation == o.Interpolation && Keys == o.Keys && HasRange == o.HasRange
-	    && RangeBegin == o.RangeBegin && RangeEnd == o.RangeEnd && ControllerClass == o.ControllerClass;
+	    && RangeBegin == o.RangeBegin && RangeEnd == o.RangeEnd && ControllerClass == o.ControllerClass && AtTime == o.AtTime;
 }
 
 // The values come from the texmap field rows of the catalogue; the members are initialised first so

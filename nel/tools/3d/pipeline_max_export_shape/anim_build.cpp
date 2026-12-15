@@ -226,11 +226,11 @@ static uint addMtlTracks(NL3D::CAnimation &animation, CSceneClass *mtl, const st
 	{
 		std::vector<SPB2Block> blocks;
 		readObjectPB2Blocks(nel, blocks);
-		if (resolveNelBoolAt0(blocks, NLB_MAIN, nelParamIdFor(nel, NLMTL::P_bExportTextureMatrix), false))
+		if (resolveNelBoolAtFileTime(blocks, NLB_MAIN, nelParamIdFor(nel, NLMTL::P_bExportTextureMatrix), false))
 		{
 			for (uint i = 0; i < MAX_TEX_STAGE; ++i)
 			{
-				if (!resolveNelBoolAt0(blocks, NLB_TEXTURES, nelParamIdFor(nel, NLMTL::enableSlotParam(i)), false)) continue;
+				if (!resolveNelBoolAtFileTime(blocks, NLB_TEXTURES, nelParamIdFor(nel, NLMTL::enableSlotParam(i)), false)) continue;
 				const SPB2Param *tex = findPB2Param(blocks, NLB_TEXTURES, nelParamIdFor(nel, NLMTL::textureParam(i)));
 				if (!tex) continue;
 				CSceneClass *texmap = pb2RefValue(blocks[NLB_TEXTURES], *tex);

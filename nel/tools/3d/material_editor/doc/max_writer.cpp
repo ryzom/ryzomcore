@@ -1191,7 +1191,7 @@ CMaxMaterialWriter::SScalar CMaxMaterialWriter::scalar(uint32 index, TParamId id
 		s.Reason = quotedLabel(id) + " is driven by an On/Off controller that is not read: " + onOff->layoutError();
 		return s;
 	}
-	if ((info.Flags & FlagDerived) == 0 && MATBUILD::nelControllerValueAt0(id, s.Controller, v))
+	if ((info.Flags & FlagDerived) == 0 && MATBUILD::nelControllerValueAtFileTime(id, s.Controller, v))
 	{
 		s.Kind = info.Type == ParamBool ? SScalar::OnOff : SScalar::FloatController;
 		return s;

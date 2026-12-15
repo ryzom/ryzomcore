@@ -315,6 +315,7 @@ if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_glt
             ut_max_transform_reader.test.cpp
             ut_max_collision_mesh.test.cpp
             ut_max_ligo_instance_group.test.cpp
+            ut_max_file_time.test.cpp
             ut_pipeline_scratch.h
             ut_max_edit_copy.h
             ${MAX_SHAPE_SOURCES}
@@ -340,6 +341,7 @@ if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_glt
             PMB_PACS_EXPORTER="$<TARGET_FILE:pipeline_max_export_pacs_prim>"
             NEL_REPO_SOURCE="${CMAKE_SOURCE_DIR}/"
             PIPELINE_MAX_TEST_SCENE="${CMAKE_CURRENT_SOURCE_DIR}/../3d/pipeline_max/test_scene/test_scene.max"
+            PIPELINE_MAX_TEST_KEYED_50="${CMAKE_CURRENT_SOURCE_DIR}/../3d/pipeline_max/test_scene/keyed_default_50.max"
     )
 endif ()
 # The skeleton tool on a file of the graphics folder (without it that test is left out)

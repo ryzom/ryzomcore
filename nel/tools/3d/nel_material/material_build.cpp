@@ -137,12 +137,13 @@ static CUVMatrix translateMatrix(float tx, float ty, float tz)
 	return r;
 }
 
-bool trackValueAt0(const CParamTrack &track, float &out)
+bool trackValueAtFileTime(const CParamTrack &track, float &out)
 {
 	const std::vector<CTrackKey> &keys = track.Keys;
-	if (keys.empty() || (track.Interpolation != CParamTrack::Linear && track.Interpolation != CParamTrack::Bezier))
+	if (keys.empty() || track.AtTime || (track.Interpolation != CParamTrack::Linear && track.Interpolation != CParamTrack::Bezier))
 		return false;
-	// (CControlKeyFramerBase::floatValueAt0 of the .max library, on the keys as a slot keeps them)
+	// (CControlKeyFramerBase::floatValueAt at tick 0 of the .max library in a file saved at tick 0, on the keys as a
+	// slot keeps them)
 	size_t index = 0;
 	float towardsNext = 0.f;
 	if (keys.front().Time >= 0)
@@ -179,16 +180,16 @@ static float *placementCoord(CTextureSlot &slot, uint coord)
 	}
 }
 
-CTextureSlot placementAtFrame0(const CTextureSlot &slot)
+CTextureSlot placementAtFileTime(const CTextureSlot &slot)
 {
-	CTextureSlot at0 = slot;
+	CTextureSlot atTime = slot;
 	for (uint c = 0; c < NumTexMatCoords; ++c)
 	{
 		float v;
-		if (trackValueAt0(slot.Tracks[c], v))
-			*placementCoord(at0, c) = v;
+		if (trackValueAtFileTime(slot.Tracks[c], v))
+			*placementCoord(atTime, c) = v;
 	}
-	return at0;
+	return atTime;
 }
 
 static std::string floatText(float v);
@@ -200,7 +201,7 @@ std::string animatedPlacementText(const CTextureSlot &slot)
 	for (uint c = 0; c < NumTexMatCoords; ++c)
 	{
 		float v;
-		if (!trackValueAt0(slot.Tracks[c], v))
+		if (!trackValueAtFileTime(slot.Tracks[c], v))
 			continue;
 		if (!text.empty())
 			text += ", ";
@@ -213,8 +214,8 @@ std::string animatedPlacementText(const CTextureSlot &slot)
 
 CUVMatrix placementMatrix(const CTextureSlot &stored)
 {
-	// (an animated coordinate at its value at frame 0)
-	const CTextureSlot slot = placementAtFrame0(stored);
+	// (an animated coordinate at its value at the time of the file)
+	const CTextureSlot slot = placementAtFileTime(stored);
 	// uvw' = S * R * (uvw - offset - middle) + middle, the middle of the map being (0.5, 0.5, 0.5): the offset is
 	// taken off first, then the map is turned about its middle (about U, V and W), then tiled about it. So an offset
 	// of 0.25 moves the map a quarter of its width along U, a turn turns it in place, and a tiling of 2 keeps its
@@ -439,7 +440,7 @@ static std::string floatText(float v)
 
 std::string placementText(const CTextureSlot &stored)
 {
-	const CTextureSlot slot = placementAtFrame0(stored);
+	const CTextureSlot slot = placementAtFileTime(stored);
 	return "offset " + floatText(slot.UOffset) + " " + floatText(slot.VOffset) + ", tiling " + floatText(slot.UTiling) + " " + floatText(slot.VTiling)
 	    + ", angles " + floatText(slot.UAngle) + " " + floatText(slot.VAngle) + " " + floatText(slot.WAngle);
 }
@@ -463,7 +464,10 @@ void placementFactsOfSlot(const CTextureSlot &slot, const std::string &label, bo
 	if (!animated.empty() && !exportsMatrix)
 	{
 		std::string text = label + ": " + animated + " is animated in the file and the material does not export its texture matrix: ";
-		text += "the value at frame 0 is baked into the texture coordinates of the mesh, the animation is not exported";
+		bool atTime = false;
+		for (uint c = 0; c < NumTexMatCoords; ++c)
+			atTime = atTime || slot.Tracks[c].AtTime;
+		text += std::string(atTime ? "the value at the time of the file" : "the value at frame 0") + " is baked into the texture coordinates of the mesh, the animation is not exported";
 		warn(report, text);
 	}
 	if (!facts.AnimatedNotRead.empty())

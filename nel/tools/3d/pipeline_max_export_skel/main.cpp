@@ -11,9 +11,10 @@
 // NeL's CShapeStream + CSkeletonShape + CBoneBase produce (including skeleton LODs built from
 // the NEL3D_APPDATA_BONE_LOD_DISTANCE AppData, same algorithm as CSkeletonShape::build).
 // Non-biped bones take their local transforms from the common reader of a node's transform
-// (MAXSCENE::localPRS) in its stored-value mode: the value a key controller of the position, rotation and
-// scale stores of its own (the value the reference skeletons hold; every skeleton file is saved at tick 0, and
-// what it is where it differs from the key at tick 0 is not verified), and the components of a Position XYZ, Euler XYZ or
+// (MAXSCENE::localPRS) in its stored-value mode: in a file saved at tick 0, the value a key controller of the
+// position, rotation and scale stores of its own (the value the reference skeletons hold; every skeleton file is saved
+// at tick 0), in a file saved at another time its value at that time, as the export plugin evaluates a skeleton at
+// the time of the time slider, and the components of a Position XYZ, Euler XYZ or
 // Scale XYZ controller in the same way. What the reader does not read (a controller of another class, the
 // rotation toward the target of a Look At node) is said as a warning per node and controller, with the
 // value the walk uses for it; no skeleton is refused for it. Biped bones are reconstructed from the
@@ -623,7 +624,7 @@ int pmbExportSkelForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 }
 
 #ifndef PMB_SKEL_NO_MAIN
-int main(int argc, char **argv)
+static int exportMain(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
 	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
@@ -784,4 +785,20 @@ int main(int argc, char **argv)
 
 	return failed ? 1 : 0;
 }
+// A value of the scene that the file does not give at the time it was saved at fails the run with its error, which names the
+// node, the controller and the time (PIPELINE::MAX::BUILTIN::EValueAtTime), rather than an output made of a value of
+// another time
+int main(int argc, char **argv)
+{
+	try
+	{
+		return exportMain(argc, argv);
+	}
+	catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
+	{
+		fprintf(stderr, "ERROR: %s; nothing more of the file is written\n", e.what());
+		return 1;
+	}
+}
+
 #endif /* PMB_SKEL_NO_MAIN */

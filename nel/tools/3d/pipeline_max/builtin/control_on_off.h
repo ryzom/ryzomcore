@@ -60,7 +60,8 @@ namespace BUILTIN {
  * The raw chunks stay authoritative (the overlay discipline of CParamBlock2): parse locates them
  * without claiming them, build re-emits them verbatim. The edits rewrite the 4-byte values in
  * place; a change of the key count replaces the key chunks through CSceneClass::spliceOrphans.
- * This is the one decode of the class: the exporters read the state at tick 0 through it, and an
+ * This is the one decode of the class: the exporters read the state at the time of the file through it
+ * (stateAtFileTime), and an
  * object whose chunks do not have the layout is reported as such (valid() is false, layoutError
  * says where), never read with a guess.
  */
@@ -101,6 +102,11 @@ public:
 	bool stateAt(sint32 tick, bool &state) const;
 	/// The same, false when the chunks are not read
 	bool stateAt(sint32 tick) const;
+	/// The state at the time of the file, as the exporters read it: the initial state when the controller has no key,
+	/// the state at tick 0 (stateAt) in a file saved at tick 0. A controller with keys in a file saved at another time
+	/// throws EValueAtTime: the program's state at a time other than frame 0 is not proven against it (the toggles of a
+	/// key at that very time least of all). False with layoutError when the chunks are not read.
+	bool stateAtFileTime(bool &state) const;
 	//@}
 
 	//! \name Edit (valid between parse and clean)

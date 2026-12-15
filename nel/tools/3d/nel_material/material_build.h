@@ -77,17 +77,20 @@ struct CUVMatrix
 /// purpose. A turn about U or V goes through the third coordinate of the map channel. See the comment in
 /// material_build.cpp for what is measured and what is not.
 CUVMatrix placementMatrix(const CTextureSlot &slot);
-/// The value at frame 0 of the track of an animated coordinate, as the .max library reads a Linear Float or a Bezier
-/// Float controller there (its floatValueAt0): the key at frame 0, the nearest key when all are before or after it,
-/// and between two keys the interpolation of a Linear track, the earlier key of a Bezier one. False for a track
-/// without keys or of another kind: the coordinate has the value the slot stores.
-bool trackValueAt0(const CParamTrack &track, float &out);
-/// The slot with each coordinate of its placement that has such a track at its value at frame 0: the placement
-/// the export takes, as the reference exporter plugin takes a file exported at its first frame. placementMatrix
-/// and placementText are of this slot.
-CTextureSlot placementAtFrame0(const CTextureSlot &slot);
-/// The coordinates placementAtFrame0 takes from a track, for a message: "V offset (Linear Float, 0.25 at frame 0)",
-/// with what the facts of the file name the same way (CTextureSlotFacts::AnimatedRead); empty when there is none.
+/// The value of the track of an animated coordinate at the time of its file, where its keys give it: in a track of a
+/// file saved at tick 0, the value at frame 0 as the .max library reads a Linear Float or a Bezier Float controller
+/// there (CControlKeyFramerBase::floatValueAt at tick 0): the key at frame 0, the nearest key when all are before or
+/// after it, and between two keys the interpolation of a Linear track, the earlier key of a Bezier one. False for a
+/// track without keys or of another kind, and for one whose value at the time of its file the slot holds
+/// (CParamTrack::AtTime): the coordinate has the value the slot stores.
+bool trackValueAtFileTime(const CParamTrack &track, float &out);
+/// The slot with each coordinate of its placement that has such a track at its value there: the placement the
+/// export takes, as the export plugin takes the placement at the time it exports a file at, the time of the file.
+/// placementMatrix and placementText are of this slot.
+CTextureSlot placementAtFileTime(const CTextureSlot &slot);
+/// The coordinates placementAtFileTime takes from a track, for a message: "V offset (Linear Float, 0.25 at frame
+/// 0)", with what the facts of the file name the same way (CTextureSlotFacts::AnimatedRead, which names the
+/// coordinates read at the time of a file saved at another time); empty when there is none.
 std::string animatedPlacementText(const CTextureSlot &slot);
 /// The same matrix as a NeL texture matrix (the V axis flipped to NeL's UV origin).
 NLMISC::CMatrix uvMatrixToNel(const CUVMatrix &m);

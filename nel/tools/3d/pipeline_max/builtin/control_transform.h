@@ -74,18 +74,18 @@ public:
 	virtual void init() NL_OVERRIDE;
 	virtual void toStringLocal(std::ostream &ostream, const std::string &pad = "", uint filter = 0) const NL_OVERRIDE;
 
-	//! \name Sub-controller value at t=0
-	//! Resolve a reference slot to a typed keyframer and evaluate at tick 0
-	//! (CControlKeyFramerBase::{pos,rot,scale,float}ValueAt0 — key table bracketed at tick 0,
-	//! else the default-value chunk). Returns false when the slot is empty or its controller
+	//! \name Sub-controller value at the time of the file
+	//! Resolve a reference slot to a typed keyframer and evaluate it at the time of the file
+	//! (CControlKeyFramerBase::{pos,rot,scale,float}Value, which throws EValueAtTime where the
+	//! file does not give it). Returns false when the slot is empty or its controller
 	//! is not a typed keyframer; no non-keyframer sub-controller carries a default-value chunk
 	//! (0x2501/0x2503/0x2504/0x2505) anywhere in the corpus, so there is deliberately no
 	//! raw-chunk fallback.
 	//@{
-	bool slotPosValueAt0(uint slot, float out[3]) const;
-	bool slotRotValueAt0(uint slot, float out[4]) const;
-	bool slotScaleValueAt0(uint slot, float out[7]) const;
-	bool slotFloatValueAt0(uint slot, float &out) const;
+	bool slotPosValue(uint slot, float out[3]) const;
+	bool slotRotValue(uint slot, float out[4]) const;
+	bool slotScaleValue(uint slot, float out[7]) const;
+	bool slotFloatValue(uint slot, float &out) const;
 	//@}
 
 	/// An own chunk the controller claimed, NULL when it has none of that id
@@ -141,11 +141,11 @@ public:
 	CReferenceMaker *scaleController() const { return getReference(2); }
 	//@}
 
-	//! \name Values at t=0 (typed keyframer eval; false when a slot is not a typed keyframer)
+	//! \name Values at the time of the file (typed keyframer eval; false when a slot is not a typed keyframer)
 	//@{
-	bool posValueAt0(float out[3]) const { return slotPosValueAt0(0, out); }
-	bool rotValueAt0(float out[4]) const { return slotRotValueAt0(1, out); }
-	bool scaleValueAt0(float out[7]) const { return slotScaleValueAt0(2, out); }
+	bool posValue(float out[3]) const { return slotPosValue(0, out); }
+	bool rotValue(float out[4]) const { return slotRotValue(1, out); }
+	bool scaleValue(float out[7]) const { return slotScaleValue(2, out); }
 	//@}
 
 protected:
@@ -191,11 +191,11 @@ public:
 	CReferenceMaker *scaleController() const { return getReference(3); }
 	//@}
 
-	//! \name Values at t=0 (typed keyframer eval; false when a slot is not a typed keyframer)
+	//! \name Values at the time of the file (typed keyframer eval; false when a slot is not a typed keyframer)
 	//@{
-	bool posValueAt0(float out[3]) const { return slotPosValueAt0(1, out); }
-	bool rollValueAt0(float &out) const { return slotFloatValueAt0(2, out); }
-	bool scaleValueAt0(float out[7]) const { return slotScaleValueAt0(3, out); }
+	bool posValue(float out[3]) const { return slotPosValue(1, out); }
+	bool rollValue(float &out) const { return slotFloatValue(2, out); }
+	bool scaleValue(float out[7]) const { return slotScaleValue(3, out); }
 	//@}
 
 	/// The settings of the controller, as the probe P_lookat found them stored for each value it set: chunk 0x0100 (4 bytes)

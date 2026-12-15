@@ -238,7 +238,7 @@ struct SBuiltShape
 	INode *Node;
 	NLMISC::CSmartPtr<NL3D::IShape> Shape;
 	TShapeClass Class;
-	/// The node's world matrix at tick 0. A shape that is not Skinned has its vertices in the
+	/// The node's world matrix at the time of the file. A shape that is not Skinned has its vertices in the
 	/// node's local space: display it with this matrix. (The shape's own default transform is the
 	/// node's transform relative to its parent.)
 	NLMISC::CMatrix WorldMatrix;

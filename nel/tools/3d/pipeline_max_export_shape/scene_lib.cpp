@@ -320,18 +320,18 @@ CSceneClass *pb2RefValue(const SPB2Block &block, const SPB2Param &param)
 	return dynamic_cast<CSceneClass *>(rm->getReference(param.RefSlot));
 }
 
-bool resolveNelBoolAt0(const std::vector<SPB2Block> &blocks, uint block, uint16 id, bool def)
+bool resolveNelBoolAtFileTime(const std::vector<SPB2Block> &blocks, uint block, uint16 id, bool def)
 {
 	const SPB2Param *p = findPB2Param(blocks, block, id);
 	if (!p) return def;
 	if (p->HasConstant) return p->I != 0;
 	// Controller-backed: an On/Off controller keyed onto the flag (bExportTextureMatrix is animated
-	// this way on some materials); its state at tick 0.
+	// this way on some materials); its state at the time of the file.
 	if (p->RefBacked)
 	{
 		bool state;
 		COnOffController *onOff = dynamic_cast<COnOffController *>(pb2RefValue(blocks[block], *p));
-		if (onOff && onOff->stateAt(0, state)) return state;
+		if (onOff && onOff->stateAtFileTime(state)) return state;
 		if (onOff)
 			fprintf(stderr, "WARNING: an On/Off controller that is not read (%s) drives parameter %u of block %u: the exporter uses %s\n",
 			    onOff->layoutError().c_str(), (uint)id, block, def ? "on" : "off");

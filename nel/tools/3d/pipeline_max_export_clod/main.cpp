@@ -70,6 +70,7 @@
 #include "../pipeline_max_export_common/db_path.h"
 #include "../pipeline_max_export_common/xref_resolve.h"
 #include "../pipeline_max_export_common/max_scene.h"
+#include "../pipeline_max/builtin/control_keyframer.h"
 #include "../pipeline_max_export_common/physique_skin.h"
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/node_props.h"
@@ -422,7 +423,7 @@ int pmbExportClodsForGltf(PMAXLOAD::SLoadedMax &lm, bool exportLighting,
 // ---------------------------------------------------------------------------------------------
 
 #ifndef PMB_CLOD_NO_MAIN
-int main(int argc, char **argv)
+static int exportMain(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
 	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
@@ -541,6 +542,22 @@ int main(int argc, char **argv)
 	printf("EXPORTED %u clods, %u skipped\n", (uint)files.size(), skipped);
 	return ret;
 }
+// A value of the scene that the file does not give at the time it was saved at fails the run with its error, which names the
+// node, the controller and the time (PIPELINE::MAX::BUILTIN::EValueAtTime), rather than an output made of a value of
+// another time
+int main(int argc, char **argv)
+{
+	try
+	{
+		return exportMain(argc, argv);
+	}
+	catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
+	{
+		fprintf(stderr, "ERROR: %s; nothing more of the file is written\n", e.what());
+		return 1;
+	}
+}
+
 #endif /* PMB_CLOD_NO_MAIN */
 
 /* end of file */

@@ -1,7 +1,7 @@
 /**
  * \file scene_lib.h
  * \brief Generic headless .max scene access for the shape exporter: scene loading, script
- * AppData, ParamBlock/ParamBlock2 reading, PRS controller values at t=0, node TM computation,
+ * AppData, ParamBlock/ParamBlock2 reading, PRS controller values at the time of the file, node TM computation,
  * derived-object chain walking and XRef resolution. Adapted from the ig exporter's in-file
  * helpers (pipeline_max_export_ig/main.cpp) with a full typed ParamBlock2 record decode on top
  * (values by (block, param) or by script parameter name through per-script tables).
@@ -248,22 +248,22 @@ const SPB2Param *findPB2Param(const std::vector<SPB2Block> &blocks, uint blockIn
 // The scene object referenced by a ref-backed PB2 param (texmap etc.), NULL when absent.
 CSceneClass *pb2RefValue(const SPB2Block &block, const SPB2Param &param);
 
-/// A NeL-material bool param's value at t=0: the inline constant, else the state at tick 0 of an
-/// On/Off controller keyed onto the flag (BUILTIN::COnOffController, e.g. bExportTextureMatrix),
+/// A NeL-material bool param's value at the time of the file: the inline constant, else the state there of an
+/// On/Off controller keyed onto the flag (BUILTIN::COnOffController::stateAtFileTime, e.g. bExportTextureMatrix),
 /// else the default (with a warning for an On/Off controller whose chunks are not read).
-bool resolveNelBoolAt0(const std::vector<SPB2Block> &blocks, uint block, uint16 id, bool def);
+bool resolveNelBoolAtFileTime(const std::vector<SPB2Block> &blocks, uint block, uint16 id, bool def);
 
 // ---------------------------------------------------------------------------------------------
-// Controller values at t=0 (PRS sub-controllers; typed keyframer key tables bracketed at t=0,
-// else the keyframer's claimed default-value chunk 0x2503/0x2504/0x2505 — non-keyframer
+// Controller values at the time of the file (PRS sub-controllers; typed keyframers, see
+// MAXSCENE::posValueAtFileTime — non-keyframer
 // controllers yield the identity/zero default, see max_scene.h §10j-dix note)
 
-using MAXSCENE::posValueAt0;
-using MAXSCENE::rotValueAt0;
-using MAXSCENE::scaleValueAt0;
+using MAXSCENE::posValueAtFileTime;
+using MAXSCENE::rotValueAtFileTime;
+using MAXSCENE::scaleValueAtFileTime;
 
-// Bezier float controller value at t=0 (morph channel weights); returns def when absent.
-using MAXSCENE::floatValueAt0;
+// Bezier float controller value at the time of the file (morph channel weights); returns def when absent.
+using MAXSCENE::floatValueAtFileTime;
 
 // ---------------------------------------------------------------------------------------------
 // Node access

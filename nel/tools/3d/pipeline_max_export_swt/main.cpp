@@ -42,6 +42,7 @@
 
 #include "../pipeline_max/storage_ole.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -54,6 +55,7 @@
 #include "../pipeline_max/dll_directory.h"
 #include "../pipeline_max/class_directory_3.h"
 #include "../pipeline_max/scene.h"
+#include "../pipeline_max/builtin/control_keyframer.h"
 #include "../pipeline_max/scene_class_registry.h"
 #include "../pipeline_max/builtin/builtin.h"
 #include "../pipeline_max/update1/update1.h"
@@ -164,7 +166,7 @@ int pmbExportSwtForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 }
 
 #ifndef PMB_SWT_NO_MAIN
-int main(int argc, char **argv)
+static int exportMain(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
 	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
@@ -203,6 +205,22 @@ int main(int argc, char **argv)
 	}
 	return 0;
 }
+// A value of the scene that the file does not give at the time it was saved at fails the run with its error, which names the
+// node, the controller and the time (PIPELINE::MAX::BUILTIN::EValueAtTime), rather than an output made of a value of
+// another time
+int main(int argc, char **argv)
+{
+	try
+	{
+		return exportMain(argc, argv);
+	}
+	catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
+	{
+		fprintf(stderr, "ERROR: %s; nothing more of the file is written\n", e.what());
+		return 1;
+	}
+}
+
 #endif /* PMB_SWT_NO_MAIN */
 
 /* end of file */

@@ -173,8 +173,8 @@ public:
 		/// on showing it: the material is then both in a slot and under the NeL Material
 		uint SampleSlots;
 		/// The basic values of the Standard material that are no constants (a controller drives them), by the
-		/// name of the parameter of the NeL Material: it has the value at the first frame (a value whose
-		/// controller the library does not evaluate is refused by the check)
+		/// name of the parameter of the NeL Material: it has the value at the time of the file (a value whose
+		/// controller the library does not evaluate there is refused by the check)
 		std::vector<std::string> NotConstant;
 		/// CSceneClassContainer::appendObject's sentence for a file of the later scene version, empty otherwise
 		std::string Unverified;

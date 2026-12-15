@@ -2,8 +2,8 @@
  * \file max_scene.h
  * \brief Shared Max scene-graph transform helpers for the headless exporters: the node world-TM
  * accumulation the reference plugin gets from 3ds Max's GetNodeTM (PRS / LookAt controllers
- * evaluated at t=0, composed through the Max Matrix3 math in max_math.h), the getLocalMatrix /
- * decompMatrix / convertMatrix operations of CExportNel, and the controller value-at-t=0 readers.
+ * evaluated at the time of the file, composed through the Max Matrix3 math in max_math.h), the getLocalMatrix /
+ * decompMatrix / convertMatrix operations of CExportNel, and the readers of controller values at the time of the file.
  * These were duplicated across pipeline_max_export_ig / _shape (and now _skel); consolidated here
  * so the copies stop drifting — see pipeline_max_design.md's note on the max_math/db_path
  * consolidation. Governed by the same T3-epsilon bit-exactness contract as max_math.
@@ -53,16 +53,18 @@
 
 namespace MAXSCENE {
 
-// The two transform-controller classes whose value we can evaluate at t=0 are the typed
+// The two transform-controller classes whose value we can evaluate are the typed
 // CControlPRS (0x2005) / CControlLookAt (0x2006) — see pipeline_max/builtin/control_transform.h;
 // identity lives on the typed classes (dynamic_cast), not on exported ClassId constants.
 
 // ---------------------------------------------------------------------------------------------
-// Controller value at t=0.
+// Controller value at the time of the file.
 //
-// A transform sub-controller's value at tick 0 — the key table bracketed at tick 0 for the typed
-// keyframers (CControlKeyFramerBase::{pos,rot,scale,float}ValueAt0), else the default-value chunk
-// (0x2503 pos / 0x2504 rot / 0x2505 scale / 0x2501 float, claimed by the keyframer). A controller
+// A transform sub-controller's value at the time its file was saved at, the time the export plugin
+// evaluates a scene at (CControlKeyFramerBase::{pos,rot,scale,float}Value: in a file saved at tick
+// 0 the key table bracketed at tick 0, else the default-value chunk 0x2503 pos / 0x2504 rot /
+// 0x2505 scale / 0x2501 float; in a file saved at another time the value the file holds there, or
+// EValueAtTime thrown). A controller
 // that is not a typed keyframer yields the identity/zero default: the corpus-wide 0x9008
 // inventory (design doc §10j-dix) established that no non-keyframer sub-controller carries a
 // default-value chunk anywhere, so the historical raw-chunk fallback never fired and is gone.
@@ -70,10 +72,10 @@ namespace MAXSCENE {
 // (the inverse of the node-TM rotation); feed it straight to MAXMATH::composePRS, whose
 // quatToMatrix3 (= Max Quat::MakeMatrix) already bakes in the transpose.
 
-MAXMATH::Point3M     posValueAt0(PIPELINE::MAX::CSceneClass *ctrl);
-MAXMATH::QuatM       rotValueAt0(PIPELINE::MAX::CSceneClass *ctrl);
-MAXMATH::ScaleValueM scaleValueAt0(PIPELINE::MAX::CSceneClass *ctrl);
-float                floatValueAt0(PIPELINE::MAX::CSceneClass *ctrl, float def);
+MAXMATH::Point3M     posValueAtFileTime(PIPELINE::MAX::CSceneClass *ctrl);
+MAXMATH::QuatM       rotValueAtFileTime(PIPELINE::MAX::CSceneClass *ctrl);
+MAXMATH::ScaleValueM scaleValueAtFileTime(PIPELINE::MAX::CSceneClass *ctrl);
+float                floatValueAtFileTime(PIPELINE::MAX::CSceneClass *ctrl, float def);
 
 // Read an object-offset PRS (chunks 0x096a pos / 0x096b rot / 0x096c scale on the node), the
 // GetObjOffset{Pos,Rot,Scale} the reference applies to build objectTM = offsetTM * nodeTM.
@@ -86,14 +88,20 @@ bool readObjectOffset(PIPELINE::MAX::BUILTIN::INode *node,
 // One reader of a node's transform: the controllers of the position, the rotation and the scale of its transform
 // controller, in the value the caller asks for, and what it did not read.
 
-// Which value of a key controller the reader takes. KeyValueAt0 is the value at tick 0: the key table bracketed at tick 0
-// (a Linear Position interpolated between the two keys around it), else the stored value. KeyValueStored is the value the
-// controller stores of its own, whatever its keys: the one the skeleton export takes, which the reference skeletons hold
-// (saved at tick 0; what it is where it differs from the key at tick 0 is not verified). The Position XYZ, Euler XYZ and
-// Scale XYZ controllers give the value of their components in the same mode.
+// Which value of a key controller the reader takes. KeyValueAtFileTime is the value at the time the file was saved at,
+// the time the export plugin evaluates a scene at (CControlKeyFramerBase::posValue and the others: in a file saved at tick
+// 0 the key table bracketed at tick 0, a Linear Position interpolated between the two keys around it, else the stored
+// value; in a file saved at another time the value the file holds there, or EValueAtTime thrown). KeyValueAtTick0 is the
+// value at tick 0 whatever the time of the file, for what the export plugin evaluates at a literal 0 (the instances of an
+// instance group). KeyValueStored is the skeleton export's: in a file saved at tick 0 the value the controller stores of its
+// own, whatever its keys, which the reference skeletons hold (the stored value is the program's evaluation at the last time
+// it evaluated the controller before the save); in a file saved at another time the value at that time, as
+// KeyValueAtFileTime. The Position XYZ, Euler XYZ and Scale XYZ controllers give the value of their components in the same
+// mode.
 enum TKeyValue
 {
-	KeyValueAt0,
+	KeyValueAtFileTime,
+	KeyValueAtTick0,
 	KeyValueStored
 };
 
@@ -334,16 +342,22 @@ struct SNodeTMCache
 	std::set<PIPELINE::MAX::BUILTIN::INode *> CameBack;
 	// The nodes in TM whose matrix the program marks as without scale (nodeTMWithoutScale)
 	std::set<PIPELINE::MAX::BUILTIN::INode *> WithoutScale;
+	// When the transforms are evaluated: at the time of the file, the time the export plugin evaluates a scene at, or at
+	// tick 0 for what it evaluates at a literal 0 (KeyValueAtTick0)
+	TKeyValue KeyValue;
 	SNodeTMCache()
 	    : SceneRoot(nullptr)
 	    , Sink(nullptr)
+	    , KeyValue(KeyValueAtFileTime)
 	{
 	}
 };
 
-// The node's world TM at t=0 — Max's GetNodeTM(time) reproduced by composing the node's PRS
+// The node's world TM at the time of the file (or at tick 0, by the cache's KeyValue) — Max's
+// GetNodeTM(time) reproduced by composing the node's PRS
 // controller (composePRS) with its parent's world TM (Max Matrix3 order: local * parent),
-// recursively and memoized. Nodes that are not CNodeImpl (the scene root) return identity. A Look At node is placed by
+// recursively and memoized. A controller whose value the file does not give at that time throws
+// EValueAtTime, which names the node (localPRS). Nodes that are not CNodeImpl (the scene root) return identity. A Look At node is placed by
 // lookAtMatrix: the eye its position in the frame of its father, the target where getNodeTM places the target node (the
 // origin of the world for a node without a target, under no father or a father at that origin; with the target as the up
 // node, a target neither turned nor scaled); a Look At node whose
@@ -466,7 +480,7 @@ NLMISC::CVector pluginNormed(const NLMISC::CVector &v);
 
 // Where a PACS primitive of the scene is and how large, as the collision takes it (NLPACS::CPrimitiveDesc): a
 // primitive is upright whatever its node is turned by, a box is turned about Z by the angle of the I axis of its
-// node, and the height goes up from the position. The sizes are those of tick 0, the time the matrix of the node is
+// node, and the height goes up from the position. The sizes are those of the time of the file, the time the matrix of the node is
 // read at.
 struct SPacsPlacement
 {
@@ -479,7 +493,7 @@ struct SPacsPlacement
 	// The turn about Z in [0, 2pi); 0 for a cylinder
 	float Orientation;
 	NLMISC::CVector Position;
-	// A controller drives a size: Length and Height are its values at tick 0
+	// A controller drives a size: Length and Height are its values at the time of the file
 	bool SizeAnimated;
 
 	SPacsPlacement()
@@ -499,7 +513,7 @@ struct SPacsPlacement
 bool pacsPlacement(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache, SPacsPlacement &placement, std::string &err);
 
 // What the PACS primitive export writes of the PACS primitive a node holds: the twelve parameters of the primitive as
-// the export reads them (an Absorbtion ratio a controller drives: its value at tick 0) and its placement.
+// the export reads them (an Absorbtion ratio a controller drives: its value at the time of the file) and its placement.
 struct SPacsPrimitive
 {
 	// What the export could not read of a primitive it stops on
@@ -543,7 +557,10 @@ bool pacsPrimitive(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache, SPa
 // ---------------------------------------------------------------------------------------------
 // The instances of an instance group, as the instance group export takes them (CExportNel::buildInstanceGroup and
 // getNelObjectName of the reference plugin). The object of a node is its base object through the derived objects and
-// the XRef objects (XREFRESOLVE::baseObjectOf: XREFRESOLVE::configure is called first). The instance group export and
+// the XRef objects (XREFRESOLVE::baseObjectOf: XREFRESOLVE::configure is called first). The plugin evaluates the object
+// at tick 0 for these (EvalWorldState(0) in getNelObjectName, and in the rule of getModifier), whatever the
+// time it exports at: these read the classes and the stored values of the objects, which are those of every time. The
+// instance group export and
 // the Material Editor both ask these, so that what the editor shows as an instance is what the export writes. They are
 // defined in max_scene_instances.cpp, apart from the sources of the shape process, which reads none of the rows they read.
 

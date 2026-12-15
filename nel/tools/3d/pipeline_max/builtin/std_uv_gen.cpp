@@ -336,6 +336,7 @@ bool CStdUVGen::canSetKeys(TCoord c, const std::vector<sint32> &times, bool hasR
 		why = "a " + ucstring(ctrl->classDesc()->displayName()).toUtf8() + " controller drives it; only the keys of Linear Float controllers are written";
 		return false;
 	}
+	if (!lin->keysWritableAtFileTime(why)) return false;
 	if (times.empty())
 	{
 		why = "a track without keys makes the coordinate constant, which is a structural edit";

@@ -1,0 +1,216 @@
+/**
+ * \file ut_max_file_time.test.cpp
+ * \brief The exports of a scene file at the time it was saved at: the file of the probe P_keyed_default saved with the
+ * time slider at frame 50 (pipeline_max/test_scene/keyed_default_50.max, whose README holds what the modelling program
+ * printed of it), and a copy of it whose stored time says frame 25, where its controllers with keys hold no value.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026  by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE.  If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <gtest/gtest.h>
+
+#include <nel/misc/types_nl.h>
+#include <nel/misc/common.h>
+#include <nel/misc/file.h>
+
+#include <cmath>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "ut_pipeline_scratch.h"
+#include "../3d/pipeline_max_export_common/max_load.h"
+#include "../3d/pipeline_max_export_common/max_math.h"
+#include "../3d/pipeline_max_export_common/max_scene.h"
+#include "../3d/pipeline_max/max_document.h"
+#include "../3d/pipeline_max/scene.h"
+#include "../3d/pipeline_max/scene_class.h"
+#include "../3d/pipeline_max/builtin/control_keyframer.h"
+#include "../3d/pipeline_max/builtin/node_impl.h"
+
+using namespace PIPELINE::MAX;
+using namespace PIPELINE::MAX::BUILTIN;
+using NLUTPIPELINE::CScratchDir;
+
+namespace {
+
+CNodeImpl *nodeNamed(CScene *scene, const std::string &name)
+{
+	CSceneClassContainer *container = scene->container();
+	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+	{
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(container->getByStorageIndex(i));
+		if (node && ucstring(node->userName()).toUtf8() == name)
+			return node;
+	}
+	return NULL;
+}
+
+std::string bitsOf(const float *v, uint n)
+{
+	std::string s;
+	for (uint i = 0; i < n; ++i)
+	{
+		uint32 u;
+		memcpy(&u, &v[i], 4);
+		s += NLMISC::toString(i ? " %x" : "%x", u);
+	}
+	return s;
+}
+
+// A copy of the file of the probe whose Config stream says it was saved at another time (in ticks): the leaf 0x0070 of
+// the time configuration given another value, every other byte as the program saved it. Its key controllers hold the
+// values of frame 50 over 8000 to 8000, so that at the time the copy says they hold none
+bool copyAtTime(const std::string &target, sint32 ticks, std::string &err)
+{
+	CMaxDocument doc;
+	if (!doc.load(PIPELINE_MAX_TEST_KEYED_50, err, false)) return false;
+	const std::vector<uint8> *stored = doc.stream("Config");
+	if (!stored)
+	{
+		err = "no Config stream";
+		return false;
+	}
+	// the leaf: id 0x0070, size 10 (its header and four bytes), the value 8000 of frame 50
+	static const uint8 leaf[] = { 0x70, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x40, 0x1f, 0x00, 0x00 };
+	std::vector<uint8> config = *stored;
+	size_t found = std::string::npos, count = 0;
+	for (size_t i = 0; i + sizeof(leaf) <= config.size(); ++i)
+	{
+		if (memcmp(&config[i], leaf, sizeof(leaf)) == 0)
+		{
+			found = i;
+			++count;
+		}
+	}
+	if (count != 1)
+	{
+		err = NLMISC::toString("the time leaf is found %u times in the Config stream", (uint)count);
+		return false;
+	}
+	memcpy(&config[found + 6], &ticks, 4);
+	CMaxDocument::SSaveOptions options;
+	options.ReplaceStreams.push_back(CMaxDocument::TStream("Config", config));
+	return doc.saveCopy(target, err, options);
+}
+
+} /* anonymous namespace */
+
+// The node matrices at the time of the file, frame 50, and at tick 0 for what the export plugin evaluates there (the
+// instances of an instance group): the positions the program printed for K2_twokeys at frames 50 and 0
+TEST(CUTMaxFileTime, NodeMatricesAtTheTimeOfTheFileAndAtTick0)
+{
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(PIPELINE_MAX_TEST_KEYED_50, lm));
+	sint32 ticks = -1;
+	std::string why;
+	ASSERT_TRUE(lm.Scene->fileTime(ticks, why)) << why;
+	EXPECT_EQ(8000, ticks);
+	CNodeImpl *k2 = nodeNamed(lm.Scene, "K2_twokeys");
+	ASSERT_TRUE(k2 != NULL);
+
+	MAXSCENE::SNodeTMCache atFileTime;
+	const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(k2, atFileTime);
+	EXPECT_EQ("40000000 0 0", bitsOf(&tm.m[3][0], 3));
+	// a uniform scale of 1.5 at frame 50
+	for (int r = 0; r < 3; ++r)
+		EXPECT_NEAR(1.5, sqrt((double)tm.m[r][0] * tm.m[r][0] + (double)tm.m[r][1] * tm.m[r][1] + (double)tm.m[r][2] * tm.m[r][2]), 1e-6) << r;
+
+	MAXSCENE::SNodeTMCache atTick0;
+	atTick0.KeyValue = MAXSCENE::KeyValueAtTick0;
+	const MAXMATH::Matrix3M tm0 = MAXSCENE::getNodeTM(k2, atTick0);
+	EXPECT_EQ("3f800000 0 0", bitsOf(&tm0.m[3][0], 3));
+	for (int r = 0; r < 3; ++r)
+		EXPECT_NEAR(1.0, sqrt((double)tm0.m[r][0] * tm0.m[r][0] + (double)tm0.m[r][1] * tm0.m[r][1] + (double)tm0.m[r][2] * tm0.m[r][2]), 1e-6) << r;
+
+	// the skeleton export's reading: in a file saved at another time than tick 0, the value at that time
+	MAXSCENE::SLocalPRS prs;
+	std::vector<MAXSCENE::STransformGap> gaps;
+	MAXSCENE::localPRS(k2, MAXSCENE::KeyValueStored, prs, gaps);
+	EXPECT_TRUE(gaps.empty());
+	EXPECT_EQ("40000000 0 0", bitsOf(&prs.Pos.x, 3));
+	EXPECT_EQ("0 0 bed8616c 3f6803c9", bitsOf(&prs.Rot.x, 4));
+	PMAXLOAD::freeLoadedMax(lm);
+}
+
+// Where the file holds no value of a controller at its time, the node that is made of it is not exported, and the error
+// says the node, the controller and the time; the nodes without keys are exported as at any time
+TEST(CUTMaxFileTime, AValueTheFileDoesNotGiveAtItsTimeFailsTheExportOfItsNode)
+{
+	CScratchDir scratch("max_file_time");
+	const std::string copy = scratch.dir() + "keyed_default_25.max";
+	std::string err;
+	ASSERT_TRUE(copyAtTime(copy, 4000, err)) << err;
+
+	// the reader of the scene: the node is named, with its controller and the time
+	{
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(PMAXLOAD::loadMaxFile(copy, lm));
+		CNodeImpl *k2 = nodeNamed(lm.Scene, "K2_twokeys");
+		ASSERT_TRUE(k2 != NULL);
+		MAXSCENE::SNodeTMCache cache;
+		try
+		{
+			MAXSCENE::getNodeTM(k2, cache);
+			ADD_FAILURE() << "a matrix at frame 25";
+		}
+		catch (const EValueAtTime &e)
+		{
+			EXPECT_EQ("K2_twokeys", e.Node);
+			EXPECT_EQ("Bezier Position", e.Controller);
+			EXPECT_EQ("frame 25", e.TimeText);
+		}
+		// what the cache holds afterwards is not changed by the failure: the node fails again, and another node is placed
+		EXPECT_THROW(MAXSCENE::getNodeTM(k2, cache), EValueAtTime);
+		CNodeImpl *k5 = nodeNamed(lm.Scene, "K5_nokeys");
+		ASSERT_TRUE(k5 != NULL);
+		const MAXMATH::Matrix3M tm5 = MAXSCENE::getNodeTM(k5, cache);
+		EXPECT_EQ("41400000 0 0", bitsOf(&tm5.m[3][0], 3));
+		PMAXLOAD::freeLoadedMax(lm);
+	}
+
+	// the shape export: the boxes with keys are not written, their errors say why; the others are
+	{
+		const std::string outDir = scratch.mkdir("out25");
+		std::string output;
+		EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, "\"" + copy + "\" \"" + outDir + "\"", output));
+		EXPECT_NE(std::string::npos, output.find("ERROR: node 'K2_twokeys': its shape is not built: a value it is made of is not read at the time of the "
+		                                         "file (node 'K2_twokeys': its Bezier Position controller (0x00002008, 0x00000000) has no value at "
+		                                         "frame 25 that the tools read: it has 2 keys, from frame 0 to frame 100"))
+		    << output;
+		for (const char *name : { "k2_twokeys", "k3_key100", "k4_editoff" })
+			EXPECT_FALSE(NLMISC::CFile::fileExists(outDir + name + ".shape")) << name << ": " << output;
+		for (const char *name : { "k1_prekey", "k5_nokeys" })
+			EXPECT_TRUE(NLMISC::CFile::fileExists(outDir + name + ".shape")) << name << ": " << output;
+	}
+
+	// the file as the program saved it, at frame 50: every box is written
+	{
+		const std::string outDir = scratch.mkdir("out50");
+		std::string output;
+		EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, std::string("\"") + PIPELINE_MAX_TEST_KEYED_50 + "\" \"" + outDir + "\"", output)) << output;
+		for (const char *name : { "k1_prekey", "k2_twokeys", "k3_key100", "k4_editoff", "k5_nokeys" })
+			EXPECT_TRUE(NLMISC::CFile::fileExists(outDir + name + ".shape")) << name << ": " << output;
+	}
+}
+
+/* end of file */

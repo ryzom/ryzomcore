@@ -105,7 +105,7 @@ bool applyDiff(NLMTL::CMaterialParams &params, const SParamsDiff &diff, bool for
  *   opacity are also baked into vertex colours: a backend raises those to RebuildShape when a shape
  *   that uses the material has vertex colours (SDocShape::VertexColors).
  * - RebuildAnimation: an animation track. A track whose value at frame 0 changes also moves the placement the
- *   export takes (NLMTL::placementAtFrame0): RebuildMaterial for the texture matrix, and RebuildShape where the
+ *   export takes (NLMTL::placementAtFileTime): RebuildMaterial for the texture matrix, and RebuildShape where the
  *   material does not export its texture matrix (the placement is in the UVs of the mesh).
  *
  * A backend refines this for its own build (the assimp route reads no mesh-side parameter).

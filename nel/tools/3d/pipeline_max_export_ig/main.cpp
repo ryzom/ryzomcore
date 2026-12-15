@@ -14,8 +14,9 @@
 // (plugin_max/nel_mesh_lib/export_scene.cpp) + CInstanceGroup::serial. This tool replicates
 // that per-file: one <igname>.ig per distinct ig name into the output directory.
 //
-// Instance transforms replicate GetNodeTM(0) (PRS controller values at t=0 composed through the
-// node hierarchy in Max float Matrix3 math) -> localTM = nodeTM * Inverse(parentTM) ->
+// Instance transforms replicate GetNodeTM(0) (PRS controller values at tick 0, whatever the time of the file,
+// composed through the node hierarchy in Max float Matrix3 math; the clusters, portals and lights are taken
+// at the time of the file, as the export plugin takes them) -> localTM = nodeTM * Inverse(parentTM) ->
 // decomp_affine (see max_math.cpp) -> the decompMatrix Rot/Pos/Scale convention.
 //
 // Not yet implemented (tracked in pipeline_max_design.md): point lights (Max light object
@@ -111,9 +112,9 @@ using namespace PIPELINE::MAX::BUILTIN;
 using namespace MAXMATH;
 
 // Shared Max scene-graph transform helpers (formerly file-local copies here); see max_scene.h.
-using MAXSCENE::posValueAt0;
-using MAXSCENE::rotValueAt0;
-using MAXSCENE::scaleValueAt0;
+using MAXSCENE::posValueAtFileTime;
+using MAXSCENE::rotValueAtFileTime;
+using MAXSCENE::scaleValueAtFileTime;
 using MAXSCENE::readObjectOffset;
 using MAXSCENE::getNodeTM;
 using MAXSCENE::SNodeTMCache;
@@ -939,9 +940,9 @@ static bool nodeWorldMesh(INode &node, SNodeTMCache &tmCache, SMeshData &out)
 						}
 						else if (CControlPRS *prm = dynamic_cast<CControlPRS *>(ref))
 						{
-							Point3M gp = posValueAt0(dynamic_cast<CSceneClass *>(prm->positionController()));
-							QuatM gr = rotValueAt0(dynamic_cast<CSceneClass *>(prm->rotationController()));
-							ScaleValueM gs = scaleValueAt0(dynamic_cast<CSceneClass *>(prm->scaleController()));
+							Point3M gp = posValueAtFileTime(dynamic_cast<CSceneClass *>(prm->positionController()));
+							QuatM gr = rotValueAtFileTime(dynamic_cast<CSceneClass *>(prm->rotationController()));
+							ScaleValueM gs = scaleValueAtFileTime(dynamic_cast<CSceneClass *>(prm->scaleController()));
 							op.GizmoTM = composePRS(gp, gr, gs);
 						}
 					}
@@ -950,7 +951,9 @@ static bool nodeWorldMesh(INode &node, SNodeTMCache &tmCache, SMeshData &out)
 				}
 				else if (mcid == NLMISC::CClassId(0x25215824, 0x00000000)) // XForm
 				{
-					// the gizmo is the PRS among the modifier's references, over the mod-context TM of its mod app
+					// the gizmo is the PRS among the modifier's references, over the mod-context TM of its mod app; its value
+					// at the time of the file, as the matrices of the node (the export plugin evaluates the stack at its export
+					// time)
 					SModOp op;
 					op.Type = 2;
 					op.GizmoTM = Matrix3M::identity();
@@ -963,9 +966,9 @@ static bool nodeWorldMesh(INode &node, SNodeTMCache &tmCache, SMeshData &out)
 					{
 						if (CControlPRS *prs = dynamic_cast<CControlPRS *>(xrm->getReference(r)))
 						{
-							Point3M gp = posValueAt0(dynamic_cast<CSceneClass *>(prs->positionController()));
-							QuatM gr = rotValueAt0(dynamic_cast<CSceneClass *>(prs->rotationController()));
-							ScaleValueM gs = scaleValueAt0(dynamic_cast<CSceneClass *>(prs->scaleController()));
+							Point3M gp = posValueAtFileTime(dynamic_cast<CSceneClass *>(prs->positionController()));
+							QuatM gr = rotValueAtFileTime(dynamic_cast<CSceneClass *>(prs->rotationController()));
+							ScaleValueM gs = scaleValueAtFileTime(dynamic_cast<CSceneClass *>(prs->scaleController()));
 							op.GizmoTM = composePRS(gp, gr, gs);
 						}
 					}
@@ -1084,7 +1087,7 @@ struct SIgBuildStats
 	}
 };
 
-static NL3D::CInstanceGroup *buildInstanceGroup(const std::vector<INode *> &vectNode, SNodeTMCache &tmCache, SIgBuildStats &stats)
+static NL3D::CInstanceGroup *buildInstanceGroup(const std::vector<INode *> &vectNode, SNodeTMCache &tmCache, SNodeTMCache &instanceTM, SIgBuildStats &stats)
 {
 	NL3D::CInstanceGroup::TInstanceArray aIGArray;
 	uint32 i, nNumIG;
@@ -1182,9 +1185,9 @@ static NL3D::CInstanceGroup *buildInstanceGroup(const std::vector<INode *> &vect
 		{
 			aIGArray[nNumIG].Name = instanceShapeName(*pNode);
 
-			// localTM = nodeTM(0) * Inverse(parentTM(0))
-			Matrix3M nodeTM = getNodeTM(pNode, tmCache);
-			Matrix3M localTM = nodeTM * MAXSCENE::inverseNodeTM(pNode->parent(), tmCache);
+			// localTM = nodeTM(0) * Inverse(parentTM(0)), at tick 0 as the export plugin takes it (instanceTM)
+			Matrix3M nodeTM = getNodeTM(pNode, instanceTM);
+			Matrix3M localTM = nodeTM * MAXSCENE::inverseNodeTM(pNode->parent(), instanceTM);
 
 			// decompMatrix
 			AffinePartsM parts;
@@ -1639,16 +1642,29 @@ static NL3D::CInstanceGroup *exportIgForName(CSceneClassContainer *ssc, SNodeTMC
 
 	if (vectNode.empty()) return nullptr;
 
+	// The export plugin places the instances at tick 0 (GetNodeTM(0) in its buildInstanceGroup), whatever the time it
+	// exports at, the time of the file, at which it takes the clusters, the portals and the lights. In a file saved at
+	// tick 0 both are the transforms of tmCache
+	SNodeTMCache instancesAtTick0;
+	instancesAtTick0.SceneRoot = tmCache.SceneRoot;
+	instancesAtTick0.Sink = tmCache.Sink;
+	instancesAtTick0.KeyValue = MAXSCENE::KeyValueAtTick0;
+	sint32 fileTicks = 0;
+	std::string noTime;
+	SNodeTMCache &instanceTM = ssc->scene()->fileTime(fileTicks, noTime) && fileTicks == 0 ? tmCache : instancesAtTick0;
+
 	if (transitionZone >= 0)
 	{
 		for (uint i = 0; i < vectNode.size(); ++i)
 		{
 			Matrix3M orig = getNodeTM(vectNode[i], tmCache);
 			tmCache.TM[vectNode[i]] = buildTransitionMatrixObj(orig, transitionZone, cellSize);
+			if (&instanceTM != &tmCache)
+				instanceTM.TM[vectNode[i]] = buildTransitionMatrixObj(getNodeTM(vectNode[i], instanceTM), transitionZone, cellSize);
 		}
 	}
 
-	return buildInstanceGroup(vectNode, tmCache, stats);
+	return buildInstanceGroup(vectNode, tmCache, instanceTM, stats);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2321,7 +2337,7 @@ int pmbExportIgsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, 
 }
 
 #ifndef PMB_IG_NO_MAIN
-int main(int argc, char **argv)
+static int exportMain(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
 	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
@@ -2546,6 +2562,22 @@ int main(int argc, char **argv)
 
 	return ret;
 }
+// A value of the scene that the file does not give at the time it was saved at fails the run with its error, which names the
+// node, the controller and the time (PIPELINE::MAX::BUILTIN::EValueAtTime), rather than an output made of a value of
+// another time
+int main(int argc, char **argv)
+{
+	try
+	{
+		return exportMain(argc, argv);
+	}
+	catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
+	{
+		fprintf(stderr, "ERROR: %s; nothing more of the file is written\n", e.what());
+		return 1;
+	}
+}
+
 #endif /* PMB_IG_NO_MAIN */
 
 /* end of file */

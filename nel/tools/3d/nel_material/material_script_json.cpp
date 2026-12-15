@@ -251,6 +251,8 @@ void trackToJson(const CParamTrack &t, CJsonValue &dst)
 	}
 	if (!t.ControllerClass.empty())
 		dst.setString("controllerClass", t.ControllerClass);
+	if (t.AtTime)
+		dst.setBool("atTime", true);
 	CJsonValue *keys = dst.setArray("keys");
 	for (uint i = 0; i < t.Keys.size(); ++i)
 	{
@@ -324,6 +326,16 @@ bool trackFromJson(const CJsonValue &src, const std::string &where, CParamTrack 
 				continue;
 			}
 			t.ControllerClass = v.asString();
+		}
+		else if (key == "atTime")
+		{
+			if (!v.isBool())
+			{
+				report.Errors.push_back(where + ".atTime is not a boolean");
+				ok = false;
+				continue;
+			}
+			t.AtTime = v.asBool();
 		}
 		else if (key == "keys")
 		{

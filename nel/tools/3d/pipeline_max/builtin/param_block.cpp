@@ -239,15 +239,15 @@ bool CParamBlock::getPoint3(sint32 index, float out[3]) const
 	return true;
 }
 
-bool CParamBlock::getFloatAt0(sint32 index, float &out) const
+bool CParamBlock::getFloatAtFileTime(sint32 index, float &out) const
 {
 	const SParam *p = findParam(index);
 	if (!p) return false;
 	if (p->HasConstant && p->Kind == KindFloat) { out = p->F[0]; return true; }
-	// Animated — resolve the compact reference slot to its keyframer at tick 0.
+	// Animated — resolve the compact reference slot to its keyframer at the time of the file.
 	if (p->Animated && p->RefSlot >= 0)
 		if (CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(getReference((uint)p->RefSlot)))
-			return kf->floatValueAt0(out);
+			return kf->floatValue(out);
 	return false;
 }
 

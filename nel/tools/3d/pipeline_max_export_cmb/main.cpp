@@ -81,6 +81,7 @@
 #include "../pipeline_max/dll_directory.h"
 #include "../pipeline_max/class_directory_3.h"
 #include "../pipeline_max/scene.h"
+#include "../pipeline_max/builtin/control_keyframer.h"
 #include "../pipeline_max/scene_class_registry.h"
 #include "../pipeline_max/builtin/builtin.h"
 #include "../pipeline_max/update1/update1.h"
@@ -346,9 +347,9 @@ bool extractObjectMesh(INode &node, CSceneClass *rawObj, std::vector<NLMISC::CVe
 					}
 					else if (CControlPRS *prm = dynamic_cast<CControlPRS *>(ref))
 					{
-						MAXMATH::Point3M gp = MAXSCENE::posValueAt0(dynamic_cast<CSceneClass *>(prm->positionController()));
-						MAXMATH::QuatM gr = MAXSCENE::rotValueAt0(dynamic_cast<CSceneClass *>(prm->rotationController()));
-						MAXMATH::ScaleValueM gs = MAXSCENE::scaleValueAt0(dynamic_cast<CSceneClass *>(prm->scaleController()));
+						MAXMATH::Point3M gp = MAXSCENE::posValueAtFileTime(dynamic_cast<CSceneClass *>(prm->positionController()));
+						MAXMATH::QuatM gr = MAXSCENE::rotValueAtFileTime(dynamic_cast<CSceneClass *>(prm->rotationController()));
+						MAXMATH::ScaleValueM gs = MAXSCENE::scaleValueAtFileTime(dynamic_cast<CSceneClass *>(prm->scaleController()));
 						op.GizmoTM = MAXMATH::composePRS(gp, gr, gs);
 					}
 				}
@@ -357,7 +358,8 @@ bool extractObjectMesh(INode &node, CSceneClass *rawObj, std::vector<NLMISC::CVe
 			}
 			else if (mcid == NLMISC::CClassId(0x25215824, 0x00000000)) // XForm
 			{
-				// the gizmo is the PRS among the modifier's references, over the mod-context TM of its mod app
+				// the gizmo is the PRS among the modifier's references, over the mod-context TM of its mod app; its value at
+				// the time of the file, as the matrices of the node (the export plugin evaluates the stack at its export time)
 				SModOp op;
 				op.Type = 2;
 				op.GizmoTM = MAXMATH::Matrix3M::identity();
@@ -370,9 +372,9 @@ bool extractObjectMesh(INode &node, CSceneClass *rawObj, std::vector<NLMISC::CVe
 				{
 					if (CControlPRS *prs = dynamic_cast<CControlPRS *>(xrm->getReference(r)))
 					{
-						MAXMATH::Point3M gp = MAXSCENE::posValueAt0(dynamic_cast<CSceneClass *>(prs->positionController()));
-						MAXMATH::QuatM gr = MAXSCENE::rotValueAt0(dynamic_cast<CSceneClass *>(prs->rotationController()));
-						MAXMATH::ScaleValueM gs = MAXSCENE::scaleValueAt0(dynamic_cast<CSceneClass *>(prs->scaleController()));
+						MAXMATH::Point3M gp = MAXSCENE::posValueAtFileTime(dynamic_cast<CSceneClass *>(prs->positionController()));
+						MAXMATH::QuatM gr = MAXSCENE::rotValueAtFileTime(dynamic_cast<CSceneClass *>(prs->rotationController()));
+						MAXMATH::ScaleValueM gs = MAXSCENE::scaleValueAtFileTime(dynamic_cast<CSceneClass *>(prs->scaleController()));
 						op.GizmoTM = MAXMATH::composePRS(gp, gr, gs);
 					}
 				}
@@ -914,7 +916,7 @@ int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm,
 }
 
 #ifndef PMB_CMB_NO_MAIN
-int main(int argc, char **argv)
+static int exportMain(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
 	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
@@ -991,6 +993,22 @@ int main(int argc, char **argv)
 	}
 	return hadError ? 1 : 0;
 }
+// A value of the scene that the file does not give at the time it was saved at fails the run with its error, which names the
+// node, the controller and the time (PIPELINE::MAX::BUILTIN::EValueAtTime), rather than an output made of a value of
+// another time
+int main(int argc, char **argv)
+{
+	try
+	{
+		return exportMain(argc, argv);
+	}
+	catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
+	{
+		fprintf(stderr, "ERROR: %s; nothing more of the file is written\n", e.what());
+		return 1;
+	}
+}
+
 #endif /* PMB_CMB_NO_MAIN */
 
 /* end of file */

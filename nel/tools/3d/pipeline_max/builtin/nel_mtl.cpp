@@ -39,6 +39,7 @@
 #include "../scene.h"
 #include "../scene_referrers.h"
 #include "../storage_bytes.h"
+#include "control_keyframer.h"
 #include "multi_mtl.h"
 #include "node_impl.h"
 #include "std_mat_2.h"
@@ -769,8 +770,9 @@ bool CNelMaterial::canMakeOver(CScene *scene, CClassDirectory3 *classDirectory, 
 		why = "the Standard material stores no name (chunk 0x4001), which the NeL Material takes from it: give it a name in the modelling program";
 		return false;
 	}
-	// the basic values a controller drives: the material gets their value at the first frame, which the library must
-	// read (a value it does not read would be no value the material is given)
+	// the basic values a controller drives: the material gets their value at the time of the file (the time the export
+	// plugin and the editor show the scene at), which the library must read (a value it does not read would be no value
+	// the material is given)
 	for (size_t v = 0; v < sizeof(s_BasicValues) / sizeof(s_BasicValues[0]); ++v)
 	{
 		uint16 id = 0;
@@ -779,7 +781,18 @@ bool CNelMaterial::canMakeOver(CScene *scene, CClassDirectory3 *classDirectory, 
 		if (p && p->HasConstant && !p->IsTab) continue;
 		float f = 0.0f, c[3] = { 0.0f, 0.0f, 0.0f };
 		const char kind = s_BasicValues[v].Kind;
-		if (!from || !((kind == 'f' && from->getFloatAt0(id, f)) || (kind == 'c' && from->getColorAt0(id, c))))
+		bool read = false;
+		try
+		{
+			read = from && ((kind == 'f' && from->getFloatAtFileTime(id, f)) || (kind == 'c' && from->getColorAtFileTime(id, c)));
+		}
+		catch (const EValueAtTime &e)
+		{
+			why = std::string("the value ") + s_BasicValues[v].Name + " of the Standard material is driven by a controller whose value the library does not read: "
+			    + e.text() + ". Give it a value without a controller in the modelling program, or save the file at frame 0";
+			return false;
+		}
+		if (!read)
 		{
 			why = std::string("the value ") + s_BasicValues[v].Name + " of the Standard material is not stored as a constant, and the library does not read "
 			    + "what drives it: give it a value without a controller in the modelling program";
@@ -903,8 +916,8 @@ bool CNelMaterial::makeOver(CScene *scene, CClassDirectory3 *classDirectory, CCo
 		{
 			// no constant: a controller drives the value (canMakeOver refused a value it does not read)
 			float f = 0.0f, c[3] = { 0.0f, 0.0f, 0.0f };
-			if (basic.Kind == 'f' && from && from->getFloatAt0(fromId, f)) set = to->setFloat(toId, f);
-			else if (basic.Kind == 'c' && from && from->getColorAt0(fromId, c)) set = to->setColor(toId, c);
+			if (basic.Kind == 'f' && from && from->getFloatAtFileTime(fromId, f)) set = to->setFloat(toId, f);
+			else if (basic.Kind == 'c' && from && from->getColorAtFileTime(fromId, c)) set = to->setColor(toId, c);
 			else set = false;
 			made.NotConstant.push_back(basic.Name);
 		}

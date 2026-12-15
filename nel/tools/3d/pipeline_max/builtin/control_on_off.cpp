@@ -31,8 +31,10 @@
 
 // NeL includes
 #include <nel/misc/common.h>
+#include <nel/misc/ucstring.h>
 
 // Project includes
+#include "control_keyframer.h"
 
 using namespace std;
 
@@ -207,6 +209,18 @@ bool COnOffController::stateAt(sint32 tick) const
 {
 	bool state = false;
 	return stateAt(tick, state) && state;
+}
+
+bool COnOffController::stateAtFileTime(bool &state) const
+{
+	if (!m_Valid) return false;
+	sint32 ticks = 0;
+	std::string why;
+	const bool known = fileTime(ticks, why);
+	if (m_Times.empty() || (known && ticks == 0)) return stateAt(0, state);
+	if (known)
+		why = NLMISC::toString("it toggles at %u keys, and the tools read the state of an On/Off controller with keys at frame 0 only", (uint)m_Times.size());
+	throw EValueAtTime(ucstring(classDesc()->displayName()).toUtf8(), classDesc()->classId(), ticks, known ? timeText(ticks) : std::string("the time of its file"), why);
 }
 
 bool COnOffController::setInitialState(bool state, std::string &err)

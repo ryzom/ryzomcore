@@ -50,7 +50,8 @@ namespace MAXSCENE {
 
 // ---------------------------------------------------------------------------------------------
 // Controller value in the mode. The evaluation lives in the library (CControlKeyFramerBase::
-// {pos,rot,scale,float}ValueAt0 — key-bracket at tick 0 else default-value chunk — and the
+// {pos,rot,scale,float}Value at the time of the file and {pos,rot,scale,float}ValueAt at a time,
+// which throw EValueAtTime where the file does not give the value, and the
 // {pos,rot,scale,float}StoredValue of the default-value chunk alone); these wrap it
 // into the MAXMATH value types. There is deliberately NO raw-chunk fallback for non-keyframer
 // controllers: the corpus-wide 0x9008 inventory (design doc §10j-dix) established that no
@@ -94,6 +95,40 @@ static void warnController(CSceneClass *ctrl, const char *what)
 		fprintf(stderr, "WARNING: %s controller (0x%08x, 0x%08x) not supported; default used\n", what, cid.a(), cid.b());
 }
 
+// The value of a key controller in the mode: at the time of the file, at tick 0, or the skeleton's stored value (in a
+// file saved at tick 0 the stored value, elsewhere the value at the time of the file)
+static bool storedMode(const CControlKeyFramerBase *kf, TKeyValue mode)
+{
+	if (mode != KeyValueStored) return false;
+	sint32 ticks = 0;
+	std::string why;
+	return kf->fileTime(ticks, why) && ticks == 0;
+}
+
+static bool keyFloat(const CControlKeyFramerBase *kf, TKeyValue mode, float &v)
+{
+	if (mode == KeyValueAtTick0) return kf->floatValueAt(0, v);
+	return storedMode(kf, mode) ? kf->floatStoredValue(v) : kf->floatValue(v);
+}
+
+static bool keyPos(const CControlKeyFramerBase *kf, TKeyValue mode, float v[3])
+{
+	if (mode == KeyValueAtTick0) return kf->posValueAt(0, v);
+	return storedMode(kf, mode) ? kf->posStoredValue(v) : kf->posValue(v);
+}
+
+static bool keyRot(const CControlKeyFramerBase *kf, TKeyValue mode, float v[4])
+{
+	if (mode == KeyValueAtTick0) return kf->rotValueAt(0, v);
+	return storedMode(kf, mode) ? kf->rotStoredValue(v) : kf->rotValue(v);
+}
+
+static bool keyScale(const CControlKeyFramerBase *kf, TKeyValue mode, float v[7])
+{
+	if (mode == KeyValueAtTick0) return kf->scaleValueAt(0, v);
+	return storedMode(kf, mode) ? kf->scaleStoredValue(v) : kf->scaleValue(v);
+}
+
 // A controller that is read as nothing: its gap, or without a node to say it for the once-per-class warning
 static void notRead(const SReadCtx &c, STransformGap::TKind kind, CSceneClass *ctrl, const char *what)
 {
@@ -131,10 +166,7 @@ static float componentValue(CSceneClass *ctrl, uint i, float def, const SReadCtx
 		return def;
 	}
 	float v = def;
-	if (c.Mode == KeyValueStored)
-		kf->floatStoredValue(v);
-	else
-		kf->floatValueAt0(v);
+	keyFloat(kf, c.Mode, v);
 	return v;
 }
 
@@ -184,7 +216,7 @@ static Point3M readPos(CSceneClass *ctrl, const SReadCtx &c)
 	if (CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(ctrl))
 	{
 		float v[3];
-		if (c.Mode == KeyValueStored ? kf->posStoredValue(v) : kf->posValueAt0(v))
+		if (keyPos(kf, c.Mode, v))
 		{
 			p.x = v[0];
 			p.y = v[1];
@@ -241,7 +273,7 @@ static QuatM readRot(CSceneClass *ctrl, const SReadCtx &c, bool &read, SEulerRot
 	if (CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(ctrl))
 	{
 		float v[4];
-		if (c.Mode == KeyValueStored ? kf->rotStoredValue(v) : kf->rotValueAt0(v))
+		if (keyRot(kf, c.Mode, v))
 		{
 			q.x = v[0];
 			q.y = v[1];
@@ -307,7 +339,7 @@ static ScaleValueM readScale(CSceneClass *ctrl, const SReadCtx &c)
 	if (CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(ctrl))
 	{
 		float v[7];
-		if (c.Mode == KeyValueStored ? kf->scaleStoredValue(v) : kf->scaleValueAt0(v))
+		if (keyScale(kf, c.Mode, v))
 		{
 			s.s.x = v[0]; s.s.y = v[1]; s.s.z = v[2];
 			s.q.x = v[3]; s.q.y = v[4]; s.q.z = v[5]; s.q.w = v[6];
@@ -331,22 +363,22 @@ static ScaleValueM readScale(CSceneClass *ctrl, const SReadCtx &c)
 	return s;
 }
 
-Point3M posValueAt0(CSceneClass *ctrl)
+Point3M posValueAtFileTime(CSceneClass *ctrl)
 {
-	SReadCtx c = { KeyValueAt0, nullptr };
+	SReadCtx c = { KeyValueAtFileTime, nullptr };
 	return readPos(ctrl, c);
 }
 
-QuatM rotValueAt0(CSceneClass *ctrl)
+QuatM rotValueAtFileTime(CSceneClass *ctrl)
 {
-	SReadCtx c = { KeyValueAt0, nullptr };
+	SReadCtx c = { KeyValueAtFileTime, nullptr };
 	bool read;
 	return readRot(ctrl, c, read, nullptr);
 }
 
-ScaleValueM scaleValueAt0(CSceneClass *ctrl)
+ScaleValueM scaleValueAtFileTime(CSceneClass *ctrl)
 {
-	SReadCtx c = { KeyValueAt0, nullptr };
+	SReadCtx c = { KeyValueAtFileTime, nullptr };
 	return readScale(ctrl, c);
 }
 
@@ -369,13 +401,13 @@ ScaleValueM scaleValue(CSceneClass *ctrl, TKeyValue keyValue, std::vector<STrans
 	return readScale(ctrl, c);
 }
 
-float floatValueAt0(CSceneClass *ctrl, float def)
+float floatValueAtFileTime(CSceneClass *ctrl, float def)
 {
 	float v = def;
 	if (CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(ctrl))
 	{
 		float fv;
-		if (kf->floatValueAt0(fv)) v = fv;
+		if (kf->floatValue(fv)) v = fv;
 	}
 	return v;
 }
@@ -541,7 +573,7 @@ static bool lookAtEvaluates(uint32 axis, bool flip, float roll, const ScaleValue
 	return true;
 }
 
-void localPRS(INode *node, TKeyValue keyValue, SLocalPRS &prs, std::vector<STransformGap> &gaps)
+static void readLocalPRS(INode *node, TKeyValue keyValue, SLocalPRS &prs, std::vector<STransformGap> &gaps)
 {
 	prs = SLocalPRS();
 	prs.Pos.x = prs.Pos.y = prs.Pos.z = 0.0f;
@@ -574,7 +606,7 @@ void localPRS(INode *node, TKeyValue keyValue, SLocalPRS &prs, std::vector<STran
 		if (CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(roll))
 		{
 			float v = 0.0f;
-			if (keyValue == KeyValueStored ? kf->floatStoredValue(v) : kf->floatValueAt0(v))
+			if (keyFloat(kf, keyValue, v))
 				prs.Roll = v;
 			else
 				gaps.push_back(makeGap(STransformGap::LookAtRoll, roll));
@@ -616,6 +648,20 @@ void localPRS(INode *node, TKeyValue keyValue, SLocalPRS &prs, std::vector<STran
 	const std::string name = ucstring(node->userName()).toUtf8();
 	for (size_t i = first; i < gaps.size(); ++i)
 		gaps[i].Node = name;
+}
+
+void localPRS(INode *node, TKeyValue keyValue, SLocalPRS &prs, std::vector<STransformGap> &gaps)
+{
+	try
+	{
+		readLocalPRS(node, keyValue, prs, gaps);
+	}
+	catch (EValueAtTime &e)
+	{
+		// a value of the node's transform that the file does not give at the time: the error names the node
+		e.setNode(ucstring(node->userName()).toUtf8());
+		throw;
+	}
 }
 
 static QuatM unitRotation()
@@ -747,7 +793,7 @@ Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
 
 	SLocalPRS prs;
 	std::vector<STransformGap> gaps;
-	localPRS(node, KeyValueAt0, prs, gaps);
+	localPRS(node, cache.KeyValue, prs, gaps);
 	Matrix3M world;
 	bool markedWithoutScale = false;
 	if (prs.LookAt && prs.LookAtRead)
@@ -765,7 +811,18 @@ Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
 		{
 			gap.Target = ucstring(prs.Target->userName()).toUtf8();
 			cache.Placing.insert(node);
-			const Matrix3M targetTM = getNodeTM(prs.Target, cache);
+			Matrix3M targetTM;
+			try
+			{
+				targetTM = getNodeTM(prs.Target, cache);
+			}
+			catch (const EValueAtTime &)
+			{
+				// (the target has no place at the time: the cache stays as it was for the next placement)
+				cache.Placing.erase(node);
+				cache.CameBack.erase(node);
+				throw;
+			}
 			cache.Placing.erase(node);
 			if (cache.CameBack.erase(node))
 			{
@@ -1291,11 +1348,11 @@ bool pacsPlacement(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache, SPa
 	placement.Box = prim->isBox();
 
 	// The sizes of the primitive: a box 0 length, 1 width, 2 height; a cylinder 0 radius, 1 height. A size a controller
-	// drives is read at tick 0, the time the node's matrix below is read at (the exporter plugin reads both at tick 0;
-	// before, at the time slider's, which is tick 0 in every file of the graphics folder but two animation sources)
+	// drives is read at the time of the file, the time the node's matrix below is read at (the exporter plugin reads
+	// both at the time of the time slider, which the file stores)
 	float size[3];
 	placement.SizeAnimated = false;
-	if (!prim->sizeAt0(size, err, &placement.SizeAnimated)) return false;
+	if (!prim->sizeAtFileTime(size, err, &placement.SizeAnimated)) return false;
 
 	NLMISC::CMatrix mt;
 	MAXMATH::Matrix3M nodeTM = getNodeTM(&node, cache);
@@ -1355,11 +1412,11 @@ bool pacsPrimitive(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache, SPa
 		return false;
 	}
 
-	// (an Absorbtion ratio a controller drives: its value at tick 0, as the sizes of the placement)
+	// (an Absorbtion ratio a controller drives: its value at the time of the file, as the sizes of the placement)
 	primitive.Stop = SPacsPrimitive::StopParameters;
 	if (!prim->values(primitive.Values, err, true)) return false;
 
-	// Where the primitive is and how large, at tick 0
+	// Where the primitive is and how large, at the time of the file
 	primitive.Stop = SPacsPrimitive::StopPlacement;
 	if (!pacsPlacement(node, cache, primitive.Placement, err)) return false;
 

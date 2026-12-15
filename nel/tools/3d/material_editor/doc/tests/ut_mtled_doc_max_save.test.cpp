@@ -2898,7 +2898,7 @@ TEST_F(CUTMtledDocMaxSave, AnimatedPlacementKeys)
 	CParamTrack track = doc->node(id)->params().Slots[slot].Tracks[coord];
 	// (the value at frame 0 stays: it is where the texture matrix of the exported material starts, see below)
 	float startBefore = 0.f;
-	ASSERT_TRUE(trackValueAt0(track, startBefore));
+	ASSERT_TRUE(trackValueAtFileTime(track, startBefore));
 	ASSERT_EQ(0, track.Keys.front().Time) << "the track of the sample has no key at frame 0";
 	for (size_t k = 1; k < track.Keys.size(); ++k)
 		track.Keys[k].Value += 0.5f;

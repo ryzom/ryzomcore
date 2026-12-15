@@ -175,7 +175,7 @@ CNelPacsPrimitive::~CNelPacsPrimitive()
 {
 }
 
-bool CNelPacsPrimitive::values(SValues &out, std::string &why, bool at0) const
+bool CNelPacsPrimitive::values(SValues &out, std::string &why, bool atFileTime) const
 {
 	CParamBlock2 *pb2 = paramBlock();
 	if (!pb2)
@@ -192,7 +192,7 @@ bool CNelPacsPrimitive::values(SValues &out, std::string &why, bool at0) const
 	ok = pb2->getInt(ParamCollisionMask, v.CollisionMask) && ok;
 	ok = pb2->getInt(ParamOcclusionMask, v.OcclusionMask) && ok;
 	ok = pb2->getBool(ParamObstacle, v.Obstacle) && ok;
-	ok = (at0 ? pb2->getFloatAt0(ParamAbsorbtion, v.Absorbtion) : pb2->getFloat(ParamAbsorbtion, v.Absorbtion)) && ok;
+	ok = (atFileTime ? pb2->getFloatAtFileTime(ParamAbsorbtion, v.Absorbtion) : pb2->getFloat(ParamAbsorbtion, v.Absorbtion)) && ok;
 	for (uint i = 0; i < 4; ++i)
 		ok = pb2->getInt((uint16)(ParamUserData0 + i), v.UserData[i]) && ok;
 	if (!ok)
@@ -283,7 +283,7 @@ bool CNelPacsPrimitive::size(float out[3], std::string &why) const
 	return true;
 }
 
-bool CNelPacsPrimitive::sizeAt0(float out[3], std::string &why, bool *animated) const
+bool CNelPacsPrimitive::sizeAtFileTime(float out[3], std::string &why, bool *animated) const
 {
 	if (animated) *animated = false;
 	CParamBlock *pb = delegateParamBlock();
@@ -296,9 +296,9 @@ bool CNelPacsPrimitive::sizeAt0(float out[3], std::string &why, bool *animated) 
 	float s[3] = { 0.0f, 0.0f, 0.0f };
 	for (uint i = 0; i < count; ++i)
 	{
-		if (!pb->getFloatAt0((sint32)i, s[i]))
+		if (!pb->getFloatAtFileTime((sint32)i, s[i]))
 		{
-			why = NLMISC::toString("size %u of the primitive is missing, or driven by a controller that gives no value at tick 0", i);
+			why = NLMISC::toString("size %u of the primitive is missing, or driven by a controller that gives no value", i);
 			return false;
 		}
 		const CParamBlock::SParam *p = pb->findParam((sint32)i);

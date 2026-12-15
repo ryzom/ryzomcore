@@ -3810,10 +3810,11 @@ void textureAnimatedMaterials(const CDocument &document, TNodeId id, QStringList
 	for (uint s = 0; s < NLMTL::NumTextureSlots; ++s)
 	{
 		const NLMTL::CTextureSlot &slot = material->params().Slots[s];
-		float value;
 		for (uint c = 0; c < NLMTL::NumTexMatCoords && slot.Enabled; ++c)
 		{
-			if (!NLMTL::trackValueAt0(slot.Tracks[c], value))
+			// (keys of a Linear or Bezier Float controller, which the default animation takes)
+			const NLMTL::CParamTrack &track = slot.Tracks[c];
+			if (track.Keys.empty() || (track.Interpolation != NLMTL::CParamTrack::Linear && track.Interpolation != NLMTL::CParamTrack::Bezier))
 				continue;
 			names << QString("'%1'").arg(material->name());
 			return;

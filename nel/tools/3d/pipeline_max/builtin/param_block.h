@@ -70,7 +70,7 @@ namespace BUILTIN {
  * parse decodes a typed model over the orphaned chunks WITHOUT moving them, build re-emits
  * them verbatim, so roundtrip is byte-exact by construction. On top of that it
  * exposes typed read access per declared index, controller resolution for animated params
- * (t=0 evaluation through the typed keyframers), and an in-place modify API (setFloat/setInt/
+ * (evaluation at the time of the file through the typed keyframers), and an in-place modify API (setFloat/setInt/
  * setPoint3 rewrite only the owning value leaf's bytes).
  */
 class CParamBlock : public CReferenceTarget
@@ -143,9 +143,10 @@ public:
 	bool getInt(sint32 index, sint32 &out) const;
 	bool getPoint3(sint32 index, float out[3]) const;
 
-	/// Value at t=0 — the inline constant when present, else (animated param) the reference
-	/// slot's keyframe controller evaluated at tick 0 (CControlKeyFramerBase::floatValueAt0).
-	bool getFloatAt0(sint32 index, float &out) const;
+	/// Value at the time of the file — the inline constant when present, else (animated param) the
+	/// reference slot's keyframe controller evaluated at the time of the file
+	/// (CControlKeyFramerBase::floatValue, which throws EValueAtTime where the file does not give it).
+	bool getFloatAtFileTime(sint32 index, float &out) const;
 
 	/// The controller of an ANIMATED parameter (resolves the compact reference slot), NULL for
 	/// constant/absent parameters. anim_build's StdUVGen U/V-Offset track walk rides this.

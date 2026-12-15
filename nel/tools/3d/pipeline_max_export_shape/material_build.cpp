@@ -295,21 +295,23 @@ static void addToList(std::string &list, const std::string &text)
 }
 
 // The placement: its map channel, its wrap flags and its coordinates. A coordinate a controller drives is taken at
-// its value at frame 0 where the library evaluates the controller (a Linear Float or Bezier Float controller, with
-// or without keys), as the headless exporters read every animated value at tick 0 (the node matrices, the sizes of a
-// PACS primitive). The exporter plugin takes the placement at time 0 too. The reference export took it at the time
-// slider's time, the time the file was saved at (the build scripts do not move it), which is frame 0 in every file of
-// the graphics folder but two animation sources. The two give
+// its value at the time of the file where the library evaluates the controller (a Linear Float or Bezier Float
+// controller, with or without keys), as the headless exporters read every animated value at that time (the node
+// matrices, the sizes of a PACS primitive). The exporter plugin takes the placement at the time of the time slider,
+// the time the file was saved at (the build scripts do not move it), which is frame 0 in every file of the graphics
+// folder but two animation sources. For a file saved at frame 0 the two give
 // the same for every animated placement of the corpus on a material that does not export its texture matrix: there
 // are four, each with a key at frame 0 (both roots, by the placement scan of the material editor tests); two are on
 // nodes the shape process writes (flashmask.max), whose shapes in the shipped client have the texture coordinates of
 // the value at frame 0, and two on no such node. That value is what is baked into the UVs of a material that does
 // not export its texture matrix, and the static matrix of one that does (its keys go to the track, which drives the
 // matrix at run time from that start). Where the slot has a track for the coordinate and the controller has keys,
-// the slot keeps its stored value and the build takes the value at frame 0 from the keys of the track; else it is
-// read into the slot here. A coordinate another controller drives keeps its default (0 for an offset or an angle, 1
-// for a tiling). slot.Facts names both kinds, and the settings beside the coordinates that are not exported; the
-// build says them per map. W Offset is not read: no corpus asset exercises it.
+// in a file saved at tick 0 the slot keeps its stored value and the build takes the value at frame 0 from the keys of
+// the track; in a file saved at another time the value there is read into the slot and the track says so
+// (CParamTrack::AtTime: the keys do not give it); else it is read into the slot here. A coordinate another controller
+// drives keeps its default (0 for an offset or an angle, 1 for a tiling). slot.Facts names both kinds, and the settings
+// beside the coordinates that are not exported; the build says them per map. W Offset is not read: no corpus asset
+// exercises it.
 //
 // The original exports had a defect here. The reference exporter plugin asked the slot's map for its UV transform
 // without evaluating the map first, and the modelling program gives the identity for a map that nothing has
@@ -345,20 +347,23 @@ static void readUVGen(CStdUVGen *uvgen, NLMTL::CTextureSlot &slot)
 		CReferenceMaker *ctrl = uvgen->controller((CStdUVGen::TCoord)c);
 		const std::string ctrlClass = ctrl ? ucstring(ctrl->classDesc()->displayName()).toUtf8() : std::string("no controller");
 		const CControlKeyFramerBase *kf = dynamic_cast<const CControlKeyFramerBase *>(ctrl);
-		if (kf && (dynamic_cast<const CControlFloatLinear *>(kf) || dynamic_cast<const CControlFloatBezier *>(kf)) && kf->floatValueAt0(v))
+		if (kf && (dynamic_cast<const CControlFloatLinear *>(kf) || dynamic_cast<const CControlFloatBezier *>(kf)) && kf->floatValue(v))
 		{
-			// A coordinate with keys that the slot has a track for: the keys go to the track below, and the build
-			// takes the value at frame 0 from them (NLMTL::placementAtFrame0), so that the slot stores nothing its
-			// keys decide. The others are read here
+			// A coordinate with keys that the slot has a track for, in a file saved at tick 0: the keys go to the track
+			// below, and the build takes the value at frame 0 from them (NLMTL::placementAtFileTime), so that the slot
+			// stores nothing its keys decide. The others are read here, and the track of one is marked below
 			bool hasTrack = false;
 			for (uint t = 0; t < NLMTL::NumTexMatCoords; ++t)
 				hasTrack = hasTrack || CStdUVGen::animatableCoord(t) == (CStdUVGen::TCoord)c;
-			if (hasTrack && kf->keyCount() > 0)
+			sint32 ticks = 0;
+			std::string noTime;
+			const bool atTick0 = kf->fileTime(ticks, noTime) && ticks == 0;
+			if (hasTrack && kf->keyCount() > 0 && atTick0)
 				continue;
 			*values[c] = v;
 			// (a controller without keys holds one value: nothing is animated)
 			if (kf->keyCount() > 0)
-				addToList(slot.Facts.AnimatedRead, std::string(coordNames[c]) + " (" + ctrlClass + NLMISC::toString(", %g at frame 0)", v));
+				addToList(slot.Facts.AnimatedRead, std::string(coordNames[c]) + " (" + ctrlClass + NLMISC::toString(", %g at ", v) + kf->timeText(ticks) + ")");
 		}
 		else
 		{
@@ -425,7 +430,15 @@ static void readUVGen(CStdUVGen *uvgen, NLMTL::CTextureSlot &slot)
 				t.ControllerClass = ctrl->classDesc()->classId().toString() + " '" + ucstring(ctrl->classDesc()->displayName()).toUtf8() + "'";
 			}
 			if (CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(ctrl))
+			{
 				t.HasRange = kf->range(t.RangeBegin, t.RangeEnd);
+				// In a file saved at another time than tick 0, the slot holds the value at that time (read above),
+				// which the keys do not give
+				sint32 ticks = 0;
+				std::string noTime;
+				t.AtTime = !t.Keys.empty() && (t.Interpolation == NLMTL::CParamTrack::Linear || t.Interpolation == NLMTL::CParamTrack::Bezier)
+				    && !(kf->fileTime(ticks, noTime) && ticks == 0);
+			}
 		}
 	}
 }
@@ -532,7 +545,7 @@ static void markMapHolder(NLMTL::CTextureSlot &slot, CSceneClass *texmap, CScene
 // ---------------------------------------------------------------------------------------------
 // NeL material extraction
 
-bool nelControllerValueAt0(NLMTL::TParamId id, CSceneClass *controller, NLMTL::CParamValue &value)
+bool nelControllerValueAtFileTime(NLMTL::TParamId id, CSceneClass *controller, NLMTL::CParamValue &value)
 {
 	if (!controller || (uint)id >= (uint)NLMTL::ParamCount) return false;
 	const NLMTL::CParamInfo &r = NLMTL::paramInfo(id);
@@ -542,7 +555,7 @@ bool nelControllerValueAt0(NLMTL::TParamId id, CSceneClass *controller, NLMTL::C
 	case NLMTL::ParamBool: {
 		COnOffController *onOff = dynamic_cast<COnOffController *>(controller);
 		bool state;
-		if (!onOff || !onOff->stateAt(0, state)) return false;
+		if (!onOff || !onOff->stateAtFileTime(state)) return false;
 		value = NLMTL::CParamValue::fromBool(state);
 		return true;
 	}
@@ -551,7 +564,7 @@ bool nelControllerValueAt0(NLMTL::TParamId id, CSceneClass *controller, NLMTL::C
 	case NLMTL::ParamPercent: {
 		if (!dynamic_cast<CControlFloatLinear *>(controller) && !dynamic_cast<CControlFloatBezier *>(controller)) return false;
 		float f;
-		if (!dynamic_cast<CControlKeyFramerBase *>(controller)->floatValueAt0(f)) return false;
+		if (!dynamic_cast<CControlKeyFramerBase *>(controller)->floatValue(f)) return false;
 		value = r.Type == NLMTL::ParamInt ? NLMTL::CParamValue::fromInt((sint32)floor(f + 0.5f)) : NLMTL::CParamValue::fromFloat(f);
 		return true;
 	}
@@ -569,17 +582,20 @@ static void readScalarParam(const std::vector<SPB2Block> &blocks, uint32 version
 	const SPB2Param *p = findPB2Param(blocks, (uint)r.Block, (uint16)pid);
 	if (p && !p->HasConstant && p->RefBacked)
 	{
-		// Driven by a controller: its value at tick 0, as the reference exporter reads every
+		// Driven by a controller: its value at the time of the file, as the export plugin reads every
 		// parameter, where the controller is one that is evaluated here.
 		CSceneClass *controller = pb2RefValue(blocks[r.Block], *p);
 		NLMTL::CParamValue v;
-		if (nelControllerValueAt0(id, controller, v))
+		if (nelControllerValueAtFileTime(id, controller, v))
 		{
 			NLMTL::setParam(params, id, v);
 			// "a Bezier Float controller", "an On/Off controller"
 			const std::string name = ucstring(controller->classDesc()->displayName()).toUtf8();
 			const bool vowel = !name.empty() && std::strchr("AEIOUaeiou", name[0]) != NULL;
-			params.addNote(id, std::string(vowel ? "driven by an " : "driven by a ") + name + " controller: its value at frame 0 is used",
+			sint32 ticks = 0;
+			std::string noTime;
+			const std::string at = controller->fileTime(ticks, noTime) ? controller->timeText(ticks) : std::string("the time of the file");
+			params.addNote(id, std::string(vowel ? "driven by an " : "driven by a ") + name + " controller: its value at " + at + " is used",
 			    NLMTL::NoteControllerRead);
 			return;
 		}
@@ -1108,7 +1124,7 @@ void buildSceneMaterial(CMaterial &material, SMaterialInfo &materialInfo, CScene
 
 // ---------------------------------------------------------------------------------------------
 
-bool nelMaterialParamsAt0(CSceneClass *mtl, NLMTL::CMaterialParams &params)
+bool nelMaterialParamsAtFileTime(CSceneClass *mtl, NLMTL::CMaterialParams &params)
 {
 	if (!nelMaterialHasParamTable(mtl)) return false;
 	std::vector<std::string> messages;
@@ -1120,7 +1136,7 @@ bool nelMaterialParamsAt0(CSceneClass *mtl, NLMTL::CMaterialParams &params)
 static int nelIntParam(CSceneClass *mtl, NLMTL::TParamId id, int def)
 {
 	NLMTL::CMaterialParams params;
-	if (!nelMaterialParamsAt0(mtl, params)) return def;
+	if (!nelMaterialParamsAtFileTime(mtl, params)) return def;
 	const NLMTL::CParamValue v = NLMTL::getParam(params, id);
 	return v.type() == NLMTL::CParamValue::TypeBool ? (v.asBool() ? 1 : 0) : v.asInt();
 }

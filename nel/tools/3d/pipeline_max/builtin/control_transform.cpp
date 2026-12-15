@@ -124,28 +124,28 @@ void CControlTransformBase::toStringLocal(std::ostream &ostream, const std::stri
 	CReferenceTarget::toStringLocal(ostream, pad);
 }
 
-bool CControlTransformBase::slotPosValueAt0(uint slot, float out[3]) const
+bool CControlTransformBase::slotPosValue(uint slot, float out[3]) const
 {
 	const CControlKeyFramerBase *kf = dynamic_cast<const CControlKeyFramerBase *>(getReference(slot));
-	return kf && kf->posValueAt0(out);
+	return kf && kf->posValue(out);
 }
 
-bool CControlTransformBase::slotRotValueAt0(uint slot, float out[4]) const
+bool CControlTransformBase::slotRotValue(uint slot, float out[4]) const
 {
 	const CControlKeyFramerBase *kf = dynamic_cast<const CControlKeyFramerBase *>(getReference(slot));
-	return kf && kf->rotValueAt0(out);
+	return kf && kf->rotValue(out);
 }
 
-bool CControlTransformBase::slotScaleValueAt0(uint slot, float out[7]) const
+bool CControlTransformBase::slotScaleValue(uint slot, float out[7]) const
 {
 	const CControlKeyFramerBase *kf = dynamic_cast<const CControlKeyFramerBase *>(getReference(slot));
-	return kf && kf->scaleValueAt0(out);
+	return kf && kf->scaleValue(out);
 }
 
-bool CControlTransformBase::slotFloatValueAt0(uint slot, float &out) const
+bool CControlTransformBase::slotFloatValue(uint slot, float &out) const
 {
 	const CControlKeyFramerBase *kf = dynamic_cast<const CControlKeyFramerBase *>(getReference(slot));
-	return kf && kf->floatValueAt0(out);
+	return kf && kf->floatValue(out);
 }
 
 const IStorageObject *CControlTransformBase::claimedChunk(uint16 id) const

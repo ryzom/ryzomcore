@@ -103,6 +103,7 @@
 
 #include "../pipeline_max/builtin/scene_impl.h"
 #include "../pipeline_max/builtin/i_node.h"
+#include "../pipeline_max/builtin/control_keyframer.h"
 #include "../pipeline_max/builtin/node_impl.h"
 
 using namespace PIPELINE::MAX;
@@ -162,6 +163,8 @@ static std::string notBuiltText(const std::string &reason, const std::vector<std
 		text = "it is a wave maker, which the export does not build";
 	else if (reason == "remanence" || reason == "flare" || reason == "water")
 		text = "its " + reason + " is not built";
+	else if (reason == "value-at-time")
+		text = "a value it is made of is not read at the time of the file";
 	else if (!reason.empty())
 		text = "its mesh is not built (" + reason + ")";
 	else
@@ -701,7 +704,7 @@ int pmbExportLmSceneForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm
 }
 
 #ifndef PMB_SHAPE_NO_MAIN
-int main(int argc, char **argv)
+static int exportMain(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
 	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
@@ -816,6 +819,22 @@ int main(int argc, char **argv)
 		printf("SKIPCLASS %s %u\n", it->first.c_str(), it->second);
 	return ret;
 }
+// A value of the scene that the file does not give at the time it was saved at fails the run with its error, which names the
+// node, the controller and the time (PIPELINE::MAX::BUILTIN::EValueAtTime), rather than an output made of a value of
+// another time
+int main(int argc, char **argv)
+{
+	try
+	{
+		return exportMain(argc, argv);
+	}
+	catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
+	{
+		fprintf(stderr, "ERROR: %s; nothing more of the file is written\n", e.what());
+		return 1;
+	}
+}
+
 #endif /* !PMB_SHAPE_NO_MAIN */
 
 /* end of file */

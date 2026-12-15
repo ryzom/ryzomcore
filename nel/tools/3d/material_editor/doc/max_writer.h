@@ -20,10 +20,12 @@
  * what the NeL Material script means: which catalogue parameters there are, which flags follow the
  * shader type, which delegate values mirror which parameters.
  * - scalar parameters of the blocks nlbp, main, textures and slot1..slot4: inline constants, and
- *   parameters driven by a controller that the extraction evaluates at tick 0 (an On/Off controller
- *   on a boolean, a Linear or Bezier Float controller on a number), so that their value at tick 0
- *   is the new one; when that changes the controller's animation at other times (the toggles of an
- *   On/Off controller, a key of a float controller), a note says so;
+ *   parameters driven by a controller that the extraction evaluates (an On/Off controller on a
+ *   boolean, a Linear or Bezier Float controller on a number), so that their value at tick 0 is the
+ *   new one; when that changes the controller's animation at other times (the toggles of an On/Off
+ *   controller, a key of a float controller), a note says so. A controller with keys in a file saved
+ *   at another time than tick 0, whose value there the file stores, is not written
+ *   (CControlKeyFramerBase::keysWritableAtFileTime);
  * - the shader type with every flag derived from it, constant or driven by an On/Off controller
  *   (the parameters keep what the exporter reads for the latter, see NLMTL::shaderTypeChanges);
  * - the material name;

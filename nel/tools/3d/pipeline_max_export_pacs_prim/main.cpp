@@ -23,7 +23,7 @@
 //   - reads the delegate's own dimension params (Box: index 0=length, 1=width, 2=height;
 //     Cylinder: index 0=radius, 1=height — the parameter ids of istdplug.h, same index scheme
 //     already established by pipeline_max_export_ig's buildParametricMesh) from the delegate's
-//     parameter block at the time of the node matrix, tick 0; the files this tool reads, saved
+//     parameter block at the time of the node matrix, the time of the file; the files this tool reads, saved
 //     by program versions before 20, store them in the old ParamBlock.
 //   - Position = the node's world transform (GetNodeTM) translation; Orientation = getZRot of
 //     the world I-axis for boxes (the signed angle to global X, ignoring Z), always 0 for
@@ -73,6 +73,7 @@
 #include "../pipeline_max/dll_directory.h"
 #include "../pipeline_max/class_directory_3.h"
 #include "../pipeline_max/scene.h"
+#include "../pipeline_max/builtin/control_keyframer.h"
 #include "../pipeline_max/scene_class_registry.h"
 #include "../pipeline_max/builtin/builtin.h"
 #include "../pipeline_max/update1/update1.h"
@@ -106,7 +107,7 @@ namespace {
 bool decodePrimitive(INode &node, MAXSCENE::SNodeTMCache &tmCache, NLPACS::CPrimitiveDesc &desc, std::string &err)
 {
 	// What the export reads of the primitive, and what it stops on: the object of the node, its twelve parameters,
-	// then where the primitive is and how large, at tick 0 (MAXSCENE::pacsPrimitive: the Material Editor asks the same
+	// then where the primitive is and how large, at the time of the file (MAXSCENE::pacsPrimitive: the Material Editor asks the same
 	// function what the export does with a node, and draws the primitive from the same placement)
 	MAXSCENE::SPacsPrimitive primitive;
 	if (!MAXSCENE::pacsPrimitive(node, tmCache, primitive, err)) return false;
@@ -122,8 +123,14 @@ bool decodePrimitive(INode &node, MAXSCENE::SNodeTMCache &tmCache, NLPACS::CPrim
 	const sint32 userData0 = values.UserData[0], userData1 = values.UserData[1], userData2 = values.UserData[2], userData3 = values.UserData[3];
 
 	if (placement.SizeAnimated)
-		fprintf(stderr, "WARNING: PACS primitive '%s': its size is animated; the size at tick 0 is exported (of a Bezier track the key at or before it)\n",
-		    ucstring(node.userName()).toUtf8().c_str());
+	{
+		// (in a file saved at tick 0, the key table is read there: of a Bezier track the key at or before it)
+		sint32 ticks = 0;
+		std::string noTime;
+		const bool atTick0 = node.fileTime(ticks, noTime) && ticks == 0;
+		fprintf(stderr, "WARNING: PACS primitive '%s': its size is animated; the size at %s is exported%s\n", ucstring(node.userName()).toUtf8().c_str(),
+		    atTick0 ? "tick 0" : node.timeText(ticks).c_str(), atTick0 ? " (of a Bezier track the key at or before it)" : "");
+	}
 	const float height = placement.Height, length0 = placement.Length[0], length1 = placement.Length[1], orientation = placement.Orientation;
 
 	desc.Length[0] = length0;
@@ -201,7 +208,7 @@ int pmbExportPacsPrimForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 }
 
 #ifndef PMB_PACS_PRIM_NO_MAIN
-int main(int argc, char **argv)
+static int exportMain(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
 	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
@@ -240,6 +247,22 @@ int main(int argc, char **argv)
 	}
 	return 0;
 }
+// A value of the scene that the file does not give at the time it was saved at fails the run with its error, which names the
+// node, the controller and the time (PIPELINE::MAX::BUILTIN::EValueAtTime), rather than an output made of a value of
+// another time
+int main(int argc, char **argv)
+{
+	try
+	{
+		return exportMain(argc, argv);
+	}
+	catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
+	{
+		fprintf(stderr, "ERROR: %s; nothing more of the file is written\n", e.what());
+		return 1;
+	}
+}
+
 #endif /* PMB_PACS_PRIM_NO_MAIN */
 
 /* end of file */

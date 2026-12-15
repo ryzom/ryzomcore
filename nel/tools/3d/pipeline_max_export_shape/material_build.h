@@ -134,7 +134,7 @@ bool materialValueCheck();
 // PMAXLOAD::loadMaxFile with loadConfig), to check a NeL Material's parameter blocks against the NeL
 // Material definition stored there: a material whose blocks do not match it (nelMaterialBlocksMismatch)
 // is not read by the parameter table of its version, which would decode other values than the modelling
-// program reads from those blocks. extractNelMaterial and nelMaterialParamsAt0 refuse it, buildSceneMaterial
+// program reads from those blocks. extractNelMaterial and nelMaterialParamsAtFileTime refuse it, buildSceneMaterial
 // builds it as the default material. NULL (the default), or a file that stores no NeL Material definition:
 // nothing to check against. Process-wide, for the thread that builds, and for the objects of that one file:
 // the caller sets it while it reads them (CMaterialConfigScope; MAXSHAPE::buildSceneShapes sets the scene's).
@@ -194,34 +194,36 @@ bool nelMaterialHasParamTable(CSceneClass *mtl);
 
 // Read a NeL Material (script version 14 or 15) into its parameter set: the stored constants, the
 // texmaps of all eight slots, and the animation tracks of the texture placement coordinates. A
-// parameter that is not a stored constant gets a note; its value is its controller's at tick 0
-// where nelControllerValueAt0 evaluates it, else the exporter's fallback. False, with the reason in
+// parameter that is not a stored constant gets a note; its value is its controller's at the time of the file
+// where nelControllerValueAtFileTime evaluates it, else the exporter's fallback. False, with the reason in
 // messages, for another class or script version, and for a material whose blocks do not match the
 // definition the file stores (nelMaterialBlocksMismatch). messages also receives the warnings of the read.
 bool extractNelMaterial(CSceneClass *mtl, NLMTL::CMaterialParams &params, std::vector<std::string> &messages);
 /// The parameters of a NeL Material as extractNelMaterial reads them, for a build that takes values of it
-/// (the water shape, the water and vertex program checks): the constants, the values at tick 0 of the
-/// controllers the extraction evaluates (Linear and Bezier Float, On/Off), each parameter's export fallback
+/// (the water shape, the water and vertex program checks): the constants, the values at the time of the file of
+/// the controllers the extraction evaluates (Linear and Bezier Float, On/Off), each parameter's export fallback
 /// otherwise, so the build takes what the material editor shows and writes. False for a material of a
 /// script version without a parameter table, which is not built from its blocks, and for one the
 /// extraction cannot read.
-bool nelMaterialParamsAt0(CSceneClass *mtl, NLMTL::CMaterialParams &params);
+bool nelMaterialParamsAtFileTime(CSceneClass *mtl, NLMTL::CMaterialParams &params);
 
-// The value at tick 0 of a NeL Material parameter that a controller drives, as the extraction reads
-// it: a boolean driven by an On/Off controller (the state before the first toggle, toggled by every
-// toggle at or before tick 0), or an integer, float or percent driven by a Linear or Bezier Float
-// controller (CControlKeyFramerBase::floatValueAt0; an integer is the nearest one). The flags derived
+// The value at the time of the file of a NeL Material parameter that a controller drives, as the extraction
+// reads it, the time the export plugin evaluates a material at: a boolean driven by an On/Off controller
+// (COnOffController::stateAtFileTime), or an integer, float or percent driven by a Linear or Bezier Float
+// controller (CControlKeyFramerBase::floatValue; an integer is the nearest one). Where the file does not give
+// the value at its time, PIPELINE::MAX::BUILTIN::EValueAtTime is thrown. The flags derived
 // from the shader type are not evaluated: their stored animation is not kept in step with the
 // shader type in the files, and the exporter does not build from them. False for any other
 // parameter or controller (the extraction then uses the parameter's export fallback).
-bool nelControllerValueAt0(NLMTL::TParamId id, CSceneClass *controller, NLMTL::CParamValue &value);
+bool nelControllerValueAtFileTime(NLMTL::TParamId id, CSceneClass *controller, NLMTL::CParamValue &value);
 
 // The texmap fields of one texmap object as a texture slot of a NeL material reads them (kind,
 // name, files, placement, crop, tracks; the slot's enable and texgen flags are left as they are).
 // NULL gives an empty slot. A coordinate of the placement that a controller drives is taken at its value at
-// frame 0 where the controller is a Linear Float or Bezier Float one (what the reference exporter plugin bakes
-// for a file exported at its first frame): from the keys of its track by the build (NLMTL::placementAtFrame0), or
-// read into the slot where it has no track or no key; it stays at its default otherwise. slot.Facts names both
+// the time of the file where the controller is a Linear Float or Bezier Float one (what the export plugin bakes
+// for a file it exports at that time): in a file saved at tick 0 from the keys of its track by the build
+// (NLMTL::placementAtFileTime), else read into the slot, its track marked as such (CParamTrack::AtTime); read into
+// the slot where it has no track or no key; it stays at its default otherwise. slot.Facts names both
 // kinds and the settings of the placement the export does not read. Who holds the map (slot.Facts.MapHolder) is
 // not known to this function: extractNelMaterial sets it from the Standard material under the NeL Material.
 void extractTexMapObject(CSceneClass *texmap, NLMTL::CTextureSlot &slot, std::vector<std::string> &messages);

@@ -223,16 +223,17 @@ public:
 	/// parameter or the element is not there.
 	bool tabText(uint16 id, uint index, std::string &utf8) const;
 
-	/// Value at t=0 — like getFloat/getColor, but a ParamBlock2 parameter may be an inline
-	/// constant OR controller-backed (animated). These return the inline constant when present,
-	/// and otherwise resolve the parameter's reference slot to its keyframe controller and
-	/// evaluate it at tick 0 (the value the exporter/editor actually wants — a param animated by
-	/// a controller that happens to be correct at frame 0). Only float parameters (Bezier Float
+	/// Value at the time of the file — like getFloat/getColor, but a ParamBlock2 parameter may be
+	/// an inline constant OR controller-backed (animated). These return the inline constant when
+	/// present, and otherwise resolve the parameter's reference slot to its keyframe controller and
+	/// evaluate it at the time of the file (the value the exporter/editor actually wants: the export
+	/// plugin evaluates the scene there). Only float parameters (Bezier Float
 	/// controller) and point3/color parameters carried by a pos-kind controller resolve; a color
 	/// backed by an untyped Point3 controller falls through to false. See
-	/// CControlKeyFramerBase::floatValueAt0 / posValueAt0.
-	bool getFloatAt0(uint16 id, float &out) const;
-	bool getColorAt0(uint16 id, float out[3]) const;
+	/// CControlKeyFramerBase::floatValue / posValue, which throw EValueAtTime where the file does
+	/// not give the value.
+	bool getFloatAtFileTime(uint16 id, float &out) const;
+	bool getColorAtFileTime(uint16 id, float out[3]) const;
 
 	/// The scene object referenced by a ref-backed parameter (texmap/material/node), NULL when
 	/// absent. Resolves through the PB2 object's own reference slots.

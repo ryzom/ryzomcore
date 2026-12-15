@@ -60,6 +60,7 @@ nlctassert(sizeof(CStorageTCBScaleKey) == 112);
 
 // Common controller chunk ids (shared across all keyframe controller classes; the default
 // value and key table ids are per-class and passed in by the concrete constructors).
+// 0x2500: the interval the stored value holds over (storedInterval)
 #define PMB_CTRL_UNKNOWN2500_CHUNK_ID 0x2500
 #define PMB_CTRL_UNKNOWN3002_CHUNK_ID 0x3002
 #define PMB_CTRL_RANGE_CHUNK_ID 0x3003
@@ -71,14 +72,40 @@ nlctassert(sizeof(CStorageTCBScaleKey) == 112);
 // Must be known so the claim loop reaches the 0x2526 key table.
 #define PMB_CTRL_POINT3_MARKER_CHUNK_ID 0x8499
 
+EValueAtTime::EValueAtTime(const std::string &controller, const NLMISC::CClassId &classId, sint32 ticks, const std::string &timeText, const std::string &why)
+    : Controller(controller)
+    , ClassId(classId)
+    , Ticks(ticks)
+    , TimeText(timeText)
+    , Why(why)
+{
+	_Reason = text();
+}
+
+std::string EValueAtTime::text() const
+{
+	const std::string what = NLMISC::toString("its %s controller (0x%08x, 0x%08x) has no value at %s that the tools read: %s. Save the file with "
+	                                          "the time slider at frame 0, where the tools read every controller",
+	    Controller.c_str(), ClassId.a(), ClassId.b(), TimeText.c_str(), Why.c_str());
+	return Node.empty() ? what : "node '" + Node + "': " + what;
+}
+
+void EValueAtTime::setNode(const std::string &node)
+{
+	if (!Node.empty()) return;
+	Node = node;
+	_Reason = text();
+}
+
 CControlKeyFramerBase::CControlKeyFramerBase(CScene *scene, uint16 defaultChunkId, uint16 keyChunkId, uint keySize)
-	: CReferenceTarget(scene)
-	, m_DefaultChunkId(defaultChunkId)
-	, m_KeyChunkId(keyChunkId)
-	, m_KeySize(keySize)
-	, m_KeyTable(nullptr)
-	, m_Default(nullptr)
-	, m_Range(nullptr)
+    : CReferenceTarget(scene)
+    , m_DefaultChunkId(defaultChunkId)
+    , m_KeyChunkId(keyChunkId)
+    , m_KeySize(keySize)
+    , m_KeyTable(nullptr)
+    , m_Default(nullptr)
+    , m_Range(nullptr)
+    , m_Interval(nullptr)
 {
 
 }
@@ -131,6 +158,7 @@ void CControlKeyFramerBase::parse(uint16 version, uint filter)
 			if (id == m_KeyChunkId) m_KeyTable = dynamic_cast<CStorageRaw *>(so);
 			else if (id == m_DefaultChunkId) m_Default = dynamic_cast<CStorageRaw *>(so);
 			else if (id == PMB_CTRL_RANGE_CHUNK_ID) m_Range = dynamic_cast<CStorageRaw *>(so);
+			else if (id == PMB_CTRL_UNKNOWN2500_CHUNK_ID) m_Interval = dynamic_cast<CStorageRaw *>(so);
 		}
 	}
 }
@@ -153,6 +181,7 @@ void CControlKeyFramerBase::disown()
 	m_KeyTable = nullptr;
 	m_Default = nullptr;
 	m_Range = nullptr;
+	m_Interval = nullptr;
 	CReferenceTarget::disown();
 }
 
@@ -239,8 +268,21 @@ bool CControlKeyFramerBase::writeKeyTable(const void *keys, uint count)
 	return true;
 }
 
+bool CControlKeyFramerBase::keysWritableAtFileTime(std::string &why) const
+{
+	sint32 ticks = 0;
+	std::string noTime;
+	const bool known = fileTime(ticks, noTime);
+	if (known && ticks == 0) return true;
+	why = "the file was saved at " + (known ? timeText(ticks) : std::string("a time it does not store"))
+	    + ", and stores the value of the controller there, which an edit of its keys would leave as it was: its keys are edited in a file saved "
+	      "with the time slider at frame 0";
+	return false;
+}
+
 bool CControlKeyFramerBase::keyTableWritable(std::string &why) const
 {
+	if (!keysWritableAtFileTime(why)) return false;
 	if (!m_KeyTable)
 	{
 		why = "the controller has no key table chunk";
@@ -269,7 +311,165 @@ IStorageObject *CControlKeyFramerBase::createChunkById(uint16 id, bool container
 }
 
 // ---------------------------------------------------------------------------------------------
-// Value at t=0
+// Value at a time
+
+bool CControlKeyFramerBase::keyless() const
+{
+	return !m_KeyTable || m_KeyTable->Value.empty();
+}
+
+bool CControlKeyFramerBase::storedInterval(sint32 &start, sint32 &end) const
+{
+	if (!m_Interval || m_Interval->Value.size() != 8) return false;
+	memcpy(&start, nlVectorData(m_Interval->Value), 4);
+	memcpy(&end, nlVectorData(m_Interval->Value) + 4, 4);
+	return true;
+}
+
+CControlKeyFramerBase::TValueSource CControlKeyFramerBase::valueSourceAt(sint32 ticks, uint &key) const
+{
+	key = 0;
+	// A file saved at tick 0, at tick 0: as the tools have always read it
+	sint32 fileTicks = 0;
+	std::string why;
+	if (ticks == 0 && fileTime(fileTicks, why) && fileTicks == 0) return ValueBracketAt0;
+	// One value at every time
+	if (keyless()) return ValueStored;
+	// The program's own evaluation, where it holds
+	sint32 start, end;
+	const bool hasInterval = storedInterval(start, end);
+	if (hasInterval && start <= ticks && ticks <= end) return ValueStored;
+	// On a key of the classes whose keys hold the value the program evaluates there
+	const uint n = keyCount();
+	if (n && (dynamic_cast<const CControlPosBezier *>(this) || dynamic_cast<const CControlScaleBezier *>(this) || dynamic_cast<const CControlRotTCB *>(this)))
+	{
+		const uint8 *data = (const uint8 *)keyData();
+		for (uint k = 0; k < n; ++k)
+		{
+			sint32 time;
+			memcpy(&time, data + (size_t)k * m_KeySize, 4);
+			if (time == ticks)
+			{
+				key = k;
+				return ValueKey;
+			}
+		}
+	}
+	// Nothing proven gives it
+	if (n)
+	{
+		sint32 first, last;
+		const uint8 *data = (const uint8 *)keyData();
+		memcpy(&first, data, 4);
+		memcpy(&last, data + (size_t)(n - 1) * m_KeySize, 4);
+		why = NLMISC::toString("it has %u keys, from %s to %s, between or past which the value is interpolated by rules the tools do not reproduce, ", n,
+		    timeText(first).c_str(), timeText(last).c_str());
+	}
+	else
+	{
+		why = NLMISC::toString("its key table is of %u bytes, whose keys the tools do not read, ", m_KeyTable ? (uint32)m_KeyTable->Value.size() : 0);
+	}
+	if (hasInterval && start <= end)
+		why += "and the value the file stores of it holds from " + timeText(start) + " to " + timeText(end);
+	else
+		why += "and the file stores no value of it that holds at any time";
+	throw EValueAtTime(ucstring(classDesc()->displayName()).toUtf8(), classDesc()->classId(), ticks, timeText(ticks), why);
+}
+
+bool CControlKeyFramerBase::timeOfFile(sint32 &ticks) const
+{
+	std::string why;
+	if (fileTime(ticks, why)) return true;
+	if (keyless()) return false;
+	throw EValueAtTime(ucstring(classDesc()->displayName()).toUtf8(), classDesc()->classId(), 0, "the time of its file", why);
+}
+
+bool CControlKeyFramerBase::floatValueAt(sint32 ticks, float &out) const
+{
+	uint key;
+	switch (valueSourceAt(ticks, key))
+	{
+	case ValueBracketAt0: return floatBracketAt0(out);
+	case ValueStored: return floatStoredValue(out);
+	default: return false; // (no float controller is read at a key)
+	}
+}
+
+bool CControlKeyFramerBase::posValueAt(sint32 ticks, float out[3]) const
+{
+	uint key;
+	switch (valueSourceAt(ticks, key))
+	{
+	case ValueBracketAt0: return posBracketAt0(out);
+	case ValueStored: return posStoredValue(out);
+	default: {
+		const CControlPosBezier *c = dynamic_cast<const CControlPosBezier *>(this);
+		if (!c) return false;
+		memcpy(out, c->keys()[key].Val, 12);
+		return true;
+	}
+	}
+}
+
+bool CControlKeyFramerBase::rotValueAt(sint32 ticks, float out[4]) const
+{
+	uint key;
+	switch (valueSourceAt(ticks, key))
+	{
+	case ValueBracketAt0: return rotBracketAt0(out);
+	case ValueStored: return rotStoredValue(out);
+	default: {
+		const CControlRotTCB *c = dynamic_cast<const CControlRotTCB *>(this);
+		if (!c) return false;
+		memcpy(out, c->keys()[key].AbsQuat, 16);
+		return true;
+	}
+	}
+}
+
+bool CControlKeyFramerBase::scaleValueAt(sint32 ticks, float out[7]) const
+{
+	uint key;
+	switch (valueSourceAt(ticks, key))
+	{
+	case ValueBracketAt0: return scaleBracketAt0(out);
+	case ValueStored: return scaleStoredValue(out);
+	default: {
+		const CControlScaleBezier *c = dynamic_cast<const CControlScaleBezier *>(this);
+		if (!c) return false;
+		memcpy(out, c->keys()[key].S, 12);
+		memcpy(out + 3, c->keys()[key].Q, 16);
+		return true;
+	}
+	}
+}
+
+bool CControlKeyFramerBase::floatValue(float &out) const
+{
+	sint32 ticks;
+	return timeOfFile(ticks) ? floatValueAt(ticks, out) : floatStoredValue(out);
+}
+
+bool CControlKeyFramerBase::posValue(float out[3]) const
+{
+	sint32 ticks;
+	return timeOfFile(ticks) ? posValueAt(ticks, out) : posStoredValue(out);
+}
+
+bool CControlKeyFramerBase::rotValue(float out[4]) const
+{
+	sint32 ticks;
+	return timeOfFile(ticks) ? rotValueAt(ticks, out) : rotStoredValue(out);
+}
+
+bool CControlKeyFramerBase::scaleValue(float out[7]) const
+{
+	sint32 ticks;
+	return timeOfFile(ticks) ? scaleValueAt(ticks, out) : scaleStoredValue(out);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The key table bracketed at tick 0
 
 // Index of the key bracketing tick 0; sets lerpNext + lerpFactor when 0 falls strictly between
 // two keys (used only by the Linear controllers, which interpolate).
@@ -294,7 +494,7 @@ static uint kfKeyIndexAt0(const TKey *keys, uint numKeys, bool &lerpNext, float 
 	return 0;
 }
 
-bool CControlKeyFramerBase::floatValueAt0(float &out) const
+bool CControlKeyFramerBase::floatBracketAt0(float &out) const
 {
 	if (keyCount())
 	{
@@ -324,7 +524,7 @@ bool CControlKeyFramerBase::floatStoredValue(float &out) const
 	return false;
 }
 
-bool CControlKeyFramerBase::posValueAt0(float out[3]) const
+bool CControlKeyFramerBase::posBracketAt0(float out[3]) const
 {
 	if (keyCount())
 	{
@@ -366,7 +566,7 @@ bool CControlKeyFramerBase::posStoredValue(float out[3]) const
 	return false;
 }
 
-bool CControlKeyFramerBase::rotValueAt0(float out[4]) const
+bool CControlKeyFramerBase::rotBracketAt0(float out[4]) const
 {
 	if (keyCount())
 	{
@@ -395,7 +595,7 @@ bool CControlKeyFramerBase::rotStoredValue(float out[4]) const
 	return false;
 }
 
-bool CControlKeyFramerBase::scaleValueAt0(float out[7]) const
+bool CControlKeyFramerBase::scaleBracketAt0(float out[7]) const
 {
 	if (keyCount())
 	{
@@ -517,6 +717,7 @@ bool CControlFloatLinear::setKeys(const std::vector<CStorageLinFloatKey> &keys, 
 		err = "a Linear Float controller keeps at least one key (making the parameter constant is a structural edit)";
 		return false;
 	}
+	if (!keysWritableAtFileTime(err)) return false;
 	if (keyTable()->Value.size() % sizeof(CStorageLinFloatKey) != 0)
 	{
 		err = "the key table of the controller is " + NLMISC::toString((uint32)keyTable()->Value.size()) + " bytes, not a whole number of keys: its layout is not known";
@@ -639,6 +840,7 @@ bool canSetFloatAt0(const CControlKeyFramerBase &kf, const std::vector<sint32> &
 		why = "its " + name + " controller has neither keys nor a value of its own";
 		return false;
 	}
+	if (!kf.keysWritableAtFileTime(why)) return false;
 	uint key;
 	if (!keyAt0(times, key))
 	{

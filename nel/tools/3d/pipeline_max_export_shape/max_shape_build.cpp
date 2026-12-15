@@ -64,6 +64,7 @@
 #include "../nel_gltf/mesh_shape_build.h"
 #include "../nel_gltf/gltf_special_shape.h"
 
+#include "../pipeline_max/builtin/control_keyframer.h"
 #include "../pipeline_max/builtin/scene_impl.h"
 #include "../pipeline_max/builtin/i_node.h"
 #include "../pipeline_max/builtin/node_impl.h"
@@ -319,7 +320,7 @@ static void fillSingleMaterial(INode &node, const NL3D::CMaterial *built, sint s
 		m.Material = *built;
 }
 
-NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNodes &nodes,
+static NL3D::IShape *buildNodeShapeAtTime(INode &node, SNodeTMCache &tmCache, const SSceneNodes &nodes,
     const SBuildOptions &options, SBuildStats &stats, CSceneClassContainer *ssc,
     LMSCENE::SCollector *lmc, bool lmOnly, SNodeShapeInfo *info)
 {
@@ -981,6 +982,24 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 	}
 
 	return meshBase;
+}
+
+NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNodes &nodes,
+    const SBuildOptions &options, SBuildStats &stats, CSceneClassContainer *ssc,
+    LMSCENE::SCollector *lmc, bool lmOnly, SNodeShapeInfo *info)
+{
+	try
+	{
+		return buildNodeShapeAtTime(node, tmCache, nodes, options, stats, ssc, lmc, lmOnly, info);
+	}
+	catch (const EValueAtTime &e)
+	{
+		// A value the shape is made of that the file does not give at its time: no shape, rather than one made of a
+		// value of another time
+		stats.skip("value-at-time");
+		stats.EvalWarnings.push_back(e.what());
+		return nullptr;
+	}
 }
 
 // ---------------------------------------------------------------------------------------------

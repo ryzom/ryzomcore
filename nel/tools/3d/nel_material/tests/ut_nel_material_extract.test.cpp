@@ -343,7 +343,7 @@ TEST(NelMaterialExtract, BlocksThatDoNotMatchTheStoredDefinitionAreNotRead)
 			EXPECT_FALSE(MATBUILD::extractNelMaterial(nel[i], p, messages));
 			ASSERT_EQ(messages.size(), 1u);
 			EXPECT_EQ(messages[0], "its stored data does not match the NeL Material definition stored in the file (" + why + "), so its values are not read");
-			EXPECT_FALSE(MATBUILD::nelMaterialParamsAt0(nel[i], p));
+			EXPECT_FALSE(MATBUILD::nelMaterialParamsAtFileTime(nel[i], p));
 			// the default material: lit, white diffuse and specular, black ambient and emissive
 			NL3D::CMaterial built;
 			SMaterialInfo info;

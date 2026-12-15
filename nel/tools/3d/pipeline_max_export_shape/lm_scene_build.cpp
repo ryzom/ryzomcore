@@ -221,12 +221,12 @@ bool convertLightmapLight(NL3D::CLightmapLight &out, INode &node, SCENELIB::SNod
 	if (params.find(0) == params.end() || !params[0].IsPoint3)
 	{
 		// Animated color (the animated-light class): the color param's value chunk is
-		// replaced by the controller marker; take the controller's value at t=0 through
+		// replaced by the controller marker; take the controller's value at the time of the file through
 		// the material-anim path is not needed here — the lightmapper wants the static
 		// color, and the corpus animated lights keep their base color in the controller
 		// default. Warn and skip only when there is genuinely no color anywhere.
 		// (The animated street lights DO parse: their param 0 rides the pblock reference,
-		// resolved below through floatValueAt0-style reads if this ever surfaces. For now
+		// resolved below through floatValue-style reads if this ever surfaces. For now
 		// every corpus lightmapped scene resolves the inline param.)
 		fprintf(stderr, "WARNING: lightmap light '%s' without inline color param — skipped"
 		                " (animated-color decode not wired)\n", out.Name.c_str());

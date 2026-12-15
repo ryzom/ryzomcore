@@ -1239,7 +1239,7 @@ TEST(PipelineMaxWrite, LinearKeysOfAnUnknownLayoutAreRefused)
 	EXPECT_TRUE(k.canSetValueAt0(err)) << err;
 	EXPECT_TRUE(k.setValueAt0(2.0f, err)) << err;
 	float v;
-	ASSERT_TRUE(k.floatValueAt0(v));
+	ASSERT_TRUE(k.floatValue(v));
 	EXPECT_EQ(v, 2.0f);
 }
 
@@ -2253,4 +2253,137 @@ TEST_F(CSampleFile, AClassEntryAndADefinitionAddedAreSavedAndTakenOutGiveTheFile
 	EXPECT_TRUE(readStreams(m_File) == m_Orig);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Values at a time
+
+namespace {
+
+// The position, rotation and scale controllers of a node of the file of the probe P_keyed_default
+struct SKeyedNode
+{
+	CControlKeyFramerBase *Pos, *Rot, *Scale;
+};
+
+bool keyedNode(CMaxDocument &doc, const std::string &name, SKeyedNode &out)
+{
+	uint32 index;
+	CNodeImpl *node = nodeNamed(doc, name, index);
+	CControlPRS *prs = node ? dynamic_cast<CControlPRS *>(node->getReference(0)) : NULL;
+	if (!prs) return false;
+	out.Pos = dynamic_cast<CControlKeyFramerBase *>(prs->positionController());
+	out.Rot = dynamic_cast<CControlKeyFramerBase *>(prs->rotationController());
+	out.Scale = dynamic_cast<CControlKeyFramerBase *>(prs->scaleController());
+	return out.Pos && out.Rot && out.Scale;
+}
+
+// The bits of the floats, in hex as the program printed them
+std::string bitsOf(const float *v, uint n)
+{
+	std::string s;
+	for (uint i = 0; i < n; ++i)
+	{
+		uint32 u;
+		memcpy(&u, &v[i], 4);
+		s += NLMISC::toString(i ? " %x" : "%x", u);
+	}
+	return s;
+}
+
+} /* anonymous namespace */
+
+// The values of key controllers at a time, read from the file of the probe P_keyed_default saved at frame 50 and
+// compared with what the program printed of them (the README of the test scene): the stored value where the interval
+// it holds over holds the time, the value of a key at its time for the Bezier Position, Bezier Scale and TCB Rotation
+// controllers, the stored value of a controller without keys at every time, and EValueAtTime anywhere else
+TEST(PipelineMaxWrite, ValuesOfKeyControllersAtATime)
+{
+	CMaxDocument doc(fullSceneClassRegistry());
+	std::string err;
+	ASSERT_TRUE(doc.load(PIPELINE_MAX_TEST_KEYED_50, err, false)) << err;
+	float p[3], q[4], s[7];
+
+	// two keys, at frames 0 and 100
+	SKeyedNode k2;
+	ASSERT_TRUE(keyedNode(doc, "K2_twokeys", k2));
+	sint32 start = -1, end = -1;
+	ASSERT_TRUE(k2.Pos->storedInterval(start, end));
+	EXPECT_EQ(8000, start);
+	EXPECT_EQ(8000, end);
+	// at the time of the file, frame 50: the values the program evaluated there
+	ASSERT_TRUE(k2.Pos->posValue(p));
+	EXPECT_EQ("40000000 0 0", bitsOf(p, 3));
+	ASSERT_TRUE(k2.Rot->rotValue(q));
+	EXPECT_EQ("0 0 bed8616c 3f6803c9", bitsOf(q, 4));
+	ASSERT_TRUE(k2.Scale->scaleValue(s));
+	EXPECT_EQ("3fc00000 3fc00000 3fc00000 0 0 0 3f800000", bitsOf(s, 7));
+	// at the times of the keys, frames 0 and 100
+	ASSERT_TRUE(k2.Pos->posValueAt(0, p));
+	EXPECT_EQ("3f800000 0 0", bitsOf(p, 3));
+	ASSERT_TRUE(k2.Pos->posValueAt(16000, p));
+	EXPECT_EQ("40400000 0 0", bitsOf(p, 3));
+	ASSERT_TRUE(k2.Rot->rotValueAt(0, q));
+	EXPECT_EQ("0 0 bdb27eb5 3f7f069e", bitsOf(q, 4));
+	ASSERT_TRUE(k2.Rot->rotValueAt(16000, q));
+	EXPECT_EQ("0 0 bf3504f4 3f3504f3", bitsOf(q, 4));
+	ASSERT_TRUE(k2.Scale->scaleValueAt(0, s));
+	EXPECT_EQ("3f800000 3f800000 3f800000 0 0 0 3f800000", bitsOf(s, 7));
+	ASSERT_TRUE(k2.Scale->scaleValueAt(16000, s));
+	EXPECT_EQ("40000000 40000000 40000000 0 0 0 3f800000", bitsOf(s, 7));
+	// between the keys and past them, where the file holds no value: refused, never a value of another time
+	try
+	{
+		k2.Pos->posValueAt(4000, p);
+		ADD_FAILURE() << "a value at frame 25";
+	}
+	catch (const EValueAtTime &e)
+	{
+		EXPECT_EQ("Bezier Position", e.Controller);
+		EXPECT_EQ(4000, e.Ticks);
+		EXPECT_EQ("frame 25", e.TimeText);
+		EXPECT_EQ("its Bezier Position controller (0x00002008, 0x00000000) has no value at frame 25 that the tools read: it has 2 keys, from "
+		          "frame 0 to frame 100, between or past which the value is interpolated by rules the tools do not reproduce, and the value "
+		          "the file stores of it holds from frame 50 to frame 50. Save the file with the time slider at frame 0, where the tools "
+		          "read every controller",
+		    e.text());
+		EValueAtTime named = e;
+		named.setNode("K2_twokeys");
+		EXPECT_EQ("node 'K2_twokeys': " + e.text(), std::string(named.what()));
+	}
+	EXPECT_THROW(k2.Rot->rotValueAt(4000, q), EValueAtTime);
+	EXPECT_THROW(k2.Scale->scaleValueAt(20000, s), EValueAtTime);
+
+	// keys at frames 0 and 100 on the position and the scale, none on the rotation
+	SKeyedNode k3, k4;
+	ASSERT_TRUE(keyedNode(doc, "K3_key100", k3));
+	ASSERT_TRUE(keyedNode(doc, "K4_editoff", k4));
+	ASSERT_TRUE(k3.Pos->posValue(p));
+	EXPECT_EQ("40c00000 40000000 0", bitsOf(p, 3));
+	ASSERT_TRUE(k3.Scale->scaleValue(s));
+	EXPECT_EQ("3f800000 3f800000 3f800000 0 0 0 3f800000", bitsOf(s, 7));
+	ASSERT_TRUE(k4.Pos->posValue(p));
+	EXPECT_EQ("41100000 40600000 0", bitsOf(p, 3));
+	ASSERT_TRUE(k4.Scale->scaleValueAt(0, s));
+	EXPECT_EQ("3e800000 3e800000 3e800000 0 0 0 3f800000", bitsOf(s, 7));
+	for (sint32 t = 0; t <= 16000; t += 8000)
+	{
+		ASSERT_TRUE(k3.Rot->rotValueAt(t, q));
+		EXPECT_EQ("0 0 0 3f800000", bitsOf(q, 4));
+	}
+
+	// no keys: one value at every time
+	SKeyedNode k1, k5;
+	ASSERT_TRUE(keyedNode(doc, "K1_prekey", k1));
+	ASSERT_TRUE(keyedNode(doc, "K5_nokeys", k5));
+	for (sint32 t = 0; t <= 16000; t += 8000)
+	{
+		ASSERT_TRUE(k1.Pos->posValueAt(t, p));
+		EXPECT_EQ("40800000 40a00000 40c00000", bitsOf(p, 3));
+		ASSERT_TRUE(k1.Rot->rotValueAt(t, q));
+		EXPECT_EQ("0 0 bf000000 3f5db3d7", bitsOf(q, 4));
+		ASSERT_TRUE(k5.Rot->rotValueAt(t, q));
+		EXPECT_EQ("bd1c3301 be41d9eb be750aa1 3f7398af", bitsOf(q, 4));
+		ASSERT_TRUE(k5.Scale->scaleValueAt(t, s));
+		EXPECT_EQ("3f666666 3f4ccccd 3f333333 0 0 0 3f800000", bitsOf(s, 7));
+	}
+}
 /* end of file */

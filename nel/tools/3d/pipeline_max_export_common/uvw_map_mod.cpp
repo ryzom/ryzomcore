@@ -62,7 +62,7 @@ bool isUvwMapModifier(CSceneClass *mod)
 // ---------------------------------------------------------------------------------------------
 // Mapping. The mapping matrix takes object space into the map space of the gizmo: map to object is
 // C = S * Ra * Rn * G * Inverse(ctx) (row vectors, the left factor first), tm = Inverse(C), p_map = p * tm.
-// G is the gizmo PRS at tick 0 with its own scale, ctx the mod-context TM, Rn a pre-rotation about Z of the
+// G is the gizmo PRS at the time of the file with its own scale, ctx the mod-context TM, Rn a pre-rotation about Z of the
 // newer gizmo convention (an empty 0x0100 chunk on the modifier; pi for planar and box, pi/2 for cylindrical,
 // spherical and ball, none for face), Ra the axis parameter (X: -pi/2 about Y, Y: +pi/2 about X, Z: none),
 // and S the gizmo size (width, length, height), halved on x and y for planar and cylindrical and on all axes
@@ -319,9 +319,9 @@ bool applyUvwMap(CSceneClass *mod, CStorageContainer *modApp, SMeshView &mesh,
 	{
 		if (prs->nbReferences() >= 3)
 		{
-			Point3M gp = MAXSCENE::posValueAt0(dynamic_cast<CSceneClass *>(prs->getReference(0)));
-			QuatM gr = MAXSCENE::rotValueAt0(dynamic_cast<CSceneClass *>(prs->getReference(1)));
-			ScaleValueM gs = MAXSCENE::scaleValueAt0(dynamic_cast<CSceneClass *>(prs->getReference(2)));
+			Point3M gp = MAXSCENE::posValueAtFileTime(dynamic_cast<CSceneClass *>(prs->getReference(0)));
+			QuatM gr = MAXSCENE::rotValueAtFileTime(dynamic_cast<CSceneClass *>(prs->getReference(1)));
+			ScaleValueM gs = MAXSCENE::scaleValueAtFileTime(dynamic_cast<CSceneClass *>(prs->getReference(2)));
 			gizmo = composePRS(gp, gr, gs);
 			if (getenv("PMB_UVW_DUMP"))
 				fprintf(stderr, "PMB_UVW_DUMP gizmo p=(%.9g %.9g %.9g) r=(%.9g %.9g %.9g %.9g) "

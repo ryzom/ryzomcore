@@ -229,15 +229,20 @@ struct CParamTrack
 	sint32 RangeBegin, RangeEnd;
 	/// Class of the controller when Interpolation is Other.
 	std::string ControllerClass;
+	/// The keys do not give the value of the coordinate at the time of its file, which the slot holds: the file was
+	/// saved at another time than tick 0, and its value there is read from what the file stores
+	/// (trackValueAtFileTime gives none then)
+	bool AtTime;
 
 	CParamTrack()
 	    : Interpolation(Linear)
 	    , HasRange(false)
 	    , RangeBegin(0)
 	    , RangeEnd(0)
+	    , AtTime(false)
 	{
 	}
-	bool empty() const { return Keys.empty() && Interpolation == Linear && !HasRange && ControllerClass.empty(); }
+	bool empty() const { return Keys.empty() && Interpolation == Linear && !HasRange && ControllerClass.empty() && !AtTime; }
 	bool operator==(const CParamTrack &o) const;
 	bool operator!=(const CParamTrack &o) const { return !(*this == o); }
 };
@@ -305,11 +310,12 @@ struct CTextureSlotFacts
 	/// Those of which it is not measured what the reference exporter plugin makes (noise, show map on back off,
 	/// bit 29 of the flags); empty when there is none.
 	std::string UnreadNotKnown;
-	/// The coordinates a controller drives whose value at frame 0 was read into the slot, named for a message
-	/// ("U angle (Bezier Float, 0.25 at frame 0)"); empty when there is none. These are the coordinates the slot has
-	/// no track for (the U and V angle) and those whose controller has no key (its value is the one it stores): a
-	/// coordinate with keys keeps its stored value in the slot, its keys are the track of the slot, and the build
-	/// takes its value at frame 0 from them (NLMTL::placementAtFrame0).
+	/// The coordinates a controller drives whose value at the time of the file was read into the slot, named for a
+	/// message ("U angle (Bezier Float, 0.25 at frame 0)"); empty when there is none. These are the coordinates the slot
+	/// has no track for (the U and V angle), those whose controller has no key (its value is the one it stores), and in a
+	/// file saved at another time than tick 0 every one (CParamTrack::AtTime): in a file saved at tick 0 a coordinate
+	/// with keys keeps its stored value in the slot, its keys are the track of the slot, and the build takes its value at
+	/// frame 0 from them (NLMTL::placementAtFileTime).
 	std::string AnimatedRead;
 	/// The coordinates a controller drives that the reader does not evaluate (the slot keeps their default), named
 	/// for a message ("U angle (TCB Float)"); empty when there is none.
@@ -410,7 +416,7 @@ struct CStageParams
 /// notes tests, whatever their text says.
 enum TParamNoteKind
 {
-	/// Driven by a controller whose value at the start (frame 0) is read: that value is used.
+	/// Driven by a controller whose value at the time of the file is read: that value is used.
 	NoteControllerRead,
 	/// Driven by a controller that is not read: the exporter uses its fallback value.
 	NoteControllerNotRead,

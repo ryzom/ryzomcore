@@ -798,9 +798,9 @@ static void applyXForm(CSceneClass *mod, CStorageContainer *app, SEvalMesh &mesh
 	{
 		if (CControlPRS *prs = dynamic_cast<CControlPRS *>(mrm->getReference(r)))
 		{
-			Point3M gp = posValueAt0(dynamic_cast<CSceneClass *>(prs->positionController()));
-			QuatM gr = rotValueAt0(dynamic_cast<CSceneClass *>(prs->rotationController()));
-			ScaleValueM gs = scaleValueAt0(dynamic_cast<CSceneClass *>(prs->scaleController()));
+			Point3M gp = posValueAtFileTime(dynamic_cast<CSceneClass *>(prs->positionController()));
+			QuatM gr = rotValueAtFileTime(dynamic_cast<CSceneClass *>(prs->rotationController()));
+			ScaleValueM gs = scaleValueAtFileTime(dynamic_cast<CSceneClass *>(prs->scaleController()));
 			gizmo = composePRS(gp, gr, gs);
 		}
 	}
@@ -923,15 +923,15 @@ static bool gizmoModSpace(CSceneClass *mod, CStorageContainer *app, const Matrix
 	{
 		if (CControlPRS *prs = dynamic_cast<CControlPRS *>(rm->getReference(0)))
 		{
-			gizmo = composePRS(posValueAt0(dynamic_cast<CSceneClass *>(prs->positionController())),
-			                   rotValueAt0(dynamic_cast<CSceneClass *>(prs->rotationController())),
-			                   scaleValueAt0(dynamic_cast<CSceneClass *>(prs->scaleController())));
+			gizmo = composePRS(posValueAtFileTime(dynamic_cast<CSceneClass *>(prs->positionController())),
+			                   rotValueAtFileTime(dynamic_cast<CSceneClass *>(prs->rotationController())),
+			                   scaleValueAtFileTime(dynamic_cast<CSceneClass *>(prs->scaleController())));
 		}
 	}
 	if (rm && rm->nbReferences() > 1)
 	{
 		if (CSceneClass *pc = dynamic_cast<CSceneClass *>(rm->getReference(1)))
-			center = posValueAt0(pc);
+			center = posValueAtFileTime(pc);
 	}
 	Matrix3M ctx = Matrix3M::identity();
 	CDerivedObject::modAppContextTM(app, &ctx.m[0][0]);
@@ -1238,7 +1238,7 @@ struct SStretchDeformer
 };
 
 // Stretch: the same references as Bend (reference 2 an old ParamBlock: 0 amount, 1 amplify, 2 axis, 3 limits
-// on, 4 lower and 5 upper limit, values at tick 0). Along the axis, over the box extent (or the limits), the
+// on, 4 lower and 5 upper limit, values at the time of the file). Along the axis, over the box extent (or the limits), the
 // height scales by amount + 1 when stretching (1 / (1 - amount) when squashing) and the cross section by a
 // parabola through 1 at both ends and 1 / (amplifier * amount + 1) in the middle (amplifier * -amount + 1
 // when squashing; amplifier = amplify + 1, or 1 / (1 - amplify) when negative). Corpus: medusea.max, where the
@@ -1251,14 +1251,14 @@ static void applyStretch(CSceneClass *mod, CStorageContainer *app, SEvalMesh &me
 	CParamBlock *pb = rm && rm->nbReferences() > 2 ? dynamic_cast<CParamBlock *>(rm->getReference(2)) : nullptr;
 	float amount = 0.f, amplify = 0.f, from = 0.f, to = 0.f;
 	sint32 axis = 2, limited = 0;
-	if (!pb || !pb->getFloatAt0(0, amount) || !pb->getFloatAt0(1, amplify) || !pb->getInt(2, axis))
+	if (!pb || !pb->getFloatAtFileTime(0, amount) || !pb->getFloatAtFileTime(1, amplify) || !pb->getInt(2, axis))
 	{
 		fprintf(stderr, "WARNING: mesh '%s' Stretch parameters not readable; evaluated without it\n", name.c_str());
 		if (warnings) warnings->push_back("modifier:stretch");
 		return;
 	}
 	pb->getInt(3, limited);
-	if (limited && (!pb->getFloatAt0(4, from) || !pb->getFloatAt0(5, to)))
+	if (limited && (!pb->getFloatAtFileTime(4, from) || !pb->getFloatAtFileTime(5, to)))
 	{
 		fprintf(stderr, "WARNING: mesh '%s' Stretch limits not readable; evaluated without it\n", name.c_str());
 		if (warnings) warnings->push_back("modifier:stretch");
@@ -1331,7 +1331,7 @@ static bool modifierSwitchedOff(CSceneClass *mod, const std::string &name)
 
 // ---------------------------------------------------------------------------------------------
 // Morpher: blends the incoming mesh towards stored target shapes, one per channel, by the channel
-// percentages at tick 0. Modelling uses it for variations, so it matters even without animation.
+// percentages at the time of the file. Modelling uses it for variations, so it matters even without animation.
 // The channels are the modifier's containers 0x0200 + i (0x0191 the channel count in newer files):
 // 0x0101 (0x0100 in older files) the point count, 0x0140 the target points (three floats each), 0x0110
 // the channel's vertex selection (bit array), 0x0130 its flags (int32 active, modded, use limits, use
@@ -1368,7 +1368,7 @@ static void applyMorpher(CSceneClass *mod, SEvalMesh &mesh, const std::string &n
 	float globalLower = 0.f, globalUpper = 100.f;
 	CParamBlock *g = rm->nbReferences() > 0 ? dynamic_cast<CParamBlock *>(rm->getReference(0)) : nullptr;
 	sint32 v;
-	if (g && g->getInt(0, v) && g->getFloatAt0(1, globalLower) && g->getFloatAt0(2, globalUpper))
+	if (g && g->getInt(0, v) && g->getFloatAtFileTime(1, globalLower) && g->getFloatAtFileTime(2, globalUpper))
 	{
 		globalLimits = v != 0;
 		if (g->getInt(3, v)) globalSel = v != 0;
@@ -1463,7 +1463,7 @@ static void applyMorpher(CSceneClass *mod, SEvalMesh &mesh, const std::string &n
 		float percent = 0.f;
 		CParamBlock *cb = 1 + refOffset < rm->nbReferences()
 			? dynamic_cast<CParamBlock *>(rm->getReference(1 + refOffset)) : nullptr;
-		if (!cb || !cb->getFloatAt0(0, percent))
+		if (!cb || !cb->getFloatAtFileTime(0, percent))
 		{
 			fprintf(stderr, "WARNING: mesh '%s' Morpher channel %u percentage not readable; channel left out\n",
 			        name.c_str(), index);
@@ -1771,7 +1771,7 @@ static void applyMirror(CSceneClass *mod, CStorageContainer *app, SEvalMesh &mes
 	CParamBlock *pb = rm && rm->nbReferences() > 1 ? dynamic_cast<CParamBlock *>(rm->getReference(1)) : nullptr;
 	sint32 axis = -1, copy = 0;
 	float offset = 0.f;
-	if (!pb || !pb->getInt(0, axis) || !pb->getInt(1, copy) || !pb->getFloatAt0(2, offset) || axis < 0 || axis > 5)
+	if (!pb || !pb->getInt(0, axis) || !pb->getInt(1, copy) || !pb->getFloatAtFileTime(2, offset) || axis < 0 || axis > 5)
 	{
 		fprintf(stderr, "WARNING: mesh '%s' Mirror parameters not readable; evaluated without it\n", name.c_str());
 		if (warnings) warnings->push_back("modifier:mirror");
@@ -1780,9 +1780,9 @@ static void applyMirror(CSceneClass *mod, CStorageContainer *app, SEvalMesh &mes
 	Matrix3M gizmo = Matrix3M::identity();
 	if (CControlPRS *prs = rm->nbReferences() > 0 ? dynamic_cast<CControlPRS *>(rm->getReference(0)) : nullptr)
 	{
-		gizmo = composePRS(posValueAt0(dynamic_cast<CSceneClass *>(prs->positionController())),
-		                   rotValueAt0(dynamic_cast<CSceneClass *>(prs->rotationController())),
-		                   scaleValueAt0(dynamic_cast<CSceneClass *>(prs->scaleController())));
+		gizmo = composePRS(posValueAtFileTime(dynamic_cast<CSceneClass *>(prs->positionController())),
+		                   rotValueAtFileTime(dynamic_cast<CSceneClass *>(prs->rotationController())),
+		                   scaleValueAtFileTime(dynamic_cast<CSceneClass *>(prs->scaleController())));
 	}
 	Matrix3M ctx = Matrix3M::identity();
 	CDerivedObject::modAppContextTM(app, &ctx.m[0][0]);
@@ -2097,8 +2097,8 @@ static void applyUnwrapUvw(CSceneClass *mod, INode &node, SEvalMesh &mesh, const
 	}
 }
 
-// The object TM of a node at tick 0: its object offset, then its node TM.
-static Matrix3M objectTMAt0(CNodeImpl *n, SNodeTMCache &cache)
+// The object TM of a node at the time of the file: its object offset, then its node TM.
+static Matrix3M objectTMAtFileTime(CNodeImpl *n, SNodeTMCache &cache)
 {
 	if (!n) return Matrix3M::identity();
 	Point3M opos;
@@ -2519,9 +2519,9 @@ static void applyFFD(CSceneClass *mod, CStorageContainer *app, SEvalMesh &mesh, 
 	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(mod);
 	if (CControlPRS *prs = rm && rm->nbReferences() > 0 ? dynamic_cast<CControlPRS *>(rm->getReference(0)) : nullptr)
 	{
-		gizmo = composePRS(posValueAt0(dynamic_cast<CSceneClass *>(prs->positionController())),
-		                   rotValueAt0(dynamic_cast<CSceneClass *>(prs->rotationController())),
-		                   scaleValueAt0(dynamic_cast<CSceneClass *>(prs->scaleController())));
+		gizmo = composePRS(posValueAtFileTime(dynamic_cast<CSceneClass *>(prs->positionController())),
+		                   rotValueAtFileTime(dynamic_cast<CSceneClass *>(prs->rotationController())),
+		                   scaleValueAtFileTime(dynamic_cast<CSceneClass *>(prs->scaleController())));
 	}
 	Matrix3M ctx = Matrix3M::identity();
 	CDerivedObject::modAppContextTM(app, &ctx.m[0][0]);
@@ -2566,7 +2566,7 @@ struct SWorldSpaceDeformer
 };
 
 // FFD Binding: the world-space modifier a space-warp FFD puts on each bound node. Reference 1 is the node of
-// the space warp; its object holds the lattice, its object TM at tick 0 places it. The box comes from the
+// the space warp; its object holds the lattice, its object TM at the time of the file places it. The box comes from the
 // space warp's size: FFD(Cyl) (-r, -r, -h/2)..(r, r, h/2) with r parameter 7 and h parameter 6, FFD(Box)
 // width 7, length 6, height 8 (not in the corpus).
 static void applyFFDBinding(CSceneClass *mod, INode &node, SEvalMesh &mesh, const std::string &name,
@@ -2619,14 +2619,14 @@ static void applyFFDBinding(CSceneClass *mod, INode &node, SEvalMesh &mesh, cons
 		if (box[3 + a] < box[a]) std::swap(box[a], box[3 + a]);
 	ffdBox(box, false);
 	SNodeTMCache cache;
-	Matrix3M warpTM = objectTMAt0(warpNode, cache);
+	Matrix3M warpTM = objectTMAtFileTime(warpNode, cache);
 	ffdSpace(lat, inverseM3(warpTM), Matrix3M::identity(), box);
 	SFFDPadded padded;
 	SFFDBoxDeformer d;
 	ffdBoxDeformer(lat, padded, d);
 	SWorldSpaceDeformer<SFFDBoxDeformer> w;
 	w.Deformer = &d;
-	w.ToWorld = objectTMAt0(dynamic_cast<CNodeImpl *>(&node), cache);
+	w.ToWorld = objectTMAtFileTime(dynamic_cast<CNodeImpl *>(&node), cache);
 	w.FromWorld = inverseM3(w.ToWorld);
 	deformSelected(mesh, w, what, name, warnings);
 }

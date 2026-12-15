@@ -277,12 +277,12 @@ uint32 genericRebuild(const CMaterialParams &before, const CMaterialParams &afte
 	if (!diff.Tracks.empty())
 		flags |= RebuildAnimation;
 	// A track that starts at another value moves the placement the export takes, which is the one at frame 0
-	// (NLMTL::placementAtFrame0): the texture matrix of a material that exports it, the UVs of the mesh of one
+	// (NLMTL::placementAtFileTime): the texture matrix of a material that exports it, the UVs of the mesh of one
 	// that does not
 	for (size_t i = 0; i < diff.Tracks.size(); ++i)
 	{
 		float was = 0.f, is = 0.f;
-		const bool had = trackValueAt0(diff.Tracks[i].Old, was), has = trackValueAt0(diff.Tracks[i].New, is);
+		const bool had = trackValueAtFileTime(diff.Tracks[i].Old, was), has = trackValueAtFileTime(diff.Tracks[i].New, is);
 		if (had == has && (!has || was == is))
 			continue;
 		flags |= RebuildMaterial;

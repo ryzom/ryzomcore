@@ -146,6 +146,21 @@ bool findSource(CSceneClass *xrefObj, SSource &out, std::string &error)
 		error = names + ", found as '" + out.Path + "', which does not load as a scene";
 		return false;
 	}
+	// The modelling program shows the object as it is at the time of this file; the tools read the other file at the time
+	// it was saved at (CScene::fileTime): the same time only where both files were saved at it
+	{
+		sint32 here = 0, there = 0;
+		std::string whyHere, whyThere;
+		const bool hereKnown = xrefObj->fileTime(here, whyHere), thereKnown = lm->Scene->fileTime(there, whyThere);
+		if (!hereKnown || !thereKnown || here != there)
+		{
+			error = names + ", found as '" + out.Path + "', which was saved at " + (thereKnown ? lm->Scene->timeText(there) : "a time it does not store")
+			    + ", while this file was saved at " + (hereKnown ? xrefObj->timeText(here) : "a time it does not store")
+			    + ": the modelling program shows the object at the time of this file, and the tools read the other file at its own. Save both "
+			      "files at the same frame";
+			return false;
+		}
+	}
 	const SNodeIndex &index = nodeIndexOf(lm->Scene);
 	std::map<std::string, std::vector<CNodeImpl *> >::const_iterator byName = index.ByName.find(NLMISC::toLowerAscii(out.ObjectName));
 	const std::vector<CNodeImpl *> named = byName != index.ByName.end() ? byName->second : std::vector<CNodeImpl *>();

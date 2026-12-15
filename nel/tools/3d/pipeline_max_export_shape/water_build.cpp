@@ -66,7 +66,7 @@ namespace WATERBUILD {
 
 // -----------------------------------------------------------------------------
 // The water values of the material: its parameters as the material extraction reads them
-// (MATBUILD::nelMaterialParamsAt0: the constants, the values at tick 0 of the controllers it
+// (MATBUILD::nelMaterialParamsAtFileTime: the constants, the values at the time of the file of the controllers it
 // evaluates, the export fallbacks), the values the material editor shows and writes; or the
 // parameters a caller holds for it (MATBUILD::IMaterialParamsSource: the material editor's edited
 // values). A material the extraction does not read (a script version without a parameter table)
@@ -157,7 +157,7 @@ static ITexture *waterTextureFromSlot(const NLMTL::CTextureSlot &slot, const std
 // vertices of the mesh, the three CPolygon2D::getBestTriplet picks on their projection (\a projected, the vertices of the
 // mesh in the space of the node, in their order), in the space of the node as the modelling program transforms a point; the
 // coordinates of each are those of the first corner of a face, in the order of the faces, that is the vertex, in the map
-// channel 1, through the placement of the map (NLMTL::placementMatrix: its value at frame 0, as the export takes every
+// channel 1, through the placement of the map (NLMTL::placementMatrix: its value at the time of the file, as the export takes every
 // placement), then with the crop of its bitmap and V turned as in the texture coordinates of a mesh; and the matrix is
 // C * inverse(A), A of the three XY and C of the three coordinates, each with a third component of 1. False when the mesh
 // has no coordinates of the map channel 1: the reference writes no shape then. (The exports of the reference export of
@@ -232,7 +232,7 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 	const NLMTL::CMaterialParams *held = materialParamsSource() ? materialParamsSource()->materialParams(mtl) : nullptr;
 	// the values: the held ones, else the extraction's
 	NLMTL::CMaterialParams extracted;
-	const NLMTL::CMaterialParams *values = held ? held : (nelMaterialParamsAt0(mtl, extracted) ? &extracted : nullptr);
+	const NLMTL::CMaterialParams *values = held ? held : (nelMaterialParamsAtFileTime(mtl, extracted) ? &extracted : nullptr);
 	std::vector<SPB2Block> mtlBlocks;
 	readObjectPB2Blocks(mtl, mtlBlocks);
 

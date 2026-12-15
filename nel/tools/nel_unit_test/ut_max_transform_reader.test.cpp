@@ -190,7 +190,7 @@ TEST(CUTMaxTransformReader, ALinearPositionBetweenTwoKeysIsInterpolatedAtTickZer
 	ASSERT_EQ(ctrl.keyCount(), 2u);
 
 	std::vector<MAXSCENE::STransformGap> gaps;
-	const MAXMATH::Point3M at0 = MAXSCENE::posValue(&ctrl, MAXSCENE::KeyValueAt0, gaps);
+	const MAXMATH::Point3M at0 = MAXSCENE::posValue(&ctrl, MAXSCENE::KeyValueAtFileTime, gaps);
 	EXPECT_EQ(at0.x, 5.0f);
 	EXPECT_EQ(at0.y, 10.0f);
 	EXPECT_EQ(at0.z, 15.0f);
@@ -200,7 +200,7 @@ TEST(CUTMaxTransformReader, ALinearPositionBetweenTwoKeysIsInterpolatedAtTickZer
 	EXPECT_EQ(held.z, 9.0f);
 	EXPECT_TRUE(gaps.empty());
 	// the readers that hold no node give the value at tick 0 as they did
-	const MAXMATH::Point3M plain = MAXSCENE::posValueAt0(&ctrl);
+	const MAXMATH::Point3M plain = MAXSCENE::posValueAtFileTime(&ctrl);
 	EXPECT_EQ(plain.x, 5.0f);
 }
 
@@ -229,7 +229,7 @@ TEST(CUTMaxTransformReader, ABezierScaleKeyHoldsOneValueAndItsStoredValueAnother
 	EXPECT_EQ(held.s.z, fromBits(def[2]));
 	EXPECT_EQ(held.q.x, 0.0f);
 	EXPECT_EQ(held.q.w, 1.0f);
-	const MAXMATH::ScaleValueM at0 = MAXSCENE::scaleValue(&ctrl, MAXSCENE::KeyValueAt0, gaps);
+	const MAXMATH::ScaleValueM at0 = MAXSCENE::scaleValue(&ctrl, MAXSCENE::KeyValueAtFileTime, gaps);
 	EXPECT_EQ(at0.s.x, fromBits(key[0]));
 	EXPECT_EQ(at0.s.y, fromBits(key[1]));
 	EXPECT_EQ(at0.s.z, fromBits(key[2]));
@@ -522,7 +522,7 @@ TEST(CUTMaxTransformReader, TheTestSceneNodesAreReadAndTheGapsAreSaid)
 	{
 		MAXSCENE::SLocalPRS prs;
 		std::vector<MAXSCENE::STransformGap> gaps;
-		MAXSCENE::localPRS(building, mode ? MAXSCENE::KeyValueStored : MAXSCENE::KeyValueAt0, prs, gaps);
+		MAXSCENE::localPRS(building, mode ? MAXSCENE::KeyValueStored : MAXSCENE::KeyValueAtFileTime, prs, gaps);
 		EXPECT_TRUE(gaps.empty()) << MAXSCENE::transformGapText(gaps.front());
 		EXPECT_EQ(prs.Pos.x, 120.0f);
 		EXPECT_EQ(prs.Pos.y, 20.0f);
@@ -537,7 +537,7 @@ TEST(CUTMaxTransformReader, TheTestSceneNodesAreReadAndTheGapsAreSaid)
 	{
 		MAXSCENE::SLocalPRS prs;
 		std::vector<MAXSCENE::STransformGap> gaps;
-		MAXSCENE::localPRS(camera, MAXSCENE::KeyValueAt0, prs, gaps);
+		MAXSCENE::localPRS(camera, MAXSCENE::KeyValueAtFileTime, prs, gaps);
 		EXPECT_TRUE(prs.LookAt);
 		EXPECT_TRUE(prs.LookAtRead);
 		EXPECT_FALSE(prs.RotRead);
@@ -1155,7 +1155,7 @@ TEST(CUTMaxTransformReader, ALookAtWithSettingsTheReaderDoesNotEvaluateIsPlacedB
 
 	MAXSCENE::SLocalPRS prs;
 	std::vector<MAXSCENE::STransformGap> gaps;
-	MAXSCENE::localPRS(camera, MAXSCENE::KeyValueAt0, prs, gaps);
+	MAXSCENE::localPRS(camera, MAXSCENE::KeyValueAtFileTime, prs, gaps);
 	EXPECT_TRUE(prs.LookAt);
 	EXPECT_FALSE(prs.LookAtRead);
 	ASSERT_EQ(gaps.size(), 1u);
@@ -1215,7 +1215,7 @@ TEST(CUTMaxTransformReader, ARolledLookAtTurnsAboutItsLookAxis)
 	ASSERT_TRUE(spot);
 	MAXSCENE::SLocalPRS prs;
 	std::vector<MAXSCENE::STransformGap> gaps;
-	MAXSCENE::localPRS(spot, MAXSCENE::KeyValueAt0, prs, gaps);
+	MAXSCENE::localPRS(spot, MAXSCENE::KeyValueAtFileTime, prs, gaps);
 	EXPECT_TRUE(gaps.empty()) << MAXSCENE::transformGapText(gaps.front());
 	ASSERT_TRUE(prs.LookAtRead);
 	EXPECT_NEAR(prs.Roll, 2.1257362f, 1.0e-6f);
@@ -1248,7 +1248,7 @@ TEST(CUTMaxTransformReader, AMirroredLookAtKeepsItsScale)
 	ASSERT_TRUE(spot);
 	MAXSCENE::SLocalPRS prs;
 	std::vector<MAXSCENE::STransformGap> gaps;
-	MAXSCENE::localPRS(spot, MAXSCENE::KeyValueAt0, prs, gaps);
+	MAXSCENE::localPRS(spot, MAXSCENE::KeyValueAtFileTime, prs, gaps);
 	ASSERT_TRUE(prs.LookAtRead);
 	EXPECT_LT(prs.Scale.s.x, -0.99f);
 	CCollectedGaps sink;
@@ -1290,7 +1290,7 @@ TEST(CUTMaxTransformReader, ALookAtWhoseRotationIsNotEvaluatedKeepsItsScaleAsThe
 	(*setting)[0] = 0;
 	MAXSCENE::SLocalPRS prs;
 	std::vector<MAXSCENE::STransformGap> gaps;
-	MAXSCENE::localPRS(spot, MAXSCENE::KeyValueAt0, prs, gaps);
+	MAXSCENE::localPRS(spot, MAXSCENE::KeyValueAtFileTime, prs, gaps);
 	ASSERT_FALSE(prs.LookAtRead);
 	ASSERT_LT(prs.Scale.s.x, -0.99f);
 	CCollectedGaps sink;
@@ -1338,7 +1338,7 @@ TEST(CUTMaxTransformReader, ALookAtUnderATurnedFatherLooksAtItsTargetLevelInTheW
 	ASSERT_EQ(SCENELIB::nodeName(*spot->parent()), "Dummy01");
 	MAXSCENE::SLocalPRS prs;
 	std::vector<MAXSCENE::STransformGap> gaps;
-	MAXSCENE::localPRS(spot, MAXSCENE::KeyValueAt0, prs, gaps);
+	MAXSCENE::localPRS(spot, MAXSCENE::KeyValueAtFileTime, prs, gaps);
 	ASSERT_TRUE(prs.LookAtRead);
 	EXPECT_EQ(prs.Roll, 0.0f);
 	CCollectedGaps sink;
