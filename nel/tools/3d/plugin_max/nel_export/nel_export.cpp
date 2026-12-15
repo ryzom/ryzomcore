@@ -737,7 +737,9 @@ static INT_PTR CALLBACK CNelExportDlgProc(HWND hWnd, UINT msg, WPARAM wParam, LP
 								nlassert(theCNelExport._ExportNel);
 								if (!theCNelExport._ExportNel->selectInterfaceVertices(**it, time))
 								{
-									::MessageBox(NULL, _T("Unable to bind interface of mesh %s"), (*it)->GetName(), MB_OK | MB_ICONEXCLAMATION);
+									// (the log says why: no interface file, a negative threshold, or an interface file that does not merge)
+									std::string msg = toString("Unable to bind interface of mesh %s: the log says why", MCharStrToUtf8((*it)->GetName()).c_str());
+									::MessageBox(hWnd, MaxTStrFromUtf8(msg).data(), _T("NeL export"), MB_OK | MB_ICONEXCLAMATION);
 									break;
 								}
 							}
