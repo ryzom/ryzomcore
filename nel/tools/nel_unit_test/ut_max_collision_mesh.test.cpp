@@ -477,3 +477,64 @@ TEST(CUTMaxCollisionMesh, TheRingsOfACylinderOfNegativeHeightRunClockwise)
 	}
 }
 #endif
+
+#ifdef PMB_CMB_EXPORTER
+namespace {
+
+// The collision mesh tr_village_nb_01 of the brick landscape/ligo/lacustre/max/zonematerial-bassin-village_nb_01.max as
+// the reference holds it: its vertices 257 to 280, those of the node col_externe, a cylinder (radius 29.16, height 23.14,
+// 18 sides) under two Edit Mesh modifiers that keep, move and clone vertices of its rings, bit for bit
+// clang-format off
+const uint32 s_VillageNb01Verts[][3] = {
+	{ 0x42acf6aau, 0x42c8ce0du, 0xbff16280u },
+	{ 0x42bea512u, 0x42e87100u, 0xbff1db40u },
+	{ 0x426e8fb0u, 0x42def12au, 0xbff1db10u },
+	{ 0x425395acu, 0x42c7b38cu, 0xbff17f10u },
+	{ 0x426f3d8cu, 0x42b32cacu, 0xbff1db20u },
+	{ 0x427fab50u, 0x42a5ded0u, 0xbff1db20u },
+	{ 0x42befe42u, 0x42a99a5du, 0xbff16830u },
+	{ 0x42e18c0au, 0x42b3ef4bu, 0xbff1db20u },
+	{ 0x42d11314u, 0x42c91a38u, 0xbff138a0u },
+	{ 0x42e98b7eu, 0x42a615e8u, 0xbff1db10u },
+	{ 0x42d987f4u, 0x41d85968u, 0xbff1db10u },
+	{ 0x42e9884au, 0x41d85770u, 0xbff1db10u },
+	{ 0x4259a854u, 0x42d16e53u, 0xbff1b650u },
+	{ 0x425aa454u, 0x42bf3b8au, 0xbff1b930u },
+	{ 0x429eff58u, 0x42d6f7d6u, 0x4154d754u },
+	{ 0x42a71182u, 0x42caa83au, 0x4154d74eu },
+	{ 0x42a89f10u, 0x42cd58ceu, 0x4154d74eu },
+	{ 0x4299ec2cu, 0x42ce2d9bu, 0x4154d754u },
+	{ 0x4299ec2cu, 0x42c40745u, 0x4154d754u },
+	{ 0x42a89f10u, 0x42c4dc91u, 0x4154d74eu },
+	{ 0x42a71184u, 0x42c78d24u, 0x4154d74eu },
+	{ 0x429eff58u, 0x42bb3d0au, 0x4154d756u },
+	{ 0x42a7c992u, 0x42b629ddu, 0x4154d754u },
+	{ 0x42ae6abau, 0x42c34f05u, 0x4154d74eu },
+};
+// clang-format on
+
+} // namespace
+
+// The vertices of the rings of a cylinder are computed as the program computes them (the angle summed step by step in
+// single precision, the cosine times the radius rounded once): the vertices of the cylinder's node are those of the
+// reference to the bit
+TEST(CUTMaxCollisionMesh, TheVerticesOfACylinderAreThePrograms)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	NLUTPIPELINE::CScratchDir scratch("max_collision_mesh_village_nb_01");
+	std::string output;
+	ASSERT_TRUE(exportBrick(scratch, "landscape/ligo/lacustre/max/zonematerial-bassin-village_nb_01.max", output)) << output;
+	NLMISC::CIFile f;
+	ASSERT_TRUE(f.open(scratch.dir() + "tr_village_nb_01.cmb")) << output;
+	std::vector<NLMISC::CVector> vertices;
+	f.serialCont(vertices);
+	ASSERT_EQ(331u, vertices.size());
+	for (size_t i = 0; i < sizeof(s_VillageNb01Verts) / sizeof(s_VillageNb01Verts[0]); ++i)
+	{
+		EXPECT_EQ(s_VillageNb01Verts[i][0], toBits(vertices[257 + i].x)) << "vertex " << 257 + i;
+		EXPECT_EQ(s_VillageNb01Verts[i][1], toBits(vertices[257 + i].y)) << "vertex " << 257 + i;
+		EXPECT_EQ(s_VillageNb01Verts[i][2], toBits(vertices[257 + i].z)) << "vertex " << 257 + i;
+	}
+}
+#endif

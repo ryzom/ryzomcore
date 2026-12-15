@@ -253,16 +253,24 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 		float dz = h / hs;
 		// a cylinder of negative height runs its rings the other way round (clockwise), which keeps its faces turned
 		// outwards: the collision mesh of col_exterieur (zonematerial-bassin-new_village_c, height -30.73) has the
-		// vertices its Edit Mesh kept and cloned there
-		const double turn = h < 0.0f ? -1.0 : 1.0;
+		// vertices its Edit Mesh kept and cloned there. A ring vertex in the program's arithmetic: the step 2 pi / sides
+		// in single precision, the angle the sum of the steps in single precision, each coordinate the cosine (the
+		// sine) of the angle times the radius, rounded once, as the reference collision meshes of the lacustre villages
+		// have them to the bit
+		float delta = 2.0f * (float)NLMISC::Pi / (float)sides;
+		if (h < 0.0f)
+			delta = -delta;
 		verts.clear();
 		verts.push_back(NLMISC::CVector(0.0f, 0.0f, 0.0f));
 		for (sint v = 0; v <= hs; ++v)
+		{
+			float a = 0.0f;
 			for (sint k = 0; k < sides; ++k)
 			{
-				double a = turn * 2.0 * NLMISC::Pi * k / sides;
-				verts.push_back(NLMISC::CVector(r * (float)cos(a), r * (float)sin(a), dz * v));
+				verts.push_back(NLMISC::CVector((float)(cos((double)a) * r), (float)(sin((double)a) * r), dz * v));
+				a += delta;
 			}
+		}
 		uint32 tc = (uint32)verts.size();
 		verts.push_back(NLMISC::CVector(0.0f, 0.0f, h));
 		#define CYL_RING(v, k) (1 + (v) * sides + ((k) % sides))
