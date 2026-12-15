@@ -394,6 +394,64 @@ void pluginInverse33(const NLMISC::CMatrix &m, SPluginInverse33 &inv);
 // A normal through the inverse as the plugin turns it: CPlane(n, 0) * inverse, getNormal, normalize
 NLMISC::CVector pluginTransformNormal(const SPluginInverse33 &inv, const float n[3]);
 
+// A NLMISC::CMatrix as the plugin's 32-bit build holds and computes it, for the products and inverses the plugin makes of
+// its matrices: the export space of a mesh with the basis of a level of a multi-LOD shape, and the matrices of a mesh
+// interface. It keeps the entries and the state bits of the class (translation, rotation, uniform scale with its factor,
+// any scale), which choose how a product and an inverse are computed; the entries of the 3x3 are those of the identity
+// where the state has no rotation nor scale. None of these matrices has a projection part.
+struct SPluginMatrix
+{
+	enum TState
+	{
+		Trans = 1,
+		Rot = 2,
+		ScaleUni = 4,
+		ScaleAny = 8
+	};
+	// a[r][c]: the entry a(r+1)(c+1) of NLMISC::CMatrix; the column 3 is the translation
+	float a[3][4];
+	uint32 State;
+	float Scale33;
+
+	// CMatrix::identity
+	SPluginMatrix();
+	bool hasRot() const { return (State & (Rot | ScaleUni | ScaleAny)) != 0; }
+	bool hasTrans() const { return (State & Trans) != 0; }
+	// CMatrix::setRot(I, J, K): the columns; rotation and any scale
+	void setRot(const NLMISC::CVector &i, const NLMISC::CVector &j, const NLMISC::CVector &k);
+	// CMatrix::setRot(const CQuat &): the diagonal 1 - (yy + zz) in double, rounded once
+	void setRot(const NLMISC::CQuat &q);
+	// CMatrix::scale(const CVector &): a uniform scale keeps its factor (Scale33), another is any scale
+	void scale(const NLMISC::CVector &v);
+	// CMatrix::setPos: the translation is in the state when it is not zero
+	void setPos(const NLMISC::CVector &v);
+	NLMISC::CVector getI() const { return NLMISC::CVector(a[0][0], a[1][0], a[2][0]); }
+	NLMISC::CVector getJ() const { return NLMISC::CVector(a[0][1], a[1][1], a[2][1]); }
+	NLMISC::CVector getK() const { return NLMISC::CVector(a[0][2], a[1][2], a[2][2]); }
+	NLMISC::CVector getPos() const { return NLMISC::CVector(a[0][3], a[1][3], a[2][3]); }
+	// the same entries as a NLMISC::CMatrix (identity, setRot of the columns, setPos)
+	NLMISC::CMatrix toMatrix() const;
+};
+
+// CExportNel::convertMatrix into the plugin's matrix: identity, setRot of the rows of the program's matrix, setPos
+SPluginMatrix pluginMatrix(const MAXMATH::Matrix3M &maxMatrix);
+// The plugin's buildNeLMatrix: position * rotation * scale, each a CMatrix made of one of them
+SPluginMatrix pluginComposeMatrix(const NLMISC::CVector &scale, const NLMISC::CQuat &rot, const NLMISC::CVector &pos);
+// m1 * m2 as CMatrix::setMulMatrix computes it in the plugin's 32-bit build: each entry of a product of two rotations the
+// sum of three products in double, rounded once; the translation that sum rounded, then plus the translation of m1,
+// rounded; the products by a scale alone or by the identity as the class makes them
+SPluginMatrix pluginMul(const SPluginMatrix &m1, const SPluginMatrix &m2);
+// CMatrix::inverted in the plugin's 32-bit build: the 3x3 by slowInvert33 for any scale (pluginInverse33), else by the
+// transpose divided by the square of the uniform scale (fastInvert33); the translation -T times the inverse, each
+// coordinate the sum in double, rounded once. A matrix whose 3x3 has no inverse gives the identity, as the class does
+SPluginMatrix pluginInverted(const SPluginMatrix &m);
+// The 3x3 of a matrix of the plugin, to turn normals through it with pluginTransformNormal
+void pluginRows33(const SPluginMatrix &m, SPluginInverse33 &rows);
+// CMatrix::mulPoint (CMatrix * CVector) and CMatrix::mulVector in the plugin's 32-bit build: each coordinate the dot
+// product in double, rounded; then plus the translation, rounded, when the state has one
+NLMISC::CVector pluginTransformPoint(const SPluginMatrix &m, const NLMISC::CVector &v);
+NLMISC::CVector pluginTransformVector(const SPluginMatrix &m, const NLMISC::CVector &v);
+
 // Where a PACS primitive of the scene is and how large, as the collision takes it (NLPACS::CPrimitiveDesc): a
 // primitive is upright whatever its node is turned by, a box is turned about Z by the angle of the I axis of its
 // node, and the height goes up from the position. The sizes are those of tick 0, the time the matrix of the node is

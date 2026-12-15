@@ -403,6 +403,12 @@ static bool sameMatrix(const NLMISC::CMatrix &m, const NLMISC::CMatrix &n)
 	return memcmp(a, b, sizeof(a)) == 0;
 }
 
+// Whether two matrices of the plugin are the same, bit for bit, and in the same state
+static bool sameMatrix(const MAXSCENE::SPluginMatrix &m, const MAXSCENE::SPluginMatrix &n)
+{
+	return memcmp(m.a, n.a, sizeof(m.a)) == 0 && m.State == n.State && memcmp(&m.Scale33, &n.Scale33, sizeof(m.Scale33)) == 0;
+}
+
 // Whether a matrix is the identity, bit for bit
 static bool isIdentityMatrix(const NLMISC::CMatrix &m)
 {
@@ -602,7 +608,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		INode &first = *listers[owner];
 		std::vector<CSceneClass *> firstMods;
 		baseObjectOf(first, &firstMods, nullptr);
-		const NLMISC::CMatrix firstBasis = lodNodeBasis(slave, first, tmCache, PHYSIQUESKIN::hasSkinModifier(firstMods));
+		const MAXSCENE::SPluginMatrix firstBasis = lodNodeBasis(slave, first, tmCache, PHYSIQUESKIN::hasSkinModifier(firstMods));
 		for (size_t k = 0; k < listers.size(); ++k)
 		{
 			if (k == owner || kinds[k] == LodListerNotCarried)
@@ -1027,8 +1033,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			{
 				// The mesh of a LOD node is in the space of the node with its LOD list, as the slot of the shape is
 				// built (MESHBUILD::lodNodeBasis); of several, the one slaveOwner names (the first that gives a shape)
-				NLMISC::CMatrix lodBasis;
-				const NLMISC::CMatrix *basis = nullptr;
+				MAXSCENE::SPluginMatrix lodBasis;
+				const MAXSCENE::SPluginMatrix *basis = nullptr;
 				if (isSlave)
 				{
 					INode *owner = slaveOwner.find(NLMISC::toLowerAscii(name))->second;
@@ -1104,9 +1110,9 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 					// node's own space, the exact build in the space of the node with the list (where the basis moves
 					// it; a skinned mesh is in world space and has none)
 					NLMISC::CMatrix viewFromExact;
-					const bool otherSpace = basis && !hasPhysique && !isIdentityMatrix(*basis);
+					const bool otherSpace = basis && !hasPhysique && !isIdentityMatrix(basis->toMatrix());
 					if (otherSpace)
-						viewFromExact = basis->inverted();
+						viewFromExact = basis->toMatrix().inverted();
 					sint meshIdx = b.addMesh(name, mb, ctx->GltfMats, &err,
 					    bsList.empty() ? nullptr : &bsList, &skinInterop, otherSpace ? &viewFromExact : nullptr);
 					size_t bsCount = bsList.size();

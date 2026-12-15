@@ -52,6 +52,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -722,8 +723,8 @@ TEST_F(CUTMaxShapeLodCorpus, ALodNodeInTheListsOfTwoNodes)
 		INode *nodes[6] = { findNode(lm, sameA), findNode(lm, sameB), findNode(lm, sameLod), findNode(lm, otherA), findNode(lm, otherB), findNode(lm, otherLod) };
 		for (uint k = 0; k < 6; ++k)
 			ASSERT_TRUE(nodes[k]);
-		EXPECT_EQ(0.f, matrixDistance(MESHBUILD::lodNodeBasis(*nodes[2], *nodes[0], cache, false), MESHBUILD::lodNodeBasis(*nodes[2], *nodes[1], cache, false)));
-		EXPECT_GT(matrixDistance(MESHBUILD::lodNodeBasis(*nodes[5], *nodes[3], cache, false), MESHBUILD::lodNodeBasis(*nodes[5], *nodes[4], cache, false)), 1.f);
+		EXPECT_EQ(0.f, matrixDistance(MESHBUILD::lodNodeBasis(*nodes[2], *nodes[0], cache, false).toMatrix(), MESHBUILD::lodNodeBasis(*nodes[2], *nodes[1], cache, false).toMatrix()));
+		EXPECT_GT(matrixDistance(MESHBUILD::lodNodeBasis(*nodes[5], *nodes[3], cache, false).toMatrix(), MESHBUILD::lodNodeBasis(*nodes[5], *nodes[4], cache, false).toMatrix()), 1.f);
 	}
 
 	// the shape exporter: every shape as the build in memory makes it, each level in the space of its own node
@@ -991,12 +992,12 @@ TEST(CUTMaxShapeLod, TheBasisOfANodeOfItsOwnOfASkinnedListerAndOfTheWeld)
 	INode *sphere = findNode(lm, "Sphere01");
 	INode *portal = findNode(lm, "Portal01");
 	ASSERT_TRUE(sphere && portal);
-	EXPECT_LT(matrixDistance(NLMISC::CMatrix::Identity, MESHBUILD::lodNodeBasis(*sphere, *sphere, cache, false)), 1e-5f);
-	EXPECT_LT(matrixDistance(NLMISC::CMatrix::Identity, MESHBUILD::lodNodeBasis(*portal, *portal, cache, false)), 1e-5f);
-	EXPECT_LT(matrixDistance(NLMISC::CMatrix::Identity, MESHBUILD::lodNodeBasis(*portal, *sphere, cache, true)), 1e-5f);
-	const NLMISC::CMatrix basis = MESHBUILD::lodNodeBasis(*portal, *sphere, cache, false);
-	EXPECT_GT(matrixDistance(NLMISC::CMatrix::Identity, basis), 1.f);
-	EXPECT_LT(matrixDistance(IFACEBUILD::interfaceToWorldMat(*portal, cache, false) * basis.inverted(),
+	EXPECT_LT(matrixDistance(NLMISC::CMatrix::Identity, MESHBUILD::lodNodeBasis(*sphere, *sphere, cache, false).toMatrix()), 1e-5f);
+	EXPECT_LT(matrixDistance(NLMISC::CMatrix::Identity, MESHBUILD::lodNodeBasis(*portal, *portal, cache, false).toMatrix()), 1e-5f);
+	EXPECT_LT(matrixDistance(NLMISC::CMatrix::Identity, MESHBUILD::lodNodeBasis(*portal, *sphere, cache, true).toMatrix()), 1e-5f);
+	const MAXSCENE::SPluginMatrix basis = MESHBUILD::lodNodeBasis(*portal, *sphere, cache, false);
+	EXPECT_GT(matrixDistance(NLMISC::CMatrix::Identity, basis.toMatrix()), 1.f);
+	EXPECT_LT(matrixDistance(IFACEBUILD::interfaceToWorldMat(*portal, cache, false) * basis.toMatrix().inverted(),
 	              IFACEBUILD::interfaceToWorldMat(*portal, cache, false, &basis)),
 	    1e-4f);
 	EXPECT_EQ(0.f, matrixDistance(NLMISC::CMatrix::Identity, IFACEBUILD::interfaceToWorldMat(*portal, cache, true, &basis)));
@@ -1090,24 +1091,22 @@ TEST(CUTMaxShapeLod, TheBasisOfTheCasesOfTheTestSceneGivesTheLevelsOfTheReferenc
 		SCENELIB::baseObjectOf(*lister, &mods, nullptr);
 		const bool skinned = PHYSIQUESKIN::hasSkinModifier(mods);
 		EXPECT_EQ(cases[c].ListerSkinned, skinned);
-		const NLMISC::CMatrix basis = MESHBUILD::lodNodeBasis(*lod, *lister, cache, skinned);
+		const MAXSCENE::SPluginMatrix basis = MESHBUILD::lodNodeBasis(*lod, *lister, cache, skinned);
 		std::vector<CVector> level, reference(cases[c].Reference, cases[c].Reference + 8);
 		for (uint v = 0; v < 8; ++v)
-			level.push_back(basis * box[v]);
+			level.push_back(MAXSCENE::pluginTransformPoint(basis, box[v]));
 		EXPECT_LT(setDistance(level, reference), 1e-4f) << "the level is not the reference's";
 		if (c != 1)
 			continue;
 		// (with the world matrix of the node with the list in place of its local one, the second case misses)
-		NLMISC::CMatrix lodLocal, lodNodeTM;
-		MAXSCENE::convertMatrix(lodLocal, MAXSCENE::getLocalMatrix(*lod, cache));
-		MAXSCENE::convertMatrix(lodNodeTM, MAXSCENE::getNodeTM(lod, cache));
 		CVector worldScale, worldPos;
 		NLMISC::CQuat worldRot;
 		MAXSCENE::decompMatrix(worldScale, worldRot, worldPos, MAXSCENE::getNodeTM(lister, cache));
-		const NLMISC::CMatrix world = MESHBUILD::lodNodeBasis(lodLocal, lodNodeTM, worldScale, worldRot, worldPos, false);
+		const MAXSCENE::SPluginMatrix world = MESHBUILD::lodNodeBasis(MAXSCENE::getLocalMatrix(*lod, cache), MAXSCENE::getNodeTM(lod, cache), worldScale,
+		    worldRot, worldPos, false);
 		std::vector<CVector> worldLevel;
 		for (uint v = 0; v < 8; ++v)
-			worldLevel.push_back(world * box[v]);
+			worldLevel.push_back(MAXSCENE::pluginTransformPoint(world, box[v]));
 		EXPECT_GT(setDistance(worldLevel, reference), 1.f);
 	}
 	freeLoaded(lm);
@@ -1212,6 +1211,66 @@ TEST_F(CUTMaxShapeLodCorpus, LevelsOfLodNodesWhoseRotationAndScaleDoNotCommuteAr
 {
 	for (size_t i = 0; i < sizeof(s_NonCommutingLevels) / sizeof(s_NonCommutingLevels[0]); ++i)
 		expectAtReference(m_Graphics, s_NonCommutingLevels[i]);
+}
+
+namespace {
+
+// clang-format off
+// The distinct positions of the second level of the pontoon tr_ponton-flat01_village_d of a lacustre brick, each coordinate
+// as its 32 bits, as the reference shape holds them
+const uint32 s_PontonFlat01Level1[][3] = {
+	{ 0x403d6a8fu, 0x40a6508du, 0xbed434e5u }, { 0x403d6ab5u, 0xc0d34915u, 0xbed434e4u }, { 0x405c2e6eu, 0x40a6508du, 0xbed434e5u },
+	{ 0x405c2e94u, 0xc0d34919u, 0xbed434e4u }, { 0x407fffd4u, 0x40c93ffbu, 0xbef7a397u }, { 0x407fffd4u, 0x40c93ffcu, 0xbf489e9cu },
+	{ 0x407fffd4u, 0xc0f6c007u, 0xbef7a397u }, { 0x407fffd4u, 0xc0f6c007u, 0xbf489e9cu }, { 0xb7340000u, 0x40c93ffbu, 0xbef7a397u },
+	{ 0xb7340000u, 0x40c93ffcu, 0xbf489e9du }, { 0xb7340000u, 0xc0f6c009u, 0xbef7a397u }, { 0xb7340000u, 0xc0f6c009u, 0xbf489e9cu },
+	{ 0xc03d6b09u, 0xc0d34915u, 0xbed434e4u }, { 0xc03d6b2fu, 0x40a6508eu, 0xbed434e5u }, { 0xc05c2ee9u, 0xc0d34913u, 0xbed434e4u },
+	{ 0xc05c2f0fu, 0x40a65090u, 0xbed434e5u }, { 0xc0800018u, 0x40c93ffbu, 0xbef7a397u }, { 0xc0800018u, 0x40c93ffcu, 0xbf489e9cu },
+	{ 0xc0800018u, 0xc0f6c009u, 0xbef7a397u }, { 0xc0800018u, 0xc0f6c009u, 0xbf489e9cu },
+};
+// clang-format on
+
+// The distinct positions of a level, each coordinate as its 32 bits
+std::set<std::vector<uint32>> positionBits(const std::vector<NLMISC::CVector> &positions)
+{
+	std::set<std::vector<uint32>> bits;
+	for (size_t i = 0; i < positions.size(); ++i)
+	{
+		std::vector<uint32> b(3);
+		memcpy(&b[0], &positions[i].x, 4);
+		memcpy(&b[1], &positions[i].y, 4);
+		memcpy(&b[2], &positions[i].z, 4);
+		bits.insert(b);
+	}
+	return bits;
+}
+
+} // namespace
+
+// The basis of a level and the export space of its mesh are made with the products and the inverse of the export
+// plugin's 32-bit build (MAXSCENE::SPluginMatrix: each entry of a product the sum of its three products in double,
+// rounded once, and the diagonal of the matrix of a quaternion so too), as are its vertices: the second level of a
+// pontoon of a lacustre brick, which NeL's own float arithmetic puts up to 4e-6 off, has the positions of the reference
+// shape to the bit.
+TEST_F(CUTMaxShapeLodCorpus, TheBasisOfALevelIsMadeAsThePluginMakesIt)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(m_Graphics + "landscape/ligo/lacustre/max/zonematerial-converted-village_d.max", lm));
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	const MAXSHAPE::SBuiltShape *shape = findShape(shapes, "tr_ponton-flat01_village_d");
+	ASSERT_TRUE(shape);
+	NL3D::CMeshMultiLod *ml = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)shape->Shape);
+	ASSERT_TRUE(ml);
+	ASSERT_EQ(2u, ml->getNumSlotMesh());
+	bool coarse = false;
+	SVertices level;
+	ASSERT_TRUE(vertices(ml->getSlotMesh(1, coarse), level));
+	std::set<std::vector<uint32>> reference;
+	for (size_t i = 0; i < sizeof(s_PontonFlat01Level1) / sizeof(s_PontonFlat01Level1[0]); ++i)
+		reference.insert(std::vector<uint32>(s_PontonFlat01Level1[i], s_PontonFlat01Level1[i] + 3));
+	EXPECT_TRUE(positionBits(level.Positions) == reference) << "the positions of the level are not those of the reference shape to the bit";
+	freeLoaded(lm);
 }
 
 // ---------------------------------------------------------------------------------------------

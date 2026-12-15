@@ -56,7 +56,7 @@ namespace IFACEBUILD {
 
 // ---------------------------------------------------------------------------------------------
 
-NLMISC::CMatrix interfaceToWorldMat(INode &node, SNodeTMCache &tmCache, bool skinned, const NLMISC::CMatrix *newBasis)
+NLMISC::CMatrix interfaceToWorldMat(INode &node, SNodeTMCache &tmCache, bool skinned, const MAXSCENE::SPluginMatrix *newBasis)
 {
 	if (skinned)
 		return NLMISC::CMatrix::Identity;
@@ -72,7 +72,7 @@ NLMISC::CMatrix interfaceToWorldMat(INode &node, SNodeTMCache &tmCache, bool ski
 	MAXSCENE::convertMatrix(toWorld, objectTM);
 	MAXSCENE::convertMatrix(fromExportSpace, objectToLocal);
 	if (newBasis)
-		fromExportSpace = (*newBasis) * fromExportSpace;
+		fromExportSpace = newBasis->toMatrix() * fromExportSpace;
 	fromExportSpace.invert();
 	return toWorld * fromExportSpace;
 }

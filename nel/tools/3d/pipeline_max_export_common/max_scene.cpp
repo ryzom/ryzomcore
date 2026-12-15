@@ -958,6 +958,268 @@ NLMISC::CVector pluginTransformNormal(const SPluginInverse33 &inv, const float n
 	return r;
 }
 
+SPluginMatrix::SPluginMatrix()
+    : State(0)
+    , Scale33(1.f)
+{
+	for (uint r = 0; r < 3; ++r)
+		for (uint c = 0; c < 4; ++c)
+			a[r][c] = (r == c) ? 1.f : 0.f;
+}
+
+void SPluginMatrix::setRot(const NLMISC::CVector &i, const NLMISC::CVector &j, const NLMISC::CVector &k)
+{
+	State |= Rot | ScaleAny;
+	a[0][0] = i.x;
+	a[0][1] = j.x;
+	a[0][2] = k.x;
+	a[1][0] = i.y;
+	a[1][1] = j.y;
+	a[1][2] = k.y;
+	a[2][0] = i.z;
+	a[2][1] = j.z;
+	a[2][2] = k.z;
+	Scale33 = 1.f;
+}
+
+void SPluginMatrix::setRot(const NLMISC::CQuat &q)
+{
+	State &= ~(Rot | ScaleAny | ScaleUni);
+	Scale33 = 1.f;
+	if (q.isIdentity())
+	{
+		for (uint r = 0; r < 3; ++r)
+			for (uint c = 0; c < 3; ++c)
+				a[r][c] = (r == c) ? 1.f : 0.f;
+		return;
+	}
+	State |= Rot;
+	// each coefficient a float variable of the class's code; the diagonal one expression
+	const float x2 = q.x + q.x, y2 = q.y + q.y, z2 = q.z + q.z;
+	const float xx = q.x * x2, xy = q.x * y2, xz = q.x * z2;
+	const float yy = q.y * y2, yz = q.y * z2, zz = q.z * z2;
+	const float wx = q.w * x2, wy = q.w * y2, wz = q.w * z2;
+	a[0][0] = (float)(1.0 - ((double)yy + zz));
+	a[0][1] = xy - wz;
+	a[0][2] = xz + wy;
+	a[1][0] = xy + wz;
+	a[1][1] = (float)(1.0 - ((double)xx + zz));
+	a[1][2] = yz - wx;
+	a[2][0] = xz - wy;
+	a[2][1] = yz + wx;
+	a[2][2] = (float)(1.0 - ((double)xx + yy));
+}
+
+void SPluginMatrix::scale(const NLMISC::CVector &v)
+{
+	if (v == NLMISC::CVector(1, 1, 1))
+		return;
+	if (!(State & ScaleAny) && v.x == v.y && v.x == v.z)
+	{
+		// CMatrix::scale(float)
+		const float f = v.x;
+		if (f == 1.f)
+			return;
+		State |= ScaleUni;
+		Scale33 *= f;
+		for (uint r = 0; r < 3; ++r)
+			for (uint c = 0; c < 3; ++c)
+				a[r][c] *= f;
+		return;
+	}
+	State |= ScaleAny;
+	for (uint r = 0; r < 3; ++r)
+	{
+		a[r][0] *= v.x;
+		a[r][1] *= v.y;
+		a[r][2] *= v.z;
+	}
+}
+
+void SPluginMatrix::setPos(const NLMISC::CVector &v)
+{
+	a[0][3] = v.x;
+	a[1][3] = v.y;
+	a[2][3] = v.z;
+	if (v.x != 0 || v.y != 0 || v.z != 0)
+		State |= Trans;
+	else
+		State &= ~Trans;
+}
+
+NLMISC::CMatrix SPluginMatrix::toMatrix() const
+{
+	NLMISC::CMatrix m;
+	m.identity();
+	m.setRot(getI(), getJ(), getK());
+	m.setPos(getPos());
+	return m;
+}
+
+SPluginMatrix pluginMatrix(const Matrix3M &maxMatrix)
+{
+	SPluginMatrix m;
+	m.setRot(NLMISC::CVector(maxMatrix.m[0][0], maxMatrix.m[0][1], maxMatrix.m[0][2]),
+	    NLMISC::CVector(maxMatrix.m[1][0], maxMatrix.m[1][1], maxMatrix.m[1][2]),
+	    NLMISC::CVector(maxMatrix.m[2][0], maxMatrix.m[2][1], maxMatrix.m[2][2]));
+	m.setPos(NLMISC::CVector(maxMatrix.m[3][0], maxMatrix.m[3][1], maxMatrix.m[3][2]));
+	return m;
+}
+
+SPluginMatrix pluginComposeMatrix(const NLMISC::CVector &scale, const NLMISC::CQuat &rot, const NLMISC::CVector &pos)
+{
+	SPluginMatrix scaleTM, rotTM, posTM;
+	scaleTM.scale(scale);
+	rotTM.setRot(rot);
+	posTM.setPos(pos);
+	return pluginMul(pluginMul(posTM, rotTM), scaleTM);
+}
+
+SPluginMatrix pluginMul(const SPluginMatrix &m1, const SPluginMatrix &m2)
+{
+	SPluginMatrix r;
+	r.State = m1.State | m2.State;
+	const bool m1Identity = !m1.hasRot();
+	const bool m2Identity = !m2.hasRot();
+	const bool m1ScaleOnly = !(m1.State & SPluginMatrix::Rot);
+	const bool m2ScaleOnly = !(m2.State & SPluginMatrix::Rot);
+	if (!m1Identity && !m2Identity && !m1ScaleOnly && !m2ScaleOnly)
+	{
+		for (uint i = 0; i < 3; ++i)
+			for (uint j = 0; j < 3; ++j)
+				r.a[i][j] = (float)((double)m1.a[i][0] * m2.a[0][j] + (double)m1.a[i][1] * m2.a[1][j] + (double)m1.a[i][2] * m2.a[2][j]);
+	}
+	else if (m1Identity || m2Identity)
+	{
+		// the entries of the identity, or a copy of the other
+		const SPluginMatrix &c = m2Identity ? m1 : m2;
+		for (uint i = 0; i < 3; ++i)
+			for (uint j = 0; j < 3; ++j)
+				r.a[i][j] = c.a[i][j];
+	}
+	else if (m1ScaleOnly && m2ScaleOnly)
+	{
+		for (uint i = 0; i < 3; ++i)
+			for (uint j = 0; j < 3; ++j)
+				r.a[i][j] = (i == j) ? m1.a[i][i] * m2.a[i][i] : 0.f;
+	}
+	else if (m1ScaleOnly)
+	{
+		for (uint i = 0; i < 3; ++i)
+			for (uint j = 0; j < 3; ++j)
+				r.a[i][j] = m1.a[i][i] * m2.a[i][j];
+	}
+	else
+	{
+		for (uint i = 0; i < 3; ++i)
+			for (uint j = 0; j < 3; ++j)
+				r.a[i][j] = m1.a[i][j] * m2.a[j][j];
+	}
+	if ((r.State & SPluginMatrix::ScaleUni) && !(r.State & SPluginMatrix::ScaleAny))
+		r.Scale33 = m1.Scale33 * m2.Scale33;
+	else
+		r.Scale33 = 1.f;
+	if (r.State & SPluginMatrix::Trans)
+	{
+		for (uint i = 0; i < 3; ++i)
+		{
+			if (m1Identity)
+				r.a[i][3] = m2.a[i][3];
+			else if (m1ScaleOnly)
+				r.a[i][3] = m1.a[i][i] * m2.a[i][3];
+			else
+				r.a[i][3] = (float)((double)m1.a[i][0] * m2.a[0][3] + (double)m1.a[i][1] * m2.a[1][3] + (double)m1.a[i][2] * m2.a[2][3]);
+			if (m1.State & SPluginMatrix::Trans)
+				r.a[i][3] = r.a[i][3] + m1.a[i][3];
+		}
+	}
+	return r;
+}
+
+SPluginMatrix pluginInverted(const SPluginMatrix &m)
+{
+	SPluginMatrix r;
+	if (m.State & SPluginMatrix::ScaleAny)
+	{
+		// CMatrix::slowInvert33: the cofactors rounded once each, the determinant and its reciprocal in double
+		const NLMISC::CVector i = m.getI(), j = m.getJ(), k = m.getK();
+		const float invi[3] = { (float)((double)j.y * k.z - (double)k.y * j.z), (float)((double)j.z * k.x - (double)k.z * j.x),
+			(float)((double)j.x * k.y - (double)k.x * j.y) };
+		const float invj[3] = { (float)((double)k.y * i.z - (double)i.y * k.z), (float)((double)k.z * i.x - (double)i.z * k.x),
+			(float)((double)k.x * i.y - (double)i.x * k.y) };
+		const float invk[3] = { (float)((double)i.y * j.z - (double)j.y * i.z), (float)((double)i.z * j.x - (double)j.z * i.x),
+			(float)((double)i.x * j.y - (double)j.x * i.y) };
+		double s = (double)invi[0] * i.x + (double)invj[0] * j.x + (double)invk[0] * k.x;
+		if (s == 0)
+			return SPluginMatrix();
+		s = 1.0 / s;
+		for (uint c = 0; c < 3; ++c)
+		{
+			r.a[0][c] = (float)(invi[c] * s);
+			r.a[1][c] = (float)(invj[c] * s);
+			r.a[2][c] = (float)(invk[c] * s);
+		}
+	}
+	else if (m.State & SPluginMatrix::ScaleUni)
+	{
+		// CMatrix::fastInvert33 of a uniform scale: the transpose divided by the square of the scale, in double
+		if (m.Scale33 == 0.f)
+			return SPluginMatrix();
+		const double big = 1.0 / m.Scale33;
+		r.Scale33 = (float)big;
+		const double s = big * big;
+		for (uint i = 0; i < 3; ++i)
+			for (uint j = 0; j < 3; ++j)
+				r.a[i][j] = (float)(m.a[j][i] * s);
+	}
+	else
+	{
+		r.Scale33 = 1.f;
+		for (uint i = 0; i < 3; ++i)
+			for (uint j = 0; j < 3; ++j)
+				r.a[i][j] = m.a[j][i];
+	}
+	for (uint i = 0; i < 3; ++i)
+	{
+		if (m.State & SPluginMatrix::Trans)
+			r.a[i][3] = (float)((double)r.a[i][0] * -m.a[0][3] + (double)r.a[i][1] * -m.a[1][3] + (double)r.a[i][2] * -m.a[2][3]);
+		else
+			r.a[i][3] = 0.f;
+	}
+	r.State = m.State;
+	return r;
+}
+
+void pluginRows33(const SPluginMatrix &m, SPluginInverse33 &rows)
+{
+	for (uint i = 0; i < 3; ++i)
+		for (uint j = 0; j < 3; ++j)
+			rows.a[i][j] = m.a[i][j];
+}
+
+NLMISC::CVector pluginTransformVector(const SPluginMatrix &m, const NLMISC::CVector &v)
+{
+	if (!m.hasRot())
+		return v;
+	NLMISC::CVector r;
+	r.x = (float)((double)m.a[0][0] * v.x + (double)m.a[0][1] * v.y + (double)m.a[0][2] * v.z);
+	r.y = (float)((double)m.a[1][0] * v.x + (double)m.a[1][1] * v.y + (double)m.a[1][2] * v.z);
+	r.z = (float)((double)m.a[2][0] * v.x + (double)m.a[2][1] * v.y + (double)m.a[2][2] * v.z);
+	return r;
+}
+
+NLMISC::CVector pluginTransformPoint(const SPluginMatrix &m, const NLMISC::CVector &v)
+{
+	NLMISC::CVector r = pluginTransformVector(m, v);
+	if (m.hasTrans())
+	{
+		r.x = r.x + m.a[0][3];
+		r.y = r.y + m.a[1][3];
+		r.z = r.z + m.a[2][3];
+	}
+	return r;
+}
+
 // CExportNel::getZRot (nel_mesh_lib/export_collision.cpp): the signed angle in [0, 2pi) from
 // global X to the (Z-flattened, normalized) I axis.
 static float getZRot(const NLMISC::CVector &i)

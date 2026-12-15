@@ -3236,8 +3236,8 @@ TEST_F(CUTMtledDocNodeProps, TheLevelOfALodNodeOfASkinnedNodeIsWhereTheExportPut
 	ASSERT_TRUE(listerNode && lodNode);
 	SCENELIB::SNodeTMCache cache;
 	cache.SceneRoot = nullptr;
-	const NLMISC::CMatrix skinned = MESHBUILD::lodNodeBasis(*lodNode, *listerNode, cache, true);
-	const NLMISC::CMatrix unskinned = MESHBUILD::lodNodeBasis(*lodNode, *listerNode, cache, false);
+	const MAXSCENE::SPluginMatrix skinned = MESHBUILD::lodNodeBasis(*lodNode, *listerNode, cache, true);
+	const MAXSCENE::SPluginMatrix unskinned = MESHBUILD::lodNodeBasis(*lodNode, *listerNode, cache, false);
 	PMAXLOAD::freeLoadedMax(lm);
 	ASSERT_FALSE(exported.empty()) << "the export has no level of the LOD node in the shape of the node with the list";
 	EXPECT_GT((skinned.getPos() - unskinned.getPos()).norm(), 0.1f) << "the two bases do not place the level apart in this file";

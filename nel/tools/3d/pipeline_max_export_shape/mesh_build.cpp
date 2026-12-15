@@ -577,7 +577,7 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
     const CMeshBase::CMeshBaseBuild &buildBaseMesh,
     const SMaxMeshBaseBuild &maxBaseBuild,
     INode &node, SNodeTMCache &tmCache, bool skinned,
-    const NLMISC::CMatrix *morphFinalSpace, const NLMISC::CMatrix *newBasis)
+    const MAXSCENE::SPluginMatrix *morphFinalSpace, const MAXSCENE::SPluginMatrix *newBasis)
 {
 	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
 
@@ -593,7 +593,7 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 	// non-skinned mesh exports in the node-offset local space, objectToLocal =
 	// objectTM * Inverse(nodeTM). DefaultPos/Rot/Scale stay the node's local transform in
 	// both cases (buildBaseMeshInterface is unconditional in the reference too).
-	NLMISC::CMatrix toExportSpace;
+	MAXSCENE::SPluginMatrix toExportSpace;
 	MAXSCENE::SPluginInverse33 fromExportSpace;
 	SRadialNormals radial;
 	{
@@ -606,24 +606,20 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 		buildRadialNormals(node, tmCache, objectTM, radial);
 		if (skinned)
 		{
-			convertMatrix(toExportSpace, objectTM);
+			toExportSpace = MAXSCENE::pluginMatrix(objectTM);
 		}
 		else
 		{
 			Matrix3M objectToLocal = objectTM * inverseNodeTM(&node, tmCache);
-			convertMatrix(toExportSpace, objectToLocal);
-			// The basis of a LOD node: into the space of the node with the LOD list (reference
-			// export_mesh.cpp:725, `ToExportSpace = newBasis*ToExportSpace*finalSpace`)
-			if (newBasis)
-				toExportSpace = (*newBasis) * toExportSpace;
-			// Morph target: right-multiply the caller's finalSpace (reference
-			// export_mesh.cpp:725, `ToExportSpace = newBasis*ToExportSpace*finalSpace` with
-			// newBasis = Identity from createMeshBuild) — see the header comment.
-			if (morphFinalSpace)
-				toExportSpace = toExportSpace * (*morphFinalSpace);
+			// `ToExportSpace=newBasis*ToExportSpace*finalSpace` (export_mesh.cpp:723) in the plugin's arithmetic: the basis
+			// of a level of a multi-LOD shape (newBasis) and the space of the node a morph target is built for
+			// (finalSpace), each the identity where the caller gives none, as the plugin's default arguments are
+			toExportSpace = MAXSCENE::pluginMul(MAXSCENE::pluginMul(newBasis ? *newBasis : MAXSCENE::SPluginMatrix(),
+			                                        MAXSCENE::pluginMatrix(objectToLocal)),
+			    morphFinalSpace ? *morphFinalSpace : MAXSCENE::SPluginMatrix());
 		}
 		// the normals turn through the inverse as the plugin inverts the matrix (FromExportSpace.invert())
-		MAXSCENE::pluginInverse33(toExportSpace, fromExportSpace);
+		MAXSCENE::pluginRows33(MAXSCENE::pluginInverted(toExportSpace), fromExportSpace);
 	}
 
 	// RGB vertices
@@ -862,42 +858,25 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 	}
 }
 
-NLMISC::CMatrix lodNodeBasis(const NLMISC::CMatrix &lodLocal, const NLMISC::CMatrix &lodNodeTM, const NLMISC::CVector &listerScale,
+MAXSCENE::SPluginMatrix lodNodeBasis(const Matrix3M &lodLocal, const Matrix3M &lodNodeTM, const NLMISC::CVector &listerScale,
     const NLMISC::CQuat &listerRot, const NLMISC::CVector &listerPos, bool listerSkinned)
 {
-	// The parent matrix of the slot (reference export_mesh.cpp:283-297)
-	NLMISC::CMatrix parent;
-	if (listerSkinned)
-	{
-		parent = lodNodeTM;
-	}
-	else
-	{
-		// the default transform of the node with the list composed again as buildNeLMatrix does
-		// (export_mesh.cpp:53-63)
-		NLMISC::CMatrix scaleTM, rotTM, posTM;
-		scaleTM.identity();
-		scaleTM.scale(listerScale);
-		rotTM.identity();
-		rotTM.setRot(listerRot);
-		posTM.identity();
-		posTM.setPos(listerPos);
-		parent = posTM * rotTM * scaleTM;
-	}
-	// The LOD node's local matrix, as a matrix (export_mesh.cpp:1351-1354), into the parent (:1358)
-	return parent.inverted() * lodLocal;
+	// The parent matrix of the slot (reference export_mesh.cpp:283-297): the LOD node's node matrix, else the default
+	// transform of the node with the list composed again as buildNeLMatrix does (export_mesh.cpp:53-63)
+	const MAXSCENE::SPluginMatrix parent = listerSkinned ? MAXSCENE::pluginMatrix(lodNodeTM)
+	                                                     : MAXSCENE::pluginComposeMatrix(listerScale, listerRot, listerPos);
+	// The LOD node's local matrix, as a matrix (export_mesh.cpp:1351-1354), into the parent (:1358), in the plugin's
+	// arithmetic
+	return MAXSCENE::pluginMul(MAXSCENE::pluginInverted(parent), MAXSCENE::pluginMatrix(lodLocal));
 }
 
-NLMISC::CMatrix lodNodeBasis(INode &lodNode, INode &lister, SNodeTMCache &tmCache, bool listerSkinned)
+MAXSCENE::SPluginMatrix lodNodeBasis(INode &lodNode, INode &lister, SNodeTMCache &tmCache, bool listerSkinned)
 {
-	NLMISC::CMatrix lodLocal, lodNodeTM;
-	convertMatrix(lodLocal, getLocalMatrix(lodNode, tmCache));
-	convertMatrix(lodNodeTM, getNodeTM(&lodNode, tmCache));
 	// the default transform of the node with the list is that of its base (buildBaseMeshInterface)
 	NLMISC::CVector scale, pos;
 	NLMISC::CQuat rot;
 	decompMatrix(scale, rot, pos, getLocalMatrix(lister, tmCache));
-	return lodNodeBasis(lodLocal, lodNodeTM, scale, rot, pos, listerSkinned);
+	return lodNodeBasis(getLocalMatrix(lodNode, tmCache), getNodeTM(&lodNode, tmCache), scale, rot, pos, listerSkinned);
 }
 
 bool isCoarseMeshSlot(CSceneClass *node)
@@ -945,9 +924,9 @@ void buildBSList(INode &node, SNodeTMCache &tmCache,
 	if (!morph)
 		return;
 
-	NLMISC::CMatrix finalSpace = NLMISC::CMatrix::Identity;
+	MAXSCENE::SPluginMatrix finalSpace;
 	if (skinned)
-		MAXSCENE::convertMatrix(finalSpace, getNodeTM(&node, tmCache));
+		finalSpace = MAXSCENE::pluginMatrix(getNodeTM(&node, tmCache));
 
 	for (uint i = 0; i < 100; ++i)
 	{

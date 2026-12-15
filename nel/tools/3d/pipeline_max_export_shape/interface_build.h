@@ -67,7 +67,7 @@ bool useInterfaceMesh(PIPELINE::MAX::BUILTIN::INode &node);
 /// (MESHBUILD::buildMeshInterface), part of the export space it maps back from (export_mesh.cpp:1118-1122).
 NLMISC::CMatrix interfaceToWorldMat(PIPELINE::MAX::BUILTIN::INode &node,
     SCENELIB::SNodeTMCache &tmCache, bool skinned,
-    const NLMISC::CMatrix *newBasis = nullptr);
+    const MAXSCENE::SPluginMatrix *newBasis = nullptr);
 
 /// Apply the interface weld to a built CMeshBuild. `toWorldMat` maps the buildMesh's vertex
 /// space to world (Identity for skinned meshes — their VBs are already world — else

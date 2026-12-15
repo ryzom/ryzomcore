@@ -229,7 +229,7 @@ static bool tryApplyPhysique(INode &node, NL3D::CMesh::CMeshBuild &buildMesh,
 // Apply the interface weld when the node carries the appdata (post skinning, like the
 // reference; morph targets would skip — none are built yet). `newBasis`: the basis the mesh was built with.
 static void tryApplyInterface(INode &node, NL3D::CMesh::CMeshBuild &buildMesh,
-    SNodeTMCache &tmCache, bool skinned, const NLMISC::CMatrix *newBasis = nullptr)
+    SNodeTMCache &tmCache, bool skinned, const MAXSCENE::SPluginMatrix *newBasis = nullptr)
 {
 	if (!IFACEBUILD::useInterfaceMesh(node))
 		return;
@@ -763,7 +763,7 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 			// The mesh of the slot in the space of the node with the LOD list, which places the shape. Whether that node is
 			// skinned is asked of its modifiers, not of how this build makes its mesh: the editor's view, which builds a
 			// skinned mesh rigid (SkinnedRigid), places the levels as the export does
-			const NLMISC::CMatrix slaveBasis = lodNodeBasis(*slave, node, tmCache, skinModifier);
+			const MAXSCENE::SPluginMatrix slaveBasis = lodNodeBasis(*slave, node, tmCache, skinModifier);
 			NL3D::CMesh::CMeshBuild buildMesh;
 			buildMeshInterface(slaveMesh, buildMesh, slotBaseMesh, slaveBase, *slave, tmCache, slavePhys, nullptr, &slaveBasis);
 			if (slavePhys && !tryApplyPhysique(*slave, buildMesh, sMods, sApps, ssc, stats))

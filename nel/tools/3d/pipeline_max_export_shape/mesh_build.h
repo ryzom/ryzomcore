@@ -69,7 +69,8 @@ void localCornerNormals(const MESHEVAL::SEvalMesh &mesh, std::vector<float> &out
 // `newBasis` non-NULL = the reference's newBasis (export_mesh.cpp:649, :725): the non-skinned export space gets it
 // left-multiplied, `toExportSpace = newBasis * objectToLocal * finalSpace`. The mesh of a LOD node is built so, with
 // the basis lodNodeBasis gives, in the space of the node that holds the LOD list. A skinned mesh is in world space
-// and takes no basis, as in the reference.
+// and takes no basis, as in the reference. The products, the inverse that turns the normals and the transform of the
+// vertices are those of the plugin's 32-bit build (MAXSCENE::SPluginMatrix).
 // Radial normals as the reference builds them: a face in a smoothing group 29 to 32 whose row RadialNormal28..31
 // names a pivot node takes at each corner the direction from the pivot to the vertex (in object space, summed over
 // the radial groups of the face and normalized). A name no node has keeps the group radial around the origin of the
@@ -79,21 +80,20 @@ void buildMeshInterface(const MESHEVAL::SEvalMesh &mesh, NL3D::CMesh::CMeshBuild
     const NL3D::CMeshBase::CMeshBaseBuild &buildBaseMesh,
     const MATBUILD::SMaxMeshBaseBuild &maxBaseBuild,
     INode &node, SNodeTMCache &tmCache, bool skinned = false,
-    const NLMISC::CMatrix *morphFinalSpace = nullptr,
-    const NLMISC::CMatrix *newBasis = nullptr);
+    const MAXSCENE::SPluginMatrix *morphFinalSpace = nullptr,
+    const MAXSCENE::SPluginMatrix *newBasis = nullptr);
 
 // The basis of the mesh of a LOD node of a multi-LOD shape, as the reference exporter plugin computes it
 // (export_mesh.cpp:283-297, :1351-1358): the mesh of every slot is in the space of the node that holds the LOD list,
 // which the game places the shape with. That is inverse(parent) * the LOD node's local matrix, where parent is the
 // default transform of the node with the list, the position, the rotation and the scale of the decomposition of its
 // local matrix composed again (position * rotation * scale, buildNeLMatrix of the reference), or, when the node with
-// the list is skinned, the LOD node's own node matrix.
-NLMISC::CMatrix lodNodeBasis(INode &lodNode, INode &lister, SNodeTMCache &tmCache, bool listerSkinned);
+// the list is skinned, the LOD node's own node matrix. Every product and inverse is the plugin's (SPluginMatrix).
+MAXSCENE::SPluginMatrix lodNodeBasis(INode &lodNode, INode &lister, SNodeTMCache &tmCache, bool listerSkinned);
 // The same from the matrices it is made of: the LOD node's local matrix (to its parent) and its node matrix (world),
 // and the position, rotation and scale of the default transform of the node with the list.
-NLMISC::CMatrix lodNodeBasis(const NLMISC::CMatrix &lodLocal, const NLMISC::CMatrix &lodNodeTM, const NLMISC::CVector &listerScale,
+MAXSCENE::SPluginMatrix lodNodeBasis(const MAXMATH::Matrix3M &lodLocal, const MAXMATH::Matrix3M &lodNodeTM, const NLMISC::CVector &listerScale,
     const NLMISC::CQuat &listerRot, const NLMISC::CVector &listerPos, bool listerSkinned);
-
 // The index of the nearest of candidates, given as their squared distances (the first of those at the least distance
 // when several are at it); \a tied: how many others are at that same distance. 0 for none.
 size_t nearestOfSquaredDistances(const std::vector<double> &squared, uint &tied);
