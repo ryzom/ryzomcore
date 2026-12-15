@@ -531,6 +531,18 @@ TEST(CUTParticleRead, EmittersMadeTogetherThatEmitOnceEachTakeTheirSchemesCount)
 	}
 }
 
+// Emitters with a count scheme whose trigger is pulled (a located that triggers them when its particle dies) each emit the
+// count their scheme gives them, and the step ends
+TEST(CUTParticleRead, TriggeredEmittersWithACountSchemeEachEmitTheirSchemesCount)
+{
+	const std::vector<std::vector<uint32> > sizes = stepSizes(batchEmittingSystem(NL3D::CPSEmitter::externEmit), 3);
+	ASSERT_EQ(3u, sizes.size());
+	ASSERT_EQ(3u, sizes.back().size());
+	EXPECT_EQ(0u, sizes.back()[0]) << "the particle that pulls the trigger is gone";
+	EXPECT_EQ(5u, sizes.back()[1]);
+	EXPECT_EQ(15u, sizes.back()[2]) << "five emitters of three particles each";
+}
+
 // An emitter emits at once no more particles than a located holds
 TEST(CUTParticleRead, AnEmitterThatEmitsMoreParticlesAtOnceThanALocatedHoldsIsAStreamError)
 {
