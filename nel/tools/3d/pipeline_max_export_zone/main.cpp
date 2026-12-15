@@ -33,8 +33,8 @@
 // The zones are built in memory by zone_export.cpp (library pipeline_max_export_zone_lib, which the
 // NeL Material Editor shares to show the zones of a scene); this file writes them.
 //
-// The .zone is written as serial version 4 (the reference era; current CZone::serial writes 5,
-// which differs from 4 only in the version byte itself — verified by roundtripping reference
+// The .zone is written of the stream version of the export tools (nel_gltf/export_stream_versions.h; current
+// CZone::serial writes 5, which differs from 4 only in the version byte itself — verified by roundtripping reference
 // zones through the current serializer).
 
 /*
@@ -132,15 +132,15 @@ using namespace MAXMATH;
 static bool g_verbose = false;
 
 // ---------------------------------------------------------------------------------------------
-// Zone writing: current CZone::serial writes version 5; the references are version 4, and the
-// two encodings differ only in the version byte (verified by reference roundtrip). Serialize
-// to memory and write the version byte as 4 (MAXZONE::serialZoneV4).
+// Zone writing: the stream version of the export tools (nel_gltf/export_stream_versions.h,
+// MAXZONE::serialZoneForExport). Current CZone::serial writes version 5; version 4, of the export plugin of 2004,
+// differs only in the version byte (verified by reference roundtrip).
 
-static bool writeZoneV4(NL3D::CZone &zone, const std::string &path)
+static bool writeZone(NL3D::CZone &zone, const std::string &path)
 {
 	std::vector<uint8> buf;
 	std::string warning;
-	if (!MAXZONE::serialZoneV4(zone, buf, warning)) return false;
+	if (!MAXZONE::serialZoneForExport(zone, buf, warning)) return false;
 	if (!warning.empty())
 		fprintf(stderr, "%s\n", warning.c_str());
 	NLMISC::COFile f;
@@ -235,7 +235,11 @@ static bool writeLigoBrick(MAXZONE::SExportedZone &brick, SLigoOutputs &out, std
 	zone.build(0, brick.Patches, std::vector<NL3D::CBorderVertex>());
 	std::string zonePath = out.ZonesDir + "/" + brick.Name + ".zone";
 	out.ZoneFiles.push_back(zonePath);
-	if (!writeZoneV4(zone, zonePath)) { err = "cannot write " + zonePath; return false; }
+	if (!writeZone(zone, zonePath))
+	{
+		err = "cannot write " + zonePath;
+		return false;
+	}
 	out.WrittenZoneFiles.push_back(zonePath);
 
 	// The .ligozone
@@ -289,7 +293,7 @@ static int exportDirectZone(CScene &scene, const std::string &outPath, const std
 		return rc;
 	NL3D::CZone zone;
 	zone.build(exported.ZoneId, exported.Patches, std::vector<NL3D::CBorderVertex>());
-	if (!writeZoneV4(zone, outPath))
+	if (!writeZone(zone, outPath))
 	{
 		fprintf(stderr, "ERROR: cannot write %s\n", outPath.c_str());
 		return 1;

@@ -1000,7 +1000,7 @@ bool zpKeyDown(TPainterKey action);
 bool zpKeyDigitPushed(uint digit);
 
 // scene_paint.cpp
-bool writeZoneV4(NL3D::CZone &zone, const std::string &path);
+bool writeZone(NL3D::CZone &zone, const std::string &path);
 void computeZoneEligibility(const std::vector<SZoneNode> &nodes,
                             const std::string &fileBasename,
                             std::vector<bool> &eligible);

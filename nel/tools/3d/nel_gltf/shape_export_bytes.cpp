@@ -58,12 +58,13 @@ namespace NLGLTF {
 
 bool shapeToExportFileBytes(IShape *shape, std::vector<uint8> &out, std::string *err)
 {
-	// Write export-era stream versions: the reference plugin serialized against the 2004 NL3D
-	// (vertex/index buffers in the "old preferred memory" form).
-	bool oldVB = CVertexBuffer::SerialOldPreferredMemory;
-	bool oldIB = CIndexBuffer::SerialOldPreferredMemory;
-	CVertexBuffer::SerialOldPreferredMemory = true;
-	CIndexBuffer::SerialOldPreferredMemory = true;
+	return shapeToFileBytes(shape, exportStreamVersions(), out, err);
+}
+
+bool shapeToFileBytes(IShape *shape, const SStreamVersions &versions, std::vector<uint8> &out, std::string *err)
+{
+	// the buffers of the versions given (export_stream_versions.h), the switches put back at the end
+	CScopedStreamVersions streamVersions(versions);
 	std::string tmpPath = CPath::getTemporaryDirectory() + toString("nel_gltf_shape_bytes.%d.tmp", (int)NLGLTF_SEB_GETPID());
 	bool ok = false;
 	try
@@ -108,8 +109,8 @@ bool shapeToExportFileBytes(IShape *shape, std::vector<uint8> &out, std::string 
 		// version byte — CMesh/CMeshMRM/CMeshMRMSkinned/CMeshMultiLod write their OWN version byte
 		// first, THEN CMeshBase's, so the "+1" skips the outer class version to reach CMeshBase's.
 		uint32 meshBaseVerOff = 4 + 8 + 4 + (uint32)className.size() + 1;
-		if ((className == "CMesh" || className == "CMeshMRM" || className == "CMeshMRMSkinned" || className == "CMeshMultiLod")
-			&& meshBaseVerOff < len && out[meshBaseVerOff] == 10)
+		if (versions.OldMeshBase && (className == "CMesh" || className == "CMeshMRM" || className == "CMeshMRMSkinned" || className == "CMeshMultiLod")
+		    && meshBaseVerOff < len && out[meshBaseVerOff] == 10)
 			out[meshBaseVerOff] = 9;
 		// CWaterShape: reference-era exports are stream version 4 (2004 plugin build). Our v7
 		// adds RealtimeReflection (1 byte) + fresnel bias/scale/power (12 bytes) +
@@ -119,7 +120,7 @@ bool shapeToExportFileBytes(IShape *shape, std::vector<uint8> &out, std::string 
 		// later field. For a plain-IShape-derived shape there's no inner class version, so the
 		// version byte sits right at the end of the class name (no +1 offset).
 		uint32 waterVerOff = 4 + 8 + 4 + (uint32)className.size();
-		if (className == "CWaterShape" && waterVerOff < len && out[waterVerOff] == 7 && len > 14)
+		if (versions.OldWaterShape && className == "CWaterShape" && waterVerOff < len && out[waterVerOff] == 7 && len > 14)
 		{
 			out[waterVerOff] = 4;
 			out.resize(len - 14);
@@ -133,8 +134,6 @@ bool shapeToExportFileBytes(IShape *shape, std::vector<uint8> &out, std::string 
 		if (CFile::fileExists(tmpPath))
 			CFile::deleteFile(tmpPath);
 	}
-	CVertexBuffer::SerialOldPreferredMemory = oldVB;
-	CIndexBuffer::SerialOldPreferredMemory = oldIB;
 	return ok;
 }
 

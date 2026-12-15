@@ -629,13 +629,15 @@ NL3D::CWaterShape *waterShape()
 	return water;
 }
 
-/// Saves a water shape as the current serializer writes it (its stream version 7), and as the export tools write it
-/// (version 4, the version of the reference exports)
+/// Saves a water shape as the current serializer writes it (its stream version 7), and as the export plugin of 2004
+/// wrote it (version 4, the version of the older reference exports)
 void saveWater(NL3D::CWaterShape *current, NL3D::CWaterShape *exported, const std::string &currentPath, const std::string &exportedPath)
 {
 	save(current, currentPath);
 	std::string error;
-	EXPECT_TRUE(NLGLTF::writeShapeExportFile(exported, exportedPath, &error)) << error;
+	std::vector<uint8> bytes;
+	EXPECT_TRUE(NLGLTF::shapeToFileBytes(exported, NLGLTF::olderPluginStreamVersions(), bytes, &error)) << error;
+	EXPECT_TRUE(NLGLTF::writeOutputFile(exportedPath, bytes, &error)) << error;
 	delete current;
 	delete exported;
 }

@@ -8,7 +8,7 @@
  *
  * Walks the loaded scene, picks the exporter-eligible RklPatch(es) as paint targets,
  * clones display-instance zones for `--place`, welds cross-zone open edges, and lands
- * the built CZones on the landscape. `writeZoneV4` + `dumpZones` sit here too as the
+ * the built CZones on the landscape. `writeZone` + `dumpZones` sit here too as the
  * headless verification surface.
  */
 
@@ -137,6 +137,7 @@ using namespace PIPELINE::MAX::NELPATCH;
 using namespace MAXMATH;
 
 #include "../pipeline_max_export_common/patch_eval.h"
+#include "../nel_gltf/export_stream_versions.h"
 
 #include "paint_core.h"
 #include "context_display.h"
@@ -153,20 +154,21 @@ using namespace MAXMATH;
 
 #include "zp_state.h"
 
-bool writeZoneV4(NL3D::CZone &zone, const std::string &path)
+bool writeZone(NL3D::CZone &zone, const std::string &path)
 {
 	NLMISC::CMemStream mem;
 	nlassert(!mem.isReading());
 	zone.serial(mem);
 	if (mem.length() < 1) return false;
 	std::vector<uint8> buf(mem.buffer(), mem.buffer() + mem.length());
-	if (buf[0] != 5)
+	// the stream version of the export tools (nel_gltf/export_stream_versions.h): version 4 differs from the 5 of
+	// CZone::serial only in its version byte
+	if (NLGLTF::exportStreamVersions().OldZone)
 	{
-		fprintf(stderr, "WARNING: unexpected CZone serial version %u, version byte left untouched\n", buf[0]);
-	}
-	else
-	{
-		buf[0] = 4;
+		if (buf[0] != 5)
+			fprintf(stderr, "WARNING: unexpected CZone serial version %u, version byte left untouched\n", buf[0]);
+		else
+			buf[0] = 4;
 	}
 	NLMISC::COFile f;
 	if (!f.open(path)) return false;
@@ -982,7 +984,7 @@ int dumpZones(std::vector<SPaintZone> &zones, uint welds, const std::string &out
 		NL3D::CZone zone;
 		buildDisplayZone(pz, zone);
 		std::string path = outDir + "/" + NLMISC::toString("zone_%u_", pz.ZoneId) + sanitizeName(pz.Name) + ".zone";
-		if (!writeZoneV4(zone, path))
+		if (!writeZone(zone, path))
 		{
 			fprintf(stderr, "ERROR: cannot write %s\n", path.c_str());
 			return 1;

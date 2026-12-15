@@ -6,8 +6,8 @@
  * rebuilt from primitive attributes + nel_vertex_ids, materials from the nel_* extras codec.
  * The shape build then replays exactly what pipeline_max_export_shape's buildShapeForNode does
  * for the mesh path (CMesh / CMeshMRM(Skinned) via the same NL3D calls, optimizeMaterialUsage,
- * animated-material names, auto-anim, dist-max, the CMeshBase v10->v9 version-byte patch and
- * the SerialOldPreferredMemory stream versions) — identical inputs through identical code, so
+ * animated-material names, auto-anim, dist-max, the stream versions of the export tools
+ * (nel_gltf/export_stream_versions.h)) — identical inputs through identical code, so
  * the output .shape is byte-identical to the direct route's on the same host.
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5
@@ -2068,25 +2068,6 @@ struct COutputs
 	}
 };
 
-// The stream versions of the export era for the shapes of an export (as the direct exporter writes them), the versions
-// before back once it ends
-struct CExportStreamVersions
-{
-	bool OldVB, OldIB;
-	CExportStreamVersions()
-	    : OldVB(CVertexBuffer::SerialOldPreferredMemory)
-	    , OldIB(CIndexBuffer::SerialOldPreferredMemory)
-	{
-		CVertexBuffer::SerialOldPreferredMemory = true;
-		CIndexBuffer::SerialOldPreferredMemory = true;
-	}
-	~CExportStreamVersions()
-	{
-		CVertexBuffer::SerialOldPreferredMemory = OldVB;
-		CIndexBuffer::SerialOldPreferredMemory = OldIB;
-	}
-};
-
 // A file named after a name the glTF carries (a node, an instance group, an entry of the NeL data): the name must
 // name a file in its output folder. Else an error of that entry, with the file, the entry and the reason
 bool usableOutputName(const std::string &source, const std::string &fileName, const char *what, const std::string &name, int &ret)
@@ -2923,8 +2904,8 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 		return EXIT_FAILURE;
 	}
 
-	// Export-era stream versions, matching the direct exporter (see pipeline_max_export_shape).
-	CExportStreamVersions streamVersions;
+	// the stream versions the export tools write (nel_gltf/export_stream_versions.h), as the direct exporter writes them
+	NLGLTF::CScopedStreamVersions streamVersions(NLGLTF::exportStreamVersions());
 
 	std::string outDir = CPath::standardizePath(settings.DestinationDirectoryPath, true);
 	std::string coarseDir = settings.ShapeCoarseDirectoryPath.empty() ? outDir

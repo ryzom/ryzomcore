@@ -72,6 +72,7 @@
 #include <windows.h>
 #endif
 
+#include "../3d/nel_gltf/export_stream_versions.h"
 #include "../3d/shape_lightmapper/lightmap_writer.h"
 #include "ut_pipeline_scratch.h"
 
@@ -102,9 +103,8 @@ public:
 	void SetUp() override
 	{
 		NL3D::registerSerial3d();
-		// The tool writes the export-era stream versions
-		NL3D::CVertexBuffer::SerialOldPreferredMemory = true;
-		NL3D::CIndexBuffer::SerialOldPreferredMemory = true;
+		// the stream versions the tool writes (nel_gltf/export_stream_versions.h)
+		NLGLTF::useExportStreamVersions();
 	}
 };
 testing::Environment *const s_Register3d = testing::AddGlobalTestEnvironment(new CRegister3d);

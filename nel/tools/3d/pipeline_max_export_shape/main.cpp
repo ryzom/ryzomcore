@@ -686,10 +686,8 @@ int main(int argc, char **argv)
 	NLMISC::CApplicationContext appContext;
 	NL3D::registerSerial3d();
 
-	// Write export-era stream versions (see the SerialOldPreferredMemory notes): the reference
-	// exports predate the buffer-usage refactor.
-	NL3D::CVertexBuffer::SerialOldPreferredMemory = true;
-	NL3D::CIndexBuffer::SerialOldPreferredMemory = true;
+	// the stream versions the export tools write (nel_gltf/export_stream_versions.h)
+	NLGLTF::useExportStreamVersions();
 
 	std::string input, outDir, outDirCoarse, animDir, dbRoot, lmSceneDir;
 	bool exportLighting = true;

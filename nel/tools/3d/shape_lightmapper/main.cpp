@@ -57,6 +57,7 @@
 #include <vector>
 
 #include "lightmap_writer.h"
+#include "../nel_gltf/export_stream_versions.h"
 
 #ifdef NL_OS_WINDOWS
 #include <process.h>
@@ -206,9 +207,8 @@ int main(int argc, char **argv)
 	NLMISC::CApplicationContext appContext;
 	NL3D::registerSerial3d();
 
-	// Export-era stream versions (the reference corpus predates the buffer-usage refactor)
-	NL3D::CVertexBuffer::SerialOldPreferredMemory = true;
-	NL3D::CIndexBuffer::SerialOldPreferredMemory = true;
+	// the stream versions the export tools write (nel_gltf/export_stream_versions.h)
+	NLGLTF::useExportStreamVersions();
 
 	std::string scenePath, outDir, outDirCoarse, lightmapDir;
 	CMeshLightmapper::COptions options;

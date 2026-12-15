@@ -69,6 +69,7 @@
 #include "../pipeline_max/nelpatch/rkl_patch_object.h"
 
 #include "../pipeline_max/builtin/scene_impl.h"
+#include "../nel_gltf/export_stream_versions.h"
 #include "../pipeline_max/builtin/i_node.h"
 #include "../pipeline_max/builtin/node_impl.h"
 #include "../pipeline_max/builtin/reference_maker.h"
@@ -675,6 +676,23 @@ bool serialZoneV4(NL3D::CZone &zone, std::vector<uint8> &bytes, std::string &war
 	else
 		bytes[0] = 4;
 	return true;
+}
+
+bool serialZone(NL3D::CZone &zone, bool oldVersion, std::vector<uint8> &bytes, std::string &warning)
+{
+	if (oldVersion)
+		return serialZoneV4(zone, bytes, warning);
+	NLMISC::CMemStream mem;
+	nlassert(!mem.isReading());
+	zone.serial(mem);
+	if (mem.length() < 1) return false;
+	bytes.assign(mem.buffer(), mem.buffer() + mem.length());
+	return true;
+}
+
+bool serialZoneForExport(NL3D::CZone &zone, std::vector<uint8> &bytes, std::string &warning)
+{
+	return serialZone(zone, NLGLTF::exportStreamVersions().OldZone, bytes, warning);
 }
 
 } // namespace MAXZONE
