@@ -229,6 +229,8 @@ public:
 	/// Get the current morphing scheme or NULL if no one was set. Const version
 	const CPSAttribMaker<float>	*getMorphScheme() const;
 
+	/// inherited from CPSLocatedBindable: and the attribute maker of the morphing
+	virtual bool holdsParticles(uint32 count, uint32 capacity) const NL_OVERRIDE;
 
 
 

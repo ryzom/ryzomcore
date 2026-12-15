@@ -114,6 +114,13 @@ void	CPSForce::releaseTargetRsc(CPSLocated *target)
 	}
 }
 
+bool CPSForce::holdsParticles(uint32 count, uint32 capacity) const
+{
+	NL_PS_FUNC(CPSForce_holdsParticles)
+	const CPSForceIntensity *intensity = dynamic_cast<const CPSForceIntensity *>(this);
+	return !intensity || psSchemeHoldsParticles(intensity->getIntensityScheme(), count, capacity);
+}
+
 
 
 void	CPSForce::basisChanged(TPSMatrixMode matrixMode)
@@ -955,6 +962,11 @@ void CPSCylindricVortex::resize(uint32 size)
 	CPSForceIntensityHelper::resize(size);
 	_Normal.resize(size);
 	_Radius.resize(size);
+}
+bool CPSCylindricVortex::holdsParticles(uint32 count, uint32 capacity) const
+{
+	NL_PS_FUNC(CPSCylindricVortex_holdsParticles)
+	return CPSForceIntensityHelper::holdsParticles(count, capacity) && _Normal.holds(count, capacity) && _Radius.holds(count, capacity);
 }
 
 

@@ -1473,6 +1473,9 @@ void CPSLocated::serial(NLMISC::IStream &f)
 		checkPSRead(f, _Size <= _MaxSize, "a located with more particles than its capacity");
 		checkPSRead(f, _InvMass.getSize() == _Size && _Pos.getSize() == _Size && _Speed.getSize() == _Size && _Time.getSize() == _Size && _TimeIncrement.getSize() == _Size,
 		    "a located whose attributes do not hold its particles");
+		// (newElement inserts a particle in each while the located has room for one)
+		checkPSRead(f, _InvMass.holds(_Size, _MaxSize) && _Pos.holds(_Size, _MaxSize) && _Speed.holds(_Size, _MaxSize) && _Time.holds(_Size, _MaxSize) && _TimeIncrement.holds(_Size, _MaxSize),
+		    "a located whose attributes have less room than its capacity");
 	}
 
 	bool lastForever = _LastForever;
@@ -1658,7 +1661,24 @@ void CPSLocated::serial(NLMISC::IStream &f)
 		_TriggerOnDeath = triggerOnDeath;
 		f.serial(_TriggerID);
 	}
+	// (a located of a system: once the system is read, checkReadLinks)
+	if (f.isReading() && !_Owner)
+		checkReadParticles(f);
 	CHECK_PS_INTEGRITY
+}
+
+/// ***************************************************************************************
+void CPSLocated::checkReadParticles(const NLMISC::IStream &f) const
+{
+	NL_PS_FUNC(CPSLocated_checkReadParticles)
+	for (TLocatedBoundCont::const_iterator it = _LocatedBoundCont.begin(); it != _LocatedBoundCont.end(); ++it)
+	{
+		if (!(*it)->holdsParticles(_Size, _MaxSize))
+			checkPSRead(f, false,
+			    NLMISC::toString("a bound object of the class %s whose attributes for each particle do not hold the %u particles of its located with room for %u",
+			        (*it)->getClassName().c_str(), _Size, _MaxSize)
+			        .c_str());
+	}
 }
 
 /// ***************************************************************************************
@@ -1712,6 +1732,7 @@ void CPSLocated::checkReadLinks(const NLMISC::IStream &f, CParticleSystem &syste
 		std::sort(told.begin(), told.end());
 		std::sort(names.begin(), names.end());
 		checkPSRead(f, told == names, "a located that would tell other objects when it goes than those that name it");
+		l.checkReadParticles(f);
 	}
 }
 

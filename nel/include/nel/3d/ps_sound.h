@@ -157,6 +157,9 @@ public:
 	void						setUseOriginalPitchFlag(bool useOriginalPitch);
 	bool						getUseOriginalPitchFlag() const { return _UseOriginalPitch; }
 
+	/// from CPSLocatedBindable: the places of the sounds, and the attribute makers of the gain and the pitch
+	virtual bool holdsParticles(uint32 count, uint32 capacity) const NL_OVERRIDE;
+
 protected:
 	virtual void			newElement(const CPSEmitterInfo &info) NL_OVERRIDE;
 	virtual void			deleteElement(uint32 index) NL_OVERRIDE;

@@ -299,6 +299,12 @@ public:
 		  * this must be called only if this attribute maker has its own memory
 		  */
 		virtual void resize(uint32 /* capacity */, uint32 /* nbPresentElements */) { nlassert(false); }
+
+		/** Whether its memory holds count elements with room for capacity, as the memory of an attribute maker of a bound
+		  * object of a located of count particles and of that capacity does: one read from a stream can hold others
+		  * (CPSLocatedBindable::holdsParticles). The default holds no memory.
+		  */
+		virtual bool holdsParticles(uint32 /* count */, uint32 /* capacity */) const { return true; }
 	//@}
 
 	// misc
@@ -313,6 +319,14 @@ protected:
 	bool _HasMemory;
 
 };
+
+/// Whether an attribute maker of a bound object (none, or one without memory, holds nothing) holds count elements with room for
+/// capacity (CPSAttribMaker::holdsParticles)
+template <typename T>
+inline bool psSchemeHoldsParticles(const CPSAttribMaker<T> *scheme, uint32 count, uint32 capacity)
+{
+	return !scheme || !scheme->hasMemory() || scheme->holdsParticles(count, capacity);
+}
 
 
 

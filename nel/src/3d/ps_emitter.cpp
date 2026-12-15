@@ -1919,6 +1919,15 @@ void CPSEmitter::resize(uint32 size)
 }
 
 ///==========================================================================
+bool CPSEmitter::holdsParticles(uint32 count, uint32 capacity) const
+{
+	NL_PS_FUNC(CPSEmitter_holdsParticles)
+	const CPSModulatedEmitter *modulated = dynamic_cast<const CPSModulatedEmitter *>(this);
+	return _Phase.holds(count, capacity) && psSchemeHoldsParticles(_PeriodScheme, count, capacity) && psSchemeHoldsParticles(_GenNbScheme, count, capacity)
+	    && (!modulated || psSchemeHoldsParticles(modulated->getEmitteeSpeedScheme(), count, capacity));
+}
+
+///==========================================================================
 void CPSEmitter::bounceOccurred(uint32 index, TAnimationTime timeToNextSimStep)
 {
 	NL_PS_FUNC(CPSEmitter_bounceOccurred)
@@ -2487,6 +2496,13 @@ void CPSEmitterRectangle::resize(uint32 size)
 }
 
 ///==========================================================================
+bool CPSEmitterRectangle::holdsParticles(uint32 count, uint32 capacity) const
+{
+	NL_PS_FUNC(CPSEmitterRectangle_holdsParticles)
+	return CPSEmitter::holdsParticles(count, capacity) && _Basis.holds(count, capacity) && _Width.holds(count, capacity) && _Height.holds(count, capacity);
+}
+
+///==========================================================================
 void CPSEmitterRectangle::showTool(void)
 {
 	NL_PS_FUNC(CPSEmitterRectangle_showTool)
@@ -2684,6 +2700,13 @@ void CPSSphericalEmitter::resize(uint32 size)
 	CPSEmitter::resize(size);
 	resizeEmitteeSpeed(size);
 	_Radius.resize(size);
+}
+
+///==========================================================================
+bool CPSSphericalEmitter::holdsParticles(uint32 count, uint32 capacity) const
+{
+	NL_PS_FUNC(CPSSphericalEmitter_holdsParticles)
+	return CPSEmitter::holdsParticles(count, capacity) && _Radius.holds(count, capacity);
 }
 
 /////////////////////////////////////

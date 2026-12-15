@@ -303,6 +303,10 @@ public:
 		/// return the max number of instance in the container
 		uint32 getMaxSize(void) const { return _MaxSize; }
 
+		/// Whether it holds count elements with room for capacity, as an attribute of the particles of a located of count
+		/// particles and of that capacity does (CPSLocated::resize): an attribute read from a stream can hold others
+		bool holds(uint32 count, uint32 capacity) const { return getSize() == count && _MaxSize >= capacity; }
+
 	//@}
 
 

@@ -46,7 +46,9 @@
 #include <nel/3d/ps_float.h>
 #include <nel/3d/ps_force.h>
 #include <nel/3d/ps_int.h>
+#include <nel/3d/ps_light.h>
 #include <nel/3d/ps_located.h>
+#include <nel/3d/ps_sound.h>
 #include <nel/3d/ps_zone.h>
 #include <nel/3d/register_3d.h>
 #include <nel/3d/scene.h>
@@ -1137,6 +1139,131 @@ TEST(CUTParticleRead, ALocatedPastedWithAnExternIDIsRegisteredInTheSystemThatTak
 	// (each system deleted unregisters the ids it holds once)
 	delete target;
 	delete source;
+}
+
+// An attribute of a located with less room than the located's capacity is a stream error: a new particle finds no place in it
+// (CPSLocated::newElement), or a particle that dies none to remove
+TEST(CUTParticleRead, AnAttributeOfALocatedWithLessRoomThanItsCapacityIsAStreamError)
+{
+	const std::string bytes = systemBytes();
+	EXPECT_EQ(std::string(), readError(bytes));
+	// (after the name of the first located: the version of its first attribute, then its capacity)
+	const std::string error = readError(replaced(bytes, "R26_A\x05" + rawBytes((uint32)77), "R26_A\x05" + rawBytes((uint32)76)));
+	EXPECT_NE(std::string::npos, error.find("a located whose attributes have less room than its capacity")) << error;
+}
+
+namespace {
+
+/// An emitter that can drop the phase of its last particle, as a damaged file holds one
+struct CShortPhaseEmitter : public NL3D::CPSEmitterOmni
+{
+	void dropLastPhase() { _Phase.remove(_Phase.getSize() - 1); }
+};
+
+/// A color memory that can drop the color of its last particle, as a damaged file holds one
+struct CShortColorMemory : public NL3D::CPSColorMemory
+{
+	void dropLast() { _T.remove(_T.getSize() - 1); }
+};
+
+/// A system of a located of two particles, of 10 places, with a bound object made by bind, then changed by damage; its bytes
+template <class T, class TDamage>
+std::string twoParticleBytes(T *bound, TDamage damage)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *located = new NL3D::CPSLocated;
+	system->attach(located);
+	located->resize(10);
+	located->bind(bound);
+	located->newElement(NLMISC::CVector::Null, NLMISC::CVector::Null, nullptr, 0, NL3D::PSFXWorldMatrix);
+	located->newElement(NLMISC::CVector::I, NLMISC::CVector::Null, nullptr, 0, NL3D::PSFXWorldMatrix);
+	damage(*bound);
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	delete system;
+	return std::string((const char *)s.buffer(), s.length());
+}
+
+} // namespace
+
+// What a bound object keeps for each particle of its located (an attribute, the memory of an attribute maker) that does not hold the
+// particles of the located is a stream error, read with its system or alone as the particle editors paste a located; written as a
+// system makes it, it reads
+TEST(CUTParticleRead, ABoundObjectWhoseAttributesDoNotHoldTheParticlesOfItsLocatedIsAStreamError)
+{
+	const std::string fine = twoParticleBytes(new NL3D::CPSEmitterOmni, [](NL3D::CPSEmitterOmni &) {});
+	EXPECT_EQ(std::string(), readError(fine));
+	const std::string phase = twoParticleBytes(new CShortPhaseEmitter, [](CShortPhaseEmitter &e) { e.dropLastPhase(); });
+	std::string error = readError(phase);
+	EXPECT_NE(std::string::npos, error.find("a bound object of the class CPSEmitterOmni whose attributes for each particle do not hold the 2 particles of its located with room for 10"))
+	    << error;
+	CShortColorMemory *memory = new CShortColorMemory;
+	memory->setScheme(new NL3D::CPSColorBlender(NLMISC::CRGBA::Black, NLMISC::CRGBA::White));
+	const std::string color = twoParticleBytes(new NL3D::CPSDot, [memory](NL3D::CPSDot &d) {
+		d.setColorScheme(memory);
+		memory->dropLast();
+	});
+	error = readError(color);
+	EXPECT_NE(std::string::npos, error.find("a bound object of the class CPSDot whose attributes for each particle do not hold the 2 particles")) << error;
+	// the located alone, as the particle editors paste one
+	NL3D::CParticleSystem *system = readSystem(fine);
+	ASSERT_TRUE(system);
+	NL3D::CPSLocated *located = NLMISC::safe_cast<NL3D::CPSLocated *>(system->getProcess(0));
+	std::string copyError;
+	NL3D::CParticleSystemProcess *copy = editorLocatedCopy(located, copyError);
+	ASSERT_TRUE(copy) << copyError;
+	NL3D::CParticleSystemProcess *pasted = editorLocatedCopy(copy, copyError);
+	EXPECT_TRUE(pasted) << copyError;
+	delete pasted;
+	CShortPhaseEmitter *short_ = new CShortPhaseEmitter;
+	NLMISC::safe_cast<NL3D::CPSLocated *>(copy)->bind(short_);
+	short_->dropLastPhase();
+	EXPECT_EQ(nullptr, editorLocatedCopy(copy, copyError));
+	EXPECT_NE(std::string::npos, copyError.find("a bound object of the class CPSEmitterOmni whose attributes for each particle do not hold")) << copyError;
+	delete copy;
+	delete system;
+}
+
+// An attribute memory without the attribute maker of its values (it makes the value of each new particle with it), or a global color
+// of a system made by an attribute maker with memory (it is taken at a distance), is a stream error
+TEST(CUTParticleRead, AnAttributeMakerWithMemoryARunningSystemCannotUseIsAStreamError)
+{
+	const std::string empty = twoParticleBytes(new NL3D::CPSDot, [](NL3D::CPSDot &d) { d.setColorScheme(new NL3D::CPSColorMemory); });
+	std::string error = readError(empty);
+	EXPECT_NE(std::string::npos, error.find("an attribute memory without the attribute maker of its values")) << error;
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	system->attach(new NL3D::CPSLocated);
+	NL3D::CPSColorMemory *memory = new NL3D::CPSColorMemory;
+	memory->setScheme(new NL3D::CPSColorBlender(NLMISC::CRGBA::Black, NLMISC::CRGBA::White));
+	system->setColorAttenuationScheme(memory);
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	delete system;
+	error = readError(std::string((const char *)s.buffer(), s.length()));
+	EXPECT_NE(std::string::npos, error.find("a global color made by an attribute maker with memory")) << error;
+}
+
+// Lights and sounds of a located that holds particles, whose attribute makers keep a value for each particle, read back as they were
+// written: their readers add no value of their own for the particles read
+TEST(CUTParticleRead, LightsAndSoundsOfALocatedWithParticlesReadBackAsWritten)
+{
+	NL3D::CPSLight *light = new NL3D::CPSLight;
+	NL3D::CPSColorMemory *color = new NL3D::CPSColorMemory;
+	color->setScheme(new NL3D::CPSColorBlender(NLMISC::CRGBA::Black, NLMISC::CRGBA::White));
+	const std::string lights = twoParticleBytes(light, [color](NL3D::CPSLight &l) { l.setColorScheme(color); });
+	NL3D::CPSSound *sound = new NL3D::CPSSound;
+	NL3D::CPSFloatMemory *gain = new NL3D::CPSFloatMemory;
+	gain->setScheme(new NL3D::CPSFloatBlender(0.f, 1.f));
+	const std::string sounds = twoParticleBytes(sound, [gain](NL3D::CPSSound &s) { s.setGainScheme(gain); });
+	for (const std::string &bytes : { lights, sounds })
+	{
+		NL3D::CParticleSystem *system = readSystem(bytes);
+		ASSERT_TRUE(system);
+		NLMISC::CMemStream again(false);
+		again.serialPtr(system);
+		EXPECT_EQ(bytes, std::string((const char *)again.buffer(), again.length()));
+		delete system;
+	}
 }
 
 // A shape whose system does not read: its instanciation gives none, told once by an asset error with the name of the shape,

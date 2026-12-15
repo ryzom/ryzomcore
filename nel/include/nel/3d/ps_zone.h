@@ -157,6 +157,9 @@ class CPSZonePlane : public CPSZone, public IPSMover
 
 		virtual void serial(NLMISC::IStream &f) NL_OVERRIDE;
 
+		// inherited from CPSLocatedBindable: the normal of each plane
+		virtual bool holdsParticles(uint32 count, uint32 capacity) const NL_OVERRIDE { return _Normal.holds(count, capacity); }
+
 	protected:
 		TPSAttribVector _Normal;
 		NLMISC::CMatrix buildBasis(uint32 index) const;
@@ -215,6 +218,8 @@ class CPSZoneSphere : public CPSZone, public IPSMover
 		virtual void setScale(uint32 k, float scale) NL_OVERRIDE;
 		virtual NLMISC::CVector getScale(uint32 k) const NL_OVERRIDE;
 
+		// inherited from CPSLocatedBindable: the radius of each sphere
+		virtual bool holdsParticles(uint32 count, uint32 capacity) const NL_OVERRIDE { return _Radius.holds(count, capacity); }
 
 	protected:
 
@@ -259,7 +264,8 @@ class CPSZoneDisc : public CPSZone, public IPSMover
 
 		virtual void serial(NLMISC::IStream &f) NL_OVERRIDE;
 
-
+		// inherited from CPSLocatedBindable: the normal and the radius of each disc
+		virtual bool holdsParticles(uint32 count, uint32 capacity) const NL_OVERRIDE { return _Normal.holds(count, capacity) && _Radius.holds(count, capacity); }
 
 	protected:
 		TPSAttribVector _Normal;
@@ -305,9 +311,8 @@ class CPSZoneCylinder : public CPSZone, public IPSMover
 		// serialization
 		virtual void serial(NLMISC::IStream &f) NL_OVERRIDE;
 
-
-
-
+		// inherited from CPSLocatedBindable: the basis and the dimensions of each cylinder
+		virtual bool holdsParticles(uint32 count, uint32 capacity) const NL_OVERRIDE { return _Basis.holds(count, capacity) && _Dim.holds(count, capacity); }
 
 	protected:
 
@@ -360,6 +365,12 @@ class CPSZoneRectangle : public CPSZone, public IPSMover
 		virtual void setScale(uint32 index, float scale) NL_OVERRIDE;
 		virtual void setScale(uint32 index, const NLMISC::CVector &s) NL_OVERRIDE;
 		virtual NLMISC::CVector getScale(uint32 index) const NL_OVERRIDE;
+
+		// inherited from CPSLocatedBindable: the basis, width and height of each rectangle
+		virtual bool holdsParticles(uint32 count, uint32 capacity) const NL_OVERRIDE
+		{
+			return _Basis.holds(count, capacity) && _Width.holds(count, capacity) && _Height.holds(count, capacity);
+		}
 
 	protected:
 

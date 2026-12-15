@@ -125,12 +125,15 @@ void CPSLight::serial(NLMISC::IStream &f)
 	{
 		if (_Owner)
 		{
-			resize(_Owner->getMaxSize());
+			// The memory of the attribute makers holds a value for each particle of the located as it was written (version 0
+			// did not size it to the particles); the light of each particle is made at its first step (an empty place)
+			if (ver == 0)
+				resize(_Owner->getMaxSize());
+			else
+				_Lights.resize(_Owner->getMaxSize());
 			for(uint k = 0; k < _Owner->getSize(); ++k)
 			{
-				CPSEmitterInfo ei;
-				ei.setDefaults();
-				newElement(ei);
+				_Lights.insert(nullptr);
 			}
 		}
 		else
@@ -391,6 +394,14 @@ void CPSLight::resize(uint32 size)
 	if (_AttenStartScheme && _AttenStartScheme->hasMemory()) _AttenStartScheme->resize(size, getOwner() ? getOwner()->getSize() : 0);
 	if (_AttenEndScheme && _AttenEndScheme->hasMemory()) _AttenEndScheme->resize(size, getOwner() ? getOwner()->getSize() : 0);
 	_Lights.resize(size);
+}
+
+// ***************************************************************************************************************
+bool CPSLight::holdsParticles(uint32 count, uint32 capacity) const
+{
+	NL_PS_FUNC(CPSLight_holdsParticles)
+	return _Lights.holds(count, capacity) && psSchemeHoldsParticles(_ColorScheme, count, capacity) && psSchemeHoldsParticles(_AttenStartScheme, count, capacity)
+	    && psSchemeHoldsParticles(_AttenEndScheme, count, capacity);
 }
 
 // ***************************************************************************************************************

@@ -1641,8 +1641,17 @@ public:
 			if (_Scheme) delete _Scheme;
 		}
 		f.serialHeldPolyPtr(_Scheme);
+		// (it makes the value of each new element with it: newElement)
+		if (f.isReading())
+			checkPSRead(f, _Scheme != NULL, "an attribute memory without the attribute maker of its values");
 		f.serial(_T);
 		f.serial(_DefaultValue);
+	}
+
+	/// inherited from CPSAttribMaker
+	virtual bool holdsParticles(uint32 count, uint32 capacity) const NL_OVERRIDE
+	{
+		return _T.holds(count, capacity) && psSchemeHoldsParticles(_Scheme, count, capacity);
 	}
 
 	/// inherited from CPSAttribMaker

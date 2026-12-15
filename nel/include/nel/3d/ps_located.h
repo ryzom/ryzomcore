@@ -407,10 +407,19 @@ public:
 	/** Reading a system, once its processes are read: throws NLMISC::EStream when what they hold of each other is not as
 	  * the system and its objects make it: each process is one of the system; the targets of a force or a zone and the
 	  * type an emitter emits are locateds of the system, each of which tells exactly the objects that name it when it goes
-	  * (registerDtorObserver) and counts the zones that collide with it (queryCollisionInfo). So a damaged file is a
-	  * stream error rather than an assertion when the system goes.
+	  * (registerDtorObserver) and counts the zones that collide with it (queryCollisionInfo); what the bound objects of
+	  * each located keep for each particle holds its particles (checkReadParticles). So a damaged file is a stream error
+	  * rather than an assertion when the system runs or goes.
 	  */
 	static void checkReadLinks(const NLMISC::IStream &f, CParticleSystem &system);
+
+	/** Once the objects of the stream are read: throws NLMISC::EStream when what a bound object of this located keeps for each
+	  * particle does not hold its particles with room for its capacity (CPSLocatedBindable::holdsParticles). A located read
+	  * without its system (the particle editors paste one so) checks so at the end of its read; one of a system once the
+	  * system is read (checkReadLinks), as a bound object the stream reaches first from another object reads its own
+	  * attributes after its located.
+	  */
+	void checkReadParticles(const NLMISC::IStream &f) const;
 
 	// Compute spawns. Should be called only inside the sim loop.
 	void computeSpawns(uint firstInstanceIndex, bool includeEmitOnce);
@@ -892,6 +901,13 @@ public:
 
 	// called when the show / hide flag has been changed
 	virtual void onShow(bool /* shown */) {}
+
+	/** Whether what it keeps for each particle of its located (its attributes, the memory of its attribute makers) holds count
+	  * elements with room for capacity, as that of a located of count particles and of that capacity does (CPSLocated::resize):
+	  * an object read from a stream can hold others, which the reader of a located refuses (CPSLocated::checkReadLinks). The
+	  * default keeps nothing.
+	  */
+	virtual bool holdsParticles(uint32 /* count */, uint32 /* capacity */) const { return true; }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

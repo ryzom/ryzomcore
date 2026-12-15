@@ -134,6 +134,11 @@ public:
 	virtual void			setZBias(float value) NL_OVERRIDE = 0;
 	virtual float			getZBias() const = 0;
 
+	/// inherited from CPSLocatedBindable: the attribute makers of the color, size, angle, texture index and plane basis of the
+	/// particle classes that have them (CPSColoredParticle, CPSSizedParticle, CPSRotated2DParticle, CPSTexturedParticle,
+	/// CPSRotated3DPlaneParticle)
+	virtual bool holdsParticles(uint32 count, uint32 capacity) const NL_OVERRIDE;
+
 protected:
 
 	/** Shortcut to notify that the max number of faces has changed

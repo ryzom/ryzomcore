@@ -77,6 +77,26 @@ void CPSParticle::showTool()
 }
 
 //=======================================
+bool CPSParticle::holdsParticles(uint32 count, uint32 capacity) const
+{
+	NL_PS_FUNC(CPSParticle_holdsParticles)
+	const CPSColoredParticle *colored = dynamic_cast<const CPSColoredParticle *>(this);
+	if (colored && !psSchemeHoldsParticles(colored->getColorScheme(), count, capacity))
+		return false;
+	const CPSSizedParticle *sized = dynamic_cast<const CPSSizedParticle *>(this);
+	if (sized && !psSchemeHoldsParticles(sized->getSizeScheme(), count, capacity))
+		return false;
+	const CPSRotated2DParticle *rotated = dynamic_cast<const CPSRotated2DParticle *>(this);
+	if (rotated && !psSchemeHoldsParticles(rotated->getAngle2DScheme(), count, capacity))
+		return false;
+	const CPSTexturedParticle *textured = dynamic_cast<const CPSTexturedParticle *>(this);
+	if (textured && !psSchemeHoldsParticles(textured->getTextureIndexScheme(), count, capacity))
+		return false;
+	const CPSRotated3DPlaneParticle *planar = dynamic_cast<const CPSRotated3DPlaneParticle *>(this);
+	return !planar || psSchemeHoldsParticles(planar->getPlaneBasisScheme(), count, capacity);
+}
+
+//=======================================
 void CPSParticle::computeSrcStep(uint32 &step, uint &numToProcess)
 {
 	NL_PS_FUNC(CPSParticle_computeSrcStep)

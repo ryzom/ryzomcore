@@ -274,6 +274,9 @@ public:
 	// from from CPSLocated
 	virtual bool			getUserMatrixUsageCount() const NL_OVERRIDE;
 
+	// from CPSLocatedBindable: the phase, and the attribute makers of the period, the count and the speed of emission
+	virtual bool holdsParticles(uint32 count, uint32 capacity) const NL_OVERRIDE;
+
 	// Set the emit trigger. At the next sim step, all particles will emit at the start of the step.
 	void					setEmitTrigger() { _EmitTrigger = true; }
 	// Update emit trigger. To Be called at the start of the sim step.
@@ -591,6 +594,9 @@ class CPSEmitterRectangle : public CPSEmitter, public CPSModulatedEmitter, publi
 		virtual void setScale(uint32 index, const NLMISC::CVector &s) NL_OVERRIDE;
 		NLMISC::CVector getScale(uint32 index) const NL_OVERRIDE;
 
+		// from CPSLocatedBindable: and the basis, width and height of each rectangle
+		virtual bool holdsParticles(uint32 count, uint32 capacity) const NL_OVERRIDE;
+
 	protected:
 
 		virtual CPSLocated *getModulatedEmitterOwner(void) NL_OVERRIDE { return _Owner; }
@@ -700,6 +706,9 @@ public:
 	virtual NLMISC::CMatrix getMatrix(uint32 index) const NL_OVERRIDE;
 	virtual void setScale(uint32 index, float scale) NL_OVERRIDE { _Radius[index] = scale; }
 	NLMISC::CVector getScale(uint32 index) const NL_OVERRIDE { return NLMISC::CVector(_Radius[index], _Radius[index], _Radius[index]); }
+
+	// from CPSLocatedBindable: and the radius of each sphere
+	virtual bool holdsParticles(uint32 count, uint32 capacity) const NL_OVERRIDE;
 
 protected:
 	virtual CPSLocated *getModulatedEmitterOwner(void) NL_OVERRIDE { return _Owner; }

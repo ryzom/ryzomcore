@@ -107,6 +107,7 @@ public:
 		virtual void    deleteElement (uint32 index) NL_OVERRIDE;
 		virtual void    newElement	  (const CPSEmitterInfo &info) NL_OVERRIDE;
 		virtual void	resize		  (uint32 capacity, uint32 nbPresentElements) NL_OVERRIDE;
+		virtual bool holdsParticles(uint32 count, uint32 capacity) const NL_OVERRIDE;
 	//@}
 
 	/// \name Input argument of the operator

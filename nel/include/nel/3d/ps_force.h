@@ -81,6 +81,9 @@ public:
 	/// inherited from   CPSLocatedBindableTarget
 	void				releaseTargetRsc(CPSLocated *target) NL_OVERRIDE;
 
+	/// inherited from CPSLocatedBindable: the attribute maker of the intensity (CPSForceIntensity)
+	virtual bool holdsParticles(uint32 count, uint32 capacity) const NL_OVERRIDE;
+
 
 	/** Integrate this force on the given located. If 'accumulate' is set to true, it just add the effect of this force on position
 	  * otherwise, it must also integrate from the initial speed, and add this force effect. The first call to this must be done with
@@ -760,9 +763,8 @@ public:
 	// serialization
 	virtual void serial(NLMISC::IStream &f) NL_OVERRIDE;
 
-
-
-
+	/// inherited from CPSLocatedBindable: and the normal and the radius of each vortex
+	virtual bool holdsParticles(uint32 count, uint32 capacity) const NL_OVERRIDE;
 
 protected:
 

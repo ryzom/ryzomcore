@@ -371,12 +371,11 @@ void			CPSSound::serial(NLMISC::IStream &f)
 	if (f.isReading())
 	{
 		_SoundStopped = true;
-		// insert blank sources
+		// insert blank sources (the memory of the attribute makers holds a value for each particle as it was written; the
+		// sounds are made at the first step)
 		for (sint k = 0; k < nbSounds; ++k)
 		{
-			CPSEmitterInfo ei;
-			ei.setDefaults();
-			newElement(ei);
+			_Sounds.insert(nullptr);
 		}
 		_SoundStopped = false;
 		_SoundReactivated = true;
@@ -466,6 +465,14 @@ void	CPSSound::resize(uint32 size)
 		}
 	}
 	_Sounds.resize(size);
+}
+
+// ***************************************************************************************************
+bool CPSSound::holdsParticles(uint32 count, uint32 capacity) const
+{
+	NL_PS_FUNC(CPSSound_holdsParticles)
+	// (a place for the sound of each particle: the count read)
+	return _Sounds.holds(count, capacity) && psSchemeHoldsParticles(_GainScheme, count, capacity) && psSchemeHoldsParticles(_PitchScheme, count, capacity);
 }
 
 // ***************************************************************************************************

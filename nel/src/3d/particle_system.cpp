@@ -994,6 +994,10 @@ void CParticleSystem::serial(NLMISC::IStream &f)
 		f.serial(keepEllapsedTimeForLifeUpdate);
 		_KeepEllapsedTimeForLifeUpdate = keepEllapsedTimeForLifeUpdate;
 		f.serialHeldPolyPtr(_ColorAttenuationScheme);
+		// (updateColor takes its value at a distance, which an attribute maker with memory does not give; the particle editors
+		// offer none for it)
+		if (f.isReading())
+			checkPSRead(f, !_ColorAttenuationScheme || !_ColorAttenuationScheme->hasMemory(), "a global color made by an attribute maker with memory");
 	}
 
 	if (version >= 11)

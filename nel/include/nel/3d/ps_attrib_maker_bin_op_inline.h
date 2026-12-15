@@ -784,6 +784,14 @@ inline void	CPSAttribMakerBinOp<T>::resize		  (uint32 capacity, uint32 nbPresent
 	if (_Arg[1]->hasMemory())	_Arg[1]->resize(capacity, nbPresentElements);
 }
 
+//=================================================================================================================
+template <class T>
+inline bool CPSAttribMakerBinOp<T>::holdsParticles(uint32 count, uint32 capacity) const
+{
+	// (deleteElement counts its elements down, newElement up to its capacity)
+	return _Size == count && _MaxSize >= capacity && psSchemeHoldsParticles(_Arg[0], count, capacity) && psSchemeHoldsParticles(_Arg[1], count, capacity);
+}
+
 
 
 

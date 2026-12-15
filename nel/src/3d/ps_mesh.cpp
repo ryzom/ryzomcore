@@ -1202,6 +1202,13 @@ const CPSAttribMaker<float>	*CPSConstraintMesh::getMorphScheme() const
 	return _MorphScheme;
 }
 
+//====================================================================================
+bool CPSConstraintMesh::holdsParticles(uint32 count, uint32 capacity) const
+{
+	NL_PS_FUNC(CPSConstraintMesh_holdsParticles)
+	return CPSParticle::holdsParticles(count, capacity) && psSchemeHoldsParticles(_MorphScheme, count, capacity);
+}
+
 
 //====================================================================================
 static CMesh *GetDummyMeshFromBank(CShapeBank &sb)
