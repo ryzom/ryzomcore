@@ -82,25 +82,36 @@ void CDependencyWatcher::setFiles(const QStringList &files, const QMap<QString, 
 		const QString key = keyOf(path);
 		if (kept.contains(key))
 			continue;
+		QMap<QString, NLMTLDOC::SFileStamp>::const_iterator wasRead = readByKey.constFind(key);
+		SStamp read;
+		if (wasRead != readByKey.constEnd() && wasRead.value().Exists)
+		{
+			read.Exists = true;
+			read.Size = wasRead.value().Size;
+			read.Modified = wasRead.value().Modified;
+		}
 		QMap<QString, SFile>::const_iterator known = m_Files.constFind(key);
 		if (known != m_Files.constEnd())
 		{
-			kept.insert(key, known.value());
+			SFile file = known.value();
+			// a file watched already that its reader read again (a revert, another model that reads it): a change the watch took
+			// after that read went to what read it before, so the file is taken again once it has settled, from the stamp of the
+			// read, where the two differ
+			if (wasRead != readByKey.constEnd() && read != file.Taken)
+			{
+				file.Taken = read;
+				fromRead << key;
+			}
+			kept.insert(key, file);
 			continue;
 		}
 		SFile file;
 		file.Path = QDir::cleanPath(QDir::fromNativeSeparators(path));
-		QMap<QString, NLMTLDOC::SFileStamp>::const_iterator wasRead = readByKey.constFind(key);
 		if (wasRead != readByKey.constEnd())
 		{
 			// from the file as it was read, compared once it has settled, which is after the system watches it: a change made
 			// between the read and the start of the watch, which no notification of the system tells, is taken then
-			if (wasRead.value().Exists)
-			{
-				file.Taken.Exists = true;
-				file.Taken.Size = wasRead.value().Size;
-				file.Taken.Modified = wasRead.value().Modified;
-			}
+			file.Taken = read;
 			fromRead << key;
 		}
 		else

@@ -590,7 +590,10 @@ read-back, and the three kinds of test. What each needs beyond that:
   read it (stamped before each read, `SParticleFileLookup::Read`), and that of the file of its name in each particle folder from its
   absence when the model looked for it: a particle system written, replaced or gone between the read and the start of the watch,
   which comes after the scene is shown (and after `doc.open` of the endpoint answers), or one that appeared in a particle folder
-  meanwhile, is taken once it has settled. The textures start from how they are when the watch starts: a texture written between
+  meanwhile, is taken once it has settled. So is a `.ps` file watched already that a new load read (Revert, File > Open of a model
+  that names the same file) and that changed after that read: the watch took the change for what had read the file before, and
+  takes it again from the stamp of the new read once the new model is shown (`CDependencyWatcher::setFiles`). The textures start
+  from how they are when the watch starts: a texture written between
   the view's read of it and then is not taken. While a model is open, the parents of the folders of the files
   the view reads cannot be renamed (Windows refuses, access denied: the watch holds a change handle per folder), and a watched folder
   renamed itself gives no notice: the view keeps what it read of its files, which are no longer followed until the model is opened
