@@ -59,7 +59,7 @@ CParticleSystemPage::CParticleSystemPage(QWidget *parent)
 	_ui.setupUi(this);
 
 	_ui.timeThresholdWidget->setRange(0.005f, 0.3f);
-	_ui.timeThresholdWidget->enableLowerBound(0, true);
+	_ui.timeThresholdWidget->enableLowerBound(NL3D::PSMinTimeThreshold, false); // (the smallest a system reads)
 
 	_ui.maxStepsWidget->setRange(0, 4);
 	_ui.maxStepsWidget->enableLowerBound(0, true);

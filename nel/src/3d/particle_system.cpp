@@ -564,7 +564,9 @@ void CParticleSystem::step(TPass pass, TAnimationTime ellapsedTime, CParticleSys
 			{
 				if (EllapsedTime > _TimeThreshold)
 				{
-					nbPass = (uint32) ceilf(EllapsedTime / _TimeThreshold);
+					// a pass for each threshold of the time given, PSMaxIntegrationPasses at most (a quotient beyond it is not cast)
+					const float passes = ceilf(EllapsedTime / _TimeThreshold);
+					nbPass = passes < (float)PSMaxIntegrationPasses ? (uint32)passes : PSMaxIntegrationPasses;
 					if (!_BypassIntegrationStepLimit && nbPass > _MaxNbIntegrations)
 					{
 						nbPass = _MaxNbIntegrations;
@@ -904,7 +906,8 @@ void CParticleSystem::serial(NLMISC::IStream &f)
 			if (f.isReading())
 			{
 				// (step makes a pass for each time threshold of the time given, and no fewer than one pass at its limit)
-				checkPSRead(f, _TimeThreshold > 0.f, "a time threshold of the integration that is not positive");
+				checkPSRead(f, _TimeThreshold >= PSMinTimeThreshold,
+				    NLMISC::toString("a time threshold of the integration below %g s", PSMinTimeThreshold).c_str());
 				checkPSRead(f, _MaxNbIntegrations > 0, "a limit of no integration step");
 			}
 		}

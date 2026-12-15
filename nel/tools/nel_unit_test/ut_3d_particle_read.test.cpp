@@ -666,8 +666,9 @@ TEST(CUTParticleRead, AnEmissionOfAnAttributeMakersCountBeyondALocatedMakesWhatT
 	}
 }
 
-// A time threshold of the integration that is not positive, or a limit of no integration step, is a stream error (a step makes a
-// pass for each time threshold of the time it is given, and no fewer than one pass at its limit)
+// A time threshold of the integration below the smallest the particle editors take (PSMinTimeThreshold, a tenth of the smallest of
+// the game data), or a limit of no integration step, is a stream error (a step makes a pass for each time threshold of the time it
+// is given, and no fewer than one pass at its limit)
 TEST(CUTParticleRead, AnIntegrationOfNoStepIsAStreamError)
 {
 	const float threshold = 0.0123f;
@@ -682,14 +683,80 @@ TEST(CUTParticleRead, AnIntegrationOfNoStepIsAStreamError)
 	const std::string bytes((const char *)s.buffer(), s.length());
 	const std::string both = rawBytes(threshold) + rawBytes(most);
 	EXPECT_EQ(std::string(), readError(bytes));
-	const float thresholds[] = { 0.f, -0.0123f };
-	for (int k = 0; k < 2; ++k)
+	const float taken[] = { NL3D::PSMinTimeThreshold, 0.001f, 1.f };
+	for (int k = 0; k < 3; ++k)
+		EXPECT_EQ(std::string(), readError(replaced(bytes, both, rawBytes(taken[k]) + rawBytes(most)))) << taken[k];
+	// (1e-17 is the threshold of a damaged file whose step did not end)
+	const float thresholds[] = { 0.f, -0.0123f, 0.00009f, 1e-17f, std::numeric_limits<float>::quiet_NaN() };
+	for (int k = 0; k < 5; ++k)
 	{
 		const std::string error = readError(replaced(bytes, both, rawBytes(thresholds[k]) + rawBytes(most)));
-		EXPECT_NE(std::string::npos, error.find("a time threshold of the integration that is not positive")) << error;
+		EXPECT_NE(std::string::npos, error.find("a time threshold of the integration below 0.0001 s")) << error;
 	}
 	const std::string error = readError(replaced(bytes, both, rawBytes(threshold) + rawBytes((uint32)0)));
 	EXPECT_NE(std::string::npos, error.find("a limit of no integration step")) << error;
+}
+
+// The integration passes of a step: one for each time threshold of the time it is given, and PSMaxIntegrationPasses at most, with
+// the bypass of the limit of integration steps or with a limit beyond it (a threshold and a limit set in code, which a read refuses
+// or no editor gives, and the time of a long frame)
+TEST(CUTParticleRead, TheIntegrationPassesOfAStepAreBounded)
+{
+	NL3D::CScene::registerBasics();
+	NL3D::CParticleSystem *source = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *located = new NL3D::CPSLocated;
+	source->attach(located);
+	located->setInitialLife(1.f);
+	located->bind(new NL3D::CPSDot);
+	source->enableAccurateIntegration(true);
+	source->setAccurateIntegrationParams(0.01f, 2, false, false);
+	NL3D::CParticleSystemShape *shape = new NL3D::CParticleSystemShape;
+	shape->buildFromPS(*source);
+	delete source;
+	NL3D::CScene scene(false);
+	scene.initDefaultRoots();
+	NL3D::CShapeBank bank;
+	scene.setShapeBank(&bank);
+	bank.add("r28_passes.ps", shape);
+	NL3D::CParticleSystemModel *model = dynamic_cast<NL3D::CParticleSystemModel *>(scene.createInstance("r28_passes.ps"));
+	ASSERT_TRUE(model);
+	model->forceInstanciate();
+	NL3D::CParticleSystem *system = model->getPS();
+	ASSERT_TRUE(system);
+	const struct
+	{
+		bool Bypass;
+		float Threshold;
+		uint32 Limit;
+		float Time;
+		uint32 Passes;
+	} cases[] = {
+		{ true, 0.01f, 2, 0.04f, 4 },
+		{ true, 0.001f, 2, 1.f, 1000 },
+		{ true, 0.000244140625f, 2, 0.5f, 2048 },
+		{ true, 1e-6f, 2, 1.f, NL3D::PSMaxIntegrationPasses },
+		{ true, 1e-20f, 2, 1.f, NL3D::PSMaxIntegrationPasses },
+		{ true, 0.001f, 2, 1e30f, NL3D::PSMaxIntegrationPasses },
+		{ false, 0.01f, 2, 0.04f, 2 },
+		{ false, 1e-6f, 0xffffffffu, 1.f, NL3D::PSMaxIntegrationPasses },
+	};
+	double time = 0.;
+	for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); ++k)
+	{
+		SCOPED_TRACE(k);
+		system->setBypassMaxNumIntegrationSteps(cases[k].Bypass);
+		system->setAccurateIntegrationParams(cases[k].Threshold, cases[k].Limit, false, false);
+		time += 1.;
+		scene.animate(time, 0); // (a system steps once a frame)
+		system->setSysMat(&NLMISC::CMatrix::Identity);
+		system->setUserMatrix(&NLMISC::CMatrix::Identity);
+		system->setViewMat(NLMISC::CMatrix::Identity);
+		system->step(NL3D::CParticleSystem::Anim, cases[k].Time, *shape, *model);
+		// (the time of one pass: the time given shared among the passes)
+		const double passes = (double)cases[k].Time / (double)NL3D::CParticleSystem::EllapsedTime;
+		ASSERT_EQ(cases[k].Passes, (uint32)(passes + 0.5));
+	}
+	scene.deleteInstance(model);
 }
 
 // A reference of the stream to an object read before that is not a texture, where an animated texture reads its textures:

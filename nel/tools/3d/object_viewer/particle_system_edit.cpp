@@ -125,7 +125,7 @@ void CParticleSystemEdit::init(CWnd *pParent)   // standard constructor
 
 	_TimeThresholdDlg = new CEditableRangeFloat (std::string("TIME THRESHOLD"), _Node, 0.005f, 0.3f);
 	_TimeThresholdWrapper.PS = _Node->getPSPointer();
-	_TimeThresholdDlg->enableLowerBound(0, true);
+	_TimeThresholdDlg->enableLowerBound(NL3D::PSMinTimeThreshold, false); // (the smallest a system reads)
 	_TimeThresholdDlg->setWrapper(&_TimeThresholdWrapper);
 	GetDlgItem(IDC_TIME_THRESHOLD_PLACE_HOLDER)->GetWindowRect(&r);
 	ScreenToClient(&r);

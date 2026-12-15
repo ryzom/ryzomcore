@@ -56,6 +56,14 @@ struct UPSSoundServer;
 /// number user params for a particle system
 const uint MaxPSUserParam = 4;
 
+/// The smallest time threshold of the accurate integration a system reads (CParticleSystem::serial) and the particle
+/// editors take: a tenth of the smallest of the systems of the game data, 0.001 s.
+const float PSMinTimeThreshold = 0.0001f;
+
+/// The integration passes one step of a system makes at most (CParticleSystem::step), with or without the bypass of its
+/// limit of integration steps: a step of a time longer than this many thresholds makes longer passes.
+const uint32 PSMaxIntegrationPasses = 4096;
+
 
 /**
  * This class holds a particle system. Most of the time it is used with a particle system model.
