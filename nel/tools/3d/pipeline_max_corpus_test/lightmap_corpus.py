@@ -490,8 +490,9 @@ def main():
     args.graphics, args.workspace, args.ref, args.bin, args.scratch = (
         os.path.normpath(p) for p in (args.graphics, args.workspace, args.ref, args.bin, args.scratch))
 
-    if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
-        print("SKIP: private asset checkouts not present: %s (--graphics), %s (--workspace)" % (args.graphics, args.workspace))
+    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics"), (args.workspace, "--workspace")])
+    if skip:
+        print(skip)
         sys.exit(SKIP_CODE)
     try:
         args.ref = corpus_folders.require_dir(args.ref, "--ref")
@@ -499,10 +500,11 @@ def main():
         print(e)
         sys.exit(2)
     print("reference: %s (--ref)" % args.ref)
-    for b in (os.path.join(args.bin, "pipeline_max_export_shape" + EXE), os.path.join(args.bin, "shape_lightmapper" + EXE)):
-        if not os.path.isfile(b):
-            print("SKIP: binaries not built: no %s" % b)
-            sys.exit(SKIP_CODE)
+    skip = corpus_folders.skip_missing_programs([os.path.join(args.bin, "pipeline_max_export_shape" + EXE),
+                                                 os.path.join(args.bin, "shape_lightmapper" + EXE)])
+    if skip:
+        print(skip)
+        sys.exit(SKIP_CODE)
 
     corpus = enumerate_corpus(args.graphics, args.workspace)
     if args.project:

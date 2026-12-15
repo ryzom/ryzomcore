@@ -20,6 +20,9 @@ all). Self-skips (exit 77) when the asset workspaces aren't present.
 
 import argparse, concurrent.futures, os, subprocess, sys, re, tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders  # the skip lines
+
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
@@ -66,19 +69,25 @@ def main():
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
     args.graphics, args.snowballs, args.bin = (os.path.normpath(p) for p in (args.graphics, args.snowballs, args.bin))
 
-    if not os.path.isdir(args.graphics):
-        print("SKIP: no graphics workspace at %s" % args.graphics)
+    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics")])
+    if skip:
+        print(skip)
         return SKIP_CODE
     binp = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
-    if not os.path.isfile(binp):
-        print("SKIP: binaries not built: no %s" % binp)
+    skip = corpus_folders.skip_missing_programs([binp])
+    if skip:
+        print(skip)
         return SKIP_CODE
 
+    # the snowballs folder is read when it is there (the ctest gate gives no --snowballs: its default)
+    print("snowballs: %s (--snowballs)%s" % (args.snowballs, "" if os.path.isdir(args.snowballs) else ": not there, not read"))
     files = enumerate_corpus([args.graphics, args.snowballs])
     if args.filter:
         files = [f for f in files if args.filter.replace("/", os.sep) in f]
     print("%d ole .max files" % len(files), flush=True)
     if not files:
+        what = ".max file" + (" that --filter selects" if args.filter else "")
+        print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics"), (args.snowballs, "--snowballs")]))
         return SKIP_CODE
 
     def run(p):

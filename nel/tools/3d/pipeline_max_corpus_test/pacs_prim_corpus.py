@@ -69,8 +69,9 @@ def main():
 
     corpus_bin = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
     export_bin = os.path.join(args.bin, "pipeline_max_export_pacs_prim" + EXE)
-    if not os.path.isdir(args.graphics):
-        print("SKIP: asset checkout not present: %s (--graphics)" % args.graphics)
+    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics")])
+    if skip:
+        print(skip)
         return SKIP_CODE
     if args.t3:
         try:
@@ -79,14 +80,14 @@ def main():
             print(e)
             return 2
         print("reference: %s (--ref)" % args.ref)
-    for b in [corpus_bin] + ([export_bin] if args.t3 else []):
-        if not os.path.isfile(b):
-            print("SKIP: binaries not built: no %s" % b)
-            return SKIP_CODE
+    skip = corpus_folders.skip_missing_programs([corpus_bin] + ([export_bin] if args.t3 else []))
+    if skip:
+        print(skip)
+        return SKIP_CODE
 
     corpus = enumerate_corpus(args.graphics)
     if not corpus:
-        print("SKIP: no corpus files found")
+        print(corpus_folders.skip_no_files("PACS primitive source (stuff/<race>/decors/vegetations)", [(args.graphics, "--graphics")]))
         return SKIP_CODE
     print("corpus: %d pacs_prim-source .max files" % len(corpus))
 

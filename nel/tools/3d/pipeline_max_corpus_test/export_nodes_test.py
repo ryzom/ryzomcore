@@ -30,8 +30,9 @@ properties are set on a copy (pipeline_max_node_props), and checks the exit code
          export does not read a Boolean object (the reference plugin does), so the collision mesh of its group is
          written without it.
 
-The files are files of the graphics folder (--graphics, by default the environment variable NEL_GRAPHICS_DIR): without
-one the test is skipped (exit 77). The copies and the outputs go under --scratch.
+The files are files of the graphics folder (--graphics, which the ctest gate gives from the CMake cache variable
+NEL_CORPUS_GRAPHICS; run without it, the environment variable NEL_GRAPHICS_DIR): without one the test is skipped (exit
+77). The copies and the outputs go under --scratch.
 """
 
 import argparse
@@ -39,6 +40,9 @@ import os
 import shutil
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders  # the skip lines
 
 SKIP_CODE = 77
 
@@ -81,11 +85,19 @@ def main():
 	ap = argparse.ArgumentParser()
 	ap.add_argument('--bin', required=True)
 	ap.add_argument('--scratch', required=True)
-	ap.add_argument('--graphics', default=os.environ.get('NEL_GRAPHICS_DIR', ''))
+	ap.add_argument('--graphics', default=None, help='the graphics folder (without it, the environment variable NEL_GRAPHICS_DIR)')
 	args = ap.parse_args()
+	graphics_option = '--graphics'
+	if args.graphics is None:
+		args.graphics = os.environ.get('NEL_GRAPHICS_DIR', '')
+		graphics_option = 'the environment variable NEL_GRAPHICS_DIR, as no --graphics is given'
+	skip = corpus_folders.skip_missing_folders([(args.graphics, graphics_option)])
+	if skip:
+		print(skip)
+		return SKIP_CODE
 	# the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
 	args.bin, args.scratch = os.path.normpath(args.bin), os.path.normpath(args.scratch)
-	graphics = os.path.normpath(args.graphics) if args.graphics and os.path.isdir(args.graphics) else ''
+	graphics = os.path.normpath(args.graphics)
 
 	fails = []
 	ran = 0
@@ -139,7 +151,8 @@ def main():
 			shutil.rmtree(work, ignore_errors=True)
 
 	if not ran:
-		print('SKIP: no case ran (the tools are not built in --bin, or NEL_GRAPHICS_DIR names no graphics folder)')
+		print('SKIP: no case ran: the tools are not built in %s (--bin), or their files are not in %s (%s)'
+		      % (args.bin, graphics, corpus_folders.given_by(graphics_option)))
 		return SKIP_CODE
 	print('%d of %d cases failed' % (len(fails), ran))
 	return 1 if fails else 0

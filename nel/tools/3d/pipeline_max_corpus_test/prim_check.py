@@ -53,10 +53,11 @@ def main():
                                             "pipeline_max_export_ig" + EXE))
     dataset = DEF_DATASET
     if not os.path.isfile(dataset):
-        print("SKIP: ~/prim_mesh_dataset not present")
+        print("SKIP: no %s (the dataset gen_prim_mesh_dataset.ms writes; the script reads it from the home folder, "
+              "no option and no cache variable gives another)" % os.path.normpath(dataset))
         return SKIP_CODE
     if not os.path.isfile(binpath):
-        print("SKIP: pipeline_max_export_ig not built: no %s" % binpath)
+        print("SKIP: not built: %s (the folder is given by --bin)" % binpath)
         return SKIP_CODE
 
     gt = parse_manifest(dataset)

@@ -127,13 +127,15 @@ def main():
 
     manifest_path = os.path.join(args.regen, "manifest.txt")
     if not os.path.isdir(args.regen) or not os.path.isfile(manifest_path):
-        print(f"SKIP: regen corpus not present at {args.regen} (run gen_biped_regen.py's script in Max 9 first)")
+        # the ctest gate gives no --regen (no cache variable): the folder is the default under the home folder
+        print(f"SKIP: no regenerated corpus with its manifest.txt in {args.regen} (--regen; the ctest gate gives none, "
+              f"its default is ~/biped_regen; the script of gen_biped_regen.py makes it)")
         sys.exit(SKIP_CODE)
     corpus_test = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
     export_skel = os.path.join(args.bin, "pipeline_max_export_skel" + EXE)
     for need in ((corpus_test,) if args.t12 else ()) + ((export_skel,) if args.gt else ()):
         if not os.path.isfile(need):
-            print(f"SKIP: missing binary {need} (build it first)")
+            print(f"SKIP: not built: {need} (the folder is given by --bin)")
             sys.exit(SKIP_CODE)
 
     manifest = parse_manifest(manifest_path)

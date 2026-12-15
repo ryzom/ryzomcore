@@ -23,6 +23,7 @@ import argparse, json, os, shutil, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import shape_corpus  # same-directory corpus defaults
+import corpus_folders  # the skip lines
 
 SKIP_CODE = 77
 FIXTURE = "stuff/fyros/decors/constructions/fy_acc_ascenseur.max"  # 6 used + 4 unused-slot materials
@@ -46,13 +47,10 @@ def main():
     gltf_bin = os.path.join(bindir, "pipeline_max_export_gltf" + shape_corpus.EXE)
     import_bin = os.path.join(bindir, "mesh_export" + shape_corpus.EXE)
     max_path = os.path.normpath(os.path.join(graphics, FIXTURE))
-    if not os.path.isfile(max_path):
-        print("SKIP: corpus fixture not present")
+    skip = corpus_folders.skip_missing_file(graphics, "--graphics", FIXTURE) or corpus_folders.skip_missing_programs([gltf_bin, import_bin])
+    if skip:
+        print(skip)
         return SKIP_CODE
-    for b in (gltf_bin, import_bin):
-        if not os.path.isfile(b):
-            print("SKIP: %s not built: no %s" % (os.path.basename(b), b))
-            return SKIP_CODE
 
     out = os.path.join(tempfile.gettempdir(), "materials_sidecar_test.%d" % os.getpid())
     os.makedirs(out, exist_ok=True)

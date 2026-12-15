@@ -226,8 +226,9 @@ def main():
 
     corpus_bin = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
     export_bin = os.path.join(args.bin, "pipeline_max_export_clod" + EXE)
-    if not os.path.isdir(args.graphics):
-        print("SKIP: asset checkout not present: %s (--graphics)" % args.graphics)
+    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics")])
+    if skip:
+        print(skip)
         return SKIP_CODE
     if args.t3:
         try:
@@ -236,16 +237,17 @@ def main():
             print(e)
             return 2
         print("reference: %s (--ref)" % args.ref)
-    for b in [corpus_bin] + ([export_bin] if args.t3 else []):
-        if not os.path.isfile(b):
-            print("SKIP: binaries not built: no %s" % b)
-            return SKIP_CODE
+    skip = corpus_folders.skip_missing_programs([corpus_bin] + ([export_bin] if args.t3 else []))
+    if skip:
+        print(skip)
+        return SKIP_CODE
 
     corpus = enumerate_corpus(args.graphics)
     if args.only:
         corpus = [c for c in corpus if args.only.replace("/", os.sep) in c[2]]
     if not corpus:
-        print("SKIP: no corpus files found")
+        what = "character LOD source (stuff/lod_actors)" + (" that --only selects" if args.only else "")
+        print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics")]))
         return SKIP_CODE
 
     t1_pass = t1_fail = t2_pass = t2_fail = stubs = 0

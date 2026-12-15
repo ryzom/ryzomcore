@@ -7,7 +7,8 @@ with a reference export. The ctest gates (`CMakeLists.txt`) run them with fixed 
 
 Each folder is given to a script by an option; no script takes one from another place. A folder or file that is given
 and not there ends the script with exit code 2 and a line naming it and its option. A missing graphics folder or
-workspace skips the test (exit code 77). Each script prints the folders it reads.
+workspace skips the test (exit code 77) with a line naming the folder, its option and the cache variable the gate gives
+it from. Each script prints the folders it reads.
 
 | CMake cache variable | Option | What it is |
 |---|---|---|
@@ -17,7 +18,13 @@ workspace skips the test (exit code 77). Each script prints the folders it reads
 | `NEL_CORPUS_SMALLBANKS` | `--smallbanks` | The folder holding `ecosystems/<eco>/smallbank/<eco>.smallbank`. For an export of the pipeline this is the reference itself; for an export made by the modelling program it is its `_inputs` folder. |
 
 The defaults are the folders under the home folder the scripts used before (`~/ryzomcore_graphics`,
-`~/ryzomcore_leveldesign/workspace`, `~/pipeline_export`).
+`~/ryzomcore_leveldesign/workspace`, `~/pipeline_export`). The graphics folder defaults to the environment variable
+`NEL_GRAPHICS_DIR` instead when it is set at the first configure (the folder the test programs of the tree read); the
+cache keeps that value. `export_nodes_test.py`, `mtl_census.py` and `mtl_write_corpus.py`, run by hand without
+`--graphics`, read `NEL_GRAPHICS_DIR` themselves.
+
+`rpo_paint_corpus.py` and `pm_encode_corpus.py` also read the snowballs sources (`--snowballs`, which the gates do not
+give: `~/snowballs_source`) when that folder is there, and say whether they read it.
 
 The instance group tools read the file of a particle system where the system stores it, in the graphics folder: no
 script gives them a particle folder.

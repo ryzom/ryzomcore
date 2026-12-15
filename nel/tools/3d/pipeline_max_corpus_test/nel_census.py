@@ -23,6 +23,9 @@ import os
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders  # the skip lines
+
 SKIP_CODE = 77
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 EXAMPLES = 4
@@ -58,23 +61,29 @@ def run_one(exe, path, mode):
 def main():
 	ap = argparse.ArgumentParser()
 	ap.add_argument('--bin', required=True)
-	ap.add_argument('--graphics', default=os.environ.get('NEL_GRAPHICS_DIR', ''))
+	ap.add_argument('--graphics', default=None, help='the graphics folder (without it, the environment variable NEL_GRAPHICS_DIR)')
 	ap.add_argument('-j', '--jobs', type=int, default=6)
 	ap.add_argument('--out', required=True)
 	ap.add_argument('--match', default='')
 	ap.add_argument('--limit', type=int, default=0)
 	ap.add_argument('--mode', default='nel', choices=sorted(MODES), help='nel: --nel-census (lines "N "); layout: --layout-census (lines "L "); appdata: --appdata-structural-test (lines "A "); objects: --nel-object-test (lines "O "); clone: --nel-clone-test (lines "K "); text: --text-census (lines "X ", every string that is not pure ASCII, listed with its file in strings.tsv); convert: --mtl-convert-census (lines "V "); converttest: --mtl-convert-test (lines "C "); directories: --directories-writeback-test (lines "W ")')
 	args = ap.parse_args()
-	if not args.graphics or not os.path.isdir(args.graphics):
-		print('SKIP: no graphics folder (set NEL_GRAPHICS_DIR)')
+	graphics_option = '--graphics'
+	if args.graphics is None:
+		args.graphics = os.environ.get('NEL_GRAPHICS_DIR', '')
+		graphics_option = 'the environment variable NEL_GRAPHICS_DIR, as no --graphics is given'
+	skip = corpus_folders.skip_missing_folders([(args.graphics, graphics_option)])
+	if skip:
+		print(skip)
 		return SKIP_CODE
 	# the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
 	args.graphics, args.bin = os.path.normpath(args.graphics), os.path.normpath(args.bin)
 	exe = os.path.join(args.bin, 'pipeline_max_corpus_test')
 	if os.name == 'nt':
 		exe += '.exe'
-	if not os.path.isfile(exe):
-		print('SKIP: no ' + exe)
+	skip = corpus_folders.skip_missing_programs([exe])
+	if skip:
+		print(skip)
 		return SKIP_CODE
 	files = list_max(args.graphics)
 	if args.match:

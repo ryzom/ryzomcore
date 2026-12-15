@@ -144,29 +144,31 @@ def main():
 
     corpus_bin = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
     export_bin = os.path.join(args.bin, "pipeline_max_export_ig" + EXE)
-    if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
-        print("SKIP: asset checkouts not present: %s (--graphics), %s (--workspace)" % (args.graphics, args.workspace))
+    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics"), (args.workspace, "--workspace")])
+    if skip:
+        print(skip)
         return SKIP_CODE
     try:
         if args.t3:
             args.igref = corpus_folders.require_dir(args.igref, "--igref")
             if args.ref:
-                args.ref = corpus_folders.require_dir(args.ref, "--ref")
+                args.ref = corpus_folders.require_dir(args.ref, "--ref", "")  # the processed tier, which the gate does not run
     except corpus_folders.FolderError as e:
         print(e)
         return 2
     if args.t3:
         print("reference: %s (--igref)%s" % (args.igref, "; processed tier: %s (--ref)" % args.ref if args.ref else "; processed tier not run (no --ref)"))
-    for b in (corpus_bin, export_bin):
-        if not os.path.isfile(b):
-            print("SKIP: binaries not built: no %s" % b)
-            return SKIP_CODE
+    skip = corpus_folders.skip_missing_programs([corpus_bin, export_bin])
+    if skip:
+        print(skip)
+        return SKIP_CODE
 
     corpus = enumerate_corpus(args.graphics, args.workspace)
     if args.only:
         corpus = [c for c in corpus if args.only.replace("/", os.sep) in c[3]]
     if not corpus:
-        print("SKIP: no corpus files found")
+        what = "source file of the ig process" + (" that --only selects" if args.only else "")
+        print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         return SKIP_CODE
 
     refs = find_refs(args.ref) if args.ref else {}

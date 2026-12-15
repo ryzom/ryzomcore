@@ -268,11 +268,9 @@ def bone_accuracy(ours, ref_path):
 def run_tests(bin_dir, files, do_t1, do_t2, do_t3, ref_biped, ref_nonbiped, output_dir, jobs=1):
     corpus_test = os.path.join(bin_dir, "pipeline_max_corpus_test" + EXE)
     export_skel = os.path.join(bin_dir, "pipeline_max_export_skel" + EXE)
-    if (do_t1 or do_t2) and not os.path.isfile(corpus_test):
-        print(f"SKIP: missing binary {corpus_test} (build it first)")
-        sys.exit(SKIP_CODE)
-    if do_t3 and not os.path.isfile(export_skel):
-        print(f"SKIP: missing binary {export_skel} (build it first)")
+    skip = corpus_folders.skip_missing_programs(([corpus_test] if do_t1 or do_t2 else []) + ([export_skel] if do_t3 else []))
+    if skip:
+        print(skip)
         sys.exit(SKIP_CODE)
     if do_t3 and output_dir:
         os.makedirs(output_dir, exist_ok=True)
@@ -498,10 +496,9 @@ def main():
     if not (args.t1 or args.t2 or args.t3):
         args.t1 = True
 
-    if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
-        print(f"SKIP: asset checkouts not present ({args.graphics}, {args.workspace}) — "
-              f"this corpus test only runs where Kaetemi's private ryzomcore_graphics / "
-              f"ryzomcore_leveldesign checkouts are available")
+    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics"), (args.workspace, "--workspace")])
+    if skip:
+        print(skip)
         sys.exit(SKIP_CODE)
     ref_biped = ref_nonbiped = None
     if args.t3:
@@ -516,7 +513,7 @@ def main():
     files = enumerate_corpus(args.graphics, args.workspace)
     print(f"corpus: {len(files)} .max files across {len(set(d for d,_,_ in files))} dirs")
     if not files:
-        print("SKIP: enumerated 0 .max files — check --graphics / --workspace paths")
+        print(corpus_folders.skip_no_files("source file of the skel process", [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         sys.exit(SKIP_CODE)
 
     buckets = run_tests(args.bin, files, args.t1, args.t2, args.t3, ref_biped, ref_nonbiped, args.output, args.jobs)

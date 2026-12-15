@@ -60,8 +60,9 @@ def main():
     args.graphics, args.workspace, args.bin, args.ref = (
         os.path.normpath(p) for p in (args.graphics, args.workspace, args.bin, args.ref))
 
-    if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
-        print("SKIP: asset checkouts not present: %s (--graphics), %s (--workspace)" % (args.graphics, args.workspace))
+    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics"), (args.workspace, "--workspace")])
+    if skip:
+        print(skip)
         sys.exit(SKIP_CODE)
     try:
         args.ref = corpus_folders.require_dir(args.ref, "--ref")
@@ -71,10 +72,10 @@ def main():
     print("reference: %s (--ref)" % args.ref)
     corpus_test =os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
     export_swt = os.path.join(args.bin, "pipeline_max_export_swt" + EXE)
-    for b in (corpus_test, export_swt):
-        if not os.path.isfile(b):
-            print("SKIP: missing binary %s (build first)" % b)
-            sys.exit(SKIP_CODE)
+    skip = corpus_folders.skip_missing_programs([corpus_test, export_swt])
+    if skip:
+        print(skip)
+        sys.exit(SKIP_CODE)
 
     files = []
     cfg = os.path.join(args.workspace, "common", "characters", "directories.py")
@@ -86,6 +87,8 @@ def main():
                 files.append(os.path.join(full, name))
     print("corpus: %d swt-source .max files" % len(files))
     if not files:
+        print(corpus_folders.skip_no_files("source file of SwtSourceDirectories (common/characters)",
+                                           [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         sys.exit(SKIP_CODE)
 
     fails = 0

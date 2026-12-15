@@ -51,9 +51,12 @@ ENDIF()
 
 # The folders the corpus gates read, each given to the scripts as an option (no script takes one from another place;
 # a folder given that is not there fails the test with exit code 2 and a line naming the folder and the option; a
-# missing graphics folder or workspace skips it). The defaults are the folders under the home folder the scripts used
-# before (Python's ~: USERPROFILE on Windows, HOME elsewhere). See README.md beside the scripts for what a reference
-# export made by the modelling program holds and what it lacks by construction.
+# missing graphics folder or workspace skips it, with a line naming the folder, the option and the cache variable). The
+# defaults are the folders under the home folder the scripts used before (Python's ~: USERPROFILE on Windows, HOME
+# elsewhere), but for the graphics folder when the environment variable NEL_GRAPHICS_DIR is set at the first configure:
+# then the graphics folder is the one it names, the folder the test programs of the tree read. The cache keeps the value
+# of the first configure; the command of each gate shows the folders it is given (ctest -N -V). See README.md beside the
+# scripts for what a reference export made by the modelling program holds and what it lacks by construction.
 #   NEL_CORPUS_GRAPHICS    the graphics folder the reference was exported from
 #   NEL_CORPUS_WORKSPACE   the build workspace (the source folders of each process, the particle folders of the
 #                          ps process: PsSourceDirectories)
@@ -65,7 +68,12 @@ IF(WIN32)
 ELSE()
 	SET(NEL_CORPUS_HOME "$ENV{HOME}")
 ENDIF()
-SET(NEL_CORPUS_GRAPHICS "${NEL_CORPUS_HOME}/ryzomcore_graphics" CACHE PATH "Corpus gates: the graphics folder the reference was exported from")
+IF(NOT "$ENV{NEL_GRAPHICS_DIR}" STREQUAL "")
+	FILE(TO_CMAKE_PATH "$ENV{NEL_GRAPHICS_DIR}" NEL_CORPUS_GRAPHICS_DEFAULT)
+ELSE()
+	SET(NEL_CORPUS_GRAPHICS_DEFAULT "${NEL_CORPUS_HOME}/ryzomcore_graphics")
+ENDIF()
+SET(NEL_CORPUS_GRAPHICS "${NEL_CORPUS_GRAPHICS_DEFAULT}" CACHE PATH "Corpus gates: the graphics folder the reference was exported from")
 SET(NEL_CORPUS_WORKSPACE "${NEL_CORPUS_HOME}/ryzomcore_leveldesign/workspace" CACHE PATH "Corpus gates: the build workspace")
 SET(NEL_CORPUS_REFERENCE "${NEL_CORPUS_HOME}/pipeline_export" CACHE PATH "Corpus gates: the reference export")
 SET(NEL_CORPUS_SMALLBANKS "${NEL_CORPUS_HOME}/pipeline_export" CACHE PATH "Corpus gates: the folder holding ecosystems/<eco>/smallbank")

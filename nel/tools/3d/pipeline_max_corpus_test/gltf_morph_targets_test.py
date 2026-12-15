@@ -13,6 +13,7 @@ import json, os, shutil, struct, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import shape_corpus
+import corpus_folders  # the skip lines
 
 SKIP_CODE = 77
 FIXTURE = "stuff/fyros/agents/actors/visages/fy_hof_visage.max"  # 28 morph targets
@@ -33,11 +34,9 @@ def main():
     graphics, bindir = os.path.normpath(graphics), os.path.normpath(bindir)
     gltf_bin = os.path.join(bindir, "pipeline_max_export_gltf" + shape_corpus.EXE)
     max_path = os.path.normpath(os.path.join(graphics, FIXTURE))
-    if not os.path.isfile(max_path):
-        print("SKIP: corpus fixture not present")
-        return SKIP_CODE
-    if not os.path.isfile(gltf_bin):
-        print("SKIP: pipeline_max_export_gltf not built: no %s" % gltf_bin)
+    skip = corpus_folders.skip_missing_file(graphics, "--graphics", FIXTURE) or corpus_folders.skip_missing_programs([gltf_bin])
+    if skip:
+        print(skip)
         return SKIP_CODE
 
     out = os.path.join(tempfile.gettempdir(), "gltf_morph_targets_test.%d" % os.getpid())

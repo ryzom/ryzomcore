@@ -9,8 +9,9 @@ helpers rest on (bitmap path containers, strings, names, key tables, the texture
 
   mtl_census.py --bin <dir of pipeline_max_corpus_test> [--graphics <dir>] [-j N] [--out report.txt]
 
-The graphics folder defaults to the environment variable NEL_GRAPHICS_DIR; without one the run is
-skipped (exit 77). Exit 1 when a file fails to load in the census.
+The graphics folder is --graphics, which the ctest gate gives from the CMake cache variable NEL_CORPUS_GRAPHICS; run
+without it, the environment variable NEL_GRAPHICS_DIR. Without a graphics folder the run is skipped (exit 77). Exit 1
+when a file fails to load in the census.
 """
 
 import argparse
@@ -19,6 +20,9 @@ import concurrent.futures
 import os
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders  # the skip lines
 
 SKIP_CODE = 77
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
@@ -81,21 +85,27 @@ def norm(tag, rest):
 def main():
 	ap = argparse.ArgumentParser()
 	ap.add_argument('--bin', required=True)
-	ap.add_argument('--graphics', default=os.environ.get('NEL_GRAPHICS_DIR', ''))
+	ap.add_argument('--graphics', default=None, help='the graphics folder (without it, the environment variable NEL_GRAPHICS_DIR)')
 	ap.add_argument('-j', '--jobs', type=int, default=8)
 	ap.add_argument('--out', default=None)
 	ap.add_argument('--top', type=int, default=40)
 	args = ap.parse_args()
-	if not args.graphics or not os.path.isdir(args.graphics):
-		print('SKIP: no graphics folder (set NEL_GRAPHICS_DIR)')
+	graphics_option = '--graphics'
+	if args.graphics is None:
+		args.graphics = os.environ.get('NEL_GRAPHICS_DIR', '')
+		graphics_option = 'the environment variable NEL_GRAPHICS_DIR, as no --graphics is given'
+	skip = corpus_folders.skip_missing_folders([(args.graphics, graphics_option)])
+	if skip:
+		print(skip)
 		return SKIP_CODE
 	# the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
 	args.graphics, args.bin = os.path.normpath(args.graphics), os.path.normpath(args.bin)
 	exe = os.path.join(args.bin, 'pipeline_max_corpus_test')
 	if os.name == 'nt':
 		exe += '.exe'
-	if not os.path.isfile(exe):
-		print('SKIP: no ' + exe)
+	skip = corpus_folders.skip_missing_programs([exe])
+	if skip:
+		print(skip)
 		return SKIP_CODE
 	files = list_max(args.graphics)
 	print('%d .max files' % len(files), flush=True)

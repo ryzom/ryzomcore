@@ -521,11 +521,9 @@ def run_tests(args, files):
     corpus_test = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
     export_anim = os.path.join(args.bin, "pipeline_max_export_anim" + EXE)
     anim_builder = os.path.join(args.bin, "anim_builder" + EXE)
-    if (args.t1 or args.t2) and not os.path.isfile(corpus_test):
-        print(f"SKIP: missing binary {corpus_test} (build it first)")
-        sys.exit(SKIP_CODE)
-    if args.t3 and not os.path.isfile(export_anim):
-        print(f"SKIP: missing binary {export_anim} (build it first)")
+    skip = corpus_folders.skip_missing_programs(([corpus_test] if args.t1 or args.t2 else []) + ([export_anim] if args.t3 else []))
+    if skip:
+        print(skip)
         sys.exit(SKIP_CODE)
 
     out_dir = args.output or os.path.join(tempfile.gettempdir(), "pipeline_max_anim_corpus.%d" % os.getpid())
@@ -692,8 +690,9 @@ def main():
         args.t1 = args.t2 = args.t3 = True
     if not (args.t1 or args.t2 or args.t3):
         args.t1 = True
-    if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
-        print(f"SKIP: asset checkouts not present ({args.graphics}, {args.workspace})")
+    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics"), (args.workspace, "--workspace")])
+    if skip:
+        print(skip)
         sys.exit(SKIP_CODE)
     # every reference folder given is read; one that is not there is an error, not a folder passed over
     try:
@@ -709,7 +708,7 @@ def main():
     files = enumerate_corpus(args.graphics, args.workspace)
     print(f"corpus: {len(files)} anim-source .max files across {len(set(d for _, d, _, _ in files))} dirs")
     if not files:
-        print("SKIP: enumerated 0 .max files — check --graphics / --workspace paths")
+        print(corpus_folders.skip_no_files("source file of the anim process", [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         sys.exit(SKIP_CODE)
 
     if args.nonbiped_only:

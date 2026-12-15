@@ -117,14 +117,15 @@ def main():
     clod_bin = os.path.join(args.bin, "pipeline_max_export_clod" + EXE)
     cmb_bin = os.path.join(args.bin, "pipeline_max_export_cmb" + EXE)
     skel_bin = os.path.join(args.bin, "pipeline_max_export_skel" + EXE)
-    if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
-        print("SKIP: asset checkouts not present: %s (--graphics), %s (--workspace)" % (args.graphics, args.workspace))
+    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics"), (args.workspace, "--workspace")])
+    if skip:
+        print(skip)
         return SKIP_CODE
-    for b in (shape_bin, gltf_bin, import_bin, ig_bin, anim_bin, zone_bin, swt_bin, pacs_bin, veget_bin, clod_bin, cmb_bin,
-              skel_bin):
-        if not os.path.isfile(b):
-            print("SKIP: %s not built: no %s" % (os.path.basename(b), b))
-            return SKIP_CODE
+    skip = corpus_folders.skip_missing_programs([shape_bin, gltf_bin, import_bin, ig_bin, anim_bin, zone_bin, swt_bin, pacs_bin,
+                                                 veget_bin, clod_bin, cmb_bin, skel_bin])
+    if skip:
+        print(skip)
+        return SKIP_CODE
 
     corpus = shape_corpus.enumerate_corpus(args.graphics, args.workspace)
     # The ig-process sources (mostly disjoint from the shape corpus): igs ride the same
@@ -238,7 +239,8 @@ def main():
     if args.project:
         corpus = [c for c in corpus if args.project in c[0]]
     if not corpus:
-        print("SKIP: no corpus files found")
+        what = "source file of the export processes" + (" that --only and --project select" if args.only or args.project else "")
+        print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         return SKIP_CODE
 
     os.makedirs(args.out, exist_ok=True)

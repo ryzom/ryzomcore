@@ -94,6 +94,98 @@ class CorpusFoldersTest(unittest.TestCase):
             self.assertIn(missing, out, script)
             self.assertIn(option, out, script)
 
+    def run_script(self, script, args, env=None):
+        r = subprocess.run([sys.executable, "-I", os.path.join(HERE, script)] + args, capture_output=True, text=True, env=env)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_a_folder_names_its_option_and_the_cache_variable_the_gates_give_it_from(self):
+        self.assertEqual(corpus_folders.given_by("--graphics"),
+                         "--graphics; the ctest gates give it from the CMake cache variable NEL_CORPUS_GRAPHICS")
+        self.assertIn("NEL_CORPUS_WORKSPACE", corpus_folders.given_by("--workspace"))
+        self.assertIn("NEL_CORPUS_REFERENCE", corpus_folders.given_by("--igref"))
+        self.assertIn("NEL_CORPUS_SMALLBANKS", corpus_folders.given_by("--smallbanks"))
+        # an option the gates do not give, or one a script says they do not give, is named alone
+        self.assertEqual(corpus_folders.given_by("--ps-path"), "--ps-path")
+        self.assertEqual(corpus_folders.given_by("--ref", ""), "--ref")
+        missing = os.path.join(self.root, "nope")
+        self.assertIsNone(corpus_folders.skip_missing_folders([(self.graphics, "--graphics")]))
+        line = corpus_folders.skip_missing_folders([(self.graphics, "--graphics"), (missing, "--workspace")])
+        self.assertTrue(line.startswith("SKIP: "), line)
+        self.assertIn(missing, line)
+        self.assertIn("NEL_CORPUS_WORKSPACE", line)
+        self.assertNotIn(self.graphics, line)
+        line = corpus_folders.skip_missing_file(self.graphics, "--graphics", "stuff/a.max")
+        self.assertIn(os.path.join(self.graphics, "stuff", "a.max"), line)
+        self.assertIn("NEL_CORPUS_GRAPHICS", line)
+        line = corpus_folders.skip_missing_programs([os.path.join(missing, "tool.exe")])
+        self.assertIn(os.path.join(missing, "tool.exe"), line)
+        self.assertIn("--bin", line)
+
+    def test_every_gate_script_skips_a_graphics_folder_that_is_not_there_naming_its_option_and_cache_variable(self):
+        missing = os.path.join(self.root, "no_graphics")
+        w, scratch = self.workspace, os.path.join(self.root, "scratch")
+        runs = [
+            ("shape_corpus.py", ["--t3", "--workspace", w]),
+            ("gltf_corpus.py", ["--workspace", w]),
+            ("ig_corpus.py", ["--t3", "--workspace", w]),
+            ("lightmap_corpus.py", ["--workspace", w]),
+            ("ligo_ig_corpus.py", ["--t3", "--workspace", w]),
+            ("zone_corpus.py", ["--t3"]),
+            ("veget_corpus.py", ["--t3"]),
+            ("pacs_prim_corpus.py", ["--t3"]),
+            ("cmb_corpus.py", ["--t3"]),
+            ("clod_corpus.py", ["--t3"]),
+            ("skel_corpus.py", ["--t3", "--workspace", w]),
+            ("swt_corpus.py", ["--workspace", w]),
+            ("anim_corpus.py", ["--t3", "--workspace", w, "--ref-direct", w, "--ref-optimized"]),
+            ("rpo_paint_corpus.py", []),
+            ("pm_encode_corpus.py", []),
+            ("materials_sidecar_test.py", []),
+            ("gltf_skins_test.py", []),
+            ("gltf_anim_channels_test.py", []),
+            ("gltf_morph_targets_test.py", []),
+            ("export_nodes_test.py", ["--scratch", scratch]),
+            ("mtl_census.py", []),
+            ("mtl_write_corpus.py", ["--scratch", scratch]),
+        ]
+        for script, args in runs:
+            code, out = self.run_script(script, args + ["--graphics", missing, "--bin", os.path.join(self.root, "no_bin")])
+            self.assertEqual(code, 77, "%s: exit %d, %s" % (script, code, out[-400:]))
+            skip = [l for l in out.splitlines() if l.startswith("SKIP")]
+            self.assertTrue(skip, "%s: no skip line: %s" % (script, out[-400:]))
+            self.assertIn(missing, skip[0], script)
+            self.assertIn("--graphics", skip[0], script)
+            self.assertIn("NEL_CORPUS_GRAPHICS", skip[0], script)
+            self.assertNotIn("set NEL_GRAPHICS_DIR", out, script)
+
+    def test_a_gate_script_skips_a_workspace_that_is_not_there_naming_its_option_and_cache_variable(self):
+        missing = os.path.join(self.root, "no_workspace")
+        for script in ("shape_corpus.py", "gltf_corpus.py", "ig_corpus.py", "lightmap_corpus.py", "skel_corpus.py",
+                       "swt_corpus.py", "anim_corpus.py"):
+            code, out = self.run_script(script, ["--graphics", self.graphics, "--workspace", missing, "--bin", missing])
+            self.assertEqual(code, 77, "%s: exit %d, %s" % (script, code, out[-400:]))
+            self.assertIn(missing, out, script)
+            self.assertIn("NEL_CORPUS_WORKSPACE", out, script)
+            self.assertNotIn(self.graphics + " (", out, script)  # the graphics folder is there: not named as missing
+
+    def test_the_scripts_run_without_graphics_option_read_the_environment_and_say_so(self):
+        bin_missing = os.path.join(self.root, "no_bin")
+        scratch = os.path.join(self.root, "scratch")
+        for script, args in (("export_nodes_test.py", ["--scratch", scratch]), ("mtl_census.py", []),
+                             ("mtl_write_corpus.py", ["--scratch", scratch])):
+            env = dict(os.environ)
+            env["NEL_GRAPHICS_DIR"] = os.path.join(self.root, "no_graphics")
+            code, out = self.run_script(script, args + ["--bin", bin_missing], env)
+            self.assertEqual(code, 77, out[-400:])
+            self.assertIn(env["NEL_GRAPHICS_DIR"], out, script)
+            self.assertIn("NEL_GRAPHICS_DIR", out, script)
+            # the folder the environment names is read: the script goes on to its programs, which are not built
+            env["NEL_GRAPHICS_DIR"] = self.graphics
+            code, out = self.run_script(script, args + ["--bin", bin_missing], env)
+            self.assertEqual(code, 77, out[-400:])
+            self.assertNotIn("no such folder", out, script)
+            self.assertIn(bin_missing, out, script)
+
     def test_zone_script_refuses_a_smallbank_that_is_not_there(self):
         ref = os.path.join(self.root, "export")
         os.makedirs(ref)

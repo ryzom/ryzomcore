@@ -327,8 +327,9 @@ def main():
     if not (args.t1 or args.t2 or args.t3):
         args.t1 = args.t2 = True
 
-    if not os.path.isdir(args.graphics):
-        print("SKIP: asset checkout not present: %s (--graphics)" % args.graphics)
+    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics")])
+    if skip:
+        print(skip)
         return SKIP_CODE
     if args.t3:
         try:
@@ -343,16 +344,17 @@ def main():
         tools.append(os.path.join(args.bin, "pipeline_max_corpus_test" + EXE))
     if args.t3:
         tools.append(os.path.join(args.bin, "pipeline_max_export_zone" + EXE))
-    for b in tools:
-        if not os.path.isfile(b):
-            print("SKIP: binaries not built: no %s" % b)
-            return SKIP_CODE
+    skip = corpus_folders.skip_missing_programs(tools)
+    if skip:
+        print(skip)
+        return SKIP_CODE
 
     corpus = enumerate_corpus(args.graphics)
     if args.filter:
         corpus = [(e, p) for e, p in corpus if args.filter.replace("/", os.sep) in p]
     if not corpus:
-        print("SKIP: no corpus files found")
+        what = "ligo brick (landscape/ligo/<ecosystem>/max)" + (" that --filter selects" if args.filter else "")
+        print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics")]))
         return SKIP_CODE
     print("%d corpus files" % len(corpus))
 

@@ -16,8 +16,9 @@ Tiers, each over every .max file of the folder:
   mtl_write_corpus.py --bin <dir> --scratch <dir> [--graphics <dir>] [-j N] [--tiers a,b,...]
                       [--min-edit kind=N ...]
 
-The graphics folder defaults to the environment variable NEL_GRAPHICS_DIR; without one the run is
-skipped (exit 77). Scratch copies are written under --scratch (one per running file, deleted
+The graphics folder is --graphics, which the ctest gate gives from the CMake cache variable NEL_CORPUS_GRAPHICS; run
+without it, the environment variable NEL_GRAPHICS_DIR. Without a graphics folder the run is skipped (exit 77). Scratch
+copies are written under --scratch (one per running file, deleted
 after each run). Exit 1 on any failure or when an edit kind is exercised on fewer files than its
 --min-edit floor.
 """
@@ -30,6 +31,9 @@ import re
 import shutil
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders  # the skip lines
 
 SKIP_CODE = 77
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
@@ -73,22 +77,28 @@ def main():
 	ap = argparse.ArgumentParser()
 	ap.add_argument('--bin', required=True)
 	ap.add_argument('--scratch', required=True)
-	ap.add_argument('--graphics', default=os.environ.get('NEL_GRAPHICS_DIR', ''))
+	ap.add_argument('--graphics', default=None, help='the graphics folder (without it, the environment variable NEL_GRAPHICS_DIR)')
 	ap.add_argument('-j', '--jobs', type=int, default=8)
 	ap.add_argument('--tiers', default=','.join(TIERS))
 	ap.add_argument('--match', default=None)
 	ap.add_argument('--min-edit', action='append', default=[], help='kind=N: the kind must pass on at least N files')
 	args = ap.parse_args()
-	if not args.graphics or not os.path.isdir(args.graphics):
-		print('SKIP: no graphics folder (set NEL_GRAPHICS_DIR)')
+	graphics_option = '--graphics'
+	if args.graphics is None:
+		args.graphics = os.environ.get('NEL_GRAPHICS_DIR', '')
+		graphics_option = 'the environment variable NEL_GRAPHICS_DIR, as no --graphics is given'
+	skip = corpus_folders.skip_missing_folders([(args.graphics, graphics_option)])
+	if skip:
+		print(skip)
 		return SKIP_CODE
 	# the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
 	args.graphics, args.bin, args.scratch = (os.path.normpath(p) for p in (args.graphics, args.bin, args.scratch))
 	exe = os.path.join(args.bin, 'pipeline_max_corpus_test')
 	if os.name == 'nt':
 		exe += '.exe'
-	if not os.path.isfile(exe):
-		print('SKIP: no ' + exe)
+	skip = corpus_folders.skip_missing_programs([exe])
+	if skip:
+		print(skip)
 		return SKIP_CODE
 	tiers = [t for t in args.tiers.split(',') if t]
 	for t in tiers:
