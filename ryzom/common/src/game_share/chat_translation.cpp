@@ -45,38 +45,38 @@ uint64 chatTextHash(const ucstring &text)
 	return chatTextHash(text.toUtf8());
 }
 
-// a language code as it is compared: no surrounding whitespace, lower case
-namespace {
-std::string normaliseChatTranslationCode(const std::string &code)
+// a language code as it is compared: surrounding whitespace dropped, lower case. Interior
+// characters are kept, so "d e" stays an invalid code instead of becoming "de".
+std::string normaliseChatTranslationLanguageCode(const std::string &code)
 {
+	std::string::size_type begin = 0;
+	while (begin < code.size() && (code[begin] == ' ' || code[begin] == '\t' || code[begin] == '\r' || code[begin] == '\n'))
+		++begin;
+	std::string::size_type end = code.size();
+	while (end > begin && (code[end - 1] == ' ' || code[end - 1] == '\t' || code[end - 1] == '\r' || code[end - 1] == '\n'))
+		--end;
 	std::string clean;
-	for (std::string::size_type i = 0; i < code.size(); ++i)
-	{
-		const unsigned char c = (unsigned char)code[i];
-		if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
-			continue;
-		clean += (char)std::tolower(c);
-	}
+	for (std::string::size_type i = begin; i < end; ++i)
+		clean += (char)std::tolower((unsigned char)code[i]);
 	return clean;
-}
 }
 
 bool isSupportedChatTranslationLanguage(const std::string &code)
 {
-	const std::string clean = normaliseChatTranslationCode(code);
+	const std::string clean = normaliseChatTranslationLanguageCode(code);
 	return clean == "de" || clean == "en" || clean == "fr" || clean == "es" || clean == "ru" || clean == "ja";
 }
 
 bool chatTranslationSkipsSource(const std::string &source, const std::string &target, const std::vector<std::string> &optOut)
 {
-	const std::string code = normaliseChatTranslationCode(source);
+	const std::string code = normaliseChatTranslationLanguageCode(source);
 	if (code.empty())
 		return false;
-	if (code == normaliseChatTranslationCode(target))
+	if (code == normaliseChatTranslationLanguageCode(target))
 		return true;
 	for (std::vector<std::string>::const_iterator it = optOut.begin(); it != optOut.end(); ++it)
 	{
-		if (normaliseChatTranslationCode(*it) == code)
+		if (normaliseChatTranslationLanguageCode(*it) == code)
 			return true;
 	}
 	return false;

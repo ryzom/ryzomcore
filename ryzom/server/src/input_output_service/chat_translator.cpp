@@ -89,7 +89,7 @@ bool isSupportedTargetLang(const std::string &targetLang)
 
 std::string normaliseTargetLang(const std::string &targetLang)
 {
-	return toLowerAscii(trimText(targetLang));
+	return normaliseChatTranslationLanguageCode(targetLang);
 }
 
 bool hasLetter(const std::string &text)
@@ -514,6 +514,10 @@ void workerLoop()
 		bool haveJob = false;
 		{
 			CAutoMutex<CMutex> lock(_Mutex);
+			// a stop request ends the loop before the next job: release() waits for this thread,
+			// and draining a full queue there could block the server shutdown for many seconds
+			if (_StopWorker)
+				return;
 			if (!_Queue.empty())
 			{
 				entry = _Queue.front();
@@ -523,8 +527,6 @@ void workerLoop()
 		}
 		if (!haveJob)
 		{
-			if (_StopWorker)
-				return;
 			nlSleep(10);
 			continue;
 		}
@@ -1026,16 +1028,10 @@ bool validateChatTranslationSettings(const CChatTranslationSettingsMsg &msg, con
 	error.clear();
 	out.Enabled = msg.Enabled;
 
-	// local copies of the anonymous helpers above: the unqualified names would be ambiguous with NLMISC's
-	const std::string targetIn = trimText(msg.TargetLanguage);
-	std::string target = targetIn;
-	for (std::string::iterator it = target.begin(); it != target.end(); ++it)
-		*it = (char)std::tolower((unsigned char)*it);
+	std::string target = normaliseChatTranslationLanguageCode(msg.TargetLanguage);
 	if (target.empty())
 	{
-		target = trimText(currentTarget);
-		for (std::string::iterator it = target.begin(); it != target.end(); ++it)
-			*it = (char)std::tolower((unsigned char)*it);
+		target = normaliseChatTranslationLanguageCode(currentTarget);
 		out.TargetLanguage = isSupportedChatTranslationLanguage(target) ? target : "en";
 	}
 	else
@@ -1058,9 +1054,7 @@ bool validateChatTranslationSettings(const CChatTranslationSettingsMsg &msg, con
 	out.OptOut.clear();
 	for (std::vector<std::string>::size_type i = 0; i < msg.OptOut.size(); ++i)
 	{
-		std::string code = trimText(msg.OptOut[i]);
-		for (std::string::iterator it = code.begin(); it != code.end(); ++it)
-			*it = (char)std::tolower((unsigned char)*it);
+		std::string code = normaliseChatTranslationLanguageCode(msg.OptOut[i]);
 		if (code.size() > 3)
 		{
 			error = "opt-out language code too long";

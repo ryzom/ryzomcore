@@ -59,11 +59,12 @@ const uint32 s_MaxResponseBytes = 65536;
 const sint32 s_MaxTokens = 256;
 
 // The response shape the sampler is pinned to (GBNF, the llama.cpp `grammar` field of the request).
-// The text class already refuses quotes, backslashes, the guarded markup and a bare @; the server-side
-// parser and output guard stay anyway, because an endpoint may ignore or strip the field.
+// The text class already refuses quotes, backslashes and braces. A bare @ stays allowed, exactly as
+// the output guard allows it, so names and addresses keep their @. The server-side parser and output
+// guard stay anyway, because an endpoint may ignore or strip the field.
 const char *const s_ResponseGrammar = "root ::= \"{\\\"source\\\":\\\"\" code \"\\\",\\\"translation\\\":\\\"\" text \"\\\"}\"\n"
                                       "code ::= \"DE\"|\"EN\"|\"FR\"|\"ES\"|\"RU\"|\"JA\"\n"
-                                      "text ::= [^\"\\x5c{}@\\r\\n]+\n";
+                                      "text ::= [^\"\\x5c{}\\r\\n]+\n";
 
 std::string trim(const std::string &text)
 {
@@ -457,9 +458,12 @@ bool COpenAICompatProvider::init(std::string &error)
 
 void COpenAICompatProvider::refreshKeepList()
 {
-	// called before every translate on the worker thread: a cheap stat, and the list is the only
-	// provider state that an operator can change without touching a cvar. A failed or vanished file
-	// keeps the last good list, so an editor mistake never empties the never-translate set mid-run.
+	// called before every translate on the worker thread (and by translateDirect on the main
+	// thread): a cheap stat, and the list is the only provider state that an operator can change
+	// without touching a cvar. A failed or vanished file keeps the last good list, so an editor
+	// mistake never empties the never-translate set mid-run. The mutex keeps that reload from
+	// racing with a prompt build on the other thread.
+	CAutoMutex<CMutex> lock(_KeepListMutex);
 	if (_KeepFilePath.empty())
 		return;
 	uint32 mtime = NLMISC::CFile::getFileModificationDate(_KeepFilePath);
@@ -498,14 +502,19 @@ std::string COpenAICompatProvider::buildSystemPrompt(const std::string &targetLa
 	// wording produces no echoed line in either target language, while the longer wording it
 	// replaces echoed 3 of 20 (en) and 2 of 20 (de). The "do not copy" rule is what removes the
 	// echoes; a retry with the same prompt does not (measured 3/3 echoes at temperature 0 and 0.3).
+	std::string keepList;
+	{
+		CAutoMutex<CMutex> lock(_KeepListMutex);
+		keepList = _KeepList;
+	}
 	std::string prompt;
 	prompt += "Translate Ryzom game chat to " + targetName + ", short and chat-like.\n";
-	prompt += "Do not copy the message. Never translate player names, guild names, place names or: " + _KeepList + ".\n";
+	prompt += "Do not copy the message. Never translate player names, guild names, place names or: " + keepList + ".\n";
 	// A small model reads <code> as the language it answers in once a masked tag sits in the line
 	// ("Hello, how are __TAG_0__ you" came back as source DE), and the translator then drops the
 	// result as source-equals-target. Spell the difference out.
 	prompt += "Answer only {\"source\":\"<code>\",\"translation\":\"<text>\"}; <code> is the message language (DE EN FR ES RU JA), not the target.\n";
-	prompt += "Copy __TAG_n__ unchanged. No quote, backslash, brace or @ in <text>.";
+	prompt += "Copy __TAG_n__ unchanged. No quote, backslash or brace in <text>.";
 	return prompt;
 }
 

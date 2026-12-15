@@ -552,27 +552,10 @@ void CChatClient::unsubscribeAllChatGroup()
 //	Chat translation settings
 //-----------------------------------------------
 
-namespace /* anonymous */ {
-
-std::string normaliseCode(const std::string &code)
-{
-	std::string result;
-	for (std::string::size_type i = 0; i < code.size(); ++i)
-	{
-		const unsigned char c = (unsigned char)code[i];
-		if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
-			continue;
-		result += (char)std::tolower(c);
-	}
-	return result;
-}
-
-} // anonymous namespace
-
 void CChatClient::initChatTranslationSettings(const std::string &loginLanguage)
 {
 	_TranslationEnabled = false;
-	std::string code = normaliseCode(loginLanguage);
+	std::string code = normaliseChatTranslationLanguageCode(loginLanguage);
 	if (!isSupportedChatTranslationLanguage(code) && code.size() > 2)
 		code = code.substr(0, 2); // a locale form like fr_FR still seeds its language
 	_TranslationTargetLanguage = isSupportedChatTranslationLanguage(code) ? code : "en";

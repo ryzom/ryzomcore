@@ -226,17 +226,9 @@ NLMISC_COMMAND(who, "Display all players currently in region","[<options (GM, ch
 	return true;
 }
 
-// lower-case copy of a language code token, as typed after /translation
-static std::string translationCodeToken(const std::string &token)
-{
-	std::string code = token;
-	for (std::string::iterator it = code.begin(); it != code.end(); ++it)
-		*it = (char)std::tolower((unsigned char)*it);
-	return code;
-}
-
-// true when the (lower-case) code is a supported chat-translation language. This is the same
-// game_share whitelist the server validates against, so client and server cannot disagree.
+// true when the code is a supported chat-translation language. This is the same game_share
+// whitelist the server validates against, so client and server cannot disagree. Codes are read
+// through normaliseChatTranslationLanguageCode, the same rule the server uses.
 static bool isKnownLanguageCode(const std::string &code)
 {
 	return isSupportedChatTranslationLanguage(code);
@@ -260,7 +252,7 @@ NLMISC_COMMAND(translation, "Chat translation on/off, target language and opt-ou
 	}
 	else if (args.size() == 2 && args[0] == "lang")
 	{
-		const std::string code = translationCodeToken(args[1]);
+		const std::string code = normaliseChatTranslationLanguageCode(args[1]);
 		if (!isKnownLanguageCode(code))
 			return false;
 		settings.TargetLanguage = code;
@@ -275,7 +267,7 @@ NLMISC_COMMAND(translation, "Chat translation on/off, target language and opt-ou
 			for (;;)
 			{
 				const std::string::size_type comma = args[i].find(',', pos);
-				const std::string token = translationCodeToken(args[i].substr(pos, comma == std::string::npos ? std::string::npos : comma - pos));
+				const std::string token = normaliseChatTranslationLanguageCode(args[i].substr(pos, comma == std::string::npos ? std::string::npos : comma - pos));
 				if (token == "none")
 				{
 					optOut.clear();

@@ -17,6 +17,7 @@
 #ifndef RY_CHAT_TRANSLATION_PROVIDER_H
 #define RY_CHAT_TRANSLATION_PROVIDER_H
 
+#include "nel/misc/mutex.h"
 #include "nel/misc/types_nl.h"
 #include "nel/web/http_client_curl.h"
 
@@ -193,6 +194,9 @@ private:
 	bool _Initialised;
 	std::string _BaseUrl;
 	std::string _Model;
+	// The keep list is the one provider state that changes at runtime (refreshKeepList), and the
+	// provider is called from the worker while translateDirect reads it on the main thread.
+	mutable NLMISC::CMutex _KeepListMutex;
 	std::string _KeepList; // ", "-joined never-translate list for the system prompt
 	std::string _KeepFilePath; // empty: no file configured, _KeepList stays the built-in words
 	uint32 _KeepFileMtime; // 0 when the path is empty or unknown

@@ -34,6 +34,11 @@
 uint64 chatTextHash(const std::string &utf8);
 uint64 chatTextHash(const ucstring &text);
 
+/// Language code as the translation compares it: surrounding whitespace dropped, lower case.
+/// Interior characters are kept, so "d e" stays an invalid code instead of becoming "de". Every
+/// place that reads a code (client, cvar, model answer, login language) uses this one rule.
+std::string normaliseChatTranslationLanguageCode(const std::string &code);
+
 /// The one supported-language whitelist for chat translation (de en fr es ru ja), shared by client
 /// and server so the two cannot disagree about what a valid target/opt-out code is. Case-insensitive;
 /// surrounding whitespace is ignored.

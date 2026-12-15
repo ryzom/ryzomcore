@@ -240,8 +240,9 @@ public:
 	static void update(); // drains finished results into the callback
 
 	static bool enqueue(const CTranslationJob &job); // false = throttled (counter only, no result)
-	/// Calls the provider directly (no queue, cache or breaker), serialised against the worker.
-	/// For the translateTest admin command only.
+	/// Calls the provider directly (no queue, cache or breaker) on the caller's thread and blocks up
+	/// to the provider timeout. A provider turns one request into one answer and keeps no shared
+	/// state, so this may run next to the worker call. For the translateTest admin command only.
 	static TRANSLATION::CResult translateDirect(const TRANSLATION::CRequest &request);
 	static void setResultCallback(TResultCallback callback);
 	static void setProviderForTest(TRANSLATION::IProvider *provider); // not owned by the translator; call before init()
