@@ -2486,6 +2486,7 @@ int main(int argc, char **argv)
 	bool doDirectoriesTest = false;
 	bool doObjectDump = false;
 	bool doTextCensus = false;
+	bool doTimeCensus = false;
 	bool doAppDataStructural = false;
 	bool doNelObjectTest = false;
 	bool doNelWriteSamples = false;
@@ -2528,6 +2529,7 @@ int main(int argc, char **argv)
 		else if (a == "--directories-writeback-test") doDirectoriesTest = true;
 		else if (a == "--object-dump") doObjectDump = true;
 		else if (a == "--text-census") doTextCensus = true;
+		else if (a == "--time-census") doTimeCensus = true;
 		else if (a == "--appdata-structural-test") doAppDataStructural = true;
 		else if (a == "--nel-object-test") doNelObjectTest = true;
 		else if (a == "--nel-write-samples") doNelWriteSamples = true;
@@ -2602,6 +2604,8 @@ int main(int argc, char **argv)
 	BIPED::CBiped::registerClasses(&reg);
 	NELPATCH::CNelPatch::registerClasses(&reg);
 
+	if (doTimeCensus)
+		return timeCensus(maxFile);
 	if (doMtlCensus)
 		return mtlCensus(maxFile, in, &reg, verbose);
 	if (doNelCensus)

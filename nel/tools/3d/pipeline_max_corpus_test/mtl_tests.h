@@ -88,6 +88,8 @@ int objectDump(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIP
 /// strings stored as UTF-16, the strings stored as 8-bit characters with the text the library reads
 /// them as, and the chunks the library does not read as text that look like text. text_census.cpp
 int textCensus(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPELINE::MAX::CSceneClassRegistry *reg, bool verbose);
+// time_census.cpp: the time a file was saved at, and every controller with keys its nodes reach, by what of the node it drives
+int timeCensus(const std::string &maxFile);
 
 /// --appdata-structural-test: script application data written to nodes that had none, added to and
 /// changed on nodes that had some, read back from the written Scene stream with every other object
