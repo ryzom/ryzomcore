@@ -794,8 +794,10 @@ get_vertex_pos_cf(Value** arg_list, int count)
 	// Get a Object pointer
 	ObjectState os = node->EvalWorldState(time);
 
-	// ok ?
+	// ok ? (a node whose object is no NeL patch, or a vertex the patch does not have, is the script's run-time error, which
+	// names the argument; a function of the script never gives no value)
 	Value *vRet=NULL;
+	bool patch = false;
 
 	if (os.obj)
 	{
@@ -803,6 +805,7 @@ get_vertex_pos_cf(Value** arg_list, int count)
 		RPO *tri = (RPO *)os.obj->ConvertToType(time, RYKOLPATCHOBJ_CLASS_ID);
 		if (tri)
 		{
+			patch = true;
 			int nVertex=arg_list[1]->to_int()-1;
 			if ((nVertex>=0)&&(nVertex<tri->patch.numVerts))
 			{
@@ -813,6 +816,10 @@ get_vertex_pos_cf(Value** arg_list, int count)
 		}
 	}
 
+	if (!patch)
+		throw RuntimeError(_M("GetRykolVertexPos: the object of the node is no NeL patch: "), arg_list[0]);
+	if (!vRet)
+		throw RuntimeError(_M("GetRykolVertexPos: the vertices of the patch are numbered from 1 to GetRykolVertexCount; it has no vertex "), arg_list[1]);
 	return vRet;
 }
 
@@ -837,16 +844,19 @@ get_vector_pos_cf(Value** arg_list, int count)
 	// Get a Object pointer
 	ObjectState os=node->EvalWorldState(ip->GetTime()); 
 
-	// ok ?
+	// ok ? (as GetRykolVertexPos: a node whose object is no NeL patch, or a vector the patch does not have, is the script's
+	// run-time error)
 	Value *vRet=NULL;
+	bool patch = false;
 
 	if (os.obj)
 	{
 		// Get class id
-		RPO *tri = (RPO *) os.obj->ConvertToType(ip->GetTime(), 
+		RPO *tri = (RPO *) os.obj->ConvertToType(ip->GetTime(),
 			RYKOLPATCHOBJ_CLASS_ID);
 		if (tri)
 		{
+			patch = true;
 			int nVertex=arg_list[1]->to_int()-1;
 			if ((nVertex>=0)&&(nVertex<tri->patch.numVecs))
 			{
@@ -857,6 +867,10 @@ get_vector_pos_cf(Value** arg_list, int count)
 		}
 	}
 
+	if (!patch)
+		throw RuntimeError(_M("GetRykolVectorPos: the object of the node is no NeL patch: "), arg_list[0]);
+	if (!vRet)
+		throw RuntimeError(_M("GetRykolVectorPos: the vectors of the patch are numbered from 1 to GetRykolVectorCount; it has no vector "), arg_list[1]);
 	return vRet;
 }
 
