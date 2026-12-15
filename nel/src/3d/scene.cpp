@@ -1571,6 +1571,13 @@ CInstanceGroup *CScene::findCameraClusterSystemFromRay(CInstanceGroup *startClus
 	possibleClusterSystem.clear();
 	for(i=0;i<vClusterVisited.size();i++)
 	{
+		// The camera of a user inside a cluster system stays in its clusters: the root cluster (the world
+		// outside, which contains every point) does not take it. A cluster open to the outside (FatherVisible,
+		// as the open-air streets of a city) lets the user see out, but the space beyond its walls and its
+		// ceiling has no cluster and was not made to be seen from (the top of a city built in a trench), and
+		// a far camera went up there. The camera is then brought back into the clusters below.
+		if(!bInWorld && vClusterVisited[i] == RootCluster)
+			continue;
 		// select only cluster where the EndPos lies in. Important else in landscape, we'll always say
 		// that we are in a Son Cluster.
 		if(vClusterVisited[i]->isIn(endPos))
@@ -1597,6 +1604,9 @@ CInstanceGroup *CScene::findCameraClusterSystemFromRay(CInstanceGroup *startClus
 
 		for(i=0;i<vClusterVisited.size();i++)
 		{
+			// not the world outside for a camera that stays in the cluster system (see above)
+			if(!bInWorld && vClusterVisited[i] == RootCluster)
+				continue;
 			// if the ray is at least partially in this cluster
 			CVector		a= startPos;
 			CVector		b= endPos;
