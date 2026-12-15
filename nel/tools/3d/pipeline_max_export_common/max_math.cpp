@@ -99,6 +99,21 @@ Matrix3M inverseM3(const Matrix3M &a)
 	return r;
 }
 
+Matrix3M inverseM3(const Matrix3M &a, bool withoutScale)
+{
+	if (!withoutScale)
+		return inverseM3(a);
+	// The inverse of a matrix marked as without scale: the 3x3 transposed, the translation -T * transposed, every
+	// operation in single precision
+	Matrix3M r;
+	for (int i = 0; i < 3; ++i)
+		for (int j = 0; j < 3; ++j)
+			r.m[i][j] = a.m[j][i];
+	for (int j = 0; j < 3; ++j)
+		r.m[3][j] = -(a.m[3][0] * r.m[0][j] + a.m[3][1] * r.m[1][j] + a.m[3][2] * r.m[2][j]);
+	return r;
+}
+
 Matrix3M rotateAxisM3(const Matrix3M &m, int axis, double angle)
 {
 	Matrix3M r = Matrix3M::identity();

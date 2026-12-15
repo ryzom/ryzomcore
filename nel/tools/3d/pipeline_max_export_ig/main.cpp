@@ -964,7 +964,7 @@ static bool nodeWorldMesh(INode &node, SNodeTMCache &tmCache, SMeshData &out)
 	ScaleValueM oscale;
 	readObjectOffset(n, opos, orot, oscale);
 	Matrix3M objectTM = objectMatrix(nodeTM, opos, orot, oscale);
-	Matrix3M objectToLocal = objectTM * inverseM3(nodeTM);
+	Matrix3M objectToLocal = objectTM * MAXSCENE::inverseNodeTM(&node, tmCache);
 
 	// convertMatrix: Max row-vector Matrix3 -> NeL column CMatrix
 	NLMISC::CMatrix toExportSpace;
@@ -980,8 +980,7 @@ static bool nodeWorldMesh(INode &node, SNodeTMCache &tmCache, SMeshData &out)
 
 	// m1 = translate(DefaultPos) * rotate(DefaultRotQuat) * scale(DefaultScale) from the
 	// decompMatrix parts of the node's local matrix.
-	Matrix3M parentTM = getNodeTM(node.parent(), tmCache);
-	Matrix3M localTM = nodeTM * inverseM3(parentTM);
+	Matrix3M localTM = nodeTM * MAXSCENE::inverseNodeTM(node.parent(), tmCache);
 	AffinePartsM parts;
 	decompAffine(localTM, parts);
 	NLMISC::CVector pos(parts.t.x, parts.t.y, parts.t.z);
@@ -1132,8 +1131,7 @@ static NL3D::CInstanceGroup *buildInstanceGroup(const std::vector<INode *> &vect
 
 			// localTM = nodeTM(0) * Inverse(parentTM(0))
 			Matrix3M nodeTM = getNodeTM(pNode, tmCache);
-			Matrix3M parentTM = getNodeTM(pNode->parent(), tmCache);
-			Matrix3M localTM = nodeTM * inverseM3(parentTM);
+			Matrix3M localTM = nodeTM * MAXSCENE::inverseNodeTM(pNode->parent(), tmCache);
 
 			// decompMatrix
 			AffinePartsM parts;

@@ -472,7 +472,7 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 				// re-derive the offset from the node, then compose with the transformed node TM
 				// offsetTM * nodeTM == getObjectTM; extract offset by objectTM * inverse(nodeTM)
 				Matrix3M objTM = getObjectTM(node, tmCache);
-				Matrix3M offset = objTM * inverseM3(nodeTM);
+				Matrix3M offset = objTM * MAXSCENE::inverseNodeTM(node, tmCache);
 				objectTM = offset * instTM;
 			}
 			bool symmetry = TransitionScale[brick];

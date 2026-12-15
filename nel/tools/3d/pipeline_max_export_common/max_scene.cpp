@@ -745,6 +745,7 @@ Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
 	std::vector<STransformGap> gaps;
 	localPRS(node, KeyValueAt0, prs, gaps);
 	Matrix3M world;
+	bool markedWithoutScale = false;
 	if (prs.LookAt && prs.LookAtRead)
 	{
 		// The Look At controller makes the whole matrix of its node: its position in the frame of the father is the eye,
@@ -825,19 +826,43 @@ Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
 			cache.Gaps[node] = gaps;
 		}
 		world = prsMatrix(prs, getNodeTM(node->parent(), cache));
+		markedWithoutScale = withoutScale(prs, nodeTMWithoutScale(node->parent(), cache));
 	}
 	// a node placed while a placement came back to a Look At node being placed is not kept: it was placed with that node
 	// at the identity
 	if (cache.CameBack.empty())
+	{
 		cache.TM[node] = world;
+		if (markedWithoutScale)
+			cache.WithoutScale.insert(node);
+	}
 	return world;
+}
+
+bool withoutScale(const SLocalPRS &prs, bool fatherWithoutScale)
+{
+	return fatherWithoutScale && !prs.LookAt && prs.Euler.Read && prs.Scale.s.x == 1.0f && prs.Scale.s.y == 1.0f
+	    && prs.Scale.s.z == 1.0f;
+}
+
+bool nodeTMWithoutScale(INode *node, SNodeTMCache &cache)
+{
+	if (!node || node == cache.SceneRoot || !dynamic_cast<CNodeImpl *>(node))
+		return true; // the identity
+	getNodeTM(node, cache);
+	return cache.WithoutScale.count(node) != 0;
+}
+
+Matrix3M inverseNodeTM(INode *node, SNodeTMCache &cache)
+{
+	const Matrix3M tm = getNodeTM(node, cache);
+	return inverseM3(tm, nodeTMWithoutScale(node, cache));
 }
 
 Matrix3M getLocalMatrix(INode &node, SNodeTMCache &cache)
 {
 	Matrix3M nodeTM = getNodeTM(&node, cache);
-	Matrix3M parentTM = getNodeTM(node.parent(), cache);
-	return nodeTM * inverseM3(parentTM);
+	return nodeTM * inverseNodeTM(node.parent(), cache);
 }
 
 void decompMatrix(NLMISC::CVector &nelScale, NLMISC::CQuat &nelRot, NLMISC::CVector &nelPos,

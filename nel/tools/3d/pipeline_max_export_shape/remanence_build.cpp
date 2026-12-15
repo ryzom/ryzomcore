@@ -119,7 +119,7 @@ IShape *buildRemanenceShape(INode &node, SNodeTMCache &tmCache, bool exportLight
 	ScaleValueM oscale;
 	MAXSCENE::readObjectOffset(n, opos, orot, oscale);
 	Matrix3M objectTM = objectMatrix(nodeTM, opos, orot, oscale);
-	Matrix3M objectToLocal = objectTM * inverseM3(nodeTM);
+	Matrix3M objectToLocal = objectTM * MAXSCENE::inverseNodeTM(&node, tmCache);
 
 	CSegRemanenceShape *srs = new CSegRemanenceShape;
 	srs->setNumSlices((uint32)numSlices);

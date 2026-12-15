@@ -610,7 +610,7 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 		}
 		else
 		{
-			Matrix3M objectToLocal = objectTM * inverseM3(nodeTM);
+			Matrix3M objectToLocal = objectTM * inverseNodeTM(&node, tmCache);
 			convertMatrix(toExportSpace, objectToLocal);
 			// The basis of a LOD node: into the space of the node with the LOD list (reference
 			// export_mesh.cpp:725, `ToExportSpace = newBasis*ToExportSpace*finalSpace`)

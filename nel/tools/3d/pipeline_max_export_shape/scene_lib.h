@@ -272,6 +272,7 @@ typedef MAXSCENE::SNodeTMCache SNodeTMCache;
 
 // GetNodeTM(0) replication with memoization.
 using MAXSCENE::getNodeTM;
+using MAXSCENE::inverseNodeTM;
 
 // Node state flags (0x0963 bit 0x40 = hidden) and rendering-control flags (0x099c bits
 // 0x0200 = cast-shadows, 0x0400 = receive-shadows) are typed CNodeImpl overlay accessors now

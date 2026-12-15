@@ -61,6 +61,19 @@ struct Matrix3M
 
 Matrix3M operator*(const Matrix3M &a, const Matrix3M &b);
 Matrix3M inverseM3(const Matrix3M &m);
+// The inverse the modelling program makes of a matrix by how the matrix was made. Its matrices carry a mark that they
+// have no scale, which the operations that make a node matrix keep or drop, and it inverts a matrix with that mark by
+// its transpose, any other by the cofactors (inverseM3 above). The mark is kept by the identity, a position applied, the
+// turns of an Euler XYZ rotation controller and a scale of one (its three factors one, its axis system turned or not),
+// and by a product only where both factors have it; it is dropped by the matrix of a quaternion (a TCB or other
+// quaternion rotation, even without scale), by a Look At's matrix and by a scale. To the bit on all 135 inverses the
+// program printed of node matrices: 21 of Euler XYZ nodes without scale under no father or such a father by the
+// transpose (one with a scale of one whose axis system is turned by 1e-8 radians among them), 114 of others by the
+// cofactors, Euler XYZ nodes without scale under fathers turned by TCB rotations among them (the two ways give the same
+// bits for 14 of the 135). That a scale other than one drops the mark is assumed, not seen (no Euler XYZ node with a
+// scale was printed).
+// withoutScale: the matrix has the mark (see MAXSCENE::nodeTMWithoutScale).
+Matrix3M inverseM3(const Matrix3M &m, bool withoutScale);
 Matrix3M quatToMatrix3(const QuatM &q); // Max Quat::MakeMatrix (rotation rows, zero translation)
 // Post-multiply by a rotation about X, Y or Z (0, 1, 2), row vectors (v' = v * M): the rotate-about-axis
 // step of the gizmo deformers and the Euler rotation controller.

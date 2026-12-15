@@ -331,6 +331,8 @@ struct SNodeTMCache
 	// through the node): what is placed while one came back is not kept
 	std::set<PIPELINE::MAX::BUILTIN::INode *> Placing;
 	std::set<PIPELINE::MAX::BUILTIN::INode *> CameBack;
+	// The nodes in TM whose matrix the program marks as without scale (nodeTMWithoutScale)
+	std::set<PIPELINE::MAX::BUILTIN::INode *> WithoutScale;
 	SNodeTMCache()
 	    : SceneRoot(nullptr)
 	    , Sink(nullptr)
@@ -348,6 +350,15 @@ struct SNodeTMCache
 // under its father (as the skeleton walk places such a node). What the transform controller of a node does not give is said
 // once per node and per controller (localPRS).
 MAXMATH::Matrix3M getNodeTM(PIPELINE::MAX::BUILTIN::INode *node, SNodeTMCache &cache);
+
+// Whether the program's matrix of a node is marked as without scale, which decides how it inverts it (see
+// MAXMATH::inverseM3): withoutScale for a node of these values under a father whose matrix has the mark (the identity of
+// no father has it), nodeTMWithoutScale for a node of the scene as getNodeTM places it, and inverseNodeTM the inverse the
+// program makes of that matrix. The mark is kept by a node of an Euler XYZ rotation controller and a scale of one (the
+// three factors one), dropped by any other rotation, a Look At and a scale.
+bool withoutScale(const SLocalPRS &prs, bool fatherWithoutScale);
+bool nodeTMWithoutScale(PIPELINE::MAX::BUILTIN::INode *node, SNodeTMCache &cache);
+MAXMATH::Matrix3M inverseNodeTM(PIPELINE::MAX::BUILTIN::INode *node, SNodeTMCache &cache);
 
 // CExportNel::getLocalMatrix: nodeTM * Inverse(parentTM) in Max Matrix3 math.
 MAXMATH::Matrix3M getLocalMatrix(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache);

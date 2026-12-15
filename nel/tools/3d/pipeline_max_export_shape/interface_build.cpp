@@ -67,7 +67,7 @@ NLMISC::CMatrix interfaceToWorldMat(INode &node, SNodeTMCache &tmCache, bool ski
 	ScaleValueM oscale;
 	readObjectOffset(n, opos, orot, oscale);
 	Matrix3M objectTM = objectMatrix(nodeTM, opos, orot, oscale);
-	Matrix3M objectToLocal = objectTM * inverseM3(nodeTM);
+	Matrix3M objectToLocal = objectTM * inverseNodeTM(&node, tmCache);
 	NLMISC::CMatrix toWorld, fromExportSpace;
 	MAXSCENE::convertMatrix(toWorld, objectTM);
 	MAXSCENE::convertMatrix(fromExportSpace, objectToLocal);
