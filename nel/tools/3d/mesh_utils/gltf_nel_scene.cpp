@@ -52,11 +52,13 @@
 #include <nel/misc/file.h>
 #include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
+#include <nel/3d/animation.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_mrm.h>
 #include <nel/3d/mesh_mrm_skinned.h>
 #include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/mrm_parameters.h>
+#include <nel/3d/register_3d.h>
 #include <nel/3d/seg_remanence_shape.h>
 #include <nel/3d/shape.h>
 #include <nel/3d/vertex_buffer.h>
@@ -3152,6 +3154,20 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				break;
 			if (!usableOutputName(settings.SourceFilePath, name + ".anim", "default animation", name, ret))
 				continue;
+			// written only when the bytes hold the animation alone, as a reader of the file takes it (the load of the material
+			// editor reads them so too)
+			std::string why;
+			CAnimation *animation = readNelGltfShapeAnimationBytes(bytes, why);
+			const bool readable = animation != NULL;
+			delete animation;
+			if (!readable)
+			{
+				fprintf(stderr, "ERROR: %s: node '%s': its default animation (%s) does not read (%s): it is not written. Write the file again with the converter\n",
+				    settings.SourceFilePath.c_str(), printableName(name).c_str(), jsonPlace("asset.extras.nel_shape_anims", i).c_str(),
+				    printableName(why).c_str());
+				ret = EXIT_FAILURE;
+				continue;
+			}
 			outputs.add(animDir + name + ".anim", bytes, stats.Anims, animDir + name + ".anim", ret);
 		}
 	}
@@ -3267,9 +3283,24 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 		case SNodeShape::KindRefused:
 			refusal = built.Refusal;
 			continue;
-		case SNodeShape::KindBlob:
+		case SNodeShape::KindBlob: {
+			// written only when the bytes hold the shape alone, as a reader of the file takes it (the build in memory takes them by
+			// the same check)
+			NLMISC::CSmartPtr<IShape> held;
+			std::string why;
+			if (!readNelGltfShapeBytes(built.Blob, held, why))
+			{
+				stats.skip("shape-bytes");
+				fprintf(stderr, "ERROR: %s: node '%s': the shape it holds as the bytes of its file (%s) does not read (%s): it is not written. Write the file "
+				                "again with the converter\n",
+				    settings.SourceFilePath.c_str(), printableName(name).c_str(), jsonPlace(jsonPlace("nodes", ni), "extras.nel_shape_blob").c_str(),
+				    printableName(why).c_str());
+				ret = EXIT_FAILURE;
+				continue;
+			}
 			outputs.add(outDir + built.ShapeName + ".shape", built.Blob, stats.Exported, outDir + built.ShapeName + ".shape", ret);
 			continue;
+		}
 		case SNodeShape::KindSpecial: {
 			// (serialized with the direct exporter's patches)
 			std::string cerr;
@@ -3344,23 +3375,22 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 	return ret;
 }
 
-namespace {
-
-// Reads the shape a file holds as the bytes of its file (nel_shape_blob), checked as a reader of the file takes it: the bytes
-// hold the shape and nothing after it. False, with why, when they do not read or a check fails.
-bool readShapeBlob(const std::vector<uint8> &blob, NLMISC::CSmartPtr<IShape> &shape, std::string &why)
+bool readNelGltfShapeBytes(const std::vector<uint8> &bytes, NLMISC::CSmartPtr<IShape> &shape, std::string &why)
 {
 	shape = NULL;
+	why.clear();
 	try
 	{
+		// the classes of the shapes and of what they hold
+		registerSerial3d();
 		NLMISC::CMemStream stream(true);
-		stream.fill(&blob[0], (uint32)blob.size());
+		stream.fill(bytes.empty() ? NULL : &bytes[0], (uint32)bytes.size());
 		CShapeStream read;
 		read.serial(stream);
 		NLMISC::CSmartPtr<IShape> held = read.getShapePointer();
-		if ((uint32)stream.getPos() != (uint32)blob.size())
+		if ((uint32)stream.getPos() != (uint32)bytes.size())
 		{
-			why = NLMISC::toString("%u bytes follow the shape", (uint)(blob.size() - (uint32)stream.getPos()));
+			why = NLMISC::toString("%u bytes follow the shape", (uint)(bytes.size() - (uint32)stream.getPos()));
 			return false;
 		}
 		shape = held;
@@ -3378,7 +3408,36 @@ bool readShapeBlob(const std::vector<uint8> &blob, NLMISC::CSmartPtr<IShape> &sh
 	return false;
 }
 
-} // namespace
+CAnimation *readNelGltfShapeAnimationBytes(const std::vector<uint8> &bytes, std::string &why)
+{
+	why.clear();
+	CAnimation *animation = NULL;
+	try
+	{
+		// the classes of the tracks
+		registerSerial3d();
+		animation = new CAnimation();
+		NLMISC::CMemStream stream(true);
+		stream.fill(bytes.empty() ? NULL : &bytes[0], (uint32)bytes.size());
+		animation->serial(stream);
+		if ((uint32)stream.getPos() != (uint32)bytes.size())
+			why = NLMISC::toString("%u bytes follow the animation", (uint)(bytes.size() - (uint32)stream.getPos()));
+	}
+	catch (const std::bad_alloc &)
+	{
+		why = "it asks for more memory than there is";
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		// (a stream error, among them a track that is no object, one read twice or a name of a track that names none; a class of
+		// track not registered)
+		why = e.what();
+	}
+	if (why.empty())
+		return animation;
+	delete animation;
+	return NULL;
+}
 
 bool buildNelGltfShapes(const SNelGltfBuild &build, std::vector<SNelGltfShape> &shapes, std::vector<std::string> &lines, std::string &error)
 {
@@ -3479,8 +3538,8 @@ bool buildNelGltfShapes(const SNelGltfBuild &build, std::vector<SNelGltfShape> &
 			shape.Shape = built.Special;
 			break;
 		case SNodeShape::KindBlob:
-			// (the bytes of the file of the shape, which the export writes as they are)
-			readShapeBlob(built.Blob, shape.Shape, shape.Unread);
+			// (the bytes of the file of the shape, which the export writes when they read so, else not at all)
+			readNelGltfShapeBytes(built.Blob, shape.Shape, shape.Unread);
 			break;
 		default:
 			break;

@@ -33,11 +33,14 @@
 #include <nel/misc/base64.h>
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
+#include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
 // (mesh_utils.h holds smart pointers of shapes)
 #include <nel/3d/shape.h>
+#include <nel/3d/animation.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/mesh_multi_lod.h>
+#include <nel/3d/track.h>
 
 #include <algorithm>
 #include <atomic>
@@ -689,7 +692,8 @@ TEST_F(CUTMeshUtilsGlb, TheBuildInMemoryGivesTheShapeOfANodeKeptOutWhenAsked)
 // A shape a file of the converter holds as the bytes of its file (nel_shape_blob, which the converter writes for a water, a remanence or
 // a flare whose parameters do not give it back), here that of such a node of the smallest file under 3 MB with one, put in the extras of
 // the node as its bytes: the build in memory takes it when the bytes hold the shape and nothing after it, and gives the node no shape,
-// with why, when they hold more or are cut; the export writes the bytes as they are in each case
+// with why, when they hold more or are cut; the export writes the bytes then, and else no file of the node, with an error that names
+// the file, the node, the member and why, and fails, the other outputs of the file written
 TEST_F(CUTMeshUtilsGlb, TheBuildInMemoryTakesAShapeHeldAsItsBytesWhenTheyHoldItAlone)
 {
 	const std::vector<std::pair<size_t, std::string>> samples = converterSamples();
@@ -729,8 +733,16 @@ TEST_F(CUTMeshUtilsGlb, TheBuildInMemoryTakesAShapeHeldAsItsBytesWhenTheyHoldItA
 		ASSERT_TRUE(NLGLTF::shapeToExportFileBytes(shape.Shape, bytes, &error)) << error;
 	}
 	ASSERT_FALSE(bytes.empty()) << "no water, remanence or flare is built";
+	std::string nodeName;
+	{
+		NLGLTF::CJsonValue root;
+		ASSERT_TRUE(root.parse(text, &error)) << error;
+		nodeName = root.get("nodes")->at(node)->getString("name", "");
+	}
 	std::vector<uint8> followed(bytes), cut(bytes.begin(), bytes.begin() + bytes.size() / 2);
 	followed.insert(followed.end(), 4, 0);
+	// the outputs of the file with the bytes whole
+	std::map<std::string, std::string> wholeOutputs;
 	const struct
 	{
 		const char *Name;
@@ -771,17 +783,115 @@ TEST_F(CUTMeshUtilsGlb, TheBuildInMemoryTakesAShapeHeldAsItsBytesWhenTheyHoldItA
 			if (*c.Why)
 				EXPECT_EQ(std::string(c.Why), built->Unread);
 		}
-		// the export writes the bytes as they are
+		// the export writes the bytes that hold the shape alone as they are, and no file of the others
 		const std::string rel = std::string("blob_") + c.Name + "/";
 		const std::string folder = m_Scratch.mkdir(rel);
 		copyConverterFile(chosen, folder);
 		const std::string copy = m_Scratch.write(rel + NLMISC::CFile::getFilename(chosen), patched);
 		std::string err;
-		EXPECT_EQ(EXIT_SUCCESS, exportCaptured(exportSettings(copy, folder + "out/"), err)) << err;
-		std::string written;
-		ASSERT_TRUE(NLUTGLB::readFileBytes(folder + "out/shape/" + shapeName + ".shape", written)) << err;
-		EXPECT_TRUE(written == std::string(c.Bytes->begin(), c.Bytes->end())) << "the export does not write the bytes as they are";
+		const int ret = exportCaptured(exportSettings(copy, folder + "out/"), err);
+		std::map<std::string, std::string> outputs = filesUnder(folder + "out/");
+		const std::string shapeFile = "shape/" + shapeName + ".shape";
+		if (!c.Why)
+		{
+			EXPECT_EQ(EXIT_SUCCESS, ret) << err;
+			ASSERT_TRUE(outputs.count(shapeFile)) << err;
+			EXPECT_TRUE(outputs[shapeFile] == std::string(c.Bytes->begin(), c.Bytes->end())) << "the export does not write the bytes as they are";
+			wholeOutputs = outputs;
+			continue;
+		}
+		EXPECT_EQ(EXIT_FAILURE, ret) << err;
+		EXPECT_FALSE(outputs.count(shapeFile)) << "a shape file is written of bytes that do not hold the shape alone";
+		const std::vector<std::string> errors = linesStartingWith(err, "ERROR: ");
+		ASSERT_EQ(1u, errors.size()) << err;
+		EXPECT_NE(std::string::npos, errors[0].find(copy)) << errors[0];
+		EXPECT_NE(std::string::npos, errors[0].find("node '" + nodeName + "'")) << errors[0];
+		EXPECT_NE(std::string::npos, errors[0].find(NLMISC::toString("nodes[%u].extras.nel_shape_blob", node))) << errors[0];
+		EXPECT_NE(std::string::npos, errors[0].find("does not read (" + (*c.Why ? std::string(c.Why) : built->Unread) + ")")) << errors[0];
+		EXPECT_NE(std::string::npos, errors[0].find("Write the file again with the converter")) << errors[0];
+		// the other outputs of the file are written
+		ASSERT_FALSE(wholeOutputs.empty());
+		std::map<std::string, std::string> others = wholeOutputs;
+		others.erase(shapeFile);
+		EXPECT_TRUE(outputs == others) << "the file without the shape of the node does not export whole";
 	}
+}
+
+/// The bytes of an animation of one track of a default value, named name, as NeL writes the file
+std::vector<uint8> animationBytes(const std::string &name)
+{
+	NL3D::CAnimation animation;
+	NL3D::CTrackDefaultVector *track = new NL3D::CTrackDefaultVector();
+	track->setDefaultValue(NLMISC::CVector(1.f, 2.f, 3.f));
+	animation.addTrack(name, track);
+	NLMISC::CMemStream stream(false);
+	animation.serial(stream);
+	return std::vector<uint8>(stream.buffer(), stream.buffer() + stream.length());
+}
+
+// The default animations of the shapes a file of the converter holds (nel_shape_anims): the export writes each whose bytes hold the
+// animation alone, as the load of the material editor reads them, and no file of one cut short or whose name of a track names a track
+// the animation does not have, with an error for each that names the file, the node, the entry and why, and fails; the other outputs
+// of the file are written
+TEST_F(CUTMeshUtilsGlb, TheExportWritesADefaultAnimationOnlyWhenItsBytesHoldItAlone)
+{
+	const std::vector<uint8> whole = animationBytes("pos");
+	const std::vector<uint8> cut(whole.begin(), whole.begin() + whole.size() / 2);
+	// the name of the track and the number of its track after it: the third track of an animation of one
+	std::vector<uint8> far = whole;
+	{
+		const std::string bytes(far.begin(), far.end());
+		const std::string::size_type at = bytes.find("pos");
+		ASSERT_NE(std::string::npos, at);
+		ASSERT_EQ(std::string::npos, bytes.find("pos", at + 1));
+		ASSERT_LE(at + 3 + 4, far.size());
+		far[at + 3] = 2;
+	}
+	std::vector<uint8> followed = whole;
+	followed.insert(followed.end(), 3, 0);
+	// what the readers say of each, as the load of the editor reads them
+	std::string why;
+	NL3D::CAnimation *read = readNelGltfShapeAnimationBytes(whole, why);
+	ASSERT_TRUE(read) << why;
+	delete read;
+	EXPECT_FALSE(readNelGltfShapeAnimationBytes(cut, why));
+	EXPECT_FALSE(why.empty());
+	const std::string cutWhy = why;
+	EXPECT_FALSE(readNelGltfShapeAnimationBytes(far, why));
+	EXPECT_NE(std::string::npos, why.find("the track 'pos' is number 2 of 1 tracks")) << why;
+	const std::string farWhy = why;
+	EXPECT_FALSE(readNelGltfShapeAnimationBytes(followed, why));
+	EXPECT_EQ("3 bytes follow the animation", why);
+	// a file with the four, and another output of the file (its skeleton weight template, written as it is)
+	const std::string anims = "\"nel_shape_anims\":[{\"name\":\"tri\",\"data\":\"" + NLGLTF::bytesToHex(whole) + "\"},{\"name\":\"cut\",\"data\":\""
+	    + NLGLTF::bytesToHex(cut) + "\"},{\"name\":\"far\",\"data\":\"" + NLGLTF::bytesToHex(far) + "\"},{\"name\":\"followed\",\"data\":\""
+	    + NLGLTF::bytesToHex(followed) + "\"}],\"nel_swt\":{\"name\":\"tri\",\"data\":\"0102\"}";
+	const std::string path = m_Scratch.write("anims/tri.gltf", triangleGltf(std::string(s_Marked) + "," + anims, "[" + dataUri(s_Triangle) + "]"));
+	const std::string out = m_Scratch.dir() + "anims/out/";
+	std::string err;
+	EXPECT_EQ(EXIT_FAILURE, exportCaptured(exportSettings(path, out), err)) << err;
+	const std::vector<std::string> errors = linesStartingWith(err, "ERROR: ");
+	ASSERT_EQ(3u, errors.size()) << err;
+	const struct
+	{
+		const char *Node;
+		uint Entry;
+		std::string Why;
+	} refused[] = { { "cut", 1, cutWhy }, { "far", 2, farWhy }, { "followed", 3, "3 bytes follow the animation" } };
+	for (size_t i = 0; i < 3; ++i)
+	{
+		SCOPED_TRACE(refused[i].Node);
+		EXPECT_NE(std::string::npos, errors[i].find(path)) << errors[i];
+		EXPECT_NE(std::string::npos, errors[i].find(std::string("node '") + refused[i].Node + "'")) << errors[i];
+		EXPECT_NE(std::string::npos, errors[i].find(NLMISC::toString("asset.extras.nel_shape_anims[%u]", refused[i].Entry))) << errors[i];
+		EXPECT_NE(std::string::npos, errors[i].find("does not read (" + refused[i].Why + ")")) << errors[i];
+		EXPECT_NE(std::string::npos, errors[i].find("Write the file again with the converter")) << errors[i];
+	}
+	// the animation that reads, as it is, and the other output of the file
+	std::map<std::string, std::string> outputs = filesUnder(out);
+	ASSERT_EQ(2u, outputs.size()) << err;
+	EXPECT_TRUE(outputs["shape_anim/tri.anim"] == std::string(whole.begin(), whole.end()));
+	EXPECT_EQ(std::string("\x01\x02", 2), outputs["shape/tri.swt"]);
 }
 
 TEST_F(CUTMeshUtilsGlb, TheExactRouteReadsEveryLayoutOfTheBuffers)

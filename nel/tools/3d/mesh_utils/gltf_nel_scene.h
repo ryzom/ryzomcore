@@ -47,6 +47,7 @@ struct CMeshUtilsSettings;
 class IMeshUtilsFileAccess;
 
 namespace NL3D {
+class CAnimation;
 class CMaterial;
 class IShape;
 }
@@ -110,11 +111,25 @@ bool isNelGltfFile(const std::string &filePath);
 /// place, and they take their places once the whole file is read; the bytes of a file the buffers name are read once,
 /// however many buffers name it, and a failed allocation of them is such a refusal); what SNelGltfCheck::Warnings tells
 /// is said as WARNING lines. A file that cannot be written and a node whose shape the build cannot make or the export
-/// does not write (its name, a property changed since the conversion, the numbers of an MRM, the trail of a remanence)
-/// are errors of their own (an ERROR line each, with the place), and the export goes on with the others; the classes
-/// the route leaves out as the direct exporter does (the converter's nel_skip_class, a skinned mesh past the vertex
-/// limit, a node without a mesh) are said by the SKIP and SKIPCLASS lines and are not errors.
+/// does not write (its name, a property changed since the conversion, the numbers of an MRM, the trail of a remanence,
+/// a shape the file holds as its bytes that readNelGltfShapeBytes refuses) are errors of their own (an ERROR line each,
+/// with the place), and so is a default animation of a shape that readNelGltfShapeAnimationBytes refuses: no file of
+/// it is written, and the export goes on with the others; the classes the route leaves out as the direct exporter does
+/// (the converter's nel_skip_class, a skinned mesh past the vertex limit, a node without a mesh) are said by the SKIP
+/// and SKIPCLASS lines and are not errors.
 int exportNelGltfScene(const CMeshUtilsSettings &settings);
+
+/// Reads the shape a glTF of the .max converter holds as the bytes of its file (nel_shape_blob) as a reader of the file
+/// takes it: the bytes hold the shape and nothing after it. False, with why, when they do not read (a stream error, a
+/// class of shape that is not registered, a read that asks for more memory than there is) or hold more than the shape
+/// ("4 bytes follow the shape"). The export writes no file of such bytes (an error of the node), and the build in
+/// memory gives the node no shape (SNelGltfShape::Unread).
+bool readNelGltfShapeBytes(const std::vector<uint8> &bytes, NLMISC::CSmartPtr<NL3D::IShape> &shape, std::string &why);
+/// Reads a default animation of a shape such a file holds (an entry of nel_shape_anims) the same way: the bytes hold the
+/// animation and nothing after it (CAnimation::serial checks its tracks: each one an object read once, and each name of
+/// a track names one of them). Null, with why, when they do not; the caller owns the animation. The export writes no file
+/// of such an entry (an error that names the node).
+NL3D::CAnimation *readNelGltfShapeAnimationBytes(const std::vector<uint8> &bytes, std::string &why);
 
 /// A caller of buildNelGltfShapes that gives the materials of the shapes itself (the material editor builds them from the
 /// parameters it holds, as they are edited): the material of a material of the file, by its index in the "materials" of the
@@ -169,7 +184,7 @@ struct SNelGltfShape
 	/// export writes.
 	NLSCENEPROPS::TNodeShapeSwitch Switch;
 	/// A shape the file holds as its bytes that the build in memory cannot read back, or whose bytes hold more than the shape
-	/// (Shape is NULL then): why. The export writes the bytes as they are.
+	/// (readNelGltfShapeBytes; Shape is NULL then): why. The export writes no file of it, with an error of the node.
 	std::string Unread;
 
 	SNelGltfShape()
@@ -180,9 +195,10 @@ struct SNelGltfShape
 };
 
 /// Builds the shapes of the nodes of a glTF of the .max converter in memory, each by the code exportNelGltfScene builds it with
-/// before it writes it, in the order of the nodes. A node whose shape the export does not write gives none here either.
-/// lines receives what the export says of the nodes (each of its WARNING, ERROR and SKIP lines of a node, as it prints it,
-/// without the end of line). False, with the refusal of the export in error (what its ERROR line says), when the export refuses
+/// before it writes it, in the order of the nodes. A node whose shape the export does not write gives none here either, but
+/// for a shape the file holds as bytes that do not read, which is given with why in SNelGltfShape::Unread (not with the ERROR
+/// line the export says of it). lines receives what the export says of the nodes (each of its WARNING, ERROR and SKIP lines
+/// of a node, as it prints it, without the end of line). False, with the refusal of the export in error (what its ERROR line says), when the export refuses
 /// the file whole: nothing of it is built then.
 bool buildNelGltfShapes(const SNelGltfBuild &build, std::vector<SNelGltfShape> &shapes, std::vector<std::string> &lines, std::string &error);
 

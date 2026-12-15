@@ -134,36 +134,14 @@ const std::type_info *channelValueType(const std::string &name)
 }
 
 /// Reads the default animation of a shape that a glTF of the converter holds (nel_shape_anims) and checks it as the view plays it:
-/// the bytes hold the animation and nothing after it, and the value of each track the view binds to a channel is of the type of
-/// that channel (NeL's reader checks the tracks themselves: CAnimation::serial). Null, with why, when it does not read or a check
-/// fails; the caller owns it.
+/// the bytes hold the animation and nothing after it, as mesh_export takes them (readNelGltfShapeAnimationBytes, which NeL's reader
+/// of the tracks is part of: CAnimation::serial), and the value of each track the view binds to a channel is of the type of that
+/// channel. Null, with why, when it does not read or a check fails; the caller owns it.
 NL3D::CAnimation *readShapeAnimation(const std::vector<uint8> &bytes, std::string &why)
 {
-	std::unique_ptr<NL3D::CAnimation> animation(new NL3D::CAnimation());
-	try
-	{
-		// the classes of the tracks
-		NL3D::registerSerial3d();
-		NLMISC::CMemStream stream(true);
-		stream.fill(bytes.empty() ? nullptr : &bytes[0], (uint32)bytes.size());
-		animation->serial(stream);
-		if ((uint32)stream.getPos() != (uint32)bytes.size())
-		{
-			why = NLMISC::toString("%u bytes follow the animation", (uint)(bytes.size() - (uint32)stream.getPos()));
-			return nullptr;
-		}
-	}
-	catch (const std::bad_alloc &)
-	{
-		why = "it asks for more memory than there is";
+	std::unique_ptr<NL3D::CAnimation> animation(readNelGltfShapeAnimationBytes(bytes, why));
+	if (!animation)
 		return nullptr;
-	}
-	catch (const NLMISC::Exception &e)
-	{
-		// (a stream error, a class of track not registered)
-		why = e.what();
-		return nullptr;
-	}
 	std::set<std::string> names;
 	animation->getTrackNames(names);
 	for (const std::string &name : names)
