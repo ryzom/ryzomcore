@@ -52,6 +52,8 @@ using namespace std;
 ////////////
 // STATIC
 std::set<std::string> CAnimation::MissingAnim;
+// The animations whose file the animation set refused (it does not read, as an ASSET ERROR said): not read again this run
+static std::set<std::string> s_RefusedAnim;
 
 //-----------------------------------------------
 // CAnimation :
@@ -103,15 +105,32 @@ void CAnimation::computeAnimation(NL3D::UAnimationSet *animationSet, const std::
 	uint id = animationSet->getAnimationIdByName(animName);
 	if(id == NL3D::UAnimationSet::NotFound)
 	{
-		_Animation = animationSet->addAnimation(animName.c_str(), animName.c_str(), ClientCfg.DisplayMissingAnimFile);
+		const bool refusedBefore = s_RefusedAnim.find(animName) != s_RefusedAnim.end();
+		if (refusedBefore)
+			_Animation = NL3D::UAnimationSet::NotFound;
+		else
+			_Animation = animationSet->addAnimation(animName.c_str(), animName.c_str(), ClientCfg.DisplayMissingAnimFile);
 		if(_Animation == NL3D::UAnimationSet::NotFound)
 		{
-			// Up to 100 missing animation kept.
-			if(MissingAnim.size() < 100)
+			// The file as addAnimation finds it: there and refused (its ASSET ERROR said why), or missing. A refused file was
+			// said the first time
+			if (!refusedBefore)
 			{
-				std::pair<std::set<std::string>::iterator, bool> result = MissingAnim.insert(animName);
-				if(result.second)
-					nlwarning("CAnimation::computeAnimation: Animation '%s' NOT FOUND.", animName.c_str());
+				std::string path = NLMISC::CPath::lookup(animName, false, false);
+				if (path.empty())
+					path = animName;
+				if (NLMISC::CFile::fileExists(path))
+				{
+					s_RefusedAnim.insert(animName);
+					nlwarning("CAnimation::computeAnimation: Animation '%s' REFUSED: its file does not read (see the ASSET ERROR).", animName.c_str());
+				}
+				// Up to 100 missing animation kept.
+				else if (MissingAnim.size() < 100)
+				{
+					std::pair<std::set<std::string>::iterator, bool> result = MissingAnim.insert(animName);
+					if (result.second)
+						nlwarning("CAnimation::computeAnimation: Animation '%s' NOT FOUND.", animName.c_str());
+				}
 			}
 		}
 		else
