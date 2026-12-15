@@ -16,10 +16,12 @@ import corpus_folders  # the reference folder, required
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
-# Nodes whose SWT flag postdates the reference export (max file authoritative, see
-# pipeline_max_design.md T3 triage rules). Keyed by source basename.
+# Nodes an older reference export does not hold, keyed by source basename (max file authoritative, see
+# pipeline_max_design.md T3 triage rules): box_arme and box_arme_gauche were flagged after it was made, and the
+# flagged helpers (Dummy01..14, Dummy23, name) were not taken by its export, which did not show the helper category.
+# The reference made by the current export plugin and script holds all of them.
 ERA_EXTRA_NODES = {
-    "max_top": {"box_arme", "box_arme_gauche"},
+    "max_top": {"box_arme", "box_arme_gauche", "name", "Dummy23"} | {"Dummy%02d" % i for i in range(1, 15)},
 }
 
 def parse_workspace_dirs(path, key):
