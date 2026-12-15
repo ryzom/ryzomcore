@@ -2485,6 +2485,7 @@ int main(int argc, char **argv)
 	bool doConvertTest = false;
 	bool doDirectoriesTest = false;
 	bool doObjectDump = false;
+	bool doNodeCensus = false;
 	bool doTextCensus = false;
 	bool doTimeCensus = false;
 	bool doAppDataStructural = false;
@@ -2528,6 +2529,7 @@ int main(int argc, char **argv)
 		else if (a == "--mtl-convert-test") doConvertTest = true;
 		else if (a == "--directories-writeback-test") doDirectoriesTest = true;
 		else if (a == "--object-dump") doObjectDump = true;
+		else if (a == "--node-census") doNodeCensus = true;
 		else if (a == "--text-census") doTextCensus = true;
 		else if (a == "--time-census") doTimeCensus = true;
 		else if (a == "--appdata-structural-test") doAppDataStructural = true;
@@ -2572,6 +2574,12 @@ int main(int argc, char **argv)
 		// The document helper's file operations (NLMISC::CFile) need a NeL context.
 		NLMISC::CApplicationContext appContext;
 		return nelWriteSamples(maxFile, tempPrefix);
+	}
+	if (doNodeCensus)
+	{
+		// the load of the export tools, whose warnings go through the NeL log
+		NLMISC::CApplicationContext appContext;
+		return nodeCensus(maxFile);
 	}
 	if (doConvertTest)
 		return convertTest(maxFile, verbose);

@@ -84,6 +84,11 @@ int directoriesTest(const std::string &maxFile, bool verbose);
 /// be read.
 int objectDump(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPELINE::MAX::CSceneClassRegistry *reg, bool verbose);
 
+/// --node-census: print one line per node of the file (tab separated, "N" first) with what the exports read of a node to choose it:
+/// the frozen bit of its flags, the frozen chunk, the hidden bit, the category, the base object, the modifiers, whether
+/// it shows an XRef object, its skeleton weight entry. Returns 0, or 1 when the file does not load. node_census.cpp
+int nodeCensus(const std::string &maxFile);
+
 /// --text-census: print one line per string of the file that is not pure ASCII (lines "X "): the
 /// strings stored as UTF-16, the strings stored as 8-bit characters with the text the library reads
 /// them as, and the chunks the library does not read as text that look like text. text_census.cpp
