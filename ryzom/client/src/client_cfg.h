@@ -684,6 +684,10 @@ struct CClientConfig
 	float			CameraDistMin;	// Last distance before FirstPersonView
 	float			CameraDistMax; // distance max of the camera for ryzom player and ring tester player
 	float			DmCameraDistMax; // distance max of the camera for ring/dm
+	// The places (TitleTextID of the continent landmarks, e.g. place_pyr) where the third person camera
+	// goes no further than CameraDistMaxInPlaces: their buildings were not made for a far camera
+	std::vector<std::string> CameraDistMaxPlaces;
+	float			CameraDistMaxInPlaces;
 	float			CameraAccel;
 	float			CameraSpeedMin;
 	float			CameraSpeedMax;

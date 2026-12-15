@@ -38,6 +38,9 @@
 #include "nel/3d/u_instance_group.h"
 #include "nel/pacs/u_global_position.h"
 #include "motion/user_controls.h"
+#include "continent_manager.h"
+#include "continent.h"
+#include "world_database_manager.h"
 
 
 #ifdef DEBUG_NEW
@@ -82,6 +85,9 @@ CView::CView()
 	_CameraCollisionDecal= 0.1f;
 	_CameraCollisionThreshold= 0.2f;
 	_CurrentCameraDistanceMax = ClientCfg.CameraDistMax;
+	_PlaceCheckPos = NLMISC::CVector2f(0.f, 0.f);
+	_PlaceCameraDistMax = FLT_MAX;
+	_PlaceChecked = false;
 
 }// CView //
 
@@ -100,6 +106,9 @@ void CView::update()
 	{
 		// The distance and the height the camera goes to: the ones of the user, adapted to a mount
 		float wantedDistance = ClientCfg.CameraDistance * mountCameraDistanceFactor();
+		// Closer in the places whose buildings were not made for a far camera (Pyr); the camera
+		// goes there and back at its usual speed, and the distance the user chose is kept
+		wantedDistance = std::min(wantedDistance, placeCameraDistanceMax());
 		float wantedHeight = ClientCfg.CameraHeight + mountCameraHeightOffset();
 
 		////////////////////////////
@@ -178,6 +187,39 @@ float CView::mountCameraDistanceFactor() const
 		return 1.0f;
 	return std::max(CUserEntity::mountEyesHeight() / ClientCfg.EyesHeight, 1.0f);
 }// mountCameraDistanceFactor //
+
+//-----------------------------------------------
+// placeCameraDistanceMax :
+// CameraDistMaxInPlaces while the user is in one of the places of CameraDistMaxPlaces (a landmark zone of the
+// current continent), else FLT_MAX. Looked up again only once the user has moved 2 m.
+//-----------------------------------------------
+float CView::placeCameraDistanceMax()
+{
+	if(ClientCfg.CameraDistMaxPlaces.empty() || !UserEntity)
+		return FLT_MAX;
+	NLMISC::CVector2f pos((float)UserEntity->pos().x, (float)UserEntity->pos().y);
+	if(_PlaceChecked && (pos - _PlaceCheckPos).sqrnorm() < 4.f)
+		return _PlaceCameraDistMax;
+	_PlaceChecked = true;
+	_PlaceCheckPos = pos;
+	_PlaceCameraDistMax = FLT_MAX;
+	CContinent *cont = ContinentMngr.cur();
+	if(!cont)
+		return _PlaceCameraDistMax;
+	const NLMISC::CVector p(pos.x, pos.y, 0.f);
+	for(uint i = 0; i < cont->ContLandMarks.size(); ++i)
+	{
+		const CContLandMark &lm = cont->ContLandMarks[i];
+		if(std::find(ClientCfg.CameraDistMaxPlaces.begin(), ClientCfg.CameraDistMaxPlaces.end(), lm.TitleTextID) == ClientCfg.CameraDistMaxPlaces.end())
+			continue;
+		if(lm.Zone.contains(p))
+		{
+			_PlaceCameraDistMax = ClientCfg.CameraDistMaxInPlaces;
+			break;
+		}
+	}
+	return _PlaceCameraDistMax;
+}// placeCameraDistanceMax //
 
 //-----------------------------------------------
 // currentViewPos :

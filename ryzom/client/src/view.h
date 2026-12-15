@@ -162,6 +162,12 @@ protected:
 	// What the third person camera adds to its height and multiplies its distance by while the user rides a mount
 	float mountCameraHeightOffset() const;
 	float mountCameraDistanceFactor() const;
+	// The distance the camera may have where the user is (CameraDistMaxInPlaces in the places of
+	// CameraDistMaxPlaces, else FLT_MAX)
+	float placeCameraDistanceMax();
+	NLMISC::CVector2f _PlaceCheckPos;
+	float _PlaceCameraDistMax;
+	bool _PlaceChecked;
 
 };
 

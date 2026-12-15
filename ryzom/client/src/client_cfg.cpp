@@ -649,6 +649,9 @@ CClientConfig::CClientConfig()
 	CameraDistMin		= 1.0f;
 	CameraDistMax		= 100.0f;
 	DmCameraDistMax		= 25.0f;
+	CameraDistMaxPlaces.clear();
+	CameraDistMaxPlaces.push_back("place_pyr");
+	CameraDistMaxInPlaces = 8.0f;
 	CameraAccel			= 0.2f;
 	CameraSpeedMin		= 0.2f;
 	CameraSpeedMax		= 1.0f;
@@ -1602,6 +1605,8 @@ void CClientConfig::setValues()
 	READ_FLOAT_FV(CameraDistMin)
 	READ_FLOAT_FV(CameraDistMax)
 	READ_FLOAT_FV(DmCameraDistMax)
+	READ_STRINGVECTOR_FV(CameraDistMaxPlaces)
+	READ_FLOAT_FV(CameraDistMaxInPlaces)
 	READ_FLOAT_FV(CameraAccel)
 	READ_FLOAT_FV(CameraSpeedMin)
 	READ_FLOAT_FV(CameraSpeedMax)
