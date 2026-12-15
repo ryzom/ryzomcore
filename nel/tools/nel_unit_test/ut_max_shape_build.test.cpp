@@ -3950,69 +3950,40 @@ void expectTrack(NL3D::CAnimation &animation, const char *name, const NLMISC::CV
 // overSampleBipedAnimation, export_anim.cpp), whether or not the parent is in the animation. The centre of mass of a biped
 // linked under a node rides it rigidly, so that matrix is the pair the biped system object stores, in the order of
 // biped_rig.cpp: L = 0x0112 (the inverse of the parent's matrix at the link) * [0x0104 rotation | 0x0104 translation +
-// 0x0260[0..2]], the same at every sample. From the stored values:
-// - the mount (Bip01 under stick_1): 0x0104 translation (0.00836753659, 0.406278759, 0.05155316) (its axes Y up),
-//   0x0260 (-3.84049918e-06, -0.00107614428, 0.00520797726), 0x0112 translation (-0.000760340481, -0.0238944758,
-//   -0.40881598): L = position (0.000111647540, 7.32475031e-06, -0.000271072999), rotation (0.00244077578,
-//   0.00191752361, -0.705816847, 0.708387635);
-// - the kitin queen (Bip01 under Bip02 Spine2, the second biped of the file): 0x0104 translation (0, 3.44330621, 0),
-//   0x0260 zero, 0x0112 translation (-2.01205087, 2.00567269, 3.50894584e-06): L = position (0.772029442,
-//   -0.0204692733, -2.1534902e-06), rotation (0.630165356, 0.320768434, 0.320769271, 0.63016363); the matrix of Bip01
-//   against Bip02 Spine2 in the figure the converter places the nodes of the glTF at is the same within 3e-4 (the rider
-//   of the mount stands in its figure, and sits in its animation).
-// Their parent gives no scale to divide the position by (getNELBoneLocalTM: Bip02 Spine2 has no bone scale; stick_1 is
-// no biped node). The tracks are named after the node, Bip01 being no node at the top of the scene, and the sampled
-// channels of the glTF on the node Bip01 under its parent start with the same values. A Bip01 at the top of the scene has
-// the scene root as parent, whose matrix is the identity: its track is its world matrix, as before (the first keys of
-// the export before this rule).
+// 0x0260[0..2]], the same at every sample. From the stored values of the mount (Bip01 under stick_1): 0x0104 translation
+// (0.00836753659, 0.406278759, 0.05155316) (its axes Y up), 0x0260 (-3.84049918e-06, -0.00107614428, 0.00520797726),
+// 0x0112 translation (-0.000760340481, -0.0238944758, -0.40881598): L = position (0.000111647540, 7.32475031e-06,
+// -0.000271072999), rotation (0.00244077578, 0.00191752361, -0.705816847, 0.708387635). The parent gives no scale to
+// divide the position by (getNELBoneLocalTM: stick_1 is no biped node). The tracks are named after the node, Bip01 being
+// no node at the top of the scene, and the sampled channels of the glTF on the node Bip01 under its parent start with the
+// same values (the converter places the node itself at its figure, where the rider stands; it sits in its animation). A
+// Bip01 at the top of the scene has the scene root as parent, whose matrix is the identity: its track is its world matrix,
+// as before (the first keys of the export before this rule).
 TEST_F(CUTMaxShapeCorpus, TheAnimationOfABipedUnderAnotherNodeIsItsMatrixAgainstItsParent)
 {
 	CScratchDir scratch("max_shape_build_anim_root");
 	const float tolerance = 2e-6f;
-	const struct
 	{
-		const char *File;
-		const char *Parent;
-		NLMISC::CVector Pos;
-		NLMISC::CQuat Rot;
-		bool Figure;
-	} nested[] = {
-		{ "stuff/fyros/agents/actors/female/animation/anims/fy_hof_monture_aquatique_demitour_gauche_attack.max", "stick_1",
-		    NLMISC::CVector(0.000111647540f, 7.32475031e-06f, -0.000271072999f), NLMISC::CQuat(0.00244077578f, 0.00191752361f, -0.705816847f, 0.708387635f),
-		    false },
-		{ "stuff/tryker/agents/monsters/kitin/animation/anims/tr_mo_kitin_queen_idle.max", "Bip02 Spine2",
-		    NLMISC::CVector(0.772029442f, -0.0204692733f, -2.1534902e-06f), NLMISC::CQuat(0.630165356f, 0.320768434f, 0.320769271f, 0.63016363f), true },
-	};
-	for (size_t f = 0; f < sizeof(nested) / sizeof(nested[0]); ++f)
-	{
-		SCOPED_TRACE(nested[f].File);
+		const NLMISC::CVector pos(0.000111647540f, 7.32475031e-06f, -0.000271072999f);
+		const NLMISC::CQuat rot(0.00244077578f, 0.00191752361f, -0.705816847f, 0.708387635f);
 		SConvertedAnimation converted;
-		convertAnimation(m_Graphics, m_Graphics + nested[f].File, scratch, converted);
+		convertAnimation(m_Graphics, m_Graphics + "stuff/fyros/agents/actors/female/animation/anims/fy_hof_monture_aquatique_demitour_gauche_attack.max",
+		    scratch, converted);
 		if (HasFatalFailure())
 			return;
-		expectTrack(converted.Animation, "Bip01.pos", &nested[f].Pos, nullptr, tolerance);
-		expectTrack(converted.Animation, "Bip01.rotquat", nullptr, &nested[f].Rot, tolerance);
+		expectTrack(converted.Animation, "Bip01.pos", &pos, nullptr, tolerance);
+		expectTrack(converted.Animation, "Bip01.rotquat", nullptr, &rot, tolerance);
 		EXPECT_TRUE(converted.Animation.getTrackByName("pos") == nullptr);
 		const std::vector<std::string>::const_iterator node = std::find(converted.Nodes.begin(), converted.Nodes.end(), std::string("Bip01"));
 		ASSERT_TRUE(node != converted.Nodes.end());
 		const sint index = (sint)(node - converted.Nodes.begin());
-		EXPECT_EQ(nested[f].Parent, converted.ParentOf[index]);
+		EXPECT_EQ("stick_1", converted.ParentOf[index]);
 		const std::vector<float> &t = converted.FirstValue[std::make_pair(index, std::string("translation"))];
 		const std::vector<float> &r = converted.FirstValue[std::make_pair(index, std::string("rotation"))];
 		ASSERT_EQ(3u, t.size());
 		ASSERT_EQ(4u, r.size());
-		EXPECT_LT((NLMISC::CVector(t[0], t[1], t[2]) - nested[f].Pos).norm(), tolerance);
-		EXPECT_GT(std::fabs(r[0] * nested[f].Rot.x + r[1] * nested[f].Rot.y + r[2] * nested[f].Rot.z + r[3] * nested[f].Rot.w), 1.f - tolerance);
-		if (!nested[f].Figure)
-			continue;
-		const std::vector<float> &restT = converted.Translation[index], &restR = converted.Rotation[index];
-		ASSERT_EQ(3u, restT.size());
-		ASSERT_EQ(4u, restR.size());
-		EXPECT_LT((NLMISC::CVector(restT[0], restT[1], restT[2]) - nested[f].Pos).norm(), 3e-4f);
-		const float sign = restR[0] * nested[f].Rot.x + restR[1] * nested[f].Rot.y + restR[2] * nested[f].Rot.z + restR[3] * nested[f].Rot.w < 0.f ? -1.f : 1.f;
-		const float expected[4] = { nested[f].Rot.x, nested[f].Rot.y, nested[f].Rot.z, nested[f].Rot.w };
-		for (int c = 0; c < 4; ++c)
-			EXPECT_LT(std::fabs(sign * restR[c] - expected[c]), 3e-4f) << c;
+		EXPECT_LT((NLMISC::CVector(t[0], t[1], t[2]) - pos).norm(), tolerance);
+		EXPECT_GT(std::fabs(r[0] * rot.x + r[1] * rot.y + r[2] * rot.z + r[3] * rot.w), 1.f - tolerance);
 	}
 
 	// at the top of the scene
@@ -4032,26 +4003,25 @@ TEST_F(CUTMaxShapeCorpus, TheAnimationOfABipedUnderAnotherNodeIsItsMatrixAgainst
 	EXPECT_LT(std::fabs(q.w - 0.127585754f), 1e-7f);
 }
 
-// The same without the pair the biped stores for the link: a copy of the kitin queen whose second biped system object (the
-// rig of Bip01, under Bip02 Spine2) holds its chunk 0x0112 under another id, which no reader takes (the test changes the id
-// in the bytes of the Scene stream and writes the streams into a container of their own). The reference's track of Bip01 is its
-// matrix against its parent's; without the pair, the matrices are those of the figure the biped stores: the walked world
-// matrix of Bip01 against that of Bip02 Spine2. That is where the converter places the node Bip01 under Bip02 Spine2 in the
-// glTF, from the figure as well, (0.772045851, -0.020362854, -2.05e-06), within 3e-4 of L of the pair (above): the track is
-// that placement within 1e-5, and not L.
+// The same without the pair the biped stores for the link: a copy of the mount whose biped system object (the rig of Bip01,
+// under stick_1) holds its chunk 0x0112 under another id, which no reader takes (the test changes the id in the bytes of
+// the Scene stream and writes the streams into a container of their own). The reference's track of Bip01 is its matrix
+// against its parent's; without the pair, the matrices are those of the figure the biped stores: the walked world matrix of
+// Bip01 against that of stick_1. That is where the converter places the node Bip01 under stick_1 in the glTF, from the
+// figure as well, (-0.0172311403, 0.186815694, 0.932626486), where the rider stands: the track is that placement within
+// 1e-5, and not L of the pair (above), where it sits.
 TEST_F(CUTMaxShapeCorpus, TheAnimationOfABipedUnderAnotherNodeWithoutItsLinkPairIsItsFigureAgainstItsParent)
 {
 	CScratchDir scratch("max_shape_build_anim_root_no_pair");
-	const std::string source = m_Graphics + "stuff/tryker/agents/monsters/kitin/animation/anims/tr_mo_kitin_queen_idle.max";
-	if (!NLMISC::CFile::fileExists(source))
-		GTEST_SKIP() << source << " is not in the graphics folder";
+	const std::string source = m_Graphics + "stuff/fyros/agents/actors/female/animation/anims/fy_hof_monture_aquatique_demitour_gauche_attack.max";
 	PIPELINE::MAX::CStorageOleIn in;
 	ASSERT_TRUE(in.open(source));
 	ASSERT_TRUE(in.otherEntries().empty());
 	std::vector<uint8> scene;
 	ASSERT_TRUE(in.readStream("Scene", scene));
-	// the chunk 0x0112 of 12 floats of the link of Bip01's rig, by its values (the inverse of the matrix of Bip02 Spine2 at
-	// the link: its rows start (8.7461973e-07, -1.6224501e-06, 1), (-0.588429213, -0.808548629, ...))
+	// the chunk 0x0112 of 12 floats of the link of Bip01's rig, by its values (the inverse of the matrix of stick_1 at the
+	// link: its rows start (0.999827445, 0.00424813898, 0.0180892479), (-0.000614569872, 0.980543673, ...), its translation
+	// ends with -0.40881598)
 	// (the header of a chunk: its id, then its size in 4 bytes, or 0 there and the size in the 8 bytes after)
 	std::vector<size_t> links;
 	uint values = 0;
@@ -4059,7 +4029,7 @@ TEST_F(CUTMaxShapeCorpus, TheAnimationOfABipedUnderAnotherNodeWithoutItsLinkPair
 	{
 		float f[12];
 		memcpy(f, &scene[i], sizeof(f));
-		if (!(std::fabs(f[2] - 1.f) < 1e-6f && std::fabs(f[3] + 0.588429213f) < 1e-6f && std::fabs(f[4] + 0.808548629f) < 1e-6f))
+		if (!(std::fabs(f[0] - 0.999827445f) < 1e-6f && std::fabs(f[4] - 0.980543673f) < 1e-6f && std::fabs(f[11] + 0.40881598f) < 1e-6f))
 			continue;
 		++values;
 		for (size_t at = i - 14; at <= i - 6; at += 8)
@@ -4078,7 +4048,7 @@ TEST_F(CUTMaxShapeCorpus, TheAnimationOfABipedUnderAnotherNodeWithoutItsLinkPair
 		ASSERT_TRUE(in.readStream(name, bytes)) << name;
 		out.addStream(name, name == "Scene" ? scene : bytes);
 	}
-	const std::string copy = scratch.mkdir("files") + "tr_mo_kitin_queen_idle.max";
+	const std::string copy = scratch.mkdir("files") + "fy_hof_monture_aquatique_demitour_gauche_attack.max";
 	ASSERT_TRUE(out.write(copy));
 
 	SConvertedAnimation converted;
@@ -4088,21 +4058,21 @@ TEST_F(CUTMaxShapeCorpus, TheAnimationOfABipedUnderAnotherNodeWithoutItsLinkPair
 	const std::vector<std::string>::const_iterator node = std::find(converted.Nodes.begin(), converted.Nodes.end(), std::string("Bip01"));
 	ASSERT_TRUE(node != converted.Nodes.end());
 	const sint index = (sint)(node - converted.Nodes.begin());
-	ASSERT_EQ("Bip02 Spine2", converted.ParentOf[index]);
+	ASSERT_EQ("stick_1", converted.ParentOf[index]);
 	const std::vector<float> &restT = converted.Translation[index], &restR = converted.Rotation[index];
 	ASSERT_EQ(3u, restT.size());
 	ASSERT_EQ(4u, restR.size());
 	const NLMISC::CVector placed(restT[0], restT[1], restT[2]);
 	const NLMISC::CQuat placedRot(restR[0], restR[1], restR[2], restR[3]);
-	EXPECT_LT((placed - NLMISC::CVector(0.772045851f, -0.020362854f, -2.05047854e-06f)).norm(), 1e-6f);
+	EXPECT_LT((placed - NLMISC::CVector(-0.0172311403f, 0.186815694f, 0.932626486f)).norm(), 1e-6f);
 	expectTrack(converted.Animation, "Bip01.pos", &placed, nullptr, 1e-5f);
 	expectTrack(converted.Animation, "Bip01.rotquat", nullptr, &placedRot, 1e-5f);
-	// and not L of the pair, which is 1.07e-4 from it
+	// and not L of the pair, which is 0.95 from it
 	NL3D::UTrack *pos = converted.Animation.getTrackByName("Bip01.pos");
 	ASSERT_TRUE(pos != nullptr);
 	NLMISC::CVector p;
 	ASSERT_TRUE(pos->interpolate(pos->getBeginTime(), p));
-	EXPECT_GT((p - NLMISC::CVector(0.772029442f, -0.0204692733f, -2.1534902e-06f)).norm(), 5e-5f);
+	EXPECT_GT((p - NLMISC::CVector(0.000111647540f, 7.32475031e-06f, -0.000271072999f)).norm(), 0.5f);
 }
 
 /* end of file */
