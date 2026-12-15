@@ -2190,7 +2190,7 @@ bool CExportNel::calculateLM( CMesh::CMeshBuild *pZeMeshBuild, CMeshBase::CMeshB
 	}
 
 
-	CRTWorld WorldRT (_ErrorInDialog, _View, _AbsolutePath, _Ip, _ErrorTitle, this); // The static world for raytrace
+	CRTWorld WorldRT(_ErrorInDialog, _View, _AbsolutePath, _Ip, _ErrorTitle, this, tvTime); // The static world for raytrace, at the time of the lightmap
 	vector<SLightBuild> AllLights;
 
 	CMatrix mtmp = getObjectToWorldMatrix (pZeMeshBuild, pZeMeshBaseBuild);

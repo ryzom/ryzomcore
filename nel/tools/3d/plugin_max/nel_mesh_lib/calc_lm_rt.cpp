@@ -36,9 +36,10 @@ std::map<INode *, std::pair<NL3D::CMesh::CMeshBuild *, NL3D::CMeshBase::CMeshBas
 std::map<INode *, NLMISC::CAABBox> CRTWorld::s_WorldCacheAABBox;
 INode *CRTWorld::s_WorldCacheRoot;
 std::string CRTWorld::s_WorldCacheFile;
+TimeValue CRTWorld::s_WorldCacheTime;
 
 // -----------------------------------------------------------------------------------------------
-CRTWorld::CRTWorld (bool errorInDialog, bool view, bool absolutePath, Interface *ip, std::string errorTitle, CExportNel *exp)
+CRTWorld::CRTWorld(bool errorInDialog, bool view, bool absolutePath, Interface *ip, std::string errorTitle, CExportNel *exp, TimeValue time)
 {
 	_Ip = ip;
 	_AbsolutePath = absolutePath;
@@ -46,6 +47,7 @@ CRTWorld::CRTWorld (bool errorInDialog, bool view, bool absolutePath, Interface 
 	_ErrorInDialog = errorInDialog;
 	_ErrorTitle = errorTitle;
 	_Export = exp;
+	_Time = time;
 }
 
 // -----------------------------------------------------------------------------------------------
@@ -437,7 +439,7 @@ void CRTWorld::getAllSelectedNode	(vector< CMesh::CMeshBuild* > &Meshes,
 									vector< INode* > &INodes,
 									vector<SLightBuild> &AllLights, const set<INode*> &excludeNode, const set<INode*> &includeNode)
 {
-	if (_Ip->GetRootNode() != s_WorldCacheRoot || MaxTStrToUtf8(_Ip->GetCurFileName()) != s_WorldCacheFile) // FIXME: This breaks repeated exports while the file is open and being changed!!! Not an issue for now
+	if (_Ip->GetRootNode() != s_WorldCacheRoot || MaxTStrToUtf8(_Ip->GetCurFileName()) != s_WorldCacheFile || _Time != s_WorldCacheTime) // FIXME: This breaks repeated exports while the file is open and being changed!!! Not an issue for now
 	{
 		// Erase all cached builds
 		for (std::map<INode *, std::pair<NL3D::CMesh::CMeshBuild *, NL3D::CMeshBase::CMeshBaseBuild *>>::iterator it(s_WorldCache.begin()), end(s_WorldCache.end()); it != end; ++it)
@@ -449,10 +451,11 @@ void CRTWorld::getAllSelectedNode	(vector< CMesh::CMeshBuild* > &Meshes,
 		s_WorldCacheAABBox.clear();
 		s_WorldCacheRoot = _Ip->GetRootNode();
 		s_WorldCacheFile = MaxTStrToUtf8(_Ip->GetCurFileName());
+		s_WorldCacheTime = _Time;
 	}
 
-	// Get time
-	TimeValue tvTime = _Ip->GetTime();
+	// The time of the world
+	TimeValue tvTime = _Time;
 
 	// Get node count
 	int nNumSelNode = _Ip->GetSelNodeCount();
@@ -489,7 +492,7 @@ void CRTWorld::getAllNodeInScene	(vector< CMesh::CMeshBuild* > &Meshes,
 									vector<SLightBuild> &AllLights, const set<INode*> &excludeNode,
 									INode* pNode)
 {
-	if (_Ip->GetRootNode() != s_WorldCacheRoot || MaxTStrToUtf8(_Ip->GetCurFileName()) != s_WorldCacheFile) // FIXME: This breaks repeated exports while the file is open and being changed!!! Not an issue for now
+	if (_Ip->GetRootNode() != s_WorldCacheRoot || MaxTStrToUtf8(_Ip->GetCurFileName()) != s_WorldCacheFile || _Time != s_WorldCacheTime) // FIXME: This breaks repeated exports while the file is open and being changed!!! Not an issue for now
 	{
 		// Erase all cached builds
 		for (std::map<INode *, std::pair<NL3D::CMesh::CMeshBuild *, NL3D::CMeshBase::CMeshBaseBuild *>>::iterator it(s_WorldCache.begin()), end(s_WorldCache.end()); it != end; ++it)
@@ -501,13 +504,14 @@ void CRTWorld::getAllNodeInScene	(vector< CMesh::CMeshBuild* > &Meshes,
 		s_WorldCacheAABBox.clear();
 		s_WorldCacheRoot = _Ip->GetRootNode();
 		s_WorldCacheFile = MaxTStrToUtf8(_Ip->GetCurFileName());
+		s_WorldCacheTime = _Time;
 	}
 
 	if( pNode == NULL )
 		pNode = _Ip->GetRootNode();
 
-	// Get a pointer on the object's node
-	TimeValue tvTime = _Ip->GetTime();
+	// The time of the world
+	TimeValue tvTime = _Time;
 
 	// Add the node
 	addNode (pNode, Meshes,  BaseMeshes, INodes, AllLights, excludeNode, tvTime);

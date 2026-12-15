@@ -723,13 +723,13 @@ void CExportNel::buildScene (NL3D::CScene &scene, NL3D::CShapeBank &shapeBank, I
 			if (RPO::isZone (*pNode, tvTime) && landscape)
 			{
 				// Get a Object pointer
-				ObjectState os=pNode->EvalWorldState(_Ip->GetTime()); 
+				ObjectState os = pNode->EvalWorldState(tvTime);
 
 				// Ok ?
 				if (os.obj)
 				{
 					// Convert in 3ds NeL patch mesh
-					RPO *tri = (RPO *) os.obj->ConvertToType(_Ip->GetTime(), RYKOLPATCHOBJ_CLASS_ID);
+					RPO *tri = (RPO *)os.obj->ConvertToType(tvTime, RYKOLPATCHOBJ_CLASS_ID);
 					if (tri)
 					{
 						CZone zone;

@@ -68,8 +68,7 @@ NL3D::IShape *CExportNel::buildRemanence(INode& node, TimeValue time)
 	// 
 	// get geometry
 	
-	TimeValue tv = _Ip->GetTime();
-	ObjectState os = node.EvalWorldState(_Ip->GetTime());		
+	TimeValue tv = time;
 	Object *obj = node.EvalWorldState(time).obj;	
 	if (obj->SuperClassID() != SHAPE_CLASS_ID)
 	{

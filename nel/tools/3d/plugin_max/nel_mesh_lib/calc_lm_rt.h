@@ -139,10 +139,13 @@ class CRTWorld
 	static std::map<INode *, NLMISC::CAABBox> s_WorldCacheAABBox;
 	static INode *s_WorldCacheRoot;
 	static std::string s_WorldCacheFile;
+	// The time the cached meshes were taken at: a world for another time takes them again
+	static TimeValue s_WorldCacheTime;
 
 public:
 
-	CRTWorld (bool errorInDialog, bool view, bool absolutePath, Interface *ip, std::string errorTitle, CExportNel *exp);
+	// time: the time the lightmap is calculated at, which the meshes of the world are taken at
+	CRTWorld(bool errorInDialog, bool view, bool absolutePath, Interface *ip, std::string errorTitle, CExportNel *exp, TimeValue time);
 	~CRTWorld();
 	// Build meshes from lights (if a mesh interact with at least one light except ambient)
 	void build	(std::vector<SLightBuild> &AllLights, NLMISC::CVector &vGlobalTrans, 
@@ -184,6 +187,7 @@ private:
 
 	bool isInteractionLightMesh (SLightBuild &rSLB, NL3D::CMesh::CMeshBuild &rMB, NL3D::CMeshBase::CMeshBaseBuild &rMBB);
 
+	// clang-format off
 	// Pointer on the interface
 	Interface						*_Ip;
 
@@ -201,6 +205,10 @@ private:
 
 	// Pointer on Nel export object
 	CExportNel						*_Export;
+
+	// The time the meshes of the world are taken at
+	TimeValue						_Time;
+	// clang-format on
 };
 
 
