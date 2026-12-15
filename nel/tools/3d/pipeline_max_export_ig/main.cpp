@@ -761,7 +761,7 @@ typedef EDITMESH::SEdits SEditMeshEdits;
 // PRS controller (reference 0) over the mod-context TM (0x2510 of the paired mod-app slot).
 struct SModOp
 {
-	int Type; // 0 = Edit Mesh, 1 = Mirror
+	int Type; // 0 = Edit Mesh, 1 = Mirror, 2 = XForm
 	SEditMeshEdits Edits;
 	Matrix3M GizmoTM;
 	Matrix3M CtxTM;
@@ -769,6 +769,24 @@ struct SModOp
 	float MirrorOffset;
 	bool MirrorCopy;
 };
+
+// XForm modifier ((0x25215824, 0)): every vertex through its gizmo in the frame of its mod context,
+// v * ctxTM * gizmo * ctxTM^-1, in the arithmetic of the shape export's evaluation (MESHEVAL's XForm), so that the
+// exports put a vertex at the same place
+static void applyXForm(const SModOp &op, std::vector<NLMISC::CVector> &verts)
+{
+	const Matrix3M full = op.CtxTM * op.GizmoTM * inverseM3(op.CtxTM);
+	for (size_t i = 0; i < verts.size(); ++i)
+	{
+		NLMISC::CVector &v = verts[i];
+		const float x = v.x * full.m[0][0] + v.y * full.m[1][0] + v.z * full.m[2][0] + full.m[3][0];
+		const float y = v.x * full.m[0][1] + v.y * full.m[1][1] + v.z * full.m[2][1] + full.m[3][1];
+		const float z = v.x * full.m[0][2] + v.y * full.m[1][2] + v.z * full.m[2][2] + full.m[3][2];
+		v.x = x;
+		v.y = y;
+		v.z = z;
+	}
+}
 
 static void applyMirror(const SModOp &op, std::vector<NLMISC::CVector> &verts, std::vector<SMeshTri> &tris)
 {
@@ -921,6 +939,30 @@ static bool nodeWorldMesh(INode &node, SNodeTMCache &tmCache, SMeshData &out)
 					CDerivedObject::modAppContextTM(app, &op.CtxTM.m[0][0]);
 					opStack.push_back(op);
 				}
+				else if (mcid == NLMISC::CClassId(0x25215824, 0x00000000)) // XForm
+				{
+					// the gizmo is the PRS among the modifier's references, over the mod-context TM of its mod app
+					SModOp op;
+					op.Type = 2;
+					op.GizmoTM = Matrix3M::identity();
+					op.CtxTM = Matrix3M::identity();
+					op.MirrorAxis = 0;
+					op.MirrorOffset = 0.0f;
+					op.MirrorCopy = false;
+					CReferenceMaker *xrm = dynamic_cast<CReferenceMaker *>(derived->modifier(m));
+					for (uint r = 0; xrm && r < xrm->nbReferences(); ++r)
+					{
+						if (CControlPRS *prs = dynamic_cast<CControlPRS *>(xrm->getReference(r)))
+						{
+							Point3M gp = posValueAt0(dynamic_cast<CSceneClass *>(prs->positionController()));
+							QuatM gr = rotValueAt0(dynamic_cast<CSceneClass *>(prs->rotationController()));
+							ScaleValueM gs = scaleValueAt0(dynamic_cast<CSceneClass *>(prs->scaleController()));
+							op.GizmoTM = composePRS(gp, gr, gs);
+						}
+					}
+					CDerivedObject::modAppContextTM(app, &op.CtxTM.m[0][0]);
+					opStack.push_back(op);
+				}
 				else if (mcid != NLMISC::CClassId(0x000f72b1, 0x00000000)) // UVW Map: geometry-neutral
 				{
 					fprintf(stderr, "WARNING: node '%s' has unhandled modifier %s; geometry evaluated without it\n",
@@ -945,8 +987,10 @@ static bool nodeWorldMesh(INode &node, SNodeTMCache &tmCache, SMeshData &out)
 	{
 		if (opStack[i - 1].Type == 0)
 			applyEditMeshEdits(opStack[i - 1].Edits, objVerts, out.Tris, ucstring(n->userName()).toUtf8());
-		else
+		else if (opStack[i - 1].Type == 1)
 			applyMirror(opStack[i - 1], objVerts, out.Tris);
+		else
+			applyXForm(opStack[i - 1], objVerts);
 		if (dbgThis)
 		{
 			float zmin = 1e30f, zmax = -1e30f;

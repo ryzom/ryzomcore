@@ -314,6 +314,7 @@ if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_glt
             ut_max_quat_matrix.test.cpp
             ut_max_transform_reader.test.cpp
             ut_max_collision_mesh.test.cpp
+            ut_max_ligo_instance_group.test.cpp
             ut_pipeline_scratch.h
             ut_max_edit_copy.h
             ${MAX_SHAPE_SOURCES}
@@ -360,6 +361,11 @@ endif ()
 if (TARGET nel_max_shape_build_test AND TARGET pipeline_max_export_cmb)
     add_dependencies(nel_max_shape_build_test pipeline_max_export_cmb)
     target_compile_definitions(nel_max_shape_build_test PRIVATE PMB_CMB_EXPORTER="$<TARGET_FILE:pipeline_max_export_cmb>")
+endif ()
+# The instance group tool on ligo bricks of the graphics folder (without it those tests are left out)
+if (TARGET nel_max_shape_build_test AND TARGET pipeline_max_export_ig)
+    add_dependencies(nel_max_shape_build_test pipeline_max_export_ig)
+    target_compile_definitions(nel_max_shape_build_test PRIVATE PMB_IG_EXPORTER="$<TARGET_FILE:pipeline_max_export_ig>")
 endif ()
 # The animation tool's authoring aid on files of the graphics folder (without it that test is skipped)
 if (TARGET nel_max_shape_build_test AND TARGET pipeline_max_export_anim)
