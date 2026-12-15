@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests of the report of the ligo tier of cmb_corpus.py: the counts, a line naming each .cmb that differs and the brick
-that writes it, and one naming each brick whose export fails, with the last line of its error output.
+that writes it, and one naming each brick whose export fails, with the last line of its error output; and of the order
+of the bricks of cmb_corpus.py and ligo_ig_corpus.py, the order the ligo export reads them in, whose last writer of a
+name is the file the reference holds.
 
   cmb_corpus_test.py
 
@@ -9,12 +11,14 @@ Needs no binaries and no asset checkout. Exit 0 when every case holds, 1 otherwi
 
 import os
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # the folder of the script is not on the path of every Python (the embeddable builds leave it off)
 
 import cmb_corpus
+import ligo_ig_corpus
 
 
 def brick(eco, name, igs):
@@ -30,14 +34,44 @@ class LigoReportTest(unittest.TestCase):
         self.assertEqual({"match": 1, "close": 1, "diff": 1, "noref": 1, "exportfail": 0}, counts)
         self.assertEqual(["    LIGO DIFF jungle/ma_serre.cmb (zonematerial-foret-18_village_a.max)"], lines)
 
-    def test_a_cmb_two_bricks_write_is_counted_and_named_once(self):
+    def test_a_cmb_two_bricks_write_is_counted_once_as_the_last_writes_it(self):
         counts, lines = cmb_corpus.ligo_report([
-            brick("jungle", "zonematerial-a-1.max", [("shared.cmb", "diff")]),
-            brick("jungle", "zonematerial-a-2.max", [("shared.cmb", "match")]),
+            brick("jungle", "zonematerial-a-1.max", [("shared.cmb", "match")]),
+            brick("jungle", "zonematerial-a-2.max", [("shared.cmb", "diff")]),
         ])
         self.assertEqual(1, counts["diff"])
         self.assertEqual(0, counts["match"])
-        self.assertEqual(["    LIGO DIFF jungle/shared.cmb (zonematerial-a-1.max)"], lines)
+        self.assertEqual(["    LIGO DIFF jungle/shared.cmb (zonematerial-a-2.max)"], lines)
+
+    def test_a_cmb_of_one_name_in_two_ecosystems_is_two_files(self):
+        counts, lines = cmb_corpus.ligo_report([
+            brick("jungle", "zonematerial-a-1.max", [("shared.cmb", "diff")]),
+            brick("desert", "zonematerial-b-1.max", [("shared.cmb", "match")]),
+        ])
+        self.assertEqual(1, counts["diff"])
+        self.assertEqual(1, counts["match"])
+
+
+class LigoOrderTest(unittest.TestCase):
+    def test_the_bricks_are_in_the_order_the_export_reads_them(self):
+        # getFiles lists an NTFS folder by the names in upper case: an underscore (0x5f) comes after the capitals there,
+        # where in code point order it comes before the small letters; the dot comes before the underscore in both
+        names = ["zonematerial-jungle-2_goo.max", "zonematerial-jungle-2.max", "zonematerial-a_b-c.max", "zonematerial-ab-c.max"]
+        with tempfile.TemporaryDirectory() as graphics:
+            folder = os.path.join(graphics, "landscape", "ligo", "jungle", "max")
+            os.makedirs(folder)
+            for name in names:
+                with open(os.path.join(folder, name), "wb") as f:
+                    f.write(cmb_corpus.OLE_MAGIC)
+            expected = ["zonematerial-ab-c.max", "zonematerial-a_b-c.max", "zonematerial-jungle-2.max",
+                        "zonematerial-jungle-2_goo.max"]
+            self.assertEqual(expected, [os.path.basename(p) for _, p in cmb_corpus.enumerate_ligo(graphics)])
+            self.assertEqual(expected, [os.path.basename(p) for _, p in ligo_ig_corpus.enumerate_corpus(graphics)])
+
+    def test_a_group_two_bricks_write_is_the_last_ones(self):
+        last = ligo_ig_corpus.last_writers([("jungle", ["jungle-2.ig", "a.ig"]), ("jungle", ["jungle-2.ig"]),
+                                            ("desert", ["a.ig"])])
+        self.assertEqual({("jungle", "jungle-2.ig"): 1, ("jungle", "a.ig"): 0, ("desert", "a.ig"): 2}, last)
 
     def test_a_brick_whose_export_fails_is_named_with_its_last_error_line(self):
         path = os.path.join("graphics", "landscape", "ligo", "jungle", "max", "zonematerial-foret-mz_ilot_butte_new.max")

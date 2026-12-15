@@ -84,12 +84,15 @@ DIFF_BUDGET = 8
 
 
 def enumerate_corpus(graphics_dir):
+    """The bricks in the order the ligo export reads them: its script takes getFiles of the folder, which lists an NTFS
+    folder by the names in upper case (nel_ligo_export.ms). The export writes the groups of each brick in turn into one
+    folder, so a group several bricks write is the last one's (last_writers)."""
     files = []
     for eco in ECOSYSTEMS:
         d = os.path.join(graphics_dir, "landscape", "ligo", eco, "max")
         if not os.path.isdir(d):
             continue
-        for fn in sorted(os.listdir(d)):
+        for fn in sorted(os.listdir(d), key=lambda n: (n.upper(), n)):
             if not fn.endswith(".max"):
                 continue
             base = fn[:-4]
@@ -107,6 +110,16 @@ def enumerate_corpus(graphics_dir):
                 continue
             files.append((eco, path))
     return files
+
+
+def last_writers(written):
+    """For each (ecosystem, name) the index of the last brick that writes it, from the names each brick writes in the
+    order the export reads the bricks: the file the reference holds."""
+    last = {}
+    for i, (eco, names) in enumerate(written):
+        for name in names:
+            last[(eco, name)] = i
+    return last
 
 
 def main():
@@ -221,9 +234,10 @@ def main():
 
     # Serial aggregation in submission order (deterministic output, matches ig_corpus.py /
     # anim_corpus.py's discipline for the same reason: parallel completion order must not affect
-    # the printed report).
-    seen_ig = set()
-    for res in results:
+    # the printed report). A group several bricks write is compared as the last one writes it, as the
+    # export leaves it (last_writers).
+    last = last_writers([(r["eco"], [ig["name"] for ig in r["igs"]]) for r in results])
+    for index, res in enumerate(results):
         path = res["path"]
         if res["t1"] is not None:
             if res["t1"]:
@@ -247,10 +261,8 @@ def main():
         elif t3 == "exported":
             exported += 1
             for ig in res["igs"]:
-                key = (res["eco"], ig["name"])
-                if key in seen_ig:
+                if last[(res["eco"], ig["name"])] != index:
                     continue
-                seen_ig.add(key)
                 sk, sout = ig["status"]
                 if sk == "match":
                     direct_match += 1

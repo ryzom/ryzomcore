@@ -120,24 +120,27 @@ def cmp_close(a_path, b_path):
 
 
 def ligo_report(results):
-    """The counts of the ligo tier and its lines, from the results of the bricks in their order: each
-    {"path", "eco", "igs": [(name, status)]} or {"path", "eco", "exportfail": the end of its error
-    output}. A .cmb of a name two bricks write is counted once, as the first writes it. A line names
-    each .cmb that differs and the brick that writes it, and each brick whose export fails with the
-    last line of its error output."""
+    """The counts of the ligo tier and its lines, from the results of the bricks in the order the export
+    reads them (enumerate_ligo): each {"path", "eco", "igs": [(name, status)]} or {"path", "eco",
+    "exportfail": the end of its error output}. A .cmb of a name two bricks of an ecosystem write is
+    counted once, as the last writes it: the export writes the collision meshes of each brick in turn
+    into the folder of the ecosystem. A line names each .cmb that differs and the brick that writes
+    it, and each brick whose export fails with the last line of its error output."""
     counts = {"match": 0, "close": 0, "diff": 0, "noref": 0, "exportfail": 0}
     lines = []
-    seen = set()
-    for res in results:
+    last = {}
+    for index, res in enumerate(results):
+        for name, status in res.get("igs", []):
+            last[(res["eco"], name)] = index
+    for index, res in enumerate(results):
         if "exportfail" in res:
             counts["exportfail"] += 1
             tail = res["exportfail"].strip().splitlines()
             lines.append("    LIGO EXPORT FAIL %s: %s" % (res["path"], tail[-1] if tail else "(no error output)"))
             continue
         for name, status in res.get("igs", []):
-            if name in seen:
+            if last[(res["eco"], name)] != index:
                 continue
-            seen.add(name)
             counts[status] += 1
             if status == "diff":
                 lines.append("    LIGO DIFF %s/%s (%s)" % (res["eco"], name, os.path.basename(res["path"])))
@@ -145,12 +148,14 @@ def ligo_report(results):
 
 
 def enumerate_ligo(graphics_dir):
+    """The bricks in the order the ligo export reads them: its script takes getFiles of the folder, which lists an NTFS
+    folder by the names in upper case (nel_ligo_export.ms)."""
     files = []
     for eco in ECOSYSTEMS:
         d = os.path.join(graphics_dir, "landscape", "ligo", eco, "max")
         if not os.path.isdir(d):
             continue
-        for fn in sorted(os.listdir(d)):
+        for fn in sorted(os.listdir(d), key=lambda n: (n.upper(), n)):
             if not fn.endswith(".max"):
                 continue
             toks = fn[:-4].split("-")
