@@ -1972,7 +1972,7 @@ void CPSEmitter::serial(NLMISC::IStream &f)
 				if (_PeriodScheme)
 				{
 					f.serial(trueB);
-					f.serialPolyPtr(_PeriodScheme);
+					f.serialHeldPolyPtr(_PeriodScheme);
 				}
 				else
 				{
@@ -1990,7 +1990,7 @@ void CPSEmitter::serial(NLMISC::IStream &f)
 		if (_GenNbScheme)
 		{
 			f.serial(trueB);
-			f.serialPolyPtr(_GenNbScheme);
+			f.serialHeldPolyPtr(_GenNbScheme);
 		}
 		else
 		{
@@ -2009,7 +2009,7 @@ void CPSEmitter::serial(NLMISC::IStream &f)
 				if (useScheme)
 				{
 					delete _PeriodScheme;
-					f.serialPolyPtr(_PeriodScheme);
+					f.serialHeldPolyPtr(_PeriodScheme);
 				}
 				else
 				{
@@ -2030,7 +2030,7 @@ void CPSEmitter::serial(NLMISC::IStream &f)
 		if (useScheme)
 		{
 			delete _GenNbScheme;
-			f.serialPolyPtr(_GenNbScheme);
+			f.serialHeldPolyPtr(_GenNbScheme);
 		}
 		else
 		{
@@ -2223,7 +2223,7 @@ void CPSModulatedEmitter::serialEmitteeSpeedScheme(NLMISC::IStream &f)
 	f.serial(useScheme);
 	if (useScheme)
 	{
-		f.serialPolyPtr(_EmitteeSpeedScheme);
+		f.serialHeldPolyPtr(_EmitteeSpeedScheme);
 	}
 	else
 	{

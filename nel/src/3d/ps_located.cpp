@@ -1524,7 +1524,7 @@ void CPSLocated::serial(NLMISC::IStream &f)
 		f.serial(useScheme);
 		if (useScheme)
 		{
-			f.serialPolyPtr(_LifeScheme);
+			f.serialHeldPolyPtr(_LifeScheme);
 		}
 		else
 		{
@@ -1535,7 +1535,7 @@ void CPSLocated::serial(NLMISC::IStream &f)
 		f.serial(useScheme);
 		if (useScheme)
 		{
-			f.serialPolyPtr(_MassScheme);
+			f.serialHeldPolyPtr(_MassScheme);
 		}
 		else
 		{
@@ -1550,7 +1550,7 @@ void CPSLocated::serial(NLMISC::IStream &f)
 		if (_LifeScheme)
 		{
 			f.serial(bTrue);
-			f.serialPolyPtr(_LifeScheme);
+			f.serialHeldPolyPtr(_LifeScheme);
 		}
 		else
 		{
@@ -1560,7 +1560,7 @@ void CPSLocated::serial(NLMISC::IStream &f)
 		if (_MassScheme)
 		{
 			f.serial(bTrue);
-			f.serialPolyPtr(_MassScheme);
+			f.serialHeldPolyPtr(_MassScheme);
 		}
 		else
 		{
@@ -1614,7 +1614,12 @@ void CPSLocated::serial(NLMISC::IStream &f)
 	if (f.isReading())
 	{
 		for (uint k = 0; k < _LocatedBoundCont.size(); ++k)
+		{
 			checkPSRead(f, _LocatedBoundCont[k] && _LocatedBoundCont[k]->getOwner() == this, "a bound object of a located that is not its owner");
+			// (the located deletes each of them)
+			checkPSRead(f, std::find(_LocatedBoundCont.begin(), _LocatedBoundCont.begin() + k, _LocatedBoundCont[k]) == _LocatedBoundCont.begin() + k,
+			    "a bound object a located holds twice");
+		}
 	}
 
 	if (ver > 1)
@@ -1665,6 +1670,9 @@ void CPSLocated::checkReadLinks(const NLMISC::IStream &f, CParticleSystem &syste
 	{
 		CParticleSystemProcess *process = system.getProcess(k);
 		checkPSRead(f, process && process->getOwner() == &system, "a process that is not one of its system");
+		// (the system deletes each of them)
+		for (uint32 other = 0; other < k; ++other)
+			checkPSRead(f, system.getProcess(other) != process, "a process a system holds twice");
 		if (CPSLocated *l = dynamic_cast<CPSLocated *>(process))
 			located.push_back(l);
 	}

@@ -132,7 +132,7 @@ std::string IStream::idObjectError(uint64 node, const CIdObject &entry)
 }
 
 // ======================================================================================================
-void			IStream::serialIStreamable(IStreamable* &ptr, bool (*isOfClass)(const IStreamable *))
+void			IStream::serialIStreamable(IStreamable* &ptr, bool (*isOfClass)(const IStreamable *), bool held)
 {
 	uint64	node=0;
 
@@ -223,6 +223,12 @@ void			IStream::serialIStreamable(IStreamable* &ptr, bool (*isOfClass)(const ISt
 				// Close the node header
 				xmlPushEnd ();
 
+				// An object its reader alone holds is read once (a damaged id can name one another reader holds)
+				if (held)
+				{
+					ptr = nullptr;
+					throw EStream(*this, toString("the object %" NL_I64 "u the stream names again is held by the reader of its first place", node));
+				}
 				// The object an id names is of the class the reader takes (a damaged id can name another)
 				if (!it->second.Streamable || !isOfClass(it->second.Streamable))
 				{
@@ -308,13 +314,13 @@ void IStream::serialOwnedIStreamable(IStreamable *&ptr, bool (*isOfClass)(const 
 {
 	if (!isReading())
 	{
-		serialIStreamable(ptr, isOfClass);
+		serialIStreamable(ptr, isOfClass, false);
 		return;
 	}
 	++m_OwnedReadDepth;
 	try
 	{
-		serialIStreamable(ptr, isOfClass);
+		serialIStreamable(ptr, isOfClass, false);
 	}
 	catch (...)
 	{

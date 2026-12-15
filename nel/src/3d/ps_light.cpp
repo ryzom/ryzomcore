@@ -86,7 +86,7 @@ void CPSLight::serial(NLMISC::IStream &f)
 	f.serial(hasColorScheme);
 	if (hasColorScheme)
 	{
-		f.serialPolyPtr(_ColorScheme);
+		f.serialHeldPolyPtr(_ColorScheme);
 	}
 	else
 	{
@@ -97,7 +97,7 @@ void CPSLight::serial(NLMISC::IStream &f)
 	f.serial(hasAttenStartScheme);
 	if (hasAttenStartScheme)
 	{
-		f.serialPolyPtr(_AttenStartScheme);
+		f.serialHeldPolyPtr(_AttenStartScheme);
 	}
 	else
 	{
@@ -108,7 +108,7 @@ void CPSLight::serial(NLMISC::IStream &f)
 	f.serial(hasAttenEndScheme);
 	if (hasAttenEndScheme)
 	{
-		f.serialPolyPtr(_AttenEndScheme);
+		f.serialHeldPolyPtr(_AttenEndScheme);
 	}
 	else
 	{

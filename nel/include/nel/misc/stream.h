@@ -580,7 +580,19 @@ public:
 	 */
 	template<class T>
 	void			serialPolyPtr(T* &ptr)
-	{ IStreamable *p=ptr; serialIStreamable(p, &isStreamableOf<T>); ptr= static_cast<T*>(p);}
+	{ IStreamable *p=ptr; serialIStreamable(p, &isStreamableOf<T>, false); ptr= static_cast<T*>(p);}
+
+	/**
+	 * Serialize a Polymorphic Objet Ptr as serialPolyPtr() does, for an object its reader alone holds (and deletes). Reading,
+	 * an id that names an object read before, which another reader holds, is an EStream: the stream is damaged.
+	 */
+	template <class T>
+	void serialHeldPolyPtr(T *&ptr)
+	{
+		IStreamable *p = ptr;
+		serialIStreamable(p, &isStreamableOf<T>, true);
+		ptr = static_cast<T *>(p);
+	}
 
 	/**
 	 * Serialize a Polymorphic Objet Ptr as serialPolyPtr() does, for an object that will be the caller's alone (the root
@@ -1051,8 +1063,9 @@ private:
 	// The error of a reference of the stream to an object read before that is not of the class its reader takes
 	static std::string idObjectError(uint64 node, const CIdObject &entry);
 
-	// Ptr serialization. Reading, isOfClass tells whether the object is of the class the reader takes.
-	void			serialIStreamable(IStreamable* &ptr, bool (*isOfClass)(const IStreamable *)) ;
+	// Ptr serialization. Reading, isOfClass tells whether the object is of the class the reader takes, and held whether the
+	// reader alone holds it (an id of an object read before is then refused).
+	void			serialIStreamable(IStreamable* &ptr, bool (*isOfClass)(const IStreamable *), bool held) ;
 	void serialOwnedIStreamable(IStreamable *&ptr, bool (*isOfClass)(const IStreamable *));
 
 	// The depth of serialOwnedPolyPtr() reads in progress: within one, an object whose serial throws is deleted

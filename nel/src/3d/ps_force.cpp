@@ -199,7 +199,7 @@ void CPSForceIntensity::serialForceIntensity(NLMISC::IStream &f)
 		{
 			bool bFalse = false;
 			f.serial(bFalse);
-			f.serialPolyPtr(_IntensityScheme);
+			f.serialHeldPolyPtr(_IntensityScheme);
 		}
 		else
 		{
@@ -218,7 +218,7 @@ void CPSForceIntensity::serialForceIntensity(NLMISC::IStream &f)
 		}
 		else
 		{
-			f.serialPolyPtr(_IntensityScheme);
+			f.serialHeldPolyPtr(_IntensityScheme);
 		}
 	}
 }

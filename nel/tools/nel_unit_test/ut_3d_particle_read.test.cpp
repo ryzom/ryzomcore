@@ -890,6 +890,88 @@ TEST(CUTParticleRead, AShapeWhoseSystemDoesNotReadSaysWhyToTheParticleEditors)
 	scene.deleteInstance(model);
 }
 
+namespace {
+
+/// A dot whose color scheme can be set to another's, as a damaged file names one
+struct CSharingDot : public NL3D::CPSDot
+{
+	void setSchemeOnly(NL3D::CPSAttribMaker<NLMISC::CRGBA> *scheme) { _ColorScheme = scheme; }
+};
+
+/// A located that can hold a bound object twice, as a damaged file names one
+struct CTwiceLocated : public NL3D::CPSLocated
+{
+	void holdAgain(NL3D::CPSLocatedBindable *bound) { _LocatedBoundCont.push_back(bound); }
+	void forgetLast() { _LocatedBoundCont.pop_back(); }
+};
+
+} // namespace
+
+// An attribute maker that a second object names, which would hold it as well, is a stream error
+TEST(CUTParticleRead, AnAttributeMakerTwoObjectsHoldIsAStreamError)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *located = new NL3D::CPSLocated;
+	system->attach(located);
+	CSharingDot *first = new CSharingDot;
+	CSharingDot *second = new CSharingDot;
+	located->bind(first);
+	located->bind(second);
+	first->setColorScheme(new NL3D::CPSColorBlender(NLMISC::CRGBA::Black, NLMISC::CRGBA::White));
+	second->setSchemeOnly(first->getColorScheme());
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	second->setSchemeOnly(nullptr);
+	delete system;
+	const std::string error = readError(std::string((const char *)s.buffer(), s.length()));
+	EXPECT_NE(std::string::npos, error.find("names again is held by the reader of its first place")) << error;
+}
+
+// A bound object a located holds twice is a stream error
+TEST(CUTParticleRead, ABoundObjectALocatedHoldsTwiceIsAStreamError)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	CTwiceLocated *located = new CTwiceLocated;
+	system->attach(located);
+	NL3D::CPSDot *dot = new NL3D::CPSDot;
+	located->bind(dot);
+	located->holdAgain(dot);
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	located->forgetLast();
+	delete system;
+	const std::string error = readError(std::string((const char *)s.buffer(), s.length()));
+	EXPECT_NE(std::string::npos, error.find("a bound object a located holds twice")) << error;
+}
+
+// A process a system holds twice is a stream error
+TEST(CUTParticleRead, AProcessASystemHoldsTwiceIsAStreamError)
+{
+	CNamesRead names(true);
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	system->setName("R27_SYS");
+	NL3D::CPSLocated *located = new NL3D::CPSLocated;
+	system->attach(located);
+	located->bind(new NL3D::CPSDot);
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
+	delete system;
+	std::string bytes((const char *)s.buffer(), s.length());
+	EXPECT_EQ(std::string(), readError(bytes));
+	// (the processes: their count, then the first written whole, its id before its class name; the name of the system after them)
+	const size_t className = bytes.find(stringBytes("CPSLocated"));
+	ASSERT_NE(std::string::npos, className);
+	ASSERT_GE(className, sizeof(uint64) + sizeof(uint32));
+	const std::string id = bytes.substr(className - sizeof(uint64), sizeof(uint64));
+	ASSERT_EQ(rawBytes((uint32)1), bytes.substr(className - sizeof(uint64) - sizeof(uint32), sizeof(uint32)));
+	bytes.replace(className - sizeof(uint64) - sizeof(uint32), sizeof(uint32), rawBytes((uint32)2));
+	const size_t name = bytes.find(stringBytes("R27_SYS"));
+	ASSERT_NE(std::string::npos, name);
+	bytes.insert(name, id);
+	const std::string error = readError(bytes);
+	EXPECT_NE(std::string::npos, error.find("a process a system holds twice")) << error;
+}
+
 // A shape whose system does not read: its instanciation gives none, told once by an asset error with the name of the shape,
 // and the model of an instance draws none, as a system that is gone
 TEST(CUTParticleRead, AShapeWhoseSystemDoesNotReadGivesNoneAndSaysItOnce)

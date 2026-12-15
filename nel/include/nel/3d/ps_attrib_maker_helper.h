@@ -1640,7 +1640,7 @@ public:
 		{
 			if (_Scheme) delete _Scheme;
 		}
-		f.serialPolyPtr(_Scheme);
+		f.serialHeldPolyPtr(_Scheme);
 		f.serial(_T);
 		f.serial(_DefaultValue);
 	}

@@ -990,7 +990,7 @@ void CParticleSystem::serial(NLMISC::IStream &f)
 		bool keepEllapsedTimeForLifeUpdate = _KeepEllapsedTimeForLifeUpdate;
 		f.serial(keepEllapsedTimeForLifeUpdate);
 		_KeepEllapsedTimeForLifeUpdate = keepEllapsedTimeForLifeUpdate;
-		f.serialPolyPtr(_ColorAttenuationScheme);
+		f.serialHeldPolyPtr(_ColorAttenuationScheme);
 	}
 
 	if (version >= 11)

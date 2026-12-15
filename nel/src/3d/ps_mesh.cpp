@@ -1606,7 +1606,7 @@ void CPSConstraintMesh::serial(NLMISC::IStream &f)
 		f.serial(useScheme);
 		if (useScheme)
 		{
-			f.serialPolyPtr(_MorphScheme);
+			f.serialHeldPolyPtr(_MorphScheme);
 		}
 		else
 		{

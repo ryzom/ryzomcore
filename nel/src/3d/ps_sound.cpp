@@ -321,7 +321,7 @@ void			CPSSound::serial(NLMISC::IStream &f)
 	f.serial(hasScheme);
 	if (hasScheme)
 	{
-		f.serialPolyPtr(_GainScheme);
+		f.serialHeldPolyPtr(_GainScheme);
 	}
 	else
 	{
@@ -340,7 +340,7 @@ void			CPSSound::serial(NLMISC::IStream &f)
 			f.serial(hasScheme);
 			if (hasScheme)
 			{
-				f.serialPolyPtr(_PitchScheme);
+				f.serialHeldPolyPtr(_PitchScheme);
 			}
 			else
 			{
@@ -354,7 +354,7 @@ void			CPSSound::serial(NLMISC::IStream &f)
 		f.serial(hasScheme);
 		if (hasScheme)
 		{
-			f.serialPolyPtr(_PitchScheme);
+			f.serialHeldPolyPtr(_PitchScheme);
 		}
 		else
 		{

@@ -16,6 +16,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -362,4 +363,38 @@ TEST_F(CUTMiscStreamTest, aPointerReadOnceIsNamedAgainAsAnObjectOfAClassItIs)
 	delete readSecond;
 	delete apple;
 	delete second;
+}
+
+// An object its reader alone holds is written as serialPolyPtr writes it, and read once: an id that names it again, where
+// another reader would hold it, is a stream error
+TEST_F(CUTMiscStreamTest, anObjectItsReaderAloneHoldsIsReadOnce)
+{
+	registerStreamClasses();
+	CUTStreamFruit *fruit = new CUTStreamFruit;
+	fruit->Value = 5;
+	NLMISC::CMemStream held(false), plain(false);
+	held.serialHeldPolyPtr(fruit);
+	held.serialHeldPolyPtr(fruit);
+	plain.serialPolyPtr(fruit);
+	plain.serialPolyPtr(fruit);
+	ASSERT_EQ(plain.length(), held.length());
+	EXPECT_EQ(0, memcmp(plain.buffer(), held.buffer(), plain.length()));
+	toReading(held);
+	CUTStreamFruit *first = nullptr, *second = nullptr;
+	held.serialHeldPolyPtr(first);
+	ASSERT_TRUE(first);
+	EXPECT_EQ(5, first->Value);
+	std::string error;
+	try
+	{
+		held.serialHeldPolyPtr(second);
+	}
+	catch (const NLMISC::EStream &e)
+	{
+		error = e.what();
+	}
+	EXPECT_NE(std::string::npos, error.find("names again is held by the reader of its first place")) << error;
+	EXPECT_EQ(nullptr, second);
+	delete first;
+	delete fruit;
 }

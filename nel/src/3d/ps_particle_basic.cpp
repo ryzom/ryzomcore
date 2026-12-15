@@ -171,7 +171,7 @@ void CPSColoredParticle::serialColorScheme(NLMISC::IStream &f)
 	f.serial(useColorScheme);
 	if (useColorScheme)
 	{
-		f.serialPolyPtr(_ColorScheme);
+		f.serialHeldPolyPtr(_ColorScheme);
 	}
 	else
 	{
@@ -232,7 +232,7 @@ void CPSSizedParticle::serialSizeScheme(NLMISC::IStream &f)
 	f.serial(useSizeScheme);
 	if (useSizeScheme)
 	{
-		f.serialPolyPtr(_SizeScheme);
+		f.serialHeldPolyPtr(_SizeScheme);
 	}
 	else
 	{
@@ -296,7 +296,7 @@ void CPSRotated2DParticle::serialAngle2DScheme(NLMISC::IStream &f)
 	f.serial(useAngle2DScheme);
 	if (useAngle2DScheme)
 	{
-		f.serialPolyPtr(_Angle2DScheme);
+		f.serialHeldPolyPtr(_Angle2DScheme);
 	}
 	else
 	{
@@ -431,7 +431,7 @@ void CPSTexturedParticle::serialTextureScheme(NLMISC::IStream &f)
 		f.serial(useTextureIndexScheme);
 		if (useTextureIndexScheme)
 		{
-			f.serialPolyPtr(_TextureIndexScheme);
+			f.serialHeldPolyPtr(_TextureIndexScheme);
 			_TextureIndex = 0;
 		}
 		else
@@ -498,7 +498,7 @@ void CPSRotated3DPlaneParticle::serialPlaneBasisScheme(NLMISC::IStream &f)
 {
 	NL_PS_FUNC(CPSRotated3DPlaneParticle_serialPlaneBasisScheme)
 	f.serialVersion(1);
-	f.serialPolyPtr(_PlaneBasisScheme);
+	f.serialHeldPolyPtr(_PlaneBasisScheme);
 	bool usePlaneBasisScheme = _PlaneBasisScheme != nullptr;
 	if (!usePlaneBasisScheme)
 	{
