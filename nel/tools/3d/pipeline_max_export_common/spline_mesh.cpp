@@ -26,6 +26,7 @@
 
 #include "spline_mesh.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -231,13 +232,23 @@ bool buildSplineMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize
 		const uint32 base = (uint32)out.Verts.size();
 		if (capped[c])
 		{
-			// A curve inside another capped curve is a hole of the cap around it
+			// A curve inside another capped curve is a hole of the cap around it. The program lays a curve
+			// counter-clockwise in XY, a hole (inside an odd number of others) clockwise: the points of a curve that
+			// runs the other way are reversed
+			uint inside = 0;
 			for (uint o = 0; o < nc; ++o)
 				if (o != c && capped[o] && insideXY(p[0], pts[o]))
-				{
-					++out.NestedCurves;
-					break;
-				}
+					++inside;
+			if (inside)
+				++out.NestedCurves;
+			double area = 0.0;
+			for (uint i = 0; i < p.size(); ++i)
+			{
+				const CVector &a = p[i], &b = p[(i + 1) % p.size()];
+				area += (double)a.x * b.y - (double)b.x * a.y;
+			}
+			if ((inside & 1) ? area > 0.0 : area < 0.0)
+				std::reverse(p.begin(), p.end());
 			std::vector<SCapTri> tris;
 			if (!capPolygon(p, tris))
 			{

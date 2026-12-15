@@ -88,7 +88,8 @@ bool capPolygon(const std::vector<NLMISC::CVector> &pts, std::vector<SCapTri> &o
 /// Full conversion: decoded shape (+ interpolation params) → mesh. No closed curve, or a failed cap → empty mesh.
 /// Otherwise, as the counts the Edit Mesh modifiers of the graphics folder record and the reference collision meshes
 /// show: the points of every curve, open ones included, are vertices in curve order; each closed curve is capped,
-/// its faces in curve order (a curve inside another one by itself, see SSplineMesh::NestedCurves).
+/// its faces in curve order (a curve inside another one by itself, see SSplineMesh::NestedCurves); a closed curve is
+/// laid counter-clockwise in XY, its points reversed when it runs clockwise, and a hole clockwise.
 bool buildSplineMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool adaptive,
                      SSplineMesh &out);
 

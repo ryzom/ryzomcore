@@ -1,8 +1,9 @@
 /**
  * \file ut_max_collision_mesh.test.cpp
  * \brief The meshes of the splines the collision nodes of ligo bricks are made of, against what the modelling program
- * recorded of them: the vertex and face counts an Edit Mesh keeps of the mesh it was made on. Files of the graphics
- * folder (NEL_GRAPHICS_DIR, skipped without it).
+ * recorded of them (the vertex and face counts an Edit Mesh keeps of the mesh it was made on), and the collision meshes
+ * the collision export makes of ligo bricks, against the reference collision meshes (their values as constants). Files
+ * of the graphics folder (NEL_GRAPHICS_DIR, skipped without it).
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -35,9 +36,11 @@
 #include <nel/misc/ucstring.h>
 
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
+#include "ut_pipeline_scratch.h"
 #include "../3d/pipeline_max/scene.h"
 #include "../3d/pipeline_max/builtin/node_impl.h"
 #include "../3d/pipeline_max/builtin/derived_object.h"
@@ -56,6 +59,13 @@ std::string graphicsFolder()
 {
 	const char *graphics = getenv("NEL_GRAPHICS_DIR");
 	return graphics && *graphics ? NLMISC::CPath::standardizePath(graphics, true) : std::string();
+}
+
+uint32 toBits(float f)
+{
+	uint32 bits;
+	memcpy(&bits, &f, sizeof(bits));
+	return bits;
 }
 
 /// The mesh of the spline at the bottom of a node's modifiers, and the vertex and face counts the lowest Edit Mesh of
@@ -155,3 +165,100 @@ TEST(CUTMaxCollisionMesh, ACurveInsideAnotherIsSaid)
 	EXPECT_EQ(1u, s.Mesh.NestedCurves);
 	EXPECT_NE(s.RecordedFaces, s.Mesh.Faces.size());
 }
+
+#ifdef PMB_CMB_EXPORTER
+namespace {
+
+// The collision mesh fy_module_village_nb_01 of the brick landscape/ligo/desert/max/zonematerial-desert-nb01.max as the
+// reference holds it: its 52 vertices bit for bit (the 37 first ones those of fy_module_col_nb01, an XRef object of the
+// node Shape01 of stuff/fyros/decors/constructions/village_nb/fy_cn_module.max, a spline of one closed curve running
+// clockwise under an Edit Mesh that moves 35 of its vertices)
+// clang-format off
+const uint32 s_ModuleVerts[][3] = {
+	{ 0x42b249bau, 0x425f4bc1u, 0x427b60e9u },
+	{ 0x42b2166du, 0x425cbea6u, 0x427b5b93u },
+	{ 0x42ae84deu, 0x4253199eu, 0x427b5b93u },
+	{ 0x42ad20f1u, 0x4251e916u, 0x427b60e9u },
+	{ 0x42abc862u, 0x424ff456u, 0x427b60e9u },
+	{ 0x42ad2608u, 0x424c217eu, 0x427b60e9u },
+	{ 0x42ac6a16u, 0x42488b66u, 0x427b60e9u },
+	{ 0x42ab94e0u, 0x4240c8b7u, 0x427b60e9u },
+	{ 0x42ab4a4eu, 0x423cb5dcu, 0x427b60e9u },
+	{ 0x42ab44a6u, 0x4238f51au, 0x427b60e9u },
+	{ 0x42aae181u, 0x4235f213u, 0x427b60f0u },
+	{ 0x42aedcfdu, 0x422a4366u, 0x427b60f2u },
+	{ 0x42b48e1cu, 0x4221a1fbu, 0x427b60f0u },
+	{ 0x42bcdc67u, 0x4217e266u, 0x427b60f5u },
+	{ 0x42c275ccu, 0x421401fcu, 0x427b60ecu },
+	{ 0x42c2d0a0u, 0x420fb38fu, 0x427b60eau },
+	{ 0x42c5e226u, 0x420b26eau, 0x427b60e9u },
+	{ 0x42c9ea54u, 0x420ce183u, 0x427b60e6u },
+	{ 0x42cae836u, 0x4211a508u, 0x427b60ccu },
+	{ 0x42cd7ae6u, 0x420f44ccu, 0x427b60b2u },
+	{ 0x42dce639u, 0x4216e613u, 0x427b60c6u },
+	{ 0x42dc03b2u, 0x4235f547u, 0x427b60d2u },
+	{ 0x42da4005u, 0x423c355bu, 0x427b60cbu },
+	{ 0x42dc3ee7u, 0x423fb78bu, 0x427b60e6u },
+	{ 0x42dbd547u, 0x42478125u, 0x427b60e8u },
+	{ 0x42d8bf37u, 0x424b4b72u, 0x427b60eau },
+	{ 0x42d68507u, 0x424ae76bu, 0x427b60f3u },
+	{ 0x42d2a152u, 0x4253ab63u, 0x427b60feu },
+	{ 0x42cbdbc1u, 0x42605292u, 0x427b60fbu },
+	{ 0x42c6105cu, 0x42689138u, 0x427b60ebu },
+	{ 0x42bfebe8u, 0x426be78cu, 0x427b60e6u },
+	{ 0x42bde3eeu, 0x426b499fu, 0x427b60e9u },
+	{ 0x42bbcf1du, 0x426a1059u, 0x427b60e9u },
+	{ 0x42b9e8c6u, 0x42685180u, 0x427b60e9u },
+	{ 0x42b69ca8u, 0x4264a05cu, 0x427b60e9u },
+	{ 0x42b59da5u, 0x4261217bu, 0x427b60e9u },
+	{ 0x42b27683u, 0x4262bb1fu, 0x427b60e9u },
+	{ 0x42b895c6u, 0x425045e5u, 0x427b5e72u },
+	{ 0x42b096dau, 0x42500551u, 0x427b5eabu },
+	{ 0x42b42b6du, 0x4259a5ddu, 0x427b5611u },
+	{ 0x42b976fdu, 0x4252a385u, 0x427b5c55u },
+	{ 0x42b059c0u, 0x424f6642u, 0x427b5f3au },
+	{ 0x42b57172u, 0x4247d303u, 0x427b65ffu },
+	{ 0x42b65fa2u, 0x424a5384u, 0x427b63c2u },
+	{ 0x42b45f4au, 0x425a36c2u, 0x427b5590u },
+	{ 0x42b8e6c0u, 0x424fcd71u, 0x427b5edeu },
+	{ 0x42b6b09du, 0x4249db11u, 0x427b642eu },
+	{ 0x42b937bau, 0x424f54fdu, 0x427b5f4au },
+	{ 0x42b70197u, 0x4249629cu, 0x427b649au },
+	{ 0x42b969e7u, 0x4245cddau, 0x427b67cdu },
+	{ 0x42bba00bu, 0x424bc03du, 0x427b627du },
+	{ 0x42b21970u, 0x425cba2au, 0x427b52f9u },
+};
+// clang-format on
+
+/// Exports the collision meshes of a ligo brick (relative to the graphics folder) into the scratch folder; false with
+/// the output of the tool
+bool exportBrick(const NLUTPIPELINE::CScratchDir &scratch, const std::string &brick, std::string &output)
+{
+	const int rc = NLUTPIPELINE::runProgram(PMB_CMB_EXPORTER, "--ligo \"" + graphicsFolder() + brick + "\" \"" + scratch.dir() + "\"", output);
+	return rc == 0 || rc == 3;
+}
+
+} // namespace
+
+// The vertices of a spline running clockwise are laid in reverse, as the program lays them: the Edit Mesh over the
+// spline moves the vertices it numbered, and the collision mesh has the vertices of the reference, bit for bit
+TEST(CUTMaxCollisionMesh, AClockwiseCurveIsLaidInReverse)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	NLUTPIPELINE::CScratchDir scratch("max_collision_mesh_module");
+	std::string output;
+	ASSERT_TRUE(exportBrick(scratch, "landscape/ligo/desert/max/zonematerial-desert-nb01.max", output)) << output;
+	NLMISC::CIFile f;
+	ASSERT_TRUE(f.open(scratch.dir() + "fy_module_village_nb_01.cmb")) << output;
+	std::vector<NLMISC::CVector> vertices;
+	f.serialCont(vertices);
+	ASSERT_EQ(sizeof(s_ModuleVerts) / sizeof(s_ModuleVerts[0]), vertices.size());
+	for (size_t i = 0; i < vertices.size(); ++i)
+	{
+		EXPECT_EQ(s_ModuleVerts[i][0], toBits(vertices[i].x)) << "vertex " << i;
+		EXPECT_EQ(s_ModuleVerts[i][1], toBits(vertices[i].y)) << "vertex " << i;
+		EXPECT_EQ(s_ModuleVerts[i][2], toBits(vertices[i].z)) << "vertex " << i;
+	}
+}
+#endif
