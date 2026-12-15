@@ -970,6 +970,42 @@ TEST_F(CUTMaxShapeCorpus, TheColorMapOfAWaterTakesEachCornerToItsCoordinates)
 	freeScene(lm);
 }
 
+// The switches of the material of a water that the plugin reads by name: whether the water takes the environment map
+// of the scene above it and under it (bWaterUseSceneEnvMapAbove, bWaterUseSceneEnvMapUnder) and its splash
+// (bEnableWaterSplash), as the reference shapes have them: the water of the tryker island takes the map of the scene
+// above it, the water of the matis greenhouse has no splash
+TEST_F(CUTMaxShapeCorpus, TheSceneEnvironmentMapsAndTheSplashOfAWaterAreThoseOfItsMaterial)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	struct SCase
+	{
+		const char *File;
+		const char *Node;
+		bool Above, Under, Splash;
+	};
+	const SCase cases[] = {
+		{ "landscape/water/meshes/lacustre/tryker_island/watertryker_island.max", "water_tryker_island", true, false, true },
+		{ "stuff/matis/decors/constructions/ma_serre.max", "ma_serre_eau", false, false, false },
+	};
+	for (const SCase &c : cases)
+	{
+		SCOPED_TRACE(c.Node);
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + c.File, lm));
+		MAXSHAPE::SSceneShapes shapes;
+		MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+		NL3D::CWaterShape *water = nullptr;
+		for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+			if (NLMISC::toLowerAscii(shapes.Shapes[i].NodeName) == c.Node)
+				water = dynamic_cast<NL3D::CWaterShape *>((NL3D::IShape *)shapes.Shapes[i].Shape);
+		ASSERT_TRUE(water != nullptr) << "no water shape";
+		EXPECT_EQ(c.Above, water->getUseSceneWaterEnvMap(0));
+		EXPECT_EQ(c.Under, water->getUseSceneWaterEnvMap(1));
+		EXPECT_EQ(c.Splash, water->isSplashEnabled());
+		freeScene(lm);
+	}
+}
+
 namespace {
 
 /// Gives a build the parameters of the NeL Materials as the file has them, with the switch and the kind of map of the

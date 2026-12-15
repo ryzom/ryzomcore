@@ -468,15 +468,14 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 	ws->setHeightMapSpeed(0, dispSpeed);
 	ws->setHeightMapSpeed(1, bumpSpeed);
 
-	// Scene envmap toggles — reference-era exports have both bytes = 0 in the tail (v4 fields
-	// UsesSceneWaterEnvMap[0/1]). The reference exporter reads bWaterUseSceneEnvMap{Above,Under}
-	// by name; the material's PB2 does carry ints at candidate ids (0x1a/0x1b in the corpus),
-	// but those turn out to be the standard material's iBlendSrcFunc/iBlendDestFunc — the water
-	// script's bool flags for scene envmap can't be found without a name→id map for the v14 water
-	// script. The reference output has both = false, so force false to match; if a future corpus
-	// water file's byte-diff traces to these fields being non-default, this needs revisiting.
-	ws->setUseSceneWaterEnvMap(0, false);
-	ws->setUseSceneWaterEnvMap(1, false);
+	// Whether the water takes the environment map of the scene above and under it: the material's switches
+	// bWaterUseSceneEnvMapAbove and bWaterUseSceneEnvMapUnder, which the plugin reads by name (export_mesh.cpp:1967), off
+	// where the material has none
+	int useSceneEnvMapAbove = 0, useSceneEnvMapUnder = 0;
+	waterInt(values, NLMTL::P_bWaterUseSceneEnvMapAbove, useSceneEnvMapAbove);
+	waterInt(values, NLMTL::P_bWaterUseSceneEnvMapUnder, useSceneEnvMapUnder);
+	ws->setUseSceneWaterEnvMap(0, useSceneEnvMapAbove != 0);
+	ws->setUseSceneWaterEnvMap(1, useSceneEnvMapUnder != 0);
 
 	// Color map: set when the slot 7 holds a bitmap, its switch on or off, with the matrix that takes the plane of the water
 	// to its coordinates (colorMapMatrix)
@@ -531,9 +530,11 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 	ws->getDefaultScale()->setDefaultValue(defScale);
 	ws->getDefaultRotQuat()->setDefaultValue(defRot);
 
-	// Splash flag — v3+ field in CWaterShape's serial. Reference-era exports have this byte
-	// = TRUE in the tail (the reference material's PB2 has bEnableWaterSplash=1). Ctor default
-	// is TRUE too, so leaving the default matches without needing to pin the param id.
+	// The splash: the material's switch bEnableWaterSplash, which the plugin reads by name (export_mesh.cpp:2099), on where
+	// the material has none
+	int splash = 1;
+	waterInt(values, NLMTL::P_bEnableWaterSplash, splash);
+	ws->enableSplash(splash != 0);
 
 	// Realtime reflection + fresnel params are v15+ material-script additions; the corpus is
 	// v14, so these PB2 reads would fail on every corpus file. The CWaterShape defaults
