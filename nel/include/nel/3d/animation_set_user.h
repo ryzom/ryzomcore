@@ -65,19 +65,9 @@ public:
 		_AnimationSet= new CAnimationSet(headerOptim);
 	}
 
-	/// Constructor
-	CAnimationSetUser(CDriverUser *owner, NLMISC::IStream	&f)
-	{
-		nlassert(owner);
-		_Owner= owner;
-
-		nlassert((uint)UAnimationSet::NotFound == (uint)CAnimationSet::NotFound );
-
-		// create a smartptred animation set. DO NOT Allow header compression, cause serial()
-		_AnimationSet= new CAnimationSet(false);
-
-		_AnimationSet->serial(f);
-	}
+	/// Constructor: the animation set the stream holds. One it does not hold whole (a damaged file) is said by an ASSET ERROR
+	/// warning that names the stream and why, and the set holds no animation.
+	CAnimationSetUser(CDriverUser *owner, NLMISC::IStream &f);
 
 	virtual void setAnimationSampleDivisor(uint sampleDivisor) NL_OVERRIDE;
 
@@ -103,28 +93,10 @@ public:
 	  *
 	  * \param fileName is the skeleton weight filename
 	  * \param animName is the name of the skeleton weight in the animation set.
-	  * \return the id of the new skeleton or NotFound if the file is not found.
+	  * \return the id of the new skeleton or NotFound if the file is not found, or if it does not read (an ASSET ERROR
+	  * warning says why).
 	  */
-	virtual uint addSkeletonWeight (const char* fileName, const char* skelName) NL_OVERRIDE
-	{
-		// Allocate an animation
-		CUniquePtr<CSkeletonWeight> skeletonWeight (new CSkeletonWeight);
-
-		// Read it
-		NLMISC::CIFile file;
-		if (file.open ( NLMISC::CPath::lookup( fileName ) ) )
-		{
-			// Serial the animation
-			file.serial (*skeletonWeight);
-
-			// Add the animation
-			uint id=_AnimationSet->addSkeletonWeight (skelName, skeletonWeight.release());
-
-			// Return id
-			return id;
-		}
-		else return UAnimationSet::NotFound;
-	}
+	virtual uint addSkeletonWeight(const char *fileName, const char *skelName) NL_OVERRIDE;
 
 	/// \name Animations mgt.
 	// @{

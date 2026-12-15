@@ -26,6 +26,9 @@
 #include "nel/misc/path.h"
 #include "nel/misc/file.h"
 #include "nel/misc/algo.h"
+#include "nel/misc/class_registry.h"
+
+#include <set>
 
 
 
@@ -186,6 +189,36 @@ void CAnimationSet::build ()
 }
 
 // ***************************************************************************
+// The objects of a list of a set as a stream gave them: one the list names again (a damaged id) is held once, as the set
+// deletes each (an object named again is no longer a place of the list). Whether none was named again, nor is null.
+template <class T>
+static bool holdReadObjectsOnce(std::vector<T *> &objects)
+{
+	bool once = true;
+	std::set<T *> seen;
+	for (uint i = 0; i < objects.size(); ++i)
+	{
+		if (!objects[i] || !seen.insert(objects[i]).second)
+		{
+			once = false;
+			objects[i] = NULL;
+		}
+	}
+	return once;
+}
+
+// Whether the ids of a name map name places of a list of count
+static bool namesPlaces(const std::map<std::string, uint32> &ids, uint count)
+{
+	for (std::map<std::string, uint32>::const_iterator it = ids.begin(); it != ids.end(); ++it)
+	{
+		if (it->second >= count)
+			return false;
+	}
+	return true;
+}
+
+// ***************************************************************************
 void CAnimationSet::serial (NLMISC::IStream& f)
 {
 	// serial not possible if header optimisation enabled
@@ -200,15 +233,45 @@ void CAnimationSet::serial (NLMISC::IStream& f)
 	uint	ver= f.serialVersion (1);
 
 	// Serial the class
-	f.serialContPtr (_Animation);
-	f.serialContPtr (_SkeletonWeight);
+	if (f.isReading())
+	{
+		// Whatever the read throws, the set holds each object once
+		try
+		{
+			f.serialContPtr(_Animation);
+			f.serialContPtr(_SkeletonWeight);
+		}
+		catch (...)
+		{
+			holdReadObjectsOnce(_Animation);
+			holdReadObjectsOnce(_SkeletonWeight);
+			throw;
+		}
+		if (!holdReadObjectsOnce(_Animation) || !holdReadObjectsOnce(_SkeletonWeight))
+			throw NLMISC::EStream(f, "animation set: an animation or a skeleton weight that is no object, or one the set holds twice");
+	}
+	else
+	{
+		f.serialContPtr(_Animation);
+		f.serialContPtr(_SkeletonWeight);
+	}
 	f.serialCont (_AnimationName);
 	f.serialCont (_SkeletonWeightName);
 	f.serialCont(_ChannelIdByName);
 	f.serialCont(_AnimationIdByName);
 	f.serialCont(_SkeletonWeightIdByName);
+	// The names and ids the set looks its animations, skeleton weights and channels up with name their places (the names of the
+	// channels of version 0 are placed by their ids)
+	if (f.isReading()
+	    && !(_AnimationName.size() == _Animation.size() && _SkeletonWeightName.size() == _SkeletonWeight.size() && namesPlaces(_AnimationIdByName, (uint)_Animation.size())
+	        && namesPlaces(_SkeletonWeightIdByName, (uint)_SkeletonWeight.size()) && namesPlaces(_ChannelIdByName, (uint)_ChannelIdByName.size())))
+		throw NLMISC::EStream(f, "animation set: a name or an id of an animation, a skeleton weight or a channel the set does not have");
 	if(ver>=1)
+	{
 		f.serialCont(_ChannelName);
+		if (f.isReading() && _ChannelName.size() != _ChannelIdByName.size())
+			throw NLMISC::EStream(f, "animation set: a name or an id of an animation, a skeleton weight or a channel the set does not have");
+	}
 	else
 		buildChannelNameFromMap();
 }
@@ -224,6 +287,9 @@ bool CAnimationSet::loadFromFiles(const std::string &path, bool recurse /* = tru
 		std::string fileExt = NLMISC::CFile::getExtension(anims[k]);
 		if (fileExt == ext) // an animation file ?
 		{
+			// A file the animation refuses (damaged, or not written by the build of NeL), or with a track of a class this build
+			// does not have, is not added (CAnimationSetUser::addAnimation)
+			std::string reason;
 			try
 			{
 				NLMISC::CIFile	iFile;
@@ -236,10 +302,16 @@ bool CAnimationSet::loadFromFiles(const std::string &path, bool recurse /* = tru
 			}
 			catch (const NLMISC::EStream &e)
 			{
+				reason = e.what();
+			}
+			catch (const NLMISC::ERegistry &e)
+			{
+				reason = e.what();
+			}
+			if (!reason.empty())
+			{
 				if (wantWarningMessage)
-				{
-					nlinfo("Unable to load an automatic animation : %s", e.what());
-				}
+					nlwarning("ASSET ERROR: the animation file '%s' does not read and is not loaded: %s", anims[k].c_str(), reason.c_str());
 				everythingOk = false;
 			}
 		}

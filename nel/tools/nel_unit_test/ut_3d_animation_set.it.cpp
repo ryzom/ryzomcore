@@ -1,8 +1,9 @@
 /**
  * \file ut_3d_animation_set.it.cpp
- * \brief The animation set a driver makes (UAnimationSet::addAnimation): a file of an animation that does not read is not
- * added, as a file that is not found, and the log says it with the file and the reason; a whole file is added. With the first
- * driver of the build that loads, which opens no window.
+ * \brief The animation set a driver makes (UAnimationSet::addAnimation, addSkeletonWeight, UDriver::createAnimationSet of a file)
+ * and the animations of a folder (CAnimationSet::loadFromFiles): a file that does not read is not added, as a file that is not
+ * found, and the log says it with the file and the reason; a whole file is added. With the first driver of the build that loads,
+ * which opens no window.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -37,7 +38,9 @@
 #include <nel/misc/mem_stream.h>
 
 #include <nel/3d/animation.h>
+#include <nel/3d/animation_set.h>
 #include <nel/3d/register_3d.h>
+#include <nel/3d/skeleton_weight.h>
 #include <nel/3d/track.h>
 #include <nel/3d/u_animation_set.h>
 #include <nel/3d/u_driver.h>
@@ -217,6 +220,156 @@ TEST(CUT3DAnimationSet, AnAnimationFileThatDoesNotReadIsNotAdded)
 	driver->deleteAnimationSet(set);
 	driver->release();
 	delete driver;
+}
+
+namespace {
+
+/// The bytes of a file of skeleton weights of two nodes
+std::string skeletonWeightBytes()
+{
+	NL3D::CSkeletonWeight::TNodeArray nodes(2);
+	nodes[0].Name = "bip01";
+	nodes[0].Weight = 1.f;
+	nodes[1].Name = "bip01 spine";
+	nodes[1].Weight = 0.5f;
+	NL3D::CSkeletonWeight weight;
+	weight.build(nodes);
+	NLMISC::CMemStream f(false);
+	weight.serial(f);
+	return std::string((const char *)f.buffer(), f.length());
+}
+
+/// The bytes of a file of an animation set of one animation of one track; with twice, the set holds the animation twice
+std::string animationSetBytes(bool twice)
+{
+	NL3D::CAnimationSet set(false);
+	NL3D::CAnimation *animation = new NL3D::CAnimation;
+	NL3D::CTrackDefaultVector *pos = new NL3D::CTrackDefaultVector();
+	pos->setDefaultValue(NLMISC::CVector(1.f, 2.f, 3.f));
+	animation->addTrack("pos", pos);
+	set.addAnimation("walk", animation);
+	if (twice)
+		set.addAnimation("run", animation);
+	set.build();
+	NLMISC::CMemStream f(false);
+	set.serial(f);
+	// (the set holds the animation twice: it is deleted once, here)
+	set.reset();
+	delete animation;
+	return std::string((const char *)f.buffer(), f.length());
+}
+
+} // namespace
+
+// Files of skeleton weights added to the animation set of a driver: a whole one is added; one cut short is not added, said with
+// its file and why; one that is not there is not added, without such a line
+TEST(CUT3DAnimationSet, ASkeletonWeightFileThatDoesNotReadIsNotAdded)
+{
+	std::string why;
+	NL3D::UDriver *driver = firstDriver(why);
+	if (!driver)
+		GTEST_SKIP() << "no driver of the build loads: " << why;
+	NLUTPIPELINE::CScratchDir scratch("animation_set_swt");
+	const std::string whole = skeletonWeightBytes();
+	const std::string wholePath = scratch.write("whole.swt", whole);
+	const std::string cutPath = scratch.write("cut.swt", whole.substr(0, whole.size() / 2));
+	NL3D::UAnimationSet *set = driver->createAnimationSet();
+	ASSERT_TRUE(set);
+	SWarnings warnings;
+	EXPECT_NE((uint)NL3D::UAnimationSet::NotFound, set->addSkeletonWeight(wholePath.c_str(), "whole"));
+	EXPECT_TRUE(warnings.with("ASSET ERROR").empty()) << warnings.with("ASSET ERROR");
+	EXPECT_EQ((uint)NL3D::UAnimationSet::NotFound, set->addSkeletonWeight(cutPath.c_str(), "cut"));
+	EXPECT_FALSE(warnings.with("ASSET ERROR: the skeleton weight file '" + cutPath + "' does not read and is not loaded: ").empty()) << "the log does not say it";
+	warnings.Lines.clear();
+	EXPECT_EQ((uint)NL3D::UAnimationSet::NotFound, set->addSkeletonWeight((scratch.dir() + "none.swt").c_str(), "none"));
+	EXPECT_TRUE(warnings.with("ASSET ERROR").empty()) << warnings.with("ASSET ERROR");
+	EXPECT_EQ(1u, set->getNumSkeletonWeight());
+	driver->deleteAnimationSet(set);
+	driver->release();
+	delete driver;
+}
+
+// Files of animation sets a driver loads: a whole one gives its animation; one cut short, and one that holds an animation twice, give
+// a set of no animation, said with the file and why
+TEST(CUT3DAnimationSet, AnAnimationSetFileThatDoesNotReadGivesNoAnimation)
+{
+	NL3D::registerSerial3d();
+	std::string why;
+	NL3D::UDriver *driver = firstDriver(why);
+	if (!driver)
+		GTEST_SKIP() << "no driver of the build loads: " << why;
+	NLUTPIPELINE::CScratchDir scratch("animation_set_file");
+	const std::string whole = animationSetBytes(false);
+	const struct
+	{
+		const char *File;
+		std::string Bytes;
+		/// words of why it does not read, nullptr for a set that loads
+		const char *Why;
+	} cases[] = {
+		{ "whole.animset", whole, nullptr },
+		{ "cut.animset", whole.substr(0, whole.size() / 2), "" },
+		{ "twice.animset", animationSetBytes(true), "one the set holds twice" },
+	};
+	SWarnings warnings;
+	for (const auto &c : cases)
+	{
+		SCOPED_TRACE(c.File);
+		const std::string path = scratch.write(c.File, c.Bytes);
+		warnings.Lines.clear();
+		NL3D::UAnimationSet *set = driver->createAnimationSet(path);
+		ASSERT_TRUE(set);
+		const std::string said = warnings.with("ASSET ERROR: the animation set file '");
+		if (!c.Why)
+		{
+			EXPECT_EQ(1u, set->getNumAnimation());
+			EXPECT_TRUE(said.empty()) << said;
+		}
+		else
+		{
+			EXPECT_EQ(0u, set->getNumAnimation());
+			EXPECT_NE(std::string::npos, said.find(c.File)) << said;
+			EXPECT_NE(std::string::npos, said.find(c.Why)) << said;
+		}
+		driver->deleteAnimationSet(set);
+	}
+	driver->release();
+	delete driver;
+}
+
+// The animation files of a folder loaded into an animation set (CAnimationSet::loadFromFiles): a whole one is added; one cut short
+// and one whose track is of a class this build does not have are not, each said with its file and why, and the load says that not
+// all loaded
+TEST(CUT3DAnimationSet, AnAnimationFileOfAFolderThatDoesNotReadIsNotLoaded)
+{
+	NL3D::registerSerial3d();
+	NLUTPIPELINE::CScratchDir scratch("animation_set_folder");
+	std::string whole;
+	{
+		NL3D::CAnimation animation;
+		NL3D::CTrackDefaultVector *pos = new NL3D::CTrackDefaultVector();
+		pos->setDefaultValue(NLMISC::CVector(1.f, 2.f, 3.f));
+		animation.addTrack("pos", pos);
+		NLMISC::CMemStream f(false);
+		animation.serial(f);
+		whole.assign((const char *)f.buffer(), f.length());
+	}
+	std::string unknownClass = whole;
+	const std::string::size_type className = unknownClass.find("CTrackDefaultVector");
+	ASSERT_NE(std::string::npos, className);
+	unknownClass[className + 1] = 'X';
+	scratch.write("folder/whole.anim", whole);
+	scratch.write("folder/cut.anim", whole.substr(0, whole.size() / 2));
+	scratch.write("folder/unknown_class.anim", unknownClass);
+	SWarnings warnings;
+	NL3D::CAnimationSet set(false);
+	EXPECT_FALSE(set.loadFromFiles(scratch.dir() + "folder", true, "anim", true));
+	EXPECT_EQ(1u, set.getNumAnimation());
+	EXPECT_NE((uint)NL3D::CAnimationSet::NotFound, set.getAnimationIdByName("whole"));
+	const std::string said = warnings.with("ASSET ERROR: the animation file '");
+	EXPECT_NE(std::string::npos, said.find("cut.anim' does not read and is not loaded: ")) << said;
+	EXPECT_NE(std::string::npos, said.find("unknown_class.anim' does not read and is not loaded: ")) << said;
+	EXPECT_NE(std::string::npos, said.find("CXrackDefaultVector")) << said;
 }
 
 /* end of file */
