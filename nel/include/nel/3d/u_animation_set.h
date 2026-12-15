@@ -71,7 +71,8 @@ public:
 	  * \param fileName is the animation filename
 	  * \param animName is the name of the animation in the animation set.
 	  * \param displayMissingFileWarning A warning will be displayed in the log if the anim file is not found
-	  * \return the id of the new animation or NotFound if the file is not found.
+	  * \return the id of the new animation or NotFound if the file is not found, or if it does not read (an ASSET ERROR warning
+	  * names the file and the reason).
 	  */
 	virtual	uint addAnimation (const char* fileName, const char* animName, bool displayMissingFileWarning  = true) =0;
 

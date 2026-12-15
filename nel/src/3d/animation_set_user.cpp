@@ -19,12 +19,59 @@
 #include "nel/3d/animation_set_user.h"
 #include "nel/3d/driver_user.h"
 
+#include "nel/misc/class_registry.h"
+
 #ifdef DEBUG_NEW
 #define new DEBUG_NEW
 #endif
 
 namespace NL3D
 {
+
+// ***************************************************************************
+
+uint CAnimationSetUser::addAnimation(const char *fileName, const char *animName, bool displayMissingFileWarning)
+{
+	// Allocate an animation
+	CUniquePtr<CAnimation> anim(new CAnimation);
+
+	// Read it
+	NLMISC::CIFile file;
+	std::string path = NLMISC::CPath::lookup(fileName, false, displayMissingFileWarning);
+	if (path.empty())
+		path = fileName;
+	if (file.open(path))
+	{
+		// A file its animation refuses (damaged, or not written by the build of NeL), or with a track of a class this build
+		// does not have, is not added, as one that cannot be opened, rather than ending the program
+		std::string reason;
+		try
+		{
+			// Serial the animation
+			file.serial(*anim);
+		}
+		catch (const NLMISC::EStream &e)
+		{
+			reason = e.what();
+		}
+		catch (const NLMISC::ERegistry &e)
+		{
+			reason = e.what();
+		}
+		if (!reason.empty())
+		{
+			nlwarning("ASSET ERROR: the animation file '%s' does not read and is not loaded: %s", path.c_str(), reason.c_str());
+			return UAnimationSet::NotFound;
+		}
+
+		// Add the animation
+		uint id = _AnimationSet->addAnimation(animName, anim.release());
+
+		// Return id
+		return id;
+	}
+	else return UAnimationSet::NotFound;
+}
 
 // ***************************************************************************
 

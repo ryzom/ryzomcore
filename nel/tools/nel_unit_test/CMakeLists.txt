@@ -175,6 +175,35 @@ if (WITH_3D)
             add_dependencies(nel_3d_particle_it ${driver})
         endif ()
     endforeach ()
+
+    # The animation set a driver makes: the files of animations it adds, with the first driver of the build that loads (no
+    # window is opened)
+    add_test_executable(nel_3d_animation_set_it
+            ut_3d_animation_set.it.cpp
+            ut_pipeline_scratch.h
+    )
+    target_link_libraries(nel_3d_animation_set_it
+            PRIVATE
+            NeL::3d
+    )
+    target_compile_definitions(nel_3d_animation_set_it
+            PRIVATE
+            NEL_UNIT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/nel_3d_animation_set_it_scratch/"
+    )
+    if (WITH_DRIVER_OPENGL)
+        target_compile_definitions(nel_3d_animation_set_it PRIVATE NL_UT_DRIVER_OPENGL)
+    endif ()
+    if (WITH_DRIVER_OPENGL3)
+        target_compile_definitions(nel_3d_animation_set_it PRIVATE NL_UT_DRIVER_OPENGL3)
+    endif ()
+    if (WIN32 AND WITH_DRIVER_DIRECT3D)
+        target_compile_definitions(nel_3d_animation_set_it PRIVATE NL_UT_DRIVER_DIRECT3D)
+    endif ()
+    foreach (driver nel_drv_opengl_win nel_drv_opengl3_win nel_drv_direct3d_win nel_drv_opengl nel_drv_opengl3)
+        if (TARGET ${driver})
+            add_dependencies(nel_3d_animation_set_it ${driver})
+        endif ()
+    endforeach ()
 endif ()
 
 

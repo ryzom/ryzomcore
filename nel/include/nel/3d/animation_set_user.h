@@ -88,31 +88,9 @@ public:
 	  *
 	  * \param fileName is the animation filename
 	  * \param animName is the name of the animation in the animation set.
-	  * \return NotFound if the file is not found.
+	  * \return NotFound if the file is not found, or if it does not read (an ASSET ERROR warning says why).
 	  */
-	uint addAnimation (const char* fileName, const char* animName, bool displayMissingFileWarning  = true) NL_OVERRIDE
-	{
-		// Allocate an animation
-		CUniquePtr<CAnimation> anim (new CAnimation);
-
-		// Read it
-		NLMISC::CIFile file;
-		std::string path = NLMISC::CPath::lookup (fileName, false, displayMissingFileWarning);
-		if (path.empty())
-			path = fileName;
-		if ( file.open ( path ) )
-		{
-			// Serial the animation
-			file.serial (*anim);
-
-			// Add the animation
-			uint id=_AnimationSet->addAnimation (animName, anim.release());
-
-			// Return id
-			return id;
-		}
-		else return UAnimationSet::NotFound;
-	}
+	uint addAnimation(const char *fileName, const char *animName, bool displayMissingFileWarning = true) NL_OVERRIDE;
 
 	/**
 	  *  Build the animation set. Call build after adding all your animations.
