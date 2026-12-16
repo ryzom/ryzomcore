@@ -3093,10 +3093,11 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 			}
 			else if (&modNode != &node)
 			{
-				// the binding of the source node of an XRef object (no file of the graphics folder has one): where the
-				// modelling program places the space warp of the other file for this node is not known
-				fprintf(stderr, "WARNING: mesh '%s' FFD Binding of '%s', the source node of its XRef object, not supported; "
-				                "evaluated without it\n",
+				// the binding of the source node of an XRef object (no file of the graphics folder has one): the modelling
+				// program shows the node of the XRef object without the effect of a space warp of the other file (the probe
+				// P_xref), so the mesh without it is the program's
+				fprintf(stderr, "WARNING: mesh '%s' FFD Binding of '%s', the source node of its XRef object: evaluated without it, "
+				                "as the modelling program shows it (without the effect of a space warp of the other file)\n",
 				    name.c_str(), nodeName(modNode).c_str());
 				if (warnings) warnings->push_back("modifier:ffdbinding");
 			}
@@ -3269,6 +3270,17 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 				        name.c_str(), err.c_str());
 				if (warnings) warnings->push_back("modifier:" + mcid.toString());
 			}
+		}
+		else if (mod->classDesc()->superClassId() == 0x820 && &modNode != &node)
+		{
+			// the binding of a space warp of the source node of an XRef object: the modelling program shows the node of the XRef
+			// object without the effect of the space warp (the probe P_xref: a Wave bound to the source node moves no vertex of
+			// the node that shows it), so the mesh without it is the program's
+			fprintf(stderr, "WARNING: mesh '%s' space warp binding %s '%s' of '%s', the source node of its XRef object: evaluated "
+			                "without it, as the modelling program shows it (without the effect of a space warp of the other file)\n",
+			    name.c_str(), mcid.toString().c_str(), ucstring(mod->classDesc()->displayName()).toUtf8().c_str(), nodeName(modNode).c_str());
+			if (warnings) warnings->push_back("modifier:" + mcid.toString());
+			out.SelLevelUnknown = out.SelBitsUnknown = true; // (as for any modifier the evaluation leaves out)
 		}
 		else
 		{
