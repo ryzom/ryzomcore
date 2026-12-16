@@ -1441,8 +1441,10 @@ bool CParticleSystem::merge(CParticleSystemShape *pss)
 	NL_PS_FUNC_MAIN(CParticleSystem_merge)
 	nlassert(pss);
 	nlassert(_Scene);
-	CParticleSystem *duplicate = pss->instanciatePS(*this->_Scene); // duplicate the p.s. to merge
-	if (!duplicate) // (its system does not read, which instanciatePS says)
+	// duplicate the p.s. to merge: a system of its own, never the one the models of a sharing shape share, whose processes
+	// this system takes
+	CParticleSystem *duplicate = pss->instanciateSystem(*this->_Scene, nullptr, false);
+	if (!duplicate) // (its system does not read, which instanciateSystem says as instanciatePS does)
 		return false;
 	// now we transfer the located of the duplicated ps to this object...
 	// The duplicate lists its processes until the merge is done: those that joined this system leave it again when the merge

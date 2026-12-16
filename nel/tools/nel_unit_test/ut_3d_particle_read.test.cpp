@@ -1255,6 +1255,57 @@ TEST(CUTParticleRead, TheProcessesAfterADetachedOneAreNumberedByTheirPlaces)
 	delete system;
 }
 
+// A shape whose models share one system merged into another system: the merge reads a system of its own, whose processes it
+// takes, and the shared system keeps its own, which the models of the shape still draw
+TEST(CUTParticleRead, AMergeOfASharingShapeLeavesItsSharedSystemAsItWas)
+{
+	NL3D::CParticleSystem *source = new NL3D::CParticleSystem;
+	source->enableSharing(true);
+	for (int k = 0; k < 2; ++k)
+	{
+		NL3D::CPSLocated *located = new NL3D::CPSLocated;
+		source->attach(located);
+		located->bind(new CUTCountedDot);
+	}
+	std::unique_ptr<NL3D::CParticleSystemShape> shape(new NL3D::CParticleSystemShape);
+	shape->buildFromPS(*source);
+	delete source;
+	ASSERT_TRUE(shape->isShared());
+	ASSERT_EQ(0, CUTCountedDot::Live);
+
+	NL3D::CScene::registerBasics();
+	NL3D::CScene scene(false);
+	scene.initDefaultRoots();
+	// the system the models of the shape share (a reference that the deletion of the system empties)
+	NLMISC::CRefPtr<NL3D::CParticleSystem> shared = shape->instanciatePS(scene);
+	ASSERT_TRUE((NL3D::CParticleSystem *)shared != nullptr);
+	ASSERT_EQ((NL3D::CParticleSystem *)shared, shape->instanciatePS(scene));
+	ASSERT_EQ(2u, shared->getNbProcess());
+	const NL3D::CParticleSystemProcess *sharedProcesses[] = { shared->getProcess(0), shared->getProcess(1) };
+
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	system->setScene(&scene);
+	system->attach(new NL3D::CPSLocated);
+	ASSERT_TRUE(system->merge(shape.get()));
+	ASSERT_EQ(3u, system->getNbProcess());
+	ASSERT_TRUE((NL3D::CParticleSystem *)shared != nullptr) << "the shared system is deleted";
+	ASSERT_EQ(2u, shared->getNbProcess());
+	for (uint32 k = 0; k < 2; ++k)
+	{
+		EXPECT_EQ(sharedProcesses[k], shared->getProcess(k));
+		EXPECT_EQ((NL3D::CParticleSystem *)shared, shared->getProcess(k)->getOwner());
+		EXPECT_EQ(k, shared->getIndexOf(*shared->getProcess(k)));
+		EXPECT_EQ(system, system->getProcess(k + 1)->getOwner());
+		EXPECT_NE(sharedProcesses[k], system->getProcess(k + 1)) << "the merged system took a process of the shared one";
+	}
+	EXPECT_EQ((NL3D::CParticleSystem *)shared, shape->instanciatePS(scene)) << "the models of the shape share another system";
+	EXPECT_EQ(4, CUTCountedDot::Live);
+	delete system;
+	EXPECT_EQ(2, CUTCountedDot::Live);
+	delete (NL3D::CParticleSystem *)shared;
+	EXPECT_EQ(0, CUTCountedDot::Live);
+}
+
 // A bound object unbound from a located of a system takes its extern id along, as a located detached from it does: a trigger no
 // longer finds it there, and bound again in the system it is registered once; a bind that a system that must finish refuses
 // leaves no id

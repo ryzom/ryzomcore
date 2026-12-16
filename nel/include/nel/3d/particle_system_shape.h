@@ -148,6 +148,7 @@ public:
 	  * if num bytes is unknown of with the size needed otherwise.
 	  * NULL when the bytes of the system do not read (a damaged file): an ASSET ERROR names the shape and the reason
 	  * once, and the shape gives no system from then on.
+	  * A sharing shape gives the one system its models share, once it has made it.
 	  */
 	CParticleSystem *instanciatePS(CScene &scene, NLMISC::CContiguousBlockAllocator *blockAllocator = nullptr);
 
@@ -201,6 +202,11 @@ protected:
 
 	/// The system read from the prototype, the lock held; NULL when it does not read, which refuses it
 	CParticleSystem		*readSystem();
+
+	/// A system read for the scene as instanciatePS reads one (NULL as there): kept as the shared system of the shape when
+	/// shared is set, which instanciatePS does for a sharing shape; else a system of its own, which no other model holds
+	/// (CParticleSystem::merge, which takes the processes of the system it reads)
+	CParticleSystem		*instanciateSystem(CScene &scene, NLMISC::CContiguousBlockAllocator *blockAllocator, bool shared);
 
 public:
 	#ifdef PS_FAST_ALLOC

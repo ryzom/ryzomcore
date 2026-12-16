@@ -243,7 +243,12 @@ CParticleSystem *CParticleSystemShape::instanciatePS(CScene &scene, NLMISC::CCon
 	{
 		return _SharedSystem;
 	}
+	return instanciateSystem(scene, blockAllocator, _Sharing);
+}
 
+///===========================================================================
+CParticleSystem *CParticleSystemShape::instanciateSystem(CScene &scene, NLMISC::CContiguousBlockAllocator *blockAllocator, bool shared)
+{
 	// avoid prb with concurrent thread (may happen if an instance group containing ps is loaded in background)
 	NLMISC::CAutoMutex<NLMISC::CMutex> lock(s_PSSMutex);
 
@@ -308,7 +313,7 @@ CParticleSystem *CParticleSystemShape::instanciatePS(CScene &scene, NLMISC::CCon
 
 	// tmp
 
-	if (_Sharing)
+	if (shared)
 	{
 		_SharedSystem = myInstance; // set this as the first shared instance
 	}
