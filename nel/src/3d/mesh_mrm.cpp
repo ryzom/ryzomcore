@@ -3043,8 +3043,13 @@ void CMeshMRMGeom::buildGPUSkinVB()
 	// Read from original VB (positions/normals/UVs)
 	CVertexBufferRead vbaOri;
 	_VBufferOriginal.lock(vbaOri);
-	bool hasUV = (_VBufferOriginal.getVertexFormat() & CVertexBuffer::TexCoord0Flag) != 0;
 	bool hasNormal = (_VBufferOriginal.getVertexFormat() & CVertexBuffer::NormalFlag) != 0;
+	// The texture coordinates of a skinned mesh are those of the final buffer, whose skinning writes the positions and
+	// the normals of its wedges only (the original buffer is the one of the blend shapes, empty without them)
+	const CVertexBuffer &uvSource = _Skinned ? _VBufferFinal : _VBufferOriginal;
+	CVertexBufferRead vbaUV;
+	uvSource.lock(vbaUV);
+	bool hasUV = (uvSource.getVertexFormat() & CVertexBuffer::TexCoord0Flag) != 0;
 
 	// Setup the VB format (same as CMeshMRMSkinnedGeom)
 	_GPUSkinVB.clearValueEx();
@@ -3085,7 +3090,7 @@ void CMeshMRMGeom::buildGPUSkinVB()
 			float u = 0, vCoord = 0;
 			if (hasUV)
 			{
-				const CUV *uv = vbaOri.getTexCoordPointer(v, 0);
+				const CUV *uv = vbaUV.getTexCoordPointer(v, 0);
 				u = uv->U;
 				vCoord = uv->V;
 			}
@@ -3129,7 +3134,7 @@ void CMeshMRMGeom::buildGPUSkinVB()
 				float endU = 0, endVCoord = 0;
 				if (hasUV)
 				{
-					const CUV *endUV = vbaOri.getTexCoordPointer(endV, 0);
+					const CUV *endUV = vbaUV.getTexCoordPointer(endV, 0);
 					endU = endUV->U;
 					endVCoord = endUV->V;
 				}

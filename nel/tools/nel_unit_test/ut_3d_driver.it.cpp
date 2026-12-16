@@ -23,6 +23,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "ut_3d_driver_support.h"
+#include "ut_3d_mrm_levels.h"
 
 #include <nel/misc/app_context.h>
 #include <nel/misc/common.h>
@@ -43,6 +44,8 @@
 #include <nel/3d/light.h>
 #include <nel/3d/material.h>
 #include <nel/3d/mesh.h>
+#include <nel/3d/mesh_mrm.h>
+#include <nel/3d/mesh_mrm_skinned.h>
 #include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/mesh_multi_lod_instance.h>
 #include <nel/3d/meshvp_wind_tree.h>
@@ -54,14 +57,18 @@
 #include <nel/3d/scissor.h>
 #include <nel/3d/shape.h>
 #include <nel/3d/shape_bank.h>
+#include <nel/3d/skeleton_shape.h>
 #include <nel/3d/texture_blank.h>
 #include <nel/3d/texture_cube.h>
 #include <nel/3d/texture_mem.h>
 #include <nel/3d/texture_offscreen.h>
+#include <nel/3d/transform_shape.h>
+#include <nel/3d/u_bone.h>
 #include <nel/3d/u_camera.h>
 #include <nel/3d/u_driver.h>
 #include <nel/3d/u_instance.h>
 #include <nel/3d/u_scene.h>
+#include <nel/3d/u_skeleton.h>
 #include <nel/3d/vertex_program.h>
 
 #include <gtest/gtest.h>
@@ -5308,6 +5315,200 @@ void testMultiLodBlendingMaterials(CDriverIT<D> &)
 	}
 }
 
+// ***************************************************************************
+// The GPU geomorph of the skins of MRM shapes (the skinning insert of the OpenGL 3 driver) against the CPU path
+
+/// A skeleton of a root and an arm, both at the origin
+CSkeletonShape *geomorphSkeleton()
+{
+	std::vector<CBoneBase> bones(2);
+	bones[0].Name = "root";
+	bones[0].FatherId = -1;
+	bones[1].Name = "arm";
+	bones[1].FatherId = 0;
+	CSkeletonShape *skeleton = new CSkeletonShape();
+	skeleton->build(bones);
+	return skeleton;
+}
+
+/// The MRM shape of these levels, of the class of skinned MRMs or of the general class, with one lit material of a
+/// checker texture seen from both sides
+IShape *geomorphShape(const NLUT3D::CMRMTestLevels &levels, bool skinnedClass)
+{
+	CMeshBase::CMeshBaseBuild base;
+	base.Materials.resize(1);
+	CMaterial &material = base.Materials[0];
+	material.initLighted();
+	material.setLighting(true, CRGBA::Black, CRGBA(255, 255, 255), CRGBA(220, 220, 220), CRGBA::Black);
+	material.setTexture(0, makeChecker(CRGBA(230, 200, 60), CRGBA(40, 90, 200), 8));
+	material.setDoubleSided(true);
+	if (skinnedClass)
+	{
+		CMeshMRMSkinnedGeom geom;
+		levels.read(geom);
+		CMeshMRMSkinned *shape = new CMeshMRMSkinned();
+		shape->build(base, geom);
+		return shape;
+	}
+	CMeshMRMGeom geom;
+	levels.read(geom);
+	CMeshMRM *shape = new CMeshMRM();
+	shape->build(base, geom);
+	return shape;
+}
+
+/// Whether the geometry of the shape of an instance has its GPU skinning buffers
+bool geomorphBuiltForTheGpu(UInstance instance)
+{
+	CTransformShape *model = dynamic_cast<CTransformShape *>(instance.getObjectPtr());
+	IShape *shape = model ? (IShape *)model->Shape : nullptr;
+	if (CMeshMRMSkinned *skinned = dynamic_cast<CMeshMRMSkinned *>(shape))
+		return skinned->getMeshGeom().supportGPUSkinning();
+	if (CMeshMRM *mrm = dynamic_cast<CMeshMRM *>(shape))
+		return mrm->getMeshGeom().supportGPUSkinning();
+	return false;
+}
+
+// An MRM skin is drawn by the GPU skinning of the driver as the CPU draws it at every stored level: the MRM of
+// gpuGeomorphLevels() with a checker texture, of each class (the class of skinned MRMs, the general class), on a
+// skeleton whose arm is turned (the skin is on the arm) and drawn alone after it was bound (without the skeleton).
+template <TTestDriver D>
+void testGPUGeomorph(CDriverIT<D> &)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden window of the driver tests is made on Windows only";
+#else
+	// the skinning insert is a static program of the engine (see runInOwnProcess)
+	const TOwnProcess own = runInOwnProcess(testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(), "gpuGeomorph");
+	if (own == SkippedElsewhere)
+		GTEST_SKIP() << "skipped in its own process";
+	if (own == RanElsewhere)
+		return;
+	CLogCapture log;
+	log.attach();
+	CHiddenWindow window((int)s_Size, (int)s_Size);
+	ASSERT_TRUE(window.isValid()) << window.error();
+	CUserDriverScope scope;
+	try
+	{
+		scope.Driver = UDriver::createDriver(0, userDriverType(D));
+	}
+	catch (const Exception &e)
+	{
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver cannot be loaded: " << e.what();
+	}
+	if (!scope.Driver)
+		GTEST_SKIP() << "this build has no " << testDriverName(D) << " driver";
+	UDriver *drv = scope.Driver;
+	ASSERT_TRUE(drv->setDisplay(window.child(), UDriver::CMode((uint16)s_Size, (uint16)s_Size, 32, true), false, false))
+	    << "the " << testDriverName(D) << " driver has no display in the hidden window";
+	IDriver *idrv = static_cast<CDriverUser *>(drv)->getDriver();
+	{
+		typedef void (*TWindowProc)(IDriver *, HWND, UINT, WPARAM, LPARAM);
+		TWindowProc proc = (TWindowProc)idrv->getWindowProc();
+		if (proc)
+			proc(idrv, (HWND)window.child(), WM_SIZE, SIZE_RESTORED, MAKELPARAM(s_Size, s_Size));
+	}
+	if (!drv->supportGPUSkinning())
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no GPU skinning";
+	const size_t logStart = log.size();
+	scope.Scene = drv->createScene(false);
+	UScene *scene = scope.Scene;
+	scene->enableLightingSystem(true);
+	scene->setAmbientGlobal(CRGBA::Black);
+	scene->setSunAmbient(CRGBA(70, 70, 70));
+	scene->setSunDiffuse(CRGBA(255, 255, 255));
+	scene->setSunDirection(CVector(-0.4f, 1.f, -0.6f).normed());
+	// the view is 3 m high at the skeleton, 5 m in front of it
+	const float distance = 5.f;
+	scene->getCam().setTransformMode(UTransformable::DirectMatrix);
+	scene->getCam().setPerspective(2.f * atanf(1.5f / distance), 1.f, 1.f, 20.f);
+	scene->getCam().lookAt(CVector(0.f, -distance, 0.f), CVector::Null);
+	CShapeBank *bank = static_cast<CSceneUser *>(scene)->getScene().getShapeBank();
+	const NLUT3D::CMRMTestLevels levels = NLUT3D::gpuGeomorphLevels();
+	const float n = (float)(levels.Levels.size() - 1);
+	struct SCase
+	{
+		const char *Name;
+		bool SkinnedClass;
+		bool Bound;
+	};
+	const SCase cases[] = {
+		{ "the class of skinned MRMs, on the skeleton", true, true },
+		{ "the class of skinned MRMs, alone", true, false },
+		{ "the general class, on the skeleton", false, true },
+		{ "the general class, alone", false, false },
+	};
+	for (uint c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
+	{
+		const SCase &run = cases[c];
+		// (the bank lets a shape go with its last instance)
+		const std::string shapeName = toString("nl_3d_driver_it_gpu_geomorph_%u.shape", c);
+		const std::string skeletonName = toString("nl_3d_driver_it_gpu_geomorph_%u.skel", c);
+		bank->add(shapeName, geomorphShape(levels, run.SkinnedClass));
+		bank->add(skeletonName, geomorphSkeleton());
+		UInstance instance = scene->createInstance(shapeName);
+		ASSERT_FALSE(instance.empty()) << run.Name;
+		USkeleton skeleton = scene->createSkeleton(skeletonName);
+		ASSERT_FALSE(skeleton.empty()) << run.Name;
+		ASSERT_TRUE(skeleton.bindSkin(instance)) << run.Name;
+		// the arm turned in the plane of the picture
+		skeleton.getBone(1).setRotQuat(CQuat(CAngleAxis(CVector::J, 0.4f)));
+		double time = 0.0;
+		drv->clearBuffers(s_Background);
+		scene->animate(time);
+		scene->render();
+		drv->swapBuffers();
+		EXPECT_TRUE(geomorphBuiltForTheGpu(instance)) << run.Name << ": the geometry has no GPU skinning buffers";
+		if (!run.Bound)
+			skeleton.detachSkeletonSon(instance);
+		// a frame at the level detail alpha (0 the coarsest level, 1 the finest), the GPU skinning on or off: the distance
+		// setup gives that level detail at the distance of the camera (the middle halfway, a linear one)
+		const auto draw = [&](float alpha, bool gpu, CBitmap &picture) {
+			const float finest = distance * alpha, coarsest = distance * (1.f + alpha);
+			if (run.Bound)
+				skeleton.changeMRMDistanceSetup(finest, 0.5f * (finest + coarsest), coarsest);
+			else
+				instance.changeMRMDistanceSetup(finest, 0.5f * (finest + coarsest), coarsest);
+			scene->enableGPUSkinning(gpu);
+			time += 0.01;
+			drv->clearBuffers(s_Background);
+			scene->animate(time);
+			scene->render();
+			drv->getBuffer(picture);
+			drv->swapBuffers();
+		};
+		// every stored level, its geomorph a hair from its end
+		for (uint l = 0; l < levels.Levels.size(); ++l)
+		{
+			const float alpha = l ? ((float)l - 0.0005f) / n : 0.f;
+			CBitmap gpu, cpu;
+			draw(alpha, true, gpu);
+			draw(alpha, false, cpu);
+			const uint differing = countDiffering(gpu, cpu, 24);
+			const int over = differenceOverShare(gpu, cpu, 0.005);
+			std::cout << "  " << run.Name << ", level " << l << ": " << differing << " pixels differ by more than 24, the largest difference of 0.5 % of the pixels "
+			          << over << std::endl;
+			EXPECT_LE(differing, 40u) << run.Name << ", level " << l << ": the GPU draws the skin otherwise than the CPU";
+			EXPECT_LE(over, 24) << run.Name << ", level " << l;
+			const std::string file = toString("%s_gpu_geomorph_%u_level%u", testDriverName(D), c, l);
+			savePicture(gpu, file + "_gpu.tga");
+			savePicture(cpu, file + "_cpu.tga");
+		}
+		if (run.Bound)
+			skeleton.detachSkeletonSon(instance);
+		scene->deleteSkeleton(skeleton);
+		scene->deleteInstance(instance);
+	}
+	scene->enableGPUSkinning(true);
+	const std::vector<std::string> problems = problemLines(log.lines(logStart));
+	for (size_t i = 0; i < problems.size(); ++i)
+		std::cout << "  [" << testDriverName(D) << " GPU geomorph] " << problems[i] << std::endl;
+	EXPECT_TRUE(problems.empty());
+	log.detach();
+#endif
+}
+
 } // namespace
 
 // ***************************************************************************
@@ -5361,3 +5562,4 @@ NL_DRIVER_TEST(multiLodFlatCount, testMultiLodFlatCount)
 NL_DRIVER_TEST(multiLodCountBeyondLastLevel, testMultiLodCountBeyondLastLevel)
 NL_DRIVER_TEST(multiLodSlotWithoutMesh, testMultiLodSlotWithoutMesh)
 NL_DRIVER_TEST(multiLodBlendingMaterials, testMultiLodBlendingMaterials)
+NL_DRIVER_TEST(gpuGeomorph, testGPUGeomorph)
