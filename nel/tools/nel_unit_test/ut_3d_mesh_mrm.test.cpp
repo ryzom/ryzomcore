@@ -5,7 +5,7 @@
  * the whole load and level by level, and an MRM each level of which adds wedges saved with the ranges it was built
  * with. And what the builder does to the vertices: the levels draw vertices of the mesh where they are, a raised vertex
  * of a flat grid stays, no level of a flat mesh turns a face over, no level of two tubes one in the other passes a face
- * through another, and no level shows the pocket inside a box.
+ * through another, no level shows the pocket inside a box, and no level drags the texture of a disc across its border.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -589,6 +589,103 @@ uint seenFaces(const std::vector<NLMISC::CVector> &corners, const std::vector<NL
 	return seen;
 }
 
+// A dome 1 high over a disc of radius 1 (z = 1 - r^2), of material 0, in 4 rings of 16 segments around its centre,
+// whose texture coordinates are its own planar mapping (u = 0.5 + x / 2, v = 0.5 + y / 2, as a painted iris is mapped),
+// and around it a flat band of material 1 a hundredth wide, its outer border open, of texture coordinates of its own;
+// the vertices of each ring half a segment round from those of the ring inside it, a normal up
+NL3D::CMesh::CMeshBuild discInABand()
+{
+	const uint segments = 16, rings = 4;
+	NL3D::CMesh::CMeshBuild mb;
+	mb.VertexFlags = NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::NormalFlag | NL3D::CVertexBuffer::TexCoord0Flag;
+	mb.Vertices.push_back(NLMISC::CVector(0.f, 0.f, 1.f));
+	// ring i (1 to rings, then the outer border of the band), vertex j: 1 + (i - 1) * segments + j
+	for (uint i = 1; i <= rings + 1; ++i)
+	{
+		const float r = i <= rings ? (float)i / rings : 1.01f;
+		for (uint j = 0; j < segments; ++j)
+		{
+			const float a = 2.f * (float)NLMISC::Pi * (j + 0.5f * (i % 2)) / segments;
+			mb.Vertices.push_back(NLMISC::CVector(r * cosf(a), r * sinf(a), i <= rings ? 1.f - r * r : 0.f));
+		}
+	}
+	for (uint i = 0; i <= rings; ++i)
+	{
+		for (uint j = 0; j < segments; ++j)
+		{
+			sint32 corners[2][3];
+			uint count = 1;
+			const sint32 a = i ? (sint32)(1 + (i - 1) * segments + j) : 0, b = i ? (sint32)(1 + (i - 1) * segments + (j + 1) % segments) : 0;
+			const sint32 c = (sint32)(1 + i * segments + j), d = (sint32)(1 + i * segments + (j + 1) % segments);
+			if (i == 0)
+			{
+				// the fan of the centre
+				corners[0][0] = 0, corners[0][1] = c, corners[0][2] = d;
+			}
+			else if (i % 2)
+			{
+				corners[0][0] = a, corners[0][1] = c, corners[0][2] = b;
+				corners[1][0] = b, corners[1][1] = c, corners[1][2] = d;
+				count = 2;
+			}
+			else
+			{
+				corners[0][0] = a, corners[0][1] = c, corners[0][2] = d;
+				corners[1][0] = a, corners[1][1] = d, corners[1][2] = b;
+				count = 2;
+			}
+			for (uint t = 0; t < count; ++t)
+			{
+				NL3D::CMesh::CFace face;
+				face.MaterialId = i < rings ? 0 : 1;
+				face.SmoothGroup = 1;
+				for (uint k = 0; k < 3; ++k)
+				{
+					const NLMISC::CVector &q = mb.Vertices[corners[t][k]];
+					face.Corner[k].Vertex = corners[t][k];
+					face.Corner[k].Normal = NLMISC::CVector(0.f, 0.f, 1.f);
+					if (face.MaterialId == 0)
+						face.Corner[k].Uvws[0] = NLMISC::CUVW(0.5f + 0.5f * q.x, 0.5f + 0.5f * q.y, 0.f);
+					else
+						face.Corner[k].Uvws[0] = NLMISC::CUVW(2.f + atan2f(q.y, q.x), 2.f + sqrtf(q.x * q.x + q.y * q.y), 0.f);
+				}
+				mb.Faces.push_back(face);
+			}
+		}
+	}
+	return mb;
+}
+
+// The largest distance of the UV of a corner of a face of the disc of discInABand, drawn by a level at its own detail or
+// half way through its geomorph, from the disc's own mapping at the place of the corner
+float discCornersOffTheirMapping(const NL3D::CMeshMRMGeom &geom, uint lod, bool halfWay)
+{
+	float largest = 0.f;
+	NL3D::CVertexBufferRead vertices;
+	geom.getVertexBuffer().lock(vertices);
+	const std::vector<NL3D::CMRMWedgeGeom> &geomorphs = geom.getGeomorphs(lod);
+	for (uint p = 0; p < geom.getNbRdrPass(lod); ++p)
+	{
+		if (geom.getRdrPassMaterial(lod, p) != 0)
+			continue;
+		const NL3D::CIndexBuffer &indices = geom.getRdrPassPrimitiveBlock(lod, p);
+		NL3D::CIndexBufferRead read;
+		indices.lock(read);
+		for (uint i = 0; i < indices.getNumIndexes(); ++i)
+		{
+			const uint index = indices.getFormat() == NL3D::CIndexBuffer::Indices16 ? ((const uint16 *)read.getPtr())[i] : ((const uint32 *)read.getPtr())[i];
+			const uint start = index < geomorphs.size() ? geomorphs[index].Start : index;
+			const uint end = index < geomorphs.size() ? geomorphs[index].End : index;
+			const float t = halfWay ? 0.5f : 1.f;
+			const NLMISC::CVector q = *vertices.getVertexCoordPointer(start) * t + *vertices.getVertexCoordPointer(end) * (1.f - t);
+			const NLMISC::CUV uv = *vertices.getTexCoordPointer(start, 0) * t + *vertices.getTexCoordPointer(end, 0) * (1.f - t);
+			const float du = uv.U - (0.5f + 0.5f * q.x), dv = uv.V - (0.5f + 0.5f * q.y);
+			largest = std::max(largest, sqrtf(du * du + dv * dv));
+		}
+	}
+	return largest;
+}
+
 } // namespace
 
 // An MRM its builder reduces nothing of (4 faces, the coarsest step keeps 4): every level after the first draws the
@@ -771,4 +868,30 @@ TEST(CUT3DMeshMRM, noLevelShowsThePocketInsideABox)
 		EXPECT_EQ(0u, seenFaces(corners, pocket)) << "level " << l << " (" << corners.size() / 3 << " faces)";
 		EXPECT_EQ(0u, seenFaces(trianglesOfLevelHalfWay(geom, l), pocket)) << "half way through the geomorph of level " << l;
 	}
+}
+
+// No level drags the texture of a disc across its border: a collapse after which a corner of the vertex that goes would
+// keep a UV no face of the edge holds (across a seam of the UV set or a border of materials) costs the length of its
+// edge as the bound of the distance of the original vertices, the distance the texels of the corner move. The vertices
+// of the border of the disc are those of the band, whose outer border is open: the collapse of an edge across the band,
+// which keeps its open vertex in place, leaves the corners of the disc at the vertex that goes with their UV about a fifth
+// of the radius away (the band's vertices are half a segment round from the disc's), the texture of the disc dragged by
+// the length of the edge (about a tenth of its width in UV); costed by the geometry alone, which the band a hundredth
+// wide hardly changes, such collapses come from 100 faces down. Every corner of the disc keeps the UV of its place, at
+// every level and half way through every geomorph, down to the faces the divisor asks (144 over 2)
+TEST(CUT3DMeshMRM, noLevelDragsTheTextureOfADiscAcrossItsBorder)
+{
+	NL3D::CMRMParameters params;
+	params.NLods = 11;
+	params.Divisor = 2;
+	std::vector<NL3D::CMesh::CMeshBuild *> blendShapes;
+	NL3D::CMeshMRMGeom geom;
+	geom.build(discInABand(), blendShapes, 2, params);
+	ASSERT_EQ(11u, geom.getNbLod());
+	for (uint l = 0; l < geom.getNbLod(); ++l)
+	{
+		EXPECT_GT(1e-4f, discCornersOffTheirMapping(geom, l, false)) << "level " << l << " (" << trianglesOfLevel(geom, l).size() / 3 << " faces)";
+		EXPECT_GT(1e-4f, discCornersOffTheirMapping(geom, l, true)) << "half way through the geomorph of level " << l;
+	}
+	EXPECT_GE(144u / 2u, trianglesOfLevel(geom, 0).size() / 3) << "the coarsest level";
 }

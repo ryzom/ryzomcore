@@ -81,6 +81,8 @@ public:
 		uint32 Flips, UvFolds, Links, Crossings, Exposures;
 		/// The collapses of two vertices whose skin weights differ by 1 or more (the sum of the differences per matrix)
 		uint32 SkinCrossings;
+		/// The collapses that left a corner of the vertex that went with a UV of its own (edgeDragsUv)
+		uint32 UvDrags;
 		/// The largest quadric error of a collapse of the level, and the area of the faces of its quadric; the same for the
 		/// last collapse of the level
 		double MaxError, MaxErrorArea, LastError, LastErrorArea;
@@ -96,6 +98,7 @@ public:
 		    , Crossings(0)
 		    , Exposures(0)
 		    , SkinCrossings(0)
+		    , UvDrags(0)
 		    , MaxError(0.0)
 		    , MaxErrorArea(0.0)
 		    , LastError(0.0)
@@ -168,6 +171,10 @@ private:
 	/// The largest distance of the original vertices the two vertices of the edge stand for to the faces around the
 	/// vertex its collapse keeps in place, once done
 	double edgeBound(const CMRMEdge &edge, float interValue);
+	/// Would the collapse of the edge to that place leave a corner of the vertex that goes with a UV wedge no face of the
+	/// edge holds (across a seam of the UV set, or a border of materials, from those faces)? The corner keeps its UV at
+	/// the place of the vertex kept: the texture of its faces is dragged by the length of the edge.
+	bool edgeDragsUv(const CMRMEdge &edge, float interValue);
 	/// What a collapse of the edge to that place would break: GuardFlip, a face it keeps turned over; GuardUvFold, a face
 	/// it keeps turned over in a UV set; GuardLink, the link condition; GuardCross, a face it keeps crossing another;
 	/// GuardExpose, a face of three inner vertices it lets be seen from outside

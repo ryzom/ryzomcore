@@ -541,6 +541,40 @@ double CMRMBuilder::edgeBound(const CMRMEdge &edge, float interValue)
 }
 
 // ***************************************************************************
+bool CMRMBuilder::edgeDragsUv(const CMRMEdge &edge, float interValue)
+{
+	const sint keep = interValue >= 0.5f ? edge.v1 : edge.v0;
+	const sint gone = interValue >= 0.5f ? edge.v0 : edge.v1;
+	const CMRMVertex &vertex = TmpVertices[gone];
+	// the faces of the edge, which the collapse deletes: a wedge of the vertex that goes that one of them holds takes the
+	// value of the vertex kept in it
+	std::vector<sint> edgeFaces;
+	for (uint i = 0; i < vertex.SharedFaces.size(); ++i)
+	{
+		if (TmpFaces[vertex.SharedFaces[i]].hasVertex(keep))
+			edgeFaces.push_back(vertex.SharedFaces[i]);
+	}
+	for (sint attId = 0; attId < NumAttributes; attId++)
+	{
+		if (_AttributeKinds[attId] != AttributeUv)
+			continue;
+		for (uint i = 0; i < vertex.SharedFaces.size(); ++i)
+		{
+			CMRMFaceBuild &face = TmpFaces[vertex.SharedFaces[i]];
+			if (face.hasVertex(keep))
+				continue;
+			const sint wedge = face.getAssociatedWedge(attId, gone);
+			bool held = false;
+			for (uint e = 0; e < edgeFaces.size() && !held; ++e)
+				held = TmpFaces[edgeFaces[e]].hasWedge(attId, wedge);
+			if (!held)
+				return true;
+		}
+	}
+	return false;
+}
+
+// ***************************************************************************
 uint CMRMBuilder::edgeGuards(const CMRMEdge &edge, float interValue)
 {
 	const sint va = edge.v0, vb = edge.v1;
@@ -999,10 +1033,18 @@ TEdgeCost CMRMBuilder::computeEdgeCost(const CMRMEdge &edge)
 	// squared distances to the planes that hold the borders, seams and creases of the mesh the build began with in
 	// place), a small part of the squared length of the edge, which orders by size the collapses that move nothing away,
 	// and the squared bound of the distance of the original vertices of the two to the faces the collapse leaves around
-	// the vertex it keeps, times the area they stand for (NL3D_MRM_BOUND_WEIGHT).
+	// the vertex it keeps, times the area they stand for (NL3D_MRM_BOUND_WEIGHT). A collapse that leaves a corner of the
+	// vertex that goes with a UV of its own moves the texels of the corner by the length of the edge: its bound is at
+	// least that length.
 	double area;
 	const float interValue = edgeInterValue(edge);
-	const double bound = edgeBound(edge, interValue);
+	double bound = edgeBound(edge, interValue);
+	if (edgeDragsUv(edge, interValue))
+	{
+		const CVector &a = TmpVertices[v1].Current, &b = TmpVertices[v2].Current;
+		const double d[3] = { (double)b.x - a.x, (double)b.y - a.y, (double)b.z - a.z };
+		bound = max(bound, sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+	}
 	const double quadricError = edgeError(edge, interValue, &area);
 	float cost = (float)(quadricError + NL3D_MRM_BOUND_WEIGHT * area * bound * bound);
 	sint tier = 0;
@@ -1787,6 +1829,8 @@ void	CMRMBuilder::collapseEdges(sint nWantedFaces)
 			}
 			if (_Skinned && skinWeightDistance(TmpVertices[edge.v0].CurrentSW, TmpVertices[edge.v1].CurrentSW) >= 1.f)
 				++stats->SkinCrossings;
+			if (edgeDragsUv(edge, interValue))
+				++stats->UvDrags;
 		}
 		sint	vertexCollapsed= edge.v0;
 		nCurrentFaces -= collapseEdge(edge, interValue);
