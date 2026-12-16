@@ -1053,16 +1053,27 @@ BOOL CParticleTreeCtrl::OnCmdMsg(UINT nID,  int nCode,  void* pExtra,  AFX_CMDHA
 				}
 				// link to the root for manipulation
 				_ParticleDlg->_ObjView->getSceneRoot()->hrcLinkSon(psm);
-				bool mergeOK = nt->PS->getPSPointer()->merge( NLMISC::safe_cast<NL3D::CParticleSystemShape *>((NL3D::IShape *) psm->Shape));
+				NL3D::CParticleSystemShape *mergedShape = NLMISC::safe_cast<NL3D::CParticleSystemShape *>((NL3D::IShape *) psm->Shape);
+				bool mergeOK = nt->PS->getPSPointer()->merge(mergedShape);
+				// why the merge failed, asked of the shape before its instance goes (CParticleSystem::merge): its system does not
+				// read, which the shape says, or the system merged into must finish and would last forever
+				CString mergeError;
+				if (!mergeOK)
+				{
+					if (mergedShape->isSystemRefused())
+						mergeError = getStrRsc(IDS_PS_MERGED_DOES_NOT_READ) + nlUtf8ToTStr(mergedShape->getSystemRefusal());
+					else
+						mergeError = getStrRsc(IDS_PS_NO_FINITE_DURATION);
+				}
 				NL3D::CShapeBank *oldSB = CNELU::Scene->getShapeBank();
 				CNELU::Scene->setShapeBank(sb.get());
 				CNELU::Scene->deleteInstance(psm);
 				CNELU::Scene->setShapeBank(oldSB);
 				if (!mergeOK)
-				{					
-					localizedMessageBox(*this, IDS_PS_NO_FINITE_DURATION,  IDS_ERROR,  MB_ICONEXCLAMATION);
+				{
+					MessageBox(mergeError, getStrRsc(IDS_ERROR), MB_OK | MB_ICONEXCLAMATION);
 					return TRUE;
-				}				
+				}
 				if (wasActiveNode)
 				{					
 					setActiveNode(NULL);					

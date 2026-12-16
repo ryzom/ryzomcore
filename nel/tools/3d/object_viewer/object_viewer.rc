@@ -218,6 +218,7 @@ STRINGTABLE DISCARDABLE
 BEGIN
     IDS_PS_ALREADY_INSERTED ": a particle system with this name is already present in the project."
     IDS_COULDNT_INSTANCIATE_PS "Couldn't instanciate ps, bad shape type ?"
+    IDS_PS_MERGED_DOES_NOT_READ "Can't merge : the particle system of the file does not read : "
     IDS_CLEAR_CONTENT       "Clear content ?"
     IDS_PARTICLE_EDITOR     "Particle editor"
     IDS_CANT_CHANGE_PS_NAME "The particle system isn't loaded, can't change its name."
