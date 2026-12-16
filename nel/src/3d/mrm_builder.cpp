@@ -220,6 +220,10 @@ static const double NL3D_MRM_LENGTH_WEIGHT = 1e-12;
 static const double NL3D_MRM_BOUND_WEIGHT = 1000.0;
 // A collapse that turns the normal of a face it keeps by more than this (its cosine) turns the face over
 static const double NL3D_MRM_FLIP_COS = 0.2;
+// The rays that tell inner vertices and faces: their count over the sphere, and the cosine with the normal below which a
+// direction is out of the hemisphere of a vertex or a face
+static const uint NL3D_MRM_RAY_COUNT = 96;
+static const float NL3D_MRM_RAY_MIN_COS = 0.1f;
 
 // ***************************************************************************
 void CMRMBuilder::initQuadrics()
@@ -714,14 +718,251 @@ uint CMRMBuilder::edgeGuards(const CMRMEdge &edge, float interValue)
 				}
 			}
 		}
+
+		// Exposure: a face of three inner vertices must not be seen from outside where it was not, once done or half
+		// way through the geomorph
+		if (!guards && !_InnerFaces.empty() && edgeExposes(edge, interValue, p, edgeFaces, changed))
+			guards |= GuardExpose;
 	}
 
 	return guards;
 }
 
 // ***************************************************************************
-void CMRMBuilder::pushEdgeUp(const CMRMEdge &edge)
+// Does the list hold the element?
+static bool holds(const std::vector<sint> &list, sint element) { return std::find(list.begin(), list.end(), element) != list.end(); }
+
+// ***************************************************************************
+// Moller and Trumbore, in double: does the ray from o along d meet the triangle a b c (beyond o)?
+static bool rayMeetsTriangle(const CVector &o, const CVector &d, const CVector &a, const CVector &b, const CVector &c)
 {
+	const double e1[3] = { (double)b.x - a.x, (double)b.y - a.y, (double)b.z - a.z };
+	const double e2[3] = { (double)c.x - a.x, (double)c.y - a.y, (double)c.z - a.z };
+	const double h[3] = { d.y * e2[2] - d.z * e2[1], d.z * e2[0] - d.x * e2[2], d.x * e2[1] - d.y * e2[0] };
+	const double det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2];
+	if (fabs(det) < 1e-30)
+		return false;
+	const double inv = 1.0 / det;
+	const double s[3] = { (double)o.x - a.x, (double)o.y - a.y, (double)o.z - a.z };
+	const double u = (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]) * inv;
+	if (u < 0.0 || u > 1.0)
+		return false;
+	const double q[3] = { s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0] };
+	const double v = (d.x * q[0] + d.y * q[1] + d.z * q[2]) * inv;
+	if (v < 0.0 || u + v > 1.0)
+		return false;
+	return (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) * inv > 0.0;
+}
+
+// ***************************************************************************
+sint CMRMBuilder::firstFaceMet(const CVector &o, const CVector &d, sint skip, sint skipVertex, const std::vector<sint> *deleted,
+    const std::vector<sint> *changed, sint va, sint vb, const CVector *p, float along) const
+{
+	for (uint f = 0; f < TmpFaces.size(); ++f)
+	{
+		const CMRMFaceBuild &face = TmpFaces[f];
+		if (face.Deleted || (sint)f == skip)
+			continue;
+		if (skipVertex >= 0 && (face.Corner[0].Vertex == skipVertex || face.Corner[1].Vertex == skipVertex || face.Corner[2].Vertex == skipVertex))
+			continue;
+		if (deleted && holds(*deleted, (sint)f))
+			continue;
+		CVector c[3];
+		const bool moved = changed && holds(*changed, (sint)f);
+		for (uint k = 0; k < 3; ++k)
+		{
+			const sint v = face.Corner[k].Vertex;
+			c[k] = TmpVertices[v].Current;
+			if (moved && (v == va || v == vb))
+				c[k] += (*p - c[k]) * along;
+		}
+		if (rayMeetsTriangle(o, d, c[0], c[1], c[2]))
+			return (sint)f;
+	}
+	return -1;
+}
+
+// ***************************************************************************
+void CMRMBuilder::initInnerVertices()
+{
+	// the normal of each vertex, the sum of the normals of its faces (so weighted by their areas)
+	std::vector<CVector> normals(TmpVertices.size(), CVector::Null);
+	for (uint f = 0; f < TmpFaces.size(); ++f)
+	{
+		const CMRMFaceBuild &face = TmpFaces[f];
+		const CVector &p0 = TmpVertices[face.Corner[0].Vertex].Current;
+		const CVector n = (TmpVertices[face.Corner[1].Vertex].Current - p0) ^ (TmpVertices[face.Corner[2].Vertex].Current - p0);
+		for (uint k = 0; k < 3; ++k)
+			normals[face.Corner[k].Vertex] += n;
+	}
+	for (uint v = 0; v < TmpVertices.size(); ++v)
+	{
+		CMRMVertex &vertex = TmpVertices[v];
+		vertex.Inner = false;
+		if (vertex.SharedFaces.empty() || normals[v].norm() <= 0.f)
+			continue;
+		const CVector n = normals[v].normed();
+		const CVector o = vertex.Current + n * _RayOffset;
+		// the directions nearest to the normal first: a vertex seen from outside is told by its first ray
+		std::vector<std::pair<float, uint> > order;
+		for (uint k = 0; k < _RayDirections.size(); ++k)
+		{
+			const float c = _RayDirections[k] * n;
+			if (c >= NL3D_MRM_RAY_MIN_COS)
+				order.push_back(std::make_pair(-c, k));
+		}
+		std::sort(order.begin(), order.end());
+		if (order.size() < 8)
+			continue;
+		bool inner = true;
+		for (uint k = 0; k < order.size() && inner; ++k)
+			inner = firstFaceMet(o, _RayDirections[order[k].second], -1, (sint)v) >= 0;
+		vertex.Inner = inner;
+	}
+}
+
+// ***************************************************************************
+void CMRMBuilder::updateInnerFace(sint f)
+{
+	const CMRMFaceBuild &face = TmpFaces[f];
+	if (face.Deleted || !TmpVertices[face.Corner[0].Vertex].Inner || !TmpVertices[face.Corner[1].Vertex].Inner
+	    || !TmpVertices[face.Corner[2].Vertex].Inner)
+	{
+		_InnerFaces.erase(f);
+		return;
+	}
+	const CVector &p0 = TmpVertices[face.Corner[0].Vertex].Current, &p1 = TmpVertices[face.Corner[1].Vertex].Current,
+	              &p2 = TmpVertices[face.Corner[2].Vertex].Current;
+	const CVector n = (p1 - p0) ^ (p2 - p0);
+	if (n.norm() <= 0.f)
+	{
+		_InnerFaces.erase(f);
+		return;
+	}
+	const CVector nn = n.normed();
+	const CVector o = (p0 + p1 + p2) / 3.f + nn * _RayOffset;
+	std::vector<sint> &met = _InnerFaces[f];
+	met.assign(_RayDirections.size(), -2);
+	for (uint k = 0; k < _RayDirections.size(); ++k)
+	{
+		if (_RayDirections[k] * nn >= NL3D_MRM_RAY_MIN_COS)
+			met[k] = firstFaceMet(o, _RayDirections[k], f, -1);
+	}
+}
+
+// ***************************************************************************
+bool CMRMBuilder::edgeExposes(const CMRMEdge &edge, float interValue, const CVector &p, const std::vector<sint> &edgeFaces,
+    const std::vector<sint> &changed) const
+{
+	const sint va = edge.v0, vb = edge.v1;
+	const bool keptInner = interValue < 0.5f ? TmpVertices[va].Inner : TmpVertices[vb].Inner;
+	// a face is seen once done or half way if a ray of its hemisphere meets no face
+	for (uint state = 0; state < 2; ++state)
+	{
+		const float along = state ? 0.5f : 1.f;
+		// the faces the collapse keeps and moves: those of three inner vertices once done, seen from outside where they
+		// were not
+		for (uint i = 0; i < changed.size(); ++i)
+		{
+			const CMRMFaceBuild &face = TmpFaces[changed[i]];
+			CVector c[3];
+			bool inner = true;
+			for (uint k = 0; k < 3; ++k)
+			{
+				const sint v = face.Corner[k].Vertex;
+				c[k] = TmpVertices[v].Current;
+				if (v == va || v == vb)
+				{
+					c[k] += (p - c[k]) * along;
+					inner = inner && keptInner;
+				}
+				else
+					inner = inner && TmpVertices[v].Inner;
+			}
+			if (!inner)
+				continue;
+			// a face already seen from outside before the collapse is no new exposure
+			std::map<sint, std::vector<sint> >::const_iterator it = _InnerFaces.find(changed[i]);
+			if (it != _InnerFaces.end() && std::find(it->second.begin(), it->second.end(), -1) != it->second.end())
+				continue;
+			const CVector n = (c[1] - c[0]) ^ (c[2] - c[0]);
+			if (n.norm() <= 0.f)
+				continue;
+			const CVector nn = n.normed();
+			const CVector o = (c[0] + c[1] + c[2]) / 3.f + nn * _RayOffset;
+			for (uint k = 0; k < _RayDirections.size(); ++k)
+			{
+				if (_RayDirections[k] * nn >= NL3D_MRM_RAY_MIN_COS
+				    && firstFaceMet(o, _RayDirections[k], changed[i], -1, &edgeFaces, &changed, va, vb, &p, along) < 0)
+					return true;
+			}
+		}
+		// the other faces of three inner vertices: their rays that met a face the collapse deletes or moves
+		for (std::map<sint, std::vector<sint> >::const_iterator it = _InnerFaces.begin(); it != _InnerFaces.end(); ++it)
+		{
+			const sint f = it->first;
+			if (holds(edgeFaces, f) || holds(changed, f))
+				continue;
+			const CMRMFaceBuild &face = TmpFaces[f];
+			bool centreKnown = false;
+			CVector o;
+			for (uint k = 0; k < it->second.size(); ++k)
+			{
+				const sint met = it->second[k];
+				if (met < 0 || (!holds(edgeFaces, met) && !holds(changed, met)))
+					continue;
+				if (!centreKnown)
+				{
+					const CVector &p0 = TmpVertices[face.Corner[0].Vertex].Current, &p1 = TmpVertices[face.Corner[1].Vertex].Current,
+					              &p2 = TmpVertices[face.Corner[2].Vertex].Current;
+					o = (p0 + p1 + p2) / 3.f + ((p1 - p0) ^ (p2 - p0)).normed() * _RayOffset;
+					centreKnown = true;
+				}
+				if (firstFaceMet(o, _RayDirections[k], f, -1, &edgeFaces, &changed, va, vb, &p, along) < 0)
+					return true;
+			}
+		}
+	}
+	return false;
+}
+
+// ***************************************************************************
+void CMRMBuilder::updateInnerFacesAfterCollapse(sint vertex)
+{
+	const std::vector<sint> &changed = TmpVertices[vertex].SharedFaces;
+	// the faces deleted leave, the faces changed are made again
+	std::vector<sint> gone;
+	for (std::map<sint, std::vector<sint> >::const_iterator it = _InnerFaces.begin(); it != _InnerFaces.end(); ++it)
+		if (TmpFaces[it->first].Deleted)
+			gone.push_back(it->first);
+	for (uint i = 0; i < gone.size(); ++i)
+		_InnerFaces.erase(gone[i]);
+	for (uint i = 0; i < changed.size(); ++i)
+		updateInnerFace(changed[i]);
+	// the rays of the others that met a face deleted or changed
+	for (std::map<sint, std::vector<sint> >::iterator it = _InnerFaces.begin(); it != _InnerFaces.end(); ++it)
+	{
+		if (holds(changed, it->first))
+			continue;
+		const CMRMFaceBuild &face = TmpFaces[it->first];
+		const CVector &p0 = TmpVertices[face.Corner[0].Vertex].Current, &p1 = TmpVertices[face.Corner[1].Vertex].Current,
+		              &p2 = TmpVertices[face.Corner[2].Vertex].Current;
+		const CVector o = (p0 + p1 + p2) / 3.f + ((p1 - p0) ^ (p2 - p0)).normed() * _RayOffset;
+		for (uint k = 0; k < it->second.size(); ++k)
+		{
+			const sint met = it->second[k];
+			if (met >= 0 && (TmpFaces[met].Deleted || holds(changed, met)))
+				it->second[k] = firstFaceMet(o, _RayDirections[k], it->first, -1);
+		}
+	}
+}
+
+// ***************************************************************************
+void CMRMBuilder::pushEdgeUp(const CMRMEdge &edge, float interValue)
+{
+	// a collapse that takes an inner vertex away comes before the others pushed up: where every collapse left is refused,
+	// the inside goes before the outside opens past it
+	const sint tier = TmpVertices[interValue < 0.5f ? edge.v1 : edge.v0].Inner ? 1 : 2;
 	// every entry of the edge, in the faces of its two vertices (a face may hold the edge twice if two of its corners
 	// are on one vertex)
 	for (uint side = 0; side < 2; ++side)
@@ -738,7 +979,7 @@ void CMRMBuilder::pushEdgeUp(const CMRMEdge &edge)
 					continue;
 				const float cost = it->first.second;
 				EdgeCollapses.erase(it);
-				it = EdgeCollapses.insert(TEdgeMap::value_type(TEdgeCost(1, cost), CMRMEdgeFace(face.getEdge(k), &face)));
+				it = EdgeCollapses.insert(TEdgeMap::value_type(TEdgeCost(tier, cost), CMRMEdgeFace(face.getEdge(k), &face)));
 			}
 		}
 	}
@@ -793,7 +1034,7 @@ TEdgeCost CMRMBuilder::computeEdgeCost(const CMRMEdge &edge)
 				{
 					// This edge must not collapse at this Lod, set an infinite priority (hope will never collapse).
 					cost= FLT_MAX;
-					tier = 2;
+					tier = 3;
 				}
 			}
 			else
@@ -1017,6 +1258,7 @@ sint CMRMBuilder::collapseEdge(const CMRMEdge &edge, float InterValue)
 		Vertex1.CurrentSW= collapseSkinWeight(Vertex1.CurrentSW, Vertex2.CurrentSW, InterValue);
 	if( _HasMeshInterfaces )
 		Vertex1.InterfaceLink= InterValue<0.5f? Vertex1.InterfaceLink : Vertex2.InterfaceLink;
+	Vertex1.Inner = InterValue < 0.5f ? Vertex1.Inner : Vertex2.Inner;
 
 	// No list holds a deleted face: the collapse that deletes a face takes it out of the lists of its three vertices
 	// (below).
@@ -1365,6 +1607,41 @@ void	CMRMBuilder::init(const CMRMMesh &baseMesh)
 		initQuadrics();
 	}
 
+	// The inner vertices: those of the level before, carried in its coarser mesh, else told from the faces of this mesh,
+	// the one the build begins with; the rays, and the faces of three inner vertices with what their rays meet
+	if (_RayDirections.empty())
+	{
+		for (uint k = 0; k < NL3D_MRM_RAY_COUNT; ++k)
+		{
+			const float z = 1.f - 2.f * ((float)k + 0.5f) / (float)NL3D_MRM_RAY_COUNT;
+			const float r = sqrtf(std::max(0.f, 1.f - z * z)), phi = 2.39996323f * (float)k;
+			_RayDirections.push_back(CVector(r * cosf(phi), r * sinf(phi), z));
+		}
+	}
+	{
+		CAABBox box;
+		for (i = 0; i < (sint)TmpVertices.size(); i++)
+		{
+			if (i == 0)
+				box.setCenter(TmpVertices[i].Current);
+			else
+				box.extend(TmpVertices[i].Current);
+		}
+		_RayOffset = 2.e-4f * box.getHalfSize().norm();
+	}
+	if (baseMesh.Inner.size() == baseMesh.Vertices.size())
+	{
+		for (i = 0; i < (sint)baseMesh.Vertices.size(); i++)
+			TmpVertices[i].Inner = baseMesh.Inner[i] != 0;
+	}
+	else
+	{
+		initInnerVertices();
+	}
+	_InnerFaces.clear();
+	for (i = 0; i < (sint)TmpFaces.size(); i++)
+		updateInnerFace(i);
+
 	// Compute EdgeCost.
 	for(i=0;i<(sint)TmpFaces.size();i++)
 	{
@@ -1475,8 +1752,10 @@ void	CMRMBuilder::collapseEdges(sint nWantedFaces)
 						++stats->Links;
 					if (guards & GuardCross)
 						++stats->Crossings;
+					if (guards & GuardExpose)
+						++stats->Exposures;
 				}
-				pushEdgeUp(edge);
+				pushEdgeUp(edge, interValue);
 				nlassert(EdgeCollapses.begin()->first.first != 0 || EdgeCollapses.begin()->first.second != key.second
 				    || !(EdgeCollapses.begin()->second == edge));
 				continue;
@@ -1489,7 +1768,7 @@ void	CMRMBuilder::collapseEdges(sint nWantedFaces)
 			double area;
 			const double error = edgeError(edge, interValue, &area);
 			++stats->Collapses;
-			if (key.first == 1)
+			if (key.first == 1 || key.first == 2)
 				++stats->Forced;
 			if (key.first == 0 && key.second < 0.f)
 				++stats->Sewing;
@@ -1508,6 +1787,8 @@ void	CMRMBuilder::collapseEdges(sint nWantedFaces)
 		}
 		sint	vertexCollapsed= edge.v0;
 		nCurrentFaces -= collapseEdge(edge, interValue);
+		if (!_InnerFaces.empty())
+			updateInnerFacesAfterCollapse(vertexCollapsed);
 
 		// 2. Must reorder all his neighborhood.
 		//======================================
@@ -1535,6 +1816,7 @@ void	CMRMBuilder::saveCoarserMesh(CMRMMesh &coarserMesh)
 	coarserMesh.SkinWeights.clear();
 	coarserMesh.Quadrics.clear();
 	coarserMesh.Samples.clear();
+	coarserMesh.Inner.clear();
 	coarserMesh.InterfaceLinks.clear();
 	for(attId=0;attId<NL3D_MRM_MAX_ATTRIB;attId++)
 	{
@@ -1555,6 +1837,7 @@ void	CMRMBuilder::saveCoarserMesh(CMRMMesh &coarserMesh)
 			coarserMesh.Vertices.push_back(vert.Current);
 			coarserMesh.Quadrics.push_back(vert.Quadric);
 			coarserMesh.Samples.push_back(vert.Samples);
+			coarserMesh.Inner.push_back(vert.Inner ? 1 : 0);
 			if(_Skinned)
 				coarserMesh.SkinWeights.push_back(vert.CurrentSW);
 			if(_HasMeshInterfaces)

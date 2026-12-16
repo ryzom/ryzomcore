@@ -183,9 +183,17 @@ public:
 	CMRMQuadric Quadric;
 	// The original vertices this one stands for, collapsed into it (their positions in the mesh the build began with)
 	std::vector<CVector> Samples;
+	// Seen from nowhere in the mesh the build began with: every ray from it over the hemisphere of its normal meets a
+	// face (the inside of a closed mouth, an eye under its lids); the vertex a collapse keeps takes the flag of the place
+	// it keeps
+	bool Inner;
 
 public:
-	CMRMVertex() {CollapsedTo=-1;}
+	CMRMVertex()
+	{
+		CollapsedTo = -1;
+		Inner = false;
+	}
 };
 
 
@@ -282,8 +290,9 @@ struct	CMRMEdgeFace : public CMRMEdge
  * \author Nevrax France
  * \date 2000
  */
-// The key of an edge in the map: a tier (0 the collapses of the level, 1 those a guard of the collapse pushed up, 2
-// those a mesh interface keeps for a coarser level), then the cost.
+// The key of an edge in the map: a tier (0 the collapses of the level; 1 those a guard of the collapse pushed up that
+// take an inner vertex away, 2 the others a guard pushed up; 3 those a mesh interface keeps for a coarser level), then
+// the cost.
 typedef std::pair<sint, float> TEdgeCost;
 typedef std::multimap<TEdgeCost, CMRMEdgeFace> TEdgeMap;
 typedef	TEdgeMap::iterator					ItEdgeMap;

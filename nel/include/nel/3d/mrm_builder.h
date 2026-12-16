@@ -78,7 +78,7 @@ public:
 		/// although a guard had pushed them up (no other collapse was left)
 		uint32 Collapses, Sewing, Forced;
 		/// The collapses each guard pushed up (a collapse may count under several, and again after a change around it)
-		uint32 Flips, UvFolds, Links, Crossings;
+		uint32 Flips, UvFolds, Links, Crossings, Exposures;
 		/// The collapses of two vertices whose skin weights differ by 1 or more (the sum of the differences per matrix)
 		uint32 SkinCrossings;
 		/// The largest quadric error of a collapse of the level, and the area of the faces of its quadric; the same for the
@@ -94,6 +94,7 @@ public:
 		    , UvFolds(0)
 		    , Links(0)
 		    , Crossings(0)
+		    , Exposures(0)
 		    , SkinCrossings(0)
 		    , MaxError(0.0)
 		    , MaxErrorArea(0.0)
@@ -138,6 +139,14 @@ private:
 
 	std::vector<CLevelStats> _LevelStats;
 
+	/// The directions of the rays that tell inner vertices and faces (a Fibonacci sphere), and how far off a surface a
+	/// ray begins
+	std::vector<CVector> _RayDirections;
+	float _RayOffset;
+	/// The faces of the level whose three vertices are inner, each with, per direction, a face its ray from the centre
+	/// meets: -1 none (the face is seen that way), -2 a direction out of the hemisphere of its normal
+	std::map<sint, std::vector<sint> > _InnerFaces;
+
 	// @}
 
 
@@ -160,17 +169,38 @@ private:
 	/// vertex its collapse keeps in place, once done
 	double edgeBound(const CMRMEdge &edge, float interValue);
 	/// What a collapse of the edge to that place would break: GuardFlip, a face it keeps turned over; GuardUvFold, a face
-	/// it keeps turned over in a UV set; GuardLink, the link condition; GuardCross, a face it keeps crossing another
+	/// it keeps turned over in a UV set; GuardLink, the link condition; GuardCross, a face it keeps crossing another;
+	/// GuardExpose, a face of three inner vertices it lets be seen from outside
 	enum
 	{
 		GuardFlip = 1,
 		GuardUvFold = 2,
 		GuardLink = 4,
-		GuardCross = 8
+		GuardCross = 8,
+		GuardExpose = 16
 	};
 	uint edgeGuards(const CMRMEdge &edge, float interValue);
-	/// Put the entries of the edge behind the collapses of the level (tier 1)
-	void pushEdgeUp(const CMRMEdge &edge);
+	/// Put the entries of the edge behind the collapses of the level: tier 1 if its collapse to that place takes an inner
+	/// vertex away, else tier 2
+	void pushEdgeUp(const CMRMEdge &edge, float interValue);
+	/// Tell the inner vertices of the mesh the build begins with (CMRMVertex::Inner)
+	void initInnerVertices();
+	/// The first face of the level the ray from o along d meets (-1 if none), but the face skip and the faces of the vertex
+	/// skipVertex; with a collapse in view (va, vb, p), the faces deleted skipped and the corners on va and vb of the faces
+	/// changed moved toward p by along (0 before the collapse, 1 done)
+	sint firstFaceMet(const CVector &o, const CVector &d, sint skip, sint skipVertex, const std::vector<sint> *deleted = NULL,
+	    const std::vector<sint> *changed = NULL, sint va = -1, sint vb = -1, const CVector *p = NULL, float along = 0.f) const;
+	/// Make the entry of the face in _InnerFaces again (its rays and the faces they meet), or take it out if its vertices
+	/// are not all inner or it is deleted
+	void updateInnerFace(sint face);
+	/// Would the collapse of the edge to p, once done or half way through the geomorph, let a face of three inner vertices
+	/// be seen from outside (a ray of its hemisphere meet no face where it met one)? edgeFaces: the faces it deletes,
+	/// changed: the faces it keeps around the two vertices
+	bool edgeExposes(const CMRMEdge &edge, float interValue, const CVector &p, const std::vector<sint> &edgeFaces,
+	    const std::vector<sint> &changed) const;
+	/// After a collapse that changed the faces of the vertex: their entries in _InnerFaces, and the rays of the others that
+	/// met a face changed or deleted
+	void updateInnerFacesAfterCollapse(sint vertex);
 	// @}
 
 

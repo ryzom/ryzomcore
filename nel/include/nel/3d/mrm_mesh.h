@@ -132,6 +132,8 @@ public:
 	std::vector<CMRMQuadric> Quadrics;
 	// The original vertices each vertex stands for. Same size than Vertices, or empty before the first level is built.
 	std::vector<std::vector<CVector> > Samples;
+	// Which vertices are inner (CMRMVertex::Inner). Same size than Vertices, or empty before the first level is built.
+	std::vector<uint8> Inner;
 	// The skinWeights of the MRMMesh. same size than Vertices.
 	std::vector<CMesh::CSkinWeight>		SkinWeights;
 	// The link to the original meshInterface vertex. same size than Vertices.

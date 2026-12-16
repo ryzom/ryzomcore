@@ -1,11 +1,11 @@
 /**
  * \file ut_3d_mesh_mrm.test.cpp
  * \brief NL3D::CMeshMRMGeom streams: an MRM whose finer levels add no wedge (one that reduces nothing, plain or
- * skinned, and one whose last collapse joins two corners at one place) saved and read back to the same levels, by the
- * whole load and level by level, and an MRM each level of which adds wedges saved with the ranges it was built with.
- * And what the builder does to the vertices: the levels draw vertices of the mesh where they are, a raised vertex of a
- * flat grid stays, no level of a flat mesh turns a face over, and no level of two tubes one in the other passes a face
- * through another.
+ * skinned, and one whose last collapse joins two corners at one place) saved and read back to the same levels, by
+ * the whole load and level by level, and an MRM each level of which adds wedges saved with the ranges it was built
+ * with. And what the builder does to the vertices: the levels draw vertices of the mesh where they are, a raised vertex
+ * of a flat grid stays, no level of a flat mesh turns a face over, no level of two tubes one in the other passes a face
+ * through another, and no level shows the pocket inside a box.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -459,6 +459,136 @@ uint crossingPairs(const std::vector<NLMISC::CVector> &corners)
 	return pairs;
 }
 
+// The triangles a level draws half way through its geomorph (each geomorphed corner between its Start and its End), as
+// positions
+std::vector<NLMISC::CVector> trianglesOfLevelHalfWay(const NL3D::CMeshMRMGeom &geom, uint lod)
+{
+	std::vector<NLMISC::CVector> corners;
+	NL3D::CVertexBufferRead vertices;
+	geom.getVertexBuffer().lock(vertices);
+	const std::vector<NL3D::CMRMWedgeGeom> &geomorphs = geom.getGeomorphs(lod);
+	for (uint p = 0; p < geom.getNbRdrPass(lod); ++p)
+	{
+		const NL3D::CIndexBuffer &indices = geom.getRdrPassPrimitiveBlock(lod, p);
+		NL3D::CIndexBufferRead read;
+		indices.lock(read);
+		for (uint i = 0; i < indices.getNumIndexes(); ++i)
+		{
+			const uint index = indices.getFormat() == NL3D::CIndexBuffer::Indices16 ? ((const uint16 *)read.getPtr())[i] : ((const uint32 *)read.getPtr())[i];
+			if (index < geomorphs.size())
+				corners.push_back((*vertices.getVertexCoordPointer(geomorphs[index].Start) + *vertices.getVertexCoordPointer(geomorphs[index].End)) * 0.5f);
+			else
+				corners.push_back(*vertices.getVertexCoordPointer(index));
+		}
+	}
+	return corners;
+}
+
+// A closed box of 2 units whose top is a grid of 4 x 4 squares, with a low pyramid over its middle (its top 0.01 above
+// the box), and under the pyramid a flat closed box 0.4 wide, the pocket, from 0.0003 to 0.001 above the top of the box;
+// the faces turned out; the positions of the pocket in pocket
+NL3D::CMesh::CMeshBuild boxWithAPocket(std::vector<NLMISC::CVector> &pocket)
+{
+	NL3D::CMesh::CMeshBuild mb;
+	mb.VertexFlags = NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::NormalFlag;
+	std::vector<sint32> faces;
+	// the top: (n + 1) x (n + 1) vertices at z = 1, the middle one raised
+	const uint n = 4;
+	for (uint y = 0; y <= n; ++y)
+		for (uint x = 0; x <= n; ++x)
+			mb.Vertices.push_back(NLMISC::CVector(-1.f + 2.f * x / n, -1.f + 2.f * y / n, x == n / 2 && y == n / 2 ? 1.01f : 1.f));
+	for (uint y = 0; y < n; ++y)
+		for (uint x = 0; x < n; ++x)
+		{
+			const sint32 v00 = (sint32)(y * (n + 1) + x), v10 = v00 + 1, v01 = v00 + (sint32)(n + 1), v11 = v01 + 1;
+			const sint32 t[6] = { v00, v10, v11, v00, v11, v01 };
+			faces.insert(faces.end(), t, t + 6);
+		}
+	// the bottom corners, and each side a fan from a bottom corner to the top border
+	const sint32 bottom = (sint32)mb.Vertices.size();
+	mb.Vertices.push_back(NLMISC::CVector(-1.f, -1.f, -1.f));
+	mb.Vertices.push_back(NLMISC::CVector(1.f, -1.f, -1.f));
+	mb.Vertices.push_back(NLMISC::CVector(1.f, 1.f, -1.f));
+	mb.Vertices.push_back(NLMISC::CVector(-1.f, 1.f, -1.f));
+	const sint32 b[6] = { bottom, bottom + 2, bottom + 1, bottom, bottom + 3, bottom + 2 };
+	faces.insert(faces.end(), b, b + 6);
+	for (uint side = 0; side < 4; ++side)
+	{
+		// the top border of the side, from the corner above bottom + side to the corner above bottom + side + 1
+		std::vector<sint32> border;
+		for (uint i = 0; i <= n; ++i)
+		{
+			const uint x = side == 0 ? i : (side == 1 ? n : (side == 2 ? n - i : 0));
+			const uint y = side == 0 ? 0 : (side == 1 ? i : (side == 2 ? n : n - i));
+			border.push_back((sint32)(y * (n + 1) + x));
+		}
+		const sint32 b0 = bottom + (sint32)side, b1 = bottom + (sint32)((side + 1) % 4);
+		const sint32 t0[3] = { b0, b1, border[n] };
+		faces.insert(faces.end(), t0, t0 + 3);
+		for (uint i = n; i > 0; --i)
+		{
+			const sint32 t[3] = { b0, border[i], border[i - 1] };
+			faces.insert(faces.end(), t, t + 3);
+		}
+	}
+	// the pocket
+	const sint32 first = (sint32)mb.Vertices.size();
+	for (uint k = 0; k < 8; ++k)
+	{
+		pocket.push_back(NLMISC::CVector(k & 1 ? 0.2f : -0.2f, k & 2 ? 0.2f : -0.2f, k & 4 ? 1.001f : 1.0003f));
+		mb.Vertices.push_back(pocket.back());
+	}
+	const sint32 q[36] = { 0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5 };
+	for (uint i = 0; i < 36; ++i)
+		faces.push_back(first + q[i]);
+	for (size_t f = 0; f + 2 < faces.size(); f += 3)
+	{
+		NL3D::CMesh::CFace face;
+		face.MaterialId = 0;
+		face.SmoothGroup = 0;
+		const NLMISC::CVector normal = ((mb.Vertices[faces[f + 1]] - mb.Vertices[faces[f]]) ^ (mb.Vertices[faces[f + 2]] - mb.Vertices[faces[f]])).normed();
+		for (uint c = 0; c < 3; ++c)
+		{
+			face.Corner[c].Vertex = faces[f + c];
+			face.Corner[c].Normal = normal;
+		}
+		mb.Faces.push_back(face);
+	}
+	return mb;
+}
+
+// The triangles whose three corners are in inner that are seen from outside: a ray from the centre, a little off the
+// face, over the hemisphere of its normal (directions of a Fibonacci sphere) meets no other triangle
+uint seenFaces(const std::vector<NLMISC::CVector> &corners, const std::vector<NLMISC::CVector> &inner)
+{
+	uint seen = 0;
+	for (size_t t = 0; t + 2 < corners.size(); t += 3)
+	{
+		bool isInner = true;
+		for (uint k = 0; k < 3 && isInner; ++k)
+			isInner = std::find(inner.begin(), inner.end(), corners[t + k]) != inner.end();
+		const NLMISC::CVector n = (corners[t + 1] - corners[t]) ^ (corners[t + 2] - corners[t]);
+		if (!isInner || n.norm() <= 0.f)
+			continue;
+		const NLMISC::CVector centre = (corners[t] + corners[t + 1] + corners[t + 2]) / 3.f + n.normed() * 1e-4f;
+		bool escaped = false;
+		for (uint i = 0; i < 96 && !escaped; ++i)
+		{
+			const float z = 1.f - 2.f * ((float)i + 0.5f) / 96.f, r = sqrtf(std::max(0.f, 1.f - z * z)), phi = 2.39996323f * (float)i;
+			const NLMISC::CVector d(r * cosf(phi), r * sinf(phi), z);
+			if (d * n.normed() < 0.1f)
+				continue;
+			bool blocked = false;
+			for (size_t u = 0; u + 2 < corners.size() && !blocked; u += 3)
+				blocked = u != t && segmentCrossesTriangle(centre, centre + d * 100.f, corners[u], corners[u + 1], corners[u + 2]);
+			escaped = !blocked;
+		}
+		if (escaped)
+			++seen;
+	}
+	return seen;
+}
+
 } // namespace
 
 // An MRM its builder reduces nothing of (4 faces, the coarsest step keeps 4): every level after the first draws the
@@ -619,5 +749,26 @@ TEST(CUT3DMeshMRM, noLevelOfTwoTubesOneInTheOtherPassesAFaceThroughAnother)
 	{
 		const std::vector<NLMISC::CVector> corners = trianglesOfLevel(geom, l);
 		EXPECT_EQ(0u, crossingPairs(corners)) << "level " << l << " (" << corners.size() / 3 << " faces)";
+	}
+}
+
+// No level shows a surface from inside the mesh: a collapse after which, or half way through whose geomorph, a face of
+// vertices seen from nowhere at the finest level would be seen from outside waits behind the others, and where every
+// collapse left would show it, those that take the inside away go first. A box with a low pyramid on its top and a
+// small closed pocket under the pyramid: the pyramid flattened leaves the pocket over the top of the box without a face
+// crossing another, unless the pocket went before
+TEST(CUT3DMeshMRM, noLevelShowsThePocketInsideABox)
+{
+	std::vector<NLMISC::CVector> pocket;
+	const NL3D::CMesh::CMeshBuild mb = boxWithAPocket(pocket);
+	NL3D::CMeshMRMGeom geom;
+	build(geom, mb, 4);
+	ASSERT_EQ(11u, geom.getNbLod());
+	ASSERT_EQ(0u, seenFaces(trianglesOfLevel(geom, 10), pocket)) << "the precondition: the finest level hides the pocket";
+	for (uint l = 0; l < geom.getNbLod(); ++l)
+	{
+		const std::vector<NLMISC::CVector> corners = trianglesOfLevel(geom, l);
+		EXPECT_EQ(0u, seenFaces(corners, pocket)) << "level " << l << " (" << corners.size() / 3 << " faces)";
+		EXPECT_EQ(0u, seenFaces(trianglesOfLevelHalfWay(geom, l), pocket)) << "half way through the geomorph of level " << l;
 	}
 }
