@@ -243,10 +243,18 @@ IF (Python3_Interpreter_FOUND)
 	# exported again) and root_develop, the graphics folder it was made from, each name compared as the first file of its
 	# project writes it: 468 ident + 1489 floateq + 1040 lightmap-verified + 136 mapext-verified = 3133 good; 275 differ
 	# + 181 lightmap-diff + 0 mapext-diff = 456 charged.
+	# Measured 2026-12-16 with the MRM builder of this tree, against a reference the export plugin made with the builder
+	# before it: every one of the 667 MRM shapes the gate writes differs from its reference, and no other shape changed.
+	# 508 differ in their collapse alone (FINEST EQUAL, COLLAPSE DIFFERS), counted apart and exactly (--mrm-collapse);
+	# the others are charged: the MRM shapes whose finest level differs, as with the builder before (79 in their normals
+	# only, 22 otherwise), and 13 MRM shapes under the mapext mask and one under the lightmap mask, to which the compare
+	# gives no MRM class. 347 ident + 1208 floateq + 1039 lightmap-verified + 134 mapext-verified = 2728 good; 666 differ +
+	# 182 lightmap-diff + 13 mapext-diff - 508 collapse = 353 charged. To be measured again when the reference is
+	# exported with this builder.
 	# The exports expected to fail are the shape entries of gltf_corpus_expected_failures.txt, each with its reason; a
 	# file that fails and is not listed fails the test, and so does a listed file that does not fail.
 	ADD_TEST(NAME pipeline_max_shape_corpus
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3133 --max-diff 456
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 2728 --max-diff 353 --mrm-collapse 508
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -315,7 +323,7 @@ IF (Python3_Interpreter_FOUND)
 	# tier (2e-6/32-ULP, normals 1e-4) must hold under the Max-2010-matching compiler/float
 	# model too (the floors of the x64 build). Self-skips (exit 77) without that build tree.
 	ADD_TEST(NAME pipeline_max_shape_corpus_vs2008
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3133 --max-diff 456
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 2728 --max-diff 353 --mrm-collapse 508
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin ${NEL_CORPUS_VS2008_BIN}
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -350,7 +358,8 @@ IF (Python3_Interpreter_FOUND)
 
 	# shape_corpus_test.py: the folders each file of the shape corpus exports into, and which output of a name several
 	# files of a project write the gate compares (the first file's shape, the last file's material animation), on
-	# folders the test makes (needs neither binaries nor an asset checkout).
+	# folders the test makes, and the count of the MRM shapes whose collapse alone differs, which --mrm-collapse gates
+	# apart (needs neither binaries nor an asset checkout).
 	ADD_TEST(NAME pipeline_max_shape_corpus_writers
 		COMMAND ${Python3_EXECUTABLE} shape_corpus_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -459,9 +468,12 @@ IF (Python3_Interpreter_FOUND)
 	# 865 TGAs, 33 logs differing, harness-error 1 for that forge) counted the 1012 single-mesh receivers against the
 	# earlier reference, the multi-LOD receivers deferred. Tighten as classes close. RUNTIME: about 15 minutes with the
 	# default jobs (cores - 2), dominated by the big interiors.
+	# With the MRM builder of this tree (2026-12-16) the two lightmapped MRM shapes, ge_mission_hut and fy_bt_comptoir,
+	# differ from a reference the export plugin made with the builder before it, and nothing else changed: 197 shapes
+	# differ. To be measured again when the reference is exported with this builder.
 	ADD_TEST(NAME pipeline_max_lightmap_corpus
 		COMMAND ${Python3_EXECUTABLE} lightmap_corpus.py --gate
-			--max-shape-diff 195 --max-tga-diff 333 --max-log-diff 1
+			--max-shape-diff 197 --max-tga-diff 333 --max-log-diff 1
 			--max-lm-fail 0 --max-harness-error 0 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of shape_corpus.py: the folders each file exports into and what is read of them, and which output of a name
 several files of a project write is compared (the first file's shape, as the shape process keeps it; the last file's
-material animation).
+material animation); and the MRM shapes whose collapse alone differs, which --mrm-collapse counts apart and exactly.
 
   shape_corpus_test.py
 
@@ -82,6 +82,24 @@ class KeptOutputsTest(unittest.TestCase):
                                                             {"proj": "common/objects", "path": "b.max", "t3new": [("x.shape", "f1/x.shape", False)]}])
         self.assertEqual({("x.shape", False): "f1/x.shape"}, shapes["common/objects"])
         self.assertEqual([], skipped)
+
+
+class MrmCollapseTest(unittest.TestCase):
+    def test_the_collapse_alone_is_the_class_line_of_the_compare_mode(self):
+        self.assertTrue(shape_corpus.collapse_alone("DIFF size 1 vs 2\nFINEST EQUAL, COLLAPSE DIFFERS: geomorphs\nVERDICT DIFF\n"))
+        self.assertFalse(shape_corpus.collapse_alone("FINEST DIFFERS: normals only (1 of 2 vertices)\nVERDICT DIFF\n"))
+        self.assertFalse(shape_corpus.collapse_alone("FINEST EQUAL, OTHER FIELDS DIFFER\nVERDICT DIFF\n"))
+        self.assertFalse(shape_corpus.collapse_alone("VB: 3 vs 4 verts\nVERDICT DIFF\n"))
+
+    def test_without_a_count_given_the_collapse_is_charged(self):
+        self.assertEqual((20, None), shape_corpus.charged_shapes(10, 6, 4, 5, None))
+
+    def test_with_a_count_given_the_collapse_is_counted_apart_and_exactly(self):
+        self.assertEqual((15, None), shape_corpus.charged_shapes(10, 6, 4, 5, 5))
+        charged, error = shape_corpus.charged_shapes(10, 6, 4, 4, 5)
+        self.assertEqual(16, charged)
+        self.assertEqual("4 MRM shapes whose collapse alone differs, 5 expected", error)
+        self.assertIsNotNone(shape_corpus.charged_shapes(10, 6, 4, 6, 5)[1])
 
 
 if __name__ == "__main__":

@@ -20,7 +20,10 @@ build_gamedata processes/shape/1_export.py drives), and runs test tiers:
       The MRM shapes that differ are counted again by the class line of the compare mode (their
       finest level equal and the collapse differing, or the finest level differing), and the
       multi-LOD shapes by their verdict, each on a line of its own; the gate counts them as before,
-      by the exit code of the compare mode. The fields of a newer stream version than the older file
+      by the exit code of the compare mode, but for the MRM shapes whose collapse alone differs when
+      --mrm-collapse gives their count: what the MRM builder alone makes otherwise of an equal mesh is
+      then counted apart, exactly, and out of the --max-diff count, so that a difference of another
+      kind is still charged. The fields of a newer stream version than the older file
       of a pair holds, which the compare mode says and does not compare (its "newer field:" lines),
       are counted per field on a line of their own, and in no verdict.
       Each file exports into folders of its own, so that a shape is the file's that wrote it at any count of jobs. Of the
@@ -127,6 +130,25 @@ MRM_CLASSES = (("FINEST EQUAL, COLLAPSE DIFFERS", "finest equal, collapse differ
                ("FINEST EQUAL, OTHER FIELDS DIFFER", "finest equal, other fields differ"))
 
 
+def collapse_alone(compare_output):
+    """The compare mode says of an MRM geometry that its collapse alone differs: its finest level and every field that does
+    not follow from the collapse are equal (the class FINEST EQUAL, COLLAPSE DIFFERS)."""
+    return any(line.startswith(MRM_CLASSES[0][0]) for line in compare_output.splitlines())
+
+
+def charged_shapes(diff, lightmap_diff, mapext_diff, collapse, mrm_collapse):
+    """What the gate charges against --max-diff: the shapes that differ (plainly, under the lightmap mask and under the mapext
+    mask), and, when mrm_collapse (--mrm-collapse) is given, the error of the count of the MRM shapes whose collapse alone
+    differs: (charged, None or the text of the error). Those shapes are then counted apart, out of the charged count."""
+    charged = diff + lightmap_diff + mapext_diff
+    if mrm_collapse is None:
+        return charged, None
+    error = None
+    if collapse != mrm_collapse:
+        error = "%d MRM shapes whose collapse alone differs, %d expected" % (collapse, mrm_collapse)
+    return charged - collapse, error
+
+
 def project_refs(ref_dir, proj):
     """shape name (lower) -> path, for both the normal and coarse reference dirs."""
     grp, leaf = proj.split("/")
@@ -222,6 +244,9 @@ def main():
                     help="minimum byte-identical-or-floateq shape count for --gate-t3")
     ap.add_argument("--max-diff", type=int, default=0,
                     help="budgeted structural-diff count for --gate-t3 (milestone budget)")
+    ap.add_argument("--mrm-collapse", type=int, default=None,
+                    help="the count of MRM shapes whose collapse alone differs (the class FINEST EQUAL, COLLAPSE DIFFERS of "
+                         "the compare mode), gated exactly by --gate-t3 and taken out of the --max-diff count")
     ap.add_argument("--only", default=None, help="substring filter on the .max path")
     ap.add_argument("--project", default=None, help="substring filter on the project")
     ap.add_argument("--expected-tool-failures", metavar="FILE", default=None,
@@ -384,6 +409,7 @@ def main():
         print("T1: %d pass, %d fail; T2: %d pass, %d fail; %d stubs" % (t1_pass, t1_fail, t2_pass, t2_fail, stubs))
 
     identical = floateq = diff = us_only = mapext = mapext_ok = lightmap_ok = lightmap_diff = 0
+    collapse_only = 0  # of the plain differ count: MRM shapes whose collapse alone differs
     ref_missing = 0
     diff_samples = []
     mrm_classes = collections.Counter()
@@ -486,6 +512,8 @@ def main():
                         floateq += 1
                     else:
                         diff += 1
+                        if collapse_alone(r.stdout):
+                            collapse_only += 1
                         if len(diff_samples) < 25:
                             summary = ""
                             for line in r.stdout.splitlines():
@@ -509,6 +537,9 @@ def main():
         # differ by their finest level, and the multi-LOD shapes, which the compare mode compares level by level
         print("    MRM shapes that differ (in the differ count): %s"
               % "; ".join("%d %s" % (mrm_classes[words], words) for prefix, words in MRM_CLASSES))
+        # what the MRM builder alone makes otherwise of an equal mesh: with --mrm-collapse, gated exactly and apart
+        print("    MRM shapes of the differ count whose collapse alone differs: %d%s"
+              % (collapse_only, " (gated apart: --mrm-collapse %d)" % args.mrm_collapse if args.mrm_collapse is not None else ""))
         print("    multi-LOD shapes (in the counts above): %d byte-identical, %d equal as parsed (float-noise-eq or verified "
               "under a mask), %d differ" % (multilod["byte-identical"], multilod["equal"], multilod["differ"]))
         # Said by the compare mode and compared by none: a field of a newer stream version than the older file of a pair
@@ -549,8 +580,13 @@ def main():
         if identical + floateq + lightmap_ok + mapext_ok < args.min_identical:
             fails += 1
         # structural diffs above the milestone budget are regressions (the plain, the
-        # lightmap-mask and the mapext-mask classes all count against the budget)
-        fails += max(0, diff + lightmap_diff + mapext - args.max_diff)
+        # lightmap-mask and the mapext-mask classes all count against the budget); with --mrm-collapse, the MRM shapes
+        # whose collapse alone differs are counted apart and their count must be the one given
+        charged, error = charged_shapes(diff, lightmap_diff, mapext, collapse_only, args.mrm_collapse)
+        if error:
+            print("GATE: " + error)
+            fails += 1
+        fails += max(0, charged - args.max_diff)
     return 1 if fails else 0
 
 
