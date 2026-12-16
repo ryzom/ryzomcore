@@ -2400,6 +2400,10 @@ void	CMeshMRMGeom::computeBonesId (CSkeletonModel *skeleton)
 				v.MatrixId= remap[v.MatrixId];
 			}
 
+			// GPU skinning buffers made before (by a draw without a skeleton) have the bone ids of the mesh: they are
+			// made again with those of the skeleton at the next draw that uses them
+			releaseGPUSkinVB();
+
 			// Computed
 			_BoneIdComputed = true;
 		}
@@ -2442,8 +2446,8 @@ void	CMeshMRMGeom::computeBonesId (CSkeletonModel *skeleton)
 		_BoneIdExtended= true;
 	}
 
-	// Build GPU skinning VB now that bone indices are remapped
-	buildGPUSkinVB();
+	// The GPU skinning buffers are made at the first draw that uses them (prepareGPUSkinning(), render()): a scene
+	// without GPU skinning, or a driver without it, never makes them
 }
 
 
@@ -2999,7 +3003,11 @@ void CMeshMRMGeom::buildGPUSkinVB()
 				if (_SkinWeights[v].Weights[w] > 0 || w == 0)
 				{
 					if (_SkinWeights[v].MatrixId[w] >= NL3D_GPU_SKIN_MAX_BONES)
-						return; // Fall back to CPU skinning
+					{
+						// Fall back to CPU skinning (the ids of the skeleton are not lower: not tried again)
+						m_GPUSkinRefused = true;
+						return;
+					}
 				}
 				else
 					break;
@@ -3208,6 +3216,23 @@ void CMeshMRMGeom::buildGPUSkinVB()
 
 	m_GPUSkinMorphStart = layout.getMorphStart();
 	_GPUSkinBuilt = true;
+}
+
+// ***************************************************************************
+bool CMeshMRMGeom::prepareGPUSkinning()
+{
+	buildGPUSkinVB();
+	return _GPUSkinBuilt;
+}
+
+// ***************************************************************************
+void CMeshMRMGeom::releaseGPUSkinVB()
+{
+	_GPUSkinVB = CVertexBuffer();
+	_GPUSkinIB = CIndexBuffer();
+	_GPULodPasses.clear();
+	m_GPUSkinMorphStart = 0;
+	_GPUSkinBuilt = false;
 }
 
 // ***************************************************************************

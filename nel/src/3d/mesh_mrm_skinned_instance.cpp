@@ -253,8 +253,9 @@ bool			CMeshMRMSkinnedInstance::supportGPUSkinning() const
 {
 	if(Shape)
 	{
+		// The skeleton asks it when it draws its skins with GPU skinning: the buffers are made at the first such draw
 		CMeshMRMSkinned	*meshMrm= safe_cast<CMeshMRMSkinned*>((IShape*)Shape);
-		return	meshMrm->getMeshGeom().supportGPUSkinning();
+		return const_cast<CMeshMRMSkinnedGeom &>(meshMrm->getMeshGeom()).prepareGPUSkinning();
 	}
 	else
 		return false;

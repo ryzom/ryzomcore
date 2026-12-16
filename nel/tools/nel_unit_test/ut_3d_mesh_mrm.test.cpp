@@ -417,10 +417,12 @@ NL3D::CSkeletonShape *armSkeleton()
 	return skeleton;
 }
 
-/// Binds an instance of the shape to a skeleton in a scene without a driver, as a scene binds a skin (which builds its
-/// GPU skinning buffers), checks the buffers of its geometry, and lets them go
+/// Binds an instance of the shape to a skeleton in a scene without a driver, as a scene binds a skin (which makes no GPU
+/// skinning buffers: the first draw that uses them does, as prepareGPUSkinning() here), checks the buffers of its
+/// geometry, and lets them go. With makeBeforeTheBind, the buffers are made first, with the bone ids of the mesh (as a
+/// draw without the skeleton makes them): the bind lets them go, and they are made again with those of the skeleton.
 template <class TShape, class TGeom>
-void expectTheGpuBuffersOfABoundSkin(const std::string &name, const NLUT3D::CMRMTestLevels &levels)
+void expectTheGpuBuffersOfABoundSkin(const std::string &name, const NLUT3D::CMRMTestLevels &levels, bool makeBeforeTheBind = false)
 {
 	TGeom geom;
 	levels.read(geom);
@@ -436,10 +438,21 @@ void expectTheGpuBuffersOfABoundSkin(const std::string &name, const NLUT3D::CMRM
 	scene->setShapeBank(&bank);
 	NL3D::CTransformShape *instance = scene->createInstance("ut_gpu_geomorph.shape");
 	NL3D::CSkeletonModel *skeleton = dynamic_cast<NL3D::CSkeletonModel *>(scene->createInstance("ut_gpu_geomorph.skel"));
+	TGeom &shapeGeom = const_cast<TGeom &>(shape->getMeshGeom());
+	if (makeBeforeTheBind)
+	{
+		ASSERT_TRUE(shapeGeom.prepareGPUSkinning()) << name << ": no GPU skinning buffers before the bind";
+		// the bone of a vertex: the bone of the mesh, 0 (the skeleton's is 1)
+		NL3D::CVertexBufferRead before;
+		shapeGeom.getGPUSkinVertexBuffer().lock(before);
+		EXPECT_EQ(0u, (uint)((const uint8 *)before.getValueEx(NL3D::CVertexBuffer::PaletteSkin, 0))[0]) << name;
+	}
 	const bool bound = instance && skeleton && skeleton->bindSkin(instance);
 	EXPECT_TRUE(bound) << name << ": the skin is not bound to the skeleton";
 	if (bound)
 	{
+		EXPECT_FALSE(shapeGeom.supportGPUSkinning()) << name << (makeBeforeTheBind ? ": the bind keeps the GPU skinning buffers of the bones of the mesh" : ": the bind makes GPU skinning buffers");
+		EXPECT_TRUE(shapeGeom.prepareGPUSkinning()) << name << ": no GPU skinning buffers";
 		const TGeom &boundGeom = shape->getMeshGeom();
 		expectTheGpuBuffersOf(name, boundGeom, cpuLevelsOf(boundGeom));
 		skeleton->detachSkeletonSon(instance);
@@ -505,7 +518,7 @@ TEST(CUT3DMeshMRM, anMrmWithoutALevelThatAddsNoWedgeIsSavedAsBefore)
 // The GPU skinning buffers of an MRM skin hold what the CPU path draws from its levels, and blend exactly where it
 // blends: the MRMs of gpuGeomorphLevels(), whose level 1 has a Start with two Ends, and whose level 2 has that Start
 // again, below the wedge count of level 1, the latter also with the Start and the Ends on different bones. Of each
-// class, bound to a skeleton in a scene without a driver (the binding builds the buffers).
+// class, bound to a skeleton in a scene without a driver (the buffers made as the first draw that uses them makes them).
 TEST(CUT3DMeshMRM, theGpuSkinningBuffersHoldWhatTheCpuPathDraws)
 {
 	NL3D::CScene::registerBasics();
@@ -552,4 +565,14 @@ TEST(CUT3DMeshMRM, theGpuSkinningBuffersOfASkinWithoutNormalsHoldWhatTheCpuPathD
 		ASSERT_EQ(0u, geom.getVertexBuffer().getVertexFormat() & NL3D::CVertexBuffer::NormalFlag) << "the precondition: a buffer without normals";
 	}
 	expectTheGpuBuffersOfABoundSkin<NL3D::CMeshMRM, NL3D::CMeshMRMGeom>("without normals, the general class", levels);
+}
+
+// The GPU skinning buffers of an MRM skin made before its bind (by a draw without the skeleton) have the bone ids of the
+// mesh: the bind lets them go, and they are made again with the bone ids of the skeleton. Of each class.
+TEST(CUT3DMeshMRM, gpuSkinningBuffersMadeBeforeTheBindAreMadeAgainWithTheBonesOfTheSkeleton)
+{
+	NL3D::CScene::registerBasics();
+	const NLUT3D::CMRMTestLevels levels = NLUT3D::gpuGeomorphLevels();
+	expectTheGpuBuffersOfABoundSkin<NL3D::CMeshMRMSkinned, NL3D::CMeshMRMSkinnedGeom>("made before the bind, the class of skinned MRMs", levels, true);
+	expectTheGpuBuffersOfABoundSkin<NL3D::CMeshMRM, NL3D::CMeshMRMGeom>("made before the bind, the general class", levels, true);
 }

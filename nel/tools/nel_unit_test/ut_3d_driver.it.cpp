@@ -5607,7 +5607,18 @@ void testGPUGeomorph(CDriverIT<D> &)
 			ASSERT_TRUE(skeleton.bindSkin(instance)) << name;
 			// the arm turned in the plane of the picture
 			skeleton.getBone(1).setRotQuat(CQuat(CAngleAxis(CVector::J, 0.4f)));
+			// the GPU skinning buffers are made by the first draw that uses them: none by the bind, nor by a frame
+			// without GPU skinning
 			double time = 0.0;
+			EXPECT_FALSE(geomorphBuiltForTheGpu(instance)) << name << ": the bind makes the GPU skinning buffers";
+			scene->enableGPUSkinning(false);
+			drv->clearBuffers(s_Background);
+			scene->animate(time);
+			scene->render();
+			drv->swapBuffers();
+			EXPECT_FALSE(geomorphBuiltForTheGpu(instance)) << name << ": a frame without GPU skinning makes the GPU skinning buffers";
+			scene->enableGPUSkinning(true);
+			time += 0.01;
 			drv->clearBuffers(s_Background);
 			scene->animate(time);
 			scene->render();
