@@ -14,7 +14,8 @@ on regression past the observed count; tighten as diffs close).
   direct  RBankCmbSourceDirectories (== ShapeSourceDirectories) under continents/indoors/
           directories.py: the 16 construction .max files, one .cmb per distinct ig name inside,
           compared against ~/pipeline_export/continents/indoors/rbank_cmb_export/<name>.cmb.
-          --gate-t3: T1/T2 must be clean; T3 diffs beyond DIRECT_DIFF_BUDGET fail.
+          --gate-t3: T1/T2 must be clean; T3 diffs and export failures beyond DIRECT_DIFF_BUDGET
+          fail.
 
   ligo    the same zonematerial-*/zonespecial-*/zonetransition-* brick corpus as
           ligo_ig_corpus.py/zone_corpus.py (landscape/ligo/<eco>/max), run through
@@ -113,6 +114,11 @@ def cmp_close(a_path, b_path):
         if d > pos_eps(mag):
             return None
     return True
+
+
+def over_budget(diff, exportfail, budget):
+    """What a tier of the gate counts past its budget: the collision meshes that differ and the files whose export fails."""
+    return max(0, diff + exportfail - budget)
 
 
 def ligo_report(results):
@@ -226,7 +232,7 @@ def main():
     os.makedirs(args.out, exist_ok=True)
 
     t1_pass = t1_fail = t2_pass = t2_fail = 0
-    direct_match = direct_close = direct_diff = direct_noref = 0
+    direct_match = direct_close = direct_diff = direct_noref = direct_exportfail = 0
     diff_names = []
 
     def process_direct(indexed):
@@ -275,6 +281,7 @@ def main():
                 t2_fail += 1
                 print("T2 FAIL %s" % res["path"])
         if "exportfail" in res:
+            direct_exportfail += 1
             print("T3 EXPORT FAIL %s: %s" % (res["path"], res["exportfail"]))
             continue
         for name, status in res.get("igs", []):
@@ -293,8 +300,8 @@ def main():
     if args.t1 or args.t2:
         print("T1: %d pass, %d fail; T2: %d pass, %d fail" % (t1_pass, t1_fail, t2_pass, t2_fail))
     if args.t3:
-        print("T3 direct: %d byte-identical, %d within float tolerance, %d differ, %d without ref"
-              % (direct_match, direct_close, direct_diff, direct_noref))
+        print("T3 direct: %d byte-identical, %d within float tolerance, %d differ, %d without ref, %d export failures"
+              % (direct_match, direct_close, direct_diff, direct_noref, direct_exportfail))
 
     ligo_match = ligo_close = ligo_diff = ligo_noref = ligo_exportfail = 0
     if args.ligo:
@@ -336,11 +343,11 @@ def main():
 
     fails = t1_fail + t2_fail
     if args.gate_t3 and have_ref:
-        fails += max(0, direct_diff - DIRECT_DIFF_BUDGET)
-        print("\ndirect diff budget: %d used / %d allowed" % (direct_diff, DIRECT_DIFF_BUDGET))
+        fails += over_budget(direct_diff, direct_exportfail, DIRECT_DIFF_BUDGET)
+        print("\ndirect diff budget: %d used / %d allowed (%d diff + %d export-fail)"
+              % (direct_diff + direct_exportfail, DIRECT_DIFF_BUDGET, direct_diff, direct_exportfail))
         if args.ligo:
-            ligo_over_budget = max(0, (ligo_diff + ligo_exportfail) - LIGO_DIFF_BUDGET)
-            fails += ligo_over_budget
+            fails += over_budget(ligo_diff, ligo_exportfail, LIGO_DIFF_BUDGET)
             print("ligo diff budget: %d used / %d allowed (%d diff + %d export-fail)"
                   % (ligo_diff + ligo_exportfail, LIGO_DIFF_BUDGET, ligo_diff, ligo_exportfail))
     return 1 if fails else 0

@@ -3,7 +3,8 @@
 that writes it, and one naming each brick whose export fails, with the last line of its error output, the collision
 meshes it wrote compared as any; and of the order
 of the bricks of cmb_corpus.py and ligo_ig_corpus.py, the order the ligo export reads them in, whose last writer of a
-name is the file the reference holds.
+name is the file the reference holds; and of what a tier of the gate counts past its budget, the files whose export
+fails with the collision meshes that differ.
 
   cmb_corpus_test.py
 
@@ -95,6 +96,16 @@ class LigoOrderTest(unittest.TestCase):
         self.assertEqual({"match": 0, "close": 1, "diff": 1, "noref": 0, "exportfail": 1}, counts)
         self.assertEqual(["    LIGO EXPORT FAIL %s: ERROR: a Boolean object is not built" % failing["path"],
                           "    LIGO DIFF jungle/ma_serre.cmb (zonematerial-foret-mz_ilot_butte_new.max)"], lines)
+
+
+class GateTest(unittest.TestCase):
+    def test_a_file_whose_export_fails_counts_against_the_budget_of_its_tier(self):
+        # the direct tier with a budget of 0: one file whose export fails and no collision mesh that differs
+        self.assertEqual(1, cmb_corpus.over_budget(0, 1, cmb_corpus.DIRECT_DIFF_BUDGET))
+        self.assertEqual(0, cmb_corpus.over_budget(0, 0, cmb_corpus.DIRECT_DIFF_BUDGET))
+        # within a budget, as the ligo tier
+        self.assertEqual(0, cmb_corpus.over_budget(2, 2, 4))
+        self.assertEqual(1, cmb_corpus.over_budget(3, 2, 4))
 
 
 if __name__ == "__main__":
