@@ -34,6 +34,10 @@ namespace NL3D {
 // its own weights: the bind pose blended and skinned with the weights of the Start moved the End at the switch).
 // The bones of the morph target are two to a value (the first plus 256 times the second) in vtexCoord6.zw, its
 // weights in vtexCoord7.
+// The values may be packed (the class of skinned MRMs keeps its vertices packed and its GPU buffer holds them so):
+// positions, texture coordinates, the normals and the weights of the morph targets are integers times the scales of
+// the block (positionScale, uvScale, morphNormalScale, morphWeightScale, 1 for values that are floats); the normal and
+// the weights of the vertex are normalised by the driver.
 // bones[] comes from the NlSkeleton UBO (skeleton binding).
 // Bones are stored as 3 row-vectors (vec4) per bone in the UBO:
 //   bones[b+0] = row0 = (Xx, Xy, Xz, Tx)
@@ -68,10 +72,15 @@ static const char *s_GPUSkinInsertGLSL =
 	"    ivec4 boneIdx = ivec4(vpaletteSkin);\n"
 	"    vec4 boneWgt = vweight;\n"
 	"\n"
+	"    pos = vec4(pos.xyz * positionScale, 1.0);\n"
+	"    tc0.xy *= uvScale;\n"
+	"\n"
 	"    // MRM geomorph: the vertices from the threshold on blend toward their morph target\n"
 	"    bool morph = gl_VertexID >= morphThreshold;\n"
+	"    vec3 endPos = vtexCoord4.xyz * positionScale;\n"
+	"    vec3 endNorm = vtexCoord5.xyz * morphNormalScale;\n"
 	"    if (morph)\n"
-	"        tc0.xy = mix(vtexCoord6.xy, tc0.xy, morphAlpha);\n"
+	"        tc0.xy = mix(vtexCoord6.xy * uvScale, tc0.xy, morphAlpha);\n"
 	"\n"
 	"    if (useSkeleton != 0) {\n"
 	"        vec3 skinnedPos, skinnedNorm, skinnedTan;\n"
@@ -81,10 +90,10 @@ static const char *s_GPUSkinInsertGLSL =
 	"            int bones01 = int(vtexCoord6.z);\n"
 	"            int bones23 = int(vtexCoord6.w);\n"
 	"            ivec4 endIdx = ivec4(bones01 & 255, bones01 >> 8, bones23 & 255, bones23 >> 8);\n"
-	"            vec3 endPos, endNorm, endTan;\n"
-	"            nlSkin(endIdx, vtexCoord7, vtexCoord4.xyz, vtexCoord5.xyz, tangent.xyz, endPos, endNorm, endTan);\n"
-	"            skinnedPos = mix(endPos, skinnedPos, morphAlpha);\n"
-	"            skinnedNorm = mix(endNorm, skinnedNorm, morphAlpha);\n"
+	"            vec3 skinnedEndPos, skinnedEndNorm, skinnedEndTan;\n"
+	"            nlSkin(endIdx, vtexCoord7 * morphWeightScale, endPos, endNorm, tangent.xyz, skinnedEndPos, skinnedEndNorm, skinnedEndTan);\n"
+	"            skinnedPos = mix(skinnedEndPos, skinnedPos, morphAlpha);\n"
+	"            skinnedNorm = mix(skinnedEndNorm, skinnedNorm, morphAlpha);\n"
 	"        }\n"
 	"        pos = vec4(skinnedPos, 1.0);\n"
 	"        norm = normalize(skinnedNorm);\n"
@@ -92,8 +101,8 @@ static const char *s_GPUSkinInsertGLSL =
 	"    } else {\n"
 	"        // Geomorph only -- normalize after interpolation\n"
 	"        if (morph) {\n"
-	"            pos.xyz = mix(vtexCoord4.xyz, pos.xyz, morphAlpha);\n"
-	"            norm = mix(vtexCoord5.xyz, norm, morphAlpha);\n"
+	"            pos.xyz = mix(endPos, pos.xyz, morphAlpha);\n"
+	"            norm = mix(endNorm, norm, morphAlpha);\n"
 	"        }\n"
 	"        norm = normalize(norm);\n"
 	"        tangent = vec4(normalize(tangent.xyz), tangent.w);\n"
@@ -114,12 +123,16 @@ CVertexProgram *getGPUSkinInsertVP()
 	src->DisplayName = "GPU Skinning Insert";
 	src->setSource(s_GPUSkinInsertGLSL);
 
-	// NlMorph UBO at VP binding: morphThreshold + morphAlpha + useSkeleton
+	// NlMorph UBO at VP binding: morphThreshold + morphAlpha + useSkeleton, and the scales of packed values
 	CUniformBufferFormat *morphFmt = new CUniformBufferFormat();
 	morphFmt->Name = "NlMorph";
 	morphFmt->push("morphThreshold", CUniformBufferFormat::SInt, 1);
 	morphFmt->push("morphAlpha", CUniformBufferFormat::Float, 1);
 	morphFmt->push("useSkeleton", CUniformBufferFormat::SInt, 1);
+	morphFmt->push("positionScale", CUniformBufferFormat::Float, 1);
+	morphFmt->push("uvScale", CUniformBufferFormat::Float, 1);
+	morphFmt->push("morphNormalScale", CUniformBufferFormat::Float, 1);
+	morphFmt->push("morphWeightScale", CUniformBufferFormat::Float, 1);
 	src->UniformBufferFormats[UBBindingVertexProgram] = morphFmt;
 
 	// NlSkeleton UBO at skeleton binding: bones
@@ -233,6 +246,15 @@ void fillGPUSkinBoneUBO(CUniformBuffer *ub, CSkeletonModel *skeleton)
 }
 
 // ***************************************************************************
+void setGPUSkinMorphScales(CUniformBuffer *ub, const float scales[4])
+{
+	ub->set(ub->Format.offset(GPUSkinPositionScale), scales[0]);
+	ub->set(ub->Format.offset(GPUSkinUVScale), scales[1]);
+	ub->set(ub->Format.offset(GPUSkinMorphNormalScale), scales[2]);
+	ub->set(ub->Format.offset(GPUSkinMorphWeightScale), scales[3]);
+}
+
+// ***************************************************************************
 CGPUGeomorphLayout::CGPUGeomorphLayout()
     : m_NumWedges(0)
     , m_MorphStart(0)
@@ -322,6 +344,10 @@ CUniformBuffer *getGPUSkinMorphUBO()
 		s_MorphUB->Format.push("morphThreshold", CUniformBufferFormat::SInt, 1);
 		s_MorphUB->Format.push("morphAlpha", CUniformBufferFormat::Float, 1);
 		s_MorphUB->Format.push("useSkeleton", CUniformBufferFormat::SInt, 1);
+		s_MorphUB->Format.push("positionScale", CUniformBufferFormat::Float, 1);
+		s_MorphUB->Format.push("uvScale", CUniformBufferFormat::Float, 1);
+		s_MorphUB->Format.push("morphNormalScale", CUniformBufferFormat::Float, 1);
+		s_MorphUB->Format.push("morphWeightScale", CUniformBufferFormat::Float, 1);
 		s_MorphUB->UsageHint = CUniformBuffer::StreamDraw;
 	}
 	return s_MorphUB;

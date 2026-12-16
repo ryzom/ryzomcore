@@ -2664,7 +2664,8 @@ CUniformBuffer *makeIdentityBones()
 	return bones;
 }
 
-/// The morph block of the skinning insert of MRM meshes: no vertex morphs, the skeleton skins
+/// The morph block of the skinning insert of MRM meshes: no vertex morphs, the skeleton skins, the values are floats
+/// (scales of 1)
 CUniformBuffer *makeNoMorph()
 {
 	CUniformBuffer *morph = new CUniformBuffer();
@@ -2672,11 +2673,17 @@ CUniformBuffer *makeNoMorph()
 	morph->Format.push("morphThreshold", CUniformBufferFormat::SInt, 1);
 	morph->Format.push("morphAlpha", CUniformBufferFormat::Float, 1);
 	morph->Format.push("useSkeleton", CUniformBufferFormat::SInt, 1);
+	morph->Format.push("positionScale", CUniformBufferFormat::Float, 1);
+	morph->Format.push("uvScale", CUniformBufferFormat::Float, 1);
+	morph->Format.push("morphNormalScale", CUniformBufferFormat::Float, 1);
+	morph->Format.push("morphWeightScale", CUniformBufferFormat::Float, 1);
 	morph->UsageHint = CUniformBuffer::StreamDraw;
 	morph->lock();
 	morph->setSInt(morph->Format.offset(0), 0x7fffffff);
 	morph->set(morph->Format.offset(1), 1.f);
 	morph->setSInt(morph->Format.offset(2), 1);
+	for (uint i = 3; i < 7; ++i)
+		morph->set(morph->Format.offset(i), 1.f);
 	morph->unlock();
 	return morph;
 }

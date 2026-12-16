@@ -261,6 +261,11 @@ public:
 	uint32			getGPUSkinMorphStart() const { return m_GPUSkinMorphStart; }
 	/// The first index and the number of indices of a render pass of a level in getGPUSkinIndexBuffer()
 	void			getGPUSkinRdrPass(uint lodId, uint renderPass, uint32 &firstIndex, uint32 &numIndexes) const;
+	/** The scales the values of the GPU skinning buffer are multiplied by, which holds them packed as the vertices of
+	 *	this class are (positions, texture coordinates, normals and weights of the morph targets; the driver normalises
+	 *	the normals and the weights of the vertices, over 32767 and 255)
+	 */
+	void			getGPUSkinScales(float &position, float &uv, float &morphNormal, float &morphWeight) const;
 	// @}
 	// clang-format on
 
@@ -518,6 +523,9 @@ public:
 		{
 			src.getPos (dest, _DecompactScale);
 		}
+
+		// The scale of the positions
+		float getDecompactScale() const { return _DecompactScale; }
 
 		// Serialize it
 		void serial(NLMISC::IStream &f);
