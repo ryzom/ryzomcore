@@ -489,12 +489,14 @@ Modifier* CExportNel::getModifier (INode* pNode, Class_ID modCID)
 
 // --------------------------------------------------
 
-// getModifier's rule, for which it evaluates the node at time 0: a node whose pipeline gives an object that is neither
-// a geometry nor a light (a shape, a helper, a camera) has no modifier for it; a pipeline that gives no object is not
-// refused
+// getModifier's rule, for which it evaluates the node at the time the exports evaluate at (getExportTime): a node whose
+// pipeline gives an object that is neither a geometry nor a light (a shape, a helper, a camera) has no modifier for it;
+// a pipeline that gives no object is not refused. An export holds the object the node's pipeline gives at that time
+// (ConvertToType gives a mesh of the pipeline back as it is) while it asks for modifiers: an evaluation at another time
+// would replace that object under it
 bool CExportNel::canHaveModifier (INode* pNode)
 {
-	ObjectState os = pNode->EvalWorldState(0);
+	ObjectState os = pNode->EvalWorldState(getExportTime());
 	if (os.obj && (os.obj->SuperClassID() != GEOMOBJECT_CLASS_ID) && (os.obj->SuperClassID() != LIGHT_CLASS_ID) )
 	{
 		return false;

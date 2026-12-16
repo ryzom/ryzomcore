@@ -1281,7 +1281,7 @@ Modifier* CExportNel::getSkinModifier (INode& node)
 	if (!skin)
 		skin=findModifier (&node, PHYSIQUE_CLASS_ID);
 
-	// getModifier's rule, which evaluates the node at time 0: the same nodes have none as for getModifier
+	// getModifier's rule, which evaluates the node at the export time: the same nodes have none as for getModifier
 	if (skin && !canHaveModifier (&node))
 		return NULL;
 	return skin;

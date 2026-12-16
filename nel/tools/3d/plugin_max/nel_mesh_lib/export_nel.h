@@ -722,7 +722,7 @@ public:
 	static Modifier*				getModifier (INode* pNode, Class_ID modCID);
 
 	// getModifier's rule: false for a node whose pipeline gives an object that is neither a geometry nor a light, which
-	// has no modifier for getModifier. Evaluates the node at time 0.
+	// has no modifier for getModifier. Evaluates the node at the time the exports evaluate at (getExportTime).
 	static bool						canHaveModifier (INode* pNode);
 
 	// The first modifier of the class in the derived objects of a node, as getModifier walks them, without evaluating
