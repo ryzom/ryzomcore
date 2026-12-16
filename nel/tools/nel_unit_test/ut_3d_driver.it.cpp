@@ -769,50 +769,56 @@ struct CMaterialCase
 	bool LightMapX2;
 	int TableLights; // light table mode with this many lights, all per pixel when TablePerPixel
 	bool TablePerPixel;
+	int Opacity; // of a lit material: the alpha of its diffuse, which the lit vertices take (the vertex colour's with vcl)
 };
 
 // clang-format off
 const CMaterialCase s_MaterialCases[] = {
-	//  name                      format                                            sphere shader                 lights spec   vcl    tex env gen uTM    cube fog  aTest  blend  lm x2     table ppl
-	{ "unlit_color",              0,                                                true,  CMaterial::Normal,     0,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "unlit_vertex_color",       TestVertexColor,                                  true,  CMaterial::Normal,     0,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "lit_directional",          TestVertexNormal,                                 true,  CMaterial::Normal,     1,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "lit_point",                TestVertexNormal,                                 true,  CMaterial::Normal,     2,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "lit_spot",                 TestVertexNormal,                                 true,  CMaterial::Normal,     3,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "lit_spot_half_turn",       TestVertexNormal,                                 true,  CMaterial::Normal,     5,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "lit_spot_exponent_0",      TestVertexNormal,                                 true,  CMaterial::Normal,     6,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "lit_spot_wide_cutoff",     TestVertexNormal,                                 true,  CMaterial::Normal,     7,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "lit_all_specular",         TestVertexNormal,                                 true,  CMaterial::Normal,     4,     true,  false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "lit_vertex_color",         TestVertexNormal | TestVertexColor,               true,  CMaterial::Normal,     1,     false, true,  0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "lit_no_normal",            0,                                                true,  CMaterial::Normal,     1,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "secondary_color",          TestVertexSecondaryColor | TestVertexColor,       true,  CMaterial::Normal,     0,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "tex_modulate",             TestVertexUV0 | TestVertexColor,                  true,  CMaterial::Normal,     0,     false, false, 1,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "tex_lit",                  TestVertexUV0 | TestVertexNormal,                 true,  CMaterial::Normal,     1,     false, false, 1,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "tex2_add",                 TestVertexUV0 | TestVertexUV1,                    true,  CMaterial::Normal,     0,     false, false, 2,  1,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "tex2_interpolate_const",   TestVertexUV0 | TestVertexUV1,                    true,  CMaterial::Normal,     0,     false, false, 2,  2,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "tex2_add_signed",          TestVertexUV0 | TestVertexUV1,                    true,  CMaterial::Normal,     0,     false, false, 2,  3,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "tex2_mad",                 TestVertexUV0 | TestVertexUV1 | TestVertexColor,  true,  CMaterial::Normal,     0,     false, false, 2,  4,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "tex4_stages",              TestVertexUV0 | TestVertexUV1,                    true,  CMaterial::Normal,     0,     false, false, 4,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "tex_one_uv_two_stages",    TestVertexUV0,                                    true,  CMaterial::Normal,     0,     false, false, 2,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "tex_alpha_test",           TestVertexUV0,                                    true,  CMaterial::Normal,     0,     false, false, 1,  5,  -1, false, 0,   -1,  true,  false, 0, false, 0,    false },
-	{ "tex_blend",                TestVertexUV0,                                    true,  CMaterial::Normal,     0,     false, false, 1,  5,  -1, false, 0,   -1,  false, true,  0, false, 0,    false },
-	{ "texgen_sphere",            TestVertexNormal,                                 true,  CMaterial::Normal,     0,     false, false, 1,  0,  CMaterial::TexCoordGenReflect, false, 0, -1, false, false, 0, false, 0, false },
-	{ "texgen_object",            0,                                                true,  CMaterial::Normal,     0,     false, false, 1,  0,  CMaterial::TexCoordGenObjectSpace, false, 0, -1, false, false, 0, false, 0, false },
-	{ "texgen_eye",               0,                                                true,  CMaterial::Normal,     0,     false, false, 1,  0,  CMaterial::TexCoordGenEyeSpace, false, 0, -1, false, false, 0, false, 0, false },
-	{ "user_tex_matrix",          TestVertexUV0,                                    true,  CMaterial::Normal,     0,     false, false, 1,  0,  -1, true,  0,   -1,  false, false, 0, false, 0,    false },
-	{ "cube_reflect_stage0",      TestVertexNormal,                                 true,  CMaterial::Normal,     0,     false, false, 0,  0,  CMaterial::TexCoordGenReflect, false, 2, -1, false, false, 0, false, 0, false },
-	{ "cube_reflect_user_matrix", TestVertexNormal,                                 true,  CMaterial::Normal,     0,     false, false, 0,  0,  CMaterial::TexCoordGenReflect, true,  2, -1, false, false, 0, false, 0, false },
-	{ "cube_reflect_stage1",      TestVertexNormal | TestVertexUV0,                 true,  CMaterial::Normal,     0,     false, false, 1,  0,  -1, false, 3,   -1,  false, false, 0, false, 0,    false },
-	{ "specular_shader",          TestVertexNormal | TestVertexUV0,                 true,  CMaterial::Specular,   1,     false, false, 1,  0,  -1, false, 1,   -1,  false, false, 0, false, 0,    false },
-	{ "user_color",               TestVertexUV0,                                    true,  CMaterial::UserColor,  0,     false, false, 1,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
-	{ "lightmap_1",               TestVertexUV0 | TestVertexUV1,                    true,  CMaterial::LightMap,   0,     false, false, 1,  0,  -1, false, 0,   -1,  false, false, 1, false, 0,    false },
-	{ "lightmap_3_x2",            TestVertexUV0 | TestVertexUV1,                    true,  CMaterial::LightMap,   0,     false, false, 1,  0,  -1, false, 0,   -1,  false, false, 3, true,  0,    false },
-	{ "fog_linear",               TestVertexNormal,                                 true,  CMaterial::Normal,     1,     false, false, 0,  0,  -1, false, 0,   IDriver::FogLinear, false, false, 0, false, 0, false },
-	{ "fog_exp",                  TestVertexNormal,                                 true,  CMaterial::Normal,     1,     false, false, 0,  0,  -1, false, 0,   IDriver::FogExp, false, false, 0, false, 0, false },
-	{ "fog_exp2_textured",        TestVertexNormal | TestVertexUV0,                 true,  CMaterial::Normal,     1,     false, false, 1,  0,  -1, false, 0,   IDriver::FogExp2, false, false, 0, false, 0, false },
-	{ "table_lights_vertex",      TestVertexNormal,                                 true,  CMaterial::Normal,     0,     true,  false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 4,    false },
-	{ "table_lights_pixel",       TestVertexNormal,                                 true,  CMaterial::Normal,     0,     true,  false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 4,    true  },
-	{ "table_lights_pixel_vcl",   TestVertexNormal | TestVertexColor,               true,  CMaterial::Normal,     0,     false, true,  0,  0,  -1, false, 0,   -1,  false, false, 0, false, 4,    true  },
+	//  name                      format                                            sphere shader                 lights spec   vcl    tex env gen uTM    cube fog  aTest  blend  lm x2     table ppl opa
+	{ "unlit_color",              0,                                                true,  CMaterial::Normal,     0,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "unlit_vertex_color",       TestVertexColor,                                  true,  CMaterial::Normal,     0,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "lit_directional",          TestVertexNormal,                                 true,  CMaterial::Normal,     1,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "lit_point",                TestVertexNormal,                                 true,  CMaterial::Normal,     2,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "lit_spot",                 TestVertexNormal,                                 true,  CMaterial::Normal,     3,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "lit_spot_half_turn",       TestVertexNormal,                                 true,  CMaterial::Normal,     5,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "lit_spot_exponent_0",      TestVertexNormal,                                 true,  CMaterial::Normal,     6,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "lit_spot_wide_cutoff",     TestVertexNormal,                                 true,  CMaterial::Normal,     7,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "lit_all_specular",         TestVertexNormal,                                 true,  CMaterial::Normal,     4,     true,  false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "lit_vertex_color",         TestVertexNormal | TestVertexColor,               true,  CMaterial::Normal,     1,     false, true,  0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "lit_no_normal",            0,                                                true,  CMaterial::Normal,     1,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "secondary_color",          TestVertexSecondaryColor | TestVertexColor,       true,  CMaterial::Normal,     0,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "tex_modulate",             TestVertexUV0 | TestVertexColor,                  true,  CMaterial::Normal,     0,     false, false, 1,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "tex_lit",                  TestVertexUV0 | TestVertexNormal,                 true,  CMaterial::Normal,     1,     false, false, 1,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "tex2_add",                 TestVertexUV0 | TestVertexUV1,                    true,  CMaterial::Normal,     0,     false, false, 2,  1,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "tex2_interpolate_const",   TestVertexUV0 | TestVertexUV1,                    true,  CMaterial::Normal,     0,     false, false, 2,  2,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "tex2_add_signed",          TestVertexUV0 | TestVertexUV1,                    true,  CMaterial::Normal,     0,     false, false, 2,  3,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "tex2_mad",                 TestVertexUV0 | TestVertexUV1 | TestVertexColor,  true,  CMaterial::Normal,     0,     false, false, 2,  4,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "tex4_stages",              TestVertexUV0 | TestVertexUV1,                    true,  CMaterial::Normal,     0,     false, false, 4,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "tex_one_uv_two_stages",    TestVertexUV0,                                    true,  CMaterial::Normal,     0,     false, false, 2,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "tex_alpha_test",           TestVertexUV0,                                    true,  CMaterial::Normal,     0,     false, false, 1,  5,  -1, false, 0,   -1,  true,  false, 0, false, 0,    false, 255 },
+	{ "tex_blend",                TestVertexUV0,                                    true,  CMaterial::Normal,     0,     false, false, 1,  5,  -1, false, 0,   -1,  false, true,  0, false, 0,    false, 255 },
+	{ "texgen_sphere",            TestVertexNormal,                                 true,  CMaterial::Normal,     0,     false, false, 1,  0,  CMaterial::TexCoordGenReflect, false, 0, -1, false, false, 0, false, 0, false, 255 },
+	{ "texgen_object",            0,                                                true,  CMaterial::Normal,     0,     false, false, 1,  0,  CMaterial::TexCoordGenObjectSpace, false, 0, -1, false, false, 0, false, 0, false, 255 },
+	{ "texgen_eye",               0,                                                true,  CMaterial::Normal,     0,     false, false, 1,  0,  CMaterial::TexCoordGenEyeSpace, false, 0, -1, false, false, 0, false, 0, false, 255 },
+	{ "user_tex_matrix",          TestVertexUV0,                                    true,  CMaterial::Normal,     0,     false, false, 1,  0,  -1, true,  0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "cube_reflect_stage0",      TestVertexNormal,                                 true,  CMaterial::Normal,     0,     false, false, 0,  0,  CMaterial::TexCoordGenReflect, false, 2, -1, false, false, 0, false, 0, false, 255 },
+	{ "cube_reflect_user_matrix", TestVertexNormal,                                 true,  CMaterial::Normal,     0,     false, false, 0,  0,  CMaterial::TexCoordGenReflect, true,  2, -1, false, false, 0, false, 0, false, 255 },
+	{ "cube_reflect_stage1",      TestVertexNormal | TestVertexUV0,                 true,  CMaterial::Normal,     0,     false, false, 1,  0,  -1, false, 3,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "specular_shader",          TestVertexNormal | TestVertexUV0,                 true,  CMaterial::Specular,   1,     false, false, 1,  0,  -1, false, 1,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "user_color",               TestVertexUV0,                                    true,  CMaterial::UserColor,  0,     false, false, 1,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false, 255 },
+	{ "lightmap_1",               TestVertexUV0 | TestVertexUV1,                    true,  CMaterial::LightMap,   0,     false, false, 1,  0,  -1, false, 0,   -1,  false, false, 1, false, 0,    false, 255 },
+	{ "lightmap_3_x2",            TestVertexUV0 | TestVertexUV1,                    true,  CMaterial::LightMap,   0,     false, false, 1,  0,  -1, false, 0,   -1,  false, false, 3, true,  0,    false, 255 },
+	{ "fog_linear",               TestVertexNormal,                                 true,  CMaterial::Normal,     1,     false, false, 0,  0,  -1, false, 0,   IDriver::FogLinear, false, false, 0, false, 0, false, 255 },
+	{ "fog_exp",                  TestVertexNormal,                                 true,  CMaterial::Normal,     1,     false, false, 0,  0,  -1, false, 0,   IDriver::FogExp, false, false, 0, false, 0, false, 255 },
+	{ "fog_exp2_textured",        TestVertexNormal | TestVertexUV0,                 true,  CMaterial::Normal,     1,     false, false, 1,  0,  -1, false, 0,   IDriver::FogExp2, false, false, 0, false, 0, false, 255 },
+	{ "table_lights_vertex",      TestVertexNormal,                                 true,  CMaterial::Normal,     0,     true,  false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 4,    false, 255 },
+	{ "table_lights_pixel",       TestVertexNormal,                                 true,  CMaterial::Normal,     0,     true,  false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 4,    true,  255 },
+	{ "table_lights_pixel_vcl",   TestVertexNormal | TestVertexColor,               true,  CMaterial::Normal,     0,     false, true,  0,  0,  -1, false, 0,   -1,  false, false, 0, false, 4,    true,  255 },
+	{ "lit_translucent",          TestVertexNormal,                                 true,  CMaterial::Normal,     1,     false, false, 0,  0,  -1, false, 0,   -1,  false, true,  0, false, 0,    false, 150 },
+	{ "lit_spec_translucent",     TestVertexNormal,                                 true,  CMaterial::Normal,     4,     true,  false, 0,  0,  -1, false, 0,   -1,  false, true,  0, false, 0,    false, 150 },
+	{ "tex_lit_translucent",      TestVertexUV0 | TestVertexNormal,                 true,  CMaterial::Normal,     1,     false, false, 1,  0,  -1, false, 0,   -1,  false, true,  0, false, 0,    false, 150 },
+	{ "lit_vcl_translucent",      TestVertexNormal | TestVertexColor | TestVertexColorAlpha, true, CMaterial::Normal, 1, false, true,  0,  0,  -1, false, 0,   -1,  false, true,  0, false, 0,    false, 150 },
+	{ "table_pixel_translucent",  TestVertexNormal,                                 true,  CMaterial::Normal,     0,     true,  false, 0,  0,  -1, false, 0,   -1,  false, true,  0, false, 4,    true,  150 },
 };
 // clang-format on
 
@@ -916,6 +922,7 @@ void setupCaseMaterial(CMaterial &mat, const CMaterialCase &mc, std::vector<CSma
 		mat.setSpecular(mc.Specular ? CRGBA(255, 255, 255) : CRGBA::Black);
 		mat.setShininess(20.f);
 		mat.setLightedVertexColor(mc.VertexColorLighted);
+		mat.setOpacity((uint8)mc.Opacity);
 	}
 	else
 	{
@@ -3095,7 +3102,7 @@ std::string lightmapStepName(uint step, int count)
 CMaterialCase lightmapFactorMaterialCase(const CLightmapFactorCase &lc)
 {
 	const CMaterialCase mc = { lc.Name, TestVertexUV0 | TestVertexUV1, true, CMaterial::LightMap, 0, false, false, lc.Texture ? 1 : 0, 0, -1, false, 0, -1,
-		false, false, lc.LightMaps, lc.X2, 0, false };
+		false, false, lc.LightMaps, lc.X2, 0, false, 255 };
 	return mc;
 }
 

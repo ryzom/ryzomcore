@@ -652,7 +652,10 @@ void buildSphere(CVertexBuffer &vb, CIndexBuffer &ib, float radius, uint slices,
 				if (format & TestVertexNormal)
 					vba.setNormalCoord(idx, n);
 				if (format & TestVertexColor)
-					vba.setColor(idx, CRGBA((uint8)(128 + 127 * n.x), (uint8)(128 + 127 * n.y), (uint8)(128 + 127 * n.z), 255));
+				{
+					const uint8 alpha = (format & TestVertexColorAlpha) ? (uint8)(147.5f + 107.5f * n.z) : 255;
+					vba.setColor(idx, CRGBA((uint8)(128 + 127 * n.x), (uint8)(128 + 127 * n.y), (uint8)(128 + 127 * n.z), alpha));
+				}
 				if (format & TestVertexSecondaryColor)
 					vba.setSpecular(idx, CRGBA(64, 32, 0, 255));
 				if (format & TestVertexUV0)

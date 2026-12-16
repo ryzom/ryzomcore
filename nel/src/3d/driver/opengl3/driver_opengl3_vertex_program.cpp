@@ -423,9 +423,13 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 			if (desc.ClipPlaneMask & (1 << i))
 				ss << "uniform vec4 clipPlane" << i << ";" << std::endl;
 
-	// The ambients and the emissive that the lights do not attenuate are summed on the CPU, times the ambient of the material
+	// The ambients and the emissive that the lights do not attenuate are summed on the CPU, times the ambient of the material;
+	// the diffuse of the material is in the colours of the lights, and its alpha here (see diffuseVertex.a)
 	if (lighting)
+	{
 		ss << "uniform vec4 selfIllumination;" << std::endl;
+		ss << "uniform vec4 nlMaterialDiffuse;" << std::endl;
+	}
 
 	bool normalVarying = desc.WorldSpaceNormal && hasFlag(desc.VertexFormat, g_VertexFlags[Normal]);
 	bool needPositionOutput = desc.Fog || desc.WorldSpacePosition || desc.PPClipPlane;
@@ -506,7 +510,10 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 		for (int vpSlot = 0, drvSlot = desc.NumPerPixelLights; drvSlot < NL_OPENGL3_MAX_LIGHT; ++vpSlot, ++drvSlot)
 			if (desc.LightMode[drvSlot] == CLight::DirectionalLight || desc.LightMode[drvSlot] == CLight::PointLight || desc.LightMode[drvSlot] == CLight::SpotLight)
 				ss << "addLight" << vpSlot << "Color(diffuseVertex, specularVertex, ambientVertex);" << std::endl;
-		ss << "diffuseVertex.a = 1.0;" << std::endl;
+		// The alpha of a lit vertex is the alpha of the diffuse of its material, its opacity, as the fixed function lighting
+		// gives it and the combined vertex program does (megaVPGenerate); white with VertexColorLighted, whose vertex
+		// colour brings its alpha below
+		ss << "diffuseVertex.a = nlMaterialDiffuse.a;" << std::endl;
 		ss << "specularVertex.a = 1.0;" << std::endl;
 
 		// A lit vertex with its colour (VertexColorLighted) has that colour as the diffuse of its material, and only

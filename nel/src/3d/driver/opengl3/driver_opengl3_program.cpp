@@ -2563,6 +2563,11 @@ void CDriverGL3::setupUniforms(TProgram program)
 		NLMISC::CRGBAF matSpecular(matUBO.materialSpecular[0], matUBO.materialSpecular[1],
 		                            matUBO.materialSpecular[2], matUBO.materialSpecular[3]);
 
+		// the alpha of the lit vertices: the colours of the lights below have the rest of the diffuse
+		uint mdIdx = p->getUniformIndex(CProgramIndex::NlMaterialDiffuse);
+		if (mdIdx != ~0u)
+			nglProgramUniform4f(progId, mdIdx, matDiffuse.R, matDiffuse.G, matDiffuse.B, matDiffuse.A);
+
 		for (uint i = 0; i < NL_OPENGL3_MAX_LIGHT; ++i)
 		{
 			uint src = i + m_VPBuiltinCurrent.NumPerPixelLights;

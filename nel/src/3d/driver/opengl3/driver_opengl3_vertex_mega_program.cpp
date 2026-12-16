@@ -164,6 +164,9 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 	else
 	{
 		// Per-light uniforms (all 8 lights, superset of all modes)
+		// the diffuse of the material is in the colours of the lights, and its alpha here (see diffuseVertex.a)
+		if (!materialUBO)
+			ss << "uniform vec4 nlMaterialDiffuse;" << std::endl;
 		for (int i = 0; i < NL_OPENGL3_MAX_LIGHT; ++i)
 		{
 			ss << "uniform vec3 light" << i << "DirOrPos;" << std::endl;
@@ -519,7 +522,11 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 		}
 	}
 
-	ss << "    diffuseVertex.a = 1.0;" << std::endl;
+	// The alpha of a lit vertex is the alpha of the diffuse of its material, its opacity (CMaterial::setOpacity), as the
+	// fixed function lighting of legacy OpenGL and Direct3D gives it. With VertexColorLighted the diffuse of the material
+	// is the vertex colour, its alpha included (below), and the diffuse here is white (effectiveDiffuse, and the
+	// uniform the CPU sets white then). The passes of a lightmap have a white diffuse of alpha 1.
+	ss << "    diffuseVertex.a = " << (materialUBO ? "effectiveDiffuse.a" : "nlMaterialDiffuse.a") << ";" << std::endl;
 	ss << "    specularVertex.a = 1.0;" << std::endl;
 	ss << std::endl;
 
