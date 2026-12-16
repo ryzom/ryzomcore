@@ -38,6 +38,7 @@
 #include <nel/3d/driver_user.h>
 #include <nel/3d/flare_model.h>
 #include <nel/3d/flare_shape.h>
+#include <nel/3d/frustum.h>
 #include <nel/3d/gpu_skin_vp.h>
 #include <nel/3d/landscapevb_allocator.h>
 #include <nel/3d/vegetable_def.h>
@@ -57,6 +58,7 @@
 #include <nel/3d/scissor.h>
 #include <nel/3d/shape.h>
 #include <nel/3d/shape_bank.h>
+#include <nel/3d/skeleton_model.h>
 #include <nel/3d/skeleton_shape.h>
 #include <nel/3d/texture_blank.h>
 #include <nel/3d/texture_cube.h>
@@ -5369,9 +5371,27 @@ bool geomorphBuiltForTheGpu(UInstance instance)
 	return false;
 }
 
-// An MRM skin is drawn by the GPU skinning of the driver as the CPU draws it at every stored level: the MRM of
-// gpuGeomorphLevels() with a checker texture, of each class (the class of skinned MRMs, the general class), on a
-// skeleton whose arm is turned (the skin is on the arm) and drawn alone after it was bound (without the skeleton).
+/// The largest difference of a channel in the square of the pixels at most radius away from (x, y)
+int windowDifference(const CBitmap &a, const CBitmap &b, int x, int y, int radius)
+{
+	int largest = 0;
+	for (int py = std::max(0, y - radius); py <= std::min((int)s_Size - 1, y + radius); ++py)
+	{
+		for (int px = std::max(0, x - radius); px <= std::min((int)s_Size - 1, x + radius); ++px)
+		{
+			const CRGBA pa = pixelAt(a, (uint)px, (uint)py), pb = pixelAt(b, (uint)px, (uint)py);
+			largest = std::max(largest, std::max(std::abs((int)pa.R - (int)pb.R), std::max(std::abs((int)pa.G - (int)pb.G), std::abs((int)pa.B - (int)pb.B))));
+		}
+	}
+	return largest;
+}
+
+// An MRM skin is drawn by the GPU skinning of the driver as the CPU draws it, at every stored level and halfway
+// through the geomorph of every level, and does not change at a level switch: the MRMs of gpuGeomorphLevels() with a
+// checker texture, the one of levels 0 and 1, whose level 1 has a Start with two Ends (the corners of M go to the two
+// wedges of A), and the one whose level 2 has that Start again, below the wedge count of level 1. Of each class (the
+// class of skinned MRMs, the general class), on a skeleton whose arm is turned (the skin is on the arm) and drawn alone
+// after it was bound (the geomorph without the skeleton).
 template <TTestDriver D>
 void testGPUGeomorph(CDriverIT<D> &)
 {
@@ -5425,8 +5445,23 @@ void testGPUGeomorph(CDriverIT<D> &)
 	scene->getCam().setPerspective(2.f * atanf(1.5f / distance), 1.f, 1.f, 20.f);
 	scene->getCam().lookAt(CVector(0.f, -distance, 0.f), CVector::Null);
 	CShapeBank *bank = static_cast<CSceneUser *>(scene)->getScene().getShapeBank();
-	const NLUT3D::CMRMTestLevels levels = NLUT3D::gpuGeomorphLevels();
-	const float n = (float)(levels.Levels.size() - 1);
+	// where a picture shows a point of the skin, x from the left, y from the top
+	const auto pixelOf = [&](const CVector &world, int &x, int &y) {
+		CMatrix view = scene->getCam().getMatrix();
+		view.invert();
+		const CVector p = scene->getCam().getFrustum().project(view * world);
+		x = (int)(p.x * (float)s_Size);
+		y = (int)((1.f - p.y) * (float)s_Size);
+	};
+	struct SMRM
+	{
+		const char *Name;
+		bool Flap;
+	};
+	const SMRM mrms[] = {
+		{ "M with two Ends", false },
+		{ "M with two Ends and a Start of level 2", true },
+	};
 	struct SCase
 	{
 		const char *Name;
@@ -5439,66 +5474,112 @@ void testGPUGeomorph(CDriverIT<D> &)
 		{ "the general class, on the skeleton", false, true },
 		{ "the general class, alone", false, false },
 	};
-	for (uint c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
+	for (uint k = 0; k < sizeof(mrms) / sizeof(mrms[0]); ++k)
 	{
-		const SCase &run = cases[c];
-		// (the bank lets a shape go with its last instance)
-		const std::string shapeName = toString("nl_3d_driver_it_gpu_geomorph_%u.shape", c);
-		const std::string skeletonName = toString("nl_3d_driver_it_gpu_geomorph_%u.skel", c);
-		bank->add(shapeName, geomorphShape(levels, run.SkinnedClass));
-		bank->add(skeletonName, geomorphSkeleton());
-		UInstance instance = scene->createInstance(shapeName);
-		ASSERT_FALSE(instance.empty()) << run.Name;
-		USkeleton skeleton = scene->createSkeleton(skeletonName);
-		ASSERT_FALSE(skeleton.empty()) << run.Name;
-		ASSERT_TRUE(skeleton.bindSkin(instance)) << run.Name;
-		// the arm turned in the plane of the picture
-		skeleton.getBone(1).setRotQuat(CQuat(CAngleAxis(CVector::J, 0.4f)));
-		double time = 0.0;
-		drv->clearBuffers(s_Background);
-		scene->animate(time);
-		scene->render();
-		drv->swapBuffers();
-		EXPECT_TRUE(geomorphBuiltForTheGpu(instance)) << run.Name << ": the geometry has no GPU skinning buffers";
-		if (!run.Bound)
-			skeleton.detachSkeletonSon(instance);
-		// a frame at the level detail alpha (0 the coarsest level, 1 the finest), the GPU skinning on or off: the distance
-		// setup gives that level detail at the distance of the camera (the middle halfway, a linear one)
-		const auto draw = [&](float alpha, bool gpu, CBitmap &picture) {
-			const float finest = distance * alpha, coarsest = distance * (1.f + alpha);
-			if (run.Bound)
-				skeleton.changeMRMDistanceSetup(finest, 0.5f * (finest + coarsest), coarsest);
-			else
-				instance.changeMRMDistanceSetup(finest, 0.5f * (finest + coarsest), coarsest);
-			scene->enableGPUSkinning(gpu);
-			time += 0.01;
+		const NLUT3D::CMRMTestLevels levels = NLUT3D::gpuGeomorphLevels(mrms[k].Flap);
+		const float n = (float)(levels.Levels.size() - 1);
+		for (uint c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
+		{
+			const SCase &run = cases[c];
+			const std::string name = std::string(mrms[k].Name) + ", " + run.Name;
+			// (the bank lets a shape go with its last instance)
+			const std::string shapeName = toString("nl_3d_driver_it_gpu_geomorph_%u_%u.shape", k, c);
+			const std::string skeletonName = toString("nl_3d_driver_it_gpu_geomorph_%u_%u.skel", k, c);
+			bank->add(shapeName, geomorphShape(levels, run.SkinnedClass));
+			bank->add(skeletonName, geomorphSkeleton());
+			UInstance instance = scene->createInstance(shapeName);
+			ASSERT_FALSE(instance.empty()) << name;
+			USkeleton skeleton = scene->createSkeleton(skeletonName);
+			ASSERT_FALSE(skeleton.empty()) << name;
+			ASSERT_TRUE(skeleton.bindSkin(instance)) << name;
+			// the arm turned in the plane of the picture
+			skeleton.getBone(1).setRotQuat(CQuat(CAngleAxis(CVector::J, 0.4f)));
+			double time = 0.0;
 			drv->clearBuffers(s_Background);
 			scene->animate(time);
 			scene->render();
-			drv->getBuffer(picture);
 			drv->swapBuffers();
-		};
-		// every stored level, its geomorph a hair from its end
-		for (uint l = 0; l < levels.Levels.size(); ++l)
-		{
-			const float alpha = l ? ((float)l - 0.0005f) / n : 0.f;
-			CBitmap gpu, cpu;
-			draw(alpha, true, gpu);
-			draw(alpha, false, cpu);
-			const uint differing = countDiffering(gpu, cpu, 24);
-			const int over = differenceOverShare(gpu, cpu, 0.005);
-			std::cout << "  " << run.Name << ", level " << l << ": " << differing << " pixels differ by more than 24, the largest difference of 0.5 % of the pixels "
-			          << over << std::endl;
-			EXPECT_LE(differing, 40u) << run.Name << ", level " << l << ": the GPU draws the skin otherwise than the CPU";
-			EXPECT_LE(over, 24) << run.Name << ", level " << l;
-			const std::string file = toString("%s_gpu_geomorph_%u_level%u", testDriverName(D), c, l);
-			savePicture(gpu, file + "_gpu.tga");
-			savePicture(cpu, file + "_cpu.tga");
+			EXPECT_TRUE(geomorphBuiltForTheGpu(instance)) << name << ": the geometry has no GPU skinning buffers";
+			if (!run.Bound)
+				skeleton.detachSkeletonSon(instance);
+			CSkeletonModel *skeletonModel = dynamic_cast<CSkeletonModel *>(skeleton.getObjectPtr());
+			// a point of the skin as drawn, from its place in the bind pose
+			const auto skinned = [&](const CVector &bind) { return run.Bound ? skeletonModel->getActiveBoneSkinMatrix(1) * bind : bind; };
+			// a frame at the level detail alpha (0 the coarsest level, 1 the finest), the GPU skinning on or off: the
+			// distance setup gives that level detail at the distance of the camera (the middle halfway, a linear one)
+			const auto draw = [&](float alpha, bool gpu, CBitmap &picture) {
+				const float finest = distance * alpha, coarsest = distance * (1.f + alpha);
+				if (run.Bound)
+					skeleton.changeMRMDistanceSetup(finest, 0.5f * (finest + coarsest), coarsest);
+				else
+					instance.changeMRMDistanceSetup(finest, 0.5f * (finest + coarsest), coarsest);
+				scene->enableGPUSkinning(gpu);
+				time += 0.01;
+				drv->clearBuffers(s_Background);
+				scene->animate(time);
+				scene->render();
+				drv->getBuffer(picture);
+				drv->swapBuffers();
+			};
+			// every stored level (its geomorph a hair from its end) and halfway through the geomorph of each level above
+			// 0, where the vertex that moves is at the place the CPU draws it: M halfway to A, or the corner of the flap
+			// at M halfway to E
+			struct SPicture
+			{
+				float Alpha;
+				const char *What;
+				CVector Moving;
+			};
+			const CVector m(0.f, 0.f, 0.f), a(-1.f, 0.f, -1.f), e(0.7f, -0.3f, -0.5f);
+			std::vector<SPicture> pictures;
+			for (uint l = 0; l < levels.Levels.size(); ++l)
+			{
+				if (l == 1)
+					pictures.push_back({ 0.5f / n, "level 1 halfway", (m + a) * 0.5f });
+				if (l == 2)
+					pictures.push_back({ 1.5f / n, "level 2 halfway", (m + e) * 0.5f });
+				pictures.push_back({ l ? ((float)l - 0.0005f) / n : 0.f, l == 0 ? "level 0" : (l == 1 ? "level 1" : "level 2"), m });
+			}
+			for (const SPicture &p : pictures)
+			{
+				CBitmap gpu, cpu;
+				draw(p.Alpha, true, gpu);
+				draw(p.Alpha, false, cpu);
+				const uint differing = countDiffering(gpu, cpu, 24);
+				const int over = differenceOverShare(gpu, cpu, 0.005);
+				int x, y;
+				pixelOf(skinned(p.Moving), x, y);
+				const int atMoving = windowDifference(gpu, cpu, x, y, 4);
+				std::cout << "  " << name << ", " << p.What << ": " << differing << " pixels differ by more than 24, the largest difference of 0.5 % of the pixels "
+				          << over << ", the largest around the vertex that moves (" << x << ", " << y << ") " << atMoving << std::endl;
+				EXPECT_LE(differing, 40u) << name << ", " << p.What << ": the GPU draws the skin otherwise than the CPU";
+				EXPECT_LE(over, 24) << name << ", " << p.What;
+				const std::string file = toString("%s_gpu_geomorph_%u_%u_%.4f", testDriverName(D), k, c, p.Alpha);
+				savePicture(gpu, file + "_gpu.tga");
+				savePicture(cpu, file + "_cpu.tga");
+			}
+			// at each level switch, the level above at the start of its geomorph and the level below at its end are the
+			// same skin: the GPU pictures of both sides (and the CPU ones)
+			for (uint s = 0; s + 1 < levels.Levels.size(); ++s)
+			{
+				const float above = ((float)s + 0.0005f) / n, below = s ? ((float)s - 0.0005f) / n : 0.f;
+				CBitmap gpuAbove, gpuBelow, cpuAbove, cpuBelow;
+				draw(above, true, gpuAbove);
+				draw(below, true, gpuBelow);
+				draw(above, false, cpuAbove);
+				draw(below, false, cpuBelow);
+				const uint gpuPop = countDiffering(gpuAbove, gpuBelow, 24), cpuPop = countDiffering(cpuAbove, cpuBelow, 24);
+				std::cout << "  " << name << ", from level " << s + 1 << " to " << s << ": " << gpuPop << " pixels change by more than 24 on the GPU, "
+				          << cpuPop << " on the CPU" << std::endl;
+				EXPECT_LE(gpuPop, 40u) << name << ", from level " << s + 1 << " to " << s << ": the GPU skin pops";
+				savePicture(gpuAbove, toString("%s_gpu_geomorph_%u_%u_switch%u_gpu_above.tga", testDriverName(D), k, c, s));
+				savePicture(gpuBelow, toString("%s_gpu_geomorph_%u_%u_switch%u_gpu_below.tga", testDriverName(D), k, c, s));
+			}
+			if (run.Bound)
+				skeleton.detachSkeletonSon(instance);
+			scene->deleteSkeleton(skeleton);
+			scene->deleteInstance(instance);
 		}
-		if (run.Bound)
-			skeleton.detachSkeletonSon(instance);
-		scene->deleteSkeleton(skeleton);
-		scene->deleteInstance(instance);
 	}
 	scene->enableGPUSkinning(true);
 	const std::vector<std::string> problems = problemLines(log.lines(logStart));

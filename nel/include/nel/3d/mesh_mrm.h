@@ -317,11 +317,21 @@ public:
 
 	// @}
 
+	// clang-format off
 	/// \name GPU Skinning Rendering
 	// @{
 	bool			supportGPUSkinning() const { return _GPUSkinBuilt; }
 	void			renderGPUSkin(CMeshMRMInstance *mi, float alphaMRM, CSkeletonModel *skeleton);
+	/** The GPU skinning buffers (see supportGPUSkinning()), laid out by CGPUGeomorphLayout: the vertices from
+	 *	getGPUSkinMorphStart() on blend from their values toward their morph target (TexCoord4 to 6)
+	 */
+	const CVertexBuffer	&getGPUSkinVertexBuffer() const { return _GPUSkinVB; }
+	const CIndexBuffer	&getGPUSkinIndexBuffer() const { return _GPUSkinIB; }
+	uint32			getGPUSkinMorphStart() const { return m_GPUSkinMorphStart; }
+	/// The first index and the number of indices of a render pass of a level in getGPUSkinIndexBuffer()
+	void			getGPUSkinRdrPass(uint lodId, uint renderPass, uint32 &firstIndex, uint32 &numIndexes) const;
 	// @}
+	// clang-format on
 
 // ************************
 private:
@@ -553,6 +563,7 @@ private:
 	bool							_SupportShadowSkinGrouping;
 	// @}
 
+	// clang-format off
 	/// \name GPU Skinning
 	// @{
 	/// GPU skinning vertex buffer (bind-pose data + morph targets). Immutable once built.
@@ -569,9 +580,14 @@ private:
 	};
 	/// _GPULodPasses[lodId][passId]
 	std::vector<std::vector<GPULodPass> >	_GPULodPasses;
+	/// The first vertex of _GPUSkinVB that blends (CGPUGeomorphLayout::getMorphStart())
+	uint32							m_GPUSkinMorphStart;
+	/// True once the levels were found to read a vertex beyond the buffer: no GPU skinning buffers, said once
+	bool							m_GPUSkinRefused;
 	/// Build the GPU skinning VB and IB from the standard vertex data.
 	void	buildGPUSkinVB();
 	// @}
+	// clang-format on
 
 private:
 	/// serial a subset of the vertices.

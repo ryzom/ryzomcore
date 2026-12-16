@@ -27,7 +27,8 @@ namespace NL3D {
 // GLSL snippet for the VP insert.
 // The UBO block declarations are handled separately via UniformBufferFormats;
 // this source only contains the function body.
-// morphThreshold and morphAlpha come from the NlMorph UBO (VP binding).
+// morphThreshold and morphAlpha come from the NlMorph UBO (VP binding). The vertices from morphThreshold on are the
+// geomorphs of the levels of the MRM, each with the values of its End as morph target (CGPUGeomorphLayout).
 // bones[] comes from the NlSkeleton UBO (skeleton binding).
 // Bones are stored as 3 row-vectors (vec4) per bone in the UBO:
 //   bones[b+0] = row0 = (Xx, Xy, Xz, Tx)
@@ -205,6 +206,84 @@ void fillGPUSkinBoneUBO(CUniformBuffer *ub, CSkeletonModel *skeleton)
 		ub->set(rowBase, m[2], m[6], m[10], m[14]);
 	}
 	ub->unlock();
+}
+
+// ***************************************************************************
+CGPUGeomorphLayout::CGPUGeomorphLayout()
+    : m_NumWedges(0)
+    , m_MorphStart(0)
+    , m_Bad(false)
+    , m_BadIndex(0)
+{
+}
+
+void CGPUGeomorphLayout::init(uint32 numWedges, uint numLevels)
+{
+	m_NumWedges = numWedges;
+	m_Geomorphs.clear();
+	m_LevelGeomorphs.assign(numLevels, 0);
+	m_FirstGeomorph.assign(numLevels, 0);
+	m_DirectVertex.assign(numWedges, 0);
+	m_DirectWedges.clear();
+	m_MorphStart = 0;
+	m_Bad = false;
+	m_BadIndex = 0;
+}
+
+void CGPUGeomorphLayout::addGeomorphs(uint level, const std::vector<CMRMWedgeGeom> &geomorphs)
+{
+	m_FirstGeomorph[level] = (uint32)m_Geomorphs.size();
+	m_LevelGeomorphs[level] = (uint32)geomorphs.size();
+	for (uint g = 0; g < geomorphs.size(); g++)
+	{
+		if (!m_Bad && (geomorphs[g].Start >= m_NumWedges || geomorphs[g].End >= m_NumWedges))
+		{
+			m_Bad = true;
+			m_BadIndex = std::max(geomorphs[g].Start, geomorphs[g].End);
+		}
+		m_Geomorphs.push_back(geomorphs[g]);
+	}
+}
+
+void CGPUGeomorphLayout::addIndex(uint level, uint32 index)
+{
+	// a geomorph of the level, else a wedge read directly
+	if (index < m_LevelGeomorphs[level])
+		return;
+	if (index >= m_NumWedges)
+	{
+		if (!m_Bad)
+		{
+			m_Bad = true;
+			m_BadIndex = index;
+		}
+		return;
+	}
+	m_DirectVertex[index] = 1;
+}
+
+bool CGPUGeomorphLayout::finish(uint32 &badIndex)
+{
+	if (m_Bad)
+	{
+		badIndex = m_BadIndex;
+		return false;
+	}
+	m_DirectWedges.clear();
+	for (uint32 w = 0; w < m_NumWedges; w++)
+	{
+		if (m_DirectVertex[w])
+		{
+			m_DirectVertex[w] = (sint32)m_DirectWedges.size();
+			m_DirectWedges.push_back(w);
+		}
+		else
+		{
+			m_DirectVertex[w] = -1;
+		}
+	}
+	m_MorphStart = (uint32)m_DirectWedges.size();
+	return true;
 }
 
 // Singleton morph UBO
