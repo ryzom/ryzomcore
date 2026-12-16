@@ -263,7 +263,8 @@ public:
 		 */
 		bool						attach(CParticleSystemProcess *process);
 
-		/** Detach a process from the system (but do not delete it)
+		/** Detach a process from the system (but do not delete it); the processes after it take the indices one lower, as
+		  * after remove
 		  */
 		CParticleSystemProcess		*detach(uint index);
 

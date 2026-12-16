@@ -1230,6 +1230,31 @@ TEST(CUTParticleRead, AMergeThatCannotBeDoneLeavesTheSystemAsItWas)
 	delete system;
 }
 
+// The processes after one detached from a system take the indices of their places, as after a removal: of three locateds, the
+// first detached, the other two are 0 and 1
+TEST(CUTParticleRead, TheProcessesAfterADetachedOneAreNumberedByTheirPlaces)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *located[3];
+	for (uint32 k = 0; k < 3; ++k)
+	{
+		located[k] = new NL3D::CPSLocated;
+		ASSERT_TRUE(system->attach(located[k]));
+		EXPECT_EQ(k, system->getIndexOf(*located[k]));
+	}
+	NL3D::CParticleSystemProcess *detached = system->detach(0);
+	EXPECT_EQ(located[0], detached);
+	EXPECT_EQ(nullptr, detached->getOwner());
+	ASSERT_EQ(2u, system->getNbProcess());
+	for (uint32 k = 0; k < 2; ++k)
+	{
+		EXPECT_EQ(located[k + 1], system->getProcess(k));
+		EXPECT_EQ(k, system->getIndexOf(*system->getProcess(k)));
+	}
+	delete detached;
+	delete system;
+}
+
 // A bound object unbound from a located of a system takes its extern id along, as a located detached from it does: a trigger no
 // longer finds it there, and bound again in the system it is registered once; a bind that a system that must finish refuses
 // leaves no id

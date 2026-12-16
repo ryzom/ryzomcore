@@ -1578,12 +1578,13 @@ CParticleSystemProcess *CParticleSystem::detach(uint index)
 	{
 		(*it)->releaseRefTo(proc);
 	}
-	// erase from the vector
+	// erase from the vector; the processes after it move one place down
 	_ProcessVect.erase(_ProcessVect.begin() + index);
 	registerExternIDsOf(proc, false);
 	proc->setOwner(nullptr);
 	//
 	systemDurationChanged();
+	updateProcessIndices();
 	// not part of this system any more
 	return proc;
 }
