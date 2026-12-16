@@ -953,13 +953,16 @@ void buildBSList(INode &node, SNodeTMCache &tmCache,
 		NL3D::CMeshBase::CMeshBaseBuild tBase;
 		buildBaseMeshInterface(tBase, tMax, *target, tmCache, getLocalMatrix(*target, tmCache),
 		                       exportLighting);
+		// (the list holds it from here: a read that throws leaves it to the caller, which deletes the list)
 		NL3D::CMesh::CMeshBuild *mb = new NL3D::CMesh::CMeshBuild;
+		bsList.push_back(mb);
 		buildMeshInterface(tmesh, *mb, tBase, tMax, *target, tmCache, false, &finalSpace);
 		if (mb->Vertices.size() != exportMesh.Vertices.size())
 		{
 			fprintf(stderr, "WARNING: morph target '%s' of '%s' has %u verts vs base %u; channel dropped\n",
 			        nodeName(*target).c_str(), nodeName(node).c_str(),
 			        (uint)mb->Vertices.size(), (uint)exportMesh.Vertices.size());
+			bsList.pop_back();
 			delete mb;
 			continue;
 		}
@@ -974,7 +977,6 @@ void buildBSList(INode &node, SNodeTMCache &tmCache,
 						mb->Faces[k].Corner[l].Normal = exportMesh.Faces[k].Corner[l].Normal;
 				}
 		}
-		bsList.push_back(mb);
 	}
 }
 

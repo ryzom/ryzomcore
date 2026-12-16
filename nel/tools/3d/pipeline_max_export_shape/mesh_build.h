@@ -124,7 +124,8 @@ sint32 coarseMeshVertexFormat();
 // as the base directly). Targets that fail to evaluate or whose vertex count diverges from the
 // base are skipped with a warning — NL3D's CMRMBuilder::buildBlendShapes dereferences and
 // asserts equal counts (the reference could rely on live Max never failing there). Caller owns
-// (and deletes) the returned builds.
+// (and deletes) the returned builds, also those in the list when a value the file does not give at
+// its time is thrown while a target is read (EValueAtTime).
 void buildBSList(INode &node, SNodeTMCache &tmCache,
                  const std::vector<CSceneClass *> &mods,
                  const NL3D::CMesh::CMeshBuild &exportMesh, bool skinned,

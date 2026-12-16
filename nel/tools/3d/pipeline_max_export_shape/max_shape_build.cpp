@@ -182,6 +182,60 @@ static void dumpPhysiquePayload(const CStorageContainer *app)
 // ---------------------------------------------------------------------------------------------
 // buildShape: the mesh path (CMesh / CMeshMRM / CMeshMultiLod)
 
+namespace {
+
+/// The geometries of the slots of a multi-LOD shape, deleted when the build of the shape ends before CMeshMultiLod::build
+/// takes them (taken): by a return, or by a value the file does not give at its time (EValueAtTime), which buildNodeShape
+/// catches
+class CLodGeomsGuard
+{
+public:
+	explicit CLodGeomsGuard(NL3D::CMeshMultiLod::CMeshMultiLodBuild &build)
+	    : m_Build(build)
+	    , m_Taken(false)
+	{
+	}
+	~CLodGeomsGuard()
+	{
+		if (m_Taken)
+			return;
+		for (size_t s = 0; s < m_Build.LodMeshes.size(); ++s)
+			delete m_Build.LodMeshes[s].MeshGeom;
+	}
+	/// CMeshMultiLod::build took them
+	void taken() { m_Taken = true; }
+
+private:
+	CLodGeomsGuard(const CLodGeomsGuard &);
+	CLodGeomsGuard &operator=(const CLodGeomsGuard &);
+	NL3D::CMeshMultiLod::CMeshMultiLodBuild &m_Build;
+	bool m_Taken;
+};
+
+/// The meshes of the morph targets of a node (buildBSList), deleted however the build of its shape ends: also by a value the
+/// file does not give at its time, thrown while they are read
+class CBlendShapesGuard
+{
+public:
+	explicit CBlendShapesGuard(std::vector<NL3D::CMesh::CMeshBuild *> &list)
+	    : m_List(list)
+	{
+	}
+	~CBlendShapesGuard()
+	{
+		for (size_t i = 0; i < m_List.size(); ++i)
+			delete m_List[i];
+		m_List.clear();
+	}
+
+private:
+	CBlendShapesGuard(const CBlendShapesGuard &);
+	CBlendShapesGuard &operator=(const CBlendShapesGuard &);
+	std::vector<NL3D::CMesh::CMeshBuild *> &m_List;
+};
+
+} /* anonymous namespace */
+
 // Evaluate a node's mesh + build the CMesh::CMeshBuild against a caller-supplied CMeshBaseBuild
 // (base materials + transform stay owned by the caller). Returns NULL on eval failure; sets
 // noteMapExt/noteLightmap for the harness tags. The base node's CMeshBaseBuild is what feeds
@@ -612,6 +666,8 @@ static NL3D::IShape *buildNodeShapeAtTime(INode &node, SNodeTMCache &tmCache, co
 		// the LOD-slave gate in exportFile that keeps slaves from producing their own .shape).
 		NL3D::CMeshMultiLod::CMeshMultiLodBuild mlBuild;
 		mlBuild.StaticLod = !NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodDynamicMesh);
+		// (the geometries of the slots built so far go with a build that ends before the shape takes them)
+		CLodGeomsGuard lodGeoms(mlBuild);
 
 		// The base of the shape holds the materials of the node with the LOD list, then those of every LOD node that
 		// gives a mesh, each after the ones before it, and the faces of a slot name the materials of its own node
@@ -707,8 +763,6 @@ static NL3D::IShape *buildNodeShapeAtTime(INode &node, SNodeTMCache &tmCache, co
 						fprintf(stderr, "ERROR: node '%s': its shape is not built: its LOD list names '%s', and %u nodes of the scene have that name "
 						                "(the ASSET ERROR of this node says which)\n",
 						    name.c_str(), slaveName.c_str(), several->second);
-					for (size_t s = 0; s < mlBuild.LodMeshes.size(); ++s)
-						delete mlBuild.LodMeshes[s].MeshGeom;
 					stats.skip("ambiguous-lod-name");
 					return nullptr;
 				}
@@ -750,8 +804,6 @@ static NL3D::IShape *buildNodeShapeAtTime(INode &node, SNodeTMCache &tmCache, co
 					if (!lmOnly)
 						fprintf(stderr, "ERROR: node '%s': its shape is not built: its LOD '%s': %s\n", name.c_str(), nodeName(*slave).c_str(),
 						    MATBUILD::unreadMaterialText(unreadMaterial, mismatch).c_str());
-					for (size_t s = 0; s < mlBuild.LodMeshes.size(); ++s)
-						delete mlBuild.LodMeshes[s].MeshGeom;
 					stats.skip("unread-material");
 					return nullptr;
 				}
@@ -850,6 +902,7 @@ static NL3D::IShape *buildNodeShapeAtTime(INode &node, SNodeTMCache &tmCache, co
 
 		NL3D::CMeshMultiLod *ml = new NL3D::CMeshMultiLod;
 		ml->build(mlBuild);
+		lodGeoms.taken();
 		// No optimizeMaterialUsage on CMeshMultiLod — the base material list is fixed and shared
 		// across every LOD's MeshGeom, so we can't drop unreferenced ones without walking every
 		// per-LOD index buffer for its actual material use. Fill an identity remap for the
@@ -896,6 +949,7 @@ static NL3D::IShape *buildNodeShapeAtTime(INode &node, SNodeTMCache &tmCache, co
 
 		NL3D::CMRMParameters parameters;
 		std::vector<NL3D::CMesh::CMeshBuild *> bsList;
+		CBlendShapesGuard blendShapes(bsList);
 		if (wantMrm)
 		{
 			buildMRMParameters(n, parameters);
@@ -909,8 +963,6 @@ static NL3D::IShape *buildNodeShapeAtTime(INode &node, SNodeTMCache &tmCache, co
 		std::string skipReason;
 		meshBase = NLGLTF::buildMeshShape(buildBaseMesh, buildMesh, bsList, wantMrm, parameters,
 		                                  materialRemap, &skipReason);
-		for (uint i = 0; i < bsList.size(); ++i)
-			delete bsList[i];
 		if (!meshBase)
 		{
 			// skinned-maxverts: artist-facing message so the authoring gets fixed
