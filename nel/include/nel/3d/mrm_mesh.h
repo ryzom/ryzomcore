@@ -110,8 +110,6 @@ struct CMRMQuadric
 	void add(const CMRMQuadric &o);
 	/// The error of the point (x, y, z)
 	double error(double x, double y, double z) const;
-	/// The t of [0, 1] where the error of the point p + t d is the least (0.5 if it is the same all along)
-	double minimumOnSegment(const double p[3], const double d[3]) const;
 };
 
 // ***************************************************************************

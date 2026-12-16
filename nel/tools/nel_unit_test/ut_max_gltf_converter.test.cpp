@@ -721,25 +721,6 @@ TEST_F(CUTMaxGltfConverterCorpus, NumbersOfAnMrmTheBuilderDoesNotTakeFailTheRun)
 	EXPECT_TRUE(c.hasMesh("Pr_Web"));
 }
 
-// ca_spaceship2 of ca_spaceship2.max, a skinned mesh, as an MRM: its build as a skinned MRM gives a mesh of more vertices
-// than the buffer of the skin manager holds, so the shape exporter builds no shape of it and fails its run; the converter
-// carries the node as the .max file holds it, and fails as well
-TEST_F(CUTMaxGltfConverterCorpus, ASkinnedMrmOfMoreVerticesThanTheSkinManagerHoldsFailsTheRun)
-{
-	CScratchDir scratch("max_gltf_converter_skinned_mrm");
-	const std::string copy = edited(scratch, "stuff/caravan/agents/actors/ship/ca_spaceship2.max", "ca_spaceship2.max",
-	    std::vector<SPropEdit>(1, SPropEdit("ca_spaceship2", "mrm.active", CPropValue::fromBool(true))));
-	SConversion c;
-	convert(m_Graphics, copy, scratch, "out", c);
-	EXPECT_EQ(1, c.ExitCode) << c.Output;
-	EXPECT_NE(std::string::npos, c.Output.find("ERROR: " + copy + ": node 'ca_spaceship2': its shape is not built: its skinned MRM mesh has more vertices than the "
-	                                                              "buffer of the skin manager holds; the glTF carries the node as the .max file holds it\n"))
-	    << c.Output;
-	ASSERT_TRUE(c.Written) << c.Output;
-	EXPECT_TRUE(c.hasMesh("ca_spaceship2"));
-	EXPECT_TRUE(c.nodeExtras("ca_spaceship2")->getBool("nel_lod_mrm", false));
-}
-
 // ---------------------------------------------------------------------------------------------
 // The outputs of the other processes
 

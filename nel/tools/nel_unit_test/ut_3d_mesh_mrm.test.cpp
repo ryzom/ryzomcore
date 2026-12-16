@@ -3,8 +3,8 @@
  * \brief NL3D::CMeshMRMGeom streams: an MRM whose finer levels add no wedge (one that reduces nothing, plain or
  * skinned, and one whose last collapse joins two corners at one place) saved and read back to the same levels, by the
  * whole load and level by level, and an MRM each level of which adds wedges saved with the ranges it was built with.
- * And what the builder does to the vertices: a raised vertex of a flat grid stays, and no level of a flat mesh turns a
- * face over.
+ * And what the builder does to the vertices: the levels draw vertices of the mesh where they are, a raised vertex of a
+ * flat grid stays, and no level of a flat mesh turns a face over.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -439,6 +439,27 @@ TEST(CUT3DMeshMRM, aSkinnedMrmClassWithoutAFaceIsSavedToTheSameBytesFromAnyMemor
 	const std::vector<uint8> second = savedWithoutAFace<NL3D::CMeshMRMSkinnedGeom>(scratch.dir() + "second.bin", 0x5A);
 	ASSERT_FALSE(first.empty());
 	EXPECT_EQ(first, second);
+}
+
+// Every level of an MRM draws vertices of the mesh it was built from, where the mesh has them: a collapse keeps one of
+// the two vertices of its edge in place (the end of the lesser quadric error), it never makes a new position
+TEST(CUT3DMeshMRM, theLevelsDrawTheVerticesOfTheMeshWhereTheyAre)
+{
+	std::vector<float> heights(7 * 7, 0.f);
+	for (uint v = 0; v < heights.size(); ++v)
+		heights[v] = 0.05f * (float)((v * 31u) % 7u);
+	const NL3D::CMesh::CMeshBuild mb = grid(6, true, heights);
+	NL3D::CMeshMRMGeom geom;
+	build(geom, mb, 4);
+	ASSERT_EQ(11u, geom.getNbLod());
+	for (uint l = 0; l < geom.getNbLod(); ++l)
+	{
+		const std::vector<NLMISC::CVector> corners = trianglesOfLevel(geom, l);
+		ASSERT_FALSE(corners.empty()) << "level " << l;
+		for (size_t c = 0; c < corners.size(); ++c)
+			EXPECT_NE(mb.Vertices.end(), std::find(mb.Vertices.begin(), mb.Vertices.end(), corners[c])) << "level " << l << ": a corner at "
+			                                                                                            << corners[c].x << " " << corners[c].y << " " << corners[c].z;
+	}
 }
 
 // The raised middle vertex of a flat grid stays in every level: removing it costs the distance of its faces to the

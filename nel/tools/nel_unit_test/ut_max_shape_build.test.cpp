@@ -81,6 +81,7 @@
 #endif
 
 #include "../3d/pipeline_max_export_shape/max_shape_build.h"
+#include "../3d/nel_gltf/mesh_shape_build.h"
 #include "../3d/pipeline_max_export_shape/lm_scene_build.h"
 #include "../3d/pipeline_max_export_shape/material_scene.h"
 #include "../3d/pipeline_max_export_shape/material_build.h"
@@ -348,6 +349,60 @@ void expectSameAsExporter(const std::string &maxPath, const std::string &db, con
 const std::string s_Street = std::string(NEL_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max";
 
 } // namespace
+
+// ---------------------------------------------------------------------------------------------
+// The skinned MRM refused
+
+// A skinned mesh of 1700 faces in a strip, whose corners each have texture coordinates of their own: 1702 positions,
+// under the vertex count the class of skinned MRMs takes, but 5100 wedges at its finest level, more than the buffer of
+// the skin manager holds (NL3D_MESH_SKIN_MANAGER_MAXVERTICES): the shape build refuses it as an MRM, whatever the
+// builder does with the coarser levels
+TEST(CUTMaxShapeBuild, ASkinnedMrmOfMoreWedgesThanTheSkinManagerHoldsIsRefused)
+{
+	NL3D::CMesh::CMeshBuild mb;
+	mb.VertexFlags = NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::NormalFlag | NL3D::CVertexBuffer::TexCoord0Flag | NL3D::CVertexBuffer::PaletteSkinFlag;
+	mb.NumCoords[0] = 2;
+	const uint faces = 1700;
+	const uint columns = (faces + 1) / 2 + 1;
+	for (uint i = 0; i < columns; ++i)
+	{
+		mb.Vertices.push_back(NLMISC::CVector(0.1f * (float)i, 0.f, 0.f));
+		mb.Vertices.push_back(NLMISC::CVector(0.1f * (float)i, 1.f, 0.f));
+	}
+	mb.SkinWeights.resize(mb.Vertices.size());
+	for (size_t v = 0; v < mb.Vertices.size(); ++v)
+	{
+		mb.SkinWeights[v].MatrixId[0] = 0;
+		mb.SkinWeights[v].Weights[0] = 1.f;
+	}
+	mb.BonesNames.push_back("Bip01");
+	for (uint f = 0; f < faces; ++f)
+	{
+		const uint c = f / 2;
+		const sint32 corners[3] = { (sint32)(f % 2 ? 2 * c + 1 : 2 * c), (sint32)(2 * c + 2), (sint32)(f % 2 ? 2 * c + 3 : 2 * c + 1) };
+		NL3D::CMesh::CFace face;
+		face.MaterialId = 0;
+		face.SmoothGroup = 1;
+		for (uint k = 0; k < 3; ++k)
+		{
+			face.Corner[k].Vertex = corners[k];
+			face.Corner[k].Normal = NLMISC::CVector(0.f, 0.f, 1.f);
+			face.Corner[k].Uvws[0] = NLMISC::CUVW((float)(f * 3 + k) / 8192.f, (float)k / 4.f, 0.f);
+		}
+		mb.Faces.push_back(face);
+	}
+	ASSERT_TRUE(NL3D::CMeshMRMSkinned::isCompatible(mb)) << "the precondition: the class of skinned MRMs takes its vertex count";
+	NL3D::CMeshBase::CMeshBaseBuild base;
+	base.Materials.resize(1);
+	base.Materials[0].initLighted();
+	std::vector<NL3D::CMesh::CMeshBuild *> noMorphTargets;
+	std::vector<sint> materialRemap;
+	std::string reason;
+	NL3D::CMeshBase *built = NLGLTF::buildMeshShape(base, mb, noMorphTargets, true, NL3D::CMRMParameters(), materialRemap, &reason);
+	EXPECT_TRUE(built == NULL);
+	EXPECT_EQ("skinned-maxverts", reason);
+	delete built;
+}
 
 // ---------------------------------------------------------------------------------------------
 // The in-repository sample

@@ -398,12 +398,14 @@ float CMRMBuilder::edgeInterValue(const CMRMEdge &edge)
 	if (vt1 && !vt2)
 		return 1.f;
 
-	// **** Else the place of the least quadric error along the edge
+	// **** Else the end of the edge where the quadric error is the least: the collapse keeps one of the two vertices
+	// where it is, with its wedges and its skin weights. A place between the two measures no better, and the values it
+	// makes grow the vertex buffer of the mesh, which the skin manager bounds for a skinned mesh.
 	CMRMQuadric quadric = vertex1.Quadric;
 	quadric.add(vertex2.Quadric);
-	const double p[3] = { vertex1.Current.x, vertex1.Current.y, vertex1.Current.z };
-	const double d[3] = { (double)vertex2.Current.x - p[0], (double)vertex2.Current.y - p[1], (double)vertex2.Current.z - p[2] };
-	return (float)quadric.minimumOnSegment(p, d);
+	const double error1 = quadric.error(vertex1.Current.x, vertex1.Current.y, vertex1.Current.z);
+	const double error2 = quadric.error(vertex2.Current.x, vertex2.Current.y, vertex2.Current.z);
+	return error2 < error1 ? 1.f : 0.f;
 }
 
 // ***************************************************************************
