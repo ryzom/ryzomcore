@@ -75,6 +75,34 @@ struct CLinearEquation
 
 // ***************************************************************************
 /**
+ * The float arithmetic of the values that order the collapses of an MRM build: the choice of the edges a mesh interface
+ * loses at each level. Two builds of the exporter must make the same mesh of the same input: a 64-bit build rounds
+ * each float operation to float, and a 32-bit build that keeps float expressions on the x87 unit rounds them only
+ * where its code stores a float, at the precision the unit is set to. These compute what the CVector operators compute
+ * in the 64-bit build, each operation of two floats done in double and rounded to float by a cast: that is the float
+ * operation at any precision of the x87 unit (24, 53 or 64 bits), so both builds store the same bits.
+ */
+struct CMRMArithmetic
+{
+	/// a + b, a - b, a * b and a / b, rounded to float
+	static float add(float a, float b);
+	static float sub(float a, float b);
+	static float mul(float a, float b);
+	static float div(float a, float b);
+	/// a - b, each coordinate rounded
+	static NLMISC::CVector sub(const NLMISC::CVector &a, const NLMISC::CVector &b);
+	/// a ^ b, as CVector::operator^: each coordinate the difference of two rounded products, rounded
+	static NLMISC::CVector cross(const NLMISC::CVector &a, const NLMISC::CVector &b);
+	/// a * b, as CVector::operator*: (a.x * b.x + a.y * b.y) + a.z * b.z, each operation rounded
+	static float dot(const NLMISC::CVector &a, const NLMISC::CVector &b);
+	/// CVector::norm: the square root of the sum of the squares (as dot), rounded
+	static float norm(const NLMISC::CVector &v);
+	/// CVector::normalize: each coordinate times the reciprocal of the norm; a vector of norm 0 is left as it is
+	static void normalize(NLMISC::CVector &v);
+};
+
+// ***************************************************************************
+/**
  * An internal mesh vertex representation for MRM building.
  * \author Lionel Berenguier
  * \author Nevrax France

@@ -30,6 +30,72 @@ using namespace NLMISC;
 namespace NL3D
 {
 
+// ***************************************************************************
+// Each operation of two floats in double, rounded to float by the cast where it is stored (see the header).
+float CMRMArithmetic::add(float a, float b)
+{
+	const float r = (float)((double)a + (double)b);
+	return r;
+}
+
+// ***************************************************************************
+float CMRMArithmetic::sub(float a, float b)
+{
+	const float r = (float)((double)a - (double)b);
+	return r;
+}
+
+// ***************************************************************************
+float CMRMArithmetic::mul(float a, float b)
+{
+	const float r = (float)((double)a * (double)b);
+	return r;
+}
+
+// ***************************************************************************
+float CMRMArithmetic::div(float a, float b)
+{
+	const float r = (float)((double)a / (double)b);
+	return r;
+}
+
+// ***************************************************************************
+CVector CMRMArithmetic::sub(const CVector &a, const CVector &b)
+{
+	return CVector(sub(a.x, b.x), sub(a.y, b.y), sub(a.z, b.z));
+}
+
+// ***************************************************************************
+CVector CMRMArithmetic::cross(const CVector &a, const CVector &b)
+{
+	return CVector(sub(mul(a.y, b.z), mul(a.z, b.y)), sub(mul(a.z, b.x), mul(a.x, b.z)), sub(mul(a.x, b.y), mul(a.y, b.x)));
+}
+
+// ***************************************************************************
+float CMRMArithmetic::dot(const CVector &a, const CVector &b)
+{
+	return add(add(mul(a.x, b.x), mul(a.y, b.y)), mul(a.z, b.z));
+}
+
+// ***************************************************************************
+float CMRMArithmetic::norm(const CVector &v)
+{
+	const float r = (float)sqrt((double)dot(v, v));
+	return r;
+}
+
+// ***************************************************************************
+void CMRMArithmetic::normalize(CVector &v)
+{
+	const float n = norm(v);
+	if (n != 0.f)
+	{
+		const float f = div(1.f, n);
+		v.x = mul(v.x, f);
+		v.y = mul(v.y, f);
+		v.z = mul(v.z, f);
+	}
+}
 
 // ***************************************************************************
 sint	CMRMSewingMesh::mustCollapseEdge(uint lod, const CMRMEdge &edge, uint &vertToCollapse) const
@@ -83,8 +149,9 @@ void	CMRMSewingMesh::build(const CMesh::CInterface &meshInt, uint nWantedLods, u
 	// must fill all LODs, from end to start. do not proces last lod since it will be the coarsest mesh (no collapse)
 	for(uint lod=nWantedLods-1;lod>0;lod--)
 	{
-		// Linear.
-		sint	nCurEdges= (sint)floor( 0.5f + nBaseEdges + (nMaxEdges-nBaseEdges) * (float)(lod-1)/(nWantedLods-1) );
+		// Linear (each float operation rounded as every build rounds it: see CMRMArithmetic).
+		const float scaled = CMRMArithmetic::div(CMRMArithmetic::mul((float)(nMaxEdges - nBaseEdges), (float)(lod - 1)), (float)(nWantedLods - 1));
+		sint nCurEdges = (sint)floor(CMRMArithmetic::add(CMRMArithmetic::add(0.5f, (float)nBaseEdges), scaled));
 		nCurEdges=max(nCurEdges,3);
 
 		// the current edge list is reduced until same size as wanted
@@ -96,19 +163,20 @@ void	CMRMSewingMesh::build(const CMesh::CInterface &meshInt, uint nWantedLods, u
 			for(uint j=0;j<edgeList.size();j++)
 			{
 				uint	precEdgeId= (uint)((j + edgeList.size() -1) % edgeList.size());
-				CVector	edgeDelta= (meshInt.Vertices[edgeList[j].v1].Pos - meshInt.Vertices[edgeList[j].v0].Pos);
+				// (the values that choose the edge with CMRMArithmetic, rounded alike in every build)
+				CVector edgeDelta = CMRMArithmetic::sub(meshInt.Vertices[edgeList[j].v1].Pos, meshInt.Vertices[edgeList[j].v0].Pos);
 
 				// compute dist between 2 verts
-				float	dist= edgeDelta.norm();
+				float dist = CMRMArithmetic::norm(edgeDelta);
 
 				// compute dir of prec and cur edges
 				CVector	curEdgeDir= edgeDelta;
-				CVector	precEdgeDir= (meshInt.Vertices[edgeList[precEdgeId].v1].Pos - meshInt.Vertices[edgeList[precEdgeId].v0].Pos);
-				curEdgeDir.normalize();
-				precEdgeDir.normalize();
+				CVector precEdgeDir = CMRMArithmetic::sub(meshInt.Vertices[edgeList[precEdgeId].v1].Pos, meshInt.Vertices[edgeList[precEdgeId].v0].Pos);
+				CMRMArithmetic::normalize(curEdgeDir);
+				CMRMArithmetic::normalize(precEdgeDir);
 
 				// compute how linear they are from -1 to 1.
-				float	angularPart= curEdgeDir * precEdgeDir;
+				float angularPart = CMRMArithmetic::dot(curEdgeDir, precEdgeDir);
 
 				/* The more the edge is linear to the previous edge, the more we can collapse it.
 					If totaly linear (curEdgeDir*precEdgeDir==1), it should be a good idea to collapse it now.
@@ -117,7 +185,7 @@ void	CMRMSewingMesh::build(const CMesh::CInterface &meshInt, uint nWantedLods, u
 					So don't add to much importance on Angular Part
 				*/
 				const float	angularBias= 1;	// if 0, 2 linear edges will collapse asap.
-				dist*= angularBias + 1-angularPart;
+				dist = CMRMArithmetic::mul(dist, CMRMArithmetic::sub(CMRMArithmetic::add(angularBias, 1.f), angularPart));
 
 				// take min dist
 				if(dist<bestDist)
