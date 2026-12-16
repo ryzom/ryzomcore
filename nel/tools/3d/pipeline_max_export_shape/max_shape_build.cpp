@@ -995,11 +995,12 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 	catch (EValueAtTime &e)
 	{
 		// A value the shape is made of that the file does not give at its time: no shape, rather than one made of a
-		// value of another time. The error names the node of the shape where the value is not of a node's transform; it
-		// goes with the warnings of the build as "time:<error>"
-		e.setNode(nodeName(node));
+		// value of another time. The error goes with the warnings of the build as "time:<error>", where the words of the
+		// skipped node name the node: it names another node only (the transform of a parent, a target)
+		EValueAtTime own = e;
+		if (own.Node == nodeName(node)) own.Node.clear();
 		stats.skip("value-at-time");
-		stats.EvalWarnings.push_back(std::string("time:") + e.what());
+		stats.EvalWarnings.push_back(std::string("time:") + own.text());
 		return nullptr;
 	}
 }

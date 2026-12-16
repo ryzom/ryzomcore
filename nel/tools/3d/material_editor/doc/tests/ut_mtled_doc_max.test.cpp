@@ -2656,7 +2656,12 @@ TEST(CUTMtledDocMax, AValueTheFileDoesNotGiveAtItsTimeLeavesItsNodeOut)
 		bool said = false;
 		for (const SProblem &message : doc->messages())
 			if (message.Severity == SeverityError && message.Node == QString::fromUtf8(keyed) && message.Text.contains("has no value at frame 25 that the tools read"))
+			{
 				said = true;
+				// the words of the shape name the node once
+				if (message.Text.startsWith("Node '"))
+					EXPECT_FALSE(message.Text.contains(QString("node '%1'").arg(keyed))) << message.Text.toStdString();
+			}
 		EXPECT_TRUE(said) << keyed;
 	}
 	bool note = false;

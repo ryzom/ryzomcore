@@ -214,8 +214,8 @@ TEST(CUTMaxFileTime, AValueTheFileDoesNotGiveAtItsTimeFailsTheExportOfItsNode)
 		std::string output;
 		EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, "\"" + copy + "\" \"" + outDir + "\"", output));
 		EXPECT_NE(std::string::npos, output.find("ERROR: node 'K2_twokeys': its shape is not built: a value it is made of is not read at the time of the "
-		                                         "file (node 'K2_twokeys': its Bezier Position controller (0x00002008, 0x00000000) has no value at "
-		                                         "frame 25 that the tools read: it has 2 keys, from frame 0 to frame 100"))
+		                                         "file (its Bezier Position controller (0x00002008, 0x00000000) has no value at frame 25 that the "
+		                                         "tools read: it has 2 keys, from frame 0 to frame 100"))
 		    << output;
 		for (const char *name : { "k2_twokeys", "k3_key100", "k4_editoff" })
 			EXPECT_FALSE(NLMISC::CFile::fileExists(outDir + name + ".shape")) << name << ": " << output;
