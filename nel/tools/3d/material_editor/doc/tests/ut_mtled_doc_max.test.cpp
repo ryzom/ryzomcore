@@ -2739,4 +2739,62 @@ TEST(CUTMtledDocMax, AMaterialTheFileDoesNotGiveAtItsTimeIsNotRead)
 	EXPECT_EQ(0u, noRoot);
 }
 
+// The instance group export places the instances at tick 0, whatever the time the file was saved at, as the export plugin
+// places them: in a copy of the file of the probe P_keyed_default (saved at frame 50) whose box K2_twokeys is an instance of a
+// group with another shape, the marker of the instance is where the box is at frame 0 (x 1), and its shape where it is at
+// frame 50 (x 2)
+TEST(CUTMtledDocMax, TheInstanceMarkerOfAFileSavedAwayFromTick0IsAtTick0)
+{
+	CScratchProject project("doc_max_instance_tick0");
+	PIPELINE::MAX::CMaxDocument file;
+	std::string err;
+	ASSERT_TRUE(file.load(std::string(NEL_REPO_SOURCE) + "nel/tools/3d/pipeline_max/test_scene/keyed_default_50.max", err, false)) << err;
+	PIPELINE::MAX::BUILTIN::CNodeImpl *box = nullptr;
+	PIPELINE::MAX::CSceneClassContainer *container = file.scene()->container();
+	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+	{
+		PIPELINE::MAX::BUILTIN::CNodeImpl *node = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(container->getByStorageIndex(i));
+		if (node && ucstring(node->userName()).toUtf8() == "K2_twokeys")
+			box = node;
+	}
+	ASSERT_TRUE(box);
+	NODEPROPS::CMaxNodeProps props(box);
+	ASSERT_TRUE(props.set(NLSCENEPROPS::InstanceGroup, NLSCENEPROPS::CPropValue::fromString("tick0_group"), err)) << err;
+	ASSERT_TRUE(props.set(NLSCENEPROPS::InstanceShape, NLSCENEPROPS::CPropValue::fromString("other_shape.shape"), err)) << err;
+	const std::string copy = project.write("max/keyed_instance_50.max", std::string());
+	ASSERT_TRUE(file.saveCopy(copy, err)) << err;
+
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	EXPECT_EQ("frame 50", doc->timeText().toStdString());
+	const CMaxBackend *backend = dynamic_cast<const CMaxBackend *>(doc->backend());
+	ASSERT_TRUE(backend);
+	TSceneNodeId id = NoSceneNode;
+	for (TSceneNodeId n : doc->sceneNodeIds())
+		if (doc->sceneNode(n)->Name == "K2_twokeys")
+			id = n;
+	ASSERT_NE(NoSceneNode, id);
+	EXPECT_TRUE(doc->sceneNode(id)->Helpers & SceneHelperInstance);
+	uint markers = 0;
+	for (const SSceneHelper &helper : backend->sceneHelpers())
+	{
+		if (helper.Kind != SceneHelperInstance || helper.Node != (uint32)id)
+			continue;
+		++markers;
+		EXPECT_EQ(NLMISC::CVector(1.f, 0.f, 0.f), helper.Position) << "the place at frame 0";
+	}
+	EXPECT_EQ(1u, markers);
+	bool shape = false;
+	for (const SDocShape &s : doc->shapes())
+		if (s.Name == "K2_twokeys")
+		{
+			shape = true;
+			EXPECT_EQ(NLMISC::CVector(2.f, 0.f, 0.f), s.WorldMatrix.getPos()) << "the place at frame 50";
+		}
+	EXPECT_TRUE(shape);
+	session.close(doc);
+}
+
 #endif

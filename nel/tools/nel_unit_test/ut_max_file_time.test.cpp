@@ -2,7 +2,8 @@
  * \file ut_max_file_time.test.cpp
  * \brief The exports of a scene file at the time it was saved at: the file of the probe P_keyed_default saved with the
  * time slider at frame 50 (pipeline_max/test_scene/keyed_default_50.max, whose README holds what the modelling program
- * printed of it), and a copy of it whose stored time says frame 25, where its controllers with keys hold no value.
+ * printed of it), and a copy of it whose stored time says frame 25, where its controllers with keys hold no value; and an
+ * object shown from another file saved at another time (files of the graphics folder, NEL_GRAPHICS_DIR).
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -31,8 +32,10 @@
 #include <nel/misc/types_nl.h>
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
+#include <nel/misc/path.h>
 
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -249,6 +252,40 @@ TEST(CUTMaxFileTime, APacsPrimitiveNotReadAtTheTimeOfTheFileNamesItsNode)
 	                                         "frame 25 that the tools read: it has 2 keys, from frame 0 to frame 10"))
 	    << output;
 	EXPECT_FALSE(NLMISC::CFile::fileExists(scratch.dir() + "test_scene_25.pacs_prim"));
+}
+
+// An object shown from another file is refused where both files store their times and they differ: the modelling program
+// shows it at the time of the file that shows it, and the tools read the other file at its own. A brick of a jungle village
+// (graphics folder, NEL_GRAPHICS_DIR) whose node ma_imm_ext-NB_01 shows MA_immeuble_exterieur of ma_immeuble_exterieur.max,
+// both saved at tick 0, copied into a graphics folder of its own with the stored time of the building moved to frame 25: the
+// node gives no shape, and its error says both times
+TEST(CUTMaxFileTime, AnObjectShownFromAFileSavedAtAnotherTimeIsRefused)
+{
+	const char *env = getenv("NEL_GRAPHICS_DIR");
+	if (!env || !*env)
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	const std::string graphics = NLMISC::CPath::standardizePath(env, true);
+	const std::string brick = "landscape/ligo/jungle/max/zonematerial-foret-village_nb_01.max";
+	const std::string building = "stuff/matis/decors/constructions/immeuble_exterieur/ma_immeuble_exterieur.max";
+	CScratchDir scratch("max_file_time_xref");
+	const std::string root = scratch.mkdir("graphics");
+	NLMISC::CFile::createDirectoryTree(NLMISC::CFile::getPath(root + brick));
+	NLMISC::CFile::createDirectoryTree(NLMISC::CFile::getPath(root + building));
+	ASSERT_TRUE(NLMISC::CFile::copyFile(root + brick, graphics + brick));
+	std::string err;
+	SLeafEdit time = { 0x0070, 0, 4000 };
+	ASSERT_TRUE(copyWithLeaves(graphics + building, std::vector<SLeafEdit>(1, time), root + building, err)) << err;
+
+	const std::string outDir = scratch.mkdir("out");
+	std::string output;
+	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, "--db \"" + root + "\" \"" + root + brick + "\" \"" + outDir + "\"", output));
+	const size_t at = output.find("ERROR: node 'ma_imm_ext-NB_01': the XRef object shows the node 'MA_immeuble_exterieur' of '");
+	ASSERT_NE(std::string::npos, at) << output;
+	const std::string line = output.substr(at, output.find('\n', at) - at);
+	EXPECT_NE(std::string::npos, line.find("which was saved at frame 25, while this file was saved at frame 0: the modelling program shows the "
+	                                       "object at the time of this file, and the tools read the other file at its own"))
+	    << line;
+	EXPECT_FALSE(NLMISC::CFile::fileExists(outDir + "ma_imm_ext-nb_01.shape"));
 }
 
 // Tick 0 is "frame 0" at any frame rate; another time at a rate whose frames are no whole number of ticks is said in ticks
