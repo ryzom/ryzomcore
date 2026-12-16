@@ -333,7 +333,8 @@ SCpuLevels cpuLevelsOf(const NL3D::CMeshMRMGeom &geom)
 
 // The GPU skinning buffers of a geometry against what the CPU path draws: each corner of each face of each level reads
 // a vertex with the values of the wedge the CPU path reads (for a geomorph slot, its Start) and, for a geomorph slot
-// alone, blends (the vertex is at or after the morph start) toward the values of the End of that geomorph
+// alone, blends (the vertex is at or after the morph start) toward the values of the End of that geomorph, its bones
+// and weights included
 template <class TGeom>
 void expectTheGpuBuffersOf(const std::string &name, const TGeom &geom, const SCpuLevels &cpu)
 {
@@ -384,6 +385,15 @@ void expectTheGpuBuffersOf(const std::string &name, const TGeom &geom, const SCp
 				const float *endUV = (const float *)gpu.getValueEx(NL3D::CVertexBuffer::TexCoord6, v);
 				EXPECT_EQ(cpu.UV[end].U, endUV[0]) << where << ": the morph target";
 				EXPECT_EQ(cpu.UV[end].V, endUV[1]) << where << ": the morph target";
+				// its bones, two to a value (the first plus 256 times the second), and its weights
+				const uint32 endBones[4] = { (uint32)endUV[2] & 255, (uint32)endUV[2] >> 8, (uint32)endUV[3] & 255, (uint32)endUV[3] >> 8 };
+				const float *endWeights = (const float *)gpu.getValueEx(NL3D::CVertexBuffer::TexCoord7, v);
+				for (uint k = 0; k < NL3D_MESH_SKINNING_MAX_MATRIX; ++k)
+				{
+					EXPECT_EQ(cpu.Skin[end].Weights[k], endWeights[k]) << where << ": the morph target, weight " << k;
+					if (cpu.Skin[end].Weights[k] > 0.f)
+						EXPECT_EQ(cpu.Skin[end].MatrixId[k], endBones[k]) << where << ": the morph target, bone " << k;
+				}
 			}
 		}
 	}
@@ -391,12 +401,14 @@ void expectTheGpuBuffersOf(const std::string &name, const TGeom &geom, const SCp
 	          << morphStart << " of them wedges read directly, for " << cpu.Pos.size() << " vertices of the CPU buffer" << std::endl;
 }
 
-/// A skeleton whose one bone is the bone of the skins of gpuGeomorphLevels()
+/// A skeleton of the bones of the skins of gpuGeomorphLevels(), a root and its arm
 NL3D::CSkeletonShape *armSkeleton()
 {
-	std::vector<NL3D::CBoneBase> bones(1);
-	bones[0].Name = "arm";
+	std::vector<NL3D::CBoneBase> bones(2);
+	bones[0].Name = "root";
 	bones[0].FatherId = -1;
+	bones[1].Name = "arm";
+	bones[1].FatherId = 0;
 	NL3D::CSkeletonShape *skeleton = new NL3D::CSkeletonShape();
 	skeleton->build(bones);
 	return skeleton;
@@ -489,14 +501,15 @@ TEST(CUT3DMeshMRM, anMrmWithoutALevelThatAddsNoWedgeIsSavedAsBefore)
 
 // The GPU skinning buffers of an MRM skin hold what the CPU path draws from its levels, and blend exactly where it
 // blends: the MRMs of gpuGeomorphLevels(), whose level 1 has a Start with two Ends, and whose level 2 has that Start
-// again, below the wedge count of level 1. Of each class, bound to a skeleton in a scene without a driver (the binding
-// builds the buffers).
+// again, below the wedge count of level 1, the latter also with the Start and the Ends on different bones. Of each
+// class, bound to a skeleton in a scene without a driver (the binding builds the buffers).
 TEST(CUT3DMeshMRM, theGpuSkinningBuffersHoldWhatTheCpuPathDraws)
 {
 	NL3D::CScene::registerBasics();
-	for (uint flap = 0; flap < 2; ++flap)
+	for (uint variant = 0; variant < 3; ++variant)
 	{
-		const NLUT3D::CMRMTestLevels levels = NLUT3D::gpuGeomorphLevels(flap != 0);
+		const uint flap = variant > 0 ? 1 : 0;
+		const NLUT3D::CMRMTestLevels levels = NLUT3D::gpuGeomorphLevels(flap != 0, variant == 2);
 		// the preconditions, from the levels as read: two geomorphs of level 1 of one Start and two Ends, and with the
 		// flap a geomorph of level 2 of the same Start, which level 1 has among its wedges
 		{
@@ -515,7 +528,8 @@ TEST(CUT3DMeshMRM, theGpuSkinningBuffersHoldWhatTheCpuPathDraws)
 				ASSERT_LT(level2[0].Start, levels.levelVertices(1)) << "the precondition: a Start below the wedge count of the coarser level";
 			}
 		}
-		const std::string name = flap ? "a Start with two Ends, and in two levels" : "a Start with two Ends";
+		const char *const names[] = { "a Start with two Ends", "a Start with two Ends, and in two levels", "a Start with two Ends, and in two levels, on another bone than its Ends" };
+		const std::string name = names[variant];
 		expectTheGpuBuffersOfABoundSkin<NL3D::CMeshMRMSkinned, NL3D::CMeshMRMSkinnedGeom>(name + ", the class of skinned MRMs", levels);
 		expectTheGpuBuffersOfABoundSkin<NL3D::CMeshMRM, NL3D::CMeshMRMGeom>(name + ", the general class", levels);
 	}

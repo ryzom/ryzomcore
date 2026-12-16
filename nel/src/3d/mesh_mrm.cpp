@@ -3049,6 +3049,7 @@ void CMeshMRMGeom::buildGPUSkinVB()
 	bool hasUV = (uvSource.getVertexFormat() & CVertexBuffer::TexCoord0Flag) != 0;
 
 	// Setup the VB format (same as CMeshMRMSkinnedGeom)
+	// clang-format off
 	_GPUSkinVB.clearValueEx();
 	_GPUSkinVB.addValueEx(CVertexBuffer::Position, CVertexBuffer::Float3);
 	_GPUSkinVB.addValueEx(CVertexBuffer::Normal, CVertexBuffer::Float3);
@@ -3057,7 +3058,9 @@ void CMeshMRMGeom::buildGPUSkinVB()
 	_GPUSkinVB.addValueEx(CVertexBuffer::PaletteSkin, CVertexBuffer::UChar4);
 	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord4, CVertexBuffer::Float3);    // Morph target position
 	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord5, CVertexBuffer::Float3);    // Morph target normal
-	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord6, CVertexBuffer::Float2);    // Morph target UV
+	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord6, CVertexBuffer::Float4);    // Morph target UV, and its bone indices two to a value
+	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord7, CVertexBuffer::Float4);    // Morph target bone weights
+	// clang-format on
 	_GPUSkinVB.initEx();
 	_GPUSkinVB.setBufferUsage(CVertexBuffer::Immutable, false);
 	_GPUSkinVB.setNumVertices(numGPUVertices);
@@ -3129,7 +3132,20 @@ void CMeshMRMGeom::buildGPUSkinVB()
 				endU = endUV->U;
 				endVCoord = endUV->V;
 			}
-			vba.setValueFloat2Ex(CVertexBuffer::TexCoord6, v, endU, endVCoord);
+			// with the bone indices: the first plus 256 times the second, exact in a float (the skinning insert takes them
+			// apart), and the weights, so that the morph target is skinned as its End
+			if (_Skinned)
+			{
+				const CMesh::CSkinWeight &endSw = _SkinWeights[endV];
+				vba.setValueFloat4Ex(CVertexBuffer::TexCoord6, v, endU, endVCoord, (float)((uint8)endSw.MatrixId[0] + 256 * (uint8)endSw.MatrixId[1]),
+				    (float)((uint8)endSw.MatrixId[2] + 256 * (uint8)endSw.MatrixId[3]));
+				vba.setValueFloat4Ex(CVertexBuffer::TexCoord7, v, endSw.Weights[0], endSw.Weights[1], endSw.Weights[2], endSw.Weights[3]);
+			}
+			else
+			{
+				vba.setValueFloat4Ex(CVertexBuffer::TexCoord6, v, endU, endVCoord, 0.f, 0.f);
+				vba.setValueFloat4Ex(CVertexBuffer::TexCoord7, v, 0.f, 0.f, 0.f, 0.f);
+			}
 		}
 	}
 
