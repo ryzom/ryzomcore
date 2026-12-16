@@ -178,9 +178,11 @@ public:
 	// The link to the current meshInterface vertex.
 	CMesh::CInterfaceLink	InterfaceLink;
 
-	// The quadric error of the vertex: the planes of the faces of the mesh the build began with, of the vertices
-	// collapsed into this one
+	// The quadric error of the vertex: the planes that hold the borders, seams and creases of the mesh the build began
+	// with, of the vertices collapsed into this one, and the area of their faces
 	CMRMQuadric Quadric;
+	// The original vertices this one stands for, collapsed into it (their positions in the mesh the build began with)
+	std::vector<CVector> Samples;
 
 public:
 	CMRMVertex() {CollapsedTo=-1;}

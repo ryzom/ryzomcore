@@ -130,6 +130,8 @@ public:
 	// The quadric errors of the vertices, accumulated through the collapses from the faces of the mesh the build began
 	// with. Same size than Vertices, or empty before the first level is built.
 	std::vector<CMRMQuadric> Quadrics;
+	// The original vertices each vertex stands for. Same size than Vertices, or empty before the first level is built.
+	std::vector<std::vector<CVector> > Samples;
 	// The skinWeights of the MRMMesh. same size than Vertices.
 	std::vector<CMesh::CSkinWeight>		SkinWeights;
 	// The link to the original meshInterface vertex. same size than Vertices.

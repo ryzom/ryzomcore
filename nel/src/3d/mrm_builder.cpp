@@ -214,13 +214,19 @@ static const double NL3D_MRM_SHARP_COS = 0.866;
 // The part of the squared length of an edge in its cost, which orders by size the collapses of flat areas, where the
 // quadric error is zero: far below any error that matters.
 static const double NL3D_MRM_LENGTH_WEIGHT = 1e-12;
+// The weight of the squared bound of the distance of the original vertices (edgeBound), times the area of the faces of
+// the quadric, in the cost; the planes of the borders and seams weigh 1000 times the squared length of their edges, those
+// of the creases 100 times
+static const double NL3D_MRM_BOUND_WEIGHT = 1000.0;
 // A collapse that turns the normal of a face it keeps by more than this (its cosine) turns the face over
 static const double NL3D_MRM_FLIP_COS = 0.2;
 
 // ***************************************************************************
 void CMRMBuilder::initQuadrics()
 {
-	// The plane of each face, weighted by its area, into the quadrics of its three vertices
+	// The normal of each face, for the features below, and its area into the quadrics of its three vertices. The planes
+	// of the faces are not in the quadrics: the bound of the distance of the original vertices (edgeBound) holds the
+	// faces, the quadrics hold the features.
 	std::vector<double> normals(TmpFaces.size() * 3, 0.0);
 	for (uint f = 0; f < TmpFaces.size(); ++f)
 	{
@@ -240,13 +246,8 @@ void CMRMBuilder::initQuadrics()
 		normals[f * 3] = n[0];
 		normals[f * 3 + 1] = n[1];
 		normals[f * 3 + 2] = n[2];
-		const double d = -(n[0] * p0.x + n[1] * p0.y + n[2] * p0.z);
 		for (uint c = 0; c < 3; ++c)
-		{
-			CMRMQuadric &quadric = TmpVertices[face.Corner[c].Vertex].Quadric;
-			quadric.addPlane(n[0], n[1], n[2], d, 0.5 * len);
-			quadric.Area += 0.5 * len;
-		}
+			TmpVertices[face.Corner[c].Vertex].Quadric.Area += 0.5 * len;
 	}
 
 	// The features: for each edge of a face that is an open border, a border of materials, a seam or a crease, the plane
@@ -443,6 +444,93 @@ static bool trianglesCross(const double a[3][3], const double b[3][3])
 	}
 	const double tol = 1e-9 * (fabs(lo[0]) + fabs(hi[0]) + fabs(lo[1]) + fabs(hi[1]));
 	return hi[0] > lo[1] + tol && hi[1] > lo[0] + tol;
+}
+
+// ***************************************************************************
+static double pointTriangleDistance(const double p[3], const double a[3], const double b[3], const double c[3])
+{
+	// Ericson, the point of the triangle nearest to p
+	const double ab[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, ac[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] };
+	const double ap[3] = { p[0] - a[0], p[1] - a[1], p[2] - a[2] };
+	const double d1 = ab[0] * ap[0] + ab[1] * ap[1] + ab[2] * ap[2], d2 = ac[0] * ap[0] + ac[1] * ap[1] + ac[2] * ap[2];
+	double q[3];
+	const double bp[3] = { p[0] - b[0], p[1] - b[1], p[2] - b[2] }, cp[3] = { p[0] - c[0], p[1] - c[1], p[2] - c[2] };
+	const double d3 = ab[0] * bp[0] + ab[1] * bp[1] + ab[2] * bp[2], d4 = ac[0] * bp[0] + ac[1] * bp[1] + ac[2] * bp[2];
+	const double d5 = ab[0] * cp[0] + ab[1] * cp[1] + ab[2] * cp[2], d6 = ac[0] * cp[0] + ac[1] * cp[1] + ac[2] * cp[2];
+	const double vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
+	if (d1 <= 0.0 && d2 <= 0.0)
+		q[0] = a[0], q[1] = a[1], q[2] = a[2];
+	else if (d3 >= 0.0 && d4 <= d3)
+		q[0] = b[0], q[1] = b[1], q[2] = b[2];
+	else if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0)
+	{
+		const double t = d1 / (d1 - d3);
+		q[0] = a[0] + ab[0] * t, q[1] = a[1] + ab[1] * t, q[2] = a[2] + ab[2] * t;
+	}
+	else if (d6 >= 0.0 && d5 <= d6)
+		q[0] = c[0], q[1] = c[1], q[2] = c[2];
+	else if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0)
+	{
+		const double t = d2 / (d2 - d6);
+		q[0] = a[0] + ac[0] * t, q[1] = a[1] + ac[1] * t, q[2] = a[2] + ac[2] * t;
+	}
+	else if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0)
+	{
+		const double t = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+		q[0] = b[0] + (c[0] - b[0]) * t, q[1] = b[1] + (c[1] - b[1]) * t, q[2] = b[2] + (c[2] - b[2]) * t;
+	}
+	else
+	{
+		const double den = va + vb + vc;
+		const double v = den > 0.0 ? vb / den : 0.0, w = den > 0.0 ? vc / den : 0.0;
+		q[0] = a[0] + ab[0] * v + ac[0] * w, q[1] = a[1] + ab[1] * v + ac[1] * w, q[2] = a[2] + ab[2] * v + ac[2] * w;
+	}
+	const double d[3] = { p[0] - q[0], p[1] - q[1], p[2] - q[2] };
+	return sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+}
+
+// ***************************************************************************
+double CMRMBuilder::edgeBound(const CMRMEdge &edge, float interValue)
+{
+	// the collapse keeps one of the two vertices in place (InterValue 0 or 1)
+	const sint keep = interValue >= 0.5f ? edge.v1 : edge.v0;
+	const sint gone = interValue >= 0.5f ? edge.v0 : edge.v1;
+	// the faces around the vertex kept once the collapse is done: those of the two vertices but the faces of the edge,
+	// the vertex gone replaced by the one kept
+	std::vector<double> tris;
+	for (uint side = 0; side < 2; ++side)
+	{
+		const CMRMVertex &vertex = TmpVertices[side ? gone : keep];
+		for (uint i = 0; i < vertex.SharedFaces.size(); ++i)
+		{
+			CMRMFaceBuild &face = TmpFaces[vertex.SharedFaces[i]];
+			if (face.hasVertex(keep) && face.hasVertex(gone))
+				continue;
+			for (uint c = 0; c < 3; ++c)
+			{
+				const sint v = face.Corner[c].Vertex == gone ? keep : face.Corner[c].Vertex;
+				tris.push_back(TmpVertices[v].Current.x);
+				tris.push_back(TmpVertices[v].Current.y);
+				tris.push_back(TmpVertices[v].Current.z);
+			}
+		}
+	}
+	if (tris.empty())
+		return 0.0;
+	double bound = 0.0;
+	for (uint side = 0; side < 2; ++side)
+	{
+		const std::vector<CVector> &samples = TmpVertices[side ? gone : keep].Samples;
+		for (uint i = 0; i < samples.size(); ++i)
+		{
+			const double p[3] = { samples[i].x, samples[i].y, samples[i].z };
+			double nearest = 1e300;
+			for (uint t = 0; t + 8 < tris.size(); t += 9)
+				nearest = std::min(nearest, pointTriangleDistance(p, &tris[t], &tris[t + 3], &tris[t + 6]));
+			bound = std::max(bound, nearest);
+		}
+	}
+	return bound;
 }
 
 // ***************************************************************************
@@ -664,10 +752,15 @@ TEdgeCost CMRMBuilder::computeEdgeCost(const CMRMEdge &edge)
 	// more expensive is the edge, later it will collapse.
 
 	// **** standard cost: the quadric error of the vertex the collapse makes, at the place the collapse puts it (the
-	// squared distances to the planes of the faces of the mesh the build began with, around the vertices collapsed into
-	// the two, and to the planes that hold its borders, seams and creases in place), and a small part of the squared
-	// length of the edge, which orders the collapses of a flat area by size.
-	float cost = (float)edgeError(edge, edgeInterValue(edge));
+	// squared distances to the planes that hold the borders, seams and creases of the mesh the build began with in
+	// place), a small part of the squared length of the edge, which orders by size the collapses that move nothing away,
+	// and the squared bound of the distance of the original vertices of the two to the faces the collapse leaves around
+	// the vertex it keeps, times the area they stand for (NL3D_MRM_BOUND_WEIGHT).
+	double area;
+	const float interValue = edgeInterValue(edge);
+	const double bound = edgeBound(edge, interValue);
+	const double quadricError = edgeError(edge, interValue, &area);
+	float cost = (float)(quadricError + NL3D_MRM_BOUND_WEIGHT * area * bound * bound);
 	sint tier = 0;
 
 	// **** Interface Sewing cost
@@ -917,8 +1010,9 @@ sint CMRMBuilder::collapseEdge(const CMRMEdge &edge, float InterValue)
 	for (i = 0; i < (sint)Vertex1.BSCurrent.size(); ++i)
 		Vertex1.BSCurrent[i] = interpolate(Vertex1.BSCurrent[i], Vertex2.BSCurrent[i], InterValue);
 	Vertex2.CollapsedTo= edgeV1;
-	// The vertex kept carries the error of both
+	// The vertex kept carries the error of both, and the original vertices of both
 	Vertex1.Quadric.add(Vertex2.Quadric);
+	Vertex1.Samples.insert(Vertex1.Samples.end(), Vertex2.Samples.begin(), Vertex2.Samples.end());
 	if(_Skinned)
 		Vertex1.CurrentSW= collapseSkinWeight(Vertex1.CurrentSW, Vertex2.CurrentSW, InterValue);
 	if( _HasMeshInterfaces )
@@ -1248,6 +1342,17 @@ void	CMRMBuilder::init(const CMRMMesh &baseMesh)
 		TmpVertices[face.Corner[2].Vertex].SharedFaces.push_back(i);
 	}
 
+	// The original vertices each vertex stands for: those of the level before, carried in its coarser mesh, else itself.
+	if (baseMesh.Samples.size() == baseMesh.Vertices.size())
+	{
+		for (i = 0; i < (sint)baseMesh.Vertices.size(); i++)
+			TmpVertices[i].Samples = baseMesh.Samples[i];
+	}
+	else
+	{
+		for (i = 0; i < (sint)baseMesh.Vertices.size(); i++)
+			TmpVertices[i].Samples.assign(1, TmpVertices[i].Current);
+	}
 	// The quadric errors: those of the level before, carried in its coarser mesh, else made from the faces of this
 	// mesh, the one the build begins with.
 	if (baseMesh.Quadrics.size() == baseMesh.Vertices.size())
@@ -1429,6 +1534,7 @@ void	CMRMBuilder::saveCoarserMesh(CMRMMesh &coarserMesh)
 	coarserMesh.Vertices.clear();
 	coarserMesh.SkinWeights.clear();
 	coarserMesh.Quadrics.clear();
+	coarserMesh.Samples.clear();
 	coarserMesh.InterfaceLinks.clear();
 	for(attId=0;attId<NL3D_MRM_MAX_ATTRIB;attId++)
 	{
@@ -1448,6 +1554,7 @@ void	CMRMBuilder::saveCoarserMesh(CMRMMesh &coarserMesh)
 			vert.CoarserIndex=index;
 			coarserMesh.Vertices.push_back(vert.Current);
 			coarserMesh.Quadrics.push_back(vert.Quadric);
+			coarserMesh.Samples.push_back(vert.Samples);
 			if(_Skinned)
 				coarserMesh.SkinWeights.push_back(vert.CurrentSW);
 			if(_HasMeshInterfaces)
