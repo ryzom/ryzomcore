@@ -911,21 +911,17 @@ bool CDriverGL::activeFrameBufferObject(ITexture * tex)
 {
 	if(supportFrameBufferObject()/* && supportPackedDepthStencil()*/)
 	{
+		// No texture stays bound across a switch of the frame buffer, either way: every stage is left with no
+		// texture bound or enabled, and the cache of the stages knows it, so the materials drawn after the switch
+		// bind their textures again. A texture that a drawing into a target read and that stays bound into the
+		// drawing into the window after it is read as all zeros there by some drivers (NVIDIA 582.05), until it is
+		// bound again. The activation of a target also unbinds the texture of the active stage itself, so that the
+		// target is not read while it is drawn into.
+		unbindTextureStages();
 		if(tex)
 		{
 			CTextureDrvInfosGL*	gltext = (CTextureDrvInfosGL*)(ITextureDrvInfos*)(tex->TextureDrvShare->DrvTexture);
-			// The activation unbinds the texture of the active stage (so that the target is not read while it is
-			// drawn into), which the texture cache of that stage does not know: the stage is left without a
-			// texture, as activateTexture(stage, nullptr) leaves it. Else the next material with the texture the
-			// cache names there draws with none bound: stage 0 is the active one after every swap of the buffers
-			// (forceDefaults) and after the first setup of a texture object, so a material drawn into a target
-			// after one with the same texture on stage 0 lost it.
-			const uint stage = _DriverGLStates.getActiveTextureARB();
-			const bool active = gltext->activeFrameBufferObject(tex);
-			_CurrentTexture[stage] = nullptr;
-			_CurrentTextureInfoGL[stage] = nullptr;
-			_DriverGLStates.setTextureMode(CDriverGLStates::TextureDisabled);
-			return active;
+			return gltext->activeFrameBufferObject(tex);
 		}
 		else
 		{
@@ -936,6 +932,25 @@ bool CDriverGL::activeFrameBufferObject(ITexture * tex)
 	}
 
 	return false;
+}
+
+// ***************************************************************************
+void CDriverGL::unbindTextureStages()
+{
+	for (uint stage = 0; stage < inlGetNumTextStages(); ++stage)
+	{
+		_DriverGLStates.activeTextureARB(stage);
+		_DriverGLStates.setTextureMode(CDriverGLStates::TextureDisabled);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		if (_Extensions.ARBTextureCubeMap)
+			glBindTexture(GL_TEXTURE_CUBE_MAP_ARB, 0);
+#ifndef USE_OPENGLES
+		if (supportTextureRectangle())
+			glBindTexture(GL_TEXTURE_RECTANGLE_NV, 0);
+#endif
+		_CurrentTexture[stage] = nullptr;
+		_CurrentTextureInfoGL[stage] = nullptr;
+	}
 }
 
 // --------------------------------------------------
