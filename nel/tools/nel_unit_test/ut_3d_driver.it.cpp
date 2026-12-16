@@ -5389,9 +5389,10 @@ int windowDifference(const CBitmap &a, const CBitmap &b, int x, int y, int radiu
 // An MRM skin is drawn by the GPU skinning of the driver as the CPU draws it, at every stored level and halfway
 // through the geomorph of every level, and does not change at a level switch: the MRMs of gpuGeomorphLevels() with a
 // checker texture, the one of levels 0 and 1, whose level 1 has a Start with two Ends (the corners of M go to the two
-// wedges of A), and the one whose level 2 has that Start again, below the wedge count of level 1. Of each class (the
-// class of skinned MRMs, the general class), on a skeleton whose arm is turned (the skin is on the arm) and drawn alone
-// after it was bound (the geomorph without the skeleton).
+// wedges of A), the one whose level 2 has that Start again, below the wedge count of level 1, and the same with M on
+// the arm and the square on the root, so that the Start and the End of the geomorphs of M are skinned by different
+// bones. Of each class (the class of skinned MRMs, the general class), on a skeleton whose arm is turned (the skin is
+// on the arm, or M is) and drawn alone after it was bound (the geomorph without the skeleton).
 template <TTestDriver D>
 void testGPUGeomorph(CDriverIT<D> &)
 {
@@ -5457,10 +5458,12 @@ void testGPUGeomorph(CDriverIT<D> &)
 	{
 		const char *Name;
 		bool Flap;
+		bool TwoBones;
 	};
 	const SMRM mrms[] = {
-		{ "M with two Ends", false },
-		{ "M with two Ends and a Start of level 2", true },
+		{ "M with two Ends", false, false },
+		{ "M with two Ends and a Start of level 2", true, false },
+		{ "M on the arm, the square on the root", true, true },
 	};
 	struct SCase
 	{
@@ -5476,7 +5479,9 @@ void testGPUGeomorph(CDriverIT<D> &)
 	};
 	for (uint k = 0; k < sizeof(mrms) / sizeof(mrms[0]); ++k)
 	{
-		const NLUT3D::CMRMTestLevels levels = NLUT3D::gpuGeomorphLevels(mrms[k].Flap);
+		const NLUT3D::CMRMTestLevels levels = NLUT3D::gpuGeomorphLevels(mrms[k].Flap, mrms[k].TwoBones);
+		// the bone of the skeleton that skins the square (M and the flap are on the arm, bone 1)
+		const uint squareBone = mrms[k].TwoBones ? 0 : 1;
 		const float n = (float)(levels.Levels.size() - 1);
 		for (uint c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
 		{
@@ -5503,8 +5508,8 @@ void testGPUGeomorph(CDriverIT<D> &)
 			if (!run.Bound)
 				skeleton.detachSkeletonSon(instance);
 			CSkeletonModel *skeletonModel = dynamic_cast<CSkeletonModel *>(skeleton.getObjectPtr());
-			// a point of the skin as drawn, from its place in the bind pose
-			const auto skinned = [&](const CVector &bind) { return run.Bound ? skeletonModel->getActiveBoneSkinMatrix(1) * bind : bind; };
+			// a point of the skin as drawn, from its place in the bind pose and its bone
+			const auto skinned = [&](const CVector &bind, uint bone) { return run.Bound ? skeletonModel->getActiveBoneSkinMatrix(bone) * bind : bind; };
 			// a frame at the level detail alpha (0 the coarsest level, 1 the finest), the GPU skinning on or off: the
 			// distance setup gives that level detail at the distance of the camera (the middle halfway, a linear one)
 			const auto draw = [&](float alpha, bool gpu, CBitmap &picture) {
@@ -5528,17 +5533,18 @@ void testGPUGeomorph(CDriverIT<D> &)
 			{
 				float Alpha;
 				const char *What;
-				CVector Moving;
+				CVector Start, End;
+				uint EndBone;
 			};
 			const CVector m(0.f, 0.f, 0.f), a(-1.f, 0.f, -1.f), e(0.7f, -0.3f, -0.5f);
 			std::vector<SPicture> pictures;
 			for (uint l = 0; l < levels.Levels.size(); ++l)
 			{
 				if (l == 1)
-					pictures.push_back({ 0.5f / n, "level 1 halfway", (m + a) * 0.5f });
+					pictures.push_back({ 0.5f / n, "level 1 halfway", m, a, squareBone });
 				if (l == 2)
-					pictures.push_back({ 1.5f / n, "level 2 halfway", (m + e) * 0.5f });
-				pictures.push_back({ l ? ((float)l - 0.0005f) / n : 0.f, l == 0 ? "level 0" : (l == 1 ? "level 1" : "level 2"), m });
+					pictures.push_back({ 1.5f / n, "level 2 halfway", m, e, 1 });
+				pictures.push_back({ l ? ((float)l - 0.0005f) / n : 0.f, l == 0 ? "level 0" : (l == 1 ? "level 1" : "level 2"), m, m, 1 });
 			}
 			for (const SPicture &p : pictures)
 			{
@@ -5548,7 +5554,7 @@ void testGPUGeomorph(CDriverIT<D> &)
 				const uint differing = countDiffering(gpu, cpu, 24);
 				const int over = differenceOverShare(gpu, cpu, 0.005);
 				int x, y;
-				pixelOf(skinned(p.Moving), x, y);
+				pixelOf((skinned(p.Start, 1) + skinned(p.End, p.EndBone)) * 0.5f, x, y);
 				const int atMoving = windowDifference(gpu, cpu, x, y, 4);
 				std::cout << "  " << name << ", " << p.What << ": " << differing << " pixels differ by more than 24, the largest difference of 0.5 % of the pixels "
 				          << over << ", the largest around the vertex that moves (" << x << ", " << y << ") " << atMoving << std::endl;

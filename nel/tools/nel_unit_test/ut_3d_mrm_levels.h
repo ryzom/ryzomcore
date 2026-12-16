@@ -395,12 +395,16 @@ inline CMRMTestWedge mrmTestWedge(float x, float y, float z, float u, float v, u
  * - level 2 (with flap): the four triangles, and a flap in front of the square (y = -0.3), from a vertex at M with the
  *   values of M (the same wedge) to E and F; the vertex at M collapses onto E, so that M is the Start of a geomorph of
  *   this level too, and there it is below the wedge count of level 1, which has M.
- * Every wedge is on the bone given (0, the first of Bones, by default).
+ * Every wedge is on the bone "arm"; with two bones, the square (A, B, C, D) is on the bone "root", so that the Start of
+ * the geomorphs of level 1 and their Ends are on different bones.
  */
-inline CMRMTestLevels gpuGeomorphLevels(bool flap = true, uint32 bone = 0)
+inline CMRMTestLevels gpuGeomorphLevels(bool flap = true, bool twoBones = false)
 {
 	CMRMTestLevels m;
+	if (twoBones)
+		m.Bones.push_back("root");
 	m.Bones.push_back("arm");
+	const uint32 arm = twoBones ? 1 : 0, square = 0;
 	m.GeomSpace = 2;
 	enum
 	{
@@ -413,16 +417,16 @@ inline CMRMTestLevels gpuGeomorphLevels(bool flap = true, uint32 bone = 0)
 		E,
 		F
 	};
-	m.Wedges.push_back(mrmTestWedge(-1.f, 0.f, -1.f, 0.f, 0.f, bone));
-	m.Wedges.push_back(mrmTestWedge(-1.f, 0.f, -1.f, 0.25f, 0.5f, bone));
-	m.Wedges.push_back(mrmTestWedge(1.f, 0.f, -1.f, 1.f, 0.f, bone));
-	m.Wedges.push_back(mrmTestWedge(1.f, 0.f, 1.f, 1.f, 1.f, bone));
-	m.Wedges.push_back(mrmTestWedge(-1.f, 0.f, 1.f, 0.f, 1.f, bone));
-	m.Wedges.push_back(mrmTestWedge(0.f, 0.f, 0.f, 0.5f, 0.5f, bone));
+	m.Wedges.push_back(mrmTestWedge(-1.f, 0.f, -1.f, 0.f, 0.f, square));
+	m.Wedges.push_back(mrmTestWedge(-1.f, 0.f, -1.f, 0.25f, 0.5f, square));
+	m.Wedges.push_back(mrmTestWedge(1.f, 0.f, -1.f, 1.f, 0.f, square));
+	m.Wedges.push_back(mrmTestWedge(1.f, 0.f, 1.f, 1.f, 1.f, square));
+	m.Wedges.push_back(mrmTestWedge(-1.f, 0.f, 1.f, 0.f, 1.f, square));
+	m.Wedges.push_back(mrmTestWedge(0.f, 0.f, 0.f, 0.5f, 0.5f, arm));
 	if (flap)
 	{
-		m.Wedges.push_back(mrmTestWedge(0.7f, -0.3f, -0.5f, 0.9f, 0.2f, bone));
-		m.Wedges.push_back(mrmTestWedge(0.7f, -0.3f, 0.5f, 0.9f, 0.8f, bone));
+		m.Wedges.push_back(mrmTestWedge(0.7f, -0.3f, -0.5f, 0.9f, 0.2f, arm));
+		m.Wedges.push_back(mrmTestWedge(0.7f, -0.3f, 0.5f, 0.9f, 0.8f, arm));
 	}
 	const uint32 g = m.GeomSpace;
 	m.Levels.resize(flap ? 3 : 2);

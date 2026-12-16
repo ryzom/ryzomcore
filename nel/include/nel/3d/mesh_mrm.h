@@ -323,7 +323,8 @@ public:
 	bool			supportGPUSkinning() const { return _GPUSkinBuilt; }
 	void			renderGPUSkin(CMeshMRMInstance *mi, float alphaMRM, CSkeletonModel *skeleton);
 	/** The GPU skinning buffers (see supportGPUSkinning()), laid out by CGPUGeomorphLayout: the vertices from
-	 *	getGPUSkinMorphStart() on blend from their values toward their morph target (TexCoord4 to 6)
+	 *	getGPUSkinMorphStart() on blend from their values toward their morph target (TexCoord4 to 7: position, normal,
+	 *	texture coordinates and bone indices, bone weights)
 	 */
 	const CVertexBuffer	&getGPUSkinVertexBuffer() const { return _GPUSkinVB; }
 	const CIndexBuffer	&getGPUSkinIndexBuffer() const { return _GPUSkinIB; }

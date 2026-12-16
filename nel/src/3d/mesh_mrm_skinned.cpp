@@ -2364,10 +2364,11 @@ void CMeshMRMSkinnedGeom::buildGPUSkinVB()
 	// When tangent data is available in the source mesh, detect with
 	// _VBufferFinal.hasValueEx(CVertexBuffer::Tangent), then add:
 	//   _GPUSkinVB.addValueEx(CVertexBuffer::Tangent, CVertexBuffer::Float4);   // Bind-pose tangent
-	//   _GPUSkinVB.addValueEx(CVertexBuffer::TexCoord7, CVertexBuffer::Float4); // Morph target tangent
+	// and a value for the morph target tangent (TexCoord7 holds the weights of the morph target),
 	// and fill from the source vertex data + morph targets in the loop below.
 	// The VP insert (gpu_skin_vp.cpp) already handles tangent skinning;
 	// unbound attributes default to zero in the driver so it's safe to omit them.
+	// clang-format off
 	_GPUSkinVB.clearValueEx();
 	_GPUSkinVB.addValueEx(CVertexBuffer::Position, CVertexBuffer::Float3);     // Bind-pose position
 	_GPUSkinVB.addValueEx(CVertexBuffer::Normal, CVertexBuffer::Float3);       // Bind-pose normal
@@ -2376,7 +2377,9 @@ void CMeshMRMSkinnedGeom::buildGPUSkinVB()
 	_GPUSkinVB.addValueEx(CVertexBuffer::PaletteSkin, CVertexBuffer::UChar4);  // Bone indices (uint8, GL converts to float)
 	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord4, CVertexBuffer::Float3);    // Morph target position
 	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord5, CVertexBuffer::Float3);    // Morph target normal
-	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord6, CVertexBuffer::Float2);    // Morph target UV
+	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord6, CVertexBuffer::Float4);    // Morph target UV, and its bone indices two to a value
+	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord7, CVertexBuffer::Float4);    // Morph target bone weights
+	// clang-format on
 	_GPUSkinVB.initEx();
 	_GPUSkinVB.setBufferUsage(CVertexBuffer::Immutable, false);
 	_GPUSkinVB.setNumVertices(numGPUVertices);
@@ -2429,10 +2432,21 @@ void CMeshMRMSkinnedGeom::buildGPUSkinVB()
 			endSrc.getNormal(endNorm);
 			vba.setValueFloat3Ex(CVertexBuffer::TexCoord5, v, endNorm);
 
+			// UV, and the bone indices: the first plus 256 times the second, exact in a float (the skinning insert takes
+			// them apart)
 			float endU, endV;
 			endSrc.getU(endU);
 			endSrc.getV(endV);
-			vba.setValueFloat2Ex(CVertexBuffer::TexCoord6, v, endU, endV);
+			vba.setValueFloat4Ex(CVertexBuffer::TexCoord6, v, endU, endV, (float)(endSrc.Matrices[0] + 256 * endSrc.Matrices[1]),
+			    (float)(endSrc.Matrices[2] + 256 * endSrc.Matrices[3]));
+
+			// Bone weights: the morph target is skinned as its End
+			float endW0, endW1, endW2, endW3;
+			endSrc.getWeight(endW0, 0);
+			endSrc.getWeight(endW1, 1);
+			endSrc.getWeight(endW2, 2);
+			endSrc.getWeight(endW3, 3);
+			vba.setValueFloat4Ex(CVertexBuffer::TexCoord7, v, endW0, endW1, endW2, endW3);
 
 			// TODO: Morph target tangent — fill from end vertex when available
 		}
