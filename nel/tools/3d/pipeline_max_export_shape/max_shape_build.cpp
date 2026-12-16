@@ -1390,6 +1390,9 @@ void finishLightmapScene(CSceneClassContainer *ssc, const SSceneNodes &nodes, SN
 			int accel = getScriptAppDataInt(n, NEL3D_APPDATA_ACCEL, 32);
 			if ((accel & 3) != 0) continue;
 		}
+		// Collision meshes don't occlude: addNode asks CExportNel::isMesh, which by default answers no for a node whose
+		// collision flag is checked
+		if (getScriptAppDataInt(n, NEL3D_APPDATA_COLLISION, 0) == 1) continue;
 		if (collector.OccluderNames.count(name)) continue;
 
 		NL3D::CLightmapSceneMesh occ;

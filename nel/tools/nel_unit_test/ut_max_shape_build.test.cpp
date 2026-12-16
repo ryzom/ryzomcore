@@ -90,6 +90,7 @@
 #include "../3d/pipeline_max_export_common/max_load.h"
 #include "../3d/pipeline_max_export_common/max_scene.h"
 #include "../3d/pipeline_max_export_common/db_path.h"
+#include "../3d/pipeline_max_export_common/export_ids.h"
 #include "../3d/pipeline_max_export_common/biped_rig.h"
 #include "../3d/pipeline_max_export_common/map_extender_mod.h"
 #include "../3d/pipeline_max_export_common/xref_resolve.h"
@@ -4516,6 +4517,39 @@ TEST_F(CUTMaxShapeCorpus, AFrameGivenReadsTheFilesOfXRefObjectsAtThatFrame)
 	EXPECT_EQ(0u, frame);
 	PMAXLOAD::clearCache();
 	freeScene(lm);
+}
+
+// A brick whose collision mesh col_exterieur, a cylinder of negative height under an Edit Mesh at the top of the scene,
+// stands between the light TR_magasin_light_appart_01_magasin_01_village_c and the receiver TR_ponton_08_village_c
+#define CORPUS_COLLISION_OCCLUDER "landscape/ligo/lacustre/max/zonematerial-bassin-new_village_c.max"
+
+// A node whose collision flag is checked casts no shadow in the lightmap scene: the world of the export plugin takes the
+// nodes CExportNel::isMesh accepts, which by default refuses such a node
+TEST_F(CUTMaxShapeCorpus, ACollisionMeshCastsNoShadowInTheLightmapScene)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	const std::string path = m_Graphics + CORPUS_COLLISION_OCCLUDER;
+	if (!NLMISC::CFile::fileExists(path))
+		GTEST_SKIP() << path << " is not in the graphics folder";
+	// the root nodes of the file with the collision flag checked
+	std::set<std::string> collision;
+	{
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(path, lm));
+		for (CStorageContainer::TStorageObjectConstIt it = lm.Scene->container()->chunks().begin(); it != lm.Scene->container()->chunks().end(); ++it)
+		{
+			CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
+			if (node && !dynamic_cast<CNodeImpl *>(node->parent()) && APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_COLLISION, 0) == 1)
+				collision.insert(ucstring(node->userName()).toUtf8());
+		}
+		freeScene(lm);
+	}
+	ASSERT_EQ(1u, collision.count("col_exterieur")) << "the brick has no root collision mesh col_exterieur: the test lost its point";
+	NL3D::CLightmapScene scene;
+	ASSERT_TRUE(collectedLightmapScene(path, scene));
+	ASSERT_FALSE(scene.Occluders.empty());
+	for (size_t i = 0; i < scene.Occluders.size(); ++i)
+		EXPECT_EQ(0u, collision.count(scene.Occluders[i].NodeName)) << scene.Occluders[i].NodeName;
 }
 
 /* end of file */
