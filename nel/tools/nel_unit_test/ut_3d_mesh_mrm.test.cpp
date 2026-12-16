@@ -5,7 +5,9 @@
  * the whole load and level by level, and an MRM each level of which adds wedges saved with the ranges it was built
  * with. And what the builder does to the vertices: the levels draw vertices of the mesh where they are, a raised vertex
  * of a flat grid stays, no level of a flat mesh turns a face over, no level of two tubes one in the other passes a face
- * through another, no level shows the pocket inside a box, and no level drags the texture of a disc across its border.
+ * through another, no level shows the pocket inside a box, no level drags the texture of a disc across its border, the
+ * blend shape values of a wedge two levels share are one, and a blend shape that moves no normal moves none in any
+ * level.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -31,6 +33,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <new>
 #include <string>
 #include <vector>
@@ -686,6 +689,66 @@ float discCornersOffTheirMapping(const NL3D::CMeshMRMGeom &geom, uint lod, bool 
 	return largest;
 }
 
+// A grid of 8 x 8 squares at z = slope x, its normals up, built as an MRM of 11 levels down to a quarter of its faces
+// with one blend shape: the same grid at z = (slope + rise) x, its normals up as well
+void buildWithAShape(NL3D::CMeshMRMGeom &geom, float slope, float rise)
+{
+	const uint n = 8;
+	std::vector<float> mesh((n + 1) * (n + 1)), shaped((n + 1) * (n + 1));
+	for (uint y = 0; y <= n; ++y)
+		for (uint x = 0; x <= n; ++x)
+		{
+			mesh[y * (n + 1) + x] = slope * x * 0.25f;
+			shaped[y * (n + 1) + x] = (slope + rise) * x * 0.25f;
+		}
+	NL3D::CMesh::CMeshBuild mb = grid(n, false, mesh);
+	NL3D::CMesh::CMeshBuild shape = grid(n, false, shaped);
+	std::vector<NL3D::CMesh::CMeshBuild *> blendShapes(1, &shape);
+	NL3D::CMRMParameters params;
+	params.NLods = 11;
+	params.Divisor = 4;
+	geom.build(mb, blendShapes, 1, params);
+}
+
+// The places of the corners of every level of an MRM of buildWithAShape, at the level's own detail and at the start of
+// its geomorph, where its blend shape does not move them by (0, 0, rise x) and leave their normal as it was
+std::vector<std::string> cornersTheShapeMovesOtherwise(const NL3D::CMeshMRMGeom &geom, float rise)
+{
+	std::vector<std::string> wrong;
+	const NL3D::CBlendShape &bs = geom.getMeshMorpher().BlendShapes[0];
+	std::map<uint32, uint> deltaOf;
+	for (uint r = 0; r < bs.VertRefs.size(); ++r)
+		deltaOf[bs.VertRefs[r]] = r;
+	NL3D::CVertexBufferRead vertices;
+	geom.getVertexBuffer().lock(vertices);
+	for (uint l = 0; l < geom.getNbLod(); ++l)
+	{
+		const std::vector<NL3D::CMRMWedgeGeom> &geomorphs = geom.getGeomorphs(l);
+		for (uint p = 0; p < geom.getNbRdrPass(l); ++p)
+		{
+			const NL3D::CIndexBuffer &indices = geom.getRdrPassPrimitiveBlock(l, p);
+			NL3D::CIndexBufferRead read;
+			indices.lock(read);
+			for (uint i = 0; i < indices.getNumIndexes(); ++i)
+			{
+				const uint index = indices.getFormat() == NL3D::CIndexBuffer::Indices16 ? ((const uint16 *)read.getPtr())[i] : ((const uint32 *)read.getPtr())[i];
+				for (uint end = 0; end < 2; ++end)
+				{
+					const uint wedge = index < geomorphs.size() ? (end ? geomorphs[index].End : geomorphs[index].Start) : index;
+					const NLMISC::CVector &pos = *vertices.getVertexCoordPointer(wedge);
+					std::map<uint32, uint>::const_iterator it = deltaOf.find(wedge);
+					const NLMISC::CVector dp = it != deltaOf.end() && it->second < bs.deltaPos.size() ? bs.deltaPos[it->second] : NLMISC::CVector::Null;
+					const NLMISC::CVector dn = it != deltaOf.end() && it->second < bs.deltaNorm.size() ? bs.deltaNorm[it->second] : NLMISC::CVector::Null;
+					if (fabs(dp.z - rise * pos.x) > 1e-5f || dp.x != 0.f || dp.y != 0.f || dn.norm() > 1e-5f)
+						wrong.push_back(NLMISC::toString("level %u%s at (%g, %g): moved by (%g, %g, %g), its normal by (%g, %g, %g)", l, end ? " (geomorph start)" : "", pos.x,
+						    pos.y, dp.x, dp.y, dp.z, dn.x, dn.y, dn.z));
+				}
+			}
+		}
+	}
+	return wrong;
+}
+
 } // namespace
 
 // An MRM its builder reduces nothing of (4 faces, the coarsest step keeps 4): every level after the first draws the
@@ -894,4 +957,35 @@ TEST(CUT3DMeshMRM, noLevelDragsTheTextureOfADiscAcrossItsBorder)
 		EXPECT_GT(1e-4f, discCornersOffTheirMapping(geom, l, true)) << "half way through the geomorph of level " << l;
 	}
 	EXPECT_GE(144u / 2u, trianglesOfLevel(geom, 0).size() / 3) << "the coarsest level";
+}
+
+// The blend shape values of a wedge two levels share are one: the final build takes a wedge of equal values of the
+// mesh in two levels for one, and writes its blend shape values from every corner that reaches it
+// (CLevelStats::BlendShapeConflicts), so a wedge a level keeps as it was keeps the values of its blend shapes too. A
+// flat grid whose blend shape tilts it by 45 degrees (z = x), the normals up in the shape as in the mesh: no level's
+// normals turn in the mesh, so none changes in the shape, and every corner of every level, at the level's own detail
+// and at the start of its geomorph, is moved by the shape's own delta: raised by its x, its normal as it was.
+TEST(CUT3DMeshMRM, theBlendShapeValuesOfAWedgeTwoLevelsShareAreOne)
+{
+	NL3D::CMeshMRMGeom geom;
+	buildWithAShape(geom, 0.f, 1.f);
+	ASSERT_EQ(11u, geom.getNbLod());
+	ASSERT_EQ(1u, geom.getMeshMorpher().BlendShapes.size());
+	const std::vector<std::string> wrong = cornersTheShapeMovesOtherwise(geom, 1.f);
+	EXPECT_TRUE(wrong.empty()) << wrong.size() << " corners, the first " << wrong[0];
+}
+
+// A blend shape that moves no normal moves none in any level: where a coarser level's normal is made again from its
+// faces, the blend shape keeps the move of its normal (its normal less the mesh's), here none. A grid tilted by 45
+// degrees (z = x) whose normals are up, so that the normals of its coarser levels are made again from their faces, and
+// a blend shape that raises it by a fifth of its x, its normals up as well: every corner of every level is raised by a
+// fifth of its x and keeps its normal.
+TEST(CUT3DMeshMRM, aBlendShapeThatMovesNoNormalMovesNoneInAnyLevel)
+{
+	NL3D::CMeshMRMGeom geom;
+	buildWithAShape(geom, 1.f, 0.2f);
+	ASSERT_EQ(11u, geom.getNbLod());
+	ASSERT_EQ(1u, geom.getMeshMorpher().BlendShapes.size());
+	const std::vector<std::string> wrong = cornersTheShapeMovesOtherwise(geom, 0.2f);
+	EXPECT_TRUE(wrong.empty()) << wrong.size() << " corners, the first " << wrong[0];
 }

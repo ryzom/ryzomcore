@@ -81,6 +81,10 @@ public:
 		uint32 Flips, UvFolds, Links, Crossings, Exposures;
 		/// The collapses of two vertices whose skin weights differ by 1 or more (the sum of the differences per matrix)
 		uint32 SkinCrossings;
+		/// The writes of the level's corners to the blend shape values of a final wedge that another corner (of the
+		/// level or of a coarser one) wrote with other values, the wedge being one by the values of the mesh
+		/// (buildFinalMRM): the values written last are kept, the others lost
+		uint32 BlendShapeConflicts;
 		/// The collapses that left a corner of the vertex that went with a UV of its own (edgeDragsUv)
 		uint32 UvDrags;
 		/// The largest quadric error of a collapse of the level, and the area of the faces of its quadric; the same for the
@@ -98,6 +102,7 @@ public:
 		    , Crossings(0)
 		    , Exposures(0)
 		    , SkinCrossings(0)
+		    , BlendShapeConflicts(0)
 		    , UvDrags(0)
 		    , MaxError(0.0)
 		    , MaxErrorArea(0.0)

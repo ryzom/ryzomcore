@@ -2110,10 +2110,11 @@ void	CMRMBuilder::makeCoarserBS (vector<CMRMBlendShape> &csBsMeshs)
 // The normals of a mesh made again from its faces where they turned from them: the normal of the faces around each
 // normal wedge is the sum of the normals of the faces that use it, each the cross product of two of its edges (so
 // weighted by its area), normalised; it replaces the wedge's normal where the two are further apart than
-// NL3D_MRM_NORMAL_KEEP_COS. A wedge no face uses keeps its value.
+// NL3D_MRM_NORMAL_KEEP_COS, and remade tells the wedges it replaced. A wedge no face uses keeps its value.
 static void remakeNormals(const std::vector<CMRMFace> &faces, const std::vector<CVector> &vertices, sint attId,
-    std::vector<CVectorH> &normals)
+    std::vector<CVectorH> &normals, std::vector<bool> &remade)
 {
+	remade.assign(normals.size(), false);
 	std::vector<double> sum(normals.size() * 3, 0.0);
 	for (uint f = 0; f < faces.size(); ++f)
 	{
@@ -2141,7 +2142,10 @@ static void remakeNormals(const std::vector<CMRMFace> &faces, const std::vector<
 		const double oldLen = sqrt((double)old.x * old.x + (double)old.y * old.y + (double)old.z * old.z);
 		const double c = oldLen > 0.0 ? (s[0] * old.x + s[1] * old.y + s[2] * old.z) / (len * oldLen) : -1.0;
 		if (c < NL3D_MRM_NORMAL_KEEP_COS)
+		{
 			normals[w] = CVectorH((float)(s[0] / len), (float)(s[1] / len), (float)(s[2] / len), normals[w].w);
+			remade[w] = true;
+		}
 	}
 }
 
@@ -2160,16 +2164,33 @@ void	CMRMBuilder::makeFromMesh(const CMRMMesh &baseMesh, CMRMMeshGeom &lodMesh, 
 	coarserMesh.BlendShapes.resize(baseMesh.BlendShapes.size());
 	makeCoarserBS(coarserMesh.BlendShapes);
 
-	// The normals of the coarser mesh, and of its blend shapes, made again from their faces where they turned from them:
-	// the vertex a collapse keeps carries the normal of its place in the finer mesh, which the faces of the coarser one
-	// may have left (a dark band where a fold was collapsed)
+	// The normals of the coarser mesh made again from its faces where they turned from them: the vertex a collapse keeps
+	// carries the normal of its place in the finer mesh, which the faces of the coarser one may have left (a dark band
+	// where a fold was collapsed). A blend shape keeps the move of its normal (its normal less the mesh's) on the wedges
+	// the mesh remakes, and its normal on the others: a wedge the level keeps as it was keeps the values of its blend
+	// shapes too (the final build takes a wedge of equal values of the mesh in two levels for one, blend shapes and all:
+	// buildFinalMRM), and a blend shape that moves no normal moves none in any level.
 	for (sint attId = 0; attId < NumAttributes; ++attId)
 	{
 		if (_AttributeKinds[attId] != AttributeNormal)
 			continue;
-		remakeNormals(coarserMesh.Faces, coarserMesh.Vertices, attId, coarserMesh.Attributes[attId]);
+		std::vector<CVectorH> &normals = coarserMesh.Attributes[attId];
+		const std::vector<CVectorH> before = normals;
+		std::vector<bool> remade;
+		remakeNormals(coarserMesh.Faces, coarserMesh.Vertices, attId, normals, remade);
 		for (uint k = 0; k < coarserMesh.BlendShapes.size(); ++k)
-			remakeNormals(coarserMesh.Faces, coarserMesh.BlendShapes[k].Vertices, attId, coarserMesh.BlendShapes[k].Attributes[attId]);
+		{
+			std::vector<CVectorH> &shape = coarserMesh.BlendShapes[k].Attributes[attId];
+			for (uint w = 0; w < normals.size() && w < shape.size(); ++w)
+			{
+				if (!remade[w])
+					continue;
+				// the mesh's new normal plus the shape's move (each float operation rounded alike in every build)
+				shape[w].x = CMRMArithmetic::add(normals[w].x, CMRMArithmetic::sub(shape[w].x, before[w].x));
+				shape[w].y = CMRMArithmetic::add(normals[w].y, CMRMArithmetic::sub(shape[w].y, before[w].y));
+				shape[w].z = CMRMArithmetic::add(normals[w].z, CMRMArithmetic::sub(shape[w].z, before[w].z));
+			}
+		}
 	}
 
 	// build the lodMesh (baseMesh, with vertex/Attributes collapse infos).
@@ -2239,6 +2260,25 @@ void	CMRMBuilder::buildAllLods(const CMRMMesh &baseMesh, std::vector<CMRMMeshGeo
 	lodMeshs[0]= srcMesh;
 }
 
+// ***************************************************************************
+// Write the blend shape values of a final wedge: 1 if the wedge was written before with other values, else 0
+static uint writeShapeWedge(std::vector<CMRMMeshFinal::CWedge> &wedges, std::vector<bool> &written, sint index, const CMRMMeshFinal::CWedge &value,
+    sint numAttributes)
+{
+	CMRMMeshFinal::CWedge &wedge = wedges[index];
+	bool other = false;
+	if (written[index])
+	{
+		other = wedge.Vertex != value.Vertex;
+		for (sint attId = 0; attId < numAttributes && !other; ++attId)
+			other = wedge.Attributes[attId] != value.Attributes[attId];
+	}
+	written[index] = true;
+	wedge.Vertex = value.Vertex;
+	for (sint attId = 0; attId < numAttributes; ++attId)
+		wedge.Attributes[attId] = value.Attributes[attId];
+	return other ? 1 : 0;
+}
 
 // ***************************************************************************
 void	CMRMBuilder::buildFinalMRM(std::vector<CMRMMeshGeom> &lodMeshs, CMRMMeshFinal &finalMRM)
@@ -2491,11 +2531,16 @@ void	CMRMBuilder::buildFinalMRM(std::vector<CMRMMeshGeom> &lodMeshs, CMRMMeshFin
 	}
 
 	// Blend Shape Stuff
+	// Each final wedge takes the blend shape values of the corners that reach it. Two corners of the levels reach one
+	// final wedge with equal blend shape values (findInsertWedge takes two wedges of equal values of the mesh for one):
+	// one that does not is counted (CLevelStats::BlendShapeConflicts), and the values written last are kept.
 	finalMRM.MRMBlendShapesFinals.resize (lodMeshs[0].BlendShapes.size());
+	std::vector<std::vector<bool> > written(finalMRM.MRMBlendShapesFinals.size(), std::vector<bool>(finalMRM.Wedges.size(), false));
 	for (lodId = 0; lodId < nLods; ++lodId)
 	{
 		CMRMMeshGeom &lodMesh= lodMeshs[lodId];
 		CMRMMeshGeom &lodMeshPrec= lodMeshs[lodId==0?0:lodId-1];
+		uint conflicts = 0;
 
 		// for all face corner.
 		for (i = 0; i < (sint)lodMesh.Faces.size(); ++i)
@@ -2518,27 +2563,32 @@ void	CMRMBuilder::buildFinalMRM(std::vector<CMRMMeshGeom> &lodMeshs, CMRMMeshFin
 
 					rBSFinal.Wedges.resize (finalMRM.Wedges.size());
 					// Fill WedgeStart used by this corner.
-					rBSFinal.Wedges[startDestIndex].Vertex = lodMesh.BlendShapes[k].Vertices[corner.Vertex];
+					CMRMMeshFinal::CWedge value;
+					value.Vertex = lodMesh.BlendShapes[k].Vertices[corner.Vertex];
 					for (attId = 0; attId < NumAttributes; ++attId)
 					{
-						rBSFinal.Wedges[startDestIndex].Attributes[attId] = lodMesh.BlendShapes[k].Attributes[attId][corner.Attributes[attId]];
+						value.Attributes[attId] = lodMesh.BlendShapes[k].Attributes[attId][corner.Attributes[attId]];
 					}
+					conflicts += writeShapeWedge(rBSFinal.Wedges, written[k], startDestIndex, value, NumAttributes);
 
 					// If geomorph, must fill the end too
 					if(lodId>0 && corner.WedgeStartId != corner.WedgeEndId)
 					{
 						sint endDestIndex = corner.WedgeEndId;
 
-						rBSFinal.Wedges[endDestIndex].Vertex = lodMeshPrec.BlendShapes[k].Vertices[cornerCoarser.Vertex];
+						value.Vertex = lodMeshPrec.BlendShapes[k].Vertices[cornerCoarser.Vertex];
 						for (attId = 0; attId < NumAttributes; ++attId)
 						{
-							rBSFinal.Wedges[endDestIndex].Attributes[attId] = lodMeshPrec.BlendShapes[k].Attributes[attId][cornerCoarser.Attributes[attId]];
+							value.Attributes[attId] = lodMeshPrec.BlendShapes[k].Attributes[attId][cornerCoarser.Attributes[attId]];
 						}
+						conflicts += writeShapeWedge(rBSFinal.Wedges, written[k], endDestIndex, value, NumAttributes);
 					}
 				}
 
 			}
 		}
+		if (lodId < (sint)_LevelStats.size())
+			_LevelStats[lodId].BlendShapeConflicts = conflicts;
 	}
 }
 
