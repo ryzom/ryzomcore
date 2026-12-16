@@ -36,9 +36,13 @@ class CSkeletonModel;
 // clang-format off
 enum TGPUSkinMorphEntry
 {
-	GPUSkinMorphThreshold = 0,  // SInt: the first vertex that blends (CGPUGeomorphLayout::getMorphStart())
-	GPUSkinMorphAlpha = 1,      // Float: geomorph blend factor [0,1]
-	GPUSkinUseSkeleton = 2,     // SInt: 1 = apply bone skinning, 0 = geomorph only
+	GPUSkinMorphThreshold = 0,    // SInt: the first vertex that blends (CGPUGeomorphLayout::getMorphStart())
+	GPUSkinMorphAlpha = 1,        // Float: geomorph blend factor [0,1]
+	GPUSkinUseSkeleton = 2,       // SInt: 1 = apply bone skinning, 0 = geomorph only
+	GPUSkinPositionScale = 3,     // Float: the scale of the positions (1 for floats)
+	GPUSkinUVScale = 4,           // Float: the scale of the texture coordinates
+	GPUSkinMorphNormalScale = 5,  // Float: the scale of the normals of the morph targets
+	GPUSkinMorphWeightScale = 6,  // Float: the scale of the weights of the morph targets
 };
 // clang-format on
 
@@ -120,6 +124,10 @@ CUniformBuffer *getGPUSkinMorphUBO();
 
 /// Fill the bone UBO with matrices from the given skeleton.
 void fillGPUSkinBoneUBO(CUniformBuffer *ub, CSkeletonModel *skeleton);
+
+/// Set the scales of the values of a GPU skinning buffer (position, texture coordinates, normal and weights of the
+/// morph target, see CMeshMRMSkinnedGeom::getGPUSkinScales()) into the locked morph UBO.
+void setGPUSkinMorphScales(CUniformBuffer *ub, const float scales[4]);
 
 } // NL3D
 

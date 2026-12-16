@@ -957,6 +957,9 @@ void	CMeshMRMGeom::render(IDriver *drv, CTransformShape *trans, float polygonCou
 		ub->setSInt(ub->Format.offset(GPUSkinMorphThreshold), morphThreshold);
 		ub->set(ub->Format.offset(GPUSkinMorphAlpha), alphaLod);
 		ub->setSInt(ub->Format.offset(GPUSkinUseSkeleton), 0);
+		float scales[4];
+		getGPUSkinScales(scales[0], scales[1], scales[2], scales[3]);
+		setGPUSkinMorphScales(ub, scales);
 		ub->unlock();
 		drv->bindUniformBuffer(UBBindingVertexProgram, ub);
 
@@ -3226,6 +3229,13 @@ bool CMeshMRMGeom::prepareGPUSkinning()
 }
 
 // ***************************************************************************
+void CMeshMRMGeom::getGPUSkinScales(float &position, float &uv, float &morphNormal, float &morphWeight) const
+{
+	// the values are floats
+	position = uv = morphNormal = morphWeight = 1.f;
+}
+
+// ***************************************************************************
 void CMeshMRMGeom::releaseGPUSkinVB()
 {
 	_GPUSkinVB = CVertexBuffer();
@@ -3274,6 +3284,9 @@ void CMeshMRMGeom::renderGPUSkin(CMeshMRMInstance *mi, float alphaMRM, CSkeleton
 	ub->setSInt(ub->Format.offset(GPUSkinMorphThreshold), morphThreshold);
 	ub->set(ub->Format.offset(GPUSkinMorphAlpha), alphaLod);
 	ub->setSInt(ub->Format.offset(GPUSkinUseSkeleton), 1);
+	float scales[4];
+	getGPUSkinScales(scales[0], scales[1], scales[2], scales[3]);
+	setGPUSkinMorphScales(ub, scales);
 	ub->unlock();
 
 	// Bind morph UBO at user VP binding

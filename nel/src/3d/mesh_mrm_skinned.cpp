@@ -639,6 +639,9 @@ void	CMeshMRMSkinnedGeom::render(IDriver *drv, CTransformShape *trans, float pol
 		ub->setSInt(ub->Format.offset(GPUSkinMorphThreshold), morphThreshold);
 		ub->set(ub->Format.offset(GPUSkinMorphAlpha), alphaLod);
 		ub->setSInt(ub->Format.offset(GPUSkinUseSkeleton), 0);
+		float scales[4];
+		getGPUSkinScales(scales[0], scales[1], scales[2], scales[3]);
+		setGPUSkinMorphScales(ub, scales);
 		ub->unlock();
 		drv->bindUniformBuffer(UBBindingVertexProgram, ub);
 
@@ -2367,17 +2370,19 @@ void CMeshMRMSkinnedGeom::buildGPUSkinVB()
 	// and fill from the source vertex data + morph targets in the loop below.
 	// The VP insert (gpu_skin_vp.cpp) already handles tangent skinning;
 	// unbound attributes default to zero in the driver so it's safe to omit them.
+	// The values as the packed vertices hold them (getGPUSkinScales() gives what the insert multiplies them by); 4-byte
+	// aligned: the position and the normals take four shorts, the fourth 1 or 0
 	// clang-format off
 	_GPUSkinVB.clearValueEx();
-	_GPUSkinVB.addValueEx(CVertexBuffer::Position, CVertexBuffer::Float3);     // Bind-pose position
-	_GPUSkinVB.addValueEx(CVertexBuffer::Normal, CVertexBuffer::Float3);       // Bind-pose normal
-	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord0, CVertexBuffer::Float2);    // UV
-	_GPUSkinVB.addValueEx(CVertexBuffer::Weight, CVertexBuffer::Float4);       // Bone weights
+	_GPUSkinVB.addValueEx(CVertexBuffer::Position, CVertexBuffer::Short4);     // Bind-pose position, packed (x, y, z, 1)
+	_GPUSkinVB.addValueEx(CVertexBuffer::Normal, CVertexBuffer::Short4);       // Bind-pose normal, packed (normalised by the driver)
+	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord0, CVertexBuffer::Short2);    // UV, packed
+	_GPUSkinVB.addValueEx(CVertexBuffer::Weight, CVertexBuffer::UChar4);       // Bone weights, packed (normalised by the driver)
 	_GPUSkinVB.addValueEx(CVertexBuffer::PaletteSkin, CVertexBuffer::UChar4);  // Bone indices (uint8, GL converts to float)
-	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord4, CVertexBuffer::Float3);    // Morph target position
-	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord5, CVertexBuffer::Float3);    // Morph target normal
-	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord6, CVertexBuffer::Float4);    // Morph target UV, and its bone indices two to a value
-	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord7, CVertexBuffer::Float4);    // Morph target bone weights
+	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord4, CVertexBuffer::Short4);    // Morph target position, packed
+	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord5, CVertexBuffer::Short4);    // Morph target normal, packed
+	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord6, CVertexBuffer::Short4);    // Morph target UV, packed, and its bone indices two to a value
+	_GPUSkinVB.addValueEx(CVertexBuffer::TexCoord7, CVertexBuffer::UChar4);    // Morph target bone weights, packed
 	// clang-format on
 	_GPUSkinVB.initEx();
 	_GPUSkinVB.setBufferUsage(CVertexBuffer::Immutable, false);
@@ -2391,61 +2396,54 @@ void CMeshMRMSkinnedGeom::buildGPUSkinVB()
 		{
 			const CPackedVertexBuffer::CPackedVertex &src = packed[layout.getSource(v)];
 
-			// Position
-			CVector pos;
-			_VBufferFinal.getPos(pos, src);
-			vba.setValueFloat3Ex(CVertexBuffer::Position, v, pos);
-
-			// Normal
-			CVector norm;
-			src.getNormal(norm);
-			vba.setValueFloat3Ex(CVertexBuffer::Normal, v, norm);
-
-			// UV
-			float u, vCoord;
-			src.getU(u);
-			src.getV(vCoord);
-			vba.setValueFloat2Ex(CVertexBuffer::TexCoord0, v, u, vCoord);
+			// Position, normal, UV
+			sint16 *pos = (sint16 *)vba.getValueEx(CVertexBuffer::Position, v);
+			pos[0] = src.X;
+			pos[1] = src.Y;
+			pos[2] = src.Z;
+			pos[3] = 1;
+			sint16 *norm = (sint16 *)vba.getValueEx(CVertexBuffer::Normal, v);
+			norm[0] = src.Nx;
+			norm[1] = src.Ny;
+			norm[2] = src.Nz;
+			norm[3] = 0;
+			sint16 *uv = (sint16 *)vba.getValueEx(CVertexBuffer::TexCoord0, v);
+			uv[0] = src.U;
+			uv[1] = src.V;
 
 			// TODO: Tangent — fill from source vertex when available
 
-			// Bone weights (float [0,1])
-			float w0, w1, w2, w3;
-			src.getWeight(w0, 0);
-			src.getWeight(w1, 1);
-			src.getWeight(w2, 2);
-			src.getWeight(w3, 3);
-			vba.setValueFloat4Ex(CVertexBuffer::Weight, v, w0, w1, w2, w3);
-
-			// Bone indices (uint8 → GL converts to float, shader casts to int)
+			// Bone weights (normalised by the driver) and indices (uint8 → GL converts to float, shader casts to int)
+			vba.setValueUChar4Ex(CVertexBuffer::Weight, v, CRGBA(src.Weights[0], src.Weights[1], src.Weights[2], src.Weights[3]));
 			vba.setValueUChar4Ex(CVertexBuffer::PaletteSkin, v,
 				CRGBA(src.Matrices[0], src.Matrices[1], src.Matrices[2], src.Matrices[3]));
 
 			// Morph target: the End of a geomorph, the vertex itself for a wedge read directly (which does not blend)
 			const CPackedVertexBuffer::CPackedVertex &endSrc = packed[layout.getTarget(v)];
-			CVector endPos;
-			_VBufferFinal.getPos(endPos, endSrc);
-			vba.setValueFloat3Ex(CVertexBuffer::TexCoord4, v, endPos);
+			sint16 *endPos = (sint16 *)vba.getValueEx(CVertexBuffer::TexCoord4, v);
+			endPos[0] = endSrc.X;
+			endPos[1] = endSrc.Y;
+			endPos[2] = endSrc.Z;
+			endPos[3] = 1;
+			sint16 *endNorm = (sint16 *)vba.getValueEx(CVertexBuffer::TexCoord5, v);
+			endNorm[0] = endSrc.Nx;
+			endNorm[1] = endSrc.Ny;
+			endNorm[2] = endSrc.Nz;
+			endNorm[3] = 0;
 
-			CVector endNorm;
-			endSrc.getNormal(endNorm);
-			vba.setValueFloat3Ex(CVertexBuffer::TexCoord5, v, endNorm);
-
-			// UV, and the bone indices: the first plus 256 times the second, exact in a float (the skinning insert takes
-			// them apart)
-			float endU, endV;
-			endSrc.getU(endU);
-			endSrc.getV(endV);
-			vba.setValueFloat4Ex(CVertexBuffer::TexCoord6, v, endU, endV, (float)(endSrc.Matrices[0] + 256 * endSrc.Matrices[1]),
-			    (float)(endSrc.Matrices[2] + 256 * endSrc.Matrices[3]));
+			// UV, and the bone indices of the weights the End has: the first plus 256 times the second (the skinning
+			// insert takes them apart; below 80 each, see above, so at most 20303)
+			uint8 endBones[NL3D_MESH_MRM_SKINNED_MAX_MATRIX];
+			for (uint w = 0; w < NL3D_MESH_MRM_SKINNED_MAX_MATRIX; w++)
+				endBones[w] = (endSrc.Weights[w] > 0 || w == 0) ? endSrc.Matrices[w] : 0;
+			sint16 *endUV = (sint16 *)vba.getValueEx(CVertexBuffer::TexCoord6, v);
+			endUV[0] = endSrc.U;
+			endUV[1] = endSrc.V;
+			endUV[2] = (sint16)(endBones[0] + 256 * endBones[1]);
+			endUV[3] = (sint16)(endBones[2] + 256 * endBones[3]);
 
 			// Bone weights: the morph target is skinned as its End
-			float endW0, endW1, endW2, endW3;
-			endSrc.getWeight(endW0, 0);
-			endSrc.getWeight(endW1, 1);
-			endSrc.getWeight(endW2, 2);
-			endSrc.getWeight(endW3, 3);
-			vba.setValueFloat4Ex(CVertexBuffer::TexCoord7, v, endW0, endW1, endW2, endW3);
+			vba.setValueUChar4Ex(CVertexBuffer::TexCoord7, v, CRGBA(endSrc.Weights[0], endSrc.Weights[1], endSrc.Weights[2], endSrc.Weights[3]));
 
 			// TODO: Morph target tangent — fill from end vertex when available
 		}
@@ -2503,6 +2501,16 @@ bool CMeshMRMSkinnedGeom::prepareGPUSkinning()
 }
 
 // ***************************************************************************
+void CMeshMRMSkinnedGeom::getGPUSkinScales(float &position, float &uv, float &morphNormal, float &morphWeight) const
+{
+	// as CPackedVertex decodes them
+	position = _VBufferFinal.getDecompactScale();
+	uv = 1.f / NL3D_MESH_MRM_SKINNED_UV_FACTOR;
+	morphNormal = 1.f / NL3D_MESH_MRM_SKINNED_NORMAL_FACTOR;
+	morphWeight = 1.f / NL3D_MESH_MRM_SKINNED_WEIGHT_FACTOR;
+}
+
+// ***************************************************************************
 void CMeshMRMSkinnedGeom::releaseGPUSkinVB()
 {
 	_GPUSkinVB = CVertexBuffer();
@@ -2551,6 +2559,9 @@ void CMeshMRMSkinnedGeom::renderGPUSkin(CMeshMRMSkinnedInstance *mi, float alpha
 	ub->setSInt(ub->Format.offset(GPUSkinMorphThreshold), morphThreshold);
 	ub->set(ub->Format.offset(GPUSkinMorphAlpha), alphaLod);
 	ub->setSInt(ub->Format.offset(GPUSkinUseSkeleton), 1);
+	float scales[4];
+	getGPUSkinScales(scales[0], scales[1], scales[2], scales[3]);
+	setGPUSkinMorphScales(ub, scales);
 	ub->unlock();
 
 	// Bind morph UBO at user VP binding

@@ -334,10 +334,41 @@ SCpuLevels cpuLevelsOf(const NL3D::CMeshMRMGeom &geom)
 	return cpu;
 }
 
+/// A value of a vertex of a GPU skinning buffer as floats: a value of floats as it is, one of shorts or bytes (packed) as
+/// its integers times scale
+void gpuValue(const NL3D::CVertexBufferRead &gpu, const NL3D::CVertexBuffer &vb, NL3D::CVertexBuffer::TValue value, uint32 v, float scale, float out[4])
+{
+	const void *p = gpu.getValueEx(value, v);
+	out[0] = out[1] = out[2] = out[3] = 0.f;
+	switch (vb.getValueType(value))
+	{
+	case NL3D::CVertexBuffer::Float1:
+	case NL3D::CVertexBuffer::Float2:
+	case NL3D::CVertexBuffer::Float3:
+	case NL3D::CVertexBuffer::Float4:
+		for (uint i = 0; i < NL3D::CVertexBuffer::NumComponentsType[vb.getValueType(value)]; ++i)
+			out[i] = ((const float *)p)[i];
+		break;
+	case NL3D::CVertexBuffer::Short2:
+	case NL3D::CVertexBuffer::Short3:
+	case NL3D::CVertexBuffer::Short4:
+		for (uint i = 0; i < NL3D::CVertexBuffer::NumComponentsType[vb.getValueType(value)]; ++i)
+			out[i] = (float)((const sint16 *)p)[i] * scale;
+		break;
+	case NL3D::CVertexBuffer::UChar4:
+		for (uint i = 0; i < 4; ++i)
+			out[i] = (float)((const uint8 *)p)[i] * scale;
+		break;
+	default:
+		ADD_FAILURE() << "a value of the type " << (uint)vb.getValueType(value);
+	}
+}
+
 // The GPU skinning buffers of a geometry against what the CPU path draws: each corner of each face of each level reads
 // a vertex with the values of the wedge the CPU path reads (for a geomorph slot, its Start) and, for a geomorph slot
 // alone, blends (the vertex is at or after the morph start) toward the values of the End of that geomorph, its bones
-// and weights included
+// and weights included. Packed values (the class of skinned MRMs) are decoded with the scales of the geometry, the
+// normal and the weights of the vertex, which the driver normalises, as the CPU path decodes them
 template <class TGeom>
 void expectTheGpuBuffersOf(const std::string &name, const TGeom &geom, const SCpuLevels &cpu)
 {
@@ -345,8 +376,11 @@ void expectTheGpuBuffersOf(const std::string &name, const TGeom &geom, const SCp
 	const NL3D::CVertexBuffer &vb = geom.getGPUSkinVertexBuffer();
 	const std::vector<uint32> gpuIndices = indicesOf(geom.getGPUSkinIndexBuffer());
 	const uint32 morphStart = geom.getGPUSkinMorphStart();
+	float positionScale, uvScale, normalScale, weightScale;
+	geom.getGPUSkinScales(positionScale, uvScale, normalScale, weightScale);
 	NL3D::CVertexBufferRead gpu;
 	vb.lock(gpu);
+	float value[4];
 	uint corners = 0, blending = 0;
 	for (uint l = 0; l < cpu.Passes.size(); ++l)
 	{
@@ -368,12 +402,15 @@ void expectTheGpuBuffersOf(const std::string &name, const TGeom &geom, const SCp
 				++corners;
 				blending += geomorph ? 1 : 0;
 				EXPECT_EQ(geomorph, v >= morphStart) << where << (geomorph ? ": the geomorph does not blend" : ": the wedge blends");
-				EXPECT_EQ(cpu.Pos[start], *(const NLMISC::CVector *)gpu.getValueEx(NL3D::CVertexBuffer::Position, v)) << where;
-				EXPECT_EQ(cpu.Normal[start], *(const NLMISC::CVector *)gpu.getValueEx(NL3D::CVertexBuffer::Normal, v)) << where;
-				const float *uv = (const float *)gpu.getValueEx(NL3D::CVertexBuffer::TexCoord0, v);
-				EXPECT_EQ(cpu.UV[start].U, uv[0]) << where;
-				EXPECT_EQ(cpu.UV[start].V, uv[1]) << where;
-				const float *weights = (const float *)gpu.getValueEx(NL3D::CVertexBuffer::Weight, v);
+				gpuValue(gpu, vb, NL3D::CVertexBuffer::Position, v, positionScale, value);
+				EXPECT_EQ(cpu.Pos[start], NLMISC::CVector(value[0], value[1], value[2])) << where;
+				gpuValue(gpu, vb, NL3D::CVertexBuffer::Normal, v, normalScale, value);
+				EXPECT_EQ(cpu.Normal[start], NLMISC::CVector(value[0], value[1], value[2])) << where;
+				gpuValue(gpu, vb, NL3D::CVertexBuffer::TexCoord0, v, uvScale, value);
+				EXPECT_EQ(cpu.UV[start].U, value[0]) << where;
+				EXPECT_EQ(cpu.UV[start].V, value[1]) << where;
+				float weights[4];
+				gpuValue(gpu, vb, NL3D::CVertexBuffer::Weight, v, weightScale, weights);
 				const uint8 *bones = (const uint8 *)gpu.getValueEx(NL3D::CVertexBuffer::PaletteSkin, v);
 				for (uint k = 0; k < NL3D_MESH_SKINNING_MAX_MATRIX; ++k)
 				{
@@ -383,14 +420,18 @@ void expectTheGpuBuffersOf(const std::string &name, const TGeom &geom, const SCp
 				}
 				if (!geomorph)
 					continue;
-				EXPECT_EQ(cpu.Pos[end], *(const NLMISC::CVector *)gpu.getValueEx(NL3D::CVertexBuffer::TexCoord4, v)) << where << ": the morph target";
-				EXPECT_EQ(cpu.Normal[end], *(const NLMISC::CVector *)gpu.getValueEx(NL3D::CVertexBuffer::TexCoord5, v)) << where << ": the morph target";
-				const float *endUV = (const float *)gpu.getValueEx(NL3D::CVertexBuffer::TexCoord6, v);
-				EXPECT_EQ(cpu.UV[end].U, endUV[0]) << where << ": the morph target";
-				EXPECT_EQ(cpu.UV[end].V, endUV[1]) << where << ": the morph target";
+				gpuValue(gpu, vb, NL3D::CVertexBuffer::TexCoord4, v, positionScale, value);
+				EXPECT_EQ(cpu.Pos[end], NLMISC::CVector(value[0], value[1], value[2])) << where << ": the morph target";
+				gpuValue(gpu, vb, NL3D::CVertexBuffer::TexCoord5, v, normalScale, value);
+				EXPECT_EQ(cpu.Normal[end], NLMISC::CVector(value[0], value[1], value[2])) << where << ": the morph target";
+				gpuValue(gpu, vb, NL3D::CVertexBuffer::TexCoord6, v, uvScale, value);
+				EXPECT_EQ(cpu.UV[end].U, value[0]) << where << ": the morph target";
+				EXPECT_EQ(cpu.UV[end].V, value[1]) << where << ": the morph target";
 				// its bones, two to a value (the first plus 256 times the second), and its weights
-				const uint32 endBones[4] = { (uint32)endUV[2] & 255, (uint32)endUV[2] >> 8, (uint32)endUV[3] & 255, (uint32)endUV[3] >> 8 };
-				const float *endWeights = (const float *)gpu.getValueEx(NL3D::CVertexBuffer::TexCoord7, v);
+				gpuValue(gpu, vb, NL3D::CVertexBuffer::TexCoord6, v, 1.f, value);
+				const uint32 endBones[4] = { (uint32)value[2] & 255, (uint32)value[2] >> 8, (uint32)value[3] & 255, (uint32)value[3] >> 8 };
+				float endWeights[4];
+				gpuValue(gpu, vb, NL3D::CVertexBuffer::TexCoord7, v, weightScale, endWeights);
 				for (uint k = 0; k < NL3D_MESH_SKINNING_MAX_MATRIX; ++k)
 				{
 					EXPECT_EQ(cpu.Skin[end].Weights[k], endWeights[k]) << where << ": the morph target, weight " << k;
@@ -400,8 +441,9 @@ void expectTheGpuBuffersOf(const std::string &name, const TGeom &geom, const SCp
 			}
 		}
 	}
-	std::cout << "  " << name << ": " << corners << " corners, " << blending << " of them on a geomorph; " << vb.getNumVertices() << " GPU vertices, "
-	          << morphStart << " of them wedges read directly, for " << cpu.Pos.size() << " vertices of the CPU buffer" << std::endl;
+	std::cout << "  " << name << ": " << corners << " corners, " << blending << " of them on a geomorph; " << vb.getNumVertices() << " GPU vertices of "
+	          << vb.getVertexSize() << " bytes, " << morphStart << " of them wedges read directly, for " << cpu.Pos.size() << " vertices of the CPU buffer"
+	          << std::endl;
 }
 
 /// A skeleton of the bones of the skins of gpuGeomorphLevels(), a root and its arm

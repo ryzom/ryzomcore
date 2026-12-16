@@ -327,6 +327,8 @@ public:
 	uint32			getGPUSkinMorphStart() const { return m_GPUSkinMorphStart; }
 	/// The first index and the number of indices of a render pass of a level in getGPUSkinIndexBuffer()
 	void			getGPUSkinRdrPass(uint lodId, uint renderPass, uint32 &firstIndex, uint32 &numIndexes) const;
+	/// The scales the values of the GPU skinning buffer are multiplied by: 1, they are floats
+	void			getGPUSkinScales(float &position, float &uv, float &morphNormal, float &morphWeight) const;
 	// @}
 	// clang-format on
 

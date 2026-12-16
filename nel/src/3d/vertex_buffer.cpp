@@ -493,10 +493,13 @@ void CVertexBuffer::addValueEx (TValue valueId, TType type)
 
 	uint numComp = NumComponentsType[type];
 	// unfortunately, some vertex program implementations don't allow any type for any value
+	// (a normal of four shorts, the fourth unused, keeps the values after it 4-byte aligned: for the vertex programs of
+	// the OpenGL 3 driver; the drivers that take three components alone check it)
+	// clang-format off
 	switch (valueId)
 	{
 		case Position:			nlassert(numComp >= 2); break;
-		case Normal:			nlassert(numComp == 3); break;
+		case Normal:			nlassert(numComp == 3 || type == Short4); break;
 		case PrimaryColor:		nlassert(numComp == 4); break;
 		case SecondaryColor:	nlassert(numComp == 4); break;
 		case Weight:			nlassert(numComp == 4); break;
@@ -504,6 +507,7 @@ void CVertexBuffer::addValueEx (TValue valueId, TType type)
 		case Fog:				nlassert(numComp == 4); break;
 		default: break;
 	}
+	// clang-format on
 }
 
 // --------------------------------------------------
