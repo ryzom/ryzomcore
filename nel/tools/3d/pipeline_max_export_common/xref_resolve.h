@@ -16,14 +16,16 @@
  * into the graphics folder the tool is given (DBPATH::resolve: the drive and the first folder
  * "graphics" or "database" dropped, the rest looked up without case; an alias of --path-alias
  * first), the file is loaded once per run (PMAXLOAD::loadMaxFileCached, the cache every reader
- * of other files shares), and the node is the one of that name (compared without case); where
- * several nodes have the name, the one whose handle the record holds, else the first of them in
- * the file's storage order, with a warning (the reference export shows that rule on the only such
- * records of the graphics folder: the eight XRef objects of four jungle villages that name
- * `ZO_bar_omni07` of zo_bt_bar.max, whose two lights of that name differ; the lights of the
- * reference's instance groups are the first one's at all eight places). A unique name whose node
- * has another handle than the record holds is an error: which of the two the modelling program
- * shows is not known. A source found nowhere is an error of the node, said with the stored path
+ * of other files shares), and the node is the one of that name (compared without case). A record
+ * with a handle resolves only to the node that has both its name and its handle: where no node of
+ * the name has the handle, the modelling program shows no object for it (the probe P_xref: a
+ * source node renamed, and then another node given its name, leave the XRef unresolved), and the
+ * tools refuse it as an error. A record without a handle takes the first node of the name in the
+ * file's storage order (P_xref; with a warning where several nodes have the name: the reference
+ * export shows that rule on the only such records of the graphics folder, the eight XRef objects
+ * of four jungle villages that name `ZO_bar_omni07` of zo_bt_bar.max, whose two lights of that
+ * name differ; the lights of the reference's instance groups are the first one's at all eight
+ * places). A source found nowhere is an error of the node, said with the stored path
  * and the rule by the tool that evaluates it (unresolvedXRefOf): the file holds nothing to fall
  * back on.
  *

@@ -181,8 +181,8 @@ bool findSource(CSceneClass *xrefObj, SSource &out, std::string &error)
 		{
 			error = names + ", found as '" + out.Path + "', which has " + NLMISC::toString((uint)named.size())
 			    + " nodes of that name (names compared without case), and the handle " + NLMISC::toString(out.Handle)
-			    + " the record holds is that of none of them: which one the modelling program shows is not known. Make the XRef again "
-			      "in the modelling program";
+			    + " the record holds is that of none of them: the modelling program shows an XRef object only where the name and the "
+			      "handle are those of one node, so it shows none here either. Make the XRef again in the modelling program";
 			return false;
 		}
 		if (!out.Node)
@@ -201,7 +201,8 @@ bool findSource(CSceneClass *xrefObj, SSource &out, std::string &error)
 		{
 			error = names + ", found as '" + out.Path + "', and holds the handle " + NLMISC::toString(out.Handle) + ", which is "
 			    + (byHandle ? "that of the node '" + nodeName(byHandle) + "'" : std::string("the handle of no node")) + " of that file: "
-			    + "which of the two the modelling program shows is not known. Make the XRef again in the modelling program";
+			    + "the modelling program shows an XRef object only where the name and the handle are those of one node, so it shows "
+			      "none here either. Make the XRef again in the modelling program";
 			out.Node = NULL;
 			return false;
 		}
