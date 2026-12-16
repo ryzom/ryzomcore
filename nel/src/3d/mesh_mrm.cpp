@@ -3051,6 +3051,8 @@ void CMeshMRMGeom::buildGPUSkinVB()
 	CVertexBufferRead vbaOri;
 	_VBufferOriginal.lock(vbaOri);
 	bool hasNormal = (_VBufferOriginal.getVertexFormat() & CVertexBuffer::NormalFlag) != 0;
+	// A skin keeps original normals when its final buffer has normals (_OriginalSkinNormals is empty without them)
+	const bool hasSkinNormal = (_VBufferFinal.getVertexFormat() & CVertexBuffer::NormalFlag) != 0;
 	// The texture coordinates of a skinned mesh are those of the final buffer, whose skinning writes the positions and
 	// the normals of its wedges only (the original buffer is the one of the blend shapes, empty without them)
 	const CVertexBuffer &uvSource = _Skinned ? _VBufferFinal : _VBufferOriginal;
@@ -3091,9 +3093,9 @@ void CMeshMRMGeom::buildGPUSkinVB()
 			if (_Skinned)
 			{
 				pos = _OriginalSkinVertices[src];
-				norm = _OriginalSkinNormals[src];
+				norm = hasSkinNormal ? _OriginalSkinNormals[src] : CVector::K;
 				endPos = _OriginalSkinVertices[endV];
-				endNorm = _OriginalSkinNormals[endV];
+				endNorm = hasSkinNormal ? _OriginalSkinNormals[endV] : CVector::K;
 			}
 			else
 			{
