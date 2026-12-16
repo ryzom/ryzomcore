@@ -103,6 +103,8 @@ struct CMRMQuadric
 {
 	/// a00 a01 a02 a03 a11 a12 a13 a22 a23 a33
 	double A[10];
+	/// The area of the faces whose planes the quadric sums
+	double Area;
 
 	CMRMQuadric();
 	/// Add the plane a x + b y + c z + d = 0 (a, b, c of norm 1) with the weight w

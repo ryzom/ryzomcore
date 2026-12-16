@@ -287,7 +287,11 @@ void CMRMBuilder::initQuadrics()
 		normals[f * 3 + 2] = n[2];
 		const double d = -(n[0] * p0.x + n[1] * p0.y + n[2] * p0.z);
 		for (uint c = 0; c < 3; ++c)
-			TmpVertices[face.Corner[c].Vertex].Quadric.addPlane(n[0], n[1], n[2], d, 0.5 * len);
+		{
+			CMRMQuadric &quadric = TmpVertices[face.Corner[c].Vertex].Quadric;
+			quadric.addPlane(n[0], n[1], n[2], d, 0.5 * len);
+			quadric.Area += 0.5 * len;
+		}
 	}
 
 	// The features: for each edge of a face that is an open border, a border of materials, a seam or a crease, the plane
@@ -409,11 +413,13 @@ float CMRMBuilder::edgeInterValue(const CMRMEdge &edge)
 }
 
 // ***************************************************************************
-double CMRMBuilder::edgeError(const CMRMEdge &edge, float interValue) const
+double CMRMBuilder::edgeError(const CMRMEdge &edge, float interValue, double *area) const
 {
 	const CMRMVertex &vertex1 = TmpVertices[edge.v0], &vertex2 = TmpVertices[edge.v1];
 	CMRMQuadric quadric = vertex1.Quadric;
 	quadric.add(vertex2.Quadric);
+	if (area)
+		*area = quadric.Area;
 	const CVector p = interpolate(vertex1.Current, vertex2.Current, interValue);
 	const double error = quadric.error(p.x, p.y, p.z);
 	const double d[3] = { (double)vertex2.Current.x - vertex1.Current.x, (double)vertex2.Current.y - vertex1.Current.y,
@@ -1182,6 +1188,39 @@ void	CMRMBuilder::init(const CMRMMesh &baseMesh)
 	}
 }
 // ***************************************************************************
+// The sum of the differences of the weights of each matrix of two skin weights (0 to 2)
+static float skinWeightDistance(const CMesh::CSkinWeight &sw1, const CMesh::CSkinWeight &sw2)
+{
+	float distance = 0.f;
+	for (uint i = 0; i < NL3D_MESH_SKINNING_MAX_MATRIX; ++i)
+	{
+		if (sw1.Weights[i] <= 0.f)
+			continue;
+		float other = 0.f;
+		for (uint j = 0; j < NL3D_MESH_SKINNING_MAX_MATRIX; ++j)
+		{
+			if (sw2.Weights[j] > 0.f && sw2.MatrixId[j] == sw1.MatrixId[i])
+				other = sw2.Weights[j];
+		}
+		distance += fabs(sw1.Weights[i] - other);
+	}
+	for (uint j = 0; j < NL3D_MESH_SKINNING_MAX_MATRIX; ++j)
+	{
+		if (sw2.Weights[j] <= 0.f)
+			continue;
+		bool found = false;
+		for (uint i = 0; i < NL3D_MESH_SKINNING_MAX_MATRIX; ++i)
+		{
+			if (sw1.Weights[i] > 0.f && sw1.MatrixId[i] == sw2.MatrixId[j])
+				found = true;
+		}
+		if (!found)
+			distance += sw2.Weights[j];
+	}
+	return distance;
+}
+
+// ***************************************************************************
 void	CMRMBuilder::collapseEdges(sint nWantedFaces)
 {
 	ItEdgeMap		EdgeIt;
@@ -1231,11 +1270,21 @@ void	CMRMBuilder::collapseEdges(sint nWantedFaces)
 		//===========================
 		const TEdgeCost key = EdgeIt->first;
 		const float interValue = edgeInterValue(edge);
+		CLevelStats *stats = _CurrentLodComputed >= 1 && _CurrentLodComputed <= _LevelStats.size() ? &_LevelStats[_CurrentLodComputed - 1] : NULL;
 		if (key.first == 0 && key.second >= 0.f)
 		{
 			const uint guards = edgeGuards(edge, interValue);
 			if (guards)
 			{
+				if (stats)
+				{
+					if (guards & GuardFlip)
+						++stats->Flips;
+					if (guards & GuardUvFold)
+						++stats->UvFolds;
+					if (guards & GuardLink)
+						++stats->Links;
+				}
 				pushEdgeUp(edge);
 				nlassert(EdgeCollapses.begin()->first.first != 0 || EdgeCollapses.begin()->first.second != key.second
 				    || !(EdgeCollapses.begin()->second == edge));
@@ -1244,6 +1293,28 @@ void	CMRMBuilder::collapseEdges(sint nWantedFaces)
 		}
 
 		// OK, collapse it!!
+		if (stats)
+		{
+			double area;
+			const double error = edgeError(edge, interValue, &area);
+			++stats->Collapses;
+			if (key.first == 1)
+				++stats->Forced;
+			if (key.first == 0 && key.second < 0.f)
+				++stats->Sewing;
+			else
+			{
+				if (error >= stats->MaxError)
+				{
+					stats->MaxError = error;
+					stats->MaxErrorArea = area;
+				}
+				stats->LastError = error;
+				stats->LastErrorArea = area;
+			}
+			if (_Skinned && skinWeightDistance(TmpVertices[edge.v0].CurrentSW, TmpVertices[edge.v1].CurrentSW) >= 1.f)
+				++stats->SkinCrossings;
+		}
 		sint	vertexCollapsed= edge.v0;
 		nCurrentFaces -= collapseEdge(edge, interValue);
 
@@ -1260,6 +1331,9 @@ void	CMRMBuilder::collapseEdges(sint nWantedFaces)
 		}
 
 	}
+
+	if (_CurrentLodComputed >= 1 && _CurrentLodComputed <= _LevelStats.size())
+		_LevelStats[_CurrentLodComputed - 1].Faces = (uint32)nCurrentFaces;
 }
 // ***************************************************************************
 void	CMRMBuilder::saveCoarserMesh(CMRMMesh &coarserMesh)
@@ -1556,6 +1630,9 @@ void	CMRMBuilder::buildAllLods(const CMRMMesh &baseMesh, std::vector<CMRMMeshGeo
 	// must have at least 2 LOD to be really intersting. But the rest of the process work too with only one Lod!!
 	nlassert(nWantedLods>=1);
 	lodMeshs.resize(nWantedLods);
+	_LevelStats.clear();
+	_LevelStats.resize(nWantedLods);
+	_LevelStats[nWantedLods - 1].Faces = (uint32)nFaces;
 
 	// If only one lod asked, must init some Tmp Global values (like NumAttributes)
 	if(nWantedLods==1)

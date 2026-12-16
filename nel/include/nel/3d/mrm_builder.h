@@ -69,9 +69,42 @@ public:
 						const CMRMParameters &params, CMeshMRMSkinnedGeom::CMeshBuildMRM &mrmMesh,
 						uint numMaxMaterial);
 
+	/// What the last compileMRM did to make each level, for measurements (nothing of it is in the mesh)
+	struct CLevelStats
+	{
+		/// The faces of the level
+		uint32 Faces;
+		/// The collapses that made it from the next finer level, those of them a mesh interface ordered, and those done
+		/// although a guard had pushed them up (no other collapse was left)
+		uint32 Collapses, Sewing, Forced;
+		/// The collapses each guard pushed up (a collapse may count under several, and again after a change around it)
+		uint32 Flips, UvFolds, Links;
+		/// The collapses of two vertices whose skin weights differ by 1 or more (the sum of the differences per matrix)
+		uint32 SkinCrossings;
+		/// The largest quadric error of a collapse of the level, and the area of the faces of its quadric; the same for the
+		/// last collapse of the level
+		double MaxError, MaxErrorArea, LastError, LastErrorArea;
 
+		CLevelStats()
+		    : Faces(0)
+		    , Collapses(0)
+		    , Sewing(0)
+		    , Forced(0)
+		    , Flips(0)
+		    , UvFolds(0)
+		    , Links(0)
+		    , SkinCrossings(0)
+		    , MaxError(0.0)
+		    , MaxErrorArea(0.0)
+		    , LastError(0.0)
+		    , LastErrorArea(0.0)
+		{
+		}
+	};
+	/// One per level, 0 the coarsest
+	const std::vector<CLevelStats> &getLevelStats() const { return _LevelStats; }
 
-// ****************************
+	// ****************************
 private:
 // Mesh Level Part.
 
@@ -102,6 +135,8 @@ private:
 	};
 	TAttributeKind _AttributeKinds[NL3D_MRM_MAX_ATTRIB];
 
+	std::vector<CLevelStats> _LevelStats;
+
 	// @}
 
 
@@ -117,8 +152,9 @@ private:
 	void initQuadrics();
 	/// Where the collapse of the edge puts the vertex it keeps (InterValue: 0 at edge.v0, 1 at edge.v1)
 	float edgeInterValue(const CMRMEdge &edge);
-	/// The quadric error of the vertex the collapse of the edge makes at that place, and a small part of its length
-	double edgeError(const CMRMEdge &edge, float interValue) const;
+	/// The quadric error of the vertex the collapse of the edge makes at that place, and a small part of its length; the
+	/// area of the faces of the quadric in area if not NULL
+	double edgeError(const CMRMEdge &edge, float interValue, double *area = NULL) const;
 	/// What a collapse of the edge to that place would break: GuardFlip, a face it keeps turned over; GuardUvFold, a face
 	/// it keeps turned over in a UV set; GuardLink, the link condition
 	enum
