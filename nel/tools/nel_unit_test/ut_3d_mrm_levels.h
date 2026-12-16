@@ -78,9 +78,12 @@ struct CMRMTestLevels
 	std::vector<CMRMTestWedge> Wedges;
 	/// From the coarsest to the finest
 	std::vector<CMRMTestLevel> Levels;
+	/// The buffer has normals (the Normal of the wedges), else positions and texture coordinates alone
+	bool Normals;
 
 	CMRMTestLevels()
 	    : GeomSpace(0)
+	    , Normals(true)
 	{
 	}
 
@@ -112,10 +115,10 @@ struct CMRMTestLevels
 		return slot;
 	}
 
-	/// The buffer: position, normal, texture coordinates
+	/// The buffer: position, normal (with Normals), texture coordinates
 	void buildVertexBuffer(NL3D::CVertexBuffer &vb) const
 	{
-		vb.setVertexFormat(NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::NormalFlag | NL3D::CVertexBuffer::TexCoord0Flag);
+		vb.setVertexFormat(NL3D::CVertexBuffer::PositionFlag | (Normals ? NL3D::CVertexBuffer::NormalFlag : 0) | NL3D::CVertexBuffer::TexCoord0Flag);
 		vb.setNumVertices(numVertices());
 		NL3D::CVertexBufferReadWrite vba;
 		vb.lock(vba);
@@ -123,7 +126,8 @@ struct CMRMTestLevels
 		{
 			const CMRMTestWedge w = vertex(v);
 			vba.setVertexCoord(v, w.Pos);
-			vba.setNormalCoord(v, w.Normal);
+			if (Normals)
+				vba.setNormalCoord(v, w.Normal);
 			vba.setTexCoord(v, 0, w.UV);
 		}
 	}

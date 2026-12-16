@@ -283,14 +283,17 @@ std::vector<uint32> indicesOf(const NL3D::CIndexBuffer &ib)
 	return indices;
 }
 
+/// The values of the wedges; a buffer without normals gives each the normal (0, 0, 1), which the GPU skinning buffers
+/// give such vertices (as they do for an MRM that is not a skin)
 void readWedges(const NL3D::CVertexBuffer &vb, SCpuLevels &cpu)
 {
 	NL3D::CVertexBufferRead read;
 	vb.lock(read);
+	const bool normals = (vb.getVertexFormat() & NL3D::CVertexBuffer::NormalFlag) != 0;
 	for (uint v = 0; v < vb.getNumVertices(); ++v)
 	{
 		cpu.Pos.push_back(*read.getVertexCoordPointer(v));
-		cpu.Normal.push_back(*read.getNormalCoordPointer(v));
+		cpu.Normal.push_back(normals ? *read.getNormalCoordPointer(v) : NLMISC::CVector::K);
 		cpu.UV.push_back(*read.getTexCoordPointer(v, 0));
 	}
 }
@@ -533,4 +536,20 @@ TEST(CUT3DMeshMRM, theGpuSkinningBuffersHoldWhatTheCpuPathDraws)
 		expectTheGpuBuffersOfABoundSkin<NL3D::CMeshMRMSkinned, NL3D::CMeshMRMSkinnedGeom>(name + ", the class of skinned MRMs", levels);
 		expectTheGpuBuffersOfABoundSkin<NL3D::CMeshMRM, NL3D::CMeshMRMGeom>(name + ", the general class", levels);
 	}
+}
+
+// A skin of the general class whose buffer has no normals keeps no original normals: its GPU skinning buffers give its
+// vertices and their morph targets the normal (0, 0, 1), as those of an MRM that is not a skin, and the rest of what the
+// CPU path draws
+TEST(CUT3DMeshMRM, theGpuSkinningBuffersOfASkinWithoutNormalsHoldWhatTheCpuPathDraws)
+{
+	NL3D::CScene::registerBasics();
+	NLUT3D::CMRMTestLevels levels = NLUT3D::gpuGeomorphLevels(true);
+	levels.Normals = false;
+	{
+		NL3D::CMeshMRMGeom geom;
+		levels.read(geom);
+		ASSERT_EQ(0u, geom.getVertexBuffer().getVertexFormat() & NL3D::CVertexBuffer::NormalFlag) << "the precondition: a buffer without normals";
+	}
+	expectTheGpuBuffersOfABoundSkin<NL3D::CMeshMRM, NL3D::CMeshMRMGeom>("without normals, the general class", levels);
 }
