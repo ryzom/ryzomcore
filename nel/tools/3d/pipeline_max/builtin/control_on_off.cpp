@@ -216,11 +216,13 @@ bool COnOffController::stateAtFileTime(bool &state) const
 	if (!m_Valid) return false;
 	sint32 ticks = 0;
 	std::string why;
-	const bool known = fileTime(ticks, why);
+	const bool known = readTime(ticks, why);
 	if (m_Times.empty() || (known && ticks == 0)) return stateAt(0, state);
 	if (known)
 		why = NLMISC::toString("it toggles at %u keys, and the tools read the state of an On/Off controller with keys at frame 0 only", (uint)m_Times.size());
-	throw EValueAtTime(ucstring(classDesc()->displayName()).toUtf8(), classDesc()->classId(), ticks, known ? timeText(ticks) : std::string("the time of its file"), why);
+	uint32 frame = 0;
+	throw EValueAtTime(ucstring(classDesc()->displayName()).toUtf8(), classDesc()->classId(), ticks, known ? timeText(ticks) : std::string("the time of its file"), why,
+	    known && givenFrame(frame));
 }
 
 bool COnOffController::keysWritableAtFileTime(bool keysAfter, std::string &why) const
@@ -233,6 +235,9 @@ bool COnOffController::keysWritableAtFileTime(bool keysAfter, std::string &why) 
 	why = "the file was saved at " + (known ? timeText(ticks) : std::string("a time it does not store"))
 	    + ", and the state of an On/Off controller with keys is read at frame 0 only: its keys and its state are edited in a file saved with the "
 	      "time slider at frame 0";
+	uint32 frame = 0;
+	if (givenFrame(frame))
+		why += " (the file is read here at frame " + NLMISC::toString(frame) + ", but the tools read it again at the frame it was saved at, where they refuse that state)";
 	return false;
 }
 

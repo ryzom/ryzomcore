@@ -4426,4 +4426,96 @@ TEST_F(CUTMaxShapeCorpus, AnXRefOfAnXRefIsFollowedIntoTheFileOfTheSecond)
 	freeScene(lm);
 }
 
+// An object shown from another file, the other file saved at another time: without a frame given it is refused (the
+// program shows it at the time of the file showing it, the tools would read the other at its own); with a frame given
+// both files are read at that frame, and at frame 0 the shapes are those of the files as saved at frame 0. The files
+// the XRef file references are copied with the time they store set to frame 10
+TEST_F(CUTMaxShapeCorpus, AFrameGivenReadsTheFilesOfXRefObjectsAtThatFrame)
+{
+	CScratchDir scratch("max_shape_build_xref_frame");
+	std::string root = scratch.mkdir("graphics");
+	std::string target = root + CORPUS_XREF;
+	NLMISC::CFile::createDirectoryTree(NLMISC::CFile::getPath(target));
+	ASSERT_TRUE(NLMISC::CFile::copyFile(target, m_Graphics + CORPUS_XREF));
+	PMAXLOAD::clearCache();
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(target, lm));
+	MAXSHAPE::SSceneShapes reference;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), reference);
+	std::vector<std::string> referenced;
+	PMAXLOAD::cachedFiles(referenced);
+	ASSERT_FALSE(referenced.empty()) << "the build loads no referenced file";
+	for (size_t i = 0; i < referenced.size(); ++i)
+	{
+		ASSERT_EQ(0u, NLMISC::toLowerAscii(referenced[i]).find(NLMISC::toLowerAscii(m_Graphics))) << referenced[i];
+		std::string copy = root + referenced[i].substr(m_Graphics.size());
+		NLMISC::CFile::createDirectoryTree(NLMISC::CFile::getPath(copy));
+		// the time leaf of the Config stream (0x0070, 10 bytes), tick 0 as saved, set to frame 10 (1600 ticks)
+		PIPELINE::MAX::CMaxDocument doc;
+		std::string err;
+		ASSERT_TRUE(doc.load(referenced[i], err, false)) << err;
+		ASSERT_TRUE(doc.stream("Config")) << referenced[i];
+		std::vector<uint8> config = *doc.stream("Config");
+		static const uint8 leaf[] = { 0x70, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+		size_t found = std::string::npos, count = 0;
+		for (size_t b = 0; b + sizeof(leaf) <= config.size(); ++b)
+			if (memcmp(&config[b], leaf, sizeof(leaf)) == 0)
+			{
+				found = b;
+				++count;
+			}
+		ASSERT_EQ(1u, count) << referenced[i];
+		config[found + 6] = 0x40;
+		config[found + 7] = 0x06;
+		PIPELINE::MAX::CMaxDocument::SSaveOptions options;
+		options.ReplaceStreams.push_back(PIPELINE::MAX::CMaxDocument::TStream("Config", config));
+		ASSERT_TRUE(doc.saveCopy(copy, err, options)) << err;
+	}
+	MAXSHAPE::setDatabaseRoot(root);
+	PMAXLOAD::clearCache();
+	// without a frame given: the objects of the files saved at frame 10 are refused
+	MAXSHAPE::SSceneShapes refused;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), refused);
+	uint xrefSkips = 0;
+	for (size_t i = 0; i < refused.Skipped.size(); ++i)
+		if (refused.Skipped[i].Reason == "xref-source")
+		{
+			++xrefSkips;
+			std::string error;
+			ASSERT_TRUE(XREFRESOLVE::unresolvedXRefOf(*refused.Skipped[i].Node, error));
+			EXPECT_NE(std::string::npos, error.find("which was saved at frame 10, while this file was saved at frame 0")) << error;
+		}
+	uint referenceSkips = 0;
+	for (size_t i = 0; i < reference.Skipped.size(); ++i)
+		referenceSkips += reference.Skipped[i].Reason == "xref-source" ? 1 : 0;
+	EXPECT_GT(xrefSkips, referenceSkips);
+	// at frame 0 given: both files read there, the shapes of the reference byte for byte
+	std::string why;
+	ASSERT_TRUE(lm.Scene->setGivenFrame(0, why)) << why;
+	MAXSHAPE::SSceneShapes atFrame0;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), atFrame0);
+	uint frame0Skips = 0;
+	for (size_t i = 0; i < atFrame0.Skipped.size(); ++i)
+		frame0Skips += atFrame0.Skipped[i].Reason == "xref-source" ? 1 : 0;
+	EXPECT_EQ(referenceSkips, frame0Skips);
+	ASSERT_EQ(reference.Shapes.size(), atFrame0.Shapes.size());
+	for (size_t i = 0; i < atFrame0.Shapes.size(); ++i)
+	{
+		std::vector<uint8> a, b;
+		std::string err;
+		ASSERT_TRUE(NLGLTF::shapeToExportFileBytes(reference.Shapes[i].Shape, a, &err));
+		ASSERT_TRUE(NLGLTF::shapeToExportFileBytes(atFrame0.Shapes[i].Shape, b, &err));
+		EXPECT_TRUE(a == b) << atFrame0.Shapes[i].NodeName;
+	}
+	std::vector<std::string> cached;
+	PMAXLOAD::cachedFiles(cached);
+	ASSERT_FALSE(cached.empty());
+	uint32 frame = 99;
+	EXPECT_TRUE(PMAXLOAD::loadMaxFileCached(cached[0])->Scene->givenFrame(frame));
+	EXPECT_EQ(0u, frame);
+	PMAXLOAD::clearCache();
+	freeScene(lm);
+}
+
 /* end of file */

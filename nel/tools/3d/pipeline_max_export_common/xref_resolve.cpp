@@ -147,8 +147,21 @@ bool findSource(CSceneClass *xrefObj, SSource &out, std::string &error)
 		return false;
 	}
 	// The modelling program shows the object as it is at the time of this file; the tools read the other file at the time
-	// it was saved at (CScene::fileTime): the same time only where both files were saved at it
+	// it was saved at (CScene::fileTime): the same time only where both files were saved at it. A scene given a frame to be
+	// read at gives the other file the same frame (in the frames of that file), so that both are read at it
+	uint32 givenFrame = 0;
+	if (xrefObj->givenFrame(givenFrame))
 	{
+		std::string why;
+		if (!lm->Scene->setGivenFrame(givenFrame, why))
+		{
+			error = names + ", found as '" + out.Path + "', which is not read at the given frame: " + why;
+			return false;
+		}
+	}
+	else
+	{
+		lm->Scene->clearGivenFrame();
 		sint32 here = 0, there = 0;
 		std::string whyHere, whyThere;
 		// (a file that does not store its time reads what does not depend on it, and refuses the rest: EValueAtTime)

@@ -72,12 +72,14 @@ nlctassert(sizeof(CStorageTCBScaleKey) == 112);
 // Must be known so the claim loop reaches the 0x2526 key table.
 #define PMB_CTRL_POINT3_MARKER_CHUNK_ID 0x8499
 
-EValueAtTime::EValueAtTime(const std::string &controller, const NLMISC::CClassId &classId, sint32 ticks, const std::string &timeText, const std::string &why)
+EValueAtTime::EValueAtTime(const std::string &controller, const NLMISC::CClassId &classId, sint32 ticks, const std::string &timeText, const std::string &why,
+    bool given)
     : Controller(controller)
     , ClassId(classId)
     , Ticks(ticks)
     , TimeText(timeText)
     , Why(why)
+    , Given(given)
 {
 	_Reason = text();
 }
@@ -92,9 +94,12 @@ std::string EValueAtTime::text() const
 	else if (!Material.empty())
 		owner = "the material '" + Material + "': ";
 	const std::string what = owner
-	    + NLMISC::toString("its %s controller (0x%08x, 0x%08x) has no value at %s that the tools read: %s. Save the file with the time "
-	                       "slider at frame 0, where the tools read every controller",
-	        Controller.c_str(), ClassId.a(), ClassId.b(), TimeText.c_str(), Why.c_str());
+	    + (Given ? NLMISC::toString("its %s controller (0x%08x, 0x%08x) has no value at %s, the given frame, that the tools read: %s. Read the "
+	                                "file at frame 0, or at the frame it was saved at, where the tools read every controller",
+	                   Controller.c_str(), ClassId.a(), ClassId.b(), TimeText.c_str(), Why.c_str())
+	             : NLMISC::toString("its %s controller (0x%08x, 0x%08x) has no value at %s that the tools read: %s. Save the file with the time "
+	                                "slider at frame 0, where the tools read every controller",
+	                   Controller.c_str(), ClassId.a(), ClassId.b(), TimeText.c_str(), Why.c_str()));
 	return Node.empty() ? what : "node '" + Node + "': " + what;
 }
 
@@ -298,6 +303,10 @@ bool CControlKeyFramerBase::keysWritableAtFileTime(std::string &why) const
 	why = "the file was saved at " + (known ? timeText(ticks) : std::string("a time it does not store"))
 	    + ", and stores the value of the controller there, which an edit of its keys would leave as it was: its keys are edited in a file saved "
 	      "with the time slider at frame 0";
+	uint32 frame = 0;
+	if (givenFrame(frame))
+		why += " (the file is read here at frame " + NLMISC::toString(frame)
+		    + ", but the tools read it again at the frame it was saved at, where they take that stored value)";
 	return false;
 }
 
@@ -350,10 +359,12 @@ bool CControlKeyFramerBase::storedInterval(sint32 &start, sint32 &end) const
 CControlKeyFramerBase::TValueSource CControlKeyFramerBase::valueSourceAt(sint32 ticks, uint &key) const
 {
 	key = 0;
-	// A file saved at tick 0, at tick 0: as the tools have always read it
-	sint32 fileTicks = 0;
+	// A scene read at tick 0, at tick 0: as the tools have always read it (CScene::readTime: a file saved at tick 0, or
+	// a file read at frame 0 it was given)
+	sint32 readTicks = 0;
 	std::string why;
-	if (ticks == 0 && fileTime(fileTicks, why) && fileTicks == 0) return ValueBracketAt0;
+	const bool readKnown = readTime(readTicks, why);
+	if (ticks == 0 && readKnown && readTicks == 0) return ValueBracketAt0;
 	// One value at every time
 	if (keyless()) return ValueStored;
 	// The program's own evaluation, where it holds
@@ -394,13 +405,15 @@ CControlKeyFramerBase::TValueSource CControlKeyFramerBase::valueSourceAt(sint32 
 		why += "and the value the file stores of it holds from " + timeText(start) + " to " + timeText(end);
 	else
 		why += "and the file stores no value of it that holds at any time";
-	throw EValueAtTime(ucstring(classDesc()->displayName()).toUtf8(), classDesc()->classId(), ticks, timeText(ticks), why);
+	uint32 frame = 0;
+	throw EValueAtTime(ucstring(classDesc()->displayName()).toUtf8(), classDesc()->classId(), ticks, timeText(ticks), why,
+	    givenFrame(frame) && readKnown && readTicks == ticks);
 }
 
 bool CControlKeyFramerBase::timeOfFile(sint32 &ticks) const
 {
 	std::string why;
-	if (fileTime(ticks, why)) return true;
+	if (readTime(ticks, why)) return true;
 	if (keyless()) return false;
 	throw EValueAtTime(ucstring(classDesc()->displayName()).toUtf8(), classDesc()->classId(), 0, "the time of its file", why);
 }

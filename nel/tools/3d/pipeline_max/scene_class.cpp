@@ -87,6 +87,27 @@ bool CSceneClass::fileTime(sint32 &ticks, std::string &why) const
 	return m_Scene->fileTime(ticks, why);
 }
 
+bool CSceneClass::readTime(sint32 &ticks, std::string &why) const
+{
+	if (!m_Scene)
+	{
+		ticks = 0;
+		return true;
+	}
+	return m_Scene->readTime(ticks, why);
+}
+
+std::string CSceneClass::readTimeWords() const
+{
+	return m_Scene ? m_Scene->readTimeWords() : std::string("the time of the file");
+}
+
+bool CSceneClass::givenFrame(uint32 &frame) const
+{
+	frame = 0;
+	return m_Scene && m_Scene->givenFrame(frame);
+}
+
 std::string CSceneClass::timeText(sint32 ticks) const
 {
 	if (m_Scene) return m_Scene->timeText(ticks);

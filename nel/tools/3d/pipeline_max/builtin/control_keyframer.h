@@ -56,7 +56,8 @@ namespace BUILTIN {
  */
 struct EValueAtTime : public NLMISC::Exception
 {
-	EValueAtTime(const std::string &controller, const NLMISC::CClassId &classId, sint32 ticks, const std::string &timeText, const std::string &why);
+	EValueAtTime(const std::string &controller, const NLMISC::CClassId &classId, sint32 ticks, const std::string &timeText, const std::string &why,
+	    bool given = false);
 	virtual ~EValueAtTime() NL_OVERRIDE { }
 
 	/// The display name of the class of the controller, and its class id
@@ -67,6 +68,8 @@ struct EValueAtTime : public NLMISC::Exception
 	std::string TimeText;
 	/// Why its value there is not read
 	std::string Why;
+	/// The time is a frame the scene was given to be read at (CScene::setGivenFrame), not the time of its file
+	bool Given;
 	/// The node whose value it is, when a reader knows it
 	std::string Node;
 	/// The material whose value it is, and the parameter of it ("U offset of texture slot 2"), when readers know them: the
@@ -74,9 +77,9 @@ struct EValueAtTime : public NLMISC::Exception
 	std::string Material;
 	std::string Parameter;
 
-	/// "its Bezier Float controller (0x00002007, 0x00000000) has no value at frame 50 that the tools read: why", with
-	/// "the parameter 'P' of the material 'M': " in front when they are known, and "node 'NAME': " in front of all when the
-	/// node is known (what() gives the same)
+	/// "its Bezier Float controller (0x00002007, 0x00000000) has no value at frame 50 that the tools read: why", and the
+	/// remedy, with "the parameter 'P' of the material 'M': " in front when they are known, and "node 'NAME': " in front of
+	/// all when the node is known (what() gives the same); at a given frame "at frame 25, the given frame,"
 	std::string text() const;
 	/// Names the node, for a reader that knows it and passes the exception on (a node already named stays)
 	void setNode(const std::string &node);
@@ -272,7 +275,9 @@ public:
 	bool keyTableWritable(std::string &why) const;
 	/// Whether the keys can be edited: in a file saved at tick 0. A file saved at another time stores the value of the
 	/// controller at that time, which the readers take there (floatValueAt and the others) and which an edit of the keys
-	/// would leave as it was. why says so otherwise
+	/// would leave as it was. This holds of the time the file stores, also when the scene is read at another frame
+	/// (CScene::setGivenFrame): the tools read the file again at the frame it was saved at, where they take that stored
+	/// value (whether the modelling program keeps it when it opens the file there is not known). why says so otherwise
 	bool keysWritableAtFileTime(std::string &why) const;
 	/// No range chunk, or one of 8 bytes (the start and end a key edit writes); why otherwise
 	bool rangeWritable(std::string &why) const;

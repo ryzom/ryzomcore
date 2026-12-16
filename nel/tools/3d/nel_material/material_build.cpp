@@ -467,7 +467,7 @@ void placementFactsOfSlot(const CTextureSlot &slot, const std::string &label, bo
 		bool atTime = false;
 		for (uint c = 0; c < NumTexMatCoords; ++c)
 			atTime = atTime || slot.Tracks[c].AtTime;
-		text += std::string(atTime ? "the value at the time of the file" : "the value at frame 0") + " is baked into the texture coordinates of the mesh, the animation is not exported";
+		text += std::string(atTime ? "the value at the time the file is read at" : "the value at frame 0") + " is baked into the texture coordinates of the mesh, the animation is not exported";
 		warn(report, text);
 	}
 	if (!facts.AnimatedNotRead.empty())

@@ -208,7 +208,9 @@ void clearInterfaceCache()
 	s_interfaceCache.clear();
 }
 
-static const std::vector<SMeshInterface> *loadInterfaces(const std::string &authoredPath)
+// The interface file is read at the time it was saved at, or at the frame the scene of the node using it was given
+// (CScene::setGivenFrame), as an object shown from another file; the cache holds each file at each of these
+static const std::vector<SMeshInterface> *loadInterfaces(const std::string &authoredPath, const INode &user)
 {
 	// Strip at NUL (some appdata strings carry uninitialized tail bytes past the terminator),
 	// append .max when the extension is missing, resolve through the database root.
@@ -222,15 +224,29 @@ static const std::vector<SMeshInterface> *loadInterfaces(const std::string &auth
 		        path.c_str());
 		return nullptr;
 	}
-	TInterfaceCache::iterator it = s_interfaceCache.find(resolved);
+	uint32 frame = 0;
+	const CSceneClass *userClass = dynamic_cast<const CSceneClass *>(&user);
+	const bool given = userClass && userClass->givenFrame(frame);
+	const std::string key = given ? resolved + NLMISC::toString("\t%u", frame) : resolved;
+	TInterfaceCache::iterator it = s_interfaceCache.find(key);
 	if (it != s_interfaceCache.end())
 		return it->second.empty() ? nullptr : &it->second;
-	std::vector<SMeshInterface> &out = s_interfaceCache[resolved];
+	std::vector<SMeshInterface> &out = s_interfaceCache[key];
 
 	SLoadedMax *lm = loadMaxFileCached(resolved);
 	if (!lm || !lm->Scene)
 	{
 		fprintf(stderr, "WARNING: cannot load interface file '%s'\n", resolved.c_str());
+		return nullptr;
+	}
+	std::string why;
+	if (!given)
+	{
+		lm->Scene->clearGivenFrame();
+	}
+	else if (!lm->Scene->setGivenFrame(frame, why))
+	{
+		fprintf(stderr, "WARNING: interface file '%s' is not read at the given frame: %s\n", resolved.c_str(), why.c_str());
 		return nullptr;
 	}
 	CSceneClassContainer *ssc = lm->Scene->container();
@@ -544,7 +560,7 @@ void applyInterfaceToMeshBuild(INode &node, NL3D::CMesh::CMeshBuild &buildMesh,
 		return;
 	}
 
-	const std::vector<SMeshInterface> *interfaces = loadInterfaces(interfaceFile);
+	const std::vector<SMeshInterface> *interfaces = loadInterfaces(interfaceFile, node);
 	if (!interfaces) return;
 
 	buildMesh.InterfaceVertexFlag.resize((uint)buildMesh.Vertices.size());

@@ -96,13 +96,14 @@ static void warnController(CSceneClass *ctrl, const char *what)
 }
 
 // The value of a key controller in the mode: at the time of the file, at tick 0, or the skeleton's stored value (in a
-// file saved at tick 0 the stored value, elsewhere the value at the time of the file)
+// scene read at tick 0 the stored value, whatever the interval it holds over, as the skeleton export read it before it
+// took the time of the file; elsewhere the value at the time the scene is read at, CScene::readTime)
 static bool storedMode(const CControlKeyFramerBase *kf, TKeyValue mode)
 {
 	if (mode != KeyValueStored) return false;
 	sint32 ticks = 0;
 	std::string why;
-	return kf->fileTime(ticks, why) && ticks == 0;
+	return kf->readTime(ticks, why) && ticks == 0;
 }
 
 static bool keyFloat(const CControlKeyFramerBase *kf, TKeyValue mode, float &v)

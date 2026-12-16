@@ -2392,4 +2392,125 @@ TEST(PipelineMaxWrite, ValuesOfKeyControllersAtATime)
 		EXPECT_EQ("3f666666 3f4ccccd 3f333333 0 0 0 3f800000", bitsOf(s, 7));
 	}
 }
+// The scene of the probe's file saved at frame 50 read at a frame it is given (CScene::setGivenFrame): at frame 0 as the tools
+// read every file before they took its time, the key table bracketed at tick 0 (the values printed at frame 0 for the keys
+// there), whatever the interval of the stored values; at frame 25, where the file holds no value of a controller with keys,
+// refused with the given frame named; the keys are not edited at either frame, as the file is read again at frame 50
+TEST(PipelineMaxWrite, ValuesAtAFrameTheSceneIsGiven)
+{
+	CMaxDocument doc(fullSceneClassRegistry());
+	std::string err;
+	ASSERT_TRUE(doc.load(PIPELINE_MAX_TEST_KEYED_50, err, false)) << err;
+	CScene *scene = doc.scene();
+	float p[3], q[4], s[7];
+	SKeyedNode k2, k5;
+	ASSERT_TRUE(keyedNode(doc, "K2_twokeys", k2));
+	ASSERT_TRUE(keyedNode(doc, "K5_nokeys", k5));
+	uint32 frame = 99;
+	EXPECT_FALSE(scene->givenFrame(frame));
+	EXPECT_EQ("the time of the file", scene->readTimeWords());
+
+	std::string why;
+	ASSERT_TRUE(scene->setGivenFrame(0, why)) << why;
+	EXPECT_TRUE(scene->givenFrame(frame));
+	EXPECT_EQ(0u, frame);
+	sint32 ticks = -1;
+	ASSERT_TRUE(scene->readTime(ticks, why));
+	EXPECT_EQ(0, ticks);
+	ASSERT_TRUE(scene->fileTime(ticks, why));
+	EXPECT_EQ(8000, ticks);
+	EXPECT_EQ("the given frame", scene->readTimeWords());
+	ASSERT_TRUE(k2.Pos->posValue(p));
+	EXPECT_EQ("3f800000 0 0", bitsOf(p, 3));
+	ASSERT_TRUE(k2.Rot->rotValue(q));
+	EXPECT_EQ("0 0 bdb27eb5 3f7f069e", bitsOf(q, 4));
+	ASSERT_TRUE(k2.Scale->scaleValue(s));
+	EXPECT_EQ("3f800000 3f800000 3f800000 0 0 0 3f800000", bitsOf(s, 7));
+	ASSERT_TRUE(k5.Scale->scaleValue(s));
+	EXPECT_EQ("3f666666 3f4ccccd 3f333333 0 0 0 3f800000", bitsOf(s, 7));
+	// (the stored value of frame 50 stays in the file: an edit of the keys would leave it)
+	EXPECT_FALSE(k2.Pos->keyTableWritable(why));
+	EXPECT_EQ("the file was saved at frame 50, and stores the value of the controller there, which an edit of its keys would leave as it was: its "
+	          "keys are edited in a file saved with the time slider at frame 0 (the file is read here at frame 0, but the tools read it again at "
+	          "the frame it was saved at, where they take that stored value)",
+	    why);
+
+	ASSERT_TRUE(scene->setGivenFrame(25, why)) << why;
+	ASSERT_TRUE(scene->readTime(ticks, why));
+	EXPECT_EQ(4000, ticks);
+	try
+	{
+		k2.Pos->posValue(p);
+		ADD_FAILURE() << "a value at frame 25";
+	}
+	catch (const EValueAtTime &e)
+	{
+		EXPECT_TRUE(e.Given);
+		EXPECT_EQ("its Bezier Position controller (0x00002008, 0x00000000) has no value at frame 25, the given frame, that the tools read: it has 2 "
+		          "keys, from frame 0 to frame 100, between or past which the value is interpolated by rules the tools do not reproduce, and the "
+		          "value the file stores of it holds from frame 50 to frame 50. Read the file at frame 0, or at the frame it was saved at, where "
+		          "the tools read every controller",
+		    e.text());
+	}
+	ASSERT_TRUE(k5.Scale->scaleValue(s));
+	EXPECT_EQ("3f666666 3f4ccccd 3f333333 0 0 0 3f800000", bitsOf(s, 7));
+
+	// back to the time of the file
+	scene->clearGivenFrame();
+	EXPECT_FALSE(scene->givenFrame(frame));
+	ASSERT_TRUE(k2.Pos->posValue(p));
+	EXPECT_EQ("40000000 0 0", bitsOf(p, 3));
+}
+
+// A frame is a whole number of ticks at the frame rate of the file, which says the time of every frame but frame 0
+TEST(PipelineMaxWrite, AGivenFrameIsAWholeNumberOfTicks)
+{
+	CScene made(NULL, NULL, NULL);
+	std::string why;
+	// (a scene made without a file: 30 frames a second)
+	ASSERT_TRUE(made.setGivenFrame(50, why)) << why;
+	sint32 ticks = -1;
+	ASSERT_TRUE(made.readTime(ticks, why));
+	EXPECT_EQ(8000, ticks);
+	// 7 frames a second: frame 7 is 4800 ticks, frame 1 none
+	std::vector<uint8> config;
+	{
+		CMaxDocument doc(fullSceneClassRegistry());
+		std::string err;
+		ASSERT_TRUE(doc.load(PIPELINE_MAX_TEST_KEYED_50, err, false)) << err;
+		ASSERT_TRUE(doc.stream("Config"));
+		config = *doc.stream("Config");
+	}
+	static const uint8 rate30[] = { 0x10, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x1e, 0x00, 0x00, 0x00 };
+	size_t found = std::string::npos, count = 0;
+	for (size_t i = 0; i + sizeof(rate30) <= config.size(); ++i)
+		if (memcmp(&config[i], rate30, sizeof(rate30)) == 0)
+		{
+			found = i;
+			++count;
+		}
+	ASSERT_EQ(1u, count);
+	config[found + 6] = 7;
+	CScene at7(NULL, NULL, NULL);
+	at7.readFileTime(&config);
+	EXPECT_EQ(7, at7.frameRate());
+	ASSERT_TRUE(at7.setGivenFrame(7, why)) << why;
+	ASSERT_TRUE(at7.readTime(ticks, why));
+	EXPECT_EQ(4800, ticks);
+	EXPECT_FALSE(at7.setGivenFrame(1, why));
+	EXPECT_EQ("frame 1 is no whole number of ticks (4800 a second) at the 7 frames a second of the file", why);
+	// (refused: the frame given before stays)
+	ASSERT_TRUE(at7.readTime(ticks, why));
+	EXPECT_EQ(4800, ticks);
+	ASSERT_TRUE(at7.setGivenFrame(0, why)) << why;
+	// a file without a Config stream stores no frame rate: frame 0 only
+	CScene bare(NULL, NULL, NULL);
+	bare.readFileTime((const std::vector<uint8> *)NULL);
+	EXPECT_FALSE(bare.setGivenFrame(3, why));
+	EXPECT_EQ("the file stores no frame rate, which says the time of frame 3", why);
+	ASSERT_TRUE(bare.setGivenFrame(0, why)) << why;
+	ASSERT_TRUE(bare.readTime(ticks, why));
+	EXPECT_EQ(0, ticks);
+}
+
 /* end of file */

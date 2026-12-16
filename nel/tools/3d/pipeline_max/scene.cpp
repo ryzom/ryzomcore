@@ -70,6 +70,10 @@ CScene::CScene(const CSceneClassRegistry *sceneClassRegistry, CDllDirectory *dll
     , m_FileTimeKnown(true)
     , m_FileTime(0)
     , m_FrameRate(30)
+    , m_FrameRateKnown(true)
+    , m_FrameGiven(false)
+    , m_GivenFrame(0)
+    , m_GivenTicks(0)
 {
 
 }
@@ -155,6 +159,10 @@ void CScene::readFileTime(const CConfig &config)
 {
 	std::string why;
 	sint32 ticks = 0;
+	sint32 rate = 0;
+	const CConfigTime *time = config.timeConfiguration();
+	m_FrameRateKnown = time && time->frameRate(rate) && rate > 0;
+	m_FrameRate = m_FrameRateKnown ? rate : 30;
 	if (!config.storedTime(ticks, why))
 	{
 		m_FileTimeKnown = false;
@@ -164,9 +172,61 @@ void CScene::readFileTime(const CConfig &config)
 	m_FileTimeKnown = true;
 	m_FileTime = ticks;
 	m_FileTimeUnknown.clear();
-	sint32 rate = 0;
-	const CConfigTime *time = config.timeConfiguration();
-	m_FrameRate = time && time->frameRate(rate) && rate > 0 ? rate : 30;
+}
+
+bool CScene::setGivenFrame(uint32 frame, std::string &why)
+{
+	if (frame == 0)
+	{
+		m_FrameGiven = true;
+		m_GivenFrame = 0;
+		m_GivenTicks = 0;
+		return true;
+	}
+	if (!m_FrameRateKnown)
+	{
+		why = NLMISC::toString("the file stores no frame rate, which says the time of frame %u", frame);
+		return false;
+	}
+	const sint64 scaled = (sint64)frame * 4800;
+	if (scaled % m_FrameRate != 0 || scaled / m_FrameRate > 0x7fffffff)
+	{
+		why = NLMISC::toString("frame %u is %s at the %d frames a second of the file", frame,
+		    scaled % m_FrameRate != 0 ? "no whole number of ticks (4800 a second)" : "past the last time a file holds", (int)m_FrameRate);
+		return false;
+	}
+	m_FrameGiven = true;
+	m_GivenFrame = frame;
+	m_GivenTicks = (sint32)(scaled / m_FrameRate);
+	return true;
+}
+
+void CScene::clearGivenFrame()
+{
+	m_FrameGiven = false;
+	m_GivenFrame = 0;
+	m_GivenTicks = 0;
+}
+
+bool CScene::givenFrame(uint32 &frame) const
+{
+	frame = m_GivenFrame;
+	return m_FrameGiven;
+}
+
+bool CScene::readTime(sint32 &ticks, std::string &why) const
+{
+	if (m_FrameGiven)
+	{
+		ticks = m_GivenTicks;
+		return true;
+	}
+	return fileTime(ticks, why);
+}
+
+std::string CScene::readTimeWords() const
+{
+	return m_FrameGiven ? "the given frame" : "the time of the file";
 }
 
 void CScene::readFileTime(const std::vector<uint8> *configStream)
@@ -174,6 +234,8 @@ void CScene::readFileTime(const std::vector<uint8> *configStream)
 	if (!configStream)
 	{
 		m_FileTimeKnown = false;
+		m_FrameRateKnown = false;
+		m_FrameRate = 30;
 		m_FileTimeUnknown = "the file has no Config stream, which stores the time it was saved at";
 		return;
 	}
@@ -187,6 +249,8 @@ void CScene::readFileTime(const std::vector<uint8> *configStream)
 	catch (const std::exception &e)
 	{
 		m_FileTimeKnown = false;
+		m_FrameRateKnown = false;
+		m_FrameRate = 30;
 		m_FileTimeUnknown = std::string("the Config stream of the file, which stores the time it was saved at, cannot be read: ") + e.what();
 		return;
 	}

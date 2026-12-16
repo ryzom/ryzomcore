@@ -88,7 +88,8 @@ public:
 	//! export plugin evaluates a scene at the time slider of its session, which is that time where the artist exports
 	//! the scene as saved; but a file opened from a script comes up at frame 0 whatever time it stores, so that the
 	//! scripted build of the export plugin exports every file at frame 0. The two differ for a file not saved at tick 0.
-	//! The load of a file reads them from its Config stream (readFileTime); every reader of the scene asks here.
+	//! The load of a file reads them from its Config stream (readFileTime). The readers of the scene take the time it is
+	//! read at (readTime), which is this time unless a frame was given (setGivenFrame).
 	//! A scene that was not read from a file is at tick 0 at 30 frames a second, the time and rate of a new scene of the
 	//! modelling program.
 	//@{
@@ -107,6 +108,30 @@ public:
 	void readFileTime(const CConfig &config);
 	//@}
 
+	//! \name The time the scene is read at
+	//! The readers take every animated value at the time the scene is read at (readTime): the time of the file, or a
+	//! frame a reader was given instead (a tool's --frame, the editor's frame 0). Read at tick 0, the scene is read as
+	//! the tools read every file before they took the time of the file: the key table bracketed at tick 0, the value a
+	//! key controller stores of its own for the skeleton, the state at tick 0 of an On/Off controller, whatever time the
+	//! file stores and whatever the interval of its stored values. At any other time the value the file holds there, or
+	//! none (PIPELINE::MAX::BUILTIN::EValueAtTime).
+	//@{
+	/// Reads the scene at this frame, in the frames of the file, instead of the time the file stores. False with why,
+	/// the scene left as it was, when the frame is no whole number of ticks at the frame rate of the file, or when the
+	/// file stores no frame rate (frame 0 is tick 0 at every rate, and is always taken)
+	bool setGivenFrame(uint32 frame, std::string &why);
+	/// Reads the scene at the time the file stores again
+	void clearGivenFrame();
+	/// Whether a frame was given, and which
+	bool givenFrame(uint32 &frame) const;
+	/// The time the scene is read at, in ticks: the given frame, else the time of the file (fileTime); false with why
+	/// when no frame was given and the file does not store its time
+	bool readTime(sint32 &ticks, std::string &why) const;
+	/// The time the scene is read at as a message names it: "the given frame" when a frame was given, else "the time
+	/// of the file"
+	std::string readTimeWords() const;
+	//@}
+
 protected:
 	virtual IStorageObject *createChunkById(uint16 id, bool container) NL_OVERRIDE;
 
@@ -118,7 +143,11 @@ private:
 	bool m_FileTimeKnown;
 	sint32 m_FileTime;
 	sint32 m_FrameRate;
+	bool m_FrameRateKnown;
 	std::string m_FileTimeUnknown;
+	bool m_FrameGiven;
+	uint32 m_GivenFrame;
+	sint32 m_GivenTicks;
 
 }; /* class CScene */
 

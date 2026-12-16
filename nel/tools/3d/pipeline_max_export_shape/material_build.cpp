@@ -372,7 +372,7 @@ static void readUVGen(CStdUVGen *uvgen, NLMTL::CTextureSlot &slot)
 				hasTrack = hasTrack || CStdUVGen::animatableCoord(t) == (CStdUVGen::TCoord)c;
 			sint32 ticks = 0;
 			std::string noTime;
-			const bool atTick0 = kf->fileTime(ticks, noTime) && ticks == 0;
+			const bool atTick0 = kf->readTime(ticks, noTime) && ticks == 0;
 			if (hasTrack && kf->keyCount() > 0 && atTick0)
 				continue;
 			*values[c] = v;
@@ -447,12 +447,12 @@ static void readUVGen(CStdUVGen *uvgen, NLMTL::CTextureSlot &slot)
 			if (CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(ctrl))
 			{
 				t.HasRange = kf->range(t.RangeBegin, t.RangeEnd);
-				// In a file saved at another time than tick 0, the slot holds the value at that time (read above),
+				// In a scene read at another time than tick 0, the slot holds the value at that time (read above),
 				// which the keys do not give
 				sint32 ticks = 0;
 				std::string noTime;
 				t.AtTime = !t.Keys.empty() && (t.Interpolation == NLMTL::CParamTrack::Linear || t.Interpolation == NLMTL::CParamTrack::Bezier)
-				    && !(kf->fileTime(ticks, noTime) && ticks == 0);
+				    && !(kf->readTime(ticks, noTime) && ticks == 0);
 			}
 		}
 	}
@@ -620,7 +620,7 @@ static void readScalarParam(const std::vector<SPB2Block> &blocks, uint32 version
 			const bool vowel = !name.empty() && std::strchr("AEIOUaeiou", name[0]) != NULL;
 			sint32 ticks = 0;
 			std::string noTime;
-			const std::string at = controller->fileTime(ticks, noTime) ? controller->timeText(ticks) : std::string("the time of the file");
+			const std::string at = controller->readTime(ticks, noTime) ? controller->timeText(ticks) : std::string("the time of the file");
 			params.addNote(id, std::string(vowel ? "driven by an " : "driven by a ") + name + " controller: its value at " + at + " is used",
 			    NLMTL::NoteControllerRead);
 			return;
