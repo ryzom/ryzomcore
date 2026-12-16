@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the report of the ligo tier of cmb_corpus.py: the counts, a line naming each .cmb that differs and the brick
-that writes it, and one naming each brick whose export fails, with the last line of its error output; and of the order
+that writes it, and one naming each brick whose export fails, with the last line of its error output, the collision
+meshes it wrote compared as any; and of the order
 of the bricks of cmb_corpus.py and ligo_ig_corpus.py, the order the ligo export reads them in, whose last writer of a
 name is the file the reference holds.
 
@@ -82,6 +83,18 @@ class LigoOrderTest(unittest.TestCase):
         self.assertEqual(2, counts["exportfail"])
         self.assertEqual(["    LIGO EXPORT FAIL %s: ERROR: a Boolean object is not built" % path,
                           "    LIGO EXPORT FAIL %s: (no error output)" % path], lines)
+
+    def test_the_groups_a_failing_brick_writes_are_compared_and_its_failure_counted_apart(self):
+        # the export of a brick that fails on one group writes the collision meshes of the others (exit code 1)
+        failing = brick("jungle", "zonematerial-foret-mz_ilot_butte_new.max", [("ma_hutte.cmb", "match"), ("ma_serre.cmb", "diff")])
+        failing["exportfail"] = "ERROR: a Boolean object is not built\n"
+        counts, lines = cmb_corpus.ligo_report([
+            failing,
+            brick("jungle", "zonematerial-a-1.max", [("ma_hutte.cmb", "close")]),
+        ])
+        self.assertEqual({"match": 0, "close": 1, "diff": 1, "noref": 0, "exportfail": 1}, counts)
+        self.assertEqual(["    LIGO EXPORT FAIL %s: ERROR: a Boolean object is not built" % failing["path"],
+                          "    LIGO DIFF jungle/ma_serre.cmb (zonematerial-foret-mz_ilot_butte_new.max)"], lines)
 
 
 if __name__ == "__main__":

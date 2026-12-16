@@ -117,11 +117,13 @@ def cmp_close(a_path, b_path):
 
 def ligo_report(results):
     """The counts of the ligo tier and its lines, from the results of the bricks in the order the export
-    reads them (enumerate_ligo): each {"path", "eco", "igs": [(name, status)]} or {"path", "eco",
-    "exportfail": the end of its error output}. A .cmb of a name two bricks of an ecosystem write is
-    counted once, as the last writes it: the export writes the collision meshes of each brick in turn
-    into the folder of the ecosystem. A line names each .cmb that differs and the brick that writes
-    it, and each brick whose export fails with the last line of its error output."""
+    reads them (enumerate_ligo): each {"path", "eco", "igs": [(name, status)]}, with "exportfail": the
+    end of its error output, when its export failed. The export of a brick that fails writes the
+    collision meshes of its other groups all the same (exit code 1): they are compared as any, and the
+    failure is counted apart. A .cmb of a name two bricks of an ecosystem write is counted once, as the
+    last writes it: the export writes the collision meshes of each brick in turn into the folder of the
+    ecosystem. A line names each .cmb that differs and the brick that writes it, and each brick whose
+    export fails with the last line of its error output."""
     counts = {"match": 0, "close": 0, "diff": 0, "noref": 0, "exportfail": 0}
     lines = []
     last = {}
@@ -133,7 +135,6 @@ def ligo_report(results):
             counts["exportfail"] += 1
             tail = res["exportfail"].strip().splitlines()
             lines.append("    LIGO EXPORT FAIL %s: %s" % (res["path"], tail[-1] if tail else "(no error output)"))
-            continue
         for name, status in res.get("igs", []):
             if last[(res["eco"], name)] != index:
                 continue
@@ -303,8 +304,10 @@ def main():
             outdir = os.path.join(args.out, "ligo%d" % idx)
             os.makedirs(outdir, exist_ok=True)
             r = subprocess.run([export_bin, "--ligo", path, outdir], capture_output=True, text=True)
+            res = {"path": path, "eco": eco}
+            # (a brick whose export fails writes the collision meshes of its other groups: those are compared as any)
             if r.returncode not in (0, 3):
-                return {"path": path, "eco": eco, "exportfail": r.stderr[-200:] if r.stderr else ""}
+                res["exportfail"] = r.stderr[-200:] if r.stderr else ""
             refdir = os.path.join(args.ref, "ecosystems", eco, "ligo_es", "cmb")
             igs = []
             for name in sorted(f for f in os.listdir(outdir) if f.endswith(".cmb")):
@@ -316,7 +319,8 @@ def main():
                     c = cmp_close(ours, ref)
                     igs.append((name, "match" if c is True and open(ours, "rb").read() == open(ref, "rb").read()
                                  else ("close" if c is True else "diff")))
-            return {"path": path, "eco": eco, "igs": igs}
+            res["igs"] = igs
+            return res
 
         with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
             lresults = list(ex.map(process_ligo, enumerate(ligo_corpus)))
