@@ -93,6 +93,10 @@ struct SLoadContext
 	/// The place a model that holds NeL data in neither place starts with (IBackend::metadataStorage):
 	/// the model file itself, else its sidecar (the editor's setting, setPreferredMetadataStorage).
 	bool PreferStorageInFile;
+	/// A .max file saved at another frame than 0 is read at frame 0 instead (CDocument::setReadAtFrame0: the scene as a
+	/// build that runs the export plugin from a script exports it, PIPELINE::MAX::CScene::setGivenFrame); a file saved at
+	/// frame 0 is read there either way
+	bool ReadAtFrame0;
 	/// What the project configuration (graphics/nel.cfg, CSession::configurationMessages) cannot give,
 	/// one line each: a load tells it with the model's messages instead of applying the configuration
 	/// itself (which is process-wide state; loads run in threads of their own).
@@ -101,6 +105,7 @@ struct SLoadContext
 	SLoadContext()
 	    : AssetPaths(nullptr)
 	    , PreferStorageInFile(false)
+	    , ReadAtFrame0(false)
 	{
 	}
 };
@@ -170,13 +175,16 @@ struct SLoadResult
 	/// changes it. False: TopLevel is every material of the model, in the order of the file (an import).
 	bool TopLevelFromNodes;
 
-	/// The time the scene is shown at, which the file stores: the time of the time slider when it was saved (a .max
-	/// file; PIPELINE::MAX::CScene::fileTime); "frame 50". Empty for a file that does not store one, and for a model of
-	/// another kind
+	/// The time the file was saved at: the time of the time slider when it was saved (a .max file;
+	/// PIPELINE::MAX::CScene::fileTime); "frame 50". Empty for a file that does not store one, and for a model of
+	/// another kind. The scene is shown at that time, or at frame 0 (ShownAtFrame0)
 	QString TimeText;
 	/// The same in ticks (4800 a second), for a file that stores it
 	bool TimeKnown;
 	sint32 TimeTicks;
+	/// The scene is read and shown at frame 0, not at the time it was saved at (SLoadContext::ReadAtFrame0, of a file
+	/// saved at another frame)
+	bool ShownAtFrame0;
 
 	SLoadResult()
 	    : Ok(false)
@@ -184,6 +192,7 @@ struct SLoadResult
 	    , TopLevelFromNodes(false)
 	    , TimeKnown(false)
 	    , TimeTicks(0)
+	    , ShownAtFrame0(false)
 	{
 	}
 };

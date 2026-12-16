@@ -297,6 +297,13 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 		if (revertActive(UnsavedAsk, error) == RevertFailed && !error.isEmpty())
 			m_Window->showError(error);
 	});
+	connect(m_Window->frame0Action(), &QAction::triggered, this, [this](bool checked) {
+		QString error;
+		if (!showFrame0Active(checked, error) && !error.isEmpty())
+			m_Window->showError(error);
+		// the check follows the document, also when it was refused
+		updateActions();
+	});
 	connect(m_Window->assignAction(), &QAction::triggered, this, [this]() {
 		QString error;
 		if (!assignToSelection(assignableMaterial(), &error) && !error.isEmpty())
@@ -766,7 +773,10 @@ void CSessionController::adopt(IEditorDocument *document)
 			return;
 		// a revert or a reload is done: the model's mark, and the panels on its new content
 		updateDirty(guarded);
-		m_Window->showHint(QString("%1 loaded again from disk").arg(fileNameOf(guarded->path())), 5000);
+		const QString shownAt = guarded->shownAtText();
+		m_Window->showHint(shownAt.isEmpty() ? QString("%1 loaded again from disk").arg(fileNameOf(guarded->path()))
+		                                     : QString("%1 loaded again from disk, open at %2").arg(fileNameOf(guarded->path()), shownAt),
+		    5000);
 		// what that load said, in place of what the one before said
 		if (sameFile(guarded->path(), m_ScenePath))
 			showLoadMessages(guarded->path(), guarded->loadMessages());
@@ -1617,6 +1627,24 @@ void CSessionController::updateActions()
 	close->setToolTip(m_ScenePath.isEmpty() ? QString("No scene is open") : QString("Close %1").arg(fileNameOf(m_ScenePath)));
 	m_Window->frameAction()->setEnabled(m_Active != nullptr);
 	m_Window->frameSelectionAction()->setEnabled(m_Active != nullptr);
+	// View > Show Frame 0: of a .max file saved at another frame, without unsaved edits (it is loaded again)
+	{
+		QAction *frame0 = m_Window->frame0Action();
+		QString why;
+		const bool loading = m_Active && m_Session->isLoading(m_Active->path());
+		const bool possible = m_Active && !loading && m_Active->canShowFrame0(&why);
+		frame0->setChecked(m_Active && m_Active->showsFrame0());
+		frame0->setEnabled(possible && !m_Active->isDirty());
+		frame0->setToolTip(!m_Active  ? QString("Show the scene at frame 0 instead of the frame its file was saved at (no scene is open)")
+		        : loading             ? QString("%1 is being loaded").arg(fileNameOf(m_Active->path()))
+		        : !possible           ? why
+		        : m_Active->isDirty() ? QString("%1 has unsaved edits: save or revert them first, as it is loaded again at the other frame").arg(fileNameOf(m_Active->path()))
+		        : m_Active->showsFrame0()
+		        ? QString("Show %1 at the frame it was saved at again (it is loaded again)").arg(fileNameOf(m_Active->path()))
+		        : QString("Show %1 at frame 0, as a build that runs the export plugin from a script exports it; the scene exports run the tools with "
+		                  "--frame 0 (it is loaded again)")
+		              .arg(fileNameOf(m_Active->path())));
+	}
 	updateAssignActions();
 }
 
@@ -1869,6 +1897,23 @@ CSessionController::TRevertResult CSessionController::revertActive(TUnsavedEdits
 	updateDiskBar();
 	updateActions();
 	return RevertLoading;
+}
+
+bool CSessionController::showFrame0Active(bool on, QString &error)
+{
+	if (!m_Active)
+	{
+		error = "No scene is open.";
+		return false;
+	}
+	if (!m_Active->setShowFrame0(on, error))
+	{
+		error = QString("%1 is not shown at %2: %3").arg(fileNameOf(m_Active->path()), on ? QString("frame 0") : QString("the frame it was saved at"), error);
+		return false;
+	}
+	updateDiskBar();
+	updateActions();
+	return true;
 }
 
 bool CSessionController::overwriteActive(QString &error)

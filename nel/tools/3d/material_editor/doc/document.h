@@ -145,11 +145,24 @@ public:
 	/// Why the backend takes no further edit and no save of the document (IBackend::structureError, with the remedy: a
 	/// reload); empty when it does.
 	const QString &structureError() const { return m_StructureError; }
-	/// The time the scene is shown at, which the file stores (SLoadResult::TimeText: "frame 50"); empty when it stores none
-	/// or is no .max file
+	/// The time the file was saved at, which the scene is shown at unless it is shown at frame 0 (SLoadResult::TimeText:
+	/// "frame 50"); empty when it stores none or is no .max file
 	const QString &timeText() const { return m_TimeText; }
 	bool timeKnown() const { return m_TimeKnown; }
 	sint32 timeTicks() const { return m_TimeTicks; }
+	/// The scene is read and shown at frame 0, not at the time the file was saved at (SLoadResult::ShownAtFrame0), as a
+	/// build that runs the export plugin from a script exports it; the scene exports run the tools with --frame 0
+	bool shownAtFrame0() const { return m_ShownAtFrame0; }
+	/// Whether the document reads its file at frame 0 at its next load (setReadAtFrame0): a choice of this document only,
+	/// not kept in the file nor in the settings, so that every open shows the file at the time it was saved at first
+	bool readAtFrame0() const { return m_ReadAtFrame0; }
+	/// Whether the scene can be shown at frame 0 instead: a .max file, loaded, whose time is not frame 0 (another frame, or
+	/// none stored); why says why not otherwise
+	bool canReadAtFrame0(QString *why = nullptr) const;
+	/// Shows the scene at frame 0, or at the time it was saved at again: the file is read again (startRevert), as a reload
+	/// reads it, at that frame. Refused with the reason for a document with changes that are not saved (the reload would
+	/// drop them), one that is loading, and one canReadAtFrame0 refuses; nothing changes then
+	bool setReadAtFrame0(bool on, QString *error = nullptr);
 	const SBackendCapabilities &capabilities() const { return m_Capabilities; }
 	/// Why the view draws no light, or no PACS primitive, of a file of this kind whatever it holds of them
 	/// (IBackend::lightsNotShown, pacsPrimitivesNotShown); empty when it draws them.
@@ -787,6 +800,9 @@ private:
 	QString m_TimeText;
 	bool m_TimeKnown = false;
 	sint32 m_TimeTicks = 0;
+	/// The last load read the scene at frame 0 (shownAtFrame0), and the next one does (readAtFrame0)
+	bool m_ShownAtFrame0 = false;
+	bool m_ReadAtFrame0 = false;
 	/// IBackend::structureError as last taken (refreshStructureError); cleared by a load.
 	QString m_StructureError;
 	/// m_ReadOnlyReason is the model file being read-only on disk alone (SLoadResult::ReadOnlyOnDisk).

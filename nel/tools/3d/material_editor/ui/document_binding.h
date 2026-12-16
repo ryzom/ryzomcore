@@ -245,6 +245,9 @@ public:
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
 	QString loadSummary() const override;
 	QString shownAtText() const override;
+	bool canShowFrame0(QString *why = nullptr) const override;
+	bool showsFrame0() const override;
+	bool setShowFrame0(bool on, QString &error) override;
 	QVector<SLoadMessage> loadMessages() const override;
 	QStringList saveNotes() const override;
 	quint64 contentRevision() const override { return m_ContentRevision; }

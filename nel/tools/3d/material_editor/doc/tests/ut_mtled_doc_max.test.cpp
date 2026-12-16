@@ -73,6 +73,7 @@
 
 #include "doc/backend_max.h"
 #include "doc/export_tools.h"
+#include "doc/scene_export.h"
 
 #include "../../../pipeline_max/max_document.h"
 #include "../../../pipeline_max/scene.h"
@@ -2803,6 +2804,95 @@ TEST(CUTMtledDocMax, TheInstanceMarkerOfAFileSavedAwayFromTick0IsAtTick0)
 		}
 	EXPECT_TRUE(shape);
 	session.close(doc);
+}
+
+// A file saved at another frame shown at frame 0 (CDocument::setReadAtFrame0): the copy of the probe's file whose stored time
+// says frame 25 shows every box, those with keys at their keys of frame 0, says so, and its export plan runs the tools that
+// read the scene at a time with --frame 0 (not the animation nor the skeleton weight template); shown at the frame it was
+// saved at again, the boxes with keys are left out again
+TEST(CUTMtledDocMax, AFileSavedAtAnotherFrameIsShownAtFrame0)
+{
+	CScratchProject project("doc_max_frame0");
+	std::string copy;
+	copyAtTime(project, "nel/tools/3d/pipeline_max/test_scene/keyed_default_50.max", 8000, 4000, "max/keyed_default_25.max", copy);
+	ASSERT_FALSE(copy.empty());
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	const auto shapesOf = [doc]() {
+		std::set<std::string> names;
+		for (const SDocShape &shape : doc->shapes())
+			names.insert(shape.Name.toStdString());
+		return names;
+	};
+	static const char *const boxes[] = { "K1_prekey", "K2_twokeys", "K3_key100", "K4_editoff", "K5_nokeys" };
+	EXPECT_EQ(0u, shapesOf().count("K2_twokeys"));
+	EXPECT_FALSE(doc->shownAtFrame0());
+	EXPECT_FALSE(doc->readAtFrame0());
+	QString why;
+	EXPECT_TRUE(doc->canReadAtFrame0(&why)) << why.toStdString();
+
+	QString error;
+	ASSERT_TRUE(doc->setReadAtFrame0(true, &error)) << error.toStdString();
+	ASSERT_TRUE(waitFor([doc]() { return !doc->isLoading(); }, 60000));
+	ASSERT_TRUE(doc->isLoaded()) << doc->lastMessage().toStdString();
+	EXPECT_TRUE(doc->shownAtFrame0());
+	EXPECT_TRUE(doc->readAtFrame0());
+	EXPECT_EQ("frame 25", doc->timeText().toStdString());
+	for (const char *box : boxes)
+		EXPECT_EQ(1u, shapesOf().count(box)) << box;
+	bool note = false;
+	for (const SProblem &message : doc->messages())
+	{
+		EXPECT_FALSE(message.Text.contains("that the tools read")) << message.Text.toStdString();
+		note = note || message.Text.startsWith("The file was saved with the time slider at frame 25, and is shown at frame 0 (View > Show Frame 0)");
+	}
+	EXPECT_TRUE(note);
+	SExportContent content;
+	QString exportError;
+	ASSERT_TRUE(exportContentOf(*doc, content, exportError)) << exportError.toStdString();
+	EXPECT_TRUE(content.AtFrame0);
+	SExportPlan plan;
+	ASSERT_TRUE(planSceneExport(content, false, plan, exportError)) << exportError.toStdString();
+	uint withFrame = 0;
+	for (const SToolStep &step : plan.Steps)
+	{
+		const int at = step.Arguments.indexOf("--frame");
+		const bool given = at >= 0 && at + 1 < step.Arguments.size() && step.Arguments.at(at + 1) == "0";
+		if (step.Tool == "pipeline_max_export_anim" || step.Tool == "pipeline_max_export_swt")
+			EXPECT_FALSE(given) << step.Tool.toStdString();
+		else if (step.Tool.startsWith("pipeline_max_export_"))
+			EXPECT_TRUE(given) << step.Tool.toStdString();
+		withFrame += given ? 1 : 0;
+	}
+	EXPECT_GT(withFrame, 0u);
+
+	ASSERT_TRUE(doc->setReadAtFrame0(false, &error)) << error.toStdString();
+	ASSERT_TRUE(waitFor([doc]() { return !doc->isLoading(); }, 60000));
+	ASSERT_TRUE(doc->isLoaded());
+	EXPECT_FALSE(doc->shownAtFrame0());
+	EXPECT_EQ(0u, shapesOf().count("K2_twokeys"));
+	EXPECT_EQ(1u, shapesOf().count("K5_nokeys"));
+	ASSERT_TRUE(exportContentOf(*doc, content, exportError)) << exportError.toStdString();
+	EXPECT_FALSE(content.AtFrame0);
+}
+
+// A file saved at frame 0 is shown there already: the document refuses frame 0, with the reason
+TEST(CUTMtledDocMax, AFileSavedAtFrame0RefusesFrame0)
+{
+	CScratchProject project("doc_max_frame0_street");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(QString::fromStdString(s_Street), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	QString why;
+	EXPECT_FALSE(doc->canReadAtFrame0(&why));
+	EXPECT_EQ("The file was saved with the time slider at frame 0, where the scene is shown already.", why.toStdString());
+	QString error;
+	EXPECT_FALSE(doc->setReadAtFrame0(true, &error));
+	EXPECT_EQ(why, error);
+	EXPECT_FALSE(doc->readAtFrame0());
 }
 
 #endif

@@ -351,8 +351,9 @@ struct CNodeMaker
 		node.setReadOnlyReason(editable && standard && !why.empty() ? QString("%1 (%2)").arg(reason, fromUtf8(why)) : reason);
 	}
 
-	/// Whether the material takes its values at the time the file was saved at, as the export builds it. In a file saved
-	/// at tick 0 it does. One whose controller has no value the tools read at that time
+	/// Whether the material takes its values at the time the scene is read at (the time the file was saved at, or frame 0:
+	/// readAtFrame0Where), as the export builds it. In a scene read at tick 0 it does. One whose controller has no value
+	/// the tools read at that time
 	/// (PIPELINE::MAX::BUILTIN::EValueAtTime) is not read: no value of it is shown, it takes no edit, the view shows the
 	/// default material in its place, and the shapes made with it are left out with the same error (the shape export
 	/// fails on them)
@@ -360,7 +361,7 @@ struct CNodeMaker
 	{
 		sint32 ticks = 0;
 		std::string why;
-		if (mtl->fileTime(ticks, why) && ticks == 0)
+		if (mtl->readTime(ticks, why) && ticks == 0)
 			return true;
 		try
 		{
@@ -711,17 +712,36 @@ static MAXSCENE::TKeyValue instancesTime(const PMAXLOAD::SLoadedMax &scene)
 {
 	sint32 ticks = 0;
 	std::string why;
-	return scene.Scene && scene.Scene->fileTime(ticks, why) && ticks == 0 ? MAXSCENE::KeyValueAtFileTime : MAXSCENE::KeyValueAtTick0;
+	return scene.Scene && scene.Scene->readTime(ticks, why) && ticks == 0 ? MAXSCENE::KeyValueAtFileTime : MAXSCENE::KeyValueAtTick0;
 }
 
-/// The time the scene is read at, as the notes say it: "frame 0", "frame 50" (the time the file stores)
+/// The time the scene is read at, as the notes say it: "frame 0", "frame 50" (the time the file stores, or frame 0 where
+/// the document reads it there: readAtFrame0)
 static QString timeOfScene(const PMAXLOAD::SLoadedMax &scene)
 {
 	sint32 ticks = 0;
 	std::string why;
-	if (scene.Scene && scene.Scene->fileTime(ticks, why))
+	if (scene.Scene && scene.Scene->readTime(ticks, why))
 		return QString::fromStdString(scene.Scene->timeText(ticks));
 	return QString("the time of the file");
+}
+
+/// Whether a file is read at frame 0 instead of the time it was saved at (SLoadContext::ReadAtFrame0): one whose time is
+/// not frame 0, or not known. A file saved at frame 0 is read there either way
+static bool readsAtFrame0(const SLoadContext &context, const PMAXLOAD::SLoadedMax &scene)
+{
+	sint32 ticks = 0;
+	std::string why;
+	return context.ReadAtFrame0 && scene.Scene && !(scene.Scene->fileTime(ticks, why) && ticks == 0);
+}
+
+/// The scene read at frame 0 where readsAtFrame0 says so (PIPELINE::MAX::CScene::setGivenFrame, which takes frame 0 at
+/// any frame rate)
+static void readAtFrame0Where(const SLoadContext &context, PMAXLOAD::SLoadedMax &scene)
+{
+	std::string why;
+	if (readsAtFrame0(context, scene))
+		scene.Scene->setGivenFrame(0, why);
 }
 
 void CMaxBackend::readFileLights()
@@ -3023,6 +3043,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		                   .arg(context.Path);
 		return false;
 	}
+	readAtFrame0Where(context, m_Scene);
 	// The scene and the image a save starts from must be the same file
 	{
 		std::vector<uint8> again;
@@ -3045,27 +3066,45 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		nlwarning("Material editor: '%s': %s", path.c_str(), PMAXLOAD::unsupportedVersionWarning(m_Scene).c_str());
 	}
 	// The time the file was saved at, which the scene is read at (PIPELINE::MAX::CScene::fileTime): the view, the samples
-	// and the exports take every animated value there, as the export plugin does
+	// and the exports take every animated value there, as the export plugin does in the session the file was saved in;
+	// or frame 0, where the document reads it there (readAtFrame0Where)
 	{
 		sint32 ticks = 0;
 		std::string why;
 		result.TimeKnown = m_Scene.Scene->fileTime(ticks, why);
+		result.ShownAtFrame0 = readsAtFrame0(context, m_Scene);
 		if (result.TimeKnown)
 		{
 			result.TimeTicks = ticks;
 			result.TimeText = QString::fromStdString(m_Scene.Scene->timeText(ticks));
-			if (ticks != 0)
+			if (ticks != 0 && result.ShownAtFrame0)
+				result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
+				    QString("The file was saved with the time slider at %1, and is shown at frame 0 (View > Show Frame 0): the view, the samples and "
+				            "every export show and write the scene at frame 0, as a build that runs the export plugin from a script exports it, and "
+				            "the export tools run with --frame 0. The keys of its animated values are not edited here: the file stores their "
+				            "values at %1, which an edit of the keys would leave as they were.")
+				        .arg(result.TimeText)));
+			else if (ticks != 0)
 				result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
 				    QString("The file was saved with the time slider at %1: the view, the samples and every export show and write the scene at that "
 				            "time, as it was on screen when the file was saved. A build that runs the export plugin from a script opens the "
-				            "file at frame 0 and exports the scene there: save the file with the time slider at frame 0 for its exports to be these.")
+				            "file at frame 0 and exports the scene there: save the file with the time slider at frame 0 for its exports to be these. "
+				            "View > Show Frame 0 shows the scene at frame 0 instead, as the export tools read it with --frame 0.")
 				        .arg(result.TimeText)));
+		}
+		else if (result.ShownAtFrame0)
+		{
+			result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
+			    QString("The file does not store the time it was saved at (%1), and is shown at frame 0 (View > Show Frame 0): the view, the samples "
+			            "and every export show and write the scene at frame 0, and the export tools run with --frame 0.")
+			        .arg(QString::fromStdString(why))));
 		}
 		else
 		{
 			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
 			    QString("The file does not store the time it was saved at (%1): a value an animation controller with keys drives is not read, and "
-			            "what is made of one is not shown.")
+			            "what is made of one is not shown. View > Show Frame 0 reads every controller at frame 0, as the export tools do with "
+			            "--frame 0.")
 			        .arg(QString::fromStdString(why))));
 		}
 	}
@@ -4935,6 +4974,7 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 	PMAXLOAD::SLoadedMax view;
 	if (PMAXLOAD::loadMaxFile(path, view, true))
 	{
+		readAtFrame0Where(m_Context, view);
 		freeScene();
 		m_Scene = view;
 		MAXSHAPE::dropChangedSceneCaches();

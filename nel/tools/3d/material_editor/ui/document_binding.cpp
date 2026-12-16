@@ -1911,7 +1911,33 @@ std::vector<SPreviewNode> CDocumentBindingDocument::previewNodes() const
 
 QString CDocumentBindingDocument::shownAtText() const
 {
-	return m_Document && m_Document->timeKnown() && m_Document->timeTicks() != 0 ? m_Document->timeText() : QString();
+	if (!m_Document)
+		return QString();
+	const QString saved = m_Document->timeKnown() && m_Document->timeTicks() != 0 ? m_Document->timeText() : QString();
+	if (!m_Document->shownAtFrame0())
+		return saved;
+	return saved.isEmpty() ? QString("frame 0") : QString("%1, shown at frame 0").arg(saved);
+}
+
+bool CDocumentBindingDocument::canShowFrame0(QString *why) const
+{
+	if (!m_Document)
+	{
+		if (why)
+			*why = "No scene is open.";
+		return false;
+	}
+	return m_Document->canReadAtFrame0(why);
+}
+
+bool CDocumentBindingDocument::showsFrame0() const
+{
+	return m_Document && m_Document->readAtFrame0();
+}
+
+bool CDocumentBindingDocument::setShowFrame0(bool on, QString &error)
+{
+	return m_Document && m_Document->setReadAtFrame0(on, &error);
 }
 
 QString CDocumentBindingDocument::loadSummary() const

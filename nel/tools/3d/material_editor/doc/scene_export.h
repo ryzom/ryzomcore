@@ -63,6 +63,9 @@ struct SExportContent
 	/// The model file, absolute, '/' separators.
 	QString File;
 	TDocumentKind Kind = DocumentMax;
+	/// A .max file shown at frame 0 instead of the time it was saved at (CDocument::shownAtFrame0): the tools that read
+	/// the scene at a time read it there too (--frame 0)
+	bool AtFrame0 = false;
 	/// The project: its root (may be empty) and graphics folder, and the texture folders of its nel.cfg.
 	QString Root;
 	QString Graphics;
@@ -141,6 +144,9 @@ void parseShapeOptions(const QByteArray &text, const QString &file, SShapeOption
 /// The arguments of shape_lightmapper for the options (only those that differ from the tool's defaults, as the
 /// pipeline's corpus harness gives them).
 QStringList lightmapperArguments(const SShapeOptions &options);
+/// The option of the tools that read a scene at a time, for the frame a .max file is shown at: "--frame 0" where it is
+/// shown at frame 0 (SExportContent::AtFrame0), else none (the tools read the frame the file was saved at)
+QStringList frameArguments(const SExportContent &content);
 
 /// One kind of output and whether the export makes it for this file.
 struct SExportKind

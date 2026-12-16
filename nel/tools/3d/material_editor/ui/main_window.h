@@ -206,6 +206,8 @@ public:
 	QAction *closeSceneAction() const { return m_CloseSceneAction; }
 	QAction *saveAction() const { return m_SaveAction; }
 	QAction *revertAction() const { return m_RevertAction; }
+	/// View > Show Frame 0: checkable, its check and enabled state set by the session controller
+	QAction *frame0Action() const { return m_Frame0Action; }
 	QAction *undoAction() const { return m_UndoAction; }
 	QAction *redoAction() const { return m_RedoAction; }
 	QAction *assignAction() const { return m_AssignAction; }
@@ -472,6 +474,7 @@ private:
 	QAction *m_ViewRedoAction = nullptr;
 	/// View > Navigation Cube, and View > Orientation: the home view, then the six straight views.
 	QAction *m_NavCubeAction = nullptr;
+	QAction *m_Frame0Action = nullptr;
 	QList<QAction *> m_OrientationActions;
 	QAction *m_BackgroundAction = nullptr;
 	CLightingController *m_Lighting = nullptr;

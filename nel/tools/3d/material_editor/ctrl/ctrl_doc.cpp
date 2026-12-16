@@ -404,6 +404,37 @@ void methodRevert(CEditorCtrl &ctrl, CCtrlCall &call, bool needChange)
 	state.Path = path;
 }
 
+/// View > Show Frame 0 (CSessionController::showFrame0Active): the scene loaded again at frame 0, or at the frame its file
+/// was saved at; the call waits for the load as doc.revert does (pollRevert)
+void methodShowFrame0(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	SRevert &state = callState<SRevert>(call);
+	state.Timer.start();
+	IEditorDocument *document = callDocument(ctrl, call);
+	if (!document)
+		return;
+	const bool on = argBool(call, "on", true);
+	const QString path = document->path();
+	if (document->showsFrame0() == on)
+	{
+		CJsonValue r = CJsonValue::object();
+		r.set("path", toJson(relativeToGraphics(ctrl, path)));
+		r.set("at_frame_0", on);
+		r.set("waited_ms", (sint64)0);
+		call.reply(r);
+		return;
+	}
+	state.FailuresBefore = ctrl.failureCount(path);
+	state.TimeoutMs = argInt(call, "timeout_ms", 50000);
+	QString error;
+	if (!ctrl.controller()->showFrame0Active(on, error))
+	{
+		failCall(ctrl, call, error, CJsonValue::object().set("unsaved", document->isDirty()));
+		return;
+	}
+	state.Path = path;
+}
+
 void pollRevert(CEditorCtrl &ctrl, CCtrlCall &call)
 {
 	SRevert &state = callState<SRevert>(call);
@@ -424,6 +455,7 @@ void pollRevert(CEditorCtrl &ctrl, CCtrlCall &call)
 		CJsonValue r = CJsonValue::object();
 		r.set("path", toJson(relativeToGraphics(ctrl, document->path())));
 		r.set("dropped_edits", state.WasDirty);
+		r.set("at_frame_0", document->showsFrame0());
 		// the material ids start again after a reload
 		r.set("materials", (uint32)document->materials()->topLevel().size());
 		r.set("waited_ms", (sint64)state.Timer.elapsed());
@@ -616,12 +648,22 @@ CJsonValue sceneJson(CEditorCtrl &ctrl)
 			d.set("read_only_reason", windowJson(ctrl, doc->readOnlyReason()));
 		if (!doc->sidecarPath().isEmpty())
 			d.set("sidecar", toJson(relativeToGraphics(ctrl, doc->sidecarPath())));
-		// the time the scene is shown at, which the file stores (a .max file): {"ticks": 8000, "text": "frame 50"}
-		if (doc->timeKnown())
+		// the time the file was saved at (a .max file), and the frame the scene is shown at (View > Show Frame 0):
+		// {"ticks": 8000, "text": "frame 50", "at_frame_0": false, "shown_ticks": 8000, "shown_text": "frame 50"}; a file that
+		// stores no time has no ticks nor text
+		if (doc->kind() == NLMTLDOC::DocumentMax && (doc->timeKnown() || doc->shownAtFrame0()))
 		{
 			CJsonValue time = CJsonValue::object();
-			time.set("ticks", (sint32)doc->timeTicks());
-			time.set("text", toJson(doc->timeText()));
+			if (doc->timeKnown())
+			{
+				time.set("ticks", (sint32)doc->timeTicks());
+				time.set("text", toJson(doc->timeText()));
+			}
+			time.set("at_frame_0", doc->shownAtFrame0());
+			time.set("shown_ticks", doc->shownAtFrame0() ? (sint32)0 : (sint32)doc->timeTicks());
+			time.set("shown_text", toJson(doc->shownAtFrame0() ? QString("frame 0") : doc->timeText()));
+			QString why;
+			time.set("can_show_frame_0", doc->canReadAtFrame0(&why));
 			d.set("time", time);
 		}
 	}
@@ -666,6 +708,12 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	                              "the model as one that failed to open), or after timeout_ms with the load still going; its material ids start again. Unsaved edits are dropped only with "
 	                              "discard, else the call is refused; never a dialog. Privileged.",
 	    documentArgs().boolean("discard", "Drop the unsaved edits of the scene; without it a scene with unsaved edits is refused.").integer("timeout_ms", "How long to wait for the load, 0 to 600000 ms (50000 by default).", 0, 600000), MethodPrivileged, [c](CCtrlCall &call) { methodRevert(*c, call, false); }, [c](CCtrlCall &call) { pollRevert(*c, call); });
+	addMethod(ctrl, "doc.show_frame_0", "Shows the scene at frame 0 instead of the frame its .max file was saved at (on, the default), or at that frame again (on: false), as View > Show "
+	                                    "Frame 0: the file is loaded again in the background, at that frame, and the call answers when it is loaded (at_frame_0) or failed, or after "
+	                                    "timeout_ms with the load still going. Refused with the reason for a file saved at frame 0, a model that is no .max file, one that loads and one "
+	                                    "with unsaved edits (save or revert them first: the load would drop them). app.state's scene.time says the frame shown. The scene exports run the "
+	                                    "tools with --frame 0 while it is shown at frame 0.",
+	    documentArgs().boolean("on", "Show frame 0 (true, the default) or the frame the file was saved at (false).").integer("timeout_ms", "How long to wait for the load, 0 to 600000 ms (50000 by default).", 0, 600000), 0, [c](CCtrlCall &call) { methodShowFrame0(*c, call); }, [c](CCtrlCall &call) { pollRevert(*c, call); });
 	addMethod(ctrl, "doc.resolve_disk_change", "The answer to a model whose file changed on disk since it was loaded, as the bar of the Material panel: reload (drop the edits, read the file again, as "
 	                                           "doc.revert; its unsaved edits only with discard, else refused) or overwrite (write the edited model over the file; the answer says what it did "
 	                                           "to the version on disk then, overwrite_consequence, as doc.check_disk said it before); never a dialog. Privileged: it "

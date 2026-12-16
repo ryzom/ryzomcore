@@ -339,6 +339,15 @@ void CMainWindow::createActions()
 	m_ViewRedoAction = new QAction("&Next View\tShift+Y", this);
 	connect(m_ViewRedoAction, &QAction::triggered, this, [this]() { m_Viewport->core().navigation().viewRedo(); });
 
+	// a .max file saved at another frame than 0 shown at frame 0, as a build that runs the export plugin from a script
+	// exports it: the session controller loads it again (IEditorDocument::setShowFrame0) and keeps the check and the
+	// reason up to date
+	m_Frame0Action = new QAction("Show &Frame 0", this);
+	m_Frame0Action->setObjectName("frame0Action");
+	m_Frame0Action->setCheckable(true);
+	m_Frame0Action->setEnabled(false);
+	m_Frame0Action->setToolTip("Show the scene at frame 0 instead of the frame its file was saved at (no scene is open)");
+
 	// the navigation cube at the top right of the view, and the views it turns to: keys of the view, as F and G, after the
 	// numeric keypad's cross (1 the front, 3 the right, 7 the top, with Ctrl the opposite side)
 	m_NavCubeAction = new QAction("Navigation &Cube", this);
@@ -1086,6 +1095,7 @@ void CMainWindow::createMenus()
 	view->addAction(m_NavCubeAction);
 	view->addMenu(m_ShowMenu);
 	view->addMenu(m_LodMenu);
+	view->addAction(m_Frame0Action);
 	QMenu *surfaces = view->addMenu(Icons::surfaceShadedWire(), "S&urfaces");
 	surfaces->setObjectName("surfacesMenu");
 	for (QAction *action : m_SurfaceActions)

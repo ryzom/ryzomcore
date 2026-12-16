@@ -4262,6 +4262,7 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	m_TimeText = result.TimeText;
 	m_TimeKnown = result.TimeKnown;
 	m_TimeTicks = result.TimeTicks;
+	m_ShownAtFrame0 = result.ShownAtFrame0;
 	m_ReadOnlyOnDisk = !m_ReadOnlyReason.isEmpty() && result.ReadOnlyOnDisk;
 	if (!result.SidecarPath.isEmpty())
 		m_SidecarPath = result.SidecarPath;
@@ -4342,7 +4343,50 @@ SLoadContext CDocument::loadContext() const
 		context.ParticleFolders = std::make_shared<SParticleFolders>(particleFolders());
 	}
 	context.PreferStorageInFile = preferredMetadataStorage();
+	context.ReadAtFrame0 = m_ReadAtFrame0;
 	return context;
+}
+
+bool CDocument::canReadAtFrame0(QString *why) const
+{
+	QString reason;
+	if (m_Kind != DocumentMax)
+		reason = "Only the scene of a .max file is read at a time.";
+	else if (!isLoaded())
+		reason = QString("'%1' is not loaded.").arg(m_Path);
+	else if (m_TimeKnown && m_TimeTicks == 0)
+		reason = "The file was saved with the time slider at frame 0, where the scene is shown already.";
+	if (why)
+		*why = reason;
+	return reason.isEmpty();
+}
+
+bool CDocument::setReadAtFrame0(bool on, QString *error)
+{
+	if (on == m_ReadAtFrame0)
+		return true;
+	QString why;
+	if (!canReadAtFrame0(&why))
+	{
+		if (error)
+			*error = why;
+		return false;
+	}
+	if (isDirty())
+	{
+		if (error)
+			*error = QString("'%1' has changes that are not saved: the scene is read again at the other frame, which drops them. Save them, or "
+			                 "revert them, first.")
+			             .arg(m_Path);
+		return false;
+	}
+	m_ReadAtFrame0 = on;
+	if (!startRevert(error))
+	{
+		m_ReadAtFrame0 = !on;
+		return false;
+	}
+	return true;
 }
 
 SParticleFolders CDocument::particleFolders() const

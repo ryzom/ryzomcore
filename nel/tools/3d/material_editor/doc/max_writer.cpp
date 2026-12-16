@@ -574,11 +574,11 @@ bool CMaxMaterialWriter::materialCheckUncached(uint32 index, std::string &reason
 		expected.push_back(e);
 	}
 	if (!CScriptedPlugin::checkDefinitionIds(m_NelDef, expected, reason)) return false;
-	// A material whose controller has no value the tools read at the time the file was saved at is not read
-	// (fileParams), and takes no edit. In a file saved at tick 0 every controller is read
+	// A material whose controller has no value the tools read at the time the scene is read at is not read
+	// (fileParams), and takes no edit. In a scene read at tick 0 every controller is read
 	sint32 ticks = 0;
 	std::string noTime;
-	if (mtl->fileTime(ticks, noTime) && ticks == 0) return true;
+	if (mtl->readTime(ticks, noTime) && ticks == 0) return true;
 	CMaterialParams params;
 	return fileParams(index, params, reason);
 }

@@ -243,6 +243,7 @@ bool exportContentOf(const CDocument &document, SExportContent &content, QString
 	}
 	content.File = document.path();
 	content.Kind = document.kind();
+	content.AtFrame0 = document.shownAtFrame0();
 	content.Root = session->root();
 	content.Graphics = session->graphics();
 	content.TextureFolders = session->textureFolders();
@@ -454,6 +455,11 @@ SShapeOptions shapeOptionsFor(const QString &file, const QString &root, const QS
 	return options;
 }
 
+QStringList frameArguments(const SExportContent &content)
+{
+	return content.AtFrame0 ? QStringList() << "--frame" << "0" : QStringList();
+}
+
 QStringList lightmapperArguments(const SShapeOptions &options)
 {
 	QStringList a;
@@ -598,13 +604,18 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 	plan.Options = shapeOptionsFor(content.File, content.Root, content.Graphics);
 	const bool ligo = isLigoFile(content.File);
 	const QString db = native(content.Graphics);
+	// the tools that read the scene at a time read it at the frame it is shown at (the animation and the skeleton weight
+	// template do not depend on it)
+	const QStringList frame = frameArguments(content);
+	if (!frame.isEmpty())
+		plan.Notes << "The tools read the scene at frame 0 (--frame 0), where it is shown, not at the frame the file was saved at.";
 
 	// 0. The shapes, the coarse ones and the default animations; the lightmap scene for the lightmaps
 	SToolStep shape;
 	shape.Id = "shape";
 	shape.Title = "Shapes";
 	shape.Tool = "pipeline_max_export_shape";
-	shape.Arguments << "--db" << db << "--coarse-out" << "{stage:shape_coarse}" << "--anim-out" << "{stage:shape_anim}";
+	shape.Arguments << frame << "--db" << db << "--coarse-out" << "{stage:shape_coarse}" << "--anim-out" << "{stage:shape_anim}";
 	const bool lighting = plan.Options.ExportLighting;
 	if (lightmaps && lighting)
 		shape.Arguments << "--lm-scene" << "{stage:lm}";
@@ -670,7 +681,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		skel.Id = "skel";
 		skel.Title = "Skeleton";
 		skel.Tool = "pipeline_max_export_skel";
-		skel.Arguments << "{source}" << QString("{stage:skel}/%1.skel").arg(stem);
+		skel.Arguments << frame << "{source}" << QString("{stage:skel}/%1.skel").arg(stem);
 		skel.NothingCode = 2;
 		skel.NothingLine = "Bip01 not found";
 		skel.Outputs.push_back(output("skel", "skel"));
@@ -721,7 +732,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		clod.Id = "clod";
 		clod.Title = "Character LODs";
 		clod.Tool = "pipeline_max_export_clod";
-		clod.Arguments << "--db" << db << "{source}" << "{stage:clod}";
+		clod.Arguments << frame << "--db" << db << "{source}" << "{stage:clod}";
 		clod.Outputs.push_back(output("clod", "clod"));
 		plan.Steps.push_back(clod);
 		plan.Kinds.push_back(kind("clod", "Character LODs", true, "The objects at the top of the scene flagged as character LODs, when the scene has them."));
@@ -729,7 +740,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		veget.Id = "veget";
 		veget.Title = "Vegetables";
 		veget.Tool = "pipeline_max_export_veget";
-		veget.Arguments << "--db" << db << "{source}" << "{stage:veget}";
+		veget.Arguments << frame << "--db" << db << "{source}" << "{stage:veget}";
 		veget.Outputs.push_back(output("veget", "veget"));
 		plan.Steps.push_back(veget);
 		plan.Kinds.push_back(kind("veget", "Vegetables", true, "The objects at the top of the scene flagged as vegetables, when the scene has them."));
@@ -743,7 +754,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		ig.Id = "ig";
 		ig.Title = "Instance groups";
 		ig.Tool = "pipeline_max_export_ig";
-		ig.Arguments << "--db" << db;
+		ig.Arguments << frame << "--db" << db;
 		if (ligo)
 			ig.Arguments << "--ligo" << "{stage:ig}" << "{source}";
 		else
@@ -769,6 +780,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		cmb.Id = "cmb";
 		cmb.Title = "Collision meshes";
 		cmb.Tool = "pipeline_max_export_cmb";
+		cmb.Arguments << frame;
 		if (ligo)
 			cmb.Arguments << "--ligo";
 		cmb.Arguments << "--db" << db << "{source}" << "{stage:cmb}";
@@ -790,7 +802,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		pacs.Id = "pacs_prim";
 		pacs.Title = "PACS primitives";
 		pacs.Tool = "pipeline_max_export_pacs_prim";
-		pacs.Arguments << "{source}" << QString("{stage:pacs_prim}/%1.pacs_prim").arg(stem);
+		pacs.Arguments << frame << "{source}" << QString("{stage:pacs_prim}/%1.pacs_prim").arg(stem);
 		pacs.NothingCode = 3;
 		pacs.NothingLine = "no PACS primitives";
 		pacs.Outputs.push_back(output("pacs_prim", "pacs_prim"));
@@ -809,6 +821,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		zone.Id = "zone";
 		zone.Title = "Zones";
 		zone.Tool = "pipeline_max_export_zone";
+		zone.Arguments << frame;
 		if (ligo)
 		{
 			// the tile bank of the ecosystem, for the bricks with symmetry or rotation (the one the view draws the zones with)
@@ -1042,8 +1055,8 @@ std::vector<SToolStep> gltfConverterSteps(const SExportContent &content)
 	convert.Title = "glTF";
 	convert.Tool = "pipeline_max_export_gltf";
 	// what the export plan gives the tools for the same file: the graphics folder, the ecosystem's tile bank of a ligo
-	// brick, no lighting where the project says so
-	convert.Arguments << "--db" << native(content.Graphics);
+	// brick, no lighting where the project says so, and the frame the scene is shown at
+	convert.Arguments << frameArguments(content) << "--db" << native(content.Graphics);
 	if (isLigoFile(content.File))
 	{
 		const QString bank = ligoTileBank(content);

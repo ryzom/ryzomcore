@@ -867,9 +867,29 @@ public:
 	/// the details (what the path rules said), for the tooltip of the status bar and the log. The window
 	/// shows it once, the materials say the rest.
 	virtual QString loadSummary() const { return QString(); }
-	/// The time the scene is shown at where the file was saved at another time than its first frame ("frame 50"), which
-	/// the status bar says once it is open; empty otherwise
+	/// The time the scene is shown at where the file was saved at another time than its first frame ("frame 50", or
+	/// "frame 50, shown at frame 0" where it is shown at frame 0), which the status bar says once it is open; empty
+	/// otherwise
 	virtual QString shownAtText() const { return QString(); }
+	/// Whether the scene can be shown at frame 0 instead of the frame its file was saved at (View > Show Frame 0): a .max
+	/// file saved at another frame, or one that stores none; why otherwise
+	virtual bool canShowFrame0(QString *why = nullptr) const
+	{
+		if (why)
+			*why = "Only the scene of a .max file is read at a time.";
+		return false;
+	}
+	/// The scene is shown at frame 0, or will be once it is loaded again (setShowFrame0)
+	virtual bool showsFrame0() const { return false; }
+	/// Shows the scene at frame 0, or at the frame its file was saved at again: the file is loaded again, as Revert loads it
+	/// (contentReplaced follows); refused with the reason for a scene with unsaved edits, one that loads, and one
+	/// canShowFrame0 refuses
+	virtual bool setShowFrame0(bool on, QString &error)
+	{
+		(void)on;
+		canShowFrame0(&error);
+		return false;
+	}
 	/// Every message of the last load, the errors first, then the warnings, then the notes; in each, those about the model as
 	/// a whole before those of its materials (in the order of the file). The Messages tab of the window lists them, and the
 	/// log has them at their levels.

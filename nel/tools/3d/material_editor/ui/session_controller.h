@@ -255,6 +255,9 @@ public:
 	/// Loads the scene again from disk. Unsaved edits: asked (UnsavedAsk, the window), dropped (UnsavedDiscard)
 	/// or refused (UnsavedRefuse); the endpoint never asks.
 	TRevertResult revertActive(TUnsavedEdits unsaved, QString &error);
+	/// Shows the scene at frame 0, or at the frame its file was saved at again (View > Show Frame 0): it is loaded again
+	/// in the background, as Revert loads it; refused with the reason (IEditorDocument::setShowFrame0)
+	bool showFrame0Active(bool on, QString &error);
 	bool overwriteActive(QString &error);
 	/// Where the shown model keeps its NeL data, as its selector in the Material panel chooses: one undo
 	/// step of the model, and the default of the next glTF that holds none (the settings).

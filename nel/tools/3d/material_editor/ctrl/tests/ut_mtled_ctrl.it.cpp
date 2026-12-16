@@ -3691,7 +3691,8 @@ TEST(MtledCtrl, TheTimeOfAMaxFile)
 			if (tab.get("messages").at(k).get("text").getString()
 			    == "The file was saved with the time slider at frame 50: the view, the samples and every export show and write the scene at that "
 			       "time, as it was on screen when the file was saved. A build that runs the export plugin from a script opens the "
-			       "file at frame 0 and exports the scene there: save the file with the time slider at frame 0 for its exports to be these.")
+			       "file at frame 0 and exports the scene there: save the file with the time slider at frame 0 for its exports to be these. "
+			       "View > Show Frame 0 shows the scene at frame 0 instead, as the export tools read it with --frame 0.")
 				++said;
 		}
 		EXPECT_EQ(said, 1u) << tab.toString();
@@ -3704,6 +3705,78 @@ TEST(MtledCtrl, TheTimeOfAMaxFile)
 		const CJsonValue streetTab = ok(client, "app.messages");
 		for (uint k = 0; k < streetTab.get("messages").size(); ++k)
 			EXPECT_EQ(streetTab.get("messages").at(k).get("text").getString().find("time slider"), std::string::npos) << streetTab.toString();
+	});
+}
+
+// The same file shown at frame 0 (View > Show Frame 0): the state of the scene says the frame shown and the frame it was
+// saved at, the Messages tab says it, the export plan runs the tools that read the scene at a time with --frame 0, and it is
+// shown at the frame it was saved at again; a file saved at frame 0 refuses it
+TEST(MtledCtrl, AMaxFileShownAtFrame0)
+{
+	CCtrlFixture f;
+	const QString keyed = QString::fromUtf8(MTLED_REPO_SOURCE) + "nel/tools/3d/pipeline_max/test_scene/keyed_default_50.max";
+	const QString street = QString::fromUtf8(MTLED_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max";
+	QDir().mkpath(f.Editor.Project.file("max"));
+	ASSERT_TRUE(QFile::copy(keyed, f.Editor.Project.file("max/keyed_default_50.max"))) << keyed.toStdString();
+	ASSERT_TRUE(QFile::copy(street, f.Editor.Project.file("max/street.max"))) << street.toStdString();
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		EXPECT_TRUE(ok(client, "doc.open", json("{\"path\": \"max/keyed_default_50.max\", \"timeout_ms\": 60000}"), 70000).get("loaded").getBool());
+		CJsonValue time = ok(client, "app.state").get("scene").get("time");
+		EXPECT_FALSE(time.get("at_frame_0").getBool(true)) << time.toString();
+		EXPECT_TRUE(time.get("can_show_frame_0").getBool(false)) << time.toString();
+		EXPECT_EQ(time.get("shown_text").getString(), "frame 50") << time.toString();
+
+		const CJsonValue shown = ok(client, "doc.show_frame_0", json("{\"on\": true, \"timeout_ms\": 60000}"), 70000);
+		EXPECT_TRUE(shown.get("at_frame_0").getBool(false)) << shown.toString();
+		time = ok(client, "app.state").get("scene").get("time");
+		EXPECT_TRUE(time.get("at_frame_0").getBool(false)) << time.toString();
+		EXPECT_EQ(time.get("ticks").getInt(-1), 8000) << time.toString();
+		EXPECT_EQ(time.get("text").getString(), "frame 50") << time.toString();
+		EXPECT_EQ(time.get("shown_ticks").getInt(-1), 0) << time.toString();
+		EXPECT_EQ(time.get("shown_text").getString(), "frame 0") << time.toString();
+		const CJsonValue tab = ok(client, "app.messages");
+		uint said = 0;
+		for (uint k = 0; k < tab.get("messages").size(); ++k)
+		{
+			if (tab.get("messages").at(k).get("text").getString()
+			    == "The file was saved with the time slider at frame 50, and is shown at frame 0 (View > Show Frame 0): the view, the samples and "
+			       "every export show and write the scene at frame 0, as a build that runs the export plugin from a script exports it, and the "
+			       "export tools run with --frame 0. The keys of its animated values are not edited here: the file stores their values at "
+			       "frame 50, which an edit of the keys would leave as they were.")
+				++said;
+		}
+		EXPECT_EQ(said, 1u) << tab.toString();
+		// the tools that read the scene at a time run with --frame 0, the animation and the skeleton weight template without
+		const CJsonValue plan = ok(client, "doc.export_plan");
+		const CJsonValue steps = plan.get("steps");
+		uint withFrame = 0;
+		for (uint k = 0; k < steps.size(); ++k)
+		{
+			const std::string tool = steps.at(k).get("tool").getString();
+			const std::string arguments = steps.at(k).get("arguments").toString();
+			const bool given = arguments.find("\"--frame\",\"0\"") != std::string::npos || arguments.find("\"--frame\", \"0\"") != std::string::npos;
+			if (tool == "pipeline_max_export_anim" || tool == "pipeline_max_export_swt")
+				EXPECT_FALSE(given) << tool << " " << arguments;
+			else if (tool == "pipeline_max_export_shape")
+				EXPECT_TRUE(given) << tool << " " << arguments;
+			withFrame += given ? 1 : 0;
+		}
+		EXPECT_GT(withFrame, 0u) << plan.toString();
+
+		const CJsonValue back = ok(client, "doc.show_frame_0", json("{\"on\": false, \"timeout_ms\": 60000}"), 70000);
+		EXPECT_FALSE(back.get("at_frame_0").getBool(true)) << back.toString();
+		time = ok(client, "app.state").get("scene").get("time");
+		EXPECT_FALSE(time.get("at_frame_0").getBool(true)) << time.toString();
+		EXPECT_EQ(time.get("shown_text").getString(), "frame 50") << time.toString();
+
+		ok(client, "doc.close");
+		EXPECT_TRUE(ok(client, "doc.open", json("{\"path\": \"max/street.max\", \"timeout_ms\": 60000}"), 70000).get("loaded").getBool());
+		time = ok(client, "app.state").get("scene").get("time");
+		EXPECT_FALSE(time.get("can_show_frame_0").getBool(true)) << time.toString();
+		const std::string why = refused(client, "doc.show_frame_0", json("{\"on\": true}"));
+		EXPECT_NE(why.find("The file was saved with the time slider at frame 0, where the scene is shown already."), std::string::npos) << why;
 	});
 }
 #endif
