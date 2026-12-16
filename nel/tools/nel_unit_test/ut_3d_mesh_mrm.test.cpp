@@ -3,7 +3,8 @@
  * \brief NL3D::CMeshMRMGeom streams: an MRM whose finer levels add no wedge (one that reduces nothing, plain or
  * skinned, and one whose last collapse joins two corners at one place) saved and read back to the same levels, by the
  * whole load and level by level, and an MRM each level of which adds wedges saved with the ranges it was built with.
- * And what the builder does to the vertices: a raised vertex of a flat grid stays.
+ * And what the builder does to the vertices: a raised vertex of a flat grid stays, and no level of a flat mesh turns a
+ * face over.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -455,6 +456,25 @@ TEST(CUT3DMeshMRM, theRaisedVertexOfAFlatGridStaysInEveryLevel)
 	{
 		const std::vector<NLMISC::CVector> corners = trianglesOfLevel(geom, l);
 		EXPECT_NE(corners.end(), std::find(corners.begin(), corners.end(), mb.Vertices[middle])) << "level " << l << " (" << corners.size() / 3 << " faces)";
+	}
+}
+
+// No level of a flat mesh of uneven triangles turns a face over: a collapse that would turn the normal of a face it
+// keeps by more than about 78 degrees waits behind the others, and a flat mesh always has another collapse
+TEST(CUT3DMeshMRM, noLevelOfAFlatMeshTurnsAFaceOver)
+{
+	const NL3D::CMesh::CMeshBuild mb = grid(8, true, std::vector<float>());
+	NL3D::CMeshMRMGeom geom;
+	build(geom, mb, 20);
+	ASSERT_EQ(11u, geom.getNbLod());
+	for (uint l = 0; l < geom.getNbLod(); ++l)
+	{
+		const std::vector<NLMISC::CVector> corners = trianglesOfLevel(geom, l);
+		for (size_t c = 0; c + 2 < corners.size(); c += 3)
+		{
+			const NLMISC::CVector n = (corners[c + 1] - corners[c]) ^ (corners[c + 2] - corners[c]);
+			EXPECT_GE(n.z, 0.f) << "level " << l << ": face " << c / 3 << " turned over";
+		}
 	}
 }
 

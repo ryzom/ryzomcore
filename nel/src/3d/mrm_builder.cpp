@@ -259,6 +259,8 @@ static const double NL3D_MRM_SHARP_COS = 0.866;
 // The part of the squared length of an edge in its cost, which orders by size the collapses of flat areas, where the
 // quadric error is zero: far below any error that matters.
 static const double NL3D_MRM_LENGTH_WEIGHT = 1e-12;
+// A collapse that turns the normal of a face it keeps by more than this (its cosine) turns the face over
+static const double NL3D_MRM_FLIP_COS = 0.2;
 
 // ***************************************************************************
 void CMRMBuilder::initQuadrics()
@@ -418,7 +420,152 @@ double CMRMBuilder::edgeError(const CMRMEdge &edge, float interValue) const
 }
 
 // ***************************************************************************
-float CMRMBuilder::computeEdgeCost(const CMRMEdge &edge)
+uint CMRMBuilder::edgeGuards(const CMRMEdge &edge, float interValue)
+{
+	const sint va = edge.v0, vb = edge.v1;
+	CMRMVertex &a = TmpVertices[va], &b = TmpVertices[vb];
+	const CVector p = interpolate(a.Current, b.Current, interValue);
+	uint guards = 0;
+	sint i;
+
+	// The faces of the edge, which the collapse deletes, and their third vertices
+	std::vector<sint> edgeFaces, opposite;
+	for (i = 0; i < (sint)a.SharedFaces.size(); i++)
+	{
+		CMRMFaceBuild &face = TmpFaces[a.SharedFaces[i]];
+		if (!face.hasVertex(vb))
+			continue;
+		edgeFaces.push_back(a.SharedFaces[i]);
+		for (uint c = 0; c < 3; ++c)
+		{
+			if (face.Corner[c].Vertex != va && face.Corner[c].Vertex != vb)
+				opposite.push_back(face.Corner[c].Vertex);
+		}
+	}
+
+	// The faces the collapse keeps around the two vertices: turned over in space, or in a UV set
+	std::vector<sint> neighbours[2];
+	for (uint side = 0; side < 2; ++side)
+	{
+		const CMRMVertex &vertex = side ? b : a;
+		for (i = 0; i < (sint)vertex.SharedFaces.size(); i++)
+		{
+			CMRMFaceBuild &face = TmpFaces[vertex.SharedFaces[i]];
+			for (uint c = 0; c < 3; ++c)
+			{
+				const sint v = face.Corner[c].Vertex;
+				if (v != va && v != vb && !findElement(neighbours[side], v))
+					neighbours[side].push_back(v);
+			}
+			if (face.hasVertex(va) && face.hasVertex(vb))
+				continue;
+
+			double before[3][3], after[3][3];
+			bool moved[3];
+			for (uint c = 0; c < 3; ++c)
+			{
+				const CVector &q = TmpVertices[face.Corner[c].Vertex].Current;
+				moved[c] = face.Corner[c].Vertex == va || face.Corner[c].Vertex == vb;
+				const CVector &r = moved[c] ? p : q;
+				before[c][0] = q.x, before[c][1] = q.y, before[c][2] = q.z;
+				after[c][0] = r.x, after[c][1] = r.y, after[c][2] = r.z;
+			}
+			double nb[3], na[3];
+			{
+				const double u[3] = { before[1][0] - before[0][0], before[1][1] - before[0][1], before[1][2] - before[0][2] };
+				const double w[3] = { before[2][0] - before[0][0], before[2][1] - before[0][1], before[2][2] - before[0][2] };
+				nb[0] = u[1] * w[2] - u[2] * w[1], nb[1] = u[2] * w[0] - u[0] * w[2], nb[2] = u[0] * w[1] - u[1] * w[0];
+			}
+			{
+				const double u[3] = { after[1][0] - after[0][0], after[1][1] - after[0][1], after[1][2] - after[0][2] };
+				const double w[3] = { after[2][0] - after[0][0], after[2][1] - after[0][1], after[2][2] - after[0][2] };
+				na[0] = u[1] * w[2] - u[2] * w[1], na[1] = u[2] * w[0] - u[0] * w[2], na[2] = u[0] * w[1] - u[1] * w[0];
+			}
+			const double lb = sqrt(nb[0] * nb[0] + nb[1] * nb[1] + nb[2] * nb[2]);
+			const double la = sqrt(na[0] * na[0] + na[1] * na[1] + na[2] * na[2]);
+			if (lb > 0.0 && la > 0.0 && nb[0] * na[0] + nb[1] * na[1] + nb[2] * na[2] < NL3D_MRM_FLIP_COS * lb * la)
+				guards |= GuardFlip;
+
+			for (sint attId = 0; attId < NumAttributes; attId++)
+			{
+				if (_AttributeKinds[attId] != AttributeUv)
+					continue;
+				double uvBefore[3][2], uvAfter[3][2];
+				for (uint c = 0; c < 3; ++c)
+				{
+					const sint wedge = face.Corner[c].Attributes[attId];
+					const CVectorH &uv = TmpAttributes[attId][wedge].Current;
+					uvBefore[c][0] = uvAfter[c][0] = uv.x;
+					uvBefore[c][1] = uvAfter[c][1] = uv.y;
+					if (!moved[c])
+						continue;
+					// a wedge of a deleted face takes the value the collapse interpolates in it; another keeps its own
+					for (uint e = 0; e < edgeFaces.size(); ++e)
+					{
+						CMRMFaceBuild &deleted = TmpFaces[edgeFaces[e]];
+						if (!deleted.hasWedge(attId, wedge))
+							continue;
+						const CVectorH itp = interpolate(TmpAttributes[attId][deleted.getAssociatedWedge(attId, va)].Current,
+						    TmpAttributes[attId][deleted.getAssociatedWedge(attId, vb)].Current, interValue);
+						uvAfter[c][0] = itp.x;
+						uvAfter[c][1] = itp.y;
+						break;
+					}
+				}
+				const double areaBefore = (uvBefore[1][0] - uvBefore[0][0]) * (uvBefore[2][1] - uvBefore[0][1])
+				    - (uvBefore[1][1] - uvBefore[0][1]) * (uvBefore[2][0] - uvBefore[0][0]);
+				const double areaAfter = (uvAfter[1][0] - uvAfter[0][0]) * (uvAfter[2][1] - uvAfter[0][1])
+				    - (uvAfter[1][1] - uvAfter[0][1]) * (uvAfter[2][0] - uvAfter[0][0]);
+				if ((areaBefore > 0.0 && areaAfter < 0.0) || (areaBefore < 0.0 && areaAfter > 0.0))
+					guards |= GuardUvFold;
+			}
+		}
+	}
+
+	// The link condition: the vertices next to both are the third vertices of the faces of the edge only (else the
+	// collapse joins two faces into one, or makes an edge of more than two faces), and an edge inside the mesh does not
+	// join two vertices of its open borders (else the collapse pinches the mesh)
+	for (i = 0; i < (sint)neighbours[0].size(); i++)
+	{
+		if (findElement(neighbours[1], neighbours[0][i]) && !findElement(opposite, neighbours[0][i]))
+		{
+			guards |= GuardLink;
+			break;
+		}
+	}
+	if (edgeFaces.size() >= 2 && !(guards & GuardLink) && !vertexClosed(va) && !vertexClosed(vb))
+		guards |= GuardLink;
+
+	return guards;
+}
+
+// ***************************************************************************
+void CMRMBuilder::pushEdgeUp(const CMRMEdge &edge)
+{
+	// every entry of the edge, in the faces of its two vertices (a face may hold the edge twice if two of its corners
+	// are on one vertex)
+	for (uint side = 0; side < 2; ++side)
+	{
+		CMRMVertex &vertex = TmpVertices[side ? edge.v1 : edge.v0];
+		for (uint i = 0; i < vertex.SharedFaces.size(); ++i)
+		{
+			CMRMFaceBuild &face = TmpFaces[vertex.SharedFaces[i]];
+			for (sint k = 0; k < 3; ++k)
+			{
+				bool &valid = k == 0 ? face.ValidIt0 : (k == 1 ? face.ValidIt1 : face.ValidIt2);
+				ItEdgeMap &it = k == 0 ? face.It0 : (k == 1 ? face.It1 : face.It2);
+				if (!valid || !(face.getEdge(k) == edge) || it->first.first != 0)
+					continue;
+				const float cost = it->first.second;
+				EdgeCollapses.erase(it);
+				it = EdgeCollapses.insert(TEdgeMap::value_type(TEdgeCost(1, cost), CMRMEdgeFace(face.getEdge(k), &face)));
+			}
+		}
+	}
+}
+
+// ***************************************************************************
+TEdgeCost CMRMBuilder::computeEdgeCost(const CMRMEdge &edge)
 {
 	sint v1 = edge.v0;
 	sint v2 = edge.v1;
@@ -429,6 +576,7 @@ float CMRMBuilder::computeEdgeCost(const CMRMEdge &edge)
 	// the two, and to the planes that hold its borders, seams and creases in place), and a small part of the squared
 	// length of the edge, which orders the collapses of a flat area by size.
 	float cost = (float)edgeError(edge, edgeInterValue(edge));
+	sint tier = 0;
 
 	// **** Interface Sewing cost
 	if(_HasMeshInterfaces)
@@ -460,6 +608,7 @@ float CMRMBuilder::computeEdgeCost(const CMRMEdge &edge)
 				{
 					// This edge must not collapse at this Lod, set an infinite priority (hope will never collapse).
 					cost= FLT_MAX;
+					tier = 2;
 				}
 			}
 			else
@@ -476,7 +625,7 @@ float CMRMBuilder::computeEdgeCost(const CMRMEdge &edge)
 		}
 	}
 
-	return cost;
+	return TEdgeCost(tier, cost);
 }
 
 // ***************************************************************************
@@ -503,7 +652,7 @@ bool	CMRMBuilder::faceShareWedges(CMRMFaceBuild *face, sint attribId, sint numVe
 // ***************************************************************************
 void	CMRMBuilder::insertFaceIntoEdgeList(CMRMFaceBuild &f)
 {
-	float	len;
+	TEdgeCost len;
 	if(f.ValidIt0)
 	{
 		len= computeEdgeCost(f.getEdge(0));
@@ -1074,11 +1223,27 @@ void	CMRMBuilder::collapseEdges(sint nWantedFaces)
 			continue;
 		}
 
-
-		// 1. else, OK, collapse it!!
+		// 1. else, the place of the vertex the collapse keeps, and the guards of the collapse: a collapse of the level
+		// (not one a mesh interface orders) that turns a face over or breaks the link condition waits behind the others
+		// (pushEdgeUp), until a collapse around changes it and its cost is made again
 		//===========================
+		const TEdgeCost key = EdgeIt->first;
+		const float interValue = edgeInterValue(edge);
+		if (key.first == 0 && key.second >= 0.f)
+		{
+			const uint guards = edgeGuards(edge, interValue);
+			if (guards)
+			{
+				pushEdgeUp(edge);
+				nlassert(EdgeCollapses.begin()->first.first != 0 || EdgeCollapses.begin()->first.second != key.second
+				    || !(EdgeCollapses.begin()->second == edge));
+				continue;
+			}
+		}
+
+		// OK, collapse it!!
 		sint	vertexCollapsed= edge.v0;
-		nCurrentFaces -= collapseEdge(edge, edgeInterValue(edge));
+		nCurrentFaces -= collapseEdge(edge, interValue);
 
 		// 2. Must reorder all his neighborhood.
 		//======================================

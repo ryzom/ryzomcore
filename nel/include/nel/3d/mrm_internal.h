@@ -226,7 +226,10 @@ struct	CMRMEdgeFace : public CMRMEdge
  * \author Nevrax France
  * \date 2000
  */
-typedef	std::multimap<float, CMRMEdgeFace>	TEdgeMap;
+// The key of an edge in the map: a tier (0 the collapses of the level, 1 those a guard of the collapse pushed up, 2
+// those a mesh interface keeps for a coarser level), then the cost.
+typedef std::pair<sint, float> TEdgeCost;
+typedef std::multimap<TEdgeCost, CMRMEdgeFace> TEdgeMap;
 typedef	TEdgeMap::iterator					ItEdgeMap;
 
 

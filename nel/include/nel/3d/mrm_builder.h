@@ -112,13 +112,24 @@ private:
 	bool	vertexContinue(sint numvertex);
 	bool vertexClosed(sint numvertex);
 	bool edgeContinue(const CMRMEdge &edge);
-	float	computeEdgeCost(const CMRMEdge &edge);
+	TEdgeCost computeEdgeCost(const CMRMEdge &edge);
 	/// The quadric errors of the vertices, from the planes of the faces and of their borders, seams and creases
 	void initQuadrics();
 	/// Where the collapse of the edge puts the vertex it keeps (InterValue: 0 at edge.v0, 1 at edge.v1)
 	float edgeInterValue(const CMRMEdge &edge);
 	/// The quadric error of the vertex the collapse of the edge makes at that place, and a small part of its length
 	double edgeError(const CMRMEdge &edge, float interValue) const;
+	/// What a collapse of the edge to that place would break: GuardFlip, a face it keeps turned over; GuardUvFold, a face
+	/// it keeps turned over in a UV set; GuardLink, the link condition
+	enum
+	{
+		GuardFlip = 1,
+		GuardUvFold = 2,
+		GuardLink = 4
+	};
+	uint edgeGuards(const CMRMEdge &edge, float interValue);
+	/// Put the entries of the edge behind the collapses of the level (tier 1)
+	void pushEdgeUp(const CMRMEdge &edge);
 	// @}
 
 
