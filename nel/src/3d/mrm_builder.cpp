@@ -17,6 +17,8 @@
 #include "std3d.h"
 
 #include "nel/3d/mrm_builder.h"
+
+#include <float.h>
 #include "nel/3d/mrm_parameters.h"
 
 using namespace NLMISC;
@@ -57,6 +59,50 @@ static bool	deleteElement(vector<sint>	&array, sint elt)
 	//return remove(array.begin(), array.end(), elt)!=array.end();
 }
 
+// ***************************************************************************
+/**
+ * The quadric errors of the collapses are sums and products of doubles, rounded to the nearest. A 64-bit build computes
+ * each operation in double; a 32-bit build that keeps them on the x87 unit computes them at the precision the unit is
+ * set to, which the program that calls the build decides (24, 53 or 64 bits). At 53 bits each operation of the unit
+ * gives the double of the 64-bit build (the range of the exponent aside, which errors of meshes never reach). A build
+ * sets 53 bits and the rounding to the nearest for its time (a caller may have left another rounding, as the fast
+ * floor of NLMISC does), and gives back the control word it was called with.
+ */
+class CMRMDoublePrecision
+{
+public:
+#if defined(_MSC_VER) && defined(_M_IX86)
+	CMRMDoublePrecision()
+	{
+		unsigned int cw;
+		_controlfp_s(&m_Saved, 0, 0);
+		_controlfp_s(&cw, _PC_53 | _RC_NEAR, _MCW_PC | _MCW_RC);
+	}
+	~CMRMDoublePrecision()
+	{
+		unsigned int cw;
+		_controlfp_s(&cw, m_Saved & (_MCW_PC | _MCW_RC), _MCW_PC | _MCW_RC);
+	}
+
+private:
+	unsigned int m_Saved;
+#elif defined(_MSC_VER)
+	CMRMDoublePrecision()
+	{
+		unsigned int cw;
+		_controlfp_s(&m_Saved, 0, 0);
+		_controlfp_s(&cw, _RC_NEAR, _MCW_RC);
+	}
+	~CMRMDoublePrecision()
+	{
+		unsigned int cw;
+		_controlfp_s(&cw, m_Saved & _MCW_RC, _MCW_RC);
+	}
+
+private:
+	unsigned int m_Saved;
+#endif
+};
 
 // ***************************************************************************
 // ***************************************************************************
@@ -135,32 +181,6 @@ bool	CMRMBuilder::vertexClosed(sint numvertex)
 	return true;
 }
 // ***************************************************************************
-float	CMRMBuilder::getDeltaFaceNormals(sint numvertex)
-{
-	// return a positive value of Somme(|DeltaNormals|) / NNormals.
-	CMRMVertex	&vert= TmpVertices[numvertex];
-	float	delta=0;
-	CVector	refNormal(0.f, 0.f, 0.f);
-	sint	nfaces=(sint)vert.SharedFaces.size();
-	for(sint i=0;i<nfaces;i++)
-	{
-		CVector	normal;
-		CVector	&v0= TmpVertices[TmpFaces[i].Corner[0].Vertex].Current;
-		CVector	&v1= TmpVertices[TmpFaces[i].Corner[1].Vertex].Current;
-		CVector	&v2= TmpVertices[TmpFaces[i].Corner[2].Vertex].Current;
-		normal= (v1-v0)^(v2-v0);
-		normal.normalize();
-		if(i==0)
-			refNormal=normal;
-		else
-			delta+=(1-refNormal*normal);
-	}
-	if(nfaces<2)
-		return 0;
-	else
-		return delta/(nfaces-1);
-}
-// ***************************************************************************
 bool	CMRMBuilder::edgeContinue(const CMRMEdge &edge)
 {
 	sint v0= edge.v0;
@@ -206,64 +226,209 @@ bool	CMRMBuilder::edgeContinue(const CMRMEdge &edge)
 	return true;
 }
 // ***************************************************************************
-bool	CMRMBuilder::edgeNearUniqueMatFace(const CMRMEdge &edge)
+// a * (1 - t) + b * t, each float operation rounded alike in every build (see CMRMArithmetic)
+static CVector interpolate(const CVector &a, const CVector &b, float t)
 {
-	sint v0= edge.v0;
-	sint v1= edge.v1;
-	CMRMVertex	&Vertex1=TmpVertices[v0];
-
-	// build list sharing edge.
-	vector<sint>	deletedFaces;
-	sint i;
-	for(i=0;i<(sint)Vertex1.SharedFaces.size();i++)
-	{
-		sint	numFace= Vertex1.SharedFaces[i];
-		if(TmpFaces[numFace].hasVertex(v1))
-			deletedFaces.push_back(numFace);
-	}
-
-	// test if faces are not isolated OneMaterial faces.
-	for(i=0;i<(sint)deletedFaces.size();i++)
-	{
-		CMRMFaceBuild	&f=TmpFaces[deletedFaces[i]];
-		if( !edgeContinue(f.getEdge(0)) &&
-			!edgeContinue(f.getEdge(1)) &&
-			!edgeContinue(f.getEdge(2)))
-			return true;
-	}
-
-	return false;
+	const float s = CMRMArithmetic::sub(1.f, t);
+	return CVector(CMRMArithmetic::add(CMRMArithmetic::mul(a.x, s), CMRMArithmetic::mul(b.x, t)),
+	    CMRMArithmetic::add(CMRMArithmetic::mul(a.y, s), CMRMArithmetic::mul(b.y, t)),
+	    CMRMArithmetic::add(CMRMArithmetic::mul(a.z, s), CMRMArithmetic::mul(b.z, t)));
 }
 
 // ***************************************************************************
-float	CMRMBuilder::computeEdgeCost(const CMRMEdge &edge)
+static CVectorH interpolate(const CVectorH &a, const CVectorH &b, float t)
 {
-	sint	v1= edge.v0;
-	sint	v2= edge.v1;
+	const float s = CMRMArithmetic::sub(1.f, t);
+	return CVectorH(CMRMArithmetic::add(CMRMArithmetic::mul(a.x, s), CMRMArithmetic::mul(b.x, t)),
+	    CMRMArithmetic::add(CMRMArithmetic::mul(a.y, s), CMRMArithmetic::mul(b.y, t)),
+	    CMRMArithmetic::add(CMRMArithmetic::mul(a.z, s), CMRMArithmetic::mul(b.z, t)),
+	    CMRMArithmetic::add(CMRMArithmetic::mul(a.w, s), CMRMArithmetic::mul(b.w, t)));
+}
+
+// ***************************************************************************
+// The weights of the planes that hold the features of the mesh in place. A plane through an edge of a feature, square to
+// a face of the edge, goes into the quadrics of the two vertices of the edge with this weight times the squared length
+// of the edge: against the planes of the faces, weighted by their area, it keeps the feature where it is, sliding along
+// itself.
+// An open border (an edge of one face), a border between materials, a seam of a UV set:
+static const double NL3D_MRM_WEIGHT_BORDER = 1000.0;
+// A crease: a seam of the normals (a break of the smoothing) or of the colours, or an edge where the normals of the two
+// faces differ by more than NL3D_MRM_SHARP_COS (30 degrees):
+static const double NL3D_MRM_WEIGHT_CREASE = 100.0;
+static const double NL3D_MRM_SHARP_COS = 0.866;
+// The part of the squared length of an edge in its cost, which orders by size the collapses of flat areas, where the
+// quadric error is zero: far below any error that matters.
+static const double NL3D_MRM_LENGTH_WEIGHT = 1e-12;
+
+// ***************************************************************************
+void CMRMBuilder::initQuadrics()
+{
+	// The plane of each face, weighted by its area, into the quadrics of its three vertices
+	std::vector<double> normals(TmpFaces.size() * 3, 0.0);
+	for (uint f = 0; f < TmpFaces.size(); ++f)
+	{
+		const CMRMFaceBuild &face = TmpFaces[f];
+		const CVector &p0 = TmpVertices[face.Corner[0].Vertex].Current;
+		const CVector &p1 = TmpVertices[face.Corner[1].Vertex].Current;
+		const CVector &p2 = TmpVertices[face.Corner[2].Vertex].Current;
+		const double e1[3] = { (double)p1.x - p0.x, (double)p1.y - p0.y, (double)p1.z - p0.z };
+		const double e2[3] = { (double)p2.x - p0.x, (double)p2.y - p0.y, (double)p2.z - p0.z };
+		double n[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+		const double len = sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+		if (len <= 0.0)
+			continue;
+		n[0] /= len;
+		n[1] /= len;
+		n[2] /= len;
+		normals[f * 3] = n[0];
+		normals[f * 3 + 1] = n[1];
+		normals[f * 3 + 2] = n[2];
+		const double d = -(n[0] * p0.x + n[1] * p0.y + n[2] * p0.z);
+		for (uint c = 0; c < 3; ++c)
+			TmpVertices[face.Corner[c].Vertex].Quadric.addPlane(n[0], n[1], n[2], d, 0.5 * len);
+	}
+
+	// The features: for each edge of a face that is an open border, a border of materials, a seam or a crease, the plane
+	// through the edge square to the face, into the quadrics of the two vertices
+	for (uint f = 0; f < TmpFaces.size(); ++f)
+	{
+		const double *n = &normals[f * 3];
+		if (n[0] == 0.0 && n[1] == 0.0 && n[2] == 0.0)
+			continue;
+		CMRMFaceBuild &face = TmpFaces[f];
+		for (uint k = 0; k < 3; ++k)
+		{
+			const sint v0 = face.Corner[k].Vertex;
+			const sint v1 = face.Corner[(k + 1) % 3].Vertex;
+			const CMRMVertex &vertex0 = TmpVertices[v0];
+			double weight = 0.0;
+			uint others = 0;
+			for (uint i = 0; i < vertex0.SharedFaces.size(); ++i)
+			{
+				const sint g = vertex0.SharedFaces[i];
+				CMRMFaceBuild &other = TmpFaces[g];
+				if (g == (sint)f || !other.hasVertex(v1))
+					continue;
+				++others;
+				if (other.MaterialId != face.MaterialId)
+					weight = max(weight, NL3D_MRM_WEIGHT_BORDER);
+				for (sint attId = 0; attId < NumAttributes; attId++)
+				{
+					if (other.getAssociatedWedge(attId, v0) != face.getAssociatedWedge(attId, v0)
+					    || other.getAssociatedWedge(attId, v1) != face.getAssociatedWedge(attId, v1))
+						weight = max(weight, _AttributeKinds[attId] == AttributeUv ? NL3D_MRM_WEIGHT_BORDER : NL3D_MRM_WEIGHT_CREASE);
+				}
+				const double *m = &normals[g * 3];
+				if ((m[0] != 0.0 || m[1] != 0.0 || m[2] != 0.0) && n[0] * m[0] + n[1] * m[1] + n[2] * m[2] < NL3D_MRM_SHARP_COS)
+					weight = max(weight, NL3D_MRM_WEIGHT_CREASE);
+			}
+			if (others == 0)
+				weight = NL3D_MRM_WEIGHT_BORDER;
+			if (weight == 0.0)
+				continue;
+			const CVector &pa = vertex0.Current;
+			const CVector &pb = TmpVertices[v1].Current;
+			const double dir[3] = { (double)pb.x - pa.x, (double)pb.y - pa.y, (double)pb.z - pa.z };
+			double m[3] = { dir[1] * n[2] - dir[2] * n[1], dir[2] * n[0] - dir[0] * n[2], dir[0] * n[1] - dir[1] * n[0] };
+			const double len = sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+			if (len <= 0.0)
+				continue;
+			m[0] /= len;
+			m[1] /= len;
+			m[2] /= len;
+			const double d = -(m[0] * pa.x + m[1] * pa.y + m[2] * pa.z);
+			const double w = weight * (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+			TmpVertices[v0].Quadric.addPlane(m[0], m[1], m[2], d, w);
+			TmpVertices[v1].Quadric.addPlane(m[0], m[1], m[2], d, w);
+		}
+	}
+}
+
+// ***************************************************************************
+float CMRMBuilder::edgeInterValue(const CMRMEdge &edge)
+{
+	CMRMVertex &vertex1 = TmpVertices[edge.v0], &vertex2 = TmpVertices[edge.v1];
+
+	// **** If at least one vertex of the edge is on a mesh sewing interface, the interface decides
+	if (_HasMeshInterfaces && (vertex1.InterfaceLink.InterfaceId >= 0 || vertex2.InterfaceLink.InterfaceId >= 0))
+	{
+		// If this is an edge of a mesh sewing interface
+		if (vertex1.InterfaceLink.InterfaceId == vertex2.InterfaceLink.InterfaceId)
+		{
+			// Then the edge is one of the sewing interface mesh. must do special things for it
+			CMRMSewingMesh &sewingMesh = _SewingMeshes[vertex1.InterfaceLink.InterfaceId];
+
+			// get the sewing edge id
+			CMRMEdge sewingEdge;
+			sewingEdge.v0 = vertex1.InterfaceLink.InterfaceVertexId;
+			sewingEdge.v1 = vertex2.InterfaceLink.InterfaceVertexId;
+
+			// Get the edge in the sewing mesh which is said to be collapsed
+			uint vertToCollapse;
+			sint collapseId = sewingMesh.mustCollapseEdge(_CurrentLodComputed, sewingEdge, vertToCollapse);
+			// if exist: if it is v0 which must collapse, then InterValue=1
+			if (collapseId >= 0)
+				return vertToCollapse == (uint)sewingEdge.v0 ? 1.f : 0.f;
+			// This should not happens. But it is still possible if this edge don't want to collapse but if their
+			// is no more choice. Take a default value
+			return 0.f;
+		}
+		// must collapse to the vertex on the sewing interface (as if it was open)
+		// NB: it is possible that both vertices are on a different sewing interface... still collapse (must have to)
+		return vertex1.InterfaceLink.InterfaceId >= 0 ? 0.f : 1.f;
+	}
+
+	// **** If one vertex is "open", ie his shared faces do not represent a closed Fan, then interpolate to this one,
+	// so the mesh has the same silhouette.
+	const bool vc1 = vertexClosed(edge.v0);
+	const bool vc2 = vertexClosed(edge.v1);
+	if (!vc1 && vc2)
+		return 0.f;
+	if (vc1 && !vc2)
+		return 1.f;
+
+	// **** Do the same test but with vertex continue: it is preferable to not move the boundaries of a material, or a
+	// mapping (the wedges the collapse keeps around the vertex it moves keep their values)
+	const bool vt1 = vertexContinue(edge.v0);
+	const bool vt2 = vertexContinue(edge.v1);
+	if (!vt1 && vt2)
+		return 0.f;
+	if (vt1 && !vt2)
+		return 1.f;
+
+	// **** Else the place of the least quadric error along the edge
+	CMRMQuadric quadric = vertex1.Quadric;
+	quadric.add(vertex2.Quadric);
+	const double p[3] = { vertex1.Current.x, vertex1.Current.y, vertex1.Current.z };
+	const double d[3] = { (double)vertex2.Current.x - p[0], (double)vertex2.Current.y - p[1], (double)vertex2.Current.z - p[2] };
+	return (float)quadric.minimumOnSegment(p, d);
+}
+
+// ***************************************************************************
+double CMRMBuilder::edgeError(const CMRMEdge &edge, float interValue) const
+{
+	const CMRMVertex &vertex1 = TmpVertices[edge.v0], &vertex2 = TmpVertices[edge.v1];
+	CMRMQuadric quadric = vertex1.Quadric;
+	quadric.add(vertex2.Quadric);
+	const CVector p = interpolate(vertex1.Current, vertex2.Current, interValue);
+	const double error = quadric.error(p.x, p.y, p.z);
+	const double d[3] = { (double)vertex2.Current.x - vertex1.Current.x, (double)vertex2.Current.y - vertex1.Current.y,
+		(double)vertex2.Current.z - vertex1.Current.z };
+	return (error > 0.0 ? error : 0.0) + NL3D_MRM_LENGTH_WEIGHT * (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+}
+
+// ***************************************************************************
+float CMRMBuilder::computeEdgeCost(const CMRMEdge &edge)
+{
+	sint v1 = edge.v0;
+	sint v2 = edge.v1;
 	// more expensive is the edge, later it will collapse.
 
-
-	// **** standard cost
-
-	// compute size of the edge.
-	float	cost=(TmpVertices[v1].Current-TmpVertices[v2].Current).norm();
-
-	// compute "curvature" of the edge.
-	float	faceCost= (getDeltaFaceNormals(v1)+getDeltaFaceNormals(v2));
-	// totally plane faces (faceCost==0) must be collapsed with respect to size (and not random if cost==0).
-	// else we may have Plane Mesh (like flags) that will collapse in a very ugly way.
-	faceCost= max(faceCost, 0.01f);
-
-	// modulate size with curvature.
-	cost*= faceCost;
-
-	// Like H.Hope, add a weight on discontinuities..
-	if( !vertexContinue(v1) && !vertexContinue(v2) )
-	{
-		// Nb: don't do this on discontinuities edges, unless the unique material face will collapse (pffiou!!).
-		if( edgeContinue(edge) || edgeNearUniqueMatFace(edge) )
-			cost*=4;
-	}
+	// **** standard cost: the quadric error of the vertex the collapse makes, at the place the collapse puts it (the
+	// squared distances to the planes of the faces of the mesh the build began with, around the vertices collapsed into
+	// the two, and to the planes that hold its borders, seams and creases in place), and a small part of the squared
+	// length of the edge, which orders the collapses of a flat area by size.
+	float cost = (float)edgeError(edge, edgeInterValue(edge));
 
 	// **** Interface Sewing cost
 	if(_HasMeshInterfaces)
@@ -313,9 +478,6 @@ float	CMRMBuilder::computeEdgeCost(const CMRMEdge &edge)
 
 	return cost;
 }
-
-
-
 
 // ***************************************************************************
 // ***************************************************************************
@@ -412,7 +574,7 @@ CMesh::CSkinWeight	CMRMBuilder::collapseSkinWeight(const CMesh::CSkinWeight &sw1
 	{
 		CTmpVertexWeight	vw;
 		vw.MatrixId= sw1.MatrixId[i];
-		vw.Weight= sw1.Weights[i]*(1-interValue);
+		vw.Weight = CMRMArithmetic::mul(sw1.Weights[i], CMRMArithmetic::sub(1.f, interValue));
 		// if this weight is not null.
 		if(vw.Weight>0)
 		{
@@ -476,7 +638,7 @@ CMesh::CSkinWeight	CMRMBuilder::collapseSkinWeight(const CMesh::CSkinWeight &sw1
 	float	sumWeight=0;
 	for(i= 0; i<nbMatsOut; i++)
 	{
-		sumWeight+= sws[i].Weight;
+		sumWeight = CMRMArithmetic::add(sumWeight, sws[i].Weight);
 	}
 
 	CMesh::CSkinWeight	ret;
@@ -491,10 +653,9 @@ CMesh::CSkinWeight	CMRMBuilder::collapseSkinWeight(const CMesh::CSkinWeight &sw1
 }
 
 // ***************************************************************************
-sint	CMRMBuilder::collapseEdge(const CMRMEdge &edge)
+sint CMRMBuilder::collapseEdge(const CMRMEdge &edge, float InterValue)
 {
-	sint	i,j;
-	float	InterValue;
+	sint i, j;
 	sint	edgeV1=edge.v0;
 	sint	edgeV2=edge.v1;
 
@@ -506,88 +667,17 @@ sint	CMRMBuilder::collapseEdge(const CMRMEdge &edge)
 	// edge.Vertex2 deleted, and must know on which vertex it collapse.
 	CMRMVertex	&Vertex1=TmpVertices[edgeV1], &Vertex2=TmpVertices[edgeV2];
 
-	// Interpolation choice.
-	// Default is to interpolate vertex 0 to the middle of the edge.
-	InterValue=0.5;
-	//InterValue=1;
-	// **** If at least one vertex of the edge is on a mesh sewing interface, must change InterValue
-	if( _HasMeshInterfaces && (Vertex1.InterfaceLink.InterfaceId>=0 || Vertex2.InterfaceLink.InterfaceId>=0) )
-	{
-		// If this is an edge of a mesh sewing interface
-		if(Vertex1.InterfaceLink.InterfaceId==Vertex2.InterfaceLink.InterfaceId)
-		{
-			// Then the edge is one of the sewing interface mesh. must do special things for it
-			CMRMSewingMesh	&sewingMesh= _SewingMeshes[Vertex1.InterfaceLink.InterfaceId];
-
-			// get the sewing edge id
-			CMRMEdge	sewingEdge;
-			sewingEdge.v0= Vertex1.InterfaceLink.InterfaceVertexId;
-			sewingEdge.v1= Vertex2.InterfaceLink.InterfaceVertexId;
-
-			// Get the edge in the sewing mesh which is said to be collapsed
-			uint	vertToCollapse;
-			sint collapseId= sewingMesh.mustCollapseEdge(_CurrentLodComputed, sewingEdge, vertToCollapse);
-			// if exist
-			if(collapseId>=0)
-			{
-				// if it is v0 which must collapse, then InterValue=1
-				if(vertToCollapse==(uint)sewingEdge.v0)
-					InterValue= 1;
-				else
-					InterValue= 0;
-
-			}
-			else
-			{
-				// This should not happens. But it is still possible if this edge don't want to collapse but if their
-				// is no more choice. Take a default value
-				InterValue= 0;
-			}
-		}
-		else
-		{
-			// must collapse to the vertex on the sewing interface (as if it was open)
-			if(Vertex1.InterfaceLink.InterfaceId>=0)
-			{
-				// NB: it is possible that both vertices are on a different sewing interface... still collapse (must have to)
-				InterValue= 0;
-			}
-			else
-			{
-				// Then Vertex2 is on a sewing interface, collapse to it
-				InterValue= 1;
-			}
-		}
-	}
-	// **** Else, on special cases, it is much more efficient to interpolate at start or at end of edge.
-	else
-	{
-		// If one vertex is "open", ie his shared faces do not represent a closed Fan, then interpolate to this one,
-		// so the mesh has the same silhouette.
-		bool	vc1= vertexClosed(edgeV1);
-		bool	vc2= vertexClosed(edgeV2);
-		if(!vc1 && vc2) InterValue=0;
-		else if(vc1 && !vc2) InterValue=1;
-		else
-		{
-			// Do the same test but with vertex continue: it is preferable to not move the boundaries
-			// of a material, or a mapping.
-			bool	vc1= vertexContinue(edgeV1);
-			bool	vc2= vertexContinue(edgeV2);
-			if(!vc1 && vc2) InterValue=0;
-			if(vc1 && !vc2) InterValue=1;
-		}
-	}
-	/*BENCH_TotalCollapses++;
-	if(InterValue==0.5)
-		BENCH_MiddleCollapses++;*/
+	// InterValue: where the collapse puts the vertex it keeps, along the edge (see edgeInterValue).
 
 	// Collapse the Vertex.
 	//========================
-	Vertex1.Current= Vertex1.Current*(1-InterValue) + Vertex2.Current*InterValue;
+	// (each float operation rounded alike in every build, see CMRMArithmetic: InterValue is anywhere in [0, 1])
+	Vertex1.Current = interpolate(Vertex1.Current, Vertex2.Current, InterValue);
 	for (i = 0; i < (sint)Vertex1.BSCurrent.size(); ++i)
-		Vertex1.BSCurrent[i] = Vertex1.BSCurrent[i]*(1-InterValue) + Vertex2.BSCurrent[i]*InterValue;
+		Vertex1.BSCurrent[i] = interpolate(Vertex1.BSCurrent[i], Vertex2.BSCurrent[i], InterValue);
 	Vertex2.CollapsedTo= edgeV1;
+	// The vertex kept carries the error of both
+	Vertex1.Quadric.add(Vertex2.Quadric);
 	if(_Skinned)
 		Vertex1.CurrentSW= collapseSkinWeight(Vertex1.CurrentSW, Vertex2.CurrentSW, InterValue);
 	if( _HasMeshInterfaces )
@@ -641,21 +731,13 @@ sint	CMRMBuilder::collapseEdge(const CMRMEdge &edge)
 			CVectorH	&w0= TmpAttributes[attId][ face.getAssociatedWedge(attId, edgeV1) ].Current;
 			CVectorH	&w1= TmpAttributes[attId][ face.getAssociatedWedge(attId, edgeV2) ].Current;
 
-			CVectorH	&itp= face.InterpolatedAttribute;
-			itp.x= w0.x*(1-InterValue) + w1.x*InterValue;
-			itp.y= w0.y*(1-InterValue) + w1.y*InterValue;
-			itp.z= w0.z*(1-InterValue) + w1.z*InterValue;
-			itp.w= w0.w*(1-InterValue) + w1.w*InterValue;
+			face.InterpolatedAttribute = interpolate(w0, w1, InterValue);
 
 			for (j = 0; j < (sint)face.BSInterpolated.size(); ++j)
 			{
 				CVectorH &w0 = TmpAttributes[attId][face.getAssociatedWedge(attId, edgeV1)].BSCurrent[j];
 				CVectorH &w1 = TmpAttributes[attId][face.getAssociatedWedge(attId, edgeV2)].BSCurrent[j];
-				CVectorH &itb = face.BSInterpolated[j];
-				itb.x = w0.x*(1-InterValue) + w1.x*InterValue;
-				itb.y = w0.y*(1-InterValue) + w1.y*InterValue;
-				itb.z = w0.z*(1-InterValue) + w1.z*InterValue;
-				itb.w = w0.w*(1-InterValue) + w1.w*InterValue;
+				face.BSInterpolated[j] = interpolate(w0, w1, InterValue);
 			}
 		}
 
@@ -773,7 +855,7 @@ sint	CMRMBuilder::collapseEdge(const CMRMEdge &edge)
 		deleteElement( Vertex1.SharedFaces, numFace);
 		deleteElement( Vertex2.SharedFaces, numFace);
 		// and from the third vertex of the face: a list holds the faces its vertex has, which the predicates of the
-		// vertex and of its edges (vertexClosed, vertexContinue, edgeContinue) and its curvature read
+		// vertex and of its edges (vertexClosed, edgeContinue) read
 		for (uint c = 0; c < 3; ++c)
 		{
 			const sint v = TmpFaces[numFace].Corner[c].Vertex;
@@ -855,6 +937,8 @@ CMRMBuilder::CMRMBuilder()
 	NumAttributes= 0;
 	_Skinned= false;
 	_HasMeshInterfaces= false;
+	for (uint attId = 0; attId < NL3D_MRM_MAX_ATTRIB; ++attId)
+		_AttributeKinds[attId] = AttributeUv;
 }
 
 // ***************************************************************************
@@ -923,6 +1007,17 @@ void	CMRMBuilder::init(const CMRMMesh &baseMesh)
 		TmpVertices[face.Corner[2].Vertex].SharedFaces.push_back(i);
 	}
 
+	// The quadric errors: those of the level before, carried in its coarser mesh, else made from the faces of this
+	// mesh, the one the build begins with.
+	if (baseMesh.Quadrics.size() == baseMesh.Vertices.size())
+	{
+		for (i = 0; i < (sint)baseMesh.Vertices.size(); i++)
+			TmpVertices[i].Quadric = baseMesh.Quadrics[i];
+	}
+	else
+	{
+		initQuadrics();
+	}
 
 	// Compute EdgeCost.
 	for(i=0;i<(sint)TmpFaces.size();i++)
@@ -983,8 +1078,7 @@ void	CMRMBuilder::collapseEdges(sint nWantedFaces)
 		// 1. else, OK, collapse it!!
 		//===========================
 		sint	vertexCollapsed= edge.v0;
-		nCurrentFaces-= collapseEdge(edge);
-
+		nCurrentFaces -= collapseEdge(edge, edgeInterValue(edge));
 
 		// 2. Must reorder all his neighborhood.
 		//======================================
@@ -1007,6 +1101,7 @@ void	CMRMBuilder::saveCoarserMesh(CMRMMesh &coarserMesh)
 	// First clear ALL.
 	coarserMesh.Vertices.clear();
 	coarserMesh.SkinWeights.clear();
+	coarserMesh.Quadrics.clear();
 	coarserMesh.InterfaceLinks.clear();
 	for(attId=0;attId<NL3D_MRM_MAX_ATTRIB;attId++)
 	{
@@ -1025,6 +1120,7 @@ void	CMRMBuilder::saveCoarserMesh(CMRMMesh &coarserMesh)
 		{
 			vert.CoarserIndex=index;
 			coarserMesh.Vertices.push_back(vert.Current);
+			coarserMesh.Quadrics.push_back(vert.Quadric);
 			if(_Skinned)
 				coarserMesh.SkinWeights.push_back(vert.CurrentSW);
 			if(_HasMeshInterfaces)
@@ -1746,16 +1842,19 @@ uint32			CMRMBuilder::buildMrmBaseMesh(const CMesh::CMeshBuild &mbuild, CMRMMesh
 	// Compute too
 	if(mbuild.VertexFlags & CVertexBuffer::NormalFlag)
 	{
+		_AttributeKinds[baseMesh.NumAttributes] = AttributeNormal;
 		baseMesh.NumAttributes++;
 		retVbFlags|= CVertexBuffer::NormalFlag;
 	}
 	if(mbuild.VertexFlags & CVertexBuffer::PrimaryColorFlag)
 	{
+		_AttributeKinds[baseMesh.NumAttributes] = AttributeColor;
 		baseMesh.NumAttributes++;
 		retVbFlags|= CVertexBuffer::PrimaryColorFlag;
 	}
 	if(mbuild.VertexFlags & CVertexBuffer::SecondaryColorFlag)
 	{
+		_AttributeKinds[baseMesh.NumAttributes] = AttributeColor;
 		baseMesh.NumAttributes++;
 		retVbFlags|= CVertexBuffer::SecondaryColorFlag;
 	}
@@ -1764,6 +1863,8 @@ uint32			CMRMBuilder::buildMrmBaseMesh(const CMesh::CMeshBuild &mbuild, CMRMMesh
 		uint flag=CVertexBuffer::TexCoord0Flag<<k;
 		if(mbuild.VertexFlags & flag)
 		{
+			nlassert(baseMesh.NumAttributes < NL3D_MRM_MAX_ATTRIB);
+			_AttributeKinds[baseMesh.NumAttributes] = AttributeUv;
 			baseMesh.NumAttributes++;
 			retVbFlags|=flag;
 		}
@@ -2998,6 +3099,9 @@ void	CMRMBuilder::compileMRM(const CMesh::CMeshBuild &mbuild, std::vector<CMesh:
 								const CMRMParameters &params, CMeshMRMGeom::CMeshBuildMRM &mrmMesh,
 								uint numMaxMaterial)
 {
+	// The quadric errors in double, alike in every build
+	CMRMDoublePrecision precision;
+
 	// Temp data.
 	CMRMMesh						baseMesh;
 	vector<CMRMMeshGeom>			lodMeshs;
@@ -3057,6 +3161,9 @@ void	CMRMBuilder::compileMRM(const CMesh::CMeshBuild &mbuild, std::vector<CMesh:
 								const CMRMParameters &params, CMeshMRMSkinnedGeom::CMeshBuildMRM &mrmMesh,
 								uint numMaxMaterial)
 {
+	// The quadric errors in double, alike in every build
+	CMRMDoublePrecision precision;
+
 	// Temp data.
 	CMRMMesh						baseMesh;
 	vector<CMRMMeshGeom>			lodMeshs;

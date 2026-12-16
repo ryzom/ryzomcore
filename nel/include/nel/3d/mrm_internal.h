@@ -124,6 +124,10 @@ public:
 	// The link to the current meshInterface vertex.
 	CMesh::CInterfaceLink	InterfaceLink;
 
+	// The quadric error of the vertex: the planes of the faces of the mesh the build began with, of the vertices
+	// collapsed into this one
+	CMRMQuadric Quadric;
+
 public:
 	CMRMVertex() {CollapsedTo=-1;}
 };

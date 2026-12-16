@@ -528,11 +528,11 @@ TEST(CUTMaxShapeCompare, AnMrmOfAMovedVertexDiffersInPositions)
 
 // A multi-LOD shape whose MRM level differs by its collapse only (its faces given in the other order) is of the class of
 // the collapse, the level named; the polygon counts the build derives from the faces of that level's coarsest step are
-// no field of their own. A grid of 9 x 9 squares: in the two orders its coarsest step ends on another count of faces
+// no field of their own. A grid of 15 x 15 squares: in the two orders its coarsest step ends on another count of faces
 // (a last collapse of one face on its border or of two inside).
 TEST(CUTMaxShapeCompare, AMultiLodShapeOfAnMrmLevelOfAnotherCollapseDiffersByItsCollapseOnly)
 {
-	const SHAPECOMPARE::CComparison c = compared(multiLodWithAnMrmLevel(grid(false, false, 9)), multiLodWithAnMrmLevel(grid(false, true, 9)));
+	const SHAPECOMPARE::CComparison c = compared(multiLodWithAnMrmLevel(grid(false, false, 15)), multiLodWithAnMrmLevel(grid(false, true, 15)));
 	ASSERT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << "the precondition: the collapse differs; " << c.Text;
 	ASSERT_TRUE(contains(c.Text, "  level 0: polygons ")) << "the precondition: the polygon counts differ; " << c.Text;
 	EXPECT_EQ(SHAPECOMPARE::MrmCollapse, c.MrmClass) << c.Text << c.ClassLine;

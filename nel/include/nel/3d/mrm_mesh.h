@@ -94,6 +94,25 @@ public:
 	sint						NumAttributes;
 };
 
+// ***************************************************************************
+/**
+ * The quadric error of a vertex of an MRM build: the sum of the squared distances of a point to a set of weighted
+ * planes, as the symmetric 4x4 matrix of the sum of their weighted outer products, in double.
+ */
+struct CMRMQuadric
+{
+	/// a00 a01 a02 a03 a11 a12 a13 a22 a23 a33
+	double A[10];
+
+	CMRMQuadric();
+	/// Add the plane a x + b y + c z + d = 0 (a, b, c of norm 1) with the weight w
+	void addPlane(double a, double b, double c, double d, double w);
+	void add(const CMRMQuadric &o);
+	/// The error of the point (x, y, z)
+	double error(double x, double y, double z) const;
+	/// The t of [0, 1] where the error of the point p + t d is the least (0.5 if it is the same all along)
+	double minimumOnSegment(const double p[3], const double d[3]) const;
+};
 
 // ***************************************************************************
 /**
@@ -108,6 +127,9 @@ class CMRMMesh
 public:
 	// The vertices of the MRMMesh.
 	std::vector<CVector>				Vertices;
+	// The quadric errors of the vertices, accumulated through the collapses from the faces of the mesh the build began
+	// with. Same size than Vertices, or empty before the first level is built.
+	std::vector<CMRMQuadric> Quadrics;
 	// The skinWeights of the MRMMesh. same size than Vertices.
 	std::vector<CMesh::CSkinWeight>		SkinWeights;
 	// The link to the original meshInterface vertex. same size than Vertices.

@@ -93,6 +93,15 @@ private:
 	/// If the current build is skinned, control the quality of the skinning redcution.
 	CMRMParameters::TSkinReduction	_SkinReduction;
 
+	/// What each attribute of the mesh is (set by buildMrmBaseMesh)
+	enum TAttributeKind
+	{
+		AttributeNormal,
+		AttributeColor,
+		AttributeUv
+	};
+	TAttributeKind _AttributeKinds[NL3D_MRM_MAX_ATTRIB];
+
 	// @}
 
 
@@ -101,11 +110,15 @@ private:
 	bool	vertexHasOneWedge(sint numvertex);
 	bool	vertexHasOneMaterial(sint numvertex);
 	bool	vertexContinue(sint numvertex);
-	bool	vertexClosed(sint numvertex);
-	float	getDeltaFaceNormals(sint numvertex);	// return a positive value of Sum(|DeltaNormals|) / NNormals.
-	bool	edgeContinue(const CMRMEdge &edge);
-	bool	edgeNearUniqueMatFace(const CMRMEdge &edge);
+	bool vertexClosed(sint numvertex);
+	bool edgeContinue(const CMRMEdge &edge);
 	float	computeEdgeCost(const CMRMEdge &edge);
+	/// The quadric errors of the vertices, from the planes of the faces and of their borders, seams and creases
+	void initQuadrics();
+	/// Where the collapse of the edge puts the vertex it keeps (InterValue: 0 at edge.v0, 1 at edge.v1)
+	float edgeInterValue(const CMRMEdge &edge);
+	/// The quadric error of the vertex the collapse of the edge makes at that place, and a small part of its length
+	double edgeError(const CMRMEdge &edge, float interValue) const;
 	// @}
 
 
@@ -114,7 +127,7 @@ private:
 	bool	faceShareWedges(CMRMFaceBuild *face, sint attribId, sint numVertex1, sint numVertex2);
 	void	insertFaceIntoEdgeList(CMRMFaceBuild &tmpf);
 	void	removeFaceFromEdgeList(CMRMFaceBuild &f);
-	sint	collapseEdge(const CMRMEdge &edge);	// return num of deleted faces.
+	sint collapseEdge(const CMRMEdge &edge, float interValue); // return num of deleted faces.
 	sint	followVertex(sint i);
 	sint	followWedge(sint attribId, sint i);
 	CMesh::CSkinWeight	collapseSkinWeight(const CMesh::CSkinWeight &sw1, const CMesh::CSkinWeight &sw2, float InterValue) const;

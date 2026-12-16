@@ -1,8 +1,9 @@
 /**
  * \file ut_3d_mesh_mrm.test.cpp
  * \brief NL3D::CMeshMRMGeom streams: an MRM whose finer levels add no wedge (one that reduces nothing, plain or
- * skinned, and one whose last collapse joins two corners at one place) saved and read back to the same levels, by
- * the whole load and level by level, and an MRM without such a level saved to the bytes it always had.
+ * skinned, and one whose last collapse joins two corners at one place) saved and read back to the same levels, by the
+ * whole load and level by level, and an MRM each level of which adds wedges saved with the ranges it was built with.
+ * And what the builder does to the vertices: a raised vertex of a flat grid stays.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -242,6 +243,50 @@ uint wedgesOfTheCoarsestLevel(const NL3D::CMeshMRMGeom &geom)
 	return wedges;
 }
 
+// One past the largest wedge a level draws or geomorphs from or to
+uint wedgesOfLevel(const NL3D::CMeshMRMGeom &geom, uint lod)
+{
+	uint wedges = 0;
+	for (uint p = 0; p < geom.getNbRdrPass(lod); ++p)
+	{
+		const NL3D::CIndexBuffer &indices = geom.getRdrPassPrimitiveBlock(lod, p);
+		NL3D::CIndexBufferRead read;
+		indices.lock(read);
+		for (uint i = 0; i < indices.getNumIndexes(); ++i)
+		{
+			const uint index = indices.getFormat() == NL3D::CIndexBuffer::Indices16 ? ((const uint16 *)read.getPtr())[i] : ((const uint32 *)read.getPtr())[i];
+			wedges = std::max(wedges, index + 1);
+		}
+	}
+	const std::vector<NL3D::CMRMWedgeGeom> &geomorphs = geom.getGeomorphs(lod);
+	for (size_t g = 0; g < geomorphs.size(); ++g)
+		wedges = std::max(wedges, std::max(geomorphs[g].Start, geomorphs[g].End) + 1);
+	return wedges;
+}
+
+// The triangles a level draws at its own detail (a geomorphed wedge where its geomorph starts), as positions
+std::vector<NLMISC::CVector> trianglesOfLevel(const NL3D::CMeshMRMGeom &geom, uint lod)
+{
+	std::vector<NLMISC::CVector> corners;
+	NL3D::CVertexBufferRead vertices;
+	geom.getVertexBuffer().lock(vertices);
+	const std::vector<NL3D::CMRMWedgeGeom> &geomorphs = geom.getGeomorphs(lod);
+	for (uint p = 0; p < geom.getNbRdrPass(lod); ++p)
+	{
+		const NL3D::CIndexBuffer &indices = geom.getRdrPassPrimitiveBlock(lod, p);
+		NL3D::CIndexBufferRead read;
+		indices.lock(read);
+		for (uint i = 0; i < indices.getNumIndexes(); ++i)
+		{
+			uint index = indices.getFormat() == NL3D::CIndexBuffer::Indices16 ? ((const uint16 *)read.getPtr())[i] : ((const uint32 *)read.getPtr())[i];
+			if (index < geomorphs.size())
+				index = geomorphs[index].Start;
+			corners.push_back(*vertices.getVertexCoordPointer(index));
+		}
+	}
+	return corners;
+}
+
 // The first difference between the levels of two MRMs (their passes, materials, indices and geomorphs, the vertices
 // of the buffer and the skin weights), or an empty text when there is none
 std::string firstDifference(const NL3D::CMeshMRMGeom &a, const NL3D::CMeshMRMGeom &b)
@@ -347,17 +392,26 @@ TEST(CUT3DMeshMRM, anMrmWhoseFinestStepAddsNoWedgeIsSavedAndReadBack)
 	expectSavedAndReadBack("mesh_mrm_finest_adds_none", stripWithAFaceOfTwoCornersAtOnePlace(), 20, 5);
 }
 
-// An MRM each level of which adds a wedge (a strip of 5 faces), and one of vertices and no face, are saved to the
-// bytes the save wrote before a level that adds no wedge was written as 0..0 (the length and the SHA-1 of those bytes)
+// An MRM each level of which adds wedges (a strip of 40 faces in 11 levels of 10 to 40 faces) is saved as before a
+// level that adds none was written as 0..0: each level's range of the wedges it adds as built, so that the levels read
+// back level by level, from those ranges, as they read back whole. And the geometry of vertices and no face is saved
+// to the bytes it always had (the length and the SHA-1 of those bytes).
 TEST(CUT3DMeshMRM, anMrmWithoutALevelThatAddsNoWedgeIsSavedAsBefore)
 {
 	NLUTPIPELINE::CScratchDir scratch("mesh_mrm_as_before");
-	NL3D::CMeshMRMGeom five;
-	build(five, strip(5), 20);
-	const std::vector<uint8> fiveBytes = save(five, scratch.dir() + "five.bin");
-	ASSERT_FALSE(fiveBytes.empty());
-	EXPECT_EQ(1934u, (uint)fiveBytes.size());
-	EXPECT_EQ("73E5CCB4DCF3B6B5EA502246BBCDA74F2A1D7FE2", NLMISC::getSHA1(&fiveBytes[0], (uint32)fiveBytes.size()).toString());
+	NL3D::CMeshMRMGeom forty;
+	build(forty, strip(40), 4);
+	ASSERT_EQ(11u, forty.getNbLod());
+	for (uint l = 1; l < forty.getNbLod(); ++l)
+		ASSERT_LT(wedgesOfLevel(forty, l - 1), wedgesOfLevel(forty, l)) << "the precondition: level " << l << " adds a wedge";
+	const std::string path = scratch.dir() + "forty.bin";
+	ASSERT_FALSE(save(forty, path).empty());
+	NL3D::CMeshMRMGeom whole;
+	loadWhole(whole, path);
+	EXPECT_EQ("", firstDifference(forty, whole)) << "read back whole";
+	NL3D::CMeshMRMGeom levels;
+	loadLevelByLevel(levels, path);
+	EXPECT_EQ("", firstDifference(forty, levels)) << "read back level by level";
 
 	// The geometry of vertices and no face
 	const std::vector<uint8> noneBytes = savedWithoutAFace<NL3D::CMeshMRMGeom>(scratch.dir() + "none.bin", 0x00);
@@ -384,6 +438,24 @@ TEST(CUT3DMeshMRM, aSkinnedMrmClassWithoutAFaceIsSavedToTheSameBytesFromAnyMemor
 	const std::vector<uint8> second = savedWithoutAFace<NL3D::CMeshMRMSkinnedGeom>(scratch.dir() + "second.bin", 0x5A);
 	ASSERT_FALSE(first.empty());
 	EXPECT_EQ(first, second);
+}
+
+// The raised middle vertex of a flat grid stays in every level: removing it costs the distance of its faces to the
+// plane, removing a vertex of the flat part costs nothing
+TEST(CUT3DMeshMRM, theRaisedVertexOfAFlatGridStaysInEveryLevel)
+{
+	std::vector<float> heights(7 * 7, 0.f);
+	const uint middle = 3 * 7 + 3;
+	heights[middle] = 0.5f;
+	const NL3D::CMesh::CMeshBuild mb = grid(6, false, heights);
+	NL3D::CMeshMRMGeom geom;
+	build(geom, mb, 4);
+	ASSERT_EQ(11u, geom.getNbLod());
+	for (uint l = 0; l < geom.getNbLod(); ++l)
+	{
+		const std::vector<NLMISC::CVector> corners = trianglesOfLevel(geom, l);
+		EXPECT_NE(corners.end(), std::find(corners.begin(), corners.end(), mb.Vertices[middle])) << "level " << l << " (" << corners.size() / 3 << " faces)";
+	}
 }
 
 // A collapse that deletes a face takes it out of the lists of faces of its three vertices, and the builder checks at
