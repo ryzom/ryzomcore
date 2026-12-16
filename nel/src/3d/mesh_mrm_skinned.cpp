@@ -269,9 +269,11 @@ void			CMeshMRMSkinnedGeom::build(CMesh::CMeshBuild &m,
 	nlassert(_LevelDetail.DistanceFinest>=0);
 	nlassert(_LevelDetail.DistanceMiddle > _LevelDetail.DistanceFinest);
 	nlassert(_LevelDetail.DistanceCoarsest > _LevelDetail.DistanceMiddle);
-	// Compute OODistDelta and DistancePow
-	_LevelDetail.compileDistanceSetup();
-
+	// Compute OODistDelta and DistancePow, at the precision of the builder (DistancePow is a logarithm)
+	{
+		CMRMDoublePrecision precision;
+		_LevelDetail.compileDistanceSetup();
+	}
 
 	// For load balancing.
 	//================================================

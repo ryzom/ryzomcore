@@ -20,6 +20,9 @@
 #include "nel/misc/types_nl.h"
 #include "nel/3d/mrm_mesh.h"
 
+#ifdef _MSC_VER
+#include <float.h>
+#endif
 
 namespace NL3D
 {
@@ -99,6 +102,57 @@ struct CMRMArithmetic
 	static float norm(const NLMISC::CVector &v);
 	/// CVector::normalize: each coordinate times the reciprocal of the norm; a vector of norm 0 is left as it is
 	static void normalize(NLMISC::CVector &v);
+};
+
+// ***************************************************************************
+/**
+ * The precision of the double operations of an MRM build. The quadric errors of the collapses and the level detail are
+ * sums, products, quotients and logarithms of doubles, rounded to the nearest. A 64-bit build computes each operation in
+ * double; a 32-bit build that keeps them on the x87 unit computes them at the precision the unit is set to, which the
+ * program that calls the build decides (24, 53 or 64 bits). At 53 bits each operation of the unit gives the double of
+ * the 64-bit build (the range of the exponent aside, which the values of a mesh never reach).
+ *
+ * For its lifetime it sets the x87 unit to 53 bits and the x87 and SSE units to the rounding to the nearest; at its end
+ * it writes back the control words it found, all their bits (precision, rounding, exception masks, and the denormal
+ * control of the SSE unit), so the caller gets its control words as it left them. The sticky exception flags are
+ * status, not control: they are not saved.
+ */
+class CMRMDoublePrecision
+{
+public:
+#if defined(_MSC_VER) && defined(_M_IX86)
+	CMRMDoublePrecision()
+	{
+		unsigned int x87, sse;
+		__control87_2(0, 0, &m_SavedX87, &m_SavedSse);
+		__control87_2(_PC_53 | _RC_NEAR, _MCW_PC | _MCW_RC, &x87, NULL);
+		__control87_2(_RC_NEAR, _MCW_RC, NULL, &sse);
+	}
+	~CMRMDoublePrecision()
+	{
+		unsigned int x87, sse;
+		__control87_2(m_SavedX87, _MCW_EM | _MCW_IC | _MCW_RC | _MCW_PC, &x87, NULL);
+		__control87_2(m_SavedSse, _MCW_EM | _MCW_RC | _MCW_DN, NULL, &sse);
+	}
+
+private:
+	unsigned int m_SavedX87, m_SavedSse;
+#elif defined(_MSC_VER)
+	CMRMDoublePrecision()
+	{
+		unsigned int cw;
+		_controlfp_s(&m_Saved, 0, 0);
+		_controlfp_s(&cw, _RC_NEAR, _MCW_RC);
+	}
+	~CMRMDoublePrecision()
+	{
+		unsigned int cw;
+		_controlfp_s(&cw, m_Saved, _MCW_EM | _MCW_RC | _MCW_DN);
+	}
+
+private:
+	unsigned int m_Saved;
+#endif
 };
 
 // ***************************************************************************

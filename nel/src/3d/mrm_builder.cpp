@@ -17,8 +17,6 @@
 #include "std3d.h"
 
 #include "nel/3d/mrm_builder.h"
-
-#include <float.h>
 #include "nel/3d/mrm_parameters.h"
 
 using namespace NLMISC;
@@ -60,49 +58,6 @@ static bool	deleteElement(vector<sint>	&array, sint elt)
 }
 
 // ***************************************************************************
-/**
- * The quadric errors of the collapses are sums and products of doubles, rounded to the nearest. A 64-bit build computes
- * each operation in double; a 32-bit build that keeps them on the x87 unit computes them at the precision the unit is
- * set to, which the program that calls the build decides (24, 53 or 64 bits). At 53 bits each operation of the unit
- * gives the double of the 64-bit build (the range of the exponent aside, which errors of meshes never reach). A build
- * sets 53 bits and the rounding to the nearest for its time (a caller may have left another rounding, as the fast
- * floor of NLMISC does), and gives back the control word it was called with.
- */
-class CMRMDoublePrecision
-{
-public:
-#if defined(_MSC_VER) && defined(_M_IX86)
-	CMRMDoublePrecision()
-	{
-		unsigned int cw;
-		_controlfp_s(&m_Saved, 0, 0);
-		_controlfp_s(&cw, _PC_53 | _RC_NEAR, _MCW_PC | _MCW_RC);
-	}
-	~CMRMDoublePrecision()
-	{
-		unsigned int cw;
-		_controlfp_s(&cw, m_Saved & (_MCW_PC | _MCW_RC), _MCW_PC | _MCW_RC);
-	}
-
-private:
-	unsigned int m_Saved;
-#elif defined(_MSC_VER)
-	CMRMDoublePrecision()
-	{
-		unsigned int cw;
-		_controlfp_s(&m_Saved, 0, 0);
-		_controlfp_s(&cw, _RC_NEAR, _MCW_RC);
-	}
-	~CMRMDoublePrecision()
-	{
-		unsigned int cw;
-		_controlfp_s(&cw, m_Saved & _MCW_RC, _MCW_RC);
-	}
-
-private:
-	unsigned int m_Saved;
-#endif
-};
 
 // ***************************************************************************
 // ***************************************************************************
