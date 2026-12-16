@@ -254,6 +254,26 @@ TEST(CUTMaxFileTime, APacsPrimitiveNotReadAtTheTimeOfTheFileNamesItsNode)
 	EXPECT_FALSE(NLMISC::CFile::fileExists(scratch.dir() + "test_scene_25.pacs_prim"));
 }
 
+// A value of a material that the file does not give at its time is named as a value of the material and of its parameter,
+// not as one of the node that uses it: the test scene with its stored time moved to frame 25, where the Export texture matrix
+// switch of the NeL Material nel_onoff (an On/Off controller with a key at frame 10) is read at frame 0 only. The shape of its
+// node nel_onoff_node is not built, and the error names the node, the parameter and the material
+TEST(CUTMaxFileTime, AValueOfAMaterialNotReadAtTheTimeOfTheFileNamesTheMaterialAndTheParameter)
+{
+	CScratchDir scratch("max_file_time_material");
+	const std::string copy = scratch.dir() + "test_scene_25.max";
+	std::string err;
+	SLeafEdit time = { 0x0070, 0, 4000 };
+	ASSERT_TRUE(copyWithLeaves(PIPELINE_MAX_TEST_SCENE, std::vector<SLeafEdit>(1, time), copy, err)) << err;
+	const std::string outDir = scratch.mkdir("out");
+	std::string output;
+	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, "\"" + copy + "\" \"" + outDir + "\"", output));
+	EXPECT_NE(std::string::npos, output.find("ERROR: node 'nel_onoff_node': its shape is not built: a value it is made of is not read at the time of "
+	                                         "the file (the parameter 'bExportTextureMatrix' of the material 'nel_onoff': its On/Off controller"))
+	    << output;
+	EXPECT_FALSE(NLMISC::CFile::fileExists(outDir + "nel_onoff_node.shape"));
+}
+
 // An object shown from another file is refused where both files store their times and they differ: the modelling program
 // shows it at the time of the file that shows it, and the tools read the other file at its own. A brick of a jungle village
 // (graphics folder, NEL_GRAPHICS_DIR) whose node ma_imm_ext-NB_01 shows MA_immeuble_exterieur of ma_immeuble_exterieur.max,

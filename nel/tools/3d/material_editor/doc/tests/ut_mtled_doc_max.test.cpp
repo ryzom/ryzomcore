@@ -2716,15 +2716,23 @@ TEST(CUTMtledDocMax, AMaterialTheFileDoesNotGiveAtItsTimeIsNotRead)
 			onOff = doc->node(id);
 	ASSERT_TRUE(onOff);
 	EXPECT_EQ(NodeUnsupported, onOff->kind());
-	EXPECT_TRUE(onOff->readOnlyReason().startsWith("The material is not read at the time the file was saved at: its On/Off controller"))
+	// (the value is named as one of the parameter of the material, not of a node)
+	EXPECT_TRUE(onOff->readOnlyReason().startsWith("The material is not read at the time the file was saved at: the parameter 'bExportTextureMatrix' of "
+	                                               "the material 'nel_onoff': its On/Off controller"))
 	    << onOff->readOnlyReason().toStdString();
 	bool said = false;
 	for (const SProblem &problem : onOff->problems())
 		said = said || (problem.Severity == SeverityError && problem.Text.contains("has no value at frame 25 that the tools read"));
 	EXPECT_TRUE(said);
-	// its node gives no shape
+	// its node gives no shape, which its error says of the parameter of the material
 	for (const SDocShape &shape : doc->shapes())
 		EXPECT_NE("nel_onoff_node", shape.Name.toStdString());
+	bool nodeSaid = false;
+	for (const SProblem &message : doc->messages())
+		nodeSaid = nodeSaid
+		    || (message.Node == "nel_onoff_node" && message.Text.startsWith("Node 'nel_onoff_node' gives no shape: ")
+		        && message.Text.contains("(the parameter 'bExportTextureMatrix' of the material 'nel_onoff': its On/Off controller"));
+	EXPECT_TRUE(nodeSaid);
 	// the skeleton (Bip01, whose spine and head have TCB Rotation keys that hold no value at frame 25) is not read, which
 	// is said as such, and not as a file without Bip01
 	uint skeleton = 0, noRoot = 0;

@@ -84,9 +84,17 @@ EValueAtTime::EValueAtTime(const std::string &controller, const NLMISC::CClassId
 
 std::string EValueAtTime::text() const
 {
-	const std::string what = NLMISC::toString("its %s controller (0x%08x, 0x%08x) has no value at %s that the tools read: %s. Save the file with "
-	                                          "the time slider at frame 0, where the tools read every controller",
-	    Controller.c_str(), ClassId.a(), ClassId.b(), TimeText.c_str(), Why.c_str());
+	std::string owner;
+	if (!Parameter.empty() && !Material.empty())
+		owner = "the parameter '" + Parameter + "' of the material '" + Material + "': ";
+	else if (!Parameter.empty())
+		owner = "the parameter '" + Parameter + "': ";
+	else if (!Material.empty())
+		owner = "the material '" + Material + "': ";
+	const std::string what = owner
+	    + NLMISC::toString("its %s controller (0x%08x, 0x%08x) has no value at %s that the tools read: %s. Save the file with the time "
+	                       "slider at frame 0, where the tools read every controller",
+	        Controller.c_str(), ClassId.a(), ClassId.b(), TimeText.c_str(), Why.c_str());
 	return Node.empty() ? what : "node '" + Node + "': " + what;
 }
 
@@ -94,6 +102,19 @@ void EValueAtTime::setNode(const std::string &node)
 {
 	if (!Node.empty()) return;
 	Node = node;
+	_Reason = text();
+}
+
+void EValueAtTime::setMaterial(const std::string &material)
+{
+	if (!Material.empty()) return;
+	Material = material;
+	_Reason = text();
+}
+
+void EValueAtTime::qualifyParameter(const std::string &part)
+{
+	Parameter = Parameter.empty() ? part : Parameter + " of " + part;
 	_Reason = text();
 }
 

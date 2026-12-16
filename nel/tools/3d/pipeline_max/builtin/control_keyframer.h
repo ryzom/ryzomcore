@@ -69,12 +69,22 @@ struct EValueAtTime : public NLMISC::Exception
 	std::string Why;
 	/// The node whose value it is, when a reader knows it
 	std::string Node;
+	/// The material whose value it is, and the parameter of it ("U offset of texture slot 2"), when readers know them: the
+	/// value is not one of the node then, which the node only uses
+	std::string Material;
+	std::string Parameter;
 
 	/// "its Bezier Float controller (0x00002007, 0x00000000) has no value at frame 50 that the tools read: why", with
-	/// "node 'NAME': " in front when the node is known (what() gives the same)
+	/// "the parameter 'P' of the material 'M': " in front when they are known, and "node 'NAME': " in front of all when the
+	/// node is known (what() gives the same)
 	std::string text() const;
 	/// Names the node, for a reader that knows it and passes the exception on (a node already named stays)
 	void setNode(const std::string &node);
+	/// Names the material, as setNode (a material already named, the innermost one, stays)
+	void setMaterial(const std::string &material);
+	/// Names the parameter, for a reader that knows it and passes the exception on: the first reader names it, each reader
+	/// after it the part that holds it ("U offset", then "U offset of texture slot 2")
+	void qualifyParameter(const std::string &part);
 };
 
 /**

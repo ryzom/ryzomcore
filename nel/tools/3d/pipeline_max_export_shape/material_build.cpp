@@ -348,7 +348,21 @@ static void readUVGen(CStdUVGen *uvgen, NLMTL::CTextureSlot &slot)
 		CReferenceMaker *ctrl = uvgen->controller((CStdUVGen::TCoord)c);
 		const std::string ctrlClass = ctrl ? ucstring(ctrl->classDesc()->displayName()).toUtf8() : std::string("no controller");
 		const CControlKeyFramerBase *kf = dynamic_cast<const CControlKeyFramerBase *>(ctrl);
-		if (kf && (dynamic_cast<const CControlFloatLinear *>(kf) || dynamic_cast<const CControlFloatBezier *>(kf)) && kf->floatValue(v))
+		bool read = false;
+		if (kf && (dynamic_cast<const CControlFloatLinear *>(kf) || dynamic_cast<const CControlFloatBezier *>(kf)))
+		{
+			try
+			{
+				read = kf->floatValue(v);
+			}
+			catch (EValueAtTime &e)
+			{
+				// (a value of the map: its callers name what holds it, the slot and the material)
+				e.qualifyParameter(coordNames[c]);
+				throw;
+			}
+		}
+		if (read)
 		{
 			// A coordinate with keys that the slot has a track for, in a file saved at tick 0: the keys go to the track
 			// below, and the build takes the value at frame 0 from them (NLMTL::placementAtFileTime), so that the slot
@@ -587,7 +601,18 @@ static void readScalarParam(const std::vector<SPB2Block> &blocks, uint32 version
 		// time slider of its session), where the controller is one that is evaluated here.
 		CSceneClass *controller = pb2RefValue(blocks[r.Block], *p);
 		NLMTL::CParamValue v;
-		if (nelControllerValueAtFileTime(id, controller, v))
+		bool read;
+		try
+		{
+			read = nelControllerValueAtFileTime(id, controller, v);
+		}
+		catch (EValueAtTime &e)
+		{
+			// (a value of a parameter of the material, which extractNelMaterial names)
+			e.qualifyParameter(r.Name);
+			throw;
+		}
+		if (read)
 		{
 			NLMTL::setParam(params, id, v);
 			// "a Bezier Float controller", "an On/Off controller"
@@ -650,7 +675,15 @@ bool extractNelMaterialBlocks(const std::vector<SPB2Block> &blocks, uint32 versi
 		sint pid = NLMTL::scriptParamId(NLMTL::textureParam(i), version);
 		const SPB2Param *p = pid < 0 ? nullptr : findPB2Param(blocks, NLMTL::BlockTextures, (uint16)pid);
 		CSceneClass *texmap = p ? pb2RefValue(blocks[NLMTL::BlockTextures], *p) : nullptr;
-		extractTexMap(texmap, params.Slots[i], messages);
+		try
+		{
+			extractTexMap(texmap, params.Slots[i], messages);
+		}
+		catch (EValueAtTime &e)
+		{
+			e.qualifyParameter(NLMISC::toString("texture slot %u", i + 1));
+			throw;
+		}
 	}
 	return true;
 }
@@ -673,8 +706,17 @@ bool extractNelMaterial(CSceneClass *mtl, NLMTL::CMaterialParams &params, std::v
 	std::vector<SPB2Block> blocks;
 	readObjectPB2Blocks(mtl, blocks);
 	const uint32 version = nelMaterialScriptVersion(mtl);
-	if (!extractNelMaterialBlocks(blocks, version, params, messages))
-		return false;
+	try
+	{
+		if (!extractNelMaterialBlocks(blocks, version, params, messages))
+			return false;
+	}
+	catch (EValueAtTime &e)
+	{
+		// (a value of the material, not of the node that uses it, which the reader of the node names)
+		e.setMaterial(materialName(mtl));
+		throw;
+	}
 	params.Name = materialName(mtl);
 	// Who holds the map of each slot: the Standard material under this NeL Material too, or the slot alone
 	if (blocks.size() > NLMTL::BlockTextures)
@@ -854,7 +896,16 @@ static void buildAStdMaterial(CMaterial &material, SMaterialInfo &materialInfo, 
 		{
 			NLMTL::CTextureSlot slot;
 			std::vector<std::string> messages;
-			extractTexMap(pDifTexmap, slot, messages);
+			try
+			{
+				extractTexMap(pDifTexmap, slot, messages);
+			}
+			catch (EValueAtTime &e)
+			{
+				e.qualifyParameter("the Diffuse map");
+				e.setMaterial(mtlName);
+				throw;
+			}
 			// (the Diffuse map of the Standard material itself: a map a Standard material holds)
 			slot.Facts.MapHolder = NLMTL::MapHolderStandardToo;
 			NLMTL::CBuildReport report;

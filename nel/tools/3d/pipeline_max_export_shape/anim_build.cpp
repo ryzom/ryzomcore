@@ -206,6 +206,22 @@ static CSceneClass *firstNelMaterial(CSceneClass *mtl)
 	return nullptr;
 }
 
+// The state of a switch of a NeL Material at the time of the file (resolveNelBoolAtFileTime); a value the file does not give
+// there is named with the material and the parameter, not as one of the node
+static bool nelSwitchAtFileTime(CSceneClass *nel, const std::vector<SPB2Block> &blocks, uint block, NLMTL::TParamId id)
+{
+	try
+	{
+		return resolveNelBoolAtFileTime(blocks, block, nelParamIdFor(nel, id), false);
+	}
+	catch (EValueAtTime &e)
+	{
+		e.qualifyParameter(NLMTL::paramInfo(id).Name);
+		e.setMaterial(materialName(nel));
+		throw;
+	}
+}
+
 static uint addMtlTracks(NL3D::CAnimation &animation, CSceneClass *mtl, const std::string &parentName)
 {
 	if (!mtl) return 0;
@@ -226,11 +242,11 @@ static uint addMtlTracks(NL3D::CAnimation &animation, CSceneClass *mtl, const st
 	{
 		std::vector<SPB2Block> blocks;
 		readObjectPB2Blocks(nel, blocks);
-		if (resolveNelBoolAtFileTime(blocks, NLB_MAIN, nelParamIdFor(nel, NLMTL::P_bExportTextureMatrix), false))
+		if (nelSwitchAtFileTime(nel, blocks, NLB_MAIN, NLMTL::P_bExportTextureMatrix))
 		{
 			for (uint i = 0; i < MAX_TEX_STAGE; ++i)
 			{
-				if (!resolveNelBoolAtFileTime(blocks, NLB_TEXTURES, nelParamIdFor(nel, NLMTL::enableSlotParam(i)), false)) continue;
+				if (!nelSwitchAtFileTime(nel, blocks, NLB_TEXTURES, NLMTL::enableSlotParam(i))) continue;
 				const SPB2Param *tex = findPB2Param(blocks, NLB_TEXTURES, nelParamIdFor(nel, NLMTL::textureParam(i)));
 				if (!tex) continue;
 				CSceneClass *texmap = pb2RefValue(blocks[NLB_TEXTURES], *tex);
