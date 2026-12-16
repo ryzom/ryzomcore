@@ -3,6 +3,7 @@
  * \brief NL3D::CMeshMRMGeom streams: an MRM whose finer levels add no wedge (one that reduces nothing, plain or
  * skinned, and one whose last collapse joins two corners at one place) saved and read back to the same levels, by
  * the whole load and level by level, and an MRM without such a level saved to the bytes it always had.
+ * The GPU skinning buffers of an MRM skin of either class against what the CPU path draws from its levels.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -38,9 +39,16 @@
 #include <nel/3d/index_buffer.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_mrm.h>
+#include <nel/3d/mesh_mrm_skinned.h>
 #include <nel/3d/mrm_parameters.h>
+#include <nel/3d/scene.h>
+#include <nel/3d/shape_bank.h>
+#include <nel/3d/skeleton_model.h>
+#include <nel/3d/skeleton_shape.h>
+#include <nel/3d/transform_shape.h>
 #include <nel/3d/vertex_buffer.h>
 
+#include "ut_3d_mrm_levels.h"
 #include "ut_pipeline_scratch.h"
 
 namespace {
@@ -254,6 +262,181 @@ void expectSavedAndReadBack(const char *name, const NL3D::CMesh::CMeshBuild &mb,
 	EXPECT_EQ("", firstDifference(built, levels)) << "read back level by level";
 }
 
+// What the CPU path draws an MRM from: the values of its wedges and, for each level, its geomorphs and the indices of
+// each of its passes (an index below the number of geomorphs of the level reads the slot of that geomorph)
+struct SCpuLevels
+{
+	std::vector<NLMISC::CVector> Pos, Normal;
+	std::vector<NLMISC::CUV> UV;
+	std::vector<NL3D::CMesh::CSkinWeight> Skin;
+	std::vector<std::vector<NL3D::CMRMWedgeGeom>> Geomorphs;
+	std::vector<std::vector<std::vector<uint32>>> Passes;
+};
+
+std::vector<uint32> indicesOf(const NL3D::CIndexBuffer &ib)
+{
+	std::vector<uint32> indices;
+	NL3D::CIndexBufferRead read;
+	ib.lock(read);
+	for (uint i = 0; i < ib.getNumIndexes(); ++i)
+		indices.push_back(ib.getFormat() == NL3D::CIndexBuffer::Indices16 ? ((const uint16 *)read.getPtr())[i] : ((const uint32 *)read.getPtr())[i]);
+	return indices;
+}
+
+void readWedges(const NL3D::CVertexBuffer &vb, SCpuLevels &cpu)
+{
+	NL3D::CVertexBufferRead read;
+	vb.lock(read);
+	for (uint v = 0; v < vb.getNumVertices(); ++v)
+	{
+		cpu.Pos.push_back(*read.getVertexCoordPointer(v));
+		cpu.Normal.push_back(*read.getNormalCoordPointer(v));
+		cpu.UV.push_back(*read.getTexCoordPointer(v, 0));
+	}
+}
+
+SCpuLevels cpuLevelsOf(const NL3D::CMeshMRMSkinnedGeom &geom)
+{
+	SCpuLevels cpu;
+	NL3D::CVertexBuffer vb;
+	geom.getVertexBuffer(vb);
+	readWedges(vb, cpu);
+	geom.getSkinWeights(cpu.Skin);
+	for (uint l = 0; l < geom.getNbLod(); ++l)
+	{
+		cpu.Geomorphs.push_back(geom.getGeomorphs(l));
+		cpu.Passes.push_back(std::vector<std::vector<uint32>>());
+		for (uint p = 0; p < geom.getNbRdrPass(l); ++p)
+		{
+			NL3D::CIndexBuffer ib;
+			geom.getRdrPassPrimitiveBlock(l, p, ib);
+			cpu.Passes.back().push_back(indicesOf(ib));
+		}
+	}
+	return cpu;
+}
+
+SCpuLevels cpuLevelsOf(const NL3D::CMeshMRMGeom &geom)
+{
+	SCpuLevels cpu;
+	readWedges(geom.getVertexBuffer(), cpu);
+	cpu.Skin = geom.getSkinWeights();
+	for (uint l = 0; l < geom.getNbLod(); ++l)
+	{
+		cpu.Geomorphs.push_back(geom.getGeomorphs(l));
+		cpu.Passes.push_back(std::vector<std::vector<uint32>>());
+		for (uint p = 0; p < geom.getNbRdrPass(l); ++p)
+			cpu.Passes.back().push_back(indicesOf(geom.getRdrPassPrimitiveBlock(l, p)));
+	}
+	return cpu;
+}
+
+// The GPU skinning buffers of a geometry against what the CPU path draws: each corner of each face of each level reads
+// a vertex with the values of the wedge the CPU path reads (for a geomorph slot, its Start) and, for a geomorph slot
+// alone, blends (the vertex is at or after the morph start) toward the values of the End of that geomorph
+template <class TGeom>
+void expectTheGpuBuffersOf(const std::string &name, const TGeom &geom, const SCpuLevels &cpu)
+{
+	ASSERT_TRUE(geom.supportGPUSkinning()) << name << ": the skin bound to the skeleton has no GPU skinning buffers";
+	const NL3D::CVertexBuffer &vb = geom.getGPUSkinVertexBuffer();
+	const std::vector<uint32> gpuIndices = indicesOf(geom.getGPUSkinIndexBuffer());
+	const uint32 morphStart = geom.getGPUSkinMorphStart();
+	NL3D::CVertexBufferRead gpu;
+	vb.lock(gpu);
+	uint corners = 0, blending = 0;
+	for (uint l = 0; l < cpu.Passes.size(); ++l)
+	{
+		for (uint p = 0; p < cpu.Passes[l].size(); ++p)
+		{
+			uint32 first, count;
+			geom.getGPUSkinRdrPass(l, p, first, count);
+			ASSERT_EQ(cpu.Passes[l][p].size(), count) << name << ", level " << l << ", pass " << p;
+			ASSERT_LE(first + count, gpuIndices.size()) << name << ", level " << l << ", pass " << p;
+			for (uint32 i = 0; i < count; ++i)
+			{
+				const uint32 index = cpu.Passes[l][p][i];
+				const bool geomorph = index < cpu.Geomorphs[l].size();
+				const uint32 start = geomorph ? cpu.Geomorphs[l][index].Start : index;
+				const uint32 end = geomorph ? cpu.Geomorphs[l][index].End : index;
+				const uint32 v = gpuIndices[first + i];
+				const std::string where = NLMISC::toString("%s, level %u, pass %u, corner %u (index %u, vertex %u)", name.c_str(), l, p, i, index, v);
+				ASSERT_LT(v, vb.getNumVertices()) << where;
+				++corners;
+				blending += geomorph ? 1 : 0;
+				EXPECT_EQ(geomorph, v >= morphStart) << where << (geomorph ? ": the geomorph does not blend" : ": the wedge blends");
+				EXPECT_EQ(cpu.Pos[start], *(const NLMISC::CVector *)gpu.getValueEx(NL3D::CVertexBuffer::Position, v)) << where;
+				EXPECT_EQ(cpu.Normal[start], *(const NLMISC::CVector *)gpu.getValueEx(NL3D::CVertexBuffer::Normal, v)) << where;
+				const float *uv = (const float *)gpu.getValueEx(NL3D::CVertexBuffer::TexCoord0, v);
+				EXPECT_EQ(cpu.UV[start].U, uv[0]) << where;
+				EXPECT_EQ(cpu.UV[start].V, uv[1]) << where;
+				const float *weights = (const float *)gpu.getValueEx(NL3D::CVertexBuffer::Weight, v);
+				const uint8 *bones = (const uint8 *)gpu.getValueEx(NL3D::CVertexBuffer::PaletteSkin, v);
+				for (uint k = 0; k < NL3D_MESH_SKINNING_MAX_MATRIX; ++k)
+				{
+					EXPECT_EQ(cpu.Skin[start].Weights[k], weights[k]) << where << ", weight " << k;
+					if (cpu.Skin[start].Weights[k] > 0.f)
+						EXPECT_EQ(cpu.Skin[start].MatrixId[k], (uint32)bones[k]) << where << ", bone " << k;
+				}
+				if (!geomorph)
+					continue;
+				EXPECT_EQ(cpu.Pos[end], *(const NLMISC::CVector *)gpu.getValueEx(NL3D::CVertexBuffer::TexCoord4, v)) << where << ": the morph target";
+				EXPECT_EQ(cpu.Normal[end], *(const NLMISC::CVector *)gpu.getValueEx(NL3D::CVertexBuffer::TexCoord5, v)) << where << ": the morph target";
+				const float *endUV = (const float *)gpu.getValueEx(NL3D::CVertexBuffer::TexCoord6, v);
+				EXPECT_EQ(cpu.UV[end].U, endUV[0]) << where << ": the morph target";
+				EXPECT_EQ(cpu.UV[end].V, endUV[1]) << where << ": the morph target";
+			}
+		}
+	}
+	std::cout << "  " << name << ": " << corners << " corners, " << blending << " of them on a geomorph; " << vb.getNumVertices() << " GPU vertices, "
+	          << morphStart << " of them wedges read directly, for " << cpu.Pos.size() << " vertices of the CPU buffer" << std::endl;
+}
+
+/// A skeleton whose one bone is the bone of the skins of gpuGeomorphLevels()
+NL3D::CSkeletonShape *armSkeleton()
+{
+	std::vector<NL3D::CBoneBase> bones(1);
+	bones[0].Name = "arm";
+	bones[0].FatherId = -1;
+	NL3D::CSkeletonShape *skeleton = new NL3D::CSkeletonShape();
+	skeleton->build(bones);
+	return skeleton;
+}
+
+/// Binds an instance of the shape to a skeleton in a scene without a driver, as a scene binds a skin (which builds its
+/// GPU skinning buffers), checks the buffers of its geometry, and lets them go
+template <class TShape, class TGeom>
+void expectTheGpuBuffersOfABoundSkin(const std::string &name, const NLUT3D::CMRMTestLevels &levels)
+{
+	TGeom geom;
+	levels.read(geom);
+	NL3D::CMeshBase::CMeshBaseBuild base;
+	base.Materials.resize(1);
+	TShape *shape = new TShape();
+	shape->build(base, geom);
+	NL3D::CShapeBank bank;
+	bank.add("ut_gpu_geomorph.shape", shape);
+	bank.add("ut_gpu_geomorph.skel", armSkeleton());
+	NL3D::CScene *scene = new NL3D::CScene(false);
+	scene->initDefaultRoots();
+	scene->setShapeBank(&bank);
+	NL3D::CTransformShape *instance = scene->createInstance("ut_gpu_geomorph.shape");
+	NL3D::CSkeletonModel *skeleton = dynamic_cast<NL3D::CSkeletonModel *>(scene->createInstance("ut_gpu_geomorph.skel"));
+	const bool bound = instance && skeleton && skeleton->bindSkin(instance);
+	EXPECT_TRUE(bound) << name << ": the skin is not bound to the skeleton";
+	if (bound)
+	{
+		const TGeom &boundGeom = shape->getMeshGeom();
+		expectTheGpuBuffersOf(name, boundGeom, cpuLevelsOf(boundGeom));
+		skeleton->detachSkeletonSon(instance);
+	}
+	if (instance)
+		scene->deleteInstance(instance);
+	if (skeleton)
+		scene->deleteInstance(skeleton);
+	scene->release();
+	delete scene;
+}
+
 } // namespace
 
 // An MRM its builder reduces nothing of (4 faces, the coarsest step keeps 4): every level after the first draws the
@@ -302,4 +485,38 @@ TEST(CUT3DMeshMRM, anMrmWithoutALevelThatAddsNoWedgeIsSavedAsBefore)
 	::operator delete(memory);
 	EXPECT_EQ(124u, (uint)noneBytes.size());
 	EXPECT_EQ("9C9C0E50BE4AB555EBAA5646DC82024B150DB09A", noneBytes.empty() ? "" : NLMISC::getSHA1(&noneBytes[0], (uint32)noneBytes.size()).toString());
+}
+
+// The GPU skinning buffers of an MRM skin hold what the CPU path draws from its levels, and blend exactly where it
+// blends: the MRMs of gpuGeomorphLevels(), whose level 1 has a Start with two Ends, and whose level 2 has that Start
+// again, below the wedge count of level 1. Of each class, bound to a skeleton in a scene without a driver (the binding
+// builds the buffers).
+TEST(CUT3DMeshMRM, theGpuSkinningBuffersHoldWhatTheCpuPathDraws)
+{
+	NL3D::CScene::registerBasics();
+	for (uint flap = 0; flap < 2; ++flap)
+	{
+		const NLUT3D::CMRMTestLevels levels = NLUT3D::gpuGeomorphLevels(flap != 0);
+		// the preconditions, from the levels as read: two geomorphs of level 1 of one Start and two Ends, and with the
+		// flap a geomorph of level 2 of the same Start, which level 1 has among its wedges
+		{
+			NL3D::CMeshMRMSkinnedGeom geom;
+			levels.read(geom);
+			ASSERT_EQ(flap ? 3u : 2u, geom.getNbLod());
+			const std::vector<NL3D::CMRMWedgeGeom> &level1 = geom.getGeomorphs(1);
+			ASSERT_EQ(2u, level1.size());
+			ASSERT_EQ(level1[0].Start, level1[1].Start) << "the precondition: a Start with two Ends";
+			ASSERT_NE(level1[0].End, level1[1].End) << "the precondition: a Start with two Ends";
+			if (flap)
+			{
+				const std::vector<NL3D::CMRMWedgeGeom> &level2 = geom.getGeomorphs(2);
+				ASSERT_EQ(1u, level2.size());
+				ASSERT_EQ(level1[0].Start, level2[0].Start) << "the precondition: a Start in two levels";
+				ASSERT_LT(level2[0].Start, levels.levelVertices(1)) << "the precondition: a Start below the wedge count of the coarser level";
+			}
+		}
+		const std::string name = flap ? "a Start with two Ends, and in two levels" : "a Start with two Ends";
+		expectTheGpuBuffersOfABoundSkin<NL3D::CMeshMRMSkinned, NL3D::CMeshMRMSkinnedGeom>(name + ", the class of skinned MRMs", levels);
+		expectTheGpuBuffersOfABoundSkin<NL3D::CMeshMRM, NL3D::CMeshMRMGeom>(name + ", the general class", levels);
+	}
 }

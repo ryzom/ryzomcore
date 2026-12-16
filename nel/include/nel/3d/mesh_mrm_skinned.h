@@ -250,11 +250,21 @@ public:
 	void			renderSkinGroupSpecularRdrPass(CMeshMRMSkinnedInstance	*mi, uint rdrPassId);
 	// @}
 
+	// clang-format off
 	/// \name GPU Skinning Rendering
 	// @{
 	bool			supportGPUSkinning() const { return _GPUSkinBuilt; }
 	void			renderGPUSkin(CMeshMRMSkinnedInstance *mi, float alphaMRM, CSkeletonModel *skeleton);
+	/** The GPU skinning buffers (see supportGPUSkinning()), laid out by CGPUGeomorphLayout: the vertices from
+	 *	getGPUSkinMorphStart() on blend from their values toward their morph target (TexCoord4 to 6)
+	 */
+	const CVertexBuffer	&getGPUSkinVertexBuffer() const { return _GPUSkinVB; }
+	const CIndexBuffer	&getGPUSkinIndexBuffer() const { return _GPUSkinIB; }
+	uint32			getGPUSkinMorphStart() const { return m_GPUSkinMorphStart; }
+	/// The first index and the number of indices of a render pass of a level in getGPUSkinIndexBuffer()
+	void			getGPUSkinRdrPass(uint lodId, uint renderPass, uint32 &firstIndex, uint32 &numIndexes) const;
 	// @}
+	// clang-format on
 
 	// Is this mesh Geom has a VertexProgram bound?
 	virtual bool	hasMeshVertexProgram() const NL_OVERRIDE {return false;}
@@ -571,6 +581,7 @@ private:
 	/// CMeshMRMSkinned for how the pipeline uses this. Defaults to false pre-build.
 	bool							_RuntimeCompiled;
 
+	// clang-format off
 	/// \name GPU Skinning
 	// @{
 
@@ -588,12 +599,17 @@ private:
 	};
 	/// _GPULodPasses[lodId][passId]
 	std::vector<std::vector<GPULodPass> >	_GPULodPasses;
+	/// The first vertex of _GPUSkinVB that blends (CGPUGeomorphLayout::getMorphStart())
+	uint32							m_GPUSkinMorphStart;
+	/// True once the levels were found to read a vertex beyond the buffer: no GPU skinning buffers, said once
+	bool							m_GPUSkinRefused;
 
 	/// Build the GPU skinning VB and IB from the packed vertex data.
 	/// Called after computeBonesId() (bone indices already remapped).
 	void	buildGPUSkinVB();
 
 	// @}
+	// clang-format on
 
 private:
 

@@ -392,12 +392,12 @@ inline CMRMTestWedge mrmTestWedge(float x, float y, float z, float u, float v, u
  * - level 1: the square cut into four triangles around M at its centre, which collapses onto A: the corners of M in the
  *   two triangles towards B go to A1, the other two to A2, so that M is the Start of two geomorphs of the level, one
  *   for each End;
- * - level 2: the four triangles, and a flap in front of the square (y = -0.3), from a vertex at M with the values of M
- *   (the same wedge) to E and F; the vertex at M collapses onto E, so that M is the Start of a geomorph of this level
- *   too, and there it is below the wedge count of level 1, which has M.
+ * - level 2 (with flap): the four triangles, and a flap in front of the square (y = -0.3), from a vertex at M with the
+ *   values of M (the same wedge) to E and F; the vertex at M collapses onto E, so that M is the Start of a geomorph of
+ *   this level too, and there it is below the wedge count of level 1, which has M.
  * Every wedge is on the bone given (0, the first of Bones, by default).
  */
-inline CMRMTestLevels gpuGeomorphLevels(uint32 bone = 0)
+inline CMRMTestLevels gpuGeomorphLevels(bool flap = true, uint32 bone = 0)
 {
 	CMRMTestLevels m;
 	m.Bones.push_back("arm");
@@ -419,10 +419,13 @@ inline CMRMTestLevels gpuGeomorphLevels(uint32 bone = 0)
 	m.Wedges.push_back(mrmTestWedge(1.f, 0.f, 1.f, 1.f, 1.f, bone));
 	m.Wedges.push_back(mrmTestWedge(-1.f, 0.f, 1.f, 0.f, 1.f, bone));
 	m.Wedges.push_back(mrmTestWedge(0.f, 0.f, 0.f, 0.5f, 0.5f, bone));
-	m.Wedges.push_back(mrmTestWedge(0.7f, -0.3f, -0.5f, 0.9f, 0.2f, bone));
-	m.Wedges.push_back(mrmTestWedge(0.7f, -0.3f, 0.5f, 0.9f, 0.8f, bone));
+	if (flap)
+	{
+		m.Wedges.push_back(mrmTestWedge(0.7f, -0.3f, -0.5f, 0.9f, 0.2f, bone));
+		m.Wedges.push_back(mrmTestWedge(0.7f, -0.3f, 0.5f, 0.9f, 0.8f, bone));
+	}
 	const uint32 g = m.GeomSpace;
-	m.Levels.resize(3);
+	m.Levels.resize(flap ? 3 : 2);
 	// level 0
 	{
 		const uint32 faces[] = { g + A1, g + B, g + C, g + A2, g + C, g + D };
@@ -437,6 +440,7 @@ inline CMRMTestLevels gpuGeomorphLevels(uint32 bone = 0)
 		m.Levels[1].Indices.assign(faces, faces + 12);
 	}
 	// level 2: the four triangles around M, and the flap, whose slot 0 is M towards E
+	if (flap)
 	{
 		NL3D::CMRMWedgeGeom toE = { g + M, g + E };
 		m.Levels[2].Geomorphs.push_back(toE);
