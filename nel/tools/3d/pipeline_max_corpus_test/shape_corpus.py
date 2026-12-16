@@ -23,6 +23,11 @@ build_gamedata processes/shape/1_export.py drives), and runs test tiers:
       by the exit code of the compare mode. The fields of a newer stream version than the older file
       of a pair holds, which the compare mode says and does not compare (its "newer field:" lines),
       are counted per field on a line of their own, and in no verdict.
+      Each file exports into folders of its own, so that a shape is the file's that wrote it at any count of jobs. Of the
+      shapes of one name several files of a project write into one folder (with a coarse mesh or without), the first
+      file's in the order of the corpus is compared, as the export script of the process skips a shape whose file is newer
+      than its .max file; the others are listed apart. Of the material animations of one name, the last file's, which the
+      script writes over the others.
 
 A file whose export is expected to fail is named by a shape entry of --expected-tool-failures (the list
 and its format are those of tool_failures.py): its failure is reported as expected and fails nothing; a
@@ -32,7 +37,7 @@ A --ref that is not there is an error (exit 2) for T3.
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
-import argparse, os, re, subprocess, sys, collections, tempfile
+import argparse, os, re, shutil, subprocess, sys, collections, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import anim_corpus  # same-directory .anim reader (parsed comparison of the material animations)
@@ -140,6 +145,53 @@ def project_refs(ref_dir, proj):
     return refs, coarse
 
 
+def export_folders(out, proj, index):
+    """The folders the export of the file of the given index of the corpus writes into: its shapes, its shapes with a coarse
+    mesh, its material animations. Each file has its own, so that what they hold is what that file wrote, whatever runs
+    beside it."""
+    base = os.path.join(out, proj.replace("/", "_"), "f%d" % index)
+    return os.path.join(base, "shape"), os.path.join(base, "shape_coarse"), os.path.join(base, "anim")
+
+
+def written_outputs(outdir, coarsedir, animdir):
+    """What an export wrote into its folders (export_folders): [(shape file, path, with a coarse mesh)] and [(anim file,
+    path)], by name."""
+    shapes = [(f, os.path.join(outdir, f), False) for f in sorted(os.listdir(outdir)) if f.endswith(".shape")]
+    shapes += [(f, os.path.join(coarsedir, f), True) for f in sorted(os.listdir(coarsedir)) if f.endswith(".shape")]
+    anims = [(f, os.path.join(animdir, f)) for f in sorted(os.listdir(animdir)) if f.endswith(".anim")]
+    return shapes, anims
+
+
+def kept_outputs(results):
+    """What the shape process keeps of the outputs of the files of each project, from the results of the files in the order of
+    the corpus ({"proj", "path", "t3new": [(shape file, path, coarse)], "animnew": [(anim file, path)]}).
+
+    A shape of a name several files of a project write into one of its folders is the first file's: the export script of
+    the process writes a shape only where its file is older than the .max file (NeLTestFileDate in shape_export.ms), so a
+    later .max file skips the name. The test is of the file of the shape, so a shape with a coarse mesh and one without,
+    which go into two folders, are both written. A material animation is the last file's: the script writes it without
+    that test.
+
+    Returns ({proj: {(shape name in lower case, coarse): path}}, {proj: {anim file: path}}, [(proj, shape file, the .max
+    file whose shape is kept, the .max file whose shape is not)])."""
+    shapes = collections.defaultdict(dict)
+    writer = {}
+    anims = collections.defaultdict(dict)
+    skipped = []
+    for res in results:
+        proj = res["proj"]
+        for name, path, coarse in res.get("t3new") or []:
+            key = (name.lower(), coarse)
+            if key in shapes[proj]:
+                skipped.append((proj, name, writer[(proj, key)], res["path"]))
+                continue
+            shapes[proj][key] = path
+            writer[(proj, key)] = res["path"]
+        for name, path in res.get("animnew") or []:
+            anims[proj][name] = path
+    return shapes, anims, skipped
+
+
 def project_anim_refs(ref_dir, proj):
     """anim name (verbatim) -> path from the project's raw shape_anim reference dir — the
     references of the shape process's per-node NelExportAnimation output; a name it does not
@@ -233,8 +285,8 @@ def main():
 
     from concurrent.futures import ThreadPoolExecutor
 
-    def run_file(item):
-        proj, path = item
+    def run_file(indexed):
+        index, (proj, path) = indexed
         res = {"proj": proj, "path": path}
         if not is_ole(path):
             res["stub"] = True
@@ -247,55 +299,38 @@ def main():
             r = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), "--parse", path], capture_output=True)
             res["t2"] = r.returncode == 0
         if args.t3:
-            flat = proj.replace("/", "_")
-            outdir = os.path.join(args.out, flat)
-            coarsedir = os.path.join(args.out, flat + "_coarse")
-            animdir = os.path.join(args.out, flat + "_anim")
-            os.makedirs(outdir, exist_ok=True)
-            os.makedirs(coarsedir, exist_ok=True)
-            os.makedirs(animdir, exist_ok=True)
-            before = set(os.listdir(outdir)) | set("c/" + f for f in os.listdir(coarsedir))
-            animbefore = set(os.listdir(animdir))
+            # folders of the file's own (export_folders), emptied first: they hold what this export wrote, whatever the
+            # other jobs write
+            outdir, coarsedir, animdir = export_folders(args.out, proj, index)
+            for d in (outdir, coarsedir, animdir):
+                if os.path.isdir(d):
+                    shutil.rmtree(d)
+                os.makedirs(d)
             r = subprocess.run([export_bin, "--db", args.graphics, "--coarse-out", coarsedir,
                                 "--anim-out", animdir, path, outdir], capture_output=True, text=True)
             res["t3rc"] = r.returncode
             res["t3out"] = r.stdout
             res["t3err"] = r.stderr
-            new = []
-            for f in os.listdir(outdir):
-                if f.endswith(".shape") and f not in before:
-                    new.append((f, os.path.join(outdir, f), False))
-            for f in os.listdir(coarsedir):
-                if f.endswith(".shape") and ("c/" + f) not in before:
-                    new.append((f, os.path.join(coarsedir, f), True))
-            res["t3new"] = new
-            # Material/node animation (.anim) — the shape process's per-node NelExportAnimation
-            # step; record what was produced, comparison happens per-project in the aggregate
-            # phase (per-project shape_anim refs).
-            newanims = []
-            for f in os.listdir(animdir):
-                if f.endswith(".anim") and f not in animbefore:
-                    newanims.append((f, os.path.join(animdir, f)))
-            res["animnew"] = newanims
+            # the shapes, and the material/node animations of the shape process's per-node NelExportAnimation step; which
+            # file's output of a name is compared is decided in the aggregate phase (kept_outputs)
+            res["t3new"], res["animnew"] = written_outputs(outdir, coarsedir, animdir)
         return res
 
     results = []
     with ThreadPoolExecutor(max_workers=args.jobs) as ex:
-        for res in ex.map(run_file, corpus):
+        for res in ex.map(run_file, enumerate(corpus)):
             results.append(res)
 
     # aggregate
     anim_ident = anim_parsed = anim_diff = anim_noref = anim_ref_missing = 0
     anim_diffs = []
     anim_missing = []
-    proj_produced = collections.defaultdict(dict)  # proj -> name -> (path, coarse)
-    proj_anims = collections.defaultdict(dict)     # proj -> anim name -> path
+    # proj -> shape name -> (path, coarse), proj -> anim name -> path: the outputs of one name the shape process keeps
+    proj_produced, proj_anims, same_name = kept_outputs([r for r in results if not r.get("stub")])
     for res in results:
         if res.get("stub"):
             stubs += 1
             continue
-        for f, p in res.get("animnew", []):
-            proj_anims[res["proj"]][f] = p
         if args.t1:
             if res.get("t1"):
                 t1_pass += 1
@@ -341,8 +376,6 @@ def main():
                     m = re.search(r"object \(0x([0-9a-f]+), 0x([0-9a-f]+)\)", line)
                     if m:
                         warn_classes["shape:" + m.group(1)] += 1
-            for (name, path, coarse) in res.get("t3new") or []:
-                proj_produced[res["proj"]][name.lower()] = (path, coarse)
 
     print()
     if args.t1 or args.t2:
@@ -396,7 +429,7 @@ def main():
                     anim_missing.append("%s:%s" % (proj, f))
             refs, coarse_refs = project_refs(args.ref, proj)
             mine = proj_produced.get(proj, {})
-            for name, (path, coarse) in sorted(mine.items()):
+            for (name, coarse), path in sorted(mine.items()):
                 ref = (coarse_refs if coarse else refs).get(name) or refs.get(name) or coarse_refs.get(name)
                 if not ref:
                     us_only += 1
@@ -463,7 +496,7 @@ def main():
                                     summary = "|" + line[:100] + summary
                             diff_samples.append("%s:%s%s" % (proj, name, summary[:220]))
             have = set(refs) | set(coarse_refs)
-            missing = have - set(mine)
+            missing = have - set(name for (name, coarse) in mine)
             ref_missing += len(missing)
         print("T3: %d exported: %d byte-identical, %d float-noise-eq, %d differ, "
               "%d mapext-verified + %d mapext-diff, "
@@ -480,6 +513,10 @@ def main():
         # holds, whose value differs from the default that file reads
         print("    fields of a newer stream version than the older file holds (not compared, in no count above): %s"
               % ("; ".join("%d %s" % (n, field) for field, n in sorted(newer_fields.items())) or "none"))
+        # (kept_outputs: the shape process skips a shape of a name an earlier file of the project wrote)
+        print("    shapes of a name an earlier file of the project wrote (not compared, in no count above): %d" % len(same_name))
+        for proj, name, kept, later in same_name:
+            print("    SAME NAME %s:%s of %s (the shape of %s is compared)" % (proj, name, later, kept))
         if mapext_report:
             report_path = os.path.join(args.out, "mapext_assets.txt")
             with open(report_path, "w") as fh:

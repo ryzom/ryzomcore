@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Tests of shape_corpus.py: the folders each file exports into and what is read of them, and which output of a name
+several files of a project write is compared (the first file's shape, as the shape process keeps it; the last file's
+material animation).
+
+  shape_corpus_test.py
+
+Builds its folders in the system's temporary folder; needs no binaries and no asset checkout. Exit 0 when every case
+holds, 1 otherwise.
+"""
+
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)  # the folder of the script is not on the path of every Python (the embeddable builds leave it off)
+
+import shape_corpus
+
+
+def touch(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(b"x")
+
+
+class ExportFoldersTest(unittest.TestCase):
+    def test_each_file_of_a_project_has_folders_of_its_own(self):
+        out = os.path.join("out")
+        first = shape_corpus.export_folders(out, "continents/fyros", 3)
+        second = shape_corpus.export_folders(out, "continents/fyros", 4)
+        self.assertEqual(3, len(set(first)))
+        self.assertFalse(set(first) & set(second))
+
+    def test_what_a_file_wrote_is_what_its_folders_hold(self):
+        with tempfile.TemporaryDirectory() as out:
+            outdir, coarsedir, animdir = shape_corpus.export_folders(out, "common/objects", 0)
+            touch(os.path.join(outdir, "b.shape"))
+            touch(os.path.join(outdir, "a.shape"))
+            touch(os.path.join(outdir, "a.tga"))
+            touch(os.path.join(coarsedir, "c.shape"))
+            touch(os.path.join(animdir, "Node.anim"))
+            # (another file's export, which ran beside it)
+            other = shape_corpus.export_folders(out, "common/objects", 1)
+            touch(os.path.join(other[0], "z.shape"))
+            shapes, anims = shape_corpus.written_outputs(outdir, coarsedir, animdir)
+            self.assertEqual([("a.shape", os.path.join(outdir, "a.shape"), False), ("b.shape", os.path.join(outdir, "b.shape"), False),
+                              ("c.shape", os.path.join(coarsedir, "c.shape"), True)], shapes)
+            self.assertEqual([("Node.anim", os.path.join(animdir, "Node.anim"))], anims)
+
+
+class KeptOutputsTest(unittest.TestCase):
+    def test_a_shape_two_files_of_a_project_write_is_the_first_files(self):
+        results = [
+            {"proj": "common/objects", "path": "a.max", "t3new": [("Same.shape", "f0/same.shape", False), ("one.shape", "f0/one.shape", False)],
+             "animnew": [("same.anim", "f0/same.anim")]},
+            {"proj": "common/objects", "path": "b.max", "t3new": [("same.shape", "f1/same.shape", False)],
+             "animnew": [("same.anim", "f1/same.anim")]},
+            # another project writes its own folder of the reference
+            {"proj": "common/sfx", "path": "c.max", "t3new": [("same.shape", "f2/same.shape", True)], "animnew": []},
+        ]
+        shapes, anims, skipped = shape_corpus.kept_outputs(results)
+        self.assertEqual({("same.shape", False): "f0/same.shape", ("one.shape", False): "f0/one.shape"}, shapes["common/objects"])
+        self.assertEqual({("same.shape", True): "f2/same.shape"}, shapes["common/sfx"])
+        self.assertEqual([("common/objects", "same.shape", "a.max", "b.max")], skipped)
+        # the animation is the last file's: the export script writes it over the others
+        self.assertEqual({"same.anim": "f1/same.anim"}, anims["common/objects"])
+
+    def test_a_shape_with_a_coarse_mesh_and_one_without_of_one_name_are_both_written(self):
+        # (the date test of the script is of the file of the shape, and the two go into two folders)
+        shapes, anims, skipped = shape_corpus.kept_outputs([
+            {"proj": "common/objects", "path": "a.max", "t3new": [("x.shape", "f0/x.shape", True)]},
+            {"proj": "common/objects", "path": "b.max", "t3new": [("x.shape", "f1/x.shape", False)]},
+        ])
+        self.assertEqual({("x.shape", True): "f0/x.shape", ("x.shape", False): "f1/x.shape"}, shapes["common/objects"])
+        self.assertEqual([], skipped)
+
+    def test_the_results_of_a_file_without_outputs_are_no_writer(self):
+        shapes, anims, skipped = shape_corpus.kept_outputs([{"proj": "common/objects", "path": "a.max"},
+                                                            {"proj": "common/objects", "path": "b.max", "t3new": [("x.shape", "f1/x.shape", False)]}])
+        self.assertEqual({("x.shape", False): "f1/x.shape"}, shapes["common/objects"])
+        self.assertEqual([], skipped)
+
+
+if __name__ == "__main__":
+    sys.exit(0 if unittest.main(exit=False).result.wasSuccessful() else 1)
