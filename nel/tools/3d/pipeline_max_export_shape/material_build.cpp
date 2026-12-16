@@ -297,9 +297,10 @@ static void addToList(std::string &list, const std::string &text)
 // The placement: its map channel, its wrap flags and its coordinates. A coordinate a controller drives is taken at
 // its value at the time of the file where the library evaluates the controller (a Linear Float or Bezier Float
 // controller, with or without keys), as the headless exporters read every animated value at that time (the node
-// matrices, the sizes of a PACS primitive). The exporter plugin takes the placement at the time of the time slider,
-// the time the file was saved at (the build scripts do not move it), which is frame 0 in every file of the graphics
-// folder but two animation sources. For a file saved at frame 0 the two give
+// matrices, the sizes of a PACS primitive). The exporter plugin takes the placement at the time of the time slider of
+// its session, which is frame 0 in its scripted build (a file opened from a script comes up at frame 0, whatever time
+// it stores); the time a file was saved at is frame 0 in every file of the graphics folder but two animation sources.
+// For a file saved at frame 0 the two give
 // the same for every animated placement of the corpus on a material that does not export its texture matrix: there
 // are four, each with a key at frame 0 (both roots, by the placement scan of the material editor tests); two are on
 // nodes the shape process writes (flashmask.max), whose shapes in the shipped client have the texture coordinates of
@@ -582,8 +583,8 @@ static void readScalarParam(const std::vector<SPB2Block> &blocks, uint32 version
 	const SPB2Param *p = findPB2Param(blocks, (uint)r.Block, (uint16)pid);
 	if (p && !p->HasConstant && p->RefBacked)
 	{
-		// Driven by a controller: its value at the time of the file, as the export plugin reads every
-		// parameter, where the controller is one that is evaluated here.
+		// Driven by a controller: its value at the time of the file (the export plugin reads every parameter at the
+		// time slider of its session), where the controller is one that is evaluated here.
 		CSceneClass *controller = pb2RefValue(blocks[r.Block], *p);
 		NLMTL::CParamValue v;
 		if (nelControllerValueAtFileTime(id, controller, v))

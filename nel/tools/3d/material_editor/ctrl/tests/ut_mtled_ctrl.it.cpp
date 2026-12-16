@@ -3690,7 +3690,8 @@ TEST(MtledCtrl, TheTimeOfAMaxFile)
 		{
 			if (tab.get("messages").at(k).get("text").getString()
 			    == "The file was saved with the time slider at frame 50: the view, the samples and every export show and write the scene at that "
-			       "time, as the export plugin exports it.")
+			       "time, as it was on screen when the file was saved. A build that runs the export plugin from a script opens the "
+			       "file at frame 0 and exports the scene there: save the file with the time slider at frame 0 for its exports to be these.")
 				++said;
 		}
 		EXPECT_EQ(said, 1u) << tab.toString();

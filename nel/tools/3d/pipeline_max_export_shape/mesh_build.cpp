@@ -387,7 +387,7 @@ size_t nearestOfSquaredDistances(const std::vector<double> &squared, uint &tied)
 /// of the node of its name, taken into object space by the inverse of the object transform of the node, as NeL matrices.
 /// Of several nodes of the name, the one nearest to the node (by the translations of the transforms at the time of the
 /// file, in world space) is the pivot, the first in the order the file stores its nodes on a tie, and the warning says so.
-/// The export plugin measures with the transforms at that time too and takes on a tie the first depth first in the
+/// The export plugin measures with the transforms at the time it exports at and takes on a tie the first depth first in the
 /// hierarchy, which is not the order the file stores the nodes in general
 static void buildRadialNormals(INode &node, SNodeTMCache &tmCache, const Matrix3M &objectTM, SRadialNormals &radial)
 {

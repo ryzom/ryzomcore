@@ -170,8 +170,8 @@ struct SLoadResult
 	/// changes it. False: TopLevel is every material of the model, in the order of the file (an import).
 	bool TopLevelFromNodes;
 
-	/// The time the scene is shown at, which the file stores: the time of the time slider when it was saved, the time the
-	/// export plugin exports it at (a .max file); "frame 50". Empty for a file that does not store one, and for a model of
+	/// The time the scene is shown at, which the file stores: the time of the time slider when it was saved (a .max
+	/// file; PIPELINE::MAX::CScene::fileTime); "frame 50". Empty for a file that does not store one, and for a model of
 	/// another kind
 	QString TimeText;
 	/// The same in ticks (4800 a second), for a file that stores it

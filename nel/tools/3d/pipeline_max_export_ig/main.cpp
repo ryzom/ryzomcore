@@ -16,7 +16,7 @@
 //
 // Instance transforms replicate GetNodeTM(0) (PRS controller values at tick 0, whatever the time of the file,
 // composed through the node hierarchy in Max float Matrix3 math; the clusters, portals and lights are taken
-// at the time of the file, as the export plugin takes them) -> localTM = nodeTM * Inverse(parentTM) ->
+// at the time of the file, as the export plugin takes them at the time it exports at) -> localTM = nodeTM * Inverse(parentTM) ->
 // decomp_affine (see max_math.cpp) -> the decompMatrix Rot/Pos/Scale convention.
 //
 // Not yet implemented (tracked in pipeline_max_design.md): point lights (Max light object
@@ -1643,8 +1643,8 @@ static NL3D::CInstanceGroup *exportIgForName(CSceneClassContainer *ssc, SNodeTMC
 	if (vectNode.empty()) return nullptr;
 
 	// The export plugin places the instances at tick 0 (GetNodeTM(0) in its buildInstanceGroup), whatever the time it
-	// exports at, the time of the file, at which it takes the clusters, the portals and the lights. In a file saved at
-	// tick 0 both are the transforms of tmCache
+	// exports at, at which it takes the clusters, the portals and the lights (the tools: the time of the file). In a file
+	// saved at tick 0 both are the transforms of tmCache
 	SNodeTMCache instancesAtTick0;
 	instancesAtTick0.SceneRoot = tmCache.SceneRoot;
 	instancesAtTick0.Sink = tmCache.Sink;

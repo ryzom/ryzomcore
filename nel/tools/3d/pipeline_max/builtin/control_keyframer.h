@@ -294,9 +294,10 @@ public:
 	//@}
 
 	//! \name Value at the time of the file
-	//! The value at the time the file was saved at (CSceneClass::fileTime), the time the export plugin evaluates a scene
-	//! at. For a file that does not store its time, a controller without keys gives its stored value, and one with keys
-	//! throws EValueAtTime.
+	//! The value at the time the file was saved at (CSceneClass::fileTime: the time slider the artist saved with, at
+	//! which the export plugin evaluates the scene in that session; its scripted build opens a file at frame 0). For a
+	//! file that does not store its time, a controller without keys gives its stored value, and one with keys throws
+	//! EValueAtTime.
 	//@{
 	bool floatValue(float &out) const;
 	bool posValue(float out[3]) const;

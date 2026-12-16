@@ -208,7 +208,7 @@ bool extractNelMaterial(CSceneClass *mtl, NLMTL::CMaterialParams &params, std::v
 bool nelMaterialParamsAtFileTime(CSceneClass *mtl, NLMTL::CMaterialParams &params);
 
 // The value at the time of the file of a NeL Material parameter that a controller drives, as the extraction
-// reads it, the time the export plugin evaluates a material at: a boolean driven by an On/Off controller
+// reads it (CSceneClass::fileTime): a boolean driven by an On/Off controller
 // (COnOffController::stateAtFileTime), or an integer, float or percent driven by a Linear or Bezier Float
 // controller (CControlKeyFramerBase::floatValue; an integer is the nearest one). Where the file does not give
 // the value at its time, PIPELINE::MAX::BUILTIN::EValueAtTime is thrown. The flags derived

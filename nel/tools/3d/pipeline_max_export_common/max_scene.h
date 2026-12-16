@@ -60,8 +60,8 @@ namespace MAXSCENE {
 // ---------------------------------------------------------------------------------------------
 // Controller value at the time of the file.
 //
-// A transform sub-controller's value at the time its file was saved at, the time the export plugin
-// evaluates a scene at (CControlKeyFramerBase::{pos,rot,scale,float}Value: in a file saved at tick
+// A transform sub-controller's value at the time its file was saved at, the time slider the artist saved
+// with (CSceneClass::fileTime) (CControlKeyFramerBase::{pos,rot,scale,float}Value: in a file saved at tick
 // 0 the key table bracketed at tick 0, else the default-value chunk 0x2503 pos / 0x2504 rot /
 // 0x2505 scale / 0x2501 float; in a file saved at another time the value the file holds there, or
 // EValueAtTime thrown). A controller
@@ -89,7 +89,8 @@ bool readObjectOffset(PIPELINE::MAX::BUILTIN::INode *node,
 // controller, in the value the caller asks for, and what it did not read.
 
 // Which value of a key controller the reader takes. KeyValueAtFileTime is the value at the time the file was saved at,
-// the time the export plugin evaluates a scene at (CControlKeyFramerBase::posValue and the others: in a file saved at tick
+// the time slider the artist saved with (CSceneClass::fileTime, which says how that differs from the export plugin's
+// scripted build) (CControlKeyFramerBase::posValue and the others: in a file saved at tick
 // 0 the key table bracketed at tick 0, a Linear Position interpolated between the two keys around it, else the stored
 // value; in a file saved at another time the value the file holds there, or EValueAtTime thrown). KeyValueAtTick0 is the
 // value at tick 0 whatever the time of the file, for what the export plugin evaluates at a literal 0 (the instances of an
@@ -342,8 +343,8 @@ struct SNodeTMCache
 	std::set<PIPELINE::MAX::BUILTIN::INode *> CameBack;
 	// The nodes in TM whose matrix the program marks as without scale (nodeTMWithoutScale)
 	std::set<PIPELINE::MAX::BUILTIN::INode *> WithoutScale;
-	// When the transforms are evaluated: at the time of the file, the time the export plugin evaluates a scene at, or at
-	// tick 0 for what it evaluates at a literal 0 (KeyValueAtTick0)
+	// When the transforms are evaluated: at the time of the file (CSceneClass::fileTime), or at tick 0 for what the
+	// export plugin evaluates at a literal 0 (KeyValueAtTick0)
 	TKeyValue KeyValue;
 	SNodeTMCache()
 	    : SceneRoot(nullptr)

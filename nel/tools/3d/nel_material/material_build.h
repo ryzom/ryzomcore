@@ -85,7 +85,7 @@ CUVMatrix placementMatrix(const CTextureSlot &slot);
 /// (CParamTrack::AtTime): the coordinate has the value the slot stores.
 bool trackValueAtFileTime(const CParamTrack &track, float &out);
 /// The slot with each coordinate of its placement that has such a track at its value there: the placement the
-/// export takes, as the export plugin takes the placement at the time it exports a file at, the time of the file.
+/// export takes, as the export plugin takes the placement at the time of the time slider it exports a file at.
 /// placementMatrix and placementText are of this slot.
 CTextureSlot placementAtFileTime(const CTextureSlot &slot);
 /// The coordinates placementAtFileTime takes from a track, for a message: "V offset (Linear Float, 0.25 at frame

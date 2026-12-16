@@ -99,7 +99,8 @@ static const NLMISC::CClassId CLASSID_NEL_PATCH_PAINT(0x0c49560f, 0x3c3d68e7);
 
 // ---------------------------------------------------------------------------------------------
 // Node TM at the time of the file: the common reader's (MAXSCENE::getNodeTM), the transform every export of the tools
-// reads, at the time the zone export of the export plugin takes the node matrix at. A controller of the transform it does not read
+// reads, at the time the file was saved at (the zone export of the export plugin takes the node matrix at the time slider of
+// its session). A controller of the transform it does not read
 // is said once per node and controller, and the value the reader uses for it is in the line.
 
 // Where the gaps of the reader go: the sink of the program when it sets one (patchEvalMessages), else the standard error

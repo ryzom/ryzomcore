@@ -83,9 +83,12 @@ public:
 	CSceneClassContainer *container();
 
 	//! \name The time of the file
-	//! The time the time slider was at when the file was saved, which is the time the file opens at and the time the
-	//! export plugin evaluates the scene at (CConfig::storedTime), in ticks (4800 a second), and the frame rate of the
-	//! file. The load of a file reads them from its Config stream (readFileTime); every reader of the scene asks here.
+	//! The time the time slider was at when the file was saved (CConfig::storedTime), in ticks (4800 a second), and the
+	//! frame rate of the file. The tools read the scene at that time: what the artist had on screen when saving it. The
+	//! export plugin evaluates a scene at the time slider of its session, which is that time where the artist exports
+	//! the scene as saved; but a file opened from a script comes up at frame 0 whatever time it stores, so that the
+	//! scripted build of the export plugin exports every file at frame 0. The two differ for a file not saved at tick 0.
+	//! The load of a file reads them from its Config stream (readFileTime); every reader of the scene asks here.
 	//! A scene that was not read from a file is at tick 0 at 30 frames a second, the time and rate of a new scene of the
 	//! modelling program.
 	//@{

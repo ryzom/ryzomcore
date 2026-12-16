@@ -1349,7 +1349,7 @@ bool pacsPlacement(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache, SPa
 
 	// The sizes of the primitive: a box 0 length, 1 width, 2 height; a cylinder 0 radius, 1 height. A size a controller
 	// drives is read at the time of the file, the time the node's matrix below is read at (the exporter plugin reads
-	// both at the time of the time slider, which the file stores)
+	// both at the time of the time slider of its session)
 	float size[3];
 	placement.SizeAnimated = false;
 	if (!prim->sizeAtFileTime(size, err, &placement.SizeAnimated)) return false;
