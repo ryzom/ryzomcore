@@ -1627,6 +1627,114 @@ void testRenderTarget(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// Render targets made, drawn into and released: the frame buffer objects and the depth and stencil render buffers
+// made for them go with them. The legacy OpenGL driver kept the frame buffer object of every target it released
+
+#ifdef NL_OS_WINDOWS
+typedef unsigned char(APIENTRY *TGlIsName)(unsigned name);
+
+/// glIsFramebuffer and glIsRenderbuffer of the context of a driver; false when it has none
+bool glNameQueries(TTestDriver d, TGlIsName &isFramebuffer, TGlIsName &isRenderbuffer)
+{
+	isFramebuffer = nullptr;
+	isRenderbuffer = nullptr;
+	if (d == TestDriverOpenGlEs3)
+	{
+		HMODULE gles = GetModuleHandleA("libGLESv2.dll");
+		if (gles)
+		{
+			isFramebuffer = (TGlIsName)GetProcAddress(gles, "glIsFramebuffer");
+			isRenderbuffer = (TGlIsName)GetProcAddress(gles, "glIsRenderbuffer");
+		}
+	}
+	else if (d == TestDriverOpenGl || d == TestDriverOpenGl3)
+	{
+		typedef PROC(WINAPI * TWglGetProcAddress)(LPCSTR name);
+		HMODULE gl = GetModuleHandleA("opengl32.dll");
+		TWglGetProcAddress getProc = gl ? (TWglGetProcAddress)GetProcAddress(gl, "wglGetProcAddress") : nullptr;
+		if (getProc)
+		{
+			// (the legacy driver makes them through EXT_framebuffer_object)
+			isFramebuffer = (TGlIsName)getProc("glIsFramebuffer");
+			if (!isFramebuffer)
+				isFramebuffer = (TGlIsName)getProc("glIsFramebufferEXT");
+			isRenderbuffer = (TGlIsName)getProc("glIsRenderbuffer");
+			if (!isRenderbuffer)
+				isRenderbuffer = (TGlIsName)getProc("glIsRenderbufferEXT");
+		}
+	}
+	return isFramebuffer && isRenderbuffer;
+}
+
+/// How many of the names below 4096 are objects of the kind the query asks for, in the current context
+uint countGlNames(TGlIsName is)
+{
+	uint count = 0;
+	for (unsigned name = 1; name < 4096; ++name)
+	{
+		if (is(name))
+			++count;
+	}
+	return count;
+}
+#endif
+
+template <TTestDriver D>
+void testRenderTargetsReleased(CDriverIT<D> &)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the names of the GL objects are asked through the functions of opengl32 or libGLESv2 (Windows only)";
+#else
+	if (D == TestDriverDirect3d)
+		GTEST_SKIP() << "the Direct3D driver draws into a render target without frame buffer objects";
+	TGlIsName isFramebuffer, isRenderbuffer;
+	if (!glNameQueries(D, isFramebuffer, isRenderbuffer))
+		GTEST_SKIP() << "the context has no glIsFramebuffer or no glIsRenderbuffer";
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	drv->activate();
+	const uint framebuffers = countGlNames(isFramebuffer);
+	const uint renderbuffers = countGlNames(isRenderbuffer);
+
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildRect(vb, ib, -1.f, 0.f, 1.f, 1.f, 0.f, 1, 0);
+	CMaterial colour;
+	colour.initUnlit();
+	colour.setDoubleSided(true);
+	colour.setColor(CRGBA(40, 200, 90));
+	// targets of three sizes, each size with depth and stencil render buffers of its own while a target of it lives
+	for (uint k = 0; k < 9; ++k)
+	{
+		const uint32 size = 32 + 16 * (k % 3);
+		CSmartPtr<CTextureOffscreen> target = new CTextureOffscreen();
+		target->setRenderTarget(true);
+		target->setReleasable(false);
+		target->resize(size, size);
+		target->setFilterMode(ITexture::Nearest, ITexture::NearestMipMapOff);
+		target->setWrapS(ITexture::Clamp);
+		target->setWrapT(ITexture::Clamp);
+		ASSERT_TRUE(drv->setupTexture(*target));
+		ASSERT_TRUE(drv->setRenderTarget(target, 0, 0, size, size)) << "no render target of " << size << " pixels";
+		drv->clear2D(CRGBA(200, 30, 160));
+		drv->clearZBuffer();
+		setupFrontView(drv, size, size);
+		drawMesh(drv, vb, ib, colour);
+		drv->setRenderTarget(nullptr);
+		if (k == 0)
+		{
+			// while it lives, the target has a frame buffer object and depth and stencil render buffers
+			EXPECT_EQ(framebuffers + 1, countGlNames(isFramebuffer)) << "the target drew without a frame buffer object of its own";
+			EXPECT_LT(renderbuffers, countGlNames(isRenderbuffer)) << "the target drew without depth and stencil render buffers";
+		}
+	}
+	std::cout << "  frame buffer objects " << framebuffers << " before the targets, " << countGlNames(isFramebuffer) << " after; render buffers "
+	          << renderbuffers << " before, " << countGlNames(isRenderbuffer) << " after" << std::endl;
+	EXPECT_EQ(framebuffers, countGlNames(isFramebuffer)) << "the frame buffer objects of released render targets stay";
+	EXPECT_EQ(renderbuffers, countGlNames(isRenderbuffer)) << "the render buffers of released render targets stay";
+#endif
+}
+
+// ***************************************************************************
 // Drawing after a specular material and then a material of one lightmap. The Direct3D driver drew wrong after this
 // sequence (unlit colours far too dark and with another alpha, nothing at all into a render target), until other
 // materials had been drawn: the lightmap effect, validated over the state the specular material left, had no technique
@@ -5646,6 +5754,7 @@ NL_DRIVER_TEST(perMaterialClip, testPerMaterialClip)
 NL_DRIVER_TEST(perMaterialEngineVertexPrograms, testPerMaterialEngineVertexPrograms)
 NL_DRIVER_TEST(occlusionQuery, testOcclusionQuery)
 NL_DRIVER_TEST(renderTarget, testRenderTarget)
+NL_DRIVER_TEST(renderTargetsReleased, testRenderTargetsReleased)
 NL_DRIVER_TEST(compressedTextures, testCompressedTextures)
 NL_DRIVER_TEST(states, testStates)
 NL_DRIVER_TEST(streamedVertices, testStreamedVertices)

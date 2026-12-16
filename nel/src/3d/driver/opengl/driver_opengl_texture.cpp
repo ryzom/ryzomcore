@@ -88,6 +88,12 @@ CTextureDrvInfosGL::CTextureDrvInfosGL(IDriver *drv, ItTexDrvInfoPtrMap it, CDri
 CTextureDrvInfosGL::~CTextureDrvInfosGL()
 {
 	H_AUTO_OGL(CTextureDrvInfosGL_CTextureDrvInfosGLDtor)
+	// The frame buffer object of a render target goes with it: left, it would stay, and keep the texture and the
+	// depth and stencil render buffers attached to it alive after they are deleted. (It is not bound: the render
+	// target of the driver holds its texture, so the texture of the target that is bound does not go.)
+	if (InitFBO)
+		nglDeleteFramebuffersEXT(1, &FBOId);
+
 	// The id is auto deleted here.
 	glDeleteTextures(1,&ID);
 
