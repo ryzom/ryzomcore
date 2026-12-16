@@ -4,7 +4,8 @@
  * skinned, and one whose last collapse joins two corners at one place) saved and read back to the same levels, by the
  * whole load and level by level, and an MRM each level of which adds wedges saved with the ranges it was built with.
  * And what the builder does to the vertices: the levels draw vertices of the mesh where they are, a raised vertex of a
- * flat grid stays, and no level of a flat mesh turns a face over.
+ * flat grid stays, no level of a flat mesh turns a face over, and no level of two tubes one in the other passes a face
+ * through another.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -28,6 +29,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <new>
 #include <string>
@@ -370,6 +372,93 @@ void expectSavedAndReadBack(const char *name, const NL3D::CMesh::CMeshBuild &mb,
 	EXPECT_EQ("", firstDifference(built, levels)) << "read back level by level";
 }
 
+// Two open tubes along x, one inside the other: radius 1 and 1 + gap, a unit long, of the given numbers of sides and
+// of rings of faces, their faces turned out from the axis, a normal out from the axis at each corner
+NL3D::CMesh::CMeshBuild tubes(uint innerSides, uint outerSides, uint rings, float gap)
+{
+	NL3D::CMesh::CMeshBuild mb;
+	mb.VertexFlags = NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::NormalFlag;
+	for (uint t = 0; t < 2; ++t)
+	{
+		const sint32 first = (sint32)mb.Vertices.size();
+		const float radius = t ? 1.f + gap : 1.f;
+		const uint sides = t ? outerSides : innerSides;
+		for (uint r = 0; r <= rings; ++r)
+			for (uint s = 0; s < sides; ++s)
+			{
+				const float angle = 2.f * (float)NLMISC::Pi * (float)s / (float)sides;
+				mb.Vertices.push_back(NLMISC::CVector((float)r / (float)rings, radius * cosf(angle), radius * sinf(angle)));
+			}
+		for (uint r = 0; r < rings; ++r)
+			for (uint s = 0; s < sides; ++s)
+			{
+				const sint32 v00 = first + (sint32)(r * sides + s), v01 = first + (sint32)(r * sides + (s + 1) % sides);
+				const sint32 v10 = v00 + (sint32)sides, v11 = v01 + (sint32)sides;
+				const sint32 corners[2][3] = { { v00, v11, v10 }, { v00, v01, v11 } };
+				for (uint k = 0; k < 2; ++k)
+				{
+					NL3D::CMesh::CFace face;
+					face.MaterialId = 0;
+					face.SmoothGroup = 1;
+					for (uint c = 0; c < 3; ++c)
+					{
+						const NLMISC::CVector &p = mb.Vertices[corners[k][c]];
+						face.Corner[c].Vertex = corners[k][c];
+						face.Corner[c].Normal = NLMISC::CVector(0.f, p.y, p.z).normed();
+					}
+					mb.Faces.push_back(face);
+				}
+			}
+	}
+	return mb;
+}
+
+// Does the segment p q pass through the inside of the triangle a b c (Moller and Trumbore, in double)?
+bool segmentCrossesTriangle(const NLMISC::CVector &p, const NLMISC::CVector &q, const NLMISC::CVector &a, const NLMISC::CVector &b, const NLMISC::CVector &c)
+{
+	const double d[3] = { (double)q.x - p.x, (double)q.y - p.y, (double)q.z - p.z };
+	const double e1[3] = { (double)b.x - a.x, (double)b.y - a.y, (double)b.z - a.z };
+	const double e2[3] = { (double)c.x - a.x, (double)c.y - a.y, (double)c.z - a.z };
+	const double h[3] = { d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0] };
+	const double det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2];
+	if (fabs(det) < 1e-12)
+		return false;
+	const double s[3] = { (double)p.x - a.x, (double)p.y - a.y, (double)p.z - a.z };
+	const double u = (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]) / det;
+	if (u <= 0.0 || u >= 1.0)
+		return false;
+	const double k[3] = { s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0] };
+	const double v = (d[0] * k[0] + d[1] * k[1] + d[2] * k[2]) / det;
+	if (v <= 0.0 || u + v >= 1.0)
+		return false;
+	const double t = (e2[0] * k[0] + e2[1] * k[1] + e2[2] * k[2]) / det;
+	return t > 0.0 && t < 1.0;
+}
+
+// The pairs of triangles (three corners each) that share no corner position and one of which has an edge through the
+// other
+uint crossingPairs(const std::vector<NLMISC::CVector> &corners)
+{
+	uint pairs = 0;
+	for (size_t i = 0; i + 2 < corners.size(); i += 3)
+		for (size_t j = i + 3; j + 2 < corners.size(); j += 3)
+		{
+			bool shared = false;
+			for (uint a = 0; a < 3 && !shared; ++a)
+				for (uint b = 0; b < 3 && !shared; ++b)
+					shared = corners[i + a] == corners[j + b];
+			if (shared)
+				continue;
+			bool cross = false;
+			for (uint e = 0; e < 3 && !cross; ++e)
+				cross = segmentCrossesTriangle(corners[i + e], corners[i + (e + 1) % 3], corners[j], corners[j + 1], corners[j + 2])
+				    || segmentCrossesTriangle(corners[j + e], corners[j + (e + 1) % 3], corners[i], corners[i + 1], corners[i + 2]);
+			if (cross)
+				++pairs;
+		}
+	return pairs;
+}
+
 } // namespace
 
 // An MRM its builder reduces nothing of (4 faces, the coarsest step keeps 4): every level after the first draws the
@@ -513,4 +602,22 @@ TEST(CUT3DMeshMRM, aGridIsBuiltWithTheListsOfFacesOfItsVerticesHoldingNoDeletedF
 		coarsest += geom.getRdrPassPrimitiveBlock(0, p).getNumIndexes() / 3;
 	EXPECT_GT(coarsest, 0u);
 	EXPECT_LE(coarsest, 128u / 20u);
+}
+
+// No level passes a face through another: a collapse that would leave a face it keeps crossing a face it did not cross
+// waits behind the others. Two tubes one ring of faces long (no collapse along them is free), the outer of twice the
+// sides of the inner and a hundredth of their radius outside it: the outer tube costs less to collapse, and an outer
+// vertex at the angle of an inner one, collapsed onto its neighbour around the tube, leaves a face that passes inside
+// the inner tube
+TEST(CUT3DMeshMRM, noLevelOfTwoTubesOneInTheOtherPassesAFaceThroughAnother)
+{
+	const NL3D::CMesh::CMeshBuild mb = tubes(12, 24, 1, 0.01f);
+	NL3D::CMeshMRMGeom geom;
+	build(geom, mb, 2);
+	ASSERT_EQ(11u, geom.getNbLod());
+	for (uint l = 0; l < geom.getNbLod(); ++l)
+	{
+		const std::vector<NLMISC::CVector> corners = trianglesOfLevel(geom, l);
+		EXPECT_EQ(0u, crossingPairs(corners)) << "level " << l << " (" << corners.size() / 3 << " faces)";
+	}
 }
