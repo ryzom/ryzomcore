@@ -1200,6 +1200,8 @@ private:
 	bool					setupVertexBuffer(CVertexBuffer& VB);
 	// Activate Texture Environnement. Do it with caching.
 	bool					activateTexture(uint stage, ITexture *tex);
+	// Leaves every stage with no texture bound or enabled, and the cache of the stages follows (see activeFrameBufferObject).
+	void					unbindTextureStages();
 	// NB: this test _CurrentTexEnv[] and _CurrentTexEnvSpecial[].
 	void					activateTexEnvMode(uint stage, const CMaterial::CTexEnv  &env);
 	void					activateTexEnvColor(uint stage, const CMaterial::CTexEnv  &env);
