@@ -167,11 +167,11 @@ const uint s_MiddleVertex = (s_GridSquares / 2) * (s_GridSquares + 1) + s_GridSq
  *	the bone of the quarter of the grid it is in and to the next one. The faces are given in their order, or the other
  *	way round.
  */
-NL3D::CMesh::CMeshBuild grid(bool skinned, bool reversed = false)
+NL3D::CMesh::CMeshBuild grid(bool skinned, bool reversed = false, uint squares = s_GridSquares)
 {
 	NL3D::CMesh::CMeshBuild mb;
 	mb.VertexFlags = NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::NormalFlag | NL3D::CVertexBuffer::TexCoord0Flag;
-	const uint n = s_GridSquares;
+	const uint n = squares;
 	for (uint y = 0; y <= n; ++y)
 		for (uint x = 0; x <= n; ++x)
 			mb.Vertices.push_back(NLMISC::CVector(x * 0.25f, y * 0.25f, 1.f));
@@ -528,10 +528,11 @@ TEST(CUTMaxShapeCompare, AnMrmOfAMovedVertexDiffersInPositions)
 
 // A multi-LOD shape whose MRM level differs by its collapse only (its faces given in the other order) is of the class of
 // the collapse, the level named; the polygon counts the build derives from the faces of that level's coarsest step are
-// no field of their own
+// no field of their own. A grid of 9 x 9 squares: in the two orders its coarsest step ends on another count of faces
+// (a last collapse of one face on its border or of two inside).
 TEST(CUTMaxShapeCompare, AMultiLodShapeOfAnMrmLevelOfAnotherCollapseDiffersByItsCollapseOnly)
 {
-	const SHAPECOMPARE::CComparison c = compared(multiLodWithAnMrmLevel(grid(false)), multiLodWithAnMrmLevel(grid(false, true)));
+	const SHAPECOMPARE::CComparison c = compared(multiLodWithAnMrmLevel(grid(false, false, 9)), multiLodWithAnMrmLevel(grid(false, true, 9)));
 	ASSERT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << "the precondition: the collapse differs; " << c.Text;
 	ASSERT_TRUE(contains(c.Text, "  level 0: polygons ")) << "the precondition: the polygon counts differ; " << c.Text;
 	EXPECT_EQ(SHAPECOMPARE::MrmCollapse, c.MrmClass) << c.Text << c.ClassLine;

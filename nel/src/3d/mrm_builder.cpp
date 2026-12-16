@@ -593,21 +593,12 @@ sint	CMRMBuilder::collapseEdge(const CMRMEdge &edge)
 	if( _HasMeshInterfaces )
 		Vertex1.InterfaceLink= InterValue<0.5f? Vertex1.InterfaceLink : Vertex2.InterfaceLink;
 
-	// \todo yoyo: TODO_BUG: Don't know why, but vertices may point on deleted faces.
-	// Temp: we destroy here thoses face from SharedFaces...
-	for(i=0;i<(sint)Vertex1.SharedFaces.size();i++)
-	{
-		sint	numFace= Vertex1.SharedFaces[i];
-		if(TmpFaces[numFace].Deleted)
-			deleteElement(Vertex1.SharedFaces, numFace), i--;
-	}
-	for(i=0;i<(sint)Vertex2.SharedFaces.size();i++)
-	{
-		sint	numFace= Vertex2.SharedFaces[i];
-		if(TmpFaces[numFace].Deleted)
-			deleteElement(Vertex2.SharedFaces, numFace), i--;
-	}
-
+	// No list holds a deleted face: the collapse that deletes a face takes it out of the lists of its three vertices
+	// (below).
+	for (i = 0; i < (sint)Vertex1.SharedFaces.size(); i++)
+		nlassert(!TmpFaces[Vertex1.SharedFaces[i]].Deleted);
+	for (i = 0; i < (sint)Vertex2.SharedFaces.size(); i++)
+		nlassert(!TmpFaces[Vertex2.SharedFaces[i]].Deleted);
 
 	// Build Neighbor faces.
 	vector<sint>	neighboorFaces;
@@ -781,6 +772,14 @@ sint	CMRMBuilder::collapseEdge(const CMRMEdge &edge)
 		// delete from vertex1 and 2 the deleted faces.
 		deleteElement( Vertex1.SharedFaces, numFace);
 		deleteElement( Vertex2.SharedFaces, numFace);
+		// and from the third vertex of the face: a list holds the faces its vertex has, which the predicates of the
+		// vertex and of its edges (vertexClosed, vertexContinue, edgeContinue) and its curvature read
+		for (uint c = 0; c < 3; ++c)
+		{
+			const sint v = TmpFaces[numFace].Corner[c].Vertex;
+			if (v != edgeV1 && v != edgeV2)
+				deleteElement(TmpVertices[v].SharedFaces, numFace);
+		}
 	}
 
 

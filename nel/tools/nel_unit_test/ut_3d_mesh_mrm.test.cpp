@@ -108,6 +108,48 @@ NL3D::CMesh::CMeshBuild stripWithAFaceOfTwoCornersAtOnePlace()
 	return mb;
 }
 
+// A grid of n x n squares of a quarter unit, two faces each, at z = 0 but for the heights given (one per vertex, or
+// none), the vertices of its inside moved by up to a third of a square in x and y by a fixed pattern when jittered;
+// a normal up and texture coordinates that repeat the positions
+NL3D::CMesh::CMeshBuild grid(uint n, bool jittered, const std::vector<float> &heights)
+{
+	NL3D::CMesh::CMeshBuild mb;
+	mb.VertexFlags = NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::NormalFlag | NL3D::CVertexBuffer::TexCoord0Flag;
+	for (uint y = 0; y <= n; ++y)
+		for (uint x = 0; x <= n; ++x)
+		{
+			const uint v = y * (n + 1) + x;
+			float dx = 0.f, dy = 0.f;
+			if (jittered && x > 0 && x < n && y > 0 && y < n)
+			{
+				dx = ((float)((v * 7919u + 13u) % 97u) / 96.f - 0.5f) * 0.16f;
+				dy = ((float)((v * 104729u + 71u) % 89u) / 88.f - 0.5f) * 0.16f;
+			}
+			mb.Vertices.push_back(NLMISC::CVector(x * 0.25f + dx, y * 0.25f + dy, heights.empty() ? 0.f : heights[v]));
+		}
+	for (uint y = 0; y < n; ++y)
+		for (uint x = 0; x < n; ++x)
+		{
+			const sint32 v00 = (sint32)(y * (n + 1) + x), v10 = v00 + 1, v01 = v00 + (sint32)(n + 1), v11 = v01 + 1;
+			const sint32 corners[2][3] = { { v00, v10, v11 }, { v00, v11, v01 } };
+			for (uint t = 0; t < 2; ++t)
+			{
+				NL3D::CMesh::CFace face;
+				face.MaterialId = 0;
+				face.SmoothGroup = 1;
+				for (uint k = 0; k < 3; ++k)
+				{
+					const NLMISC::CVector &p = mb.Vertices[corners[t][k]];
+					face.Corner[k].Vertex = corners[t][k];
+					face.Corner[k].Normal = NLMISC::CVector(0.f, 0.f, 1.f);
+					face.Corner[k].Uvws[0] = NLMISC::CUVW(p.x, p.y, 0.f);
+				}
+				mb.Faces.push_back(face);
+			}
+		}
+	return mb;
+}
+
 void build(NL3D::CMeshMRMGeom &geom, NL3D::CMesh::CMeshBuild mb, uint32 divisor)
 {
 	NL3D::CMRMParameters params;
@@ -342,4 +384,20 @@ TEST(CUT3DMeshMRM, aSkinnedMrmClassWithoutAFaceIsSavedToTheSameBytesFromAnyMemor
 	const std::vector<uint8> second = savedWithoutAFace<NL3D::CMeshMRMSkinnedGeom>(scratch.dir() + "second.bin", 0x5A);
 	ASSERT_FALSE(first.empty());
 	EXPECT_EQ(first, second);
+}
+
+// A collapse that deletes a face takes it out of the lists of faces of its three vertices, and the builder checks at
+// each collapse that the lists of the two vertices of its edge hold no deleted face (an assertion): the collapses of a
+// grid reach vertices that were the third vertex of a face deleted before, at every level, down to the faces the divisor
+// asks (its 128 faces over 20)
+TEST(CUT3DMeshMRM, aGridIsBuiltWithTheListsOfFacesOfItsVerticesHoldingNoDeletedFace)
+{
+	NL3D::CMeshMRMGeom geom;
+	build(geom, grid(8, true, std::vector<float>()), 20);
+	EXPECT_EQ(11u, geom.getNbLod());
+	uint coarsest = 0;
+	for (uint p = 0; p < geom.getNbRdrPass(0); ++p)
+		coarsest += geom.getRdrPassPrimitiveBlock(0, p).getNumIndexes() / 3;
+	EXPECT_GT(coarsest, 0u);
+	EXPECT_LE(coarsest, 128u / 20u);
 }
