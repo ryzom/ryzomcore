@@ -33,11 +33,9 @@ below has no built-in timeout so a full sweep still completes, just unevenly.
 Against the reference of 2026-12-14 every group is byte-identical or differs only in the bytes the
 reference leaves uninitialised (--gate-t3 fails on any other difference, see DIFF_BUDGET).
 
-The particle folders (those given by --ps-path, or else the folders of PsSourceDirectories of the
-workspace's projects (--workspace) in the graphics folder, corpus_folders.py) are passed to the
-export, which no longer reads them (and says so): the clusterize link test reads the particle
-system of an FX instance where the instance stores it, in the graphics folder, as the export plugin
-opens it. A folder given that is not there is an error (exit 2), as is a missing --ref for T3.
+The export is given no particle folder: the clusterize link test reads the particle system of an FX
+instance where the instance stores it, in the graphics folder (--db), as the export plugin opens it.
+A missing --ref for T3 is an error (exit 2).
 
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
@@ -107,10 +105,9 @@ def last_writers(written):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--graphics", default=DEF_GRAPHICS)
-    ap.add_argument("--workspace", default=DEF_WORKSPACE, help="the workspace whose PsSourceDirectories give the particle folders")
+    ap.add_argument("--workspace", default=DEF_WORKSPACE,
+                    help="taken as every corpus script takes it with --graphics; this one reads no file of the workspace")
     ap.add_argument("--ref", default=DEF_REF, help="the reference export")
-    ap.add_argument("--ps-path", action="append", default=None,
-                    help="a particle folder (repeatable); default: PsSourceDirectories of the workspace's projects")
     ap.add_argument("--bin", default=DEF_BIN)
     ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "ligo_ig_corpus_out.%d" % os.getpid()))
     ap.add_argument("--t1", action="store_true")
@@ -134,18 +131,13 @@ def main():
     if not os.path.isdir(args.graphics):
         print("SKIP: asset checkout not present: %s (--graphics)" % args.graphics)
         return SKIP_CODE
-    ps_paths = []
     if args.t3:
         try:
             args.ref = corpus_folders.require_dir(args.ref, "--ref")
-            if not args.ps_path:
-                corpus_folders.require_dir(args.workspace, "--workspace")
-            ps_paths, ps_text = corpus_folders.particle_paths(args.ps_path, args.graphics, args.workspace)
         except corpus_folders.FolderError as e:
             print(e)
             return 2
         print("reference: %s (--ref)" % args.ref)
-        print("particles: %s" % ps_text)
     for b in (corpus_bin, export_bin):
         if not os.path.isfile(b):
             print("SKIP: binaries not built: no %s" % b)
@@ -183,10 +175,7 @@ def main():
         if args.t3:
             outdir = os.path.join(args.out, "f%d" % idx)
             os.makedirs(outdir, exist_ok=True)
-            cmd = [export_bin, "--ligo", outdir, "--db", args.graphics]
-            for pp in ps_paths:
-                cmd += ["--ps-path", pp]
-            r = subprocess.run(cmd + [path], capture_output=True, text=True)
+            r = subprocess.run([export_bin, "--ligo", outdir, "--db", args.graphics, path], capture_output=True, text=True)
             if r.returncode != 0:
                 res["t3"] = ("exportfail", r.stderr[-500:] if r.stderr else "")
                 return res

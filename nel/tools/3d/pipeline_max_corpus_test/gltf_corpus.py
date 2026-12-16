@@ -28,11 +28,10 @@ those it is expected to fail with is listed apart, and an expected failure that 
 happen fails the run, so the list stays true.
 Tools: shape, gltf, mesh_export, ig, anim, zone, swt, pacs_prim, veget, clod, cmb, skel.
 
-No reference is compared. Two folders are read besides the graphics folder and the workspace: the smallbanks of the
+No reference is compared. One folder is read besides the graphics folder and the workspace: the smallbanks of the
 ligo ecosystems for the zones (--smallbanks: the folder holding ecosystems/<eco>/smallbank/<eco>.smallbank, the _inputs
-folder of an export made by the modelling program), and the particle folders both routes read the FX instances'
-particle systems from (--ps-path, repeatable; by default the folders of PsSourceDirectories of the workspace's projects,
-corpus_folders.py). A folder or smallbank given that is not there is an error (exit 2).
+folder of an export made by the modelling program). Both routes read the particle system of an FX instance where the
+instance stores it, in the graphics folder. A smallbank that is not there is an error (exit 2).
 """
 
 import argparse, os, shutil, subprocess, sys, collections, tempfile
@@ -49,7 +48,7 @@ import clod_corpus   # character-lod source enumeration
 import cmb_corpus    # collision-mesh source lists (DIRECT_SOURCES; ligo bricks = zone corpus)
 import skel_corpus   # skeleton source enumeration (SkelSourceDirectories)
 import tool_failures # the list of the tools expected to fail on files
-import corpus_folders  # the smallbank and particle folders
+import corpus_folders  # the smallbanks
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -78,8 +77,6 @@ def main():
     ap.add_argument("--bin", default=shape_corpus.DEF_BIN)
     ap.add_argument("--smallbanks", default=zone_corpus.DEF_REF,
                     help="the folder holding ecosystems/<eco>/smallbank/<eco>.smallbank")
-    ap.add_argument("--ps-path", action="append", default=None,
-                    help="a particle folder (repeatable); default: PsSourceDirectories of the workspace's projects")
     ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "gltf_corpus_out.%d" % os.getpid()))
     ap.add_argument("--only", default=None, help="substring filter on the .max path")
     ap.add_argument("--project", default=None, help="substring filter on the project")
@@ -123,12 +120,6 @@ def main():
     if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
         print("SKIP: asset checkouts not present: %s (--graphics), %s (--workspace)" % (args.graphics, args.workspace))
         return SKIP_CODE
-    try:
-        ps_paths, ps_text = corpus_folders.particle_paths(args.ps_path, args.graphics, args.workspace)
-    except corpus_folders.FolderError as e:
-        print(e)
-        return 2
-    print("particles: %s" % ps_text)
     for b in (shape_bin, gltf_bin, import_bin, ig_bin, anim_bin, zone_bin, swt_bin, pacs_bin, veget_bin, clod_bin, cmb_bin,
               skel_bin):
         if not os.path.isfile(b):
@@ -299,13 +290,10 @@ def main():
         res["direct_rc"] = r.returncode
         res["direct_skips"] = skipclasses(r.stdout)
 
-        ps_args = []
-        for pp in ps_paths:
-            ps_args += ["--ps-path", pp]
         zone_args = []
         if path in zone_banks:
             zone_args = ["--zone-bank", zone_banks[path]]
-        r = subprocess.run([gltf_bin, "--db", args.graphics] + ps_args + zone_args + [path, g_dir],
+        r = subprocess.run([gltf_bin, "--db", args.graphics] + zone_args + [path, g_dir],
                            capture_output=True, text=True)
         res["gltf_rc"] = r.returncode
         res["gltf_skips"] = skipclasses(r.stdout)
@@ -342,7 +330,7 @@ def main():
         via_igs = igs_in(vi_dir)
         if path in ig_paths or via_igs:
             places = ["--ligo", di_dir, path] if ligo_brick(path) else [path, di_dir]
-            r = subprocess.run([ig_bin, "--db", args.graphics] + ps_args + places,
+            r = subprocess.run([ig_bin, "--db", args.graphics] + places,
                                capture_output=True, text=True)
             # exit 3 = nothing to export (not an error)
             res["ig_rc"] = 0 if r.returncode in (0, 3) else r.returncode

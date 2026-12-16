@@ -19,11 +19,9 @@ build_gamedata processes/ig/1_export.py drives), and runs test tiers:
           lighting fields are masked (lights compared as subset) and Pos.z differences are
           masked (heightmap elevation class).
 
-The particle folders (those given by --ps-path, or else the folders of PsSourceDirectories of the
-workspace's projects in the graphics folder, corpus_folders.py) are passed to the export, which no
-longer reads them (and says so): the clusterize link test reads the particle system of an FX
-instance where the instance stores it, in the graphics folder, as the export plugin opens it. A
-folder given that is not there is an error (exit 2).
+The export is given no particle folder: the clusterize link test reads the particle system of an FX
+instance where the instance stores it, in the graphics folder (--db), as the export plugin opens it.
+A reference folder given that is not there is an error (exit 2).
 
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
@@ -124,8 +122,6 @@ def main():
     ap.add_argument("--workspace", default=DEF_WORKSPACE)
     ap.add_argument("--ref", default=None, help="core4_data folder of the processed tier (not run without it)")
     ap.add_argument("--igref", default=DEF_IGREF, help="the reference export (the direct tier)")
-    ap.add_argument("--ps-path", action="append", default=None,
-                    help="a particle folder (repeatable); default: PsSourceDirectories of the workspace's projects")
     ap.add_argument("--bin", default=DEF_BIN)
     ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "ig_corpus_out.%d" % os.getpid()))
     ap.add_argument("--t1", action="store_true")
@@ -156,13 +152,11 @@ def main():
             args.igref = corpus_folders.require_dir(args.igref, "--igref")
             if args.ref:
                 args.ref = corpus_folders.require_dir(args.ref, "--ref")
-        ps_paths, ps_text = corpus_folders.particle_paths(args.ps_path, args.graphics, args.workspace)
     except corpus_folders.FolderError as e:
         print(e)
         return 2
     if args.t3:
         print("reference: %s (--igref)%s" % (args.igref, "; processed tier: %s (--ref)" % args.ref if args.ref else "; processed tier not run (no --ref)"))
-        print("particles: %s" % ps_text)
     for b in (corpus_bin, export_bin):
         if not os.path.isfile(b):
             print("SKIP: binaries not built: no %s" % b)
@@ -214,10 +208,7 @@ def main():
         if args.t3:
             outdir = os.path.join(args.out, "f%d" % idx)
             os.makedirs(outdir, exist_ok=True)
-            cmd = [export_bin, "--db", args.graphics]
-            for pp in ps_paths:
-                cmd += ["--ps-path", pp]
-            r = subprocess.run(cmd + [path, outdir], capture_output=True, text=True)
+            r = subprocess.run([export_bin, "--db", args.graphics, path, outdir], capture_output=True, text=True)
             if r.returncode == 3:
                 res["t3"] = "nothing"
                 return res

@@ -176,21 +176,6 @@ std::map<QString, QByteArray> pipelineOutputs(const SExportContent &c, bool ligh
 				out[kind + "/" + f.first] = f.second;
 		}
 	};
-	// the particle system folders of the graphics folder (gltf_corpus.py gives the build's sfx/ps folder)
-	QStringList ps;
-	{
-		QDirIterator it(c.Graphics + "/sfx", QStringList() << "*.ps", QDir::Files, QDirIterator::Subdirectories);
-		while (it.hasNext())
-		{
-			const QString f = QDir::toNativeSeparators(QFileInfo(it.next()).absolutePath());
-			if (!ps.contains(f))
-				ps << f;
-		}
-		ps.sort();
-	}
-	QStringList psArguments;
-	for (const QString &f : ps)
-		psArguments << "--ps-path" << f;
 	const SShapeOptions options = shapeOptionsFor(c.File, c.Root, c.Graphics);
 	const bool ligo = QFileInfo(c.File).fileName().toLower().startsWith("zonematerial-") || QFileInfo(c.File).fileName().toLower().startsWith("zonetransition-")
 	    || QFileInfo(c.File).fileName().toLower().startsWith("zonespecial-");
@@ -280,9 +265,9 @@ std::map<QString, QByteArray> pipelineOutputs(const SExportContent &c, bool ligh
 	run("pipeline_max_export_veget", QStringList() << "--db" << g << src << QDir::toNativeSeparators(folder("veget")));
 	// gltf_corpus.py, ligo_ig_corpus.py
 	if (ligo)
-		run("pipeline_max_export_ig", QStringList() << "--ligo" << QDir::toNativeSeparators(folder("ig")) << "--db" << g << psArguments << src);
+		run("pipeline_max_export_ig", QStringList() << "--ligo" << QDir::toNativeSeparators(folder("ig")) << "--db" << g << src);
 	else
-		run("pipeline_max_export_ig", QStringList() << "--db" << g << psArguments << src << QDir::toNativeSeparators(folder("ig")));
+		run("pipeline_max_export_ig", QStringList() << "--db" << g << src << QDir::toNativeSeparators(folder("ig")));
 	QStringList cmb;
 	cmb << "--db" << g;
 	if (ligo)
@@ -784,7 +769,8 @@ TEST(CUTMtledDocExport, aConvertedGltfWithANameThatCannotNameItsFileIsNotExporte
 TEST(CUTMtledDocExport, theConversionOfSaveAsGetsTheArgumentsOfTheExport)
 {
 	// a ligo brick of an ecosystem with its tile bank, particle systems in a particle folder of the workspace (and in a folder no
-	// list names), a project without lighting
+	// list names), a project without lighting. The tools are given no particle folder: the instance groups read the file of a
+	// particle system where the system stores it, in the graphics folder
 	CScratchProject project("doc_export_converter_arguments");
 	const QString root = QString::fromStdString(project.root());
 	const QString graphics = QString::fromStdString(project.graphics());
@@ -809,17 +795,18 @@ TEST(CUTMtledDocExport, theConversionOfSaveAsGetsTheArgumentsOfTheExport)
 	ASSERT_EQ(1u, steps.size());
 	const QStringList &a = steps[0].Arguments;
 	EXPECT_EQ("pipeline_max_export_gltf", steps[0].Tool.toStdString());
-	EXPECT_EQ(a.indexOf("--ps-path") + 1, a.indexOf(QDir::toNativeSeparators(graphics + "/sfx/fx"))) << a.join(' ').toStdString();
-	EXPECT_FALSE(a.contains(QDir::toNativeSeparators(graphics + "/sfx/unlisted"))) << a.join(' ').toStdString();
+	EXPECT_FALSE(a.contains("--ps-path")) << a.join(' ').toStdString();
+	EXPECT_FALSE(a.contains(QDir::toNativeSeparators(graphics + "/sfx/fx"))) << a.join(' ').toStdString();
 	EXPECT_EQ(a.indexOf("--zone-bank") + 1, a.indexOf(QDir::toNativeSeparators(graphics + "/landscape/_texture_tiles/desert/desert.bank"))) << a.join(' ').toStdString();
 	EXPECT_TRUE(a.contains("--no-lighting")) << a.join(' ').toStdString();
 	EXPECT_EQ("{stage:gltf}", a.last().toStdString());
-	// the export of the same file gives the tools the same folders and bank
+	// the export of the same file gives the tools the same bank, and no particle folder either
 	c.Patch = true;
 	SExportPlan plan;
 	QString error;
 	ASSERT_TRUE(planSceneExport(c, false, plan, error)) << error.toStdString();
-	EXPECT_TRUE(stepOf(plan, "ig")->Arguments.contains(QDir::toNativeSeparators(graphics + "/sfx/fx")));
+	EXPECT_FALSE(stepOf(plan, "ig")->Arguments.contains("--ps-path")) << stepOf(plan, "ig")->Arguments.join(' ').toStdString();
+	EXPECT_FALSE(stepOf(plan, "ig")->Arguments.contains(QDir::toNativeSeparators(graphics + "/sfx/fx")));
 	EXPECT_TRUE(stepOf(plan, "zone")->Arguments.contains(QDir::toNativeSeparators(graphics + "/landscape/_texture_tiles/desert/desert.bank")));
 	EXPECT_TRUE(stepOf(plan, "shape")->Arguments.contains("--no-lighting"));
 }

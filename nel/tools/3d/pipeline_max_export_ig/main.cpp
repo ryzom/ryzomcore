@@ -2238,20 +2238,6 @@ static int infoIg(const char *path)
 
 // ---------------------------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------------------------
-// A particle folder given to the export (the standalone tool's --ps-path flag): no longer read. The FX-instance
-// clusterize test reads the file each particle system stores (psShapeBBoxVerts), as the export plugin does; a folder
-// given is said once, so that the caller drops it.
-void pmbIgAddPsSearchPath(const std::string &path)
-{
-	static bool s_Said = false;
-	if (!s_Said)
-		fprintf(stderr, "WARNING: the particle folder '%s' (--ps-path) is not read: a particle system's file is read where "
-		                "the particle system stores it, in the graphics folder (--db), as the export plugin opens it\n",
-		    path.c_str());
-	s_Said = true;
-}
-
 // The bytes of an instance group as its file holds them, added to the list under the name of the file (without the
 // extension). False, with an error line, when the group does not serialize.
 static bool igToBytes(const std::string &name, NL3D::CInstanceGroup &ig,
@@ -2365,11 +2351,6 @@ static int exportMain(int argc, char **argv)
 				fprintf(stderr, "WARNING: --path-alias expects <prefix>=<root>, got '%s'\n", kv.c_str());
 			else
 				DBPATH::addAlias(kv.substr(0, eq), kv.substr(eq + 1));
-			argi += 2;
-		}
-		else if (arg == "--ps-path" && argi + 1 < argc)
-		{
-			pmbIgAddPsSearchPath(argv[argi + 1]);
 			argi += 2;
 		}
 		else if (arg == "--ligo" && argi + 1 < argc) { ligoOutDir = argv[argi + 1]; argi += 2; }

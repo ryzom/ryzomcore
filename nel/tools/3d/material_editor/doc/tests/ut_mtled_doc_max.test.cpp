@@ -73,7 +73,6 @@
 
 #include "doc/backend_max.h"
 #include "doc/export_tools.h"
-#include "doc/scene_export.h"
 
 #include "../../../pipeline_max/max_document.h"
 #include "../../../pipeline_max/scene.h"
@@ -1345,8 +1344,7 @@ TEST_F(CUTMtledDocMaxCorpus, AnXRefObjectWhoseSourceIsNotFoundIsAnErrorOfItsNode
 }
 
 // The particle systems at the foot and at the top of a waterfall of the jungle: each node names its .ps file, which the editor finds by
-// its name in the particle folders of the project (the folders PsSourceDirectories of its build workspace lists, which the instance
-// group tool is given too) and reads; the Export line of the node says what an instance group writes of it (an instance of the shape the file name is) and
+// its name in the particle folders of the project (the folders PsSourceDirectories of its build workspace lists) and reads; the Export line of the node says what an instance group writes of it (an instance of the shape the file name is) and
 // which file the view shows; each is placed where the instance group export places its instance (the place of its marker)
 TEST_F(CUTMtledDocMaxCorpus, TheParticleSystemsOfAWaterfallAreFoundInTheParticleFolders)
 {
@@ -1798,19 +1796,6 @@ TEST_F(CUTMtledDocMaxCorpus, TheParticleFoldersAreThoseThePsProcessCopies)
 		EXPECT_TRUE(found.Others.isEmpty()) << toUtf8(found.Others.join(", "));
 		EXPECT_TRUE(found.Problem.isEmpty()) << toUtf8(found.Problem);
 	}
-
-	// the instance group export and the converter are given the same folders
-	SExportContent content;
-	content.Root = QString::fromStdString(m_Root);
-	content.Graphics = graphics;
-	content.File = graphics + "/stuff/fyros/decors/constructions/fy_acc_table_b.max";
-	QStringList given;
-	const std::vector<SToolStep> steps = gltfConverterSteps(content);
-	ASSERT_FALSE(steps.empty());
-	for (int k = 0; k + 1 < steps[0].Arguments.size(); ++k)
-		if (steps[0].Arguments[k] == "--ps-path")
-			given << QDir::cleanPath(QDir::fromNativeSeparators(steps[0].Arguments[k + 1]));
-	EXPECT_EQ(paths, given);
 }
 
 // Files of one name in the particle folders: the ps process of one project keeps the one of the folder it lists first, the processes of

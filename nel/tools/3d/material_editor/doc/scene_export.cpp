@@ -36,7 +36,6 @@
 #include <QRegularExpression>
 
 #include "document.h"
-#include "particle_system.h"
 #include "scene_node.h"
 #include "session.h"
 #include "sidecar.h"
@@ -736,19 +735,15 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		plan.Kinds.push_back(kind("veget", "Vegetables", true, "The objects at the top of the scene flagged as vegetables, when the scene has them."));
 	}
 
-	// 7. The instance groups: of a ligo brick by its protocol, else of the nodes that name one
-	// (the particle folders of the build workspace, where the view finds the systems)
-	const QStringList ps = particleFolderPaths(readParticleFolders(content.Root, content.Graphics));
-	QStringList psArguments;
-	for (const QString &f : ps)
-		psArguments << "--ps-path" << native(f);
+	// 7. The instance groups: of a ligo brick by its protocol, else of the nodes that name one (the file of a particle
+	// system is read where the system stores it, in the graphics folder)
 	if (ligo || content.InstanceGroup)
 	{
 		SToolStep ig;
 		ig.Id = "ig";
 		ig.Title = "Instance groups";
 		ig.Tool = "pipeline_max_export_ig";
-		ig.Arguments << "--db" << db << psArguments;
+		ig.Arguments << "--db" << db;
 		if (ligo)
 			ig.Arguments << "--ligo" << "{stage:ig}" << "{source}";
 		else
@@ -1046,11 +1041,9 @@ std::vector<SToolStep> gltfConverterSteps(const SExportContent &content)
 	convert.Id = "gltf";
 	convert.Title = "glTF";
 	convert.Tool = "pipeline_max_export_gltf";
-	// what the export plan gives the tools for the same file: the particle systems for the instance groups, the
-	// ecosystem's tile bank of a ligo brick, no lighting where the project says so
+	// what the export plan gives the tools for the same file: the graphics folder, the ecosystem's tile bank of a ligo
+	// brick, no lighting where the project says so
 	convert.Arguments << "--db" << native(content.Graphics);
-	for (const QString &f : particleFolderPaths(readParticleFolders(content.Root, content.Graphics)))
-		convert.Arguments << "--ps-path" << native(f);
 	if (isLigoFile(content.File))
 	{
 		const QString bank = ligoTileBank(content);

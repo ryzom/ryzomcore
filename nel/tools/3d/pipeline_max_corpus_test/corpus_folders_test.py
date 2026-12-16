@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Tests of corpus_folders.py and of the folders the corpus scripts are told: the particle folders of a workspace, the
-smallbanks, and a reference folder that is not there, which every gate script refuses with exit code 2 and a line naming
-the folder and its option.
+"""Tests of corpus_folders.py and of the folders the corpus scripts are told: the smallbanks, and a reference folder that
+is not there, which every gate script refuses with exit code 2 and a line naming the folder and its option; and of the
+option --ps-path, which no script takes any longer.
 
   corpus_folders_test.py
 
@@ -46,28 +46,16 @@ class CorpusFoldersTest(unittest.TestCase):
     def tearDown(self):
         self._dir.cleanup()
 
-    def test_particle_folders_are_those_of_the_workspace_in_the_graphics_folder(self):
-        folders = corpus_folders.particle_folders(self.graphics, self.workspace)
-        self.assertEqual([(p, l, e) for (p, l, f, e) in folders],
-                         [("common/sfx", "sfx/magic", True), ("common/sfx", "sfx/teaser", False),
-                          ("continents/fyros", "primitive_microlife/fyros", True)])
-        paths, text = corpus_folders.particle_paths(None, self.graphics, self.workspace)
-        self.assertEqual(paths, [os.path.join(self.graphics, "sfx", "magic"),
-                                 os.path.join(self.graphics, "primitive_microlife", "fyros")])
-        self.assertIn("PsSourceDirectories", text)
-        self.assertIn("sfx/teaser", text)
-
-    def test_particle_folders_given_are_taken_and_each_must_be_there(self):
+    def test_the_instance_group_scripts_take_no_particle_folder(self):
+        # the export reads the file of a particle system where the system stores it: the option is an unknown argument
         given = os.path.join(self.root, "ps")
         os.makedirs(given)
-        paths, text = corpus_folders.particle_paths([given], self.graphics, self.workspace)
-        self.assertEqual(paths, [given])
-        self.assertIn("--ps-path", text)
-        missing = os.path.join(self.root, "nope")
-        with self.assertRaises(corpus_folders.FolderError) as cm:
-            corpus_folders.particle_paths([given, missing], self.graphics, self.workspace)
-        self.assertIn(missing, str(cm.exception))
-        self.assertIn("--ps-path", str(cm.exception))
+        g, w = self.graphics, self.workspace
+        for script in ("ig_corpus.py", "ligo_ig_corpus.py", "gltf_corpus.py"):
+            r = subprocess.run([sys.executable, "-I", os.path.join(HERE, script), "--graphics", g, "--workspace", w,
+                                "--ps-path", given, "--bin", given], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2, "%s: exit %d, %s" % (script, r.returncode, (r.stdout + r.stderr)[-400:]))
+            self.assertIn("unrecognized arguments: --ps-path", r.stderr, script)
 
     def test_smallbanks_are_where_the_option_says(self):
         inputs = os.path.join(self.root, "export", "_inputs")
@@ -97,7 +85,6 @@ class CorpusFoldersTest(unittest.TestCase):
             ("zone_corpus.py", ["--t3", "--graphics", g, "--ref", missing], "--ref"),
             ("pacs_prim_corpus.py", ["--t3", "--graphics", g, "--ref", missing], "--ref"),
             ("cmb_corpus.py", ["--t3", "--graphics", g, "--ref", missing], "--ref"),
-            ("gltf_corpus.py", ["--graphics", g, "--workspace", w, "--ps-path", missing], "--ps-path"),
         ]
         for script, args, option in runs:
             r = subprocess.run([sys.executable, "-I", os.path.join(HERE, script)] + args + ["--bin", missing],

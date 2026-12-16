@@ -12,16 +12,15 @@ workspace skips the test (exit code 77). Each script prints the folders it reads
 | CMake cache variable | Option | What it is |
 |---|---|---|
 | `NEL_CORPUS_GRAPHICS` | `--graphics` | The graphics folder the reference was exported from. |
-| `NEL_CORPUS_WORKSPACE` | `--workspace` | The build workspace: the source folders of each process, and the particle folders. |
+| `NEL_CORPUS_WORKSPACE` | `--workspace` | The build workspace: the source folders of each process. |
 | `NEL_CORPUS_REFERENCE` | `--ref`, `--igref`, `--ref-biped`, `--ref-nonbiped`, `--ref-direct` | The reference export, laid out as the pipeline's export tree (`<group>/<project>/<output folder>`). |
 | `NEL_CORPUS_SMALLBANKS` | `--smallbanks` | The folder holding `ecosystems/<eco>/smallbank/<eco>.smallbank`. For an export of the pipeline this is the reference itself; for an export made by the modelling program it is its `_inputs` folder. |
 
 The defaults are the folders under the home folder the scripts used before (`~/ryzomcore_graphics`,
 `~/ryzomcore_leveldesign/workspace`, `~/pipeline_export`).
 
-The particle folders (`--ps-path`, repeatable) are, by default, the folders of `PsSourceDirectories` of the workspace's
-projects in the graphics folder. The ps process copies its `.ps` and `.shape` files from them, without subfolders, into
-the ps folder of each project. A listed folder that is not in the graphics folder holds nothing and is named as such.
+The instance group tools read the file of a particle system where the system stores it, in the graphics folder: no
+script gives them a particle folder.
 
 An older reference stays usable by giving its folders. Where two references differ by the generation of the plugin
 that made them, a script compares with what it is told and says what it was told. It never guesses.
@@ -39,8 +38,8 @@ outputs must be given it, and fails naming the folder otherwise:
   directly");
 - the coarse mesh textures (`nel_coarse_mesh_*.tga` in `shape_with_coarse_mesh`), built by the build step of the shape
   process;
-- the particle folders (`<project>/ps`), copied by the ps process: the gates read the particle systems from the
-  `PsSourceDirectories` folders of the graphics tree instead;
+- the particle folders (`<project>/ps`), copied by the ps process: the gates read each particle system where its node
+  stores it, in the graphics tree, instead;
 - the smallbanks (`ecosystems/<eco>/smallbank`): such an export keeps the ones it was made with in `_inputs`.
 
 Every other output folder of the older reference made by the program has the same files in the new reference.

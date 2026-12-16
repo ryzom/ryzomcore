@@ -99,7 +99,7 @@ struct SParticleFolders
 SParticleFolders particleFoldersOf(const QString &root, const SWorkspace &workspace, const QString &graphics);
 /// The same, reading the workspace of the project root.
 SParticleFolders readParticleFolders(const QString &root, const QString &graphics);
-/// The absolute folders: the folders the instance group tool is given for the shapes of its particle system instances.
+/// The absolute folders: the folders the view watches for the files of the particle systems of a scene.
 QStringList particleFolderPaths(const SParticleFolders &folders);
 
 /**

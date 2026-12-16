@@ -141,7 +141,6 @@ static bool isLigoBrick(const std::string &maxPath)
 // which): the list holds the others.
 int pmbExportIgsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, bool ligoMode, float cellSize,
     std::vector<std::pair<std::string, std::vector<uint8> > > &igsOut);
-void pmbIgAddPsSearchPath(const std::string &path);
 
 // From ../pipeline_max_export_anim/main.cpp: the anim process's whole-file flow, returning the
 // serialized CAnimation (1 = produced, 3 = nothing). bareNodesOut: selection nodes exported
@@ -2025,8 +2024,6 @@ static int exportMain(int argc, char **argv)
 			else
 				DBPATH::addAlias(kv.substr(0, eq), kv.substr(eq + 1));
 		}
-		else if (arg == "--ps-path" && i + 1 < argc)
-			pmbIgAddPsSearchPath(argv[++i]);
 		else if (arg == "--zone-bank" && i + 1 < argc)
 			g_zoneBank = argv[++i];
 		else if (arg == "--zone-cellsize" && i + 1 < argc)
