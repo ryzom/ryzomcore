@@ -59,8 +59,7 @@ ENDIF()
 # of the first configure; the command of each gate shows the folders it is given (ctest -N -V). See README.md beside the
 # scripts for what a reference export made by the modelling program holds and what it lacks by construction.
 #   NEL_CORPUS_GRAPHICS    the graphics folder the reference was exported from
-#   NEL_CORPUS_WORKSPACE   the build workspace (the source folders of each process, the particle folders of the
-#                          ps process: PsSourceDirectories)
+#   NEL_CORPUS_WORKSPACE   the build workspace (the source folders of each process)
 #   NEL_CORPUS_REFERENCE   the reference export, laid out as the pipeline's export tree (<group>/<project>/<folder>)
 #   NEL_CORPUS_SMALLBANKS  the folder holding ecosystems/<eco>/smallbank/<eco>.smallbank: the reference itself for an
 #                          export of the pipeline, its _inputs folder for an export made by the modelling program
@@ -165,8 +164,8 @@ IF (Python3_Interpreter_FOUND)
 
 	# ig_corpus.py: T1/T2 over the IgOtherSourceDirectories/IgLandSourceDirectories sources +
 	# T3 export compared with the raw intermediates of the reference (--igref) under the
-	# uninitialized-bytes mask; the particle systems of the FX instances are read from the particle
-	# folders of the workspace (PsSourceDirectories). The processed tier (--ref, client data) is not
+	# uninitialized-bytes mask; the export reads the particle system of an FX instance where the
+	# system stores it, in the graphics folder. The processed tier (--ref, client data) is not
 	# run by the gate. --gate-t3 fails on T1/T2 mismatches, export failures, and direct-tier
 	# field-compare failures beyond --max-direct-diff (0).
 	# prim_check.py: parametric primitive topology (--dump-prim) vs the Max 9 ground-truth
@@ -187,8 +186,8 @@ IF (Python3_Interpreter_FOUND)
 	# ligo_ig_corpus.py: the ligo-brick side of ig export (build_gamedata processes/ligo's
 	# exportInstanceGroupFromZone), as opposed to ig_corpus.py's standalone processes/ig path —
 	# zonematerial/zonespecial/zonetransition .max under landscape/ligo/<eco>/max, compared
-	# against <reference>/ecosystems/<eco>/ligo_es/igs, the particle systems read from the particle
-	# folders of the workspace. --gate-t3 budgets the known selection-order and cluster-membership
+	# against <reference>/ecosystems/<eco>/ligo_es/igs, the export reading the particle system of an
+	# FX instance where the system stores it. --gate-t3 budgets the known selection-order and cluster-membership
 	# diff classes (DIFF_BUDGET; see the script docstring).
 	ADD_TEST(NAME pipeline_max_ligo_ig_corpus
 		COMMAND ${Python3_EXECUTABLE} ligo_ig_corpus.py --all --gate-t3 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
@@ -345,9 +344,17 @@ IF (Python3_Interpreter_FOUND)
 		COMMAND ${Python3_EXECUTABLE} lightmap_corpus_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
-	# corpus_folders_test.py: the particle folders of a workspace, the smallbanks, and a reference folder given that is
-	# not there, which every gate script refuses (exit 2, naming the folder and the option), on folders the test makes
-	# (needs neither binaries nor an asset checkout).
+	# shape_corpus_test.py: the folders each file of the shape corpus exports into, and which output of a name several
+	# files of a project write the gate compares (the first file's shape, the last file's material animation), on
+	# folders the test makes (needs neither binaries nor an asset checkout).
+	ADD_TEST(NAME pipeline_max_shape_corpus_writers
+		COMMAND ${Python3_EXECUTABLE} shape_corpus_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+	# corpus_folders_test.py: the smallbanks, a reference folder given that is not there, which every gate script
+	# refuses (exit 2, naming the folder and the option), a missing graphics folder or workspace, which every gate script
+	# skips naming the option and the cache variable, and the instance group scripts, which take no particle folder, on
+	# folders the test makes (needs neither binaries nor an asset checkout).
 	ADD_TEST(NAME pipeline_max_corpus_folders
 		COMMAND ${Python3_EXECUTABLE} corpus_folders_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
