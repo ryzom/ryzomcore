@@ -1,0 +1,11 @@
+# The edits of mtl_write_corpus.py the library refuses for the time a file of the graphics folder was saved at
+# (--expected-refusals, read by tool_failures.py): one <kind>:<path> per line, the kind one of the edit kinds of the
+# edit tier, the path relative to the graphics folder; '#' starts a comment. The list is that of the graphics folder the
+# reference export was made from (NEL_CORPUS_GRAPHICS). A file saved away from frame 0 stores the value of each animated
+# controller at its saved frame, where the tools read it; an edit of the keys would leave that stored value as it was,
+# so the library refuses it and says why. A refusal the list does not give, or one it gives for a file of the run that
+# does not happen, fails the test.
+
+# on-off: saved at frame 36 (5760 ticks); its On/Off controller has no key, and the edit adds a toggle, after which its
+# state would be read at frame 36 from a stored state the edit leaves as it was
+on-off:stuff/tryker/agents/monsters/homins_degeneres/cute/animation/anims/tr_mo_cute_a_atk_02.max

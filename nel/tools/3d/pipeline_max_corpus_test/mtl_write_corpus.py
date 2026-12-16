@@ -11,10 +11,13 @@ Tiers, each over every .max file of the folder:
   EDIT         --mtl-edit-test: one edit of each kind the file offers (name, string, bitmap path,
                texture reference, placement values, Linear and Bezier Float keys, On/Off
                controller), saved, reloaded, read back, checked for locality, edited back and
-               checked for identity.
+               checked for identity. An edit of keys that a file saved away from frame 0 locks is
+               refused by the library, which the tool checks and says (REFUSED): the refusals are
+               counted apart, and each must be one --expected-refusals lists, as each one listed
+               for a file of the run must happen (mtl_write_expected_refusals.txt).
 
   mtl_write_corpus.py --bin <dir> --scratch <dir> [--graphics <dir>] [-j N] [--tiers a,b,...]
-                      [--min-edit kind=N ...]
+                      [--min-edit kind=N ...] [--expected-refusals <file>]
 
 The graphics folder is --graphics, which the ctest gate gives from the CMake cache variable NEL_CORPUS_GRAPHICS; run
 without it, the environment variable NEL_GRAPHICS_DIR. Without a graphics folder the run is skipped (exit 77). Scratch
@@ -34,11 +37,32 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the skip lines
+import tool_failures  # the reader of an expected list: <kind>:<path> per line
 
 SKIP_CODE = 77
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 TIERS = ['selftest', 'modify-save', 'null-save', 'edit']
-EDIT_RE = re.compile(r'^(OK|SKIP|FAIL) edit (\S+): (.*)$')
+EDIT_RE = re.compile(r'^(OK|SKIP|REFUSED|FAIL) edit (\S+): (.*)$')
+EDIT_KINDS = ['name', 'string', 'bitmap-path', 'texture-reference', 'placement', 'keys-linear-float', 'keys-bezier-float',
+              'on-off']
+
+
+def refusal_failures(refused, expected, run_files):
+	"""The refusals that fail the gate: refused is {file (relative, '/'): set of edit kinds the tool refused}, expected
+	{file (lower case): {kind: optional}} as tool_failures.read gives the list, run_files the files of the run. A refusal
+	the list does not give, or a refusal the list gives (without '?') for a file of the run that does not happen, is a
+	failure: [(file, text)]."""
+	res = []
+	for f in sorted(set(refused) | set(r for r in run_files if r.lower() in expected)):
+		kinds = refused.get(f, set())
+		listed = expected.get(f.lower(), {})
+		verdict = tool_failures.verdict(kinds, listed)
+		if verdict == 'unexpected':
+			res.append((f, 'refused %s, which the expected refusals do not list' % ', '.join(sorted(set(kinds) - set(listed)))))
+		elif verdict == 'did not':
+			res.append((f, 'the expected refusal of %s did not happen'
+			            % ', '.join(sorted(k for k, optional in listed.items() if not optional and k not in kinds))))
+	return res
 
 
 def list_max(root):
@@ -82,7 +106,15 @@ def main():
 	ap.add_argument('--tiers', default=','.join(TIERS))
 	ap.add_argument('--match', default=None)
 	ap.add_argument('--min-edit', action='append', default=[], help='kind=N: the kind must pass on at least N files')
+	ap.add_argument('--expected-refusals', metavar='FILE', default=None,
+	                help='the edits refused for the time a file was saved at: <kind>:<path> per line (see tool_failures.py)')
 	args = ap.parse_args()
+	expected_refusals = {}
+	if args.expected_refusals:
+		expected_refusals, error = tool_failures.read(args.expected_refusals, EDIT_KINDS)
+		if error:
+			print(error)
+			return 2
 	graphics_option = '--graphics'
 	if args.graphics is None:
 		args.graphics = os.environ.get('NEL_GRAPHICS_DIR', '')
@@ -166,6 +198,8 @@ def main():
 		res = per_file(lambda p: (p,) + run(exe, ['--mtl-edit-test', '--temp-dir', args.scratch, p], args.scratch))
 		kinds = collections.OrderedDict()
 		file_skips = []
+		refused = {}  # file -> the kinds refused
+		refusal_lines = []
 		for p, rc, out, err in res:
 			line = summary(out, 'mtl-edit-test') or ''
 			if rc == 0 and line.startswith('SKIP'):
@@ -180,15 +214,27 @@ def main():
 						rest = m.group(3).split(' chunks', 1)
 						d = rest[1].strip() if len(rest) > 1 and rest[1].strip() else '-'
 						c['detail ' + d] += 1
+					elif m.group(1) == 'REFUSED':
+						refused.setdefault(rel(p), set()).add(m.group(2))
+						refusal_lines.append('  refused %s %s: %s' % (m.group(2), rel(p), m.group(3)))
 			if rc != 0 or not line.startswith('OK'):
 				bad = [l for l in out.splitlines() if l.startswith('FAIL')]
 				fails.append(('--mtl-edit-test', rel(p), rc, ' | '.join(bad)[:400] + ' ' + err.strip()[-200:]))
+		for r, why in refusal_failures(refused, expected_refusals, [rel(p) for p in files]):
+			fails.append(('--mtl-edit-test', r, 0, why))
 		print('EDIT: %d files, %d skipped (not writable)' % (len(files), len(file_skips)), flush=True)
 		for r, line in file_skips:
 			print('  skipped %s: %s' % (r, line))
 		for k, c in kinds.items():
 			details = ', '.join('%s: %d' % (d[7:], n) for d, n in sorted(c.items()) if d.startswith('detail '))
-			print('  %-20s %6d ok %6d skipped %4d failed   (%s)' % (k, c['OK'], c['SKIP'], c['FAIL'], details), flush=True)
+			print('  %-20s %6d ok %6d skipped %4d refused %4d failed   (%s)' % (k, c['OK'], c['SKIP'], c['REFUSED'], c['FAIL'], details),
+			      flush=True)
+		# refused: an edit of keys a file saved away from frame 0 locks, which the library refuses (the expected
+		# refusals list each with its reason)
+		print('REFUSED (edits of files saved away from frame 0): %d%s' % (len(refusal_lines),
+		      ' (%s)' % os.path.basename(args.expected_refusals) if args.expected_refusals else ''), flush=True)
+		for l in sorted(refusal_lines):
+			print(l)
 		for spec in args.min_edit:
 			k, n = spec.split('=')
 			got = kinds.get(k, collections.Counter())['OK']

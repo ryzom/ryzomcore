@@ -211,6 +211,14 @@ public:
 	virtual bool apply(CMaxDocument &doc, bool forward, std::string &err) = 0;
 	/// Check the reloaded document holds the forward value.
 	virtual bool check(CMaxDocument &doc, std::string &err) = 0;
+	/// The target found takes no edit in this file: its keys are kept as the time the file was saved at holds them
+	/// (a file saved away from frame 0), which why says. False for the kinds that edit no keys.
+	virtual bool lockedAtFileTime(CMaxDocument &doc, std::string &why)
+	{
+		(void)doc;
+		(void)why;
+		return false;
+	}
 	/// Storage indices of the objects whose chunks the edit may change, and the chunk ids the
 	/// differing leaves may have.
 	std::set<uint32> Objects;
@@ -611,6 +619,11 @@ public:
 		}
 		return false;
 	}
+	virtual bool lockedAtFileTime(CMaxDocument &doc, std::string &why)
+	{
+		CControlFloatLinear *kf = dynamic_cast<CControlFloatLinear *>(object(doc, m_Index));
+		return kf && !kf->keysWritableAtFileTime(why);
+	}
 	virtual bool apply(CMaxDocument &doc, bool forward, std::string &err)
 	{
 		CControlFloatLinear *kf = dynamic_cast<CControlFloatLinear *>(object(doc, m_Index));
@@ -677,6 +690,11 @@ public:
 		}
 		return false;
 	}
+	virtual bool lockedAtFileTime(CMaxDocument &doc, std::string &why)
+	{
+		CControlFloatBezier *kf = dynamic_cast<CControlFloatBezier *>(object(doc, m_Index));
+		return kf && !kf->keysWritableAtFileTime(why);
+	}
 	virtual bool apply(CMaxDocument &doc, bool forward, std::string &err)
 	{
 		CControlFloatBezier *kf = dynamic_cast<CControlFloatBezier *>(object(doc, m_Index));
@@ -742,6 +760,12 @@ public:
 			}
 		return false;
 	}
+	virtual bool lockedAtFileTime(CMaxDocument &doc, std::string &why)
+	{
+		// (the edit adds a toggle: the controller has keys after it)
+		COnOffController *oo = dynamic_cast<COnOffController *>(object(doc, m_Index));
+		return oo && !oo->keysWritableAtFileTime(true, why);
+	}
 	virtual bool apply(CMaxDocument &doc, bool forward, std::string &err)
 	{
 		COnOffController *oo = dynamic_cast<COnOffController *>(object(doc, m_Index));
@@ -774,9 +798,12 @@ bool copyToScratch(const std::string &src, const std::string &dst, std::string &
 	return true;
 }
 
-// Edit, save, reload, check, compare, edit back, save, compare.
-bool runKind(IEditKind &kind, const std::string &maxFile, const std::string &scratch, const SFile &orig, bool verbose, std::string &result)
+// Edit, save, reload, check, compare, edit back, save, compare. A target whose keys the time of the file locks
+// (IEditKind::lockedAtFileTime) is refused: the edit must fail with that reason, and nothing is saved.
+bool runKind(IEditKind &kind, const std::string &maxFile, const std::string &scratch, const SFile &orig, bool verbose, std::string &result,
+    bool &refused)
 {
+	refused = false;
 	std::string err;
 	if (!copyToScratch(maxFile, scratch, err))
 	{
@@ -795,6 +822,23 @@ bool runKind(IEditKind &kind, const std::string &maxFile, const std::string &scr
 		if (!kind.find(doc))
 		{
 			result = "skip";
+			return true;
+		}
+		std::string locked;
+		if (kind.lockedAtFileTime(doc, locked))
+		{
+			if (kind.apply(doc, true, err))
+			{
+				result = "the edit of a target the time of the file locks was taken (" + locked + ")";
+				return false;
+			}
+			if (err != locked)
+			{
+				result = "the edit was refused for another reason than the time of the file (" + err + "), which locks it (" + locked + ")";
+				return false;
+			}
+			refused = true;
+			result = locked;
 			return true;
 		}
 		if (!kind.apply(doc, true, err))
@@ -990,18 +1034,22 @@ int mtlEditTest(const std::string &maxFile, const std::string &scratchDir, bool 
 	CEditBezierKeys kBezier;
 	CEditOnOff kOnOff;
 	IEditKind *kinds[] = { &kName, &kString, &kBitmap, &kTexture, &kPlacement, &kLinear, &kBezier, &kOnOff };
-	uint nOk = 0, nSkip = 0, nFail = 0;
+	uint nOk = 0, nSkip = 0, nRefused = 0, nFail = 0;
 	for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); ++i)
 	{
 		std::string result;
-		bool ok = runKind(*kinds[i], maxFile, scratch, orig, verbose, result);
+		bool refused = false;
+		bool ok = runKind(*kinds[i], maxFile, scratch, orig, verbose, result, refused);
+		const char *status = !ok ? "FAIL" : (refused ? "REFUSED" : (result == "skip" ? "SKIP" : "OK"));
 		if (!ok) ++nFail;
+		else if (refused) ++nRefused;
 		else if (result == "skip") ++nSkip;
 		else ++nOk;
-		std::cout << (ok ? (result == "skip" ? "SKIP" : "OK") : "FAIL") << " edit " << kinds[i]->name() << ": " << result << "\n";
+		std::cout << status << " edit " << kinds[i]->name() << ": " << result << "\n";
 	}
 	NLMISC::CFile::deleteFile(scratch);
-	std::cout << (nFail ? "FAIL" : "OK") << " mtl-edit-test: " << nOk << " ok, " << nSkip << " skipped, " << nFail << " failed\n";
+	std::cout << (nFail ? "FAIL" : "OK") << " mtl-edit-test: " << nOk << " ok, " << nSkip << " skipped, " << nRefused << " refused, " << nFail
+	          << " failed\n";
 	return nFail ? 1 : 0;
 }
 

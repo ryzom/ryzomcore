@@ -351,6 +351,12 @@ IF (Python3_Interpreter_FOUND)
 		COMMAND ${Python3_EXECUTABLE} shape_corpus_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+	# mtl_write_corpus_test.py: the edits of the material write gate refused for the time a file was saved at, counted
+	# apart and checked against mtl_write_expected_refusals.txt (needs neither binaries nor an asset checkout).
+	ADD_TEST(NAME pipeline_max_mtl_write_refusals
+		COMMAND ${Python3_EXECUTABLE} mtl_write_corpus_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 	# corpus_folders_test.py: the smallbanks, a reference folder given that is not there, which every gate script
 	# refuses (exit 2, naming the folder and the option), a missing graphics folder or workspace, which every gate script
 	# skips naming the option and the cache variable, and the instance group scripts, which take no particle folder, on
@@ -485,11 +491,14 @@ IF (Python3_Interpreter_FOUND)
 	# (--mtl-edit-test: name, string, bitmap path, texture reference, placement values, Linear and
 	# Bezier Float keys, On/Off controller; reload, read back, locality, edit back, identity).
 	# Floors: files on which each edit kind passed in the 2026-11-29 run of the local checkout.
+	# The edits of keys a file saved away from frame 0 locks are refused by the library and counted apart; each is one
+	# mtl_write_expected_refusals.txt lists with its reason, and each it lists happens.
 	# Scratch copies go to the build tree.
 	ADD_TEST(NAME pipeline_max_mtl_write_corpus
 		COMMAND ${Python3_EXECUTABLE} mtl_write_corpus.py --graphics ${NEL_CORPUS_GRAPHICS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_corpus_test>
 			--scratch ${CMAKE_CURRENT_BINARY_DIR}/mtl_write_scratch
+			--expected-refusals mtl_write_expected_refusals.txt
 			--min-edit name=8635 --min-edit string=8635 --min-edit bitmap-path=7105
 			--min-edit texture-reference=6495 --min-edit placement=7106
 			--min-edit keys-linear-float=69 --min-edit keys-bezier-float=329 --min-edit on-off=2549

@@ -125,8 +125,9 @@ int mtlNullSave(const std::string &maxFile, const std::string &scratchDir, bool 
 
 /// --mtl-edit-test: one surgical edit of every kind the file offers (name, string, bitmap path,
 /// texture reference, placement values, keys), each saved to a scratch copy, reloaded, read back,
-/// checked for locality, edited back and checked for identity with the original. Returns 0 on
-/// success, 1 on failure.
+/// checked for locality, edited back and checked for identity with the original. The edit of keys
+/// a file saved away from frame 0 locks must be refused for that reason: REFUSED, nothing saved.
+/// Returns 0 on success (refusals included), 1 on failure.
 int mtlEditTest(const std::string &maxFile, const std::string &scratchDir, bool verbose);
 
 #endif /* PIPELINE_MAX_CORPUS_TEST_MTL_TESTS_H */
