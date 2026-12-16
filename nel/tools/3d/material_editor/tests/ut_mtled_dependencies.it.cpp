@@ -26,6 +26,7 @@
  */
 
 #include <QBuffer>
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -146,6 +147,13 @@ TEST(CUTMtledDependencies, theWatcherTakesAFileOnceItHasSettled)
 	QDir().mkpath(QFileInfo(texture).absolutePath());
 	ASSERT_TRUE(writeInPlace(texture, pngBytes(Qt::red, Qt::white)));
 	ASSERT_TRUE(writeInPlace(other, pngBytes(Qt::gray, Qt::black)));
+	// written a minute ago, as a file is before the change below: written in the same tick of the file times, the change would
+	// keep the time the watch starts from, and is not seen (see CDependencyWatcher)
+	{
+		QFile file(texture);
+		ASSERT_TRUE(file.open(QIODevice::ReadWrite));
+		ASSERT_TRUE(file.setFileTime(QDateTime::currentDateTime().addSecs(-60), QFileDevice::FileModificationTime));
+	}
 	CDependencyWatcher watcher;
 	watcher.setFiles(QStringList() << texture);
 	ASSERT_EQ(1, watcher.files().size());

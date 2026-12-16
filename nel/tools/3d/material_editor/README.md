@@ -586,7 +586,9 @@ read-back, and the three kinds of test. What each needs beyond that:
   check: on a local NTFS disk the change of a file is notified when its writer closes it, so a writer that writes it in one go is
   never taken in the middle (a writer that paused 750 ms in the middle of a file was not); a writer that closes and opens the file
   again between its parts, or a network drive, can give a file half written, which is then read as it is (a particle system that does
-  not load keeps the one read last). A change that keeps the size and the time of a file is not seen. A file replaced by a rename (as
+  not load keeps the one read last). A change that keeps the time of a file is not seen, whatever its size, unless another change of
+  the file is pending: the system tells a change of a file by its time (on Windows Qt compares its modification time, not its size),
+  and a write in the same tick of the file times as the state the system last saw keeps it. A file replaced by a rename (as
   image editors save) or deleted and created again is watched again. The watch of a `.ps` file starts from the file as the model
   read it (stamped before each read, `SParticleFileLookup::Read`), and that of the file of its name in each particle folder from its
   absence when the model looked for it: a particle system written, replaced or gone between the read and the start of the watch,

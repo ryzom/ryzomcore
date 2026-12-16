@@ -50,10 +50,12 @@
  * its writer closes it, so a writer that writes the file in one go is never taken in the middle; a writer that closes and
  * opens the file again between its parts, or a network drive, whose notifications may come at any time, can give a file
  * half written, which is then read as it is (a particle system that does not load keeps the one read last). A change
- * that keeps the size and the time of a file is not seen. A file that was replaced (written to another name and renamed
- * over it, as image editors save) or deleted and created again is watched again; while a file is missing, its folder is
- * watched, so that it is taken when it comes back. filesChanged gives every file that settled at a check, the files that
- * are there (written, replaced, back) and those that are gone.
+ * that keeps the time of a file is not seen, whatever its size, unless another change of the file is pending: the system
+ * tells a change of a file by its time (on Windows QFileSystemWatcher compares its modification time, not its size), and
+ * a write in the same tick of the file times as the state the system last saw keeps it. A file that was replaced
+ * (written to another name and renamed over it, as image editors save) or deleted and created again is watched again;
+ * while a file is missing, its folder is watched, so that it is taken when it comes back. filesChanged gives every file
+ * that settled at a check, the files that are there (written, replaced, back) and those that are gone.
  */
 class CDependencyWatcher : public QObject
 {
