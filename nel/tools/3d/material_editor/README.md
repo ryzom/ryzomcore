@@ -1451,7 +1451,8 @@ and one switched off), and until then the editor's path of that switch runs end 
   (`ut_mtled_scene.it.cpp`: picking the node, hiding, the flash of nodes, the grid against the
   background and under a blended surface), the display options with the three drivers (`ut_mtled_display.it.cpp`: the
   checker and the textures it replaces, the settings and the window's entries, the outline around selected, hidden,
-  blended and cut-out nodes, the wireframe over the surfaces and alone, the checker's cells at the size of the texture,
+  blended and cut-out nodes, the looks of the collision meshes, the portals and the clusters seen through, the
+  wireframe over the surfaces and alone, the checker's cells at the size of the texture,
   the textures off, picking and the samples in every mode, 1600 nodes outlined, the particle systems of a waterfall running
   and those not found; its review pictures of files of the
   graphics checkout in every mode go to `review_app/display`), the view's input (`ut_mtled_navigation.test.cpp`: the

@@ -4316,6 +4316,64 @@ void theLastOfManyHelperLinesIsDrawn(TViewportDriver driver)
 #endif
 }
 
+/// The looks of the roles that have one (the collision meshes, the portals, the clusters) are translucent with every
+/// driver: what such a node covers is seen through it. A quad of each role in turn before a wall red on the left and blue
+/// on the right: through the quad, the left and the right differ by the colours of the wall
+void theLooksOfTheRolesAreTranslucent(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CDisplayFixture f(driver, 256);
+	DISPLAY_OR_SKIP(f);
+	const TMaterialId red = f.Document.addMaterial(flatParams("red", CColorF(1.f, 0.f, 0.f)));
+	const TMaterialId blue = f.Document.addMaterial(flatParams("blue", CColorF(0.f, 0.f, 1.f)));
+	const TMaterialId grey = f.Document.addMaterial(flatParams("grey", CColorF(0.6f, 0.6f, 0.6f)));
+	// the wall half a metre behind the quad, from -1 to 1 in x and -0.5 to 0.5 in z; the quad from -0.6 to 0.6 in both
+	NLMISC::CMatrix left, right, quad;
+	left.identity();
+	left.setPos(NLMISC::CVector(-0.5f, 0.5f, 0.f));
+	right.identity();
+	right.setPos(NLMISC::CVector(0.5f, 0.5f, 0.f));
+	quad.identity();
+	quad.scale(1.2f);
+	f.Document.addNode("wall_left", buildQuadMesh(), left, std::vector<TMaterialId>(1, red));
+	f.Document.addNode("wall_right", buildQuadMesh(), right, std::vector<TMaterialId>(1, blue));
+	const quint32 front = f.Document.addNode("front", buildQuadMesh(), quad, std::vector<TMaterialId>(1, grey));
+	f.setOptions([](SViewportOptions &o) { o.Shown = ShowEverything; });
+	f.lookFromFront(3.f);
+	const QPoint leftPixel = f.pixelOf(NLMISC::CVector(-0.3f, 0.f, 0.2f)), rightPixel = f.pixelOf(NLMISC::CVector(0.3f, 0.f, 0.2f));
+	const struct
+	{
+		NLMTLDOC::TShapeRole Role;
+		const char *Name;
+	} roles[] = { { NLMTLDOC::ShapeCollision, "collision" }, { NLMTLDOC::ShapeCollisionExterior, "collision_exterior" },
+		{ NLMTLDOC::ShapePortal, "portal" }, { NLMTLDOC::ShapeCluster, "cluster" } };
+	for (const auto &role : roles)
+	{
+		SCOPED_TRACE(role.Name);
+		f.Document.setNodeRole(front, role.Role);
+		// the view takes the roles of the nodes when the document is shown
+		f.Binding.setDocument(&f.Document);
+		NLMISC::CBitmap frame, wall;
+		ASSERT_TRUE(f.frame(frame));
+		f.save(frame, QString("role_look_%1").arg(role.Name));
+		f.Binding.setNodeVisible(front, false);
+		ASSERT_TRUE(f.frame(wall));
+		f.Binding.setNodeVisible(front, true);
+		const NLMISC::CRGBA l = frame.getPixelColor(leftPixel.x(), leftPixel.y()), r = frame.getPixelColor(rightPixel.x(), rightPixel.y());
+		const NLMISC::CRGBA wallLeft = wall.getPixelColor(leftPixel.x(), leftPixel.y());
+		// the look is drawn over the wall
+		const int change = std::max(std::abs((int)l.R - (int)wallLeft.R), std::max(std::abs((int)l.G - (int)wallLeft.G), std::abs((int)l.B - (int)wallLeft.B)));
+		EXPECT_GT(change, 30) << "the look is not drawn: " << l.toString() << " over the wall " << wallLeft.toString();
+		// and the wall is seen through it: its red on the left, its blue on the right
+		EXPECT_GT((int)l.R - (int)r.R, 60) << "the red of the wall is not seen through the look: " << l.toString() << " left, " << r.toString() << " right";
+		EXPECT_GT((int)r.B - (int)l.B, 60) << "the blue of the wall is not seen through the look: " << l.toString() << " left, " << r.toString() << " right";
+	}
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
 } // namespace
 
 TEST(CUTMtledDisplay, helperBehindASurfaceLegacyOpenGl) { aHelperBehindASurfaceIsDrawnFaintly(ViewportOpenGl); }
@@ -4324,6 +4382,9 @@ TEST(CUTMtledDisplay, helperBehindASurfaceDirect3d) { aHelperBehindASurfaceIsDra
 TEST(CUTMtledDisplay, manyHelperLinesLegacyOpenGl) { theLastOfManyHelperLinesIsDrawn(ViewportOpenGl); }
 TEST(CUTMtledDisplay, manyHelperLinesOpenGl3) { theLastOfManyHelperLinesIsDrawn(ViewportOpenGl3); }
 TEST(CUTMtledDisplay, manyHelperLinesDirect3d) { theLastOfManyHelperLinesIsDrawn(ViewportDirect3d); }
+TEST(CUTMtledDisplay, roleLooksTranslucentLegacyOpenGl) { theLooksOfTheRolesAreTranslucent(ViewportOpenGl); }
+TEST(CUTMtledDisplay, roleLooksTranslucentOpenGl3) { theLooksOfTheRolesAreTranslucent(ViewportOpenGl3); }
+TEST(CUTMtledDisplay, roleLooksTranslucentDirect3d) { theLooksOfTheRolesAreTranslucent(ViewportDirect3d); }
 
 // The icon of a light and the reach of a pick are sizes of the screen: at a display scale of 2 they are twice as many
 // device pixels, as the outline and the navigation cube are
