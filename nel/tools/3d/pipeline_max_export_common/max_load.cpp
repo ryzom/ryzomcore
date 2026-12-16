@@ -313,6 +313,34 @@ void clearCache()
 		dropEntry(g_loadedScenes.begin());
 }
 
+const char *const FrameOptionHelp = "  --frame <n>  read the scene at frame n (a whole number, in the frames of the file) instead of the frame it was\n"
+                                    "               saved at; --frame 0 reads it as a build that runs the export plugin from a script does\n";
+
+bool parseFrameOption(const std::string &text, uint32 &frame, std::string &why)
+{
+	if (text.empty() || text.size() > 10 || text.find_first_not_of("0123456789") != std::string::npos)
+	{
+		why = "--frame takes a whole number of frames, 0 or more, not '" + text + "'";
+		return false;
+	}
+	const sint64 value = NLMISC::atoiInt64(text.c_str());
+	if (value > 0x7fffffff)
+	{
+		why = "--frame " + text + " is past the last frame a file holds";
+		return false;
+	}
+	frame = (uint32)value;
+	return true;
+}
+
+bool giveFrame(PIPELINE::MAX::CScene &scene, uint32 frame, const std::string &file)
+{
+	std::string why;
+	if (scene.setGivenFrame(frame, why)) return true;
+	fprintf(stderr, "ERROR: %s: --frame %u: %s\n", file.c_str(), frame, why.c_str());
+	return false;
+}
+
 } /* namespace PMAXLOAD */
 
 /* end of file */

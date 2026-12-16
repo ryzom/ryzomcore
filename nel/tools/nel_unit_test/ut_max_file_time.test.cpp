@@ -332,4 +332,64 @@ TEST(CUTMaxFileTime, TheTimeOfAFileIsSaidAtAnyFrameRate)
 	PMAXLOAD::freeLoadedMax(lm);
 }
 
+// The value of --frame: whole frames, 0 or more, in decimal digits; anything else is a usage error that says so
+TEST(CUTMaxFileTime, TheFrameOptionTakesAWholeNumberOfFrames)
+{
+	uint32 frame = 99;
+	std::string why;
+	EXPECT_TRUE(PMAXLOAD::parseFrameOption("0", frame, why));
+	EXPECT_EQ(0u, frame);
+	EXPECT_TRUE(PMAXLOAD::parseFrameOption("25", frame, why));
+	EXPECT_EQ(25u, frame);
+	EXPECT_TRUE(PMAXLOAD::parseFrameOption("2147483647", frame, why));
+	EXPECT_EQ(2147483647u, frame);
+	const char *refused[] = { "", "-1", "+3", "2.5", "1e3", "x", " 5", "0x10" };
+	for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
+	{
+		EXPECT_FALSE(PMAXLOAD::parseFrameOption(refused[i], frame, why)) << refused[i];
+		EXPECT_EQ(std::string("--frame takes a whole number of frames, 0 or more, not '") + refused[i] + "'", why);
+	}
+	EXPECT_FALSE(PMAXLOAD::parseFrameOption("2147483648", frame, why));
+	EXPECT_EQ("--frame 2147483648 is past the last frame a file holds", why);
+}
+
+// The shape export of the probe's file at a frame it is given: at frame 0 every box is written, the boxes with keys at
+// their keys of frame 0, as a scripted build of the export plugin exports the file; also of the copy whose stored time
+// says frame 25, which is refused without the option; at frame 25 the boxes with keys are refused, the given frame named;
+// a frame that is no whole number of frames is a usage error
+TEST(CUTMaxFileTime, TheShapeExportReadsTheFrameGiven)
+{
+	CScratchDir scratch("max_file_time_frame");
+	std::string err;
+	const std::string copy = scratch.dir() + "keyed_default_25.max";
+	ASSERT_TRUE(copyAtTime(copy, 4000, err)) << err;
+	const char *all[] = { "k1_prekey", "k2_twokeys", "k3_key100", "k4_editoff", "k5_nokeys" };
+	const std::string sources[] = { PIPELINE_MAX_TEST_KEYED_50, copy };
+	for (uint f = 0; f < 2; ++f)
+	{
+		const std::string outDir = scratch.mkdir(NLMISC::toString("frame0_%u", f));
+		std::string output;
+		EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, "--frame 0 \"" + sources[f] + "\" \"" + outDir + "\"", output)) << output;
+		for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); ++i)
+			EXPECT_TRUE(NLMISC::CFile::fileExists(outDir + all[i] + ".shape")) << all[i] << ": " << output;
+	}
+	{
+		const std::string outDir = scratch.mkdir("frame25");
+		std::string output;
+		EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, std::string("--frame 25 \"") + PIPELINE_MAX_TEST_KEYED_50 + "\" \"" + outDir + "\"", output));
+		EXPECT_NE(std::string::npos, output.find("ERROR: node 'K2_twokeys': its shape is not built: a value it is made of is not read at the given frame (its "
+		                                         "Bezier Position controller (0x00002008, 0x00000000) has no value at frame 25, the given frame, that the "
+		                                         "tools read"))
+		    << output;
+		EXPECT_FALSE(NLMISC::CFile::fileExists(outDir + "k2_twokeys.shape"));
+		EXPECT_TRUE(NLMISC::CFile::fileExists(outDir + "k5_nokeys.shape"));
+	}
+	{
+		const std::string outDir = scratch.mkdir("bad");
+		std::string output;
+		EXPECT_EQ(2, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, std::string("--frame -1 \"") + PIPELINE_MAX_TEST_KEYED_50 + "\" \"" + outDir + "\"", output));
+		EXPECT_NE(std::string::npos, output.find("--frame takes a whole number of frames, 0 or more, not '-1'")) << output;
+	}
+}
+
 /* end of file */

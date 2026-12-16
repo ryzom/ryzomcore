@@ -644,9 +644,22 @@ static int exportMain(int argc, char **argv)
 	const char *manifestOut = nullptr;
 	const char *rigDumpOut = nullptr;
 	bool allowBipedDegraded = false;
+	bool frameGiven = false;
+	uint32 givenFrame = 0;
 	while (argi < argc && argv[argi][0] == '-' && argv[argi][1] == '-')
 	{
 		if (std::string(argv[argi]) == "--double") { g_useDouble = true; ++argi; }
+		else if (std::string(argv[argi]) == "--frame" && argi + 1 < argc)
+		{
+			std::string why;
+			if (!PMAXLOAD::parseFrameOption(argv[argi + 1], givenFrame, why))
+			{
+				std::cerr << why << "\n";
+				return 1;
+			}
+			frameGiven = true;
+			argi += 2;
+		}
 		else if (std::string(argv[argi]) == "--gltf" && argi + 1 < argc) { gltfOut = argv[argi + 1]; argi += 2; }
 		else if (std::string(argv[argi]) == "--maxscript" && argi + 1 < argc) { maxscriptOut = argv[argi + 1]; argi += 2; }
 		else if (std::string(argv[argi]) == "--manifest" && argi + 1 < argc) { manifestOut = argv[argi + 1]; argi += 2; }
@@ -654,7 +667,12 @@ static int exportMain(int argc, char **argv)
 		else if (std::string(argv[argi]) == "--allow-biped-degraded") { allowBipedDegraded = true; ++argi; }
 		else break;
 	}
-	if (argc - argi < 2) { std::cerr << "usage: export_skel [--double] [--gltf <path>] [--allow-biped-degraded] <input.max> <output.skel>\n"; return 1; }
+	if (argc - argi < 2)
+	{
+		std::cerr << "usage: export_skel [--double] [--gltf <path>] [--allow-biped-degraded] [--frame <n>] <input.max> <output.skel>\n"
+		          << PMAXLOAD::FrameOptionHelp;
+		return 1;
+	}
 	const char *maxFile = argv[argi];
 	const char *skelOut = argv[argi + 1];
 
@@ -685,6 +703,7 @@ static int exportMain(int argc, char **argv)
 		const bool hasConfig = in.readStream("Config", b);
 		scene.readFileTime(hasConfig ? &b : NULL);
 	}
+	if (frameGiven && !PMAXLOAD::giveFrame(scene, givenFrame, maxFile)) return 1;
 
 	std::vector<Bone> bones;
 	if (g_useDouble && !isBiped)

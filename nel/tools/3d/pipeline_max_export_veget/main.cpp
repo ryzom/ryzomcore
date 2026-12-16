@@ -310,12 +310,24 @@ static int exportMain(int argc, char **argv)
 
 	std::string input, outDir, dbRoot;
 	bool exportLighting = true;
+	bool frameGiven = false;
+	uint32 givenFrame = 0;
 
 	for (int i = 1; i < argc; ++i)
 	{
 		std::string arg = argv[i];
 		if (arg == "--verbose" || arg == "-v")
 			g_verbose = true;
+		else if (arg == "--frame" && i + 1 < argc)
+		{
+			std::string why;
+			if (!PMAXLOAD::parseFrameOption(argv[++i], givenFrame, why))
+			{
+				fprintf(stderr, "%s\n", why.c_str());
+				return 2;
+			}
+			frameGiven = true;
+		}
 		else if (arg == "--db" && i + 1 < argc)
 			dbRoot = argv[++i];
 		else if (arg == "--path-alias" && i + 1 < argc)
@@ -342,7 +354,8 @@ static int exportMain(int argc, char **argv)
 
 	if (input.empty() || outDir.empty())
 	{
-		fprintf(stderr, "usage: pipeline_max_export_veget [--db <graphics-root>] [--no-lighting] [-v] <input.max> <outdir>\n");
+		fprintf(stderr, "usage: pipeline_max_export_veget [--db <graphics-root>] [--no-lighting] [--frame <n>] [-v] <input.max> <outdir>\n");
+		fputs(PMAXLOAD::FrameOptionHelp, stderr);
 		return 2;
 	}
 
@@ -362,6 +375,8 @@ static int exportMain(int argc, char **argv)
 	std::vector<std::pair<std::string, std::vector<uint8> > > files;
 	PMAXLOAD::SLoadedMax lm;
 	if (!PMAXLOAD::loadMaxFile(input, lm))
+		return 1;
+	if (frameGiven && !PMAXLOAD::giveFrame(*lm.Scene, givenFrame, input))
 		return 1;
 	// The warnings about its materials name the file
 	MATBUILD::setMessageSource(input);

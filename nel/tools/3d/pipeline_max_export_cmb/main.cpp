@@ -923,12 +923,24 @@ static int exportMain(int argc, char **argv)
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
 	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	bool ligoMode = false;
+	bool frameGiven = false;
+	uint32 givenFrame = 0;
 	std::vector<std::string> args;
 	for (int i = 1; i < argc; ++i)
 	{
 		std::string a = argv[i];
 		if (a == "--ligo") ligoMode = true;
 		else if (a == "--db" && i + 1 < argc) { DBPATH::setDefaultRoot(argv[++i]); }
+		else if (a == "--frame" && i + 1 < argc)
+		{
+			std::string why;
+			if (!PMAXLOAD::parseFrameOption(argv[++i], givenFrame, why))
+			{
+				std::cerr << why << "\n";
+				return 1;
+			}
+			frameGiven = true;
+		}
 		else if (a == "--path-alias" && i + 1 < argc)
 		{
 			std::string kv = argv[++i];
@@ -942,8 +954,9 @@ static int exportMain(int argc, char **argv)
 	}
 	if (args.size() < 2)
 	{
-		std::cerr << "usage: pipeline_max_export_cmb [--ligo] [--db <root>] [--path-alias <prefix>=<root>] <input.max> <output_dir>\n";
+		std::cerr << "usage: pipeline_max_export_cmb [--ligo] [--db <root>] [--path-alias <prefix>=<root>] [--frame <n>] <input.max> <output_dir>\n";
 		std::cerr << "exit codes: 0 ok, 1 error, 3 nothing to export (no output written)\n";
+		std::cerr << PMAXLOAD::FrameOptionHelp;
 		return 1;
 	}
 	std::string inputPath = args[0];
@@ -954,6 +967,8 @@ static int exportMain(int argc, char **argv)
 	std::vector<std::pair<std::string, std::vector<uint8> > > files;
 	PMAXLOAD::SLoadedMax lm;
 	if (!PMAXLOAD::loadMaxFile(inputPath, lm))
+		return 1;
+	if (frameGiven && !PMAXLOAD::giveFrame(*lm.Scene, givenFrame, inputPath))
 		return 1;
 	uint notRead = 0;
 	int rc = pmbExportCmbsForGltf(inputPath, lm, ligoMode, files, notRead);

@@ -411,6 +411,56 @@ TEST(CUTMaxGltfConverter, AFileIsConvertedAtTheTimeItWasSavedAt)
 	EXPECT_TRUE(extras->get("nel_frame_rate") == nullptr);
 }
 
+// The time a file is converted at is the frame given, where one is: at frame 0 the file saved at frame 50 is written as a file
+// saved at frame 0 (the layout 6, no time), K2_twokeys at its key of frame 0; at frame 50 as without the option, the time
+// written; at frame 25, where its controllers with keys hold no value, its nodes with keys are not converted and the run fails
+TEST(CUTMaxGltfConverter, AFileIsConvertedAtTheFrameGiven)
+{
+	CScratchDir scratch("max_gltf_converter_frame");
+	SConversion at0;
+	convert("", PIPELINE_MAX_TEST_KEYED_50, scratch, "at0", at0, "--frame 0");
+	EXPECT_EQ(0, at0.ExitCode) << at0.Output;
+	ASSERT_TRUE(at0.Written) << at0.Output;
+	const NLGLTF::CJsonValue *extras = at0.Doc.get("asset") ? at0.Doc.get("asset")->get("extras") : nullptr;
+	ASSERT_TRUE(extras != nullptr);
+	EXPECT_EQ(NLGLTF::FileTimeLayout - 1, extras->getInt("nel_layout", 0));
+	EXPECT_TRUE(extras->get("nel_time") == nullptr);
+	EXPECT_TRUE(extras->get("nel_frame_rate") == nullptr);
+	const NLGLTF::CJsonValue *nodes = at0.Doc.get("nodes");
+	bool found = false;
+	for (size_t i = 0; nodes && i < nodes->size(); ++i)
+	{
+		if (nodes->at(i)->getString("name", "") != "K2_twokeys")
+			continue;
+		found = true;
+		const NLGLTF::CJsonValue *t = nodes->at(i)->get("translation");
+		ASSERT_TRUE(t && t->size() == 3) << "no translation";
+		EXPECT_EQ(1.0, t->at(0)->asDouble());
+	}
+	EXPECT_TRUE(found);
+
+	SConversion at50;
+	convert("", PIPELINE_MAX_TEST_KEYED_50, scratch, "at50", at50, "--frame 50");
+	EXPECT_EQ(0, at50.ExitCode) << at50.Output;
+	ASSERT_TRUE(at50.Written) << at50.Output;
+	extras = at50.Doc.get("asset") ? at50.Doc.get("asset")->get("extras") : nullptr;
+	ASSERT_TRUE(extras != nullptr);
+	EXPECT_EQ(NLGLTF::FileTimeLayout, extras->getInt("nel_layout", 0));
+	EXPECT_EQ(8000, extras->getInt("nel_time", -1));
+
+	SConversion at25;
+	convert("", PIPELINE_MAX_TEST_KEYED_50, scratch, "at25", at25, "--frame 25");
+	EXPECT_NE(0, at25.ExitCode) << at25.Output;
+	EXPECT_NE(std::string::npos, at25.Output.find("has no value at frame 25, the given frame, that the tools read")) << at25.Output;
+
+	// a frame that is no whole number of frames is a usage error
+	SConversion bad;
+	convert("", PIPELINE_MAX_TEST_KEYED_50, scratch, "bad", bad, "--frame 2.5");
+	EXPECT_EQ(2, bad.ExitCode) << bad.Output;
+	EXPECT_NE(std::string::npos, bad.Output.find("--frame takes a whole number of frames, 0 or more, not '2.5'")) << bad.Output;
+	EXPECT_FALSE(bad.Written);
+}
+
 TEST(CUTMaxGltfConverter, APathThatMixesSeparatorsNamesTheGltfAfterTheFile)
 {
 #ifndef NL_OS_WINDOWS

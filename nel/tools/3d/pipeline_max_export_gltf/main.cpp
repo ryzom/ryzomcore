@@ -120,6 +120,9 @@ static bool g_verbose = false;
 static std::string g_zoneBank;
 static float g_zoneCellSize = 160.0f;
 static float g_zoneSnap = 1.0f;
+// --frame: the scene is read at this frame instead of the frame it was saved at
+static bool s_FrameGiven = false;
+static uint32 s_GivenFrame = 0;
 
 // A ligo brick is known by the name of its file, by the protocol of the ligo process (MAXZONE::ligoProtocol:
 // zonematerial-<a>-<b>, zonetransition-<a>-<b>-<c>, zonespecial-<a>): the reading the zone flow follows and by which
@@ -507,6 +510,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	SLoadedMax lm;
 	if (!loadMaxFile(maxPath, lm, true))
 		return 1;
+	if (s_FrameGiven && !PMAXLOAD::giveFrame(*lm.Scene, s_GivenFrame, maxPath))
+		return 1;
 	// The warnings about its materials name the file
 	MATBUILD::setMessageSource(maxPath);
 	// The NeL Materials are checked against the definition the file stores (its Config stream), by every flow
@@ -639,13 +644,13 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	CGltfBuilder b;
 	b.assetExtras()->setString("nel_source", NLMISC::CFile::getFilename(maxPath));
 	// The layout of the NeL data of the file, for a reader to tell a file it cannot build from as it would build
-	// from this one (NLGLTF::NelDataLayout says what each number means). A .max file saved at another time than tick 0
-	// is converted at that time, which the file says (nel_time, nel_frame_rate: NLGLTF::FileTimeLayout); one saved at
-	// tick 0 is written as before, with the layout before that one
+	// from this one (NLGLTF::NelDataLayout says what each number means). A .max file read at another time than tick 0
+	// (the time it was saved at, or the frame given) is converted at that time, which the file says (nel_time,
+	// nel_frame_rate: NLGLTF::FileTimeLayout); one read at tick 0 is written as before, with the layout before that one
 	{
 		sint32 ticks = 0;
 		std::string why;
-		const bool known = lm.Scene->fileTime(ticks, why);
+		const bool known = lm.Scene->readTime(ticks, why);
 		if (known && ticks == 0)
 		{
 			b.assetExtras()->setInt("nel_layout", NLGLTF::FileTimeLayout - 1);
@@ -2032,6 +2037,16 @@ static int exportMain(int argc, char **argv)
 			NLMISC::fromString(argv[++i], g_zoneSnap);
 		else if (arg == "--no-lighting")
 			exportLighting = false;
+		else if (arg == "--frame" && i + 1 < argc)
+		{
+			std::string why;
+			if (!PMAXLOAD::parseFrameOption(argv[++i], s_GivenFrame, why))
+			{
+				fprintf(stderr, "%s\n", why.c_str());
+				return 2;
+			}
+			s_FrameGiven = true;
+		}
 		else if (input.empty())
 			input = arg;
 		else if (outDir.empty())
@@ -2045,7 +2060,8 @@ static int exportMain(int argc, char **argv)
 
 	if (input.empty() || outDir.empty())
 	{
-		fprintf(stderr, "usage: pipeline_max_export_gltf [--db <graphics-root>] [--no-lighting] [-v] <input.max> <outdir>\n");
+		fprintf(stderr, "usage: pipeline_max_export_gltf [--db <graphics-root>] [--no-lighting] [--frame <n>] [-v] <input.max> <outdir>\n");
+		fputs(PMAXLOAD::FrameOptionHelp, stderr);
 		return 2;
 	}
 #ifdef NL_OS_WINDOWS

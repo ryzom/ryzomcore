@@ -684,10 +684,23 @@ static int exportMain(int argc, char **argv)
 	bool dumpTiles = false;
 	bool debugP0 = false;
 	int inspectIdx = -1;
+	bool frameGiven = false;
+	uint32 givenFrame = 0;
 
 	for (int i = 1; i < argc; ++i)
 	{
 		std::string arg = argv[i];
+		if (arg == "--frame" && i + 1 < argc)
+		{
+			std::string why;
+			if (!PMAXLOAD::parseFrameOption(argv[++i], givenFrame, why))
+			{
+				fprintf(stderr, "%s\n", why.c_str());
+				return 1;
+			}
+			frameGiven = true;
+			continue;
+		}
 		if (arg == "--verbose") g_verbose = true;
 		else if (arg == "--survey") survey = true;
 		else if (arg == "--dump-tiles") dumpTiles = true;
@@ -710,10 +723,11 @@ static int exportMain(int argc, char **argv)
 	{
 		fprintf(stderr, "usage: pipeline_max_export_zone [--ligo <outdir> | --zone <out.zone> | --survey]\n"
 		                "                                [--bank <bank.smallbank>] [--cellsize 160] [--snap 1]\n"
-		                "                                [--zoneid N] [--verbose] <input.max>\n"
+		                "                                [--zoneid N] [--frame <n>] [--verbose] <input.max>\n"
 		                "--ligo: NeLLigoExportZone protocol by input filename (zonematerial/zonetransition/\n"
 		                "        zonespecial), writing <outdir>/zones/*.zone + <outdir>/zoneligos/*.ligozone\n"
 		                "--zone: ExportRykolZone protocol (zone id from the node name unless --zoneid)\n");
+		fputs(PMAXLOAD::FrameOptionHelp, stderr);
 		return 1;
 	}
 
@@ -757,6 +771,7 @@ static int exportMain(int argc, char **argv)
 		const bool hasConfig = in.readStream("Config", b);
 		scene.readFileTime(hasConfig ? &b : NULL);
 	}
+	if (frameGiven && !PMAXLOAD::giveFrame(scene, givenFrame, input)) return 1;
 
 	std::string inputBase = NLMISC::CFile::getFilenameWithoutExtension(input);
 

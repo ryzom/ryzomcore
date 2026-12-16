@@ -127,7 +127,7 @@ bool decodePrimitive(INode &node, MAXSCENE::SNodeTMCache &tmCache, NLPACS::CPrim
 		// (in a file saved at tick 0, the key table is read there: of a Bezier track the key at or before it)
 		sint32 ticks = 0;
 		std::string noTime;
-		const bool atTick0 = node.fileTime(ticks, noTime) && ticks == 0;
+		const bool atTick0 = node.readTime(ticks, noTime) && ticks == 0;
 		fprintf(stderr, "WARNING: PACS primitive '%s': its size is animated; the size at %s is exported%s\n", ucstring(node.userName()).toUtf8().c_str(),
 		    atTick0 ? "tick 0" : node.timeText(ticks).c_str(), atTick0 ? " (of a Bezier track the key at or before it)" : "");
 	}
@@ -212,15 +212,40 @@ static int exportMain(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
 	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
-	if (argc < 3)
+	bool frameGiven = false;
+	uint32 givenFrame = 0;
+	std::vector<std::string> args;
+	for (int i = 1; i < argc; ++i)
 	{
-		std::cerr << "usage: pipeline_max_export_pacs_prim <input.max> <output.pacs_prim>\n";
+		const std::string arg = argv[i];
+		if (arg == "--frame" && i + 1 < argc)
+		{
+			std::string why;
+			if (!PMAXLOAD::parseFrameOption(argv[++i], givenFrame, why))
+			{
+				std::cerr << why << "\n";
+				return 1;
+			}
+			frameGiven = true;
+		}
+		else
+		{
+			args.push_back(arg);
+		}
+	}
+	if (args.size() < 2)
+	{
+		std::cerr << "usage: pipeline_max_export_pacs_prim [--frame <n>] <input.max> <output.pacs_prim>\n";
 		std::cerr << "exit codes: 0 ok, 1 error, 3 nothing to export (no output written)\n";
+		std::cerr << PMAXLOAD::FrameOptionHelp;
 		return 1;
 	}
+	const std::string &input = args[0], &output = args[1];
 	std::vector<uint8> bytes;
 	PMAXLOAD::SLoadedMax lm;
-	if (!PMAXLOAD::loadMaxFile(argv[1], lm))
+	if (!PMAXLOAD::loadMaxFile(input, lm))
+		return 1;
+	if (frameGiven && !PMAXLOAD::giveFrame(*lm.Scene, givenFrame, input))
 		return 1;
 	int rc = pmbExportPacsPrimForGltf(lm, bytes);
 	if (rc == 3)
@@ -230,19 +255,23 @@ static int exportMain(int argc, char **argv)
 	}
 	if (rc != 1) return 1;
 	NLMISC::COFile file;
-	if (!file.open(argv[2])) { std::cerr << "ERROR: cannot open output " << argv[2] << "\n"; return 1; }
+	if (!file.open(output))
+	{
+		std::cerr << "ERROR: cannot open output " << output << "\n";
+		return 1;
+	}
 	try
 	{
 		file.serialBuffer(&bytes[0], (uint)bytes.size());
 		if (!file.close())
 		{
-			std::cerr << "ERROR: " << argv[2] << " is not written completely\n";
+			std::cerr << "ERROR: " << output << " is not written completely\n";
 			return 1;
 		}
 	}
 	catch (const NLMISC::Exception &e)
 	{
-		std::cerr << "ERROR: write failed for " << argv[2] << ": " << e.what() << "\n";
+		std::cerr << "ERROR: write failed for " << output << ": " << e.what() << "\n";
 		return 1;
 	}
 	return 0;

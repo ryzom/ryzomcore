@@ -133,6 +133,18 @@ void clearCache();
 // caller keeps of the scenes of the cache, under the number it read, is stale once the number differs.
 uint cacheGeneration();
 
+// The option of the tools that read a scene at a time: --frame <n> reads it at frame n instead of the frame it was saved
+// at (CScene::setGivenFrame). The help line every tool prints for it
+extern const char *const FrameOptionHelp;
+
+// The value of --frame: a whole number of frames, 0 or more, in decimal digits. False with why for anything else (a sign,
+// a fraction, a letter, nothing, a number past 2147483647): a usage error
+bool parseFrameOption(const std::string &text, uint32 &frame, std::string &why);
+
+// The scene of file read at the frame of --frame: false, the error printed with the file and the reason, when the
+// frame is no time of the file (CScene::setGivenFrame)
+bool giveFrame(PIPELINE::MAX::CScene &scene, uint32 frame, const std::string &file);
+
 } /* namespace PMAXLOAD */
 
 #endif /* PIPELINE_MAX_EXPORT_COMMON_MAX_LOAD_H */

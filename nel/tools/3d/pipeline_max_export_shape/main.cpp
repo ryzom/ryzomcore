@@ -119,6 +119,9 @@ using PMAX_EXPORT_IDS::CLASSID_PACS_BOX;
 using PMAX_EXPORT_IDS::CLASSID_PACS_CYL;
 
 static bool g_verbose = false;
+// --frame: the scene is read at this frame instead of the frame it was saved at
+static bool s_FrameGiven = false;
+static uint32 s_GivenFrame = 0;
 
 // ---------------------------------------------------------------------------------------------
 
@@ -164,7 +167,7 @@ static std::string notBuiltText(const std::string &reason, const std::vector<std
 	else if (reason == "remanence" || reason == "flare" || reason == "water")
 		text = "its " + reason + " is not built";
 	else if (reason == "value-at-time")
-		text = "a value it is made of is not read at the time of the file";
+		text = std::string("a value it is made of is not read at ") + (s_FrameGiven ? "the given frame" : "the time of the file");
 	else if (!reason.empty())
 		text = "its mesh is not built (" + reason + ")";
 	else
@@ -190,6 +193,11 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 	SLoadedMax lmLocal;
 	if (!preloaded && !loadMaxFile(maxPath, lmLocal, true))
 		return 1;
+	if (!preloaded && s_FrameGiven && !PMAXLOAD::giveFrame(*lmLocal.Scene, s_GivenFrame, maxPath))
+	{
+		freeLoadedMax(lmLocal);
+		return 1;
+	}
 	SLoadedMax &lm = preloaded ? *preloaded : lmLocal;
 	// The warnings about its materials name the file
 	MATBUILD::setMessageSource(maxPath);
@@ -742,6 +750,16 @@ static int exportMain(int argc, char **argv)
 			lmSceneDir = argv[++i];
 		else if (arg == "--no-lighting")
 			exportLighting = false;
+		else if (arg == "--frame" && i + 1 < argc)
+		{
+			std::string why;
+			if (!PMAXLOAD::parseFrameOption(argv[++i], s_GivenFrame, why))
+			{
+				fprintf(stderr, "%s\n", why.c_str());
+				return 2;
+			}
+			s_FrameGiven = true;
+		}
 		else if (arg == "--compare")
 		{
 			for (int j = i + 1; j < argc; ++j)
@@ -793,8 +811,9 @@ static int exportMain(int argc, char **argv)
 
 	if (input.empty() || outDir.empty())
 	{
-		fprintf(stderr, "usage: pipeline_max_export_shape [--db <graphics-root>] [--coarse-out <dir>] [--anim-out <dir>] [--lm-scene <dir>] [--no-lighting] [-v] <input.max> <outdir>\n");
+		fprintf(stderr, "usage: pipeline_max_export_shape [--db <graphics-root>] [--coarse-out <dir>] [--anim-out <dir>] [--lm-scene <dir>] [--no-lighting] [--frame <n>] [-v] <input.max> <outdir>\n");
 		fprintf(stderr, "       pipeline_max_export_shape --compare <a.shape> <b.shape>\n");
+		fputs(PMAXLOAD::FrameOptionHelp, stderr);
 		return 2;
 	}
 	if (outDirCoarse.empty())

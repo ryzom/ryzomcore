@@ -1643,15 +1643,15 @@ static NL3D::CInstanceGroup *exportIgForName(CSceneClassContainer *ssc, SNodeTMC
 	if (vectNode.empty()) return nullptr;
 
 	// The export plugin places the instances at tick 0 (GetNodeTM(0) in its buildInstanceGroup), whatever the time it
-	// exports at, at which it takes the clusters, the portals and the lights (the tools: the time of the file). In a file
-	// saved at tick 0 both are the transforms of tmCache
+	// exports at, at which it takes the clusters, the portals and the lights (the tools: the time the scene is read at,
+	// CScene::readTime). In a scene read at tick 0 both are the transforms of tmCache
 	SNodeTMCache instancesAtTick0;
 	instancesAtTick0.SceneRoot = tmCache.SceneRoot;
 	instancesAtTick0.Sink = tmCache.Sink;
 	instancesAtTick0.KeyValue = MAXSCENE::KeyValueAtTick0;
 	sint32 fileTicks = 0;
 	std::string noTime;
-	SNodeTMCache &instanceTM = ssc->scene()->fileTime(fileTicks, noTime) && fileTicks == 0 ? tmCache : instancesAtTick0;
+	SNodeTMCache &instanceTM = ssc->scene()->readTime(fileTicks, noTime) && fileTicks == 0 ? tmCache : instancesAtTick0;
 
 	if (transitionZone >= 0)
 	{
@@ -2333,6 +2333,8 @@ static int exportMain(int argc, char **argv)
 	bool dump = false;
 	std::string ligoOutDir;
 	float cellSize = 160.0f;
+	bool frameGiven = false;
+	uint32 givenFrame = 0;
 	int argi = 1;
 	while (argi < argc && argv[argi][0] == '-' && argv[argi][1] == '-')
 	{
@@ -2341,6 +2343,17 @@ static int exportMain(int argc, char **argv)
 		else if (arg == "--dump-obj" && argi + 1 < argc) { dump = true; g_dumpObjName = argv[argi + 1]; argi += 2; }
 		else if (arg == "--dump-light" && argi + 1 < argc) { dump = true; g_dumpLightName = argv[argi + 1]; argi += 2; }
 		else if (arg == "--db" && argi + 1 < argc) { DBPATH::setDefaultRoot(argv[argi + 1]); argi += 2; }
+		else if (arg == "--frame" && argi + 1 < argc)
+		{
+			std::string why;
+			if (!PMAXLOAD::parseFrameOption(argv[argi + 1], givenFrame, why))
+			{
+				std::cerr << why << "\n";
+				return 1;
+			}
+			frameGiven = true;
+			argi += 2;
+		}
 		else if (arg == "--path-alias" && argi + 1 < argc)
 		{
 			// --path-alias <windows-prefix>=<root>, e.g. --path-alias "P:\old_graphics=/mnt/old"
@@ -2411,7 +2424,7 @@ static int exportMain(int argc, char **argv)
 	bool ligoMode = !ligoOutDir.empty();
 	if (argc - argi < 1 || (argc - argi < 2 && !dump && !ligoMode))
 	{
-		std::cerr << "usage: pipeline_max_export_ig <input.max> <output_dir>\n";
+		std::cerr << "usage: pipeline_max_export_ig [--frame <n>] <input.max> <output_dir>\n";
 		std::cerr << "       pipeline_max_export_ig --dump <input.max>\n";
 		std::cerr << "       pipeline_max_export_ig --ligo <outdir> [--cellsize 160] <input.max>\n";
 		std::cerr << "       pipeline_max_export_ig --compare <a.ig> <b.ig> [--mask-lighting] [--mask-z]\n";
@@ -2420,6 +2433,7 @@ static int exportMain(int argc, char **argv)
 		std::cerr << "        ig per grid slot 0..8, repositioned) — see the ligo maxscript's\n";
 		std::cerr << "        exportInstanceGroupFromZone.\n";
 		std::cerr << "exit codes: 0 ok, 1 error, 3 nothing to export\n";
+		std::cerr << PMAXLOAD::FrameOptionHelp;
 		return 1;
 	}
 	const char *maxFile = argv[argi];
@@ -2470,6 +2484,7 @@ static int exportMain(int argc, char **argv)
 		const bool hasConfig = in.readStream("Config", b);
 		scene.readFileTime(hasConfig ? &b : NULL);
 	}
+	if (frameGiven && !PMAXLOAD::giveFrame(scene, givenFrame, maxFile)) return 1;
 
 	CSceneClassContainer *ssc = scene.container();
 	SNodeTMCache tmCache;
