@@ -182,7 +182,9 @@ enum TTestVertexFormat
 	TestVertexColor = 2,
 	TestVertexUV0 = 4,
 	TestVertexUV1 = 8,
-	TestVertexSecondaryColor = 16
+	TestVertexSecondaryColor = 16,
+	// with TestVertexColor, the colours of a sphere have an alpha from 255 at its top to 40 at its bottom (else 255)
+	TestVertexColorAlpha = 32
 };
 
 /// A rectangle in the plane y = depth, from (x0, z0) to (x1, z1), facing -y, as a grid of cells x cells
