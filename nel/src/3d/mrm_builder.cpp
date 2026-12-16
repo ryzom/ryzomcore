@@ -224,6 +224,9 @@ static const double NL3D_MRM_FLIP_COS = 0.2;
 // direction is out of the hemisphere of a vertex or a face
 static const uint NL3D_MRM_RAY_COUNT = 96;
 static const float NL3D_MRM_RAY_MIN_COS = 0.1f;
+// The normal of a wedge of a coarser level is made again from its faces where it is further from theirs than this (its
+// cosine, 30 degrees); a normal nearer stays, so that the level adds no wedge for it
+static const double NL3D_MRM_NORMAL_KEEP_COS = 0.866;
 
 // ***************************************************************************
 void CMRMBuilder::initQuadrics()
@@ -2060,6 +2063,45 @@ void	CMRMBuilder::makeCoarserBS (vector<CMRMBlendShape> &csBsMeshs)
 }
 
 // ***************************************************************************
+// The normals of a mesh made again from its faces where they turned from them: the normal of the faces around each
+// normal wedge is the sum of the normals of the faces that use it, each the cross product of two of its edges (so
+// weighted by its area), normalised; it replaces the wedge's normal where the two are further apart than
+// NL3D_MRM_NORMAL_KEEP_COS. A wedge no face uses keeps its value.
+static void remakeNormals(const std::vector<CMRMFace> &faces, const std::vector<CVector> &vertices, sint attId,
+    std::vector<CVectorH> &normals)
+{
+	std::vector<double> sum(normals.size() * 3, 0.0);
+	for (uint f = 0; f < faces.size(); ++f)
+	{
+		const CVector &p0 = vertices[faces[f].Corner[0].Vertex];
+		const CVector &p1 = vertices[faces[f].Corner[1].Vertex];
+		const CVector &p2 = vertices[faces[f].Corner[2].Vertex];
+		const double e1[3] = { (double)p1.x - p0.x, (double)p1.y - p0.y, (double)p1.z - p0.z };
+		const double e2[3] = { (double)p2.x - p0.x, (double)p2.y - p0.y, (double)p2.z - p0.z };
+		const double n[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+		for (uint c = 0; c < 3; ++c)
+		{
+			const sint w = faces[f].Corner[c].Attributes[attId];
+			sum[w * 3] += n[0];
+			sum[w * 3 + 1] += n[1];
+			sum[w * 3 + 2] += n[2];
+		}
+	}
+	for (uint w = 0; w < normals.size(); ++w)
+	{
+		const double *s = &sum[w * 3];
+		const double len = sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
+		if (len <= 0.0)
+			continue;
+		const CVectorH &old = normals[w];
+		const double oldLen = sqrt((double)old.x * old.x + (double)old.y * old.y + (double)old.z * old.z);
+		const double c = oldLen > 0.0 ? (s[0] * old.x + s[1] * old.y + s[2] * old.z) / (len * oldLen) : -1.0;
+		if (c < NL3D_MRM_NORMAL_KEEP_COS)
+			normals[w] = CVectorH((float)(s[0] / len), (float)(s[1] / len), (float)(s[2] / len), normals[w].w);
+	}
+}
+
+// ***************************************************************************
 void	CMRMBuilder::makeFromMesh(const CMRMMesh &baseMesh, CMRMMeshGeom &lodMesh, CMRMMesh &coarserMesh, sint nWantedFaces)
 {
 	// Init Tmp values in MRM builder.
@@ -2073,6 +2115,18 @@ void	CMRMBuilder::makeFromMesh(const CMRMMesh &baseMesh, CMRMMeshGeom &lodMesh, 
 	// Build coarser BlendShapes.
 	coarserMesh.BlendShapes.resize(baseMesh.BlendShapes.size());
 	makeCoarserBS(coarserMesh.BlendShapes);
+
+	// The normals of the coarser mesh, and of its blend shapes, made again from their faces where they turned from them:
+	// the vertex a collapse keeps carries the normal of its place in the finer mesh, which the faces of the coarser one
+	// may have left (a dark band where a fold was collapsed)
+	for (sint attId = 0; attId < NumAttributes; ++attId)
+	{
+		if (_AttributeKinds[attId] != AttributeNormal)
+			continue;
+		remakeNormals(coarserMesh.Faces, coarserMesh.Vertices, attId, coarserMesh.Attributes[attId]);
+		for (uint k = 0; k < coarserMesh.BlendShapes.size(); ++k)
+			remakeNormals(coarserMesh.Faces, coarserMesh.BlendShapes[k].Vertices, attId, coarserMesh.BlendShapes[k].Attributes[attId]);
+	}
 
 	// build the lodMesh (baseMesh, with vertex/Attributes collapse infos).
 	lodMesh= baseMesh;
