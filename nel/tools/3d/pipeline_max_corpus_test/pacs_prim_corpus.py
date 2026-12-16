@@ -105,7 +105,7 @@ def main():
         if args.t3:
             base = os.path.splitext(os.path.basename(path))[0]
             out = os.path.join(tempfile.gettempdir(), "pacs_prim_corpus.%d.%s.pacs_prim" % (os.getpid(), base))
-            r = subprocess.run([export_bin, path, out], capture_output=True, text=True)
+            r = subprocess.run([export_bin, "--frame", "0", path, out], capture_output=True, text=True)
             if r.returncode == 3:
                 res["t3"] = ("nothing", None)
             elif r.returncode != 0:

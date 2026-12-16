@@ -254,7 +254,7 @@ def run_t3(args, eco, path):
     bank = corpus_folders.smallbank_path(args.smallbanks, eco)
     refdir = os.path.join(args.ref, "ecosystems", eco, "ligo_es")
     r = subprocess.run([os.path.join(args.bin, "pipeline_max_export_zone" + EXE),
-                        "--ligo", outdir, "--bank", bank, path],
+                        "--frame", "0", "--ligo", outdir, "--bank", bank, path],
                        capture_output=True, text=True)
     for key, reason in BUDGET.items():
         if key in path:

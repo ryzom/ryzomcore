@@ -131,7 +131,7 @@ def main():
             # per-file dir needs no snapshot at all.
             outdir = os.path.join(args.out, eco, os.path.splitext(os.path.basename(path))[0])
             os.makedirs(outdir, exist_ok=True)
-            r = subprocess.run([export_bin, "--db", args.graphics, path, outdir],
+            r = subprocess.run([export_bin, "--frame", "0", "--db", args.graphics, path, outdir],
                                capture_output=True, text=True)
             res["t3rc"] = r.returncode
             res["t3out"] = r.stdout

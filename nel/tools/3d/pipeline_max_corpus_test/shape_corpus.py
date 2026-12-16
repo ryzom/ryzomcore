@@ -306,7 +306,7 @@ def main():
                 if os.path.isdir(d):
                     shutil.rmtree(d)
                 os.makedirs(d)
-            r = subprocess.run([export_bin, "--db", args.graphics, "--coarse-out", coarsedir,
+            r = subprocess.run([export_bin, "--frame", "0", "--db", args.graphics, "--coarse-out", coarsedir,
                                 "--anim-out", animdir, path, outdir], capture_output=True, text=True)
             res["t3rc"] = r.returncode
             res["t3out"] = r.stdout

@@ -284,7 +284,7 @@ def main():
 
         # --lm-scene rides the main direct run (same run that produces the .shape set) — the
         # .lmscene differential's direct side comes for free.
-        r = subprocess.run([shape_bin, "--db", args.graphics, "--coarse-out", dc_dir,
+        r = subprocess.run([shape_bin, "--frame", "0", "--db", args.graphics, "--coarse-out", dc_dir,
                             "--lm-scene", dlm_dir, path, d_dir],
                            capture_output=True, text=True)
         res["direct_rc"] = r.returncode
@@ -293,7 +293,7 @@ def main():
         zone_args = []
         if path in zone_banks:
             zone_args = ["--zone-bank", zone_banks[path]]
-        r = subprocess.run([gltf_bin, "--db", args.graphics] + zone_args + [path, g_dir],
+        r = subprocess.run([gltf_bin, "--frame", "0", "--db", args.graphics] + zone_args + [path, g_dir],
                            capture_output=True, text=True)
         res["gltf_rc"] = r.returncode
         res["gltf_skips"] = skipclasses(r.stdout)
@@ -330,7 +330,7 @@ def main():
         via_igs = igs_in(vi_dir)
         if path in ig_paths or via_igs:
             places = ["--ligo", di_dir, path] if ligo_brick(path) else [path, di_dir]
-            r = subprocess.run([ig_bin, "--db", args.graphics] + places,
+            r = subprocess.run([ig_bin, "--frame", "0", "--db", args.graphics] + places,
                                capture_output=True, text=True)
             # exit 3 = nothing to export (not an error)
             res["ig_rc"] = 0 if r.returncode in (0, 3) else r.returncode
@@ -382,14 +382,14 @@ def main():
         via_pacs = os.path.join(v_dir, stem + ".pacs_prim")
         if path in pacs_paths or os.path.isfile(via_pacs):
             dpath = os.path.join(base, "direct_pacs_" + stem + ".pacs_prim")
-            r = subprocess.run([pacs_bin, path, dpath], capture_output=True, text=True, timeout=300)
+            r = subprocess.run([pacs_bin, "--frame", "0", path, dpath], capture_output=True, text=True, timeout=300)
             res["pacs_rc"] = 0 if r.returncode in (0, 3) else r.returncode
             singles.append(("pacs_prim", dpath if os.path.isfile(dpath) else None,
                             via_pacs if os.path.isfile(via_pacs) else None))
         via_skel = os.path.join(v_dir, stem + ".skel")
         if path in skel_paths or os.path.isfile(via_skel):
             dpath = os.path.join(base, "direct_skel_" + stem + ".skel")
-            r = subprocess.run([skel_bin, path, dpath], capture_output=True, text=True, timeout=300)
+            r = subprocess.run([skel_bin, "--frame", "0", path, dpath], capture_output=True, text=True, timeout=300)
             # exit 2 = no Bip01 (nothing to export), symmetric with the writer's rc-3 skip
             res["skel_rc"] = 0 if r.returncode in (0, 2, 3) else r.returncode
             singles.append(("skel", dpath if os.path.isfile(dpath) else None,
@@ -417,7 +417,7 @@ def main():
         if path in veget_paths or via_vegets:
             dvg_dir = os.path.join(base, "direct_veget")
             os.makedirs(dvg_dir, exist_ok=True)
-            r = subprocess.run([veget_bin, "--db", args.graphics, path, dvg_dir],
+            r = subprocess.run([veget_bin, "--frame", "0", "--db", args.graphics, path, dvg_dir],
                                capture_output=True, text=True, timeout=300)
             res["veget_rc"] = r.returncode
             direct_vegets = vegets_in(dvg_dir)
@@ -436,7 +436,7 @@ def main():
         if path in clod_paths or via_clods:
             dcl_dir = os.path.join(base, "direct_clod")
             os.makedirs(dcl_dir, exist_ok=True)
-            r = subprocess.run([clod_bin, "--db", args.graphics, path, dcl_dir],
+            r = subprocess.run([clod_bin, "--frame", "0", "--db", args.graphics, path, dcl_dir],
                                capture_output=True, text=True, timeout=300)
             res["clod_rc"] = r.returncode
             direct_clods = clods_in(dcl_dir)
@@ -457,14 +457,14 @@ def main():
             dcm_dir = os.path.join(base, "direct_cmb")
             os.makedirs(dcm_dir, exist_ok=True)
             ligo_flag = ["--ligo"] if ligo_brick(path) else []
-            r = subprocess.run([cmb_bin, "--db", args.graphics] + ligo_flag + [path, dcm_dir],
+            r = subprocess.run([cmb_bin, "--frame", "0", "--db", args.graphics] + ligo_flag + [path, dcm_dir],
                                capture_output=True, text=True, timeout=300)
             res["cmb_rc"] = 0 if r.returncode in (0, 3) else r.returncode
             direct_cmbs = cmbs_in(dcm_dir)
 
         via_zones = zones_in(vz_dir)
         if path in zone_banks:
-            r = subprocess.run([zone_bin, "--ligo", dz_dir, "--bank", zone_banks[path], path],
+            r = subprocess.run([zone_bin, "--frame", "0", "--ligo", dz_dir, "--bank", zone_banks[path], path],
                                capture_output=True, text=True, timeout=300)
             if r.returncode != 0:
                 res["zone_rc"] = r.returncode

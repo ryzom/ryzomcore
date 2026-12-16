@@ -240,7 +240,7 @@ def main():
         if args.t3:
             outdir = os.path.join(args.out, "direct%d" % idx)
             os.makedirs(outdir, exist_ok=True)
-            r = subprocess.run([export_bin, path, outdir], capture_output=True, text=True)
+            r = subprocess.run([export_bin, "--frame", "0", path, outdir], capture_output=True, text=True)
             if r.returncode not in (0, 3):
                 res["exportfail"] = r.stderr[-300:] if r.stderr else ""
                 return res
@@ -303,7 +303,7 @@ def main():
             idx, (eco, path) = indexed
             outdir = os.path.join(args.out, "ligo%d" % idx)
             os.makedirs(outdir, exist_ok=True)
-            r = subprocess.run([export_bin, "--ligo", path, outdir], capture_output=True, text=True)
+            r = subprocess.run([export_bin, "--frame", "0", "--ligo", path, outdir], capture_output=True, text=True)
             res = {"path": path, "eco": eco}
             # (a brick whose export fails writes the collision meshes of its other groups: those are compared as any)
             if r.returncode not in (0, 3):

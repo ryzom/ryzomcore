@@ -208,7 +208,7 @@ def main():
         if args.t3:
             outdir = os.path.join(args.out, "f%d" % idx)
             os.makedirs(outdir, exist_ok=True)
-            r = subprocess.run([export_bin, "--db", args.graphics, path, outdir], capture_output=True, text=True)
+            r = subprocess.run([export_bin, "--frame", "0", "--db", args.graphics, path, outdir], capture_output=True, text=True)
             if r.returncode == 3:
                 res["t3"] = "nothing"
                 return res

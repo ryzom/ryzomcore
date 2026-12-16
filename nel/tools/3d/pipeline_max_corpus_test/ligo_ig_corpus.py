@@ -175,7 +175,7 @@ def main():
         if args.t3:
             outdir = os.path.join(args.out, "f%d" % idx)
             os.makedirs(outdir, exist_ok=True)
-            r = subprocess.run([export_bin, "--ligo", outdir, "--db", args.graphics, path], capture_output=True, text=True)
+            r = subprocess.run([export_bin, "--frame", "0", "--ligo", outdir, "--db", args.graphics, path], capture_output=True, text=True)
             if r.returncode != 0:
                 res["t3"] = ("exportfail", r.stderr[-500:] if r.stderr else "")
                 return res

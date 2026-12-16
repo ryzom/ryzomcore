@@ -309,7 +309,7 @@ def _run_tests(corpus_test, export_skel, files, do_t1, do_t2, do_t3, ref_biped, 
             base = os.path.splitext(name)[0]
             # (numbered in the folder of the run: two files of one name in two folders run side by side)
             out_skel = os.path.join(output_dir, base + ("_%d.skel" % idx if numbered else ".skel"))
-            r = subprocess.run([export_skel, full, out_skel], capture_output=True, text=True, timeout=120)
+            r = subprocess.run([export_skel, "--frame", "0", full, out_skel], capture_output=True, text=True, timeout=120)
             pr["t3_rc"] = r.returncode; pr["t3_err"] = r.stderr.strip(); pr["out_skel"] = out_skel
         return pr
 

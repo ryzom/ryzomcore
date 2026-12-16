@@ -271,7 +271,7 @@ def main():
             stem = os.path.splitext(os.path.basename(path))[0]
             outdir = os.path.join(args.out, label, stem)
             os.makedirs(outdir, exist_ok=True)
-            cmd = [export_bin, "--db", args.graphics, path, outdir]
+            cmd = [export_bin, "--frame", "0", "--db", args.graphics, path, outdir]
             if args.verbose:
                 cmd.insert(1, "-v")
             r = subprocess.run(cmd, capture_output=True, text=True)

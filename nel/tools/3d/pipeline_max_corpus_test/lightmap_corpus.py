@@ -317,7 +317,7 @@ def run_file(args, proj, path, refdirs):
     exporter = os.path.join(args.bin, "pipeline_max_export_shape" + EXE)
     lmtool = os.path.join(args.bin, "shape_lightmapper" + EXE)
 
-    r = subprocess.run([exporter, "--lm-scene", scenes, path, shapes, "--coarse-out", shapes],
+    r = subprocess.run([exporter, "--frame", "0", "--lm-scene", scenes, path, shapes, "--coarse-out", shapes],
                        capture_output=True, text=True, timeout=1800)
     scene = os.path.join(scenes, stem.lower() + ".lmscene")
     if not os.path.isfile(scene):
