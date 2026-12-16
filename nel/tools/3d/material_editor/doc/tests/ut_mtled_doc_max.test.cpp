@@ -1303,6 +1303,47 @@ TEST_F(CUTMtledDocMaxCorpus, TheInstancesAreThoseOfTheInstanceGroupExport)
 	session.close(doc);
 }
 
+// A brick of a jungle village alone in the graphics folder of a project: the file its node ma_imm_ext-NB_01 shows as an XRef object
+// (ma_immeuble_exterieur.max) is not there, and the file holds no copy of the object. The node gives no shape, and the load says it
+// as an error of the node, with what the record names, the rule that looked for it, and that the export fails on it
+TEST_F(CUTMtledDocMaxCorpus, AnXRefObjectWhoseSourceIsNotFoundIsAnErrorOfItsNode)
+{
+	const char *brick = "landscape/ligo/jungle/max/zonematerial-foret-village_nb_01.max";
+	CScratchProject project("doc_max_xref_missing");
+	const std::string copy = project.graphics() + "/" + brick;
+	NLMISC::CFile::createDirectoryTree(NLMISC::CFile::getPath(copy));
+	ASSERT_TRUE(NLMISC::CFile::copyFile(copy, m_Graphics + brick));
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	for (const SDocShape &shape : doc->shapes())
+		EXPECT_NE("ma_imm_ext-NB_01", shape.Name.toStdString());
+	uint said = 0;
+	for (const SProblem &message : doc->messages())
+	{
+		if (message.Node != "ma_imm_ext-NB_01")
+			continue;
+		const std::string text = message.Text.toStdString();
+		if (text.find("XRef") == std::string::npos)
+			continue;
+		++said;
+		EXPECT_EQ(SeverityError, message.Severity) << text;
+		EXPECT_EQ(0u, text.find("Node 'ma_imm_ext-NB_01' gives no shape: the object of another file its XRef object shows is not found, and the file "
+		                        "holds no copy of it: "))
+		    << text;
+		EXPECT_NE(std::string::npos,
+		    text.find("the XRef object shows the node 'MA_immeuble_exterieur' of "
+		              "'R:\\graphics\\stuff\\matis\\decors\\constructions\\immeuble_exterieur\\ma_immeuble_exterieur.max', and that file is not found: "
+		              "the drive and the first folder 'graphics' (or 'database') of the stored path are dropped and the rest is looked up without case "
+		              "in the graphics folder"))
+		    << text;
+		EXPECT_EQ(text.size() - std::string("The export fails on it.").size(), text.rfind("The export fails on it.")) << text;
+	}
+	EXPECT_EQ(1u, said);
+	session.close(doc);
+}
+
 // The particle systems at the foot and at the top of a waterfall of the jungle: each node names its .ps file, which the editor finds by
 // its name in the particle folders of the project (the folders PsSourceDirectories of its build workspace lists, which the instance
 // group tool is given too) and reads; the Export line of the node says what an instance group writes of it (an instance of the shape the file name is) and
