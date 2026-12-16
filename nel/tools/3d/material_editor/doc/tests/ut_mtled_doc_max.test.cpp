@@ -2671,7 +2671,8 @@ TEST(CUTMtledDocMax, AValueTheFileDoesNotGiveAtItsTimeLeavesItsNodeOut)
 }
 
 // A copy of the test scene whose stored time says frame 25: the NeL Material nel_onoff, whose Export texture matrix an On/Off
-// controller with a key at frame 10 drives, is read at frame 0 only: it is not read, takes no edit, and says why
+// controller with a key at frame 10 drives, is read at frame 0 only: it is not read, takes no edit, and says why; and so is
+// the skeleton
 TEST(CUTMtledDocMax, AMaterialTheFileDoesNotGiveAtItsTimeIsNotRead)
 {
 	CScratchProject project("doc_max_file_time_material");
@@ -2697,6 +2698,18 @@ TEST(CUTMtledDocMax, AMaterialTheFileDoesNotGiveAtItsTimeIsNotRead)
 	// its node gives no shape
 	for (const SDocShape &shape : doc->shapes())
 		EXPECT_NE("nel_onoff_node", shape.Name.toStdString());
+	// the skeleton (Bip01, whose spine and head have TCB Rotation keys that hold no value at frame 25) is not read, which
+	// is said as such, and not as a file without Bip01
+	uint skeleton = 0, noRoot = 0;
+	for (const SProblem &message : doc->messages())
+	{
+		if (message.Severity == SeverityError && message.Text.startsWith("The skeleton is not read at the time the file was saved at, and the view shows none: "))
+			++skeleton;
+		if (message.Text.contains("has no node named Bip01"))
+			++noRoot;
+	}
+	EXPECT_EQ(1u, skeleton);
+	EXPECT_EQ(0u, noRoot);
 }
 
 #endif

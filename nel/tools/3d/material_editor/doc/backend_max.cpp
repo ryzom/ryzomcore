@@ -1995,6 +1995,9 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out, const std::ve
 				s.Export |= ExportSkeleton;
 				if (boneOf[i] >= 0)
 					what << "a part of a skeleton";
+				else if (!m_SkeletonRoot && !m_SkeletonTimeError.isEmpty())
+					what << QString("a part of a skeleton, which the skeleton export fails on: a value of it is not read at the time the file "
+					                "was saved at (see the load messages)");
 				else if (!m_SkeletonRoot)
 					what << (m_SkeletonSeveral.isEmpty()
 					        ? QString("a part of a skeleton by its name, but the file has no node named Bip01: the skeleton export writes nothing of it")
@@ -2324,6 +2327,7 @@ void CMaxBackend::readSkeleton()
 	m_SkeletonBones.clear();
 	m_SkeletonRoot = false;
 	m_SkeletonSeveral.clear();
+	m_SkeletonTimeError.clear();
 	if (!m_Scene.Scene || !m_Scene.Cd)
 		return;
 	std::map<const INode *, TSceneNodeId> idOf;
@@ -2338,8 +2342,8 @@ void CMaxBackend::readSkeleton()
 	}
 	catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
 	{
-		// (the skeleton export fails on the same: no skeleton is shown)
-		m_TransformGaps.valueAtTime(e);
+		// (the skeleton export fails on the same: no skeleton is shown, skeletonMessages says why)
+		m_SkeletonTimeError = QString::fromUtf8(e.what());
 		m_SkeletonRoot = false;
 		bones.clear();
 	}
@@ -2416,7 +2420,11 @@ std::vector<SProblem> CMaxBackend::skeletonMessages(const std::vector<SSceneNode
 	uint parts = 0;
 	for (const SSceneNode &node : nodes)
 		parts += (node.Export & ExportSkeleton) ? 1 : 0;
-	if (parts && m_SkeletonSeveral.isEmpty())
+	if (!m_SkeletonTimeError.isEmpty())
+		messages.push_back(SProblem(SeverityError, ProblemLoad,
+		    QString("The skeleton is not read at the time the file was saved at, and the view shows none: %1. The skeleton export fails on this file.")
+		        .arg(m_SkeletonTimeError)));
+	else if (parts && m_SkeletonSeveral.isEmpty())
 		messages.push_back(SProblem(SeverityWarning, ProblemLoad,
 		    QString("%1 nodes are named as parts of a skeleton, but the file has no node named Bip01: the skeleton export writes nothing of this file.").arg(parts),
 		    QString("In 3ds Max, name the root of the skeleton Bip01.")));

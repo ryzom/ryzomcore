@@ -458,6 +458,9 @@ private:
 	/// Several nodes are named Bip01, so the skeleton export writes nothing of the file: how many, which, and the remedy
 	/// (empty otherwise).
 	QString m_SkeletonSeveral;
+	/// The walk of the skeleton met a value the file does not give at the time it was saved at, on which the skeleton
+	/// export fails: the error (PIPELINE::MAX::BUILTIN::EValueAtTime), empty otherwise. No skeleton is shown then.
+	QString m_SkeletonTimeError;
 	/// The places of the nodes of the trees outside that skeleton whose transforms getNodeTM does not evaluate (the parts of
 	/// a biped that is not under Bip01: the reference rigs of the bone scale), by the same walk from the top node of each
 	/// such tree (readSkeleton).
