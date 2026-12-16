@@ -2629,7 +2629,7 @@ TEST(CUTMtledDocMax, ARevertLoadsInTheBackground)
 
 // A copy of the file of the probe P_keyed_default (saved with the time slider at frame 50) whose stored time says frame 25, where
 // its controllers with keys hold the values of frame 50 and none of frame 25: the document opens, the boxes without keys have their
-// shapes, and each box with keys gives none, with an error that names it, its controller and the frame
+// shapes, and each box with keys gives none and is not placed, which one error says, naming it, its controller and the frame
 namespace {
 
 /// A copy of a scene file of the repository, under the project's graphics folder as rel, whose stored time says the given
@@ -2679,16 +2679,17 @@ TEST(CUTMtledDocMax, AValueTheFileDoesNotGiveAtItsTimeLeavesItsNodeOut)
 	for (const char *keyed : { "K2_twokeys", "K3_key100", "K4_editoff" })
 	{
 		EXPECT_EQ(0u, withShape.count(keyed)) << keyed;
-		bool said = false;
+		// one error, which names the node once and says both what the shape and what the place of the node miss (its transform
+		// is the value)
+		uint said = 0;
 		for (const SProblem &message : doc->messages())
 			if (message.Severity == SeverityError && message.Node == QString::fromUtf8(keyed) && message.Text.contains("has no value at frame 25 that the tools read"))
 			{
-				said = true;
-				// the words of the shape name the node once
-				if (message.Text.startsWith("Node '"))
-					EXPECT_FALSE(message.Text.contains(QString("node '%1'").arg(keyed))) << message.Text.toStdString();
+				++said;
+				EXPECT_TRUE(message.Text.startsWith(QString("Node '%1' gives no shape, and the view does not place it: ").arg(keyed))) << message.Text.toStdString();
+				EXPECT_FALSE(message.Text.contains(QString("node '%1'").arg(keyed))) << message.Text.toStdString();
 			}
-		EXPECT_TRUE(said) << keyed;
+		EXPECT_EQ(1u, said) << keyed;
 	}
 	bool note = false;
 	for (const SProblem &message : doc->messages())

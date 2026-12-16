@@ -616,7 +616,16 @@ void CMaxBackend::CTransformGapMessages::valueAtTime(const PIPELINE::MAX::BUILTI
 		return;
 	Problems.push_back(SProblem(SeverityError, ProblemLoad, QString::fromUtf8(e.what()) + QString(". The view leaves out what it is part of, and the export fails on it.")));
 	if (!e.Node.empty())
+	{
 		Problems.back().Node = QString::fromUtf8(e.Node.c_str());
+		PIPELINE::MAX::BUILTIN::EValueAtTime own = e;
+		own.Node.clear();
+		STimeError timeError;
+		timeError.Problem = Problems.size() - 1;
+		timeError.Node = e.Node;
+		timeError.Error = own.text();
+		TimeErrors.push_back(timeError);
+	}
 }
 
 void CMaxBackend::CTransformGapMessages::transformGap(const MAXSCENE::STransformGap &gap)
@@ -983,6 +992,22 @@ QString skipWords(const std::string &reason)
 	if (reason == "value-at-time")
 		return "a value it is made of is not read at the time the file was saved at";
 	return fromUtf8(reason);
+}
+
+/// The error of a node that gives no shape for a value the file does not give at its time (error: the error of the value, which
+/// names another node only)
+QString noShapeAtTimeText(const QString &name, const QString &error)
+{
+	return QString("Node '%1' gives no shape: %2 (%3). The export fails on it.").arg(name, skipWords("value-at-time"), error);
+}
+
+/// The same, where the value is also the one the editor's reads place the node by (the gap of the place said with it,
+/// CTransformGapMessages::valueAtTime): one error for both
+QString noShapeNorPlaceAtTimeText(const QString &name, const QString &error)
+{
+	return QString("Node '%1' gives no shape, and the view does not place it: a value it is made of and placed by is not read at the time the "
+	               "file was saved at (%2). The export fails on it.")
+	    .arg(name, error);
 }
 
 /// The object a node shows, through the modifier wrappers, without resolving an XRef
@@ -3188,7 +3213,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 			for (const std::string &w : shapes.Skipped[i].EvalWarnings)
 				if (w.compare(0, 5, "time:") == 0)
 					error = fromUtf8(w.substr(5));
-			result.Messages.push_back(SProblem(SeverityError, ProblemLoad, QString("Node '%1' gives no shape: %2 (%3). The export fails on it.").arg(name, skipWords(shapes.Skipped[i].Reason), error)));
+			result.Messages.push_back(SProblem(SeverityError, ProblemLoad, noShapeAtTimeText(name, error)));
 		}
 		else if (!skippedUnexported[i])
 		{
@@ -3312,8 +3337,23 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	readSceneNodes(result, shapes);
 	m_SceneReadSeconds = (double)(heldEnd - sceneReadStart + NLMISC::CTime::getLocalTime() - nodesStart) / 1000.0;
 	readSceneData();
-	// what the reads of the editor did not read of the transforms of the nodes they place
-	result.Messages.insert(result.Messages.end(), m_TransformGaps.Problems.begin(), m_TransformGaps.Problems.end());
+	// what the reads of the editor did not read of the transforms of the nodes they place; a node not placed for the value its
+	// shape is not built for either has one error, which says both
+	std::vector<bool> saidWithShape(m_TransformGaps.Problems.size(), false);
+	for (const CTransformGapMessages::STimeError &timeError : m_TransformGaps.TimeErrors)
+	{
+		const QString name = fromUtf8(timeError.Node), error = fromUtf8(timeError.Error);
+		const QString shapeText = noShapeAtTimeText(name, error);
+		for (SProblem &message : result.Messages)
+			if (message.Node == name && message.Text == shapeText)
+			{
+				message.Text = noShapeNorPlaceAtTimeText(name, error);
+				saidWithShape[timeError.Problem] = true;
+			}
+	}
+	for (size_t i = 0; i < m_TransformGaps.Problems.size(); ++i)
+		if (!saidWithShape[i])
+			result.Messages.push_back(m_TransformGaps.Problems[i]);
 	result.Ok = true;
 	return true;
 }

@@ -416,6 +416,15 @@ private:
 		/// (PIPELINE::MAX::BUILTIN::EValueAtTime): an error, said once, with the node where the error names it
 		void valueAtTime(const PIPELINE::MAX::BUILTIN::EValueAtTime &e);
 		std::vector<SProblem> Problems;
+		/// Of each error of valueAtTime that names a node: its place in Problems, the node, and the error without the node (the
+		/// load says it once with the error of the shape of the node where that is the same, readSceneData's caller)
+		struct STimeError
+		{
+			size_t Problem;
+			std::string Node;
+			std::string Error;
+		};
+		std::vector<STimeError> TimeErrors;
 
 	private:
 		std::set<std::string> m_Said;
