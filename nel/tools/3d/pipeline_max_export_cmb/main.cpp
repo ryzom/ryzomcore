@@ -490,10 +490,12 @@ bool extractObjectMesh(INode &node, CSceneClass *rawObj, std::vector<NLMISC::CVe
 	{
 		// Parametric primitive path: locate the ref-0 old-style ParamBlock (superclass 0x8),
 		// drive PRIMMESH::buildParametricMesh for ground-truth-exact topology (see design doc
-		// §10g's primitive dataset round). MatID 0, the edges the primitive shows visible (the
-		// cylinder hides the spokes of its caps and the diagonals of its side quads). Base collision
-		// nodes are frequently plain Boxes with an Edit Mesh modifier stack on top (§10g), so
-		// the modifier evaluation pass below still gets to run.
+		// §10g's primitive dataset round). The material id of each face its generator gives it, as
+		// the plugin takes the id of each face of the mesh the program converts the object to
+		// (createCollisionMeshBuild: a cylinder's caps and side, a box's six sides); the edges the
+		// primitive shows visible (the cylinder hides the spokes of its caps and the diagonals of its
+		// side quads). Base collision nodes are frequently plain Boxes with an Edit Mesh modifier
+		// stack on top (§10g), so the modifier evaluation pass below still gets to run.
 		CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(obj);
 		CSceneClass *pblock = nullptr;
 		for (uint r = 0; rm && r < rm->nbReferences(); ++r)
@@ -523,7 +525,7 @@ bool extractObjectMesh(INode &node, CSceneClass *rawObj, std::vector<NLMISC::CVe
 			faces[i].V[0] = ptris[i].V[0];
 			faces[i].V[1] = ptris[i].V[1];
 			faces[i].V[2] = ptris[i].V[2];
-			faces[i].MatId = 0;
+			faces[i].MatId = ptris[i].MatId;
 			faces[i].Vis0 = (ptris[i].HiddenEdges & 2) == 0; // EDGE_B
 			faces[i].Vis1 = (ptris[i].HiddenEdges & 4) == 0; // EDGE_C
 			faces[i].Vis2 = (ptris[i].HiddenEdges & 1) == 0; // EDGE_A

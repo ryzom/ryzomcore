@@ -52,8 +52,8 @@ namespace PRIMMESH {
 /// Face::flags matID field (MAXScript `getFaceMatID` returns `MatId + 1`); `SmGroup` is the raw
 /// smoothing-group bitmask.
 ///
-/// Old callers that read only `V[]` (cmb's collision face builder, which fills its own MatId=0 and
-/// takes the edge visibility from HiddenEdges) keep working — the new fields are additive.
+/// The collision export takes the material id and the edge visibility (HiddenEdges) of each face, the
+/// shape export the material id and the smoothing groups.
 struct SPrimTri
 {
 	uint32 V[3];

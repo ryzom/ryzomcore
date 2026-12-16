@@ -3,7 +3,8 @@
  * \brief The meshes of the splines the collision nodes of ligo bricks are made of, against what the modelling program
  * recorded of them (the vertex and face counts an Edit Mesh keeps of the mesh it was made on), and the collision meshes
  * the collision export makes of ligo bricks, against the reference collision meshes (their values as constants). Files
- * of the graphics folder (NEL_GRAPHICS_DIR, skipped without it).
+ * of the graphics folder (NEL_GRAPHICS_DIR, skipped without it); and the material ids of the faces of the primitives of
+ * the test scene.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -607,5 +608,67 @@ TEST(CUTMaxCollisionMesh, ACylinderHidesTheSpokesOfItsCaps)
 		EXPECT_EQ(r.Surface, surface) << "face " << i;
 		EXPECT_EQ(r.Material, material) << "face " << i;
 	}
+}
+
+namespace {
+
+/// The surface and the material of each face of a collision mesh file, false when it does not read
+bool cmbFaces(const std::string &path, std::vector<std::pair<sint32, sint32> > &faces)
+{
+	NLMISC::CIFile f;
+	if (!f.open(path))
+		return false;
+	std::vector<NLMISC::CVector> vertices;
+	f.serialCont(vertices);
+	uint32 faceCount = 0;
+	f.serial(faceCount);
+	faces.clear();
+	for (uint32 i = 0; i < faceCount; ++i)
+	{
+		uint32 v[3];
+		bool visibility[3];
+		sint32 surface, material;
+		f.serial(v[0], v[1], v[2]);
+		f.serial(visibility[0], visibility[1], visibility[2]);
+		f.serial(surface, material);
+		faces.push_back(std::make_pair(surface, material));
+	}
+	return true;
+}
+
+} // namespace
+
+// The faces of a parametric primitive take the material ids its generator gives them, as the export plugin takes the ids of
+// the mesh the program converts the object to: in the group TestScene of the test scene, the box col_int (its last 12 faces,
+// after the Editable Mesh col_rs made from a box and the exterior box col_ext) has the ids of the sides of a box, those the
+// mesh of col_rs keeps of the box it was made from, and its surfaces follow those of the nodes before it; so has the box
+// col_nogroup, alone in unknown_ig
+TEST(CUTMaxCollisionMesh, TheFacesOfAPrimitiveHaveTheMaterialIdsOfItsSides)
+{
+	NLUTPIPELINE::CScratchDir scratch("max_collision_mesh_primitive_ids");
+	std::string output;
+	ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_CMB_EXPORTER, std::string("\"") + PIPELINE_MAX_TEST_SCENE + "\" \"" + scratch.dir() + "\"", output)) << output;
+	std::vector<std::pair<sint32, sint32> > group, alone;
+	ASSERT_TRUE(cmbFaces(scratch.dir() + "TestScene.cmb", group)) << output;
+	ASSERT_TRUE(cmbFaces(scratch.dir() + "unknown_ig.cmb", alone)) << output;
+	ASSERT_EQ(36u, group.size());
+	ASSERT_EQ(12u, alone.size());
+	std::vector<bool> sides(6, false);
+	for (uint32 k = 0; k < 12; ++k)
+	{
+		const sint32 side = group[k].second;
+		ASSERT_GE(side, 0) << "face " << k;
+		ASSERT_LT(side, 6) << "face " << k;
+		sides[side] = true;
+		// col_rs, the first node: its surfaces are its ids; col_ext, exterior: no surface; col_int after both (6 + 1)
+		EXPECT_EQ(side, group[k].first) << "face " << k;
+		EXPECT_EQ(-1, group[12 + k].first) << "face " << 12 + k;
+		EXPECT_EQ(side, group[24 + k].second) << "face " << 24 + k;
+		EXPECT_EQ(7 + side, group[24 + k].first) << "face " << 24 + k;
+		EXPECT_EQ(side, alone[k].second) << "face " << k << " of unknown_ig";
+		EXPECT_EQ(side, alone[k].first) << "face " << k << " of unknown_ig";
+	}
+	for (uint32 s = 0; s < 6; ++s)
+		EXPECT_TRUE(sides[s]) << "side " << s;
 }
 #endif
