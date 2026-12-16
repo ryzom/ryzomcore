@@ -2056,7 +2056,9 @@ UDriver::TDriver userDriverType(TTestDriver driver)
 CMesh *buildWindTreeMesh()
 {
 	CMesh::CMeshBuild build;
-	build.VertexFlags = CVertexBuffer::PositionFlag | CVertexBuffer::NormalFlag | CVertexBuffer::PrimaryColorFlag;
+	// the format of the meshes the wind tree program draws (CMeshGeom::render asserts it where the model is drawn alone, as a
+	// blended one is)
+	build.VertexFlags = CVertexBuffer::PositionFlag | CVertexBuffer::NormalFlag | CVertexBuffer::TexCoord0Flag | CVertexBuffer::PrimaryColorFlag;
 	for (uint stage = 0; stage < CVertexBuffer::MaxStage; ++stage)
 		build.UVRouting[stage] = (uint8)stage;
 	const uint leaves = 8;
@@ -2081,6 +2083,7 @@ CMesh *buildWindTreeMesh()
 				const uint32 v = quad[t][k];
 				face.Corner[k].Vertex = (sint32)(base + v);
 				face.Corner[k].Normal = CVector(0.f, -1.f, 0.3f).normed();
+				face.Corner[k].Uvws[0] = CUVW((float)(v & 1), (float)(v >> 1), 0.f);
 				// the outer vertices move with the second and the third level
 				face.Corner[k].Color = v < 2 ? CRGBA(0, 0, 0, 255) : CRGBA(255, 255, 255, 255);
 			}
@@ -2197,6 +2200,50 @@ void testWindTree(CDriverIT<D> &)
 		EXPECT_TRUE(stats.CombinedPrograms);
 		EXPECT_EQ(stats.FailedDraws, 0u);
 		EXPECT_EQ(stats.UnlinkedDraws, 0u);
+	}
+
+	// the tree blended with an opacity of 128 (as the client makes a model transparent): the program gives its lit
+	// vertices the opacity of the material, so the background is seen through the leaves at the same time of the wind
+	{
+		// (after the last frame: the time of a scene does not go back)
+		const TGlobalAnimationTime time = 3.0;
+		CBitmap opaque, translucent;
+		drv->clearBuffers(s_Background);
+		scene->animate(time);
+		scene->render();
+		drv->getBuffer(opaque);
+		drv->swapBuffers();
+		UInstanceMaterial material = tree.getMaterial(0);
+		material.setBlend(true);
+		material.setBlendFunc(UInstanceMaterial::srcalpha, UInstanceMaterial::invsrcalpha);
+		material.setOpacity(128);
+		tree.setOpacity(false);
+		tree.setTransparency(true);
+		drv->clearBuffers(s_Background);
+		scene->animate(time);
+		scene->render();
+		drv->getBuffer(translucent);
+		drv->swapBuffers();
+		savePicture(translucent, toString("%s_wind_tree_translucent.tga", testDriverName(D)));
+		// the pixels of the leaves away from the background: blended, each nearer to the background than opaque (by a
+		// part of the way only where several leaves cover it, which are blended over one another)
+		uint leaves = 0, blended = 0;
+		for (uint y = 0; y < s_Size; ++y)
+		{
+			for (uint x = 0; x < s_Size; ++x)
+			{
+				const CRGBA o = pixelAt(opaque, x, y), t = pixelAt(translucent, x, y);
+				const int away = std::max(std::abs((int)o.R - (int)s_Background.R), std::max(std::abs((int)o.G - (int)s_Background.G), std::abs((int)o.B - (int)s_Background.B)));
+				if (away < 40)
+					continue;
+				++leaves;
+				const int change = std::max(std::abs((int)o.R - (int)t.R), std::max(std::abs((int)o.G - (int)t.G), std::abs((int)o.B - (int)t.B)));
+				blended += change >= 8 ? 1 : 0;
+			}
+		}
+		std::cout << "  blended with an opacity of 128: " << blended << " of " << leaves << " pixels of the leaves show the background" << std::endl;
+		EXPECT_GT(leaves, 200u);
+		EXPECT_GE(blended * 10, leaves * 9) << "the wind tree blended with an opacity of 128 is drawn opaque";
 	}
 
 	// the same scene with the bloom of the client: its blur vertex program with the driver's pixel programs
