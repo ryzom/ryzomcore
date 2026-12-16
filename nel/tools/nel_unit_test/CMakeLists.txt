@@ -80,6 +80,7 @@ if (WITH_3D)
             ut_3d_driver.it.cpp
             ut_3d_driver_support.cpp
             ut_3d_driver_support.h
+            ut_3d_mrm_levels.h
     )
     target_link_libraries(nel_3d_driver_it
             PRIVATE
