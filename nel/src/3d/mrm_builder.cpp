@@ -383,6 +383,69 @@ double CMRMBuilder::edgeError(const CMRMEdge &edge, float interValue, double *ar
 }
 
 // ***************************************************************************
+// Moller: do the triangles a and b (three points of three doubles each) cross, not in one plane? A vertex of one on the
+// plane of the other within a part in 1e12 counts as on it.
+static bool trianglesCross(const double a[3][3], const double b[3][3])
+{
+	double n[2][3], d[2], dist[2][3];
+	const double(*t[2])[3] = { a, b };
+	for (uint k = 0; k < 2; ++k)
+	{
+		const double *p0 = t[k][0], *p1 = t[k][1], *p2 = t[k][2];
+		const double u[3] = { p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2] }, w[3] = { p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2] };
+		n[k][0] = u[1] * w[2] - u[2] * w[1], n[k][1] = u[2] * w[0] - u[0] * w[2], n[k][2] = u[0] * w[1] - u[1] * w[0];
+		d[k] = -(n[k][0] * p0[0] + n[k][1] * p0[1] + n[k][2] * p0[2]);
+	}
+	for (uint k = 0; k < 2; ++k)
+	{
+		// the distances of the vertices of one to the plane of the other
+		const double(*o)[3] = t[1 - k];
+		const double *m = n[k];
+		const double scale = sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]) * 1e-12
+		    * (1.0 + fabs(o[0][0]) + fabs(o[0][1]) + fabs(o[0][2]));
+		uint pos = 0, neg = 0;
+		for (uint i = 0; i < 3; ++i)
+		{
+			double e = m[0] * o[i][0] + m[1] * o[i][1] + m[2] * o[i][2] + d[k];
+			if (fabs(e) <= scale)
+				e = 0.0;
+			dist[1 - k][i] = e;
+			pos += e > 0.0, neg += e < 0.0;
+		}
+		if (pos == 3 || neg == 3 || (pos == 0 && neg == 0))
+			return false;
+	}
+	// the interval each cuts on the line of the two planes
+	const double dir[3] = { n[0][1] * n[1][2] - n[0][2] * n[1][1], n[0][2] * n[1][0] - n[0][0] * n[1][2], n[0][0] * n[1][1] - n[0][1] * n[1][0] };
+	double lo[2], hi[2];
+	for (uint k = 0; k < 2; ++k)
+	{
+		double p[3];
+		for (uint i = 0; i < 3; ++i)
+			p[i] = dir[0] * t[k][i][0] + dir[1] * t[k][i][1] + dir[2] * t[k][i][2];
+		const double *e = dist[k];
+		lo[k] = 1e300, hi[k] = -1e300;
+		for (uint i = 0; i < 3; ++i)
+		{
+			if (e[i] == 0.0)
+				lo[k] = std::min(lo[k], p[i]), hi[k] = std::max(hi[k], p[i]);
+			for (uint j = i + 1; j < 3; ++j)
+			{
+				if ((e[i] > 0.0 && e[j] < 0.0) || (e[i] < 0.0 && e[j] > 0.0))
+				{
+					const double x = p[i] + (p[j] - p[i]) * e[i] / (e[i] - e[j]);
+					lo[k] = std::min(lo[k], x), hi[k] = std::max(hi[k], x);
+				}
+			}
+		}
+		if (lo[k] > hi[k])
+			return false;
+	}
+	const double tol = 1e-9 * (fabs(lo[0]) + fabs(hi[0]) + fabs(lo[1]) + fabs(hi[1]));
+	return hi[0] > lo[1] + tol && hi[1] > lo[0] + tol;
+}
+
+// ***************************************************************************
 uint CMRMBuilder::edgeGuards(const CMRMEdge &edge, float interValue)
 {
 	const sint va = edge.v0, vb = edge.v1;
@@ -498,6 +561,72 @@ uint CMRMBuilder::edgeGuards(const CMRMEdge &edge, float interValue)
 	}
 	if (edgeFaces.size() >= 2 && !(guards & GuardLink) && !vertexClosed(va) && !vertexClosed(vb))
 		guards |= GuardLink;
+
+	// Crossing: a face the collapse keeps around the two vertices, once done or half way through the geomorph (the
+	// vertex that goes moves along the edge), must not cross a face it did not cross before and shares no vertex with
+	if (!guards)
+	{
+		std::vector<sint> changed;
+		for (uint side = 0; side < 2; ++side)
+		{
+			const CMRMVertex &vertex = side ? b : a;
+			for (i = 0; i < (sint)vertex.SharedFaces.size(); i++)
+			{
+				CMRMFaceBuild &face = TmpFaces[vertex.SharedFaces[i]];
+				if (!(face.hasVertex(va) && face.hasVertex(vb)) && !findElement(changed, vertex.SharedFaces[i]))
+					changed.push_back(vertex.SharedFaces[i]);
+			}
+		}
+		for (uint k = 0; k < changed.size() && !(guards & GuardCross); ++k)
+		{
+			CMRMFaceBuild &face = TmpFaces[changed[k]];
+			double before[3][3], after[3][3], half[3][3];
+			double lo[3] = { 1e300, 1e300, 1e300 }, hi[3] = { -1e300, -1e300, -1e300 };
+			for (uint c = 0; c < 3; ++c)
+			{
+				const sint v = face.Corner[c].Vertex;
+				const CVector &q = TmpVertices[v].Current;
+				const bool moved = v == va || v == vb;
+				before[c][0] = q.x, before[c][1] = q.y, before[c][2] = q.z;
+				after[c][0] = moved ? p.x : q.x, after[c][1] = moved ? p.y : q.y, after[c][2] = moved ? p.z : q.z;
+				for (uint x = 0; x < 3; ++x)
+				{
+					half[c][x] = 0.5 * (before[c][x] + after[c][x]);
+					lo[x] = std::min(lo[x], std::min(before[c][x], after[c][x]));
+					hi[x] = std::max(hi[x], std::max(before[c][x], after[c][x]));
+				}
+			}
+			for (uint g = 0; g < TmpFaces.size(); ++g)
+			{
+				CMRMFaceBuild &other = TmpFaces[g];
+				if (other.Deleted || findElement(changed, (sint)g) || findElement(edgeFaces, (sint)g))
+					continue;
+				if (other.hasVertex(va) || other.hasVertex(vb) || other.hasVertex(face.Corner[0].Vertex) || other.hasVertex(face.Corner[1].Vertex)
+				    || other.hasVertex(face.Corner[2].Vertex))
+					continue;
+				double o[3][3];
+				bool overlap = true;
+				for (uint x = 0; x < 3 && overlap; ++x)
+				{
+					double ol = 1e300, oh = -1e300;
+					for (uint c = 0; c < 3; ++c)
+					{
+						const CVector &q = TmpVertices[other.Corner[c].Vertex].Current;
+						o[c][x] = x == 0 ? q.x : (x == 1 ? q.y : q.z);
+						ol = std::min(ol, o[c][x]), oh = std::max(oh, o[c][x]);
+					}
+					overlap = oh >= lo[x] && ol <= hi[x];
+				}
+				if (!overlap)
+					continue;
+				if ((trianglesCross(after, o) || trianglesCross(half, o)) && !trianglesCross(before, o))
+				{
+					guards |= GuardCross;
+					break;
+				}
+			}
+		}
+	}
 
 	return guards;
 }
@@ -1239,6 +1368,8 @@ void	CMRMBuilder::collapseEdges(sint nWantedFaces)
 						++stats->UvFolds;
 					if (guards & GuardLink)
 						++stats->Links;
+					if (guards & GuardCross)
+						++stats->Crossings;
 				}
 				pushEdgeUp(edge);
 				nlassert(EdgeCollapses.begin()->first.first != 0 || EdgeCollapses.begin()->first.second != key.second

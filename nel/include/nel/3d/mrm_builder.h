@@ -78,7 +78,7 @@ public:
 		/// although a guard had pushed them up (no other collapse was left)
 		uint32 Collapses, Sewing, Forced;
 		/// The collapses each guard pushed up (a collapse may count under several, and again after a change around it)
-		uint32 Flips, UvFolds, Links;
+		uint32 Flips, UvFolds, Links, Crossings;
 		/// The collapses of two vertices whose skin weights differ by 1 or more (the sum of the differences per matrix)
 		uint32 SkinCrossings;
 		/// The largest quadric error of a collapse of the level, and the area of the faces of its quadric; the same for the
@@ -93,6 +93,7 @@ public:
 		    , Flips(0)
 		    , UvFolds(0)
 		    , Links(0)
+		    , Crossings(0)
 		    , SkinCrossings(0)
 		    , MaxError(0.0)
 		    , MaxErrorArea(0.0)
@@ -156,12 +157,13 @@ private:
 	/// area of the faces of the quadric in area if not NULL
 	double edgeError(const CMRMEdge &edge, float interValue, double *area = NULL) const;
 	/// What a collapse of the edge to that place would break: GuardFlip, a face it keeps turned over; GuardUvFold, a face
-	/// it keeps turned over in a UV set; GuardLink, the link condition
+	/// it keeps turned over in a UV set; GuardLink, the link condition; GuardCross, a face it keeps crossing another
 	enum
 	{
 		GuardFlip = 1,
 		GuardUvFold = 2,
-		GuardLink = 4
+		GuardLink = 4,
+		GuardCross = 8
 	};
 	uint edgeGuards(const CMRMEdge &edge, float interValue);
 	/// Put the entries of the edge behind the collapses of the level (tier 1)
