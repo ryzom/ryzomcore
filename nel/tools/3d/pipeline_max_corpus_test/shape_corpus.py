@@ -32,6 +32,8 @@ build_gamedata processes/shape/1_export.py drives), and runs test tiers:
       leaves in the reference is compared, for as long as the assets have the fault: of a shape the first file's in the
       order of the corpus, as the export script of the process skips a shape whose file is newer than its .max file; of a
       material animation the last file's, which the script writes over the others.
+      The compares of the shapes and of the material animations run in the pool of -j as the exports do; what they give
+      is counted and printed in the order of the projects and the names, so the output is that of a serial run.
 
 A file whose export is expected to fail is named by a shape entry of --expected-tool-failures (the list
 and its format are those of tool_failures.py): its failure is reported as expected and fails nothing; a
@@ -445,22 +447,64 @@ def main():
         if shape_class(data) == "CMeshMultiLod":
             multilod["equal" if r.returncode == 0 else "differ"] += 1
 
+    def compare_anim(item):
+        """The compare of a material animation with its reference: None where it has none, True where their bytes are
+        equal, else the (verdict, message) of the parsed compare."""
+        path, ref = item
+        if not ref:
+            return None
+        if open(path, "rb").read() == open(ref, "rb").read():
+            return True
+        return anim_corpus.compare_direct_nonbiped(path, ref)
+
+    def compare_shape(item):
+        """The compare of a shape with its reference: None where it has none, else (the start of its bytes, which give its
+        class, and None where the bytes are equal, else the run of the compare mode of the shape: under the mapext mask,
+        under the lightmap mask or plain)."""
+        proj, name, path, ref = item
+        if not ref:
+            return None
+        a = open(path, "rb").read()
+        if a == open(ref, "rb").read():
+            return a[:64], None
+        if (proj, name) in mapext_nodes:
+            mode = "--compare-mapext-mask"
+        elif (proj, name) in lightmap_nodes:
+            mode = "--compare-lightmap-mask"
+        else:
+            mode = "--compare"
+        return a[:64], subprocess.run([export_bin, mode, path, ref], capture_output=True, text=True)
+
     if args.t3:
         projs = sorted(set(p for p, _ in corpus))
+        # The compares of the material animations and of the shapes run in the pool of -j, as the exports do; what each
+        # gave is counted and printed below in the order of the projects and the names.
+        proj_refs = dict((proj, (project_anim_refs(args.ref, proj),) + project_refs(args.ref, proj)) for proj in projs)
+        anim_items = []
+        shape_items = []
+        for proj in projs:
+            arefs, refs, coarse_refs = proj_refs[proj]
+            anim_items += [((proj, f), (p, arefs.get(f))) for f, p in sorted(proj_anims.get(proj, {}).items())]
+            shape_items += [((proj, name, coarse),
+                             (proj, name, path, (coarse_refs if coarse else refs).get(name) or refs.get(name) or coarse_refs.get(name)))
+                            for (name, coarse), path in sorted(proj_produced.get(proj, {}).items())]
+        with ThreadPoolExecutor(max_workers=args.jobs) as ex:
+            anim_done = dict(zip([key for key, item in anim_items], ex.map(compare_anim, [item for key, item in anim_items])))
+            shape_done = dict(zip([key for key, item in shape_items], ex.map(compare_shape, [item for key, item in shape_items])))
         for proj in projs:
             # Per-node .anim tier: compare produced anims against the project's raw shape_anim
             # references, and account for every reference anim we did NOT produce — a reference
             # without a producer is a coverage gap, not a silent pass.
-            arefs = project_anim_refs(args.ref, proj)
+            arefs, refs, coarse_refs = proj_refs[proj]
             amine = proj_anims.get(proj, {})
             for f, p in sorted(amine.items()):
-                ref = arefs.get(f)
-                if not ref:
+                done = anim_done[(proj, f)]
+                if done is None:
                     anim_noref += 1
-                elif open(p, "rb").read() == open(ref, "rb").read():
+                elif done is True:
                     anim_ident += 1
                 else:
-                    verdict, msg = anim_corpus.compare_direct_nonbiped(p, ref)
+                    verdict, msg = done
                     if verdict in ("IDENT", "FLOATEQ"):
                         anim_parsed += 1
                     else:
@@ -470,16 +514,14 @@ def main():
                 if f not in amine:
                     anim_ref_missing += 1
                     anim_missing.append("%s:%s" % (proj, f))
-            refs, coarse_refs = project_refs(args.ref, proj)
             mine = proj_produced.get(proj, {})
             for (name, coarse), path in sorted(mine.items()):
-                ref = (coarse_refs if coarse else refs).get(name) or refs.get(name) or coarse_refs.get(name)
-                if not ref:
+                done = shape_done[(proj, name, coarse)]
+                if done is None:
                     us_only += 1
                     continue
-                a = open(path, "rb").read()
-                b = open(ref, "rb").read()
-                if a == b:
+                a, r = done
+                if r is None:
                     identical += 1
                     if shape_class(a) == "CMeshMultiLod":
                         multilod["byte-identical"] += 1
@@ -488,8 +530,7 @@ def main():
                     # pre-triage (our recovered cache UVs are the correct ones since
                     # §10z-quatorze), which poisons the reference's vertex dedup — so compare
                     # under the mapext mask (everything except UV values / vertex sets / index
-                    # content), splitting the bucket into verified vs diff like lightmap's.
-                    r = subprocess.run([export_bin, "--compare-mapext-mask", path, ref], capture_output=True, text=True)
+                    # content), splitting the bucket into verified vs diff like lightmap's (compare_shape).
                     note_classes(r, a)
                     if r.returncode == 0:
                         mapext_ok += 1
@@ -506,8 +547,7 @@ def main():
                     # lightmapped shape: the reference carries export-time lightmaps, the
                     # headless export is unmapped by design (pending the standalone lightmapper).
                     # Run --compare-lightmap-mask to promote from bucketed → structurally-verified
-                    # when the base fields the lightmapper doesn't touch all match.
-                    r = subprocess.run([export_bin, "--compare-lightmap-mask", path, ref], capture_output=True, text=True)
+                    # when the base fields the lightmapper doesn't touch all match (compare_shape).
                     note_classes(r, a)
                     if r.returncode == 0:
                         lightmap_ok += 1
@@ -521,7 +561,6 @@ def main():
                                     summary += "|" + ls[:60]
                             diff_samples.append("LM %s:%s%s" % (proj, name, summary[:220]))
                 else:
-                    r = subprocess.run([export_bin, "--compare", path, ref], capture_output=True, text=True)
                     note_classes(r, a)
                     if r.returncode == 0:
                         floateq += 1
