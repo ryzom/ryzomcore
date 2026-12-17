@@ -28,6 +28,7 @@
 #include "tool_stamp.h"
 
 // STL includes
+#include <algorithm>
 #include <cstring>
 
 // NeL includes
@@ -248,9 +249,10 @@ void toolSaverEntries(std::vector<std::vector<uint8> > &entries)
 	entries.push_back(std::vector<uint8>(s_SaverLicenceCode, s_SaverLicenceCode + sizeof(s_SaverLicenceCode)));
 }
 
-bool stampConfigSaver(std::vector<uint8> &config, TSaverRecord &record, std::string &note, std::string &err)
+bool stampConfigSaver(std::vector<uint8> &config, TSaverRecord &record, bool &creatorWritten, std::string &note, std::string &err)
 {
 	record = SaverRecordNone;
+	creatorWritten = false;
 	note.clear();
 	std::vector<SChunk> top;
 	if (!listChunks(config, 0, config.size(), top))
@@ -294,15 +296,28 @@ bool stampConfigSaver(std::vector<uint8> &config, TSaverRecord &record, std::str
 		return true;
 	}
 
-	// The record: the creator's four entries as they are, the saver's four written
+	// The record: the saver's four entries written; the creator's four as they are, or written too when its
+	// licence entries are not those of no licence
 	std::vector<std::vector<uint8> > saver;
 	toolSaverEntries(saver);
-	std::vector<uint8> body;
-	body.insert(body.end(), config.begin() + c0300[0].Pos, config.begin() + c0300[3].Pos + c0300[3].Size);
-	for (size_t i = 0; i < 4; ++i)
+	creatorWritten = false;
+	for (size_t i = 2; i < 4 && !creatorWritten; ++i)
 	{
-		chunkHeader(body, ids0300[4 + i], false, c0300[4 + i].Header, c0300[4 + i].Header + saver[i].size());
-		body.insert(body.end(), saver[i].begin(), saver[i].end());
+		const SChunk &entry = c0300[i];
+		creatorWritten = entry.Size - entry.Header != saver[i].size()
+		    || !std::equal(saver[i].begin(), saver[i].end(), config.begin() + entry.Pos + entry.Header);
+	}
+	std::vector<uint8> body;
+	for (size_t i = 0; i < 8; ++i)
+	{
+		if (i < 4 && !creatorWritten)
+		{
+			body.insert(body.end(), config.begin() + c0300[i].Pos, config.begin() + c0300[i].Pos + c0300[i].Size);
+			continue;
+		}
+		const std::vector<uint8> &entry = saver[i % 4];
+		chunkHeader(body, ids0300[i], false, c0300[i].Header, c0300[i].Header + entry.size());
+		body.insert(body.end(), entry.begin(), entry.end());
 	}
 	// The containers around it, each with the header form it had
 	std::vector<uint8> c300;
@@ -500,13 +515,14 @@ bool stampToolSave(std::vector<std::pair<std::string, std::vector<uint8> > > &st
 	{
 		newConfig = *config;
 		std::string note;
-		if (!stampConfigSaver(newConfig, report.SaverRecord, note, err)) return false;
+		if (!stampConfigSaver(newConfig, report.SaverRecord, report.CreatorWritten, note, err)) return false;
 		const uint16 version = (scene && scene->size() >= 2) ? rd16(&(*scene)[0]) : 0;
 		if (report.SaverRecord == SaverRecordWritten && version != s_VersionWithSaverRecord)
 		{
 			// The record of another version of the program: left as it is
 			newConfig = *config;
 			report.SaverRecord = SaverRecordOther;
+			report.CreatorWritten = false;
 			note = "the saver record of a file of scene version " + hex16(version) + " is not written by this library (only " + hex16(s_VersionWithSaverRecord) + ")";
 		}
 		if (report.SaverRecord == SaverRecordNone) note = "the Config stream holds no saver record";
@@ -529,6 +545,14 @@ bool stampToolSave(std::vector<std::pair<std::string, std::vector<uint8> > > &st
 	if (config) config->swap(newConfig);
 	if (summary) summary->swap(newSummary);
 	return true;
+}
+
+TToolStampState toolStampState(const std::vector<std::pair<std::string, std::vector<uint8> > > &streams,
+    const std::vector<std::pair<std::string, std::vector<uint8> > > &stamped, const SToolStampReport &report, bool hasTimes)
+{
+	if (report.CreatorWritten) return ToolStampNamesALicence;
+	if (stamped != streams || hasTimes) return ToolStampNamesAnotherSaver;
+	return ToolStampClean;
 }
 
 } /* namespace MAX */

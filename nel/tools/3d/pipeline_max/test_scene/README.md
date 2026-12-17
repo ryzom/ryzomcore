@@ -8,14 +8,14 @@ purpose, and every message the tools print for it is listed below.
 
 The file was made from nothing by `test_scene.ms`, in the program, with the NeL plugins and scripts installed. Its
 stored NeL Material definition is byte for byte the one 6,500 corpus files hold. It
-was then redacted on the host by `redact_summary.py` (see "Personal data"). It is test input: a test that edits it
+was then saved by `pipeline_max_clean_saver` (see "Saver records"). It is test input: a test that edits it
 works on a copy.
 
 ## Files
 
 | File | Bytes | SHA-256 |
 |---|---|---|
-| `test_scene.max` | 3,235,840 | `5CD029796A18429E8E4A349422E2D39F60E4195D1B7B9FBE4FF1918AC9D7379B` |
+| `test_scene.max` | 3,235,840 | `D1B2469A41C8FB6502C22CA70B64301E70B061F141FF3CCFE44AE886466AD375` |
 | `test_scene.ms` | 91,946 | `EBF4A17D98326FBBDE933E1793AE37310F48BD2D167DE7860A3BAF4A984E54B8` |
 | `redact_summary.py` | 12,913 | `8512CE0FEB6ACC5309212A013C3A6445CF732877E04645CFD8D83A45EE23055C` |
 
@@ -93,9 +93,9 @@ The messages, by case:
 
 ## Sizes
 
-- `test_scene.max`: 3,235,840 bytes, the same before and after the redaction.
-- Its streams: Scene 3,106,268; Config 45,885; ClassData 712; DllDirectory 2,662; VideoPostQueue 52;
-  ClassDirectory3 5,478; SummaryInformation 32,476; DocumentSummaryInformation 13,984.
+- `test_scene.max`: 3,235,840 bytes.
+- Its streams: Scene 3,106,268; Config 45,895; ClassData 712; DllDirectory 2,662; VideoPostQueue 52;
+  ClassDirectory3 5,478; SummaryInformation 32,476; DocumentSummaryInformation 13,996.
 - The exports of the whole file:
   - `test_scene.gltf` 2,361,272 and `.bin` 199,720;
   - the light map scene 864,091;
@@ -130,32 +130,33 @@ so a ligo test copies the file as `zonematerial-<material>-<name>.max` or `zones
    - It shows no dialog.
    - The log must end with `items made 171, not made 0` and `H_test_scene finished`, with no `NOT MADE`, `CHECK` or
      `WARNING` line.
-2. **On the host, the redaction:**
+2. **On the host, the saver records:**
 
-       python -I redact_summary.py test_scene.max test_scene_redacted.max
+       pipeline_max_clean_saver test_scene.max
 
-   It must exit 0 and say that the two values are blank and the copy differs only within them (14 bytes). The
-   redacted copy is renamed `test_scene.max`.
+   It must say `WRITTEN` (saver record, creator record, 2 summary lines, no times), and
+   `pipeline_max_clean_saver --check test_scene.max` then `CLEAN`.
 3. **The checks:**
-   - `pipeline_max_corpus_test <file> --parse --temp-dir <dir>` on the original and on the redacted copy: both parse,
+   - `pipeline_max_corpus_test <file> --parse --temp-dir <dir>` on the file before and after step 2: both parse,
      every stream.
-   - `pipeline_max_corpus_test <file> --object-dump` on both: the two dumps differ in one line only, the checksum
-     of `_DocumentSummaryInformation` (same size).
-   - Every tool of the table above on the redacted file: the exit codes and lines as listed, and the glTF route
-     writing every output as the direct exporters do.
+   - Every tool of the table above on the file: the exit codes and lines as listed, and the glTF route writing every
+     output as the direct exporters do.
 
-## Personal data
+## Saver records
 
-At each save the program writes the user name and the computer name into the stream
-`\x05DocumentSummaryInformation`, property 13, as "User Name=..." and "Computer Name=..." under "Render Data". They
-occur nowhere else in the file.
+At each save the program writes into the file who made it and who saved it last: the user name, the computer name
+and its licence, in two records of the Config stream, and the user and computer names again into the stream
+`\x05DocumentSummaryInformation`, property 13, as "User Name=..." and "Computer Name=..." under "Render Data".
+`pipeline_max_clean_saver` (`pipeline_max/tool_stamp.h`) writes the generic ones. In both files of this folder the two
+records and the two lines name `Ryzom Core` on `RYZOMCORE` with no licence, the directory holds no times, and
+`pipeline_max_clean_saver --check` says `CLEAN`.
 
-`redact_summary.py` blanks the two values in place: each of their characters is set to zero, and the labels, the
-lengths and every other byte stay. It then checks its copy. `--show <file>` says where the values are and how long
-they are, without printing them. In this file both values are blank.
+`redact_summary.py` blanks the two values of the document summary in place: each of their characters is set to zero,
+and the labels, the lengths and every other byte stay. It then checks its copy. `--show <file>` says where the values
+are and how long they are, without printing them.
 
-The three text files of this folder were checked for user and computer names, user folders and e-mail addresses;
-none holds any. The paths they contain belong to the machines, not to a person:
+The three text files of this folder hold no user or computer names, user folders or e-mail addresses. The paths they
+contain belong to the machines, not to a person:
 
 - the probe's output folder `C:\temp\nel_probe\H_test_scene\`;
 - the texture folder `R:\graphics\test_scene\`, which the scene's maps name;
@@ -167,11 +168,10 @@ The textures themselves are not part of the scene. The NeL Material Editor repor
 
 | File | Bytes | SHA-256 |
 |---|---|---|
-| `keyed_default_50.max` | 233,472 | `46CE7A935E5DF02D4865DA4B782A3FE14D9A9E92B48D13FE589374D138DDCF34` |
+| `keyed_default_50.max` | 233,472 | `EF60700350963ED1F8C413683B922FC4D38338FD5CCF6EF8A9B771DB4AA04CD3` |
 
 The file of the probe `P_keyed_default` (2026-12-08, version 9 of the program) that was saved with the time slider at
-frame 50, redacted by `redact_summary.py` as above (14 bytes blanked; the file as saved had the SHA-256
-`F37D4C7E...54D2FE`). The probe made five boxes from nothing, each on a Bezier Position, a TCB Rotation and a Bezier
+frame 50, then written by `pipeline_max_clean_saver` as above. The probe made five boxes from nothing, each on a Bezier Position, a TCB Rotation and a Bezier
 Scale controller, in an animation range of 0 to 100 frames at 30 frames a second, and saved the scene at frame 50 and
 then at frame 0. The two files differ in their Config stream in the time only (leaf 0x0070 of container 0x20b0: 8000
 and 0 ticks), and in the stored values of the controllers that have keys (chunks 0x2503, 0x2504, 0x2505, with the

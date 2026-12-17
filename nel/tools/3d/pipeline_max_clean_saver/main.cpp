@@ -10,15 +10,16 @@
  * file again with the saver record and the two lines naming ToolSaverUserName on ToolSaverComputerName and
  * no licence (tool_stamp.h), and no times; every stream stays as it was, byte for byte, but for those
  * entries and lines, and the class id too (the container is laid out again by this library's writer). The
- * record of the file's creator is kept. Meant for a file saved by hand in the modelling program before it
- * is committed.
+ * record of the file's creator is kept when it names no licence, and written as the generic record too
+ * when it names one. Meant for a file saved by hand in the modelling program before it is committed.
  *
  * Each file is written in place (through a temporary file next to it, read back and compared before the
  * replace), or with --out into that folder under its own name. With --check nothing is written: each file
- * is reported as clean or as naming another saver. A file that does not read, holds storages, or whose
- * saver record this library does not write (an older layout, another scene version) is refused with the
- * reason and left as it is. Exit code 0 when every file was written (or, with --check, is clean), 1 when a
- * file was refused (or names another saver), 2 for a wrong command line.
+ * is reported as CLEAN, NAMES-A-LICENCE or NAMES-ANOTHER-SAVER (usage() says what each means). A file
+ * that does not read, holds storages, or whose saver record this library does not write (an older layout,
+ * another scene version) is refused with the reason and left as it is. Exit code 0 when every file was
+ * written (or, with --check, is clean), 1 when a file was refused (or is not clean), 2 for a wrong command
+ * line.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -70,8 +71,14 @@ int usage()
 	    "usage: pipeline_max_clean_saver [--check] [--out <folder>] <file.max>...\n"
 	    "  Writes \"%s\" on \"%s\", with no licence, as the last saver of each file (the saver record of\n"
 	    "  its Config stream and the User Name= and Computer Name= lines of its document summary), and no\n"
-	    "  times into its directory; every other byte of its streams stays. In place, or into <folder>.\n"
-	    "  --check: write nothing, report whether each file is clean.\n",
+	    "  times into its directory; the record of its creator too when that names a licence. Every other\n"
+	    "  byte of its streams stays. In place, or into <folder>.\n"
+	    "  --check: write nothing; say of each file:\n"
+	    "    CLEAN                the file is as this tool writes it\n"
+	    "    NAMES-A-LICENCE      the record of its creator names a licence\n"
+	    "    NAMES-ANOTHER-SAVER  its last saver, its summary lines or the times of its directory are not\n"
+	    "                         those this tool writes (its creator names no licence)\n"
+	    "    REFUSED              the file is not one this tool writes, with the reason\n",
 	    ToolSaverUserName, ToolSaverComputerName);
 	return 2;
 }
@@ -134,11 +141,11 @@ int cleanOne(const std::string &path, const std::string &outFolder, bool check)
 		fprintf(stderr, "REFUSED %s: %s\n", path.c_str(), report.Note.c_str());
 		return 1;
 	}
-	const bool clean = stamped == streams && !hasTimes;
 	if (check)
 	{
-		printf("%s %s\n", clean ? "CLEAN" : "NAMES-ANOTHER-SAVER", path.c_str());
-		return clean ? 0 : 1;
+		const TToolStampState state = toolStampState(streams, stamped, report, hasTimes);
+		printf("%s %s\n", state == ToolStampClean ? "CLEAN" : (state == ToolStampNamesALicence ? "NAMES-A-LICENCE" : "NAMES-ANOTHER-SAVER"), path.c_str());
+		return state == ToolStampClean ? 0 : 1;
 	}
 
 	// The container of the stamped streams, read back before it is written
@@ -175,7 +182,7 @@ int cleanOne(const std::string &path, const std::string &outFolder, bool check)
 		fprintf(stderr, "REFUSED %s: %s\n", path.c_str(), err.c_str());
 		return 1;
 	}
-	printf("WRITTEN %s: saver record, %u summary line(s), no times\n", target.c_str(), report.SummaryLines);
+	printf("WRITTEN %s: saver record, %s%u summary line(s), no times\n", target.c_str(), report.CreatorWritten ? "creator record, " : "", report.SummaryLines);
 	return 0;
 }
 

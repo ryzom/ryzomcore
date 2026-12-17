@@ -81,7 +81,8 @@ bool replaceFileBytes(const std::string &target, const std::vector<uint8> &bytes
  *   the load or the last save (checked again just before the replace);
  * - writes a tool as the file's last saver (stampToolSave, tool_stamp.h): the saver record of the
  *   Config stream and the "User Name=" and "Computer Name=" lines of the document summary name
- *   ToolSaverUserName and ToolSaverComputerName and no licence; a saver record this library does
+ *   ToolSaverUserName and ToolSaverComputerName and no licence, and so does the creator record when it
+ *   names a licence (SSaveReport::CreatorWritten); a saver record this library does
  *   not write (an older layout, another scene version) is kept and SSaveReport::StampNote says so;
  *   a file whose Config or document summary stream cannot be read is not saved;
  * - writes the file as it was loaded, byte for byte, when no stream changed and its directory
@@ -155,6 +156,8 @@ public:
 		/// file has none or one this library does not write, StampNote says which) and the lines of
 		/// the document summary
 		bool SaverWritten;
+		/// The creator record named a licence and was written as the generic record too
+		bool CreatorWritten;
 		uint SummaryLines;
 		std::string StampNote;
 		SSaveReport()
@@ -162,6 +165,7 @@ public:
 		    , Assembled(false)
 		    , Replaced(false)
 		    , SaverWritten(false)
+		    , CreatorWritten(false)
 		    , SummaryLines(0)
 		{
 		}
@@ -269,6 +273,7 @@ private:
 	bool m_FileHasTimes;
 	/// What the stamp of the streams being saved did (copied into m_LastSave)
 	bool m_StampSaver;
+	bool m_StampCreator;
 	uint m_StampLines;
 	std::string m_StampNote;
 

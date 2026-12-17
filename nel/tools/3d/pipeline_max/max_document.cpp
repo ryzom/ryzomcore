@@ -429,6 +429,7 @@ CMaxDocument::CMaxDocument(const CSceneClassRegistry *registry)
     , m_FileTime(0)
     , m_FileHasTimes(false)
     , m_StampSaver(false)
+    , m_StampCreator(false)
     , m_StampLines(0)
     , m_Dll(nullptr)
     , m_ClassDirectory(nullptr)
@@ -468,6 +469,7 @@ void CMaxDocument::clear()
 	m_FileTime = 0;
 	m_FileHasTimes = false;
 	m_StampSaver = false;
+	m_StampCreator = false;
 	m_StampLines = 0;
 	m_StampNote.clear();
 	m_BackupDone = false;
@@ -827,6 +829,7 @@ bool CMaxDocument::streamsForSave(const SSaveOptions &options, std::vector<TStre
 		return false;
 	}
 	m_StampSaver = stamp.SaverRecord == SaverRecordWritten;
+	m_StampCreator = stamp.CreatorWritten;
 	m_StampLines = stamp.SummaryLines;
 	m_StampNote = stamp.Note;
 	if (stamp.SaverRecord == SaverRecordOther)
@@ -906,6 +909,7 @@ bool CMaxDocument::writeVerified(const std::string &target, const std::vector<TS
 	m_LastSave = SSaveReport();
 	m_LastSave.Target = target;
 	m_LastSave.SaverWritten = m_StampSaver;
+	m_LastSave.CreatorWritten = m_StampCreator;
 	m_LastSave.SummaryLines = m_StampLines;
 	m_LastSave.StampNote = m_StampNote;
 	if (isReadOnlyFile(target))

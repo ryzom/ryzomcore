@@ -10,7 +10,8 @@
  * "Computer Name="); the compound file's directory carries the time of the save. A file a tool
  * saves names a generic saver instead (ToolSaverUserName, ToolSaverComputerName, no licence): the
  * person and the machine that saved the file in the modelling program did not make the tool's
- * save, and the file would name them all the same. The record of the file's creator is kept.
+ * save, and the file would name them all the same. The record of the file's creator is kept when it
+ * names no licence; one that names a licence is written as the generic record too.
  * CStorageOleOut writes no times into the directory.
  *
  * stampToolSave is one step of a tool's save: CMaxDocument's saves call it, and so does every
@@ -70,6 +71,8 @@ enum TSaverRecord
 struct SToolStampReport
 {
 	TSaverRecord SaverRecord;
+	/// The record of the file's creator named a licence and was written as the generic record too
+	bool CreatorWritten;
 	/// The "User Name=" and "Computer Name=" lines of the document summary that were written
 	uint SummaryLines;
 	/// What was left as it was and why (no Config stream, no saver record, a record of another
@@ -77,6 +80,7 @@ struct SToolStampReport
 	std::string Note;
 	SToolStampReport()
 	    : SaverRecord(SaverRecordNone)
+	    , CreatorWritten(false)
 	    , SummaryLines(0)
 	{
 	}
@@ -88,11 +92,13 @@ struct SToolStampReport
 void toolSaverEntries(std::vector<std::vector<uint8> > &entries);
 
 /// Write the generic last saver into the Config stream (the saver record, chunk
-/// 0x2130/0x0110/0x0300, entries 0x0140 to 0x0170; the creator entries 0x0100 to 0x0130 and every
-/// other byte as they were). record says what the stream held; with SaverRecordOther, note says
-/// which layout it found and config is unchanged. False with err, and config unchanged, when the
-/// stream is not a list of chunks or holds the chunk 0x2130 twice.
-bool stampConfigSaver(std::vector<uint8> &config, TSaverRecord &record, std::string &note, std::string &err);
+/// 0x2130/0x0110/0x0300, entries 0x0140 to 0x0170; every other byte as it was). The creator entries
+/// 0x0100 to 0x0130 stay as they are, unless they name a licence (their licence entries are not
+/// those of the generic record): then they are written as the generic record too, and
+/// creatorWritten is set. record says what the stream held; with SaverRecordOther, note says which
+/// layout it found and config is unchanged. False with err, and config unchanged, when the stream is
+/// not a list of chunks or holds the chunk 0x2130 twice.
+bool stampConfigSaver(std::vector<uint8> &config, TSaverRecord &record, bool &creatorWritten, std::string &note, std::string &err);
 
 /// Write the generic names into the "User Name=" and "Computer Name=" lines of the contents list of
 /// a document summary stream (property 13 of the section of the document summary, the strings
@@ -107,6 +113,22 @@ bool stampSummaryNames(std::vector<uint8> &summary, uint &lines, std::string &er
 /// version is left as it is (SaverRecordOther, the note says why). False with err, and the streams
 /// unchanged, when a stream cannot be read.
 bool stampToolSave(std::vector<std::pair<std::string, std::vector<uint8> > > &streams, SToolStampReport &report, std::string &err);
+
+/// What a file holds of what a tool's save writes (pipeline_max_clean_saver --check)
+enum TToolStampState
+{
+	/// The file is as a tool writes it: stamping it changes nothing, its directory holds no times
+	ToolStampClean,
+	/// The record of its creator names a licence
+	ToolStampNamesALicence,
+	/// Its last saver, its summary lines or the times of its directory are not those a tool writes
+	ToolStampNamesAnotherSaver
+};
+
+/// The state of a file from its streams, the same stamped by stampToolSave with its report, and
+/// whether its directory holds times
+TToolStampState toolStampState(const std::vector<std::pair<std::string, std::vector<uint8> > > &streams,
+    const std::vector<std::pair<std::string, std::vector<uint8> > > &stamped, const SToolStampReport &report, bool hasTimes);
 
 } /* namespace MAX */
 } /* namespace PIPELINE */
