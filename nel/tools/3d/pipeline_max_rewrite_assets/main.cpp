@@ -51,6 +51,7 @@
 #include "../pipeline_max/config.h"
 #include "../pipeline_max/scene.h"
 #include "../pipeline_max/scene_class_registry.h"
+#include "../pipeline_max/tool_stamp.h"
 
 // Testing
 #include "../pipeline_max/builtin/builtin.h"
@@ -631,9 +632,19 @@ void serializeRaw(std::vector<uint8> &rawOutput, PIPELINE::MAX::CStorageOleIn &i
 	}
 }
 
-void serializeRaw(std::vector<uint8> &rawOutput, PIPELINE::MAX::CStorageOleOut &outfile, const char *streamName)
+typedef std::vector<std::pair<std::string, std::vector<uint8> > > TOutStreams;
+
+void serializeStorageContainer(PIPELINE::MAX::CStorageContainer *storageContainer, TOutStreams &out, const char *streamName)
 {
-	outfile.addStream(streamName, rawOutput);
+	PIPELINE::MAX::CStorageStream outstream;
+	storageContainer->serial(outstream);
+	out.push_back(std::make_pair(std::string(streamName), std::vector<uint8>()));
+	outstream.swapBuffer(out.back().second);
+}
+
+void serializeRaw(std::vector<uint8> &rawOutput, TOutStreams &out, const char *streamName)
+{
+	out.push_back(std::make_pair(std::string(streamName), rawOutput));
 }
 
 std::string cleanString(const std::string &str)
@@ -1452,17 +1463,27 @@ void handleFile(const std::string &path)
 	if (WriteModified && (ReplaceMapExt || pathsChanged))
 	{
 		const char *outpath = (WriteDummy ? "testdummy.max" : path.c_str());
+		TOutStreams streams;
+		serializeStorageContainer(&videoPostQueue, streams, "VideoPostQueue");
+		serializeStorageContainer(&scene, streams, "Scene");
+		serializeStorageContainer(&dllDirectory, streams, "DllDirectory");
+		serializeStorageContainer(&config, streams, "Config");
+		serializeStorageContainer(&classDirectory3, streams, "ClassDirectory3");
+		serializeStorageContainer(&classData, streams, "ClassData");
+		serializeRaw(summaryInformation, streams, "\05SummaryInformation");
+		serializeRaw(documentSummaryInformation, streams, "\05DocumentSummaryInformation");
+
+		// This tool saves the file: it is written as the last saver
+		PIPELINE::MAX::SToolStampReport stamp;
+		std::string stampError;
+		if (!PIPELINE::MAX::stampToolSave(streams, stamp, stampError))
+			nlerror("Cannot write the last saver of %s: %s", outpath, stampError.c_str());
+		if (stamp.SaverRecord == PIPELINE::MAX::SaverRecordOther)
+			nlwarning("%s keeps the last saver it names: %s", outpath, stamp.Note.c_str());
+
 		PIPELINE::MAX::CStorageOleOut outfile;
-
-		serializeStorageContainer(&videoPostQueue, outfile, "VideoPostQueue");
-		serializeStorageContainer(&scene, outfile, "Scene");
-		serializeStorageContainer(&dllDirectory, outfile, "DllDirectory");
-		serializeStorageContainer(&config, outfile, "Config");
-		serializeStorageContainer(&classDirectory3, outfile, "ClassDirectory3");
-		serializeStorageContainer(&classData, outfile, "ClassData");
-		serializeRaw(summaryInformation, outfile, "\05SummaryInformation");
-		serializeRaw(documentSummaryInformation, outfile, "\05DocumentSummaryInformation");
-
+		for (size_t i = 0; i < streams.size(); ++i)
+			outfile.addStreamSwap(streams[i].first, streams[i].second);
 		outfile.setClassId(classId);
 
 		if (!outfile.write(outpath))

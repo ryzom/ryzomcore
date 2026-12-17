@@ -72,6 +72,7 @@
 #include "../pipeline_max/biped/biped.h"
 #include "../pipeline_max/biped/biped_system.h"
 #include "../pipeline_max/biped/biped_anim_track.h"
+#include "../pipeline_max/tool_stamp.h"
 
 #include "../pipeline_max_export_common/biped_rig.h"
 #include "biped_anim.h"
@@ -1541,12 +1542,22 @@ int runAuthorJump(const char *skelMax, const char *idleMax, const char *outMax)
 			else
 				fprintf(stderr, "TIMERANGE: WARNING could not patch the Config time range\n");
 		}
-		CStorageOleOut oleOut;
+		// This tool saves the file: it is written as the last saver
+		std::vector<std::pair<std::string, std::vector<uint8> > > outStreams;
 		for (size_t i = 0; i < wr.StreamNames.size(); ++i)
+			outStreams.push_back(std::make_pair(wr.StreamNames[i], wr.StreamNames[i] == "Scene" ? sceneBytes : wr.StreamBytes[i]));
+		SToolStampReport stamp;
+		std::string stampError;
+		if (!stampToolSave(outStreams, stamp, stampError))
 		{
-			if (wr.StreamNames[i] == "Scene") oleOut.addStream("Scene", sceneBytes);
-			else oleOut.addStream(wr.StreamNames[i], wr.StreamBytes[i]);
+			std::cerr << "ERROR: cannot write the last saver of " << outMax << ": " << stampError << "\n";
+			return 1;
 		}
+		if (stamp.SaverRecord == SaverRecordOther)
+			fprintf(stderr, "WARNING: %s keeps the last saver it names: %s\n", outMax, stamp.Note.c_str());
+		CStorageOleOut oleOut;
+		for (size_t i = 0; i < outStreams.size(); ++i)
+			oleOut.addStream(outStreams[i].first, outStreams[i].second);
 		if (wr.HaveClassId) oleOut.setClassId(wr.OleClassId);
 		if (!oleOut.write(outMax)) { std::cerr << "ERROR: cannot write " << outMax << "\n"; return 1; }
 	}
