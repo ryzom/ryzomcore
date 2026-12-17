@@ -308,6 +308,7 @@ if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_glt
     add_test_executable(nel_max_shape_build_test
             ut_max_shape_build.test.cpp
             ut_max_shape_build_lod.test.cpp
+            ut_max_interface_weld.test.cpp
             ut_max_gltf_converter.test.cpp
             ut_max_shape_compare.test.cpp
             ut_max_node_matrix.test.cpp

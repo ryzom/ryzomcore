@@ -79,46 +79,44 @@ MAXSCENE::SPluginMatrix interfaceToWorldMat(INode &node, SNodeTMCache &tmCache, 
 
 // ---------------------------------------------------------------------------------------------
 
-// One interface polygon: WORLD-space ordered border vertices + per-vertex edge normals — the
+// One interface polygon (SMeshInterface): WORLD-space ordered border vertices + per-vertex edge normals — the
 // exact structure the reference's CMeshInterface holds (export_mesh_interface.cpp:48-130).
-struct SInterfaceVert
-{
-	CVector Pos;
-	CVector Normal;
-};
 
-struct SMeshInterface
+void SMeshInterface::buildBBox(CAABBox &dest) const
 {
-	std::vector<SInterfaceVert> Verts;
-
-	bool canWeld(const CVector &pos, float threshold, uint &snapTo) const
+	CVector minV = Verts[0].Pos, maxV = Verts[0].Pos;
+	for (uint k = 1; k < Verts.size(); ++k)
 	{
-		for (uint k = 0; k < Verts.size(); ++k)
+		minV.minof(minV, Verts[k].Pos);
+		maxV.maxof(maxV, Verts[k].Pos);
+	}
+	dest.setMinMax(minV, maxV);
+}
+
+bool findWeld(const std::vector<SMeshInterface> &interfaces, const CVector &pos, float threshold, uint &interfaceId,
+    uint &vertexId)
+{
+	// The nearest below the threshold; a later vertex replaces it only when strictly nearer, so that of equal distances
+	// the first one is kept
+	bool found = false;
+	float nearest = threshold;
+	for (uint m = 0; m < interfaces.size(); ++m)
+	{
+		const std::vector<SInterfaceVert> &verts = interfaces[m].Verts;
+		for (uint k = 0; k < verts.size(); ++k)
 		{
-			if (MAXSCENE::pluginNorm(pos - Verts[k].Pos) < threshold)
+			const float dist = MAXSCENE::pluginNorm(pos - verts[k].Pos);
+			if (dist < nearest)
 			{
-				snapTo = k;
-				return true;
+				nearest = dist;
+				interfaceId = m;
+				vertexId = k;
+				found = true;
 			}
 		}
-		return false;
 	}
-	bool canWeld(const CVector &pos, float threshold) const
-	{
-		uint dummy;
-		return canWeld(pos, threshold, dummy);
-	}
-	void buildBBox(CAABBox &dest) const
-	{
-		CVector minV = Verts[0].Pos, maxV = Verts[0].Pos;
-		for (uint k = 1; k < Verts.size(); ++k)
-		{
-			minV.minof(minV, Verts[k].Pos);
-			maxV.maxof(maxV, Verts[k].Pos);
-		}
-		dest.setMinMax(minV, maxV);
-	}
-};
+	return found;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Border-polygon extraction — CExportNel::maxPolygonMeshToOrderedPoly (export_misc.cpp:1020):
@@ -305,12 +303,11 @@ static const std::vector<SMeshInterface> *loadInterfaces(const std::string &auth
 
 // ---------------------------------------------------------------------------------------------
 // MRM bookkeeping — ApplyMeshInterfacesForMRM (export_mesh_interface.cpp:199): store the
-// interface polys in OBJECT space on the build, link every in-threshold vertex, and align each
-// linked vertex through the CMeshMRMSkinned packed-vertex round-trip.
+// interface polys in OBJECT space on the build, link every in-threshold vertex to its nearest interface vertex, and
+// align each linked vertex through the CMeshMRMSkinned packed-vertex round-trip.
 
-static void applyForMRM(const std::vector<SMeshInterface> &interfaces,
-    NL3D::CMesh::CMeshBuild &mbuild, const MAXSCENE::SPluginMatrix &toWorldMat,
-    float threshold)
+void applyForMRM(const std::vector<SMeshInterface> &interfaces, NL3D::CMesh::CMeshBuild &mbuild,
+    const MAXSCENE::SPluginMatrix &toWorldMat, float threshold)
 {
 	// the matrices and the products in the plugin's arithmetic (export_mesh_interface.cpp:202-223)
 	const MAXSCENE::SPluginMatrix toObjectMat = MAXSCENE::pluginInverted(toWorldMat);
@@ -331,33 +328,28 @@ static void applyForMRM(const std::vector<SMeshInterface> &interfaces,
 	for (uint k = 0; k < mbuild.Vertices.size(); ++k)
 	{
 		mbuild.InterfaceLinks[k].InterfaceId = -1;
-		for (uint m = 0; m < interfaces.size(); ++m)
+		uint interfaceId, snapTo;
+		if (findWeld(interfaces, MAXSCENE::pluginTransformPoint(toWorldMat, mbuild.Vertices[k]), threshold, interfaceId, snapTo))
 		{
-			uint snapTo;
-			if (interfaces[m].canWeld(MAXSCENE::pluginTransformPoint(toWorldMat, mbuild.Vertices[k]), threshold, snapTo))
-			{
-				mbuild.InterfaceLinks[k].InterfaceId = m;
-				mbuild.InterfaceLinks[k].InterfaceVertexId = snapTo;
-				mbuild.InterfaceVertexFlag.set(k);
+			mbuild.InterfaceLinks[k].InterfaceId = interfaceId;
+			mbuild.InterfaceLinks[k].InterfaceVertexId = snapTo;
+			mbuild.InterfaceVertexFlag.set(k);
 
-				// Force pack / unpack to be aligned with CMeshMRMSkinned vertices — the
-				// reference's exact round-trip, so interface vertices of separately-exported
-				// meshes land on identical packed positions.
-				NL3D::CMeshMRMSkinnedGeom::CPackedVertexBuffer::CPackedVertex vertex;
-				vertex.setPos(mbuild.Vertices[k], NL3D_MESH_MRM_SKINNED_DEFAULT_POS_SCALE);
-				vertex.getPos(mbuild.Vertices[k], NL3D_MESH_MRM_SKINNED_DEFAULT_POS_SCALE);
-				break;
-			}
+			// Force pack / unpack to be aligned with CMeshMRMSkinned vertices — the
+			// reference's exact round-trip, so interface vertices of separately-exported
+			// meshes land on identical packed positions.
+			NL3D::CMeshMRMSkinnedGeom::CPackedVertexBuffer::CPackedVertex vertex;
+			vertex.setPos(mbuild.Vertices[k], NL3D_MESH_MRM_SKINNED_DEFAULT_POS_SCALE);
+			vertex.getPos(mbuild.Vertices[k], NL3D_MESH_MRM_SKINNED_DEFAULT_POS_SCALE);
 		}
 	}
 }
 
 // ---------------------------------------------------------------------------------------------
 // Normal correction, variant 0 — ApplyMeshInterfacesUsingInterfaceNormals: welding corners
-// SNAP position to the interface vertex and take its normal (both back in object space).
+// SNAP position to their nearest interface vertex and take its normal (both back in object space).
 
-static void applyUsingInterfaceNormals(const std::vector<SMeshInterface> &interfaces,
-    NL3D::CMesh::CMeshBuild &mbuild,
+void applyUsingInterfaceNormals(const std::vector<SMeshInterface> &interfaces, NL3D::CMesh::CMeshBuild &mbuild,
     const MAXSCENE::SPluginMatrix &toWorldMat, float threshold)
 {
 	const MAXSCENE::SPluginMatrix invMat = MAXSCENE::pluginInverted(toWorldMat);
@@ -365,15 +357,13 @@ static void applyUsingInterfaceNormals(const std::vector<SMeshInterface> &interf
 	{
 		for (uint l = 0; l < 3; ++l)
 		{
-			for (uint m = 0; m < interfaces.size(); ++m)
+			CVector &vert = mbuild.Vertices[mbuild.Faces[k].Corner[l].Vertex];
+			uint interfaceId, snapTo;
+			if (findWeld(interfaces, MAXSCENE::pluginTransformPoint(toWorldMat, vert), threshold, interfaceId, snapTo))
 			{
-				CVector &vert = mbuild.Vertices[mbuild.Faces[k].Corner[l].Vertex];
-				uint snapTo;
-				if (interfaces[m].canWeld(MAXSCENE::pluginTransformPoint(toWorldMat, vert), threshold, snapTo))
-				{
-					vert = MAXSCENE::pluginTransformPoint(invMat, interfaces[m].Verts[snapTo].Pos);
-					mbuild.Faces[k].Corner[l].Normal = MAXSCENE::pluginTransformVector(invMat, interfaces[m].Verts[snapTo].Normal);
-				}
+				const SInterfaceVert &to = interfaces[interfaceId].Verts[snapTo];
+				vert = MAXSCENE::pluginTransformPoint(invMat, to.Pos);
+				mbuild.Faces[k].Corner[l].Normal = MAXSCENE::pluginTransformVector(invMat, to.Normal);
 			}
 		}
 	}
@@ -382,8 +372,9 @@ static void applyUsingInterfaceNormals(const std::vector<SMeshInterface> &interf
 // ---------------------------------------------------------------------------------------------
 // Normal correction, variant 1 (corpus-dominant) — ApplyMeshInterfacesUsingSceneNormals: for
 // each welding corner, area-weighted normal of every scene face sharing a smoothing group and
-// having any vertex within threshold. Faces come from the whole CURRENT scene, put into a quad grid in tree order and
-// taken in the order its selection gives them, as the plugin takes them.
+// having any vertex within threshold, in the sweep of the interface the corner welds to (findWeld). Faces come from the
+// whole CURRENT scene, put into a quad grid in tree order and taken in the order its selection gives them, as the plugin
+// takes them.
 
 struct SNodeFace
 {
@@ -505,7 +496,9 @@ static void applyUsingSceneNormals(const std::vector<SMeshInterface> &interfaces
 			{
 				candidateFaces.clear();
 				const CVector vert = MAXSCENE::pluginTransformPoint(toWorldMat, mbuild.Vertices[mbuild.Faces[l].Corner[m].Vertex]);
-				if (interfaces[k].canWeld(vert, threshold))
+				// a corner takes its normal in the sweep of the interface it welds to
+				uint interfaceId, vertexId;
+				if (findWeld(interfaces, vert, threshold, interfaceId, vertexId) && interfaceId == k)
 				{
 					sceneQG.select(vert - CVector(threshold, threshold, threshold), vert + CVector(threshold, threshold, threshold));
 					for (TNodeFaceQG::CIterator it = sceneQG.begin(); it != sceneQG.end(); ++it)

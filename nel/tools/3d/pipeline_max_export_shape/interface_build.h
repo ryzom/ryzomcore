@@ -5,7 +5,8 @@
  *
  * Nodes with NEL3D_APPDATA_INTERFACE_FILE name another .max whose meshes are flat border
  * polygons ("interfaces"). Every vertex of the exported mesh within
- * NEL3D_APPDATA_INTERFACE_THRESHOLD of an interface vertex (in world space) is border-welded:
+ * NEL3D_APPDATA_INTERFACE_THRESHOLD of an interface vertex (in world space) is border-welded, to the nearest interface
+ * vertex of all the interfaces of the file (findWeld):
  *
  *  - The MRM bookkeeping is filled either way: CMeshBuild::Interfaces (the interface polygons
  *    in object space), InterfaceLinks (per-vertex interface/vertex ids), InterfaceVertexFlag,
@@ -51,12 +52,50 @@
 #define PIPELINE_MAX_EXPORT_SHAPE_INTERFACE_BUILD_H
 
 #include <nel/misc/types_nl.h>
+#include <nel/misc/aabbox.h>
 #include <nel/misc/matrix.h>
 #include <nel/3d/mesh.h>
+
+#include <vector>
 
 #include "scene_lib.h"
 
 namespace IFACEBUILD {
+
+/// A vertex of an interface polygon: its position in world space and its normal, the normalised sum of the previous and
+/// the next border edge crossed with the average normal of the polygon (export_mesh_interface.cpp CMeshInterfaceVertex)
+struct SInterfaceVert
+{
+	NLMISC::CVector Pos;
+	NLMISC::CVector Normal;
+};
+
+/// One interface polygon of an interface file: its border vertices in the order of the border (CMeshInterface)
+struct SMeshInterface
+{
+	std::vector<SInterfaceVert> Verts;
+	void buildBBox(NLMISC::CAABBox &dest) const;
+};
+
+/// The interface vertex a vertex at `pos` (world space) welds to: of the vertices of all the interfaces, the nearest one
+/// whose distance to `pos` is below `threshold`; of two at the same distance, the one of the first interface, then the
+/// first of that interface. Two vertices of an interface may be closer to each other than the threshold: a vertex on the
+/// second welds to the second. False when no vertex is within the threshold. The distances in the plugin's arithmetic
+/// (MAXSCENE::pluginNorm), compared as the plugin compares them (FindInterfaceWeld, export_mesh_interface.cpp).
+bool findWeld(const std::vector<SMeshInterface> &interfaces, const NLMISC::CVector &pos, float threshold, uint &interfaceId,
+    uint &vertexId);
+
+/// The MRM bookkeeping of the weld (ApplyMeshInterfacesForMRM): the interfaces in object space on the build, and every
+/// vertex that welds linked to its interface vertex (findWeld), flagged, and put through the packed-vertex round trip of
+/// CMeshMRMSkinned. `toWorldMat` as for applyInterfaceToMeshBuild; InterfaceVertexFlag sized by the caller.
+void applyForMRM(const std::vector<SMeshInterface> &interfaces, NL3D::CMesh::CMeshBuild &mbuild,
+    const MAXSCENE::SPluginMatrix &toWorldMat, float threshold);
+
+/// The normals of a weld without the scene (ApplyMeshInterfacesUsingInterfaceNormals): each corner whose vertex welds
+/// (findWeld, from where the vertex is when its corner comes) takes the position and the normal of its interface vertex,
+/// back in object space.
+void applyUsingInterfaceNormals(const std::vector<SMeshInterface> &interfaces, NL3D::CMesh::CMeshBuild &mbuild,
+    const MAXSCENE::SPluginMatrix &toWorldMat, float threshold);
 
 /// Whether the node carries a (non-empty) interface file appdata.
 bool useInterfaceMesh(PIPELINE::MAX::BUILTIN::INode &node);

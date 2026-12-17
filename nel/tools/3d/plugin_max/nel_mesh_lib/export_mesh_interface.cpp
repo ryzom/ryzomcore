@@ -49,28 +49,6 @@ struct CMeshInterfaceVertex
 {
 	CVector Pos;
 	CVector Normal;
-
-	// test wether the given vertex can be welded to one of this interface vertices
-	bool	canWeld(const NLMISC::CVector &vert, float threshold) const
-	{
-		NLMISC::CVector distV = vert - Pos;
-		return distV.norm() < threshold;
-	}
-
-	// try snapping a vertex to this mesh Interface
-	bool	snapVert(NLMISC::CVector &vert, NLMISC::CVector &normal, const NLMISC::CMatrix &toWorldMat, float threshold)
-	{					
-		if (canWeld(toWorldMat * vert, threshold))
-		{
-			// snap to pos and normal
-			// The pos of the interface vertex is in world space, so we put it back in object space			
-			NLMISC::CMatrix invMat = toWorldMat.inverted();
-			vert   = invMat * Pos; 
-			normal = invMat.mulVector(Normal);
-			return true;
-		}				
-		return false;
-	}
 };
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -80,36 +58,6 @@ struct CMeshInterfaceVertex
 struct CMeshInterface
 {
 	std::vector<CMeshInterfaceVertex> Verts;
-	// try to snap a vertex to one of this Interface vertex
-	bool	snapVert(NLMISC::CVector &vert, NLMISC::CVector &normal, const NLMISC::CMatrix &toWorldMat, float threshold)
-	{
-		for(uint k = 0; k < Verts.size(); ++k)
-		{
-			if (Verts[k].snapVert(vert, normal, toWorldMat, threshold)) return true;
-		}		
-		return false;
-	}
-
-	// test wether a vertex can be welded to that interface. snapTo get the index of the interface vertex snapped to
-	bool	canWeld(const NLMISC::CVector &pos, float threshold, uint &snapTo) const
-	{
-		for(uint k = 0; k < Verts.size(); ++k)
-		{
-			if (Verts[k].canWeld(pos, threshold))
-			{
-				snapTo= k;
-				return true;
-			}
-		}
-		return false;
-	}
-	// test wether a vertex can be welded to that interface
-	bool	canWeld(const NLMISC::CVector &pos, float threshold) const
-	{
-		uint	dummy;
-		return canWeld(pos, threshold, dummy);
-	}
-
 
 	// build a bbox from this interface
 	void	buildBBox(NLMISC::CAABBox &dest)
@@ -190,7 +138,37 @@ bool CMeshInterface::buildFromMaxMesh(INode &node, TimeValue tvTime)
 	return false;
 }
 
+///////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+/** private func : the interface vertex a vertex at pos (world space) welds to: of the vertices of all the interfaces,
+ * the nearest one whose distance to pos is below the threshold; of two at the same distance, the one of the first
+ * interface, then the first of that interface. Two vertices of an interface may be closer to each other than the
+ * threshold: a vertex on the second welds to the second. Returns false when no vertex is within the threshold.
+ */
+static bool FindInterfaceWeld(const std::vector<CMeshInterface> &interfaces, const NLMISC::CVector &pos, float threshold, uint &interfaceId, uint &vertexId)
+{
+	// The nearest below the threshold; a later vertex replaces it only when strictly nearer, so that of equal distances
+	// the first one is kept
+	bool found = false;
+	float nearest = threshold;
+	for (uint m = 0; m < interfaces.size(); ++m)
+	{
+		const std::vector<CMeshInterfaceVertex> &verts = interfaces[m].Verts;
+		for (uint k = 0; k < verts.size(); ++k)
+		{
+			const float dist = (pos - verts[k].Pos).norm();
+			if (dist < nearest)
+			{
+				nearest = dist;
+				interfaceId = m;
+				vertexId = k;
+				found = true;
+			}
+		}
+	}
+	return found;
+}
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -224,30 +202,24 @@ static void ApplyMeshInterfacesForMRM(std::vector<CMeshInterface> &interfaces, C
 		}
 	}
 
-	// **** for every vertices, link to interfaces
+	// **** for every vertices, link to the nearest interface vertex
 	mbuild.InterfaceLinks.resize(mbuild.Vertices.size());
 	for(uint k = 0; k < mbuild.Vertices.size(); ++k)
 	{
 		// reset
 		mbuild.InterfaceLinks[k].InterfaceId= -1;
 
-		// against each Interface
-		for(uint m = 0; m < interfaces.size(); ++m)
+		uint interfaceId, snapTo;
+		if (::FindInterfaceWeld(interfaces, toWorldMat * mbuild.Vertices[k], threshold, interfaceId, snapTo))
 		{
-			uint	snapTo;
-			if ( interfaces[m].canWeld(toWorldMat * mbuild.Vertices[k], threshold, snapTo) )
-			{
-				mbuild.InterfaceLinks[k].InterfaceId= m;
-				mbuild.InterfaceLinks[k].InterfaceVertexId= snapTo;
-				mbuild.InterfaceVertexFlag.set(k);
+			mbuild.InterfaceLinks[k].InterfaceId = interfaceId;
+			mbuild.InterfaceLinks[k].InterfaceVertexId = snapTo;
+			mbuild.InterfaceVertexFlag.set(k);
 
-				// Force pack / unpack to be aligned with CMeshMRMSkinned vertices
-				CMeshMRMSkinnedGeom::CPackedVertexBuffer::CPackedVertex vertex;
-				vertex.setPos (mbuild.Vertices[k], NL3D_MESH_MRM_SKINNED_DEFAULT_POS_SCALE);
-				vertex.getPos (mbuild.Vertices[k], NL3D_MESH_MRM_SKINNED_DEFAULT_POS_SCALE);
-
-				break;
-			}
+			// Force pack / unpack to be aligned with CMeshMRMSkinned vertices
+			CMeshMRMSkinnedGeom::CPackedVertexBuffer::CPackedVertex vertex;
+			vertex.setPos(mbuild.Vertices[k], NL3D_MESH_MRM_SKINNED_DEFAULT_POS_SCALE);
+			vertex.getPos(mbuild.Vertices[k], NL3D_MESH_MRM_SKINNED_DEFAULT_POS_SCALE);
 		}
 	}
 }
@@ -258,26 +230,27 @@ static void ApplyMeshInterfacesForMRM(std::vector<CMeshInterface> &interfaces, C
 
 // private func to apply a set of mesh Interface to a meshbuild
 static void ApplyMeshInterfacesUsingInterfaceNormals(std::vector<CMeshInterface> &interfaces, CMesh::CMeshBuild &mbuild, const NLMISC::CMatrix &toWorldMat, float threshold)
-{	
+{
+	// The pos of the interface vertex is in world space, so we put it back in object space
+	const NLMISC::CMatrix invMat = toWorldMat.inverted();
 	// for every faces
 	for(uint k = 0; k < mbuild.Faces.size(); ++k)
 	{
 		// test each corner
 		for(uint l = 0; l < 3; ++l)
 		{
-			// against each Interface
-			for(uint m = 0; m < interfaces.size(); ++m)
+			// snap to the pos and the normal of the nearest interface vertex
+			NLMISC::CVector &vert = mbuild.Vertices[mbuild.Faces[k].Corner[l].Vertex];
+			uint interfaceId, snapTo;
+			if (::FindInterfaceWeld(interfaces, toWorldMat * vert, threshold, interfaceId, snapTo))
 			{
-				interfaces[m].snapVert(mbuild.Vertices[mbuild.Faces[k].Corner[l].Vertex],
-									  mbuild.Faces[k].Corner[l].Normal,
-									  toWorldMat,
-									  threshold
-									 );
+				const CMeshInterfaceVertex &to = interfaces[interfaceId].Verts[snapTo];
+				vert = invMat * to.Pos;
+				mbuild.Faces[k].Corner[l].Normal = invMat.mulVector(to.Normal);
 			}
 		}
 	}
 }
-
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -441,7 +414,9 @@ static void ApplyMeshInterfacesUsingSceneNormals(INode &sceneBaseNode, std::vect
 			{
 				candidateFaces.clear();
 				const CVector &vert = toWorldMat * mbuild.Vertices[mbuild.Faces[l].Corner[m].Vertex];
-				if (interfaces[k].canWeld(vert, threshold))
+				// a corner takes its normal in the sweep of the interface it welds to
+				uint interfaceId, vertexId;
+				if (::FindInterfaceWeld(interfaces, vert, threshold, interfaceId, vertexId) && interfaceId == k)
 				{
 					// find all candidate faces
 					sceneQG.select(vert - NLMISC::CVector(threshold, threshold, threshold),
@@ -521,15 +496,12 @@ static bool SelectVerticesInMeshFromInterfaces(const std::vector<CMeshInterface>
 		{
 			CVector pos;
 			Point3  maxPos = mesh.getVert(k);
-			CExportNel::convertVector(pos, maxPos);			
+			CExportNel::convertVector(pos, maxPos);
 
-			for(uint l = 0; l < inters.size(); ++l)
+			uint interfaceId, vertexId;
+			if (::FindInterfaceWeld(inters, nelMatLocalToWorld * pos, threshold, interfaceId, vertexId))
 			{
-				if (inters[l].canWeld(nelMatLocalToWorld * pos, threshold))
-				{
-					mesh.VertSel().Set(k);
-					break;
-				}
+				mesh.VertSel().Set(k);
 			}
 		}
 		mesh.SetDispFlag(DISP_SELVERTS);	
