@@ -2,8 +2,10 @@
 """shape_build_survey.py: builds the shapes of every .max of a graphics checkout in memory, one child process per
 file, and resolves the texture strings of its NeL materials through the path rules of NLPIPELINE::CAssetPaths.
 
-    shape_build_survey.py --bin <dir of nel_max_shape_build_test> [--graphics <dir>] [--jobs N] [--match SUBSTR]
+    shape_build_survey.py --bin <dir of nel_max_shape_build_test> [--graphics <dir>] [-j N] [--match SUBSTR]
                           [--limit N] [--tsv <file>] [--textures-only] [--tex-tsv <file>]
+
+-j (--jobs): the files probed at once (default: the processors less two).
 
 The graphics folder defaults to NEL_GRAPHICS_DIR. Run it with the externals the test executable needs on PATH. Each
 file is probed by the test executable's probe mode (CUTMaxShapeProbe.File with NEL_SHAPE_PROBE_FILE): the
@@ -153,7 +155,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--bin', required=True)
     ap.add_argument('--graphics', default=os.environ.get('NEL_GRAPHICS_DIR'))
-    ap.add_argument('--jobs', type=int, default=8)
+    ap.add_argument('-j', '--jobs', type=int, default=max(1, (os.cpu_count() or 4) - 2))
     ap.add_argument('--match')
     ap.add_argument('--limit', type=int, default=0)
     ap.add_argument('--tsv')

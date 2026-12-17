@@ -9,7 +9,7 @@ nodes and the files that have one, and of those whose value the file stores, how
   time_census.py --bin <dir of pipeline_max_corpus_test> [--graphics <dir>] [-j N] [--out <file>]
 
 The graphics folder defaults to the environment variable NEL_GRAPHICS_DIR; without one the run is skipped (exit 77).
-Exit 1 when a file fails to load.
+-j: the processes run at once (default: the processors less two). Exit 1 when a file fails to load.
 """
 
 import argparse
@@ -52,7 +52,7 @@ def main():
 	ap = argparse.ArgumentParser()
 	ap.add_argument('--bin', required=True)
 	ap.add_argument('--graphics', default=os.environ.get('NEL_GRAPHICS_DIR', ''))
-	ap.add_argument('-j', type=int, default=4)
+	ap.add_argument('-j', '--jobs', type=int, default=max(1, (os.cpu_count() or 4) - 2))
 	ap.add_argument('--out', default='')
 	args = ap.parse_args()
 	if not args.graphics or not os.path.isdir(args.graphics):
@@ -66,7 +66,7 @@ def main():
 	# (kind, class) -> [controllers, holding at the time of the file, set of (file, node)]
 	keyed = collections.defaultdict(lambda: [0, 0, set()])
 	stale_at_0 = collections.defaultdict(list)
-	with concurrent.futures.ThreadPoolExecutor(max_workers=args.j) as ex:
+	with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
 		for path, rc, out in ex.map(lambda p: run_one(exe, p), files):
 			rel = os.path.relpath(path, args.graphics).replace('\\', '/')
 			if rc != 0:

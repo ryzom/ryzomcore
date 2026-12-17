@@ -86,7 +86,7 @@ def main():
 	ap = argparse.ArgumentParser()
 	ap.add_argument('--bin', required=True)
 	ap.add_argument('--graphics', default=None, help='the graphics folder (without it, the environment variable NEL_GRAPHICS_DIR)')
-	ap.add_argument('-j', '--jobs', type=int, default=8)
+	ap.add_argument('-j', '--jobs', type=int, default=max(1, (os.cpu_count() or 4) - 2))
 	ap.add_argument('--out', default=None)
 	ap.add_argument('--top', type=int, default=40)
 	args = ap.parse_args()
