@@ -59,15 +59,20 @@ its .gltf, with the same outcomes.
 usage: gltf_props_route.py --bin <tools dir> --externals <dir of the externals> --graphics <graphics folder>
                            --max <file relative to it> --node <name> --work <scratch dir>
                            [--with <key>=<value>[,<key>=<value>...]] [--only <key>[,<key>...]] [--report <file>]
-                           [--editor <nl_material_editor executable>] [--glb]
+                           [--editor <nl_material_editor executable>] [--glb] [-j N]
 
 --with sets properties on the node before anything else (on a copy), for the rows that count only together with
 another: the prefix of the animation tracks with the instance name.
+
+The rows run in a pool of -j jobs (default: the processors less two), each in a folder of its own under the work
+folder, its steps one after the other; their lines and counts come in the order of the table. The work folder is
+emptied once, at the start.
 
 The externals are put on PATH from <externals>/env_ryz.txt and the report tool is switched off, so a failing tool
 never opens a window. Nothing is written into the graphics folder.
 """
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -343,6 +348,7 @@ def main():
 	ap.add_argument('--report')
 	ap.add_argument('--editor')
 	ap.add_argument('--glb', action='store_true')
+	ap.add_argument('-j', '--jobs', type=int, default=max(1, (os.cpu_count() or 4) - 2))
 	a = ap.parse_args()
 	a.bin = a.bin.replace('\\', '/').rstrip('/')
 	a.graphics = a.graphics.replace('\\', '/').rstrip('/')
@@ -479,10 +485,11 @@ def main():
 				print('the editor gave no answer for %d edits of the %s file (%s): %s' % (len(unanswered), kind, ', '.join(unanswered[:4]), ' | '.join(out[-6:])[:600]))
 				return 2
 
-	for n, row in enumerate(rows):
+	def try_row(n, row):
+		"""The outcome of a row of the table: (the count it goes to, its line, whether it fails the test). A row works in
+		a folder of its own (c<n>) and reads only what is made before the rows, so rows run side by side; its own
+		steps need each other and run one after the other."""
 		key = row['key']
-		if only and key not in only:
-			continue
 		default = default_value(row)
 		current = stored.get(key, default)
 		text, value = other_value(row, current, default)
@@ -493,47 +500,32 @@ def main():
 			# the two edits as the editor made and saved them
 			why_max, why_gltf = by_editor[key]
 			if why_max is not None and why_gltf is not None:
-				counts['not-set'] += 1
-				lines.append('%-40s not-set   neither file takes it on this node: %s' % (key, why_max[:160]))
-				continue
+				return 'not-set', '%-40s not-set   neither file takes it on this node: %s' % (key, why_max[:160]), False
 			if why_max is not None or why_gltf is not None:
-				counts['DIFFERS'] += 1
-				failed = True
-				lines.append('%-40s DIFFERS   the editor %s' % (key, ('takes it in the glTF and not in the .max file: ' + why_max[:200]) if why_max is not None
-					else ('takes it in the .max file and not in the glTF: ' + why_gltf[:200])))
-				continue
+				return 'DIFFERS', '%-40s DIFFERS   the editor %s' % (key, ('takes it in the glTF and not in the .max file: ' + why_max[:200]) if why_max is not None
+					else ('takes it in the .max file and not in the glTF: ' + why_gltf[:200])), True
 			# the edit of the row alone: stored in both files, and each saved copy changed by it
 			state_max, state_gltf = [edited[kind].get(key, ('missing', 'the editor gave no answer')) for kind in ('max', 'gltf')]
 			if state_max[0] != 'stored' and state_gltf[0] != 'stored':
-				counts['not-edited'] += 1
-				lines.append('%-40s not-edited the edit of its own is %s in the .max file (%s) and %s in the glTF (%s)' % (key, state_max[0], state_max[1][:120],
-					state_gltf[0], state_gltf[1][:120]))
 				shutil.rmtree(case, ignore_errors=True)
-				continue
+				return 'not-edited', '%-40s not-edited the edit of its own is %s in the .max file (%s) and %s in the glTF (%s)' % (key, state_max[0], state_max[1][:120],
+					state_gltf[0], state_gltf[1][:120]), False
 			if state_max[0] != 'stored' or state_gltf[0] != 'stored':
-				counts['DIFFERS'] += 1
-				failed = True
-				lines.append('%-40s DIFFERS   the edit of its own is stored in the %s only; in the other it is %s: %s' % (key,
-					'glTF' if state_max[0] != 'stored' else '.max file', (state_max if state_max[0] != 'stored' else state_gltf)[0],
-					(state_max if state_max[0] != 'stored' else state_gltf)[1][:200]))
 				shutil.rmtree(case, ignore_errors=True)
-				continue
+				return 'DIFFERS', '%-40s DIFFERS   the edit of its own is stored in the %s only; in the other it is %s: %s' % (key,
+					'glTF' if state_max[0] != 'stored' else '.max file', (state_max if state_max[0] != 'stored' else state_gltf)[0],
+					(state_max if state_max[0] != 'stored' else state_gltf)[1][:200]), True
 			unsaved = [what for what, saved, was in (('.max file', edited_max, source), ('glTF', test_gltf, base_gltf)) if same_bytes(saved, was)]
 			if unsaved:
-				counts['NOT-SAVED'] += 1
-				failed = True
-				lines.append('%-40s NOT-SAVED the edit is stored, and the saved %s is its source unchanged' % (key, ' and the saved '.join(unsaved)))
 				shutil.rmtree(case, ignore_errors=True)
-				continue
+				return 'NOT-SAVED', '%-40s NOT-SAVED the edit is stored, and the saved %s is its source unchanged' % (key, ' and the saved '.join(unsaved)), True
 		else:
 			os.makedirs(case)
 			# the reference: the edit in the .max file, exported by the exporters of the .max file
 			code, out = run([a.bin + '/pipeline_max_node_props.exe', 'set', source, edited_max, a.node, key, text], case, env)
 			if code != 0:
-				counts['not-set'] += 1
-				lines.append('%-40s not-set   the .max file does not take it: %s' % (key, out.strip().splitlines()[-1][:160] if out.strip() else ''))
 				shutil.rmtree(case, ignore_errors=True)
-				continue
+				return 'not-set', '%-40s not-set   the .max file does not take it: %s' % (key, out.strip().splitlines()[-1][:160] if out.strip() else ''), False
 			# the same edit in the glTF of the unedited file
 			gltf_copy(case + '/gltf', False)
 			doc = json.loads(gltf_json_text(base_gltf))
@@ -571,17 +563,23 @@ def main():
 			outcome = 'SILENT'
 			note = 'exit %s (the reference fails: %s), error names the property: %s, differing: %s, missing: %s' % (
 				test_code, ref_fails, named, wrong[:3], missing[:3])
+		fails = outcome == 'SILENT'
 		if (row['selects'] if whole else row['built']) and outcome not in ('same', 'partly'):
 			note += ' (THE TABLE SAYS THE BUILD READS IT)'
-			failed = True
+			fails = True
 		if not row['shape_input'] and outcome == 'refused':
 			note += ' (THE TABLE SAYS THE SHAPE PROCESS DOES NOT READ IT)'
-			failed = True
-		if outcome == 'SILENT':
-			failed = True
-		counts[outcome] += 1
-		lines.append('%-40s %-9s %s = %s; %s' % (key, outcome, key, text, note))
+			fails = True
 		shutil.rmtree(case, ignore_errors=True)
+		return outcome, '%-40s %-9s %s = %s; %s' % (key, outcome, key, text, note), fails
+
+	# the rows in a pool of -j jobs; their lines and counts in the order of the table
+	todo = [(n, row) for n, row in enumerate(rows) if not only or row['key'] in only]
+	with concurrent.futures.ThreadPoolExecutor(max_workers=a.jobs) as ex:
+		for outcome, line, fails in ex.map(lambda item: try_row(*item), todo):
+			counts[outcome] += 1
+			lines.append(line)
+			failed = failed or fails
 
 	summary = '%s%s, node %s%s: %d rows: same %d, partly %d, refused %d, not taken by the .max file %d, SILENT %d; unedited: %d outputs the routes do not write alike' % (
 		a.max, ' (its glTF as a .glb)' if a.glb else '', a.node, (' with ' + a.preset) if a.preset else '', sum(counts.values()), counts['same'], counts['partly'], counts['refused'],
