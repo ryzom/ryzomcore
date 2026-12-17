@@ -2387,6 +2387,23 @@ public:
 };
 REGISTER_ACTION_HANDLER( CHandlerContactDirectChat, "contact_direct_chat");
 
+//=================================================================================================================
+// Contact menu: invite the contact to the team
+class CHandlerContactTeamInvite : public IActionHandler
+{
+public:
+	void execute (CCtrlBase * /* pCaller */, const std::string &/* sParams */) NL_OVERRIDE
+	{
+		CPeopleList *list;
+		uint peopleIndex;
+		if (PeopleInterraction.getPeopleFromCurrentMenu(list, peopleIndex))
+		{
+			NLMISC::ICommand::execute("a teamInvite " + list->getName(peopleIndex), g_log);
+		}
+	}
+};
+REGISTER_ACTION_HANDLER( CHandlerContactTeamInvite, "contact_team_invite");
+
 
 ////////////////
 // PARTY CHAT //
