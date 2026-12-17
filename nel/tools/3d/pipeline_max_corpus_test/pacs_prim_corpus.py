@@ -14,6 +14,10 @@ desert/jungle/lacustre/primes_racines ecosystems) and runs:
         numbers within 1e-5), and only a parsed difference counts. A source with zero PACS
         primitives (exit code 3, no output) is expected to have no reference either.
 
+The process names the primitives of a file after the file, into the folder of its ecosystem: files of one name in two
+source folders of an ecosystem write one output, an asset error printed with all its writers (same_name.py, against the
+list same_name_outputs.txt).
+
 Landing state (2026-07-08): 509 corpus files, 493 with PACS primitives, all 493 byte-identical
 against the reference (0 diffs) — see pipeline_max_design.md.
 """
@@ -24,6 +28,10 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import xml_compare  # same-directory parsed XML comparison
 import corpus_folders  # the reference folder, required
+import same_name  # the outputs of one name several files of a project write
+
+# the kinds of output whose writers this script holds against the list of same_name.py
+SAME_NAME_KINDS = ("pacs_prim",)
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -59,6 +67,9 @@ def main():
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--gate-t3", action="store_true")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
+    ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
+                    help="the outputs of one name several files of a project write, as the graphics folder has them (the "
+                         "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
     args.graphics, args.ref, args.bin = (os.path.normpath(p) for p in (args.graphics, args.ref, args.bin))
@@ -181,6 +192,11 @@ def main():
             print("    (no --ref directory: byte-compare skipped)")
 
     fails = t1_fail + t2_fail + export_fail
+    # the primitives of one name several files of an ecosystem write: asset errors, held against the list
+    fails += same_name.report(
+        same_name.named_after_files("pacs_prim", ".pacs_prim", [("ecosystems/" + eco, path) for eco, path in corpus],
+                                    args.graphics),
+        args.same_name_list, SAME_NAME_KINDS, True)
     if args.gate_t3 and have_ref:
         fails += diff
     return 1 if fails else 0

@@ -3,8 +3,8 @@
 that writes it, and one naming each brick whose export fails, with the last line of its error output, the collision
 meshes it wrote compared as any; and of the order
 of the bricks of cmb_corpus.py and ligo_ig_corpus.py, the order the ligo export reads them in, whose last writer of a
-name is the file the reference holds; and of what a tier of the gate counts past its budget, the files whose export
-fails with the collision meshes that differ.
+name several bricks write (an asset error) is the one whose copy a run of the export leaves in the reference; and of what
+a tier of the gate counts past its budget, the files whose export fails with the collision meshes that differ.
 
   cmb_corpus_test.py
 
@@ -70,7 +70,7 @@ class LigoOrderTest(unittest.TestCase):
             self.assertEqual(expected, [os.path.basename(p) for _, p in cmb_corpus.enumerate_ligo(graphics)])
             self.assertEqual(expected, [os.path.basename(p) for _, p in ligo_ig_corpus.enumerate_corpus(graphics)])
 
-    def test_a_group_two_bricks_write_is_the_last_ones(self):
+    def test_of_a_group_two_bricks_write_the_last_ones_copy_is_compared(self):
         last = ligo_ig_corpus.last_writers([("jungle", ["jungle-2.ig", "a.ig"]), ("jungle", ["jungle-2.ig"]),
                                             ("desert", ["a.ig"])])
         self.assertEqual({("jungle", "jungle-2.ig"): 1, ("jungle", "a.ig"): 0, ("desert", "a.ig"): 2}, last)

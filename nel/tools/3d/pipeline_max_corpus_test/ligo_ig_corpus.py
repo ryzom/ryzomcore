@@ -37,6 +37,10 @@ The export is given no particle folder: the clusterize link test reads the parti
 instance where the instance stores it, in the graphics folder (--db), as the export plugin opens it.
 A missing --ref for T3 is an error (exit 2).
 
+A group of one name that several bricks of an ecosystem write is an asset error, printed with all its writers
+(same_name.py, against the list same_name_outputs.txt). Of its copies the last brick's is compared, the one a run of the
+export process leaves in the reference, for as long as the assets have the fault (last_writers).
+
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
@@ -45,6 +49,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders
+import same_name  # the outputs of one name several files of a project write
+
+# the kinds of output whose writers this script holds against the list of same_name.py
+SAME_NAME_KINDS = ("ligo_ig",)
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -66,7 +74,8 @@ DIFF_BUDGET = 0
 def enumerate_corpus(graphics_dir):
     """The bricks in the order the ligo export reads them: its script takes getFiles of the folder, which lists an NTFS
     folder by the names in upper case (nel_ligo_export.ms). The export writes the groups of each brick in turn into one
-    folder, so a group several bricks write is the last one's (last_writers)."""
+    folder, so of a group several bricks write (an asset error) a run of the export leaves the last one's
+    (last_writers)."""
     files = []
     for eco in ECOSYSTEMS:
         d = os.path.join(graphics_dir, "landscape", "ligo", eco, "max")
@@ -94,7 +103,8 @@ def enumerate_corpus(graphics_dir):
 
 def last_writers(written):
     """For each (ecosystem, name) the index of the last brick that writes it, from the names each brick writes in the
-    order the export reads the bricks: the file the reference holds."""
+    order the export reads the bricks: the brick whose copy a run of the export process leaves in the reference, where
+    several bricks write the name (an asset error, same_name.py)."""
     last = {}
     for i, (eco, names) in enumerate(written):
         for name in names:
@@ -117,6 +127,9 @@ def main():
     ap.add_argument("--gate-t3", action="store_true", help="fail on T3 regressions")
     ap.add_argument("--only", default=None, help="substring filter on the .max path")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
+    ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
+                    help="the outputs of one name several files of a project write, as the graphics folder has them (the "
+                         "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
     args.graphics, args.workspace, args.ref, args.bin, args.out = (
@@ -207,9 +220,13 @@ def main():
 
     # Serial aggregation in submission order (deterministic output, matches ig_corpus.py /
     # anim_corpus.py's discipline for the same reason: parallel completion order must not affect
-    # the printed report). A group several bricks write is compared as the last one writes it, as the
-    # export leaves it (last_writers).
+    # the printed report). A group several bricks write is an asset error (said below with its writers); it is
+    # compared as the last one writes it, as a run of the export leaves it in the reference (last_writers).
     last = last_writers([(r["eco"], [ig["name"] for ig in r["igs"]]) for r in results])
+    written = [("ligo_ig", "ecosystems/" + r["eco"], ig["name"], same_name.source_name(r["path"], args.graphics))
+               for r in results for ig in r["igs"]]
+    compared = dict((("ligo_ig", "ecosystems/" + results[i]["eco"], name.lower()),
+                     same_name.source_name(results[i]["path"], args.graphics)) for (eco, name), i in last.items())
     for index, res in enumerate(results):
         path = res["path"]
         if res["t1"] is not None:
@@ -273,6 +290,9 @@ def main():
             print("    DIFF %s" % (d,))
 
     fails = t1_fail + t2_fail + len(export_fail)
+    if args.t3:
+        # the groups of one name several bricks of an ecosystem write: asset errors, held against the list
+        fails += same_name.report(written, args.same_name_list, SAME_NAME_KINDS, not args.only, compared)
     if args.gate_t3 and have_ref:
         if direct_diff > DIFF_BUDGET:
             fails += direct_diff - DIFF_BUDGET

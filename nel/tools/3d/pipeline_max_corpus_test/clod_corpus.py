@@ -18,6 +18,9 @@ refuses as well) is named by a clod entry of --expected-tool-failures (the list 
 tool_failures.py); a failure of another file, or of a listed file without '?' that does not happen, fails
 --gate-t3.
 
+A character LOD of one name that several files of a project write is an asset error, printed with all its writers
+(same_name.py, against the list same_name_outputs.txt); each file's copy is compared.
+
 Landing (2026-07-10, §10z-clod): last MISSING format on the pipeline_max surface.
 PHYSIQUESKIN shared + weight-exact since §10z-treize; path is CMeshMRM NLods=1/Divisor=1
 → CLodCharacterShapeBuild serial.
@@ -36,6 +39,10 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import tool_failures  # the list of the tools expected to fail on files
 import corpus_folders  # the reference folder, required
+import same_name  # the outputs of one name several files of a project write
+
+# the kinds of output whose writers this script holds against the list of same_name.py
+SAME_NAME_KINDS = ("clod",)
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -208,6 +215,9 @@ def main():
     ap.add_argument("--only", default=None)
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
+                    help="the outputs of one name several files of a project write, as the graphics folder has them (the "
+                         "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
     args.graphics, args.ref, args.bin, args.out = (
@@ -382,6 +392,11 @@ def main():
             print("    %s" % s)
 
     fails = t1_fail + t2_fail
+    if args.t3:
+        # the character LODs of one name several files of a project write: asset errors, held against the list
+        written = [("clod", "common/" + res["label"], os.path.basename(p), same_name.source_name(res["path"], args.graphics))
+                   for res in results for p in sorted(res.get("t3new") or [])]
+        fails += same_name.report(written, args.same_name_list, SAME_NAME_KINDS, not args.only)
     if args.gate_t3:
         fails += max(0, len(export_fail) - args.max_export_fail) + len(export_not_failed)
         fails += max(0, ref_missing - args.max_not_produced)

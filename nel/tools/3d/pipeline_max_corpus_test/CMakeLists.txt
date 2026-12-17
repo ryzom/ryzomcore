@@ -240,8 +240,8 @@ IF (Python3_Interpreter_FOUND)
 	# lightmap-verified): 335 ident + 1299 floateq + 650 lightmap-verified + 113 mapext-verified = 2397 good; 551 differ +
 	# 615 lightmap-diff + 12 mapext-diff = 1178 charged.
 	# Measured 2026-12-16 against the reference export of the modelling program (with the 53 shapes of its weld lists
-	# exported again) and root_develop, the graphics folder it was made from, each name compared as the first file of its
-	# project writes it: 468 ident + 1489 floateq + 1040 lightmap-verified + 136 mapext-verified = 3133 good; 275 differ
+	# exported again) and root_develop, the graphics folder it was made from, a name several files of a project write
+	# compared as the first of them writes it (the copy a run of the export process leaves in the reference): 468 ident + 1489 floateq + 1040 lightmap-verified + 136 mapext-verified = 3133 good; 275 differ
 	# + 181 lightmap-diff + 0 mapext-diff = 456 charged.
 	# Measured 2026-12-16 with the MRM builder of this tree, against a reference the export plugin made with the builder
 	# before it: every one of the 667 MRM shapes the gate writes differs from its reference, and no other shape changed.
@@ -253,6 +253,9 @@ IF (Python3_Interpreter_FOUND)
 	# exported with this builder.
 	# The exports expected to fail are the shape entries of gltf_corpus_expected_failures.txt, each with its reason; a
 	# file that fails and is not listed fails the test, and so does a listed file that does not fail.
+	# A shape or a material animation of one name that several files of a project write is an ASSET ERROR line naming
+	# all its writers; same_name_outputs.txt lists those of the graphics folder, and one it does not list, or a listed
+	# one that is gone, fails the test (as in the scripts of the other kinds, same_name.py).
 	ADD_TEST(NAME pipeline_max_shape_corpus
 		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 2728 --max-diff 353 --mrm-collapse 508
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
@@ -356,12 +359,20 @@ IF (Python3_Interpreter_FOUND)
 		COMMAND ${Python3_EXECUTABLE} lightmap_corpus_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
-	# shape_corpus_test.py: the folders each file of the shape corpus exports into, and which output of a name several
-	# files of a project write the gate compares (the first file's shape, the last file's material animation), on
-	# folders the test makes, and the count of the MRM shapes whose collapse alone differs, which --mrm-collapse gates
-	# apart (needs neither binaries nor an asset checkout).
+	# shape_corpus_test.py: the folders each file of the shape corpus exports into, the outputs of a name several files
+	# of a project write and which of their copies the gate compares (the first file's shape, the last file's material
+	# animation, as a run of the export process leaves them in the reference), on folders the test makes, and the count
+	# of the MRM shapes whose collapse alone differs, which --mrm-collapse gates apart (needs neither binaries nor an
+	# asset checkout).
 	ADD_TEST(NAME pipeline_max_shape_corpus_writers
 		COMMAND ${Python3_EXECUTABLE} shape_corpus_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+	# same_name_test.py: the outputs of one name several source files of a project write, the ASSET ERROR line of each,
+	# and the list of the known ones (same_name_outputs.txt), which the corpus scripts of every kind hold a run against
+	# (needs neither binaries nor an asset checkout).
+	ADD_TEST(NAME pipeline_max_same_name_outputs
+		COMMAND ${Python3_EXECUTABLE} same_name_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 	# mtl_write_corpus_test.py: the edits of the material write gate refused for the time a file was saved at, counted
@@ -396,7 +407,8 @@ IF (Python3_Interpreter_FOUND)
 
 	# cmb_corpus.py: T1/T2/T3 over the 16 direct RBankCmbSourceDirectories construction files
 	# (gated, DIRECT_DIFF_BUDGET) plus an informational (non-gated) sweep of the ligo brick
-	# corpus via --ligo. See the script docstring for the known open diff classes.
+	# corpus via --ligo. See the script docstring for the known open diff classes. The collision meshes of one name
+	# several bricks write are held against same_name_outputs.txt in a run with --ligo, which this test does not give.
 	ADD_TEST(NAME pipeline_max_cmb_corpus
 		COMMAND ${Python3_EXECUTABLE} cmb_corpus.py --t1 --t2 --t3 --gate-t3 --graphics ${NEL_CORPUS_GRAPHICS} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_cmb>

@@ -39,6 +39,11 @@ import argparse, collections, concurrent.futures, os, struct, subprocess, sys, t
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import xml_compare  # same-directory parsed XML comparison
 import corpus_folders  # the reference and the smallbank folders
+import same_name  # the outputs of one name several files of a project write
+
+# the kinds of output whose writers this script holds against the list of same_name.py: the ligo export names the zones
+# of a brick after the brick (brick_names), so two bricks of an ecosystem whose names give one zone write it both
+SAME_NAME_KINDS = ("ligo_zone", "ligo_zoneligo")
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -318,6 +323,9 @@ def main():
     ap.add_argument("--gate-t3", action="store_true", help="fail on any T3 'fail' beyond the budget list")
     ap.add_argument("--filter", default=None)
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
+    ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
+                    help="the outputs of one name several files of a project write, as the graphics folder has them (the "
+                         "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
     args.graphics, args.ref, args.smallbanks, args.bin, args.workdir = (
@@ -358,7 +366,12 @@ def main():
         return SKIP_CODE
     print("%d corpus files" % len(corpus))
 
-    rc = 0
+    # the zones of one name several bricks of an ecosystem write (by the names of the bricks): asset errors, held against
+    # the list
+    written = [(kind, "ecosystems/" + eco, name + extension, same_name.source_name(path, args.graphics))
+               for eco, path in corpus for name in brick_names(os.path.splitext(os.path.basename(path))[0])
+               for kind, extension in (("ligo_zone", ".zone"), ("ligo_zoneligo", ".ligozone"))]
+    rc = 1 if same_name.report(written, args.same_name_list, SAME_NAME_KINDS, not args.filter) else 0
     if args.t1 or args.t2:
         for parse in ([False] if args.t1 else []) + ([True] if args.t2 else []):
             tier = "T2" if parse else "T1"

@@ -26,11 +26,12 @@ build_gamedata processes/shape/1_export.py drives), and runs test tiers:
       kind is still charged. The fields of a newer stream version than the older file
       of a pair holds, which the compare mode says and does not compare (its "newer field:" lines),
       are counted per field on a line of their own, and in no verdict.
-      Each file exports into folders of its own, so that a shape is the file's that wrote it at any count of jobs. Of the
-      shapes of one name several files of a project write into one folder (with a coarse mesh or without), the first
-      file's in the order of the corpus is compared, as the export script of the process skips a shape whose file is newer
-      than its .max file; the others are listed apart. Of the material animations of one name, the last file's, which the
-      script writes over the others.
+      Each file exports into folders of its own, so that a shape is the file's that wrote it at any count of jobs. A shape
+      or a material animation of one name that several files of a project write is an asset error, printed with all its
+      writers (same_name.py, against the list same_name_outputs.txt). Of its copies the one a run of the export process
+      leaves in the reference is compared, for as long as the assets have the fault: of a shape the first file's in the
+      order of the corpus, as the export script of the process skips a shape whose file is newer than its .max file; of a
+      material animation the last file's, which the script writes over the others.
 
 A file whose export is expected to fail is named by a shape entry of --expected-tool-failures (the list
 and its format are those of tool_failures.py): its failure is reported as expected and fails nothing; a
@@ -46,6 +47,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of 
 import anim_corpus  # same-directory .anim reader (parsed comparison of the material animations)
 import tool_failures  # the list of the tools expected to fail on files
 import corpus_folders  # the reference folder, required
+import same_name  # the outputs of one name several files of a project write
+
+# the kinds of output whose writers this script holds against the list of same_name.py
+SAME_NAME_KINDS = ("shape", "shape_coarse", "shape_anim")
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -185,33 +190,38 @@ def written_outputs(outdir, coarsedir, animdir):
 
 
 def kept_outputs(results):
-    """What the shape process keeps of the outputs of the files of each project, from the results of the files in the order of
+    """Which copy of the outputs of the files of each project is compared, from the results of the files in the order of
     the corpus ({"proj", "path", "t3new": [(shape file, path, coarse)], "animnew": [(anim file, path)]}).
 
-    A shape of a name several files of a project write into one of its folders is the first file's: the export script of
-    the process writes a shape only where its file is older than the .max file (NeLTestFileDate in shape_export.ms), so a
-    later .max file skips the name. The test is of the file of the shape, so a shape with a coarse mesh and one without,
-    which go into two folders, are both written. A material animation is the last file's: the script writes it without
-    that test.
+    An output of a name several files of a project write into one of its folders is an asset error (same_name.py). Of its
+    copies the one a run of the export process leaves in the reference is compared, for as long as the assets have the
+    fault. Of a shape that is the first file's: the export script of the process writes a shape only where its file is
+    older than the .max file (NeLTestFileDate in shape_export.ms), so a later .max file skips the name. The test is of the
+    file of the shape, so a shape with a coarse mesh and one without, which go into two folders, are both written. Of a
+    material animation it is the last file's: the script writes it without that test.
 
-    Returns ({proj: {(shape name in lower case, coarse): path}}, {proj: {anim file: path}}, [(proj, shape file, the .max
-    file whose shape is kept, the .max file whose shape is not)])."""
+    Returns ({proj: {(shape name in lower case, coarse): path}}, {proj: {anim file: path}}, [(kind, proj, output, .max
+    file)] of every output in the order of the corpus (the kinds of same_name.py), {(kind, proj, output in lower case):
+    the .max file whose copy is compared})."""
     shapes = collections.defaultdict(dict)
-    writer = {}
     anims = collections.defaultdict(dict)
-    skipped = []
+    written = []
+    compared = {}
     for res in results:
         proj = res["proj"]
         for name, path, coarse in res.get("t3new") or []:
+            kind = "shape_coarse" if coarse else "shape"
+            written.append((kind, proj, name, res["path"]))
             key = (name.lower(), coarse)
             if key in shapes[proj]:
-                skipped.append((proj, name, writer[(proj, key)], res["path"]))
                 continue
             shapes[proj][key] = path
-            writer[(proj, key)] = res["path"]
+            compared[(kind, proj, name.lower())] = res["path"]
         for name, path in res.get("animnew") or []:
+            written.append(("shape_anim", proj, name, res["path"]))
             anims[proj][name] = path
-    return shapes, anims, skipped
+            compared[("shape_anim", proj, name.lower())] = res["path"]
+    return shapes, anims, written, compared
 
 
 def project_anim_refs(ref_dir, proj):
@@ -251,6 +261,9 @@ def main():
     ap.add_argument("--project", default=None, help="substring filter on the project")
     ap.add_argument("--expected-tool-failures", metavar="FILE", default=None,
                     help="the files whose export is expected to fail: the shape entries of the list of tool_failures.py")
+    ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
+                    help="the outputs of one name several files of a project write, as the graphics folder has them (the "
+                         "list of same_name.py)")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
@@ -352,8 +365,10 @@ def main():
     anim_ident = anim_parsed = anim_diff = anim_noref = anim_ref_missing = 0
     anim_diffs = []
     anim_missing = []
-    # proj -> shape name -> (path, coarse), proj -> anim name -> path: the outputs of one name the shape process keeps
-    proj_produced, proj_anims, same_name = kept_outputs([r for r in results if not r.get("stub")])
+    # proj -> shape name -> (path, coarse), proj -> anim name -> path: the copies compared (kept_outputs); and every output
+    # with its file, of which those of one name several files of a project write are said as asset errors
+    proj_produced, proj_anims, written, compared = kept_outputs([r for r in results if not r.get("stub")])
+    same_name_fails = 0
     for res in results:
         if res.get("stub"):
             stubs += 1
@@ -546,10 +561,12 @@ def main():
         # holds, whose value differs from the default that file reads
         print("    fields of a newer stream version than the older file holds (not compared, in no count above): %s"
               % ("; ".join("%d %s" % (n, field) for field, n in sorted(newer_fields.items())) or "none"))
-        # (kept_outputs: the shape process skips a shape of a name an earlier file of the project wrote)
-        print("    shapes of a name an earlier file of the project wrote (not compared, in no count above): %d" % len(same_name))
-        for proj, name, kept, later in same_name:
-            print("    SAME NAME %s:%s of %s (the shape of %s is compared)" % (proj, name, later, kept))
+        # the outputs of one name several files of a project write: asset errors, held against the list (a copy other than
+        # the one compared is in no count above)
+        same_name_fails = same_name.report(
+            [(kind, proj, name, same_name.source_name(path, args.graphics)) for kind, proj, name, path in written],
+            args.same_name_list, SAME_NAME_KINDS, not (args.only or args.project),
+            dict((key, same_name.source_name(path, args.graphics)) for key, path in compared.items()))
         if mapext_report:
             report_path = os.path.join(args.out, "mapext_assets.txt")
             with open(report_path, "w") as fh:
@@ -573,8 +590,9 @@ def main():
         for bn in anim_missing[:20]:
             print("    ANIM NOT PRODUCED %s" % bn)
 
-    # an export that fails and is not listed, and a listed one without '?' that does not fail
-    fails = t1_fail + t2_fail + len(export_fail) + len(export_not_failed)
+    # an export that fails and is not listed, and a listed one without '?' that does not fail; an output of one name several
+    # files write that the list of same_name.py does not give, and a listed one that is gone
+    fails = t1_fail + t2_fail + len(export_fail) + len(export_not_failed) + same_name_fails
     if args.gate_t3:
         fails += anim_diff  # material animations must be equal to the references as parsed
         if identical + floateq + lightmap_ok + mapext_ok < args.min_identical:

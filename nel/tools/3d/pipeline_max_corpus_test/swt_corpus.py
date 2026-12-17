@@ -6,12 +6,19 @@ pipeline_max_corpus_test and T3 export via pipeline_max_export_swt, byte-compari
 the direct reference exports. Reference-era tolerance: nodes SWT-flagged in the .max after
 the reference export appear as extra entries; a file passes when the reference entry list is
 an in-order subset of ours and every extra node is in the documented era list below.
+
+The swt process names the weights of a file after the file: files of one name in two source folders write one output,
+an asset error printed with all its writers (same_name.py, against the list same_name_outputs.txt).
 """
 
 import argparse, os, struct, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the reference folder, required
+import same_name  # the outputs of one name several files of a project write
+
+# the kinds of output whose writers this script holds against the list of same_name.py
+SAME_NAME_KINDS = ("swt",)
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -55,6 +62,9 @@ def main():
     ap.add_argument("--workspace", default=os.path.join(home, "ryzomcore_leveldesign/workspace"))
     ap.add_argument("--bin", default=os.path.join(home, "ryzomcore/build/nel-pipeline/bin"))
     ap.add_argument("--ref", default=os.path.join(home, "pipeline_export/common/characters/swt"))
+    ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
+                    help="the outputs of one name several files of a project write, as the graphics folder has them (the "
+                         "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
     args.graphics, args.workspace, args.bin, args.ref = (
@@ -93,7 +103,9 @@ def main():
                                            [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         sys.exit(SKIP_CODE)
 
-    fails = 0
+    # the weights of one name several files of the project write: asset errors, held against the list
+    fails = same_name.report(same_name.named_after_files("swt", ".swt", [("common/characters", f) for f in files], args.graphics),
+                             args.same_name_list, SAME_NAME_KINDS, True)
     for full in files:
         base = os.path.splitext(os.path.basename(full))[0]
         # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise

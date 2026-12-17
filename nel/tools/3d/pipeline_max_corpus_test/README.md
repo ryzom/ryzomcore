@@ -32,6 +32,20 @@ script gives them a particle folder.
 An older reference stays usable by giving its folders. Where two references differ by the generation of the plugin
 that made them, a script compares with what it is told and says what it was told. It never guesses.
 
+## Outputs several source files write
+
+An output of a project comes from one source file. Where several source files of a project write an output of one name
+(a shape, a default animation, an instance group, a lightmap, an animation named after two files of one name in two
+source folders...), the project keeps one of them, and which one depends on the order of the export: an asset error.
+The scripts print each as an `ASSET ERROR` line naming the output and all its writers, and the remedy: give the output
+one source file. `same_name_outputs.txt` lists the cases of the graphics folder the reference was made from, one per
+line (`same_name.py`); a case the list does not give, or a listed case that is gone, fails the script that checks its
+kind, so the list only shrinks, and on purpose.
+
+Where a script compares one copy of such an output with the reference, it compares the copy a run of the export process
+left in the reference (the first writer's where the export script skips an output newer than its source file, the last
+writer's where it writes over it), so that the compare matches the reference for as long as the assets have the fault.
+
 ## Comparing two runs
 
 The lightmap gate prints a line per file that differs from the reference and counts them against its budgets; two runs

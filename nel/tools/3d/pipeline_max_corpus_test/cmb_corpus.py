@@ -23,6 +23,9 @@ on regression past the observed count; tighten as diffs close).
           ~/pipeline_export/ecosystems/<eco>/ligo_es/cmb/<igname>.cmb. --gate-t3: T3 diffs
           beyond LIGO_DIFF_BUDGET fail; regressions past that budget block the gate the same
           way ligo_ig_corpus.py does. Tighten the budget as diffs close.
+
+A collision mesh of one name that several files of a project write (several bricks of an ecosystem in the ligo tier) is
+an asset error, printed with all its writers (same_name.py, against the list same_name_outputs.txt).
 """
 
 import argparse, math, os, struct, subprocess, sys, tempfile
@@ -30,6 +33,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the reference folder, required
+import same_name  # the outputs of one name several files of a project write
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -128,10 +132,11 @@ def ligo_report(results):
     reads them (enumerate_ligo): each {"path", "eco", "igs": [(name, status)]}, with "exportfail": the
     end of its error output, when its export failed. The export of a brick that fails writes the
     collision meshes of its other groups all the same (exit code 1): they are compared as any, and the
-    failure is counted apart. A .cmb of a name two bricks of an ecosystem write is counted once, as the
-    last writes it: the export writes the collision meshes of each brick in turn into the folder of the
-    ecosystem. A line names each .cmb that differs and the brick that writes it, and each brick whose
-    export fails with the last line of its error output."""
+    failure is counted apart. A .cmb of a name two bricks of an ecosystem write (an asset error, said
+    with its writers by same_name.py) is counted once, as the last writes it, the copy a run of the
+    export process leaves in the reference: the export writes the collision meshes of each brick in
+    turn into the folder of the ecosystem. A line names each .cmb that differs and the brick that
+    writes it, and each brick whose export fails with the last line of its error output."""
     counts = {"match": 0, "close": 0, "diff": 0, "noref": 0, "exportfail": 0}
     lines = []
     last = {}
@@ -192,6 +197,9 @@ def main():
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--gate-t3", action="store_true")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
+    ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
+                    help="the outputs of one name several files of a project write, as the graphics folder has them (the "
+                         "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
     args.graphics, args.ref, args.bin, args.out = (
@@ -268,6 +276,10 @@ def main():
 
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
         results = list(ex.map(process_direct, enumerate(direct_files)))
+    # every collision mesh with its file, in the order of the corpus (the direct sources are of continents/indoors)
+    written = [("cmb", "continents/indoors", name, same_name.source_name(res["path"], args.graphics))
+               for res in results for name, status in res.get("igs", [])]
+    compared = {}
 
     for res in results:
         if res.get("t1") is not None:
@@ -338,12 +350,23 @@ def main():
         counts, lines = ligo_report(lresults)
         for line in lines:
             print(line)
+        for res in lresults:
+            source = same_name.source_name(res["path"], args.graphics)
+            for name, status in res.get("igs", []):
+                written.append(("ligo_cmb", "ecosystems/" + res["eco"], name, source))
+                # (ligo_report counts the last writer's copy)
+                compared[("ligo_cmb", "ecosystems/" + res["eco"], name.lower())] = source
         ligo_match, ligo_close, ligo_diff, ligo_noref, ligo_exportfail = (
             counts[k] for k in ("match", "close", "diff", "noref", "exportfail"))
         print("ligo T3: %d byte-identical, %d within float tolerance, %d differ, %d without ref, %d export failures"
               % (ligo_match, ligo_close, ligo_diff, ligo_noref, ligo_exportfail))
 
     fails = t1_fail + t2_fail
+    if args.t3:
+        # the collision meshes of one name several files of a project write: asset errors, held against the list (those
+        # of the ligo tier with --ligo)
+        fails += same_name.report(written, args.same_name_list, ("cmb", "ligo_cmb") if args.ligo else ("cmb",), True,
+                                  compared)
     if args.gate_t3 and have_ref:
         fails += over_budget(direct_diff, direct_exportfail, DIRECT_DIFF_BUDGET)
         print("\ndirect diff budget: %d used / %d allowed (%d diff + %d export-fail)"

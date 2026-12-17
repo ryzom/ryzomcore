@@ -29,6 +29,10 @@ non-biped by scanning for the "Biped Object" UTF-16 marker, filters git-lfs stub
 Every reference folder given (--ref-direct, --ref-optimized; either list may be empty) is read; one that is not there
 is an error (exit 2).
 
+The anim process names the animation of a file after the file, into the folder of its project: files of one name in two
+source folders of a project write one animation, an asset error printed with all its writers (same_name.py, against
+the list same_name_outputs.txt).
+
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
@@ -37,6 +41,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the reference folders, required
+import same_name  # the outputs of one name several files of a project write
+
+# the kinds of output whose writers this script holds against the list of same_name.py
+SAME_NAME_KINDS = ("anim",)
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -681,6 +689,9 @@ def main():
                          "mid-relink fails spuriously (this holds for the serial run too, it "
                          "just has a longer exposure window).")
     ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
+                    help="the outputs of one name several files of a project write, as the graphics folder has them (the "
+                         "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
     args.graphics, args.workspace, args.bin = (os.path.normpath(p) for p in (args.graphics, args.workspace, args.bin))
@@ -710,6 +721,11 @@ def main():
     if not files:
         print(corpus_folders.skip_no_files("source file of the anim process", [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         sys.exit(SKIP_CODE)
+    # the animations of one name several files of a project write, of the whole corpus: asset errors, held against the
+    # list (each file's export is compared with the reference of its name as any)
+    same_name_fails = same_name.report(
+        same_name.named_after_files("anim", ".anim", [("common/" + group, full) for group, d, name, full in files], args.graphics),
+        args.same_name_list, SAME_NAME_KINDS, True)
 
     if args.nonbiped_only:
         files = [f for f in files if is_git_lfs_stub(f[3]) or not is_biped(f[3])]
@@ -761,7 +777,7 @@ def main():
         for name, summary, err in sorted(fails["t3info"], key=_worstkey)[:15]:
             print(f"  T3 INFO {name}: {summary}")
 
-    fail = len(fails["t1"]) + len(fails["t2"])
+    fail = len(fails["t1"]) + len(fails["t2"]) + same_name_fails
     if args.gate_t3 and args.t3:
         bb = buckets.get("biped", {})
         if bb.get("t3_direct_fail", 0) or bb.get("t3_err", 0) or bb.get("t3_opt_crash", 0):

@@ -1,0 +1,62 @@
+# The outputs of one name that more than one source file of a project writes (read by same_name.py, for the corpus
+# scripts of each kind): one <kind>:<project>:<output>: <source>; <source>... per line, the sources relative to the
+# graphics folder in the order of the corpus; '#' starts a comment. The list is that of the graphics folder the
+# reference export was made from (NEL_CORPUS_GRAPHICS). Each is an asset error: an output comes from one source file,
+# and of several the project keeps one, which one depending on the order of the export. A case the list does not give,
+# or gives with other writers, fails the script that checks its kind, and so does a listed case that no longer happens:
+# a case leaves the list when its output is given one source file.
+#
+# Not listed, as no run writes it twice: the character LOD TR_MO_sagass_selle.clod of common/fauna is the name of a node
+# of stuff/lod_actors/lod_fauna/tr_mo_sagass_lod.max and of one of stuff/lod_actors/lod_fauna/tr_mo_sagass_selle_lod.max;
+# the first has no skinning, which the export refuses (gltf_corpus_expected_failures.txt), as the export plugin does.
+
+# shapes of one node name in several files (shape_corpus.py)
+shape:common/characters:fy_hom_armor01_hand.shape: stuff/fyros/agents/actors/male/fy_hom_armor01.max; stuff/fyros/agents/actors/male/fy_hom_armor01_hand.max  # the copies differ
+shape:common/characters:fy_hof_armor01_hand.shape: stuff/fyros/agents/actors/female/fy_hof_armor01.max; stuff/fyros/agents/actors/female/fy_hof_armor01_hand.max  # the copies differ
+shape:common/characters:tr_hof_armor01_armpad.shape: stuff/tryker/agents/actors/female/tr_hof_armor01.max; stuff/tryker/agents/actors/female/tr_hof_armor01_hand_fp.max  # the copies differ
+shape:common/characters:zo_hom_cheveux_lead.shape: stuff/zorai/agents/actors/male/zo_hom_civil01_lead.max; stuff/zorai/agents/actors/visages/zo_hom_cheveux_lead.max  # the copies differ
+shape:common/characters:zo_hof_caster01_bottes_armor01.shape: stuff/zorai/agents/actors/female/zo_hof_caster01.max; stuff/zorai/agents/actors/female/zo_hof_caster01_bottes_armor01.max  # the copies are byte-equal
+shape:common/characters:ca_hof_casque01.shape: stuff/caravan/agents/actors/female/ca_hof_armor01.max; stuff/caravan/agents/actors/visages/ca_hof_casque01.max  # the copies differ
+shape:common/characters:ge_hof_casque01.shape: stuff/generique/agents/actors/visages/ge_hof_casque00.max; stuff/generique/agents/actors/visages/ge_hof_casque01.max  # the copies differ
+shape:common/objects:ca_hof_acc_gauntlet.shape: stuff/generique/agents/accessories/ge_hof_acc_gauntlet_kami.max; stuff/caravan/agents/accessories/ca_hof_acc_gauntlet.max  # the copies differ
+shape:common/objects:ge_mission_3_caisses.shape: stuff/generique/agents/accessories/ge_mission_3_caisses.max; stuff/generique/agents/accessories/ge_mission_entrepot.max  # the copies differ
+shape:common/objects:candide.shape: stuff/generique/agents/accessories/ge_mission_entrepot.max; stuff/caravan/agents/accessories/gars.max  # the copies differ
+shape:common/sfx:ma_fx_rat00.shape: sfx/meshtoparticle/ma_fx_rats.max; sfx/meshtoparticle/rats.max  # the copies differ
+shape:common/sfx:ma_fx_rat01.shape: sfx/meshtoparticle/ma_fx_rats.max; sfx/meshtoparticle/rats.max  # the copies differ
+shape:common/sfx:ma_fx_rat02.shape: sfx/meshtoparticle/ma_fx_rats.max; sfx/meshtoparticle/rats.max  # the copies differ
+shape:common/sfx:ma_fx_rat03.shape: sfx/meshtoparticle/ma_fx_rats.max; sfx/meshtoparticle/rats.max  # the copies differ
+shape:common/sfx:ma_fx_rat04.shape: sfx/meshtoparticle/ma_fx_rats.max; sfx/meshtoparticle/rats.max  # the copies differ
+shape:common/sfx:splashcouronea01.shape: sfx/meshtoparticle/splahcourone.max; sfx/meshtoparticle/splahcouronea.max  # the copies are byte-equal
+shape:common/sfx:splashcouronea02.shape: sfx/meshtoparticle/splahcourone.max; sfx/meshtoparticle/splahcouronea.max  # the copies are byte-equal
+shape:common/sfx:splashcouronea03.shape: sfx/meshtoparticle/splahcourone.max; sfx/meshtoparticle/splahcouronea.max  # the copies are byte-equal
+shape:common/sfx:splashcouronea04.shape: sfx/meshtoparticle/splahcourone.max; sfx/meshtoparticle/splahcouronea.max  # the copies are byte-equal
+shape:ecosystems/desert:fy_fire_camp.shape: landscape/ligo/desert/max/zonematerial-converted-155_ea.max; landscape/ligo/desert/max/zonematerial-converted-brandon.max  # the copies differ
+shape:ecosystems/jungle:ju_water_jungle_coude.shape: landscape/ligo/jungle/max/zonematerial-jungle-2.max; landscape/ligo/jungle/max/zonematerial-jungle-2_goo.max  # the copies differ
+shape:ecosystems/jungle:zo_com_ambre.shape: landscape/ligo/jungle/max/zonematerial-jungle-village_nb_01.max; landscape/ligo/jungle/max/zonematerial-jungle-village_nb_02.max; landscape/ligo/jungle/max/zonematerial-jungle-village_nb_03.max; landscape/ligo/jungle/max/zonematerial-jungle-village_nb_04.max; landscape/ligo/jungle/max/zonematerial-jungle-village_nb_05.max  # the copies differ
+shape:ecosystems/lacustre:tr_bar_loupiote_inter.shape: landscape/ligo/lacustre/max/zonematerial-bassin-new_village_c.max; landscape/ligo/lacustre/max/zonematerial-converted-village_a.max; landscape/ligo/lacustre/max/zonematerial-converted-village_b.max; landscape/ligo/lacustre/max/zonematerial-converted-village_d.max  # the copies differ
+
+# default animations of one node name in several files (shape_corpus.py)
+shape_anim:common/construction:Sun.anim: stuff/generique/decors/constructions/gen_bt_atelier.max; stuff/generique/decors/constructions/gen_bt_auberge.max; stuff/generique/decors/constructions/gen_bt_autel_kami.max; stuff/generique/decors/constructions/gen_bt_caravane.max; stuff/generique/decors/constructions/gen_bt_comptoir.max; stuff/generique/decors/constructions/gen_bt_drapeau_revendication.max; stuff/generique/decors/constructions/gen_bt_ecole.max; stuff/generique/decors/constructions/gen_bt_ecurie_zc.max; stuff/generique/decors/constructions/gen_bt_maison_commune.max; stuff/generique/decors/constructions/gen_bt_ruines.max; stuff/generique/decors/constructions/gen_bt_silo.max; stuff/generique/decors/constructions/gen_bt_tourgarde.max  # the copies are byte-equal
+shape_anim:common/objects:Sun.anim: stuff/generique/agents/accessories/ge_mission_outpost_infostele.max; stuff/generique/agents/accessories/ge_mission_ruine_tour.max; stuff/generique/agents/accessories/ge_pvp_spire_kami.max; stuff/generique/agents/accessories/ge_pvp_spire_karavan.max; stuff/generique/agents/accessories/ge_pvp_spire_socle.max  # the copies are byte-equal
+
+# lightmaps of one node name in several files whose names begin with one letter (lightmap_corpus.py)
+lightmap:ecosystems/lacustre:z_tr_bar_loupiote_inter_0.tga: landscape/ligo/lacustre/max/zonematerial-bassin-new_village_c.max; landscape/ligo/lacustre/max/zonematerial-converted-village_a.max; landscape/ligo/lacustre/max/zonematerial-converted-village_b.max; landscape/ligo/lacustre/max/zonematerial-converted-village_d.max  # the copies differ
+lightmap:ecosystems/lacustre:z_tr_bar_loupiote_inter_1.tga: landscape/ligo/lacustre/max/zonematerial-bassin-new_village_c.max; landscape/ligo/lacustre/max/zonematerial-converted-village_a.max; landscape/ligo/lacustre/max/zonematerial-converted-village_b.max; landscape/ligo/lacustre/max/zonematerial-converted-village_d.max  # the copies are equal as parsed
+
+# instance groups of one name in several files (ig_corpus.py)
+ig:common/construction:Gen_bt_ca_destroyer.ig: stuff/generique/decors/constructions/gen_bt_caravane.max; stuff/generique/decors/constructions/gen_bt_newset_outpost.max  # the copies differ
+ig:common/construction:Gen_Bt_Ecole.ig: stuff/generique/decors/constructions/gen_bt_ecole.max; stuff/generique/decors/constructions/gen_bt_newset_outpost.max  # the copies differ
+
+# animations of files of one name in two source folders (anim_corpus.py)
+anim:common/characters:tr_hom_magie_att_end.anim: stuff/tryker/agents/actors/male/animation/anims/tr_hom_magie_att_end.max; stuff/tryker/agents/actors/female/animation/anims/tr_hom_magie_att_end.max  # the copies are byte-equal
+anim:common/characters:tr_hom_magie_att_init.anim: stuff/tryker/agents/actors/male/animation/anims/tr_hom_magie_att_init.max; stuff/tryker/agents/actors/female/animation/anims/tr_hom_magie_att_init.max  # the copies are byte-equal
+anim:common/characters:tr_hom_magie_att_loop.anim: stuff/tryker/agents/actors/male/animation/anims/tr_hom_magie_att_loop.max; stuff/tryker/agents/actors/female/animation/anims/tr_hom_magie_att_loop.max  # the copies are byte-equal
+anim:common/characters:tr_hom_magie_cur_end.anim: stuff/tryker/agents/actors/male/animation/anims/tr_hom_magie_cur_end.max; stuff/tryker/agents/actors/female/animation/anims/tr_hom_magie_cur_end.max  # the copies are byte-equal
+anim:common/characters:tr_hom_magie_cur_init.anim: stuff/tryker/agents/actors/male/animation/anims/tr_hom_magie_cur_init.max; stuff/tryker/agents/actors/female/animation/anims/tr_hom_magie_cur_init.max  # the copies are byte-equal
+anim:common/characters:tr_hom_magie_cur_loop.anim: stuff/tryker/agents/actors/male/animation/anims/tr_hom_magie_cur_loop.max; stuff/tryker/agents/actors/female/animation/anims/tr_hom_magie_cur_loop.max  # the copies are byte-equal
+
+# instance groups of one name in several bricks (ligo_ig_corpus.py)
+ligo_ig:ecosystems/jungle:foret-10_mz_souche_foret.ig: landscape/ligo/jungle/max/zonematerial-foret-10_mz_souche_foret.max; landscape/ligo/jungle/max/zonematerial-foret-10_mz_souche_foret_ring2.max  # the copies are byte-equal
+ligo_ig:ecosystems/jungle:foret-13_mz_arene.ig: landscape/ligo/jungle/max/zonematerial-foret-13_mz_arene.max; landscape/ligo/jungle/max/zonematerial-foret-13_mz_arene_ring2.max  # the copies are byte-equal
+ligo_ig:ecosystems/jungle:jungle-2.ig: landscape/ligo/jungle/max/zonematerial-jungle-2.max; landscape/ligo/jungle/max/zonematerial-jungle-2_goo.max  # the copies differ
+ligo_ig:ecosystems/jungle:jungle2-landmark_a.ig: landscape/ligo/jungle/max/zonematerial-jungle2-landmark_a.max; landscape/ligo/jungle/max/zonematerial-jungle2-landmark_a_ring2.max  # the copies are byte-equal

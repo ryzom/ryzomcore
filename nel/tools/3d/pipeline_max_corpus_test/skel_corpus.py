@@ -19,6 +19,10 @@ git-lfs stubs, and runs three test tiers:
                              export carries bytes of earlier serial versions and bytes that hold no
                              value, so they are no evidence; every gate reads parsed bones.
 
+The skel process names the skeleton of a file after the file, into the folder of its project: files of one name in two
+source folders of a project write one skeleton, an asset error printed with all its writers (same_name.py, against the
+list same_name_outputs.txt).
+
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
@@ -27,6 +31,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the reference folders, required
+import same_name  # the outputs of one name several files of a project write
+
+# the kinds of output whose writers this script holds against the list of same_name.py
+SAME_NAME_KINDS = ("skel",)
 
 # Autotools/CTest skip convention: exit 77 means "test could not run here", distinct from a real
 # failure (exit 1). Used when the private asset checkouts (ryzomcore_graphics, core4_data,
@@ -46,6 +54,17 @@ def parse_workspace(path):
             if m:
                 dirs.append(m.group(1))
     return dirs
+
+def project_files(graphics_dir, workspace_dir):
+    """[(project, path)] of the source files, in the order of enumerate_corpus."""
+    files = []
+    for group in ("fauna", "characters"):
+        for d in parse_workspace(os.path.join(workspace_dir, "common", group, "directories.py")):
+            full_dir = os.path.normpath(os.path.join(graphics_dir, d))  # d is written with '/'
+            if os.path.isdir(full_dir):
+                files += [("common/" + group, os.path.join(full_dir, name)) for name in sorted(os.listdir(full_dir))
+                          if name.lower().endswith(".max")]
+    return files
 
 def enumerate_corpus(graphics_dir, workspace_dir):
     all_dirs = []
@@ -485,6 +504,9 @@ def main():
                          "dpos exact+close >= 72%%; non-biped dpos and drot 100%% exact")
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
+    ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
+                    help="the outputs of one name several files of a project write, as the graphics folder has them (the "
+                         "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
     args.graphics, args.workspace, args.bin, args.ref_biped, args.ref_nonbiped = (
@@ -518,10 +540,13 @@ def main():
 
     buckets = run_tests(args.bin, files, args.t1, args.t2, args.t3, ref_biped, ref_nonbiped, args.output, args.jobs)
     report(buckets, args.t1, args.t2, args.t3, args.verbose)
+    # the skeletons of one name several files of a project write: asset errors, held against the list
+    fail = same_name.report(same_name.named_after_files("skel", ".skel", project_files(args.graphics, args.workspace),
+                                                        args.graphics),
+                            args.same_name_list, SAME_NAME_KINDS, True)
 
     # Non-zero exit if any T1/T2 failure surfaced (T3 mismatches are epsilon-tolerated unless
     # --gate-t3 asks for the accuracy regression gate).
-    fail = 0
     for k in ("biped", "nonbiped"):
         b = buckets.get(k, {})
         fail += len(b.get("t1_fail", [])) + len(b.get("t2_fail", []))

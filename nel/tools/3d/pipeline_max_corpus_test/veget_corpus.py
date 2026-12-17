@@ -17,6 +17,8 @@ runs:
         a difference of that file.
         --min-identical counts the files equal as parsed (byte-identical included), --max-diff the
         files that differ as parsed.
+        A vegetable of one name that several files of an ecosystem write is an asset error, printed with all
+        its writers (same_name.py, against the list same_name_outputs.txt); each file's copy is compared.
 
 Landing (2026-07-09, §10z-onze): first pass of the tool, size-match verified on the samples;
 byte-identity present on the primes_racines sample, float-noise diffs on jungle. Whole-corpus
@@ -29,6 +31,10 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import veget_parse  # same-directory parsed .veget comparison
 import corpus_folders  # the reference folder, required
+import same_name  # the outputs of one name several files of a project write
+
+# the kinds of output whose writers this script holds against the list of same_name.py
+SAME_NAME_KINDS = ("veget",)
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -72,6 +78,9 @@ def main():
                     help="maximum count of exported files that differ from their reference as parsed")
     ap.add_argument("--only", default=None, help="substring filter on the .max path")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
+    ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
+                    help="the outputs of one name several files of a project write, as the graphics folder has them (the "
+                         "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
     args.graphics, args.ref, args.bin, args.out = (
@@ -221,6 +230,11 @@ def main():
             print("    %s" % s)
 
     fails = t1_fail + t2_fail + len(export_fail)
+    if args.t3:
+        # the vegetables of one name several files of an ecosystem write: asset errors, held against the list
+        written = [("veget", "ecosystems/" + res["eco"], os.path.basename(p), same_name.source_name(res["path"], args.graphics))
+                   for res in results for p in sorted(res.get("t3new") or [])]
+        fails += same_name.report(written, args.same_name_list, SAME_NAME_KINDS, not args.only)
     if args.gate_t3:
         if identical + parsed_equal < args.min_identical:
             print("GATE: %d files equal as parsed, floor %d" % (identical + parsed_equal, args.min_identical))

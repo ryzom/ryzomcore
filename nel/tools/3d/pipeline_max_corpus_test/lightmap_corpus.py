@@ -21,6 +21,8 @@ looks the textures up in the folders texture_folders() gives (the graphics tree'
 among them); each texture it does not find is a TEXTURE MISSING line (texture-missing).
 
 Per-file scratch directories (no shared-outdir races — the veget_corpus lesson).
+A lightmap or a lightmap log of one name that several files of a project write is an asset error, printed with all its
+writers (same_name.py, against the list same_name_outputs.txt); each file's copy is compared with the reference as any.
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
@@ -29,6 +31,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the reference folder, required
+import same_name  # the outputs of one name several files of a project write
+
+# the kinds of output whose writers this script holds against the list of same_name.py
+SAME_NAME_KINDS = ("lightmap", "lightmap_log")
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -301,9 +307,11 @@ def receiver_geometries(returncode, stdout, stderr):
 
 
 def run_file(args, proj, path, refdirs):
-    """Returns a stats Counter + report lines for one .max file."""
+    """Returns a stats Counter, report lines and the outputs written, [(kind of same_name.py, file name)], for one .max
+    file."""
     st = collections.Counter()
     lines = []
+    written = []
     stem = os.path.splitext(os.path.basename(path))[0]
     scratch = os.path.join(args.scratch, proj.replace("/", "_"), stem)
     shutil.rmtree(scratch, ignore_errors=True)
@@ -324,7 +332,7 @@ def run_file(args, proj, path, refdirs):
         st["no-receivers"] += 1
         if not args.keep:
             shutil.rmtree(scratch, ignore_errors=True)
-        return st, lines
+        return st, lines, written
     st["scenes"] += 1
 
     # texture search paths for occluder transparency sampling
@@ -353,7 +361,10 @@ def run_file(args, proj, path, refdirs):
         lines.append("LM FAIL %s (%s): %s" % (stem, proj, (r.stderr or "").strip().splitlines()[-1:]))
         if not args.keep:
             shutil.rmtree(scratch, ignore_errors=True)
-        return st, lines
+        return st, lines, written
+    # the lightmaps and the logs the lightmapper wrote, which go into one folder of the project
+    written = ([("lightmap", f) for f in sorted(os.listdir(lmdir)) if f.endswith(".tga")]
+               + [("lightmap_log", f) for f in sorted(os.listdir(lmdir)) if f.endswith(".txt")])
 
     # The geometries of the receivers (the tool's dump of the scene): the node each lightmap is named after, by
     # receiver; a multi-LOD receiver has a geometry per level
@@ -367,7 +378,7 @@ def run_file(args, proj, path, refdirs):
         lines.append("LM FAIL %s (%s): %s" % (stem, proj, error))
         if not args.keep:
             shutil.rmtree(scratch, ignore_errors=True)
-        return st, lines
+        return st, lines, written
     multi_shapes = set(shape_file(r) for r, g in geoms.items() if len(g) > 1)
     multi_nodes = set(lm_node(n) for r, g in geoms.items() if len(g) > 1 for n in g)
     all_nodes = set(lm_node(n) for g in geoms.values() for n in g)
@@ -462,7 +473,7 @@ def run_file(args, proj, path, refdirs):
 
     if not args.keep:
         shutil.rmtree(scratch, ignore_errors=True)
-    return st, lines
+    return st, lines, written
 
 
 def main():
@@ -485,6 +496,9 @@ def main():
     ap.add_argument("--max-log-diff", type=int, default=0)
     ap.add_argument("--max-lm-fail", type=int, default=0)
     ap.add_argument("--max-harness-error", type=int, default=0)
+    ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
+                    help="the outputs of one name several files of a project write, as the graphics folder has them (the "
+                         "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
     args.graphics, args.workspace, args.ref, args.bin, args.scratch = (
@@ -526,18 +540,23 @@ def main():
         except Exception as e:
             st = collections.Counter()
             st["harness-error"] += 1
-            return st, ["HARNESS ERROR %s: %s" % (path, e)]
+            return st, ["HARNESS ERROR %s: %s" % (path, e)], []
 
+    written = []  # (kind, project, file name, source file) in the order of the corpus
     with ThreadPoolExecutor(max_workers=args.jobs) as ex:
-        for st, lines in ex.map(work, corpus):
+        for (proj, path), (st, lines, outputs) in zip(corpus, ex.map(work, corpus)):
             total.update(st)
             report.extend(lines)
+            written += [(kind, proj, name, same_name.source_name(path, args.graphics)) for kind, name in outputs]
 
     for l in report:
         print(l)
     print("== lightmap corpus ==")
     for k in sorted(total):
         print("%-18s %d" % (k, total[k]))
+    # the lightmaps and logs of one name several files of a project write: asset errors, held against the list
+    same_name_fails = same_name.report(written, args.same_name_list, SAME_NAME_KINDS,
+                                       not (args.project or args.only or args.limit))
 
     if args.gate:
         bad = (total["shape-diff"] > args.max_shape_diff
@@ -545,7 +564,8 @@ def main():
                or total["log-diff"] > args.max_log_diff
                or total["lightmapper-fail"] > args.max_lm_fail
                or total["harness-error"] > args.max_harness_error)
-        sys.exit(1 if bad else 0)
+        sys.exit(1 if bad or same_name_fails else 0)
+    sys.exit(1 if same_name_fails else 0)
 
 
 if __name__ == "__main__":

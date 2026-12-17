@@ -23,6 +23,11 @@ The export is given no particle folder: the clusterize link test reads the parti
 instance where the instance stores it, in the graphics folder (--db), as the export plugin opens it.
 A reference folder given that is not there is an error (exit 2).
 
+An instance group of one name that several files of a project write is an asset error, printed with all its writers
+(same_name.py, against the list same_name_outputs.txt). Of its copies the first file's is compared, the one a run of
+the export process leaves in the reference, for as long as the assets have the fault: the export script of the process
+writes an instance group only where it is older than the .max file (NeLTestFileDate in ig_export.ms).
+
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
@@ -31,6 +36,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders
+import same_name  # the outputs of one name several files of a project write
+
+# the kinds of output whose writers this script holds against the list of same_name.py
+SAME_NAME_KINDS = ("ig",)
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -133,6 +142,9 @@ def main():
                     help="allowed direct-ref field-compare failures under --gate-t3 (regression guard, 0 = strict — retired 2026-07-08 when the last open TR_hall_reu_vitrine_decors diff closed via §10w's Edit Mesh 0x0130 fix)")
     ap.add_argument("--only", default=None, help="substring filter on the .max path")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
+    ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
+                    help="the outputs of one name several files of a project write, as the graphics folder has them (the "
+                         "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
     args.graphics, args.workspace, args.igref, args.bin, args.out = (
@@ -248,12 +260,13 @@ def main():
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
         results = list(ex.map(process_file, enumerate(corpus)))
 
-    # Serial aggregation in submission order (deterministic output). The original serial driver
-    # shared one output dir per subdir, so a same-named ig produced by more than one .max in the
-    # same subdir was compared only for the first producer (subsequent ones were already on disk
-    # and dropped by the new-files diff). Replicate that first-producer-per-(subdir, ig) dedup so
-    # the parallel run's counts match the serial run exactly.
+    # Serial aggregation in submission order (deterministic output). An ig of a name several .max files write is an asset
+    # error (said below with its writers); of its copies the first file's in a source folder is compared, the one a run of
+    # the export process leaves in the reference (ig_export.ms skips an ig newer than the .max file), for as long as the
+    # assets have the fault.
     seen_ig = set()
+    written = []  # (kind, project, ig file, source file) in the order of the corpus
+    compared = {}
     for res in results:
         proj, path = res["proj"], res["path"]
         if res["stub"]:
@@ -282,10 +295,13 @@ def main():
             exported += 1
             for ig in res["igs"]:
                 igfile = ig["name"]
+                source = same_name.source_name(path, args.graphics)
+                written.append(("ig", proj, igfile, source))
                 key = (res["subdir"], igfile)
                 if key in seen_ig:
                     continue
                 seen_ig.add(key)
+                compared.setdefault(("ig", proj, igfile.lower()), source)
                 dk, dout = ig["direct"]
                 if dk == "match":
                     direct_match += 1
@@ -345,6 +361,9 @@ def main():
             print("    DIFF %s" % (d,))
 
     fails = t1_fail + t2_fail + len(export_fail)
+    if args.t3:
+        # the igs of one name several files of a project write: asset errors, held against the list
+        fails += same_name.report(written, args.same_name_list, SAME_NAME_KINDS, not args.only, compared)
     if args.gate_t3:
         if direct_diff > args.max_direct_diff:
             fails += direct_diff - args.max_direct_diff
