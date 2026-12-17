@@ -24,6 +24,14 @@ without it, the environment variable NEL_GRAPHICS_DIR. Without a graphics folder
 copies are written under --scratch (one per running file, deleted
 after each run). Exit 1 on any failure or when an edit kind is exercised on fewer files than its
 --min-edit floor.
+
+Every tier on every file is a process of its own, and all of them run in one pool of -j jobs (default: the processors
+less two): a tier reads nothing another writes (each reads the .max file, and writes its scratch copies under names
+that carry the id of its process), so no tier waits for the slowest file of the tier before it. The results of a tier
+are printed, in the order of the files, once every file of it and of the tiers before it is done. Memory: the edit
+test of the largest brick of root_develop (zonematerial-converted-1_mz_city.max, 140 MB) holds about 4 GB, and 30 jobs
+of the edit tier on the large bricks and scenes held up to about 7.5 GB together; on a machine with less memory to
+spare, give a lower -j.
 """
 
 import argparse
@@ -42,6 +50,9 @@ import tool_failures  # the reader of an expected list: <kind>:<path> per line
 SKIP_CODE = 77
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 TIERS = ['selftest', 'modify-save', 'null-save', 'edit']
+# the modes of pipeline_max_corpus_test each tier runs on every file, in the order of the tiers
+TIER_MODES = [('selftest', '--pb2-selftest'), ('selftest', '--oldpb-selftest'), ('selftest', '--appdata-selftest'),
+              ('modify-save', '--modify-save-test'), ('null-save', '--mtl-null-save'), ('edit', '--mtl-edit-test')]
 EDIT_RE = re.compile(r'^(OK|SKIP|REFUSED|FAIL) edit (\S+): (.*)$')
 EDIT_KINDS = ['name', 'string', 'bitmap-path', 'texture-reference', 'placement', 'keys-linear-float', 'keys-bezier-float',
               'on-off']
@@ -82,6 +93,16 @@ def list_max(root):
 	return res
 
 
+def pooled(jobs, modes, files, fn):
+	"""fn(mode, file) for every mode and every file, in one pool of jobs threads, queued mode after mode: yields for each
+	mode in turn (mode, [the result of each file, in the order of files]), as soon as every file of it is done. A mode
+	does not wait for the one before it: its files start as soon as the queue reaches them."""
+	with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as ex:
+		queued = [(mode, [ex.submit(fn, mode, f) for f in files]) for mode in modes]
+		for mode, futures in queued:
+			yield mode, [future.result() for future in futures]
+
+
 def run(exe, args, cwd):
 	try:
 		r = subprocess.run([exe] + args, capture_output=True, text=True, errors='replace', timeout=1800, cwd=cwd)
@@ -102,7 +123,7 @@ def main():
 	ap.add_argument('--bin', required=True)
 	ap.add_argument('--scratch', required=True)
 	ap.add_argument('--graphics', default=None, help='the graphics folder (without it, the environment variable NEL_GRAPHICS_DIR)')
-	ap.add_argument('-j', '--jobs', type=int, default=8)
+	ap.add_argument('-j', '--jobs', type=int, default=max(1, (os.cpu_count() or 4) - 2))
 	ap.add_argument('--tiers', default=','.join(TIERS))
 	ap.add_argument('--match', default=None)
 	ap.add_argument('--min-edit', action='append', default=[], help='kind=N: the kind must pass on at least N files')
@@ -146,16 +167,16 @@ def main():
 	fails = []
 	ok = True
 
-	def per_file(fn):
-		with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
-			return list(ex.map(fn, files))
+	# (mode, [(file, exit code, output, error output)]) for each mode of the tiers asked, in the order of TIER_MODES
+	results = pooled(args.jobs, [mode for tier, mode in TIER_MODES if tier in tiers], files,
+	                 lambda mode, p: (p,) + run(exe, [mode, '--temp-dir', args.scratch, p], args.scratch))
 
 	def rel(p):
 		return os.path.relpath(p, args.graphics).replace('\\', '/')
 
 	if 'selftest' in tiers:
-		for mode, prefix in (('--pb2-selftest', 'pb2-selftest'), ('--oldpb-selftest', 'oldpb-selftest'), ('--appdata-selftest', 'appdata-selftest')):
-			res = per_file(lambda p: (p,) + run(exe, [mode, '--temp-dir', args.scratch, p], args.scratch))
+		for prefix in ('pb2-selftest', 'oldpb-selftest', 'appdata-selftest'):
+			mode, res = next(results)
 			n_ok = 0
 			for p, rc, out, err in res:
 				line = summary(out, prefix)
@@ -166,7 +187,7 @@ def main():
 			print('SELFTEST %s: %d/%d ok' % (prefix, n_ok, len(files)), flush=True)
 
 	if 'modify-save' in tiers:
-		res = per_file(lambda p: (p,) + run(exe, ['--modify-save-test', '--temp-dir', args.scratch, p], args.scratch))
+		mode, res = next(results)
 		n_ok = n_skip = 0
 		for p, rc, out, err in res:
 			line = summary(out, 'modify-save') or ''
@@ -179,7 +200,7 @@ def main():
 		print('MODIFY-SAVE: %d ok, %d skipped (no fixed-size parameter), of %d' % (n_ok, n_skip, len(files)), flush=True)
 
 	if 'null-save' in tiers:
-		res = per_file(lambda p: (p,) + run(exe, ['--mtl-null-save', '--temp-dir', args.scratch, p], args.scratch))
+		mode, res = next(results)
 		n_ok = 0
 		skips = []
 		for p, rc, out, err in res:
@@ -195,7 +216,7 @@ def main():
 			print('  skipped %s: %s' % (r, line))
 
 	if 'edit' in tiers:
-		res = per_file(lambda p: (p,) + run(exe, ['--mtl-edit-test', '--temp-dir', args.scratch, p], args.scratch))
+		mode, res = next(results)
 		kinds = collections.OrderedDict()
 		file_skips = []
 		refused = {}  # file -> the kinds refused

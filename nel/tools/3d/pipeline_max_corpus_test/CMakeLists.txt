@@ -377,7 +377,9 @@ IF (Python3_Interpreter_FOUND)
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 	# mtl_write_corpus_test.py: the edits of the material write gate refused for the time a file was saved at, counted
-	# apart and checked against mtl_write_expected_refusals.txt (needs neither binaries nor an asset checkout).
+	# apart and checked against mtl_write_expected_refusals.txt, and the pool its tiers run in, which gives the results of
+	# each tier in the order of the files and does not hold a tier back until the one before it ends (needs neither
+	# binaries nor an asset checkout).
 	ADD_TEST(NAME pipeline_max_mtl_write_refusals
 		COMMAND ${Python3_EXECUTABLE} mtl_write_corpus_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -531,7 +533,8 @@ IF (Python3_Interpreter_FOUND)
 	# saved at: on-off passes on one file fewer.
 	# The edits of keys a file saved away from frame 0 locks are refused by the library and counted apart; each is one
 	# mtl_write_expected_refusals.txt lists with its reason, and each it lists happens.
-	# Scratch copies go to the build tree.
+	# Scratch copies go to the build tree. Every mode on every file is a process of its own, all of them in one pool:
+	# RUNTIME about 42 minutes with the default jobs (cores - 2) on 32 processors, most of it the edit tier.
 	ADD_TEST(NAME pipeline_max_mtl_write_corpus
 		COMMAND ${Python3_EXECUTABLE} mtl_write_corpus.py --graphics ${NEL_CORPUS_GRAPHICS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_corpus_test>

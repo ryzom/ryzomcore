@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests of the refusals of the edit tier of mtl_write_corpus.py: an edit the library refuses for the time its file was
 saved at is counted apart, and fails the gate when the expected refusals do not list it, as an expected refusal of a
-file of the run that does not happen does; and of mtl_write_expected_refusals.txt, which reads as such a list.
+file of the run that does not happen does; of mtl_write_expected_refusals.txt, which reads as such a list; and of the
+pool the tiers run in, which gives the results of each tier in the order of the files and starts the files of a tier
+without waiting for the tier before it.
 
   mtl_write_corpus_test.py
 
@@ -10,6 +12,8 @@ Needs no binaries and no asset checkout. Exit 0 when every case holds, 1 otherwi
 
 import os
 import sys
+import threading
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -44,6 +48,29 @@ class RefusalTest(unittest.TestCase):
         expected, error = tool_failures.read(os.path.join(HERE, "mtl_write_expected_refusals.txt"), mtl_write_corpus.EDIT_KINDS)
         self.assertIsNone(error)
         self.assertEqual({CUTE.lower(): {"on-off": False}}, dict(expected))
+
+
+class PoolTest(unittest.TestCase):
+    def test_the_results_of_each_mode_come_in_the_order_of_the_files(self):
+        def run(mode, f):
+            time.sleep(0.02 * (5 - f))  # the later files end first
+            return mode, f
+
+        got = list(mtl_write_corpus.pooled(4, ["--a", "--b"], [1, 2, 3, 4], run))
+        self.assertEqual([("--a", [("--a", f) for f in (1, 2, 3, 4)]), ("--b", [("--b", f) for f in (1, 2, 3, 4)])], got)
+
+    def test_a_mode_does_not_wait_for_the_mode_before_it(self):
+        # the first file of the first mode ends once a file of the second mode has started, which a pool that waits
+        # for the end of a mode before it starts the next never does (the wait then gives up, False)
+        started = threading.Event()
+
+        def run(mode, f):
+            if mode == "--b":
+                started.set()
+                return True
+            return started.wait(30) if f == 1 else True
+
+        self.assertEqual([("--a", [True, True]), ("--b", [True, True])], list(mtl_write_corpus.pooled(2, ["--a", "--b"], [1, 2], run)))
 
 
 if __name__ == "__main__":
