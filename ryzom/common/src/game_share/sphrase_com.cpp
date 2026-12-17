@@ -117,6 +117,23 @@ void	CSPhraseCom::serial(NLMISC::IStream &impulse)
 		// write
 		impulse.serialCont(compBricks);
 	}
+
+	// Icon brick (same 16 bits compression), 0 = automatic
+	uint16	compIcon = 0;
+	if(impulse.isReading())
+	{
+		impulse.serial(compIcon);
+		if(compIcon == 0)
+			IconBrick = CSheetId::Unknown;
+		else
+			IconBrick.buildSheetId(compIcon-1, sbrickType);
+	}
+	else
+	{
+		if(IconBrick.asInt() && IconBrick.getShortId() < 65535)
+			compIcon = (uint16)(IconBrick.getShortId()+1);
+		impulse.serial(compIcon);
+	}
 }
 
 // ***************************************************************************

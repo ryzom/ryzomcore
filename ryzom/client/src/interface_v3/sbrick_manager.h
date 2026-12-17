@@ -112,6 +112,9 @@ public:
 	/// Get list of all bricks for a family
 	const std::vector<NLMISC::CSheetId>		&getFamilyBricks(uint family) const;
 
+	/// Get the number of brick families (the families are 0..getNbFamilies()-1)
+	uint									getNbFamilies() const {return _NbFamily;}
+
 	/// Get list of all root bricks
 	const std::vector<NLMISC::CSheetId>		&getRootBricks() const {return _Roots;}
 

@@ -1814,7 +1814,7 @@ void CDBCtrlSheet::setupSBrick ()
 }
 
 // ***************************************************************************
-void CDBCtrlSheet::setupDisplayAsPhrase(const std::vector<NLMISC::CSheetId> &bricks, const string &phraseName)
+void CDBCtrlSheet::setupDisplayAsPhrase(const std::vector<NLMISC::CSheetId> &bricks, const string &phraseName, const NLMISC::CSheetId &iconBrick)
 {
 	CSBrickManager		*pBM = CSBrickManager::getInstance();
 
@@ -1822,6 +1822,9 @@ void CDBCtrlSheet::setupDisplayAsPhrase(const std::vector<NLMISC::CSheetId> &bri
 	CSheetId	rootBrickSheetId= bricks[0];
 	{
 		CSheetId	bestBrickSheetId= pBM->getSabrinaCom().getPhraseBestDisplayBrick(bricks);
+		// the icon chosen by the player replaces the automatic one
+		if(iconBrick!=CSheetId::Unknown && pBM->getBrick(iconBrick))
+			bestBrickSheetId= iconBrick;
 		setupDisplayAsSBrick (rootBrickSheetId.asInt(), bestBrickSheetId.asInt() );
 	}
 
@@ -1948,7 +1951,7 @@ void CDBCtrlSheet::setupSPhraseId ()
 			}
 			else
 			{
-				setupDisplayAsPhrase(phrase.Bricks, phrase.Name.toUtf8()); // FIXME: UTF-8 (serial)
+				setupDisplayAsPhrase(phrase.Bricks, phrase.Name.toUtf8(), phrase.IconBrick); // FIXME: UTF-8 (serial)
 			}
 		}
 

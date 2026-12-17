@@ -60,6 +60,9 @@ public:
 	static const std::string	BrickOptionalMenu;
 	static const std::string	BrickMandatoryAHRightClick;
 	static const std::string	BrickBuildDB;
+	static const std::string	BrickIconSelectionModal;
+	static const std::string	BrickIconSelectionDB;
+	enum	{MaxIconSelection= 128};
 	enum	{MaxSelection= 256};
 	enum	{MaxBricks= 64};
 
@@ -173,6 +176,16 @@ public:
 	void			deleteOpCredit(uint index);
 	// @}
 
+	/// \name Action icon selection (the icon brick shown for the action, Unknown for the automatic one)
+	// @{
+	/** fill the icon selection list: the automatic icon first, then one brick per different icon, among the known
+	 *	bricks of the same type as the root brick.
+	 */
+	void			fillSelectionIcon();
+	// choose the icon of this brick (or the automatic icon if it is the first of the list)
+	void			validateIcon(const CSBrickSheet *sheet);
+	// @}
+
 	/// Call this when the name or the root brick change, to update the view of the spell edited only.
 	void			updateSpellView();
 
@@ -196,6 +209,11 @@ protected:
 
 	// the color of an unknown color brick
 	sint32						_TextureIdSlotDisabled;
+
+	// The icon brick chosen for the action. Unknown for the automatic icon.
+	NLMISC::CSheetId			_IconBrick;
+	// The brick of the automatic icon, as given when the icon selection was filled
+	NLMISC::CSheetId			_AutoIconBrick;
 
 	// filter for the root
 	enum	{MaxRootBrickTypeFilter= 4};
@@ -235,6 +253,9 @@ protected:
 
 	// get the current rootBrick
 	const CSBrickSheet	*getRootBrick();
+
+	// the icon brick must be known and of the same type as the root brick, else back to the automatic icon
+	void			checkIconBrick();
 
 protected:
 	CGroupEditBox				*_UserSentenceName;

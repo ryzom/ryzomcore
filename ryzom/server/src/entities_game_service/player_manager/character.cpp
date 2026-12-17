@@ -15038,7 +15038,7 @@ void CCharacter::sendPhrasesToClient()
 //-----------------------------------------------
 // learnPhrase
 //-----------------------------------------------
-void CCharacter::learnPhrase(const vector<CSheetId> &bricks, uint16 phraseId, const ucstring &name)
+void CCharacter::learnPhrase(const vector<CSheetId> &bricks, uint16 phraseId, const ucstring &name, const CSheetId &iconBrick)
 {
 	// the bricks of the phrase, without the empty places
 	vector<CSheetId> phraseBricks;
@@ -15061,6 +15061,20 @@ void CCharacter::learnPhrase(const vector<CSheetId> &bricks, uint16 phraseId, co
 	_KnownPhrases[phraseId].clear();
 	_KnownPhrases[phraseId].PhraseDesc.Bricks = phraseBricks;
 	_KnownPhrases[phraseId].PhraseDesc.Name = name;
+
+	// The icon chosen by the player: a brick the character knows, of the same type as the root brick of the phrase
+	_KnownPhrases[phraseId].PhraseDesc.IconBrick = CSheetId::Unknown;
+	if (iconBrick != CSheetId::Unknown && !phraseBricks.empty() && _KnownBricks.find(iconBrick) != _KnownBricks.end())
+	{
+		const CStaticBrick *rootForm = CSheets::getSBrickForm(phraseBricks[0]);
+		const CStaticBrick *iconForm = CSheets::getSBrickForm(iconBrick);
+		if (rootForm && iconForm && BRICK_FAMILIES::brickType(rootForm->Family) != BRICK_TYPE::UNKNOWN
+			&& BRICK_FAMILIES::brickType(rootForm->Family) == BRICK_FAMILIES::brickType(iconForm->Family))
+			_KnownPhrases[phraseId].PhraseDesc.IconBrick = iconBrick;
+		else
+			nlwarning("Player %s sent PHRASE:LEARN for phrase %u with the icon brick %s, not of the type of the phrase, ignored",
+				_Id.toString().c_str(), (uint)phraseId, iconBrick.toString().c_str());
+	}
 } // learnPhrase //
 
 //-----------------------------------------------

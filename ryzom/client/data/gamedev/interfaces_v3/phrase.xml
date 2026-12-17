@@ -298,6 +298,27 @@
 </group>
 
 
+<!-- Define variables for the list sheet of the action icon selection modal -->
+<define id="phrase_icon_selection_max" value_from_code="getPhraseIconSelectionMax()" />
+<variable entry="UI:PHRASE:SELECT_ICON:$i:SHEET" type="sint32" value="0" size="%phrase_icon_selection_max" />
+
+<!-- The modal for the action icon selection: the first icon is the automatic one, then the icons of the same type
+	as the action. Opened by a click on the icon of the Edit Action window -->
+<group type="modal" id="build_phrase_select_icon" x="0" y="0" w="252" posref="BL TL" child_resize_h="true" child_resize_hmargin="4"
+	exit_click_out="true" options="skin_modal" >
+	<!-- This group is here only to ensure that the modal is not too small -->
+	<group id="fake_minh" posref="TL TL" sizeref="w" w="0" h="30" />
+	<group type="list_sheet" nature="sbrick" brick_over="true" id="list" posref="TL TL" value="UI:PHRASE:SELECT_ICON"
+		wspace="4" hspace="4" array="false" x="4" y="-4" w="244" child_resize_h="true"
+		rowmax="6" column_max="8" lmargin="4"
+		onclick_l="phrase_validate_icon" params_l="src=ctrl_launch_modal" onclick_r="open_sbrick_help" >
+
+		<!-- the scroll -->
+		<ctrl style="skin_scroll" id="scroll_row" posref="TL TL" />
+	</group>
+</group>
+
+
 <!-- ******************************** -->
 <!-- * PHRASE COMPOSITION ELEMENTS  * -->
 <!-- ******************************** -->
@@ -412,7 +433,8 @@
 
 
 		<!-- SPELL ICON -->
-		<ctrl type="sheet" id="spell_view" nature="sphraseid" posref="TL BL" x="4" y="-56" value="UI:PHRASE:BUILD:EDITION_PHRASE" tooltip="uittActionIcon" />
+		<ctrl type="sheet" id="spell_view" nature="sphraseid" posref="TL BL" x="4" y="-56" value="UI:PHRASE:BUILD:EDITION_PHRASE" tooltip="uittActionIconChange"
+		onclick_l="phrase_select_icon" />
 		<view type="text" id="spell_view_name" posparent="spell_view" posref="TL BL" x="0" y="-3" color="255 255 255 255" fontsize="10" shadow="true" hardtext="uiPhraseEditIcon" />
 		<!-- Hide only the Icon if no composition starter (game design request) -->
 		<link expr="ne(@UI:PHRASE:BUILD:MAIN:0:SHEET,0)" target="spell_view:active" />
