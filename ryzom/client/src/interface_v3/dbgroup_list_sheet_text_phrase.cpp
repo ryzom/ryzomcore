@@ -50,7 +50,7 @@ CDBGroupListSheetTextPhrase::CDBGroupListSheetTextPhrase(const TCtorParam &param
 	// Split into Sections!
 	_Sectionable= true;
 	// allow empty sections to show there is nothing to display
-	_SectionEmptyScheme= AllowEmptySectionWithNoSpace;
+	_SectionEmptyScheme= NoEmptySection;
 }
 
 
@@ -172,6 +172,9 @@ void				CDBGroupListSheetTextPhrase::setSectionGroupId(CInterfaceGroup	*pIG, uin
 		uint32	minLevel, maxLevel;
 		CSPhraseManager		*pPM= CSPhraseManager::getInstance();
 		pPM->getPhraseLevelFromSection(sectionId, minLevel, maxLevel);
+		// a section of one level: "Required Level 37:" instead of "37-37"
+		if(minLevel==maxLevel)
+			strFindReplace(sectionText, "%min-%max", toString(minLevel));
 		strFindReplace(sectionText, "%min", toString(minLevel));
 		strFindReplace(sectionText, "%max", toString(maxLevel));
 		name->setText (sectionText);
