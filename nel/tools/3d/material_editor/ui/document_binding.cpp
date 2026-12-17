@@ -1525,6 +1525,17 @@ QStringList CDocumentBindingDocument::saveNotes() const
 	return m_Document ? m_Document->saveNotes() : QStringList();
 }
 
+void CDocumentBindingDocument::setThumbnailSource(const std::function<bool(uint width, uint height, std::vector<uint8> &rgb, QString &why)> &source)
+{
+	if (m_Document)
+		m_Document->setThumbnailSource(source);
+}
+
+QString CDocumentBindingDocument::thumbnailNote() const
+{
+	return m_Document ? m_Document->thumbnailNote() : QString();
+}
+
 IEditorDocument::SStorageState CDocumentBindingDocument::storageState() const
 {
 	SStorageState state;

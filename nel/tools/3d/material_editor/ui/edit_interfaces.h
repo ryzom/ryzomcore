@@ -42,8 +42,10 @@
 #include <nel/misc/smart_ptr.h>
 #include <nel/3d/zone.h>
 
+#include <functional>
 #include <map>
 #include <memory>
+#include <vector>
 
 #include "nel_material/material_catalogue.h"
 #include "nel_material/material_logic.h"
@@ -898,6 +900,14 @@ public:
 	/// kept as it was and why, what it could not keep in step); empty before a save, after one with
 	/// nothing to say and after a revert. saveNotesChanged() tells a change.
 	virtual QStringList saveNotes() const { return QStringList(); }
+	/// Where a save takes the picture of the file's thumbnail from: the view of the scene, set by the window before a save
+	/// of the model it shows (an empty function: none). The models without a thumbnail ignore it.
+	virtual void setThumbnailSource(const std::function<bool(uint width, uint height, std::vector<uint8> &rgb, QString &why)> &source)
+	{
+		(void)source;
+	}
+	/// After a save: why the file's thumbnail was kept as it was; empty when the save wrote it or the model has none.
+	virtual QString thumbnailNote() const { return QString(); }
 
 	/// Where a model keeps the NeL data of its materials: the selector of the Material panel.
 	struct SStorageState

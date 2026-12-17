@@ -36,6 +36,7 @@
 
 #include <nel/3d/driver.h>
 #include <nel/3d/driver_user.h>
+#include <nel/3d/dru.h>
 #include <nel/3d/init_3d.h>
 #include <nel/3d/landscape_def.h>
 #include <nel/3d/landscape_model.h>
@@ -1168,6 +1169,132 @@ void CViewportCore::readBack(NLMISC::CBitmap &bitmap)
 		m_Driver->getBuffer(bitmap);
 }
 
+bool CViewportCore::renderThumbnail(uint32 width, uint32 height, NLMISC::CBitmap &image, std::string &error)
+{
+	image.reset();
+	if (!m_Driver || !m_Scene)
+	{
+		error = "the 3D view has no driver";
+		return false;
+	}
+	if (width == 0 || height == 0)
+	{
+		error = "a picture of no pixels was asked for";
+		return false;
+	}
+	m_Driver->activate();
+	if (m_Driver->isLost())
+	{
+		error = "the device of the 3D view is lost";
+		return false;
+	}
+	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
+	// twice the size, filtered down; Direct3D reads the picture back through the window, which must hold it
+	uint32 scale = 2;
+	uint32 windowWidth = 0, windowHeight = 0;
+	driver->getWindowSize(windowWidth, windowHeight);
+	if (m_DriverType == ViewportDirect3d && (width * scale > windowWidth || height * scale > windowHeight))
+		scale = 1;
+	if (m_DriverType == ViewportDirect3d && (width > windowWidth || height > windowHeight))
+	{
+		error = NLMISC::toString("the 3D view is %ux%u pixels, smaller than the picture of %ux%u pixels, and the Direct3D driver reads it back through the view",
+		    windowWidth, windowHeight, width, height);
+		return false;
+	}
+	const uint32 w = width * scale, h = height * scale;
+	NL3D::CRenderTargetManager &targets = m_Driver->getRenderTargetManager();
+	NL3D::CTextureUser *target = targets.getRenderTarget(w, h, true, NL3D::UTexture::RGBA8888);
+	NL3D::ITexture *texture = target->getITexture();
+	if (!driver->setRenderTarget(texture))
+	{
+		targets.recycleRenderTarget(target);
+		error = NLMISC::toString("the %s driver cannot draw into an offscreen target of %ux%u pixels", viewportDriverLabel(m_DriverType), w, h);
+		return false;
+	}
+	driver->setupViewport(NL3D::CViewport());
+	driver->setupScissor(NL3D::CScissor());
+
+	// the camera of the view, the projection of the picture's shape; the scene at the time of the last frame
+	NL3D::CFrustum frustum;
+	frustumFor((float)width / (float)height, false, frustum);
+	NL3D::UCamera camera = m_Scene->getCam();
+	camera.setTransformMode(NL3D::UTransformable::DirectMatrix);
+	camera.setMatrix(m_Navigation.getViewMatrix());
+	camera.setFrustum(frustum);
+	applyLights();
+	applyLandscapeTextures();
+	updateLandscapeLighting();
+	for (uint group = 0; group < m_LightGroupColors.size(); ++group)
+		m_Scene->setLightGroupColor(group, m_LightGroupColors[group]);
+	m_Driver->clearBuffers(m_Options.Background);
+	m_Scene->animate(m_SceneTime, m_AnimateFlags);
+	if (m_Options.Surface == SurfaceWire)
+	{
+		drawWireframe(false);
+	}
+	else
+	{
+		renderScene(false);
+		if (m_Options.Surface == SurfaceShadedWire)
+			drawWireframe(true);
+	}
+
+	NLMISC::CBitmap drawn;
+	NLMISC::CRect rect(0, 0, w, h);
+	if (m_DriverType == ViewportDirect3d)
+	{
+		// (as the samples: the target drawn at the top left of the back buffer, read back, upside down)
+		driver->setRenderTarget(nullptr);
+		driver->setupViewport(NL3D::CViewport());
+		NL3D::CDRU::drawBitmap(0.f, 1.f - (float)h / (float)windowHeight, (float)w / (float)windowWidth, (float)h / (float)windowHeight, *texture, *driver,
+		    NL3D::CViewport(), false);
+		driver->getBufferPart(drawn, rect);
+		drawn.flipV();
+	}
+	else
+	{
+		driver->getBufferPart(drawn, rect);
+		drawn.flipV();
+		driver->setRenderTarget(nullptr);
+	}
+	targets.recycleRenderTarget(target);
+	driver->setupViewport(NL3D::CViewport());
+	driver->setupScissor(NL3D::CScissor());
+	camera.setFrustum(m_Frustum);
+	if (drawn.getWidth() != w || drawn.getHeight() != h || drawn.getPixelFormat() != NLMISC::CBitmap::RGBA)
+	{
+		error = NLMISC::toString("the %s driver read back %ux%u pixels of a picture of %ux%u", viewportDriverLabel(m_DriverType), drawn.getWidth(),
+		    drawn.getHeight(), w, h);
+		return false;
+	}
+	// each scale x scale block averaged, opaque
+	image.resize(width, height, NLMISC::CBitmap::RGBA);
+	const uint8 *src = &drawn.getPixels()[0];
+	uint8 *dst = &image.getPixels()[0];
+	const uint32 n = scale * scale;
+	for (uint32 y = 0; y < height; ++y)
+	{
+		for (uint32 x = 0; x < width; ++x)
+		{
+			uint32 sum[3] = { 0, 0, 0 };
+			for (uint32 dy = 0; dy < scale; ++dy)
+				for (uint32 dx = 0; dx < scale; ++dx)
+				{
+					const uint8 *p = src + ((size_t)(y * scale + dy) * w + (x * scale + dx)) * 4;
+					sum[0] += p[0];
+					sum[1] += p[1];
+					sum[2] += p[2];
+				}
+			uint8 *q = dst + ((size_t)y * width + x) * 4;
+			q[0] = (uint8)((sum[0] + n / 2) / n);
+			q[1] = (uint8)((sum[1] + n / 2) / n);
+			q[2] = (uint8)((sum[2] + n / 2) / n);
+			q[3] = 255;
+		}
+	}
+	return true;
+}
+
 void CViewportCore::setLighting(const SLighting &lighting)
 {
 	if (lighting == m_Lighting)
@@ -1423,6 +1550,12 @@ void CViewportCore::updateLightingReport()
 void CViewportCore::updateFrustum()
 {
 	const float aspect = (m_Width != 0 && m_Height != 0) ? (float)m_Width / (float)m_Height : 4.f / 3.f;
+	frustumFor(aspect, m_Options.Grid, m_Frustum);
+	m_Navigation.setFrustrum(m_Frustum);
+}
+
+void CViewportCore::frustumFor(float aspect, bool withGrid, NL3D::CFrustum &frustum) const
+{
 	// CFrustum takes the horizontal angle
 	const float horizontalFov = 2.f * atanf(tanf(s_VerticalFov * 0.5f) * aspect);
 	// near and far around what can be seen of the scene from where the camera is
@@ -1433,7 +1566,7 @@ void CViewportCore::updateFrustum()
 	nearPlane = std::max(nearPlane, m_SceneRadius * 0.0005f);
 	nearPlane = std::max(nearPlane, 0.0001f);
 	float farPlane = std::max((distance + m_SceneRadius) * 2.f, nearPlane * 100.f);
-	if (m_Options.Grid)
+	if (withGrid)
 	{
 		// the far corners of the grid, which lies in the plane z = 0 wherever the scene stands
 		float step, half;
@@ -1447,8 +1580,7 @@ void CViewportCore::updateFrustum()
 			farPlane = std::max(farPlane, (point - eye).norm() * 1.05f);
 		}
 	}
-	m_Frustum.initPerspective(horizontalFov, aspect, nearPlane, farPlane);
-	m_Navigation.setFrustrum(m_Frustum);
+	frustum.initPerspective(horizontalFov, aspect, nearPlane, farPlane);
 }
 
 void CViewportCore::updateScale()

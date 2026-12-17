@@ -98,6 +98,10 @@ public:
 	/// hidden window (the view keeps its size: the window is sized back after the frame); a null image
 	/// with the reason otherwise. The size of the view itself is grabFrame().
 	QImage grabFrameAt(const QSize &size, QString *error = nullptr);
+	/// The picture of the scene for the thumbnail of a file (CViewportCore::renderThumbnail): width x height pixels, rows
+	/// from the top, red green blue; false with the reason when the view has not started or cannot draw it. Nothing of the
+	/// view changes.
+	bool thumbnailPicture(uint width, uint height, std::vector<uint8> &rgb, QString &why);
 
 	CViewportCore &core() { return m_Core; }
 	CSampleRenderer &samples() { return m_Samples; }

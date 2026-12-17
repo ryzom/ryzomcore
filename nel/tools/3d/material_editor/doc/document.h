@@ -593,6 +593,14 @@ public:
 	/// backend's IBackend::saveNotes (a material kept as it was and why, what was not kept in step, a
 	/// sidecar removed). Empty before a save and after a revert; saveNotesChanged tells a change.
 	const QStringList &saveNotes() const { return m_SaveNotes; }
+	/// Where a save of a .max file takes the picture of its thumbnail from (IBackend::thumbnailNote): set by the window
+	/// for the document its view shows, none otherwise (a save then keeps the file's thumbnail).
+	void setThumbnailSource(const TThumbnailSource &source) { m_ThumbnailSource = source; }
+	const TThumbnailSource &thumbnailSource() const { return m_ThumbnailSource; }
+	/// After a save: why the file's thumbnail was kept as it was (no view of the scene, a view without a driver...),
+	/// empty when the save wrote it or the file has none to write (IBackend::thumbnailNote). Information about the save,
+	/// not a problem of it.
+	const QString &thumbnailNote() const { return m_ThumbnailNote; }
 
 	/// Where the NeL data of the materials is saved: in the glTF model file itself or in its sidecar, as
 	/// the backend says (IBackend::metadataStorage; Applies false for a backend without the capability
@@ -783,6 +791,8 @@ private:
 	TLoadState m_LoadState;
 	std::vector<SProblem> m_Messages;
 	QStringList m_SaveNotes;
+	TThumbnailSource m_ThumbnailSource;
+	QString m_ThumbnailNote;
 	/// The texts of this session in which the file's form replaced a character (IBackend::storedParams): the
 	/// material, its parameters with the text as stored, and the line that says it. The next save tells the
 	/// lines whose text is still there; a revert and a new file forget them.

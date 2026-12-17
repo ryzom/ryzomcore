@@ -4569,6 +4569,7 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 	const bool done = m_Backend->save(*this, mode == SaveOverwrite, failure);
 	// what the save said besides its result, whether it wrote or not, and the texts the file's form changed
 	setSaveNotes(m_Backend->saveNotes() + replacedNotes() + replacedNodeTextNotes());
+	m_ThumbnailNote = done ? m_Backend->thumbnailNote() : QString();
 	refreshStructureError();
 	if (done)
 	{

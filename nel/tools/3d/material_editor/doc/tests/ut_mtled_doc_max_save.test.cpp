@@ -101,6 +101,8 @@
 #include "../../../pipeline_max/scene_class.h"
 #include "../../../pipeline_max/storage_object.h"
 #include "../../../pipeline_max/storage_stream.h"
+#include "../../../pipeline_max/storage_ole.h"
+#include "../../../pipeline_max/summary_thumbnail.h"
 #include "../../../pipeline_max/builtin/reference_maker.h"
 #include "../../../pipeline_max/builtin/param_block_2.h"
 #include "../../../pipeline_max/max_document.h"
@@ -639,6 +641,89 @@ TEST(CUTMtledDocMaxSaveSample, StreetNullSaveAndChangedOnDisk)
 	ASSERT_TRUE(doc->revert(&error)) << error.toStdString();
 	ASSERT_TRUE(maxBackend(doc)->save(*doc, error)) << error.toStdString();
 	EXPECT_TRUE(bytesOf(copy) == saved);
+}
+
+namespace {
+
+std::vector<uint8> summaryStreamOf(const std::string &path)
+{
+	std::vector<uint8> s;
+	PIPELINE::MAX::CStorageOleIn in;
+	EXPECT_TRUE(in.open(path)) << path;
+	EXPECT_TRUE(in.readStream("\05SummaryInformation", s)) << path;
+	return s;
+}
+
+} // namespace
+
+// The thumbnail of a save: without a source of pictures, or with one that gives none, the file's thumbnail stays as it
+// was and the note says why; a picture of the source takes its place, asked at the size of the file's thumbnail (the
+// default for a file without one), and a second save of the same picture writes the same bytes
+TEST(CUTMtledDocMaxSaveSample, TheThumbnailIsThePictureOfTheSourceOrStaysAsItWas)
+{
+	CScratchProject project("doc_max_save_thumbnail");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	const std::string copy = project.scratch().dir() + "test_scene.max";
+	ASSERT_TRUE(copyTo(std::string(NEL_REPO_SOURCE) + "nel/tools/3d/pipeline_max/test_scene/test_scene.max", copy));
+	const std::vector<uint8> before = summaryStreamOf(copy);
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	CMaxBackend *backend = maxBackend(doc);
+	ASSERT_TRUE(backend);
+	QString error;
+
+	ASSERT_TRUE(backend->save(*doc, error)) << error.toStdString();
+	EXPECT_EQ(backend->thumbnailNote(), QString("the thumbnail of the file was kept as it was: there is no view of the scene to take a picture from"));
+	EXPECT_TRUE(summaryStreamOf(copy) == before);
+
+	doc->setThumbnailSource([](uint, uint, std::vector<uint8> &, QString &why) {
+		why = "the view is somewhere else";
+		return false;
+	});
+	ASSERT_TRUE(backend->save(*doc, error)) << error.toStdString();
+	EXPECT_EQ(backend->thumbnailNote(), QString("the thumbnail of the file was kept as it was: the view gave no picture (the view is somewhere else)"));
+	EXPECT_TRUE(summaryStreamOf(copy) == before);
+
+	uint askedWidth = 0, askedHeight = 0;
+	const auto picture = [&askedWidth, &askedHeight](uint width, uint height, std::vector<uint8> &rgb, QString &) {
+		askedWidth = width;
+		askedHeight = height;
+		rgb.resize((size_t)width * height * 3);
+		for (size_t i = 0; i < rgb.size(); ++i)
+			rgb[i] = (uint8)(i * 7 + i / 384);
+		return true;
+	};
+	doc->setThumbnailSource(picture);
+	ASSERT_TRUE(backend->save(*doc, error)) << error.toStdString();
+	EXPECT_TRUE(backend->thumbnailNote().isEmpty()) << backend->thumbnailNote().toStdString();
+	EXPECT_EQ(askedWidth, 128u);
+	EXPECT_EQ(askedHeight, 84u);
+	const std::vector<uint8> saved = summaryStreamOf(copy);
+	uint width = 0, height = 0;
+	std::vector<uint8> rgb, wanted;
+	std::string why;
+	ASSERT_TRUE(PIPELINE::MAX::summaryThumbnailPixels(saved, width, height, rgb, why)) << why;
+	QString unused;
+	picture(width, height, wanted, unused);
+	EXPECT_TRUE(rgb == wanted);
+	ASSERT_TRUE(backend->save(*doc, error)) << error.toStdString();
+	EXPECT_TRUE(summaryStreamOf(copy) == saved);
+	session.close(doc);
+
+	// a file without a thumbnail: a picture of the default size
+	const std::string street = project.scratch().dir() + "street.max";
+	ASSERT_TRUE(copyTo(s_Street, street));
+	doc = session.open(QString::fromStdString(street), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	doc->setThumbnailSource(picture);
+	ASSERT_TRUE(maxBackend(doc)->save(*doc, error)) << error.toStdString();
+	EXPECT_EQ(askedWidth, PIPELINE::MAX::DefaultThumbnailWidth);
+	EXPECT_EQ(askedHeight, PIPELINE::MAX::DefaultThumbnailHeight);
+	ASSERT_TRUE(PIPELINE::MAX::summaryThumbnailPixels(summaryStreamOf(street), width, height, rgb, why)) << why;
+	EXPECT_EQ(width, 128u);
+	EXPECT_EQ(height, 115u);
+	session.close(doc);
 }
 
 // ---------------------------------------------------------------------------------------------

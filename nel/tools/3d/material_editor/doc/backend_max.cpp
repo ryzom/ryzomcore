@@ -64,6 +64,7 @@
 
 #include "../../pipeline_max/max_document.h"
 #include "../../pipeline_max/stored_text.h"
+#include "../../pipeline_max/summary_thumbnail.h"
 #include "../../pipeline_max/builtin/control_transform.h"
 #include "../../pipeline_max/builtin/multi_mtl.h"
 #include "../../pipeline_max/builtin/node_impl.h"
@@ -4627,6 +4628,7 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 {
 	m_Written.clear();
 	m_SaveNotes.clear();
+	m_ThumbnailNote.clear();
 	if (!m_SaveUnavailable.isEmpty() || !m_Loaded)
 	{
 		error = m_SaveUnavailable.isEmpty() ? QString("The file is not loaded.") : m_SaveUnavailable;
@@ -4758,6 +4760,35 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 	// library's own comparison would be with the image it parsed): an overwrite replaces the version
 	// the user chose to write over, not one another program saved since
 	options.ExpectedBytes = &disk;
+	// The thumbnail: a picture of the scene from the view, of the size the file's has (the program's default for a file
+	// without one), in place of the one the modelling program left; without a picture it stays as it is, and the note
+	// says why
+	{
+		const std::vector<uint8> *stored = fresh.stream("\05SummaryInformation");
+		uint width = PIPELINE::MAX::DefaultThumbnailWidth, height = PIPELINE::MAX::DefaultThumbnailHeight;
+		std::string sizeWhy;
+		if (stored && !stored->empty() && !PIPELINE::MAX::summaryThumbnailSize(*stored, width, height, sizeWhy))
+		{
+			width = PIPELINE::MAX::DefaultThumbnailWidth;
+			height = PIPELINE::MAX::DefaultThumbnailHeight;
+		}
+		std::vector<uint8> rgb;
+		QString why;
+		const TThumbnailSource &source = document.thumbnailSource();
+		if (!source)
+			m_ThumbnailNote = "the thumbnail of the file was kept as it was: there is no view of the scene to take a picture from";
+		else if (!source(width, height, rgb, why))
+			m_ThumbnailNote = QString("the thumbnail of the file was kept as it was: the view gave no picture (%1)").arg(why);
+		else
+		{
+			std::vector<uint8> summary = stored ? *stored : std::vector<uint8>();
+			std::string thumbError;
+			if (PIPELINE::MAX::setSummaryThumbnail(summary, width, height, rgb, thumbError))
+				options.ReplaceStreams.push_back(PIPELINE::MAX::CMaxDocument::TStream("\05SummaryInformation", summary));
+			else
+				m_ThumbnailNote = QString("the thumbnail of the file was kept as it was: %1").arg(fromUtf8(thumbError));
+		}
+	}
 	if (!fresh.save(err, options))
 	{
 		// The library leaves the file as it was unless it replaced it and then found other bytes in

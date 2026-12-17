@@ -1822,6 +1822,7 @@ bool CSessionController::saveDocument(IEditorDocument *document, QString &error)
 		return true;
 	if (saveHeld(document->path(), error))
 		return false;
+	prepareThumbnail(document);
 	if (!document->save(error))
 	{
 		if (document->isChangedOnDisk() && document == m_Active)
@@ -1832,7 +1833,39 @@ bool CSessionController::saveDocument(IEditorDocument *document, QString &error)
 	m_Window->showHint(QString("%1 saved").arg(fileNameOf(document->path())), 5000);
 	updateDirty(document);
 	showSaveNotes(document);
+	reportThumbnail(document);
 	return true;
+}
+
+void CSessionController::prepareThumbnail(IEditorDocument *document)
+{
+	// the picture of the thumbnail comes from the view, when it shows the scene saved
+	CViewportWidget *view = m_Window->viewport();
+	if (view && m_Scene && m_Scene->document() == document)
+		document->setThumbnailSource([view](uint width, uint height, std::vector<uint8> &rgb, QString &why) { return view->thumbnailPicture(width, height, rgb, why); });
+	else
+		document->setThumbnailSource(std::function<bool(uint, uint, std::vector<uint8> &, QString &)>());
+}
+
+void CSessionController::reportThumbnail(IEditorDocument *document)
+{
+	// a thumbnail kept as it was: information in the Messages of the scene, once, and in the log
+	const QString note = document->thumbnailNote();
+	if (note.isEmpty())
+		return;
+	const QString file = fileNameOf(document->path());
+	nlinfo("Material editor: %s: %s", file.toUtf8().constData(), note.toUtf8().constData());
+	CMessagesPanel *panel = m_Window->messagesPanel();
+	if (!panel || panel->scene() != file)
+		return;
+	SLoadMessage message;
+	message.Level = ProblemInformation;
+	message.Text = note.left(1).toUpper() + note.mid(1) + ".";
+	QVector<SLoadMessage> messages = panel->messages();
+	if (messages.contains(message))
+		return;
+	messages.push_back(message);
+	panel->setMessages(file, messages);
 }
 
 bool CSessionController::saveActive(QString &error)
@@ -1925,6 +1958,7 @@ bool CSessionController::overwriteActive(QString &error)
 	}
 	if (saveHeld(m_Active->path(), error))
 		return false;
+	prepareThumbnail(m_Active);
 	if (!m_Active->overwrite(error))
 	{
 		error = QString("%1 was not saved: %2").arg(fileNameOf(m_Active->path()), error);
@@ -1934,6 +1968,7 @@ bool CSessionController::overwriteActive(QString &error)
 	updateDirty(m_Active);
 	updateDiskBar();
 	showSaveNotes(m_Active);
+	reportThumbnail(m_Active);
 	return true;
 }
 

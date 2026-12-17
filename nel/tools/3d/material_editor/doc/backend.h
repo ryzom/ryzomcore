@@ -339,6 +339,10 @@ struct SConvertPlan
 	QStringList Consequences;
 };
 
+/// A picture of the scene of a document for the thumbnail of its file: width x height pixels, rows from the top, three
+/// bytes a pixel (red, green, blue); false with the reason when there is none (CDocument::setThumbnailSource).
+typedef std::function<bool(uint width, uint height, std::vector<uint8> &rgb, QString &why)> TThumbnailSource;
+
 class IBackend
 {
 public:
@@ -490,6 +494,10 @@ public:
 	/// reloaded). Every backend tells it here only; the document reads it after each save
 	/// (CDocument::saveNotes).
 	virtual QStringList saveNotes() const { return QStringList(); }
+	/// After a save of a file that has a thumbnail: why the backend kept it as it was in place of a picture of the scene
+	/// (CDocument::thumbnailSource gave none, and why); empty when it wrote one, or for a file without a thumbnail. Information,
+	/// not a problem of the save (CDocument::thumbnailNote).
+	virtual QString thumbnailNote() const { return QString(); }
 
 	//! \name What can be edited, and why not (the document asks before it takes an edit)
 	//@{

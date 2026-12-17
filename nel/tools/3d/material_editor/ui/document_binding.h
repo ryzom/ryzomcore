@@ -250,6 +250,8 @@ public:
 	bool setShowFrame0(bool on, QString &error) override;
 	QVector<SLoadMessage> loadMessages() const override;
 	QStringList saveNotes() const override;
+	void setThumbnailSource(const std::function<bool(uint width, uint height, std::vector<uint8> &rgb, QString &why)> &source) override;
+	QString thumbnailNote() const override;
 	quint64 contentRevision() const override { return m_ContentRevision; }
 	SStorageState storageState() const override;
 	bool setStorageInFile(bool inFile, QString &error) override;

@@ -120,6 +120,13 @@ public:
 	bool render(bool swap = true, bool overlay = true);
 	/// The back buffer, top row first: call after render(false).
 	void readBack(NLMISC::CBitmap &bitmap);
+	/// A picture of the scene for the thumbnail of a file, width x height pixels, top row first (RGBA): drawn off the
+	/// screen (twice the size, each 2 x 2 pixels averaged), from the camera of the view with the frustum of the picture's
+	/// shape, at the time of the last frame, as the view shows the surfaces, without the grid, the helpers, the selection
+	/// outline or the overlay. Nothing of the view changes (camera, selection, what is shown, the time of the next frame).
+	/// False with the reason when there is no driver, the device is lost, or the driver cannot draw into a target of
+	/// that size.
+	bool renderThumbnail(uint32 width, uint32 height, NLMISC::CBitmap &image, std::string &error);
 
 	// --- navigation
 	NL3D::CNavMouseListener &navigation() { return m_Navigation; }
@@ -364,6 +371,9 @@ private:
 	void drawGrid();
 	/// The scene once, with the grid after its opaque part when asked.
 	void renderScene(bool grid);
+	/// The projection of the view for a picture of that aspect (width over height), around the scene seen from the camera
+	/// (and the grid, when it is drawn: withGrid).
+	void frustumFor(float aspect, bool withGrid, NL3D::CFrustum &frustum) const;
 	/// The edges of the triangles of the scene as the shapes draw them: the scene again with the driver's line mode, every mesh
 	/// instance shown with a flat material of the wire colour in place of each of its materials (swapped for the drawing, so
 	/// that the values its animations write stay in its own); alone from both sides of every face, over the surfaces from the

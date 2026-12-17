@@ -360,6 +360,10 @@ private:
 	/// What the last save of a document said besides its result (IEditorDocument::saveNotes), in the
 	/// status line; the Material panel follows saveNotesChanged.
 	void showSaveNotes(IEditorDocument *document);
+	/// Before a save: the view as the source of the thumbnail when it shows the document, none otherwise.
+	void prepareThumbnail(IEditorDocument *document);
+	/// After a save: a thumbnail kept as it was is said once in the Messages of the scene (as information) and in the log.
+	void reportThumbnail(IEditorDocument *document);
 	void onWindowActivated();
 	void onDriverReady();
 	/// The textures of the shown scene and the panoply settings of its project to the panoply colors.

@@ -187,6 +187,7 @@ public:
 	    QString &reason) const override;
 	QStringList writtenFiles() const override { return m_Written; }
 	QStringList saveNotes() const override { return m_SaveNotes; }
+	QString thumbnailNote() const override { return m_ThumbnailNote; }
 	bool canEditMaterial(const CDocument &document, TNodeId id, QString *reason) const override;
 	bool canEditParam(const CDocument &document, TNodeId id, const NLMTL::CParamKey &key, QString *reason) const override;
 	bool canEditTrack(const CDocument &document, TNodeId id, uint slot, NLMTL::TTexMatCoord coord, QString *reason) const override;
@@ -550,6 +551,7 @@ private:
 	std::map<TNodeId, SLoadedNode> m_LoadedNodes;
 	QStringList m_Written;
 	QStringList m_SaveNotes;
+	QString m_ThumbnailNote;
 	SLoadContext m_Context;
 	std::map<PIPELINE::MAX::CSceneClass *, TNodeId> m_NodeOf;
 	std::map<TNodeId, PIPELINE::MAX::CSceneClass *> m_MaterialOf;

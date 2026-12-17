@@ -407,6 +407,32 @@ QImage CViewportWidget::grabFrame(QString *error)
 	return CSampleRenderer::toImage(frame);
 }
 
+bool CViewportWidget::thumbnailPicture(uint width, uint height, std::vector<uint8> &rgb, QString &why)
+{
+	rgb.clear();
+	if (!m_Core.isReady())
+	{
+		why = m_Problem.isEmpty() ? QString("the 3D view has not started") : m_Problem;
+		return false;
+	}
+	NLMISC::CBitmap picture;
+	std::string error;
+	if (!m_Core.renderThumbnail(width, height, picture, error))
+	{
+		why = QString::fromUtf8(error.c_str());
+		return false;
+	}
+	const uint8 *src = &picture.getPixels()[0];
+	rgb.resize((size_t)width * height * 3);
+	for (size_t i = 0, n = (size_t)width * height; i < n; ++i)
+	{
+		rgb[i * 3] = src[i * 4];
+		rgb[i * 3 + 1] = src[i * 4 + 1];
+		rgb[i * 3 + 2] = src[i * 4 + 2];
+	}
+	return true;
+}
+
 QImage CViewportWidget::grabShownFrame(QString *error)
 {
 	const QImage frame = grabFrame(error);
