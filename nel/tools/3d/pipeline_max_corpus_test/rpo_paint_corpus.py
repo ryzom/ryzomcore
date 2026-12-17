@@ -14,6 +14,10 @@ Two tiers over every OLE .max under the graphics + snowballs workspaces:
                require EVERY stream byte-identical — the painter's save path must be a
                no-op for a null edit.
 
+A file is one task of a pool of -j jobs (default: the processors less two): its selftest, then, when it carries a blob,
+its modify-save, which needs nothing but that selftest; so the modify-saves do not wait for the selftests of every
+file. The counts and failures are taken in the order of the files, the selftest ones first.
+
 Gate floors pin corpus coverage (2026-12-16, root_develop without the snowballs sources: 8634
 files, 7088 rpo + 1658 snapshots; the 2026-07-18 landing sweep counted 8743 files of an earlier
 graphics folder and the snowballs sources, 7190 + 1660). Self-skips (exit 77) when the asset
@@ -101,49 +105,63 @@ def main():
             return (p, None, "", "TIMEOUT")
         return (p, r.returncode, r.stdout, r.stderr)
 
+    def last_match(regex, out):
+        m = None
+        for line in out.splitlines():
+            mm = regex.match(line)
+            if mm:
+                m = mm
+        return m
+
+    def tiers(p):
+        """The selftest of a file, then, for a file that carries a blob (the selftest finds one), its modify-save: the
+        result of each (the second None for a file that carries none). The modify-save of a file needs nothing but
+        its own selftest, so a file goes on without waiting for the selftests of the others."""
+        selftest = run("--rpo-selftest", p)
+        m = last_match(SELF_RE, selftest[2])
+        if not m or selftest[1] not in (0, 1) or not (int(m.group(2)) or int(m.group(3))):
+            return selftest, None
+        return selftest, run("--rpo-modify-save-test", p)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
+        results = list(ex.map(tiers, files))
+
     # --- SELFTEST tier ---------------------------------------------------------------------
     tot = {"rpo": 0, "snap": 0, "dfail": 0, "mismatch": 0, "oclass": 0}
     carriers = []
     hard_fails = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
-        for p, rc, out, errout in ex.map(lambda f: run("--rpo-selftest", f), files):
-            m = None
-            for line in out.splitlines():
-                mm = SELF_RE.match(line)
-                if mm:
-                    m = mm
-            if not m or rc not in (0, 1):
-                hard_fails.append((p, "selftest rc=%s %s" % (rc, errout.strip()[:200])))
-                continue
-            rpo, snap = int(m.group(2)), int(m.group(3))
-            tot["rpo"] += rpo
-            tot["snap"] += snap
-            tot["dfail"] += int(m.group(4))
-            tot["mismatch"] += int(m.group(5))
-            tot["oclass"] += int(m.group(6))
-            if rpo or snap:
-                carriers.append(p)
-            if m.group(1) == "FAIL":
-                hard_fails.append((p, m.group(0)))
+    for (p, rc, out, errout), saved in results:
+        m = last_match(SELF_RE, out)
+        if not m or rc not in (0, 1):
+            hard_fails.append((p, "selftest rc=%s %s" % (rc, errout.strip()[:200])))
+            continue
+        rpo, snap = int(m.group(2)), int(m.group(3))
+        tot["rpo"] += rpo
+        tot["snap"] += snap
+        tot["dfail"] += int(m.group(4))
+        tot["mismatch"] += int(m.group(5))
+        tot["oclass"] += int(m.group(6))
+        if rpo or snap:
+            carriers.append(p)
+        if m.group(1) == "FAIL":
+            hard_fails.append((p, m.group(0)))
     print("SELFTEST: %d files, %d rpo, %d snapshots, %d decode-fail, %d mismatch, %d other-class, %d carriers"
           % (len(files), tot["rpo"], tot["snap"], tot["dfail"], tot["mismatch"], tot["oclass"], len(carriers)), flush=True)
 
     # --- MODIFY-SAVE tier (blob-carrying files only) ---------------------------------------
     sv = {"rpo": 0, "snap": 0, "fail": 0}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
-        for p, rc, out, errout in ex.map(lambda f: run("--rpo-modify-save-test", f), carriers):
-            m = None
-            for line in out.splitlines():
-                mm = SAVE_RE.match(line)
-                if mm:
-                    m = mm
-            if not m or rc != 0 or m.group(1) == "FAIL":
-                hard_fails.append((p, "modify-save rc=%s %s %s" % (rc, (m.group(0) if m else "no summary"), errout.strip()[:200])))
-                continue
-            if m.group(2) is not None:
-                sv["rpo"] += int(m.group(2))
-                sv["snap"] += int(m.group(3))
-                sv["fail"] += int(m.group(4))
+    for selftest, saved in results:
+        if saved is None:
+            continue
+        p, rc, out, errout = saved
+        m = last_match(SAVE_RE, out)
+        if not m or rc != 0 or m.group(1) == "FAIL":
+            hard_fails.append((p, "modify-save rc=%s %s %s" % (rc, (m.group(0) if m else "no summary"), errout.strip()[:200])))
+            continue
+        if m.group(2) is not None:
+            sv["rpo"] += int(m.group(2))
+            sv["snap"] += int(m.group(3))
+            sv["fail"] += int(m.group(4))
     print("MODIFY-SAVE: %d carriers, %d rpo, %d snapshots, %d fail"
           % (len(carriers), sv["rpo"], sv["snap"], sv["fail"]), flush=True)
 

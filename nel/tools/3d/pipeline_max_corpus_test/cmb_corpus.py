@@ -274,8 +274,38 @@ def main():
                                         else ("close" if c is True else "diff")))
         return res
 
+    def process_ligo(indexed):
+        idx, (eco, path) = indexed
+        outdir = os.path.join(args.out, "ligo%d" % idx)
+        os.makedirs(outdir, exist_ok=True)
+        r = subprocess.run([export_bin, "--frame", "0", "--ligo", path, outdir], capture_output=True, text=True)
+        res = {"path": path, "eco": eco}
+        # (a brick whose export fails writes the collision meshes of its other groups: those are compared as any)
+        if r.returncode not in (0, 3):
+            res["exportfail"] = r.stderr[-200:] if r.stderr else ""
+        refdir = os.path.join(args.ref, "ecosystems", eco, "ligo_es", "cmb")
+        igs = []
+        for name in sorted(f for f in os.listdir(outdir) if f.endswith(".cmb")):
+            ours = os.path.join(outdir, name)
+            ref = os.path.join(refdir, name)
+            if not os.path.isfile(ref):
+                igs.append((name, "noref"))
+            else:
+                c = cmp_close(ours, ref)
+                igs.append((name, "match" if c is True and open(ours, "rb").read() == open(ref, "rb").read()
+                             else ("close" if c is True else "diff")))
+        res["igs"] = igs
+        return res
+
+    # The direct files and the bricks of the ligo tier in one pool, the bricks queued after the direct files: each
+    # writes into a folder of its own (direct<n>, ligo<n>) and reads nothing the other tier writes, so the bricks do not
+    # wait for the slowest direct file. The results are taken in the order of each tier.
+    ligo_corpus = enumerate_ligo(args.graphics) if args.ligo else []
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
-        results = list(ex.map(process_direct, enumerate(direct_files)))
+        direct_futures = [ex.submit(process_direct, item) for item in enumerate(direct_files)]
+        ligo_futures = [ex.submit(process_ligo, item) for item in enumerate(ligo_corpus)]
+        results = [future.result() for future in direct_futures]
+        lresults = [future.result() for future in ligo_futures]
     # every collision mesh with its file, in the order of the corpus (the direct sources are of continents/indoors)
     written = [("cmb", "continents/indoors", name, same_name.source_name(res["path"], args.graphics))
                for res in results for name, status in res.get("igs", [])]
@@ -319,34 +349,7 @@ def main():
 
     ligo_match = ligo_close = ligo_diff = ligo_noref = ligo_exportfail = 0
     if args.ligo:
-        ligo_corpus = enumerate_ligo(args.graphics)
         print("\nligo corpus: %d brick .max files (gated same as direct)" % len(ligo_corpus))
-
-        def process_ligo(indexed):
-            idx, (eco, path) = indexed
-            outdir = os.path.join(args.out, "ligo%d" % idx)
-            os.makedirs(outdir, exist_ok=True)
-            r = subprocess.run([export_bin, "--frame", "0", "--ligo", path, outdir], capture_output=True, text=True)
-            res = {"path": path, "eco": eco}
-            # (a brick whose export fails writes the collision meshes of its other groups: those are compared as any)
-            if r.returncode not in (0, 3):
-                res["exportfail"] = r.stderr[-200:] if r.stderr else ""
-            refdir = os.path.join(args.ref, "ecosystems", eco, "ligo_es", "cmb")
-            igs = []
-            for name in sorted(f for f in os.listdir(outdir) if f.endswith(".cmb")):
-                ours = os.path.join(outdir, name)
-                ref = os.path.join(refdir, name)
-                if not os.path.isfile(ref):
-                    igs.append((name, "noref"))
-                else:
-                    c = cmp_close(ours, ref)
-                    igs.append((name, "match" if c is True and open(ours, "rb").read() == open(ref, "rb").read()
-                                 else ("close" if c is True else "diff")))
-            res["igs"] = igs
-            return res
-
-        with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
-            lresults = list(ex.map(process_ligo, enumerate(ligo_corpus)))
         counts, lines = ligo_report(lresults)
         for line in lines:
             print(line)

@@ -372,13 +372,27 @@ def main():
                for eco, path in corpus for name in brick_names(os.path.splitext(os.path.basename(path))[0])
                for kind, extension in (("ligo_zone", ".zone"), ("ligo_zoneligo", ".ligozone"))]
     rc = 1 if same_name.report(written, args.same_name_list, SAME_NAME_KINDS, not args.filter) else 0
-    if args.t1 or args.t2:
-        for parse in ([False] if args.t1 else []) + ([True] if args.t2 else []):
+    if args.t3:
+        # per-ecosystem output dirs are shared across files: create them upfront (the tool
+        # creates them too, but concurrent first-use racing is avoided this way)
+        for eco in ECOSYSTEMS:
+            os.makedirs(os.path.join(args.workdir, eco, "zones"), exist_ok=True)
+            os.makedirs(os.path.join(args.workdir, eco, "zoneligos"), exist_ok=True)
+
+    # The tiers in one pool of -j jobs, T1 then T2 then T3 in its queue, a tier not waiting for the end of the one before
+    # it: T1 and T2 read the brick and write only temporary files named by their process, nothing of the folders of T3.
+    # The export of a brick and the compare that reads it back from the folder of its ecosystem, which the bricks of the
+    # ecosystem share, stay one task, and the T3 tasks run as before, in the order of the corpus and at most -j at once.
+    # Each tier is printed, in the order of the corpus, once it is done.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
+        passes = [(parse, [ex.submit(run_t1t2, args, path, parse) for eco, path in corpus])
+                  for parse in ([False] if args.t1 else []) + ([True] if args.t2 else [])]
+        t3 = [ex.submit(run_t3, args, eco, path) for eco, path in corpus] if args.t3 else []
+        for parse, futures in passes:
             tier = "T2" if parse else "T1"
             fails = []
-            with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
-                results = list(ex.map(lambda ep: (ep[1], run_t1t2(args, ep[1], parse)), corpus))
-            for path, (ok, out) in results:
+            for (eco, path), future in zip(corpus, futures):
+                ok, out = future.result()
                 if not ok:
                     fails.append((path, out))
             print("%s: %d/%d ok" % (tier, len(corpus) - len(fails), len(corpus)))
@@ -387,36 +401,30 @@ def main():
             if fails:
                 rc = 1
 
-    if args.t3:
-        # per-ecosystem output dirs are shared across files: create them upfront (the tool
-        # creates them too, but concurrent first-use racing is avoided this way)
-        for eco in ECOSYSTEMS:
-            os.makedirs(os.path.join(args.workdir, eco, "zones"), exist_ok=True)
-            os.makedirs(os.path.join(args.workdir, eco, "zoneligos"), exist_ok=True)
-        counts = collections.Counter()
-        fails = []
-        budgets = []
-        totalFlips = 0
-        with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
-            results = list(ex.map(lambda ep: (ep[0], ep[1], run_t3(args, ep[0], ep[1])), corpus))
-        for eco, path, (verdict, detail) in results:
-            counts[verdict] += 1
-            if verdict == 'fail':
-                fails.append((path, detail))
-            elif verdict == 'budget':
-                budgets.append((path, detail))
-            elif verdict == 'x87' and detail:
-                try:
-                    totalFlips += int(detail.split("; ")[-1].split()[0])
-                except (ValueError, IndexError):
-                    pass
-        print("T3: %s, %d x87 word flips corpus-wide" % (dict(counts), totalFlips))
-        for path, detail in budgets:
-            print("  BUDGET %s: %s" % (os.path.basename(path), detail))
-        for path, detail in fails[:20]:
-            print("  FAIL %s: %s" % (os.path.basename(path), detail))
-        if args.gate_t3 and fails:
-            rc = 1
+        if args.t3:
+            counts = collections.Counter()
+            fails = []
+            budgets = []
+            totalFlips = 0
+            for (eco, path), future in zip(corpus, t3):
+                verdict, detail = future.result()
+                counts[verdict] += 1
+                if verdict == 'fail':
+                    fails.append((path, detail))
+                elif verdict == 'budget':
+                    budgets.append((path, detail))
+                elif verdict == 'x87' and detail:
+                    try:
+                        totalFlips += int(detail.split("; ")[-1].split()[0])
+                    except (ValueError, IndexError):
+                        pass
+            print("T3: %s, %d x87 word flips corpus-wide" % (dict(counts), totalFlips))
+            for path, detail in budgets:
+                print("  BUDGET %s: %s" % (os.path.basename(path), detail))
+            for path, detail in fails[:20]:
+                print("  FAIL %s: %s" % (os.path.basename(path), detail))
+            if args.gate_t3 and fails:
+                rc = 1
 
     return rc
 
