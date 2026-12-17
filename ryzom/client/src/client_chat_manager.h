@@ -29,6 +29,7 @@
 // game share
 //#include "game_share/chat_static_database.h"
 #include "game_share/chat_group.h"
+#include "game_share/chat_translation.h"
 #include "game_share/dyn_chat.h"
 
 
@@ -217,6 +218,16 @@ public :
 	/// Reset the chat mode to force the client to resend it. Used during far TP.
 	void resetChatMode();
 
+	/// The cached chat translation settings (full state, as last sent by /translation)
+	const CChatTranslationSettingsMsg &getTranslationSettings() const { return _TranslationSettings; }
+
+	/// Cache the settings and push the complete state to IOS (STRING:CHAT_TRANSLATION_SETTINGS)
+	void setTranslationSettings(const CChatTranslationSettingsMsg &settings);
+
+	/// Forget the cached translation settings. Used during far TP, like resetChatMode():
+	/// the new IOS starts from its defaults until the next /translation command.
+	void resetTranslationSettings();
+
 	/**
 	 * update chat mode button
      */
@@ -236,6 +247,20 @@ public :
 	 * Extract and decode the chat string from the stream. display now if ready or delay in flushBuffer()
 	 */
 	void processChatString( NLMISC::CBitMemStream& bms, IChatDisplayer &chatDisplayer);
+
+	/**
+	 * A chat translation (STRING:CHAT_TRANSLATION): match it against the line records kept by the
+	 * listening windows of its mode and rewrite that line in place. No match: silent drop, hash logged.
+	 */
+	void processChatTranslationString( NLMISC::CBitMemStream& bms);
+
+	/// Removes the display-only tokens `{no_bubble}` (first occurrence) and `{break}` (all) from a
+	/// chat content string, exactly as displayChat does for the rendered line. One helper so the
+	/// original-line and translation paths cannot drift apart.
+	void stripChatDisplayTokens(std::string &text);
+
+	/// How a translation is shown: 0 = replace the content, 1 = append it, 2 = translation only (client cvar)
+	uint32 getTranslationDisplayMode() const;
 
 	/**
 	 * Extract and decode the chat string from the stream. display now if ready or delay in flushBuffer()
@@ -292,6 +317,9 @@ public :
 private :
 
 	uint8				_ChatMode;
+
+	/// cached chat translation settings, resent whole by every /translation command
+	CChatTranslationSettingsMsg	_TranslationSettings;
 
 	/// static database
 //	CChatStaticDatabase _StaticDB;

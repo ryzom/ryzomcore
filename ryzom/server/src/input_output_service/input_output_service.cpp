@@ -39,6 +39,7 @@
 
 #include "string_manager.h"
 #include "messages.h"
+#include "chat_translator.h"
 //#include "ios_pd.h"
 
 /*
@@ -283,6 +284,9 @@ void iosSync()
 
 bool CInputOutputService::update()
 {
+	// drain finished translations on the main thread
+	CChatTranslator::update();
+
 	// clear old charactere names
 	NLMISC::TGameCycle now = CTickEventHandler::getGameCycle();
 
@@ -306,6 +310,33 @@ bool CInputOutputService::update()
 
 	return true;
 } // update //
+
+
+/*
+ * Chat translation delivery: one finished result becomes one STRING:CHAT_TRANSLATION per receiver.
+ */
+static void onChatTranslationResult(const CTranslationResult &result)
+{
+	nldebug("ChatTranslation: status %d, reason %d, '%s' -> '%s', %u receiver(s), %u ms, hash %016llx%s%s",
+		(int)result.Status, (int)result.Reason, result.SourceLanguage.c_str(), result.TargetLang.c_str(),
+		(uint)result.Receivers.size(), result.ElapsedMs, (unsigned long long)result.TextHash,
+		result.Error.empty() ? "" : ", error: ", result.Error.c_str());
+
+	if (result.Status != CTranslationResult::Ok || result.Receivers.empty())
+		return;
+
+	CChatTranslationMsg msg;
+	msg.CompressedIndex = result.CompressedIndex;
+	msg.ChatMode = result.ChatMode;
+	msg.TargetLanguage = result.TargetLang;
+	msg.SourceLanguage = result.SourceLanguage;
+	msg.DynChatChanID = result.DynChatChanID;
+	msg.TextHash = result.TextHash;
+	msg.Translated.fromUtf8(result.Text);
+
+	for (std::vector<TDataSetRow>::const_iterator it = result.Receivers.begin(); it != result.Receivers.end(); ++it)
+		IOS->getChatManager().sendChatTranslation(*it, msg);
+}
 
 
 /*
@@ -383,6 +414,10 @@ void CInputOutputService::init()
 
 	// init the chat manager
 	_ChatManager.init( /*CPath::lookup(staticDBFileName, false), CPath::lookup(dynamicDBFileName, false) */);
+
+	// init the chat translator (worker thread; stays inert while the feature cvar is off)
+	CChatTranslator::init();
+	CChatTranslator::setResultCallback(&onChatTranslationResult);
 
 	// Init the XML message manager
 	const string pathXmlMsg = CPath::lookup( "msg.xml" );
@@ -964,6 +999,7 @@ void CInputOutputService::display(NLMISC::CLog &log)
 //-----------------------------------------------
 void CInputOutputService::release()
 {
+	CChatTranslator::release();
 	CMessages::release();
 
 	TIdToInfos::iterator itInfos;

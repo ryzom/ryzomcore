@@ -19,6 +19,8 @@
 #include "chat_client.h"
 #include "input_output_service.h"
 
+#include <cctype>
+
 
 using namespace std;
 using namespace NLMISC;
@@ -56,6 +58,9 @@ CChatClient::CChatClient( const TDataSetRow& index )
 
 	m_ChatAllowanceTime = 0;
 	m_ChatLineRefused = false;
+
+	_TranslationEnabled = false;
+	_TranslationTargetLanguage = "en";
 
 } // CChatClient //
 
@@ -540,5 +545,27 @@ void CChatClient::unsubscribeAllChatGroup()
 			_SubscribedGroups.erase(gid);
 		}
 	}
+}
+
+
+//-----------------------------------------------
+//	Chat translation settings
+//-----------------------------------------------
+
+void CChatClient::initChatTranslationSettings(const std::string &loginLanguage)
+{
+	_TranslationEnabled = false;
+	std::string code = normaliseChatTranslationLanguageCode(loginLanguage);
+	if (!isSupportedChatTranslationLanguage(code) && code.size() > 2)
+		code = code.substr(0, 2); // a locale form like fr_FR still seeds its language
+	_TranslationTargetLanguage = isSupportedChatTranslationLanguage(code) ? code : "en";
+	_TranslationOptOut.clear();
+}
+
+void CChatClient::setChatTranslationSettings(const CChatTranslationSettingsState &state)
+{
+	_TranslationEnabled = state.Enabled;
+	_TranslationTargetLanguage = state.TargetLanguage;
+	_TranslationOptOut = state.OptOut;
 }
 

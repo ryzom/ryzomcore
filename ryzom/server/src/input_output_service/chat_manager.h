@@ -35,6 +35,7 @@
 //#include "game_share/chat_static_database.h"
 //#include "game_share/chat_dynamic_database.h"
 #include "game_share/base_types.h"
+#include "game_share/chat_translation.h"
 #include "game_share/string_manager_sender.h"
 #include "game_share/dyn_chat.h"
 
@@ -426,6 +427,21 @@ public:
 	 * \param customTxt is a custom text which can be added immediately after the chat message, on the same line
 	 */
 	void sendChat2Ex( CChatGroup::TGroupType senderChatMode, const TDataSetRow &receiver, uint32 phraseId, const TDataSetRow &sender = TDataSetRow(), ucstring customTxt = ucstring());
+
+	/**
+	 * Send one chat translation to one client (STRING:CHAT_TRANSLATION), same recipient checks and
+	 * frontend path as sendChat2Ex. The original line travels separately, unchanged.
+	 * \param receiver is the id of the receiver
+	 * \param translation is the translation payload (hash-matched by the client)
+	 */
+	void sendChatTranslation( const TDataSetRow &receiver, const CChatTranslationMsg &translation );
+
+	/**
+	 * Queue the translation of one chat line for its audience: group the receivers by target
+	 * language (enabled, supported, not opted out), cap the distinct targets, one job per target.
+	 * The original line has already been sent unchanged by the caller.
+	 */
+	void queueChatTranslation( const TDataSetRow &sender, CChatGroup::TGroupType mode, TChanID dynChanID, const ucstring &content, const std::vector<TDataSetRow> &receivers );
 
 	/**
 	 * Send a custom emote chat message

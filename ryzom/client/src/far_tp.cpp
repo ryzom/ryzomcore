@@ -1390,6 +1390,7 @@ void CFarTP::connectToNewShard()
 
 	// reset the chat mode
 	ChatMngr.resetChatMode();
+	ChatMngr.resetTranslationSettings();
 
 	// The next step will be triggered by the CONNECTION:USER_CHARS msg from the server
 }
