@@ -1462,7 +1462,7 @@ TEST(PipelineMaxWrite, ScriptAppDataOfAnotherFormIsReplacedAndPutBack)
 		STORAGE::CAppData ad;
 		readObject(ad, bytes);
 		ASSERT_TRUE(ad.getScriptString(id, s));
-		EXPECT_EQ(s, std::string("a\0z", 3));
+		EXPECT_EQ(s, "a");
 		ASSERT_TRUE(ad.getScriptText(id, s));
 		EXPECT_EQ(s, "a");
 		EXPECT_TRUE(ad.scriptStringWritable(id, why)) << why;
@@ -1476,7 +1476,9 @@ TEST(PipelineMaxWrite, ScriptAppDataOfAnotherFormIsReplacedAndPutBack)
 		EXPECT_EQ(s, "b");
 		ASSERT_TRUE(ad.setScriptBytes(id, before, position, why)) << why;
 		ASSERT_TRUE(ad.getScriptString(id, s));
-		EXPECT_EQ(s, std::string("a\0z", 3));
+		EXPECT_EQ(s, "a");
+		ASSERT_TRUE(ad.getScriptBytes(id, before));
+		EXPECT_EQ(before, inside);
 		// taken out, and put back
 		ASSERT_TRUE(ad.eraseScriptString(id, why)) << why;
 		EXPECT_FALSE(ad.hasScriptEntry(id));
@@ -1491,14 +1493,15 @@ TEST(PipelineMaxWrite, ScriptAppDataOfAnotherFormIsReplacedAndPutBack)
 		b.push_back(0);
 		EXPECT_EQ(writeObject(changed), scriptAppData(id, b));
 	}
-	// no terminator: the readers see no text (an entry without one reads as absent), the write gives it one
+	// no terminator: the readers see the whole bytes as the text, the write gives it one
 	{
 		TBytes open;
 		putStr(open, "abc");
 		const TBytes bytes = scriptAppData(id, open);
 		STORAGE::CAppData ad;
 		readObject(ad, bytes);
-		EXPECT_FALSE(ad.getScriptString(id, s));
+		ASSERT_TRUE(ad.getScriptString(id, s));
+		EXPECT_EQ(s, "abc");
 		EXPECT_TRUE(ad.hasScriptEntry(id));
 		EXPECT_TRUE(ad.scriptStringWritable(id, why)) << why;
 		std::vector<uint8> before;
@@ -1509,6 +1512,113 @@ TEST(PipelineMaxWrite, ScriptAppDataOfAnotherFormIsReplacedAndPutBack)
 		EXPECT_EQ(s, "b");
 		ASSERT_TRUE(ad.setScriptBytes(id, before, 0, why)) << why;
 		EXPECT_EQ(writeObject(ad), bytes);
+	}
+}
+
+namespace {
+
+/// The script entry of one id read from the given bytes
+void readScriptEntry(STORAGE::CAppData &ad, uint32 subId, const char *bytes, size_t size)
+{
+	readObject(ad, scriptAppData(subId, TBytes((const uint8 *)bytes, (const uint8 *)bytes + size)));
+}
+
+/// An AppData chunk stream of two script entries, in this order
+TBytes scriptAppDataTwo(uint32 firstId, const TBytes &first, uint32 secondId, const TBytes &second)
+{
+	TBytes entries[2];
+	const uint32 ids[2] = { firstId, secondId };
+	const TBytes *values[2] = { &first, &second };
+	for (uint i = 0; i < 2; ++i)
+	{
+		TBytes key;
+		put32(key, STORAGE::CAppData::ScriptClassId.a());
+		put32(key, STORAGE::CAppData::ScriptClassId.b());
+		put32(key, STORAGE::CAppData::ScriptSuperClassId);
+		put32(key, ids[i]);
+		put32(key, (uint32)values[i]->size());
+		entries[i] = cont(0x0110, { leaf(0x0120, key), leaf(0x0130, *values[i]) });
+	}
+	TBytes two;
+	put32(two, 2);
+	return concat({ leaf(0x0100, two), entries[0], entries[1] });
+}
+
+} /* anonymous namespace */
+
+// The value of a script entry is the text from its start to its first NUL, or to its end where it holds none, as the
+// export plugin reads it: an entry whose text ends the chunk, one stored from a buffer with what the buffer held behind
+// the NUL (the last byte 0 or not), one whose text filled its buffer without a NUL, as text, integer, float and color.
+// An empty entry reads as absent.
+TEST(PipelineMaxWrite, TheValueOfAScriptEntryIsTheTextBeforeItsFirstNul)
+{
+	const uint32 id = 1423062700;
+	std::string s;
+	const char *const path = "R:\\graphics\\a.max";
+	// the text ends the chunk; then the forms of the buffer, its last byte 0 and not; then the text without a NUL
+	const char ended[] = "R:\\graphics\\a.max";
+	const char bufferZero[] = "R:\\graphics\\a.max\0\xf0\xdc\x9d\0";
+	const char bufferNotZero[] = "R:\\graphics\\a.max\0\x00\x00\xf0\xdc\x9d\x1a\xf0\xdc";
+	const char *const forms[] = { ended, bufferZero, bufferNotZero, ended };
+	const size_t sizes[] = { sizeof(ended), sizeof(bufferZero) - 1, sizeof(bufferNotZero) - 1, sizeof(ended) - 1 };
+	for (uint f = 0; f < 4; ++f)
+	{
+		STORAGE::CAppData ad;
+		readScriptEntry(ad, id, forms[f], sizes[f]);
+		ASSERT_TRUE(ad.getScriptString(id, s)) << "form " << f;
+		EXPECT_EQ(s, path) << "form " << f;
+		ASSERT_TRUE(ad.getScriptText(id, s)) << "form " << f;
+		EXPECT_EQ(s, path) << "form " << f;
+	}
+	// numbers and a color stored from the buffer, the last byte not 0
+	{
+		STORAGE::CAppData ad;
+		readScriptEntry(ad, id, "12\0\xcd\xcd", 5);
+		EXPECT_EQ(ad.getScriptInt(id, -1), 12);
+	}
+	{
+		STORAGE::CAppData ad;
+		readScriptEntry(ad, id, "0.25\0\xcd\xcd", 7);
+		EXPECT_EQ(ad.getScriptFloat(id, -1.f), 0.25f);
+	}
+	{
+		STORAGE::CAppData ad;
+		readScriptEntry(ad, id, "1 2 3 4\0\xcd", 9);
+		uint8 rgba[4] = { 0, 0, 0, 0 };
+		ASSERT_TRUE(ad.getScriptColor(id, rgba));
+		EXPECT_EQ(rgba[0], 1);
+		EXPECT_EQ(rgba[1], 2);
+		EXPECT_EQ(rgba[2], 3);
+		EXPECT_EQ(rgba[3], 4);
+	}
+	// no NUL in the chunk: its whole bytes, and not one more, whatever follows the chunk in the stream (here the bytes of
+	// another entry, which have no NUL before their end)
+	{
+		STORAGE::CAppData ad;
+		readScriptEntry(ad, id, "12", 2);
+		EXPECT_EQ(ad.getScriptInt(id, -1), 12);
+	}
+	{
+		TBytes filled, guard;
+		putStr(filled, path);
+		putStr(guard, "GUARD");
+		STORAGE::CAppData ad;
+		readObject(ad, scriptAppDataTwo(id, filled, id + 1, guard));
+		ASSERT_TRUE(ad.getScriptString(id, s));
+		EXPECT_EQ(s, path);
+		ASSERT_TRUE(ad.getScriptString(id + 1, s));
+		EXPECT_EQ(s, "GUARD");
+		std::vector<uint8> stored;
+		ASSERT_TRUE(ad.getScriptBytes(id, stored));
+		EXPECT_EQ(stored, filled);
+	}
+	// an empty chunk: absent, the defaults
+	{
+		STORAGE::CAppData ad;
+		readScriptEntry(ad, id, "", 0);
+		EXPECT_TRUE(ad.hasScriptEntry(id));
+		EXPECT_FALSE(ad.getScriptString(id, s));
+		EXPECT_EQ(ad.getScriptFloat(id, -1.f), -1.f);
 	}
 }
 

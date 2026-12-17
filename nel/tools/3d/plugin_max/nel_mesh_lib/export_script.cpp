@@ -29,6 +29,8 @@
 #include "export_nel.h"
 #include "export_appdata.h"
 
+#include <cstring>
+
 // ***************************************************************************
 
 // Evaluates the script. With a node or a text, the script is the definition of a function of one parameter, called with
@@ -206,20 +208,28 @@ void CExportNel::setScriptAppData (Animatable *node, uint32 id, float value)
 
 // ***************************************************************************
 
+// The text of an entry: the bytes from the start of its chunk to its first NUL, or to the end of the chunk where it holds
+// none. Some entries hold the text, a NUL and what the buffer they were stored from held behind it, whose last byte is
+// not always 0; some hold a text that filled their buffer exactly, without a NUL. An empty chunk reads as absent.
+static bool getScriptAppDataText(Animatable *node, uint32 id, std::string &text)
+{
+	AppDataChunk *ap = node->GetAppDataChunk(MAXSCRIPT_UTILITY_CLASS_ID, UTILITY_CLASS_ID, id);
+	if (ap == NULL || ap->data == NULL || ap->length == 0)
+		return false;
+	const char *data = (const char *)ap->data;
+	const char *nul = (const char *)memchr(data, 0, ap->length);
+	text.assign(data, nul ? (size_t)(nul - data) : (size_t)ap->length);
+	return true;
+}
+
+// ***************************************************************************
+
 std::string CExportNel::getScriptAppData (Animatable *node, uint32 id, const std::string& def)
 {
-	// Get the chunk
-	AppDataChunk *ap=node->GetAppDataChunk (MAXSCRIPT_UTILITY_CLASS_ID, UTILITY_CLASS_ID, id);
-
-	// Not found ? return default
-	if (ap==NULL)
-		return def;
-
-	// String to int
-	if (((const char*)ap->data)[ap->length - 1] == 0)
-		return (const char*)ap->data;
-	else
-		return def;
+	std::string text;
+	if (getScriptAppDataText(node, id, text))
+		return text;
+	return def;
 }
 
 // ***************************************************************************
@@ -242,27 +252,18 @@ void CExportNel::setScriptAppData (Animatable *node, uint32 id, const std::strin
 
 NLMISC::CRGBA CExportNel::getScriptAppData (Animatable *node, uint32 id, NLMISC::CRGBA def)
 {
-	// Get the chunk
-	AppDataChunk *ap=node->GetAppDataChunk (MAXSCRIPT_UTILITY_CLASS_ID, UTILITY_CLASS_ID, id);
-	
-	// Not found ? return default
-	if (ap == NULL)
+	std::string text;
+	if (!getScriptAppDataText(node, id, text))
 		return def;
-	
+
 	// String to RGBA
-	if (((const char*)ap->data)[ap->length - 1] == 0)
-	{
-		const	char *ptr= (const char*)ap->data;
-		int r = 255, g = 255, b = 255, a = 255;	
-		sscanf (ptr, "%d %d %d %d", &r, &g, &b, &a);
-		NLMISC::clamp (r, 0, 255);
-		NLMISC::clamp (g, 0, 255);
-		NLMISC::clamp (b, 0, 255);
-		NLMISC::clamp (a, 0, 255);
-		return NLMISC::CRGBA(r,g,b,a);
-	}
-	else
-		return def;
+	int r = 255, g = 255, b = 255, a = 255;
+	sscanf(text.c_str(), "%d %d %d %d", &r, &g, &b, &a);
+	NLMISC::clamp(r, 0, 255);
+	NLMISC::clamp(g, 0, 255);
+	NLMISC::clamp(b, 0, 255);
+	NLMISC::clamp(a, 0, 255);
+	return NLMISC::CRGBA(r, g, b, a);
 }
 
 // ***************************************************************************

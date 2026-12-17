@@ -36,6 +36,7 @@
 #include <nel/misc/common.h>
 
 // STL includes
+#include <algorithm>
 #include <clocale>
 #include <cstdio>
 #include <cstring>
@@ -360,10 +361,13 @@ bool CAppData::getScriptString(uint32 subId, std::string &out)
 	if (it == m_Entries.end()) return false;
 	CStorageRaw *raw = it->second->value<CStorageRaw>();
 	if (!raw) return false;
-	// Script AppData strings are null-terminated; require the trailing NUL like every reader of
-	// this convention (skel/anim/swt/ig/shape).
-	if (raw->Value.empty() || raw->Value[raw->Value.size() - 1] != '\0') return false;
-	out = std::string(raw->Value.begin(), raw->Value.end() - 1);
+	// The text of an entry runs from its start to its first NUL, or to its end where it holds none, as the export plugin
+	// reads it. Some entries hold the text, a NUL and what the buffer they were stored from held behind it, whose last
+	// byte is not always 0; some hold a text that filled their buffer exactly, without a NUL. An empty entry reads as
+	// absent.
+	const std::vector<uint8> &value = raw->Value;
+	if (value.empty()) return false;
+	out.assign(value.begin(), std::find(value.begin(), value.end(), (uint8)0));
 	return true;
 }
 
@@ -371,8 +375,6 @@ bool CAppData::getScriptText(uint32 subId, std::string &utf8)
 {
 	std::string bytes;
 	if (!getScriptString(subId, bytes)) return false;
-	const std::string::size_type nul = bytes.find('\0');
-	if (nul != std::string::npos) bytes.resize(nul);
 	utf8 = storedTextToUtf8(bytes);
 	return true;
 }

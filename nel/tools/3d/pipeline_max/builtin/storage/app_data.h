@@ -110,11 +110,13 @@ public:
 	/// The MAXSCRIPT utility key the NeL export script entries are stored under.
 	static const NLMISC::CClassId ScriptClassId;   // (0x04d64858, 0x16d1751d)
 	static const TSClassId ScriptSuperClassId;     // 4128
-	/// Read a script entry's string value. Returns false when the entry is absent or the
-	/// payload lacks the trailing NUL the convention requires.
+	/// Read a script entry's string value: the bytes from its start to its first NUL, or to its end
+	/// where it holds none, as the export plugin reads it (some entries hold the text, a NUL and what
+	/// the buffer they were stored from held behind it, whose last byte is not always 0; some hold a
+	/// text that filled their buffer exactly, without a NUL). Returns false when the entry is absent or
+	/// empty.
 	bool getScriptString(uint32 subId, std::string &out);
-	/// The text of a script entry, as UTF-8: the characters before the first NUL of its value (the
-	/// reference exporter plugin reads the value as a C string), which the file stores as 8-bit
+	/// The text of a script entry, as UTF-8: the characters of getScriptString, which the file stores as 8-bit
 	/// characters of a code page, read as Windows-1252 (stored_text.h). False as getScriptString.
 	bool getScriptText(uint32 subId, std::string &utf8);
 	/// Create-or-overwrite a script entry with the null-terminated string convention — the
@@ -123,8 +125,8 @@ public:
 	/// an unchanged value and byte-local for a changed one. An entry stored in another form than
 	/// the one written (the reference dialog wrote some from a fixed buffer: the text, a NUL and
 	/// what the buffer held behind it, or the buffer without a terminator) is replaced as a whole.
-	/// What the readers see of the first form is the text before its first NUL; of the second they
-	/// see no value at all (an entry without a terminator reads as absent). What a caller needs to
+	/// What the readers see of the first form is the text before its first NUL, whatever its last
+	/// byte; of the second, its whole bytes as the text. What a caller needs to
 	/// put the entry back as it was is its bytes (getScriptBytes before the write, setScriptBytes to
 	/// take it back). False
 	/// (nothing written) for a value with a NUL, and an owner in a scene of a version whose layouts
@@ -174,11 +176,11 @@ public:
 	static bool scriptTextToFloat(const std::string &text, float &value);
 	/// The four components, 255 for each the text does not give
 	static void scriptTextToColor(const std::string &text, uint8 rgba[4]);
-	/// The entry as an integer or a float; def when it is absent, stored in another form than a
-	/// terminated string, or does not start with a number
+	/// The entry as an integer or a float; def when it is absent, empty, or does not start with a
+	/// number
 	sint32 getScriptInt(uint32 subId, sint32 def);
 	float getScriptFloat(uint32 subId, float def);
-	/// The entry as a color; false, and rgba untouched, when it is absent or stored in another form
+	/// The entry as a color; false, and rgba untouched, when it is absent or empty
 	bool getScriptColor(uint32 subId, uint8 rgba[4]);
 	//@}
 

@@ -1580,8 +1580,8 @@ static int prsSelfTest(const char *maxFile, CStorageOleIn &in, CSceneClassRegist
 // entries), read the string through the typed getScriptString, write the SAME value back
 // through setScriptString, then rebuild the whole Scene stream and require byte-identity with
 // the source — the idempotent-set proof that the write path reproduces the stored layout. An
-// entry whose value holds a NUL, which setScriptString refuses, is written back as its bytes
-// (setScriptBytes) and counted apart.
+// entry with bytes behind its first NUL, or without a NUL, which a write of its text would not
+// keep, is written back as its bytes (setScriptBytes) and counted apart.
 static int appDataSelfTest(CStorageOleIn &in, CSceneClassRegistry *reg, bool verbose)
 {
 	CDllDirectory dll;
@@ -1625,22 +1625,23 @@ static int appDataSelfTest(CStorageOleIn &in, CSceneClassRegistry *reg, bool ver
 			if (!counted) { ++nObj; counted = true; }
 			++nEntries;
 			std::string value;
-			if (!ad->getScriptString(subIds[i], value))
+			std::vector<uint8> bytes;
+			uint32 position = 0;
+			if (!ad->getScriptString(subIds[i], value) || !ad->getScriptBytes(subIds[i], bytes, &position))
 			{
-				// Entry exists under the script key but is not a null-terminated string —
-				// counted (a corpus-wide nonzero count would mean the convention is wrong).
+				// Entry exists under the script key but is empty — counted.
 				++nNonString;
 				continue;
 			}
-			if (value.find('\0') != std::string::npos)
+			if (bytes.size() != value.size() + 1)
 			{
-				// A value with a NUL in it (the reference dialog wrote some entries from a fixed buffer: the text, a NUL and what
-				// the buffer held behind it), which setScriptString refuses by its rule: such an entry is written back as its
-				// bytes, as the editor takes an edit of it back (getScriptBytes, setScriptBytes), and counted apart
-				std::vector<uint8> bytes, back;
-				uint32 position = 0;
+				// Bytes behind the NUL (some entries were stored from a fixed buffer: the text, a NUL and what the buffer
+				// held behind it), or no NUL (a text that filled its buffer), which a write of the text does not keep: such an
+				// entry is written back as its bytes, as the editor takes an edit of it back (getScriptBytes, setScriptBytes),
+				// and counted apart
+				std::vector<uint8> back;
 				std::string why;
-				if (!ad->getScriptBytes(subIds[i], bytes, &position) || !ad->setScriptBytes(subIds[i], bytes, position, why))
+				if (!ad->setScriptBytes(subIds[i], bytes, position, why))
 				{
 					++nSetFail;
 					if (verbose)
@@ -1658,7 +1659,7 @@ static int appDataSelfTest(CStorageOleIn &in, CSceneClassRegistry *reg, bool ver
 				{
 					// why the write path refused the entry, in its own words (one line "S " per entry, for a tally)
 					std::string why;
-					if (ad->scriptStringWritable(subIds[i], why)) why = value.find('\0') != std::string::npos ? "the value holds a NUL character" : "the entry was not made";
+					if (ad->scriptStringWritable(subIds[i], why)) why = "the entry was not made";
 					std::cout << "S setfail subid=" << subIds[i] << " why=" << why << "\n";
 				}
 				continue;
@@ -1678,7 +1679,7 @@ static int appDataSelfTest(CStorageOleIn &in, CSceneClassRegistry *reg, bool ver
 	catch (std::exception &e) { std::cerr << "rebuild: " << e.what() << "\n"; }
 	bool fail = nSetFail || nReadbackFail || !byteIdentical;
 	std::cout << (fail ? "FAIL" : "OK") << " appdata-selftest: " << nObj << " objects, "
-	          << nEntries << " script entries, " << nNonString << " non-string, " << nWithNul << " with a NUL written back as bytes, "
+	          << nEntries << " script entries, " << nNonString << " non-string, " << nWithNul << " of another form written back as bytes, "
 	          << nSetFail << " set-fail, " << nReadbackFail << " readback-fail, rebuild "
 	          << (byteIdentical ? "byte-identical" : "DIFFERS") << "\n";
 	if (verbose && !fail)
