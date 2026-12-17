@@ -6,11 +6,12 @@ actually read, vs. what still rides through as raw pass-through?
 Runs `pipeline_max_export_anim --dump-rig` over the biped anim-source corpus, collects every
 distinct chunk id that appears on a 0x9155 object with its occurrence count and total byte weight,
 and classifies each as DECODED (a chunk id our decode reads) or UNKNOWN. Reports coverage by
-distinct-id count and by byte weight. Read-only, no reference data needed.
+distinct-id count and by byte weight. Read-only, no reference data needed. The dumps run in a pool of -j jobs (default:
+the processors less two), one process per file; their output is counted in the order of the files.
 
-Usage: python3 biped_coverage.py [--sample N] [--bin DIR] [--graphics DIR] [--workspace DIR]
+Usage: python3 biped_coverage.py [--sample N] [--bin DIR] [--graphics DIR] [--workspace DIR] [-j N]
 """
-import argparse, os, re, subprocess, sys
+import argparse, concurrent.futures, os, re, subprocess, sys
 from collections import defaultdict
 
 # Chunk ids the headless biped decode reads off the 0x9155 system object (kept in sync with the
@@ -46,6 +47,13 @@ IDENTIFIED = set(int(x, 16) for x in """
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+def dump_rig(dump, full):
+    """The output of the rig dump of a file, None when it does not run."""
+    try:
+        return subprocess.run([dump, "--dump-rig", full], capture_output=True, text=True, timeout=120).stdout
+    except Exception:
+        return None
+
 def main():
     home = os.path.expanduser("~")
     ap = argparse.ArgumentParser(description=__doc__)
@@ -53,6 +61,7 @@ def main():
     ap.add_argument("--graphics", default=os.path.join(home, "ryzomcore_graphics"))
     ap.add_argument("--workspace", default=os.path.join(home, "ryzomcore_leveldesign/workspace"))
     ap.add_argument("--sample", type=int, default=0, help="cap at N biped files (0 = all)")
+    ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
     args.bin, args.graphics, args.workspace = (os.path.normpath(p) for p in (args.bin, args.graphics, args.workspace))
@@ -74,15 +83,14 @@ def main():
     byts = defaultdict(int)     # chunk id -> total bytes across all appearances
     chunk_re = re.compile(r'chunk 0x([0-9a-f]{4}) bytes=(\d+)')
     n = 0
-    for _, _, name, full in files:
-        try:
-            r = subprocess.run([dump, "--dump-rig", full], capture_output=True, text=True, timeout=120)
-        except Exception:
-            continue
-        for m in chunk_re.finditer(r.stdout):
-            cid = int(m.group(1), 16); occ[cid] += 1; byts[cid] += int(m.group(2))
-        n += 1
-        if n % 250 == 0: print(f"  ...{n}", file=sys.stderr)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
+        for out in ex.map(lambda f: dump_rig(dump, f[3]), files):
+            if out is None:
+                continue
+            for m in chunk_re.finditer(out):
+                cid = int(m.group(1), 16); occ[cid] += 1; byts[cid] += int(m.group(2))
+            n += 1
+            if n % 250 == 0: print(f"  ...{n}", file=sys.stderr)
 
     ids = sorted(occ)
     dec_ids = [c for c in ids if c in DECODED]

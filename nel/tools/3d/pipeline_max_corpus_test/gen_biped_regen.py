@@ -9,11 +9,14 @@ as the differential dataset, so the analysis tooling can compare directly. This 
 the decode in the ENCODE direction: Max re-derives its own records from our values, and the
 regenerated files can be diffed chunk-by-chunk against the originals.
 
-Usage: gen_biped_regen.py [--out biped_regen_max9.ms] [--bin <builddir/bin>]
+Usage: gen_biped_regen.py [--out biped_regen_max9.ms] [--bin <builddir/bin>] [-j N]
 Same asset-checkout requirements as skel_corpus.py.
+
+The exports run in a pool of -j jobs (default: the processors less two), one process per rig, each into a folder of its
+own (two rigs of one name in different folders do not meet); the script takes the fragments in the order of the corpus.
 """
 
-import argparse, os, subprocess, sys, tempfile
+import argparse, concurrent.futures, os, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 from skel_corpus import enumerate_corpus, is_git_lfs_stub, is_biped, SKIP_CODE, EXE
@@ -171,6 +174,7 @@ def main():
     ap.add_argument("--workspace", default=os.path.join(home, "ryzomcore_leveldesign/workspace"))
     ap.add_argument("--bin", default=os.path.join(home, "ryzomcore/build/nel-pipeline/bin"))
     ap.add_argument("--out", default="biped_regen_max9.ms")
+    ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
     args.graphics, args.workspace, args.bin = (os.path.normpath(p) for p in (args.graphics, args.workspace, args.bin))
@@ -184,24 +188,33 @@ def main():
         sys.exit(SKIP_CODE)
 
     files = enumerate_corpus(args.graphics, args.workspace)
+    rigs = [(os.path.splitext(name)[0], full) for d, name, full in files if not is_git_lfs_stub(full) and is_biped(full)]
     n_ok = n_skip = n_fail = 0
     with open(args.out, "w") as out:
         out.write(HEADER)
         with tempfile.TemporaryDirectory() as td:
-            for d, name, full in files:
-                if is_git_lfs_stub(full) or not is_biped(full):
-                    continue
-                base = os.path.splitext(name)[0]
-                frag = os.path.join(td, base + ".ms")
-                skel = os.path.join(td, base + ".skel")
+
+            def export(indexed):
+                """The exit code of the export of a rig and its fragment (None when it wrote none)."""
+                i, (base, full) = indexed
+                folder = os.path.join(td, str(i))
+                os.makedirs(folder)
+                frag = os.path.join(folder, base + ".ms")
+                skel = os.path.join(folder, base + ".skel")
                 r = subprocess.run([export_skel, "--maxscript", frag, full, skel],
                                    capture_output=True, text=True, timeout=120)
                 if r.returncode != 0 or not os.path.isfile(frag):
-                    out.write(f"-- FAIL {base}: exporter rc={r.returncode}\n\n")
+                    return r.returncode, None
+                with open(frag) as f:
+                    return r.returncode, f.read()
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
+                exported = list(ex.map(export, enumerate(rigs)))
+            for (base, full), (returncode, text) in zip(rigs, exported):
+                if text is None:
+                    out.write(f"-- FAIL {base}: exporter rc={returncode}\n\n")
                     n_fail += 1
                     continue
-                with open(frag) as f:
-                    text = f.read()
                 if text.startswith("-- SKIP"):
                     out.write(text)
                     n_skip += 1
