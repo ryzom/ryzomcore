@@ -96,6 +96,7 @@
 #include "../../../pipeline_max/config.h"
 #include "../../../pipeline_max/scene.h"
 #include "../../../pipeline_max/scene_referrers.h"
+#include "../../../pipeline_max/tool_stamp.h"
 #include "../../../pipeline_max/builtin/node_impl.h"
 #include "../../../pipeline_max/scene_class.h"
 #include "../../../pipeline_max/storage_object.h"
@@ -182,7 +183,8 @@ bool sameTree(const PIPELINE::MAX::CStorageContainer &a, const PIPELINE::MAX::CS
 }
 
 /// The storage indices of the Scene objects that differ, false when the streams cannot be compared
-/// (a stream other than Scene differs, or the object counts differ); why says what.
+/// (a stream other than Scene differs from the one before as a tool's save writes it, or the object counts
+/// differ); why says what.
 bool changedObjects(const std::string &before, const std::string &after, std::set<uint32> &changed, std::string &why)
 {
 	using namespace PIPELINE::MAX;
@@ -193,6 +195,10 @@ bool changedObjects(const std::string &before, const std::string &after, std::se
 		why = "the stream count differs";
 		return false;
 	}
+	// (the tool written as the last saver: what a tool's save writes of the file before)
+	std::vector<PIPELINE::MAX::CMaxDocument::TStream> stamped = a.streams();
+	PIPELINE::MAX::SToolStampReport report;
+	if (!PIPELINE::MAX::stampToolSave(stamped, report, why)) return false;
 	for (size_t i = 0; i < a.streams().size(); ++i)
 	{
 		if (a.streams()[i].first != b.streams()[i].first)
@@ -200,7 +206,7 @@ bool changedObjects(const std::string &before, const std::string &after, std::se
 			why = "the stream order differs";
 			return false;
 		}
-		if (a.streams()[i].first != "Scene" && a.streams()[i].second != b.streams()[i].second)
+		if (a.streams()[i].first != "Scene" && stamped[i].second != b.streams()[i].second)
 		{
 			why = "stream " + a.streams()[i].first + " differs";
 			return false;
@@ -520,13 +526,14 @@ protected:
 		EXPECT_FALSE(doc->isDirty());
 	}
 
-	/// Undo every command and save: the original bytes again.
+	/// Undo every command and save: the original file again, as a tool's save writes it (savedByATool).
 	void expectUndoAllGivesOriginal(CDocument *doc, const std::vector<uint8> &original)
 	{
 		while (doc->undoStack()->canUndo())
 			doc->undoStack()->undo();
 		if (doc->isDirty()) expectSaveOk(doc);
-		EXPECT_TRUE(bytesOf(toUtf8(doc->path())) == original) << "undoing every edit and saving does not give the original file";
+		std::string why;
+		EXPECT_TRUE(savedByATool(toUtf8(doc->path()), original, &why)) << "undoing every edit and saving does not give the original file: " << why;
 	}
 
 	/// The exporter on the saved file: its materials are the document's. A water the export does not build (the edits of a
@@ -604,37 +611,40 @@ TEST(CUTMtledDocMaxSaveSample, StreetNullSaveAndChangedOnDisk)
 	std::cout << "street.max: " << doc->nodeIds().size() << " materials, " << doc->shapes().size() << " shapes" << std::endl;
 	EXPECT_TRUE(backend->unwritableChanges(*doc).isEmpty());
 
-	// Nothing to save through the document; the backend's own save writes the same bytes
+	// Nothing to save through the document; the backend's own save writes the same streams as a tool's save (the
+	// sample's saver record is of an older layout and stays; its directory loses the time of its save)
 	QString error;
 	EXPECT_EQ(SaveNothingToDo, doc->save(SaveIfUnchangedOnDisk, &error));
 	ASSERT_TRUE(backend->save(*doc, error)) << error.toStdString();
-	EXPECT_TRUE(bytesOf(copy) == original);
+	std::string why;
+	EXPECT_TRUE(savedByATool(copy, original, &why)) << why;
 	EXPECT_TRUE(bytesOf(copy + ".bak") == original) << "the one-time backup holds the file as it was";
 	ASSERT_EQ(1, backend->writtenFiles().size());
+	const std::vector<uint8> saved = bytesOf(copy);
 
 	// A file changed on disk is not written over
 	{
-		std::vector<uint8> changed = original;
+		std::vector<uint8> changed = saved;
 		changed.back() ^= 0x5a;
 		std::string err;
 		ASSERT_TRUE(PIPELINE::MAX::replaceFileBytes(copy, changed, err)) << err;
 		EXPECT_FALSE(backend->save(*doc, error));
 		EXPECT_TRUE(error.contains("changed on disk")) << error.toStdString();
 		EXPECT_TRUE(bytesOf(copy) == changed);
-		ASSERT_TRUE(PIPELINE::MAX::replaceFileBytes(copy, original, err)) << err;
+		ASSERT_TRUE(PIPELINE::MAX::replaceFileBytes(copy, saved, err)) << err;
 	}
 	ASSERT_TRUE(backend->save(*doc, error)) << error.toStdString();
-	EXPECT_TRUE(bytesOf(copy) == original);
+	EXPECT_TRUE(bytesOf(copy) == saved);
 	// A revert loads it again and saving still works
 	ASSERT_TRUE(doc->revert(&error)) << error.toStdString();
 	ASSERT_TRUE(maxBackend(doc)->save(*doc, error)) << error.toStdString();
-	EXPECT_TRUE(bytesOf(copy) == original);
+	EXPECT_TRUE(bytesOf(copy) == saved);
 }
 
 // ---------------------------------------------------------------------------------------------
 // The representative files
 
-TEST_F(CUTMtledDocMaxSave, NullSaveIsByteIdentical)
+TEST_F(CUTMtledDocMaxSave, NullSaveWritesTheFileAsAToolSavesIt)
 {
 	const char *files[] = { SAVE_STATIC, SAVE_MULTI_SUB, SAVE_CHARACTER, SAVE_WATERFALL, SAVE_DERIVED, SAVE_WATER };
 	CSession session;
@@ -649,7 +659,8 @@ TEST_F(CUTMtledDocMaxSave, NullSaveIsByteIdentical)
 		EXPECT_FALSE(doc->readOnly()) << doc->readOnlyReason().toStdString();
 		QString error;
 		ASSERT_TRUE(maxBackend(doc)->save(*doc, error)) << error.toStdString();
-		EXPECT_TRUE(bytesOf(copy) == original);
+		std::string why;
+		EXPECT_TRUE(savedByATool(copy, original, &why)) << why;
 		uint nel = 0, writable = 0;
 		const std::vector<TNodeId> ids = doc->nodeIds();
 		for (size_t i = 0; i < ids.size(); ++i)
@@ -3563,7 +3574,8 @@ TEST_F(CUTMtledDocMaxSave, TheDelegateSpecularMapFollowsTextureSlot2)
 			EXPECT_EQ(before.Enabled[m], back.Enabled[m]) << m;
 		}
 	}
-	EXPECT_TRUE(bytesOf(m_Graphics + SAVE_SPECULAR) == bytesOf(copy)) << "the file after undoing both edits is the file as it was loaded";
+	std::string why;
+	EXPECT_TRUE(savedByATool(copy, bytesOf(m_Graphics + SAVE_SPECULAR), &why)) << "the file after undoing both edits is the file as it was loaded, saved by a tool: " << why;
 }
 
 TEST_F(CUTMtledDocMaxSave, TwoSavesInOneSession)

@@ -138,12 +138,13 @@ struct CCfbReader
 	std::vector<uint8> MiniStream;
 	uint8 RootClsid[16];
 	bool HaveClsid;
+	bool HasTimes;                          // an entry of the directory holds a creation or modification time
 
 	std::vector<std::string> Names;         // root-level stream names, directory order
 	std::map<std::string, size_t> NameIdx;  // name -> dir index
 	std::vector<std::string> OtherEntries; // storages and streams that are not root-level streams
 
-	CCfbReader() : SectorSize(0), MiniSectorSize(0), MiniCutoff(0), HaveClsid(false)
+	CCfbReader() : SectorSize(0), MiniSectorSize(0), MiniCutoff(0), HaveClsid(false), HasTimes(false)
 	{
 		memset(RootClsid, 0, 16);
 	}
@@ -263,6 +264,7 @@ bool CCfbReader::parse()
 		d.StartSector = rdU32(e + 116);
 		d.Size = rdU64(e + 120);
 		if (SectorSize == 512) d.Size &= 0xFFFFFFFFu; // v3: high dword reserved
+		if (d.Type != 0 && (rdU64(e + 100) != 0 || rdU64(e + 108) != 0)) HasTimes = true;
 		if (d.Type == 5 && rootIndex < 0) rootIndex = (sint)i;
 	}
 	if (rootIndex < 0) return false;
@@ -732,6 +734,11 @@ const std::vector<std::string> &CStorageOleIn::otherEntries() const
 	return static_cast<const CCfbReader *>(m_Impl)->OtherEntries;
 }
 
+bool CStorageOleIn::hasEntryTimes() const
+{
+	return m_Impl && static_cast<const CCfbReader *>(m_Impl)->HasTimes;
+}
+
 bool CStorageOleIn::isOpen() const { return m_Impl != nullptr; }
 
 void CStorageOleIn::close()
@@ -926,6 +933,12 @@ const std::vector<std::string> &CStorageOleIn::otherEntries() const
 	static const std::vector<std::string> s_empty;
 	if (!m_Impl) return s_empty;
 	return static_cast<CGsfIn *>(m_Impl)->Others;
+}
+
+bool CStorageOleIn::hasEntryTimes() const
+{
+	// libgsf does not give the times of the directory entries: a file is taken to have them
+	return m_Impl != NULL;
 }
 
 bool CStorageOleIn::isOpen() const { return m_Impl != NULL; }

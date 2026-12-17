@@ -23,6 +23,7 @@ IF(COMMAND add_test_executable)
 	add_test_executable(pipeline_max_write_test
 		unit/pipeline_max_write.test.cpp
 		unit/pipeline_max_scene_edits.test.cpp
+		unit/pipeline_max_tool_stamp.test.cpp
 	)
 	target_link_libraries(pipeline_max_write_test
 		PRIVATE

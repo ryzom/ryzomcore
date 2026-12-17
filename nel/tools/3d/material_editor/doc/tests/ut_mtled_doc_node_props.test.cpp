@@ -62,6 +62,7 @@
 #include <nel/3d/vertex_buffer.h>
 
 #include "../../../pipeline_max/max_document.h"
+#include "../../../pipeline_max/tool_stamp.h"
 #include "../../../pipeline_max/scene.h"
 #include "../../../pipeline_max/builtin/derived_object.h"
 #include "../../../pipeline_max/builtin/node_impl.h"
@@ -573,7 +574,7 @@ TEST_F(CUTMtledDocNodeProps, EveryRowIsStoredSavedAndTakenOutAgain)
 			    << nodePropDesc(e.second).Key;
 		EXPECT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
 		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
-		EXPECT_TRUE(bytesOf(copy) == original) << "undoing every edit and saving does not give the original file";
+		EXPECT_TRUE(savedByATool(copy, original)) << "undoing every edit and saving does not give the original file";
 		session.close(doc);
 	}
 	// every row a .max file stores and the export reads on some node was edited
@@ -709,7 +710,7 @@ TEST_F(CUTMtledDocNodeProps, TheLodListDecidesWhichNodesHaveAShapeOfTheirOwn)
 	doc->undoStack()->undo();
 	ASSERT_TRUE(doc->isDirty());
 	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
-	EXPECT_TRUE(bytesOf(copy) == original) << "the LOD list put back and saved does not give the original file";
+	EXPECT_TRUE(savedByATool(copy, original)) << "the LOD list put back and saved does not give the original file";
 	session.close(doc);
 }
 
@@ -992,7 +993,7 @@ TEST_F(CUTMtledDocNodeProps, SeveralNodesOneStepAndTheRowsOfOneEntry)
 		doc->undoStack()->undo();
 	ASSERT_TRUE(doc->isDirty());
 	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
-	EXPECT_TRUE(bytesOf(copy) == original) << "undoing every edit and saving does not give the original file";
+	EXPECT_TRUE(savedByATool(copy, original)) << "undoing every edit and saving does not give the original file";
 	session.close(doc);
 }
 
@@ -1584,10 +1585,13 @@ TEST_F(CUTMtledDocNodeProps, ANodeRenamedWithTheReferencesThatNameIt)
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
 
 	// saved: the library reads the names and the rows that followed them, so does a load of its own; every stream but the
-	// Scene is the file's, its summary (which the modelling program writes anew at its saves) among them
+	// Scene is the file's, its summary (which the modelling program writes anew at its saves) among them, with the tool
+	// written as the last saver
 	std::vector<PIPELINE::MAX::CMaxDocument::TStream> streamsBefore, streamsAfter;
 	std::string streamError;
 	ASSERT_TRUE(PIPELINE::MAX::CMaxDocument::readFileStreams(copy, streamsBefore, streamError)) << streamError;
+	PIPELINE::MAX::SToolStampReport stampReport;
+	ASSERT_TRUE(PIPELINE::MAX::stampToolSave(streamsBefore, stampReport, streamError)) << streamError;
 	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
 	EXPECT_FALSE(doc->sceneNodeNameEdited(lod));
 	ASSERT_TRUE(PIPELINE::MAX::CMaxDocument::readFileStreams(copy, streamsAfter, streamError)) << streamError;
@@ -1629,7 +1633,7 @@ TEST_F(CUTMtledDocNodeProps, ANodeRenamedWithTheReferencesThatNameIt)
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
 	EXPECT_EQ("FY_S2_palmtree_A", toUtf8(doc->shapes()[treeShape].Name));
 	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
-	EXPECT_TRUE(bytesOf(copy) == original) << "the names put back and saved do not give the original file";
+	EXPECT_TRUE(savedByATool(copy, original)) << "the names put back and saved do not give the original file";
 	session.close(doc);
 }
 
@@ -3134,7 +3138,7 @@ TEST_F(CUTMtledDocNodeProps, ABoneScaleReferenceFollowsTheRename)
 	EXPECT_EQ("_scaled", read.at("Bip01 Spine").value(BoneScaleNameExt).asString());
 	doc->undoStack()->undo();
 	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
-	EXPECT_TRUE(bytesOf(copy) == original) << "the name put back and saved does not give the original file";
+	EXPECT_TRUE(savedByATool(copy, original)) << "the name put back and saved does not give the original file";
 	session.close(doc);
 }
 

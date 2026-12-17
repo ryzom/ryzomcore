@@ -75,6 +75,7 @@
 #include "../../pipeline_max/builtin/storage/app_data.h"
 #include "../../pipeline_max/builtin/storage/geom_buffers.h"
 #include "../../pipeline_max/max_document.h"
+#include "../../pipeline_max/tool_stamp.h"
 #include "../../pipeline_max_export_common/max_scene.h"
 
 #ifdef NL_OS_WINDOWS
@@ -2196,7 +2197,13 @@ TEST(PipelineMaxWriteCorpus, ANodeOfAFileOfTheCorpusIsRenamed)
 		uint32 again = 0;
 		EXPECT_FALSE(nodeNamed(fresh, oldName, again)) << "a node still has the old name";
 	}
-	// the streams: all but the Scene as they were, in their order
+	// the streams: all but the Scene as they were, in their order, with the tool written as the last saver (the save is
+	// a tool's)
+	std::vector<std::pair<std::string, TBytes> > stamped(before.S.begin(), before.S.end());
+	SToolStampReport stampReport;
+	ASSERT_TRUE(stampToolSave(stamped, stampReport, err)) << err;
+	EXPECT_EQ(stampReport.SaverRecord, SaverRecordWritten);
+	EXPECT_TRUE(doc.lastSaveReport().SaverWritten);
 	const SStreams after = readStreams(renamed);
 	ASSERT_EQ(after.S.size(), before.S.size());
 	bool summary = false;
@@ -2205,7 +2212,7 @@ TEST(PipelineMaxWriteCorpus, ANodeOfAFileOfTheCorpusIsRenamed)
 		EXPECT_EQ(after.S[i].first, before.S[i].first);
 		summary = summary || before.S[i].first == "\05DocumentSummaryInformation";
 		if (before.S[i].first != "Scene")
-			EXPECT_TRUE(after.S[i].second == before.S[i].second) << "the stream " << before.S[i].first << " changed";
+			EXPECT_TRUE(after.S[i].second == stamped[i].second) << "the stream " << before.S[i].first << " changed";
 	}
 	EXPECT_TRUE(summary) << "the file has no summary stream";
 	// the Scene: the root chunk, its objects in storage order; the node's chunks
@@ -2251,14 +2258,22 @@ TEST(PipelineMaxWriteCorpus, ANodeOfAFileOfTheCorpusIsRenamed)
 	}
 	EXPECT_EQ(0u, changed) << "objects other than the node changed";
 
-	// the name it had: the file as it was, byte for byte
+	// the name it had: the streams of the file as they were, but for the tool written as the last saver (the container is
+	// this library's, without the time of a save)
 	node = dynamic_cast<CNodeImpl *>(doc.scene()->container()->getByStorageIndex(index));
 	ASSERT_TRUE(node);
 	ASSERT_TRUE(node->setUserName(oldName, err)) << err;
 	ASSERT_TRUE(doc.saveCopy(back, err)) << err;
-	TBytes backBytes;
-	ASSERT_TRUE(readFileBytes(back, backBytes, err)) << err;
-	EXPECT_TRUE(backBytes == original) << "the old name does not give the file back";
+	const SStreams backStreams = readStreams(back);
+	ASSERT_EQ(backStreams.S.size(), stamped.size());
+	for (size_t i = 0; i < stamped.size(); ++i)
+		EXPECT_TRUE(backStreams.S[i] == stamped[i]) << "the old name does not give the stream " << stamped[i].first << " back";
+	{
+		CStorageOleIn written;
+		ASSERT_TRUE(written.open(back));
+		EXPECT_FALSE(written.hasEntryTimes());
+	}
+	EXPECT_FALSE(original.empty());
 	for (const std::string &f : { copy, renamed, back })
 		NLMISC::CFile::deleteFile(f);
 }

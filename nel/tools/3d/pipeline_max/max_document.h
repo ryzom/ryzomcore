@@ -79,8 +79,14 @@ bool replaceFileBytes(const std::string &target, const std::vector<uint8> &bytes
  * A save:
  * - refuses a target that is read-only, and over the loaded file one that changed on disk since
  *   the load or the last save (checked again just before the replace);
- * - writes the file as it was loaded, byte for byte, when no stream changed (unless
- *   SSaveOptions::Assemble), else assembles the container with this library's writer;
+ * - writes a tool as the file's last saver (stampToolSave, tool_stamp.h): the saver record of the
+ *   Config stream and the "User Name=" and "Computer Name=" lines of the document summary name
+ *   ToolSaverUserName and ToolSaverComputerName and no licence; a saver record this library does
+ *   not write (an older layout, another scene version) is kept and SSaveReport::StampNote says so;
+ *   a file whose Config or document summary stream cannot be read is not saved;
+ * - writes the file as it was loaded, byte for byte, when no stream changed and its directory
+ *   holds no times (unless SSaveOptions::Assemble), else assembles the container with this
+ *   library's writer, which writes no times;
  * - writes it to a temporary file in the target's folder, flushed to the disk, reads it back and
  *   requires every stream and the class id to be what was written, and the written Scene,
  *   parsed again in a scene of its own, to rebuild to its bytes;
@@ -145,10 +151,18 @@ public:
 		/// target as it was; one that failed with it true found other bytes in place after the
 		/// replace (the error says so)
 		bool Replaced;
+		/// The tool was written as the last saver: the saver record of the Config stream (false: the
+		/// file has none or one this library does not write, StampNote says which) and the lines of
+		/// the document summary
+		bool SaverWritten;
+		uint SummaryLines;
+		std::string StampNote;
 		SSaveReport()
 		    : Backup(BackupNone)
 		    , Assembled(false)
 		    , Replaced(false)
+		    , SaverWritten(false)
+		    , SummaryLines(0)
 		{
 		}
 	};
@@ -251,6 +265,12 @@ private:
 	uint32 m_FileSize;
 	uint32 m_FileTime;
 	std::vector<uint8> m_FileBytes;
+	/// Its directory holds times (a save then assembles the container even when no stream changed)
+	bool m_FileHasTimes;
+	/// What the stamp of the streams being saved did (copied into m_LastSave)
+	bool m_StampSaver;
+	uint m_StampLines;
+	std::string m_StampNote;
 
 	CDllDirectory *m_Dll;
 	CClassDirectory3 *m_ClassDirectory;

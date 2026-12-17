@@ -96,6 +96,11 @@ bool processEventsUntil(bool (*condition)(void *), void *data, int msecs);
 /// Runs a program and waits; returns its exit code (-1 when it does not start or finish).
 int runProgram(const QString &program, const QStringList &arguments, QString *output = nullptr, int msecs = 300000);
 
+/// Whether the file at saved holds what a tool's save writes of the file original (its bytes): its streams in their
+/// order and class id, with the tool written as the last saver (PIPELINE::MAX::stampToolSave), and no times in the
+/// directory. why says what differs.
+bool savedByATool(const std::string &saved, const std::vector<uint8> &original, std::string *why = nullptr);
+
 } // namespace MTLEDTEST
 
 template <class TCondition>

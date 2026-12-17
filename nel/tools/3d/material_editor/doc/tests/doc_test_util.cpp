@@ -44,8 +44,12 @@
 #include <nel/3d/shape.h>
 
 #include <cstdlib>
+#include <cstring>
 
 #include "doc/sidecar.h"
+#include "../../../pipeline_max/max_document.h"
+#include "../../../pipeline_max/storage_ole.h"
+#include "../../../pipeline_max/tool_stamp.h"
 
 namespace MTLEDTEST {
 
@@ -194,6 +198,61 @@ int runProgram(const QString &program, const QStringList &arguments, QString *ou
 	if (output)
 		*output = QString::fromUtf8(process.readAll());
 	return process.exitCode();
+}
+
+namespace {
+
+typedef std::vector<std::pair<std::string, std::vector<uint8>>> TStreamList;
+
+bool streamsOf(const std::vector<uint8> &image, TStreamList &streams, uint8 classId[16], bool &haveClassId, bool &hasTimes)
+{
+	PIPELINE::MAX::CStorageOleIn in;
+	if (!in.openMemory(image)) return false;
+	streams.clear();
+	for (const std::string &name : in.streamNames())
+	{
+		streams.push_back(std::make_pair(name, std::vector<uint8>()));
+		if (!in.readStream(name, streams.back().second)) return false;
+	}
+	haveClassId = in.getClassId(classId);
+	hasTimes = in.hasEntryTimes();
+	return true;
+}
+
+} // anonymous namespace
+
+bool savedByATool(const std::string &saved, const std::vector<uint8> &original, std::string *why)
+{
+	std::string reason;
+	std::vector<uint8> image;
+	TStreamList was, now;
+	uint8 idWas[16], idNow[16];
+	bool haveWas = false, haveNow = false, timesWas = false, timesNow = false;
+	PIPELINE::MAX::SToolStampReport report;
+	if (!PIPELINE::MAX::readFileBytes(saved, image, reason)) {}
+	else if (!streamsOf(original, was, idWas, haveWas, timesWas))
+		reason = "the original is not a compound file";
+	else if (!streamsOf(image, now, idNow, haveNow, timesNow))
+		reason = "the saved file is not a compound file";
+	else if (!PIPELINE::MAX::stampToolSave(was, report, reason)) {}
+	else if (timesNow)
+		reason = "the saved file's directory holds times";
+	else if (haveWas != haveNow || (haveWas && memcmp(idWas, idNow, 16) != 0))
+		reason = "the class id differs";
+	else if (was.size() != now.size())
+		reason = "the number of streams differs";
+	else
+	{
+		for (size_t i = 0; i < was.size() && reason.empty(); ++i)
+		{
+			if (was[i].first != now[i].first)
+				reason = "the order of the streams differs";
+			else if (was[i].second != now[i].second)
+				reason = "the stream " + (was[i].first[0] == '\05' ? was[i].first.substr(1) : was[i].first) + " differs";
+		}
+	}
+	if (why) *why = reason;
+	return reason.empty();
 }
 
 } // namespace MTLEDTEST

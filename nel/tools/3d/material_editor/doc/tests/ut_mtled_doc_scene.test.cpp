@@ -746,7 +746,7 @@ TEST_F(CUTMtledDocSceneMax, AssignSaveReloadExportUndo)
 		while (doc->undoStack()->canUndo())
 			doc->undoStack()->undo();
 		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
-		EXPECT_TRUE(bytesOf(copy) == original) << "undoing the assignments and saving gives the original file";
+		EXPECT_TRUE(savedByATool(copy, original)) << "undoing the assignments and saving gives the original file";
 		session.close(doc);
 		removeCopy(copy);
 	}

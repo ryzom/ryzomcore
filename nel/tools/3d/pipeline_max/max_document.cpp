@@ -56,6 +56,7 @@
 #include "config.h"
 #include "scene.h"
 #include "full_registry.h"
+#include "tool_stamp.h"
 
 // The files this class opens are not inherited by programs started meanwhile (by another thread
 // of the process): a program holding the handle of a temporary file would keep it from being put
@@ -164,8 +165,10 @@ std::string streamLabel(const std::string &name)
 	return (!name.empty() && name[0] == '\05') ? name.substr(1) : name;
 }
 
-// Read every root-level stream of an OLE file image, in directory order.
-bool readStreams(const std::vector<uint8> &file, std::vector<CMaxDocument::TStream> &out, uint8 classId[16], bool &haveClassId, std::string &err)
+// Read every root-level stream of an OLE file image, in directory order (hasTimes: whether its
+// directory holds times).
+bool readStreams(const std::vector<uint8> &file, std::vector<CMaxDocument::TStream> &out, uint8 classId[16], bool &haveClassId, std::string &err,
+    bool *hasTimes = nullptr)
 {
 	CStorageOleIn in;
 	if (!in.openMemory(file))
@@ -190,6 +193,7 @@ bool readStreams(const std::vector<uint8> &file, std::vector<CMaxDocument::TStre
 		}
 	}
 	haveClassId = in.getClassId(classId);
+	if (hasTimes) *hasTimes = in.hasEntryTimes();
 	return true;
 }
 
@@ -423,6 +427,9 @@ CMaxDocument::CMaxDocument(const CSceneClassRegistry *registry)
     , m_HaveClassId(false)
     , m_FileSize(0)
     , m_FileTime(0)
+    , m_FileHasTimes(false)
+    , m_StampSaver(false)
+    , m_StampLines(0)
     , m_Dll(nullptr)
     , m_ClassDirectory(nullptr)
     , m_Scene(nullptr)
@@ -459,6 +466,10 @@ void CMaxDocument::clear()
 	m_HaveClassId = false;
 	m_FileSize = 0;
 	m_FileTime = 0;
+	m_FileHasTimes = false;
+	m_StampSaver = false;
+	m_StampLines = 0;
+	m_StampNote.clear();
 	m_BackupDone = false;
 	m_LoadInterrupted = false;
 	m_Broken = false;
@@ -567,7 +578,8 @@ bool CMaxDocument::loadImage(const std::string &path, const std::vector<uint8> &
 	std::vector<TStream> streams;
 	uint8 classId[16];
 	bool haveClassId = false;
-	if (!readStreams(file, streams, classId, haveClassId, err))
+	bool hasTimes = false;
+	if (!readStreams(file, streams, classId, haveClassId, err, &hasTimes))
 	{
 		err = "'" + path + "': " + err;
 		return false;
@@ -592,6 +604,7 @@ bool CMaxDocument::loadImage(const std::string &path, const std::vector<uint8> &
 	m_FileSize = (uint32)file.size();
 	m_FileTime = time1;
 	m_FileBytes = file;
+	m_FileHasTimes = hasTimes;
 	m_Dll = dll;
 	m_ClassDirectory = cd;
 	m_Scene = scene;
@@ -806,6 +819,18 @@ bool CMaxDocument::streamsForSave(const SSaveOptions &options, std::vector<TStre
 		}
 		if (!found) streams.push_back(rs);
 	}
+	// A tool saves the file: it is written as the last saver
+	SToolStampReport stamp;
+	if (!stampToolSave(streams, stamp, err))
+	{
+		err = "the file's last saver cannot be written: " + err;
+		return false;
+	}
+	m_StampSaver = stamp.SaverRecord == SaverRecordWritten;
+	m_StampLines = stamp.SummaryLines;
+	m_StampNote = stamp.Note;
+	if (stamp.SaverRecord == SaverRecordOther)
+		nlwarning("MAXDOC: '%s' keeps the last saver it names: %s", m_Path.c_str(), stamp.Note.c_str());
 	return true;
 }
 
@@ -880,16 +905,20 @@ bool CMaxDocument::writeVerified(const std::string &target, const std::vector<TS
 {
 	m_LastSave = SSaveReport();
 	m_LastSave.Target = target;
+	m_LastSave.SaverWritten = m_StampSaver;
+	m_LastSave.SummaryLines = m_StampLines;
+	m_LastSave.StampNote = m_StampNote;
 	if (isReadOnlyFile(target))
 	{
 		err = readOnlyError(target);
 		return false;
 	}
 	image.clear();
-	if (!options.Assemble && streams == m_Streams && !m_FileBytes.empty())
+	if (!options.Assemble && streams == m_Streams && !m_FileBytes.empty() && !m_FileHasTimes)
 	{
 		// Nothing changed: the file as loaded or last saved, byte for byte (this library lays the
-		// streams out in other sectors than the modelling program)
+		// streams out in other sectors than the modelling program; a file whose directory holds the
+		// time of its save is assembled again, without)
 		image = m_FileBytes;
 	}
 	else
@@ -1028,6 +1057,7 @@ bool CMaxDocument::save(std::string &err, const SSaveOptions &options)
 	m_StoredClassEntries = m_ClassDirectory->entryCount();
 	if (m_Config) m_StoredScriptClasses = m_Config->scriptClassCount();
 	m_FileBytes.swap(image);
+	if (m_LastSave.Assembled) m_FileHasTimes = false;
 	m_FileSize = (uint32)m_FileBytes.size();
 	m_FileTime = NLMISC::CFile::getFileModificationDate(m_Path);
 	return true;

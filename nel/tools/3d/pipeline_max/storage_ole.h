@@ -90,6 +90,9 @@ public:
 	/// entries inside them). These are not read: a tool that rewrites the file must refuse
 	/// when this is not empty, or it would drop them.
 	const std::vector<std::string> &otherEntries() const;
+	/// True when an entry of the directory holds a creation or modification time (the modelling
+	/// program writes the time of the save into the root entry; CStorageOleOut writes none)
+	bool hasEntryTimes() const;
 
 private:
 	CStorageOleIn(const CStorageOleIn &);
