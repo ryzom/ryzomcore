@@ -45,7 +45,33 @@ printLog(log, "-------")
 printLog(log, time.strftime("%Y-%m-%d %H:%MGMT", time.gmtime(time.time())))
 printLog(log, "")
 
-if LigoExportLand == "" or LigoExportOnePass == 1:
+if (LigoExportLand == "" or LigoExportOnePass == 1) and MaxDirectExporters:
+	printLog(log, ">>> Export ligo with the direct exporters <<<")
+	ToolZone = findTool(log, ToolDirectories, MaxExportZoneTool, ToolSuffix)
+	ToolIg = findTool(log, ToolDirectories, MaxExportIgTool, ToolSuffix)
+	ToolCmb = findTool(log, ToolDirectories, MaxExportCmbTool, ToolSuffix)
+	if ToolZone == "" or ToolIg == "" or ToolCmb == "":
+		printLog(log, "FAIL the direct exporters for ligo are not found")
+	else:
+		ligoOutDir = ExportBuildDirectory + "/" + LigoEcosystemExportDirectory
+		smallBank = ExportBuildDirectory + "/" + SmallbankExportDirectory + "/" + BankTileBankName + ".smallbank"
+		tagDir = ExportBuildDirectory + "/" + LigoEcosystemTagExportDirectory
+		mkPath(log, DatabaseDirectory + "/" + LigoMaxSourceDirectory)
+		for dirName in [ LigoEcosystemExportDirectory, LigoEcosystemIgExportDirectory, LigoEcosystemZoneExportDirectory, LigoEcosystemZoneLigoExportDirectory, LigoEcosystemCmbExportDirectory, LigoEcosystemTagExportDirectory ]:
+			mkPath(log, ExportBuildDirectory + "/" + dirName)
+		ligoJobs = [ ]
+		ligoSkipped = 0
+		for fileName in findFilesNoSubdirFiltered(log, DatabaseDirectory + "/" + LigoMaxSourceDirectory, ".max", [ "zonematerial", "zonetransition", "zonespecial" ]):
+			maxFile = DatabaseDirectory + "/" + LigoMaxSourceDirectory + "/" + fileName
+			tagFile = tagDir + "/" + fileName[0:-len(".max")] + ".max.tag"
+			if os.path.isfile(tagFile) and os.stat(maxFile).st_mtime <= os.stat(tagFile).st_mtime:
+				ligoSkipped += 1
+			else:
+				ligoJobs += [ [ [ [ ToolZone, "--frame", "0", "--ligo", ligoOutDir, "--bank", smallBank, maxFile ], [ ToolIg, "--frame", "0", "--db", DatabaseDirectory, "--ligo", ExportBuildDirectory + "/" + LigoEcosystemIgExportDirectory, maxFile ], [ ToolCmb, "--frame", "0", "--db", DatabaseDirectory, "--ligo", maxFile, ExportBuildDirectory + "/" + LigoEcosystemCmbExportDirectory ] ], tagFile, maxFile ] ]
+		printLog(log, "UPDATE " + str(len(ligoJobs)) + "; SKIP " + str(ligoSkipped))
+		runDirectMaxJobs(log, ligoJobs, (0, 3))
+	printLog(log, "")
+elif (LigoExportLand == "" or LigoExportOnePass == 1) and MaxAvailable:
 	# Find tools
 	Max = findMax(log, MaxDirectory, MaxExecutable)
 	ExecTimeout = findTool(log, ToolDirectories, ExecTimeoutTool, ToolSuffix)

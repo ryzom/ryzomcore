@@ -124,8 +124,15 @@ def runDirectMaxJobs(log, jobs, okCodes):
 	failed = 0
 	def runJob(job):
 		try:
-			proc = subprocess.run(job[0], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, errors="replace")
-			return proc.returncode, proc.stdout
+			# a job is a command, or a list of commands that run one after the other until one fails
+			commands = job[0] if (len(job[0]) > 0 and isinstance(job[0][0], list)) else [ job[0] ]
+			output = ""
+			for command in commands:
+				proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, errors="replace")
+				output += proc.stdout
+				if proc.returncode not in okCodes:
+					return proc.returncode, output
+			return 0, output
 		except Exception as e:
 			return -1, str(e)
 	with concurrent.futures.ThreadPoolExecutor(max_workers=processLimit) as pool:
