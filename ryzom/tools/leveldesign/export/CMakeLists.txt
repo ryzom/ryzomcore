@@ -1,4 +1,9 @@
-FILE(GLOB SRC *.cpp )
+IF(WIN32)
+  FILE(GLOB SRC *.cpp )
+ELSE()
+  # Only the portable file helpers, the rest of the exporter is Windows only
+  SET(SRC tools.cpp)
+ENDIF()
 FILE(GLOB PRIV_H *.h)
 
 NL_TARGET_LIB(ryzom_export ${PRIV_H} ${SRC})

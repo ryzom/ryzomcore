@@ -49,6 +49,12 @@
 #	include <windows.h>
 #endif // NL_OS_WINDOWS
 
+#ifdef NL_OS_WINDOWS
+#	define NL_PATH_SEP "\\"
+#else
+#	define NL_PATH_SEP "/"
+#endif
+
 using namespace NL3D;
 using namespace NLMISC;
 using namespace NLLIGO;
@@ -512,10 +518,10 @@ void CExport::treatPattern (sint32 x, sint32 y,
 	if (sMask.Tab[i+j*sMask.w])
 	{
 		// If date of the piece is newer than date of the final zones
-		string finalZoneName = _Options->OutZoneDir + string("\\") + getZoneNameFromXY(x+deltaX+i, y+deltaY+j) + string(".zonel");
+		string finalZoneName = _Options->OutZoneDir + string(NL_PATH_SEP) + getZoneNameFromXY(x+deltaX+i, y+deltaY+j) + string(".zonel");
 		if (!CTools::fileExist(finalZoneName))
 		{
-			finalZoneName = _Options->OutZoneDir + string("\\") + getZoneNameFromXY(x+deltaX+i, y+deltaY+j) + string(".zone");
+			finalZoneName = _Options->OutZoneDir + string(NL_PATH_SEP) + getZoneNameFromXY(x+deltaX+i, y+deltaY+j) + string(".zone");
 			if (!CTools::fileExist(finalZoneName))
 			{
 				bHaveToExportZone = true; // A file do not exist -> export it
@@ -527,7 +533,7 @@ void CExport::treatPattern (sint32 x, sint32 y,
 				continue;
 			}
 		}
-		string refZoneName = _Options->RefZoneDir + string("\\") + rSZone + string(".zone");
+		string refZoneName = _Options->RefZoneDir + string(NL_PATH_SEP) + rSZone + string(".zone");
 
 		if (!CTools::fileExist(refZoneName))
 		{
@@ -567,10 +573,10 @@ void CExport::treatPattern (sint32 x, sint32 y,
 	if (sMask.Tab[i+j*sMask.w])
 	{
 		// If date of the piece is newer than date of the final zones
-		string finalIGName = _Options->OutIGDir + string("\\") + getZoneNameFromXY(x+deltaX+i, y+deltaY+j) + string(".ig");
+		string finalIGName = _Options->OutIGDir + string(NL_PATH_SEP) + getZoneNameFromXY(x+deltaX+i, y+deltaY+j) + string(".ig");
 		if (!CTools::fileExist(finalIGName))
 		{
-			finalIGName = _Options->OutIGDir + string("\\") + getZoneNameFromXY(x+deltaX+i, y+deltaY+j) + string(".ig");
+			finalIGName = _Options->OutIGDir + string(NL_PATH_SEP) + getZoneNameFromXY(x+deltaX+i, y+deltaY+j) + string(".ig");
 			if (!CTools::fileExist(finalIGName))
 			{
 				bHaveToExportIG = true; // A file do not exist -> export it
@@ -582,7 +588,7 @@ void CExport::treatPattern (sint32 x, sint32 y,
 				continue;
 			}
 		}
-		string refIGName = _Options->RefIGDir + string("\\") + rSZone + string(".ig");
+		string refIGName = _Options->RefIGDir + string(NL_PATH_SEP) + rSZone + string(".ig");
 
 		if (!CTools::fileExist(refIGName))
 		{
@@ -630,7 +636,7 @@ void CExport::treatPattern (sint32 x, sint32 y,
 	{
 		try
 		{
-			BigZoneFileName = _Options->RefZoneDir + string("\\") + rSZone + string(".zone");
+			BigZoneFileName = _Options->RefZoneDir + string(NL_PATH_SEP) + rSZone + string(".zone");
 			CIFile inFile ;
 			if (inFile.open(BigZoneFileName))
 			{
@@ -660,7 +666,7 @@ void CExport::treatPattern (sint32 x, sint32 y,
 	{
 		try
 		{
-			bigIGFileName = _Options->RefIGDir + string("\\") + rSZone + string(".ig");
+			bigIGFileName = _Options->RefIGDir + string(NL_PATH_SEP) + rSZone + string(".ig");
 			CIFile inFile;
 			if (inFile.open(bigIGFileName))
 			{

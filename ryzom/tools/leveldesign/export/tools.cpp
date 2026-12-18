@@ -15,14 +15,26 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "tools.h"
-#include <windows.h>
+#include "nel/misc/types_nl.h"
+#ifdef NL_OS_WINDOWS
+#	include <windows.h>
+#else
+#	include <errno.h>
+#	include <string.h>
+#	include <unistd.h>
+#	include <sys/stat.h>
+#	include <sys/types.h>
+#endif
 
 #include "nel/misc/common.h"
+#include "nel/misc/path.h"
 
 // ---------------------------------------------------------------------------
 
 using namespace std;
 using namespace NLMISC;
+
+#ifdef NL_OS_WINDOWS
 
 // ---------------------------------------------------------------------------
 void CTools::mkdir (const string &dirName)
@@ -247,3 +259,178 @@ void CTools::dirSubRecurse (const std::string &sFilter, std::vector<std::string>
 	FindClose (hFind);
 }
 
+#else // NL_OS_WINDOWS
+
+// ---------------------------------------------------------------------------
+void CTools::mkdir (const string &dirName)
+{
+	if (dirName.empty())
+		return;
+	if (!CFile::createDirectoryTree(dirName))
+		throw Exception(string("Cannot create directory ")+dirName);
+}
+
+// ---------------------------------------------------------------------------
+void CTools::chdir (const std::string &newDir)
+{
+	if (::chdir(CPath::mapProjectDrive(newDir).c_str()) != 0)
+		throwError ((newDir+" : ").c_str ());
+}
+
+// ---------------------------------------------------------------------------
+std::string CTools::pwd ()
+{
+	char sTmp[4096];
+	if (getcwd (sTmp, sizeof(sTmp)) == NULL)
+	{
+		throwError ("Get current directory : ");
+	}
+	return string(sTmp);
+}
+
+// ---------------------------------------------------------------------------
+std::string CTools::normalizePath (const std::string &path)
+{
+	// Convert anti-slash to slash
+	string retPath = path;
+	for (uint32 i = 0; i < retPath.size(); ++i)
+		if (retPath[i] == '\\')
+			retPath[i] = '/';
+	return retPath;
+}
+
+// ---------------------------------------------------------------------------
+bool CTools::fileExist (const std::string &sFileName)
+{
+	return CFile::fileExists(sFileName);
+}
+
+// ---------------------------------------------------------------------------
+// Modification time in seconds, false if the file cannot be read
+static bool getModTime (const std::string &fileName, uint64 &modTime)
+{
+	struct stat st;
+	if (stat (CPath::mapProjectDrive(fileName).c_str(), &st) != 0)
+		return false;
+	modTime = (uint64)st.st_mtime;
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+int CTools::fileDateCmp (const std::string &file1, const std::string &file2)
+{
+	uint64 t1, t2;
+	bool ok1 = getModTime (file1, t1);
+	bool ok2 = getModTime (file2, t2);
+	if (!ok1 && !ok2)
+		return 0;
+	if (!ok1)
+		return -1;
+	if (!ok2)
+		return 1;
+	return (t1 < t2) ? -1 : ((t1 > t2) ? 1 : 0);
+}
+
+// ---------------------------------------------------------------------------
+// The date is a Windows FILETIME, 100 ns ticks since 1601-01-01
+int CTools::fileDateCmp (const std::string &file1, uint32 nDateLow, uint32 nDateHigh)
+{
+	uint64 t1;
+	if (!getModTime (file1, t1))
+		return -1;
+	uint64 date = (uint64)nDateLow + ((uint64)nDateHigh << 32);
+	// Seconds since 1601 -> since 1970
+	uint64 date1970 = date / 10000000ULL;
+	const uint64 epochDiff = 11644473600ULL;
+	date1970 = (date1970 >= epochDiff) ? (date1970 - epochDiff) : 0;
+	return (t1 < date1970) ? -1 : ((t1 > date1970) ? 1 : 0);
+}
+
+// ---------------------------------------------------------------------------
+// The filter is a wildcard pattern such as *.zone, matched in the current directory
+static bool wildMatch (const char *pattern, const char *name)
+{
+	if (*pattern == 0)
+		return *name == 0;
+	if (*pattern == '*')
+		return wildMatch (pattern + 1, name) || (*name != 0 && wildMatch (pattern, name + 1));
+	if (*name != 0 && (*pattern == '?' || *pattern == *name))
+		return wildMatch (pattern + 1, name + 1);
+	return false;
+}
+
+// ---------------------------------------------------------------------------
+void CTools::dir (const std::string &sFilter, std::vector<std::string> &sAllFiles, bool bFullPath)
+{
+	sAllFiles.clear ();
+	string curDir = pwd();
+	vector<string> content;
+	CPath::getPathContent (".", false, false, true, content);
+	for (uint32 i = 0; i < content.size(); ++i)
+	{
+		string name = CFile::getFilename(content[i]);
+		if (!wildMatch (sFilter.c_str(), name.c_str()))
+			continue;
+		if (bFullPath)
+			sAllFiles.push_back(curDir + "/" + name);
+		else
+			sAllFiles.push_back(name);
+	}
+}
+
+// ---------------------------------------------------------------------------
+void CTools::dirSub (const std::string &sFilter, std::vector<std::string> &sAllFiles, bool bFullPath)
+{
+	sAllFiles.clear();
+	string sTmp;
+	for (uint32 i = 0; i < sFilter.size(); ++i)
+	if (sFilter[i] != '*')
+		sTmp += sFilter[i];
+	dirSubRecurse (sTmp, sAllFiles, bFullPath);
+}
+
+// ---------------------------------------------------------------------------
+void CTools::copy (const std::string &DstFile, const std::string &SrcFile)
+{
+	if (!CFile::copyFile(DstFile, SrcFile, false))
+	{
+		throw Exception(string("Cannot copy ")+SrcFile+" to "+DstFile);
+	}
+}
+
+// *******
+// PRIVATE
+// *******
+
+// ---------------------------------------------------------------------------
+void CTools::throwError (const char *message)
+{
+	throw Exception (string(message) + strerror(errno));
+}
+
+// ---------------------------------------------------------------------------
+void CTools::dirSubRecurse (const std::string &sFilter, std::vector<std::string> &sAllFiles, bool bFullPath)
+{
+	string curDir = pwd();
+	vector<string> files;
+	CPath::getPathContent (".", true, false, true, files);
+	for (uint32 i = 0; i < files.size(); ++i)
+	{
+		string sTmp = CFile::getFilename(files[i]);
+		if (sTmp.size() <= sFilter.size())
+			continue;
+		if (strcmp(sTmp.c_str()+sTmp.size()-sFilter.size(), sFilter.c_str()) != 0)
+			continue;
+		if (bFullPath)
+			{
+			string rel = files[i];
+			if (rel.compare(0, 2, "./") == 0)
+				rel = rel.substr(2);
+			sAllFiles.push_back(CPath::standardizePath(curDir) + rel);
+		}
+		else
+			sAllFiles.push_back(sTmp);
+	}
+}
+
+#endif // NL_OS_WINDOWS
