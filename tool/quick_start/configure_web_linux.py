@@ -104,3 +104,6 @@ def PmaDownload():
 	return dir
 
 WebPmaSourceDir = PmaDownload()
+
+# php-cgi reads the conf.d folder of the distribution beside the php.ini given with -c, which loads the extensions
+# (mysqlnd, pdo, mysqli, pdo_mysql, mbstring, gd, ...) in their dependency order: the php.ini of this root names none.

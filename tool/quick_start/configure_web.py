@@ -96,6 +96,10 @@ configLines = {
 	";extension=pdo_mysql": "extension=pdo_mysql",
 }
 
+if not IsWindows:
+	# the extensions of a Linux host come from the conf.d folder of the distribution, which php-cgi reads beside this php.ini
+	for key in [ ";extension=gd2", ";extension=gd", ";extension=mbstring", ";extension=mysqli", ";extension=pdo_mysql" ]:
+		configLines.pop(key, None)
 if IsWindows:
 	configLines[";extension_dir = \"ext\""] = "extension_dir = \"" + os.path.join(NeLPHPDir, "ext") + "\""
 	configLines[";extension=openssl"] = "extension=openssl"
@@ -177,6 +181,10 @@ with open(pmaTemplate, 'r') as fi:
 if not pmaPlaceholder in pmaConfig:
 	sys.exit("ERROR: The blowfish_secret placeholder was not found in " + pmaTemplate)
 pmaConfig = pmaConfig.replace(pmaPlaceholder, "$cfg['blowfish_secret'] = '" + pmaSecret + "';")
+if not IsWindows:
+	# 'localhost' is the unix socket of the distribution for mysqli on Linux, and it ignores the port: the database of
+	# this root listens on 127.0.0.1 only
+	pmaConfig = pmaConfig.replace("['host'] = 'localhost';", "['host'] = '127.0.0.1';")
 with open(os.path.join(webPmaDir, "config.inc.php"), 'w') as fo:
 	fo.write(pmaConfig)
 
@@ -239,6 +247,8 @@ nginxConf = [] if IsWindows else [
 	# the compiled-in defaults of the distribution point into /var and need root: everything stays in the prefix
 	"error_log  logs/error.log;",
 	"pid        logs/nginx.pid;",
+	# servdash owns the process: nginx stays in the foreground
+	"daemon     off;",
 ]
 nginxConf += [
 	"worker_processes  1;",
@@ -310,8 +320,8 @@ MysqladminShutdownArgs = "-u root -P 9040 shutdown" if IsWindows else "-u root -
 nginxPrefix = "-p " + EscapeArg(ForwardSlashes(webNginxDir) + "/") + " -c conf/nginx.conf"
 mysqldArgs = "--no-defaults --bind-address=127.0.0.1 --port=9040 --datadir=" + EscapeArg(mysqlDataDir) + " --secure-file-priv=" + EscapeArg(mysqlFilesDir) + " --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci --console --standalone"
 if not IsWindows:
-	# no --console and --standalone on Linux; the socket and the pid file stay in this root's web folder
-	mysqldArgs = "--no-defaults --bind-address=127.0.0.1 --port=9040 --datadir=" + EscapeArg(mysqlDataDir) + " --socket=" + EscapeArg(os.path.join(NeLWebDir, "mysql.sock")) + " --pid-file=" + EscapeArg(os.path.join(NeLWebDir, "mysql.pid")) + " --secure-file-priv=" + EscapeArg(mysqlFilesDir) + " --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci"
+	# no --console and --standalone on Linux; the unix socket lives on the local file system (a drive of Windows cannot hold one), the pid file in this root's web folder
+	mysqldArgs = "--no-defaults --bind-address=127.0.0.1 --port=9040 --datadir=" + EscapeArg(mysqlDataDir) + " --socket=" + EscapeArg(os.path.join(os.getenv("XDG_RUNTIME_DIR") or "/tmp", "ryzomcore_mysql_9040.sock")) + " --pid-file=" + EscapeArg(os.path.join(NeLWebDir, "mysql.pid")) + " --secure-file-priv=" + EscapeArg(mysqlFilesDir) + " --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci"
 TailLogCmd = "powershell" if IsWindows else "tail"
 def TailLogArgs(path):
 	# one command string, so a path with spaces survives the argument parsing of powershell

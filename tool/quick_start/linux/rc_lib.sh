@@ -97,4 +97,14 @@ rc_find_in() {
 	return 1
 }
 
+# servdash_cli keeps its sockets in XDG_RUNTIME_DIR and never falls back on /tmp. A host without a login session that
+# sets it (WSL1, a plain ssh shell) gets a folder of this user, mode 0700.
+if [ -z "$XDG_RUNTIME_DIR" ]; then
+	XDG_RUNTIME_DIR="$HOME/.cache/ryzomcore/run"
+	if [ ! -d "$XDG_RUNTIME_DIR" ]; then
+		mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+	fi
+	export XDG_RUNTIME_DIR
+fi
+
 # end of file
