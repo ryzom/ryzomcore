@@ -133,13 +133,14 @@ else:
 					if (fileName[-len_tga_png:].lower() == ".tga") or (fileName[-len_tga_png:].lower() == ".png"):
 						destFile = destPath + "/" + os.path.basename(fileName)[0:-len_tga_png] + ".dds"
 						if needUpdateLogRemoveDest(log, sourceFile, destFile):
-							subprocess.call([ ExecTimeout, str(MapsBuildTimeout), TgaToDds, sourceFile, "-o", destFile, "-m", "-r" + str(ReduceBitmapFactor) ])
+							callParallelProcess([ ExecTimeout, str(MapsBuildTimeout), TgaToDds, sourceFile, "-o", destFile, "-m", "-r" + str(ReduceBitmapFactor) ])
 							writeTag = 1
 					elif fileName[-len_dds:].lower() == ".dds":
 						copyFileIfNeeded(log, sourceFile, destPath + "/" + os.path.basename(fileName))
 						writeTag = 1
 				elif not os.path.isdir(sourceFile):
 					printLog(log, "FAIL ?! file not dir or file ?! " + sourceFile)
+	flushParallelProcesses()
 	if writeTag:
 		tagFile = open(buildCompressTagPath, "w")
 		tagFile.write(time.strftime("%Y-%m-%d %H:%MGMT", time.gmtime(time.time())) + "\n")

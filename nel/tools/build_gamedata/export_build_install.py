@@ -24,9 +24,9 @@
 # along with this program.  If not, see <http:#www.gnu.org/licenses/>.
 # 
 
-import shutil, subprocess
+import sys, shutil, subprocess
 
-subprocess.call([ "python", "1_export.py" ])
-subprocess.call([ "python", "2_build.py" ])
-subprocess.call([ "python", "3_install.py" ])
+subprocess.call([ sys.executable, "1_export.py" ])
+subprocess.call([ sys.executable, "2_build.py" ])
+subprocess.call([ sys.executable, "3_install.py" ])
 

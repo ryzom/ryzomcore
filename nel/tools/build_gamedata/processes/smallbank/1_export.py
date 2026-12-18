@@ -63,7 +63,8 @@ else:
 		if os.path.isfile(sourceFile):
 			destFile =  ExportBuildDirectory + "/" + SmallbankExportDirectory + "/" + file[0:-len(".bank")] + ".smallbank"
 			if (needUpdateLogRemoveDest(log, sourceFile, destFile)):
-				subprocess.call([ ExecTimeout, str(SmallbankBuildTimeout), BuildSmallbank, sourceFile, destFile, DatabaseDirectory + "/" + TileRootSourceDirectory + "/" ])
+				callParallelProcess([ ExecTimeout, str(SmallbankBuildTimeout), BuildSmallbank, sourceFile, destFile, DatabaseDirectory + "/" + TileRootSourceDirectory + "/" ])
+	flushParallelProcesses()
 printLog(log, "")
 
 log.close()

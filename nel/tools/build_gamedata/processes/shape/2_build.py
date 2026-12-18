@@ -61,7 +61,8 @@ if BuildShadowSkinEnabled:
 		srcShape = shapeDirectory + "/" + shadowSkinShape
 		dstShape = shadowSkinBuildDirectory + "/" + shadowSkinShape
 		if needUpdateLogRemoveDest(log, srcShape, dstShape):
-			subprocess.call([ BuildShadowSkin, srcShape, dstShape, str(BuildShadowSkinRatio), str(BuildShadowSkinMaxface) ])
+			callParallelProcess([ BuildShadowSkin, srcShape, dstShape, str(BuildShadowSkinRatio), str(BuildShadowSkinMaxface) ])
+	flushParallelProcesses()
 	shapeDirectory = shadowSkinBuildDirectory
 
 mkPath(log, shapeDirectory)
@@ -192,7 +193,8 @@ if len(CoarseMeshTextureNames) > 0:
 	# Convert the coarse texture to dds
 	if needUpdateCoarse:
 		for tn in CoarseMeshTextureNames:
-			subprocess.call([ TgaToDds, shapeWithCoarseMesh + "/" + tn + ".tga", "-o", shapeWithCoarseMeshBuilded + "/" + tn + ".dds", "-a", "5" ])
+			callParallelProcess([ TgaToDds, shapeWithCoarseMesh + "/" + tn + ".tga", "-o", shapeWithCoarseMeshBuilded + "/" + tn + ".dds", "-a", "5" ])
+		flushParallelProcesses()
 else:
 	printLog(log, ">>> No coarse meshes <<<")
 

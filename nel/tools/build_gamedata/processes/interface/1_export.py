@@ -82,13 +82,14 @@ else:
 			sourceFile = DatabaseDirectory + "/" + dir + "/" + file
 			destFile = ExportBuildDirectory + "/" + InterfaceFullscreenExportDirectory + "/" + os.path.basename(file)[0:-len(".tga")] + ".dds"
 			if needUpdateLogRemoveDest(log, sourceFile, destFile):
-				subprocess.call([ TgaToDds, sourceFile, "-o", destFile, "-a", "5" ])
+				callParallelProcess([ TgaToDds, sourceFile, "-o", destFile, "-a", "5" ])
 		files = findFiles(log, DatabaseDirectory + "/" + dir, "", ".png")
 		for file in files:
 			sourceFile = DatabaseDirectory + "/" + dir + "/" + file
 			destFile = ExportBuildDirectory + "/" + InterfaceFullscreenExportDirectory + "/" + os.path.basename(file)[0:-len(".png")] + ".dds"
 			if needUpdateLogRemoveDest(log, sourceFile, destFile):
-				subprocess.call([ TgaToDds, sourceFile, "-o", destFile, "-a", "5" ])
+				callParallelProcess([ TgaToDds, sourceFile, "-o", destFile, "-a", "5" ])
+flushParallelProcesses()
 printLog(log, "")
 
 # For each interface 3d directory

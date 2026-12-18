@@ -24,7 +24,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 # 
 
-import time, sys, os, shutil, subprocess, argparse
+import time, sys, os, shutil, subprocess, argparse, json
 sys.path.append("configuration")
 
 parser = argparse.ArgumentParser(description='Ryzom Core - Build Gamedata - Setup')
@@ -72,6 +72,10 @@ if NeLServerDirsFv:
 
 NeLToolsXplatDirLinux = os.getenv("RC_TOOLS_XPLAT_DIR_LINUX")
 
+# On a host that is not Windows nothing mounts R:, so the configuration holds real paths: the project root
+# stands where R: stands, in every path that Python reads
+NeLNativePaths = (os.name != "nt") and bool(NeLRootDir)
+
 NeL3dsMaxExe = os.getenv('RC_3DSMAX_EXE')
 NeL3dsMaxUserDir = os.getenv('RC_3DSMAX_USER_DIR')
 
@@ -96,7 +100,7 @@ if not args.noconf:
 		RemapLocalTo = None
 		if NeLRootDir:
 			RemapLocalTo = NeLRootDir.replace('\\', '/')
-		if (not RemapLocalTo) or (not ':' in RemapLocalTo):
+		if (not RemapLocalTo) or ((not ':' in RemapLocalTo) and not NeLNativePaths):
 			RemapLocalTo = 'R:'
 	try:
 		if args.preset:
@@ -107,12 +111,21 @@ if not args.noconf:
 			ToolDirectories = [] + NeLToolsDirsRelease
 			for i in range(len(ToolDirectories)):
 				ToolDirectories[i] = ToolDirectories[i].replace('\\', '/').replace(RemapLocalTo, RemapLocalFrom)
+		elif NeLNativePaths:
+			ToolDirectories = [ "R:/build_linux/tools/bin", "R:/build_linux/server_dev/bin" ]
 		else:
 			ToolDirectories = [ "R:/build_win32/tools/bin/Release", "R:/build_win32/tools/bin", "R:/build_win32/server_dev/bin/Release", "R:/build_win32/server_dev/bin" ]
+		if NeLNativePaths:
+			# the tools of the pipeline that are only built for Windows, as scripts (exec_timeout)
+			ToolDirectories = ToolDirectories + [ "R:/code/nel/tools/build_gamedata/native_tools" ]
 	try:
+		if NeLNativePaths:
+			DummyUnknownName
 		ToolSuffix
 	except NameError:
 		ToolSuffix = ".exe"
+		if NeLNativePaths:
+			ToolSuffix = ""
 	try:
 		if args.preset:
 			DummyUnknownName
@@ -386,6 +399,25 @@ if not args.noconf:
 		MaxExecutable = "3dsmax.exe"
 		if NeL3dsMaxExe:
 			MaxExecutable = os.path.basename(NeL3dsMaxExe)
+	try:
+		if args.preset:
+			DummyUnknownName
+		MaxDirectExporters
+	except NameError:
+		MaxDirectExporters = 0
+		MaxDirectExporters = int(getExperimentalFlag("DirectMaxExporters"))
+
+	if NeLNativePaths:
+		# The 3dsmax program does not run here. The paths of the defaults above are written with R: where R: is
+		# the project folder: the project root stands in for it, in the configuration that Python reads
+		MaxAvailable = 0
+		RemapLocalFrom = RemapLocalTo
+		for varName, varValue in list(globals().items()):
+			if isinstance(varValue, str):
+				if varName != "RemapLocalFrom" and varName != "RemapLocalTo":
+					globals()[varName] = remapProjectDrive(varValue, RemapLocalTo)
+			elif isinstance(varValue, list):
+				globals()[varName] = [ remapProjectDrive(v, RemapLocalTo) if isinstance(v, str) else v for v in varValue ]
 
 	printLog(log, "")
 	printLog(log, "-------")
@@ -602,6 +634,8 @@ if not args.noconf:
 	sf.write("MaxDirectory = \"" + str(MaxDirectory) + "\"\n")
 	sf.write("MaxUserDirectory = \"" + str(MaxUserDirectory) + "\"\n")
 	sf.write("MaxExecutable = \"" + str(MaxExecutable) + "\"\n")
+	sf.write("# Experimental: the direct exporters (command line tools) export the max files, in place of 3dsmax\n")
+	sf.write("MaxDirectExporters = " + str(MaxDirectExporters) + "\n")
 	sf.write("\n")
 	sf.write("\n")
 	sf.write("# end of file\n")
@@ -641,11 +675,11 @@ for projectName in ProjectsToProcess:
 		os.chdir("processes")
 		try:
 			if not args.includeprocess == None:
-				subprocess.call([ "python", "0_setup.py", "--includeprocess" ] + args.includeprocess)
+				subprocess.call([ sys.executable, "0_setup.py", "--includeprocess" ] + args.includeprocess)
 			elif not args.excludeprocess == None:
-				subprocess.call([ "python", "0_setup.py", "--excludeprocess" ] + args.excludeprocess)
+				subprocess.call([ sys.executable, "0_setup.py", "--excludeprocess" ] + args.excludeprocess)
 			else:
-				subprocess.call([ "python", "0_setup.py" ])
+				subprocess.call([ sys.executable, "0_setup.py" ])
 		except Exception as e:
 			printLog(log, "<" + projectName + "> " + str(e))
 		os.chdir("..")
@@ -692,7 +726,8 @@ if not args.noverify:
 	findTool(log, ToolDirectories, ZoneIgLighterTool, ToolSuffix)
 	findTool(log, ToolDirectories, IgLighterTool, ToolSuffix)
 	findTool(log, ToolDirectories, AnimBuilderTool, ToolSuffix)
-	findTool(log, ToolDirectories, TileEditTool, ToolSuffix)
+	if not NeLNativePaths:
+		findTool(log, ToolDirectories, TileEditTool, ToolSuffix) # the tile editor is a Windows (MFC) program
 	# findTool(log, ToolDirectories, BuildImagesetTool, ToolSuffix) # kaetemi stuff, ignore this
 	findTool(log, ToolDirectories, MakeSheetIdTool, ToolSuffix)
 	# findTool(log, ToolDirectories, BuildSheetsTool, ToolSuffix) # kaetemi stuff, ignore this
@@ -706,7 +741,8 @@ if not args.noverify:
 	findTool(log, ToolDirectories, BuildShadowSkinTool, ToolSuffix)
 	findTool(log, ToolDirectories, PanoplyMakerTool, ToolSuffix)
 	findTool(log, ToolDirectories, HlsBankMakerTool, ToolSuffix)
-	findTool(log, ToolDirectories, LandExportTool, ToolSuffix)
+	if not NeLNativePaths:
+		findTool(log, ToolDirectories, LandExportTool, ToolSuffix) # the world editor land exporter is a Windows (MFC) program
 	findTool(log, ToolDirectories, PrimExportTool, ToolSuffix)
 	findTool(log, ToolDirectories, IgElevationTool, ToolSuffix)
 	findTool(log, ToolDirectories, IgAddTool, ToolSuffix)

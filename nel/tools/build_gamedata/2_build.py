@@ -75,11 +75,11 @@ for projectName in ProjectsToProcess:
 		os.chdir("processes")
 		try:
 			if not args.includeprocess == None:
-				subprocess.call([ "python", "2_build.py", "--includeprocess" ] + args.includeprocess)
+				subprocess.call([ sys.executable, "2_build.py", "--includeprocess" ] + args.includeprocess)
 			elif not args.excludeprocess == None:
-				subprocess.call([ "python", "2_build.py", "--excludeprocess" ] + args.excludeprocess)
+				subprocess.call([ sys.executable, "2_build.py", "--excludeprocess" ] + args.excludeprocess)
 			else:
-				subprocess.call([ "python", "2_build.py" ])
+				subprocess.call([ sys.executable, "2_build.py" ])
 		except Exception as e:
 			printLog(log, "<" + projectName + "> " + str(e))
 		os.chdir("..")

@@ -53,7 +53,7 @@ for processName in ProcessToComplete:
 		printLog(log, "PROCESS " + processName)
 		os.chdir(processName)
 		try:
-			subprocess.call([ "python", "3_install.py" ])
+			subprocess.call([ sys.executable, "3_install.py" ])
 		except Exception as e:
 			printLog(log, "<" + processName + "> " + str(e))
 		os.chdir("..")

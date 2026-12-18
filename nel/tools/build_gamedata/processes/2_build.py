@@ -54,7 +54,7 @@ for processName in ProcessToComplete:
 		printLog(log, "PROCESS " + processName)
 		os.chdir(processName)
 		try:
-			subprocess.call([ "python", "2_build.py" ])
+			subprocess.call([ sys.executable, "2_build.py" ])
 		except Exception as e:
 			printLog(log, "<" + processName + "> " + str(e))
 		os.chdir("..")

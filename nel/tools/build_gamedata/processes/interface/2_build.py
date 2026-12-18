@@ -58,9 +58,10 @@ else:
 		if (os.path.isdir(dirPath)) and dir != ".svn" and dir != "*.*":
 			texturePath = ExportBuildDirectory + "/" + InterfaceBuildDirectory + "/texture_" + dir + ".tga"
 			if needUpdateDirNoSubdirFile(log, dirPath, texturePath):
-				subprocess.call([ BuildInterface, texturePath, dirPath ])
+				callParallelProcess([ BuildInterface, texturePath, dirPath ])
 			else:
 				printLog(log, "SKIP " + texturePath)
+	flushParallelProcesses()
 printLog(log, "")
 
 # For each interface directory to compress in one DXTC

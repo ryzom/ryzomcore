@@ -63,14 +63,15 @@ else:
 			sourceFile = DatabaseDirectory + "/" + dir + "/" + file
 			destFile = ExportBuildDirectory + "/" + TilesExportDirectory + "/" + os.path.basename(file)[0:-len(".tga")] + ".dds"
 			if needUpdateLogRemoveDest(log, sourceFile, destFile):
-				subprocess.call([ ExecTimeout, str(MapsBuildTimeout), TgaToDds, sourceFile, "-o", destFile, "-a", "5", "-m" ])
+				callParallelProcess([ ExecTimeout, str(MapsBuildTimeout), TgaToDds, sourceFile, "-o", destFile, "-a", "5", "-m" ])
 		files = findFiles(log, DatabaseDirectory + "/" + dir, "", ".png")
 		for file in files:
 			sourceFile = DatabaseDirectory + "/" + dir + "/" + file
 			destFile = ExportBuildDirectory + "/" + TilesExportDirectory + "/" + os.path.basename(file)[0:-len(".png")] + ".dds"
 			if needUpdateLogRemoveDest(log, sourceFile, destFile):
-				subprocess.call([ ExecTimeout, str(MapsBuildTimeout), TgaToDds, sourceFile, "-o", destFile, "-a", "5", "-m" ])
+				callParallelProcess([ ExecTimeout, str(MapsBuildTimeout), TgaToDds, sourceFile, "-o", destFile, "-a", "5", "-m" ])
 
+flushParallelProcesses()
 #printLog(log, ">>> Copy PNG tiles <<<")
 #mkPath(log, ExportBuildDirectory + "/" + TilesExportDirectory)
 #for dir in TilesSourceDirectories:

@@ -23,7 +23,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 # 
 
-import time, sys, os, shutil, subprocess, multiprocessing, math, socket
+import time, sys, os, shutil, subprocess, multiprocessing, math, socket, json
 
 NeLQuickStartDir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))), os.path.normcase("tool/quick_start"))
 
@@ -50,6 +50,40 @@ if NeLConfigDir:
 del findNeLRootRecurse
 del findNeLRoot
 
+# The R: drive is being phased out. Where nothing mounts it (anything that is not Windows), a path that starts
+# with R: (R:, R:/..., R:\\...) stands for the project root, the folder that holds the .nel folder. The C++
+# tools do the same by themselves in the file functions of NeL (CPath::mapProjectDrive), so the cfg files that
+# name R: paths are passed to them as they are. This is the same rule for the paths that Python reads itself.
+def remapProjectDrive(path, root):
+	if len(path) >= 2 and path[:2].upper() == "R:" and (len(path) == 2 or path[2] == "/" or path[2] == "\\"):
+		return root.replace("\\", "/").rstrip("/") + path[2:].replace("\\", "/")
+	return path
+
+def mapProjectPath(path):
+	if NeLRootDir and os.name != "nt":
+		return remapProjectDrive(path, NeLRootDir)
+	return path
+
+# The options file of the project, .nel/config.json
+def readNeLConfig():
+	if NeLConfigDir:
+		try:
+			fi = open(os.path.join(NeLConfigDir, "config.json"), "r", encoding="utf-8")
+			config = json.load(fi)
+			fi.close()
+			if isinstance(config, dict):
+				return config
+		except Exception:
+			pass
+	return { }
+
+# A flag of the "Experimental" section of .nel/config.json, false when it is not there
+def getExperimentalFlag(name):
+	experimental = readNeLConfig().get("Experimental")
+	if isinstance(experimental, dict):
+		return bool(experimental.get(name, False))
+	return False
+
 NeLHostId = socket.gethostname().lower()
 NeLPlatformId = sys.platform.lower()
 
@@ -62,6 +96,11 @@ def printLog(log, text):
 
 pendingProcesses = []
 processLimit = math.ceil(multiprocessing.cpu_count() * 0.75)
+try:
+	if int(os.getenv("RC_PARALLEL_FILES", "0")) > 0:
+		processLimit = int(os.getenv("RC_PARALLEL_FILES"))
+except ValueError:
+	pass
 
 def callParallelProcess(command):
 	res = 0
