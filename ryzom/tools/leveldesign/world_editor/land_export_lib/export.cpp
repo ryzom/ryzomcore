@@ -593,7 +593,7 @@ void CExport::treatPattern (sint32 x, sint32 y,
 		if (!CTools::fileExist(refIGName))
 		{
 			if (_ExportCB != NULL)
-				_ExportCB->dispWarning(string("RefIG do not exist.") + refIGName);
+				_ExportCB->dispInfo(string("RefIG do not exist.") + refIGName);
 			continue;
 		}
 
@@ -668,13 +668,21 @@ void CExport::treatPattern (sint32 x, sint32 y,
 		{
 			bigIGFileName = _Options->RefIGDir + string(NL_PATH_SEP) + rSZone + string(".ig");
 			CIFile inFile;
-			if (inFile.open(bigIGFileName))
+			if (!CTools::fileExist(bigIGFileName))
+			{
+				// A zone without instances has no instance group, there is nothing to export
+				if (_ExportCB != NULL)
+					_ExportCB->dispInfo(string("reference ig ") + bigIGFileName + " does not exist, no instance group for this zone.");
+				bHaveToExportIG = false;
+			}
+			else if (inFile.open(bigIGFileName))
 			{
 				bigIG.serial (inFile);
 			}
 			else
 			{
-				// _ExportCB->dispWarning(string("reference ig " + bigIGFileName + " does not exists, skipping."));
+				if (_ExportCB != NULL)
+					_ExportCB->dispWarning(string("reference ig " + bigIGFileName + " cannot be opened, skipping."));
 				bHaveToExportIG = false;
 			}
 		}
