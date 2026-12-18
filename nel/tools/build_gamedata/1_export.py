@@ -33,6 +33,7 @@ parser.add_argument('--includeproject', '-ipj', nargs='+')
 parser.add_argument('--excludeproject', '-epj', nargs='+')
 parser.add_argument('--includeprocess', '-ipc', nargs='+')
 parser.add_argument('--excludeprocess', '-epc', nargs='+')
+parser.add_argument('--reference', action='store_true', help='fetch and extract the reference export of the max files into the export folder first')
 args = parser.parse_args()
 
 if not args.includeproject == None and not args.excludeproject == None:
@@ -49,6 +50,7 @@ log = open("log.log", "w")
 from scripts import *
 from buildsite_local import *
 from tools import *
+from reference_export import *
 
 sys.path.append(WorkspaceDirectory)
 from projects import *
@@ -56,6 +58,17 @@ from projects import *
 NeLWorkspaceDir = None
 if NeLConfigDir:
 	NeLWorkspaceDir = os.path.join(NeLConfigDir, "workspace")
+
+# Without an export tool for the max files (the modelling program, or Experimental.DirectMaxExporters in
+# .nel/config.json), the max exports that are in the export folder are used as they are
+if args.reference:
+	printLog(log, ">>> Fetch the reference export <<<")
+	if not fetchReferenceExport(log, ExportBuildDirectory, os.path.join(NeLConfigDir if NeLConfigDir else ".", "temp", "reference_export")):
+		printLog(log, "FAIL the reference export could not be fetched and extracted")
+		log.close()
+		sys.exit(1)
+elif not MaxAvailable and not MaxDirectExporters and not exportHasMaxExports(ExportBuildDirectory):
+	printLog(log, "NOTE No export tool for the max files is enabled, and the export folder holds no exports of them. Run this script with --reference to fetch the reference export, or enable Experimental.DirectMaxExporters in .nel/config.json")
 
 # Log error
 printLog(log, "")

@@ -54,7 +54,20 @@ printLog(log, "")
 # ...
 
 # Export rbank 3dsmax
-if MaxAvailable:
+if MaxDirectExporters:
+	printLog(log, ">>> Export rbank cmb with the direct exporter <<<")
+	MaxExport = findTool(log, ToolDirectories, MaxExportCmbTool, ToolSuffix)
+	if MaxExport == "":
+		toolLogFail(log, MaxExportCmbTool, ToolSuffix)
+	else:
+		outDir = ExportBuildDirectory + "/" + RBankCmbExportDirectory
+		mkPath(log, outDir)
+		tagDir = ExportBuildDirectory + "/" + RBankCmbTagExportDirectory
+		mkPath(log, tagDir)
+		for dir in RBankCmbSourceDirectories:
+			mkPath(log, DatabaseDirectory + "/" + dir)
+			directExportMaxDirectory(log, DatabaseDirectory + "/" + dir, lambda name: tagDir + "/" + name + ".max.tag", lambda maxFile, name: [ MaxExport, "--frame", "0", "--db", DatabaseDirectory, maxFile, outDir ], True, (0, 3))
+elif MaxAvailable:
 	# Find tools
 	Max = findMax(log, MaxDirectory, MaxExecutable)
 	printLog(log, "")

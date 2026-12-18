@@ -51,7 +51,18 @@ printLog(log, "")
 # ...
 
 # Export zone 3dsmax
-if MaxAvailable:
+if MaxDirectExporters:
+	printLog(log, ">>> Export zone with the direct exporter <<<")
+	MaxExport = findTool(log, ToolDirectories, MaxExportZoneTool, ToolSuffix)
+	if MaxExport == "":
+		toolLogFail(log, MaxExportZoneTool, ToolSuffix)
+	else:
+		outDir = ExportBuildDirectory + "/" + ZoneExportDirectory
+		mkPath(log, outDir)
+		for dir in ZoneSourceDirectory:
+			mkPath(log, DatabaseDirectory + "/" + dir)
+			directExportMaxDirectory(log, DatabaseDirectory + "/" + dir, lambda name: outDir + "/" + name + ".zone", lambda maxFile, name: [ MaxExport, "--frame", "0", "--zone", outDir + "/" + name + ".zone", maxFile ], False, (0, 3))
+elif MaxAvailable:
 	# Find tools
 	Max = findMax(log, MaxDirectory, MaxExecutable)
 	printLog(log, "")

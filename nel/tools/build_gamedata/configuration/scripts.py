@@ -50,6 +50,10 @@ if NeLConfigDir:
 del findNeLRootRecurse
 del findNeLRoot
 
+# Experimental: the direct exporters of the max files (command line tools) instead of the modelling program.
+# The buildsite sets it from Experimental.DirectMaxExporters in .nel/config.json
+MaxDirectExporters = 0
+
 # The R: drive is being phased out. Where nothing mounts it (anything that is not Windows), a path that starts
 # with R: (R:, R:/..., R:\\...) stands for the project root, the folder that holds the .nel folder. The C++
 # tools do the same by themselves in the file functions of NeL (CPath::mapProjectDrive), so the cfg files that
@@ -110,6 +114,52 @@ def callParallelProcess(command):
 	proc = subprocess.Popen(command)
 	pendingProcesses.append(proc)
 	return res
+
+# The direct exporters of the max files (Experimental.DirectMaxExporters): one input file per process, run in
+# parallel by the pool of processes. A job is [ command, tag file to write when the tool succeeds (or None),
+# description ]. The tools return 0 for a file exported, 3 for a file with nothing to export (and 2 for a
+# file without a skeleton, for the skeleton tool), which is not an error.
+def runDirectMaxJobs(log, jobs, okCodes):
+	import concurrent.futures
+	failed = 0
+	def runJob(job):
+		try:
+			proc = subprocess.run(job[0], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, errors="replace")
+			return proc.returncode, proc.stdout
+		except Exception as e:
+			return -1, str(e)
+	with concurrent.futures.ThreadPoolExecutor(max_workers=processLimit) as pool:
+		for job, (code, output) in zip(jobs, pool.map(runJob, jobs)):
+			printLog(log, "MAX EXPORT " + job[2])
+			for line in output.splitlines():
+				if len(line.strip()) > 0 and not line.startswith("OK "):
+					printLog(log, line.rstrip())
+			if code in okCodes:
+				if job[1] != None:
+					fo = open(job[1], "w")
+					fo.write(time.strftime("%Y-%m-%d %H:%MGMT", time.gmtime(time.time())) + "\n")
+					fo.close()
+			else:
+				printLog(log, "FAIL " + job[2] + " (exit code " + str(code) + ")")
+				failed += 1
+	return failed
+
+# Export every .max file of a directory that is newer than its tag with a direct exporter.
+# makeCommand(maxFile, name) gives the command, tagFile(name) the file that says it was exported. When that
+# file is an output of the tool itself, writeTag is False
+def directExportMaxDirectory(log, srcDir, tagFile, makeCommand, writeTag, okCodes=(0, 3)):
+	jobs = []
+	skipped = 0
+	for fileName in findFilesNoSubdir(log, srcDir, ".max"):
+		maxFile = srcDir + "/" + fileName
+		name = fileName[0:-len(".max")]
+		tag = tagFile(name)
+		if os.path.isfile(tag) and os.stat(maxFile).st_mtime <= os.stat(tag).st_mtime:
+			skipped += 1
+			continue
+		jobs.append([ makeCommand(maxFile, name), tag if writeTag else None, maxFile ])
+	printLog(log, "UPDATE " + str(len(jobs)) + " / " + str(len(jobs) + skipped) + "; SKIP " + str(skipped) + " / " + str(len(jobs) + skipped))
+	return runDirectMaxJobs(log, jobs, okCodes)
 
 def flushParallelProcesses():
 	res = 0

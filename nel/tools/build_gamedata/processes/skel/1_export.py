@@ -51,7 +51,18 @@ printLog(log, "")
 # ...
 
 # Export skel 3dsmax
-if MaxAvailable:
+if MaxDirectExporters:
+	printLog(log, ">>> Export skel with the direct exporter <<<")
+	MaxExport = findTool(log, ToolDirectories, MaxExportSkelTool, ToolSuffix)
+	if MaxExport == "":
+		toolLogFail(log, MaxExportSkelTool, ToolSuffix)
+	else:
+		outDir = ExportBuildDirectory + "/" + SkelExportDirectory
+		mkPath(log, outDir)
+		for dir in SkelSourceDirectories:
+			mkPath(log, DatabaseDirectory + "/" + dir)
+			directExportMaxDirectory(log, DatabaseDirectory + "/" + dir, lambda name: outDir + "/" + name + ".skel", lambda maxFile, name: [ MaxExport, "--frame", "0", maxFile, outDir + "/" + name + ".skel" ], False, (0, 2, 3))
+elif MaxAvailable:
 	# Find tools
 	Max = findMax(log, MaxDirectory, MaxExecutable)
 	printLog(log, "")

@@ -54,7 +54,20 @@ printLog(log, "")
 # ...
 
 # Export anim 3dsmax
-if MaxAvailable:
+if MaxDirectExporters:
+	printLog(log, ">>> Export anim with the direct exporter <<<")
+	MaxExport = findTool(log, ToolDirectories, MaxExportAnimTool, ToolSuffix)
+	if MaxExport == "":
+		toolLogFail(log, MaxExportAnimTool, ToolSuffix)
+	else:
+		outDir = ExportBuildDirectory + "/" + AnimExportDirectory
+		mkPath(log, outDir)
+		tagDir = ExportBuildDirectory + "/" + AnimTagExportDirectory
+		mkPath(log, tagDir)
+		for dir in AnimSourceDirectories:
+			mkPath(log, DatabaseDirectory + "/" + dir)
+			directExportMaxDirectory(log, DatabaseDirectory + "/" + dir, lambda name: tagDir + "/" + name + ".max.tag", lambda maxFile, name: [ MaxExport, maxFile, outDir + "/" + name + ".anim" ], True, (0, 3))
+elif MaxAvailable:
 	# Find tools
 	Max = findMax(log, MaxDirectory, MaxExecutable)
 	printLog(log, "")

@@ -107,8 +107,32 @@ if MeshExport != "":
 				fo.write(time.strftime("%Y-%m-%d %H:%MGMT", time.gmtime(time.time())) + "\n")
 				fo.close()
 
+# Export shape with the direct exporter
+if MaxDirectExporters:
+	MaxExport = findTool(log, ToolDirectories, MaxExportShapeTool, ToolSuffix)
+	printLog(log, "")
+	printLog(log, ">>> Export shape with the direct exporter <<<")
+	if MaxExport == "":
+		toolLogFail(log, MaxExportShapeTool, ToolSuffix)
+	else:
+		tagDir = ExportBuildDirectory + "/" + ShapeTagExportDirectory
+		mkPath(log, tagDir)
+		outDirWithoutCoarse = ExportBuildDirectory + "/" + ShapeNotOptimizedExportDirectory
+		mkPath(log, outDirWithoutCoarse)
+		outDirWithCoarse = ExportBuildDirectory + "/" + ShapeWithCoarseMeshExportDirectory
+		mkPath(log, outDirWithCoarse)
+		outDirAnim = ExportBuildDirectory + "/" + ShapeAnimExportDirectory
+		mkPath(log, outDirAnim)
+		shapeOptions = [ ]
+		if ShapeExportOptExportLighting != "true":
+			shapeOptions += [ "--no-lighting" ]
+		for dir in ShapeSourceDirectories:
+			mkPath(log, DatabaseDirectory + "/" + dir)
+			directExportMaxDirectory(log, DatabaseDirectory + "/" + dir, lambda name: tagDir + "/" + name + ".max.tag", lambda maxFile, name: [ MaxExport, "--frame", "0", "--db", DatabaseDirectory, "--coarse-out", outDirWithCoarse, "--anim-out", outDirAnim ] + shapeOptions + [ maxFile, outDirWithoutCoarse ], True)
+	printLog(log, "")
+
 # Export shape 3dsmax
-if MaxAvailable:
+elif MaxAvailable:
 	# Find tools
 	Max = findMax(log, MaxDirectory, MaxExecutable)
 	printLog(log, "")

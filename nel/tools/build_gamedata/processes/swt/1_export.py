@@ -51,7 +51,18 @@ printLog(log, "")
 # ...
 
 # Export swt 3dsmax
-if MaxAvailable:
+if MaxDirectExporters:
+	printLog(log, ">>> Export swt with the direct exporter <<<")
+	MaxExport = findTool(log, ToolDirectories, MaxExportSwtTool, ToolSuffix)
+	if MaxExport == "":
+		toolLogFail(log, MaxExportSwtTool, ToolSuffix)
+	else:
+		outDir = ExportBuildDirectory + "/" + SwtExportDirectory
+		mkPath(log, outDir)
+		for dir in SwtSourceDirectories:
+			mkPath(log, DatabaseDirectory + "/" + dir)
+			directExportMaxDirectory(log, DatabaseDirectory + "/" + dir, lambda name: outDir + "/" + name + ".swt", lambda maxFile, name: [ MaxExport, maxFile, outDir + "/" + name + ".swt" ], False, (0, 3))
+elif MaxAvailable:
 	# Find tools
 	Max = findMax(log, MaxDirectory, MaxExecutable)
 	printLog(log, "")

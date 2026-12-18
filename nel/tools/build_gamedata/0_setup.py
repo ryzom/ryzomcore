@@ -405,7 +405,7 @@ if not args.noconf:
 		MaxDirectExporters
 	except NameError:
 		MaxDirectExporters = 0
-		MaxDirectExporters = int(getExperimentalFlag("DirectMaxExporters"))
+		MaxDirectExporters = int(getExperimentalFlag("DirectMaxExporters") or os.getenv("RC_DIRECT_MAX_EXPORTERS") == "1")
 
 	if NeLNativePaths:
 		# The 3dsmax program does not run here. The paths of the defaults above are written with R: where R: is

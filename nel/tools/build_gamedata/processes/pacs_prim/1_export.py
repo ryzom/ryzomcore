@@ -54,7 +54,20 @@ printLog(log, "")
 # ...
 
 # Export pacs_prim 3dsmax
-if MaxAvailable:
+if MaxDirectExporters:
+	printLog(log, ">>> Export pacs_prim with the direct exporter <<<")
+	MaxExport = findTool(log, ToolDirectories, MaxExportPacsPrimTool, ToolSuffix)
+	if MaxExport == "":
+		toolLogFail(log, MaxExportPacsPrimTool, ToolSuffix)
+	else:
+		outDir = ExportBuildDirectory + "/" + PacsPrimExportDirectory
+		mkPath(log, outDir)
+		tagDir = ExportBuildDirectory + "/" + PacsPrimTagExportDirectory
+		mkPath(log, tagDir)
+		for dir in PacsPrimSourceDirectories:
+			mkPath(log, DatabaseDirectory + "/" + dir)
+			directExportMaxDirectory(log, DatabaseDirectory + "/" + dir, lambda name: tagDir + "/" + name + ".max.tag", lambda maxFile, name: [ MaxExport, "--frame", "0", maxFile, outDir + "/" + name + ".pacs_prim" ], True, (0, 3))
+elif MaxAvailable:
 	# Find tools
 	Max = findMax(log, MaxDirectory, MaxExecutable)
 	printLog(log, "")

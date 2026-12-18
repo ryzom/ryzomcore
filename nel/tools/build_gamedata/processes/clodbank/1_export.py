@@ -54,7 +54,20 @@ printLog(log, "")
 # ...
 
 # Export clodbank 3dsmax
-if MaxAvailable:
+if MaxDirectExporters:
+	printLog(log, ">>> Export clod with the direct exporter <<<")
+	MaxExport = findTool(log, ToolDirectories, MaxExportClodTool, ToolSuffix)
+	if MaxExport == "":
+		toolLogFail(log, MaxExportClodTool, ToolSuffix)
+	else:
+		outDir = ExportBuildDirectory + "/" + ClodExportDirectory
+		mkPath(log, outDir)
+		tagDir = ExportBuildDirectory + "/" + ClodTagExportDirectory
+		mkPath(log, tagDir)
+		for dir in ClodSourceDirectories:
+			mkPath(log, DatabaseDirectory + "/" + dir)
+			directExportMaxDirectory(log, DatabaseDirectory + "/" + dir, lambda name: tagDir + "/" + name + ".max.tag", lambda maxFile, name: [ MaxExport, "--frame", "0", "--db", DatabaseDirectory, maxFile, outDir ], True, (0, 3))
+elif MaxAvailable:
 	# Find tools
 	Max = findMax(log, MaxDirectory, MaxExecutable)
 	printLog(log, "")

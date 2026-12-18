@@ -54,7 +54,20 @@ printLog(log, "")
 # ...
 
 # Export veget 3dsmax
-if MaxAvailable:
+if MaxDirectExporters:
+	printLog(log, ">>> Export veget with the direct exporter <<<")
+	MaxExport = findTool(log, ToolDirectories, MaxExportVegetTool, ToolSuffix)
+	if MaxExport == "":
+		toolLogFail(log, MaxExportVegetTool, ToolSuffix)
+	else:
+		outDir = ExportBuildDirectory + "/" + VegetExportDirectory
+		mkPath(log, outDir)
+		tagDir = ExportBuildDirectory + "/" + VegetTagExportDirectory
+		mkPath(log, tagDir)
+		for dir in VegetSourceDirectories:
+			mkPath(log, DatabaseDirectory + "/" + dir)
+			directExportMaxDirectory(log, DatabaseDirectory + "/" + dir, lambda name: tagDir + "/" + name + ".max.tag", lambda maxFile, name: [ MaxExport, "--frame", "0", "--db", DatabaseDirectory, maxFile, outDir ], True, (0, 3))
+elif MaxAvailable:
 	# Find tools
 	Max = findMax(log, MaxDirectory, MaxExecutable)
 	printLog(log, "")

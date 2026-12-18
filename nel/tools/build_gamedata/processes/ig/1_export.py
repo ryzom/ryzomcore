@@ -114,7 +114,21 @@ def igExport(sourceDir, targetDir):
 		return
 
 
-if MaxAvailable:
+if MaxDirectExporters:
+	printLog(log, ">>> Export ig with the direct exporter <<<")
+	MaxExport = findTool(log, ToolDirectories, MaxExportIgTool, ToolSuffix)
+	if MaxExport == "":
+		toolLogFail(log, MaxExportIgTool, ToolSuffix)
+	else:
+		tagDir = ExportBuildDirectory + "/" + IgStaticTagExportDirectory
+		mkPath(log, tagDir)
+		for sourceDirectories, targetDir in [ [ IgLandSourceDirectories, IgStaticLandExportDirectory ], [ IgOtherSourceDirectories, IgStaticOtherExportDirectory ] ]:
+			outDir = ExportBuildDirectory + "/" + targetDir
+			mkPath(log, outDir)
+			for dir in sourceDirectories:
+				mkPath(log, DatabaseDirectory + "/" + dir)
+				directExportMaxDirectory(log, DatabaseDirectory + "/" + dir, lambda name: tagDir + "/" + name + ".max.tag", lambda maxFile, name: [ MaxExport, "--frame", "0", "--db", DatabaseDirectory, maxFile, outDir ], True)
+elif MaxAvailable:
 	# Find tools
 	Max = findMax(log, MaxDirectory, MaxExecutable)
 	# ExecTimeout = findTool(log, ToolDirectories, ExecTimeoutTool, ToolSuffix)
