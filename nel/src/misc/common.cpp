@@ -1740,8 +1740,9 @@ void displayDwordBits( uint32 b, uint nbits, sint beginpos, bool displayBegin, N
 	}
 }
 
-FILE* nlfopen(const std::string &filename, const char *mode)
+FILE* nlfopen(const std::string &filenameArg, const char *mode)
 {
+	std::string filename(CPath::mapProjectDrive(filenameArg));
 #ifdef NL_OS_WINDOWS
 	return _wfopen(nlUtf8ToWide(filename), nlUtf8ToWide(mode));
 #else

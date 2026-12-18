@@ -549,6 +549,19 @@ public:
 	 */
 	static bool isAbsolutePath (const std::string &path);
 
+	/** The project drive: a path that starts with 'R:' (R:/graphics/x, R:\pipeline, R:) names a place in the
+	 * project that holds the current directory, so that no drive letter has to be mounted. The project root is
+	 * the nearest folder, from the current directory upward and then from the folder of the program upward,
+	 * that holds a `.nel` folder. A path of another drive, a path with no project around the process, and a
+	 * relative path come back as they are. The file functions of NLMISC (nlfopen, CFile, the search paths)
+	 * map the paths they are given with this; code that opens files another way maps them first.
+	 * A mapped path has forward slashes only.
+	 */
+	static std::string mapProjectDrive (const std::string &path);
+
+	/** The project root that mapProjectDrive uses (forward slashes, no final slash); empty when there is none. */
+	static std::string getProjectRoot ();
+
 	/** If File in this list is added more than one in an addSearchPath, it doesn't launch a warning.
 	 */
 	static void addIgnoredDoubleFile(const std::string &ignoredFile);

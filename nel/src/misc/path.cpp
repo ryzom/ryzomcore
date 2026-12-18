@@ -476,8 +476,9 @@ string CPath::lookup (const string &filename, bool throwException, bool displayW
 	return getInstance()->_FileContainer.lookup(filename, throwException, displayWarning, lookupInLocalDirectory);
 }
 
-string CFileContainer::lookup (const string &filename, bool throwException, bool displayWarning, bool lookupInLocalDirectory)
+string CFileContainer::lookup (const string &filenameArg, bool throwException, bool displayWarning, bool lookupInLocalDirectory)
 {
+	std::string filename(CPath::mapProjectDrive(filenameArg));
 	/* ***********************************************
 	 *	WARNING: This Class/Method must be thread-safe (ctor/dtor/serial): no static access for instance
 	 *	It can be loaded/called through CAsyncFileManager for instance
@@ -609,8 +610,9 @@ bool CPath::exists (const std::string &filename)
 	return getInstance()->_FileContainer.exists(filename);
 }
 
-bool CFileContainer::exists (const std::string &filename)
+bool CFileContainer::exists (const std::string &filenameArg)
 {
+	std::string filename(CPath::mapProjectDrive(filenameArg));
 	// Try to find in the map directories
 	string str = toLowerAscii(filename);
 
@@ -748,8 +750,9 @@ std::string CPath::getFullPath (const std::string &path, bool addFinalSlash)
 	return getInstance()->_FileContainer.getFullPath(path, addFinalSlash);
 }
 
-std::string CFileContainer::getFullPath (const std::string &path, bool addFinalSlash)
+std::string CFileContainer::getFullPath (const std::string &pathArg, bool addFinalSlash)
 {
+	std::string path(CPath::mapProjectDrive(pathArg));
 	string currentPath = standardizePath (getCurrentPath ());
 	string sPath = standardizePath (path, addFinalSlash);
 
@@ -892,8 +895,9 @@ void CPath::getPathContent (const string &path, bool recurse, bool wantDir, bool
 	sort(result.begin(), result.end());
 }
 
-void CFileContainer::getPathContent (const string &path, bool recurse, bool wantDir, bool wantFile, vector<string> &result, class IProgressCallback *progressCallBack, bool showEverything)
+void CFileContainer::getPathContent (const string &pathArg, bool recurse, bool wantDir, bool wantFile, vector<string> &result, class IProgressCallback *progressCallBack, bool showEverything)
 {
+	std::string path(CPath::mapProjectDrive(pathArg));
 	if(	path.empty() )
 	{
 		NL_DISPLAY_PATH("PATH: CPath::getPathContent(): Empty input Path");
@@ -1038,8 +1042,9 @@ void CPath::addSearchPath (const string &path, bool recurse, bool alternative, c
 	getInstance()->_FileContainer.addSearchPath(path, recurse, alternative, progressCallBack);
 }
 
-void CFileContainer::addSearchPath (const string &path, bool recurse, bool alternative, class IProgressCallback *progressCallBack)
+void CFileContainer::addSearchPath (const string &pathArg, bool recurse, bool alternative, class IProgressCallback *progressCallBack)
 {
+	std::string path(CPath::mapProjectDrive(pathArg));
 	//H_AUTO_INST(addSearchPath);
 
 	nlassert(!_MemoryCompressed);
@@ -1188,8 +1193,9 @@ void CPath::addSearchFile (const string &file, bool remap, const string &virtual
 	getInstance()->_FileContainer.addSearchFile(file, remap, virtual_ext, progressCallBack);
 }
 
-void CFileContainer::addSearchFile (const string &file, bool remap, const string &virtual_ext, NLMISC::IProgressCallback *progressCallBack)
+void CFileContainer::addSearchFile (const string &fileArg, bool remap, const string &virtual_ext, NLMISC::IProgressCallback *progressCallBack)
 {
+	std::string file(CPath::mapProjectDrive(fileArg));
 	nlassert(!_MemoryCompressed);
 
 	string newFile = standardizePath(file, false);
@@ -1285,8 +1291,9 @@ void CPath::addSearchListFile (const string &filename, bool recurse, bool altern
 	getInstance()->_FileContainer.addSearchListFile(filename, recurse, alternative);
 }
 
-void CFileContainer::addSearchListFile (const string &filename, bool recurse, bool alternative)
+void CFileContainer::addSearchListFile (const string &filenameArg, bool recurse, bool alternative)
 {
+	std::string filename(CPath::mapProjectDrive(filenameArg));
 	// check empty file
 	if (filename.empty())
 	{
@@ -1317,8 +1324,9 @@ void CPath::addSearchBigFile (const string &sBigFilename, bool recurse, bool alt
 	getInstance()->_FileContainer.addSearchBigFile(sBigFilename, recurse, alternative, progressCallBack);
 }
 
-void CFileContainer::addSearchBigFile (const string &sBigFilename, bool recurse, bool alternative, NLMISC::IProgressCallback *progressCallBack)
+void CFileContainer::addSearchBigFile (const string &sBigFilenameArg, bool recurse, bool alternative, NLMISC::IProgressCallback *progressCallBack)
 {
+	std::string sBigFilename(CPath::mapProjectDrive(sBigFilenameArg));
 	// Check if filename is not empty
 	if (sBigFilename.empty())
 	{
@@ -1472,8 +1480,9 @@ void CPath::addSearchStreamedPackage (const string &filename, bool recurse, bool
 	getInstance()->_FileContainer.addSearchBigFile(filename, recurse, alternative, progressCallBack);
 }
 
-void CFileContainer::addSearchStreamedPackage (const string &filename, bool recurse, bool alternative, NLMISC::IProgressCallback *progressCallBack)
+void CFileContainer::addSearchStreamedPackage (const string &filenameArg, bool recurse, bool alternative, NLMISC::IProgressCallback *progressCallBack)
 {
+	std::string filename(CPath::mapProjectDrive(filenameArg));
 	// Check if filename is not empty
 	if (filename.empty())
 	{
@@ -1531,8 +1540,9 @@ void CPath::addSearchXmlpackFile (const string &sXmlpackFilename, bool recurse, 
 	getInstance()->_FileContainer.addSearchXmlpackFile(sXmlpackFilename, recurse, alternative, progressCallBack);
 }
 
-void CFileContainer::addSearchXmlpackFile (const string &sXmlpackFilename, bool recurse, bool alternative, NLMISC::IProgressCallback *progressCallBack)
+void CFileContainer::addSearchXmlpackFile (const string &sXmlpackFilenameArg, bool recurse, bool alternative, NLMISC::IProgressCallback *progressCallBack)
 {
+	std::string sXmlpackFilename(CPath::mapProjectDrive(sXmlpackFilenameArg));
 	// Check if filename is not empty
 	if (sXmlpackFilename.empty())
 	{
@@ -2263,8 +2273,9 @@ string CFile::getPath (const string &filename)
 		return "";
 }
 
-bool CFile::isDirectory (const string &filename)
+bool CFile::isDirectory (const string &filenameArg)
 {
+	std::string filename(CPath::mapProjectDrive(filenameArg));
 #ifdef NL_OS_WINDOWS
 	DWORD res = GetFileAttributesW(nlUtf8ToWide(filename));
 	if (res == INVALID_FILE_ATTRIBUTES)
@@ -2286,8 +2297,9 @@ bool CFile::isDirectory (const string &filename)
 #endif // NL_OS_WINDOWS
 }
 
-bool CFile::isExists (const string &filename)
+bool CFile::isExists (const string &filenameArg)
 {
+	std::string filename(CPath::mapProjectDrive(filenameArg));
 #ifdef NL_OS_WINDOWS
 	return GetFileAttributesW(nlUtf8ToWide(filename)) != INVALID_FILE_ATTRIBUTES;
 #else // NL_OS_WINDOWS
@@ -2296,8 +2308,9 @@ bool CFile::isExists (const string &filename)
 #endif // NL_OS_WINDOWS
 }
 
-bool CFile::createEmptyFile (const std::string& filename)
+bool CFile::createEmptyFile (const std::string& filenameArg)
 {
+	std::string filename(CPath::mapProjectDrive(filenameArg));
 	FILE *file = nlfopen (filename, "wb");
 
 	if (file)
@@ -2349,8 +2362,9 @@ string CFile::findNewFile (const string &filename)
 }
 
 // \warning doesn't work with big file
-uint32	CFile::getFileSize (const std::string &filename)
+uint32	CFile::getFileSize (const std::string &filenameArg)
 {
+	std::string filename(CPath::mapProjectDrive(filenameArg));
 	std::string::size_type pos;
 	if (filename.find("@@") != string::npos)
 	{
@@ -2402,8 +2416,9 @@ uint32	CFile::getFileSize (FILE *f)
 	else return buf.st_size;
 }
 
-uint32	CFile::getFileModificationDate(const std::string &filename)
+uint32	CFile::getFileModificationDate(const std::string &filenameArg)
 {
+	std::string filename(CPath::mapProjectDrive(filenameArg));
 	string::size_type pos;
 	string fn;
 	if ((pos=filename.find("@@")) != string::npos)
@@ -2482,8 +2497,9 @@ uint32	CFile::getFileModificationDate(const std::string &filename)
 
 }
 
-bool	CFile::setFileModificationDate(const std::string &filename, uint32 modTime)
+bool	CFile::setFileModificationDate(const std::string &filenameArg, uint32 modTime)
 {
+	std::string filename(CPath::mapProjectDrive(filenameArg));
 	string::size_type pos;
 	string fn;
 	if ((pos=filename.find('@')) != string::npos)
@@ -2570,8 +2586,9 @@ bool	CFile::setFileModificationDate(const std::string &filename, uint32 modTime)
 
 }
 
-uint32	CFile::getFileCreationDate(const std::string &filename)
+uint32	CFile::getFileCreationDate(const std::string &filenameArg)
 {
+	std::string filename(CPath::mapProjectDrive(filenameArg));
 	string::size_type pos;
 	string fn;
 	if ((pos=filename.find('@')) != string::npos)
@@ -2783,13 +2800,17 @@ static bool CopyMoveFile(const std::string &dest, const std::string &src, bool c
 	return true;
 }
 
-bool CFile::copyFile(const std::string &dest, const std::string &src, bool failIfExists /*=false*/, IProgressCallback *progress)
+bool CFile::copyFile(const std::string &destArg, const std::string &srcArg, bool failIfExists /*=false*/, IProgressCallback *progress)
 {
+	std::string dest(CPath::mapProjectDrive(destArg));
+	std::string src(CPath::mapProjectDrive(srcArg));
 	return CopyMoveFile(dest, src, true, failIfExists, progress);
 }
 
-bool CFile::quickFileCompare(const std::string &fileName0, const std::string &fileName1)
+bool CFile::quickFileCompare(const std::string &fileName0Arg, const std::string &fileName1Arg)
 {
+	std::string fileName0(CPath::mapProjectDrive(fileName0Arg));
+	std::string fileName1(CPath::mapProjectDrive(fileName1Arg));
 	// make sure the files both exist
 	if (!fileExists(fileName0) || !fileExists(fileName1))
 		return false;
@@ -2806,8 +2827,10 @@ bool CFile::quickFileCompare(const std::string &fileName0, const std::string &fi
 	return true;
 }
 
-bool CFile::thoroughFileCompare(const std::string &fileName0, const std::string &fileName1,uint32 maxBufSize)
+bool CFile::thoroughFileCompare(const std::string &fileName0Arg, const std::string &fileName1Arg,uint32 maxBufSize)
 {
+	std::string fileName0(CPath::mapProjectDrive(fileName0Arg));
+	std::string fileName1(CPath::mapProjectDrive(fileName1Arg));
 	// make sure the files both exist
 	if (!fileExists(fileName0) || !fileExists(fileName1))
 		return false;
@@ -2852,8 +2875,10 @@ bool CFile::thoroughFileCompare(const std::string &fileName0, const std::string 
 	return true;
 }
 
-bool CFile::moveFile(const std::string &dest, const std::string &src)
+bool CFile::moveFile(const std::string &destArg, const std::string &srcArg)
 {
+	std::string dest(CPath::mapProjectDrive(destArg));
+	std::string src(CPath::mapProjectDrive(srcArg));
 	return CopyMoveFile(dest, src, false);
 }
 
@@ -2962,8 +2987,10 @@ static bool replaceBlockedByAHolder(DWORD error, const std::wstring &wideDest)
 }
 #endif
 
-bool CFile::replaceFile(const std::string &dest, const std::string &src)
+bool CFile::replaceFile(const std::string &destArg, const std::string &srcArg)
 {
+	std::string dest(CPath::mapProjectDrive(destArg));
+	std::string src(CPath::mapProjectDrive(srcArg));
 	if (dest.empty() || src.empty()) return false;
 	std::string sdest = CPath::standardizePath(dest, false);
 	std::string ssrc = CPath::standardizePath(src, false);
@@ -3073,8 +3100,9 @@ bool CFile::replaceFile(const std::string &dest, const std::string &src)
 #endif
 }
 
-bool CFile::createDirectory(const std::string &filename)
+bool CFile::createDirectory(const std::string &filenameArg)
 {
+	std::string filename(CPath::mapProjectDrive(filenameArg));
 #ifdef NL_OS_WINDOWS
 	return _wmkdir(nlUtf8ToWide(filename)) == 0;
 #else
@@ -3083,8 +3111,9 @@ bool CFile::createDirectory(const std::string &filename)
 #endif
 }
 
-bool CFile::createDirectoryTree(const std::string &filename)
+bool CFile::createDirectoryTree(const std::string &filenameArg)
 {
+	std::string filename(CPath::mapProjectDrive(filenameArg));
 	bool lastResult=true;
 	uint32 i=0;
 
@@ -3117,8 +3146,9 @@ bool CFile::createDirectoryTree(const std::string &filename)
 	return lastResult;
 }
 
-bool CFile::isDirectoryWritable(const std::string &dirname)
+bool CFile::isDirectoryWritable(const std::string &dirnameArg)
 {
+	std::string dirname(CPath::mapProjectDrive(dirnameArg));
 	if (!isDirectory(dirname))
 		return false;
 
@@ -3325,6 +3355,123 @@ std::string CPath::makePathAbsolute( const std::string &relativePath, const std:
 	return absolutePath;
 }
 
+namespace {
+
+CFastMutex s_ProjectRootMutex;
+std::string s_ProjectRoot;
+
+bool hasNelFolder(const std::string &folder)
+{
+	std::string nel = folder;
+	if (nel.empty() || nel[nel.size() - 1] != '/')
+		nel += '/';
+	nel += ".nel";
+#ifdef NL_OS_WINDOWS
+	DWORD attr = GetFileAttributesW(nlUtf8ToWide(nel));
+	return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+#else
+	struct stat buf;
+	return stat(nel.c_str(), &buf) == 0 && S_ISDIR(buf.st_mode);
+#endif
+}
+
+// The nearest folder from start upward that holds .nel, forward slashes, no final slash (but at the top)
+std::string findProjectRootFrom(std::string start)
+{
+	for (std::string::size_type i = 0; i < start.size(); ++i)
+		if (start[i] == '\\')
+			start[i] = '/';
+	while (!start.empty())
+	{
+		if (hasNelFolder(start))
+			return start;
+		std::string::size_type slash = start.find_last_of('/');
+		if (slash == std::string::npos)
+			break;
+		if (slash == 0 || (slash == 2 && start[1] == ':'))
+		{
+			// the top of the file system or of a drive
+			start.resize(slash + 1);
+			if (hasNelFolder(start))
+				return start;
+			break;
+		}
+		start.resize(slash);
+	}
+	return std::string();
+}
+
+std::string executableFolder()
+{
+#ifdef NL_OS_WINDOWS
+	wchar_t buf[MAX_PATH * 2];
+	DWORD n = GetModuleFileNameW(NULL, buf, MAX_PATH * 2);
+	if (n == 0 || n >= MAX_PATH * 2)
+		return std::string();
+	std::string exe = nlWideToUtf8(buf);
+#elif defined(NL_OS_UNIX) && !defined(NL_OS_MAC)
+	char buf[4096];
+	ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+	if (n <= 0)
+		return std::string();
+	buf[n] = 0;
+	std::string exe = buf;
+#else
+	return std::string();
+#endif
+	for (std::string::size_type i = 0; i < exe.size(); ++i)
+		if (exe[i] == '\\')
+			exe[i] = '/';
+	std::string::size_type slash = exe.find_last_of('/');
+	return slash == std::string::npos ? std::string() : exe.substr(0, slash);
+}
+
+} // namespace
+
+std::string CPath::getProjectRoot()
+{
+	{
+		CAutoMutex<CFastMutex> lock(s_ProjectRootMutex);
+		if (!s_ProjectRoot.empty() && hasNelFolder(s_ProjectRoot))
+			return s_ProjectRoot;
+	}
+	std::string root;
+#ifdef NL_OS_WINDOWS
+	wchar_t cwd[MAX_PATH * 2];
+	DWORD n = GetCurrentDirectoryW(MAX_PATH * 2, cwd);
+	if (n > 0 && n < MAX_PATH * 2)
+		root = findProjectRootFrom(nlWideToUtf8(cwd));
+#else
+	char cwd[4096];
+	if (getcwd(cwd, sizeof(cwd)))
+		root = findProjectRootFrom(cwd);
+#endif
+	if (root.empty())
+		root = findProjectRootFrom(executableFolder());
+	CAutoMutex<CFastMutex> lock(s_ProjectRootMutex);
+	s_ProjectRoot = root;
+	return root;
+}
+
+std::string CPath::mapProjectDrive(const std::string &path)
+{
+	if (path.size() < 2 || (path[0] != 'R' && path[0] != 'r') || path[1] != ':')
+		return path;
+	if (path.size() > 2 && path[2] != '/' && path[2] != '\\')
+		return path; // R:name is relative to the current directory of the drive, not to the project
+	std::string root = getProjectRoot();
+	if (root.empty())
+		return path;
+	std::string rest = path.substr(2);
+	for (std::string::size_type i = 0; i < rest.size(); ++i)
+		if (rest[i] == '\\')
+			rest[i] = '/';
+	// a root at the top of the file system or of a drive ends with its separator already
+	if (!root.empty() && root[root.size() - 1] == '/' && !rest.empty() && rest[0] == '/')
+		rest.erase(0, 1);
+	return root + rest;
+}
+
 bool CPath::isAbsolutePath(const std::string &path)
 {
 	if (path.empty()) return false;
@@ -3344,8 +3491,9 @@ bool CPath::isAbsolutePath(const std::string &path)
 	return false;
 }
 
-bool CFile::setRWAccess(const std::string &filename)
+bool CFile::setRWAccess(const std::string &filenameArg)
 {
+	std::string filename(CPath::mapProjectDrive(filenameArg));
 #ifdef NL_OS_WINDOWS
 	std::wstring wideFile = NLMISC::utf8ToWide(filename);
 
@@ -3398,8 +3546,9 @@ bool CFile::setRWAccess(const std::string &filename)
 	return true;
 }
 
-bool CFile::setExecutable(const std::string &filename)
+bool CFile::setExecutable(const std::string &filenameArg)
 {
+	std::string filename(CPath::mapProjectDrive(filenameArg));
 #ifndef NL_OS_WINDOWS
 	struct stat buf;
 	if (stat(filename.c_str (), &buf) == 0)
@@ -3526,8 +3675,9 @@ bool CFile::isUsableFileName(const std::string &fileName, std::string *why)
 	return false;
 }
 
-bool CFile::deleteFile(const std::string &filename)
+bool CFile::deleteFile(const std::string &filenameArg)
 {
+	std::string filename(CPath::mapProjectDrive(filenameArg));
 	setRWAccess(filename);
 #ifdef NL_OS_WINDOWS
 	sint res = _wunlink(nlUtf8ToWide(filename));
@@ -3545,8 +3695,9 @@ bool CFile::deleteFile(const std::string &filename)
 	return true;
 }
 
-bool CFile::deleteDirectory(const std::string &filename)
+bool CFile::deleteDirectory(const std::string &filenameArg)
 {
+	std::string filename(CPath::mapProjectDrive(filenameArg));
 	setRWAccess(filename);
 #ifdef NL_OS_WINDOWS
 	sint res = _wrmdir(nlUtf8ToWide(filename));
