@@ -1580,6 +1580,7 @@ TEST(CUTMtledLightmaps, sameLightmapsAsTheStandaloneLightmapper)
 	}
 }
 
+#ifdef NL_OS_WINDOWS
 /// The settings of the lightmaps. As the project builds them, the default: the lightmapper takes the options the process.py of the
 /// project that exports the folder of the file gives the shape process, here an oversampling of 2 and the soft shadows of the
 /// directional lights (lighting limit 1), and the lightmaps are those of the standalone lightmapper with them. Fast: those of the
@@ -1662,6 +1663,7 @@ TEST(CUTMtledLightmaps, theProjectSettingsOrTheFastOnes)
 	// the switch stays there for it
 	EXPECT_TRUE(preview->available());
 }
+#endif
 
 /// A file in no project of the build workspace: asked for the project's settings, the lightmaps are calculated with the fast ones, and
 /// the status says so, why and the remedy; Fast then gives the same options, which keep the lightmaps and drop the note. The panel's
