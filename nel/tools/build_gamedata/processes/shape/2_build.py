@@ -110,11 +110,15 @@ mkPath(log, ExportBuildDirectory + "/" + ShapeLightmapBuildDirectory)
 mkPath(log, ExportBuildDirectory + "/" + ShapeLightmap16BitsBuildDirectory)
 lightMapTgas = findFilesNoSubdir(log, ExportBuildDirectory + "/" + ShapeLightmapBuildDirectory, ".tga")
 listLm8Bit = [ ]
-listLm8BitFile = open(ExportBuildDirectory + "/" + ShapeLightmapBuildDirectory + "/list_lm_8bit.txt", "r")
-for line in listLm8BitFile:
-	lineStrip = line.strip()
-	if (len(lineStrip) > 0):
-		listLm8Bit += [ lineStrip.lower() ]
+# the lightmap optimizer writes the list only when there are lightmaps to optimize
+listLm8BitPath = ExportBuildDirectory + "/" + ShapeLightmapBuildDirectory + "/list_lm_8bit.txt"
+if os.path.isfile(listLm8BitPath):
+	listLm8BitFile = open(listLm8BitPath, "r")
+	for line in listLm8BitFile:
+		lineStrip = line.strip()
+		if (len(lineStrip) > 0):
+			listLm8Bit += [ lineStrip.lower() ]
+	listLm8BitFile.close()
 for lightMapTga in lightMapTgas:
 	srcTga = ExportBuildDirectory + "/" + ShapeLightmapBuildDirectory + "/" + lightMapTga
 	isGray = lightMapTga.lower() in listLm8Bit
