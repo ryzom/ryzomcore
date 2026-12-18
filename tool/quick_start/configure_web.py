@@ -39,17 +39,35 @@ fo = open(os.path.join(NeLConfigDir, "web_config.bat"), 'w')
 fo.write("set " + EscapeArg("RC_MYSQL_PASSWORD=" + password) + "\n")
 fo.close()
 
-if os.name != 'nt':
-	sys.exit()
+# The same for the shell scripts of a Linux host
+IsWindows = os.name == 'nt'
+if not IsWindows:
+	import shlex
+	with open(os.path.join(NeLConfigDir, "web_config.sh"), 'w', newline='\n') as fo:
+		fo.write("export RC_MYSQL_PASSWORD=" + shlex.quote(password) + "\n")
 
 def RequireDir(path, what):
 	if not os.path.isdir(path):
 		sys.exit("ERROR: " + what + " was not found in " + path + ". Extract the externals package to C:\\, or set Paths in .nel/config.json.")
 
-RequireDir(NeLMariaDBDir, "MariaDB")
-RequireDir(NeLPHPDir, "PHP")
-RequireDir(NeLNginxDir, "nginx")
-RequireDir(NeLphpMyAdminDir, "phpMyAdmin")
+# What the web stack runs from: the externals package on Windows; on Linux the programs of the host (apt: nginx,
+# mariadb-server, php-cgi, php-mysql, php-mbstring, php-gd, php-xml, php-curl), which run as processes of this user
+# under servdash, bound to 127.0.0.1, and never as services of the host. phpMyAdmin is downloaded (configure_web_linux.py).
+if IsWindows:
+	RequireDir(NeLMariaDBDir, "MariaDB")
+	RequireDir(NeLPHPDir, "PHP")
+	RequireDir(NeLNginxDir, "nginx")
+	RequireDir(NeLphpMyAdminDir, "phpMyAdmin")
+	WebNginxExe = os.path.join(NeLNginxDir, "nginx.exe")
+	WebNginxMimeTypes = os.path.join(NeLNginxDir, "conf", "mime.types")
+	WebNginxFastCgiParams = os.path.join(NeLNginxDir, "conf", "fastcgi_params")
+	WebMysqld = os.path.join(NeLMariaDBDir, "bin", "mysqld.exe")
+	WebMysqladmin = os.path.join(NeLMariaDBDir, "bin", "mysqladmin.exe")
+	WebPhpCgi = os.path.join(NeLPHPDir, "php-cgi.exe")
+	WebPhpIniDevelopment = os.path.join(NeLPHPDir, "php.ini-development")
+	WebPmaSourceDir = NeLphpMyAdminDir
+else:
+	from quick_start.configure_web_linux import *
 
 webPhpDir = os.path.join(NeLWebDir, "php")
 webNginxDir = os.path.join(NeLWebDir, "nginx")
@@ -71,18 +89,20 @@ configLines = {
 	"post_max_size = 8M": "post_max_size = 32M",
 	"upload_max_filesize = 2M": "upload_max_filesize = 32M",
 	";date.timezone =": "date.timezone = UTC",
-	";extension_dir = \"ext\"": "extension_dir = \"" + os.path.join(NeLPHPDir, "ext") + "\"",
 	";extension=gd2": "extension=gd2",
 	";extension=gd": "extension=gd",
 	";extension=mbstring": "extension=mbstring",
 	";extension=mysqli": "extension=mysqli",
-	";extension=openssl": "extension=openssl",
 	";extension=pdo_mysql": "extension=pdo_mysql",
 }
 
+if IsWindows:
+	configLines[";extension_dir = \"ext\""] = "extension_dir = \"" + os.path.join(NeLPHPDir, "ext") + "\""
+	configLines[";extension=openssl"] = "extension=openssl"
+
 # Generate php.ini from php.ini-development of the packaged PHP, php-cgi reads it with -c
 phpIni = os.path.join(webPhpDir, "php.ini")
-phpIniDevelopment = os.path.join(NeLPHPDir, "php.ini-development")
+phpIniDevelopment = WebPhpIniDevelopment
 if not os.path.isfile(phpIniDevelopment):
 	sys.exit("ERROR: " + phpIniDevelopment + " was not found")
 with open(phpIni, 'w') as fo:
@@ -128,14 +148,14 @@ def PmaRelease(dir):
 			return name
 	return None
 
-pmaRelease = PmaRelease(NeLphpMyAdminDir)
+pmaRelease = PmaRelease(WebPmaSourceDir)
 if not pmaRelease:
-	sys.exit("ERROR: " + NeLphpMyAdminDir + " has no RELEASE-DATE file, it does not look like phpMyAdmin")
+	sys.exit("ERROR: " + WebPmaSourceDir + " has no RELEASE-DATE file, it does not look like phpMyAdmin")
 if PmaRelease(webPmaDir) != pmaRelease:
 	if os.path.isdir(webPmaDir):
 		print("phpMyAdmin " + pmaRelease[len("RELEASE-DATE-"):] + " replaces the copy in " + webPmaDir)
 		shutil.rmtree(webPmaDir)
-	shutil.copytree(NeLphpMyAdminDir, webPmaDir)
+	shutil.copytree(WebPmaSourceDir, webPmaDir)
 pathlib.Path(os.path.join(webPmaDir, "tmp")).mkdir(parents=True, exist_ok=True)
 
 # Generate the phpMyAdmin configuration with its own cookie secret, from the template in the web folder
@@ -168,7 +188,7 @@ def FastCgi(indent):
 		indent + "fastcgi_pass   127.0.0.1:9041;",
 		indent + "fastcgi_index  index.php;",
 		indent + "fastcgi_param  SCRIPT_FILENAME    $document_root$fastcgi_script_name;",
-		indent + "include        \"" + ForwardSlashes(os.path.join(NeLNginxDir, "conf", "fastcgi_params")) + "\";",
+		indent + "include        \"" + ForwardSlashes(WebNginxFastCgiParams) + "\";",
 	]
 
 def LocalOnly(indent):
@@ -215,16 +235,28 @@ def AdminNotPages(indent):
 		indent + "}",
 	]
 
-nginxConf = [
+nginxConf = [] if IsWindows else [
+	# the compiled-in defaults of the distribution point into /var and need root: everything stays in the prefix
+	"error_log  logs/error.log;",
+	"pid        logs/nginx.pid;",
+]
+nginxConf += [
 	"worker_processes  1;",
 	"events {",
 	"    worker_connections  1024;",
 	"}",
 	"http {",
-	"    include       \"" + ForwardSlashes(os.path.join(NeLNginxDir, "conf", "mime.types")) + "\";",
+	"    include       \"" + ForwardSlashes(WebNginxMimeTypes) + "\";",
 	"    default_type  application/octet-stream;",
 	"    sendfile        on;",
 	"    keepalive_timeout  65;",
+] + ([] if IsWindows else [
+	"    client_body_temp_path temp/client_body;",
+	"    proxy_temp_path temp/proxy;",
+	"    fastcgi_temp_path temp/fastcgi;",
+	"    uwsgi_temp_path temp/uwsgi;",
+	"    scgi_temp_path temp/scgi;",
+]) + [
 	"    # The game client sends its crypted password (which works as the password) and the session cookie of the",
 	"    # in-game mail and forum pages in the query string, and the guild actions of the admin tool are links with its",
 	"    # form token (csrf): such requests stay out of the access log, and so do those whose Referer is such an address",
@@ -273,11 +305,18 @@ with open(os.path.join(webNginxDir, "conf", "nginx.conf"), 'w') as fo:
 	fo.write("\n".join(nginxConf) + "\n")
 
 # The service dashboard of the web stack, opened by web_on.bat
-nginxExe = os.path.join(NeLNginxDir, "nginx.exe")
+nginxExe = WebNginxExe
+MysqladminShutdownArgs = "-u root -P 9040 shutdown" if IsWindows else "-u root -h 127.0.0.1 -P 9040 --protocol=tcp shutdown"
 nginxPrefix = "-p " + EscapeArg(ForwardSlashes(webNginxDir) + "/") + " -c conf/nginx.conf"
 mysqldArgs = "--no-defaults --bind-address=127.0.0.1 --port=9040 --datadir=" + EscapeArg(mysqlDataDir) + " --secure-file-priv=" + EscapeArg(mysqlFilesDir) + " --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci --console --standalone"
+if not IsWindows:
+	# no --console and --standalone on Linux; the socket and the pid file stay in this root's web folder
+	mysqldArgs = "--no-defaults --bind-address=127.0.0.1 --port=9040 --datadir=" + EscapeArg(mysqlDataDir) + " --socket=" + EscapeArg(os.path.join(NeLWebDir, "mysql.sock")) + " --pid-file=" + EscapeArg(os.path.join(NeLWebDir, "mysql.pid")) + " --secure-file-priv=" + EscapeArg(mysqlFilesDir) + " --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci"
+TailLogCmd = "powershell" if IsWindows else "tail"
 def TailLogArgs(path):
 	# one command string, so a path with spaces survives the argument parsing of powershell
+	if not IsWindows:
+		return "-n 200 -F " + EscapeArg(path)
 	return "-NoProfile -Command \"Get-Content -LiteralPath '" + path.replace("'", "''") + "' -Wait\""
 dashIni = [
 	"[]",
@@ -286,29 +325,29 @@ dashIni = [
 	"[access_log]",
 	"Terminal=1",
 	"Title=Access Log",
-	"LaunchCmd=powershell",
+	"LaunchCmd=" + TailLogCmd,
 	"LaunchArgs=" + TailLogArgs(os.path.join(webNginxDir, "logs", "access.log")),
 	"",
 	"[error_log]",
 	"Terminal=1",
 	"Title=Error Log",
-	"LaunchCmd=powershell",
+	"LaunchCmd=" + TailLogCmd,
 	"LaunchArgs=" + TailLogArgs(os.path.join(webNginxDir, "logs", "error.log")),
 	"",
 	"[mariadb]",
 	"Terminal=1",
 	"Title=MariaDB",
 	"WorkingDirectory=" + NeLWebDir,
-	"LaunchCmd=" + os.path.join(NeLMariaDBDir, "bin", "mysqld.exe"),
+	"LaunchCmd=" + WebMysqld,
 	"LaunchArgs=" + mysqldArgs,
-	"ShutdownCmd=" + os.path.join(NeLMariaDBDir, "bin", "mysqladmin.exe"),
-	"ShutdownArgs=-u root -P 9040 shutdown",
+	"ShutdownCmd=" + WebMysqladmin,
+	"ShutdownArgs=" + MysqladminShutdownArgs,
 	"",
 	"[php]",
 	"Terminal=1",
 	"Title=PHP-CGI",
 	"WorkingDirectory=" + webPhpDir,
-	"LaunchCmd=" + os.path.join(NeLPHPDir, "php-cgi.exe"),
+	"LaunchCmd=" + WebPhpCgi,
 	"LaunchArgs=-c " + EscapeArg(phpIni) + " -b 127.0.0.1:9041",
 	"; php-cgi exits after PHP_FCGI_MAX_REQUESTS requests",
 	"RestartDelay=1",
