@@ -50,7 +50,8 @@ def FindDockerImages():
 		res += [ di ]
 	return res
 
-FoundDocker = FindDocker()
+# RC_NO_DOCKER: the native Linux configuration does not look at Docker at all
+FoundDocker = None if os.environ.get("RC_NO_DOCKER") else FindDocker()
 FoundDockerImages = FindDockerImages()
 
 def NeedConfigureDocker():

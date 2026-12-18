@@ -56,8 +56,10 @@ NeLEnvPaths = {}
 NeLEnvPaths[NeLAria2Dir] = True
 NeLEnvPaths[NeLNinjaDir] = True
 NeLEnvPaths[NeLJomDir] = True
+# (the Windows externals package; a Linux host uses what its package manager installed)
 for path in NeLEnvPaths:
-	os.environ["PATH"] = path + os.pathsep + os.environ["PATH"]
+	if os.name == 'nt':
+		os.environ["PATH"] = path + os.pathsep + os.environ["PATH"]
 # print(os.environ["PATH"])
 
 NeLScriptExt = 'sh'

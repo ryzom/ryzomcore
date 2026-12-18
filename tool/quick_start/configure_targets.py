@@ -400,7 +400,7 @@ def GeneratePathScript():
 	fo.write("set " + EscapeArg("RC_TOOLS_XPLAT_DIR_WIN=" + os.path.join(xplatDir, NeLXplatToolsTargets["win"], "release")) + "\n")
 	fo.write("set " + EscapeArg("RC_TOOLS_XPLAT_DIR_LINUX=" + os.path.join(xplatDir, NeLXplatToolsTargets["linux"], "release")) + "\n")
 	# The service dashboard the shard scripts open: servdash_gui in a window, or servdash_cli in the console when Headless
-	if NeLConfig["Headless"]:
+	if NeLConfig["Headless"] is True:
 		fo.write("set RC_HEADLESS=1\n")
 	else:
 		fo.write("set RC_HEADLESS=0\n")

@@ -19,7 +19,7 @@
     "Timestamp": "http://timestamp.sectigo.com"
   },
   "UseNinja": true,
-  "Headless": false,
+  "Headless": "auto",
   "WinePrefixes": {
     "toolchain_v90_prefix": {
       "Url": "https://cdn.ryzom.dev/core/toolchain_v90_prefix.7z",
@@ -108,7 +108,8 @@
         { "OS": "Win7", "Platform": "x64" }
       ],
       "Qt": [ "qt6", "qt5", "qt4" ],
-      "GameQt": [ "qt6_static", "qt5_static", "qt4_static" ]
+      "GameQt": [ "qt6_static", "qt5_static", "qt4_static" ],
+      "LinuxQt": [ "qt5", "qt6" ]
     },
     "Server": {
       "Filter": [

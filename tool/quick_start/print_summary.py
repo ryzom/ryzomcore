@@ -60,7 +60,7 @@ else:
 	print("  tools_xplat: NOT FOUND")
 
 print()
-if NeLConfig["Headless"]:
+if NeLConfig["Headless"] is True:
 	print("Service dashboard: servdash_cli in the console (Headless)")
 else:
 	print("Service dashboard: servdash_gui (set Headless in .nel/config.json for servdash_cli)")

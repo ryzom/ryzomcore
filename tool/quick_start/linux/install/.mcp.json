@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "servdash": {
+      "command": "bash",
+      "args": ["./_servdash_mcp.sh"]
+    },
+    "client": {
+      "command": "bash",
+      "args": ["./_client_mcp.sh"]
+    },
+    "client_untrusted": {
+      "command": "bash",
+      "args": ["./_client_mcp.sh", "--untrusted-only"]
+    }
+  }
+}

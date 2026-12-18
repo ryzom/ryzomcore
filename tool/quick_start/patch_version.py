@@ -1,5 +1,8 @@
 import os, subprocess
 prevCwd = os.getcwd()
+# the variables of the build go to a batch script on Windows, to a shell script on any other host
+ScriptExt = "bat" if os.name == "nt" else "sh"
+SetCmd = "set " if os.name == "nt" else "export "
 def FindHighest(path):
 	highest = 0
 	try:
@@ -31,14 +34,14 @@ def GetLastVersion():
 	gitSha1 = "0"
 	buildNumber = 0
 	try:
-		fi = open(os.path.join(rcRoot, os.path.normcase(".nel/patch_version_set.bat")), "r")
+		fi = open(os.path.join(rcRoot, os.path.normcase(".nel/patch_version_set." + ScriptExt)), "r")
 		try:
 			line = fi.readline()
 			while line:
-				if line.startswith("set RC_GIT_SHA1="):
-					gitSha1 = line[len("set RC_GIT_SHA1="):].strip()
-				elif line.startswith("set RC_BUILD_NUMBER="):
-					buildNumber = int(line[len("set RC_BUILD_NUMBER="):].strip(), 10)
+				if line.startswith(SetCmd + "RC_GIT_SHA1="):
+					gitSha1 = line[len(SetCmd + "RC_GIT_SHA1="):].strip()
+				elif line.startswith(SetCmd + "RC_BUILD_NUMBER="):
+					buildNumber = int(line[len(SetCmd + "RC_BUILD_NUMBER="):].strip(), 10)
 				line = fi.readline()
 		finally:
 			fi.close()
@@ -62,11 +65,11 @@ try:
 		buildNumber = buildNumber + 1
 	if currentGitCount > buildNumber:
 		buildNumber = currentGitCount
-	bf = open(os.path.join(rcRoot, os.path.normcase(".nel/patch_version_set.bat")), "w")
-	bf.write("set RC_CLIENT_PATCH_VERSION=" + str(clientPatchVersion) + "\n")
-	bf.write("set RC_SERVER_PATCH_VERSION=" + str(serverPatchVersion) + "\n")
-	bf.write("set RC_GIT_SHA1=" + currentSha1 + "\n")
-	bf.write("set RC_BUILD_NUMBER=" + str(buildNumber) + "\n")
+	bf = open(os.path.join(rcRoot, os.path.normcase(".nel/patch_version_set." + ScriptExt)), "w", newline="\n" if os.name != "nt" else None)
+	bf.write(SetCmd + "RC_CLIENT_PATCH_VERSION=" + str(clientPatchVersion) + "\n")
+	bf.write(SetCmd + "RC_SERVER_PATCH_VERSION=" + str(serverPatchVersion) + "\n")
+	bf.write(SetCmd + "RC_GIT_SHA1=" + currentSha1 + "\n")
+	bf.write(SetCmd + "RC_BUILD_NUMBER=" + str(buildNumber) + "\n")
 	bf.close()
 finally:
 	os.chdir(prevCwd)

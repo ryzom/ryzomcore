@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+#
+# \file exec_timeout
+# \brief Run a program with a timeout, for hosts where the exec_timeout tool of NeL is not built
+#
+# NeL - MMORPG Framework <https://wiki.ryzom.dev/>
+# Copyright (C) 2009-2022  by authors
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as
+# published by the Free Software Foundation, either version 3 of the
+# License, or (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+#
+
+# The same command line and return values as exec_timeout.exe (nel/tools/misc/exec_timeout):
+#   exec_timeout [timeout(ms)] [prog] [arg0] [arg1]...
+# Returns 0: error, 1: ok (the program ended, whatever it returned), 2: timeout (the program was killed)
+
+import sys, os, subprocess, signal
+
+if len(sys.argv) < 3:
+	print("exec_timeout [timeout(ms)] [prog] [arg0] [arg1]...\nReturn 0:error, 1:ok, 2:timeout")
+	sys.exit(0)
+
+timeout = int(sys.argv[1]) / 1000.0
+command = sys.argv[2:]
+try:
+	proc = subprocess.Popen(command, start_new_session=True)
+except Exception as e:
+	print("ERROR: Error can't exec process " + " ".join(command) + ": " + str(e), file=sys.stderr)
+	sys.exit(0)
+try:
+	proc.wait(timeout=timeout)
+	sys.exit(1)
+except subprocess.TimeoutExpired:
+	print("ERROR: Timeout in process " + " ".join(command), file=sys.stderr)
+	try:
+		os.killpg(proc.pid, signal.SIGKILL)
+	except Exception:
+		proc.kill()
+	proc.wait()
+	sys.exit(2)
