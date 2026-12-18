@@ -63,6 +63,20 @@ def remapProjectDrive(path, root):
 		return root.replace("\\", "/").rstrip("/") + path[2:].replace("\\", "/")
 	return path
 
+# The reverse, for the paths that are written to the cfg files that the engine and the services read: off Windows,
+# a path inside the project root is written as R:/..., which the engine maps to the root of whatever project it
+# runs in (the folders of a project can then be shared by hosts that see the root under different names).
+# A path outside the root (rrdtool, system folders) stays as it is.
+def toCfgPath(path):
+	if NeLRootDir and os.name != "nt":
+		root = NeLRootDir.replace("\\", "/").rstrip("/")
+		p = path.replace("\\", "/")
+		if p == root:
+			return "R:"
+		if p.startswith(root + "/"):
+			return "R:" + p[len(root):]
+	return path
+
 def mapProjectPath(path):
 	if NeLRootDir and os.name != "nt":
 		return remapProjectDrive(path, NeLRootDir)

@@ -51,9 +51,9 @@ if not os.path.isfile(ClientDevLiveDirectory + "/client.cfg"):
 	cfg = open(ClientDevLiveDirectory + "/client.cfg", "w")
 	cfg.write("RootConfigFilename   = \"client_default.cfg\";\n")
 	cfg.write("PreDataPath          = {\n")
-	cfg.write("\t\"user\", \"patch\", \"" + DataCommonDirectory + "\", \"" + GamedevDirectory + "\", \"" + LeveldesignDirectory + "/translation/translated\", \"" + InstallDirectory + "\", \"data\", \"examples\" \n")
+	cfg.write("\t\"user\", \"patch\", \"" + toCfgPath(DataCommonDirectory) + "\", \"" + toCfgPath(GamedevDirectory) + "\", \"" + toCfgPath(LeveldesignDirectory + "/translation/translated") + "\", \"" + toCfgPath(InstallDirectory) + "\", \"data\", \"examples\" \n")
 	cfg.write("};\n")
-	cfg.write("PreLoadPath          = \"" + InstallDirectory + "\";\n")
+	cfg.write("PreLoadPath          = \"" + toCfgPath(InstallDirectory) + "\";\n")
 	cfg.write("PatchWanted          = 0;\n")
 	cfg.write("DisplayLuaDebugInfo  = 1;\n")
 	# the client of the public shard runs no debug Lua and no commands of the shard's admins: whoever runs that shard

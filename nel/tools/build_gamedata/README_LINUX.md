@@ -16,3 +16,17 @@ The pipeline runs natively on a Linux host (tested on WSL1 Ubuntu 26.04), with t
   `pipeline/export` without overwriting. `"Experimental": { "DirectMaxExporters": true }` in `.nel/config.json`
   (or the environment variable RC_DIRECT_MAX_EXPORTERS=1 at `0_setup.py -p`) exports the max files with the
   `pipeline_max_export_*` tools instead of the modelling program, one input per process, in parallel.
+
+## Cfg files that the engine and the services read
+
+Off Windows, the steps that write such files (b1 `client.cfg`, b3 `local.cfg` and the `Paths` entries of the live service
+cfgs) write the paths inside the project root as `R:/...`, which the engine maps to the project root (`toCfgPath()` in
+`configuration/scripts.py`). Only paths outside the root (rrdtool) stay real. Python itself uses real paths.
+
+## Known gaps of the direct exporters
+
+- Lightmaps: the shape exporter runs with `--no-lighting` unless `ShapeExportOptExportLighting` is "true", and the
+  lightmap scene (`--lm-scene`) and the lightmap computation (`shape_lightmapper`) are not part of the process yet.
+- The zone process (`--zone`) passes no `--bank`; the ligo process passes the smallbank of the ecosystem.
+- `mesh_export` (assimp models) and the Windows only tools (tile editor, world editor land exporter, signing, lzma and xdelta
+  of the client patch) are not available.

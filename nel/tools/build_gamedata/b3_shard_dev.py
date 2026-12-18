@@ -24,7 +24,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 # 
 
-import time, sys, os, shutil, subprocess
+import time, sys, os, shutil, subprocess, re
 sys.path.append("configuration")
 
 if os.path.isfile("log.log"):
@@ -92,18 +92,18 @@ else:
 cfg = open(ShardDevDirectory + "/local.cfg", "w")
 cfg.write("WindowStyle = \"WIN\";\n")
 cfg.write("Paths += {\n")
-cfg.write("	\"" + ShardDevDirectory + "/local\",\n")
-cfg.write("	\"" + DataCommonDirectory + "\",\n")
-cfg.write("	\"" + DataShardDirectory + "\",\n")
-cfg.write("	\"" + LeveldesignDirectory + "\",\n")
-cfg.write("	\"" + WorldEditorFilesDirectory + "\",\n")
+cfg.write("	\"" + toCfgPath(ShardDevDirectory + "/local") + "\",\n")
+cfg.write("	\"" + toCfgPath(DataCommonDirectory) + "\",\n")
+cfg.write("	\"" + toCfgPath(DataShardDirectory) + "\",\n")
+cfg.write("	\"" + toCfgPath(LeveldesignDirectory) + "\",\n")
+cfg.write("	\"" + toCfgPath(WorldEditorFilesDirectory) + "\",\n")
 for dir in InstallShardDataDirectories:
 	mkPath(log, ShardInstallDirectory + "/" + dir)
-	cfg.write("	\"" + ShardInstallDirectory + "/" + dir + "\",\n")
+	cfg.write("	\"" + toCfgPath(ShardInstallDirectory + "/" + dir) + "\",\n")
 for multiDir in InstallShardDataMultiDirectories:
 	dstDir = multiDir[0]
 	mkPath(log, ShardInstallDirectory + "/" + dstDir)
-	cfg.write("	\"" + ShardInstallDirectory + "/" + dstDir + "\",\n")
+	cfg.write("	\"" + toCfgPath(ShardInstallDirectory + "/" + dstDir) + "\",\n")
 cfg.write("};\n")
 if rrdToolPath != "":
 	cfg.write("RRDToolPath = \"" + rrdToolPath + "\";\n")
@@ -159,10 +159,20 @@ for execDir in InstallShardDataExecutables:
 			with open(cfgPath, "a", encoding="utf-8", errors="surrogateescape") as cfg:
 				cfg.write("\n")
 				cfg.write("Paths += {\n")
-				cfg.write("	\"" + ShardDevDirectory + "/live/" + dstDir + "\",\n")
+				cfg.write("	\"" + toCfgPath(ShardDevDirectory + "/live/" + dstDir) + "\",\n")
 				cfg.write("};\n")
 				cfg.write("\n")
 				cfg.flush()
+		elif os.name != "nt":
+			# the Paths entry of an earlier run names the folder with the real path of the host that made it
+			wanted = toCfgPath(ShardDevDirectory + "/live/" + dstDir)
+			with open(cfgPath, "rb") as f:
+				cfgData = f.read()
+			newCfgData = re.sub(rb'"[^"\r\n]*/pipeline/shard_dev/live/' + re.escape(dstDir.encode("utf-8")) + rb'"', b'"' + wanted.encode("utf-8") + b'"', cfgData)
+			if newCfgData != cfgData:
+				printLog(log, "REWRITE " + cfgPath)
+				with open(cfgPath, "wb") as f:
+					f.write(newCfgData)
 printLog(log, "")
 
 
