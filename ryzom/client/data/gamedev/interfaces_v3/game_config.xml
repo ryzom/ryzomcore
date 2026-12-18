@@ -432,6 +432,7 @@
 			<instance template="tgcw_checkbox" id="show_clock_12h" text="uiShowClock12h" tooltip="uittShowClock12h" posref="BL TL" posparent="show_clock" x="0" y="-12" />
 			<instance template="tgcw_checkbox" id="show_reticle" text="uiShowReticle" tooltip="uittShowReticle" posref="BL TL" posparent="show_clock_12h" x="0" y="-12" />
 			<instance template="tgcw_checkbox" id="radar_use_camera" text="uiRadarUseCamera" tooltip="uittRadarUseCamera" posref="BL TL" posparent="show_reticle" x="0" y="-12" />
+			<instance template="tgcw_scrollbarfloat" id="cursor_scale" text="uiCursorSize" posref="BL TL" posparent="radar_use_camera" x="20" y="-10" />
 		</group>
 		<ctrl style="skin_scroll" id="sb_hud" align="T" target="hud" posparent="crop" posref="TL TR" x="-8" y="0" />
 
@@ -872,6 +873,7 @@
 			<param ui="hud:show_clock_12h:c" type="db" widget="boolbut" link="UI:SAVE:SHOW_CLOCK_12H" realtime="true" />
 			<param ui="hud:show_reticle:c" type="db" widget="boolbut" link="UI:SAVE:SHOW_RETICLE" realtime="true" />
 			<param ui="hud:radar_use_camera:c" type="db" widget="boolbut" link="UI:SAVE:RADAR:USE_CAMERA" realtime="true" />
+			<param ui="hud:cursor_scale:c" type="cfg" realtime="true" ui_view="hud:cursor_scale:c_res" ui_decimal="1" widget="sbfloat" link="HardwareCursorScale" />
 			<param ui="alpha_colors:col_day:c" type="db" widget="colbut" link="UI:SAVE:DAY_COLOR" realtime="true" />
 			<param ui="alpha_colors:col_night:c" type="db" widget="colbut" link="UI:SAVE:NIGHT_COLOR" realtime="true" />
 			<param ui="alpha_colors:ga_win:c" type="db" widget="sbint" link="UI:SAVE:CONTAINER_ALPHA" min="0" max="255" realtime="true" />

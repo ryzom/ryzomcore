@@ -118,6 +118,257 @@
                 <link expr="depends(@SERVER:GROUP:7:PRESENT)" action="lua" params="game:updateTargetConsiderUI()" />
         </group>
         <tree node="target" />
+        <!-- ****************** -->
+        <!-- * SKILL TRACKER  * -->
+        <!-- ****************** -->
+        <!-- last skill that gained experience (-1 = none yet), saved with the UI -->
+        <variable entry="UI:SAVE:SKILL_TRACKER:SKILL" type="sint32" value="-1" />
+        <variable entry="UI:VARIABLES:ISACTIVE:SKILL_TRACKER" type="sint32" value="0" />
+        <group type="container" id="skill_tracker" x="4" y="200" w="182" h="56" title="" min_w="182" max_w="182" min_h="56" max_h="56" resizer="false" global_color="false" global_color_over="true" movable="true" active="false" opened="true" openable="false" right_button="false" on_active="lua" on_active_params="game:transparentWindowShown('skill_tracker', 'SKILL_TRACKER')" on_deactive="set" on_deactive_params="dblink=UI:VARIABLES:ISACTIVE:SKILL_TRACKER|value=0" header_active="false">
+                <group id="header_closed" x="0" y="0" h="28" posref="TL TL" group_onclick_r="active_menu" group_params_r="menu=ui:interface:base_menu_with_color">
+                </group>
+                <group id="header_opened" x="0" y="0" h="56" posref="TL TL" group_onclick_r="active_menu" group_params_r="menu=ui:interface:base_menu_with_color" group_onclick_l="set" group_params_l="target_property=ui:interface:info_player_skills:active|value=1">
+                        <view type="text" id="name" posref="TL TL" x="0" y="-12" color="255 255 255 255" global_color="true" fontsize="11" shadow="true" hardtext="" line_maxw="130" over_extend_view_text="true" />
+                        <view type="bitmap" id="lvl_bg" posref="TR TR" x="0" y="-2" color="255 255 255 255" global_color="false" texture="consider_bg.tga" />
+                        <view type="text" id="level" posref="MM MM" posparent="lvl_bg" x="0" y="0" color="255 255 255 255" fontsize="10" shadow="true" hardtext="" global_color="false" />
+                        <view type="text" id="hint" posref="TL TL" x="0" y="-6" color="200 200 200 255" global_color="false" fontsize="10" shadow="true" hardtext="" multi_line="true" line_maxw="160" />
+                        <group id="bar" x="0" y="-34" w="164" h="16" posref="TL TL">
+                                <view type="bitmap" id="b_skill" posref="TL TL" x="0" y="0" texture="slot_jauge.tga" inherit_gc_alpha="false" />
+                                <group id="jauge_bar" posparent="b_skill" posref="TL TL" w="0" h="16">
+                                        <view type="bitmap" id="jauge_graph" posref="TL TL" texture="jauge.tga" color="214 170 40 255" global_color="false" />
+                                </group>
+                                <view type="text" id="pct" posref="MM MM" posparent="b_skill" x="0" y="0" color="255 255 255 255" fontsize="10" shadow="true" hardtext="" global_color="false" render_layer="2" />
+                        </group>
+                </group>
+                <link expr="depends(@UI:VARIABLES:ISACTIVE:SKILL_TRACKER, @UI:SAVE:SKILL_TRACKER:SKILL)" action="lua" params="game:skillTrackerRefresh()" />
+        </group>
+        <tree node="skill_tracker" />
+        <!-- one observer per skill (225 = SKILLS::NUM_SKILLS): tells the tracker which skill gained -->
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:0:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:0:BaseSKILL)" action="lua" params="game:skillTrackerChanged(0)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:1:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:1:BaseSKILL)" action="lua" params="game:skillTrackerChanged(1)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:2:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:2:BaseSKILL)" action="lua" params="game:skillTrackerChanged(2)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:3:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:3:BaseSKILL)" action="lua" params="game:skillTrackerChanged(3)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:4:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:4:BaseSKILL)" action="lua" params="game:skillTrackerChanged(4)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:5:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:5:BaseSKILL)" action="lua" params="game:skillTrackerChanged(5)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:6:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:6:BaseSKILL)" action="lua" params="game:skillTrackerChanged(6)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:7:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:7:BaseSKILL)" action="lua" params="game:skillTrackerChanged(7)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:8:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:8:BaseSKILL)" action="lua" params="game:skillTrackerChanged(8)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:9:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:9:BaseSKILL)" action="lua" params="game:skillTrackerChanged(9)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:10:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:10:BaseSKILL)" action="lua" params="game:skillTrackerChanged(10)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:11:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:11:BaseSKILL)" action="lua" params="game:skillTrackerChanged(11)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:12:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:12:BaseSKILL)" action="lua" params="game:skillTrackerChanged(12)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:13:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:13:BaseSKILL)" action="lua" params="game:skillTrackerChanged(13)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:14:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:14:BaseSKILL)" action="lua" params="game:skillTrackerChanged(14)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:15:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:15:BaseSKILL)" action="lua" params="game:skillTrackerChanged(15)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:16:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:16:BaseSKILL)" action="lua" params="game:skillTrackerChanged(16)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:17:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:17:BaseSKILL)" action="lua" params="game:skillTrackerChanged(17)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:18:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:18:BaseSKILL)" action="lua" params="game:skillTrackerChanged(18)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:19:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:19:BaseSKILL)" action="lua" params="game:skillTrackerChanged(19)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:20:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:20:BaseSKILL)" action="lua" params="game:skillTrackerChanged(20)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:21:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:21:BaseSKILL)" action="lua" params="game:skillTrackerChanged(21)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:22:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:22:BaseSKILL)" action="lua" params="game:skillTrackerChanged(22)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:23:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:23:BaseSKILL)" action="lua" params="game:skillTrackerChanged(23)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:24:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:24:BaseSKILL)" action="lua" params="game:skillTrackerChanged(24)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:25:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:25:BaseSKILL)" action="lua" params="game:skillTrackerChanged(25)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:26:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:26:BaseSKILL)" action="lua" params="game:skillTrackerChanged(26)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:27:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:27:BaseSKILL)" action="lua" params="game:skillTrackerChanged(27)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:28:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:28:BaseSKILL)" action="lua" params="game:skillTrackerChanged(28)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:29:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:29:BaseSKILL)" action="lua" params="game:skillTrackerChanged(29)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:30:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:30:BaseSKILL)" action="lua" params="game:skillTrackerChanged(30)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:31:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:31:BaseSKILL)" action="lua" params="game:skillTrackerChanged(31)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:32:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:32:BaseSKILL)" action="lua" params="game:skillTrackerChanged(32)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:33:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:33:BaseSKILL)" action="lua" params="game:skillTrackerChanged(33)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:34:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:34:BaseSKILL)" action="lua" params="game:skillTrackerChanged(34)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:35:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:35:BaseSKILL)" action="lua" params="game:skillTrackerChanged(35)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:36:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:36:BaseSKILL)" action="lua" params="game:skillTrackerChanged(36)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:37:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:37:BaseSKILL)" action="lua" params="game:skillTrackerChanged(37)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:38:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:38:BaseSKILL)" action="lua" params="game:skillTrackerChanged(38)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:39:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:39:BaseSKILL)" action="lua" params="game:skillTrackerChanged(39)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:40:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:40:BaseSKILL)" action="lua" params="game:skillTrackerChanged(40)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:41:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:41:BaseSKILL)" action="lua" params="game:skillTrackerChanged(41)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:42:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:42:BaseSKILL)" action="lua" params="game:skillTrackerChanged(42)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:43:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:43:BaseSKILL)" action="lua" params="game:skillTrackerChanged(43)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:44:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:44:BaseSKILL)" action="lua" params="game:skillTrackerChanged(44)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:45:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:45:BaseSKILL)" action="lua" params="game:skillTrackerChanged(45)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:46:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:46:BaseSKILL)" action="lua" params="game:skillTrackerChanged(46)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:47:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:47:BaseSKILL)" action="lua" params="game:skillTrackerChanged(47)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:48:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:48:BaseSKILL)" action="lua" params="game:skillTrackerChanged(48)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:49:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:49:BaseSKILL)" action="lua" params="game:skillTrackerChanged(49)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:50:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:50:BaseSKILL)" action="lua" params="game:skillTrackerChanged(50)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:51:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:51:BaseSKILL)" action="lua" params="game:skillTrackerChanged(51)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:52:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:52:BaseSKILL)" action="lua" params="game:skillTrackerChanged(52)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:53:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:53:BaseSKILL)" action="lua" params="game:skillTrackerChanged(53)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:54:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:54:BaseSKILL)" action="lua" params="game:skillTrackerChanged(54)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:55:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:55:BaseSKILL)" action="lua" params="game:skillTrackerChanged(55)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:56:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:56:BaseSKILL)" action="lua" params="game:skillTrackerChanged(56)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:57:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:57:BaseSKILL)" action="lua" params="game:skillTrackerChanged(57)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:58:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:58:BaseSKILL)" action="lua" params="game:skillTrackerChanged(58)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:59:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:59:BaseSKILL)" action="lua" params="game:skillTrackerChanged(59)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:60:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:60:BaseSKILL)" action="lua" params="game:skillTrackerChanged(60)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:61:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:61:BaseSKILL)" action="lua" params="game:skillTrackerChanged(61)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:62:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:62:BaseSKILL)" action="lua" params="game:skillTrackerChanged(62)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:63:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:63:BaseSKILL)" action="lua" params="game:skillTrackerChanged(63)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:64:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:64:BaseSKILL)" action="lua" params="game:skillTrackerChanged(64)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:65:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:65:BaseSKILL)" action="lua" params="game:skillTrackerChanged(65)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:66:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:66:BaseSKILL)" action="lua" params="game:skillTrackerChanged(66)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:67:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:67:BaseSKILL)" action="lua" params="game:skillTrackerChanged(67)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:68:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:68:BaseSKILL)" action="lua" params="game:skillTrackerChanged(68)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:69:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:69:BaseSKILL)" action="lua" params="game:skillTrackerChanged(69)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:70:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:70:BaseSKILL)" action="lua" params="game:skillTrackerChanged(70)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:71:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:71:BaseSKILL)" action="lua" params="game:skillTrackerChanged(71)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:72:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:72:BaseSKILL)" action="lua" params="game:skillTrackerChanged(72)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:73:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:73:BaseSKILL)" action="lua" params="game:skillTrackerChanged(73)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:74:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:74:BaseSKILL)" action="lua" params="game:skillTrackerChanged(74)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:75:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:75:BaseSKILL)" action="lua" params="game:skillTrackerChanged(75)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:76:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:76:BaseSKILL)" action="lua" params="game:skillTrackerChanged(76)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:77:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:77:BaseSKILL)" action="lua" params="game:skillTrackerChanged(77)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:78:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:78:BaseSKILL)" action="lua" params="game:skillTrackerChanged(78)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:79:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:79:BaseSKILL)" action="lua" params="game:skillTrackerChanged(79)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:80:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:80:BaseSKILL)" action="lua" params="game:skillTrackerChanged(80)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:81:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:81:BaseSKILL)" action="lua" params="game:skillTrackerChanged(81)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:82:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:82:BaseSKILL)" action="lua" params="game:skillTrackerChanged(82)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:83:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:83:BaseSKILL)" action="lua" params="game:skillTrackerChanged(83)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:84:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:84:BaseSKILL)" action="lua" params="game:skillTrackerChanged(84)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:85:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:85:BaseSKILL)" action="lua" params="game:skillTrackerChanged(85)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:86:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:86:BaseSKILL)" action="lua" params="game:skillTrackerChanged(86)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:87:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:87:BaseSKILL)" action="lua" params="game:skillTrackerChanged(87)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:88:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:88:BaseSKILL)" action="lua" params="game:skillTrackerChanged(88)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:89:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:89:BaseSKILL)" action="lua" params="game:skillTrackerChanged(89)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:90:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:90:BaseSKILL)" action="lua" params="game:skillTrackerChanged(90)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:91:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:91:BaseSKILL)" action="lua" params="game:skillTrackerChanged(91)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:92:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:92:BaseSKILL)" action="lua" params="game:skillTrackerChanged(92)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:93:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:93:BaseSKILL)" action="lua" params="game:skillTrackerChanged(93)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:94:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:94:BaseSKILL)" action="lua" params="game:skillTrackerChanged(94)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:95:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:95:BaseSKILL)" action="lua" params="game:skillTrackerChanged(95)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:96:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:96:BaseSKILL)" action="lua" params="game:skillTrackerChanged(96)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:97:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:97:BaseSKILL)" action="lua" params="game:skillTrackerChanged(97)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:98:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:98:BaseSKILL)" action="lua" params="game:skillTrackerChanged(98)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:99:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:99:BaseSKILL)" action="lua" params="game:skillTrackerChanged(99)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:100:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:100:BaseSKILL)" action="lua" params="game:skillTrackerChanged(100)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:101:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:101:BaseSKILL)" action="lua" params="game:skillTrackerChanged(101)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:102:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:102:BaseSKILL)" action="lua" params="game:skillTrackerChanged(102)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:103:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:103:BaseSKILL)" action="lua" params="game:skillTrackerChanged(103)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:104:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:104:BaseSKILL)" action="lua" params="game:skillTrackerChanged(104)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:105:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:105:BaseSKILL)" action="lua" params="game:skillTrackerChanged(105)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:106:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:106:BaseSKILL)" action="lua" params="game:skillTrackerChanged(106)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:107:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:107:BaseSKILL)" action="lua" params="game:skillTrackerChanged(107)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:108:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:108:BaseSKILL)" action="lua" params="game:skillTrackerChanged(108)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:109:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:109:BaseSKILL)" action="lua" params="game:skillTrackerChanged(109)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:110:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:110:BaseSKILL)" action="lua" params="game:skillTrackerChanged(110)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:111:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:111:BaseSKILL)" action="lua" params="game:skillTrackerChanged(111)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:112:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:112:BaseSKILL)" action="lua" params="game:skillTrackerChanged(112)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:113:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:113:BaseSKILL)" action="lua" params="game:skillTrackerChanged(113)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:114:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:114:BaseSKILL)" action="lua" params="game:skillTrackerChanged(114)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:115:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:115:BaseSKILL)" action="lua" params="game:skillTrackerChanged(115)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:116:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:116:BaseSKILL)" action="lua" params="game:skillTrackerChanged(116)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:117:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:117:BaseSKILL)" action="lua" params="game:skillTrackerChanged(117)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:118:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:118:BaseSKILL)" action="lua" params="game:skillTrackerChanged(118)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:119:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:119:BaseSKILL)" action="lua" params="game:skillTrackerChanged(119)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:120:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:120:BaseSKILL)" action="lua" params="game:skillTrackerChanged(120)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:121:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:121:BaseSKILL)" action="lua" params="game:skillTrackerChanged(121)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:122:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:122:BaseSKILL)" action="lua" params="game:skillTrackerChanged(122)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:123:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:123:BaseSKILL)" action="lua" params="game:skillTrackerChanged(123)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:124:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:124:BaseSKILL)" action="lua" params="game:skillTrackerChanged(124)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:125:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:125:BaseSKILL)" action="lua" params="game:skillTrackerChanged(125)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:126:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:126:BaseSKILL)" action="lua" params="game:skillTrackerChanged(126)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:127:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:127:BaseSKILL)" action="lua" params="game:skillTrackerChanged(127)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:128:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:128:BaseSKILL)" action="lua" params="game:skillTrackerChanged(128)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:129:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:129:BaseSKILL)" action="lua" params="game:skillTrackerChanged(129)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:130:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:130:BaseSKILL)" action="lua" params="game:skillTrackerChanged(130)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:131:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:131:BaseSKILL)" action="lua" params="game:skillTrackerChanged(131)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:132:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:132:BaseSKILL)" action="lua" params="game:skillTrackerChanged(132)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:133:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:133:BaseSKILL)" action="lua" params="game:skillTrackerChanged(133)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:134:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:134:BaseSKILL)" action="lua" params="game:skillTrackerChanged(134)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:135:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:135:BaseSKILL)" action="lua" params="game:skillTrackerChanged(135)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:136:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:136:BaseSKILL)" action="lua" params="game:skillTrackerChanged(136)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:137:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:137:BaseSKILL)" action="lua" params="game:skillTrackerChanged(137)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:138:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:138:BaseSKILL)" action="lua" params="game:skillTrackerChanged(138)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:139:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:139:BaseSKILL)" action="lua" params="game:skillTrackerChanged(139)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:140:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:140:BaseSKILL)" action="lua" params="game:skillTrackerChanged(140)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:141:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:141:BaseSKILL)" action="lua" params="game:skillTrackerChanged(141)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:142:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:142:BaseSKILL)" action="lua" params="game:skillTrackerChanged(142)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:143:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:143:BaseSKILL)" action="lua" params="game:skillTrackerChanged(143)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:144:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:144:BaseSKILL)" action="lua" params="game:skillTrackerChanged(144)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:145:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:145:BaseSKILL)" action="lua" params="game:skillTrackerChanged(145)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:146:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:146:BaseSKILL)" action="lua" params="game:skillTrackerChanged(146)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:147:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:147:BaseSKILL)" action="lua" params="game:skillTrackerChanged(147)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:148:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:148:BaseSKILL)" action="lua" params="game:skillTrackerChanged(148)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:149:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:149:BaseSKILL)" action="lua" params="game:skillTrackerChanged(149)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:150:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:150:BaseSKILL)" action="lua" params="game:skillTrackerChanged(150)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:151:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:151:BaseSKILL)" action="lua" params="game:skillTrackerChanged(151)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:152:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:152:BaseSKILL)" action="lua" params="game:skillTrackerChanged(152)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:153:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:153:BaseSKILL)" action="lua" params="game:skillTrackerChanged(153)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:154:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:154:BaseSKILL)" action="lua" params="game:skillTrackerChanged(154)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:155:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:155:BaseSKILL)" action="lua" params="game:skillTrackerChanged(155)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:156:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:156:BaseSKILL)" action="lua" params="game:skillTrackerChanged(156)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:157:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:157:BaseSKILL)" action="lua" params="game:skillTrackerChanged(157)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:158:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:158:BaseSKILL)" action="lua" params="game:skillTrackerChanged(158)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:159:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:159:BaseSKILL)" action="lua" params="game:skillTrackerChanged(159)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:160:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:160:BaseSKILL)" action="lua" params="game:skillTrackerChanged(160)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:161:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:161:BaseSKILL)" action="lua" params="game:skillTrackerChanged(161)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:162:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:162:BaseSKILL)" action="lua" params="game:skillTrackerChanged(162)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:163:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:163:BaseSKILL)" action="lua" params="game:skillTrackerChanged(163)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:164:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:164:BaseSKILL)" action="lua" params="game:skillTrackerChanged(164)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:165:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:165:BaseSKILL)" action="lua" params="game:skillTrackerChanged(165)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:166:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:166:BaseSKILL)" action="lua" params="game:skillTrackerChanged(166)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:167:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:167:BaseSKILL)" action="lua" params="game:skillTrackerChanged(167)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:168:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:168:BaseSKILL)" action="lua" params="game:skillTrackerChanged(168)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:169:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:169:BaseSKILL)" action="lua" params="game:skillTrackerChanged(169)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:170:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:170:BaseSKILL)" action="lua" params="game:skillTrackerChanged(170)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:171:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:171:BaseSKILL)" action="lua" params="game:skillTrackerChanged(171)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:172:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:172:BaseSKILL)" action="lua" params="game:skillTrackerChanged(172)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:173:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:173:BaseSKILL)" action="lua" params="game:skillTrackerChanged(173)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:174:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:174:BaseSKILL)" action="lua" params="game:skillTrackerChanged(174)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:175:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:175:BaseSKILL)" action="lua" params="game:skillTrackerChanged(175)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:176:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:176:BaseSKILL)" action="lua" params="game:skillTrackerChanged(176)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:177:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:177:BaseSKILL)" action="lua" params="game:skillTrackerChanged(177)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:178:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:178:BaseSKILL)" action="lua" params="game:skillTrackerChanged(178)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:179:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:179:BaseSKILL)" action="lua" params="game:skillTrackerChanged(179)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:180:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:180:BaseSKILL)" action="lua" params="game:skillTrackerChanged(180)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:181:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:181:BaseSKILL)" action="lua" params="game:skillTrackerChanged(181)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:182:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:182:BaseSKILL)" action="lua" params="game:skillTrackerChanged(182)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:183:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:183:BaseSKILL)" action="lua" params="game:skillTrackerChanged(183)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:184:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:184:BaseSKILL)" action="lua" params="game:skillTrackerChanged(184)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:185:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:185:BaseSKILL)" action="lua" params="game:skillTrackerChanged(185)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:186:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:186:BaseSKILL)" action="lua" params="game:skillTrackerChanged(186)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:187:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:187:BaseSKILL)" action="lua" params="game:skillTrackerChanged(187)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:188:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:188:BaseSKILL)" action="lua" params="game:skillTrackerChanged(188)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:189:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:189:BaseSKILL)" action="lua" params="game:skillTrackerChanged(189)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:190:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:190:BaseSKILL)" action="lua" params="game:skillTrackerChanged(190)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:191:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:191:BaseSKILL)" action="lua" params="game:skillTrackerChanged(191)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:192:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:192:BaseSKILL)" action="lua" params="game:skillTrackerChanged(192)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:193:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:193:BaseSKILL)" action="lua" params="game:skillTrackerChanged(193)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:194:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:194:BaseSKILL)" action="lua" params="game:skillTrackerChanged(194)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:195:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:195:BaseSKILL)" action="lua" params="game:skillTrackerChanged(195)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:196:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:196:BaseSKILL)" action="lua" params="game:skillTrackerChanged(196)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:197:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:197:BaseSKILL)" action="lua" params="game:skillTrackerChanged(197)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:198:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:198:BaseSKILL)" action="lua" params="game:skillTrackerChanged(198)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:199:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:199:BaseSKILL)" action="lua" params="game:skillTrackerChanged(199)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:200:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:200:BaseSKILL)" action="lua" params="game:skillTrackerChanged(200)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:201:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:201:BaseSKILL)" action="lua" params="game:skillTrackerChanged(201)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:202:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:202:BaseSKILL)" action="lua" params="game:skillTrackerChanged(202)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:203:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:203:BaseSKILL)" action="lua" params="game:skillTrackerChanged(203)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:204:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:204:BaseSKILL)" action="lua" params="game:skillTrackerChanged(204)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:205:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:205:BaseSKILL)" action="lua" params="game:skillTrackerChanged(205)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:206:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:206:BaseSKILL)" action="lua" params="game:skillTrackerChanged(206)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:207:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:207:BaseSKILL)" action="lua" params="game:skillTrackerChanged(207)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:208:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:208:BaseSKILL)" action="lua" params="game:skillTrackerChanged(208)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:209:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:209:BaseSKILL)" action="lua" params="game:skillTrackerChanged(209)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:210:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:210:BaseSKILL)" action="lua" params="game:skillTrackerChanged(210)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:211:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:211:BaseSKILL)" action="lua" params="game:skillTrackerChanged(211)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:212:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:212:BaseSKILL)" action="lua" params="game:skillTrackerChanged(212)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:213:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:213:BaseSKILL)" action="lua" params="game:skillTrackerChanged(213)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:214:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:214:BaseSKILL)" action="lua" params="game:skillTrackerChanged(214)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:215:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:215:BaseSKILL)" action="lua" params="game:skillTrackerChanged(215)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:216:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:216:BaseSKILL)" action="lua" params="game:skillTrackerChanged(216)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:217:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:217:BaseSKILL)" action="lua" params="game:skillTrackerChanged(217)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:218:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:218:BaseSKILL)" action="lua" params="game:skillTrackerChanged(218)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:219:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:219:BaseSKILL)" action="lua" params="game:skillTrackerChanged(219)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:220:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:220:BaseSKILL)" action="lua" params="game:skillTrackerChanged(220)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:221:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:221:BaseSKILL)" action="lua" params="game:skillTrackerChanged(221)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:222:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:222:BaseSKILL)" action="lua" params="game:skillTrackerChanged(222)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:223:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:223:BaseSKILL)" action="lua" params="game:skillTrackerChanged(223)" />
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:224:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:224:BaseSKILL)" action="lua" params="game:skillTrackerChanged(224)" />
         <!-- **************************************** -->
         <!-- * PEOPLE LISTS BASE CONTAINER TEMPLATE * -->
         <!-- **************************************** -->
