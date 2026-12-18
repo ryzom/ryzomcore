@@ -2330,6 +2330,11 @@ bool CFile::fileExists (const string& filename)
 	if (file)
 	{
 		fclose(file);
+#ifndef NL_OS_WINDOWS
+		// fopen succeeds on a directory on POSIX, but it is not a file
+		if (CFile::isDirectory(filename))
+			return false;
+#endif
 		return true;
 	}
 
