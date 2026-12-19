@@ -104,6 +104,8 @@
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/max_load.h"
 #include "../pipeline_max_export_common/edit_mesh_mod.h"
+#include "../pipeline_max_export_common/old_param_block.h"
+#include "../pipeline_max_export_common/parametric_mesh.h"
 #include "../pipeline_max_export_common/xref_resolve.h"
 #include "../pipeline_max_export_shape/lm_scene_build.h"
 
@@ -388,196 +390,34 @@ struct SMeshData
 	std::vector<SMeshTri> Tris;
 };
 
-// Parametric primitive mesh generation, GROUND-TRUTH EXACT per ~/prim_mesh_dataset
-// (gen_prim_mesh_dataset.ms, version 9 run 2026-07-06): vertex order, face order, windings,
-// including multi-segment grids and the negative-height winding flip. Validated by
-// prim_check.py against the dataset manifest (ctest pipeline_max_prim_mesh).
-static bool buildParametricMesh(const NLMISC::CClassId &cid, std::map<sint32, SPBlockParam> &params, std::vector<NLMISC::CVector> &verts, std::vector<SMeshTri> &tris)
+// Parametric primitive mesh: the generator the shape and the collision exports share (PRIMMESH, pinned to the program's
+// meshes: vertex order, face order, windings, multi-segment grids, negative sizes, the cylinder's ring arithmetic, the
+// hemisphere), its vertices and triangles only
+static bool buildParametricMesh(const NLMISC::CClassId &cid, const std::map<sint32, SPBlockParam> &params, std::vector<NLMISC::CVector> &verts,
+    std::vector<SMeshTri> &tris)
 {
-	#define PBF(i) (params.find(i) != params.end() ? params[i].V[0] : 0.0f)
-	#define PBI(i) (params.find(i) != params.end() ? (params[i].IsInt ? (sint)params[i].I : (sint)params[i].V[0]) : 0)
-	// Parametric primitive topology below is GROUND-TRUTH EXACT per ~/prim_mesh_dataset
-	// (gen_prim_mesh_dataset.ms, version 9 run 2026-07-06): vertex order, face order, windings,
-	// including multi-segment grids and the negative-height winding flip. Validated by
-	// prim_check.py against the dataset manifest.
-
-	// Box (0x10, 0): params 0/1/2 = length/width/height, 3/4/5 = w/l/h segments.
-	if (cid == NLMISC::CClassId(0x00000010, 0x00000000))
+	std::map<sint32, OLDPBLOCK::SParam> primParams;
+	for (std::map<sint32, SPBlockParam>::const_iterator it = params.begin(); it != params.end(); ++it)
 	{
-		float l = PBF(0), w = PBF(1), h = PBF(2);
-		sint ws = std::max(1, PBI(3)), ls = std::max(1, PBI(4)), hs = std::max(1, PBI(5));
-		float dx = w / ws, dy = l / ls, dz = h / hs;
-		float x0 = -w / 2.0f, y0 = -l / 2.0f;
-		sint row = ws + 1;
-		sint gridN = (ws + 1) * (ls + 1);
-		verts.clear();
-		// bottom grid, top grid (ix fastest, x/y ascending by formula — negative dims flip
-		// coordinates naturally), then hs-1 middle perimeter rings bottom-up
-		for (sint iy = 0; iy <= ls; ++iy)
-			for (sint ix = 0; ix <= ws; ++ix)
-				verts.push_back(NLMISC::CVector(x0 + dx * ix, y0 + dy * iy, 0.0f));
-		for (sint iy = 0; iy <= ls; ++iy)
-			for (sint ix = 0; ix <= ws; ++ix)
-				verts.push_back(NLMISC::CVector(x0 + dx * ix, y0 + dy * iy, h));
-		// perimeter walk from P00: +x, +y, -x, -y
-		std::vector<sint> perIx, perIy;
-		for (sint ix = 0; ix < ws; ++ix) { perIx.push_back(ix); perIy.push_back(0); }
-		for (sint iy = 0; iy < ls; ++iy) { perIx.push_back(ws); perIy.push_back(iy); }
-		for (sint ix = ws; ix > 0; --ix) { perIx.push_back(ix); perIy.push_back(ls); }
-		for (sint iy = ls; iy > 0; --iy) { perIx.push_back(0); perIy.push_back(iy); }
-		sint perN = (sint)perIx.size();
-		for (sint r = 1; r < hs; ++r)
-			for (sint k = 0; k < perN; ++k)
-				verts.push_back(NLMISC::CVector(x0 + dx * perIx[k], y0 + dy * perIy[k], dz * r));
-		// level ring index: v = 0 -> bottom grid perim, v = hs -> top grid perim, else mid ring
-		#define BOX_RING(v, k) ((v) == 0 ? perIy[(k) % perN] * row + perIx[(k) % perN] \
-			: ((v) == hs ? gridN + perIy[(k) % perN] * row + perIx[(k) % perN] \
-			: 2 * gridN + ((v) - 1) * perN + ((k) % perN)))
-		tris.clear();
-		bool flip = h < 0.0f; // per box_negheight GT; negative l/w flip via coordinates only
-		#define BOX_TRI(a, b, c) { SMeshTri t = { (uint32)(flip ? (b) : (a)), (uint32)(flip ? (a) : (b)), (uint32)(c) }; tris.push_back(t); }
-		// bottom cells: (a, a+row, a+row+1), (a+row+1, a+1, a)
-		for (sint iy = 0; iy < ls; ++iy)
-			for (sint ix = 0; ix < ws; ++ix)
-			{
-				sint a = iy * row + ix;
-				BOX_TRI(a, a + row, a + row + 1)
-				BOX_TRI(a + row + 1, a + 1, a)
-			}
-		// top cells: (a, a+1, a+1+row), (a+1+row, a+row, a)
-		for (sint iy = 0; iy < ls; ++iy)
-			for (sint ix = 0; ix < ws; ++ix)
-			{
-				sint a = gridN + iy * row + ix;
-				BOX_TRI(a, a + 1, a + 1 + row)
-				BOX_TRI(a + 1 + row, a + row, a)
-			}
-		// sides: 4 sides in perimeter order (-y, +x, +y, -x), levels bottom-up, segments along;
-		// (lo[k], lo[k+1], up[k+1]), (up[k+1], up[k], lo[k])
-		sint sideStart[4] = { 0, ws, ws + ls, 2 * ws + ls };
-		sint sideLen[4] = { ws, ls, ws, ls };
-		for (sint sd = 0; sd < 4; ++sd)
-			for (sint v = 0; v < hs; ++v)
-				for (sint k = 0; k < sideLen[sd]; ++k)
-				{
-					sint pk = sideStart[sd] + k;
-					sint lo1 = BOX_RING(v, pk), lo2 = BOX_RING(v, pk + 1);
-					sint up1 = BOX_RING(v + 1, pk), up2 = BOX_RING(v + 1, pk + 1);
-					BOX_TRI(lo1, lo2, up2)
-					BOX_TRI(up2, up1, lo1)
-				}
-		#undef BOX_TRI
-		#undef BOX_RING
-		return true;
+		OLDPBLOCK::SParam &p = primParams[it->first];
+		p.IsPoint3 = it->second.IsPoint3;
+		p.IsInt = it->second.IsInt;
+		p.I = it->second.I;
+		p.V[0] = it->second.V[0];
+		p.V[1] = it->second.V[1];
+		p.V[2] = it->second.V[2];
 	}
-
-	// Cylinder (0x12, 0): params 0/1 = radius/height, 2/3 = height/cap segments, 4 = sides.
-	// Verts: bottom center, rings bottom-up (angle k*2pi/sides CCW from +x), top center.
-	if (cid == NLMISC::CClassId(0x00000012, 0x00000000))
+	std::vector<PRIMMESH::SPrimTri> primTris;
+	if (!PRIMMESH::buildParametricMesh(cid, primParams, verts, primTris))
+		return false;
+	tris.resize(primTris.size());
+	for (size_t i = 0; i < primTris.size(); ++i)
 	{
-		float r = PBF(0), h = PBF(1);
-		sint hs = std::max(1, PBI(2)), sides = std::max(3, PBI(4));
-		float dz = h / hs;
-		verts.clear();
-		verts.push_back(NLMISC::CVector(0.0f, 0.0f, 0.0f));
-		for (sint v = 0; v <= hs; ++v)
-			for (sint k = 0; k < sides; ++k)
-			{
-				double a = 2.0 * NLMISC::Pi * k / sides;
-				verts.push_back(NLMISC::CVector(r * (float)cos(a), r * (float)sin(a), dz * v));
-			}
-		uint32 tc = (uint32)verts.size();
-		verts.push_back(NLMISC::CVector(0.0f, 0.0f, h));
-		#define CYL_RING(v, k) (1 + (v) * sides + ((k) % sides))
-		tris.clear();
-		#define CYL_TRI(a, b, c) { SMeshTri t = { (uint32)(a), (uint32)(b), (uint32)(c) }; tris.push_back(t); }
-		for (sint k = 0; k < sides; ++k) // bottom cap: (c, r[k+1], r[k])
-			CYL_TRI(0, CYL_RING(0, k + 1), CYL_RING(0, k))
-		for (sint v = 0; v < hs; ++v) // sides: (lo[k], up[k+1], up[k]), (lo[k], lo[k+1], up[k+1])
-			for (sint k = 0; k < sides; ++k)
-			{
-				CYL_TRI(CYL_RING(v, k), CYL_RING(v + 1, k + 1), CYL_RING(v + 1, k))
-				CYL_TRI(CYL_RING(v, k), CYL_RING(v, k + 1), CYL_RING(v + 1, k + 1))
-			}
-		for (sint k = 0; k < sides; ++k) // top cap: (tc, t[k], t[k+1])
-			CYL_TRI(tc, CYL_RING(hs, k), CYL_RING(hs, k + 1))
-		#undef CYL_TRI
-		#undef CYL_RING
-		return true;
+		tris[i].A = primTris[i].V[0];
+		tris[i].B = primTris[i].V[1];
+		tris[i].C = primTris[i].V[2];
 	}
-
-	// Sphere (0x11, 0): params 0/1 = radius/segments. Verts: top pole, rings top-down with
-	// meridians starting at +Y going CCW, bottom pole. The nel_flare delegate.
-	if (cid == NLMISC::CClassId(0x00000011, 0x00000000))
-	{
-		float r = PBF(0);
-		sint segs = std::max(4, PBI(1));
-		sint rows = segs / 2;
-		verts.clear();
-		verts.push_back(NLMISC::CVector(0.0f, 0.0f, r));
-		for (sint i = 1; i < rows; ++i)
-		{
-			double phi = NLMISC::Pi * i / rows;
-			float z = r * (float)cos(phi);
-			float rr = r * (float)sin(phi);
-			for (sint k = 0; k < segs; ++k)
-			{
-				double a = NLMISC::Pi / 2.0 + 2.0 * NLMISC::Pi * k / segs;
-				verts.push_back(NLMISC::CVector(rr * (float)cos(a), rr * (float)sin(a), z));
-			}
-		}
-		uint32 bp = (uint32)verts.size();
-		verts.push_back(NLMISC::CVector(0.0f, 0.0f, -r));
-		#define SPH_RING(i, k) (1 + ((i) - 1) * segs + ((k) % segs))
-		tris.clear();
-		#define SPH_TRI(a, b, c) { SMeshTri t = { (uint32)(a), (uint32)(b), (uint32)(c) }; tris.push_back(t); }
-		for (sint k = 0; k < segs; ++k) // top fan
-			SPH_TRI(0, SPH_RING(1, k), SPH_RING(1, k + 1))
-		for (sint i = 1; i < rows - 1; ++i) // quad rows: (u[k], lo[k], lo[k+1]), (u[k], lo[k+1], u[k+1])
-			for (sint k = 0; k < segs; ++k)
-			{
-				SPH_TRI(SPH_RING(i, k), SPH_RING(i + 1, k), SPH_RING(i + 1, k + 1))
-				SPH_TRI(SPH_RING(i, k), SPH_RING(i + 1, k + 1), SPH_RING(i, k + 1))
-			}
-		for (sint k = 0; k < segs; ++k) // bottom fan
-			SPH_TRI(bp, SPH_RING(rows - 1, k + 1), SPH_RING(rows - 1, k))
-		#undef SPH_TRI
-		#undef SPH_RING
-		return true;
-	}
-
-	// Plane (0x081f1dfc, 0x77566f65): params 0/1 = length/width, 2/3 = length/width segments.
-	// Grid at z=0 (ix fastest); per cell (d, a, c), (b, c, a).
-	if (cid == NLMISC::CClassId(0x081f1dfc, 0x77566f65))
-	{
-		float l = PBF(0), w = PBF(1);
-		sint ls = std::max(1, PBI(2)), ws = std::max(1, PBI(3));
-		float dx = w / ws, dy = l / ls;
-		float x0 = -w / 2.0f, y0 = -l / 2.0f;
-		sint row = ws + 1;
-		verts.clear();
-		for (sint iy = 0; iy <= ls; ++iy)
-			for (sint ix = 0; ix <= ws; ++ix)
-				verts.push_back(NLMISC::CVector(x0 + dx * ix, y0 + dy * iy, 0.0f));
-		tris.clear();
-		for (sint iy = 0; iy < ls; ++iy)
-			for (sint ix = 0; ix < ws; ++ix)
-			{
-				uint32 a = iy * row + ix;
-				uint32 b = a + 1;
-				uint32 c = a + row + 1;
-				uint32 d = a + row;
-				SMeshTri t1 = { d, a, c };
-				tris.push_back(t1);
-				SMeshTri t2 = { b, c, a };
-				tris.push_back(t2);
-			}
-		return true;
-	}
-
-	#undef PBF
-	#undef PBI
-	return false;
+	return true;
 }
 
 // Vertex/face extraction in the modelling program's OBJECT space per source object type.
@@ -650,16 +490,10 @@ static bool extractObjectMesh(CSceneClass *obj, std::vector<NLMISC::CVector> &ve
 		{
 			CSceneClass *r = dynamic_cast<CSceneClass *>(rm->getReference(i));
 			if (r && r->classDesc()->superClassId() == 0x10 && r != obj)
-			{
-				#undef PBF
-				#undef PBI
 				return extractObjectMesh(r, verts, tris, nodeName);
-			}
 		}
 	}
 
-	#undef PBF
-	#undef PBI
 	fprintf(stderr, "WARNING: mesh extraction for object class %s ('%s') not implemented\n",
 	        cid.toString().c_str(), nodeName.c_str());
 	return false;

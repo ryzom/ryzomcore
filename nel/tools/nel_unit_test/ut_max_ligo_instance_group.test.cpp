@@ -1,7 +1,8 @@
 /**
  * \file ut_max_ligo_instance_group.test.cpp
  * \brief The instance groups the instance group export makes of ligo bricks of the graphics folder (NEL_GRAPHICS_DIR,
- * skipped without it), against the reference instance groups: the clusters an instance is linked to.
+ * skipped without it), against the reference instance groups: the clusters an instance is linked to; and the meshes it
+ * builds of primitives, against the generator the other exports share.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -33,10 +34,13 @@
 #include <nel/3d/scene_group.h>
 
 #include <cstdlib>
+#include <map>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #include "ut_pipeline_scratch.h"
+#include "../3d/pipeline_max_export_common/parametric_mesh.h"
 
 #ifdef PMB_IG_EXPORTER
 namespace {
@@ -125,5 +129,98 @@ TEST(CUTMaxLigoInstanceGroup, AParticleSystemFileIsReadWhereTheSystemStoresIt)
 	EXPECT_EQ(std::vector<uint32>(1, 3), sheriff.getInstance(otherMachine).Clusters);
 	EXPECT_EQ(std::vector<uint32>(1, 121), street.getInstance(notThere).Clusters);
 	EXPECT_EQ(std::vector<uint32>(1, 95), street.getInstance(bareName).Clusters);
+}
+
+namespace {
+
+/// The vertices and the triangles the instance group export builds of a primitive (its --dump-prim: "V index x y z" and
+/// "F index a b c" lines, counted from 1), and those of the generator the other exports build it with, from the same
+/// parameters (a parameter with a point a float, an integer otherwise, as the option reads them)
+void primitiveOfBoth(const std::string &kind, const NLMISC::CClassId &cid, const std::vector<std::string> &values,
+    std::vector<NLMISC::CVector> &igVerts, std::vector<uint32> &igFaces, std::vector<NLMISC::CVector> &verts,
+    std::vector<PRIMMESH::SPrimTri> &tris, std::string &output)
+{
+	std::string arguments = "--dump-prim " + kind;
+	std::map<sint32, OLDPBLOCK::SParam> params;
+	for (size_t k = 0; k < values.size(); ++k)
+	{
+		arguments += " " + values[k];
+		OLDPBLOCK::SParam &p = params[(sint32)k];
+		p.IsPoint3 = false;
+		p.IsInt = values[k].find('.') == std::string::npos;
+		p.V[0] = (float)atof(values[k].c_str());
+		p.V[1] = p.V[2] = 0.0f;
+		p.I = atoi(values[k].c_str());
+	}
+	ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_IG_EXPORTER, arguments, output)) << output;
+	std::istringstream lines(output);
+	std::string line;
+	while (std::getline(lines, line))
+	{
+		std::istringstream fields(line);
+		std::string tag;
+		uint32 index;
+		fields >> tag >> index;
+		if (tag == "V")
+		{
+			NLMISC::CVector v;
+			fields >> v.x >> v.y >> v.z;
+			igVerts.push_back(v);
+		}
+		else if (tag == "F")
+		{
+			for (uint c = 0; c < 3; ++c)
+			{
+				uint32 corner;
+				fields >> corner;
+				igFaces.push_back(corner - 1);
+			}
+		}
+	}
+	ASSERT_TRUE(PRIMMESH::buildParametricMesh(cid, params, verts, tris)) << kind;
+}
+
+} // namespace
+
+// The instance group export builds a primitive as the shape and the collision exports build it: the vertices and the
+// triangles it builds of the cylinders of the clusters of the matis npc hall (radius 7.80407, height 7.34064, 16 sides) and
+// of the lacustre village c (radius 31.35, height -30.73, 12 sides, whose rings run clockwise) and of a box of negative
+// height are those of the shared generator, to the bit
+TEST(CUTMaxLigoInstanceGroup, APrimitiveIsBuiltAsTheOtherExportsBuildIt)
+{
+	struct SCase
+	{
+		const char *Kind;
+		NLMISC::CClassId ClassId;
+		const char *Values[6];
+	};
+	const SCase cases[] = {
+		{ "cylinder", PRIMMESH::CLASSID_CYLINDER, { "7.80407", "7.34064", "1", "1", "16", nullptr } },
+		{ "cylinder", PRIMMESH::CLASSID_CYLINDER, { "31.35", "-30.73", "1", "1", "12", nullptr } },
+		{ "box", PRIMMESH::CLASSID_BOX, { "1.0", "2.0", "-0.5", "1", "1", "2" } },
+	};
+	for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
+	{
+		std::vector<std::string> values;
+		for (uint k = 0; k < 6 && cases[c].Values[k]; ++k)
+			values.push_back(cases[c].Values[k]);
+		std::vector<NLMISC::CVector> igVerts, verts;
+		std::vector<uint32> igFaces;
+		std::vector<PRIMMESH::SPrimTri> tris;
+		std::string output;
+		primitiveOfBoth(cases[c].Kind, cases[c].ClassId, values, igVerts, igFaces, verts, tris, output);
+		ASSERT_EQ(verts.size(), igVerts.size()) << "case " << c << "\n" << output;
+		ASSERT_EQ(tris.size() * 3, igFaces.size()) << "case " << c << "\n" << output;
+		for (size_t v = 0; v < verts.size(); ++v)
+		{
+			// (the option prints nine significant digits, which give a float back to the bit)
+			EXPECT_EQ(verts[v].x, igVerts[v].x) << "case " << c << " vertex " << v;
+			EXPECT_EQ(verts[v].y, igVerts[v].y) << "case " << c << " vertex " << v;
+			EXPECT_EQ(verts[v].z, igVerts[v].z) << "case " << c << " vertex " << v;
+		}
+		for (size_t t = 0; t < tris.size(); ++t)
+			for (uint k = 0; k < 3; ++k)
+				EXPECT_EQ(tris[t].V[k], igFaces[t * 3 + k]) << "case " << c << " triangle " << t;
+	}
 }
 #endif
