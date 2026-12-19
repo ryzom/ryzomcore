@@ -207,7 +207,9 @@ ITexture *CTextureCube::buildNonSelectableVersion(uint index)
 
 	for( uint i = 0; i < 6; ++i )
 	{
-		tc->_Textures[i] = _Textures[i]->buildNonSelectableVersion(index);
+		// a face that is not there stays so: doGenerate gives it the first face that is
+		if (_Textures[i] != nullptr)
+			tc->_Textures[i] = _Textures[i]->buildNonSelectableVersion(index);
 	}
 	return tc.release();
 }
