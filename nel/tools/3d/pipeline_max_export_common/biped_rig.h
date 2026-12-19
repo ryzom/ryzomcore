@@ -403,7 +403,6 @@ bool isBipedComNode(PIPELINE::MAX::BUILTIN::INode *node);
 PIPELINE::MAX::CSceneClass *bipedSystemOfCtrl(PIPELINE::MAX::BUILTIN::CReferenceMaker *tmCtrl);
 bool readBipDrivenIdLink(PIPELINE::MAX::BUILTIN::INode *node, uint32 &boneId, uint32 &linkIdx);
 NLMISC::CVector readNodeBoneDimensions(PIPELINE::MAX::BUILTIN::INode *node);
-float getNodeScriptAppDataFloat(PIPELINE::MAX::BUILTIN::INode *node, uint32 subId, float def);
 // The footsteps node of a biped (the class of its transform controller): the biped reconstruction places it
 bool isBipedFootstepsNode(PIPELINE::MAX::BUILTIN::INode *node);
 // The scale of a bone as the reference export writes it as the default scale of the bone: the diagonal of the stretch

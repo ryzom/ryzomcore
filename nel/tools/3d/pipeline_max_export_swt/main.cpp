@@ -67,29 +67,12 @@
 #include "../pipeline_max_export_common/max_load.h"
 #include "../pipeline_max_export_common/tool_args.h"
 #include "../pipeline_max_export_common/tool_contracts.h"
+#include "../pipeline_max_export_common/node_props.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
 
 // NeL export AppData sub-ids: pipeline_max_export_common/export_ids.h
-
-// String-valued NeL AppData script entry (SubId match; same convention as export_anim/skel).
-static bool getNodeScriptAppDataString(CNodeImpl *node, uint32 subId, std::string &out)
-{
-	STORAGE::CAppData *ad = node->appData();
-	if (!ad) return false;
-	for (STORAGE::CAppData::TMap::const_iterator it = ad->entries().begin(); it != ad->entries().end(); ++it)
-	{
-		if (it->first.SubId != subId) continue;
-		CStorageRaw *raw = it->second->value<CStorageRaw>();
-		if (!raw) return false;
-		std::string s(raw->Value.begin(), raw->Value.end());
-		while (!s.empty() && (s[s.size() - 1] == '\0' || s[s.size() - 1] == '\n' || s[s.size() - 1] == '\r')) s.resize(s.size() - 1);
-		out = s;
-		return true;
-	}
-	return false;
-}
 
 // Whole-file flow shared by the standalone tool and the max2gltf writer (PMB_SWT_NO_MAIN +
 // nel_swt blob): returns 1 with the serialized CSkeletonWeight bytes, 3 when nothing is
@@ -121,9 +104,7 @@ int pmbExportSwtForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 		if (node->objectCategory(category) && category >= 0x10 && category <= 0x50)
 			firstOfCategory = categoriesSeen.insert(category).second;
 		const bool frozen = node->isFrozen();
-		std::string flag;
-		if (!getNodeScriptAppDataString(node, NEL3D_APPDATA_EXPORT_SWT, flag)) continue;
-		if (atoi(flag.c_str()) == 0) continue; // BST_UNCHECKED
+		if (!NODEPROPS::nodePropBool(node, NLSCENEPROPS::ExportSwt)) continue; // BST_UNCHECKED
 		if (frozen) continue; // `max select all` passes over frozen nodes
 		if (node->isHidden())
 		{
@@ -132,10 +113,7 @@ int pmbExportSwtForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 			          << "' is hidden and is taken as the first node of its category, which the export script unhides "
 			             "(the order of the scene stands for the order of the category)\n";
 		}
-		std::string weightStr;
-		float weight = 0.f;
-		if (getNodeScriptAppDataString(node, NEL3D_APPDATA_EXPORT_SWT_WEIGHT, weightStr))
-			weight = (float)atof(weightStr.c_str());
+		const float weight = NODEPROPS::nodePropFloat(node, NLSCENEPROPS::ExportSwtWeight);
 		std::string name = ucstring(node->userName()).toUtf8();
 		NL3D::CSkeletonWeight::CNode entry;
 		entry.Name = name + "." + NL3D::ITransformable::getRotQuatValueName();

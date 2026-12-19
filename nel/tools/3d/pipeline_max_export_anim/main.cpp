@@ -85,6 +85,8 @@
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/max_load.h"
 #include "../pipeline_max_export_common/max_scene.h"
+#include "../pipeline_max_export_common/node_props.h"
+#include "../pipeline_max_export_common/appdata_util.h"
 #include "../pipeline_max_export_common/tool_args.h"
 #include "../pipeline_max_export_common/tool_contracts.h"
 #include "../pipeline_max_export_common/track_build.h"
@@ -113,27 +115,6 @@ static const NLMISC::CClassId CLASSID_BIPED_VHT_CTRL(0x00009156, 0x00000000);
 // Controllers that split a value into one float controller per component
 static const NLMISC::CClassId CLASSID_EULER_XYZ(0x00002012, 0x00000000);
 static const NLMISC::CClassId CLASSID_POSITION_XYZ(0x118f7e02, 0xffee238a);
-
-// Read a string-valued NeL AppData script entry off a node (SubId match, same convention as
-// pipeline_max_export_skel). Returns empty string when absent.
-static std::string getNodeScriptAppDataString(INode *node, uint32 subId)
-{
-	CNodeImpl *n = dynamic_cast<CNodeImpl *>(node);
-	if (!n) return std::string();
-	PIPELINE::MAX::BUILTIN::STORAGE::CAppData *ad = n->appData();
-	if (!ad) return std::string();
-	for (PIPELINE::MAX::BUILTIN::STORAGE::CAppData::TMap::const_iterator it = ad->entries().begin(); it != ad->entries().end(); ++it)
-	{
-		if (it->first.SubId != subId) continue;
-		PIPELINE::MAX::BUILTIN::STORAGE::CAppDataEntry *entry = it->second;
-		CStorageRaw *raw = entry->value<CStorageRaw>();
-		if (!raw) return std::string();
-		std::string s(raw->Value.begin(), raw->Value.end());
-		while (!s.empty() && (s[s.size() - 1] == '\0' || s[s.size() - 1] == '\n' || s[s.size() - 1] == '\r')) s.resize(s.size() - 1);
-		return s;
-	}
-	return std::string();
-}
 
 // ---------------------------------------------------------------------------------------------
 // Note tracks (Max stores them in the 0x2140 chunk on the Animatable: 0x0130 note-track count,
@@ -595,7 +576,7 @@ static void addNodeTracks(CTrackSink &animation, INode &node, const std::string 
 	TRACKBUILD::addNodeTracks(node, parentName, sink);
 
 	// SkeletonSpawnScript contribution (reference: checked on every node addNodeTracks visits)
-	if (ssBuilder && getNodeScriptAppDataString(&node, NEL3D_APPDATA_EXPORT_SSS_TRACK) == "1")
+	if (ssBuilder && NODEPROPS::nodePropBool(&node, NLSCENEPROPS::ExportSssTrack))
 		addSSSTrack(*ssBuilder, node);
 
 	// Object FOV, material and light tracks are not exported: no corpus signal (no fov/
@@ -1008,7 +989,7 @@ static void addBipedNodeTracks(CTrackSink &animation, INode &node, const std::st
 		}
 		// SkeletonSpawnScript contribution (the reference checks it in addNodeTracks, which
 		// runs for biped nodes too)
-		if (getNodeScriptAppDataString(&node, NEL3D_APPDATA_EXPORT_SSS_TRACK) == "1")
+		if (NODEPROPS::nodePropBool(&node, NLSCENEPROPS::ExportSssTrack))
 			addSSSTrack(ssBuilder, node);
 		std::vector<INode *> kids = orderedChildrenOf(&node, ssc);
 		for (std::vector<INode *>::iterator ci = kids.begin(); ci != kids.end(); ++ci)
@@ -1066,7 +1047,7 @@ static void addAnimation(CTrackSink &animation, INode &node, const std::string &
 	}
 
 	// NoteTrack export (a string track used to create events)
-	if (getNodeScriptAppDataString(&node, NEL3D_APPDATA_EXPORT_NOTE_TRACK) == "1")
+	if (NODEPROPS::nodePropBool(&node, NLSCENEPROPS::ExportNoteTrack))
 		addNoteTrack(animation, node);
 
 	// Compile the SkeletonSpawnScript builder
@@ -1339,7 +1320,7 @@ static int buildSceneAnimation(const std::string &maxPath, CSceneClassContainer 
 	{
 		CNodeImpl *n = dynamic_cast<CNodeImpl *>(it->second);
 		if (!n) continue;
-		if (getNodeScriptAppDataString(n, NEL3D_APPDATA_EXPORT_NODE_ANIMATION) == "1")
+		if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::ExportNodeAnimation))
 			if (selected.insert(n).second) selection.push_back(n);
 	}
 	if (selection.empty())
@@ -1349,10 +1330,9 @@ static int buildSceneAnimation(const std::string &maxPath, CSceneClassContainer 
 	{
 		INode *node = *si;
 		std::string nodeName;
-		std::string prefixe = getNodeScriptAppDataString(node, NEL3D_APPDATA_EXPORT_ANIMATION_PREFIXE_NAME);
-		if (!prefixe.empty() && atoi(prefixe.c_str()) != 0)
+		if (NODEPROPS::nodePropBool(node, NLSCENEPROPS::AnimationPrefixName))
 		{
-			nodeName = getNodeScriptAppDataString(node, NEL3D_APPDATA_INSTANCE_NAME);
+			nodeName = NODEPROPS::nodePropString(node, NLSCENEPROPS::InstanceName);
 			if (nodeName.empty())
 				nodeName = ucstring(node->userName()).toUtf8();
 			nodeName += ".";
@@ -1363,7 +1343,7 @@ static int buildSceneAnimation(const std::string &maxPath, CSceneClassContainer 
 			fprintf(stderr, "PMB_ANIM_DUMP_SELECTION: node '%s' parent '%s' root=%d prefixe='%s'\n",
 			        ucstring(node->userName()).toUtf8().c_str(),
 			        node->parent() ? ucstring(node->parent()->userName()).toUtf8().c_str() : "(null)",
-			        (int)root, prefixe.c_str());
+			        (int)root, APPDATA::getScriptAppDataStr(node, NEL3D_APPDATA_EXPORT_ANIMATION_PREFIXE_NAME, "").c_str());
 		if (bareNodesOut && nodeName.empty())
 			bareNodesOut->push_back(ucstring(node->userName()).toUtf8());
 		// a value of the node (or of a node it takes with it) that the file does not give at the time it is read at: the node

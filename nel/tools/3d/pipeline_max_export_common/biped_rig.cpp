@@ -28,6 +28,7 @@
 
 #include "biped_rig.h"
 #include "biped_frames.h"
+#include "node_props.h"
 
 #include <nel/misc/common.h>
 
@@ -99,36 +100,6 @@ bool isBipedBoneNode(INode *node)
 	return dynamic_cast<CBipedDriven *>(node->getReference(0)) != nullptr;
 }
 
-// NeL export properties live as AppData entries on the node (see pipeline_max_design.md §8);
-// values are stored as strings written by the MaxScript utility panel.
-#define NEL3D_APPDATA_BONE_LOD_DISTANCE 1423062615
-
-// Read a float-valued NeL AppData script entry off a node. Matches by SubId only (the ClassId/
-// SuperClassId key is always the MaxScript utility's), parses like the reference toFloatMax
-// (first ',' becomes '.', dot-decimal parse). Returns def when absent or unparsable.
-float getNodeScriptAppDataFloat(INode *node, uint32 subId, float def)
-{
-	CNodeImpl *n = dynamic_cast<CNodeImpl *>(node);
-	if (!n) return def;
-	PIPELINE::MAX::BUILTIN::STORAGE::CAppData *ad = n->appData();
-	if (!ad) return def;
-	for (PIPELINE::MAX::BUILTIN::STORAGE::CAppData::TMap::const_iterator it = ad->entries().begin(); it != ad->entries().end(); ++it)
-	{
-		if (it->first.SubId != subId) continue;
-		PIPELINE::MAX::BUILTIN::STORAGE::CAppDataEntry *entry = it->second;
-		CStorageRaw *raw = entry->value<CStorageRaw>();
-		if (!raw) return def;
-		std::string s(raw->Value.begin(), raw->Value.end());
-		while (!s.empty() && (s[s.size() - 1] == '\0' || s[s.size() - 1] == '\n' || s[s.size() - 1] == '\r')) s.resize(s.size() - 1);
-		std::string::size_type comma = s.find(',');
-		if (comma != std::string::npos) s[comma] = '.';
-		char *end = nullptr;
-		double v = strtod(s.c_str(), &end);
-		if (end == s.c_str()) return def;
-		return (float)v;
-	}
-	return def;
-}
 
 // Read 0x096c off the node itself and return the CVector part (Max biped bone dimensions).
 // Returns (0,0,0) if the chunk isn't present. Typed CNodeImpl overlay (formerly a
@@ -1637,7 +1608,7 @@ void walkNode(INode *node, sint32 fatherId, const NLMISC::CMatrix &parentWorld,
 	b.UnheritScale = false;
 	// Bone LOD disable distance: NeL AppData on the node (skeleton LODs are built from these
 	// in writeSkel, same algorithm as CSkeletonShape::build).
-	b.LodDisableDistance = getNodeScriptAppDataFloat(node, NEL3D_APPDATA_BONE_LOD_DISTANCE, 0.0f);
+	b.LodDisableDistance = NODEPROPS::nodePropFloat(node, NLSCENEPROPS::BoneLodDistance);
 
 	NLMISC::CVector realPos, realScale;
 	MAXMATH::ScaleValueM realStretch = plainStretch(NLMISC::CVector(1, 1, 1));
@@ -1894,7 +1865,7 @@ void walkNodeD(INode *node, sint32 fatherId, const Mat4D &parentWorld,
 	// any of INHERIT_SCL_X|Y|Z set, or when the parent is a biped node. For the non-biped
 	// files we handle, the default holds — no controller-flag reader implemented yet.
 	b.UnheritScale = false;
-	b.LodDisableDistance = getNodeScriptAppDataFloat(node, NEL3D_APPDATA_BONE_LOD_DISTANCE, 0.0f);
+	b.LodDisableDistance = NODEPROPS::nodePropFloat(node, NLSCENEPROPS::BoneLodDistance);
 
 	NLMISC::CVector realPos, realScale;
 	MAXMATH::ScaleValueM realStretch = plainStretch(NLMISC::CVector(1, 1, 1));
@@ -1999,7 +1970,7 @@ static void walkNodeMaxRec(INode *node, sint32 fatherId, MAXSCENE::SNodeTMCache 
 	b.Name = name;
 	b.FatherId = fatherId;
 	b.UnheritScale = false; // non-biped standard PRS bones inherit their father's scale
-	b.LodDisableDistance = getNodeScriptAppDataFloat(node, NEL3D_APPDATA_BONE_LOD_DISTANCE, 0.0f);
+	b.LodDisableDistance = NODEPROPS::nodePropFloat(node, NLSCENEPROPS::BoneLodDistance);
 
 	// Direct PRS-controller values + NeL CMatrix world (the shipped walkNode arithmetic).
 	NLMISC::CVector realPos;
