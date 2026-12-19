@@ -84,8 +84,6 @@ using namespace PIPELINE::MAX::BUILTIN;
 
 namespace ZPCTX {
 
-// GeomObject superclass (the plugin's isMesh gate started from geometry objects)
-static const TSClassId ZP_SCLASS_GEOMOBJECT = 0x10;
 
 static bool isDebugMarker(const std::string &name)
 {
@@ -622,7 +620,8 @@ void buildContextMeshes(PMAXLOAD::SLoadedMax &lm, const std::string &file, std::
 		}
 		// The plugin's viewport rule: zones stay in the landscape; every other buildable mesh
 		// displays. GeomObject superclass gates out lights/cameras/helpers/splines silently.
-		if (obj->classDesc()->superClassId() != ZP_SCLASS_GEOMOBJECT) continue;
+		// (the plugin's isMesh gate started from geometry objects)
+		if (obj->classDesc()->superClassId() != PMAX_EXPORT_IDS::SCLASS_GEOMOBJECT) continue;
 		if (dynamic_cast<NELPATCH::CRklPatchObject *>(obj)) continue;
 
 		// Property-respecting display filters: the flags that mark meta-geometry never meant

@@ -162,6 +162,13 @@
 
 namespace PMAX_EXPORT_IDS {
 
+// The superclass ids of the objects the exports tell apart
+const uint32 SCLASS_GEOMOBJECT = 0x00000010;
+const uint32 SCLASS_CAMERA = 0x00000020;
+const uint32 SCLASS_LIGHT = 0x00000030;
+const uint32 SCLASS_SHAPE = 0x00000040;
+const uint32 SCLASS_HELPER = 0x00000050;
+
 const NLMISC::CClassId CLASSID_PACS_BOX(0x7f374277, 0x5d3971df);
 const NLMISC::CClassId CLASSID_PACS_CYL(0x62a56810, 0x4b3d601c);
 

@@ -55,7 +55,7 @@ namespace MAXSCENE {
 static const NLMISC::CClassId CLASSID_RKL_PATCH_OBJECT(0x368c679f, 0x711c22ee);
 static const NLMISC::CClassId CLASSID_TARGET_OBJECT(0x00001020, 0x00000000);
 static const uint32 CLASSID_PARTA_DUMMY = 0x876234;
-static const TSClassId SCLASS_GEOMOBJECT = 0x00000010;
+using PMAX_EXPORT_IDS::SCLASS_GEOMOBJECT;
 
 bool isZone(INode &node)
 {

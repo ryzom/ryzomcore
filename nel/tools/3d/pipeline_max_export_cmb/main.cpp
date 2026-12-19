@@ -120,10 +120,7 @@ using namespace PIPELINE::MAX::BUILTIN;
 
 namespace {
 
-// NeL export AppData sub-ids (plugin_max/nel_mesh_lib/export_appdata.h).
-const uint32 NEL3D_APPDATA_COLLISION = 1423062613;
-const uint32 NEL3D_APPDATA_COLLISION_EXTERIOR = 1423062614;
-const uint32 NEL3D_APPDATA_IGNAME = 1423062564;
+// (the NeL export AppData sub-ids are those of export_ids.h)
 
 // XRef resolution (shared with pipeline_max_export_ig). Derived-object wrappers are the typed
 // CDerivedObject/CWSMDerivedObject — the object walk unwraps modifier stacks through them.
@@ -201,7 +198,7 @@ bool isGeometryNode(CSceneClass *rawObj)
 	// an XRef object whose source is not found
 	if (obj && isXRefObject(obj))
 		return true;
-	return !mods.empty() || (obj && obj->classDesc()->superClassId() == 0x00000010); // GEOMOBJECT_CLASS_ID
+	return !mods.empty() || (obj && obj->classDesc()->superClassId() == PMAX_EXPORT_IDS::SCLASS_GEOMOBJECT);
 }
 
 // A world-space mesh extracted from one node, ready to be merged into a CCollisionMeshBuild.

@@ -47,6 +47,7 @@
 #include "../pipeline_max/builtin/i_node.h"
 #include "../pipeline_max/builtin/node_impl.h"
 #include "../pipeline_max/builtin/reference_maker.h"
+#include "export_ids.h"
 #include "max_scene.h"
 
 using namespace PIPELINE::MAX::BUILTIN;
@@ -494,7 +495,7 @@ void addNodeTracks(INode &node, const std::string &parentName, ITrackWalkSink &s
 		// Camera roll + target position (reference: only when isCamera(node): the object of the node, its reference 1,
 		// has the camera superclass)
 		CSceneClass *object = dynamic_cast<CSceneClass *>(node.getReference(1));
-		if (lookAt && object && object->classDesc()->superClassId() == 0x00000020)
+		if (lookAt && object && object->classDesc()->superClassId() == PMAX_EXPORT_IDS::SCLASS_CAMERA)
 		{
 			track = buildATrack(lookAt->rollController(), typeFloat);
 			sink.asked(lookAt->rollController(), track, owner, typeFloat);

@@ -47,6 +47,7 @@
 #include "../pipeline_max_export_common/max_math.h"
 #include "../pipeline_max_export_common/max_scene.h"
 #include "../pipeline_max_export_common/appdata_util.h"
+#include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/max_load.h"
 
 namespace PIPELINE {
@@ -89,12 +90,12 @@ extern const NLMISC::CClassId CLASSID_NEL_BMTEX;
 extern const NLMISC::CClassId CLASSID_PHYSIQUE;
 extern const NLMISC::CClassId CLASSID_SKIN;
 
-// Superclass ids
-const TSClassId SCLASS_GEOMOBJECT = 0x00000010;
-const TSClassId SCLASS_SHAPE = 0x00000040;
-const TSClassId SCLASS_LIGHT = 0x00000030;
-const TSClassId SCLASS_CAMERA = 0x00000020;
-const TSClassId SCLASS_HELPER = 0x00000050;
+// Superclass ids (those of the objects, PMAX_EXPORT_IDS)
+const TSClassId SCLASS_GEOMOBJECT = PMAX_EXPORT_IDS::SCLASS_GEOMOBJECT;
+const TSClassId SCLASS_SHAPE = PMAX_EXPORT_IDS::SCLASS_SHAPE;
+const TSClassId SCLASS_LIGHT = PMAX_EXPORT_IDS::SCLASS_LIGHT;
+const TSClassId SCLASS_CAMERA = PMAX_EXPORT_IDS::SCLASS_CAMERA;
+const TSClassId SCLASS_HELPER = PMAX_EXPORT_IDS::SCLASS_HELPER;
 const TSClassId SCLASS_OSMODIFIER = 0x00000810;
 const TSClassId SCLASS_WSMODIFIER = 0x00000820;
 const TSClassId SCLASS_PBLOCK = 0x00000008;

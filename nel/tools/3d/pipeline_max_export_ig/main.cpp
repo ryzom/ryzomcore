@@ -132,11 +132,11 @@ using MAXSCENE::isZone;
 using XREFRESOLVE::baseObjectOf;
 
 // Superclass ids
-static const TSClassId SCLASS_GEOMOBJECT = 0x00000010;
-static const TSClassId SCLASS_SHAPE = 0x00000040;
-static const TSClassId SCLASS_LIGHT = 0x00000030;
-static const TSClassId SCLASS_CAMERA = 0x00000020;
-static const TSClassId SCLASS_HELPER = 0x00000050;
+using PMAX_EXPORT_IDS::SCLASS_GEOMOBJECT;
+using PMAX_EXPORT_IDS::SCLASS_SHAPE;
+using PMAX_EXPORT_IDS::SCLASS_LIGHT;
+using PMAX_EXPORT_IDS::SCLASS_CAMERA;
+using PMAX_EXPORT_IDS::SCLASS_HELPER;
 
 static bool g_verbose = false;
 // Database root for XRef resolution (the ryzomcore_graphics checkout) lives in DBPATH now

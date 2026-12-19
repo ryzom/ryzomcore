@@ -28,6 +28,7 @@
 #include "xref_resolve.h"
 
 #include "db_path.h"
+#include "export_ids.h"
 #include "max_load.h"
 
 #include "../pipeline_max/storage_object.h"
@@ -268,10 +269,6 @@ CSceneClass *baseObjectOf(INode &node)
 	return baseObjectOfObj(dynamic_cast<CSceneClass *>(node.getReference(1)));
 }
 
-// the superclasses of the bases the walk to the geometry goes into
-static const TSClassId SCLASS_GEOMETRY = 0x00000010;
-static const TSClassId SCLASS_SHAPE_OBJECT = 0x00000040;
-
 CSceneClass *geometryObjectOfObj(CSceneClass *obj, INode *owner, std::vector<CSceneClass *> *mods,
     std::vector<CStorageContainer *> *modApps, std::vector<INode *> *modNodes)
 {
@@ -308,7 +305,7 @@ CSceneClass *geometryObjectOfObj(CSceneClass *obj, INode *owner, std::vector<CSc
 		CSceneClass *base = d->baseObject();
 		if (!base) break;
 		TSClassId scid = base->classDesc()->superClassId();
-		if (scid != SCLASS_GEOMETRY && scid != SCLASS_SHAPE_OBJECT
+		if (scid != PMAX_EXPORT_IDS::SCLASS_GEOMOBJECT && scid != PMAX_EXPORT_IDS::SCLASS_SHAPE
 		    && !dynamic_cast<CDerivedObject *>(base)
 		    && !isXRefObject(base))
 			break;
