@@ -429,19 +429,10 @@ void writeNeighborHintsIfBoardSession()
 	}
 }
 
-/**
- * Unsnapped AABB min of patch geometry after object TM. Placement still floors via
- * zoneNodeAuthoredFootprintOrigin / computeFootprintRect; hint offsets quantize raw deltas.
- */
-bool zoneNodeAuthoredFootprintRawMin(CNodeImpl *node, SNodeTMCache &tmCache,
-                                            float &minX, float &minY)
+/** Unsnapped AABB min of evaluated patch geometry after the object TM; false when it builds no patch. */
+static bool footprintRawMinOf(const SEvalPatch &ep, const Matrix3M &objectTM, float &minX, float &minY)
 {
-	minX = minY = 0.f;
-	if (!node) return false;
-	SEvalPatch ep;
 	std::string err;
-	if (!evalNodePatch(node, ep, err)) return false;
-	Matrix3M objectTM = getObjectTM(node, tmCache);
 	std::vector<NL3D::CPatchInfo> patches;
 	if (!buildPatchInfo(ep, objectTM, 0, patches, err) || patches.empty()) return false;
 	NLMISC::CAABBox bbox;
@@ -465,6 +456,40 @@ bool zoneNodeAuthoredFootprintRawMin(CNodeImpl *node, SNodeTMCache &tmCache,
 }
 
 /**
+ * Unsnapped AABB min of patch geometry after object TM. Placement still floors via
+ * zoneNodeAuthoredFootprintOrigin / computeFootprintRect; hint offsets quantize raw deltas.
+ * The object TM is read after the patch evaluates (a node whose patch does not evaluate reads none).
+ */
+bool zoneNodeAuthoredFootprintRawMin(CNodeImpl *node, SNodeTMCache &tmCache,
+                                            float &minX, float &minY)
+{
+	minX = minY = 0.f;
+	if (!node) return false;
+	SEvalPatch ep;
+	std::string err;
+	if (!evalNodePatch(node, ep, err)) return false;
+	return footprintRawMinOf(ep, getObjectTM(node, tmCache), minX, minY);
+}
+
+/** The same, with the object TM given: the one a zone was built with (SPaintZone::ObjectTM), which reads nothing again. */
+bool zoneNodeAuthoredFootprintRawMin(CNodeImpl *node, const Matrix3M &objectTM, float &minX, float &minY)
+{
+	minX = minY = 0.f;
+	if (!node) return false;
+	SEvalPatch ep;
+	std::string err;
+	if (!evalNodePatch(node, ep, err)) return false;
+	return footprintRawMinOf(ep, objectTM, minX, minY);
+}
+
+static void snapFootprintOrigin(float cellSize, float minX, float minY, float &originX, float &originY)
+{
+	if (cellSize <= 0.f) cellSize = 160.f;
+	originX = (float)(std::floor((double)minX / (double)cellSize) * (double)cellSize);
+	originY = (float)(std::floor((double)minY / (double)cellSize) * (double)cellSize);
+}
+
+/**
  * Authored footprint origin (snapped AABB min of patch geometry after object TM) for one
  * zone node. Same reference computeFootprintRect uses for placement. False if eval fails.
  */
@@ -472,11 +497,19 @@ bool zoneNodeAuthoredFootprintOrigin(CNodeImpl *node, SNodeTMCache &tmCache,
                                             float cellSize, float &originX, float &originY)
 {
 	originX = originY = 0.f;
-	if (cellSize <= 0.f) cellSize = 160.f;
 	float minX = 0.f, minY = 0.f;
 	if (!zoneNodeAuthoredFootprintRawMin(node, tmCache, minX, minY)) return false;
-	originX = (float)(std::floor((double)minX / (double)cellSize) * (double)cellSize);
-	originY = (float)(std::floor((double)minY / (double)cellSize) * (double)cellSize);
+	snapFootprintOrigin(cellSize, minX, minY, originX, originY);
+	return true;
+}
+
+/** The same, with the object TM given (SPaintZone::ObjectTM of the zone of the node). */
+bool zoneNodeAuthoredFootprintOrigin(CNodeImpl *node, const Matrix3M &objectTM, float cellSize, float &originX, float &originY)
+{
+	originX = originY = 0.f;
+	float minX = 0.f, minY = 0.f;
+	if (!zoneNodeAuthoredFootprintRawMin(node, objectTM, minX, minY)) return false;
+	snapFootprintOrigin(cellSize, minX, minY, originX, originY);
 	return true;
 }
 
@@ -1080,8 +1113,8 @@ bool deriveZoneFootprintMask(const SPaintZone &pz, float cellSize, float snap,
 	const bool symmetry =
 		APPDATA::getScriptAppDataInt(pz.Node, NEL3D_APPDATA_ZONE_SYMMETRY, 0) != 0;
 
-	SNodeTMCache tmCache;
-	Matrix3M objectTM = getObjectTM(pz.Node, tmCache);
+	// The object TM the zone was built with: the node's, read when its file was opened
+	const Matrix3M &objectTM = pz.ObjectTM;
 
 	uint w = 0, h = 0;
 	if (!useBB)

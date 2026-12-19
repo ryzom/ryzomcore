@@ -376,14 +376,11 @@ static uint zpRunTopoOpImpl(const char *opName, const std::string &recordLine, T
 		SEditableFileInfo *efi = zpZoneEditableFile(zoneId);
 		if (!efi)
 			efi = zpObjectEditableFile(ot->first, fileZone); // addressed through an instance
+		// (both origins take the object TM the zone was built with: the op reads no value of the file)
 		float oxPre = 0.f, oyPre = 0.f;
 		bool haveOrigin = false;
 		if (efi && g_SessionCellSize > 0.f)
-		{
-			SNodeTMCache tmCache;
-			haveOrigin = zoneNodeAuthoredFootprintOrigin(pz->Node, tmCache, g_SessionCellSize,
-			                                             oxPre, oyPre);
-		}
+			haveOrigin = zoneNodeAuthoredFootprintOrigin(pz->Node, pz->ObjectTM, g_SessionCellSize, oxPre, oyPre);
 		if (getenv("ZP_TOPO_DEBUG_GRID"))
 		{
 			const uint dp = *ot->second.begin();
@@ -440,10 +437,8 @@ static uint zpRunTopoOpImpl(const char *opName, const std::string &recordLine, T
 			snap->MapperNew = target.MapperRaw->Value;
 		if (haveOrigin)
 		{
-			SNodeTMCache tmCache;
 			float oxPost = 0.f, oyPost = 0.f;
-			if (zoneNodeAuthoredFootprintOrigin(pz->Node, tmCache, g_SessionCellSize,
-			                                    oxPost, oyPost))
+			if (zoneNodeAuthoredFootprintOrigin(pz->Node, pz->ObjectTM, g_SessionCellSize, oxPost, oyPost))
 			{
 				const int cdx = (int)floor((oxPost - oxPre) / g_SessionCellSize + 0.5);
 				const int cdy = (int)floor((oyPost - oyPre) / g_SessionCellSize + 0.5);
@@ -1613,11 +1608,7 @@ uint zpDetachToFile(const std::string &nameIn, bool copy)
 	float oxPre = 0.f, oyPre = 0.f;
 	bool haveOrigin = false;
 	if (efi && g_SessionCellSize > 0.f)
-	{
-		SNodeTMCache tmCache;
-		haveOrigin = zoneNodeAuthoredFootprintOrigin(pz->Node, tmCache, g_SessionCellSize,
-		                                             oxPre, oyPre);
-	}
+		haveOrigin = zoneNodeAuthoredFootprintOrigin(pz->Node, pz->ObjectTM, g_SessionCellSize, oxPre, oyPre);
 	ZPPAINT::STopoSnapshot *snap = new ZPPAINT::STopoSnapshot();
 	snap->Zone = zoneId;
 	snap->PmOld = pmPre;
@@ -1646,10 +1637,8 @@ uint zpDetachToFile(const std::string &nameIn, bool copy)
 	}
 	if (haveOrigin)
 	{
-		SNodeTMCache tmCache;
 		float oxPost = 0.f, oyPost = 0.f;
-		if (zoneNodeAuthoredFootprintOrigin(pz->Node, tmCache, g_SessionCellSize,
-		                                    oxPost, oyPost))
+		if (zoneNodeAuthoredFootprintOrigin(pz->Node, pz->ObjectTM, g_SessionCellSize, oxPost, oyPost))
 		{
 			const int cdx = (int)floor((oxPost - oxPre) / g_SessionCellSize + 0.5);
 			const int cdy = (int)floor((oyPost - oyPre) / g_SessionCellSize + 0.5);
@@ -1926,11 +1915,7 @@ uint zpAttachZone(uint targetZone, uint srcZone, std::string &msg)
 	bool haveOrigin = false;
 	SEditableFileInfo *tgtFile = zpZoneEditableFile(targetZone);
 	if (tgtFile)
-	{
-		SNodeTMCache tmCache;
-		haveOrigin = zoneNodeAuthoredFootprintOrigin(pzT->Node, tmCache, g_SessionCellSize,
-		                                             oxPre, oyPre);
-	}
+		haveOrigin = zoneNodeAuthoredFootprintOrigin(pzT->Node, pzT->ObjectTM, g_SessionCellSize, oxPre, oyPre);
 	ZPPAINT::STopoSnapshot *snap = new ZPPAINT::STopoSnapshot();
 	snap->Zone = targetZone;
 	snap->PmOld = pm;
@@ -1955,10 +1940,7 @@ uint zpAttachZone(uint targetZone, uint srcZone, std::string &msg)
 	if (haveOrigin)
 	{
 		float oxPost = 0.f, oyPost = 0.f;
-		SNodeTMCache tmCache;
-		if (zoneNodeAuthoredFootprintOrigin(pzT->Node, tmCache, g_SessionCellSize,
-		                                    oxPost, oyPost)
-		    && g_SessionCellSize > 0.f)
+		if (zoneNodeAuthoredFootprintOrigin(pzT->Node, pzT->ObjectTM, g_SessionCellSize, oxPost, oyPost) && g_SessionCellSize > 0.f)
 		{
 			snap->CellDX = (int)floor((oxPost - oxPre) / g_SessionCellSize + 0.5);
 			snap->CellDY = (int)floor((oyPost - oyPre) / g_SessionCellSize + 0.5);
@@ -2180,15 +2162,10 @@ uint zpMovePatchSelectionToZone(uint dstZone, std::string &msg)
 	bool srcHaveOrigin = false, dstHaveOrigin = false;
 	SEditableFileInfo *srcFile = zpZoneEditableFile(srcZone);
 	SEditableFileInfo *dstFile = zpZoneEditableFile(dstZone);
-	{
-		SNodeTMCache tmCache;
-		if (srcFile)
-			srcHaveOrigin = zoneNodeAuthoredFootprintOrigin(pzS->Node, tmCache,
-			                                                g_SessionCellSize, srcOx, srcOy);
-		if (dstFile)
-			dstHaveOrigin = zoneNodeAuthoredFootprintOrigin(pzT->Node, tmCache,
-			                                                g_SessionCellSize, dstOx, dstOy);
-	}
+	if (srcFile)
+		srcHaveOrigin = zoneNodeAuthoredFootprintOrigin(pzS->Node, pzS->ObjectTM, g_SessionCellSize, srcOx, srcOy);
+	if (dstFile)
+		dstHaveOrigin = zoneNodeAuthoredFootprintOrigin(pzT->Node, pzT->ObjectTM, g_SessionCellSize, dstOx, dstOy);
 
 	if (!encodeTopoTarget(srcStream, srcPost, srcRpPost, srcMapperPost, srcHaveMapper, err))
 	{
@@ -2219,10 +2196,9 @@ uint zpMovePatchSelectionToZone(uint dstZone, std::string &msg)
 	if (snapDst->HaveMapper)
 		snapDst->MapperNew = dstStream.MapperRaw->Value;
 	{
-		SNodeTMCache tmCache;
 		float ox2 = 0.f, oy2 = 0.f;
 		if (srcHaveOrigin && g_SessionCellSize > 0.f
-		    && zoneNodeAuthoredFootprintOrigin(pzS->Node, tmCache, g_SessionCellSize, ox2, oy2))
+		    && zoneNodeAuthoredFootprintOrigin(pzS->Node, pzS->ObjectTM, g_SessionCellSize, ox2, oy2))
 		{
 			snapSrc->CellDX = (int)floor((ox2 - srcOx) / g_SessionCellSize + 0.5);
 			snapSrc->CellDY = (int)floor((oy2 - srcOy) / g_SessionCellSize + 0.5);
@@ -2230,7 +2206,7 @@ uint zpMovePatchSelectionToZone(uint dstZone, std::string &msg)
 			srcFile->CellY += snapSrc->CellDY;
 		}
 		if (dstHaveOrigin && g_SessionCellSize > 0.f
-		    && zoneNodeAuthoredFootprintOrigin(pzT->Node, tmCache, g_SessionCellSize, ox2, oy2))
+		    && zoneNodeAuthoredFootprintOrigin(pzT->Node, pzT->ObjectTM, g_SessionCellSize, ox2, oy2))
 		{
 			snapDst->CellDX = (int)floor((ox2 - dstOx) / g_SessionCellSize + 0.5);
 			snapDst->CellDY = (int)floor((oy2 - dstOy) / g_SessionCellSize + 0.5);

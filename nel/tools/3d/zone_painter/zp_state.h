@@ -1043,9 +1043,12 @@ void collectHintsFromLoadedContext(std::vector<SNeighborHint> &out);
 void writeNeighborHintsIfBoardSession();
 bool zoneNodeAuthoredFootprintRawMin(PIPELINE::MAX::BUILTIN::CNodeImpl *node,
                                      SNodeTMCache &tmCache, float &minX, float &minY);
+bool zoneNodeAuthoredFootprintRawMin(PIPELINE::MAX::BUILTIN::CNodeImpl *node, const MAXMATH::Matrix3M &objectTM, float &minX, float &minY);
 bool zoneNodeAuthoredFootprintOrigin(PIPELINE::MAX::BUILTIN::CNodeImpl *node,
                                      SNodeTMCache &tmCache, float cellSize,
                                      float &originX, float &originY);
+bool zoneNodeAuthoredFootprintOrigin(PIPELINE::MAX::BUILTIN::CNodeImpl *node, const MAXMATH::Matrix3M &objectTM, float cellSize, float &originX,
+    float &originY);
 bool extractEmbeddedNeighborHints(PIPELINE::MAX::CScene &scene, const std::string &fileBasename,
                                   float cellSize, std::vector<SNeighborHint> &out);
 bool resolveHintToZone(const ZPWS::SWorldEntry &world, const std::string &hintBase,
