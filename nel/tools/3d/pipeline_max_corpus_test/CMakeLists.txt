@@ -384,8 +384,9 @@ IF (Python3_Interpreter_FOUND)
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_veget_corpus PROPERTIES SKIP_RETURN_CODE 77)
 
-	# veget_parse_test.py: the parsed comparison of .veget files, on files the test builds (needs neither
-	# binaries nor an asset checkout).
+	# veget_parse_test.py: the parsed comparison of .veget files, on files the test builds, and the folder the export of
+	# each file of veget_corpus.py writes into, one of its own for two files of one name (needs neither binaries nor an
+	# asset checkout).
 	ADD_TEST(NAME pipeline_max_veget_parse
 		COMMAND ${Python3_EXECUTABLE} veget_parse_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})

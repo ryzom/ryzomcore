@@ -25,7 +25,7 @@ byte-identity present on the primes_racines sample, float-noise diffs on jungle.
 buckets are the interesting output.
 """
 
-import argparse, os, re, subprocess, sys, collections, tempfile
+import argparse, os, re, shutil, subprocess, sys, collections, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
@@ -59,6 +59,12 @@ def enumerate_corpus(graphics_dir):
             if fn.lower().endswith(".max"):
                 files.append((eco, os.path.join(d, fn)))
     return files
+
+
+def export_folder(out, eco, index):
+    """The folder the T3 export of the file of the given index of the corpus writes into: one of the file's own under the
+    folder of its ecosystem, so that what it holds is what that file wrote, whatever runs beside it."""
+    return os.path.join(out, eco, "f%d" % index)
 
 
 def main():
@@ -121,8 +127,8 @@ def main():
 
     os.makedirs(args.out, exist_ok=True)
 
-    def run_file(item):
-        eco, path = item
+    def run_file(indexed):
+        index, (eco, path) = indexed
         res = {"eco": eco, "path": path}
         if not is_ole(path):
             res["stub"] = True
@@ -139,9 +145,12 @@ def main():
             # snapshots raced under -j (another thread's outputs landed between the snapshots
             # and were attributed to several files at once — parallel sweeps reported 6x the
             # serial exported count, nondeterministically). One export call per .max means a
-            # per-file dir needs no snapshot at all.
-            outdir = os.path.join(args.out, eco, os.path.splitext(os.path.basename(path))[0])
-            os.makedirs(outdir, exist_ok=True)
+            # per-file dir needs no snapshot at all. The folder is the file's own by its index
+            # (export_folder), emptied first: it holds what this export wrote.
+            outdir = export_folder(args.out, eco, index)
+            if os.path.isdir(outdir):
+                shutil.rmtree(outdir)
+            os.makedirs(outdir)
             r = subprocess.run([export_bin, "--frame", "0", "--db", args.graphics, path, outdir],
                                capture_output=True, text=True)
             res["t3rc"] = r.returncode
@@ -156,7 +165,7 @@ def main():
 
     results = []
     with ThreadPoolExecutor(max_workers=args.jobs) as ex:
-        for res in ex.map(run_file, corpus):
+        for res in ex.map(run_file, enumerate(corpus)):
             results.append(res)
 
     identical = parsed_equal = parsed_diff = us_only = 0

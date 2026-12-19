@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests of veget_parse.py, the parsed comparison of .veget files: files are built here (the CVegetableShape serial with
 its vertex buffer, as veget_parse.py reads it) and compared as veget_corpus.py compares an export with its reference.
+Also the folder the export of each file of veget_corpus.py writes into (export_folder).
 
   veget_parse_test.py
 
@@ -16,6 +17,7 @@ import unittest
 # the folder of the script is not on the path of every Python (the embeddable builds leave it off)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import veget_corpus
 import veget_parse
 
 NAN = float("nan")
@@ -218,6 +220,14 @@ class VegetParseTest(unittest.TestCase):
                 veget_parse.parse(self.write(data[:cut]))
         with self.assertRaises(ValueError):
             veget_parse.parse(self.write(data + b"\0"))
+
+
+class ExportFolderTest(unittest.TestCase):
+    def test_two_files_of_one_name_of_an_ecosystem_write_into_two_folders(self):
+        first = veget_corpus.export_folder("out", "jungle", 3)
+        second = veget_corpus.export_folder("out", "jungle", 4)
+        self.assertNotEqual(os.path.normcase(first), os.path.normcase(second))
+        self.assertEqual(os.path.normcase(os.path.join("out", "jungle")), os.path.normcase(os.path.dirname(first)))
 
 
 if __name__ == "__main__":
