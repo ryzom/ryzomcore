@@ -100,6 +100,26 @@ static float floatSub(float a, float b)
 	return (float)((double)a - (double)b);
 }
 
+static float floatAdd(float a, float b)
+{
+	return (float)((double)a + (double)b);
+}
+
+// A vector normalized as the modelling program normalizes a face normal: multiplied with the reciprocal of its length
+// (the length from the sum of the squares in double precision, rounded to float, and its reciprocal rounded to float),
+// each product rounded to float. A vector of length zero stays as it is.
+static void normalizeAsTheProgram(float &x, float &y, float &z)
+{
+	const float len = (float)sqrt((double)x * x + (double)y * y + (double)z * z);
+	if (len > 0.f)
+	{
+		const float inv = (float)(1.0 / (double)len);
+		x = floatMul(x, inv);
+		y = floatMul(y, inv);
+		z = floatMul(z, inv);
+	}
+}
+
 static void computeFaceNormal(const SEvalMesh &mesh, uint face, float out[3], bool normalize)
 {
 	const SEvalFace &f = mesh.Faces[face];
@@ -119,16 +139,7 @@ static void computeFaceNormal(const SEvalMesh &mesh, uint face, float out[3], bo
 	float ny = floatSub(floatMul(az, bx), floatMul(ax, bz));
 	float nz = floatSub(floatMul(ax, by), floatMul(ay, bx));
 	if (normalize)
-	{
-		const float len = (float)sqrt((double)nx * nx + (double)ny * ny + (double)nz * nz);
-		if (len > 0.f)
-		{
-			const float inv = (float)(1.0 / (double)len);
-			nx = floatMul(nx, inv);
-			ny = floatMul(ny, inv);
-			nz = floatMul(nz, inv);
-		}
-	}
+		normalizeAsTheProgram(nx, ny, nz);
 	out[0] = nx;
 	out[1] = ny;
 	out[2] = nz;
@@ -137,29 +148,27 @@ static void computeFaceNormal(const SEvalMesh &mesh, uint face, float out[3], bo
 // Corner angle of face at corner c: acos of the dot of the two normalized edges leaving the
 // corner (Max's angle-weighted render normals; discriminated against the reference exports:
 // plain and area-weighted sums both fail, the angle weighting matches).
-static long double cornerAngle(const SEvalMesh &mesh, const SEvalFace &f, uint c)
+static float cornerAngle(const SEvalMesh &mesh, const SEvalFace &f, uint c)
 {
 	const Point3M &a = mesh.Verts[f.V[c]];
 	const Point3M &b = mesh.Verts[f.V[(c + 1) % 3]];
 	const Point3M &d = mesh.Verts[f.V[(c + 2) % 3]];
-	// NOT DETERMINED: the arithmetic of the angle, of the weighted sum and of its normalisation. Judged by the
-	// reference shapes through the plugin's turn of a normal (MAXSCENE::pluginTransformNormal), this angle in extended precision
-	// gives 559 of the 2,280 smoothed corners of nine shapes; the angle in single precision (the edges normalised as
-	// the face normal is, the dot product with each product and sum rounded, the arc cosine rounded to float, the
-	// weighted normal rounded) gives 1,820 of them, the grouping being right for all (the rest differ by a few units in
-	// the last place). That variant is not taken: it merges two corners of a skinned shape with levels of detail
-	// (ca_hom_armor02_hum_pantabottes) that the reference keeps apart. The values the program's script prints for
-	// render normals are not those the plugin sees, so they do not tell the variants apart.
-	long double e1x = (long double)b.x - a.x, e1y = (long double)b.y - a.y, e1z = (long double)b.z - a.z;
-	long double e2x = (long double)d.x - a.x, e2y = (long double)d.y - a.y, e2z = (long double)d.z - a.z;
-	long double l1 = sqrtl(e1x * e1x + e1y * e1y + e1z * e1z);
-	long double l2 = sqrtl(e2x * e2x + e2y * e2y + e2z * e2z);
-	if (l1 > 0.0) { e1x /= l1; e1y /= l1; e1z /= l1; }
-	if (l2 > 0.0) { e2x /= l2; e2y /= l2; e2z /= l2; }
-	long double d12 = e1x * e2x + e1y * e2y + e1z * e2z;
-	if (d12 > 1.0) d12 = 1.0;
-	if (d12 < -1.0) d12 = -1.0;
-	return acosl(d12);
+	// In the arithmetic of the modelling program: the edges in single precision, each normalized as a face normal is;
+	// their dot product with each product and each sum rounded to float, the products of y and of z added first and
+	// that of x added to their sum; the arc cosine rounded to float. A cosine one ulp off moves the angle by about
+	// 1e-6 at a corner of 4 degrees, and where the faces of a vertex nearly cancel (the tip of a spear: four faces with
+	// such corners, whose weighted sum is a 28th of its weights) that turns the normal by 2e-4. The extended precision
+	// angle, or the sums taken from x to z, give normals some ulps off the reference's at most vertices.
+	float e1x = floatSub(b.x, a.x), e1y = floatSub(b.y, a.y), e1z = floatSub(b.z, a.z);
+	float e2x = floatSub(d.x, a.x), e2y = floatSub(d.y, a.y), e2z = floatSub(d.z, a.z);
+	normalizeAsTheProgram(e1x, e1y, e1z);
+	normalizeAsTheProgram(e2x, e2y, e2z);
+	float cosine = floatAdd(floatMul(e1x, e2x), floatAdd(floatMul(e1y, e2y), floatMul(e1z, e2z)));
+	if (cosine > 1.f)
+		cosine = 1.f;
+	if (cosine < -1.f)
+		cosine = -1.f;
+	return (float)acos((double)cosine);
 }
 
 static void buildRenderNormals(const SEvalMesh &mesh, SRenderNormals &out)
@@ -180,7 +189,7 @@ static void buildRenderNormals(const SEvalMesh &mesh, SRenderNormals &out)
 		{
 			uint32 v = face.V[c];
 			if (v >= nv) continue;
-			long double w = cornerAngle(mesh, face, c);
+			const float w = cornerAngle(mesh, face, c);
 			std::vector<SRNormal> &rns = out.VertexNormals[v];
 			bool merged = false;
 			// PMB_SMOOTH_MODE experiment: 0 = first-match on shared bit, OR groups in (default);
@@ -198,9 +207,9 @@ static void buildRenderNormals(const SEvalMesh &mesh, SRenderNormals &out)
 			// delta leaves a rounding residual that normalizes into a garbage unit normal
 			// (clapclap/sagass_selle clod class — the reference lands the (1,0,0) zero-normalize
 			// fallback below).
-			float dwx = (float)((long double)fn[0] * w);
-			float dwy = (float)((long double)fn[1] * w);
-			float dwz = (float)((long double)fn[2] * w);
+			float dwx = floatMul(fn[0], w);
+			float dwy = floatMul(fn[1], w);
+			float dwz = floatMul(fn[2], w);
 			for (uint r = 0; r < rns.size(); ++r)
 			{
 				bool match = smMode == 2 ? (rns[r].SmGroup == face.SmGroup)

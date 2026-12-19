@@ -1650,6 +1650,41 @@ TEST(CUTMaxShapeBuild, TheFaceNormalIsRoundedAsTheModellingProgramRoundsIt)
 	}
 }
 
+// The angle that weighs a face in the normal of a vertex is rounded as the modelling program rounds it: at the tip of a
+// spear of the corpus, four faces with corners of about 4 degrees meet, and their normals nearly cancel (their weighted
+// sum is a 28th of its weights). An angle in more precision turns the normal there by 2e-4 from the reference export's
+TEST(CUTMaxShapeBuild, TheCornerAngleIsRoundedAsTheModellingProgramRoundsIt)
+{
+	MESHEVAL::SEvalMesh mesh;
+	mesh.Verts.push_back(MAXMATH::Point3M { 0.f, 0.f, 1.74998999f });
+	mesh.Verts.push_back(MAXMATH::Point3M { -0.0184751004f, 0.0467857122f, 1.53903997f });
+	mesh.Verts.push_back(MAXMATH::Point3M { -0.0304751005f, 0.0374414921f, 1.53225994f });
+	mesh.Verts.push_back(MAXMATH::Point3M { -0.0424751006f, 0.0467857122f, 1.53903997f });
+	mesh.Verts.push_back(MAXMATH::Point3M { -0.0304751005f, 0.0561298132f, 1.54583001f });
+	const uint32 corners[4][3] = { { 1, 4, 0 }, { 2, 1, 0 }, { 3, 2, 0 }, { 4, 3, 0 } };
+	for (uint f = 0; f < 4; ++f)
+	{
+		MESHEVAL::SEvalFace face;
+		for (uint c = 0; c < 3; ++c)
+			face.V[c] = corners[f][c];
+		face.SmGroup = 0x80000000u;
+		face.Flags = 0;
+		mesh.Faces.push_back(face);
+	}
+	std::vector<float> normals;
+	MESHBUILD::localCornerNormals(mesh, normals);
+	ASSERT_EQ(36u, normals.size());
+	// the normal of the tip in the reference export, exactly
+	const float expected[3] = { 0.139224172f, -0.215102956f, 0.966616452f };
+	for (uint f = 0; f < 4; ++f)
+	{
+		const float *n = &normals[(f * 3 + 2) * 3];
+		EXPECT_EQ(expected[0], n[0]) << "face " << f;
+		EXPECT_EQ(expected[1], n[1]) << "face " << f;
+		EXPECT_EQ(expected[2], n[2]) << "face " << f;
+	}
+}
+
 // Of the nodes that have the name of a pivot, the nearest is the one taken; of several at the same distance, the first
 TEST(CUTMaxShapeBuild, TheNearestOfTheNodesOfAPivotNameIsTheFirstAtTheLeastDistance)
 {
