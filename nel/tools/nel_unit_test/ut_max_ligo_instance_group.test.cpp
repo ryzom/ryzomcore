@@ -131,6 +131,25 @@ TEST(CUTMaxLigoInstanceGroup, AParticleSystemFileIsReadWhereTheSystemStoresIt)
 	EXPECT_EQ(std::vector<uint32>(1, 95), street.getInstance(bareName).Clusters);
 }
 
+// The instance group export evaluates the mesh of a node as the shape export does, every modifier of its stack: the palm
+// trees, coconuts and baobabs of the brandon brick (clusterized instances under a NeL VertexTreePaint, some under a
+// Map Extender), whose modifiers the tool's own evaluation left out with a warning each, are evaluated without one, and the
+// interior parts of the fortress keep the clusters of the reference
+TEST(CUTMaxLigoInstanceGroup, TheMeshOfANodeIsTheShapeExportsEvaluationOfIt)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	NLUTPIPELINE::CScratchDir scratch("max_ligo_ig_brandon_eval");
+	NL3D::CInstanceGroup ig;
+	std::string output;
+	ASSERT_TRUE(exportBrickGroup(scratch, "landscape/ligo/desert/max/zonematerial-converted-brandon.max", "fy_cn_fortress_a_brandon", ig, output)) << output;
+	EXPECT_EQ(std::string::npos, output.find("unhandled modifier")) << output;
+	const sint int03 = instanceNamed(ig, "FY_CN_fortress_int_03");
+	ASSERT_GE(int03, 0);
+	const uint32 clusters03[] = { 3, 7, 8 };
+	EXPECT_EQ(std::vector<uint32>(clusters03, clusters03 + 3), ig.getInstance(int03).Clusters);
+}
+
 namespace {
 
 /// The vertices and the triangles the instance group export builds of a primitive (its --dump-prim: "V index x y z" and

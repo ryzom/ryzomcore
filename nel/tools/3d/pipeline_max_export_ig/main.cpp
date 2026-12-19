@@ -103,20 +103,18 @@
 #include "../pipeline_max_export_common/appdata_util.h"
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/max_load.h"
-#include "../pipeline_max_export_common/edit_mesh_mod.h"
 #include "../pipeline_max_export_common/old_param_block.h"
 #include "../pipeline_max_export_common/parametric_mesh.h"
 #include "../pipeline_max_export_common/xref_resolve.h"
 #include "../pipeline_max_export_shape/lm_scene_build.h"
+#include "../pipeline_max_export_shape/mesh_eval.h"
+#include "../pipeline_max_export_shape/scene_lib.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
 using namespace MAXMATH;
 
 // Shared Max scene-graph transform helpers (formerly file-local copies here); see max_scene.h.
-using MAXSCENE::posValueAtFileTime;
-using MAXSCENE::rotValueAtFileTime;
-using MAXSCENE::scaleValueAtFileTime;
 using MAXSCENE::readObjectOffset;
 using MAXSCENE::getNodeTM;
 using MAXSCENE::SNodeTMCache;
@@ -588,260 +586,68 @@ static bool psShapeBBoxVerts(INode &node, CSceneClass *obj, SNodeTMCache &tmCach
 	return true;
 }
 
-// Edit Mesh modifier (class 0x50) evaluation is shared with pipeline_max_export_cmb via
-// pipeline_max_export_common/edit_mesh_mod.h — see that header for the MDELTA_CHUNK layout, the
-// created-verts/created-faces/face-attrib decoding, and the SEdits struct. This tool applies the
-// verts-and-moves-only slice (facesMode=0) because its cluster-containment link test operates on
-// vertices only; created faces (0x0208) and the face-attrib rewrites (0x0220) are decoded but
-// unused. See design-doc §10w for the corpus-validated chunk-ID mapping and edit_mesh_mod.h for
-// the SEdits header comment on why the shared apply order is byte-preserving for this consumer.
-typedef EDITMESH::SEdits SEditMeshEdits;
-
-// Mirror modifier (mods.dlm (0xef92aa7c, 0x511bbe75)): ParamBlock params 0 = axis (0..5 =
-// X,Y,Z,XY,YZ,ZX), 1 = offset; modifier chunk 0x1000 = copy flag; gizmo = the modifier's own
-// PRS controller (reference 0) over the mod-context TM (0x2510 of the paired mod-app slot).
-struct SModOp
+// Whether the shared evaluation (MESHEVAL) reads the base object of a node: an editable mesh or poly, a primitive, a
+// shape, and an XRef object whose source is not found (which it says)
+static bool sharedEvaluationReads(CSceneClass *base)
 {
-	int Type; // 0 = Edit Mesh, 1 = Mirror, 2 = XForm
-	SEditMeshEdits Edits;
-	Matrix3M GizmoTM;
-	Matrix3M CtxTM;
-	sint MirrorAxis;
-	float MirrorOffset;
-	bool MirrorCopy;
-};
-
-// XForm modifier ((0x25215824, 0)): every vertex through its gizmo in the frame of its mod context,
-// v * ctxTM * gizmo * ctxTM^-1, in the arithmetic of the shape export's evaluation (MESHEVAL's XForm), so that the
-// exports put a vertex at the same place
-static void applyXForm(const SModOp &op, std::vector<NLMISC::CVector> &verts)
-{
-	const Matrix3M full = op.CtxTM * op.GizmoTM * inverseM3(op.CtxTM);
-	for (size_t i = 0; i < verts.size(); ++i)
-	{
-		NLMISC::CVector &v = verts[i];
-		const float x = v.x * full.m[0][0] + v.y * full.m[1][0] + v.z * full.m[2][0] + full.m[3][0];
-		const float y = v.x * full.m[0][1] + v.y * full.m[1][1] + v.z * full.m[2][1] + full.m[3][1];
-		const float z = v.x * full.m[0][2] + v.y * full.m[1][2] + v.z * full.m[2][2] + full.m[3][2];
-		v.x = x;
-		v.y = y;
-		v.z = z;
-	}
+	const NLMISC::CClassId cid = base->classDesc()->classId();
+	return cid == SCENELIB::CLASSID_EDITABLE_MESH || cid == SCENELIB::CLASSID_EDITABLE_POLY || cid == PRIMMESH::CLASSID_BOX
+	    || cid == PRIMMESH::CLASSID_CYLINDER || cid == PRIMMESH::CLASSID_SPHERE || cid == PRIMMESH::CLASSID_PLANE
+	    || base->classDesc()->superClassId() == SCLASS_SHAPE || XREFRESOLVE::isXRefObject(base);
 }
 
-static void applyMirror(const SModOp &op, std::vector<NLMISC::CVector> &verts, std::vector<SMeshTri> &tris)
+// The mesh of a node in object space for the bases the shared evaluation does not read: a helper (dummy), whose mesh is
+// empty, and a scripted object over a geometry delegate (a flare over a sphere, a particle system over a box), whose mesh
+// is its delegate's. The modifiers of such a node are not evaluated, and said (no helper or scripted object the tool
+// evaluates in the graphics folder has one).
+static bool ownObjectMesh(INode &node, std::vector<NLMISC::CVector> &objVerts, std::vector<SMeshTri> &tris)
 {
-	Matrix3M objToGizmo = op.CtxTM * inverseM3(op.GizmoTM);
-	Matrix3M gizmoToObj = inverseM3(objToGizmo);
-	static const float FLIPS[6][3] = {
-		{ -1, 1, 1 }, { 1, -1, 1 }, { 1, 1, -1 }, { -1, -1, 1 }, { 1, -1, -1 }, { -1, 1, -1 }
-	};
-	const float *f = FLIPS[op.MirrorAxis >= 0 && op.MirrorAxis < 6 ? op.MirrorAxis : 0];
-	uint32 nv = (uint32)verts.size(), nf = (uint32)tris.size();
-	std::vector<NLMISC::CVector> mirrored(nv);
-	#define M3_XFORM(M, ix, iy, iz, ox, oy, oz) \
-		ox = (ix) * (M).m[0][0] + (iy) * (M).m[1][0] + (iz) * (M).m[2][0] + (M).m[3][0]; \
-		oy = (ix) * (M).m[0][1] + (iy) * (M).m[1][1] + (iz) * (M).m[2][1] + (M).m[3][1]; \
-		oz = (ix) * (M).m[0][2] + (iy) * (M).m[1][2] + (iz) * (M).m[2][2] + (M).m[3][2];
-	for (uint32 i = 0; i < nv; ++i)
+	const std::string name = ucstring(node.userName()).toUtf8();
+	std::vector<CSceneClass *> mods;
+	CSceneClass *base = SCENELIB::baseObjectOf(node, &mods);
+	if (!base)
+		return false;
+	if (!mods.empty())
 	{
-		float gx, gy, gz, ox, oy, oz;
-		M3_XFORM(objToGizmo, verts[i].x, verts[i].y, verts[i].z, gx, gy, gz)
-		// per the dataset offset case: mirrored coord = offset - coord along flipped axes
-		gx = gx * f[0] + (f[0] < 0 ? op.MirrorOffset : 0.0f);
-		gy = gy * f[1] + (f[1] < 0 ? op.MirrorOffset : 0.0f);
-		gz = gz * f[2] + (f[2] < 0 ? op.MirrorOffset : 0.0f);
-		M3_XFORM(gizmoToObj, gx, gy, gz, ox, oy, oz)
-		mirrored[i] = NLMISC::CVector(ox, oy, oz);
+		std::string list;
+		for (size_t i = 0; i < mods.size(); ++i)
+			list += (i ? ", " : "") + mods[i]->classDesc()->classId().toString();
+		fprintf(stderr, "WARNING: mesh '%s': the modifiers of its helper or scripted object are not evaluated (%s); evaluated "
+		                "without them\n",
+		    name.c_str(), list.c_str());
 	}
-	#undef M3_XFORM
-	if (op.MirrorCopy)
-	{
-		verts.insert(verts.end(), mirrored.begin(), mirrored.end());
-		for (uint32 i = 0; i < nf; ++i)
-		{
-			SMeshTri t = { tris[i].A + nv, tris[i].C + nv, tris[i].B + nv };
-			tris.push_back(t);
-		}
-	}
-	else
-	{
-		verts.swap(mirrored);
-		for (uint32 i = 0; i < nf; ++i)
-			std::swap(tris[i].B, tris[i].C);
-	}
+	return extractObjectMesh(base, objVerts, tris, name);
 }
 
-// Bridge to the shared apply: SMeshTri exposes A/B/C, the shared code expects V[3]. A tiny
-// wrapper adapts the field names for the templated apply call.
-struct SMeshTriAdapter
-{
-	uint32 V[3];
-	SMeshTri toTri() const { SMeshTri t = { V[0], V[1], V[2] }; return t; }
-};
-
-struct SMeshTriFromCreated
-{
-	SMeshTriAdapter operator()(uint32 /*vBase*/, const EDITMESH::SFace &cf) const
-	{
-		// Not called: facesMode=0 in the applyEdits call below.
-		SMeshTriAdapter a; a.V[0] = cf.V[0]; a.V[1] = cf.V[1]; a.V[2] = cf.V[2]; return a;
-	}
-};
-
-// Apply Edit Mesh edits (verts + moves only) via the shared EDITMESH::applyEdits: moves, face
-// deletes, vert deletes with face reindexing, created verts appended. facesMode=0 skips created
-// faces (ig's cluster-containment link test operates on vertices only; appending faces would
-// change its cluster volumes — see edit_mesh_mod.h). Byte-preserving vs the pre-refactor
-// inline decode.
-static void applyEditMeshEdits(const SEditMeshEdits &e, std::vector<NLMISC::CVector> &verts, std::vector<SMeshTri> &tris, const std::string &nodeName)
-{
-	std::vector<SMeshTriAdapter> adapted(tris.size());
-	for (size_t i = 0; i < tris.size(); ++i)
-	{
-		adapted[i].V[0] = tris[i].A; adapted[i].V[1] = tris[i].B; adapted[i].V[2] = tris[i].C;
-	}
-	const uint notApplied = EDITMESH::applyEdits(e, verts, adapted, SMeshTriFromCreated(), 0);
-	if (notApplied)
-		fprintf(stderr, "WARNING: mesh '%s' Edit Mesh has %u clone, face or vertex delete records on vertices the "
-		                "evaluated mesh does not have or still uses; they are not applied\n",
-		    nodeName.c_str(), notApplied);
-	tris.resize(adapted.size());
-	for (size_t i = 0; i < adapted.size(); ++i)
-	{
-		tris[i].A = adapted[i].V[0]; tris[i].B = adapted[i].V[1]; tris[i].C = adapted[i].V[2];
-	}
-}
-
-// World-space mesh of a node, replicating createMeshBuild + convertToWorldCoordinate.
+// World-space mesh of a node, replicating createMeshBuild + convertToWorldCoordinate: the object-space mesh is the
+// shared evaluation's (MESHEVAL, the skin modifiers left out as the world state of the node would deform it), or for a
+// helper or a scripted object the tool's own read of its base
 static bool nodeWorldMesh(INode &node, SNodeTMCache &tmCache, SMeshData &out)
 {
 	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
 	if (!n) return false;
-	// Walk the object chain manually so Edit Mesh modifier stacks are EVALUATED (EvalWorldState
-	// semantics), collecting each derived wrapper's 0x2500 mod-app edits along the way.
-	std::vector<SModOp> opStack; // collected outermost-first
-	CSceneClass *obj = dynamic_cast<CSceneClass *>(node.getReference(1));
+	std::vector<NLMISC::CVector> objVerts;
+	CSceneClass *evalBase = SCENELIB::baseObjectOf(node);
+	if (evalBase && sharedEvaluationReads(evalBase))
 	{
-		int guard = 16;
-		while (obj && guard-- > 0)
+		// the evaluation the shape and the collision exports make of a node, its skin modifiers as the world state takes them
+		MESHEVAL::SEvalMesh mesh;
+		if (!MESHEVAL::evalNodeMesh(node, mesh, nullptr, MESHEVAL::SkinsAsWorldState))
+			return false;
+		objVerts.resize(mesh.Verts.size());
+		for (size_t i = 0; i < mesh.Verts.size(); ++i)
+			objVerts[i] = NLMISC::CVector(mesh.Verts[i].x, mesh.Verts[i].y, mesh.Verts[i].z);
+		out.Tris.resize(mesh.Faces.size());
+		for (size_t i = 0; i < mesh.Faces.size(); ++i)
 		{
-			if (XREFRESOLVE::isXRefObject(obj))
-			{
-				// the object of the source node: the walk goes on through its modifiers (XREFRESOLVE)
-				CSceneClass *resolved = XREFRESOLVE::resolveXRefObject(obj);
-				if (!resolved) break;
-				obj = resolved;
-				continue;
-			}
-			CDerivedObject *derived = dynamic_cast<CDerivedObject *>(obj);
-			if (!derived) break;
-			for (uint m = 0; m < derived->modifierCount(); ++m)
-			{
-				NLMISC::CClassId mcid = derived->modifier(m)->classDesc()->classId();
-				CStorageContainer *app = derived->modApp(m);
-				if (mcid == NLMISC::CClassId(0x00000050, 0x00000000)) // Edit Mesh
-				{
-					SModOp op;
-					op.Type = 0;
-					if (app && EDITMESH::readModApp(app, op.Edits))
-						opStack.push_back(op);
-				}
-				else if (mcid == NLMISC::CClassId(0xef92aa7c, 0x511bbe75)) // Mirror
-				{
-					SModOp op;
-					op.Type = 1;
-					op.GizmoTM = Matrix3M::identity();
-					op.CtxTM = Matrix3M::identity();
-					op.MirrorAxis = 0;
-					op.MirrorOffset = 0.0f;
-					op.MirrorCopy = false;
-					CReferenceMaker *mrm = dynamic_cast<CReferenceMaker *>(derived->modifier(m));
-					for (uint r = 0; mrm && r < mrm->nbReferences(); ++r)
-					{
-						CSceneClass *ref = dynamic_cast<CSceneClass *>(mrm->getReference(r));
-						if (!ref) continue;
-						if (ref->classDesc()->superClassId() == 0x8)
-						{
-							std::map<sint32, SPBlockParam> params;
-							readPBlockParams(ref, params);
-							if (params.find(0) != params.end()) op.MirrorAxis = params[0].IsInt ? (sint)params[0].I : (sint)params[0].V[0];
-							if (params.find(1) != params.end()) op.MirrorCopy = (params[1].IsInt ? params[1].I : (sint)params[1].V[0]) != 0;
-							if (params.find(2) != params.end() && !params[2].IsInt) op.MirrorOffset = params[2].V[0];
-						}
-						else if (CControlPRS *prm = dynamic_cast<CControlPRS *>(ref))
-						{
-							Point3M gp = posValueAtFileTime(dynamic_cast<CSceneClass *>(prm->positionController()));
-							QuatM gr = rotValueAtFileTime(dynamic_cast<CSceneClass *>(prm->rotationController()));
-							ScaleValueM gs = scaleValueAtFileTime(dynamic_cast<CSceneClass *>(prm->scaleController()));
-							op.GizmoTM = composePRS(gp, gr, gs);
-						}
-					}
-					CDerivedObject::modAppContextTM(app, &op.CtxTM.m[0][0]);
-					opStack.push_back(op);
-				}
-				else if (mcid == NLMISC::CClassId(0x25215824, 0x00000000)) // XForm
-				{
-					// the gizmo is the PRS among the modifier's references, over the mod-context TM of its mod app; its value
-					// at the time of the file, as the matrices of the node (the export plugin evaluates the stack at its export
-					// time)
-					SModOp op;
-					op.Type = 2;
-					op.GizmoTM = Matrix3M::identity();
-					op.CtxTM = Matrix3M::identity();
-					op.MirrorAxis = 0;
-					op.MirrorOffset = 0.0f;
-					op.MirrorCopy = false;
-					CReferenceMaker *xrm = dynamic_cast<CReferenceMaker *>(derived->modifier(m));
-					for (uint r = 0; xrm && r < xrm->nbReferences(); ++r)
-					{
-						if (CControlPRS *prs = dynamic_cast<CControlPRS *>(xrm->getReference(r)))
-						{
-							Point3M gp = posValueAtFileTime(dynamic_cast<CSceneClass *>(prs->positionController()));
-							QuatM gr = rotValueAtFileTime(dynamic_cast<CSceneClass *>(prs->rotationController()));
-							ScaleValueM gs = scaleValueAtFileTime(dynamic_cast<CSceneClass *>(prs->scaleController()));
-							op.GizmoTM = composePRS(gp, gr, gs);
-						}
-					}
-					CDerivedObject::modAppContextTM(app, &op.CtxTM.m[0][0]);
-					opStack.push_back(op);
-				}
-				else if (mcid != NLMISC::CClassId(0x000f72b1, 0x00000000)) // UVW Map: geometry-neutral
-				{
-					fprintf(stderr, "WARNING: node '%s' has unhandled modifier %s; geometry evaluated without it\n",
-					        ucstring(n->userName()).toUtf8().c_str(), mcid.toString().c_str());
-				}
-			}
-			CSceneClass *base = derived->baseObject();
-			if (!base) break;
-			obj = base;
+			out.Tris[i].A = mesh.Faces[i].V[0];
+			out.Tris[i].B = mesh.Faces[i].V[1];
+			out.Tris[i].C = mesh.Faces[i].V[2];
 		}
 	}
-	if (!obj) return false;
-	std::vector<NLMISC::CVector> objVerts;
-	if (!extractObjectMesh(obj, objVerts, out.Tris, ucstring(n->userName()).toUtf8()))
-		return false;
-	// Apply modifier ops base-upward (stack order = reverse of collection order, which walked
-	// outermost wrapper first; within a wrapper, reference order = stack order bottom-up already,
-	// so replay the collected list back-to-front).
-	const char *dbgOps = getenv("PMB_DEBUG_MESH");
-	bool dbgThis = dbgOps && ucstring(n->userName()).toUtf8() == dbgOps;
-	for (uint i = (uint)opStack.size(); i > 0; --i)
+	else if (!ownObjectMesh(node, objVerts, out.Tris))
 	{
-		if (opStack[i - 1].Type == 0)
-			applyEditMeshEdits(opStack[i - 1].Edits, objVerts, out.Tris, ucstring(n->userName()).toUtf8());
-		else if (opStack[i - 1].Type == 1)
-			applyMirror(opStack[i - 1], objVerts, out.Tris);
-		else
-			applyXForm(opStack[i - 1], objVerts);
-		if (dbgThis)
-		{
-			float zmin = 1e30f, zmax = -1e30f;
-			for (uint v = 0; v < objVerts.size(); ++v) { zmin = std::min(zmin, objVerts[v].z); zmax = std::max(zmax, objVerts[v].z); }
-			fprintf(stderr, "DEBUG op[%u] type=%d -> %u verts %u tris, objz [%g, %g] (moves=%u delv=%u delf=%u)\n",
-			        i - 1, opStack[i - 1].Type, (uint)objVerts.size(), (uint)out.Tris.size(), zmin, zmax,
-			        (uint)opStack[i - 1].Edits.Moves.size(), (uint)opStack[i - 1].Edits.DelVerts.size(), (uint)opStack[i - 1].Edits.DelFaces.size());
-		}
+		return false;
 	}
 
 	// objectToLocal = objectTM * Inverse(nodeTM) in the modelling program's float ops; objectTM = offsetTM * nodeTM.
