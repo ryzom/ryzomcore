@@ -149,8 +149,9 @@ int informationAbout(CMessagesPanel *panel, const QString &text)
 
 // A save of a .max file by the editor writes as its thumbnail a picture of the scene from the view: of the size of the
 // file's thumbnail, not the picture it had, the scene alone (no grid, no outline of the selection, no cube), the same
-// bytes for a second save of the same view, and the view draws the next frame as before. (The size of a file without
-// a thumbnail is a test of the document: the sample without one is of an older version, which takes no edit.)
+// bytes for a second save of the same view, and the view draws the next frame as before (compared without its grid).
+// (The size of a file without a thumbnail is a test of the document: the sample without one is of an older version,
+// which takes no edit.)
 void checkASaveWritesAPictureOfTheView(TViewportDriver driver, const char *file)
 {
 	CEditorFixture f(driver);
@@ -182,11 +183,26 @@ void checkASaveWritesAPictureOfTheView(TViewportDriver driver, const char *file)
 	ASSERT_TRUE(renameANode(doc, "thumbnail_once", renamed));
 	f.settle();
 
+	// The frames before and after the save are compared pixel for pixel without the grid; the save is made with the grid
+	// shown (the picture leaves it out by itself, checked below). The lines of the grid are tested against the depth of
+	// the surfaces they cross, and OpenGL on some devices does not draw such a line the same way twice: on an AMD Radeon
+	// a pixel of a line over the landscape zone of the test scene, in front of the zone, passes the depth test in some
+	// frames and fails it in others, the same draw with the same state, buffers and depth, made again within one frame,
+	// giving either. Without the grid this view tests no line against the scene (the default filter shows no helpers of
+	// lights or PACS primitives, and the outline is drawn into a target of its own).
+	const auto frameWithoutGrid = [&f, view, &options]() {
+		options.Grid = false;
+		view->setOptions(options);
+		const QImage frame = f.frame();
+		options.Grid = true;
+		view->setOptions(options);
+		return frame;
+	};
 	QString error;
-	const QImage before = f.frame();
+	const QImage before = frameWithoutGrid();
 	ASSERT_FALSE(before.isNull());
 	ASSERT_TRUE(f.controller()->saveActive(error)) << error.toStdString();
-	const QImage after = f.frame();
+	const QImage after = frameWithoutGrid();
 	EXPECT_EQ(0, differingPixels(before, after, 0)) << "the frame after the save is the frame before it";
 	EXPECT_TRUE(f.active()->thumbnailNote().isEmpty()) << f.active()->thumbnailNote().toStdString();
 
