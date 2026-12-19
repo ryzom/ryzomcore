@@ -61,8 +61,9 @@ struct SPrimTri
 	uint32 MatId;   ///< 0-based; the program's script counts from 1 (MatId + 1)
 	uint32 SmGroup; ///< smoothing-group bitmask, one bit per group
 	// clang-format on
-	/// The hidden edges (1: V0-V1, 2: V1-V2, 4: V2-V0): the cylinder hides the diagonals of its side quads and the
-	/// spokes of its caps; 0 (every edge visible) for the other primitives
+	/// The hidden edges (1: V0-V1, 2: V1-V2, 4: V2-V0): the box and the plane hide the diagonals of their quads, the
+	/// cylinder those of its side quads and the spokes of its caps; 0 (every edge visible) for the sphere, whose edges
+	/// are not known
 	uint32 HiddenEdges;
 };
 

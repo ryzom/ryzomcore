@@ -185,11 +185,14 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 		static const uint32 sideSg[4]  = { 0x08, 0x10, 0x20, 0x40 };
 		uint32 curMat = 0;
 		uint32 curSg = 0;
-		// Triangles in the flip-aware winding; the UVs follow from the finished mesh (boxSharedUVs).
+		// Triangles in the flip-aware winding; the UVs follow from the finished mesh (boxSharedUVs). Each triangle hides
+		// the diagonal of its quad, the edge from its third corner to its first (4), as the meshes the program makes of a box
+		// have it (the editable meshes of the test scene converted from boxes of one and of four height segments); swapping
+		// the first two corners of a box of negative height takes the diagonal to the second edge (2)
 		#define BOX_TRI(a, b, c) do { \
 			sint _a = (a), _b = (b), _c = (c); \
 			sint _o0 = flip ? _b : _a, _o1 = flip ? _a : _b; \
-			SPrimTri _t = { { (uint32)_o0, (uint32)_o1, (uint32)_c }, curMat, curSg }; \
+			SPrimTri _t = { { (uint32)_o0, (uint32)_o1, (uint32)_c }, curMat, curSg, flip ? 2u : 4u }; \
 			tris.push_back(_t); \
 		} while (0)
 		// Negative height inverts the cap roles: the z=0 grid is now functionally the TOP face
@@ -628,7 +631,9 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 		tris.clear();
 		if (uvVerts) uvVerts->clear();
 		// Plane: matId 0, sg 0x01 uniformly (~/shape_export_dataset primuv_plane). UV per corner =
-		// (0.5+x/w, 0.5+y/l) — planar mapping over the plane's own XY extent.
+		// (0.5+x/w, 0.5+y/l) — planar mapping over the plane's own XY extent. Both triangles of a cell hide the diagonal
+		// (a, c), their second edge (2), as the meshes the program makes of a plane have it (the editable meshes of the test
+		// scene converted from planes of one and of two segments each way)
 		#define PLANE_UV(IDX) (uvVerts ? uvVerts->push_back(NLMISC::CVector(0.5f + verts[IDX].x / w, 0.5f + verts[IDX].y / l, 0.0f)) : ((void)0))
 		for (sint iy = 0; iy < ls; ++iy)
 			for (sint ix = 0; ix < ws; ++ix)
@@ -637,10 +642,10 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 				uint32 b = a + 1;
 				uint32 c = a + row + 1;
 				uint32 d = a + row;
-				SPrimTri t1 = { { d, a, c }, 0, 0x01 };
+				SPrimTri t1 = { { d, a, c }, 0, 0x01, 2 };
 				tris.push_back(t1);
 				PLANE_UV(d); PLANE_UV(a); PLANE_UV(c);
-				SPrimTri t2 = { { b, c, a }, 0, 0x01 };
+				SPrimTri t2 = { { b, c, a }, 0, 0x01, 2 };
 				tris.push_back(t2);
 				PLANE_UV(b); PLANE_UV(c); PLANE_UV(a);
 			}

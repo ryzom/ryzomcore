@@ -3,8 +3,8 @@
  * \brief The meshes of the splines the collision nodes of ligo bricks are made of, against what the modelling program
  * recorded of them (the vertex and face counts an Edit Mesh keeps of the mesh it was made on), and the collision meshes
  * the collision export makes of ligo bricks, against the reference collision meshes (their values as constants). Files
- * of the graphics folder (NEL_GRAPHICS_DIR, skipped without it); and the material ids of the faces of the primitives of
- * the test scene.
+ * of the graphics folder (NEL_GRAPHICS_DIR, skipped without it); and the material ids and the hidden edges of the faces of
+ * the primitives of the test scene, against the editable meshes the program made of such primitives there.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -38,6 +38,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -49,6 +50,9 @@
 #include "../3d/pipeline_max_export_common/edit_mesh_mod.h"
 #include "../3d/pipeline_max_export_common/spline_shape.h"
 #include "../3d/pipeline_max_export_common/spline_mesh.h"
+#include "../3d/pipeline_max_export_common/parametric_mesh.h"
+#include "../3d/pipeline_max/builtin/geom_object.h"
+#include "../3d/pipeline_max/builtin/storage/geom_buffers.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -670,5 +674,140 @@ TEST(CUTMaxCollisionMesh, TheFacesOfAPrimitiveHaveTheMaterialIdsOfItsSides)
 	}
 	for (uint32 s = 0; s < 6; ++s)
 		EXPECT_TRUE(sides[s]) << "side " << s;
+}
+#endif
+
+namespace {
+
+/// A primitive the script of the test scene made and converted to an editable mesh, with the node that holds the mesh
+struct SConvertedPrimitive
+{
+	const char *Node;
+	NLMISC::CClassId ClassId;
+	// the parameters of the generator, by index (box: length, width, height, width, length and height segments; plane:
+	// length, width, length and width segments)
+	float Sizes[3];
+	sint32 Segments[3];
+};
+
+/// The faces of the editable mesh at the bottom of a node of the test scene; false with the reason
+bool editableMeshFaces(PMAXLOAD::SLoadedMax &lm, const std::string &nodeName, std::vector<STORAGE::CGeomTriIndexInfo> &faces, std::string &why)
+{
+	CSceneClassContainer *ssc = lm.Scene->container();
+	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
+	{
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
+		if (!node || ucstring(node->userName()).toUtf8() != nodeName)
+			continue;
+		CSceneClass *obj = dynamic_cast<CSceneClass *>(node->getReference(1));
+		while (CDerivedObject *derived = dynamic_cast<CDerivedObject *>(obj))
+			obj = derived->baseObject();
+		CGeomObject *geom = dynamic_cast<CGeomObject *>(obj);
+		STORAGE::CGeomBuffers *buffers = geom ? geom->geomBuffers() : nullptr;
+		if (!buffers || !buffers->triFaces())
+		{
+			why = nodeName + " has no editable mesh";
+			return false;
+		}
+		faces = *buffers->triFaces();
+		return true;
+	}
+	why = "the test scene has no node " + nodeName;
+	return false;
+}
+
+} // namespace
+
+// A box and a plane hide the edges the meshes the program makes of them hide: the editable meshes of the test scene
+// converted from boxes (col_rs; skin_mesh, of four height segments; morph_base, of two) and from planes (uv_crop; lm_floor,
+// of two segments each way) have the faces of the generator, corner for corner, with its material ids and its hidden edges
+// (the diagonal of each quad: the third edge of every triangle of a box, the second of every triangle of a plane)
+TEST(CUTMaxCollisionMesh, ABoxAndAPlaneHideTheEdgesOfTheMeshesTheProgramMakesOfThem)
+{
+	PMAXLOAD::SLoadedMax *lm = PMAXLOAD::loadMaxFileCached(PIPELINE_MAX_TEST_SCENE);
+	ASSERT_TRUE(lm && lm->Scene);
+	const SConvertedPrimitive primitives[] = {
+		{ "col_rs", PRIMMESH::CLASSID_BOX, { 1.0f, 2.0f, 0.5f }, { 1, 1, 1 } },
+		{ "skin_mesh", PRIMMESH::CLASSID_BOX, { 0.5f, 0.5f, 2.0f }, { 1, 1, 4 } },
+		{ "morph_base", PRIMMESH::CLASSID_BOX, { 1.0f, 1.0f, 1.0f }, { 1, 1, 2 } },
+		{ "uv_crop", PRIMMESH::CLASSID_PLANE, { 2.0f, 2.0f, 0.0f }, { 1, 1, 0 } },
+		{ "lm_floor", PRIMMESH::CLASSID_PLANE, { 10.0f, 10.0f, 0.0f }, { 2, 2, 0 } },
+	};
+	for (size_t p = 0; p < sizeof(primitives) / sizeof(primitives[0]); ++p)
+	{
+		const SConvertedPrimitive &prim = primitives[p];
+		std::vector<STORAGE::CGeomTriIndexInfo> faces;
+		std::string why;
+		ASSERT_TRUE(editableMeshFaces(*lm, prim.Node, faces, why)) << why;
+		const bool box = prim.ClassId == PRIMMESH::CLASSID_BOX;
+		std::map<sint32, OLDPBLOCK::SParam> params;
+		const sint32 sizes = box ? 3 : 2;
+		for (sint32 k = 0; k < sizes; ++k)
+		{
+			OLDPBLOCK::SParam &param = params[k];
+			param.IsPoint3 = false;
+			param.IsInt = false;
+			param.I = 0;
+			param.V[0] = prim.Sizes[k];
+			param.V[1] = param.V[2] = 0.0f;
+		}
+		for (sint32 k = 0; k < sizes; ++k)
+		{
+			OLDPBLOCK::SParam &param = params[sizes + k];
+			param.IsPoint3 = false;
+			param.IsInt = true;
+			param.I = prim.Segments[k];
+			param.V[0] = (float)prim.Segments[k];
+			param.V[1] = param.V[2] = 0.0f;
+		}
+		std::vector<NLMISC::CVector> verts;
+		std::vector<PRIMMESH::SPrimTri> tris;
+		ASSERT_TRUE(PRIMMESH::buildParametricMesh(prim.ClassId, params, verts, tris)) << prim.Node;
+		ASSERT_EQ(faces.size(), tris.size()) << prim.Node;
+		for (size_t f = 0; f < faces.size(); ++f)
+		{
+			EXPECT_EQ(faces[f].a, tris[f].V[0]) << prim.Node << " face " << f;
+			EXPECT_EQ(faces[f].b, tris[f].V[1]) << prim.Node << " face " << f;
+			EXPECT_EQ(faces[f].c, tris[f].V[2]) << prim.Node << " face " << f;
+			// (the second word of a face holds its flags: the visible edges in its low bits, its material id in its high half)
+			const uint32 flags = faces[f].smoothingGroups;
+			EXPECT_EQ(flags >> 16, tris[f].MatId) << prim.Node << " face " << f;
+			EXPECT_EQ(~flags & 7u, tris[f].HiddenEdges) << prim.Node << " face " << f;
+		}
+	}
+}
+
+#ifdef PMB_CMB_EXPORTER
+// The faces of a box take the edges the box hides in the collision mesh: in the group TestScene of the test scene, the
+// boxes col_ext and col_int (its last 24 faces) have the visibility of the editable mesh col_rs made from a box (its first
+// 12), the diagonal of each side hidden, and so has the box col_nogroup alone in unknown_ig
+TEST(CUTMaxCollisionMesh, TheFacesOfABoxHideTheDiagonalsOfItsSides)
+{
+	NLUTPIPELINE::CScratchDir scratch("max_collision_mesh_box_edges");
+	std::string output;
+	ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_CMB_EXPORTER, std::string("\"") + PIPELINE_MAX_TEST_SCENE + "\" \"" + scratch.dir() + "\"", output)) << output;
+	for (uint g = 0; g < 2; ++g)
+	{
+		NLMISC::CIFile f;
+		ASSERT_TRUE(f.open(scratch.dir() + (g == 0 ? "TestScene.cmb" : "unknown_ig.cmb"))) << output;
+		std::vector<NLMISC::CVector> vertices;
+		f.serialCont(vertices);
+		uint32 faceCount = 0;
+		f.serial(faceCount);
+		ASSERT_EQ(g == 0 ? 36u : 12u, faceCount);
+		for (uint32 i = 0; i < faceCount; ++i)
+		{
+			uint32 v[3];
+			bool visibility[3];
+			sint32 surface, material;
+			f.serial(v[0], v[1], v[2]);
+			f.serial(visibility[0], visibility[1], visibility[2]);
+			f.serial(surface, material);
+			// (Visibility 0, 1 and 2 are the edges 1, 2 and 0 of the face: the third edge is the diagonal)
+			EXPECT_TRUE(visibility[0]) << "group " << g << " face " << i;
+			EXPECT_FALSE(visibility[1]) << "group " << g << " face " << i;
+			EXPECT_TRUE(visibility[2]) << "group " << g << " face " << i;
+		}
+	}
 }
 #endif

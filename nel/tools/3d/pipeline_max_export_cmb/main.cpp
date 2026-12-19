@@ -493,9 +493,10 @@ bool extractObjectMesh(INode &node, CSceneClass *rawObj, std::vector<NLMISC::CVe
 		// §10g's primitive dataset round). The material id of each face its generator gives it, as
 		// the plugin takes the id of each face of the mesh the program converts the object to
 		// (createCollisionMeshBuild: a cylinder's caps and side, a box's six sides); the edges the
-		// primitive shows visible (the cylinder hides the spokes of its caps and the diagonals of its
-		// side quads). Base collision nodes are frequently plain Boxes with an Edit Mesh modifier
-		// stack on top (§10g), so the modifier evaluation pass below still gets to run.
+		// primitive shows visible (a box and a plane hide the diagonals of their quads, a cylinder those
+		// of its side quads and the spokes of its caps). Base collision nodes are frequently plain
+		// Boxes with an Edit Mesh modifier stack on top (§10g), so the modifier evaluation pass below
+		// still gets to run.
 		CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(obj);
 		CSceneClass *pblock = nullptr;
 		for (uint r = 0; rm && r < rm->nbReferences(); ++r)
