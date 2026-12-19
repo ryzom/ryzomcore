@@ -354,14 +354,52 @@ bool CDriverD3D::generateD3DTexture (ITexture& tex, bool textureDegradation, D3D
 	const uint faceCount = cube?6:1;
 	uint face;
 	uint firstMipMap = 0;
+	if (cube)
+	{
+		// The faces the cube has, as the OpenGL drivers take them. CTextureCube::doGenerate gives a face that is not
+		// set the first face that is, as it gives a face of another upload format, or of another pixel format where
+		// the upload format follows the pixels (Auto): a cube has six faces or none, and its faces differ in pixel
+		// format only where they share an upload format that is not Auto. A cube without faces makes no texture, as
+		// the OpenGL drivers give their texture no image, and the stage draws without one.
+		CTextureCube *textureCube = static_cast<CTextureCube *>(&tex);
+		ITexture *reference = NULL;
+		bool sameSource = true;
+		for (face = 0; face < faceCount; face++)
+		{
+			ITexture *texture = textureCube->getTexture((CTextureCube::TFace)face);
+			if (!texture)
+				continue;
+			if (!reference)
+				reference = texture;
+			else if (RemapTextureFormatTypeNeL2D3D[texture->getPixelFormat()] != RemapTextureFormatTypeNeL2D3D[reference->getPixelFormat()]
+			    || RemapTextureFormatCompressedTypeNeL2D3D[texture->getPixelFormat()] != RemapTextureFormatCompressedTypeNeL2D3D[reference->getPixelFormat()])
+				sameSource = false;
+		}
+		if (!reference)
+			return false;
+		// faces of other pixel formats are given from RGBA, as the OpenGL drivers give the faces of a cube
+		if (!sameSource)
+		{
+			for (face = 0; face < faceCount; face++)
+			{
+				ITexture *texture = textureCube->getTexture((CTextureCube::TFace)face);
+				if (texture && texture->getPixelFormat() != CBitmap::RGBA)
+					texture->convertToType(CBitmap::RGBA);
+			}
+		}
+	}
+	bool firstFace = true;
 	for (face=0; face<faceCount; face++)
 	{
 		// Get the texture pointer
 		ITexture *texture = cube?(static_cast<CTextureCube*>(&tex)->getTexture((CTextureCube::TFace)face)):&tex;
+		if (!texture)
+			continue;
 
 		// getD3DTextureFormat choose a d3d dest and a src format. src format should be the tex one.
-		if (face==0)
+		if (firstFace)
 		{
+			firstFace = false;
 			srcFormatCompressed = RemapTextureFormatCompressedTypeNeL2D3D[texture->getPixelFormat()];
 			srcFormat = RemapTextureFormatTypeNeL2D3D[texture->getPixelFormat()];
 			destFormat = getD3DDestTextureFormat (*texture);

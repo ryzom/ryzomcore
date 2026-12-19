@@ -2401,6 +2401,167 @@ void testCompressedTextures(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// A cube texture whose faces are not all there, or not alike: the cube of a texmap with a missing map. Each is drawn on a
+// sphere that reflects it, with the faces of makeCube. In a process of its own: a fault ends it, and fails the test.
+
+/// A face of the cube cases: size x size pixels of the colour, in RGBA or in luminance (of its red)
+CSmartPtr<ITexture> makeCubeFace(CRGBA c, uint size, bool luminance, const std::string &shareName)
+{
+	const uint pixelSize = luminance ? 1 : 4;
+	uint8 *pixels = new uint8[size * size * pixelSize];
+	for (uint i = 0; i < size * size; ++i)
+	{
+		const uint8 rgba[4] = { c.R, c.G, c.B, c.A };
+		memcpy(pixels + i * pixelSize, rgba, pixelSize);
+	}
+	CTextureMem *texture = new CTextureMem(pixels, size * size * pixelSize, true, false, size, size, luminance ? CBitmap::Luminance : CBitmap::RGBA);
+	texture->setFilterMode(ITexture::Nearest, ITexture::NearestMipMapOff);
+	texture->setShareName(shareName);
+	return texture;
+}
+
+struct CCubeCase
+{
+	const char *Name;
+	int Unset; // the face that is not set, 6 for none, -1 for every face set
+	bool OtherSize; // the second face of 8 x 8 pixels, the others of 4 x 4
+	bool OtherFormat; // the third face in luminance (of the red of its colour: 0)
+	bool UploadFormat; // every face uploaded as RGBA8888 (else as its pixels are)
+	int Changed; // the face drawn otherwise than in the cube of every face, -1 none, 6 every face
+	int DrawnAs; // the face drawn in its place, -1 black
+	bool Warning; // the cube says that a face is not as the first
+};
+
+// What CTextureCube::doGenerate makes of a cube for every driver: a face that is not set is the first face that is; a
+// face of another size is resampled (RGBA); a face of another pixel format is the first face where the upload format
+// follows the pixels, and is drawn from its own pixels where the faces share an upload format
+const CCubeCase s_CubeCases[] = {
+	{ "every_face", -1, false, false, false, -1, -1, false },
+	{ "one_face_unset", 5, false, false, false, 5, 0, false },
+	{ "face_of_other_size", -1, true, false, false, -1, -1, false },
+	{ "face_of_other_format", -1, false, true, false, 2, 0, true },
+	{ "face_of_other_format_one_upload_format", -1, false, true, true, 2, -1, false },
+	{ "no_face", 6, false, false, false, 6, -1, false },
+};
+
+const CRGBA s_CubeFaceColors[6] = { CRGBA(255, 0, 0), CRGBA(0, 255, 0), CRGBA(0, 0, 255), CRGBA(255, 255, 0), CRGBA(255, 0, 255), CRGBA(0, 255, 255) };
+const CRGBA s_CubeMaterialColor(200, 180, 120);
+
+/// A face as the unlit material of the cube cases draws it: its colour modulated by the material's
+CRGBA cubeFaceDrawn(int face)
+{
+	if (face < 0)
+		return CRGBA::Black;
+	const CRGBA &f = s_CubeFaceColors[face];
+	const CRGBA &m = s_CubeMaterialColor;
+	return CRGBA((uint8)(f.R * m.R / 255), (uint8)(f.G * m.G / 255), (uint8)(f.B * m.B / 255));
+}
+
+CSmartPtr<CTextureCube> makeCubeCase(const CCubeCase &cc)
+{
+	CSmartPtr<CTextureCube> cube = new CTextureCube();
+	const CRGBA *colors = s_CubeFaceColors;
+	for (uint f = 0; f < 6; ++f)
+	{
+		if (cc.Unset == 6 || cc.Unset == (int)f)
+			continue;
+		// a cube is shared by the names of its faces: the faces of each case have their own
+		CSmartPtr<ITexture> face = makeCubeFace(colors[f], (cc.OtherSize && f == 1) ? 8 : 4, cc.OtherFormat && f == 2,
+		    toString("nl_3d_driver_it_cube_%s_face_%u", cc.Name, f));
+		if (cc.UploadFormat)
+			face->setUploadFormat(ITexture::RGBA8888);
+		cube->setTexture((CTextureCube::TFace)f, face);
+	}
+	cube->setFilterMode(ITexture::Nearest, ITexture::NearestMipMapOff);
+	return cube;
+}
+
+template <TTestDriver D>
+void testCubeFaces(CDriverIT<D> &)
+{
+#ifdef NL_OS_WINDOWS
+	const TOwnProcess own = runInOwnProcess(testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(), "cubeFaces");
+	if (own == SkippedElsewhere)
+		GTEST_SKIP() << "skipped in its own process";
+	if (own == RanElsewhere)
+		return;
+	// a fault ends this process, and fails the test, without a dialog
+	SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#endif
+	CTestDriver &d = *CDriverIT<D>::s_Driver;
+	IDriver *drv = d.driver();
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildSphere(vb, ib, 0.8f, 32, 16, TestVertexNormal);
+	CBitmap reference;
+	for (uint c = 0; c < sizeof(s_CubeCases) / sizeof(s_CubeCases[0]); ++c)
+	{
+		const CCubeCase &cc = s_CubeCases[c];
+		SCOPED_TRACE(cc.Name);
+		CSmartPtr<CTextureCube> cube = makeCubeCase(cc);
+		CMaterial mat;
+		mat.initUnlit();
+		mat.setColor(s_CubeMaterialColor);
+		mat.setTexture(0, cube);
+		mat.setTexCoordGen(0, true);
+		mat.setTexCoordGenMode(0, CMaterial::TexCoordGenReflect);
+		const size_t logStart = d.log().size();
+		CBitmap picture;
+		for (uint frame = 0; frame < 2; ++frame)
+		{
+			beginFrame(drv);
+			setupFrontView(drv, s_Size, s_Size);
+			drawMesh(drv, vb, ib, mat);
+			endFrame(drv, picture);
+		}
+		savePicture(picture, toString("%s_cube_%s.tga", testDriverName(D), cc.Name));
+		if (c == 0)
+			reference = picture;
+		// the pixels of the changed face (the sphere for every face) as drawn in its place, the others as with every face
+		uint changed = 0, wrong = 0, otherwise = 0;
+		CRGBA uniform = CRGBA::Black, first = CRGBA::Black;
+		for (uint y = 0; y < s_Size; ++y)
+		{
+			for (uint x = 0; x < s_Size; ++x)
+			{
+				const CRGBA was = pixelAt(reference, x, y);
+				const CRGBA is = pixelAt(picture, x, y);
+				const bool sphere = !nearColor(was, s_Background, 3);
+				const bool face = cc.Changed == 6 ? sphere : (cc.Changed >= 0 && nearColor(was, cubeFaceDrawn(cc.Changed), 6));
+				if (!face)
+				{
+					otherwise += nearColor(is, was, 6) ? 0 : 1;
+					continue;
+				}
+				if (changed++ == 0)
+					first = is;
+				if (cc.Changed == 6)
+					wrong += nearColor(is, first, 6) ? 0 : 1;
+				else
+					wrong += nearColor(is, cubeFaceDrawn(cc.DrawnAs), 6) ? 0 : 1;
+				uniform = is;
+			}
+		}
+		EXPECT_EQ(otherwise, 0u) << "pixels drawn otherwise than with every face";
+		if (cc.Changed >= 0)
+			EXPECT_GT(changed, 0u) << "the face is not seen on the sphere";
+		if (cc.Changed == 6)
+		{
+			// no face: the sphere in one colour, as the driver draws a stage of a texture without an image
+			EXPECT_EQ(wrong, 0u) << "the sphere of a cube without faces is not of one colour";
+			std::cout << "  " << testDriverName(D) << ", cube without faces: the sphere drawn in " << uniform.toString() << std::endl;
+		}
+		else if (cc.Changed >= 0)
+			EXPECT_EQ(wrong, 0u) << "the face is not drawn as " << cubeFaceDrawn(cc.DrawnAs).toString() << " (" << first.toString() << ")";
+		bool warned = false;
+		const std::vector<CLogCapture::CLine> lines = d.log().lines(logStart);
+		for (size_t i = 0; i < lines.size(); ++i)
+			warned = warned || (lines[i].Type == CLog::LOG_WARNING && lines[i].Text.find("Bad TextureCube") != std::string::npos);
+		EXPECT_EQ(warned, cc.Warning) << formatLog(lines);
+	}
+}
+
+// ***************************************************************************
 // Depth read back, scissor, stencil and depth bias
 
 template <TTestDriver D>
@@ -6391,6 +6552,7 @@ NL_DRIVER_TEST(occlusionQuery, testOcclusionQuery)
 NL_DRIVER_TEST(renderTarget, testRenderTarget)
 NL_DRIVER_TEST(renderTargetsReleased, testRenderTargetsReleased)
 NL_DRIVER_TEST(compressedTextures, testCompressedTextures)
+NL_DRIVER_TEST(cubeFaces, testCubeFaces)
 NL_DRIVER_TEST(states, testStates)
 NL_DRIVER_TEST(streamedVertices, testStreamedVertices)
 NL_DRIVER_TEST(rawStart, testRawStart)
