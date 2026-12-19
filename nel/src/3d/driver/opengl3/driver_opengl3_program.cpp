@@ -813,14 +813,15 @@ bool CDriverGL3::compileVertexProgram(CVertexProgram *program)
 			return compileInsertVertexProgram(program);
 	}
 
-	// If the program has nelvp source but no GLSL source, convert nelvp to GLSL
-	bool hasGLSL = false;
+	// If the program has a nelvp source and no GLSL source of a profile this display takes (a GLSL 3.30 source on a
+	// display without separable programs is none), convert nelvp to GLSL
+	bool hasTakenGLSL = false;
 	bool hasNelvp = false;
 	for (int i = 0; i < program->getSourceNb(); i++)
 	{
 		IProgram::CSource *s = program->getSource(i);
-		if (s->Profile == IProgram::glsl330v || s->Profile == IProgram::glsl300esv)
-			hasGLSL = true;
+		if ((s->Profile == IProgram::glsl330v || s->Profile == IProgram::glsl300esv) && CDriverGL3::supportVertexProgram(s->Profile))
+			hasTakenGLSL = true;
 		if (s->Profile == IProgram::nelvp)
 			hasNelvp = true;
 	}
@@ -828,7 +829,7 @@ bool CDriverGL3::compileVertexProgram(CVertexProgram *program)
 	// the program is built from (IProgram::source()), and never one of its sources, which are its user's. A program
 	// outlives the driver object that builds it, and the next one builds it again (the static programs of the engine)
 	NLMISC::CSmartPtr<IProgram::CSource> converted;
-	if (hasNelvp && !hasGLSL)
+	if (hasNelvp && !hasTakenGLSL)
 	{
 		converted = convertNelvpToGLSL(program, m_LinkedMegaShaders, false);
 		if (!converted)
@@ -844,7 +845,7 @@ bool CDriverGL3::compileVertexProgram(CVertexProgram *program)
 		return false;
 
 	// Post-compilation setup for nelvp-converted programs
-	if (hasNelvp && !hasGLSL)
+	if (converted)
 	{
 		CProgramDrvInfosGL3 *drvInfo = static_cast<CProgramDrvInfosGL3 *>(
 			(IProgramDrvInfos *)program->m_DrvInfo);

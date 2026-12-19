@@ -850,8 +850,9 @@ void drawNelVPRect(IDriver *drv, CVertexProgram *program, CRGBA drawn, bool clip
 	bottom = pixelAt(picture, s_Size / 2, (s_Size * 3) / 4);
 }
 
-/// Draws the program with the driver, without a clip plane and with one where the driver clips NeL vertex programs
-void checkNelVPRect(CTestDriver &d, CVertexProgram *program, const char *what)
+/// Draws the program, made with sources sources, with the driver, without a clip plane and with one where the driver
+/// clips NeL vertex programs
+void checkNelVPRect(CTestDriver &d, CVertexProgram *program, const char *what, uint sources = 1)
 {
 	const CRGBA drawn(230, 200, 30);
 	const size_t logStart = d.log().size();
@@ -873,7 +874,7 @@ void checkNelVPRect(CTestDriver &d, CVertexProgram *program, const char *what)
 	for (size_t i = 0; i < problems.size(); ++i)
 		ADD_FAILURE() << what << ", log: " << problems[i];
 	// the sources of a program are its user's: a driver builds it from them and adds none
-	EXPECT_EQ(program->getSourceNb(), 1u) << what << ": the program has sources it was not made with";
+	EXPECT_EQ(program->getSourceNb(), sources) << what << ": the program has sources it was not made with";
 }
 
 /// The program drawn by a driver object of type first, which is released, then by one of type second
@@ -1276,6 +1277,42 @@ void testNelVPBuiltOnce(CDriverIT<D> &)
 		EXPECT_TRUE(lines.empty()) << "the program is built again: " << formatLog(lines);
 	}
 	checkNelVPRect(own, program, "built once");
+}
+
+/// A NeL vertex program that also has a GLSL source of a profile the display does not take is built from its NeL source
+/// (OpenGL 3, on a display without separable programs, which takes no glsl330v source)
+template <TTestDriver D>
+void testNelVPBesideUntakenSource(CDriverIT<D> &)
+{
+	if (D != TestDriverOpenGl3)
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no display that takes the GLSL of one profile and not of another";
+	CTestDriver own;
+	std::string skip, error;
+	if (!own.open(D, s_Size, s_Size, skip, error, -1, IDriver::DiagnosticDebugOutput | IDriver::DiagnosticNoSeparablePrograms))
+	{
+		if (!skip.empty())
+			GTEST_SKIP() << skip;
+		FAIL() << error;
+	}
+	IDriver *drv = own.driver();
+	ASSERT_TRUE(drv->supportVertexProgram(IProgram::nelvp)) << "the display has no NeL vertex programs";
+	ASSERT_FALSE(drv->supportVertexProgram(IProgram::glsl330v)) << "the display without separable programs takes glsl330v";
+	CSmartPtr<CVertexProgram> program = new CVertexProgram();
+	{
+		IProgram::CSource *source = new IProgram::CSource();
+		source->Profile = IProgram::nelvp;
+		source->DisplayName = "test/nelvp beside a glsl330v source/nelvp";
+		source->setSource(s_ClipNelVP);
+		program->addSource(source);
+		IProgram::CSource *separable = new IProgram::CSource();
+		separable->Profile = IProgram::glsl330v;
+		separable->DisplayName = "test/nelvp beside a glsl330v source/glsl330v";
+		separable->Features.NoUniforms = true;
+		separable->setSource("#version 330\nlayout(location = 0) in vec4 vposition;\nout gl_PerVertex\n{\n\tvec4 gl_Position;\n};\n"
+		                     "void main()\n{\n\tgl_Position = vec4(vposition.xz * 0.5, 0.0, 1.0);\n}\n");
+		program->addSource(separable);
+	}
+	checkNelVPRect(own, program, "nelvp beside a glsl330v source", 2);
 }
 
 // ***************************************************************************
@@ -6910,6 +6947,7 @@ NL_DRIVER_TEST(programRefusedByAReleasedDriver, testProgramRefusedByAReleasedDri
 NL_DRIVER_TEST(programRefusedByTheDisplayBefore, testProgramRefusedByTheDisplayBefore)
 NL_DRIVER_TEST(nelvpRefusedAgain, testNelVPRefusedAgain)
 NL_DRIVER_TEST(nelvpBuiltOnce, testNelVPBuiltOnce)
+NL_DRIVER_TEST(nelvpBesideUntakenSource, testNelVPBesideUntakenSource)
 NL_DRIVER_TEST(programWithoutTakenSource, testProgramWithoutTakenSource)
 NL_DRIVER_TEST(profilesTaken, testProfilesTaken)
 NL_DRIVER_TEST(pixelProgramRefused, testPixelProgramRefused)
