@@ -90,9 +90,21 @@ struct SEvalMesh
 	bool mapSupport(int channel) const { return Maps.find(channel) != Maps.end(); }
 };
 
+// What the evaluation does with the skin modifiers (Physique, Skin) of a node's stack
+enum TSkinModifiers
+{
+	// As the export plugin's shape export takes them: it turns the top one off, and the mesh is the bind shape; a stack
+	// with more than one is an asset error, said once per file
+	SkinsOff,
+	// As the program evaluates the world state of a node, which the collision and the instance group exports take: a skin
+	// modifier that is on deforms the mesh by the pose of the scene, which is not evaluated here; it is left out with a
+	// warning (warning class modifier:skin)
+	SkinsAsWorldState
+};
+
 // Evaluate a node's object into a Mesh (modifier stack applied, object space).
 // Unsupported modifiers warn to stderr and append their class id to warnings.
-bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warnings = nullptr);
+bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warnings = nullptr, TSkinModifiers skins = SkinsOff);
 
 } /* namespace MESHEVAL */
 

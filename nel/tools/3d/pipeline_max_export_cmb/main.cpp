@@ -23,9 +23,10 @@
 // (pipeline_max_design.md §10g-bis), not lowercased.
 //
 // Per group, createCollisionMeshBuild (replicated in buildCollisionMesh below):
-//   - converts each COLLISION-flagged node's evaluated mesh to world space (object TM: the
-//     node's world transform composed with its object-offset, matching every other tri-mesh
-//     reader in this project),
+//   - converts each COLLISION-flagged node's evaluated mesh (the shape export's evaluation, MESHEVAL,
+//     with the skin modifiers left out as the world state of the node would deform it) to world space
+//     (object TM: the node's world transform composed with its object-offset, matching every other
+//     tri-mesh reader in this project),
 //   - per face: Visibility[0..2] from the Mesh face's edge-visibility bits (REMAPPED: index 0
 //     reads the modelling program's EDGE_B bit, 1 reads EDGE_C, 2 reads EDGE_A — the reference's own field-order
 //     choice, reproduced verbatim), Material = the face's Max material id, Surface = -1 when the
@@ -97,14 +98,10 @@
 
 #include "../pipeline_max_export_common/max_scene.h"
 #include "../pipeline_max_export_common/appdata_util.h"
-#include "../pipeline_max_export_common/old_param_block.h"
-#include "../pipeline_max_export_common/edit_mesh_mod.h"
 #include "../pipeline_max_export_common/xref_resolve.h"
-#include "../pipeline_max_export_common/parametric_mesh.h"
-#include "../pipeline_max_export_common/spline_shape.h"
-#include "../pipeline_max_export_common/spline_mesh.h"
 #include "../pipeline_max_export_common/db_path.h"
 #include "../pipeline_max_export_common/max_load.h"
+#include "../pipeline_max_export_shape/mesh_eval.h"
 
 
 #include <algorithm>
@@ -143,443 +140,37 @@ struct SRawFace
 	uint32 MatId;
 };
 
-// Constructor for the Edit Mesh created-faces path (see EDITMESH::applyEdits): a created SFace's
-// FaceFlags carries matID in the high 16 bits and edge-visibility in the low bits, exactly the
-// packing extractObjectMesh reads for base-mesh faces — decoded the same way here so a mesh with
-// added Edit-Mesh topology exports its added faces with the right material + edge bits.
-struct SRawFaceFromCreated
+// The node's mesh in object space, as the program evaluates the world state of the node (createCollisionMeshBuild:
+// EvalWorldState, then the triangle mesh of its object): the evaluation the shape export makes of a node (MESHEVAL), its
+// modifier stack applied, with the skin modifiers, which deform the mesh by the pose of the scene, left out with a
+// warning. A face takes the material id and the visible edges of the mesh, the edges remapped as the export plugin
+// lays them down: Visibility[0] the second edge of the face (EDGE_B), [1] the third (EDGE_C), [2] the first (EDGE_A).
+// False when the object or its XRef source is not read (the evaluation's warning says which), err the warning class.
+bool extractObjectMesh(INode &node, std::vector<NLMISC::CVector> &verts, std::vector<SRawFace> &faces, std::string &err)
 {
-	SRawFace operator()(uint32 vBase, const EDITMESH::SFace &cf) const
+	MESHEVAL::SEvalMesh mesh;
+	std::vector<std::string> warnings;
+	if (!MESHEVAL::evalNodeMesh(node, mesh, &warnings, MESHEVAL::SkinsAsWorldState))
 	{
-		SRawFace f;
-		f.V[0] = cf.V[0] + vBase; f.V[1] = cf.V[1] + vBase; f.V[2] = cf.V[2] + vBase;
-		f.MatId = cf.FaceFlags >> 16;
-		f.Vis0 = (cf.FaceFlags & 2) != 0; // EDGE_B → Visibility[0]
-		f.Vis1 = (cf.FaceFlags & 4) != 0; // EDGE_C → Visibility[1]
-		f.Vis2 = (cf.FaceFlags & 1) != 0; // EDGE_A → Visibility[2]
-		return f;
-	}
-};
-
-struct SModOp
-{
-	int Type; // 0 = Edit Mesh, 1 = Mirror, 2 = XForm
-	EDITMESH::SEdits Edits;
-	MAXMATH::Matrix3M GizmoTM;
-	MAXMATH::Matrix3M CtxTM;
-	sint MirrorAxis;
-	float MirrorOffset;
-	bool MirrorCopy;
-};
-
-// Mirror modifier (mods.dlm (0xef92aa7c, 0x511bbe75)), ported from pipeline_max_export_ig.
-void applyMirror(const SModOp &op, std::vector<NLMISC::CVector> &verts, std::vector<SRawFace> &faces)
-{
-	MAXMATH::Matrix3M objToGizmo = op.CtxTM * MAXMATH::inverseM3(op.GizmoTM);
-	MAXMATH::Matrix3M gizmoToObj = MAXMATH::inverseM3(objToGizmo);
-	static const float FLIPS[6][3] = {
-		{ -1, 1, 1 }, { 1, -1, 1 }, { 1, 1, -1 }, { -1, -1, 1 }, { 1, -1, -1 }, { -1, 1, -1 }
-	};
-	const float *f = FLIPS[op.MirrorAxis >= 0 && op.MirrorAxis < 6 ? op.MirrorAxis : 0];
-	uint32 nv = (uint32)verts.size(), nf = (uint32)faces.size();
-	std::vector<NLMISC::CVector> mirrored(nv);
-	#define M3_XFORM(M, ix, iy, iz, ox, oy, oz) \
-		ox = (ix) * (M).m[0][0] + (iy) * (M).m[1][0] + (iz) * (M).m[2][0] + (M).m[3][0]; \
-		oy = (ix) * (M).m[0][1] + (iy) * (M).m[1][1] + (iz) * (M).m[2][1] + (M).m[3][1]; \
-		oz = (ix) * (M).m[0][2] + (iy) * (M).m[1][2] + (iz) * (M).m[2][2] + (M).m[3][2];
-	for (uint32 i = 0; i < nv; ++i)
-	{
-		float gx, gy, gz, ox, oy, oz;
-		M3_XFORM(objToGizmo, verts[i].x, verts[i].y, verts[i].z, gx, gy, gz)
-		gx = gx * f[0] + (f[0] < 0 ? op.MirrorOffset : 0.0f);
-		gy = gy * f[1] + (f[1] < 0 ? op.MirrorOffset : 0.0f);
-		gz = gz * f[2] + (f[2] < 0 ? op.MirrorOffset : 0.0f);
-		M3_XFORM(gizmoToObj, gx, gy, gz, ox, oy, oz)
-		mirrored[i] = NLMISC::CVector(ox, oy, oz);
-	}
-	#undef M3_XFORM
-	if (op.MirrorCopy)
-	{
-		verts.insert(verts.end(), mirrored.begin(), mirrored.end());
-		for (uint32 i = 0; i < nf; ++i)
-		{
-			SRawFace t = faces[i];
-			t.V[0] = faces[i].V[0] + nv; t.V[1] = faces[i].V[2] + nv; t.V[2] = faces[i].V[1] + nv;
-			bool v0 = t.Vis0; t.Vis0 = t.Vis1; t.Vis1 = v0; // edge winding flip: (a,b,c)->(a,c,b)
-			faces.push_back(t);
-		}
-	}
-	else
-	{
-		verts.swap(mirrored);
-		for (uint32 i = 0; i < nf; ++i)
-		{
-			std::swap(faces[i].V[1], faces[i].V[2]);
-			bool v0 = faces[i].Vis0; faces[i].Vis0 = faces[i].Vis1; faces[i].Vis1 = v0;
-		}
-	}
-}
-
-// XForm modifier ((0x25215824, 0)): every vertex through its gizmo in the frame of its mod context,
-// v * ctxTM * gizmo * ctxTM^-1, in the arithmetic of the shape export's evaluation (MESHEVAL's XForm), so that both
-// exports put a vertex at the same place
-void applyXForm(const SModOp &op, std::vector<NLMISC::CVector> &verts)
-{
-	const MAXMATH::Matrix3M full = op.CtxTM * op.GizmoTM * MAXMATH::inverseM3(op.CtxTM);
-	for (size_t i = 0; i < verts.size(); ++i)
-	{
-		NLMISC::CVector &v = verts[i];
-		const float x = v.x * full.m[0][0] + v.y * full.m[1][0] + v.z * full.m[2][0] + full.m[3][0];
-		const float y = v.x * full.m[0][1] + v.y * full.m[1][1] + v.z * full.m[2][1] + full.m[3][1];
-		const float z = v.x * full.m[0][2] + v.y * full.m[1][2] + v.z * full.m[2][2] + full.m[3][2];
-		v.x = x;
-		v.y = y;
-		v.z = z;
-	}
-}
-
-// Apply an Edit Mesh modifier's decoded edit-record to an object-space mesh; delegates to the
-// shared EDITMESH::applyEdits (moves → face deletes → vert deletes with face reindexing →
-// created verts appended → created faces appended). Cmb passes `appendCreatedFaces=true` because
-// its `.cmb` output needs the added topology with the right matID + edge-visibility bits — via
-// SRawFaceFromCreated (the field remap matches extractObjectMesh's base-mesh decode). Design-doc
-// §10w corrected the created-verts/created-faces chunk-ID mapping (0x0130 verts, 0x0208/0x0210
-// faces — the earlier "0x0210 = verts" reading was backwards); shared decode picks up that fix.
-// Apply the 0x0220 per-face attribute-change records to the input face set (matID + edge
-// visibility rewrites — the mechanism §10w and the earlier §10v had missed). Runs BEFORE the
-// shared applyEdits sees the faces because that path is templated on the face type and can't
-// reach into cmb-specific matID / edge-vis fields; the shared decode exposes the records via
-// SEdits::FaceAttribs. Corpus signal that pinned this: `fy_hall_reunion`'s reference `.cmb` has
-// matID 60/59/58/57 across its faces where the raw base mesh has matID 0 uniformly — 0x0220's
-// (Values >> 5) & 0xFFFF reproduces the reference's matID column exactly on this file.
-void applyFaceAttribs(const EDITMESH::SEdits &e, std::vector<SRawFace> &faces)
-{
-	for (uint i = 0; i < e.FaceAttribs.size(); ++i)
-	{
-		const EDITMESH::SFaceAttribChange &fa = e.FaceAttribs[i];
-		if (fa.Index >= faces.size()) continue;
-		SRawFace &f = faces[fa.Index];
-		if (fa.applyMatId()) f.MatId = fa.matId();
-		// Edge visibility bits — the mesh face records edge_A/B/C directly (extractObjectMesh
-		// remapped them to Visibility[0..2] = (EDGE_B, EDGE_C, EDGE_A), see the field decode);
-		// re-apply an update in the SAME mapping so the roundtrip stays consistent.
-		if (fa.applyEdge(0)) f.Vis2 = fa.edgeVis(0); // EDGE_A → Visibility[2]
-		if (fa.applyEdge(1)) f.Vis0 = fa.edgeVis(1); // EDGE_B → Visibility[0]
-		if (fa.applyEdge(2)) f.Vis1 = fa.edgeVis(2); // EDGE_C → Visibility[1]
-		// applyHidden: cmb output has no hidden concept; the reference collision extraction
-		// doesn't consult it either. Ignore.
-	}
-}
-
-void applyEditMeshEdits(const EDITMESH::SEdits &e, std::vector<NLMISC::CVector> &verts, std::vector<SRawFace> &faces, const std::string &nodeName)
-{
-	// Apply per-face attribute changes to the input face set first (matID / edge-vis rewrites
-	// per 0x0220), then the shared moves/deletes/created-verts/created-faces sequence.
-	applyFaceAttribs(e, faces);
-	// facesMode=1: append 0x0208 created faces (base-topology). 0x0210 records are decoded but
-	// deliberately not applied — they're map-1 texture-face records, not base faces.
-	const uint notApplied = EDITMESH::applyEdits(e, verts, faces, SRawFaceFromCreated(), 1);
-	if (notApplied)
-		fprintf(stderr, "WARNING: mesh '%s' Edit Mesh has %u clone, face or vertex delete records on vertices the "
-		                "evaluated mesh does not have or still uses; they are not applied\n",
-		    nodeName.c_str(), notApplied);
-}
-
-// Extract one node's OBJECT-SPACE mesh, evaluating any Edit Mesh/Mirror modifier stack found on
-// the way down (OSM/WSM Derived wrappers). Mirrors pipeline_max_export_ig's nodeWorldMesh chain
-// walk, minus the final world-space transform (extractNodeMesh below handles that with the
-// node's own TM, matching every other tri-mesh reader in this project).
-bool extractObjectMesh(INode &node, CSceneClass *rawObj, std::vector<NLMISC::CVector> &verts,
-	std::vector<SRawFace> &faces, std::string &err)
-{
-	std::vector<SModOp> opStack; // collected outermost-first
-	CSceneClass *obj = rawObj;
-	int guard = 16;
-	while (obj && guard-- > 0)
-	{
-		// An XRef object anywhere in the walk goes on into the object of its source node, whose
-		// modifiers are collected as those of the node (a nested XRef is the next step of the walk):
-		// the object the export plugin evaluates. --ligo mode's collision nodes routinely land on
-		// XRef sources; without this, ~6 of the 1201 brick files produced no output at all
-		// (design-doc §10v). Shared with pipeline_max_export_ig via xref_resolve.h.
-		if (isXRefObject(obj))
-		{
-			XREFRESOLVE::SSource source;
-			if (!XREFRESOLVE::findSource(obj, source, err))
-				return false;
-			obj = source.Object;
-			continue;
-		}
-		CDerivedObject *derived = dynamic_cast<CDerivedObject *>(obj);
-		if (!derived) break;
-		for (uint m = 0; m < derived->modifierCount(); ++m)
-		{
-			NLMISC::CClassId mcid = derived->modifier(m)->classDesc()->classId();
-			CStorageContainer *app = derived->modApp(m);
-			if (mcid == NLMISC::CClassId(0x00000050, 0x00000000)) // Edit Mesh
-			{
-				SModOp op;
-				op.Type = 0;
-				if (app && EDITMESH::readModApp(app, op.Edits))
-					opStack.push_back(op);
-			}
-			else if (mcid == NLMISC::CClassId(0xef92aa7c, 0x511bbe75)) // Mirror
-			{
-				SModOp op;
-				op.Type = 1;
-				op.GizmoTM = MAXMATH::Matrix3M::identity();
-				op.CtxTM = MAXMATH::Matrix3M::identity();
-				op.MirrorAxis = 0;
-				op.MirrorOffset = 0.0f;
-				op.MirrorCopy = false;
-				CReferenceMaker *mrm = dynamic_cast<CReferenceMaker *>(derived->modifier(m));
-				for (uint r = 0; mrm && r < mrm->nbReferences(); ++r)
-				{
-					CSceneClass *ref = dynamic_cast<CSceneClass *>(mrm->getReference(r));
-					if (!ref) continue;
-					if (ref->classDesc()->superClassId() == 0x8)
-					{
-						std::map<sint32, OLDPBLOCK::SParam> params;
-						OLDPBLOCK::readOldParamBlock(ref, params);
-						op.MirrorAxis = (sint)OLDPBLOCK::paramInt(params, 0);
-						op.MirrorCopy = OLDPBLOCK::paramInt(params, 1) != 0;
-						op.MirrorOffset = OLDPBLOCK::paramFloat(params, 2);
-					}
-					else if (CControlPRS *prm = dynamic_cast<CControlPRS *>(ref))
-					{
-						MAXMATH::Point3M gp = MAXSCENE::posValueAtFileTime(dynamic_cast<CSceneClass *>(prm->positionController()));
-						MAXMATH::QuatM gr = MAXSCENE::rotValueAtFileTime(dynamic_cast<CSceneClass *>(prm->rotationController()));
-						MAXMATH::ScaleValueM gs = MAXSCENE::scaleValueAtFileTime(dynamic_cast<CSceneClass *>(prm->scaleController()));
-						op.GizmoTM = MAXMATH::composePRS(gp, gr, gs);
-					}
-				}
-				CDerivedObject::modAppContextTM(app, &op.CtxTM.m[0][0]);
-				opStack.push_back(op);
-			}
-			else if (mcid == NLMISC::CClassId(0x25215824, 0x00000000)) // XForm
-			{
-				// the gizmo is the PRS among the modifier's references, over the mod-context TM of its mod app; its value at
-				// the time of the file, as the matrices of the node (the export plugin evaluates the stack at its export time)
-				SModOp op;
-				op.Type = 2;
-				op.GizmoTM = MAXMATH::Matrix3M::identity();
-				op.CtxTM = MAXMATH::Matrix3M::identity();
-				op.MirrorAxis = 0;
-				op.MirrorOffset = 0.0f;
-				op.MirrorCopy = false;
-				CReferenceMaker *xrm = dynamic_cast<CReferenceMaker *>(derived->modifier(m));
-				for (uint r = 0; xrm && r < xrm->nbReferences(); ++r)
-				{
-					if (CControlPRS *prs = dynamic_cast<CControlPRS *>(xrm->getReference(r)))
-					{
-						MAXMATH::Point3M gp = MAXSCENE::posValueAtFileTime(dynamic_cast<CSceneClass *>(prs->positionController()));
-						MAXMATH::QuatM gr = MAXSCENE::rotValueAtFileTime(dynamic_cast<CSceneClass *>(prs->rotationController()));
-						MAXMATH::ScaleValueM gs = MAXSCENE::scaleValueAtFileTime(dynamic_cast<CSceneClass *>(prs->scaleController()));
-						op.GizmoTM = MAXMATH::composePRS(gp, gr, gs);
-					}
-				}
-				CDerivedObject::modAppContextTM(app, &op.CtxTM.m[0][0]);
-				opStack.push_back(op);
-			}
-			else if (mcid != NLMISC::CClassId(0x000f72b1, 0x00000000)) // UVW Map: geometry-neutral
-			{
-				fprintf(stderr, "WARNING: node '%s' has unhandled modifier %s; geometry evaluated without it\n",
-					ucstring(node.userName()).toUtf8().c_str(), mcid.toString().c_str());
-			}
-		}
-		CSceneClass *base = derived->baseObject();
-		if (!base) break;
-		obj = base;
-	}
-	if (!obj) { err = "no base object found"; return false; }
-
-	// A spline under modifiers (an Edit Mesh over a SplineShape, as the source nodes of some XRef objects of the ligo
-	// bricks are) is geometry once converted: the mesh of its closed curve with its cap, as the shape export builds it
-	// (SPLINEMESH), which the modifiers below then edit
-	const bool splineUnderModifiers = obj->classDesc()->superClassId() == 0x00000040 && !opStack.empty(); // SHAPE_CLASS_ID
-	CGeomObject *geom = dynamic_cast<CGeomObject *>(obj);
-	if (!geom && !splineUnderModifiers)
-	{
-		err = "base object is not a GeomObject (class " + obj->classDesc()->classId().toString()
-		    + ", superclass " + NLMISC::toString(obj->classDesc()->superClassId()) + ")";
+		err = "its object is not evaluated";
+		for (size_t i = 0; i < warnings.size(); ++i)
+			err += (i ? ", " : " (") + warnings[i] + (i + 1 == warnings.size() ? ")" : "");
 		return false;
 	}
-	NLMISC::CClassId baseCid = obj->classDesc()->classId();
-	STORAGE::CGeomBuffers *gb = geom ? geom->geomBuffers() : nullptr;
-
-	if (splineUnderModifiers)
+	verts.resize(mesh.Verts.size());
+	for (size_t i = 0; i < mesh.Verts.size(); ++i)
+		verts[i] = NLMISC::CVector(mesh.Verts[i].x, mesh.Verts[i].y, mesh.Verts[i].z);
+	faces.resize(mesh.Faces.size());
+	for (size_t i = 0; i < mesh.Faces.size(); ++i)
 	{
-		// material id 0, the edges along the curves visible, those inside the caps not
-		SPLINESHAPE::SShape shape;
-		if (!SPLINESHAPE::decodeShapeObject(obj, shape))
-		{
-			err = "its spline (class " + baseCid.toString() + ") is not read";
-			return false;
-		}
-		SPLINEMESH::SSplineMesh sm;
-		if (!SPLINEMESH::buildSplineMesh(shape, shape.HaveSteps ? shape.Steps : 0, /*optimize*/ true, /*adaptive*/ false, sm))
-		{
-			err = "the mesh of its spline (class " + baseCid.toString() + ") is not built";
-			return false;
-		}
-		if (sm.NestedCurves)
-			fprintf(stderr, "WARNING: node '%s': its spline has %u closed curves inside others, which the modelling program caps "
-			                "as holes; each is capped by itself\n",
-			    ucstring(node.userName()).toUtf8().c_str(), sm.NestedCurves);
-		verts = sm.Verts;
-		faces.resize(sm.Faces.size());
-		for (size_t i = 0; i < sm.Faces.size(); ++i)
-		{
-			faces[i].V[0] = sm.Faces[i].V[0];
-			faces[i].V[1] = sm.Faces[i].V[1];
-			faces[i].V[2] = sm.Faces[i].V[2];
-			faces[i].MatId = 0;
-			faces[i].Vis0 = (sm.Faces[i].EdgeVis & 2) != 0; // EDGE_B
-			faces[i].Vis1 = (sm.Faces[i].EdgeVis & 4) != 0; // EDGE_C
-			faces[i].Vis2 = (sm.Faces[i].EdgeVis & 1) != 0; // EDGE_A
-		}
-	}
-	else if (gb && gb->triVertices() && gb->triFaces())
-	{
-		// EditableMesh path: tri buffers (0x0914 vertices / 0x0912 faces). Vis bits + matID pack
-		// into the face's flags/smoothingGroups word (matID at high 16 bits).
-		verts = *gb->triVertices();
-		const std::vector<STORAGE::CGeomTriIndexInfo> &rf = *gb->triFaces();
-		faces.resize(rf.size());
-		for (size_t i = 0; i < rf.size(); ++i)
-		{
-			const STORAGE::CGeomTriIndexInfo &f = rf[i];
-			faces[i].V[0] = f.a; faces[i].V[1] = f.b; faces[i].V[2] = f.c;
-			uint32 faceFlags = f.smoothingGroups;
-			faces[i].MatId = faceFlags >> 16;
-			faces[i].Vis0 = (faceFlags & 2) != 0; // EDGE_B
-			faces[i].Vis1 = (faceFlags & 4) != 0; // EDGE_C
-			faces[i].Vis2 = (faceFlags & 1) != 0; // EDGE_A
-		}
-	}
-	else if (gb && gb->polyVertices() && gb->polyFaces())
-	{
-		// EditablePoly path: poly buffers (0x0100 verts / 0x011a faces) triangulated via
-		// CGeomObject::triangulatePolyFace, same code path shape's mesh_eval uses. Poly
-		// triangulation subdivides the polygon interior with all-edges-visible (the export path
-		// reads the low 3 bits only for shading, so all-visible is fine).
-		const std::vector<STORAGE::CGeomPolyVertexInfo> &pv = *gb->polyVertices();
-		const std::vector<STORAGE::CGeomPolyFaceInfo> &pf = *gb->polyFaces();
-		verts.resize(pv.size());
-		for (size_t i = 0; i < pv.size(); ++i)
-			verts[i] = pv[i].v;
-		std::vector<STORAGE::CGeomTriIndex> tris;
-		for (size_t i = 0; i < pf.size(); ++i)
-		{
-			const STORAGE::CGeomPolyFaceInfo &face = pf[i];
-			if (face.Vertices.size() < 3) continue;
-			tris.clear();
-			CGeomObject::triangulatePolyFace(tris, face);
-			for (size_t t = 0; t < tris.size(); ++t)
-			{
-				SRawFace ff;
-				ff.V[0] = tris[t].a; ff.V[1] = tris[t].b; ff.V[2] = tris[t].c;
-				ff.MatId = (uint32)face.Material;
-				ff.Vis0 = ff.Vis1 = ff.Vis2 = true;
-				faces.push_back(ff);
-			}
-		}
-	}
-	else if (baseCid == PRIMMESH::CLASSID_BOX || baseCid == PRIMMESH::CLASSID_CYLINDER
-	         || baseCid == PRIMMESH::CLASSID_SPHERE || baseCid == PRIMMESH::CLASSID_PLANE)
-	{
-		// Parametric primitive path: locate the ref-0 old-style ParamBlock (superclass 0x8),
-		// drive PRIMMESH::buildParametricMesh for ground-truth-exact topology (see design doc
-		// §10g's primitive dataset round). The material id of each face its generator gives it, as
-		// the plugin takes the id of each face of the mesh the program converts the object to
-		// (createCollisionMeshBuild: a cylinder's caps and side, a box's six sides); the edges the
-		// primitive shows visible (a box and a plane hide the diagonals of their quads, a cylinder those
-		// of its side quads and the spokes of its caps). Base collision nodes are frequently plain
-		// Boxes with an Edit Mesh modifier stack on top (§10g), so the modifier evaluation pass below
-		// still gets to run.
-		CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(obj);
-		CSceneClass *pblock = nullptr;
-		for (uint r = 0; rm && r < rm->nbReferences(); ++r)
-		{
-			CSceneClass *ref = dynamic_cast<CSceneClass *>(rm->getReference(r));
-			if (ref && ref->classDesc()->superClassId() == 0x8)
-			{
-				pblock = ref;
-				break;
-			}
-		}
-		if (!pblock) { err = "parametric primitive without ref-0 pblock"; return false; }
-		std::map<sint32, OLDPBLOCK::SParam> params;
-		OLDPBLOCK::readOldParamBlock(pblock, params);
-
-		std::vector<NLMISC::CVector> pverts;
-		std::vector<PRIMMESH::SPrimTri> ptris;
-		if (!PRIMMESH::buildParametricMesh(baseCid, params, pverts, ptris))
-		{
-			err = "parametric primitive build failed";
-			return false;
-		}
-		const std::string notBuilt = PRIMMESH::settingsNotBuilt(baseCid, params);
-		if (!notBuilt.empty())
-			fprintf(stderr, "WARNING: collision node '%s': settings of its primitive the export does not build, the mesh is built "
-			                "without them: %s\n",
-			    ucstring(node.userName()).toUtf8().c_str(), notBuilt.c_str());
-		verts.swap(pverts);
-		faces.resize(ptris.size());
-		for (size_t i = 0; i < ptris.size(); ++i)
-		{
-			faces[i].V[0] = ptris[i].V[0];
-			faces[i].V[1] = ptris[i].V[1];
-			faces[i].V[2] = ptris[i].V[2];
-			faces[i].MatId = ptris[i].MatId;
-			faces[i].Vis0 = (ptris[i].HiddenEdges & 2) == 0; // EDGE_B
-			faces[i].Vis1 = (ptris[i].HiddenEdges & 4) == 0; // EDGE_C
-			faces[i].Vis2 = (ptris[i].HiddenEdges & 1) == 0; // EDGE_A
-		}
-	}
-	else
-	{
-		err = "unsupported base object class " + baseCid.toString();
-		return false;
-	}
-
-	// Apply modifier ops base-upward (opStack was collected outermost-first, so replay back to
-	// front — mirrors pipeline_max_export_ig's nodeWorldMesh). Created verts and faces are
-	// applied via the shared EDITMESH::applyEdits; §10v's "created geometry missing" warning is
-	// retired — §10w decoded 0x0130/0x0208 and §10z-ter corrected 0x0210 (face-vertex remap, not
-	// created map-1 faces) so the output carries all three.
-	const char *dbgOps = getenv("PMB_DEBUG_MESH");
-	// Empty string ("") = debug every collision node; otherwise match by exact node user name.
-	bool dbgThis = dbgOps && (dbgOps[0] == 0 || ucstring(node.userName()).toUtf8() == dbgOps);
-	if (dbgThis)
-		fprintf(stderr, "DEBUG node %s base=%s stack of %u ops (outermost first)\n",
-			ucstring(node.userName()).toUtf8().c_str(), obj->classDesc()->classId().toString().c_str(),
-			(uint)opStack.size());
-	for (uint i = (uint)opStack.size(); i > 0; --i)
-	{
-		if (dbgThis)
-		{
-			const SModOp &op = opStack[i - 1];
-			if (op.Type == 0)
-				fprintf(stderr, "  op[%u] EditMesh: moves=%u remap=%u attribs=%u createdV=%u createdF=%u delV=%u delF=%u\n",
-					i - 1, (uint)op.Edits.Moves.size(), (uint)op.Edits.FaceRemap.size(),
-					(uint)op.Edits.FaceAttribs.size(), (uint)op.Edits.CreatedVerts.size(),
-					(uint)op.Edits.CreatedFacesA.size(), (uint)op.Edits.DelVerts.size(),
-					(uint)op.Edits.DelFaces.size());
-			else if (op.Type == 1)
-				fprintf(stderr, "  op[%u] Mirror axis=%d offset=%g copy=%d\n",
-					i - 1, op.MirrorAxis, op.MirrorOffset, op.MirrorCopy ? 1 : 0);
-			else
-				fprintf(stderr, "  op[%u] XForm\n", i - 1);
-		}
-		if (opStack[i - 1].Type == 0)
-			applyEditMeshEdits(opStack[i - 1].Edits, verts, faces, ucstring(node.userName()).toUtf8());
-		else if (opStack[i - 1].Type == 1)
-			applyMirror(opStack[i - 1], verts, faces);
-		else
-			applyXForm(opStack[i - 1], verts);
-		if (dbgThis)
-			fprintf(stderr, "    -> %u verts, %u faces\n", (uint)verts.size(), (uint)faces.size());
+		const MESHEVAL::SEvalFace &f = mesh.Faces[i];
+		faces[i].V[0] = f.V[0];
+		faces[i].V[1] = f.V[1];
+		faces[i].V[2] = f.V[2];
+		faces[i].MatId = f.matID();
+		faces[i].Vis0 = (f.Flags & 2) != 0; // EDGE_B
+		faces[i].Vis1 = (f.Flags & 4) != 0; // EDGE_C
+		faces[i].Vis2 = (f.Flags & 1) != 0; // EDGE_A
 	}
 	return true;
 }
@@ -588,7 +179,6 @@ bool extractObjectMesh(INode &node, CSceneClass *rawObj, std::vector<NLMISC::CVe
 struct SCandidate
 {
 	INode *Node;
-	CSceneClass *Obj; // raw object reference (node.getReference(1)); modifier stack unwrapped later
 	bool Collision;
 	bool Exterior;
 	std::string IgName;
@@ -636,11 +226,11 @@ struct SNodeMesh
 // Extract a node's evaluated mesh in WORLD space: object-space geometry + modifiers via
 // extractObjectMesh, then the node's world transform (objectTM = offsetLocal * nodeTM, same
 // composition as every other tri-mesh reader in this project).
-bool extractNodeMesh(INode &node, CSceneClass *rawObj, MAXSCENE::SNodeTMCache &tmCache, SNodeMesh &out, std::string &err)
+bool extractNodeMesh(INode &node, MAXSCENE::SNodeTMCache &tmCache, SNodeMesh &out, std::string &err)
 {
 	std::vector<NLMISC::CVector> objVerts;
 	std::vector<SRawFace> objFaces;
-	if (!extractObjectMesh(node, rawObj, objVerts, objFaces, err)) return false;
+	if (!extractObjectMesh(node, objVerts, objFaces, err)) return false;
 
 	MAXMATH::Point3M offPos; MAXMATH::QuatM offRot; MAXMATH::ScaleValueM offScale;
 	bool hasOffset = MAXSCENE::readObjectOffset(&node, offPos, offRot, offScale);
@@ -685,7 +275,7 @@ bool buildCollisionMesh(const std::vector<SCandidate *> &group, MAXSCENE::SNodeT
 	{
 		SNodeMesh mesh;
 		std::string nerr;
-		if (!extractNodeMesh(*group[n]->Node, group[n]->Obj, tmCache, mesh, nerr))
+		if (!extractNodeMesh(*group[n]->Node, tmCache, mesh, nerr))
 		{
 			// The node is one of the scene's geometry the reference plugin builds into the group, and its mesh is not
 			// read here (an object or a modifier the export does not read): the group's mesh is built without it, and
@@ -856,7 +446,6 @@ int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm,
 		if (!rawObj) continue;
 
 		if (isXRefObject(rawObj) && !ligoMode) continue; // direct mode never selects XRefs
-		CSceneClass *obj = rawObj; // modifier stack (if any) is unwrapped in extractObjectMesh
 
 		bool collision = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_COLLISION, 0) == 1;
 		bool exterior = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_COLLISION_EXTERIOR, 0) == 1;
@@ -865,7 +454,6 @@ int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm,
 
 		SCandidate c;
 		c.Node = node;
-		c.Obj = obj;
 		c.Collision = collision;
 		c.Exterior = exterior;
 		c.IgName = APPDATA::getScriptAppDataStr(node, NEL3D_APPDATA_IGNAME, "");

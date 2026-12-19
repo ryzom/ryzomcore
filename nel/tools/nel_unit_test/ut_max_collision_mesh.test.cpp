@@ -33,6 +33,7 @@
 #include <nel/misc/types_nl.h>
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
+#include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
 #include <nel/misc/ucstring.h>
 
@@ -56,6 +57,7 @@
 #include "../3d/pipeline_max_export_shape/mesh_eval.h"
 #include "../3d/pipeline_max/builtin/geom_object.h"
 #include "../3d/pipeline_max/builtin/param_block.h"
+#include "../3d/pipeline_max/builtin/storage/app_data.h"
 #include "../3d/pipeline_max/builtin/storage/geom_buffers.h"
 
 using namespace PIPELINE::MAX;
@@ -880,6 +882,65 @@ TEST(CUTMaxCollisionMesh, TheFacesOfABoxHideTheDiagonalsOfItsSides)
 			EXPECT_TRUE(visibility[2]) << "group " << g << " face " << i;
 		}
 	}
+}
+#endif
+
+#ifdef PMB_CMB_EXPORTER
+// The collision export's flow (pipeline_max_export_cmb/main.cpp, compiled in)
+int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, bool ligoMode,
+    std::vector<std::pair<std::string, std::vector<uint8> > > &filesOut, uint &notRead);
+
+// The collision export evaluates a node as the shape export does, and its skin modifiers as the world state of the node
+// takes them: the node skin_mesh of the test scene (an editable mesh made from a box, under a Skin), made in memory a
+// collision node of a group of its own, gives a collision mesh of the vertices and faces the shape export's evaluation
+// gives it, with a warning that the skin, which deforms it by the pose of the scene, is left out (the shape export, which
+// takes the mesh without the skin, says nothing of it)
+TEST(CUTMaxCollisionMesh, TheCollisionExportEvaluatesANodeAsTheShapeExportDoes)
+{
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(PIPELINE_MAX_TEST_SCENE, lm));
+	CNodeImpl *node = nullptr;
+	CSceneClassContainer *ssc = lm.Scene->container();
+	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end() && !node; ++it)
+	{
+		CNodeImpl *n = dynamic_cast<CNodeImpl *>(it->second);
+		if (n && ucstring(n->userName()).toUtf8() == "skin_mesh")
+			node = n;
+	}
+	ASSERT_TRUE(node);
+	// (the application data of the collision flag and of the instance group name)
+	ASSERT_TRUE(node->appData()->setScriptString(1423062613, "1"));
+	ASSERT_TRUE(node->appData()->setScriptString(1423062564, "skin_group"));
+	MESHEVAL::SEvalMesh shape;
+	std::vector<std::string> shapeWarnings;
+	ASSERT_TRUE(MESHEVAL::evalNodeMesh(*node, shape, &shapeWarnings));
+	EXPECT_EQ(shapeWarnings.end(), std::find(shapeWarnings.begin(), shapeWarnings.end(), "modifier:skin"));
+
+	std::vector<std::pair<std::string, std::vector<uint8> > > files;
+	uint notRead = 0;
+	testing::internal::CaptureStderr();
+	const int rc = pmbExportCmbsForGltf(PIPELINE_MAX_TEST_SCENE, lm, false, files, notRead);
+	const std::string output = testing::internal::GetCapturedStderr();
+	PMAXLOAD::freeLoadedMax(lm);
+	EXPECT_EQ(0, rc) << output;
+	EXPECT_EQ(0u, notRead) << output;
+	EXPECT_NE(std::string::npos, output.find("skin modifier")) << output;
+	EXPECT_NE(std::string::npos, output.find("deforms the mesh by the pose of the scene")) << output;
+	EXPECT_EQ(std::string::npos, output.find("unhandled modifier")) << output;
+	const std::vector<uint8> *bytes = nullptr;
+	for (size_t i = 0; i < files.size(); ++i)
+		if (files[i].first == "skin_group")
+			bytes = &files[i].second;
+	ASSERT_TRUE(bytes) << output;
+	NLMISC::CMemStream stream;
+	stream.serialBuffer(const_cast<uint8 *>(&(*bytes)[0]), (uint)bytes->size());
+	stream.invert();
+	std::vector<NLMISC::CVector> vertices;
+	stream.serialCont(vertices);
+	uint32 faceCount = 0;
+	stream.serial(faceCount);
+	EXPECT_EQ(shape.Verts.size(), vertices.size());
+	EXPECT_EQ(shape.Faces.size(), faceCount);
 }
 #endif
 

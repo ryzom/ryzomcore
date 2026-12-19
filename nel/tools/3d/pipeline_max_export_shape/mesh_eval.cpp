@@ -3121,7 +3121,7 @@ static bool extractExtrudedSpline(CSceneClass *base, CSceneClass *mod, SEvalMesh
 	return false;
 }
 
-bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warnings)
+bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warnings, TSkinModifiers skins)
 {
 	std::string name = nodeName(node);
 	std::vector<CSceneClass *> mods;
@@ -3364,9 +3364,20 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 		          && mod->classDesc()->superClassId() == 0x810) // Physique (geometry-neutral)
 		         || mcid == NLMISC::CClassId(0x0095c723, 0x00015666)) // Skin (geometry-neutral)
 		{
-			// Skinning weights are applied after mesh eval (PHYSIQUESKIN); the modifier itself
-			// does not rewrite geometry at export time (the reference disables it first).
-			skinModifiers.push_back(ucstring(mod->classDesc()->displayName()).toUtf8());
+			if (skins == SkinsAsWorldState)
+			{
+				// the world state of the node is the mesh the skin deforms by the pose of the scene
+				fprintf(stderr, "WARNING: mesh '%s' skin modifier '%s' deforms the mesh by the pose of the scene, which is not "
+				                "evaluated; evaluated without it\n",
+				    name.c_str(), ucstring(mod->classDesc()->displayName()).toUtf8().c_str());
+				if (warnings) warnings->push_back("modifier:skin");
+			}
+			else
+			{
+				// Skinning weights are applied after mesh eval (PHYSIQUESKIN); the modifier itself
+				// does not rewrite geometry at export time (the reference disables it first).
+				skinModifiers.push_back(ucstring(mod->classDesc()->displayName()).toUtf8());
+			}
 		}
 		else if (UVWMAP::isUvwMapModifier(mod))
 		{
