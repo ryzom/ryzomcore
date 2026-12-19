@@ -315,9 +315,12 @@ void CViewportCore::release()
 	m_RingMaterial = NL3D::CMaterial();
 	m_LandscapeLineMaterial = NL3D::CMaterial();
 	m_WireTexture = nullptr;
-	// the overlay's texture is made again from its picture with the next driver
-	m_OverlayMaterial = NL3D::CMaterial();
-	m_OverlayTexture = nullptr;
+	// the overlays' textures are made again from their pictures with the next driver
+	for (SOverlay &overlay : m_Overlays)
+	{
+		overlay.Material = NL3D::CMaterial();
+		overlay.Texture = nullptr;
+	}
 	// so are the texture and the materials of the helpers
 	m_Helpers.release();
 	destroyLandscape();
@@ -414,9 +417,9 @@ bool CViewportCore::render(bool swap, bool overlay)
 		drawHelpers();
 		// over everything, last: its mask's drawing may take the depth of the frame (Direct3D shares it with the target)
 		m_OutlinedDrawn = m_Options.Outline ? drawOutline() : 0;
-		// over the outline too: it is no part of the scene
+		// over the outline too: they are no part of the scene
 		if (overlay)
-			drawOverlay();
+			drawOverlays();
 		releaseRetiredShapes();
 		drawn = true;
 	}
@@ -793,93 +796,121 @@ void CViewportCore::drawMaskQuad(NL3D::CMaterial &material, const float offsets[
 	driver->renderRawQuads(material, 0, 1);
 }
 
-void CViewportCore::setOverlay(const uint8 *rgba, uint32 width, uint32 height, uint32 stride, sint32 left, sint32 top)
+void CViewportCore::setOverlay(TOverlay which, const uint8 *rgba, uint32 width, uint32 height, uint32 stride, sint32 left, sint32 top)
 {
 	if (!rgba || width == 0 || height == 0)
 	{
-		clearOverlay();
+		clearOverlay(which);
 		return;
 	}
+	SOverlay &overlay = m_Overlays[which];
 	// in a square texture of a power of two, which every driver takes; the rest of it stays transparent
 	uint32 side = 1;
 	while (side < width || side < height)
 		side <<= 1;
-	if (side != m_OverlayTextureSize)
+	if (side != overlay.TextureSize)
 	{
-		m_OverlayTextureSize = side;
-		m_OverlayPixels.assign((size_t)side * side * 4, 0);
+		overlay.TextureSize = side;
+		overlay.Pixels.assign((size_t)side * side * 4, 0);
 		// another size is another texture for the driver
-		m_OverlayTexture = nullptr;
+		overlay.Texture = nullptr;
 	}
-	else if (width < m_OverlayWidth || height < m_OverlayHeight)
+	else if (width < overlay.Width || height < overlay.Height)
 	{
-		std::fill(m_OverlayPixels.begin(), m_OverlayPixels.end(), (uint8)0);
+		std::fill(overlay.Pixels.begin(), overlay.Pixels.end(), (uint8)0);
 	}
 	for (uint32 y = 0; y < height; ++y)
-		memcpy(&m_OverlayPixels[(size_t)y * side * 4], rgba + (size_t)y * stride, (size_t)width * 4);
-	m_OverlayWidth = width;
-	m_OverlayHeight = height;
-	m_OverlayLeft = left;
-	m_OverlayTop = top;
-	m_OverlayChanged = true;
+		memcpy(&overlay.Pixels[(size_t)y * side * 4], rgba + (size_t)y * stride, (size_t)width * 4);
+	overlay.Width = width;
+	overlay.Height = height;
+	overlay.Left = left;
+	overlay.Top = top;
+	overlay.Changed = true;
 }
 
-void CViewportCore::clearOverlay()
+void CViewportCore::clearOverlay(TOverlay which)
 {
-	m_OverlayWidth = 0;
-	m_OverlayHeight = 0;
+	m_Overlays[which].Width = 0;
+	m_Overlays[which].Height = 0;
 }
 
-void CViewportCore::drawOverlay()
+bool CViewportCore::hasOverlay() const
 {
-	if (!hasOverlay() || !m_Driver)
+	for (uint i = 0; i < OverlayCount; ++i)
+	{
+		if (hasOverlay((TOverlay)i))
+			return true;
+	}
+	return false;
+}
+
+void CViewportCore::drawOverlays()
+{
+	if (!m_Driver || !hasOverlay())
 		return;
 	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
-	if (!m_OverlayTexture)
+	NLMISC::CMatrix identity;
+	identity.identity();
+	driver->setupViewport(NL3D::CViewport());
+	driver->setupScissor(NL3D::CScissor());
+	driver->setupViewMatrix(identity);
+	driver->setupModelMatrix(identity);
+	driver->setFrustum(0.f, (float)m_Width, 0.f, (float)m_Height, -1.f, 1.f, false);
+	for (SOverlay &overlay : m_Overlays)
+	{
+		if (overlay.Width != 0 && overlay.Height != 0)
+			drawOverlay(overlay);
+	}
+}
+
+void CViewportCore::drawOverlay(SOverlay &overlay)
+{
+	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
+	if (!overlay.Texture)
 	{
 		// the picture texel for pixel, as it is: no filtering, no mipmaps
-		NL3D::CTextureMem *texture = new NL3D::CTextureMem(&m_OverlayPixels[0], (uint32)m_OverlayPixels.size(), false, false, m_OverlayTextureSize,
-		    m_OverlayTextureSize, NLMISC::CBitmap::RGBA);
+		NL3D::CTextureMem *texture = new NL3D::CTextureMem(&overlay.Pixels[0], (uint32)overlay.Pixels.size(), false, false, overlay.TextureSize,
+		    overlay.TextureSize, NLMISC::CBitmap::RGBA);
 		texture->setFilterMode(NL3D::ITexture::Nearest, NL3D::ITexture::NearestMipMapOff);
 		texture->setWrapS(NL3D::ITexture::Clamp);
 		texture->setWrapT(NL3D::ITexture::Clamp);
-		m_OverlayTexture = texture;
-		m_OverlayMaterial = NL3D::CMaterial();
-		m_OverlayMaterial.initUnlit();
-		m_OverlayMaterial.setColor(NLMISC::CRGBA::White);
-		m_OverlayMaterial.setTexture(0, texture);
-		m_OverlayMaterial.texEnvOpRGB(0, NL3D::CMaterial::Replace);
-		m_OverlayMaterial.texEnvArg0RGB(0, NL3D::CMaterial::Texture, NL3D::CMaterial::SrcColor);
-		m_OverlayMaterial.texEnvOpAlpha(0, NL3D::CMaterial::Replace);
-		m_OverlayMaterial.texEnvArg0Alpha(0, NL3D::CMaterial::Texture, NL3D::CMaterial::SrcAlpha);
+		overlay.Texture = texture;
+		overlay.Material = NL3D::CMaterial();
+		overlay.Material.initUnlit();
+		overlay.Material.setColor(NLMISC::CRGBA::White);
+		overlay.Material.setTexture(0, texture);
+		overlay.Material.texEnvOpRGB(0, NL3D::CMaterial::Replace);
+		overlay.Material.texEnvArg0RGB(0, NL3D::CMaterial::Texture, NL3D::CMaterial::SrcColor);
+		overlay.Material.texEnvOpAlpha(0, NL3D::CMaterial::Replace);
+		overlay.Material.texEnvArg0Alpha(0, NL3D::CMaterial::Texture, NL3D::CMaterial::SrcAlpha);
 		// premultiplied by its alpha
-		m_OverlayMaterial.setBlend(true);
-		m_OverlayMaterial.setSrcBlend(NL3D::CMaterial::one);
-		m_OverlayMaterial.setDstBlend(NL3D::CMaterial::invsrcalpha);
-		m_OverlayMaterial.setZWrite(false);
-		m_OverlayMaterial.setZFunc(NL3D::CMaterial::always);
-		m_OverlayMaterial.setDoubleSided(true);
-		m_OverlayChanged = false;
+		overlay.Material.setBlend(true);
+		overlay.Material.setSrcBlend(NL3D::CMaterial::one);
+		overlay.Material.setDstBlend(NL3D::CMaterial::invsrcalpha);
+		overlay.Material.setZWrite(false);
+		overlay.Material.setZFunc(NL3D::CMaterial::always);
+		overlay.Material.setDoubleSided(true);
+		overlay.Changed = false;
 	}
-	else if (m_OverlayChanged)
+	else if (overlay.Changed)
 	{
-		m_OverlayTexture->touch();
-		m_OverlayChanged = false;
+		overlay.Texture->touch();
+		overlay.Changed = false;
 	}
-	if (m_OverlayVertices.getNumVertices() != 4)
+	if (overlay.Vertices.getNumVertices() != 4)
 	{
-		m_OverlayVertices.setName("CViewportCore::m_OverlayVertices");
-		m_OverlayVertices.setVertexFormat(NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::TexCoord0Flag);
-		m_OverlayVertices.setBufferUsage(NL3D::CVertexBuffer::SmallStream, false);
-		m_OverlayVertices.setNumVertices(4);
+		overlay.Vertices.setName("CViewportCore::m_Overlays");
+		overlay.Vertices.setVertexFormat(NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::TexCoord0Flag);
+		overlay.Vertices.setBufferUsage(NL3D::CVertexBuffer::SmallStream, false);
+		overlay.Vertices.setNumVertices(4);
 	}
 	{
 		// in pixels of the view, y up: the top row of the picture at its top
-		const float x0 = (float)m_OverlayLeft, x1 = x0 + (float)m_OverlayWidth;
-		const float y1 = (float)m_Height - (float)m_OverlayTop, y0 = y1 - (float)m_OverlayHeight;
-		const float u1 = (float)m_OverlayWidth / (float)m_OverlayTextureSize, v1 = (float)m_OverlayHeight / (float)m_OverlayTextureSize;
+		const float x0 = (float)overlay.Left, x1 = x0 + (float)overlay.Width;
+		const float y1 = (float)m_Height - (float)overlay.Top, y0 = y1 - (float)overlay.Height;
+		const float u1 = (float)overlay.Width / (float)overlay.TextureSize, v1 = (float)overlay.Height / (float)overlay.TextureSize;
 		NL3D::CVertexBufferReadWrite vertices;
-		m_OverlayVertices.lock(vertices);
+		overlay.Vertices.lock(vertices);
 		vertices.setVertexCoord(0, NLMISC::CVector(x0, 0.f, y0));
 		vertices.setTexCoord(0, 0, 0.f, v1);
 		vertices.setVertexCoord(1, NLMISC::CVector(x1, 0.f, y0));
@@ -889,15 +920,8 @@ void CViewportCore::drawOverlay()
 		vertices.setVertexCoord(3, NLMISC::CVector(x0, 0.f, y1));
 		vertices.setTexCoord(3, 0, 0.f, 0.f);
 	}
-	NLMISC::CMatrix identity;
-	identity.identity();
-	driver->setupViewport(NL3D::CViewport());
-	driver->setupScissor(NL3D::CScissor());
-	driver->setupViewMatrix(identity);
-	driver->setupModelMatrix(identity);
-	driver->setFrustum(0.f, (float)m_Width, 0.f, (float)m_Height, -1.f, 1.f, false);
-	driver->activeVertexBuffer(m_OverlayVertices);
-	driver->renderRawQuads(m_OverlayMaterial, 0, 1);
+	driver->activeVertexBuffer(overlay.Vertices);
+	driver->renderRawQuads(overlay.Material, 0, 1);
 }
 
 uint CViewportCore::drawOutline()

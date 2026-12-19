@@ -285,7 +285,7 @@ void CNavCubeControl::setShown(bool shown)
 	{
 		cancel();
 		leave();
-		m_Core.clearOverlay();
+		m_Core.clearOverlay(CViewportCore::OverlayCube);
 		m_OverlaySet = false;
 		m_PictureValid = false;
 	}
@@ -514,7 +514,7 @@ void CNavCubeControl::beforeFrame(const QPalette &palette)
 	QPoint place;
 	if (picture(palette, place).isNull() && m_OverlaySet)
 	{
-		m_Core.clearOverlay();
+		m_Core.clearOverlay(CViewportCore::OverlayCube);
 		m_OverlaySet = false;
 	}
 }
@@ -557,7 +557,7 @@ QImage CNavCubeControl::picture(const QPalette &palette, QPoint &place)
 	m_PicturePalette = palette.cacheKey();
 	// to the core, which draws it over the frames that go to the screen
 	const QImage rgba = m_Picture.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
-	m_Core.setOverlay(rgba.constBits(), (uint32)rgba.width(), (uint32)rgba.height(), (uint32)rgba.bytesPerLine(), place.x(), place.y());
+	m_Core.setOverlay(CViewportCore::OverlayCube, rgba.constBits(), (uint32)rgba.width(), (uint32)rgba.height(), (uint32)rgba.bytesPerLine(), place.x(), place.y());
 	m_OverlaySet = true;
 	return m_Picture;
 }

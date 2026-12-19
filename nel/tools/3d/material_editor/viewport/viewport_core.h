@@ -116,7 +116,7 @@ public:
 
 	/// Draws one frame. With swap false the frame stays in the back buffer for readBack(). False when
 	/// nothing could be drawn (no driver, a window without area, a lost device). overlay false leaves the
-	/// overlay out (setOverlay): a picture of the scene alone.
+	/// overlays out (setOverlay): a picture of the scene alone.
 	bool render(bool swap = true, bool overlay = true);
 	/// The back buffer, top row first: call after render(false).
 	void readBack(NLMISC::CBitmap &bitmap);
@@ -235,12 +235,22 @@ public:
 	/// The display scale of the view (device pixels per pixel): the outline keeps its thickness on the screen.
 	void setDisplayScale(float scale) { m_DisplayScale = scale > 0.f ? scale : 1.f; }
 	float displayScale() const { return m_DisplayScale; }
-	/// A picture drawn over the frame, last, by render with overlay (the navigation cube): rows from the top of RGBA bytes
-	/// premultiplied by their alpha (stride bytes a row), its top left corner at left, top in device pixels of the view,
-	/// texel for pixel. It is kept when the driver comes again (init).
-	void setOverlay(const uint8 *rgba, uint32 width, uint32 height, uint32 stride, sint32 left, sint32 top);
-	void clearOverlay();
-	bool hasOverlay() const { return m_OverlayWidth != 0 && m_OverlayHeight != 0; }
+	/// The pictures drawn over the frame, last, by render with overlay, in this order: the box of the navigation cube and the
+	/// axes in the corner of the view.
+	enum TOverlay
+	{
+		OverlayCube = 0,
+		OverlayAxes,
+		OverlayCount
+	};
+	/// A picture drawn over the frame, last, by render with overlay: rows from the top of RGBA bytes premultiplied by their
+	/// alpha (stride bytes a row), its top left corner at left, top in device pixels of the view, texel for pixel. It is kept
+	/// when the driver comes again (init).
+	void setOverlay(TOverlay overlay, const uint8 *rgba, uint32 width, uint32 height, uint32 stride, sint32 left, sint32 top);
+	void clearOverlay(TOverlay overlay);
+	bool hasOverlay(TOverlay overlay) const { return m_Overlays[overlay].Width != 0 && m_Overlays[overlay].Height != 0; }
+	/// Whether a picture of any kind is drawn over the frame.
+	bool hasOverlay() const;
 	/// The helpers the view draws over the scene for the nodes that are no shapes (helper_overlay.h): those of the
 	/// document (its PACS primitives; the scene binding gives them) and those of the lights of the file, which are
 	/// made here from the lighting (setLighting). They are drawn after the scene and before the selection outline,
@@ -398,8 +408,10 @@ private:
 	/// A quad over the whole target with four sets of texture coordinates: the mask's at the pixel offsets of stages 0 to 2,
 	/// and at the pixel itself on stage 3.
 	void drawMaskQuad(NL3D::CMaterial &material, const float offsets[3][2]);
-	/// The overlay over the frame (setOverlay), blended by its alpha.
-	void drawOverlay();
+	struct SOverlay;
+	/// The overlays over the frame (setOverlay), in their order, each blended by its alpha.
+	void drawOverlays();
+	void drawOverlay(SOverlay &overlay);
 	/// The helpers of the document and of the lights of the file, given to m_Helpers.
 	void updateHelpers();
 	/// Builds the lines and the icons of the helpers for the camera as it is; false when there is no helper.
@@ -508,18 +520,23 @@ private:
 	uint m_OutlinedDrawn = 0;
 	std::string m_OutlineProblem;
 
-	/// The overlay: its picture in a texture of a power of two on each side (the picture at its top left), its size and place,
-	/// the texture made from it (with the driver) and whether the picture changed since it was taken.
-	std::vector<uint8> m_OverlayPixels;
-	uint32 m_OverlayWidth = 0;
-	uint32 m_OverlayHeight = 0;
-	uint32 m_OverlayTextureSize = 0;
-	sint32 m_OverlayLeft = 0;
-	sint32 m_OverlayTop = 0;
-	NLMISC::CSmartPtr<NL3D::ITexture> m_OverlayTexture;
-	bool m_OverlayChanged = false;
-	NL3D::CMaterial m_OverlayMaterial;
-	NL3D::CVertexBuffer m_OverlayVertices;
+	/// An overlay: its picture in a texture of a power of two on each side (the picture at its top left), its size and place,
+	/// the texture made from it (with the driver; it reads the pixels where they are) and whether the picture changed since
+	/// it was taken.
+	struct SOverlay
+	{
+		std::vector<uint8> Pixels;
+		uint32 Width = 0;
+		uint32 Height = 0;
+		uint32 TextureSize = 0;
+		sint32 Left = 0;
+		sint32 Top = 0;
+		NLMISC::CSmartPtr<NL3D::ITexture> Texture;
+		bool Changed = false;
+		NL3D::CMaterial Material;
+		NL3D::CVertexBuffer Vertices;
+	};
+	SOverlay m_Overlays[OverlayCount];
 
 	/// The helpers: what draws them, those the document gave, whether a frame draws them and what the last drew.
 	CHelperOverlay m_Helpers;

@@ -246,12 +246,31 @@ void checkOverlay(TViewportDriver driver)
 			}
 		}
 	}
-	core.setOverlay(&picture[0], w, h, w * 4, 290, 10);
+	core.setOverlay(CViewportCore::OverlayCube, &picture[0], w, h, w * 4, 290, 10);
 	ASSERT_TRUE(core.hasOverlay());
+	ASSERT_TRUE(core.hasOverlay(CViewportCore::OverlayCube));
+	ASSERT_FALSE(core.hasOverlay(CViewportCore::OverlayAxes));
+	// the other overlay: a picture of 8 x 6 at (4, 230), opaque green, at the bottom left corner
+	const uint32 w2 = 8, h2 = 6;
+	std::vector<uint8> second(w2 * h2 * 4);
+	for (uint32 i = 0; i < w2 * h2; ++i)
+	{
+		uint8 *p = &second[i * 4];
+		p[0] = 0, p[1] = 255, p[2] = 0, p[3] = 255;
+	}
+	core.setOverlay(CViewportCore::OverlayAxes, &second[0], w2, h2, w2 * 4, 4, 230);
+	ASSERT_TRUE(core.hasOverlay(CViewportCore::OverlayAxes));
 	NLMISC::CBitmap frame;
 	ASSERT_TRUE(core.render(false));
 	core.readBack(frame);
 	const NLMISC::CRGBA background = options.Background;
+	// both, each at its place
+	EXPECT_TRUE(sameColour(frame.getPixelColor(4, 230), NLMISC::CRGBA(0, 255, 0), 2)) << name;
+	EXPECT_TRUE(sameColour(frame.getPixelColor(11, 235), NLMISC::CRGBA(0, 255, 0), 2)) << name;
+	EXPECT_TRUE(sameColour(frame.getPixelColor(3, 232), background, 2)) << name;
+	EXPECT_TRUE(sameColour(frame.getPixelColor(12, 232), background, 2)) << name;
+	EXPECT_TRUE(sameColour(frame.getPixelColor(8, 229), background, 2)) << name;
+	EXPECT_TRUE(sameColour(frame.getPixelColor(8, 236), background, 2)) << name;
 	// texel for pixel at its place, its top row at the top
 	EXPECT_TRUE(sameColour(frame.getPixelColor(300, 10), NLMISC::CRGBA(255, 0, 0), 2)) << name;
 	EXPECT_TRUE(sameColour(frame.getPixelColor(309, 15), NLMISC::CRGBA(255, 0, 0), 2)) << name;
@@ -269,14 +288,22 @@ void checkOverlay(TViewportDriver driver)
 	EXPECT_TRUE(sameColour(frame.getPixelColor(300, 22), background, 2)) << name;
 	core.render(true);
 
-	// a frame of the scene alone, and with the overlay cleared
+	// a frame of the scene alone, and with the overlays cleared one after the other
 	ASSERT_TRUE(core.render(false, false));
 	core.readBack(frame);
 	EXPECT_TRUE(sameColour(frame.getPixelColor(300, 10), background, 2)) << name;
-	core.clearOverlay();
+	EXPECT_TRUE(sameColour(frame.getPixelColor(4, 230), background, 2)) << name;
+	core.clearOverlay(CViewportCore::OverlayCube);
+	EXPECT_TRUE(core.hasOverlay());
 	ASSERT_TRUE(core.render(false));
 	core.readBack(frame);
 	EXPECT_TRUE(sameColour(frame.getPixelColor(300, 10), background, 2)) << name;
+	EXPECT_TRUE(sameColour(frame.getPixelColor(4, 230), NLMISC::CRGBA(0, 255, 0), 2)) << name << ": the other overlay stays";
+	core.clearOverlay(CViewportCore::OverlayAxes);
+	EXPECT_FALSE(core.hasOverlay());
+	ASSERT_TRUE(core.render(false));
+	core.readBack(frame);
+	EXPECT_TRUE(sameColour(frame.getPixelColor(4, 230), background, 2)) << name;
 
 	// the cube itself, turned as the camera: the frame holds its picture over the background, pixel for pixel
 	CNavCubeControl cube(core);
