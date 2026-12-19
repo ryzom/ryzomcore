@@ -26,6 +26,8 @@
 
 #include "spline_mesh.h"
 
+#include <nel/misc/common.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -51,12 +53,25 @@ static CVector bez(const SPLINESHAPE::SKnot &a, const SPLINESHAPE::SKnot &b, flo
 void tessellateSpline(const SPLINESHAPE::SSpline &spline, sint steps, bool optimize,
                       bool adaptive, std::vector<CVector> &outPts)
 {
-	std::vector<bool> smooth;
+	std::vector<TPointSmoothness> smooth;
 	tessellateSpline(spline, steps, optimize, adaptive, outPts, smooth);
 }
 
+// Whether a surface is smooth across the knot: not at a corner or a Bezier corner knot, nor at a knot whose two handles
+// lie on it; unknown at a knot of another kind with one handle on it
+static TPointSmoothness knotSmoothness(const SPLINESHAPE::SKnot &k)
+{
+	if (k.KType == 1 || k.KType == 3)
+		return PointCorner;
+	const bool inOn = (k.InVec - k.Knot).sqrnorm() == 0.f;
+	const bool outOn = (k.OutVec - k.Knot).sqrnorm() == 0.f;
+	if (inOn && outOn)
+		return PointCorner;
+	return inOn || outOn ? PointUnknown : PointSmooth;
+}
+
 void tessellateSpline(const SPLINESHAPE::SSpline &spline, sint steps, bool optimize, bool adaptive,
-    std::vector<CVector> &outPts, std::vector<bool> &outSmooth)
+    std::vector<CVector> &outPts, std::vector<TPointSmoothness> &outSmooth)
 {
 	// Straight segments are left without intermediate points, as under the program's Optimize, which the meshes it made
 	// of the splines of the graphics folder show on; adaptive is treated as plain steps
@@ -71,8 +86,7 @@ void tessellateSpline(const SPLINESHAPE::SSpline &spline, sint steps, bool optim
 	for (uint i = 0; i < n; ++i)
 	{
 		outPts.push_back(ks[i].Knot);
-		// a knot that is neither a corner (1) nor a Bezier corner (3)
-		outSmooth.push_back(ks[i].KType != 1 && ks[i].KType != 3);
+		outSmooth.push_back(knotSmoothness(ks[i]));
 		if (i >= nSeg) break;
 		uint j = (i + 1) % n;
 		// Straight segments contribute no intermediate points: line-type segments, segments between two corner knots
@@ -87,7 +101,7 @@ void tessellateSpline(const SPLINESHAPE::SSpline &spline, sint steps, bool optim
 			for (sint s = 1; s <= steps; ++s)
 			{
 				outPts.push_back(bez(ks[i], ks[j], (float)s / (float)(steps + 1)));
-				outSmooth.push_back(true);
+				outSmooth.push_back(PointSmooth);
 			}
 		}
 	}
@@ -243,7 +257,7 @@ void layCurves(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool
 {
 	const uint nc = (uint)shape.Curves.size();
 	out.Points.assign(nc, std::vector<CVector>());
-	out.Smooth.assign(nc, std::vector<bool>());
+	out.Smooth.assign(nc, std::vector<TPointSmoothness>());
 	out.Closed.assign(nc, false);
 	out.Nested.assign(nc, false);
 	for (uint c = 0; c < nc; ++c)
@@ -379,6 +393,27 @@ bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimi
 		}
 	}
 
+	// The smoothing groups follow whether the sides are smooth across the points the pieces start from (the first point of
+	// a closed curve too, which its last piece ends at): a knot with one handle on it is not known there
+	if (extrusion.Smooth)
+	{
+		for (uint c = 0; c < nc; ++c)
+		{
+			const std::vector<TPointSmoothness> &smooth = laid.Smooth[c];
+			const bool closed = shape.Curves[c].Closed;
+			for (uint i = closed ? 0 : 1; i + (closed ? 0 : 1) < smooth.size(); ++i)
+			{
+				if (smooth[i] == PointUnknown)
+				{
+					why = NLMISC::toString("smoothing is asked for, and a knot of curve %u has one of its handles on it and the other off "
+					                       "it, across which the smoothing of the sides is not known here",
+					    c);
+					return false;
+				}
+			}
+		}
+	}
+
 	const sint32 levels = extrusion.Segments < 1 ? 1 : extrusion.Segments;
 	const float amount = std::max(-1000000.f, std::min(1000000.f, extrusion.Amount));
 	const float zSize = fabsf(amount);
@@ -446,7 +481,7 @@ bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimi
 		const uint n = (uint)laid.Points[c].size();
 		if (!n)
 			continue;
-		const std::vector<bool> &smooth = laid.Smooth[c];
+		const std::vector<TPointSmoothness> &smooth = laid.Smooth[c];
 		const bool closed = shape.Curves[c].Closed;
 		const uint pieces = closed ? n : n - 1;
 		const uint segVerts = pieces + (closed ? 0 : 1);
@@ -454,14 +489,14 @@ bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimi
 		for (sint32 level = 0; level < levels; ++level)
 		{
 			uint32 group = 0;
-			const bool firstSmooth = smooth[0];
+			const bool firstSmooth = smooth[0] == PointSmooth;
 			for (uint piece = 0; piece < pieces; ++piece)
 			{
 				const uint32 v1 = baseVert + piece;
 				const uint32 v2 = baseVert + (piece + 1) % segVerts;
 				const uint32 v3 = v1 + segVerts;
 				const uint32 v4 = v2 + segVerts;
-				const bool thisSmooth = smooth[piece];
+				const bool thisSmooth = smooth[piece] == PointSmooth;
 				if (piece > 0 && !thisSmooth)
 				{
 					++group;

@@ -191,13 +191,32 @@ TEST(CUTMaxSplineExtrude, ACurveWhoseCapFailsIsExtrudedAsStoredWithItsSidesAlone
 	}
 }
 
-// Caps on a curve the program caps are not built: the extrusion is refused, with why; without caps it is made, the
-// sides of the four pieces, the smoothing groups across the smooth points (the first point smooth: the last piece shares
-// group 0 with the first), no material id and no mapping where they are not asked for
-TEST(CUTMaxSplineExtrude, CapsTheProgramMakesAreRefusedAndSmoothPointsShareAGroup)
+namespace {
+
+/// The reference's square of Bezier knots with their handles on them, the second knot a corner (curve segments, no steps)
+SPLINESHAPE::SShape bezierSquare()
 {
-	SPLINESHAPE::SShape shape = curve(s_Square, 4, true, 2);
-	shape.Curves[0].Knots[1].KType = 1;
+	const uint32 knots[4][9] = {
+		{ 0x00000000, 0x00000000, 0, 0x00000000, 0x00000000, 0, 0x00000000, 0x00000000, 0 },
+		{ 0x3f800000, 0x00000000, 0, 0x3f000000, 0x00000000, 0, 0x3f800000, 0x3f000000, 0 },
+		{ 0x3f800000, 0x3f800000, 0, 0x3f800000, 0x3f800000, 0, 0x3f800000, 0x3f800000, 0 },
+		{ 0x00000000, 0x3f800000, 0, 0x00000000, 0x3f800000, 0, 0x00000000, 0x3f800000, 0 }
+	};
+	SPLINESHAPE::SShape shape = curve(s_Square, 0, true, 0);
+	for (uint k = 0; k < 4; ++k)
+		shape.Curves[0].Knots.push_back(knotOfBits(knots[k], k == 1 ? 1 : 2));
+	return shape;
+}
+
+} // namespace
+
+// Caps on a curve the program caps are not built: the extrusion is refused, with why (the reference's square with its end
+// cap has two cap triangles); without caps it is made, the sides of the four pieces, no material id and no mapping where
+// they are not asked for, and the smoothing groups of the reference's square without caps, 1, 4, 2, 4: a Bezier knot with
+// its handles on it is a corner, the group changes at every knot
+TEST(CUTMaxSplineExtrude, CapsTheProgramMakesAreRefusedAndKnotsWithTheirHandlesOnThemAreCorners)
+{
+	const SPLINESHAPE::SShape shape = bezierSquare();
 	SPLINEMESH::SExtrusion extrusion;
 	extrusion.Amount = 1.f;
 	extrusion.CapEnd = true;
@@ -211,16 +230,45 @@ TEST(CUTMaxSplineExtrude, CapsTheProgramMakesAreRefusedAndSmoothPointsShareAGrou
 	why.clear();
 	ASSERT_TRUE(SPLINEMESH::buildExtrudedMesh(shape, 0, true, false, extrusion, mesh, why)) << why;
 	ASSERT_EQ(8u, mesh.Verts.size());
+	for (uint v = 0; v < 4; ++v)
+	{
+		EXPECT_EQ(CVector(s_Square[v][0], s_Square[v][1], 0.f), mesh.Verts[v]) << "point " << v;
+		EXPECT_EQ(CVector(s_Square[v][0], s_Square[v][1], 1.f), mesh.Verts[4 + v]) << "point " << v;
+	}
 	ASSERT_EQ(8u, mesh.Faces.size());
 	EXPECT_TRUE(mesh.MapVerts.empty());
-	// point 1 is a corner: the group changes there; the last piece takes group 0 too, the first point being smooth
-	const uint32 groups[4] = { 1, 4, 4, 5 };
+	const uint32 groups[4] = { 1, 4, 2, 4 };
 	for (uint k = 0; k < 4; ++k)
 	{
-		EXPECT_EQ(groups[k], mesh.Faces[k * 2].SmGroup) << "piece " << k;
-		EXPECT_EQ(groups[k], mesh.Faces[k * 2 + 1].SmGroup) << "piece " << k;
-		EXPECT_EQ(0u, mesh.Faces[k * 2].MatId) << "piece " << k;
+		const std::string what = NLMISC::toString("piece %u", k);
+		expectFace(mesh.Faces[k * 2], k, (k + 1) % 4, (k + 1) % 4 + 4, 3, what);
+		expectFace(mesh.Faces[k * 2 + 1], k, (k + 1) % 4 + 4, k + 4, 6, what);
+		EXPECT_EQ(groups[k], mesh.Faces[k * 2].SmGroup) << what;
+		EXPECT_EQ(groups[k], mesh.Faces[k * 2 + 1].SmGroup) << what;
+		EXPECT_EQ(0u, mesh.Faces[k * 2].MatId) << what;
 	}
+}
+
+// A Bezier knot of a closed curve with one handle on it and the other off it: whether the sides are smooth across it is
+// not known, so with smoothing asked for the extrusion is refused, with why; without smoothing it is made
+TEST(CUTMaxSplineExtrude, AKnotWithOneHandleOnItIsRefusedWhereSmoothingIsAsked)
+{
+	SPLINESHAPE::SShape shape = bezierSquare();
+	shape.Curves[0].Knots[2].OutVec = CVector(0.5f, 1.f, 0.f);
+	SPLINEMESH::SExtrusion extrusion;
+	extrusion.Amount = 1.f;
+	extrusion.Smooth = true;
+	SPLINEMESH::SExtrudedMesh mesh;
+	std::string why;
+	EXPECT_FALSE(SPLINEMESH::buildExtrudedMesh(shape, 0, true, false, extrusion, mesh, why));
+	EXPECT_FALSE(why.empty());
+
+	extrusion.Smooth = false;
+	why.clear();
+	ASSERT_TRUE(SPLINEMESH::buildExtrudedMesh(shape, 0, true, false, extrusion, mesh, why)) << why;
+	ASSERT_EQ(8u, mesh.Faces.size());
+	for (uint f = 0; f < 8; ++f)
+		EXPECT_EQ(0u, mesh.Faces[f].SmGroup) << "face " << f;
 }
 
 // A negative amount: the first level at the amount, the last at 0; an open curve: one piece fewer than its points and no

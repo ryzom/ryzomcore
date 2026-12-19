@@ -86,11 +86,23 @@ struct SSplineMesh
 void tessellateSpline(const SPLINESHAPE::SSpline &spline, sint steps, bool optimize,
                       bool adaptive, std::vector<NLMISC::CVector> &outPts);
 
-/// The points of tessellateSpline, and for each whether a surface made of the curve is smooth across it, as the points
-/// of the curves the modelling program extrudes are flagged: a point between two knots is smooth, a knot is unless it is
-/// a corner or a Bezier corner.
+/// Whether a surface made of a curve is smooth across one of its points, as the points of the curves the modelling
+/// program extrudes are flagged
+enum TPointSmoothness
+{
+	/// A corner or a Bezier corner knot, or a knot of another kind whose two handles lie on it (a square of Bezier knots
+	/// with their handles on them is extruded with a group change at every knot)
+	PointCorner,
+	/// A point between two knots, or a knot that is neither a corner nor a Bezier corner and whose handles lie off it
+	PointSmooth,
+	/// A knot that is neither a corner nor a Bezier corner with one of its handles on it and the other off it: not known
+	/// here
+	PointUnknown
+};
+
+/// The points of tessellateSpline, and for each whether a surface made of the curve is smooth across it.
 void tessellateSpline(const SPLINESHAPE::SSpline &spline, sint steps, bool optimize, bool adaptive,
-    std::vector<NLMISC::CVector> &outPts, std::vector<bool> &outSmooth);
+    std::vector<NLMISC::CVector> &outPts, std::vector<TPointSmoothness> &outSmooth);
 
 /// Cap one closed polygon with the corpus-proven Max morph-cap rule. Returns false when the
 /// capper gets stuck (self-intersecting XY projection — Max produces an empty mesh then).
@@ -105,7 +117,7 @@ struct SLaidCurves
 {
 	std::vector<std::vector<NLMISC::CVector> > Points;
 	/// Per point, whether a surface is smooth across it (tessellateSpline)
-	std::vector<std::vector<bool> > Smooth;
+	std::vector<std::vector<TPointSmoothness> > Smooth;
 	/// Closed with three points or more: the curves a cap covers
 	std::vector<bool> Closed;
 	/// Closed and inside another closed curve (see SSplineMesh::NestedCurves)
@@ -176,9 +188,10 @@ struct SExtrudedMesh
 /// curve and per segment the sides, two faces between each pair of points next to each other (the first with its edges
 /// 0 and 1 visible, the second with its edges 1 and 2). Mapping coordinates: per curve and level, a map vertex per point
 /// and one more closing a closed curve, u the length along the curve over its whole length (the lengths of its pieces
-/// taken in double precision and added in single precision), v the level over the segments. Returns false, with why, for a mesh that would have caps: caps are asked for on a shape with a closed curve
-/// that the program can cap; where it cannot (the morph cap of the closed curves fails, as in buildSplineMesh), it makes
-/// the sides alone, and so does this.
+/// taken in double precision and added in single precision), v the level over the segments. Returns false, with why, for
+/// a mesh that would have caps: caps are asked for on a shape with a closed curve that the program can cap; where it
+/// cannot (the morph cap of the closed curves fails, as in buildSplineMesh), it makes the sides alone, and so does this.
+/// Returns false too where smoothing is asked for across a knot whose smoothness is not known here (PointUnknown).
 bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool adaptive, const SExtrusion &extrusion,
     SExtrudedMesh &out, std::string &why);
 
