@@ -280,13 +280,17 @@ IF (Python3_Interpreter_FOUND)
 	# vertex goes through the UV transform and a primitive without generated mapping has no map channel (14 shapes
 	# better, none worse): 1962 ident + 355 floateq + 1014 lightmap-verified + 69 mapext-verified = 3400 good; 47
 	# differ + 142 lightmap-diff + 0 mapext-diff - 1 collapse = 188 charged.
+	# Measured 2026-12-19 a fifth time after the maps of a Standard material come from its Texmaps object, the seam of
+	# a Cylinder's map, the XForm on a selection and the instanced Unwrap UVW (8 shapes better, none worse): 1965
+	# ident + 360 floateq + 1014 lightmap-verified + 69 mapext-verified = 3408 good; 39 differ + 142 lightmap-diff
+	# + 0 mapext-diff - 1 collapse = 180 charged.
 	# The exports expected to fail are the shape entries of gltf_corpus_expected_failures.txt, each with its reason; a
 	# file that fails and is not listed fails the test, and so does a listed file that does not fail.
 	# A shape or a material animation of one name that several files of a project write is an ASSET ERROR line naming
 	# all its writers; same_name_outputs.txt lists those of the graphics folder, and one it does not list, or a listed
 	# one that is gone, fails the test (as in the scripts of the other kinds, same_name.py).
 	ADD_TEST(NAME pipeline_max_shape_corpus
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3400 --max-diff 188 --mrm-collapse 1
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3408 --max-diff 180 --mrm-collapse 1
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -355,7 +359,7 @@ IF (Python3_Interpreter_FOUND)
 	# tier (2e-6/32-ULP, normals 1e-4) must hold under the Max-2010-matching compiler/float
 	# model too (the floors of the x64 build). Self-skips (exit 77) without that build tree.
 	ADD_TEST(NAME pipeline_max_shape_corpus_vs2008
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3400 --max-diff 188 --mrm-collapse 1
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3408 --max-diff 180 --mrm-collapse 1
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin ${NEL_CORPUS_VS2008_BIN}
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
