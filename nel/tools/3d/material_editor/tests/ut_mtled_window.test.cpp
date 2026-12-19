@@ -39,6 +39,7 @@
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPushButton>
 #include <QSet>
 #include <QSettings>
@@ -889,4 +890,64 @@ TEST(CUTMtledWindow, theDiskOfSaveIsTheSamePictureAtEverySize)
 		}
 		small.save(QString("%1/icon_%2_16.png").arg(testOutputDir(), QString(entry.first).toLower().replace(' ', '_')));
 	}
+}
+
+/// The icons of the tabs of the panels are painted at every size of the tool's icons, each a picture of its own with enough of
+/// it drawn to be seen at 16 pixels; the Lights tab has the icon of the lighting. A sheet of them is written for a look: each at
+/// 16, 24 and 32 pixels and at 16 pixels enlarged, on a light and on a dark ground.
+TEST(CUTMtledWindow, theIconsOfTheTabsArePaintedAtEverySize)
+{
+	CWindowFixture fixture;
+	const std::pair<const char *, QIcon> icons[] = { { "Scene", Icons::tabScene() }, { "Lights", Icons::lighting() }, { "Material", Icons::tabMaterial() },
+		{ "Node", Icons::tabNode() }, { "Materials", Icons::tabMaterials() }, { "Messages", Icons::tabMessages() }, { "Console", Icons::tabConsole() } };
+	const int count = (int)(sizeof(icons) / sizeof(icons[0]));
+	QList<QImage> small;
+	for (const auto &entry : icons)
+	{
+		ASSERT_FALSE(entry.second.isNull()) << entry.first;
+		for (int size : { 16, 20, 24, 32, 48 })
+		{
+			const QImage picture = entry.second.pixmap(QSize(size, size), 1.0).toImage().convertToFormat(QImage::Format_ARGB32);
+			ASSERT_EQ(size, picture.width()) << entry.first << " at " << size;
+			int drawn = 0;
+			for (int y = 0; y < size; ++y)
+				for (int x = 0; x < size; ++x)
+					drawn += picture.pixelColor(x, y).alpha() > 128 ? 1 : 0;
+			EXPECT_GT(drawn, size * size * 3 / 10) << entry.first << " at " << size << ": too little of it is drawn to be seen";
+		}
+		small.append(entry.second.pixmap(QSize(16, 16), 1.0).toImage().convertToFormat(QImage::Format_ARGB32));
+	}
+	// each its own picture
+	for (int a = 0; a < count; ++a)
+	{
+		for (int b = a + 1; b < count; ++b)
+		{
+			int differing = 0;
+			for (int y = 0; y < 16; ++y)
+				for (int x = 0; x < 16; ++x)
+					differing += small[a].pixel(x, y) != small[b].pixel(x, y) ? 1 : 0;
+			EXPECT_GT(differing, 60) << icons[a].first << " and " << icons[b].first << " are nearly the same picture at 16 pixels";
+		}
+	}
+	// the sheet
+	const int zoom = 6, row = 16 * zoom + 12, column = 16 + 24 + 32 + 16 * zoom + 5 * 10;
+	QImage sheet(column * 2, row * count, QImage::Format_ARGB32);
+	QPainter painter(&sheet);
+	for (int ground = 0; ground < 2; ++ground)
+	{
+		painter.fillRect(QRect(ground * column, 0, column, sheet.height()), ground == 0 ? QColor(0xF0, 0xF0, 0xF0) : QColor(0x35, 0x35, 0x35));
+		for (int i = 0; i < count; ++i)
+		{
+			int x = ground * column + 10;
+			const int y = i * row + 6;
+			for (int size : { 16, 24, 32 })
+			{
+				painter.drawPixmap(x, y, icons[i].second.pixmap(QSize(size, size), 1.0));
+				x += size + 10;
+			}
+			painter.drawImage(x, y, small[i].scaled(16 * zoom, 16 * zoom, Qt::IgnoreAspectRatio, Qt::FastTransformation));
+		}
+	}
+	painter.end();
+	EXPECT_TRUE(sheet.save(QString("%1/icons_tabs.png").arg(testOutputDir())));
 }

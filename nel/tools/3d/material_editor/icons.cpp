@@ -940,6 +940,127 @@ QPixmap paintTexturesOff(int size)
 	return pixmap;
 }
 
+/// A line of an icon as a glossy band with round ends.
+void paintBand(QPainter &painter, const QPointF &from, const QPointF &to, qreal width, const QColor &colour, qreal unit)
+{
+	QPainterPath line;
+	line.moveTo(from);
+	line.lineTo(to);
+	QPainterPathStroker stroker;
+	stroker.setWidth(width);
+	stroker.setCapStyle(Qt::RoundCap);
+	paintGlossy(painter, stroker.createStroke(line).simplified(), colour, unit);
+}
+
+QPixmap paintTabScene(int size)
+{
+	// the tree of the nodes: a node with two nodes under it, joined by their lines
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	painter.setRenderHint(QPainter::Antialiasing);
+	painter.setPen(Qt::NoPen);
+	painter.setBrush(QColor(0x7C, 0x88, 0x98));
+	painter.drawRect(QRectF(3.2 * unit, 5.6 * unit, 1.3 * unit, 7.5 * unit));
+	painter.drawRect(QRectF(3.2 * unit, 7.5 * unit, 4.6 * unit, 1.3 * unit));
+	painter.drawRect(QRectF(3.2 * unit, 11.8 * unit, 4.6 * unit, 1.3 * unit));
+	QPainterPath root;
+	root.addRoundedRect(QRectF(0.8 * unit, 0.8 * unit, 8.4 * unit, 5 * unit), 1.1 * unit, 1.1 * unit);
+	paintGlossy(painter, root, s_CubeBlue, unit);
+	for (qreal y : { 6.1, 10.4 })
+	{
+		QPainterPath child;
+		child.addRoundedRect(QRectF(7.4 * unit, y * unit, 7.8 * unit, 4.3 * unit), 1.1 * unit, 1.1 * unit);
+		paintGlossy(painter, child, s_FolderYellow, unit);
+	}
+	return pixmap;
+}
+
+QPixmap paintTabNode(int size)
+{
+	// an object with the axes of its pivot: X red, Y green, Z blue
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	paintCubeAt(painter, QRectF(6.2 * unit, 0.6 * unit, 9.4 * unit, 10 * unit), s_HelperGrey, unit);
+	const QPointF pivot(4.4 * unit, 11.8 * unit);
+	paintBand(painter, pivot, QPointF(13.4 * unit, 14.4 * unit), 2 * unit, s_TargetRed, unit * 0.5);
+	paintBand(painter, pivot, QPointF(1.2 * unit, 14.8 * unit), 2 * unit, s_PatchGreen, unit * 0.5);
+	paintBand(painter, pivot, QPointF(4.4 * unit, 3.4 * unit), 2 * unit, s_LensBlue, unit * 0.5);
+	return pixmap;
+}
+
+QPixmap paintTabMaterial(int size)
+{
+	// the material sample: the ball of the application icon
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	paintBall(painter, QRectF(1.3 * unit, 1.3 * unit, 13.4 * unit, 13.4 * unit), s_MaterialGreen, unit);
+	return pixmap;
+}
+
+QPixmap paintTabMaterials(int size)
+{
+	// the grid of the samples: four balls
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	const QColor colours[4] = { s_MaterialGreen, s_CubeBlue, s_SplineOrange, s_HelperGrey };
+	for (int i = 0; i < 4; ++i)
+		paintBall(painter, QRectF((0.7 + (i % 2) * 7.6) * unit, (0.7 + (i / 2) * 7.6) * unit, 7 * unit, 7 * unit), colours[i], unit);
+	return pixmap;
+}
+
+QPixmap paintTabMessages(int size)
+{
+	// what a load said: a speech bubble with an exclamation mark
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath bubble;
+	bubble.addRoundedRect(QRectF(0.8 * unit, 1 * unit, 14.4 * unit, 10.6 * unit), 2.2 * unit, 2.2 * unit);
+	QPainterPath tail;
+	tail.moveTo(3.4 * unit, 10.6 * unit);
+	tail.lineTo(3.4 * unit, 15 * unit);
+	tail.lineTo(8 * unit, 10.6 * unit);
+	tail.closeSubpath();
+	paintGlossy(painter, bubble.united(tail).simplified(), QColor(0xD6, 0xE0, 0xEE), unit);
+	QPainterPath bar;
+	bar.addRoundedRect(QRectF(6.9 * unit, 2.6 * unit, 2.2 * unit, 4.6 * unit), 0.8 * unit, 0.8 * unit);
+	paintGlossy(painter, bar, s_DirtyOrange, unit * 0.5);
+	QPainterPath dot;
+	dot.addEllipse(QRectF(6.9 * unit, 7.9 * unit, 2.2 * unit, 2.2 * unit));
+	paintGlossy(painter, dot, s_DirtyOrange, unit * 0.5);
+	return pixmap;
+}
+
+QPixmap paintTabConsole(int size)
+{
+	// a terminal: the prompt and the cursor on a dark screen
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath screen;
+	screen.addRoundedRect(QRectF(0.8 * unit, 1.8 * unit, 14.4 * unit, 12.4 * unit), 1.6 * unit, 1.6 * unit);
+	paintGlossy(painter, screen, shade(s_Slate, -8), unit);
+	const QColor text(0xE8, 0xF4, 0xE0);
+	QPainterPath prompt;
+	prompt.moveTo(3.6 * unit, 5.2 * unit);
+	prompt.lineTo(7 * unit, 8 * unit);
+	prompt.lineTo(3.6 * unit, 10.8 * unit);
+	QPainterPathStroker stroker;
+	stroker.setWidth(1.7 * unit);
+	stroker.setCapStyle(Qt::RoundCap);
+	stroker.setJoinStyle(Qt::RoundJoin);
+	painter.setRenderHint(QPainter::Antialiasing);
+	painter.setPen(Qt::NoPen);
+	painter.setBrush(text);
+	painter.drawPath(stroker.createStroke(prompt).simplified());
+	painter.drawRect(QRectF(8.2 * unit, 10 * unit, 4.4 * unit, 1.6 * unit));
+	return pixmap;
+}
+
 } // namespace
 
 namespace Icons {
@@ -1204,6 +1325,42 @@ QIcon texturesChecker()
 QIcon texturesOff()
 {
 	static const QIcon s_Icon = iconOf(paintTexturesOff);
+	return s_Icon;
+}
+
+QIcon tabScene()
+{
+	static const QIcon s_Icon = iconOf(paintTabScene);
+	return s_Icon;
+}
+
+QIcon tabNode()
+{
+	static const QIcon s_Icon = iconOf(paintTabNode);
+	return s_Icon;
+}
+
+QIcon tabMaterial()
+{
+	static const QIcon s_Icon = iconOf(paintTabMaterial);
+	return s_Icon;
+}
+
+QIcon tabMaterials()
+{
+	static const QIcon s_Icon = iconOf(paintTabMaterials);
+	return s_Icon;
+}
+
+QIcon tabMessages()
+{
+	static const QIcon s_Icon = iconOf(paintTabMessages);
+	return s_Icon;
+}
+
+QIcon tabConsole()
+{
+	static const QIcon s_Icon = iconOf(paintTabConsole);
 	return s_Icon;
 }
 

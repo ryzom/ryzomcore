@@ -89,6 +89,16 @@ QIcon texturesShown();
 QIcon texturesChecker();
 QIcon texturesOff();
 
+/// The tabs of the panels of the window: the tree of the nodes (Scene), an object with the axes of its pivot (Node), the
+/// material sample (Material), a grid of samples (Materials), a speech bubble with an exclamation mark (Messages) and a
+/// terminal (Console). The Lights tab has lighting().
+QIcon tabScene();
+QIcon tabNode();
+QIcon tabMaterial();
+QIcon tabMaterials();
+QIcon tabMessages();
+QIcon tabConsole();
+
 /// A round state light.
 QPixmap light(const QColor &color, int size);
 
