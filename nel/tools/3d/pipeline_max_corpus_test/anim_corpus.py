@@ -41,6 +41,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the reference folders, required
+import workspace  # the source folders of the export processes, as the workspace gives them
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 
@@ -53,32 +54,13 @@ EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs 
 # ---------------------------------------------------------------------------------------------
 # Corpus enumeration
 
-def parse_workspace_dirs(path, key):
-    dirs = []
-    if not os.path.isfile(path):
-        return dirs
-    with open(path) as f:
-        for line in f:
-            m = re.match(r'\s*' + key + r'\s*\+=\s*\[\s*"([^"]+)"\s*\]', line)
-            if m:
-                dirs.append(m.group(1))
-    return dirs
-
-# project group -> (workspace subdir). sky's database root differs (sky_v2 lives directly
-# under the graphics root like the others, so no special casing needed).
-ANIM_PROJECTS = ("fauna", "characters", "sky")
-
 def enumerate_corpus(graphics_dir, workspace_dir):
+    """[(group, folder, name, path)] of the AnimSourceDirectories of the projects that run the anim process (common/fauna,
+    common/characters, common/sky; the group is the name of the project in common/), in workspace order."""
     files = []
-    for group in ANIM_PROJECTS:
-        cfg = os.path.join(workspace_dir, "common", group, "directories.py")
-        for d in parse_workspace_dirs(cfg, "AnimSourceDirectories"):
-            full_dir = os.path.normpath(os.path.join(graphics_dir, d))  # d is written with '/'
-            if not os.path.isdir(full_dir):
-                continue
-            for name in sorted(os.listdir(full_dir)):
-                if name.lower().endswith(".max"):
-                    files.append((group, d, name, os.path.join(full_dir, name)))
+    for project, d, full_dir in workspace.source_folders(graphics_dir, workspace_dir, "AnimSourceDirectories", "anim"):
+        for path in workspace.max_files(full_dir):
+            files.append((project.split("/")[-1], d, os.path.basename(path), path))
     return files
 
 def is_git_lfs_stub(path):

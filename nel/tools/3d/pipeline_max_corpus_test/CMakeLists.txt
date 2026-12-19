@@ -379,7 +379,7 @@ IF (Python3_Interpreter_FOUND)
 	# of equal size as equal.
 	ADD_TEST(NAME pipeline_max_veget_corpus
 		COMMAND ${Python3_EXECUTABLE} veget_corpus.py --all --gate-t3 --min-identical 125 --max-diff 1
-			--graphics ${NEL_CORPUS_GRAPHICS} --ref ${NEL_CORPUS_REFERENCE}
+			${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_veget>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_veget_corpus PROPERTIES SKIP_RETURN_CODE 77)
@@ -454,7 +454,7 @@ IF (Python3_Interpreter_FOUND)
 	# where the bytes differ (xml_compare.py; only a parsed difference fails). Landing state:
 	# 509 corpus files, 493 with PACS primitives, all byte-identical.
 	ADD_TEST(NAME pipeline_max_pacs_prim_corpus
-		COMMAND ${Python3_EXECUTABLE} pacs_prim_corpus.py --all --gate-t3 --graphics ${NEL_CORPUS_GRAPHICS} --ref ${NEL_CORPUS_REFERENCE}
+		COMMAND ${Python3_EXECUTABLE} pacs_prim_corpus.py --all --gate-t3 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_pacs_prim>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_pacs_prim_corpus PROPERTIES SKIP_RETURN_CODE 77)
@@ -479,12 +479,20 @@ IF (Python3_Interpreter_FOUND)
 		COMMAND ${Python3_EXECUTABLE} round_trip_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+	# workspace_test.py: the projects, processes and source folders workspace.py reads from a workspace (a made-up one),
+	# and that the workspace of the build pipeline gives each gate the folders it listed by hand before (skipped
+	# without that workspace).
+	ADD_TEST(NAME pipeline_max_workspace
+		COMMAND ${Python3_EXECUTABLE} workspace_test.py --workspace ${NEL_CORPUS_WORKSPACE}
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+	SET_TESTS_PROPERTIES(pipeline_max_workspace PROPERTIES SKIP_RETURN_CODE 77)
+
 	# cmb_corpus.py: T1/T2/T3 over the 16 direct RBankCmbSourceDirectories construction files
 	# (gated, DIRECT_DIFF_BUDGET) plus an informational (non-gated) sweep of the ligo brick
 	# corpus via --ligo. See the script docstring for the known open diff classes. The collision meshes of one name
 	# several bricks write are held against same_name_outputs.txt in a run with --ligo, which this test does not give.
 	ADD_TEST(NAME pipeline_max_cmb_corpus
-		COMMAND ${Python3_EXECUTABLE} cmb_corpus.py --t1 --t2 --t3 --gate-t3 --graphics ${NEL_CORPUS_GRAPHICS} --ref ${NEL_CORPUS_REFERENCE}
+		COMMAND ${Python3_EXECUTABLE} cmb_corpus.py --t1 --t2 --t3 --gate-t3 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_cmb>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_cmb_corpus PROPERTIES SKIP_RETURN_CODE 77)
@@ -512,7 +520,7 @@ IF (Python3_Interpreter_FOUND)
 	ADD_TEST(NAME pipeline_max_clod_corpus
 		COMMAND ${Python3_EXECUTABLE} clod_corpus.py --all --gate-t3 --min-floateq 102 --max-diff 3
 			--max-not-produced 0 --expected-tool-failures gltf_corpus_expected_failures.txt
-			--graphics ${NEL_CORPUS_GRAPHICS} --ref ${NEL_CORPUS_REFERENCE}
+			${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_clod>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_clod_corpus PROPERTIES SKIP_RETURN_CODE 77)
@@ -526,7 +534,7 @@ IF (Python3_Interpreter_FOUND)
 	ADD_TEST(NAME pipeline_max_clod_corpus_vs2008
 		COMMAND ${Python3_EXECUTABLE} clod_corpus.py --all --gate-t3 --min-floateq 102 --max-diff 3
 			--max-not-produced 0 --expected-tool-failures gltf_corpus_expected_failures.txt
-			--graphics ${NEL_CORPUS_GRAPHICS} --ref ${NEL_CORPUS_REFERENCE}
+			${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin ${NEL_CORPUS_VS2008_BIN}
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_clod_corpus_vs2008 PROPERTIES SKIP_RETURN_CODE 77)

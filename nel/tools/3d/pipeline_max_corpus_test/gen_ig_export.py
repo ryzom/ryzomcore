@@ -20,6 +20,9 @@ Requires ~/ryzomcore_leveldesign (workspace) and ~/ryzomcore_graphics checkouts.
 
 import argparse, os, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import workspace  # the source folders of the export processes, as the workspace gives them
+
 WORKSPACE = os.path.expanduser("~/ryzomcore_leveldesign/workspace")
 GRAPHICS = os.path.expanduser("~/ryzomcore_graphics")
 
@@ -210,32 +213,13 @@ resetMAXFile #noPrompt
 '''
 
 
-def load_dirs(path):
-    ns = {}
-    try:
-        exec(compile(open(path).read(), path, "exec"), ns)
-    except Exception:
-        return None
-    return ns
-
-
 def enumerate_ig_dirs():
     """Unique ig source dirs (workspace order), as (subdir, flat_out_name)."""
     seen = []
-    for root in ("common", "ecosystems", "continents", "shard"):
-        base = os.path.join(WORKSPACE, root)
-        if not os.path.isdir(base):
-            continue
-        for name in sorted(os.listdir(base)):
-            d = os.path.join(base, name, "directories.py")
-            if not os.path.isfile(d):
-                continue
-            ns = load_dirs(d)
-            if ns is None:
-                continue
-            for dd in (ns.get("IgOtherSourceDirectories") or []) + (ns.get("IgLandSourceDirectories") or []):
-                if dd not in seen and os.path.isdir(os.path.join(GRAPHICS, dd)):
-                    seen.append(dd)
+    for project, ns, pns in workspace.projects(WORKSPACE):
+        for dd in (ns.get("IgOtherSourceDirectories") or []) + (ns.get("IgLandSourceDirectories") or []):
+            if dd not in seen and os.path.isdir(os.path.join(GRAPHICS, dd)):
+                seen.append(dd)
     return seen
 
 

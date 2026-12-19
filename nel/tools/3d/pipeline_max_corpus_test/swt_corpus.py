@@ -15,6 +15,7 @@ import argparse, os, struct, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the reference folder, required
+import workspace  # the source folders of the export processes, as the workspace gives them
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 
@@ -32,29 +33,11 @@ ERA_EXTRA_NODES = {
     "max_top": {"box_arme", "box_arme_gauche", "name", "Dummy23"} | {"Dummy%02d" % i for i in range(1, 15)},
 }
 
-def parse_workspace_dirs(path, key):
-    import re
-    dirs = []
-    with open(path) as f:
-        for line in f:
-            m = re.match(r'\s*' + key + r'\s*\+=\s*\[\s*"([^"]+)"\s*\]', line)
-            if m: dirs.append(m.group(1))
-    return dirs
-
 def enumerate_corpus(graphics_dir, workspace_dir):
-    """The paths of the .max files of the SwtSourceDirectories of the project of the characters, in the order of the
-    folders and of the names; none without the project's directories.py."""
-    files = []
-    cfg = os.path.join(workspace_dir, "common", "characters", "directories.py")
-    if not os.path.isfile(cfg):
-        return files
-    for d in parse_workspace_dirs(cfg, "SwtSourceDirectories"):
-        full = os.path.normpath(os.path.join(graphics_dir, d))  # d is written with '/'
-        if not os.path.isdir(full): continue
-        for name in sorted(os.listdir(full)):
-            if name.lower().endswith(".max"):
-                files.append(os.path.join(full, name))
-    return files
+    """The paths of the .max files of the SwtSourceDirectories of the projects that run the swt process (those of
+    common/characters; common/fauna gives none), in workspace order."""
+    return [path for project, d, full in workspace.source_folders(graphics_dir, workspace_dir, "SwtSourceDirectories", "swt")
+            for path in workspace.max_files(full)]
 
 def export_command(export_swt, path, out):
     """The command line of the T3 export of a file into out, as this gate and delta_run.py run it."""

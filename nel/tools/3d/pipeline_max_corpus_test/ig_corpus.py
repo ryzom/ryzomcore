@@ -36,6 +36,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders
+import workspace  # the source folders of the export processes, as the workspace gives them
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 
@@ -53,57 +54,23 @@ DEF_BIN = os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin")
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
 
-def load_dirs(path):
-    ns = {}
-    try:
-        exec(compile(open(path).read(), path, "exec"), ns)
-    except Exception:
-        return None
-    return ns
-
-
-def resolve_ci(root, rel):
-    """Resolve a workspace-authored (Windows, case-insensitive) subdir under the checkout: the
-    on-disk tree is lowercase (except possibly some filenames), so lowercase the directory path
-    and fall back to the verbatim spelling (e.g. stuff/Generique/Decors/Constructions ->
-    stuff/generique/decors/constructions)."""
-    rel = rel.replace("\\", "/")
-    for cand in (rel.lower(), rel):
-        p = os.path.normpath(os.path.join(root, cand))  # the separators of the system, not the '/' of the workspace
-        if os.path.isdir(p):
-            return p
-    return None
-
-
 def enumerate_corpus(graphics_dir, workspace_dir):
-    """[(project, kind, source_subdir, max_path)] in workspace order, unique by path."""
+    """[(project, kind, source_subdir, max_path)] of the IgOtherSourceDirectories ("other") and IgLandSourceDirectories
+    ("land") of every project of the workspace, in workspace order, unique by path."""
     out = []
     seen = set()
-    for root in ("common", "ecosystems", "continents", "shard"):
-        base = os.path.join(workspace_dir, root)
-        if not os.path.isdir(base):
-            continue
-        for name in sorted(os.listdir(base)):
-            d = os.path.join(base, name, "directories.py")
-            if not os.path.isfile(d):
-                continue
-            ns = load_dirs(d)
-            if ns is None:
-                continue
-            for kind, dirs in (("other", ns.get("IgOtherSourceDirectories") or []),
-                               ("land", ns.get("IgLandSourceDirectories") or [])):
-                for dd in dirs:
-                    full = resolve_ci(graphics_dir, dd)
-                    if not full:
+    for project, ns, pns in workspace.projects(workspace_dir):
+        for kind, dirs in (("other", ns.get("IgOtherSourceDirectories") or []),
+                           ("land", ns.get("IgLandSourceDirectories") or [])):
+            for dd in dirs:
+                full = workspace.resolve(graphics_dir, dd)
+                if not full:
+                    continue
+                for p in workspace.max_files(full):
+                    if p in seen:
                         continue
-                    for f in sorted(os.listdir(full)):
-                        if not f.lower().endswith(".max"):
-                            continue
-                        p = os.path.join(full, f)
-                        if p in seen:
-                            continue
-                        seen.add(p)
-                        out.append((root + "/" + name, kind, dd, p))
+                    seen.add(p)
+                    out.append((project, kind, dd, p))
     return out
 
 

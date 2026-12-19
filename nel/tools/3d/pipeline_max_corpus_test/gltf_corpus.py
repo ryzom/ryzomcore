@@ -45,7 +45,7 @@ import swt_corpus    # swt-source enumeration helper (SwtSourceDirectories)
 import pacs_prim_corpus  # pacs_prim source enumeration (per-ecosystem vegetations)
 import veget_corpus  # microveget source enumeration (VegetSourceDirectories)
 import clod_corpus   # character-lod source enumeration
-import cmb_corpus    # collision-mesh source lists (DIRECT_SOURCES; ligo bricks = zone corpus)
+import cmb_corpus    # collision-mesh sources (RBankCmbSourceDirectories; ligo bricks = zone corpus)
 import skel_corpus   # skeleton source enumeration (SkelSourceDirectories)
 import tool_failures # the list of the tools expected to fail on files
 import corpus_folders  # the smallbanks
@@ -119,7 +119,7 @@ def corpus_sets(graphics, workspace, smallbanks, only=None):
     corpus = corpus + swt_extra
     s.pacs_paths = set()
     pacs_extra = []
-    for (eco, p) in pacs_prim_corpus.enumerate_corpus(graphics):
+    for (eco, p) in pacs_prim_corpus.enumerate_corpus(graphics, workspace):
         s.pacs_paths.add(p)
         if p not in seen_paths:
             seen_paths.add(p)
@@ -127,7 +127,7 @@ def corpus_sets(graphics, workspace, smallbanks, only=None):
     corpus = corpus + pacs_extra
     s.veget_paths = set()
     veget_extra = []
-    for item in veget_corpus.enumerate_corpus(graphics):
+    for item in veget_corpus.enumerate_corpus(graphics, workspace):
         p = item[-1]
         s.veget_paths.add(p)
         if p not in seen_paths:
@@ -136,7 +136,7 @@ def corpus_sets(graphics, workspace, smallbanks, only=None):
     corpus = corpus + veget_extra
     s.clod_paths = set()
     clod_extra = []
-    for item in clod_corpus.enumerate_corpus(graphics):
+    for item in clod_corpus.enumerate_corpus(graphics, workspace):
         p = item[-1]
         s.clod_paths.add(p)
         if p not in seen_paths:
@@ -145,11 +145,11 @@ def corpus_sets(graphics, workspace, smallbanks, only=None):
     corpus = corpus + clod_extra
     s.cmb_paths = set()
     cmb_extra = []
-    for race, p in cmb_corpus.direct_files(graphics):
+    for project, p in cmb_corpus.direct_files(graphics, workspace):
         s.cmb_paths.add(p)
         if p not in seen_paths:
             seen_paths.add(p)
-            cmb_extra.append(("cmb/" + race, p))
+            cmb_extra.append(("cmb/" + project, p))
     corpus = corpus + cmb_extra
     s.skel_paths = set()
     skel_extra = []

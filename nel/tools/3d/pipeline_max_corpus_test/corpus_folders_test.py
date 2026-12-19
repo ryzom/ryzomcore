@@ -72,8 +72,8 @@ class CorpusFoldersTest(unittest.TestCase):
         g, w = self.graphics, self.workspace
         runs = [
             ("shape_corpus.py", ["--t3", "--graphics", g, "--workspace", w, "--ref", missing], "--ref"),
-            ("veget_corpus.py", ["--t3", "--graphics", g, "--ref", missing], "--ref"),
-            ("clod_corpus.py", ["--t3", "--graphics", g, "--ref", missing], "--ref"),
+            ("veget_corpus.py", ["--t3", "--graphics", g, "--workspace", w, "--ref", missing], "--ref"),
+            ("clod_corpus.py", ["--t3", "--graphics", g, "--workspace", w, "--ref", missing], "--ref"),
             ("lightmap_corpus.py", ["--graphics", g, "--workspace", w, "--ref", missing], "--ref"),
             ("skel_corpus.py", ["--t3", "--graphics", g, "--workspace", w, "--ref-biped", missing, "--ref-nonbiped", missing],
              "--ref-biped"),
@@ -83,8 +83,8 @@ class CorpusFoldersTest(unittest.TestCase):
             ("ig_corpus.py", ["--t3", "--graphics", g, "--workspace", w, "--igref", missing], "--igref"),
             ("ligo_ig_corpus.py", ["--t3", "--graphics", g, "--workspace", w, "--ref", missing], "--ref"),
             ("zone_corpus.py", ["--t3", "--graphics", g, "--ref", missing], "--ref"),
-            ("pacs_prim_corpus.py", ["--t3", "--graphics", g, "--ref", missing], "--ref"),
-            ("cmb_corpus.py", ["--t3", "--graphics", g, "--ref", missing], "--ref"),
+            ("pacs_prim_corpus.py", ["--t3", "--graphics", g, "--workspace", w, "--ref", missing], "--ref"),
+            ("cmb_corpus.py", ["--t3", "--graphics", g, "--workspace", w, "--ref", missing], "--ref"),
         ]
         for script, args, option in runs:
             r = subprocess.run([sys.executable, "-I", os.path.join(HERE, script)] + args + ["--bin", missing],
@@ -131,10 +131,10 @@ class CorpusFoldersTest(unittest.TestCase):
             ("lightmap_corpus.py", ["--workspace", w]),
             ("ligo_ig_corpus.py", ["--t3", "--workspace", w]),
             ("zone_corpus.py", ["--t3"]),
-            ("veget_corpus.py", ["--t3"]),
-            ("pacs_prim_corpus.py", ["--t3"]),
-            ("cmb_corpus.py", ["--t3"]),
-            ("clod_corpus.py", ["--t3"]),
+            ("veget_corpus.py", ["--t3", "--workspace", w]),
+            ("pacs_prim_corpus.py", ["--t3", "--workspace", w]),
+            ("cmb_corpus.py", ["--t3", "--workspace", w]),
+            ("clod_corpus.py", ["--t3", "--workspace", w]),
             ("skel_corpus.py", ["--t3", "--workspace", w]),
             ("swt_corpus.py", ["--workspace", w]),
             ("anim_corpus.py", ["--t3", "--workspace", w, "--ref-direct", w, "--ref-optimized"]),

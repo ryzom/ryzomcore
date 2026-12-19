@@ -33,6 +33,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the reference folder, required
+import workspace  # the source folders of the export processes, as the workspace gives them
 import same_name  # the outputs of one name several files of a project write
 
 # the kinds of output whose writers this script holds against the list of same_name.py
@@ -51,62 +52,29 @@ OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 PROJECT_OPTS = {}
 
 
-def load_dirs(path):
-    ns = {}
-    try:
-        exec(compile(open(path).read(), path, "exec"), ns)
-    except Exception:
-        return None
-    return ns
-
-
-def resolve_ci(root, rel):
-    rel = rel.replace("\\", "/")
-    for cand in (rel.lower(), rel):
-        p = os.path.normpath(os.path.join(root, cand))  # the separators of the system, not the '/' of the workspace
-        if os.path.isdir(p):
-            return p
-    return None
-
-
 def enumerate_corpus(graphics_dir, workspace_dir):
+    """[(project, max_path)] of the ShapeSourceDirectories of the projects that run the shape process, in workspace order,
+    unique by path; the lighting options of each project in PROJECT_OPTS."""
     out = []
     seen = set()
-    for root in ("common", "ecosystems", "continents", "shard"):
-        base = os.path.join(workspace_dir, root)
-        if not os.path.isdir(base):
-            continue
-        for name in sorted(os.listdir(base)):
-            d = os.path.join(base, name, "directories.py")
-            p2 = os.path.join(base, name, "process.py")
-            if not os.path.isfile(d) or not os.path.isfile(p2):
+    for project, ns, pns in workspace.projects(workspace_dir, "shape"):
+        # per-project lighting build options (the process.py values the reference run used)
+        opts = {
+            "oversampling": int(pns.get("ShapeExportOptOversampling", 1) or 1),
+            "lumel": str(pns.get("ShapeExportOptLumelSize", "0.25") or "0.25"),
+            "shadow": str(pns.get("ShapeExportOptShadow", "true")).lower() == "true",
+            "limit": int(pns.get("ShapeExportOptLightingLimit", 0) or 0),
+        }
+        PROJECT_OPTS[project] = opts
+        for folder in ns.get("ShapeSourceDirectories") or []:
+            full = workspace.resolve(graphics_dir, folder)
+            if not full:
                 continue
-            pns = load_dirs(p2)
-            if not pns or "shape" not in (pns.get("ProcessToComplete") or []):
-                continue
-            ns = load_dirs(d)
-            if ns is None:
-                continue
-            # per-project lighting build options (the process.py values the reference run used)
-            opts = {
-                "oversampling": int(pns.get("ShapeExportOptOversampling", 1) or 1),
-                "lumel": str(pns.get("ShapeExportOptLumelSize", "0.25") or "0.25"),
-                "shadow": str(pns.get("ShapeExportOptShadow", "true")).lower() == "true",
-                "limit": int(pns.get("ShapeExportOptLightingLimit", 0) or 0),
-            }
-            PROJECT_OPTS[root + "/" + name] = opts
-            for dd in ns.get("ShapeSourceDirectories") or []:
-                full = resolve_ci(graphics_dir, dd)
-                if not full:
+            for p in workspace.max_files(full):
+                if p in seen:
                     continue
-                for f in sorted(os.listdir(full)):
-                    if not f.lower().endswith(".max"):
-                        continue
-                    p = os.path.join(full, f)
-                    if p in seen:
-                        continue
-                    seen.add(p)
-                    out.append((root + "/" + name, p))
+                seen.add(p)
+                out.append((project, p))
     return out
 
 

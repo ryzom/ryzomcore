@@ -28,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import xml_compare  # same-directory parsed XML comparison
 import corpus_folders  # the reference folder, required
+import workspace  # the source folders of the export processes, as the workspace gives them
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 
@@ -37,24 +38,13 @@ SAME_NAME_KINDS = ("pacs_prim",)
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
-ECO_DIRS = {
-    "fyros": "desert",
-    "jungle": "jungle",
-    "tryker": "lacustre",
-    "primes_racines": "primes_racines",
-}
-
-
-def enumerate_corpus(graphics_dir):
-    files = []
-    for race, eco in ECO_DIRS.items():
-        d = os.path.join(graphics_dir, "stuff", race, "decors", "vegetations")
-        if not os.path.isdir(d):
-            continue
-        for fn in sorted(os.listdir(d)):
-            if fn.lower().endswith(".max"):
-                files.append((eco, os.path.join(d, fn)))
-    return files
+def enumerate_corpus(graphics_dir, workspace_dir):
+    """[(ecosystem, path)] of the PacsPrimSourceDirectories of the projects that run the pacs_prim process (the ecosystems,
+    stuff/<race>/decors/vegetations), in workspace order; the ecosystem is the name of the project."""
+    return [(project.split("/")[-1], path)
+            for project, d, full in workspace.source_folders(graphics_dir, workspace_dir, "PacsPrimSourceDirectories",
+                                                             "pacs_prim")
+            for path in workspace.max_files(full)]
 
 
 def export_command(export_bin, path, out):
@@ -72,6 +62,7 @@ def export_path(tempdir, pid, index, path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--graphics", default=os.path.expanduser("~/ryzomcore_graphics"))
+    ap.add_argument("--workspace", default=os.path.expanduser("~/ryzomcore_leveldesign/workspace"))
     ap.add_argument("--ref", default=os.path.expanduser("~/pipeline_export"))
     ap.add_argument("--bin", default=os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin"))
     ap.add_argument("--t1", action="store_true")
@@ -85,7 +76,8 @@ def main():
                          "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
-    args.graphics, args.ref, args.bin = (os.path.normpath(p) for p in (args.graphics, args.ref, args.bin))
+    args.graphics, args.workspace, args.ref, args.bin = (
+        os.path.normpath(p) for p in (args.graphics, args.workspace, args.ref, args.bin))
     if args.all:
         args.t1 = args.t2 = args.t3 = True
     if not (args.t1 or args.t2 or args.t3):
@@ -93,7 +85,7 @@ def main():
 
     corpus_bin = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
     export_bin = os.path.join(args.bin, "pipeline_max_export_pacs_prim" + EXE)
-    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics")])
+    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics"), (args.workspace, "--workspace")])
     if skip:
         print(skip)
         return SKIP_CODE
@@ -109,9 +101,9 @@ def main():
         print(skip)
         return SKIP_CODE
 
-    corpus = enumerate_corpus(args.graphics)
+    corpus = enumerate_corpus(args.graphics, args.workspace)
     if not corpus:
-        print(corpus_folders.skip_no_files("PACS primitive source (stuff/<race>/decors/vegetations)", [(args.graphics, "--graphics")]))
+        print(corpus_folders.skip_no_files("PACS primitive source (stuff/<race>/decors/vegetations)", [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         return SKIP_CODE
     print("corpus: %d pacs_prim-source .max files" % len(corpus))
 

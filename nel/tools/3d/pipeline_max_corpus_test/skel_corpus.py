@@ -31,6 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the reference folders, required
+import workspace  # the source folders of the export processes, as the workspace gives them
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 
@@ -45,41 +46,18 @@ SAME_NAME_KINDS = ("skel",)
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
-def parse_workspace(path):
-    dirs = []
-    if not os.path.isfile(path):
-        return dirs
-    with open(path) as f:
-        for line in f:
-            m = re.match(r'\s*SkelSourceDirectories\s*\+=\s*\[\s*"([^"]+)"\s*\]', line)
-            if m:
-                dirs.append(m.group(1))
-    return dirs
-
 def project_files(graphics_dir, workspace_dir):
     """[(project, path)] of the source files, in the order of enumerate_corpus."""
-    files = []
-    for group in ("fauna", "characters"):
-        for d in parse_workspace(os.path.join(workspace_dir, "common", group, "directories.py")):
-            full_dir = os.path.normpath(os.path.join(graphics_dir, d))  # d is written with '/'
-            if os.path.isdir(full_dir):
-                files += [("common/" + group, os.path.join(full_dir, name)) for name in sorted(os.listdir(full_dir))
-                          if name.lower().endswith(".max")]
-    return files
+    return [(project, path)
+            for project, d, full_dir in workspace.source_folders(graphics_dir, workspace_dir, "SkelSourceDirectories", "skel")
+            for path in workspace.max_files(full_dir)]
 
 def enumerate_corpus(graphics_dir, workspace_dir):
-    all_dirs = []
-    for group in ("fauna", "characters"):
-        all_dirs += parse_workspace(os.path.join(workspace_dir, "common", group, "directories.py"))
-    files = []
-    for d in all_dirs:
-        full_dir = os.path.normpath(os.path.join(graphics_dir, d))  # d is written with '/'
-        if not os.path.isdir(full_dir):
-            continue
-        for name in sorted(os.listdir(full_dir)):
-            if name.lower().endswith(".max"):
-                files.append((d, name, os.path.join(full_dir, name)))
-    return files
+    """[(folder, name, path)] of the SkelSourceDirectories of the projects that run the skel process (common/characters,
+    common/fauna), in workspace order."""
+    return [(d, os.path.basename(path), path)
+            for project, d, full_dir in workspace.source_folders(graphics_dir, workspace_dir, "SkelSourceDirectories", "skel")
+            for path in workspace.max_files(full_dir)]
 
 def is_git_lfs_stub(path):
     with open(path, "rb") as f:

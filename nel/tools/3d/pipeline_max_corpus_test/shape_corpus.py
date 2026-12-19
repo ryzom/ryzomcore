@@ -49,6 +49,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of 
 import anim_corpus  # same-directory .anim reader (parsed comparison of the material animations)
 import tool_failures  # the list of the tools expected to fail on files
 import corpus_folders  # the reference folder, required
+import workspace  # the source folders of the export processes, as the workspace gives them
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 
@@ -66,55 +67,17 @@ DEF_BIN = os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin")
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
 
-def load_dirs(path):
-    ns = {}
-    try:
-        exec(compile(open(path).read(), path, "exec"), ns)
-    except Exception:
-        return None
-    return ns
-
-
-def resolve_ci(root, rel):
-    rel = rel.replace("\\", "/")
-    for cand in (rel.lower(), rel):
-        p = os.path.normpath(os.path.join(root, cand))  # the separators of the system, not the '/' of the workspace
-        if os.path.isdir(p):
-            return p
-    return None
-
-
 def enumerate_corpus(graphics_dir, workspace_dir):
-    """[(project, max_path)] in workspace order, unique by path (first project wins)."""
+    """[(project, max_path)] of the ShapeSourceDirectories of the projects that run the shape process, in workspace order,
+    unique by path (first project wins)."""
     out = []
     seen = set()
-    for root in ("common", "ecosystems", "continents", "shard"):
-        base = os.path.join(workspace_dir, root)
-        if not os.path.isdir(base):
-            continue
-        for name in sorted(os.listdir(base)):
-            d = os.path.join(base, name, "directories.py")
-            p2 = os.path.join(base, name, "process.py")
-            if not os.path.isfile(d) or not os.path.isfile(p2):
+    for project, folder, full in workspace.source_folders(graphics_dir, workspace_dir, "ShapeSourceDirectories", "shape"):
+        for p in workspace.max_files(full):
+            if p in seen:
                 continue
-            pns = load_dirs(p2)
-            if not pns or "shape" not in (pns.get("ProcessToComplete") or []):
-                continue
-            ns = load_dirs(d)
-            if ns is None:
-                continue
-            for dd in ns.get("ShapeSourceDirectories") or []:
-                full = resolve_ci(graphics_dir, dd)
-                if not full:
-                    continue
-                for f in sorted(os.listdir(full)):
-                    if not f.lower().endswith(".max"):
-                        continue
-                    p = os.path.join(full, f)
-                    if p in seen:
-                        continue
-                    seen.add(p)
-                    out.append((root + "/" + name, p))
+            seen.add(p)
+            out.append((project, p))
     return out
 
 

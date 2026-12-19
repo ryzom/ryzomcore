@@ -33,6 +33,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the reference folder, required
+import workspace  # the source folders of the export processes, as the workspace gives them
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 import zone_corpus  # the ligo bricks
@@ -41,24 +42,6 @@ SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
 
-DIRECT_SOURCES = [
-    ("fyros", "fy_cn_appart_joueur", "fy_appart_joueur.max"),
-    ("fyros", "fy_cn_hall_conseil", "fy_hall_conseil.max"),
-    ("fyros", "fy_cn_hall_reunion_vitrine", "fy_hall_reunion.max"),
-    ("fyros", "fy_cn_salle_npc", "fy_cn_salle_npc.max"),
-    ("matis", "appart_joueur", "ma_appart_joueur.max"),
-    ("matis", "hall_du_conseil", "ma_hall_conseil.max"),
-    ("matis", "hall_vitrine_hall_reunion", "ma_hall_vitrine_hall_reunion.max"),
-    ("matis", "salle_npc", "ma_salle_npc.max"),
-    ("tryker", "hall_conseil", "tr_hall_conseil.max"),
-    ("tryker", "hall_vitrine_reunion", "tr_hall_vitrine_reunion.max"),
-    ("tryker", "piece_npc", "tr_piece_npc.max"),
-    ("tryker", "tr_appart", "tr_appart.max"),
-    ("zorai", "appart_joueur", "zo_bt_appart.max"),
-    ("zorai", "hall_conseil", "zo_bt_hall_conseil.max"),
-    ("zorai", "hall_reunion_vitrine", "zo_bt_hall_reunion_vitrine.max"),
-    ("zorai", "salle_npc", "zo_bt_piece_npc.max"),
-]
 
 # Known-open T3 diffs — regressions past these budgets fail --gate-t3; dropping below is welcome
 # (tighten the budget when it does — track budget-vs-actual in the same doc section that landed
@@ -158,14 +141,13 @@ def ligo_report(results):
     return counts, lines
 
 
-def direct_files(graphics_dir):
-    """[(race, path)] of the direct sources (DIRECT_SOURCES) that the graphics folder holds, in the order of the list."""
-    files = []
-    for race, subdir, fn in DIRECT_SOURCES:
-        p = os.path.join(graphics_dir, "stuff", race, "decors", "constructions", subdir, fn)
-        if os.path.isfile(p):
-            files.append((race, p))
-    return files
+def direct_files(graphics_dir, workspace_dir):
+    """[(project, path)] of the direct sources: the .max files of the RBankCmbSourceDirectories of the projects that run the
+    rbank process (those of continents/indoors, the folders of its ShapeSourceDirectories: the 16 construction files;
+    the other continents give none), in workspace order."""
+    return [(project, path)
+            for project, d, full in workspace.source_folders(graphics_dir, workspace_dir, "RBankCmbSourceDirectories", "rbank")
+            for path in workspace.max_files(full)]
 
 
 def export_command(export_bin, path, outdir, ligo):
@@ -177,6 +159,7 @@ def export_command(export_bin, path, outdir, ligo):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--graphics", default=os.path.expanduser("~/ryzomcore_graphics"))
+    ap.add_argument("--workspace", default=os.path.expanduser("~/ryzomcore_leveldesign/workspace"))
     ap.add_argument("--ref", default=os.path.expanduser("~/pipeline_export"))
     ap.add_argument("--bin", default=os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin"))
     ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "cmb_corpus_out.%d" % os.getpid()))
@@ -192,8 +175,8 @@ def main():
                          "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
-    args.graphics, args.ref, args.bin, args.out = (
-        os.path.normpath(p) for p in (args.graphics, args.ref, args.bin, args.out))
+    args.graphics, args.workspace, args.ref, args.bin, args.out = (
+        os.path.normpath(p) for p in (args.graphics, args.workspace, args.ref, args.bin, args.out))
     if args.all:
         args.t1 = args.t2 = args.t3 = args.ligo = True
     if not (args.t1 or args.t2 or args.t3):
@@ -201,7 +184,7 @@ def main():
 
     corpus_bin = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
     export_bin = os.path.join(args.bin, "pipeline_max_export_cmb" + EXE)
-    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics")])
+    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics"), (args.workspace, "--workspace")])
     if skip:
         print(skip)
         return SKIP_CODE
@@ -217,10 +200,10 @@ def main():
         print(skip)
         return SKIP_CODE
 
-    direct_sources = [p for race, p in direct_files(args.graphics)]
+    direct_sources = direct_files(args.graphics, args.workspace)
     if not direct_sources:
-        print(corpus_folders.skip_no_files("direct collision mesh source (stuff/<race>/decors/constructions)",
-                                           [(args.graphics, "--graphics")]))
+        print(corpus_folders.skip_no_files("direct collision mesh source (RBankCmbSourceDirectories)",
+                                           [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         return SKIP_CODE
     print("corpus: %d direct cmb-source .max files" % len(direct_sources))
 
@@ -232,8 +215,8 @@ def main():
     diff_names = []
 
     def process_direct(indexed):
-        idx, path = indexed
-        res = {"path": path, "t1": None, "t2": None, "igs": []}
+        idx, (project, path) = indexed
+        res = {"path": path, "project": project, "t1": None, "t2": None, "igs": []}
         if args.t1:
             res["t1"] = round_trip.run(corpus_bin, path, False, tempfile.gettempdir()).passed
         if args.t2:
@@ -245,7 +228,7 @@ def main():
             if r.returncode not in (0, 3):
                 res["exportfail"] = r.stderr[-300:] if r.stderr else ""
                 return res
-            refdir = os.path.join(args.ref, "continents", "indoors", "rbank_cmb_export")
+            refdir = os.path.join(args.ref, project, "rbank_cmb_export")
             for name in sorted(f for f in os.listdir(outdir) if f.endswith(".cmb")):
                 ours = os.path.join(outdir, name)
                 ref = os.path.join(refdir, name)
@@ -289,8 +272,8 @@ def main():
         ligo_futures = [ex.submit(process_ligo, item) for item in enumerate(ligo_corpus)]
         results = [future.result() for future in direct_futures]
         lresults = [future.result() for future in ligo_futures]
-    # every collision mesh with its file, in the order of the corpus (the direct sources are of continents/indoors)
-    written = [("cmb", "continents/indoors", name, same_name.source_name(res["path"], args.graphics))
+    # every collision mesh with its file and project, in the order of the corpus
+    written = [("cmb", res["project"], name, same_name.source_name(res["path"], args.graphics))
                for res in results for name, status in res.get("igs", [])]
     compared = {}
 

@@ -39,6 +39,7 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import tool_failures  # the list of the tools expected to fail on files
 import corpus_folders  # the reference folder, required
+import workspace  # the source folders of the export processes, as the workspace gives them
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 
@@ -49,10 +50,6 @@ SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
-PROJECTS = [
-    ("fauna", "stuff/lod_actors/lod_fauna", "common/fauna/clod_export"),
-    ("characters", "stuff/lod_actors/lod_characters", "common/characters/clod_export"),
-]
 
 
 def is_ole(path):
@@ -60,16 +57,18 @@ def is_ole(path):
         return f.read(8) == OLE_MAGIC
 
 
-def enumerate_corpus(graphics_dir):
-    files = []
-    for label, src, ref in PROJECTS:
-        d = os.path.normpath(os.path.join(graphics_dir, src))  # the separators of the system, not the '/' of src
-        if not os.path.isdir(d):
-            continue
-        for fn in sorted(os.listdir(d)):
-            if fn.lower().endswith(".max"):
-                files.append((label, ref, os.path.join(d, fn)))
-    return files
+def enumerate_corpus(graphics_dir, workspace_dir):
+    """[(label, reference folder, path)] of the ClodSourceDirectories of the projects that run the clodbank process
+    (common/characters, common/fauna), in workspace order: the label is the name of the project in common/, the reference
+    folder <project>/clod_export."""
+    return [(project.split("/")[-1], project + "/clod_export", path)
+            for project, d, full in workspace.source_folders(graphics_dir, workspace_dir, "ClodSourceDirectories", "clodbank")
+            for path in workspace.max_files(full)]
+
+
+def reference_folders(workspace_dir):
+    """The reference folders of the projects that run the clodbank process (<project>/clod_export)."""
+    return [project + "/clod_export" for project, ns, pns in workspace.projects(workspace_dir, "clodbank")]
 
 
 def _maxdiff(a, b):
@@ -207,6 +206,7 @@ def find_ref(ref_dir, basename):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--graphics", default=os.path.expanduser("~/ryzomcore_graphics"))
+    ap.add_argument("--workspace", default=os.path.expanduser("~/ryzomcore_leveldesign/workspace"))
     ap.add_argument("--ref", default=os.path.expanduser("~/pipeline_export"))
     ap.add_argument("--bin", default=os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin"))
     ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "clod_corpus_out.%d" % os.getpid()))
@@ -232,8 +232,8 @@ def main():
                          "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
-    args.graphics, args.ref, args.bin, args.out = (
-        os.path.normpath(p) for p in (args.graphics, args.ref, args.bin, args.out))
+    args.graphics, args.workspace, args.ref, args.bin, args.out = (
+        os.path.normpath(p) for p in (args.graphics, args.workspace, args.ref, args.bin, args.out))
     if args.all:
         args.t1 = args.t2 = args.t3 = True
     if not (args.t1 or args.t2 or args.t3):
@@ -248,7 +248,7 @@ def main():
 
     corpus_bin = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
     export_bin = os.path.join(args.bin, "pipeline_max_export_clod" + EXE)
-    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics")])
+    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics"), (args.workspace, "--workspace")])
     if skip:
         print(skip)
         return SKIP_CODE
@@ -264,12 +264,12 @@ def main():
         print(skip)
         return SKIP_CODE
 
-    corpus = enumerate_corpus(args.graphics)
+    corpus = enumerate_corpus(args.graphics, args.workspace)
     if args.only:
         corpus = [c for c in corpus if args.only.replace("/", os.sep) in c[2]]
     if not corpus:
         what = "character LOD source (stuff/lod_actors)" + (" that --only selects" if args.only else "")
-        print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics")]))
+        print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         return SKIP_CODE
 
     t1_pass = t1_fail = t2_pass = t2_fail = stubs = 0
@@ -378,7 +378,7 @@ def main():
         for res in results:
             for p in res.get("t3new") or []:
                 exported_names.add(os.path.basename(p).lower())
-        for _label, _src, ref_rel in PROJECTS:
+        for ref_rel in reference_folders(args.workspace):
             refdir = os.path.join(args.ref, ref_rel)
             if not os.path.isdir(refdir):
                 continue
