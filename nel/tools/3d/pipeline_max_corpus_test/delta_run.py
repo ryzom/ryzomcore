@@ -177,8 +177,10 @@ def compare_trees(base, new):
         elif rel not in a:
             lines.append("only with the new: %s" % rel)
         else:
-            da = open(a[rel], "rb").read()
-            db = open(b[rel], "rb").read()
+            with open(a[rel], "rb") as f:
+                da = f.read()
+            with open(b[rel], "rb") as f:
+                db = f.read()
             if da != db:
                 lines.append("file differs: %s (%d vs %d bytes, first difference at byte %d)"
                              % (rel, len(da), len(db), first_difference(da, db)))
