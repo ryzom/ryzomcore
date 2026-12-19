@@ -1534,6 +1534,41 @@ TEST_F(CUTMaxShapeCorpus, APhysiqueVertexWhoseLinksAllWeighZeroIsAnAssetError)
 	freeScene(lm);
 }
 
+// Every map vertex goes through the UV transform of its material, the identity too, as the plugin computes it: face 302
+// of PR_Ruine_fyros_A01_fyros_a maps its corners to (0, 0, NaN), (0, 0, NaN) and (0, NaN, NaN), which the product with
+// the identity makes (NaN, NaN) at all three corners (the reference export holds them so); the coordinates left as stored
+// gave (0, 1), (0, 1) and (0, NaN)
+TEST_F(CUTMaxShapeCorpus, AMapVertexThatIsNotANumberSpreadsThroughTheIdentityUVTransform)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + "landscape/ligo/primes_racines/max/zonematerial-solprimer-ruine_fyros_a.max", lm));
+	INode *node = nodeOfName(lm, "PR_Ruine_fyros_A01_fyros_a");
+	ASSERT_TRUE(node);
+	SCENELIB::SNodeTMCache tmCache;
+	NL3D::CMesh::CMeshBuild mesh;
+	ASSERT_TRUE(buildNodeMesh(*node, tmCache, mesh));
+	uint nanU = 0, nanV = 0;
+	for (uint f = 0; f < mesh.Faces.size(); ++f)
+	{
+		for (uint c = 0; c < 3; ++c)
+		{
+			const float u = mesh.Faces[f].Corner[c].Uvws[0].U, v = mesh.Faces[f].Corner[c].Uvws[0].V;
+			nanU += u != u;
+			nanV += v != v;
+		}
+	}
+	EXPECT_EQ(3u, nanU);
+	EXPECT_EQ(3u, nanV);
+	ASSERT_LT(302u, (uint)mesh.Faces.size());
+	for (uint c = 0; c < 3; ++c)
+	{
+		const float u = mesh.Faces[302].Corner[c].Uvws[0].U, v = mesh.Faces[302].Corner[c].Uvws[0].V;
+		EXPECT_TRUE(u != u && v != v) << c << ": " << u << " " << v;
+	}
+	freeScene(lm);
+}
+
 // A radial group whose pivot name no node has stays radial around the origin of the object, as the reference exports of
 // these palm trees have it (the plugin leaves that pivot unset); the build says so once per file, in a warning that names
 // the file, however many passes of a tool build the node

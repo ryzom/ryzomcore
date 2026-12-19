@@ -50,7 +50,7 @@ using namespace SCENELIB;
 using namespace MESHEVAL;
 using namespace MATBUILD;
 
-// The Max transform helpers now live in pipeline_max_export_common/max_scene.h; the getLocalMatrix
+// The transform helpers of the modelling program now live in pipeline_max_export_common/max_scene.h; the getLocalMatrix
 // public API is re-exported through mesh_build.h (SCENELIB provides getNodeTM / SNodeTMCache /
 // readObjectOffset), decompMatrix / convertMatrix resolve here.
 using MAXSCENE::decompMatrix;
@@ -66,7 +66,7 @@ static const NLMISC::CClassId CLASSID_MORPHER(0x17bb6854, 0xa5cba2a3);
 #define NODE_RENDERFLAG_RCVSHADOW 0x00000400
 
 // ---------------------------------------------------------------------------------------------
-// Max buildRenderNormals replication.
+// The render normals of the modelling program (its buildRenderNormals), replicated.
 //
 // Per face: face normal = Normalize(cross(v1 - v0, v2 - v1)) in float.
 // Per vertex: an RNormal list; for each adjacent face (in face order) with a non-zero smoothing
@@ -146,7 +146,7 @@ static void computeFaceNormal(const SEvalMesh &mesh, uint face, float out[3], bo
 }
 
 // Corner angle of face at corner c: acos of the dot of the two normalized edges leaving the
-// corner (Max's angle-weighted render normals; discriminated against the reference exports:
+// corner (the angle-weighted render normals of the modelling program; discriminated against the reference exports:
 // plain and area-weighted sums both fail, the angle weighting matches).
 static float cornerAngle(const SEvalMesh &mesh, const SEvalFace &f, uint c)
 {
@@ -200,8 +200,8 @@ static void buildRenderNormals(const SEvalMesh &mesh, SRenderNormals &out)
 				const char *env = getenv("PMB_SMOOTH_MODE");
 				smMode = env ? atoi(env) : 0;
 			}
-			// The weighted contribution materializes as a FLOAT Point3 before the add (Max's
-			// Point3 operator* returns a float struct; operator+= then adds float to float) —
+			// The weighted contribution materializes as a FLOAT Point3 before the add (the modelling
+			// program's Point3 operator* returns a float struct; operator+= then adds float to float) —
 			// exact-opposite doubled faces (a two-sided fin, same triangle both windings) must
 			// cancel to EXACTLY zero: fl(w·n) + (-fl(w·n)) == 0, where an unrounded long-double
 			// delta leaves a rounding residual that normalizes into a garbage unit normal
@@ -257,9 +257,9 @@ static void buildRenderNormals(const SEvalMesh &mesh, SRenderNormals &out)
 			}
 		}
 	}
-	// Normalize accumulated normals (Max normalizes RNormals at the end of buildRenderNormals).
+	// Normalize accumulated normals (the modelling program normalizes RNormals at the end of buildRenderNormals).
 	// Zero-length (exact cancellation of a two-sided fin's doubled faces) falls back to
-	// (1,0,0) — Max Point3::Normalize's documented zero-length result, corpus-pinned by the
+	// (1,0,0) — the documented zero-length result of its Point3::Normalize, corpus-pinned by the
 	// clapclap/sagass_selle clod references carrying exactly (1,0,0) on those corners.
 	for (uint v = 0; v < nv; ++v)
 	{
@@ -698,12 +698,6 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 		bool isLighted = material.isLighted();
 
 		const SMaterialInfo &matInfo = maxBaseBuild.MaterialInfo[nMaterialID - maxBaseBuild.FirstMaterial];
-		// The UV entries of the material whose placement moves the coordinates: none when the
-		// material exports its texture matrix (the placement is that matrix then)
-		bool placed[CVertexBuffer::MaxStage];
-		for (uint uv = 0; uv < CVertexBuffer::MaxStage; uv++)
-			placed[uv] = !matInfo.TextureMatrixEnabled && uv < matInfo.RemapChannel.size()
-			    && !(matInfo.RemapChannel[uv].UVMatrix == NLMTL::CUVMatrix::identity());
 
 		for (uint corner = 0; corner < 3; corner++)
 		{
@@ -755,16 +749,15 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 						if (nMapVert < mc.Verts.size())
 						{
 							const Point3M &mapVert = mc.Verts[nMapVert];
-							// uvTransformed = mapVert * uvMatrix (a placement that is the identity
-							// leaves the coordinates as they are stored, bit for bit)
-							float u = mapVert.x;
-							float v = mapVert.y;
-							if (placed[uv])
-							{
-								const NLMTL::CUVMatrix &m = matInfo.RemapChannel[uv].UVMatrix;
-								u = mapVert.x * m.m[0][0] + mapVert.y * m.m[1][0] + mapVert.z * m.m[2][0] + m.m[3][0];
-								v = mapVert.x * m.m[0][1] + mapVert.y * m.m[1][1] + mapVert.z * m.m[2][1] + m.m[3][1];
-							}
+							// uvTransformed = mapVert * uvMatrix, the identity where the material exports its texture
+							// matrix: every map vertex goes through the product, as the plugin computes it. The identity
+							// leaves a finite coordinate as it is stored (after the crop below, a zero of either sign too),
+							// and a coordinate that is not a number reaches the other two through its product with zero:
+							// a map vertex (0, 0, NaN) gives (NaN, NaN), whose vertex the build then merges with any of the
+							// same position and normal, as in the reference export.
+							const NLMTL::CUVMatrix &m = matInfo.TextureMatrixEnabled ? NLMTL::CUVMatrix::identity() : matInfo.RemapChannel[uv].UVMatrix;
+							float u = mapVert.x * m.m[0][0] + mapVert.y * m.m[1][0] + mapVert.z * m.m[2][0] + m.m[3][0];
+							float v = mapVert.x * m.m[0][1] + mapVert.y * m.m[1][1] + mapVert.z * m.m[2][1] + m.m[3][1];
 							u = u * fCropW + fCropU;
 							v = (1.f - v) * fCropH + fCropV;
 							pCorner.Uvws[uv].U = u;
