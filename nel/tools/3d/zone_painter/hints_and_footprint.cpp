@@ -530,11 +530,15 @@ bool zoneNodeAuthoredFootprintOrigin(CNodeImpl *node, const Matrix3M &objectTM, 
  * Falls back to object-TM deltas when geometry eval fails. Basenames keep the authored
  * node name (e.g. "199_DY") for resolveHintToZone. Continent name-grid deltas are NOT
  * used for placement offsets.
+ *
+ * The places are read at the time of the file: where a zone has none there, no hint is
+ * made (false, the error in timeError, said as `where` says by the caller).
  */
-bool extractEmbeddedNeighborHints(CScene &scene, const std::string &fileBasename,
-                                         float cellSize, std::vector<SNeighborHint> &out)
+bool extractEmbeddedNeighborHints(CScene &scene, const std::string &fileBasename, float cellSize, std::vector<SNeighborHint> &out,
+    const ZPTIME::SWhere &where, std::string &timeError)
 {
 	out.clear();
+	timeError.clear();
 	if (cellSize <= 0.f) cellSize = 160.f;
 	std::vector<SZoneNode> nodes;
 	collectZoneNodes(scene, nodes);
@@ -542,23 +546,35 @@ bool extractEmbeddedNeighborHints(CScene &scene, const std::string &fileBasename
 	std::vector<bool> eligible;
 	computeZoneEligibility(nodes, fileBasename, eligible);
 
-	// Eligible anchor: raw AABB min (geometry), TM fallback
+	// The raw AABB min of a zone's geometry, its object TM's translation when its patch does
+	// not evaluate; false where its place is not read at the time of the file
 	SNodeTMCache tmCache;
+	auto rawMinOf = [&](CNodeImpl *node, bool names, float &x, float &y) -> bool {
+		const std::string name = ucstring(node->userName()).toUtf8();
+		const std::string subject = "the place of its zone '" + name + (names ? "', which places the neighbour of that name," : "'");
+		return ZPTIME::read(
+		    where, subject, name,
+		    [&] {
+			    if (!zoneNodeAuthoredFootprintRawMin(node, tmCache, x, y))
+			    {
+				    const Matrix3M tm = getObjectTM(node, tmCache);
+				    x = tm.m[3][0];
+				    y = tm.m[3][1];
+			    }
+		    },
+		    &timeError);
+	};
+
+	// Eligible anchor: raw AABB min (geometry), TM fallback
 	float rawOx = 0.f, rawOy = 0.f;
 	bool haveOrig = false;
 	for (size_t i = 0; i < nodes.size(); ++i)
 	{
 		if (!(i < eligible.size() && eligible[i] && !nodes[i].Frozen))
 			continue;
-		if (zoneNodeAuthoredFootprintRawMin(nodes[i].Node, tmCache, rawOx, rawOy))
-			haveOrig = true;
-		else
-		{
-			Matrix3M tm = getObjectTM(nodes[i].Node, tmCache);
-			rawOx = tm.m[3][0];
-			rawOy = tm.m[3][1];
-			haveOrig = true;
-		}
+		if (!rawMinOf(nodes[i].Node, false, rawOx, rawOy))
+			return false;
+		haveOrig = true;
 		break;
 	}
 	if (!haveOrig)
@@ -566,15 +582,9 @@ bool extractEmbeddedNeighborHints(CScene &scene, const std::string &fileBasename
 		for (size_t i = 0; i < nodes.size(); ++i)
 		{
 			if (nodes[i].Frozen) continue;
-			if (zoneNodeAuthoredFootprintRawMin(nodes[i].Node, tmCache, rawOx, rawOy))
-				haveOrig = true;
-			else
-			{
-				Matrix3M tm = getObjectTM(nodes[i].Node, tmCache);
-				rawOx = tm.m[3][0];
-				rawOy = tm.m[3][1];
-				haveOrig = true;
-			}
+			if (!rawMinOf(nodes[i].Node, false, rawOx, rawOy))
+				return false;
+			haveOrig = true;
 			break;
 		}
 	}
@@ -587,20 +597,12 @@ bool extractEmbeddedNeighborHints(CScene &scene, const std::string &fileBasename
 		std::string name = ucstring(nodes[i].Node->userName()).toUtf8();
 		if (name.empty()) continue;
 
+		// Delta-then-round (not floor-each-then-subtract)
 		float rawNx = 0.f, rawNy = 0.f;
-		int dx = 0, dy = 0;
-		if (zoneNodeAuthoredFootprintRawMin(nodes[i].Node, tmCache, rawNx, rawNy))
-		{
-			// Delta-then-round (not floor-each-then-subtract)
-			dx = (int)std::lround((double)(rawNx - rawOx) / (double)cellSize);
-			dy = (int)std::lround((double)(rawNy - rawOy) / (double)cellSize);
-		}
-		else
-		{
-			Matrix3M tm = getObjectTM(nodes[i].Node, tmCache);
-			dx = (int)std::lround((double)(tm.m[3][0] - rawOx) / (double)cellSize);
-			dy = (int)std::lround((double)(tm.m[3][1] - rawOy) / (double)cellSize);
-		}
+		if (!rawMinOf(nodes[i].Node, true, rawNx, rawNy))
+			return false;
+		const int dx = (int)std::lround((double)(rawNx - rawOx) / (double)cellSize);
+		const int dy = (int)std::lround((double)(rawNy - rawOy) / (double)cellSize);
 		if (dx == 0 && dy == 0) continue;
 		out.push_back(SNeighborHint(dx, dy, name));
 	}
@@ -682,16 +684,16 @@ bool resolveHintToZone(const ZPWS::SWorldEntry &world, const std::string &hintBa
  *   (3) continent grid-name 8-ring (empty for ecosystems)
  * Fills out with resolved real files; reports unresolved and skips them.
  * sourceOut: "appdata" | "embedded" | "grid" | "none"
+ * The places of embedded copies are read at the time of the file: where one has none there,
+ * false with the error in timeError (said by the caller as `where` says), and no hint.
  */
-void collectNeighborHints(CScene &scene, const std::string &fileBasename,
-                                 const ZPWS::SWorldEntry &world, float cellSize,
-                                 std::vector<SNeighborHint> &hintsOut,
-                                 std::vector<ZPWS::SZoneEntry> &resolvedOut,
-                                 std::string &sourceOut)
+bool collectNeighborHints(CScene &scene, const std::string &fileBasename, const ZPWS::SWorldEntry &world, float cellSize, std::vector<SNeighborHint> &hintsOut,
+    std::vector<ZPWS::SZoneEntry> &resolvedOut, std::string &sourceOut, const ZPTIME::SWhere &where, std::string &timeError)
 {
 	hintsOut.clear();
 	resolvedOut.clear();
 	sourceOut = "none";
+	timeError.clear();
 
 	// (1) appdata: same helper as --dump-neighbor-hints
 	if (readNeighborHintsFromScene(scene, fileBasename, hintsOut))
@@ -699,8 +701,10 @@ void collectNeighborHints(CScene &scene, const std::string &fileBasename,
 	// (2) embedded copies
 	if (sourceOut == "none")
 	{
-		if (extractEmbeddedNeighborHints(scene, fileBasename, cellSize, hintsOut))
+		if (extractEmbeddedNeighborHints(scene, fileBasename, cellSize, hintsOut, where, timeError))
 			sourceOut = "embedded";
+		else if (!timeError.empty())
+			return false;
 	}
 	// (3) continent grid
 	if (sourceOut == "none" && world.Kind == ZPWS::Continent)
@@ -727,7 +731,7 @@ void collectNeighborHints(CScene &scene, const std::string &fileBasename,
 		}
 		if (!hintsOut.empty())
 			sourceOut = "grid";
-		return; // already resolved
+		return true; // already resolved
 	}
 
 	// Resolve basenames for appdata/embedded sources
@@ -746,6 +750,7 @@ void collectNeighborHints(CScene &scene, const std::string &fileBasename,
 	}
 	printf("neighbor-hints: source=%s raw=%u resolved=%u\n",
 	       sourceOut.c_str(), (uint)hintsOut.size(), (uint)resolvedOut.size());
+	return true;
 }
 
 

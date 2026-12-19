@@ -188,8 +188,9 @@ void clearContextFiles()
 /**
  * The neighbour files of the open files (the hint chain), loaded read-only and placed. A neighbour's
  * zones weld to the open zones and take part in their painting, so a neighbour whose zone has no
- * place at the time of its file is not left out: false with the error in timeError, which the
- * caller says, and the open (the session's, or a board operation's) is refused.
+ * place at the time of its file, or an embedded copy of an open file without one (it places the
+ * neighbour of its name), is not left out: false with the error in timeError, which the caller
+ * says, and the open (the session's, or a board operation's) is refused.
  */
 bool loadNeighborContextFiles(std::vector<SPaintZone> &zones, float cellSize, const std::vector<std::string> &skipBasenames, std::string &timeError)
 {
@@ -259,12 +260,19 @@ bool loadNeighborContextFiles(std::vector<SPaintZone> &zones, float cellSize, co
 		if (!lm || !lm->Scene) continue;
 		std::vector<SZoneNode> nodes;
 		collectZoneNodes(*lm->Scene, nodes);
+		// (an embedded copy without a place at the time of the file would place its neighbour nowhere: the file is not opened)
+		const ZPTIME::SWhere where(g_EditableFiles[ei].Path, "the file is not opened");
 		for (size_t i = 0; i < nodes.size(); ++i)
 		{
 			std::string name = ucstring(nodes[i].Node->userName()).toUtf8();
 			if (name.empty()) continue;
 			float fx = 0.f, fy = 0.f;
-			if (!zoneNodeAuthoredFootprintOrigin(nodes[i].Node, embTmCache, cellSize, fx, fy))
+			bool placed = false;
+			if (!ZPTIME::read(
+			        where, "the place of its zone '" + name + "', which places the neighbour of that name,", name,
+			        [&] { placed = zoneNodeAuthoredFootprintOrigin(nodes[i].Node, embTmCache, cellSize, fx, fy); }, &timeError))
+				return false;
+			if (!placed)
 				continue;
 			// Scene TMs are authored-space; non-primary eco files are translated to their
 			// board cell, so add the file's applied translation to get a WORLD floor origin.
@@ -288,8 +296,9 @@ bool loadNeighborContextFiles(std::vector<SPaintZone> &zones, float cellSize, co
 		std::vector<SNeighborHint> hints;
 		std::vector<ZPWS::SZoneEntry> resolved;
 		std::string source;
-		collectNeighborHints(*lm->Scene, g_EditableFiles[ei].Basename, g_StartupWorld,
-		                     cellSize, hints, resolved, source);
+		if (!collectNeighborHints(*lm->Scene, g_EditableFiles[ei].Basename, g_StartupWorld, cellSize, hints, resolved, source,
+		        ZPTIME::SWhere(g_EditableFiles[ei].Path, "the file is not opened"), timeError))
+			return false;
 		// Pair hints with resolved (resolved may be shorter if some failed)
 		// Re-resolve to keep (dx,dy) pairing
 		for (size_t hi = 0; hi < hints.size(); ++hi)

@@ -1117,14 +1117,20 @@ args.addArg("", "instances", "NxM",
 		std::vector<SNeighborHint> hints;
 		std::string source = "none";
 		std::string raw;
+		std::string timeError;
 		if (readNeighborHintsFromScene(*lm.Scene, basen, hints, &raw))
 		{
 			source = "appdata";
 			printf("neighbor-hints appdata raw: %s\n", raw.c_str());
 		}
-		else if (extractEmbeddedNeighborHints(*lm.Scene, basen, 160.f, hints))
+		else if (extractEmbeddedNeighborHints(*lm.Scene, basen, 160.f, hints, ZPTIME::SWhere(path, "no neighbour hint is dumped"), timeError))
 		{
 			source = "embedded";
+		}
+		else if (!timeError.empty())
+		{
+			ZPTIME::say(timeError);
+			return 1;
 		}
 		printf("neighbor-hints dump '%s': source=%s count=%u\n", basen.c_str(), source.c_str(),
 		       (uint)hints.size());

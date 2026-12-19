@@ -518,4 +518,25 @@ TEST(ZonePainterValueAtTime, NoSaveIsWrittenFromAFileWhoseZoneHasNoPlace)
 	EXPECT_TRUE(written.empty()) << written.size() << " files written, the first " << (written.empty() ? std::string() : written[0]);
 }
 
+// The neighbour hints the embedded copies of a file give (--dump-neighbor-hints) are not dumped where a copy has no place at
+// the time of the file, which would place the neighbour of its name: the error and exit code 1. The frozen copy 2_AA linked
+// under anim_box: at frame 25 it has no place, at frame 0 the hints are dumped
+TEST(ZonePainterValueAtTime, TheNeighbourHintsOfAnEmbeddedCopyWithoutAPlaceAreNotDumped)
+{
+	const std::string dir = scratchDir("time_hints");
+	const std::string at25 = dir + "copy_at_25.max", at0 = dir + "copy_at_0.max";
+	std::string err;
+	ASSERT_TRUE(testSceneCopy(at25, 4000, { "2_AA" }, err)) << err;
+	ASSERT_TRUE(testSceneCopy(at0, 0, { "2_AA" }, err)) << err;
+
+	const std::string said = "ERROR: " + at25 + ": no neighbour hint is dumped: the place of its zone '2_AA', which places the neighbour of that name, "
+	    + "is not read at the time of the file " + s_BoxNotAt25;
+	EXPECT_EQ(1, runPainter({ "--dump-neighbor-hints", at25 }, dir + "hints.log")) << tail(dir + "hints.log", 6);
+	EXPECT_TRUE(logHas(dir + "hints.log", said)) << tail(dir + "hints.log", 6);
+	EXPECT_FALSE(logHas(dir + "hints.log", "neighbor-hints dump")) << tail(dir + "hints.log", 6);
+
+	EXPECT_EQ(0, runPainter({ "--dump-neighbor-hints", at0 }, dir + "hints0.log")) << tail(dir + "hints0.log", 6);
+	EXPECT_TRUE(logHas(dir + "hints0.log", "neighbor-hints dump 'copy_at_0': source=embedded count=2")) << tail(dir + "hints0.log", 6);
+}
+
 /* end of file */

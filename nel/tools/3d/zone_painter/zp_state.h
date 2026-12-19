@@ -1050,15 +1050,13 @@ bool zoneNodeAuthoredFootprintOrigin(PIPELINE::MAX::BUILTIN::CNodeImpl *node,
                                      float &originX, float &originY);
 bool zoneNodeAuthoredFootprintOrigin(PIPELINE::MAX::BUILTIN::CNodeImpl *node, const MAXMATH::Matrix3M &objectTM, float cellSize, float &originX,
     float &originY);
-bool extractEmbeddedNeighborHints(PIPELINE::MAX::CScene &scene, const std::string &fileBasename,
-                                  float cellSize, std::vector<SNeighborHint> &out);
+bool extractEmbeddedNeighborHints(PIPELINE::MAX::CScene &scene, const std::string &fileBasename, float cellSize, std::vector<SNeighborHint> &out,
+    const ZPTIME::SWhere &where, std::string &timeError);
 bool resolveHintToZone(const ZPWS::SWorldEntry &world, const std::string &hintBase,
                        ZPWS::SZoneEntry &out);
-void collectNeighborHints(PIPELINE::MAX::CScene &scene, const std::string &fileBasename,
-                          const ZPWS::SWorldEntry &world, float cellSize,
-                          std::vector<SNeighborHint> &hintsOut,
-                          std::vector<ZPWS::SZoneEntry> &resolvedOut,
-                          std::string &sourceOut);
+bool collectNeighborHints(PIPELINE::MAX::CScene &scene, const std::string &fileBasename, const ZPWS::SWorldEntry &world, float cellSize,
+    std::vector<SNeighborHint> &hintsOut, std::vector<ZPWS::SZoneEntry> &resolvedOut, std::string &sourceOut, const ZPTIME::SWhere &where,
+    std::string &timeError);
 void normalizePlaceContextSpecBasenames();
 struct CCmdArgsFwd;
 namespace NLMISC { class CCmdArgs; }
