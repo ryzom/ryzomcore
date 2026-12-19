@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the comparison of .zone files of zone_corpus.py (compare_zone): a zone of version 4, as the export plugin of
 2004 wrote it, and the same of version 5, as the export tools and the current plugin write it, compare as equal by their
-fields; a zone that differs in a field does not.
+fields; a zone that differs in a field does not. Also the folder the export of each brick writes into (brick_folder).
 
   zone_compare_test.py
 
@@ -57,6 +57,16 @@ class ZoneCompareTest(unittest.TestCase):
         current = self.write("current.zone", zone_bytes(5))
         other = self.write("other.zone", zone_bytes(4, vertices=5))
         self.assertNotEqual("exact", zone_corpus.compare_zone(current, other)[0])
+
+
+class BrickFolderTest(unittest.TestCase):
+    def test_each_brick_of_an_ecosystem_writes_into_a_folder_of_its_own(self):
+        # the compare reads the zones back by name from the folder: one the bricks shared would give it a zone another
+        # brick (or an earlier run) wrote
+        first = zone_corpus.brick_folder("work", "jungle", 3)
+        second = zone_corpus.brick_folder("work", "jungle", 4)
+        self.assertNotEqual(os.path.normcase(first), os.path.normcase(second))
+        self.assertEqual(os.path.normcase(os.path.join("work", "jungle")), os.path.normcase(os.path.dirname(first)))
 
 
 if __name__ == "__main__":

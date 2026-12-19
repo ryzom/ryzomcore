@@ -34,7 +34,7 @@ Known budgeted deviations (see pipeline_max_design.md section 10h):
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
-import argparse, collections, concurrent.futures, os, struct, subprocess, sys, tempfile
+import argparse, collections, concurrent.futures, os, shutil, struct, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import xml_compare  # same-directory parsed XML comparison
@@ -251,11 +251,23 @@ def run_t1t2(args, path, parse):
     return r.returncode == 0, (r.stdout + r.stderr).strip()
 
 
-def run_t3(args, eco, path):
-    """Export one file and compare its bricks. Returns (verdict, detail) where verdict in
-    {'exact', 'x87', 'budget', 'fail', 'nozone'}."""
+def brick_folder(workdir, eco, index):
+    """The folder the T3 export of the file of the given index of the corpus writes its zones and ligo zones into (zones/,
+    zoneligos/): one of the file's own under the folder of its ecosystem, so that what the compare reads back by name is
+    what that file wrote, not a zone of another brick or of an earlier run with the same --workdir."""
+    return os.path.join(workdir, eco, "f%d" % index)
+
+
+def run_t3(args, index, eco, path):
+    """Export the file of the given index of the corpus and compare its bricks. Returns (verdict, detail) where verdict
+    in {'exact', 'x87', 'budget', 'fail', 'nozone'}."""
     base = os.path.splitext(os.path.basename(path))[0]
-    outdir = os.path.join(args.workdir, eco)
+    # the folder of the file's own (brick_folder), emptied first: it holds what this export wrote
+    outdir = brick_folder(args.workdir, eco, index)
+    if os.path.isdir(outdir):
+        shutil.rmtree(outdir)
+    os.makedirs(os.path.join(outdir, "zones"))
+    os.makedirs(os.path.join(outdir, "zoneligos"))
     bank = corpus_folders.smallbank_path(args.smallbanks, eco)
     refdir = os.path.join(args.ref, "ecosystems", eco, "ligo_es")
     r = subprocess.run([os.path.join(args.bin, "pipeline_max_export_zone" + EXE),
@@ -372,22 +384,16 @@ def main():
                for eco, path in corpus for name in brick_names(os.path.splitext(os.path.basename(path))[0])
                for kind, extension in (("ligo_zone", ".zone"), ("ligo_zoneligo", ".ligozone"))]
     rc = 1 if same_name.report(written, args.same_name_list, SAME_NAME_KINDS, not args.filter) else 0
-    if args.t3:
-        # per-ecosystem output dirs are shared across files: create them upfront (the tool
-        # creates them too, but concurrent first-use racing is avoided this way)
-        for eco in ECOSYSTEMS:
-            os.makedirs(os.path.join(args.workdir, eco, "zones"), exist_ok=True)
-            os.makedirs(os.path.join(args.workdir, eco, "zoneligos"), exist_ok=True)
 
     # The tiers in one pool of -j jobs, T1 then T2 then T3 in its queue, a tier not waiting for the end of the one before
     # it: T1 and T2 read the brick and write only temporary files named by their process, nothing of the folders of T3.
-    # The export of a brick and the compare that reads it back from the folder of its ecosystem, which the bricks of the
-    # ecosystem share, stay one task, and the T3 tasks run as before, in the order of the corpus and at most -j at once.
-    # Each tier is printed, in the order of the corpus, once it is done.
+    # The export of a brick and the compare that reads it back from the folder of its own (brick_folder) stay one task,
+    # and the T3 tasks run as before, in the order of the corpus and at most -j at once. Each tier is printed, in the
+    # order of the corpus, once it is done.
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
         passes = [(parse, [ex.submit(run_t1t2, args, path, parse) for eco, path in corpus])
                   for parse in ([False] if args.t1 else []) + ([True] if args.t2 else [])]
-        t3 = [ex.submit(run_t3, args, eco, path) for eco, path in corpus] if args.t3 else []
+        t3 = [ex.submit(run_t3, args, index, eco, path) for index, (eco, path) in enumerate(corpus)] if args.t3 else []
         for parse, futures in passes:
             tier = "T2" if parse else "T1"
             fails = []
