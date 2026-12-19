@@ -325,3 +325,40 @@ TEST(CUTMtledReviewTabs, picturesAt1280)
 {
 	picturesAt(QSize(1280, 720));
 }
+
+// The left panel at the least width its splitter gives it, with a scene open: neither the Scene tab nor the Lights tab has
+// anything to scroll to sideways. (The rollouts of the panel at the right keep their width, and that panel scrolls sideways
+// where it is dragged narrower than they are.)
+TEST(CUTMtledReviewTabs, theLeftPanelAtItsLeastWidthHasNothingToScrollToSideways)
+{
+	CEditorFixture f;
+	openTestScene(f, QSize(1280, 720));
+	ASSERT_FALSE(::testing::Test::HasFatalFailure());
+	CMainWindow *window = f.window();
+	const auto expectNothingSideways = [&](const char *what) {
+		SCOPED_TRACE(what);
+		window->upperSplitter()->setSizes(QList<int>() << 1 << window->upperSplitter()->width());
+		f.settle(300);
+		int areas = 0;
+		for (QAbstractScrollArea *area : window->leftTabs()->findChildren<QAbstractScrollArea *>())
+		{
+			if (!area->isVisible())
+				continue;
+			++areas;
+			EXPECT_EQ(area->horizontalScrollBar()->maximum(), 0) << area->metaObject()->className() << " " << area->objectName().toStdString() << ", "
+			                                                     << area->viewport()->width() << " wide";
+		}
+		EXPECT_GE(areas, 1);
+	};
+	window->leftTabs()->setCurrentName("scene");
+	expectNothingSideways("the Scene tab");
+	// the filter and the buttons of the Scene panel are whole in it
+	for (QWidget *child : window->scenePanel()->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly))
+	{
+		if (child->isVisible())
+			EXPECT_LE(child->x() + child->width(), window->scenePanel()->width()) << child->metaObject()->className() << " " << child->objectName().toStdString();
+	}
+	window->showLightingPanel();
+	expectNothingSideways("the Lights tab");
+	window->leftTabs()->setCurrentName("scene");
+}
