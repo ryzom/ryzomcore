@@ -7,6 +7,11 @@ and lightmap scene, skeleton, animation, skeleton weights, character LODs, veget
 PACS primitives; not the zones, which need the tile bank of their ecosystem). The glTF route is the converter
 (pipeline_max_export_gltf), then mesh_export.
 
+The frame and the outputs this check covers: one file, every tool at the time the file was saved at (no --frame), as
+the export plugin reads it; the outputs by their names in small letters, the default animations of the shape process
+among them. gltf_corpus.py covers the whole corpus at frame 0 (or with --file-time at the time of each file), the
+zones too and the default animations not, with the names as written.
+
 First the unedited file: what the two routes write of it is compared, kind by kind. An output they do not write
 alike is told and left out of the judgement of the rows: it is a gap of the route, not of a property.
 

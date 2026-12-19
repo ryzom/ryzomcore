@@ -28,6 +28,15 @@ those it is expected to fail with is listed apart, and an expected failure that 
 happen fails the run, so the list stays true.
 Tools: shape, gltf, mesh_export, ig, anim, zone, swt, pacs_prim, veget, clod, cmb, skel.
 
+The frame and the outputs this check covers: every file of the processes' corpus sets, each tool at frame 0 (--frame 0;
+the animation and skeleton weight tools take no frame and read the file as their loader does); with --file-time each
+tool that takes --frame runs without it, at the time the file was saved at, as the export plugin reads it. Compared
+by their bytes and their names as written: the shapes, the shapes with a coarse mesh, the lightmap scenes, the
+instance groups, the animations, the zones, the skeleton weights, the PACS primitives, the skeletons, the
+vegetables, the character LODs and the collision meshes. Not the default animations of the shape process (the
+material and node .anim files): gltf_props_route.py compares those, on one file, at the time of the file, with the
+names in small letters.
+
 No reference is compared. One folder is read besides the graphics folder and the workspace: the smallbanks of the
 ligo ecosystems for the zones (--smallbanks: the folder holding ecosystems/<eco>/smallbank/<eco>.smallbank, the _inputs
 folder of an export made by the modelling program). Both routes read the particle system of an FX instance where the
@@ -163,10 +172,16 @@ def corpus_sets(graphics, workspace, smallbanks, only=None):
     return s
 
 
-def gltf_command(gltf_bin, graphics, path, g_dir, zone_bank=None):
-    """The command line of the glTF writer on a file into g_dir, with the smallbank of its ecosystem for a zone source, as
-    this gate and delta_run.py run it."""
-    return [gltf_bin, "--frame", "0", "--db", graphics] + (["--zone-bank", zone_bank] if zone_bank else []) + [path, g_dir]
+def frame_option(file_time):
+    """The frame of the tools that take --frame: 0, or the time the file was saved at (file_time: no option)."""
+    return [] if file_time else ["--frame", "0"]
+
+
+def gltf_command(gltf_bin, graphics, path, g_dir, zone_bank=None, file_time=False):
+    """The command line of the glTF writer on a file into g_dir, with the smallbank of its ecosystem for a zone source, at
+    frame 0 or at the time of the file (frame_option), as this gate and delta_run.py run it."""
+    return ([gltf_bin] + frame_option(file_time) + ["--db", graphics] + (["--zone-bank", zone_bank] if zone_bank else [])
+            + [path, g_dir])
 
 
 def main():
@@ -179,6 +194,8 @@ def main():
     ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "gltf_corpus_out.%d" % os.getpid()))
     ap.add_argument("--only", default=None, help="substring filter on the .max path")
     ap.add_argument("--project", default=None, help="substring filter on the project")
+    ap.add_argument("--file-time", action="store_true",
+                    help="run the tools that take --frame at the time each file was saved at, not at frame 0")
     ap.add_argument("--keep-diff", action="store_true",
                     help="keep the per-file artifacts of mismatching files")
     ap.add_argument("--gate", action="store_true", help="fail on any diff / via-only shape")
@@ -264,6 +281,8 @@ def main():
                 out[parts[1]] += int(parts[2])
         return out
 
+    frame = frame_option(args.file_time)
+
     def run_file(item):
         idx, (proj, path) = item
         res = {"proj": proj, "path": path}
@@ -289,13 +308,13 @@ def main():
 
         # --lm-scene rides the main direct run (same run that produces the .shape set) — the
         # .lmscene differential's direct side comes for free.
-        r = subprocess.run([shape_bin, "--frame", "0", "--db", args.graphics, "--coarse-out", dc_dir,
+        r = subprocess.run([shape_bin] + frame + ["--db", args.graphics, "--coarse-out", dc_dir,
                             "--lm-scene", dlm_dir, path, d_dir],
                            capture_output=True, text=True)
         res["direct_rc"] = r.returncode
         res["direct_skips"] = skipclasses(r.stdout)
 
-        r = subprocess.run(gltf_command(gltf_bin, args.graphics, path, g_dir, zone_banks.get(path)),
+        r = subprocess.run(gltf_command(gltf_bin, args.graphics, path, g_dir, zone_banks.get(path), args.file_time),
                            capture_output=True, text=True)
         res["gltf_rc"] = r.returncode
         res["gltf_skips"] = skipclasses(r.stdout)
@@ -335,7 +354,7 @@ def main():
             # them, the flow the tools run with --ligo: that process names the instance groups in lower case, the ig
             # process of an ordinary scene as its nodes name them, and no ig process takes a brick)
             places = ["--ligo", di_dir, path] if zone_corpus.is_ligo_brick(path) else [path, di_dir]
-            r = subprocess.run([ig_bin, "--frame", "0", "--db", args.graphics] + places,
+            r = subprocess.run([ig_bin] + frame + ["--db", args.graphics] + places,
                                capture_output=True, text=True)
             # exit 3 = nothing to export (not an error)
             res["ig_rc"] = 0 if r.returncode in (0, 3) else r.returncode
@@ -387,14 +406,14 @@ def main():
         via_pacs = os.path.join(v_dir, stem + ".pacs_prim")
         if path in pacs_paths or os.path.isfile(via_pacs):
             dpath = os.path.join(base, "direct_pacs_" + stem + ".pacs_prim")
-            r = subprocess.run([pacs_bin, "--frame", "0", path, dpath], capture_output=True, text=True, timeout=300)
+            r = subprocess.run([pacs_bin] + frame + [path, dpath], capture_output=True, text=True, timeout=300)
             res["pacs_rc"] = 0 if r.returncode in (0, 3) else r.returncode
             singles.append(("pacs_prim", dpath if os.path.isfile(dpath) else None,
                             via_pacs if os.path.isfile(via_pacs) else None))
         via_skel = os.path.join(v_dir, stem + ".skel")
         if path in skel_paths or os.path.isfile(via_skel):
             dpath = os.path.join(base, "direct_skel_" + stem + ".skel")
-            r = subprocess.run([skel_bin, "--frame", "0", path, dpath], capture_output=True, text=True, timeout=300)
+            r = subprocess.run([skel_bin] + frame + [path, dpath], capture_output=True, text=True, timeout=300)
             # exit 3 = no Bip01 (nothing to export), symmetric with the writer's rc-3 skip
             res["skel_rc"] = 0 if r.returncode in (0, 3) else r.returncode
             singles.append(("skel", dpath if os.path.isfile(dpath) else None,
@@ -422,7 +441,7 @@ def main():
         if path in veget_paths or via_vegets:
             dvg_dir = os.path.join(base, "direct_veget")
             os.makedirs(dvg_dir, exist_ok=True)
-            r = subprocess.run([veget_bin, "--frame", "0", "--db", args.graphics, path, dvg_dir],
+            r = subprocess.run([veget_bin] + frame + ["--db", args.graphics, path, dvg_dir],
                                capture_output=True, text=True, timeout=300)
             res["veget_rc"] = r.returncode
             direct_vegets = vegets_in(dvg_dir)
@@ -441,7 +460,7 @@ def main():
         if path in clod_paths or via_clods:
             dcl_dir = os.path.join(base, "direct_clod")
             os.makedirs(dcl_dir, exist_ok=True)
-            r = subprocess.run([clod_bin, "--frame", "0", "--db", args.graphics, path, dcl_dir],
+            r = subprocess.run([clod_bin] + frame + ["--db", args.graphics, path, dcl_dir],
                                capture_output=True, text=True, timeout=300)
             res["clod_rc"] = r.returncode
             direct_clods = clods_in(dcl_dir)
@@ -462,14 +481,14 @@ def main():
             dcm_dir = os.path.join(base, "direct_cmb")
             os.makedirs(dcm_dir, exist_ok=True)
             ligo_flag = ["--ligo"] if zone_corpus.is_ligo_brick(path) else []
-            r = subprocess.run([cmb_bin, "--frame", "0", "--db", args.graphics] + ligo_flag + [path, dcm_dir],
+            r = subprocess.run([cmb_bin] + frame + ["--db", args.graphics] + ligo_flag + [path, dcm_dir],
                                capture_output=True, text=True, timeout=300)
             res["cmb_rc"] = 0 if r.returncode in (0, 3) else r.returncode
             direct_cmbs = cmbs_in(dcm_dir)
 
         via_zones = zones_in(vz_dir)
         if path in zone_banks:
-            r = subprocess.run([zone_bin, "--frame", "0", "--ligo", dz_dir, "--bank", zone_banks[path], path],
+            r = subprocess.run([zone_bin] + frame + ["--ligo", dz_dir, "--bank", zone_banks[path], path],
                                capture_output=True, text=True, timeout=300)
             if r.returncode != 0:
                 res["zone_rc"] = r.returncode
