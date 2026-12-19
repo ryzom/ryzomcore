@@ -59,6 +59,7 @@
 #include "../pipeline_max/builtin/derived_object.h"
 #include "../pipeline_max/builtin/control_transform.h"
 #include "../pipeline_max/builtin/param_block.h"
+#include "../pipeline_max/builtin/storage/app_data.h"
 #include "../pipeline_max/update1/editable_mesh.h"
 
 #include "../pipeline_max_export_common/edit_mesh_mod.h"
@@ -2769,9 +2770,9 @@ static bool extractParametricPrimitive(CSceneClass *base, SEvalMesh &out, const 
 // 0 faces — the corpus references literally store empty CMesh shapes for them), closed splines
 // yield a capped mesh. Decode via the shared SPLINESHAPE library; cap replication is developed
 // against the 7 closed-spline corpus references (see PMB_SPLINE_DUMP).
-static bool extractSplineMesh(CSceneClass *base, SEvalMesh &out, const std::string &name)
+// The curves of the shape (decodeSplineShape), then the mesh of them (buildSplineMesh).
+static bool decodeSplineShape(CSceneClass *base, SPLINESHAPE::SShape &shape, const std::string &name)
 {
-	SPLINESHAPE::SShape shape;
 	if (!SPLINESHAPE::decodeShapeObject(base, shape))
 	{
 		// Circle (0x1999): its radius and its interpolation are in old ParamBlocks beside the block of its rendering
@@ -2917,6 +2918,14 @@ static bool extractSplineMesh(CSceneClass *base, SEvalMesh &out, const std::stri
 				        sp.Knots[k].Flags);
 		}
 	}
+	return true;
+}
+
+static bool extractSplineMesh(CSceneClass *base, SEvalMesh &out, const std::string &name)
+{
+	SPLINESHAPE::SShape shape;
+	if (!decodeSplineShape(base, shape, name))
+		return false;
 	SPLINEMESH::SSplineMesh sm;
 	SPLINEMESH::buildSplineMesh(shape, shape.HaveSteps ? shape.Steps : 0,
 	                            /*optimize*/ true, /*adaptive*/ false, sm);
@@ -2939,6 +2948,145 @@ static bool extractSplineMesh(CSceneClass *base, SEvalMesh &out, const std::stri
 	return true;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Extrude (class 0xa0, a modifier of shapes) at the bottom of the stack of a shape: the mesh it makes of the curves of
+// the shape (SPLINEMESH::buildExtrudedMesh), in place of the mesh of the shape itself. Its settings are the old
+// ParamBlock at its reference 0, in the version with ten parameters: 0 the amount, 1 the segments, 2 cap start, 3 cap
+// end, 4 the kind of cap (0 morph, 1 grid), 5 the output (0 patch, 1 mesh, 2 NURBS), 6 mapping coordinates, 7 material
+// ids, 8 the material ids of the shape, 9 smooth; the real-world map size switch is the application data entry of the
+// modifier's own class, sub id 0 (absent in files older than the switch). In the graphics folder it shapes the two
+// shoulder rings of the male body interface file, which an Edit Mesh above turns into discs: without it the shape has no
+// mesh, and the export no ring. What is not built here (caps the program makes, another output than a mesh, the
+// material ids of the shape, an animated setting) warns, and the shape is evaluated without the modifier.
+
+static bool isExtrudeModifier(CSceneClass *mod)
+{
+	return mod->classDesc()->classId() == NLMISC::CClassId(0x000000a0, 0x00000000) && mod->classDesc()->superClassId() == 0x810;
+}
+
+static bool readExtrusion(CSceneClass *mod, SPLINEMESH::SExtrusion &extrusion, std::string &why)
+{
+	typedef PIPELINE::MAX::BUILTIN::CParamBlock CParamBlock;
+	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(mod);
+	CParamBlock *pb = rm && rm->nbReferences() > 0 ? dynamic_cast<CParamBlock *>(rm->getReference(0)) : nullptr;
+	if (!pb)
+	{
+		why = "its parameters are not readable";
+		return false;
+	}
+	if (pb->params().size() != 10)
+	{
+		why = NLMISC::toString("its parameter block holds %u parameters, not the 10 of the version read here", (uint)pb->params().size());
+		return false;
+	}
+	float amount = 0.f;
+	sint32 value[10] = { 0 };
+	for (sint32 i = 0; i < 10; ++i)
+	{
+		const CParamBlock::SParam *p = pb->findParam(i);
+		if (p && p->Animated)
+		{
+			why = NLMISC::toString("its parameter %d is animated", i);
+			return false;
+		}
+		if (!(i == 0 ? pb->getFloat(i, amount) : pb->getInt(i, value[i])))
+		{
+			why = NLMISC::toString("its parameter %d is not readable", i);
+			return false;
+		}
+	}
+	if (value[5] != 1)
+	{
+		why = NLMISC::toString("it makes another surface than a mesh (output %d)", value[5]);
+		return false;
+	}
+	if (value[7] && value[8])
+	{
+		why = "its material ids are those of the shape, which are not read here";
+		return false;
+	}
+	extrusion.Amount = amount;
+	extrusion.Segments = value[1];
+	extrusion.CapStart = value[2] != 0;
+	extrusion.CapEnd = value[3] != 0;
+	extrusion.GridCap = value[4] != 0;
+	extrusion.Mapping = value[6] != 0;
+	extrusion.GenMatIds = value[7] != 0;
+	extrusion.Smooth = value[9] != 0;
+	extrusion.RealWorldMapping = false;
+	CAnimatable *animatable = dynamic_cast<CAnimatable *>(mod);
+	STORAGE::CAppData *appData = animatable ? animatable->existingAppData() : nullptr;
+	CStorageRaw *realWorld = appData ? appData->get<CStorageRaw>(mod->classDesc()->classId(), mod->classDesc()->superClassId(), 0) : nullptr;
+	if (realWorld)
+	{
+		sint32 on = 0;
+		if (realWorld->Value.size() != 4)
+		{
+			why = NLMISC::toString("its real-world map size switch holds %u bytes", (uint)realWorld->Value.size());
+			return false;
+		}
+		memcpy(&on, &realWorld->Value[0], 4);
+		extrusion.RealWorldMapping = on != 0;
+	}
+	return true;
+}
+
+// The mesh of an Extrude modifier at the bottom of the stack of a shape; false, having said why, where it is not made
+// here (the shape is then evaluated without the modifier)
+static bool extractExtrudedSpline(CSceneClass *base, CSceneClass *mod, SEvalMesh &out, const std::string &name,
+    std::vector<std::string> *warnings)
+{
+	std::string why;
+	SPLINEMESH::SExtrusion extrusion;
+	SPLINESHAPE::SShape shape;
+	SPLINEMESH::SExtrudedMesh mesh;
+	if (!readExtrusion(mod, extrusion, why))
+	{
+	}
+	else if (base->classDesc()->classId() == SPLINESHAPE::CLASSID_CIRCLE)
+	{
+		why = "its shape is a Circle, whose curve is not decoded here";
+	}
+	else if (!decodeSplineShape(base, shape, name))
+	{
+		why = "its shape is not decoded";
+	}
+	else if (SPLINEMESH::buildExtrudedMesh(shape, shape.HaveSteps ? shape.Steps : 0, /*optimize*/ true, /*adaptive*/ false,
+	             extrusion, mesh, why))
+	{
+		out.Verts.resize(mesh.Verts.size());
+		if (!mesh.Verts.empty())
+			memcpy(&out.Verts[0], &mesh.Verts[0], mesh.Verts.size() * 12);
+		out.Faces.resize(mesh.Faces.size());
+		for (uint i = 0; i < mesh.Faces.size(); ++i)
+		{
+			SEvalFace &f = out.Faces[i];
+			for (uint c = 0; c < 3; ++c)
+				f.V[c] = mesh.Faces[i].V[c];
+			f.SmGroup = mesh.Faces[i].SmGroup;
+			f.Flags = ((mesh.Faces[i].MatId & 0xFFFFu) << MAX_FACE_MATID_SHIFT) | mesh.Faces[i].EdgeVis;
+		}
+		if (extrusion.Mapping)
+		{
+			SMapChannel &mc = out.Maps[1];
+			mc.Verts.resize(mesh.MapVerts.size());
+			if (!mesh.MapVerts.empty())
+				memcpy(&mc.Verts[0], &mesh.MapVerts[0], mesh.MapVerts.size() * 12);
+			mc.Faces.resize(mesh.Faces.size());
+			for (uint i = 0; i < mesh.Faces.size(); ++i)
+				for (uint c = 0; c < 3; ++c)
+					mc.Faces[i].T[c] = mesh.Faces[i].T[c];
+		}
+		return true;
+	}
+	fprintf(stderr, "WARNING: mesh '%s' Extrude modifier not evaluated: %s; evaluated without it (collapse the stack to an "
+	                "editable mesh to export the mesh the modelling program shows)\n",
+	    name.c_str(), why.c_str());
+	if (warnings)
+		warnings->push_back("modifier:" + mod->classDesc()->classId().toString());
+	return false;
+}
+
 bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warnings)
 {
 	std::string name = nodeName(node);
@@ -2959,6 +3107,9 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 	}
 
 	NLMISC::CClassId cid = base->classDesc()->classId();
+	// the modifiers at the bottom of the stack that made the mesh of the base object (an Extrude of a shape), which the
+	// replay below passes by
+	uint consumed = 0;
 	if (cid == CLASSID_EDITABLE_MESH)
 	{
 		if (!extractEditableMesh(base, out, name))
@@ -2986,7 +3137,20 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 		TSClassId scid = base->classDesc()->superClassId();
 		if (scid == SCLASS_SHAPE)
 		{
-			if (!extractSplineMesh(base, out, name))
+			// An Extrude at the bottom of the stack makes the mesh of the shape (one switched off is passed by)
+			bool extruded = false;
+			if (!mods.empty() && isExtrudeModifier(mods.back()))
+			{
+				consumed = 1;
+				if (!modifierSwitchedOff(mods.back(), name))
+				{
+					extruded = extractExtrudedSpline(base, mods.back(), out, name, warnings);
+					// (as after any modifier the evaluation leaves out)
+					if (!extruded)
+						out.SelLevelUnknown = out.SelBitsUnknown = true;
+				}
+			}
+			if (!extruded && !extractSplineMesh(base, out, name))
 			{
 				if (warnings) warnings->push_back("shape-class:" + cid.toString());
 				return false;
@@ -3006,7 +3170,7 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 	if (getenv("PMB_STACK_DUMP"))
 		fprintf(stderr, "PMB_STACK_DUMP '%s' base %s verts=%u faces=%u mods=%u\n", name.c_str(),
 		        cid.toString().c_str(), (uint)out.Verts.size(), (uint)out.Faces.size(), (uint)mods.size());
-	for (uint i = (uint)mods.size(); i > 0; --i)
+	for (uint i = (uint)mods.size() - consumed; i > 0; --i)
 	{
 		CSceneClass *mod = mods[i - 1];
 		CStorageContainer *app = (i - 1) < modApps.size() ? modApps[i - 1] : nullptr;

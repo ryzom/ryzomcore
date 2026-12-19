@@ -2,7 +2,9 @@
  * \file ut_max_spline_extrude.test.cpp
  * \brief The mesh an Extrude modifier makes of a shape (SPLINEMESH::buildExtrudedMesh): the points of each curve at each
  * level, two faces per piece and segment, their edges, material ids, smoothing groups and mapping coordinates, on
- * made-up curves (always run).
+ * made-up curves (always run). And the two shoulder rings of the male body interface file of the graphics folder, curves
+ * the modelling program extrudes and an Edit Mesh above caps by hand, evaluated through their stacks
+ * (MESHEVAL::evalNodeMesh): the graphics folder (NEL_GRAPHICS_DIR), skipped without it.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -30,15 +32,25 @@
 
 #include <nel/misc/types_nl.h>
 #include <nel/misc/common.h>
+#include <nel/misc/path.h>
+#include <nel/misc/ucstring.h>
 #include <nel/misc/vector.h>
 
+#include <cstdlib>
 #include <string>
 #include <vector>
 
+#include "../3d/pipeline_max/scene.h"
+#include "../3d/pipeline_max/builtin/node_impl.h"
+#include "../3d/pipeline_max/builtin/derived_object.h"
+#include "../3d/pipeline_max_export_common/max_load.h"
 #include "../3d/pipeline_max_export_common/spline_shape.h"
 #include "../3d/pipeline_max_export_common/spline_mesh.h"
+#include "../3d/pipeline_max_export_shape/mesh_eval.h"
 
 using NLMISC::CVector;
+using namespace PIPELINE::MAX;
+using namespace PIPELINE::MAX::BUILTIN;
 
 namespace {
 
@@ -209,6 +221,84 @@ TEST(CUTMaxSplineExtrude, AnOpenCurveAndANegativeAmount)
 		expectFace(mesh.Faces[k * 2], k, k + 1, k + 5, 3, what);
 		expectFace(mesh.Faces[k * 2 + 1], k, k + 5, k + 4, 6, what);
 		EXPECT_EQ(groups[k], mesh.Faces[k * 2].SmGroup) << what;
+	}
+}
+
+namespace {
+
+/// The graphics folder with a closing slash, empty when NEL_GRAPHICS_DIR is not set
+std::string graphicsFolder()
+{
+	const char *graphics = getenv("NEL_GRAPHICS_DIR");
+	return graphics && *graphics ? NLMISC::CPath::standardizePath(graphics, true) : std::string();
+}
+
+/// The node of the loaded file by its name, NULL where it has none
+CNodeImpl *nodeNamed(PMAXLOAD::SLoadedMax *lm, const std::string &name)
+{
+	CSceneClassContainer *ssc = lm->Scene->container();
+	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
+	{
+		CNodeImpl *n = dynamic_cast<CNodeImpl *>(it->second);
+		if (n && ucstring(n->userName()).toUtf8() == name)
+			return n;
+	}
+	return nullptr;
+}
+
+/// The curves of the shape at the bottom of the node's modifiers, false where it is not a decoded shape
+bool shapeOf(CNodeImpl *node, SPLINESHAPE::SShape &shape)
+{
+	CSceneClass *obj = dynamic_cast<CSceneClass *>(node->getReference(1));
+	while (CDerivedObject *derived = dynamic_cast<CDerivedObject *>(obj))
+		obj = derived->baseObject();
+	return obj && SPLINESHAPE::decodeShapeObject(obj, shape);
+}
+
+} // namespace
+
+// The shoulder rings of the male body interface file: a closed curve of ten knots in a vertical plane (its cap in XY
+// fails), extruded with caps asked for, and an Edit Mesh recorded on the 20 vertices and 20 faces of the extrusion that
+// deletes the upper ten vertices and twelve faces and moves corners of the other eight onto the lower ring. The stack
+// gives a disc of the ten knots as stored, whose border is the ring the interface weld takes; evaluated without the
+// Extrude, the node has no mesh and the file no shoulder ring.
+TEST(CUTMaxSplineExtrude, TheShoulderRingsOfTheMaleBodyInterfaceFileAreDiscsOfTheirKnots)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	const std::string file = "stuff/generique/agents/actors/gabarit+interface/ge_hom_interfaces_pantabottes.max";
+	PMAXLOAD::SLoadedMax *lm = PMAXLOAD::loadMaxFileCached(graphicsFolder() + file);
+	ASSERT_TRUE(lm && lm->Scene) << file << " does not load";
+	// the faces each Edit Mesh leaves: the first face (v1, v2, v4) of each of the first eight pieces, corners moved onto the
+	// ring (the two shoulders are triangulated otherwise)
+	const uint32 faces[2][8][3] = {
+		{ { 0, 1, 8 }, { 1, 2, 7 }, { 2, 3, 7 }, { 3, 4, 6 }, { 4, 5, 6 }, { 3, 6, 7 }, { 1, 7, 8 }, { 0, 8, 9 } },
+		{ { 0, 1, 9 }, { 1, 2, 9 }, { 7, 3, 6 }, { 3, 4, 6 }, { 4, 5, 6 }, { 2, 3, 7 }, { 2, 7, 8 }, { 2, 8, 9 } }
+	};
+	const char *names[2] = { "Shape02", "Shape03" };
+	for (uint s = 0; s < 2; ++s)
+	{
+		CNodeImpl *node = nodeNamed(lm, names[s]);
+		ASSERT_TRUE(node) << file << " has no node " << names[s];
+		SPLINESHAPE::SShape shape;
+		ASSERT_TRUE(shapeOf(node, shape)) << names[s];
+		ASSERT_EQ(1u, shape.Curves.size()) << names[s];
+		ASSERT_EQ(10u, shape.Curves[0].Knots.size()) << names[s];
+
+		MESHEVAL::SEvalMesh mesh;
+		ASSERT_TRUE(MESHEVAL::evalNodeMesh(*node, mesh)) << names[s];
+		ASSERT_EQ(10u, mesh.Verts.size()) << names[s];
+		for (uint v = 0; v < 10; ++v)
+		{
+			const CVector &k = shape.Curves[0].Knots[v].Knot;
+			EXPECT_EQ(k.x, mesh.Verts[v].x) << names[s] << " vertex " << v;
+			EXPECT_EQ(k.y, mesh.Verts[v].y) << names[s] << " vertex " << v;
+			EXPECT_EQ(k.z, mesh.Verts[v].z) << names[s] << " vertex " << v;
+		}
+		ASSERT_EQ(8u, mesh.Faces.size()) << names[s];
+		for (uint f = 0; f < 8; ++f)
+			for (uint c = 0; c < 3; ++c)
+				EXPECT_EQ(faces[s][f][c], mesh.Faces[f].V[c]) << names[s] << " face " << f << " corner " << c;
 	}
 }
 
