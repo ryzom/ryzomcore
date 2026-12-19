@@ -671,8 +671,11 @@ public:
 	/// The driver information. For the driver implementation only.
 	NLMISC::CRefPtr<IProgramDrvInfos> m_DrvInfo;
 
-	/// Set by the driver when compilation fails. Prevents repeated recompilation attempts.
-	bool m_CompileFailed;
+	/** Set by the driver when the program does not build with its display (IDriver::setCompileFailed), which then does
+	 * not try it again at each draw. Like the driver information, it is that display's: it points to a mark the display
+	 * holds and is null again when the display goes (IDriver::release), and the next display, of the same driver object
+	 * or of another, tries the program again, from the source it tried or from another it takes. */
+	NLMISC::CRefPtr<NLMISC::CRefCount> m_CompileFailed;
 
 }; /* class IProgram */
 

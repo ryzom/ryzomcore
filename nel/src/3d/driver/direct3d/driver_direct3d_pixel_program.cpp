@@ -86,7 +86,7 @@ bool CDriverD3D::compilePixelProgram(CPixelProgram *program)
 		if (!source)
 		{
 			nlwarning("No supported source profile for pixel program");
-			program->m_CompileFailed = true;
+			setCompileFailed(program);
 			return false;
 		}
 
@@ -106,7 +106,7 @@ bool CDriverD3D::compilePixelProgram(CPixelProgram *program)
 			{
 				delete drvInfo;
 				program->m_DrvInfo = NULL;
-				program->m_CompileFailed = true;
+				setCompileFailed(program);
 				return false;
 			}
 		}
@@ -116,7 +116,7 @@ bool CDriverD3D::compilePixelProgram(CPixelProgram *program)
 			nlwarning ("%s", (const char*)pErrorMsgs->GetBufferPointer());
 			delete drvInfo;
 			program->m_DrvInfo = NULL;
-			program->m_CompileFailed = true;
+			setCompileFailed(program);
 			return false;
 		}
 

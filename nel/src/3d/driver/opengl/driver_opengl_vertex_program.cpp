@@ -1964,7 +1964,7 @@ bool CDriverGL::compileVertexProgram(NL3D::CVertexProgram *program)
 				if (program->getSource(i)->Profile == CVertexProgram::arbvp1)
 				{
 					result = compileARBVertexProgram(program);
-					if (!result) program->m_CompileFailed = true;
+					if (!result) setCompileFailed(program);
 					return result;
 				}
 			}
@@ -1990,7 +1990,7 @@ bool CDriverGL::compileVertexProgram(NL3D::CVertexProgram *program)
 		}
 
 		if (!result)
-			program->m_CompileFailed = true;
+			setCompileFailed(program);
 		return result;
 	}
 	return true;

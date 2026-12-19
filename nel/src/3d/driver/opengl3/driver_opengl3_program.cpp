@@ -436,7 +436,7 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 	}
 	if (src == nullptr)
 	{
-		program->m_CompileFailed = true;
+		setCompileFailed(program);
 		return false;
 	}
 
@@ -482,7 +482,7 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 			nlwarning("GL3: %s '%s' does not compile: its source has no '#version 300 es' line, which a source of a linked profile starts with, "
 			          "and this context compiles them as GLSL 3.30 (see driver_opengl3_program.h)",
 			    stageName, src->DisplayName.c_str());
-			program->m_CompileFailed = true;
+			setCompileFailed(program);
 			return false;
 		}
 		s = desktopSource.c_str();
@@ -506,7 +506,7 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 		GLuint shader = nglCreateShader(shaderType);
 		if (shader == 0)
 		{
-			program->m_CompileFailed = true;
+			setCompileFailed(program);
 			return false;
 		}
 		// The time up to the compile status, as for a link (see linkPrograms): a driver may compile on another
@@ -525,7 +525,7 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 			if (!(m_Diagnostics & DiagnosticProgramSources))
 				logSource(stageName, src->DisplayName, s);
 			nglDeleteShader(shader);
-			program->m_CompileFailed = true;
+			setCompileFailed(program);
 #ifdef NL_DEBUG
 			nlerror("GL3: %s program compilation failed (pipeline stage)", stageName);
 #endif
@@ -559,7 +559,7 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 				noteProgramError(NLMISC::toString("%s link failed (pipeline stage) for '%s':", stageName, src->DisplayName.c_str()), linkLog);
 				nglDeleteShader(shader);
 				nglDeleteProgram(id);
-				program->m_CompileFailed = true;
+				setCompileFailed(program);
 #ifdef NL_DEBUG
 				nlerror("GL3: %s program link failed (pipeline stage)", stageName);
 #endif
@@ -578,7 +578,7 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 		id = nglCreateShaderProgramv(shaderType, 1, &s);
 		if (id == 0)
 		{
-			program->m_CompileFailed = true;
+			setCompileFailed(program);
 			return false;
 		}
 
@@ -591,7 +591,7 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 			noteProgramError(NLMISC::toString("%s compile failed for '%s':", stageName, src->DisplayName.c_str()), programLog);
 			if (!(m_Diagnostics & DiagnosticProgramSources))
 				logSource(stageName, src->DisplayName, s);
-			program->m_CompileFailed = true;
+			setCompileFailed(program);
 #ifdef NL_DEBUG
 			nlerror("GL3: %s program compilation failed", stageName);
 #endif
@@ -634,7 +634,7 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 	{
 		nlwarning("GL3: %s '%s' has non-UBO uniforms (linked path requires UBOs only)", stageName, src->DisplayName.c_str());
 		nglDeleteProgram(id);
-		program->m_CompileFailed = true;
+		setCompileFailed(program);
 #ifdef NL_DEBUG
 		nlerror("GL3: %s program has non-UBO uniforms (linked path)", stageName);
 #endif
@@ -698,7 +698,7 @@ bool CDriverGL3::compileInsertVertexProgram(CVertexProgram *program)
 	}
 	if (!insertSrc)
 	{
-		program->m_CompileFailed = true;
+		setCompileFailed(program);
 		return false;
 	}
 
@@ -803,7 +803,7 @@ bool CDriverGL3::compileVertexProgram(CVertexProgram *program)
 		if (!converted)
 		{
 			nlwarning("GL3: Failed to convert nelvp to GLSL");
-			program->m_CompileFailed = true;
+			setCompileFailed(program);
 			return false;
 		}
 	}

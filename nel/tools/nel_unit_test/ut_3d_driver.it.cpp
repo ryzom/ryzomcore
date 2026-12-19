@@ -880,6 +880,200 @@ void testProgramOfAReleasedDriver(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// A program that a driver cannot build is refused by it without another try at each draw, and the refusal is that
+// display's: the next driver object of the process builds the program from a source that it takes and the first did not,
+// as does the same driver object on a display set again that takes a source the display before did not.
+
+const CRGBA s_OwnProgramColor(51, 153, 230);
+
+/// A vertex program and a pixel program of the user whose sources are all of the profiles of one driver (the OpenGL 3 and
+/// OpenGL ES 3.0 drivers take the same): the vertex program puts the rectangles of buildRect at half their size in the
+/// middle of the view, the pixel program draws them in s_OwnProgramColor
+void makeOwnPrograms(TTestDriver d, CSmartPtr<CVertexProgram> &vp, CSmartPtr<CPixelProgram> &pp)
+{
+	IProgram::CSource *vs = new IProgram::CSource();
+	IProgram::CSource *ps = new IProgram::CSource();
+	vs->DisplayName = toString("test/refused program/%s vertex", testDriverName(d));
+	ps->DisplayName = toString("test/refused program/%s pixel", testDriverName(d));
+	vs->Features.NoUniforms = true;
+	ps->Features.NoUniforms = true;
+	switch (d)
+	{
+	case TestDriverOpenGl:
+		vs->Profile = IProgram::arbvp1;
+		vs->setSource("!!ARBvp1.0\nPARAM half = { 0.5, 0.0, 1.0, 0.0 };\nMUL result.position.xy, vertex.position.xzzz, half.x;\n"
+		              "MOV result.position.zw, half.yyyz;\nEND\n");
+		ps->Profile = IProgram::arbfp1;
+		ps->setSource("!!ARBfp1.0\nPARAM color = { 0.2, 0.6, 0.9, 1.0 };\nMOV result.color, color;\nEND\n");
+		break;
+	case TestDriverDirect3d:
+		vs->Profile = IProgram::vs_2_0;
+		vs->setSource("vs_2_0\ndcl_position v0\ndef c95, 0.5, 0.0, 1.0, 0.0\nmul r0.xy, v0.xzzz, c95.x\nmov r0.zw, c95.yyyz\nmov oPos, r0\n");
+		ps->Profile = IProgram::ps_2_0;
+		ps->setSource("ps_2_0\ndef c0, 0.2, 0.6, 0.9, 1.0\nmov oC0, c0\n");
+		break;
+	default:
+		vs->Profile = IProgram::glsl300esv;
+		vs->setSource("#version 300 es\nprecision highp float;\nlayout(location = 0) in vec4 vposition;\n"
+		              "void main()\n{\n\tgl_Position = vec4(vposition.xz * 0.5, 0.0, 1.0);\n}\n");
+		ps->Profile = IProgram::glsl300esf;
+		ps->setSource("#version 300 es\nprecision highp float;\nout vec4 fragColor;\nvoid main()\n{\n\tfragColor = vec4(0.2, 0.6, 0.9, 1.0);\n}\n");
+		break;
+	}
+	vp = new CVertexProgram();
+	vp->addSource(vs);
+	pp = new CPixelProgram();
+	pp->addSource(ps);
+}
+
+/// Draws a rectangle with the programs, which the driver is to build, and checks that they draw it
+void checkOwnPrograms(CTestDriver &d, CVertexProgram *vp, CPixelProgram *pp, const char *what)
+{
+	IDriver *drv = d.driver();
+	const size_t logStart = d.log().size();
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildRect(vb, ib, -0.8f, -0.8f, 0.8f, 0.8f, 0.f, 1, 0);
+	CMaterial mat;
+	mat.initUnlit();
+	mat.setColor(CRGBA(220, 40, 30));
+	mat.setDoubleSided(true);
+	CBitmap picture;
+	for (uint frame = 0; frame < 2; ++frame)
+	{
+		beginFrame(drv);
+		setupFrontView(drv, s_Size, s_Size);
+		EXPECT_TRUE(drv->activeVertexProgram(vp)) << what << ": the vertex program is not built";
+		EXPECT_TRUE(drv->activePixelProgram(pp)) << what << ": the pixel program is not built";
+		drawMesh(drv, vb, ib, mat);
+		drv->activeVertexProgram(nullptr);
+		drv->activePixelProgram(nullptr);
+		endFrame(drv, picture);
+	}
+	const CRGBA middle = pixelAt(picture, s_Size / 2, s_Size / 2);
+	EXPECT_TRUE(nearColor(middle, s_OwnProgramColor, 3)) << what << ": drawn " << middle.toString() << ", made to draw " << s_OwnProgramColor.toString();
+	const std::vector<std::string> problems = problemLines(d.log().lines(logStart));
+	for (size_t i = 0; i < problems.size(); ++i)
+		ADD_FAILURE() << what << ", log: " << problems[i];
+}
+
+/// The programs are refused by the driver, the second time without a word: it does not try them again
+void checkOwnProgramsRefused(CTestDriver &d, CVertexProgram *vp, CPixelProgram *pp, const char *what)
+{
+	IDriver *drv = d.driver();
+	size_t logSize = 0;
+	for (uint attempt = 0; attempt < 2; ++attempt)
+	{
+		EXPECT_FALSE(drv->activeVertexProgram(vp)) << what << ": the vertex program is built";
+		EXPECT_FALSE(drv->activePixelProgram(pp)) << what << ": the pixel program is built";
+		drv->activeVertexProgram(nullptr);
+		drv->activePixelProgram(nullptr);
+		if (attempt == 1)
+			EXPECT_EQ(d.log().size(), logSize) << what << ": the programs are tried again: " << formatLog(d.log().lines(logSize));
+		logSize = d.log().size();
+	}
+}
+
+/// Programs of the profiles of the driver second alone, refused by a driver object of type first, which is released, then
+/// drawn by one of type second
+void checkProgramRefusedByAReleasedDriver(TTestDriver first, TTestDriver second)
+{
+	const std::string pair = toString("refused by %s, then drawn by %s", testDriverName(first), testDriverName(second));
+	SCOPED_TRACE(pair);
+	CSmartPtr<CVertexProgram> vp;
+	CSmartPtr<CPixelProgram> pp;
+	makeOwnPrograms(second, vp, pp);
+	const TTestDriver types[2] = { first, second };
+	for (uint i = 0; i < 2; ++i)
+	{
+		CTestDriver d;
+		std::string skip, error;
+		if (!d.open(types[i], s_Size, s_Size, skip, error))
+		{
+			if (skip.empty())
+				ADD_FAILURE() << error;
+			else
+				std::cout << "  " << pair << ": not checked, " << skip << std::endl;
+			return;
+		}
+		const bool vertexTaken = d.driver()->supportVertexProgram(vp->getSource(0)->Profile);
+		const bool pixelTaken = d.driver()->supportPixelProgram(pp->getSource(0)->Profile);
+		if (i == 0 && (vertexTaken || pixelTaken))
+		{
+			std::cout << "  " << pair << ": not checked, the first driver takes a source of the programs" << std::endl;
+			return;
+		}
+		if (i == 1 && !(vertexTaken && pixelTaken))
+		{
+			std::cout << "  " << pair << ": not checked, the " << testDriverName(second) << " driver here has not the profiles of its programs" << std::endl;
+			return;
+		}
+		if (i == 0)
+			checkOwnProgramsRefused(d, vp, pp, "by the first driver");
+		else
+			checkOwnPrograms(d, vp, pp, "by the second driver");
+	}
+	std::cout << "  " << pair << ": drawn" << std::endl;
+}
+
+template <TTestDriver D>
+void testProgramRefusedByAReleasedDriver(CDriverIT<D> &)
+{
+	// refused by a driver object of each other type the build makes
+	const TTestDriver others[] = { TestDriverOpenGl, TestDriverOpenGl3, TestDriverDirect3d, TestDriverOpenGlEs3 };
+	for (const TTestDriver first : others)
+	{
+		if (first != D && testDriverBuilt(first))
+			checkProgramRefusedByAReleasedDriver(first, D);
+	}
+}
+
+/// A program with a separable source alone, refused by a display without separable programs, drawn by the display set
+/// again on the same driver object with them
+template <TTestDriver D>
+void testProgramRefusedByTheDisplayBefore(CDriverIT<D> &)
+{
+	if (D != TestDriverOpenGl3)
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no display that takes fewer sources than another";
+	CSmartPtr<CVertexProgram> vp = new CVertexProgram();
+	{
+		IProgram::CSource *source = new IProgram::CSource();
+		source->Profile = IProgram::glsl330v;
+		source->DisplayName = "test/refused program/separable vertex";
+		source->Features.NoUniforms = true;
+		source->setSource("#version 330\nlayout(location = 0) in vec4 vposition;\nout gl_PerVertex\n{\n\tvec4 gl_Position;\n};\n"
+		                  "void main()\n{\n\tgl_Position = vec4(vposition.xz * 0.5, 0.0, 1.0);\n}\n");
+		vp->addSource(source);
+	}
+	CTestDriver own;
+	std::string skip, error;
+	if (!own.open(D, s_Size, s_Size, skip, error, -1, IDriver::DiagnosticDebugOutput | IDriver::DiagnosticNoSeparablePrograms))
+	{
+		if (!skip.empty())
+			GTEST_SKIP() << skip;
+		FAIL() << error;
+	}
+	IDriver *drv = own.driver();
+	size_t logSize = own.log().size();
+	for (uint attempt = 0; attempt < 2; ++attempt)
+	{
+		EXPECT_FALSE(drv->activeVertexProgram(vp)) << "the display without separable programs builds a program with a separable source alone";
+		drv->activeVertexProgram(nullptr);
+		if (attempt == 1)
+			EXPECT_EQ(own.log().size(), logSize) << "the program is tried again: " << formatLog(own.log().lines(logSize));
+		logSize = own.log().size();
+	}
+	ASSERT_TRUE(own.displayAgain(IDriver::DiagnosticDebugOutput, error)) << error;
+	drv = own.driver();
+	const size_t logStart = own.log().size();
+	EXPECT_TRUE(drv->activeVertexProgram(vp)) << "the display with separable programs does not build the program that the display before refused";
+	drv->activeVertexProgram(nullptr);
+	const std::vector<std::string> problems = problemLines(own.log().lines(logStart));
+	for (size_t i = 0; i < problems.size(); ++i)
+		ADD_FAILURE() << "log: " << problems[i];
+}
+
+// ***************************************************************************
 // Materials and states drawn by every driver, compared with the legacy OpenGL driver
 
 struct CMaterialCase
@@ -1645,9 +1839,12 @@ void testOcclusionQuery(CDriverIT<D> &)
 // Tests in a process of their own
 
 #ifdef NL_OS_WINDOWS
-/** Runs one test in a process of its own, with the tests of the other drivers out of its way: the vertex
- * programs of the engine (the wind tree's among them) are static and belong to the first driver that compiles
- * them. Returns RunHere when this is that process, RanElsewhere or SkippedElsewhere when the test ran in its own. */
+/** Runs one test in a process of its own, out of the way of the other tests. The static objects of the engine (the
+ * programs of the wind tree and the skinning inserts among them) hold the driver infos of the driver object that set
+ * them up for as long as its display lives: another driver object alive at the same time, such as the shared driver of
+ * a suite beside the driver of a scene test, would take them for its own. A display that goes takes its infos with it,
+ * and the programs it could not build are tried again: the next driver object sets them up anew. Returns RunHere when
+ * this is that process, RanElsewhere or SkippedElsewhere when the test ran in its own. */
 enum TOwnProcess
 {
 	RunHere,
@@ -3032,7 +3229,7 @@ CUniformBuffer *makeNoMorph()
 enum TEngineInserts
 {
 	NoInserts,
-	EngineInserts, // the static programs and bone block of the engine, which one driver object of a process compiles (see runInOwnProcess)
+	EngineInserts, // the static programs and bone block of the engine, which one driver object at a time compiles (see runInOwnProcess)
 	CopiedInserts // copies of them with blocks of their own (identity bones, no morph), which any driver object compiles
 };
 
@@ -6002,6 +6199,8 @@ NL_DRIVER_TEST(flareFade, testFlareFade)
 NL_DRIVER_TEST(flareFadeLateResults, testFlareFadeLateResults)
 NL_DRIVER_TEST(engineVertexPrograms, testEngineVertexPrograms)
 NL_DRIVER_TEST(programOfAReleasedDriver, testProgramOfAReleasedDriver)
+NL_DRIVER_TEST(programRefusedByAReleasedDriver, testProgramRefusedByAReleasedDriver)
+NL_DRIVER_TEST(programRefusedByTheDisplayBefore, testProgramRefusedByTheDisplayBefore)
 NL_DRIVER_TEST(drawCost, testDrawCost)
 NL_DRIVER_TEST(multiLodKeptPasses, testMultiLodKeptPasses)
 NL_DRIVER_TEST(multiLodFadedCoarseLevel, testMultiLodFadedCoarseLevel)

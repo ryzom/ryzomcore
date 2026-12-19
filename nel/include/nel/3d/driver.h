@@ -191,6 +191,10 @@ protected:
 	TGPUPrgDrvInfoPtrList				_GPUPrgDrvInfos;
 	TUBDrvInfoPtrList					_UBDrvInfos;
 
+	/// What the programs that do not build with this display point to (IProgram::m_CompileFailed, setCompileFailed): it
+	/// goes in release(), with the driver infos of the programs, and they are tried again by the next display
+	NLMISC::CSmartPtr<NLMISC::CRefCount> m_CompileFailedMark;
+
 	TPolygonMode			_PolygonMode;
 
 	uint					_ResetCounter;
@@ -1793,6 +1797,10 @@ protected:
 	void					removeMatDrvInfoPtr(ItMatDrvInfoPtrList shaderIt);
 	void					removeGPUPrgDrvInfoPtr(ItGPUPrgDrvInfoPtrList gpuPrgDrvInfoIt);
 	void					removeUBDrvInfoPtr(ItUBDrvInfoPtrList ubDrvInfoIt);
+
+	/// For the drivers: the program does not build with this display, which does not try it again; the next display
+	/// does (IProgram::m_CompileFailed)
+	void setCompileFailed(IProgram *program);
 
 	/** For the drivers: keeps a window of the application within reach of the mouse.
 	  * A position saved under another monitor layout can be on no monitor at all. When less than a grip of the

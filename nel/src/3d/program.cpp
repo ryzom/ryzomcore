@@ -63,7 +63,6 @@ IProgramDrvInfos::~IProgramDrvInfos ()
 // ***************************************************************************
 
 IProgram::IProgram()
-	: m_CompileFailed(false)
 {
 
 }

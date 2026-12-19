@@ -128,7 +128,7 @@ bool CDriverGL::compilePixelProgram(NL3D::CPixelProgram *program)
 			delete drvInfo;
 			program->m_DrvInfo = nullptr;
 			//_GPUPrgDrvInfos.erase(it); // not needed as ~IProgramDrvInfos() already does it
-			program->m_CompileFailed = true;
+			setCompileFailed(program);
 			return false;
 		}
 	}

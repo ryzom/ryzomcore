@@ -48,7 +48,7 @@ namespace NL3D
 {
 
 // ***************************************************************************
-const uint32 IDriver::InterfaceVersion = 0x81; // supportBlendConstantAlpha (flushTextureUploads, renderRawLines and renderRawTriangles start at a vertex, getDriverReport, CProgramStats::HeldPrograms, CProgramIndex::NlMaterialAmbient, setLights attenuationInFactors, profileSetupedLights, setDiagnostics, getProgramStats before it)
+const uint32 IDriver::InterfaceVersion = 0x82; // IProgram::m_CompileFailed, the mark of a display (supportBlendConstantAlpha, flushTextureUploads, renderRawLines and renderRawTriangles start at a vertex, getDriverReport, CProgramStats::HeldPrograms, CProgramIndex::NlMaterialAmbient, setLights attenuationInFactors, profileSetupedLights, setDiagnostics, getProgramStats before it)
 
 // ***************************************************************************
 IDriver::IDriver() : _SyncTexDrvInfos( "IDriver::_SyncTexDrvInfos" )
@@ -141,6 +141,9 @@ bool		IDriver::release(void)
 		// NB: at IVertexProgramDrvInfos deletion, this->_GPUPrgDrvInfos is updated (entry deleted);
 		delete *itGPUPrg;
 	}
+
+	// The programs that did not build with this display: the next display tries them again (setCompileFailed)
+	m_CompileFailedMark = nullptr;
 
 	// Release UBs drv.
 	ItUBDrvInfoPtrList		itub;
@@ -281,6 +284,16 @@ void			IDriver::removeGPUPrgDrvInfoPtr(ItGPUPrgDrvInfoPtrList gpuPrgDrvInfoIt)
 void			IDriver::removeUBDrvInfoPtr(ItUBDrvInfoPtrList ubDrvInfoIt)
 {
 	_UBDrvInfos.erase(ubDrvInfoIt);
+}
+
+// ***************************************************************************
+void IDriver::setCompileFailed(IProgram *program)
+{
+	// a mark of this display, which the program points to until the display goes: the refusal is this display's, as
+	// the driver info of a program it builds, not the program's for ever
+	if (!m_CompileFailedMark)
+		m_CompileFailedMark = new CRefCount();
+	program->m_CompileFailed = m_CompileFailedMark;
 }
 
 // ***************************************************************************
