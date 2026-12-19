@@ -116,6 +116,16 @@ bool findSource(PIPELINE::MAX::CSceneClass *xrefObj, SSource &out, std::string &
 /// GetSourceObject, nested XRefs not followed.)
 PIPELINE::MAX::CSceneClass *resolveXRefObject(PIPELINE::MAX::CSceneClass *xrefObj);
 
+/// The object chain of a node is walked by two rules, which differ by design for a derived object over a helper:
+/// - to the bottom (baseObjectOfObj, baseObjectOf): through every derived object and XRef object, whatever the base
+///   at the bottom is: what the object of a node is (the category of a node in the instance group export).
+/// - to the geometry (SCENELIB::baseObjectOf in pipeline_max_export_shape/scene_lib.h): through the derived
+///   objects whose base is a geometry object, a shape, another derived object or an XRef object, collecting their
+///   modifiers; a derived object over any other base (a helper, a camera) stops it and is returned itself. The mesh
+///   readers rely on that: a node whose chain ends in a helper has no mesh to evaluate.
+/// A walk of an object chain elsewhere takes one of the two by name; a tool that needs both (the instance group
+/// export: the category by the first, the mesh by the second) says which is which where it calls them.
+///
 /// Walk \a obj through the derived objects (their base, the last reference) and through the XRef
 /// objects into the objects of their source nodes, to the object at the bottom of the stack.
 /// Returns the XRef object itself when its source is not found, and stops at a chain that comes
