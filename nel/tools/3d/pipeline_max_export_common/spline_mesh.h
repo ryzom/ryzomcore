@@ -190,9 +190,10 @@ struct SExtrudedMesh
 /// curve and per segment the sides, two faces between each pair of points next to each other (the first with its edges
 /// 0 and 1 visible, the second with its edges 1 and 2). Mapping coordinates: per curve and level, a map vertex per point
 /// and one more closing a closed curve, u the length along the curve over its whole length (the lengths of its pieces
-/// taken in double precision and added in single precision), v the level over the segments. Returns false, with why, for
-/// a mesh that would have caps: caps are asked for on a shape with a closed curve that the program can cap; where it
-/// cannot (the morph cap of the closed curves fails, as in buildSplineMesh), it makes the sides alone, and so does this.
+/// taken in double precision and added in single precision), v the level over the segments. Caps are not built: where
+/// they are asked for, the sides alone are made only for a shape of one closed curve whose projection on XY crosses
+/// itself, on which the program's cap fails; otherwise false with why (the program caps simple curves and curves on a line
+/// in XY; caps of the grid kind, caps on curves inside others, and a crossing curve beside others are not known here).
 /// Returns false too where smoothing is asked for across a knot whose smoothness is not known here (PointUnknown).
 bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool adaptive, const SExtrusion &extrusion,
     SExtrudedMesh &out, std::string &why);

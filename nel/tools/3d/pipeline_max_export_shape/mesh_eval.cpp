@@ -2959,7 +2959,8 @@ static bool extractSplineMesh(CSceneClass *base, SEvalMesh &out, const std::stri
 // modifier's own class, sub id 0 (absent in files older than the switch). In the graphics folder it shapes the two
 // shoulder rings of the male body interface file, which an Edit Mesh above turns into discs: without it the shape has no
 // mesh, and the export no ring. What is not built here (caps the program makes, another output than a mesh, the
-// material ids of the shape, an animated setting) warns, and the shape is evaluated without the modifier.
+// material ids of the shape, an animated setting) or not known here (whether a cap fails, the direction of a curve, the
+// smoothing across a knot: SPLINEMESH::buildExtrudedMesh) warns, and the shape is evaluated without the modifier.
 
 static bool isExtrudeModifier(CSceneClass *mod)
 {

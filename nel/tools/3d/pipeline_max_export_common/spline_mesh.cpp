@@ -463,7 +463,7 @@ bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimi
 	// The direction of each closed curve (TXYProjection): as layCurves lays it where its projection on XY is simple, as it
 	// is stored where that projection lies on a line or crosses itself; refused where it is not known. How curves beside
 	// others are laid is known for simple projections only (the holes of layCurves).
-	bool anyClosed = false, nested = false, capFails = false;
+	bool anyClosed = false, nested = false, crossing = false;
 	uint closedCurves = 0;
 	bool anyNotSimple = false;
 	for (uint c = 0; c < nc; ++c)
@@ -473,10 +473,8 @@ bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimi
 		anyClosed = true;
 		++closedCurves;
 		nested = nested || laid.Nested[c];
-		std::vector<SCapTri> tris;
-		if (!capPolygon(laid.Points[c], tris))
-			capFails = true;
 		const TXYProjection projection = projectionXY(laid.Points[c]);
+		crossing = crossing || projection == XYCrossing;
 		if (projection == XYUnknown)
 		{
 			why = NLMISC::toString("the projection of closed curve %u on the XY plane of the shape lies too close to a line to tell, "
@@ -499,8 +497,10 @@ bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimi
 		return false;
 	}
 
-	// The caps: where the closed curves can be capped, the program caps them, which is not built here; where their morph
-	// cap fails, the extrusion has its sides alone
+	// The caps, which are not built here. The program caps the reference's pentagons, in the ground plane, in a vertical
+	// plane (on a line in XY, capped in its own plane) and 1 % off it; its cap fails on a curve that crosses itself in XY,
+	// the figure eight and the two shoulder rings, whose Edit Mesh was recorded on the sides alone: the sides alone, only
+	// for a shape of that one curve
 	if ((extrusion.CapStart || extrusion.CapEnd) && anyClosed)
 	{
 		if (extrusion.GridCap)
@@ -513,9 +513,15 @@ bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimi
 			why = "caps are asked for on closed curves inside others, which are not built here";
 			return false;
 		}
-		if (!capFails)
+		if (!crossing)
 		{
 			why = "caps are asked for on closed curves the modelling program caps, which are not built here";
+			return false;
+		}
+		if (nc > 1)
+		{
+			why = "caps are asked for on a closed curve that crosses itself in the XY plane of the shape beside other curves: "
+			      "whether the modelling program caps the shape is not known here";
 			return false;
 		}
 	}

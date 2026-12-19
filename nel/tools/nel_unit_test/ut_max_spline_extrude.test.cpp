@@ -415,6 +415,47 @@ TEST(CUTMaxSplineExtrude, ACurveThatCrossesItselfInXYKeepsItsOrder)
 	EXPECT_FALSE(why.empty());
 }
 
+// Caps asked for: the program caps the reference's pentagons, in the ground plane, in a vertical plane (whose projection
+// on XY lies on a line) and 1 % off the vertical, both ways: caps are not built here, so the extrusion is refused, with
+// why. Its cap fails on a curve that crosses itself in XY (the figure eight, the first test, and the shoulder rings): the
+// sides alone, here of the crossed quad, which ear cutting in XY would cap. Beside another curve, whether such a curve is
+// capped is not known: refused.
+TEST(CUTMaxSplineExtrude, CapsAreRefusedWhereTheProgramCapsAndLeftOutWhereTheCurveCrossesItself)
+{
+	SPLINEMESH::SExtrusion extrusion;
+	extrusion.Amount = 1.f;
+	extrusion.CapStart = extrusion.CapEnd = true;
+	extrusion.GenMatIds = true;
+	extrusion.Smooth = true;
+	SPLINEMESH::SExtrudedMesh mesh;
+	const char planes[3] = { 'g', 'v', 't' };
+	for (uint p = 0; p < 3; ++p)
+	{
+		for (uint ccw = 0; ccw < 2; ++ccw)
+		{
+			std::string why;
+			EXPECT_FALSE(SPLINEMESH::buildExtrudedMesh(pentagon(planes[p], ccw != 0), 0, true, false, extrusion, mesh, why))
+			    << "plane " << planes[p] << (ccw ? " counter-clockwise" : " clockwise");
+			EXPECT_FALSE(why.empty()) << "plane " << planes[p] << (ccw ? " counter-clockwise" : " clockwise");
+		}
+	}
+
+	const float crossed[4][2] = { { 0.f, 0.f }, { 0.f, 2.f }, { 1.f, 0.f }, { 1.f, 1.f } };
+	SPLINESHAPE::SShape shape = curve(crossed, 4, true, 1);
+	std::string why;
+	ASSERT_TRUE(SPLINEMESH::buildExtrudedMesh(shape, 0, true, false, extrusion, mesh, why)) << why;
+	ASSERT_EQ(8u, mesh.Verts.size());
+	for (uint v = 0; v < 4; ++v)
+		EXPECT_EQ(CVector(crossed[v][0], crossed[v][1], 0.f), mesh.Verts[v]) << "vertex " << v;
+	ASSERT_EQ(8u, mesh.Faces.size());
+
+	const SPLINESHAPE::SShape open = curve(s_Square, 4, false, 1);
+	shape.Curves.push_back(open.Curves[0]);
+	why.clear();
+	EXPECT_FALSE(SPLINEMESH::buildExtrudedMesh(shape, 0, true, false, extrusion, mesh, why));
+	EXPECT_FALSE(why.empty());
+}
+
 namespace {
 
 /// The graphics folder with a closing slash, empty when NEL_GRAPHICS_DIR is not set
