@@ -237,7 +237,7 @@ CSceneClass *resolveXRefObject(CSceneClass *xrefObj)
 	return findSource(xrefObj, source, error) ? source.Object : NULL;
 }
 
-CSceneClass *baseObjectOfObj(CSceneClass *obj)
+CSceneClass *baseObjectOfObj(CSceneClass *obj, std::vector<CSceneClass *> *mods)
 {
 	std::set<CSceneClass *> seen;
 	while (obj && seen.insert(obj).second)
@@ -253,6 +253,8 @@ CSceneClass *baseObjectOfObj(CSceneClass *obj)
 		CDerivedObject *derived = dynamic_cast<CDerivedObject *>(obj);
 		if (!derived)
 			break;
+		for (uint i = 0; mods && i < derived->modifierCount(); ++i)
+			mods->push_back(derived->modifier(i));
 		CSceneClass *base = derived->baseObject();
 		if (!base)
 			break;

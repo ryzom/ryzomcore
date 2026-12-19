@@ -130,8 +130,9 @@ PIPELINE::MAX::CSceneClass *resolveXRefObject(PIPELINE::MAX::CSceneClass *xrefOb
 /// Walk \a obj through the derived objects (their base, the last reference) and through the XRef
 /// objects into the objects of their source nodes, to the object at the bottom of the stack.
 /// Returns the XRef object itself when its source is not found, and stops at a chain that comes
-/// back to an object it passed (unresolvedXRefOf says so).
-PIPELINE::MAX::CSceneClass *baseObjectOfObj(PIPELINE::MAX::CSceneClass *obj);
+/// back to an object it passed (unresolvedXRefOf says so). mods, when given, gets the modifiers of the derived objects it
+/// passes, outermost first (those of the objects of source nodes included).
+PIPELINE::MAX::CSceneClass *baseObjectOfObj(PIPELINE::MAX::CSceneClass *obj, std::vector<PIPELINE::MAX::CSceneClass *> *mods = NULL);
 
 /// The node's object (reference 1) walked through baseObjectOfObj.
 PIPELINE::MAX::CSceneClass *baseObjectOf(PIPELINE::MAX::BUILTIN::INode &node);

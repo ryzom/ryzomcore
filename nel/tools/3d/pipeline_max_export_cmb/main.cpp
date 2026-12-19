@@ -191,31 +191,17 @@ struct SCandidate
 // Is the node one of the scene's geometry, which the collision script takes (for m in geometry): one whose object, as
 // the modifiers of the node leave it, is geometry? A node whose object is of another kind (a shape, a helper) and has no
 // modifiers is not; one with modifiers is taken, as a modifier can make geometry of it (Edit Mesh on a shape), and its
-// mesh is read or said not to be; so is one whose external reference cannot be followed.
+// mesh is read or said not to be; so is one whose external reference cannot be followed. The object chain is walked to
+// the bottom (XREFRESOLVE::baseObjectOfObj, the first rule of xref_resolve.h), the modifiers of the objects of XRef
+// sources counted with those of the node.
 bool isGeometryNode(CSceneClass *rawObj)
 {
-	CSceneClass *obj = rawObj;
-	bool modified = false;
-	int guard = 64;
-	while (obj && guard-- > 0)
-	{
-		if (isXRefObject(obj))
-		{
-			// the object of the source node, with its modifiers
-			CSceneClass *resolved = resolveXRefObject(obj);
-			if (!resolved)
-				return true;
-			obj = resolved;
-			continue;
-		}
-		CDerivedObject *derived = dynamic_cast<CDerivedObject *>(obj);
-		if (!derived)
-			break;
-		if (derived->modifierCount() > 0)
-			modified = true;
-		obj = derived->baseObject();
-	}
-	return modified || (obj && obj->classDesc()->superClassId() == 0x00000010); // GEOMOBJECT_CLASS_ID
+	std::vector<CSceneClass *> mods;
+	CSceneClass *obj = XREFRESOLVE::baseObjectOfObj(rawObj, &mods);
+	// an XRef object whose source is not found
+	if (obj && isXRefObject(obj))
+		return true;
+	return !mods.empty() || (obj && obj->classDesc()->superClassId() == 0x00000010); // GEOMOBJECT_CLASS_ID
 }
 
 // A world-space mesh extracted from one node, ready to be merged into a CCollisionMeshBuild.
