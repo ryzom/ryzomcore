@@ -2619,21 +2619,27 @@ void testCubeFaces(CDriverIT<D> &)
 }
 
 // ***************************************************************************
-// A pixel program whose source does not build is refused at the next draw as at the first, with one warning that names
-// it and says what is wrong, and the driver keeps nothing of it: the rectangle is drawn as without the program. In a
-// process of its own: an assertion of a driver ends it, and fails the test.
+// A program whose source does not build is refused at the next draw as at the first, with one warning that names it and
+// says what is wrong, and the driver keeps nothing of it: the rectangle is drawn as without the program. In a process of
+// its own: an assertion or a fault of a driver ends it, and fails the test.
 
-/// The pixel program of the profile and text is refused at two draws, at the first with one warning that has each of the
-/// texts said, at the second without a word
-void checkPixelProgramRefused(CTestDriver &d, IProgram::TProfile profile, const char *text, const char *name, const char *const *said, uint saidCount)
+/// The program of the stage, profile and text is refused at two draws, at the first with one warning that has each of
+/// the texts said, at the second without a word
+void checkProgramRefused(CTestDriver &d, IDriver::TProgram stage, IProgram::TProfile profile, const char *text, const char *name,
+    const char *const *said, uint saidCount)
 {
 	SCOPED_TRACE(name);
 	IDriver *drv = d.driver();
-	CSmartPtr<CPixelProgram> program = new CPixelProgram();
+	const bool vertex = stage == IDriver::VertexProgram;
+	CSmartPtr<IProgram> program;
+	if (vertex)
+		program = new CVertexProgram();
+	else
+		program = new CPixelProgram();
 	{
 		IProgram::CSource *source = new IProgram::CSource();
 		source->Profile = profile;
-		source->DisplayName = toString("test/refused pixel program/%s", name);
+		source->DisplayName = toString("test/refused %s program/%s", vertex ? "vertex" : "pixel", name);
 		source->setSource(text);
 		program->addSource(source);
 	}
@@ -2659,10 +2665,16 @@ void checkPixelProgramRefused(CTestDriver &d, IProgram::TProfile profile, const 
 		const char *what = attempt ? "at the second draw" : "at the first draw";
 		beginFrame(drv);
 		setupFrontView(drv, s_Size, s_Size);
-		EXPECT_FALSE(drv->activePixelProgram(program)) << what << ": the program is built";
+		if (vertex)
+			EXPECT_FALSE(drv->activeVertexProgram(static_cast<CVertexProgram *>((IProgram *)program))) << what << ": the program is built";
+		else
+			EXPECT_FALSE(drv->activePixelProgram(static_cast<CPixelProgram *>((IProgram *)program))) << what << ": the program is built";
 		EXPECT_TRUE((IProgramDrvInfos *)program->m_DrvInfo == nullptr) << what << ": the driver keeps a driver info on the program it refused";
 		drawMesh(drv, vb, ib, mat);
-		drv->activePixelProgram(nullptr);
+		if (vertex)
+			drv->activeVertexProgram(nullptr);
+		else
+			drv->activePixelProgram(nullptr);
 		endFrame(drv, picture);
 		const CRGBA middle = pixelAt(picture, s_Size / 2, s_Size / 2);
 		EXPECT_TRUE(nearColor(middle, alone, 3)) << what << ": drawn " << middle.toString() << ", drawn without a program " << alone.toString();
@@ -2683,7 +2695,7 @@ void checkPixelProgramRefused(CTestDriver &d, IProgram::TProfile profile, const 
 template <TTestDriver D>
 void testPixelProgramRefused(CDriverIT<D> &)
 {
-	if (D != TestDriverOpenGl)
+	if (D != TestDriverOpenGl && D != TestDriverDirect3d)
 		GTEST_SKIP() << "the " << testDriverName(D) << " driver says more than one line of a source that does not build";
 #ifdef NL_OS_WINDOWS
 	const TOwnProcess own = runInOwnProcess(testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(), "pixelProgramRefused");
@@ -2695,12 +2707,51 @@ void testPixelProgramRefused(CDriverIT<D> &)
 	SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
 #endif
 	CTestDriver &d = *CDriverIT<D>::s_Driver;
-	if (!d.driver()->supportPixelProgram(IProgram::arbfp1))
-		GTEST_SKIP() << "the context has no ARB_fragment_program";
-	// a name the third line reads that the program does not declare
-	const char *const said[] = { "'test/refused pixel program/syntax error' (arbfp1)", "line 3" };
-	checkPixelProgramRefused(d, IProgram::arbfp1, "!!ARBfp1.0\nPARAM color = { 0.2, 0.6, 0.9, 1.0 };\nMOV result.color, colour;\nEND\n",
-	    "syntax error", said, 2);
+	if (D == TestDriverOpenGl)
+	{
+		if (!d.driver()->supportPixelProgram(IProgram::arbfp1))
+			GTEST_SKIP() << "the context has no ARB_fragment_program";
+		// a name the third line reads that the program does not declare
+		const char *const said[] = { "'test/refused pixel program/syntax error' (arbfp1)", "line 3" };
+		checkProgramRefused(d, IDriver::PixelProgram, IProgram::arbfp1, "!!ARBfp1.0\nPARAM color = { 0.2, 0.6, 0.9, 1.0 };\nMOV result.color, colour;\nEND\n",
+		    "syntax error", said, 2);
+	}
+	else
+	{
+		if (!d.driver()->supportPixelProgram(IProgram::ps_2_0))
+			GTEST_SKIP() << "the device has no pixel shaders 2.0";
+		// a name the third line reads that the program does not define
+		const char *const syntax[] = { "'test/refused pixel program/syntax error' (ps_2_0)", "does not assemble" };
+		checkProgramRefused(d, IDriver::PixelProgram, IProgram::ps_2_0, "ps_2_0\ndef c0, 0.2, 0.6, 0.9, 1.0\nmov oC0, colour\n", "syntax error", syntax, 2);
+		// a vertex shader, which assembles and which the device does not take as a pixel shader
+		const char *const device[] = { "'test/refused pixel program/vertex shader' (ps_2_0)", "CreatePixelShader" };
+		checkProgramRefused(d, IDriver::PixelProgram, IProgram::ps_2_0, "vs_2_0\ndcl_position v0\nmov oPos, v0\n", "vertex shader", device, 2);
+	}
+}
+
+template <TTestDriver D>
+void testVertexProgramRefused(CDriverIT<D> &)
+{
+	if (D != TestDriverDirect3d)
+		GTEST_SKIP() << "the vertex programs of the " << testDriverName(D) << " driver that do not build are in nelvpRefusedAgain";
+#ifdef NL_OS_WINDOWS
+	const TOwnProcess own = runInOwnProcess(testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(), "vertexProgramRefused");
+	if (own == SkippedElsewhere)
+		GTEST_SKIP() << "skipped in its own process";
+	if (own == RanElsewhere)
+		return;
+	// a fault ends this process, and fails the test, without a dialog
+	SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#endif
+	CTestDriver &d = *CDriverIT<D>::s_Driver;
+	if (!d.driver()->supportVertexProgram(IProgram::vs_2_0))
+		GTEST_SKIP() << "the device has no vertex shaders 2.0";
+	// a name the third line reads that the program does not define
+	const char *const syntax[] = { "'test/refused vertex program/syntax error' (vs_2_0)", "does not assemble", "no nelvp source" };
+	checkProgramRefused(d, IDriver::VertexProgram, IProgram::vs_2_0, "vs_2_0\ndcl_position v0\nmov oPos, position\n", "syntax error", syntax, 3);
+	// a pixel shader, which assembles and which the device does not take as a vertex shader
+	const char *const device[] = { "'test/refused vertex program/pixel shader' (vs_2_0)", "CreateVertexShader", "no nelvp source" };
+	checkProgramRefused(d, IDriver::VertexProgram, IProgram::vs_2_0, "ps_2_0\ndef c0, 0.2, 0.6, 0.9, 1.0\nmov oC0, c0\n", "pixel shader", device, 3);
 }
 
 // ***************************************************************************
@@ -6716,6 +6767,7 @@ NL_DRIVER_TEST(nelvpRefusedAgain, testNelVPRefusedAgain)
 NL_DRIVER_TEST(nelvpBuiltOnce, testNelVPBuiltOnce)
 NL_DRIVER_TEST(programWithoutTakenSource, testProgramWithoutTakenSource)
 NL_DRIVER_TEST(pixelProgramRefused, testPixelProgramRefused)
+NL_DRIVER_TEST(vertexProgramRefused, testVertexProgramRefused)
 NL_DRIVER_TEST(drawCost, testDrawCost)
 NL_DRIVER_TEST(multiLodKeptPasses, testMultiLodKeptPasses)
 NL_DRIVER_TEST(multiLodFadedCoarseLevel, testMultiLodFadedCoarseLevel)

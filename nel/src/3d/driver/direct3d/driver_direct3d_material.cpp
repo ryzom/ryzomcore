@@ -2026,22 +2026,23 @@ IDirect3DPixelShader9	*CDriverD3D::buildPixelShader (const CNormalShaderDesc &no
 	normalPixelShaders.push_back (normalShaderDesc);
 
 	// Assemble and create the shader
-	LPD3DXBUFFER pShader;
-	LPD3DXBUFFER pErrorMsgs;
-	if (D3DXAssembleShader (shaderText.c_str(), (UINT)shaderText.size(), NULL, NULL, 0, &pShader, &pErrorMsgs) == D3D_OK)
+	normalPixelShaders.back().PixelShader = NULL;
+	std::string failure;
+	ID3DXBuffer *code = assembleShader(shaderText.c_str(), shaderText.size(), failure);
+	if (code)
 	{
-		IDirect3DPixelShader9 *shader;
-		if (_DeviceInterface->CreatePixelShader((DWORD*)pShader->GetBufferPointer(), &shader) == D3D_OK)
+		IDirect3DPixelShader9 *shader = NULL;
+		const HRESULT hr = _DeviceInterface->CreatePixelShader((DWORD *)code->GetBufferPointer(), &shader);
+		code->Release();
+		if (hr == D3D_OK)
 			normalPixelShaders.back().PixelShader = shader;
 		else
-			normalPixelShaders.back().PixelShader = NULL;
+			failure = NLMISC::toString("the device refuses it (CreatePixelShader 0x%08x)", (uint32)hr);
 	}
 	else
-	{
-		nlwarning ("Can't assemble pixel shader:");
-		nlwarning ("%s", (const char*)pErrorMsgs->GetBufferPointer());
-		normalPixelShaders.back().PixelShader = NULL;
-	}
+		failure = "its text does not assemble: " + failure;
+	if (!failure.empty())
+		nlwarning("Direct3D driver: the pixel shader the driver makes for the texture stages of a material is not built, %s", failure.c_str());
 
 	return normalPixelShaders.back().PixelShader;
 }

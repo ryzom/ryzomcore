@@ -274,6 +274,62 @@ void dump(const CVPParser::TProgram &prg, std::string &dest)
 
 // ***************************************************************************
 
+std::string CDriverD3D::programSourceName(const IProgram::CSource &source)
+{
+	const char *profile = NULL;
+	switch (source.Profile)
+	{
+	case IProgram::nelvp: profile = "nelvp"; break;
+	case IProgram::vs_1_1: profile = "vs_1_1"; break;
+	case IProgram::vs_2_0: profile = "vs_2_0"; break;
+	case IProgram::ps_1_1: profile = "ps_1_1"; break;
+	case IProgram::ps_1_2: profile = "ps_1_2"; break;
+	case IProgram::ps_1_3: profile = "ps_1_3"; break;
+	case IProgram::ps_1_4: profile = "ps_1_4"; break;
+	case IProgram::ps_2_0: profile = "ps_2_0"; break;
+	default: break;
+	}
+	std::string name;
+	if (!source.DisplayName.empty())
+		name = "'" + source.DisplayName + "' ";
+	name += profile ? NLMISC::toString("(%s)", profile) : NLMISC::toString("(0x%08x)", (uint32)source.Profile);
+	return name;
+}
+
+// ***************************************************************************
+
+ID3DXBuffer *CDriverD3D::assembleShader(const char *text, size_t length, std::string &error)
+{
+	ID3DXBuffer *code = NULL;
+	ID3DXBuffer *messages = NULL;
+	const HRESULT hr = D3DXAssembleShader(text, (UINT)length, NULL, NULL, 0, &code, &messages);
+	// what the assembler says, its lines on one line (an assembly that fails may say nothing)
+	std::string said;
+	if (messages)
+	{
+		const char *p = (const char *)messages->GetBufferPointer();
+		const size_t size = messages->GetBufferSize();
+		for (size_t i = 0; i < size && p[i]; ++i)
+		{
+			if (p[i] == '\n')
+				said += "; ";
+			else if (p[i] != '\r')
+				said += p[i];
+		}
+		while (!said.empty() && (said[said.size() - 1] == ' ' || said[said.size() - 1] == ';'))
+			said.resize(said.size() - 1);
+		messages->Release();
+	}
+	if (hr == D3D_OK && code)
+		return code;
+	if (code)
+		code->Release();
+	error = said.empty() ? NLMISC::toString("the assembler says nothing of it (0x%08x)", (uint32)hr) : said;
+	return NULL;
+}
+
+// ***************************************************************************
+
 bool CDriverD3D::compileVertexProgram(NL3D::CVertexProgram *program)
 {
 	// Program setuped ?
@@ -292,6 +348,8 @@ bool CDriverD3D::compileVertexProgram(NL3D::CVertexProgram *program)
 				break;
 			}
 		}
+		// why the vs_2_0 source did not build, said once below with what follows from it
+		std::string vs20Failure;
 		if (vs20Source && supportVertexProgram(CVertexProgram::vs_2_0))
 		{
 			_GPUPrgDrvInfos.push_front(NULL);
@@ -302,23 +360,22 @@ bool CDriverD3D::compileVertexProgram(NL3D::CVertexProgram *program)
 			// Create a driver info structure
 			program->m_DrvInfo = *itTex;
 
-			bool vs20Ok = false;
-			LPD3DXBUFFER pShader;
-			LPD3DXBUFFER pErrorMsgs;
-			if (D3DXAssembleShader(vs20Source->SourcePtr, (UINT)vs20Source->SourceLen, NULL, NULL, 0, &pShader, &pErrorMsgs) == D3D_OK)
+			std::string error;
+			ID3DXBuffer *code = assembleShader(vs20Source->SourcePtr, vs20Source->SourceLen, error);
+			if (code)
 			{
-				if (_DeviceInterface->CreateVertexShader((DWORD*)pShader->GetBufferPointer(), &(drvInfo->Shader)) == D3D_OK)
+				const HRESULT hr = _DeviceInterface->CreateVertexShader((DWORD *)code->GetBufferPointer(), &(drvInfo->Shader));
+				code->Release();
+				if (hr != D3D_OK)
 				{
-					vs20Ok = true;
+					drvInfo->Shader = NULL;
+					vs20Failure = NLMISC::toString("the device refuses its shader (CreateVertexShader 0x%08x)", (uint32)hr);
 				}
 			}
 			else
-			{
-				nlwarning("Can't assemble vs_2_0 vertex program:");
-				nlwarning("%s", (const char*)pErrorMsgs->GetBufferPointer());
-			}
+				vs20Failure = "its source does not assemble: " + error;
 
-			if (vs20Ok)
+			if (vs20Failure.empty())
 			{
 				// Set parameters for assembly programs
 				drvInfo->ParamIndices = vs20Source->ParamIndices;
@@ -344,14 +401,18 @@ bool CDriverD3D::compileVertexProgram(NL3D::CVertexProgram *program)
 				break;
 			}
 		}
-		if (!source)
+		if (!vs20Failure.empty())
 		{
-			if (vs20Source && supportVertexProgram(CVertexProgram::vs_2_0))
+			if (!source)
 			{
-				nlwarning("Direct3D driver: the vertex program '%s' is not built, its vs_2_0 source did not build and it has no nelvp source", vs20Source->DisplayName.c_str());
+				nlwarning("Direct3D driver: the vertex program %s is not built, %s, and it has no nelvp source", programSourceName(*vs20Source).c_str(), vs20Failure.c_str());
 				setCompileFailed(program);
 				return false;
 			}
+			nlwarning("Direct3D driver: the vertex program %s does not build, %s: its nelvp source is built instead", programSourceName(*vs20Source).c_str(), vs20Failure.c_str());
+		}
+		if (!source)
+		{
 			// the profiles of the sources tried above
 			IProgram::TProfile taken[2];
 			uint count = 0;
@@ -424,22 +485,23 @@ bool CDriverD3D::compileVertexProgram(NL3D::CVertexProgram *program)
 		nlinfo("%s", dest.substr (lineBegin, lineEnd-lineBegin).c_str());
 #endif // NL_DEBUG_D3D
 
-		LPD3DXBUFFER pShader;
-		LPD3DXBUFFER pErrorMsgs;
-		if (D3DXAssembleShader (dest.c_str(), (UINT)dest.size(), NULL, NULL, 0, &pShader, &pErrorMsgs) == D3D_OK)
+		std::string failure;
+		ID3DXBuffer *code = assembleShader(dest.c_str(), dest.size(), failure);
+		if (code)
 		{
-			if (_DeviceInterface->CreateVertexShader((DWORD*)pShader->GetBufferPointer(), &(getVertexProgramD3D(*program)->Shader)) != D3D_OK)
+			const HRESULT hr = _DeviceInterface->CreateVertexShader((DWORD *)code->GetBufferPointer(), &(drvInfo->Shader));
+			code->Release();
+			if (hr != D3D_OK)
 			{
-				delete drvInfo;
-				program->m_DrvInfo = NULL;
-				setCompileFailed(program);
-				return false;
+				drvInfo->Shader = NULL;
+				failure = NLMISC::toString("the device refuses its shader (CreateVertexShader 0x%08x)", (uint32)hr);
 			}
 		}
 		else
+			failure = "the vs.1.1 text the driver makes of it does not assemble: " + failure;
+		if (!failure.empty())
 		{
-			nlwarning ("Can't assemble vertex program:");
-			nlwarning ("%s", (const char*)pErrorMsgs->GetBufferPointer());
+			nlwarning("Direct3D driver: the vertex program %s is not built, %s", programSourceName(*source).c_str(), failure.c_str());
 			delete drvInfo;
 			program->m_DrvInfo = NULL;
 			setCompileFailed(program);

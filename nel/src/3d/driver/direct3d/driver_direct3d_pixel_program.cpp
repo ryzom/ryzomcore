@@ -105,22 +105,23 @@ bool CDriverD3D::compilePixelProgram(CPixelProgram *program)
 		// Create a driver info structure
 		program->m_DrvInfo = *itPix;
 
-		LPD3DXBUFFER pShader;
-		LPD3DXBUFFER pErrorMsgs;
-		if (D3DXAssembleShader(source->SourcePtr, source->SourceLen, NULL, NULL, 0, &pShader, &pErrorMsgs) == D3D_OK)
+		std::string failure;
+		ID3DXBuffer *code = assembleShader(source->SourcePtr, source->SourceLen, failure);
+		if (code)
 		{
-			if (_DeviceInterface->CreatePixelShader((DWORD*)pShader->GetBufferPointer(), &(getPixelProgramD3D(*program)->Shader)) != D3D_OK)
+			const HRESULT hr = _DeviceInterface->CreatePixelShader((DWORD *)code->GetBufferPointer(), &(drvInfo->Shader));
+			code->Release();
+			if (hr != D3D_OK)
 			{
-				delete drvInfo;
-				program->m_DrvInfo = NULL;
-				setCompileFailed(program);
-				return false;
+				drvInfo->Shader = NULL;
+				failure = NLMISC::toString("the device refuses its shader (CreatePixelShader 0x%08x)", (uint32)hr);
 			}
 		}
 		else
+			failure = "its source does not assemble: " + failure;
+		if (!failure.empty())
 		{
-			nlwarning ("Can't assemble pixel program:");
-			nlwarning ("%s", (const char*)pErrorMsgs->GetBufferPointer());
+			nlwarning("Direct3D driver: the pixel program %s is not built, %s", programSourceName(*source).c_str(), failure.c_str());
 			delete drvInfo;
 			program->m_DrvInfo = NULL;
 			setCompileFailed(program);

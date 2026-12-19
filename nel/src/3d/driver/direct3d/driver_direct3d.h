@@ -1192,6 +1192,14 @@ public:
 	  */
 	virtual bool			compileVertexProgram(CVertexProgram *program);
 
+	/// The source of a program as the warnings of the driver name it: its name, where it has one, and its profile
+	static std::string programSourceName(const IProgram::CSource &source);
+
+	/** Assembles the text of a shader: its code, which the caller releases, or NULL with what the assembler says of
+	 * the text in error, on one line
+	 */
+	static ID3DXBuffer *assembleShader(const char *text, size_t length, std::string &error);
+
 	/** Set the active vertex program. This will override vertex programs specified in CMaterial render calls.
 	  * Also used internally by setupMaterial(CMaterial) when getVertexProgram returns NULL.
 	  * The vertex program is activated immediately.
