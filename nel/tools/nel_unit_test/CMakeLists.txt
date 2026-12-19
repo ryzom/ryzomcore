@@ -327,6 +327,7 @@ if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_glt
             ut_max_ligo_instance_group.test.cpp
             ut_max_file_time.test.cpp
             ut_max_tool_arguments.test.cpp
+            ut_max_ligo_name.test.cpp
             ut_pipeline_scratch.h
             ut_max_edit_copy.h
             ${MAX_SHAPE_SOURCES}

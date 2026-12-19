@@ -103,6 +103,7 @@
 #include "../pipeline_max_export_common/db_path.h"
 #include "../pipeline_max_export_common/max_load.h"
 #include "../pipeline_max_export_common/tool_args.h"
+#include "../pipeline_max_export_common/ligo_name.h"
 #include "../pipeline_max_export_shape/mesh_eval.h"
 
 
@@ -594,7 +595,7 @@ static int exportMain(int argc, char **argv)
 	while (!outputDir.empty() && (outputDir[outputDir.size() - 1] == '/' || outputDir[outputDir.size() - 1] == '\\'))
 		outputDir.resize(outputDir.size() - 1);
 	// a ligo brick is known by the name of its file: the ligo export of a file of another name exports nothing of it
-	if (ligoMode && !TOOLARGS::isLigoBrickName(NLMISC::CFile::getFilenameWithoutExtension(inputPath)))
+	if (ligoMode && !LIGONAME::isBrickName(NLMISC::CFile::getFilenameWithoutExtension(inputPath)))
 	{
 		std::cerr << TOOLARGS::notALigoBrick(inputPath) << "\n";
 		return TOOLARGS::ExitError;

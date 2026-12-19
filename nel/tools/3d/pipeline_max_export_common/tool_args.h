@@ -84,11 +84,8 @@ bool refusedAfterOptions(const char *tool, int argc, char **argv, int first, int
 /// path without '/'); elsewhere as given, '\' being a character of a name. The tool has made its NeL context.
 std::string inputPath(const std::string &arg);
 
-/// Is the name of a file, without its extension, one the ligo export takes (nel_ligo_export.ms): zonematerial-<material>-
-/// <cell>, zonetransition-<a>-<b>-<number> or zonespecial-<name>
-bool isLigoBrickName(const std::string &stem);
-
-/// The error line of the ligo mode of a tool (--ligo) given a file whose name is no name of a brick: nothing of it is
+/// The error line of the ligo mode of a tool (--ligo) given a file whose name is no name of a brick (LIGONAME::isBrickName,
+/// ligo_name.h): nothing of it is
 /// exported (the ligo export script passes such a file over), and the run fails (exit code 1)
 std::string notALigoBrick(const std::string &file);
 

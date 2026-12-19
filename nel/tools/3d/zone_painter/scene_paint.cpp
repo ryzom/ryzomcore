@@ -137,7 +137,7 @@ using namespace PIPELINE::MAX::NELPATCH;
 using namespace MAXMATH;
 
 #include "../pipeline_max_export_common/patch_eval.h"
-#include "../pipeline_max_export_zone/zone_export.h"
+#include "../pipeline_max_export_common/ligo_name.h"
 
 #include "paint_core.h"
 #include "context_display.h"
@@ -181,7 +181,7 @@ bool writeZone(NL3D::CZone &zone, const std::string &path)
 // board footprint also derives from that single eligible zone.
 //
 // Mirrors pipeline_max_export_zone + the selection of the ligo and zone export scripts, the protocol by the name of the file as
-// the export takes it (MAXZONE::ligoProtocol: zonematerial-<a>-<b>, zonespecial-<a>, zonetransition-<a>-<b>-<c>):
+// the export takes it (LIGONAME::brickOf: zonematerial-<a>-<b>, zonespecial-<a>, zonetransition-<a>-<b>-<c>):
 // - collectZoneNodes skips [NELLIGO] debug markers (shared patch_eval rule).
 // - zonematerial- / zonespecial-: export requires exactly one. If multiple non-frozen,
 // prefer node name matching the cell token (case-insensitive); otherwise first
@@ -216,9 +216,8 @@ void computeZoneEligibility(const std::vector<SZoneNode> &nodes,
 
 	// The protocol of the ligo export by the name of the file, as the zone export takes it (a name of another form, or
 	// with capitals in its first token, is the direct zone process's)
-	const MAXZONE::TLigoProtocol protocol = MAXZONE::ligoProtocol(fileBasename);
 	std::vector<std::string> tokens;
-	NLMISC::explode(fileBasename, std::string("-"), tokens);
+	const LIGONAME::TBrick protocol = LIGONAME::brickOf(fileBasename, &tokens);
 
 	// Gather non-frozen indices
 	std::vector<size_t> nonFrozen;
@@ -226,7 +225,7 @@ void computeZoneEligibility(const std::vector<SZoneNode> &nodes,
 		if (!nodes[i].Frozen)
 			nonFrozen.push_back(i);
 
-	if (protocol == MAXZONE::LigoMaterial || protocol == MAXZONE::LigoSpecial)
+	if (protocol == LIGONAME::Material || protocol == LIGONAME::Special)
 	{
 		// Ligo single-brick: one non-frozen. Prefer name match to cell token.
 		// (zonematerial-<material>-<cell>, e.g. 200_dz; zonespecial-<name>)
@@ -257,7 +256,7 @@ void computeZoneEligibility(const std::vector<SZoneNode> &nodes,
 				       ucstring(nodes[nonFrozen[k]].Node->userName()).toUtf8().c_str());
 		return;
 	}
-	if (protocol == MAXZONE::LigoTransition)
+	if (protocol == LIGONAME::Transition)
 	{
 		// The patches the export classifies on the transition grid: those the script selects
 		for (size_t i = 0; i < nodes.size(); ++i)

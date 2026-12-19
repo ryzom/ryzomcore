@@ -81,6 +81,7 @@
 #include "../pipeline_max_export_common/max_scene.h"
 #include "../pipeline_max_export_common/appdata_util.h"
 #include "../pipeline_max_export_common/export_ids.h"
+#include "../pipeline_max_export_common/ligo_name.h"
 #include "../pipeline_max_export_common/tool_args.h"
 
 #include "zone_export.h"
@@ -292,24 +293,6 @@ bool buildLigoBrick(const SEvalPatch &ep, const Matrix3M &objectTM,
 	return true;
 }
 
-// tokenize a filename base by '-'
-void tokenize(const std::string &s, std::vector<std::string> &tokens)
-{
-	tokens.clear();
-	std::string::size_type pos = 0;
-	while (pos <= s.size())
-	{
-		std::string::size_type dash = s.find('-', pos);
-		if (dash == std::string::npos)
-		{
-			tokens.push_back(s.substr(pos));
-			break;
-		}
-		tokens.push_back(s.substr(pos, dash - pos));
-		pos = dash + 1;
-	}
-}
-
 /// The files of a brick are named after its name (<name>.zone, <name>.ligozone): a name that cannot name a file in the
 /// output folders (NLMISC::CFile::isUsableFileName: the part of the file name the brick takes it from may be the name
 /// of a Windows device) is an error of the brick, and it is not built
@@ -345,15 +328,13 @@ void ligoTransitionCells(std::vector<STransitionCell> &cells)
 
 TLigoProtocol ligoProtocol(const std::string &inputBase)
 {
-	std::vector<std::string> tokens;
-	tokenize(inputBase, tokens);
-	if (tokens.size() == 3 && tokens[0] == "zonematerial")
-		return LigoMaterial;
-	if (tokens.size() == 4 && tokens[0] == "zonetransition")
-		return LigoTransition;
-	if (tokens.size() == 2 && tokens[0] == "zonespecial")
-		return LigoSpecial;
-	return LigoNone;
+	switch (LIGONAME::brickOf(inputBase))
+	{
+	case LIGONAME::Material: return LigoMaterial;
+	case LIGONAME::Transition: return LigoTransition;
+	case LIGONAME::Special: return LigoSpecial;
+	default: return LigoNone;
+	}
 }
 
 int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CLigoConfig &config, const std::string &bankPath,
@@ -363,13 +344,13 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 	ctx.BankPath = bankPath;
 
 	std::vector<std::string> tokens;
-	tokenize(inputBase, tokens);
+	const LIGONAME::TBrick brick = LIGONAME::brickOf(inputBase, &tokens);
 
 	std::vector<SZoneNode> nodes;
 	collectZoneNodes(scene, nodes);
 	SNodeTMCache tmCache;
 
-	if (tokens.size() == 3 && tokens[0] == "zonematerial")
+	if (brick == LIGONAME::Material)
 	{
 		// Single brick: the one patch the script selects (not frozen; a patch under an Edit Mesh is a mesh to it).
 		std::vector<SZoneNode> sel;
@@ -415,7 +396,7 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 		zones.push_back(zone);
 		return 0;
 	}
-	else if (tokens.size() == 4 && tokens[0] == "zonetransition")
+	else if (brick == LIGONAME::Transition)
 	{
 		// Nine bricks from the transition scheme grid.
 		int rc = 0;
@@ -509,7 +490,7 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 			messages.push_back(NLMISC::toString("WARNING: %s: no NelPatchMesh to export", inputBase.c_str()));
 		return rc;
 	}
-	else if (tokens.size() == 2 && tokens[0] == "zonespecial")
+	else if (brick == LIGONAME::Special)
 	{
 		std::vector<SZoneNode> sel;
 		for (size_t i = 0; i < nodes.size(); ++i)

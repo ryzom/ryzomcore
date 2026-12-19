@@ -79,6 +79,7 @@
 #include "../pipeline_max/builtin/control_keyframer.h"
 #include "../pipeline_max_export_common/node_props.h"
 #include "../pipeline_max_export_common/tool_args.h"
+#include "../pipeline_max_export_common/ligo_name.h"
 #include "../pipeline_max_export_zone/pmb_zone_gltf.h"
 #include "../pipeline_max_export_zone/zone_export.h"
 
@@ -125,13 +126,13 @@ static float g_zoneSnap = 1.0f;
 static bool s_FrameGiven = false;
 static uint32 s_GivenFrame = 0;
 
-// A ligo brick is known by the name of its file, by the protocol of the ligo process (MAXZONE::ligoProtocol:
+// A ligo brick is known by the name of its file, by the protocol of the ligo process (LIGONAME::isBrickName:
 // zonematerial-<a>-<b>, zonetransition-<a>-<b>-<c>, zonespecial-<a>): the reading the zone flow follows and by which
 // the Material Editor's export of a .max file gives the instance group and collision tools their --ligo. The
 // processes of the instance groups and of the collision meshes have a flow of their own for a brick.
 static bool isLigoBrick(const std::string &maxPath)
 {
-	return MAXZONE::ligoProtocol(NLMISC::CFile::getFilenameWithoutExtension(maxPath)) != MAXZONE::LigoNone;
+	return LIGONAME::isBrickName(NLMISC::CFile::getFilenameWithoutExtension(maxPath));
 }
 
 // The per-process flows compiled in with their PMB_*_NO_MAIN guarded mains. Every flow

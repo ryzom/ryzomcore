@@ -106,6 +106,7 @@
 #include "../pipeline_max_export_common/old_param_block.h"
 #include "../pipeline_max_export_common/parametric_mesh.h"
 #include "../pipeline_max_export_common/tool_args.h"
+#include "../pipeline_max_export_common/ligo_name.h"
 #include "../pipeline_max_export_common/xref_resolve.h"
 #include "../pipeline_max_export_shape/lm_scene_build.h"
 #include "../pipeline_max_export_shape/mesh_eval.h"
@@ -1479,22 +1480,12 @@ static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const 
     ILigoIgSink &sink, float cellSize)
 {
 	std::vector<std::string> tokens;
-	{
-		size_t start = 0;
-		for (size_t i = 0; i <= inputBase.size(); ++i)
-		{
-			if (i == inputBase.size() || inputBase[i] == '-')
-			{
-				tokens.push_back(inputBase.substr(start, i - start));
-				start = i + 1;
-			}
-		}
-	}
+	const LIGONAME::TBrick brick = LIGONAME::brickOf(inputBase, &tokens);
 
 	SIgBuildStats stats;
 	int ret = 0;
 
-	if ((tokens.size() == 3 && tokens[0] == "zonematerial") || (tokens.size() == 2 && tokens[0] == "zonespecial"))
+	if (brick == LIGONAME::Material || brick == LIGONAME::Special)
 	{
 		// igName == "" in the export script: every distinct (lowercased) ig name in the file.
 		std::vector<std::string> igNames;
@@ -1532,7 +1523,7 @@ static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const 
 		}
 		return ret;
 	}
-	else if (tokens.size() == 4 && tokens[0] == "zonetransition")
+	else if (brick == LIGONAME::Transition)
 	{
 		std::string err;
 		if (!classifyTransitionGrid(ssc, tmCache, cellSize, err))
@@ -2241,7 +2232,7 @@ static int exportMain(int argc, char **argv)
 	const char *maxFile = maxPath.c_str();
 	const char *outDir = ligoMode ? ligoOutDir.c_str() : (dump ? NULL : argv[argi + 1]);
 	// a ligo brick is known by the name of its file: the ligo export of a file of another name exports nothing of it
-	if (ligoMode && !TOOLARGS::isLigoBrickName(NLMISC::CFile::getFilenameWithoutExtension(maxPath)))
+	if (ligoMode && !LIGONAME::isBrickName(NLMISC::CFile::getFilenameWithoutExtension(maxPath)))
 	{
 		std::cerr << TOOLARGS::notALigoBrick(maxPath) << "\n";
 		return TOOLARGS::ExitError;

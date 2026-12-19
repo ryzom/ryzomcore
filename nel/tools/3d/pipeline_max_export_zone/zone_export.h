@@ -57,7 +57,7 @@ class CNodeImpl;
 
 namespace MAXZONE {
 
-/// The protocol of the ligo export, given by the name of the .max file (nel_ligo_export.ms).
+/// The protocol of the ligo export, given by the name of the .max file (nel_ligo_export.ms, LIGONAME::brickOf).
 enum TLigoProtocol
 {
 	/// Not a ligo name: the direct zone process (ExportRykolZone) exports the file.
