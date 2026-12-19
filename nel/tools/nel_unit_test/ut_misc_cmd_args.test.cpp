@@ -85,7 +85,12 @@ void parseLine(const std::vector<std::string> &line, bool strict, SParsed &parse
 	parsed.Args.addArg("", "quiet", "", "Quiet");
 	parsed.Args.addAdditionalArg("input", "Input");
 	parsed.Args.setStrict(strict);
-	std::vector<std::string> argv(1, "program");
+	// the name of this program: the parser makes it the name of the process in the log
+#ifdef NL_OS_WINDOWS
+	std::vector<std::string> argv(1, "nel_misc_test.exe");
+#else
+	std::vector<std::string> argv(1, "nel_misc_test");
+#endif
 	argv.insert(argv.end(), line.begin(), line.end());
 	parsed.Parsed = parsed.Args.parse(argv);
 	parsed.UsageError = parsed.Args.usageError();
