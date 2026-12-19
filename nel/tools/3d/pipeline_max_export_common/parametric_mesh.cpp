@@ -125,6 +125,9 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 	if (uvFaces) uvFaces->clear();
 	using OLDPBLOCK::paramFloat;
 	using OLDPBLOCK::paramInt;
+	// a size or a count the file does not give is not taken as zero
+	if (!parametersNotGiven(cid, params).empty())
+		return false;
 
 	// A Box, Sphere or Cylinder makes its map channel only when its "generate mapping coordinates" is on (parameter 6, 6
 	// and 9 of their blocks): without it the mesh has no map channel, and the export plugin leaves the UVs of its corners
@@ -654,6 +657,44 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 	}
 
 	return false;
+}
+
+std::string parametersNotGiven(const NLMISC::CClassId &cid, const std::map<sint32, OLDPBLOCK::SParam> &params)
+{
+	// the parameters each generator reads, by index (a cylinder's slice angles only when its slice is on)
+	struct SParamName
+	{
+		sint32 Index;
+		const char *Name;
+	};
+	static const SParamName s_Box[] = { { 0, "length" }, { 1, "width" }, { 2, "height" }, { 3, "width segments" },
+		{ 4, "length segments" }, { 5, "height segments" }, { 6, "generate mapping coordinates" }, { -1, nullptr } };
+	static const SParamName s_Cylinder[] = { { 0, "radius" }, { 1, "height" }, { 2, "height segments" },
+		{ 3, "cap segments" }, { 4, "sides" }, { 6, "slice on" }, { 9, "generate mapping coordinates" }, { -1, nullptr } };
+	static const SParamName s_Slice[] = { { 7, "slice from" }, { 8, "slice to" }, { -1, nullptr } };
+	static const SParamName s_Sphere[] = { { 0, "radius" }, { 1, "segments" }, { 3, "hemisphere" }, { 4, "squash" },
+		{ 5, "base to pivot" }, { 6, "generate mapping coordinates" }, { -1, nullptr } };
+	static const SParamName s_Plane[] = { { 0, "length" }, { 1, "width" }, { 2, "length segments" },
+		{ 3, "width segments" }, { -1, nullptr } };
+	const SParamName *lists[2] = { nullptr, nullptr };
+	if (cid == CLASSID_BOX)
+		lists[0] = s_Box;
+	else if (cid == CLASSID_CYLINDER)
+	{
+		lists[0] = s_Cylinder;
+		if (OLDPBLOCK::paramInt(params, 6) != 0)
+			lists[1] = s_Slice;
+	}
+	else if (cid == CLASSID_SPHERE)
+		lists[0] = s_Sphere;
+	else if (cid == CLASSID_PLANE)
+		lists[0] = s_Plane;
+	std::string out;
+	for (uint l = 0; l < 2; ++l)
+		for (const SParamName *p = lists[l]; p && p->Name; ++p)
+			if (params.find(p->Index) == params.end())
+				out += NLMISC::toString("%s%s (%d)", out.empty() ? "" : ", ", p->Name, p->Index);
+	return out;
 }
 
 std::string settingsNotBuilt(const NLMISC::CClassId &cid, const std::map<sint32, OLDPBLOCK::SParam> &params)

@@ -16,17 +16,20 @@ EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs 
 DEF_BIN = os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin")
 DEF_DATASET = os.path.expanduser("~/prim_mesh_dataset/manifest.txt")
 
-# manifest case name -> (kind, args) for --dump-prim; params in pblock order
+# manifest case name -> (kind, args) for --dump-prim; params in pblock order, every one the generator builds from (it
+# refuses a primitive that does not give one): the box's and the sphere's generate mapping coordinates (6) off, the
+# cylinder's smooth on, slice off (6, from 7 and to 8) and generate mapping coordinates (9) off, the sphere's smooth on,
+# hemisphere 0, squash and base to pivot off
 CASES = {
-    "box_l2_w2.2_h3_s111": ("box", ["2.0", "2.2", "3.0", "1", "1", "1"]),
-    "box_l0.4_w2_h2.8_s111": ("box", ["0.4", "2.0", "2.8", "1", "1", "1"]),
-    "box_l2_w3_h1_s232": ("box", ["2.0", "3.0", "1.0", "3", "2", "2"]),
-    "box_negheight": ("box", ["1.0", "1.0", "-1.0", "1", "1", "1"]),
-    "box_neglength": ("box", ["-0.4", "2.0", "2.8", "1", "1", "1"]),
-    "box_negwidth": ("box", ["0.4", "-2.0", "2.8", "1", "1", "1"]),
-    "cyl_r7.8_h7.34_s16": ("cylinder", ["7.8", "7.34", "1", "1", "16"]),
-    "cyl_r2_h3_hs2_s8": ("cylinder", ["2.0", "3.0", "2", "1", "8"]),
-    "sphere_r1.5_s16": ("sphere", ["1.5", "16"]),
+    "box_l2_w2.2_h3_s111": ("box", ["2.0", "2.2", "3.0", "1", "1", "1", "0"]),
+    "box_l0.4_w2_h2.8_s111": ("box", ["0.4", "2.0", "2.8", "1", "1", "1", "0"]),
+    "box_l2_w3_h1_s232": ("box", ["2.0", "3.0", "1.0", "3", "2", "2", "0"]),
+    "box_negheight": ("box", ["1.0", "1.0", "-1.0", "1", "1", "1", "0"]),
+    "box_neglength": ("box", ["-0.4", "2.0", "2.8", "1", "1", "1", "0"]),
+    "box_negwidth": ("box", ["0.4", "-2.0", "2.8", "1", "1", "1", "0"]),
+    "cyl_r7.8_h7.34_s16": ("cylinder", ["7.8", "7.34", "1", "1", "16", "1", "0", "0.0", "0.0", "0"]),
+    "cyl_r2_h3_hs2_s8": ("cylinder", ["2.0", "3.0", "2", "1", "8", "1", "0", "0.0", "0.0", "0"]),
+    "sphere_r1.5_s16": ("sphere", ["1.5", "16", "1", "0.0", "0", "0", "0"]),
     "plane_l3.5_w2.3_s11": ("plane", ["3.5", "2.3", "1", "1"]),
     "plane_l2_w4_s23": ("plane", ["2.0", "4.0", "2", "3"]),
     "plane_l4_w4_s44": ("plane", ["4.0", "4.0", "4", "4"]),

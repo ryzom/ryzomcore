@@ -2738,6 +2738,17 @@ static bool extractParametricPrimitive(CSceneClass *base, SEvalMesh &out, const 
 	// Per-corner UVs (3 × nFaces); the mesh-build path dedups the final VB on (pos,n,uv).
 	std::vector<NLMISC::CVector> puvs;
 	std::vector<uint32> puvFaces;
+	const std::string notGiven = PRIMMESH::parametersNotGiven(base->classDesc()->classId(), params);
+	if (!notGiven.empty())
+	{
+		// a size or a count the file does not give: no value stands in for it
+		fprintf(stderr, "WARNING: mesh '%s' is not read: its primitive %s gives no value of %s (a parameter that is animated, "
+		                "which is not read, or that the block does not store): make the parameter a constant, or collapse the "
+		                "object to an editable mesh\n",
+		    name.c_str(), base->classDesc()->classId().toString().c_str(), notGiven.c_str());
+		if (warnings) warnings->push_back("primitive:" + base->classDesc()->classId().toString());
+		return false;
+	}
 	if (!PRIMMESH::buildParametricMesh(base->classDesc()->classId(), params, pverts, ptris, &puvs, &puvFaces))
 		return false;
 	const std::string notBuilt = PRIMMESH::settingsNotBuilt(base->classDesc()->classId(), params);

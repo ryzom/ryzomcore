@@ -407,6 +407,16 @@ static bool buildParametricMesh(const NLMISC::CClassId &cid, const std::map<sint
 		p.V[2] = it->second.V[2];
 	}
 	std::vector<PRIMMESH::SPrimTri> primTris;
+	const std::string notGiven = PRIMMESH::parametersNotGiven(cid, primParams);
+	if (!notGiven.empty())
+	{
+		// a size or a count the file does not give: no value stands in for it
+		fprintf(stderr, "WARNING: mesh '%s' is not read: its primitive %s gives no value of %s (a parameter that is animated, "
+		                "which is not read, or that the block does not store): make the parameter a constant, or collapse the "
+		                "object to an editable mesh\n",
+		    nodeName.c_str(), cid.toString().c_str(), notGiven.c_str());
+		return false;
+	}
 	if (!PRIMMESH::buildParametricMesh(cid, primParams, verts, primTris))
 		return false;
 	const std::string notBuilt = PRIMMESH::settingsNotBuilt(cid, primParams);
@@ -483,8 +493,9 @@ static bool extractObjectMesh(CSceneClass *obj, std::vector<NLMISC::CVector> &ve
 			}
 		}
 	}
-	if (buildParametricMesh(cid, params, verts, tris, nodeName))
-		return true;
+	if (cid == PRIMMESH::CLASSID_BOX || cid == PRIMMESH::CLASSID_CYLINDER || cid == PRIMMESH::CLASSID_SPHERE
+	    || cid == PRIMMESH::CLASSID_PLANE)
+		return buildParametricMesh(cid, params, verts, tris, nodeName);
 
 	// Scripted plugin objects (nel_flare extends Sphere, nel_ps extends Box, ...) carry their
 	// geometry DELEGATE as a reference — route extraction to it.

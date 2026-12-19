@@ -211,17 +211,20 @@ TEST(CUTMaxLigoInstanceGroup, APrimitiveIsBuiltAsTheOtherExportsBuildIt)
 	{
 		const char *Kind;
 		NLMISC::CClassId ClassId;
-		const char *Values[6];
+		// the parameters of the block, by index (a cylinder: radius, height, height and cap segments, sides, smooth, slice on,
+		// from and to, generate mapping coordinates; a box: length, width, height, width, length and height segments,
+		// generate mapping coordinates)
+		const char *Values[10];
 	};
 	const SCase cases[] = {
-		{ "cylinder", PRIMMESH::CLASSID_CYLINDER, { "7.80407", "7.34064", "1", "1", "16", nullptr } },
-		{ "cylinder", PRIMMESH::CLASSID_CYLINDER, { "31.35", "-30.73", "1", "1", "12", nullptr } },
-		{ "box", PRIMMESH::CLASSID_BOX, { "1.0", "2.0", "-0.5", "1", "1", "2" } },
+		{ "cylinder", PRIMMESH::CLASSID_CYLINDER, { "7.80407", "7.34064", "1", "1", "16", "1", "0", "0.0", "0.0", "0" } },
+		{ "cylinder", PRIMMESH::CLASSID_CYLINDER, { "31.35", "-30.73", "1", "1", "12", "1", "0", "0.0", "0.0", "0" } },
+		{ "box", PRIMMESH::CLASSID_BOX, { "1.0", "2.0", "-0.5", "1", "1", "2", "0", nullptr, nullptr, nullptr } },
 	};
 	for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
 	{
 		std::vector<std::string> values;
-		for (uint k = 0; k < 6 && cases[c].Values[k]; ++k)
+		for (uint k = 0; k < 10 && cases[c].Values[k]; ++k)
 			values.push_back(cases[c].Values[k]);
 		std::vector<NLMISC::CVector> igVerts, verts;
 		std::vector<uint32> igFaces;

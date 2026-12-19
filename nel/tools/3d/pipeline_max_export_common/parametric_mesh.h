@@ -75,8 +75,10 @@ extern const NLMISC::CClassId CLASSID_SPHERE;   ///< {0x11, 0}
 extern const NLMISC::CClassId CLASSID_PLANE;    ///< {0x081f1dfc, 0x77566f65}
 
 /// Build a parametric primitive's mesh (object space) from its old-style ParamBlock parameters.
-/// Vertices + tris are appended verbatim; returns true iff the class id is a recognised primitive.
-/// `params` is the read output of OLDPARAMBLOCK::readPBlockParams on the object's ref-0 pblock.
+/// Vertices + tris are appended verbatim; returns true iff the class id is a recognised primitive and
+/// `params` gives every parameter the generator builds it from (parametersNotGiven: no value stands in
+/// for one the file does not give). `params` is the read output of OLDPARAMBLOCK::readPBlockParams on
+/// the object's ref-0 pblock (or the constants of its ParamBlock2, by the same indices).
 ///
 /// Topology summary (see the design doc §10g primitive dataset round for the derivation):
 ///  - Box: bottom grid + top grid (ix fastest, x/y ascending) + hs-1 middle perimeter rings
@@ -117,6 +119,12 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 /// none: a cylinder's cap segments other than one (parameter 3), whose caps are built of one ring, and its slice
 /// (parameter 6, from and to 7 and 8), whose whole circle is built. No file of the graphics folder has either.
 std::string settingsNotBuilt(const NLMISC::CClassId &cid, const std::map<sint32, OLDPBLOCK::SParam> &params);
+
+/// The parameters a primitive's generator builds from that `params` does not give (a parameter that is animated, which
+/// the readers of the blocks leave out, or one the block does not store), named with their index for a message
+/// ("length (0), height (2)"), empty when it gives them all or the class is no primitive. buildParametricMesh refuses
+/// such a primitive: the mesh of a size or a count the file does not give is not known.
+std::string parametersNotGiven(const NLMISC::CClassId &cid, const std::map<sint32, OLDPBLOCK::SParam> &params);
 
 } /* namespace PRIMMESH */
 

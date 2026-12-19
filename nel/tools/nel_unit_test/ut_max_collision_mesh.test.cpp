@@ -803,6 +803,15 @@ TEST(CUTMaxCollisionMesh, ABoxAndAPlaneHideTheEdgesOfTheMeshesTheProgramMakesOfT
 			param.V[0] = (float)prim.Segments[k];
 			param.V[1] = param.V[2] = 0.0f;
 		}
+		if (box)
+		{
+			// generate mapping coordinates, off (no map channel)
+			OLDPBLOCK::SParam &param = params[6];
+			param.IsPoint3 = false;
+			param.IsInt = true;
+			param.I = 0;
+			param.V[0] = param.V[1] = param.V[2] = 0.0f;
+		}
 		std::vector<NLMISC::CVector> verts;
 		std::vector<PRIMMESH::SPrimTri> tris;
 		ASSERT_TRUE(PRIMMESH::buildParametricMesh(prim.ClassId, params, verts, tris)) << prim.Node;
@@ -1003,4 +1012,77 @@ TEST(CUTMaxCollisionMesh, TheCapSegmentsAndTheSliceOfACylinderAreSaid)
 		EXPECT_EQ(before.Verts[v].y, after.Verts[v].y) << "vertex " << v;
 		EXPECT_EQ(before.Verts[v].z, after.Verts[v].z) << "vertex " << v;
 	}
+}
+
+// A primitive whose block does not give a parameter its generator builds from is not built: no value stands in for it. The
+// box Box01 of stuff/fyros/agents/actors/female/animation/anims/fy_hof_dam_elec_end.max has an animated length, which the
+// reader of the block leaves out: its evaluation fails with a warning that names the parameter (it was built of length 0)
+TEST(CUTMaxCollisionMesh, APrimitiveWhoseBlockDoesNotGiveAParameterIsNotBuilt)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	PMAXLOAD::SLoadedMax *lm = PMAXLOAD::loadMaxFileCached(graphicsFolder() + "stuff/fyros/agents/actors/female/animation/anims/fy_hof_dam_elec_end.max");
+	ASSERT_TRUE(lm && lm->Scene);
+	CNodeImpl *node = nullptr;
+	CSceneClassContainer *ssc = lm->Scene->container();
+	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end() && !node; ++it)
+	{
+		CNodeImpl *n = dynamic_cast<CNodeImpl *>(it->second);
+		if (n && ucstring(n->userName()).toUtf8() == "Box01")
+			node = n;
+	}
+	ASSERT_TRUE(node);
+	MESHEVAL::SEvalMesh mesh;
+	std::vector<std::string> warnings;
+	testing::internal::CaptureStderr();
+	const bool evaluated = MESHEVAL::evalNodeMesh(*node, mesh, &warnings);
+	const std::string output = testing::internal::GetCapturedStderr();
+	EXPECT_FALSE(evaluated) << output;
+	EXPECT_NE(std::string::npos, output.find("'Box01' is not read")) << output;
+	EXPECT_NE(std::string::npos, output.find("gives no value of length (0)")) << output;
+	EXPECT_NE(warnings.end(), std::find(warnings.begin(), warnings.end(), "primitive:" + PRIMMESH::CLASSID_BOX.toString()));
+}
+
+// The generator refuses a primitive whose parameters do not hold one it builds from, and names those that are missing: a
+// box without its length, a plane without its width segments, a cylinder with its slice on and no slice angles
+TEST(CUTMaxCollisionMesh, TheGeneratorNamesTheParametersItIsNotGiven)
+{
+	const auto param = [](float f, bool isInt) {
+		OLDPBLOCK::SParam p;
+		p.IsPoint3 = false;
+		p.IsInt = isInt;
+		p.I = (sint32)f;
+		p.V[0] = f;
+		p.V[1] = p.V[2] = 0.0f;
+		return p;
+	};
+	std::map<sint32, OLDPBLOCK::SParam> box;
+	box[1] = param(1.0f, false);
+	box[2] = param(1.0f, false);
+	for (sint32 k = 3; k < 7; ++k)
+		box[k] = param(k == 6 ? 0.0f : 1.0f, true);
+	std::map<sint32, OLDPBLOCK::SParam> plane;
+	plane[0] = param(2.0f, false);
+	plane[1] = param(2.0f, false);
+	plane[2] = param(1.0f, true);
+	std::map<sint32, OLDPBLOCK::SParam> cylinder;
+	cylinder[0] = param(1.0f, false);
+	cylinder[1] = param(2.0f, false);
+	cylinder[2] = param(1.0f, true);
+	cylinder[3] = param(1.0f, true);
+	cylinder[4] = param(8.0f, true);
+	cylinder[6] = param(1.0f, true);
+	cylinder[9] = param(0.0f, true);
+	EXPECT_EQ("length (0)", PRIMMESH::parametersNotGiven(PRIMMESH::CLASSID_BOX, box));
+	EXPECT_EQ("width segments (3)", PRIMMESH::parametersNotGiven(PRIMMESH::CLASSID_PLANE, plane));
+	EXPECT_EQ("slice from (7), slice to (8)", PRIMMESH::parametersNotGiven(PRIMMESH::CLASSID_CYLINDER, cylinder));
+	std::vector<NLMISC::CVector> verts;
+	std::vector<PRIMMESH::SPrimTri> tris;
+	EXPECT_FALSE(PRIMMESH::buildParametricMesh(PRIMMESH::CLASSID_BOX, box, verts, tris));
+	EXPECT_FALSE(PRIMMESH::buildParametricMesh(PRIMMESH::CLASSID_PLANE, plane, verts, tris));
+	EXPECT_FALSE(PRIMMESH::buildParametricMesh(PRIMMESH::CLASSID_CYLINDER, cylinder, verts, tris));
+	box[0] = param(1.0f, false);
+	EXPECT_EQ("", PRIMMESH::parametersNotGiven(PRIMMESH::CLASSID_BOX, box));
+	EXPECT_TRUE(PRIMMESH::buildParametricMesh(PRIMMESH::CLASSID_BOX, box, verts, tris));
+	EXPECT_EQ(12u, tris.size());
 }
