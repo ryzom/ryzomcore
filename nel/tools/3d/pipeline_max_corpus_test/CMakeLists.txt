@@ -143,6 +143,7 @@ IF (Python3_Interpreter_FOUND)
 		${NEL_CORPUS_REFERENCE}/common/fauna/anim_export ${NEL_CORPUS_REFERENCE}/common/sky/anim_export --ref-optimized)
 	ADD_TEST(NAME pipeline_max_anim_corpus
 		COMMAND ${Python3_EXECUTABLE} anim_corpus.py --all --gate-t3 ${CORPUS_GW} ${CORPUS_ANIM_REFS}
+			--expected-tool-failures gltf_corpus_expected_failures.txt
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_anim>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_anim_corpus PROPERTIES SKIP_RETURN_CODE 77)
@@ -161,6 +162,7 @@ IF (Python3_Interpreter_FOUND)
 	# are what's actually gated here. Self-skips (exit 77) on any machine without that build.
 	ADD_TEST(NAME pipeline_max_anim_corpus_vs2008
 		COMMAND ${Python3_EXECUTABLE} anim_corpus.py --all --gate-t3 ${CORPUS_GW} ${CORPUS_ANIM_REFS}
+			--expected-tool-failures gltf_corpus_expected_failures.txt
 			--bin ${NEL_CORPUS_VS2008_BIN}
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_anim_corpus_vs2008 PROPERTIES SKIP_RETURN_CODE 77)

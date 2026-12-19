@@ -14,6 +14,9 @@ non-biped by scanning for the "Biped Object" UTF-16 marker, filters git-lfs stub
                    exists. Must be IDENTICAL. (The fauna and sky anim_export tiers were wired
                    2026-07-09 — before that, fauna was only compared through the informational
                    post-anim_builder tier.)
+        A file whose export is expected to fail is named, with its reason, by an anim entry of
+        --expected-tool-failures (the list and its format are those of tool_failures.py): its failure is
+        counted apart, and an expected failure that does not happen (an entry without '?') fails the gate.
         optimized: when only a post-anim_builder reference exists (~/core4_data/
                    fauna_animations), run the in-tree anim_builder over our exports with the
                    project's anim_builder.cfg and compare the OPTIMIZED outputs — byte-equal,
@@ -44,6 +47,7 @@ import corpus_folders  # the reference folders, required
 import workspace  # the source folders of the export processes, as the workspace gives them
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
+import tool_failures  # the list of the tools expected to fail on files
 
 # the kinds of output whose writers this script holds against the list of same_name.py
 SAME_NAME_KINDS = ("anim",)
@@ -465,7 +469,7 @@ def export_command(export_anim, path, out_anim):
 # of its own (export_path).
 def process_one(args, corpus_test, export_anim, out_dir, indexed):
     index, (group, d, name, full) = indexed
-    res = {"name": name, "group": group}
+    res = {"name": name, "group": group, "rel": os.path.relpath(full, args.graphics).replace("\\", "/").lower()}
     if is_git_lfs_stub(full):
         res["stub"] = True
         return res
@@ -565,9 +569,17 @@ def run_tests(args, files):
             t3 = res.get("t3")
             if not t3:
                 continue
+            # the anim entry of the file in the list of the expected failures: None, or whether it is optional
+            listed = args.expected_fail.get(res["rel"], {}).get("anim")
+            if t3[0] != "err" and listed is False:
+                b["t3_not_failed"] += 1
+                fails["t3"].append((name, "listed as expected to fail (without '?'), and its export did not", ""))
             if t3[0] == "nothing":
                 b["t3_nothing"] += 1
                 fails["t3"].append((name, "nothing to export", ""))
+            elif t3[0] == "err" and listed is not None:
+                b["t3_err_expected"] += 1
+                fails["t3expected"].append((name, t3[1], t3[2]))
             elif t3[0] == "err":
                 b["t3_err"] += 1
                 fails["t3"].append((name, t3[1], t3[2]))
@@ -693,6 +705,8 @@ def main():
                          "mid-relink fails spuriously (this holds for the serial run too, it "
                          "just has a longer exposure window).")
     ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--expected-tool-failures", metavar="FILE", default=None,
+                    help="the files whose export is expected to fail: the anim entries of the list of tool_failures.py")
     ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
                     help="the outputs of one name several files of a project write, as the graphics folder has them (the "
                          "list of same_name.py)")
@@ -716,6 +730,12 @@ def main():
     except corpus_folders.FolderError as e:
         print(e)
         sys.exit(2)
+    args.expected_fail = {}
+    if args.expected_tool_failures:
+        args.expected_fail, error = tool_failures.read(args.expected_tool_failures)
+        if error:
+            print(error)
+            sys.exit(2)
     if args.t3:
         print("references: direct %s (--ref-direct); optimized %s (--ref-optimized)"
               % (", ".join(args.ref_direct) or "none", ", ".join(args.ref_optimized) or "none"))
@@ -751,7 +771,8 @@ def main():
                      f" optimized {b['t3_opt_ident']}+{b['t3_opt_eps']}(eps)/{optTotal}"
                      f"{'+' + str(b['t3_opt_fail']) + '(over-tol)' if b['t3_opt_fail'] else ''}"
                      f"{'+' + str(b['t3_opt_crash']) + '(crash)' if b['t3_opt_crash'] else ''},"
-                     f" missing-ref={b['t3_missing_ref']}, nothing={b['t3_nothing']}, err={b['t3_err']}")
+                     f" missing-ref={b['t3_missing_ref']}, nothing={b['t3_nothing']}, err={b['t3_err']},"
+                     f" expected-fail={b['t3_err_expected']}")
         if args.t3 and kind == "biped":
             ws = b.get("_worsts", [])
             wsline = ""
@@ -760,7 +781,8 @@ def main():
                 wsline = f" worst-delta median {ws2[len(ws2)//2]:.4g} max {ws2[-1]:.4g},"
             line += (f", T3 direct {b['t3_direct_ident']} identical + {b['t3_struct']} structural"
                      f" ({b['t3_struct_over']} over tol),{wsline}"
-                     f" missing-ref={b['t3_missing_ref']}, nothing={b['t3_nothing']}, err={b['t3_err']}, structfail={b['t3_direct_fail']}")
+                     f" missing-ref={b['t3_missing_ref']}, nothing={b['t3_nothing']}, err={b['t3_err']}, structfail={b['t3_direct_fail']},"
+                     f" expected-fail={b['t3_err_expected']}")
         print(line)
     if args.verbose or fails["t1"] or fails["t2"]:
         for tier in ("t1", "t2"):
@@ -769,6 +791,8 @@ def main():
     if args.verbose or fails["t3"]:
         for name, summary, err in fails["t3"][:40]:
             print(f"  T3 FAIL {name}: {summary}")
+    for name, summary, err in fails["t3expected"]:
+        print(f"  T3 FAIL EXPECTED {name}: {summary}: {err}")
     if fails["t3info"]:
         # Biped IK/blend-interval informational entries plus (for either kind) borderline
         # optimized-tier comparisons — see the "genuine over-threshold" comment above for why
@@ -786,6 +810,10 @@ def main():
         bb = buckets.get("biped", {})
         if bb.get("t3_direct_fail", 0) or bb.get("t3_err", 0) or bb.get("t3_opt_crash", 0):
             print(f"T3 GATE FAIL: biped structural fails={bb.get('t3_direct_fail', 0)} errors={bb.get('t3_err', 0)} anim_builder crashes={bb.get('t3_opt_crash', 0)}")
+            fail += 1
+        not_failed = bb.get("t3_not_failed", 0) + buckets.get("nonbiped", {}).get("t3_not_failed", 0)
+        if not_failed:
+            print(f"T3 GATE FAIL: {not_failed} files listed as expected to fail did not")
             fail += 1
         nb = buckets.get("nonbiped", {})
         if nb.get("t3_direct_fail", 0):

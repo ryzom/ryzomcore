@@ -10,6 +10,15 @@
 # the object kinds not built yet, each with its reason; a node a tool does not build for another
 # reason is a failure of the test.
 
+# anim, gltf: the file is saved at frame 55, which the animation export reads it at. The Bezier Position controller
+# of the weapon bone Ma_Wea_pistolarc, which the export walks with Bip01, has a key on either side of frame 55, and
+# its value between them is interpolated by rules the tools do not reproduce: the export says so, naming the node,
+# the controller and the frame, and writes no track of Bip01 (--frame 0 reads the file at frame 0, as the tools
+# did before they read at the time of the file). The glTF gate runs its tools at frame 0, where nothing fails, and
+# at the time of the file with --file-time, where the animation tool and the converter fail: hence '?'.
+anim?:stuff/fyros/agents/actors/female/animation/anims/fy_hof_co_p_mag_mix_init.max
+gltf?:stuff/fyros/agents/actors/female/animation/anims/fy_hof_co_p_mag_mix_init.max
+
 # clod: the one node of the file flagged as a character LOD, TR_MO_sagass_selle, has no skinning,
 # which the reference plugin's character LOD build requires
 clod:stuff/lod_actors/lod_fauna/tr_mo_sagass_lod.max
