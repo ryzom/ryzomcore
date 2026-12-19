@@ -862,13 +862,16 @@ static void buildAStdMaterial(CMaterial &material, SMaterialInfo &materialInfo, 
 
 	material.initLighted();
 
-	// Enabled texmaps in the diffuse/opacity/specular slots
+	// Enabled texmaps in the diffuse/opacity/specular slots: the texmaps the reference exporter gets from the material
+	// (the program's sub-texmaps, those of its Texmaps object), whatever the maps elements hold
 	CSceneClass *pDifTexmap = nullptr, *pOpaTexmap = nullptr, *pSpeTexmap = nullptr;
 	for (uint slot = 0; slot < CStdMat2::mapCountOf(mrm); ++slot)
 	{
 		bool enabled;
-		CSceneClass *tex;
-		if (!CStdMat2::mapOf(mrm, slot, enabled, tex) || !enabled || !tex) continue;
+		CSceneClass *element;
+		if (!CStdMat2::mapOf(mrm, slot, enabled, element) || !enabled) continue;
+		CSceneClass *tex = CStdMat2::subTexmapOf(mrm, slot);
+		if (!tex) continue;
 		if (getenv("PMB_DUMP_MTL"))
 			fprintf(stderr, "  map slot %u -> class %s\n", slot, tex->classDesc()->classId().toString().c_str());
 		if (slot == CStdMat2::MapDiffuse) pDifTexmap = tex;

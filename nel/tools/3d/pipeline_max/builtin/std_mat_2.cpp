@@ -182,6 +182,12 @@ bool CStdMat2::mapOf(const CReferenceMaker *mtl, uint i, bool &enabled, CSceneCl
 	return true;
 }
 
+CSceneClass *CStdMat2::subTexmapOf(const CReferenceMaker *mtl, uint i)
+{
+	const CTexmapContainer *tm = mtl && mtl->nbReferences() > 1 ? dynamic_cast<const CTexmapContainer *>(mtl->getReference(1)) : nullptr;
+	return tm ? dynamic_cast<CSceneClass *>(tm->map(i)) : nullptr;
+}
+
 bool CStdMat2::shaderIsBlinn() const
 {
 	CReferenceMaker *s = shader();

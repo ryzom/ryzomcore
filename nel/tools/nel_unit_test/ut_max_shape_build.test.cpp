@@ -1594,6 +1594,47 @@ TEST_F(CUTMaxShapeCorpus, APrimitiveWithoutGeneratedMappingHasNoMapChannel)
 	freeScene(lm);
 }
 
+// The maps of a Standard material are those its Texmaps object holds, the sub-texmaps the reference exporter gets from the
+// material: in these files the maps element of a slot holds no texmap where the Texmaps object holds one. In the reference
+// export the materials 2 and 6 of the rifle have the Diffuse maps g_amphore.png and g_centretronc.png, and the material 5
+// of the ship, whose Opacity map only its Texmaps object holds, is alpha tested
+TEST_F(CUTMaxShapeCorpus, TheMapsOfAStandardMaterialAreThoseItsTexmapsObjectHolds)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	struct SCase
+	{
+		const char *Path;
+		uint Material;
+		const char *Texture;
+		bool AlphaTest;
+	};
+	const SCase cases[] = {
+		{ "stuff/generique/agents/accessories/ge_wea_fusil.max", 2, "g_amphore.png", false },
+		{ "stuff/generique/agents/accessories/ge_wea_fusil.max", 6, "g_centretronc.png", false },
+		{ "stuff/caravan/agents/actors/ship/ca_ship.max", 5, "ca_ship_suspension.png", true },
+	};
+	for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
+	{
+		SCOPED_TRACE(std::string(cases[c].Path) + NLMISC::toString(" material %u", cases[c].Material));
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + cases[c].Path, lm));
+		MAXSHAPE::SSceneShapes shapes;
+		testing::internal::CaptureStderr();
+		MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+		testing::internal::GetCapturedStderr();
+		ASSERT_EQ(1u, (uint)shapes.Shapes.size());
+		const NL3D::CMeshBase *mesh = dynamic_cast<const NL3D::CMeshBase *>((NL3D::IShape *)shapes.Shapes[0].Shape);
+		ASSERT_TRUE(mesh);
+		ASSERT_LT(cases[c].Material, mesh->getNbMaterial());
+		const NL3D::CMaterial &material = mesh->getMaterial(cases[c].Material);
+		const NL3D::CTextureFile *texture = dynamic_cast<const NL3D::CTextureFile *>(material.getTexture(0));
+		ASSERT_TRUE(texture);
+		EXPECT_EQ(cases[c].Texture, NLMISC::toLowerAscii(texture->getFileName()));
+		EXPECT_EQ(cases[c].AlphaTest, material.getAlphaTest());
+		freeScene(lm);
+	}
+}
+
 // A radial group whose pivot name no node has stays radial around the origin of the object, as the reference exports of
 // these palm trees have it (the plugin leaves that pivot unset); the build says so once per file, in a warning that names
 // the file, however many passes of a tool build the node

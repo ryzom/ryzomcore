@@ -138,6 +138,11 @@ public:
 	/// Map slot i: its enable (non-zero) and the texmap its maps element points at (NULL for none);
 	/// false when the slot is not stored
 	static bool mapOf(const CReferenceMaker *mtl, uint i, bool &enabled, CSceneClass *&texmap);
+	/// The texmap of map slot i that the modelling program gives a reader of the material (its sub-texmap):
+	/// the one its Texmaps object holds in that slot, NULL for none or when reference 1 is no Texmaps object.
+	/// The maps element of the slot (mapOf) holds a texmap a second time, and in some files holds none where
+	/// the Texmaps object holds one (the reference exports of those files have the map)
+	static CSceneClass *subTexmapOf(const CReferenceMaker *mtl, uint i);
 	//@}
 
 	//! \name This material
