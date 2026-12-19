@@ -177,8 +177,9 @@ timeline) and `materialsSplitter` (the samples beside Multi/Sub-Object). A windo
 at the right at 30 percent of the width, the left panel at a quarter of it, and the panel of the tabs at the bottom at
 36 percent of the height or the height of two rows of samples, whichever is more. A larger window gives its room to the
 view. The left panel never scrolls sideways: it is at least as wide as the Lights tab needs with its lights on two lines
-each. The rollouts of the panel at the right keep their width: that panel scrolls sideways where it is dragged narrower
-than they are.
+each. Nor does the panel at the right: the rollouts keep their width, and each of its pages is at least as wide as a
+rollout with the scroll bar beside it (`CRolloutStack::widthForContent`, measured), whatever it shows; with the tab bar
+at its edge that is about 390 pixels at 100 %, and the least width of the window about 870.
 
 | Part | What happens |
 |---|---|
@@ -1511,7 +1512,10 @@ and one switched off), and until then the editor's path of that switch runs end 
   it against OpenGL), `NL_MTLED_SCENE_TIMING=1` times the Scene panel on the largest scene,
   `--script`, the view in native windows (`ut_mtled_viewport.it.cpp`: the program again as a child
   process on the windows platform, `MTLED_TEST_NATIVE_CHILD`, every window of it inside a native window
-  that is never shown, the driver's size against its window after each way the view changes size), the File commands
+  that is never shown, the driver's size against its window after each way the view changes size), the layout of the
+  window kept by the settings (`ut_mtled_settings.test.cpp`: the program again as a child process whose offscreen screen
+  is 1920 by 1200, `MTLED_TEST_OFFSCREEN_CONFIG`, as the platform's own of 800 by 800 is narrower than the least width
+  of the window), the File commands
   (`ut_mtled_file_commands.it.cpp`: their reasons, the question about unsaved edits, the folder remembered per project,
   the progress and the result window, a missing tool, Save As glTF of a `.max` file and of a glTF with the editor
   continuing on the new file with a working save and undo, a read-only target, a target outside every project, the NeL

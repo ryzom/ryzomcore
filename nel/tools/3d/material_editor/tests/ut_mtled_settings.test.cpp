@@ -26,7 +26,11 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QFile>
 #include <QMenu>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QScreen>
 #include <QSettings>
 #include <QSplitter>
 #include <QTabBar>
@@ -317,8 +321,15 @@ TEST(CUTMtledSettings, whilePlaying)
 	}
 }
 
-TEST(CUTMtledSettings, windowLayoutRoundTrip)
+/// The window's layout kept by the settings and given back to the next window: CUTMtledSettings.windowLayoutRoundTrip runs it
+/// in a child process of this program whose offscreen screen is 1920 by 1200 (the platform's own, 800 by 800, is narrower
+/// than the least width of the window, and a restored geometry is fitted into the screen)
+TEST(CUTMtledSettingsWideScreen, DISABLED_windowLayoutRoundTrip)
 {
+	const QRect screen = QGuiApplication::primaryScreen()->availableGeometry();
+	if (screen.width() < 1600 || screen.height() < 1000)
+		GTEST_SKIP() << "runs in a child process with a screen of 1920 by 1200 (CUTMtledSettings.windowLayoutRoundTrip), not on a screen of "
+		             << screen.width() << " by " << screen.height();
 	CScratchDir scratch;
 	makeTestProject(scratch);
 	const CProject project = CProject::stated(scratch.filePath("project"), QString());
@@ -326,21 +337,23 @@ TEST(CUTMtledSettings, windowLayoutRoundTrip)
 	QSettings store(scratch.filePath("window.ini"), QSettings::IniFormat);
 	CEditorSettings settings(&store);
 
-	// a size that fits the screen of the offscreen platform (800 by 800), which a restored geometry
-	// is kept inside
+	// a size that fits the screen, which a restored geometry is kept inside, wider and higher than the least size of the window
 	QList<int> columns, upper, materials;
 	int bottom = 0;
 	{
 		CMainWindow window(&settings, ViewportOpenGl);
 		window.setProject(project);
-		window.resize(760, 560);
+		window.resize(1100, 640);
 		window.show();
 		QApplication::processEvents();
-		// the panel at the right narrower, the left panel wider, the panel of the tabs lower, on its Messages tab; then
-		// Multi/Sub-Object beside the samples, narrower than its share
-		window.columnsSplitter()->setSizes(QList<int>() << 500 << 250);
+		ASSERT_GT(1100, window.minimumSizeHint().width());
+		ASSERT_GT(640, window.minimumSizeHint().height());
+		ASSERT_EQ(window.size(), QSize(1100, 640));
+		// the panel at the right wider than it starts, the left panel wider, the panel of the tabs lower, on its Messages tab;
+		// then Multi/Sub-Object beside the samples, narrower than its share
+		window.columnsSplitter()->setSizes(QList<int>() << 640 << 440);
 		QApplication::processEvents();
-		window.upperSplitter()->setSizes(QList<int>() << 230 << 265);
+		window.upperSplitter()->setSizes(QList<int>() << 300 << 340);
 		const int rows = window.bottomSplitter()->height() - window.bottomSplitter()->handleWidth();
 		window.bottomSplitter()->setSizes(QList<int>() << rows - 170 << 170);
 		QApplication::processEvents();
@@ -371,8 +384,8 @@ TEST(CUTMtledSettings, windowLayoutRoundTrip)
 		window.setProject(project);
 		window.show();
 		QApplication::processEvents();
-		EXPECT_EQ(window.width(), 760);
-		EXPECT_EQ(window.height(), 560);
+		EXPECT_EQ(window.width(), 1100);
+		EXPECT_EQ(window.height(), 640);
 		EXPECT_EQ(window.columnsSplitter()->sizes(), columns);
 		EXPECT_EQ(window.upperSplitter()->sizes(), upper);
 		EXPECT_EQ(window.bottomTabsPanel()->height(), bottom);
@@ -385,6 +398,37 @@ TEST(CUTMtledSettings, windowLayoutRoundTrip)
 		EXPECT_EQ(window.materialsSplitter()->sizes(), materials);
 		window.close();
 	}
+}
+
+/// The window's layout round trip on a screen wider than the window: CUTMtledSettingsWideScreen in a child process of this
+/// program, whose offscreen platform takes its screen from a file in the child's working folder
+TEST(CUTMtledSettings, windowLayoutRoundTrip)
+{
+	CScratchDir scratch;
+	QFile config(scratch.filePath("offscreen_screen.json"));
+	ASSERT_TRUE(config.open(QIODevice::WriteOnly | QIODevice::Truncate));
+	config.write("{ \"screens\": [ { \"name\": \"OffscreenScreen\", \"x\": 0, \"y\": 0, \"width\": 1920, \"height\": 1200, \"logicalDpi\": 96, "
+	             "\"logicalBaseDpi\": 96, \"dpr\": 1 } ] }\n");
+	config.close();
+	QProcess child;
+	QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+	environment.insert("MTLED_TEST_OFFSCREEN_CONFIG", "offscreen_screen.json");
+	child.setProcessEnvironment(environment);
+	child.setWorkingDirectory(scratch.path());
+	child.setProcessChannelMode(QProcess::MergedChannels);
+	child.start(QCoreApplication::applicationFilePath(), QStringList() << "--gtest_filter=CUTMtledSettingsWideScreen.*" << "--gtest_also_run_disabled_tests");
+	ASSERT_TRUE(child.waitForStarted(30000)) << child.errorString().toStdString();
+	if (!child.waitForFinished(120000))
+	{
+		child.kill();
+		child.waitForFinished(5000);
+		FAIL() << "the child did not finish in 2 minutes: " << QString::fromUtf8(child.readAll()).toStdString();
+	}
+	const QString output = QString::fromUtf8(child.readAll());
+	EXPECT_EQ(child.exitStatus(), QProcess::NormalExit) << output.toStdString();
+	EXPECT_EQ(child.exitCode(), 0) << output.toStdString();
+	EXPECT_TRUE(output.contains("[  PASSED  ] 1 test")) << output.toStdString();
+	EXPECT_FALSE(output.contains("SKIPPED")) << output.toStdString();
 }
 
 // What the window before the tabbed panels kept (three columns, Scene above Materials at the left, Multi/Sub-Object under the
@@ -418,18 +462,21 @@ TEST(CUTMtledSettings, theSettingsOfTheWindowBeforeTheTabbedPanelsStartTheWindow
 		QSettings fresh(scratch.filePath("fresh.ini"), QSettings::IniFormat);
 		CEditorSettings never(&fresh);
 		CMainWindow window(&never, ViewportOpenGl);
-		window.resize(760, 560);
+		// (a size the window takes: wider and higher than its least size)
+		window.resize(1000, 600);
 		window.show();
 		QApplication::processEvents();
+		ASSERT_EQ(window.size(), QSize(1000, 600));
 		columns = window.columnsSplitter()->sizes();
 		upper = window.upperSplitter()->sizes();
 		rows = window.bottomSplitter()->sizes();
 		window.close();
 	}
 	CMainWindow window(&settings, ViewportOpenGl);
-	window.resize(760, 560);
+	window.resize(1000, 600);
 	window.show();
 	QApplication::processEvents();
+	ASSERT_EQ(window.size(), QSize(1000, 600));
 	EXPECT_EQ(window.columnsSplitter()->sizes(), columns);
 	EXPECT_EQ(window.upperSplitter()->sizes(), upper);
 	EXPECT_EQ(window.bottomSplitter()->sizes(), rows);
@@ -464,9 +511,11 @@ TEST(CUTMtledSettings, theSettingsOfTheWindowWithBrowseAndModelsStartTheWindow)
 	// the window starts with its panels shown: the left panel beside the view, the panel of the tabs under them, the panel at
 	// the right (the three columns kept are of another layout and are not taken)
 	CMainWindow window(&settings, ViewportOpenGl);
-	window.resize(760, 560);
+	// (a size the window takes: wider and higher than its least size)
+	window.resize(1000, 600);
 	window.show();
 	QApplication::processEvents();
+	ASSERT_EQ(window.size(), QSize(1000, 600));
 	ASSERT_EQ(window.upperSplitter()->count(), 2);
 	for (int size : window.upperSplitter()->sizes())
 		EXPECT_GT(size, 50);

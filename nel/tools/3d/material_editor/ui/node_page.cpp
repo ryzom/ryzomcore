@@ -241,6 +241,8 @@ CNodePage::CNodePage(NLMTLUI::IRolloutStateStore *store, QWidget *parent, double
 	m_Stack->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
 	m_Stack->setMaximumContentWidth(qRound(CRolloutLayout::LegacyWidth * 1.4 * m_Scale) + 8);
 	layout->addWidget(m_Stack, 1);
+	// never narrower than a rollout with the scroll bar beside it, also while no node is selected (as the Material page)
+	layout->addStrut(m_Stack->widthForContent(qRound(CRolloutLayout::LegacyWidth * m_Scale)));
 
 	// what the nodes store of rows the export does not read on them
 	m_UnreadRow = new QWidget(this);

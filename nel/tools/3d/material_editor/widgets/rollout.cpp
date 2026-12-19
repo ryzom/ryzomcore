@@ -343,4 +343,16 @@ QSize CRolloutStack::sizeHint() const
 	return QSize(inner.width() + 2 * frameWidth() + verticalScrollBar()->sizeHint().width(), qMin(inner.height() + 2 * frameWidth(), 600));
 }
 
+int CRolloutStack::widthForContent(int contentWidth) const
+{
+	// a rollout with content of that width, measured
+	CRollout rollout(QString(), nullptr);
+	QWidget *content = new QWidget();
+	content->setFixedWidth(contentWidth);
+	rollout.setContent(content);
+	rollout.setOpen(true);
+	const QMargins margins = m_Layout->contentsMargins();
+	return rollout.minimumSizeHint().width() + margins.left() + margins.right() + 2 * frameWidth() + verticalScrollBar()->sizeHint().width();
+}
+
 } // namespace NLMTLUI

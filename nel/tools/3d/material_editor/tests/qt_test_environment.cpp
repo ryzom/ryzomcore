@@ -68,7 +68,29 @@ public:
 					       << " would show its windows on the desktop there.";
 			}
 		}
-		qputenv("QT_QPA_PLATFORM", nativeChild ? "windows" : "offscreen");
+		// A test of the window's layout runs this program again with a wider offscreen screen than the platform's own (800 by 800,
+		// narrower than the least width of the window): MTLED_TEST_OFFSCREEN_CONFIG names the platform's configuration file in the
+		// working folder of that child, with the tests of CUTMtledSettingsWideScreen only
+		const QString offscreenConfig = QString::fromLocal8Bit(qgetenv("MTLED_TEST_OFFSCREEN_CONFIG"));
+		if (!offscreenConfig.isEmpty())
+		{
+			const ::testing::UnitTest *tests = ::testing::UnitTest::GetInstance();
+			for (int s = 0; s < tests->total_test_suite_count(); ++s)
+			{
+				const ::testing::TestSuite *suite = tests->GetTestSuite(s);
+				if (suite->test_to_run_count() > 0 && std::string(suite->name()) != "CUTMtledSettingsWideScreen")
+					FAIL() << "MTLED_TEST_OFFSCREEN_CONFIG runs the tests of CUTMtledSettingsWideScreen only: " << suite->name()
+					       << " is made for the screen of the platform.";
+			}
+			// (the platform's arguments are separated by colons: a file of the working folder, named without a drive)
+			if (offscreenConfig.contains(':'))
+				FAIL() << "MTLED_TEST_OFFSCREEN_CONFIG names the configuration of the offscreen platform by a path that holds a colon ('"
+				       << offscreenConfig.toStdString() << "'), which the platform takes for the end of the argument: name a file of the working folder.";
+		}
+		QByteArray platform = nativeChild ? QByteArray("windows") : QByteArray("offscreen");
+		if (!nativeChild && !offscreenConfig.isEmpty())
+			platform += ":configfile=" + offscreenConfig.toLocal8Bit();
+		qputenv("QT_QPA_PLATFORM", platform);
 		qputenv("NL_REPORT_TOOL", "0");
 #ifdef Q_OS_WIN
 		// the offscreen platform finds no font by itself; the system's, so the pictures of the window

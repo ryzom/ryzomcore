@@ -199,6 +199,9 @@ CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *pare
 	// panel keeps the rollouts at the left, dense as they were
 	m_Stack->setMaximumContentWidth(qRound(NLMTLUI::CRolloutLayout::LegacyWidth * MaximumWidthFactor * layoutScale) + 8);
 	layout->addWidget(m_Stack, 1);
+	// never narrower than a rollout with the scroll bar beside it, also while no material is shown: no rollout is cut
+	// or scrolls sideways, and the least width of the panel does not change with what it shows
+	layout->addStrut(m_Stack->widthForContent(qRound(NLMTLUI::CRolloutLayout::LegacyWidth * layoutScale)));
 	updateState();
 }
 

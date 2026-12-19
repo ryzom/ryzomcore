@@ -757,8 +757,8 @@ void CMainWindow::createPanels()
 	m_EditTabs->addTab(m_NodePage, Icons::tabNode(), "Node", s_NodeTabName);
 	for (int page = 0; page < 2; ++page)
 		m_EditTabs->setTabToolTip(m_EditTabs->indexOf(QString::fromLatin1(page == PageNode ? s_NodeTabName : s_MaterialTabName)), m_PageActions[page]->toolTip());
+	// (as wide as its pages need at least: a rollout with its scroll bar beside it, so no rollout is cut or scrolls sideways)
 	m_EditTabs->setTitleShown(true);
-	m_EditTabs->setMinimumWidth(220 + m_EditTabs->strip()->sizeHint().width());
 	connect(m_EditTabs, &NLMTLUI::CTabbedPanel::currentChanged, this, [this]() {
 		const TEditPage page = editPage();
 		m_PageActions[page]->setChecked(true);

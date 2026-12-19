@@ -117,7 +117,8 @@ private:
 };
 
 /// A vertical scroll area with rollouts one under the other. The open or closed state of each is remembered per title
-/// through the state store.
+/// through the state store. The rollouts keep the width of their content: a page that shows the stack keeps it at least
+/// widthForContent wide for the width of its rollouts, so that it never scrolls sideways.
 class CRolloutStack : public QScrollArea
 {
 	Q_OBJECT
@@ -147,6 +148,11 @@ public:
 	/// Opens or closes one of its rollouts for as long as it is shown, without a click and without the store: the state
 	/// kept for the next start stays as it is
 	void setOpenUnsaved(CRollout *rollout, bool open);
+
+	/// The least width of a stack that has a rollout with content of a width: the rollout (its frame and title measured as
+	/// the rollouts are), the room around it and the scroll bar beside it. A page that shows the stack keeps this width from
+	/// the start, so that its least width is the same before the rollouts are there, with them, and whatever they show.
+	int widthForContent(int contentWidth) const;
 
 	QSize sizeHint() const override;
 
