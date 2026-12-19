@@ -88,6 +88,17 @@ TEST(CUTMtlSmallWidgets, elidedCheckBoxCutsItsText)
 	EXPECT_LT(box.minimumSizeHint().width(), box.sizeHint().width());
 	box.setChecked(true);
 	EXPECT_TRUE(box.isChecked()) << "still an ordinary check box";
+	// cut at its end, or in its middle so that the end of the text stays
+	EXPECT_EQ(box.elideMode(), Qt::ElideRight);
+	EXPECT_TRUE(box.shownText().startsWith(QStringLiteral("Calc")));
+	EXPECT_FALSE(box.shownText().endsWith(QStringLiteral("map")));
+	box.setElideMode(Qt::ElideMiddle);
+	EXPECT_TRUE(box.shownText().startsWith(QStringLiteral("Ca")));
+	EXPECT_TRUE(box.shownText().endsWith(QStringLiteral("ap"))) << box.shownText().toStdString();
+	EXPECT_LT(box.shownText().size(), box.text().size());
+	box.resize(box.sizeHint());
+	EXPECT_EQ(box.shownText(), box.text());
+	box.resize(80, box.sizeHint().height());
 	NLMTLTEST::saveWidget(&box, QStringLiteral("elided_check_box"));
 }
 

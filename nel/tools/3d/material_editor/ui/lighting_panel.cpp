@@ -551,10 +551,13 @@ CLightingPanel::SRow CLightingPanel::makeRow(const SLight &light, NLMTLUI::CWrap
 	const QString name = fromStd(light.Name);
 	const std::string lightId = light.Id;
 
-	// a name longer than its column is cut at its end; the tooltip has it whole. An ampersand of a name is no mnemonic
+	// a name longer than its column is cut in its middle (names of a file often differ at their end); the tooltip has it
+	// whole. An ampersand of a name is no mnemonic
 	QString text = name;
 	text.replace('&', "&&");
-	entry.Check = new NLMTLUI::CElidedCheckBox(text);
+	NLMTLUI::CElidedCheckBox *check = new NLMTLUI::CElidedCheckBox(text);
+	check->setElideMode(Qt::ElideMiddle);
+	entry.Check = check;
 	entry.Check->setObjectName("light_" + id);
 	entry.Check->setEnabled(light.Decoded);
 	// as wide as its text, and no wider than its column: a check box takes clicks on its box and its text

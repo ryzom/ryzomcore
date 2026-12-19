@@ -66,6 +66,7 @@
 #include "viewport/viewport_widget.h"
 #include "widgets/color_selector_dialog.h"
 #include "widgets/color_swatch.h"
+#include "widgets/elided_controls.h"
 #include "widgets/gradient_slider.h"
 #include "widgets/spinner.h"
 
@@ -1152,6 +1153,14 @@ TEST(CUTMtledLighting, theLightsTabTakesTheWidthOfTheLeftPanel)
 
 		// the switches work where they are: a built-in light, and a light of the file in its list
 		const std::string fileLight = lighting->lighting().lightsOf(LightSetFile)[9]->Id;
+		// a name longer than its column is cut in its middle: the end, where such names differ, stays
+		{
+			const NLMTLUI::CElidedCheckBox *name = dynamic_cast<const NLMTLUI::CElidedCheckBox *>(panel->lightCheck(fileLight));
+			ASSERT_TRUE(name != nullptr);
+			EXPECT_TRUE(name->isElided());
+			EXPECT_TRUE(name->shownText().endsWith(name->text().right(2))) << name->shownText().toStdString();
+			EXPECT_TRUE(name->toolTip().startsWith(QString::fromStdString(lighting->lighting().find(fileLight)->Name)));
+		}
 		for (const std::string &id : { std::string("scene.sun"), fileLight })
 		{
 			SCOPED_TRACE(id);

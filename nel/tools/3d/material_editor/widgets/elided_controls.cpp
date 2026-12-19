@@ -59,6 +59,19 @@ bool CElidedCheckBox::isElided() const
 	return fontMetrics().horizontalAdvance(text()) > checkBoxTextWidth(this);
 }
 
+void CElidedCheckBox::setElideMode(Qt::TextElideMode mode)
+{
+	if (mode == m_ElideMode)
+		return;
+	m_ElideMode = mode;
+	update();
+}
+
+QString CElidedCheckBox::shownText() const
+{
+	return fontMetrics().elidedText(text(), m_ElideMode, checkBoxTextWidth(this));
+}
+
 QSize CElidedCheckBox::minimumSizeHint() const
 {
 	// the box and a few letters: a layout can shrink the control
@@ -74,7 +87,7 @@ void CElidedCheckBox::paintEvent(QPaintEvent *event)
 	QStylePainter painter(this);
 	QStyleOptionButton option;
 	initStyleOption(&option);
-	option.text = fontMetrics().elidedText(text(), Qt::ElideRight, checkBoxTextWidth(this));
+	option.text = shownText();
 	painter.drawControl(QStyle::CE_CheckBox, option);
 }
 

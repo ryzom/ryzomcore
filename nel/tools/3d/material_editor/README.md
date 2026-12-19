@@ -902,7 +902,7 @@ sideways. In a tab as wide as the columns of the lights, a light is one line. In
 two lines: its switch and name, its color and its menu, and under them, further in, the LM mark, the role and the direction
 (or, for a light of the file, what it is). All the lights wrap together, exactly where one line no longer fits
 (`NLMTLUI::CWrapRowsLayout`, `CLightingPanel::rowsWrapped`), so the columns of the sets stay in line. In a tab narrower still
-the names and the roles are cut with an ellipsis (their tooltips have them whole), the notes wrap their words, the two
+the names and the roles are cut with an ellipsis (a name in its middle, so that names that differ at their end stay apart; their tooltips have them whole), the notes wrap their words, the two
 drop-downs cut their item (their tooltips start with it), and Lights per model goes under the Ambient. The left panel is
 never narrower than that takes. The Color Selector edits its colours, which the light follows
 live. The panel has the preset (Neutral Studio; Day, Dusk

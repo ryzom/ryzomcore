@@ -43,12 +43,20 @@ public:
 
 	/// \return true when the text does not fit the width of the box and is shown cut
 	bool isElided() const;
+	/// Where the text is cut: at its end (the default), or in its middle for names that differ at their end.
+	void setElideMode(Qt::TextElideMode mode);
+	Qt::TextElideMode elideMode() const { return m_ElideMode; }
+	/// The text as the box shows it at its width: whole, or cut with an ellipsis.
+	QString shownText() const;
 
 	QSize minimumSizeHint() const override;
 
 protected:
 	void paintEvent(QPaintEvent *event) override;
 	bool event(QEvent *event) override;
+
+private:
+	Qt::TextElideMode m_ElideMode = Qt::ElideRight;
 };
 
 /// A push button that cuts its text with an ellipsis instead of clipping it
