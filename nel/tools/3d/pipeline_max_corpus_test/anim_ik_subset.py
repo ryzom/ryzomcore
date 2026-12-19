@@ -24,7 +24,7 @@ Only biped direct-ref files are swept (the IK class); non-biped and optimized-fa
 byte-identical or informational and unaffected by IK heuristics. Compares against
 ~/pipeline_export/common/characters/anim_export (the pre-optimizer direct reference anim_corpus uses).
 """
-import argparse, os, random, subprocess, sys, tempfile
+import argparse, os, random, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from anim_corpus import compare_direct_float, enumerate_corpus, is_git_lfs_stub, is_biped, EXE
@@ -115,12 +115,16 @@ def main():
     subset = build_subset(files, args.n, args.seed, args.ref)
     print(f"subset: {len(subset)} biped direct-ref files (A overrides: {env_overrides or 'none'})", file=sys.stderr)
 
-    def run(item):
-        g, d, name, full = item
+    # the exports go to a folder of this run's own, removed at the end, under names of each file's own: two runs side by
+    # side do not meet
+    work = tempfile.mkdtemp(prefix="anim_ik_subset_")
+
+    def run(indexed):
+        i, (g, d, name, full) = indexed
         base = name[:-4]
         ref = os.path.join(args.ref, base + ".anim")
-        ob = os.path.join(tempfile.gettempdir(), f"iksub_b_{base}.anim")
-        oa = os.path.join(tempfile.gettempdir(), f"iksub_a_{base}.anim")
+        ob = os.path.join(work, f"{i}_b_{base}.anim")
+        oa = os.path.join(work, f"{i}_a_{base}.anim")
         subprocess.run([export_bin, full, ob], capture_output=True)
         env = dict(os.environ); env.update(env_overrides)
         subprocess.run([export_bin, full, oa], capture_output=True, env=env)
@@ -135,9 +139,12 @@ def main():
         return (name, wb, wa)
 
     res = []
-    with ThreadPoolExecutor(max_workers=args.jobs) as ex:
-        for r in ex.map(run, subset):
-            res.append(r)
+    try:
+        with ThreadPoolExecutor(max_workers=args.jobs) as ex:
+            for r in ex.map(run, enumerate(subset)):
+                res.append(r)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
     impr = regr = same = 0; sb = sa = 0.0; n = 0; regr_list = []; impr_list = []
     for (name, wb, wa) in res:
