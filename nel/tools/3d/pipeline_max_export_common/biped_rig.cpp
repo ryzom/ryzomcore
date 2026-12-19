@@ -1641,7 +1641,7 @@ void walkNode(INode *node, sint32 fatherId, const NLMISC::CMatrix &parentWorld,
 	b.UnheritScale = false;
 	// Bone LOD disable distance: NeL AppData on the node (skeleton LODs are built from these
 	// in writeSkel, same algorithm as CSkeletonShape::build).
-	b.LodDisableDistance = std::max(0.0f, getNodeScriptAppDataFloat(node, NEL3D_APPDATA_BONE_LOD_DISTANCE, 0.0f));
+	b.LodDisableDistance = getNodeScriptAppDataFloat(node, NEL3D_APPDATA_BONE_LOD_DISTANCE, 0.0f);
 
 	NLMISC::CVector realPos, realScale;
 	MAXMATH::ScaleValueM realStretch = plainStretch(NLMISC::CVector(1, 1, 1));
@@ -1898,7 +1898,7 @@ void walkNodeD(INode *node, sint32 fatherId, const Mat4D &parentWorld,
 	// any of INHERIT_SCL_X|Y|Z set, or when the parent is a biped node. For the non-biped
 	// files we handle, the default holds — no controller-flag reader implemented yet.
 	b.UnheritScale = false;
-	b.LodDisableDistance = std::max(0.0f, getNodeScriptAppDataFloat(node, NEL3D_APPDATA_BONE_LOD_DISTANCE, 0.0f));
+	b.LodDisableDistance = getNodeScriptAppDataFloat(node, NEL3D_APPDATA_BONE_LOD_DISTANCE, 0.0f);
 
 	NLMISC::CVector realPos, realScale;
 	MAXMATH::ScaleValueM realStretch = plainStretch(NLMISC::CVector(1, 1, 1));
@@ -2003,7 +2003,7 @@ static void walkNodeMaxRec(INode *node, sint32 fatherId, MAXSCENE::SNodeTMCache 
 	b.Name = name;
 	b.FatherId = fatherId;
 	b.UnheritScale = false; // non-biped standard PRS bones inherit their father's scale
-	b.LodDisableDistance = std::max(0.0f, getNodeScriptAppDataFloat(node, NEL3D_APPDATA_BONE_LOD_DISTANCE, 0.0f));
+	b.LodDisableDistance = getNodeScriptAppDataFloat(node, NEL3D_APPDATA_BONE_LOD_DISTANCE, 0.0f);
 
 	// Direct PRS-controller values + NeL CMatrix world (the shipped walkNode arithmetic).
 	NLMISC::CVector realPos;

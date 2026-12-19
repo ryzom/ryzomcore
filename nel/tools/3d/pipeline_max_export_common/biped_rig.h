@@ -76,6 +76,7 @@ struct Bone
 	NLMISC::CVector OrigPos;
 	NLMISC::CQuat OrigRot;
 	NLMISC::CMatrix InvBindPos; // inverse of world TM
+	// As the node stores it (NEL3D_APPDATA_BONE_LOD_DISTANCE); CSkeletonShape::build makes a negative one 0
 	float LodDisableDistance;
 	// The source scene node (set by walkNode/walkNodeD) — lets callers map bones back to
 	// scene objects (the anim exporter needs the per-node controller and biped id/link).

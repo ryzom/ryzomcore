@@ -10,6 +10,7 @@ TARGET_LINK_LIBRARIES(pipeline_max_export_skel
 	pipeline_max
 	pipeline_max_export_common
 	NeL::misc
+	NeL::3d
 )
 
 NL_DEFAULT_PROPS(pipeline_max_export_skel "NeL, Tools, 3D: Pipeline Max Export Skel")

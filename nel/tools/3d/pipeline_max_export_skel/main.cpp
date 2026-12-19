@@ -34,6 +34,9 @@
 #include <nel/misc/vector.h>
 #include <nel/misc/quat.h>
 #include <nel/misc/matrix.h>
+#include <nel/3d/bone.h>
+#include <nel/3d/shape.h>
+#include <nel/3d/skeleton_shape.h>
 
 #include <algorithm>
 #include <cmath>
@@ -310,118 +313,28 @@ static void writeRigDump(FILE *fp)
 }
 
 // Serialize a CSkeletonShape file (SHAP magic + CShapeStream + CSkeletonShape v1 + CBoneBase v2 + CLod v0).
-static void writeSkelStream(NLMISC::IStream &of, const std::vector<Bone> &bonesIn)
+// The .skel stream: the bones built into a CSkeletonShape and written in a shape stream, as the export plugin and
+// mesh_export write it (CSkeletonShape::build: a negative disable distance is 0, a bone is disabled no later than its
+// father, one lod per distance and the base lod; a name two bones have maps to the later bone)
+static void writeSkelStream(NLMISC::IStream &of, const std::vector<Bone> &bones)
 {
-	// CSkeletonShape::build semantics, reproduced exactly (nel/src/3d/skeleton_shape.cpp):
-	// 1. A bone must be LOD-disabled no later than its father: inherit/clamp LodDisableDistance.
-	// 2. One lod per distinct non-zero distance (ascending) + the base lod; a lod disables every
-	//    bone whose distance is non-zero and <= the lod's distance.
-	std::vector<Bone> bones = bonesIn;
+	std::vector<NL3D::CBoneBase> bases(bones.size());
 	for (size_t i = 0; i < bones.size(); ++i)
 	{
-		sint32 fa = bones[i].FatherId;
-		if (fa >= 0 && bones[(size_t)fa].LodDisableDistance != 0.0f)
-		{
-			float fatherDist = bones[(size_t)fa].LodDisableDistance;
-			if (bones[i].LodDisableDistance == 0.0f) bones[i].LodDisableDistance = fatherDist;
-			else bones[i].LodDisableDistance = std::min(bones[i].LodDisableDistance, fatherDist);
-		}
+		NL3D::CBoneBase &base = bases[i];
+		base.Name = bones[i].Name;
+		base.InvBindPos = bones[i].InvBindPos;
+		base.FatherId = bones[i].FatherId;
+		base.UnheritScale = bones[i].UnheritScale;
+		base.LodDisableDistance = bones[i].LodDisableDistance;
+		base.DefaultPos.setDefaultValue(bones[i].DefaultPos);
+		base.DefaultRotQuat.setDefaultValue(bones[i].DefaultRotQuat);
+		base.DefaultScale.setDefaultValue(bones[i].DefaultScale);
 	}
-	std::set<float> distSet;
-	for (size_t i = 0; i < bones.size(); ++i)
-		if (bones[i].LodDisableDistance > 0.0f)
-			distSet.insert(bones[i].LodDisableDistance);
-
-	// SHAP magic — serialCheck writes NELID("PAHS") which is "SHAP" big-endian
-	of.serialCheck(NELID("PAHS"));
-
-	// serialPolyPtr for CSkeletonShape: write u64 id=1 (first ptr encountered), then class name.
-	uint64 nodeId = 1;
-	of.serial(nodeId);
-	std::string className = "CSkeletonShape";
-	of.serial(className);
-
-	// CSkeletonShape::serial: serialVersion(1) + serialCont(_Bones) + serialCont(_BoneMap) + serialCont(_Lods)
-	uint8 skelVersion = 1;
-	of.serial(skelVersion);
-
-	// _Bones: sint32 count + each CBoneBase
-	sint32 boneCount = (sint32)bones.size();
-	of.serial(boneCount);
-	for (std::vector<Bone>::const_iterator bi = bones.begin(); bi != bones.end(); ++bi)
-	{
-		const Bone &b = *bi;
-		uint8 boneVer = 2;
-		of.serial(boneVer);
-		std::string name = b.Name;
-		of.serial(name);
-		NLMISC::CMatrix invBind = b.InvBindPos;
-		invBind.serial(of);
-		sint32 father = b.FatherId;
-		of.serial(father);
-		bool unherit = b.UnheritScale;
-		of.serial(unherit);
-		float lodDist = b.LodDisableDistance;
-		of.serial(lodDist);
-		// CTrackDefaultVector DefaultPos: version(0) + CVector
-		uint8 tVer = 0;
-		of.serial(tVer); NLMISC::CVector v = b.DefaultPos; of.serial(v);
-		of.serial(tVer); NLMISC::CVector euler = NLMISC::CVector::Null; of.serial(euler); // DefaultRotEuler
-		of.serial(tVer); NLMISC::CQuat q = b.DefaultRotQuat; of.serial(q);
-		of.serial(tVer); NLMISC::CVector s = b.DefaultScale; of.serial(s);
-		of.serial(tVer); NLMISC::CVector pivot = NLMISC::CVector::Null; of.serial(pivot);
-		// SkinScale (ver>=2)
-		NLMISC::CVector skinScale(1, 1, 1);
-		of.serial(skinScale);
-	}
-
-	// _BoneMap: std::map<string, uint32>, iterated in std::map's sorted key order (not bone
-	// insertion order — that was a bug that manifested as a mismatch in the _BoneMap byte
-	// range against mesh_export's output, which uses CSkeletonShape::build's actual std::map).
-	// A name two bones have is one entry, of the later bone, as in that map: the count is that of the entries.
-	std::map<std::string, uint32> boneMap;
-	for (uint32 i = 0; i < bones.size(); ++i) boneMap[bones[i].Name] = i;
-	sint32 mapCount = (sint32)boneMap.size();
-	of.serial(mapCount);
-	for (std::map<std::string, uint32>::iterator it = boneMap.begin(); it != boneMap.end(); ++it)
-	{
-		std::string n = it->first;
-		of.serial(n);
-		uint32 idx = it->second;
-		of.serial(idx);
-	}
-
-	// _Lods: base lod (all bones active) + one lod per distinct LodDisableDistance
-	sint32 lodCount = (sint32)(1 + distSet.size());
-	of.serial(lodCount);
-	{
-		uint8 lodVer = 0;
-		of.serial(lodVer);
-		float lodDistance = 0.0f;
-		of.serial(lodDistance);
-		sint32 activeCount = (sint32)bones.size();
-		of.serial(activeCount);
-		for (sint32 i = 0; i < activeCount; ++i)
-		{
-			uint8 active = 0xFF;
-			of.serial(active);
-		}
-	}
-	for (std::set<float>::iterator it = distSet.begin(); it != distSet.end(); ++it)
-	{
-		uint8 lodVer = 0;
-		of.serial(lodVer);
-		float lodDistance = *it;
-		of.serial(lodDistance);
-		sint32 activeCount = (sint32)bones.size();
-		of.serial(activeCount);
-		for (sint32 i = 0; i < activeCount; ++i)
-		{
-			float dist = bones[(size_t)i].LodDisableDistance;
-			uint8 active = (lodDistance >= dist && dist != 0.0f) ? 0x00 : 0xFF;
-			of.serial(active);
-		}
-	}
+	NL3D::CSkeletonShape shape;
+	shape.build(bases);
+	NL3D::CShapeStream stream(&shape);
+	stream.serial(of);
 }
 
 // Format a float for JSON such that assimp's parser sees it as a floating-point number and
