@@ -1835,7 +1835,8 @@ bool CDriverGL::compileEXTVertexShader(CVertexProgram *program)
 
 #ifndef USE_OPENGLES
 
-	nlassert(program->m_DrvInfo);
+	// (as the NV and ARB paths: compileVertexProgram builds a program that has no driver info yet)
+	nlassert(!program->m_DrvInfo);
 	glDisable(GL_VERTEX_SHADER_EXT);
 	_VertexProgramEnabled = false;
 
