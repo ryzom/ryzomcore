@@ -116,33 +116,111 @@ static CStorageRaw *findChildRaw(CStorageContainer *parent, uint16 id)
 //   ref[k+1] = 'R Finger0'     → 'R Hand'     (k+1 right after a NULL chain-attach slot)
 //   ref[k+1] = 'R Toe0' (nub)  → 'R Toe0'     (name-shadowed nub; parent = the real toe)
 //   ref[k+1] = 'Bip01 Spine'   → 'Bip01 Pelvis'
-// The link-tree ROOT bone: ref[0] when non-NULL (the root-attach end — 'Bip01 Pelvis' on
-// every biped-attached corpus rig), else the INode PARENT of the first non-NULL ref (C04's
-// table starts [NULL, 'Bip01 Spine', ...] with Pelvis absent — the reference still deforms
-// its root-link verts by Pelvis = parent(Spine)). Corpus-pinned per-vertex against the clod
-// references (diranak/estrasson/C04, all → 'Bip01 Pelvis', never the COM).
-static INode *linkTreeRoot(CReferenceMaker *modRm)
+// The link tree of the modifier: chunk 0x2703 of the modifier holds 0x2704, which holds one 0x3204 per link, in the
+// order of the reference slots (link i ends at the node of slot i). The 0x2500 of a link's 0x3206 starts with two int16,
+// then the parent link, the first child link and the next sibling link (int32, -1 for none). A link whose slot holds no
+// node is a branch the file stores without its end node.
+struct SPhysiqueLink
 {
-	uint n = modRm->nbReferences();
-	for (uint i = 0; i < n; ++i)
+	sint32 Parent;
+	sint32 Child;
+	sint32 Next;
+};
+
+static CStorageContainer *findModifierContainer(CSceneClass *mod, uint16 id)
+{
+	const CStorageContainer::TStorageObjectContainer &orphans = mod->orphanedChunks();
+	for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
+		if (it->first == id)
+			return dynamic_cast<CStorageContainer *>(it->second);
+	return dynamic_cast<CStorageContainer *>(mod->findStorageObject(id));
+}
+
+static bool readLinkTree(CSceneClass *mod, uint slots, std::vector<SPhysiqueLink> &links, std::string *err)
+{
+	links.clear();
+	CStorageContainer *tree = findChildContainer(findModifierContainer(mod, 0x2703), 0x2704);
+	if (!tree)
 	{
-		CNodeImpl *bn = dynamic_cast<CNodeImpl *>(modRm->getReference(i));
-		if (!bn) continue;
-		if (i == 0)
-			return bn; // root-attach end is stored directly
-		return bn->parent(); // ref[0] NULL: root = parent of the first chain bone
+		if (err) *err = "Physique link tree not readable (no chunk 0x2704 in 0x2703)";
+		return false;
+	}
+	const CStorageContainer::TStorageObjectContainer &recs = tree->chunks();
+	for (CStorageContainer::TStorageObjectConstIt it = recs.begin(); it != recs.end(); ++it)
+	{
+		if (it->first != 0x3204)
+			continue;
+		CStorageRaw *raw = findChildRaw(findChildContainer(dynamic_cast<CStorageContainer *>(it->second), 0x3206), 0x2500);
+		if (!raw || raw->Value.size() < 16)
+		{
+			if (err) *err = NLMISC::toString("Physique link %u not readable", (uint)links.size());
+			return false;
+		}
+		SPhysiqueLink link;
+		memcpy(&link.Parent, &raw->Value[4], 4);
+		memcpy(&link.Child, &raw->Value[8], 4);
+		memcpy(&link.Next, &raw->Value[12], 4);
+		links.push_back(link);
+	}
+	if (!slots)
+	{
+		if (err)
+			*err = NLMISC::toString("the Physique modifier has %u links and refers to no bone node; attach the modifier to a "
+			                        "skeleton of the file",
+			    (uint)links.size());
+		return false;
+	}
+	if (links.size() != slots)
+	{
+		if (err)
+			*err = NLMISC::toString("the Physique link tree has %u links for %u bone slots, a layout this reader does not know",
+			    (uint)links.size(), slots);
+		return false;
+	}
+	for (uint i = 0; i < links.size(); ++i)
+	{
+		const sint32 ids[3] = { links[i].Parent, links[i].Child, links[i].Next };
+		for (uint j = 0; j < 3; ++j)
+		{
+			if (ids[j] < -1 || ids[j] >= (sint32)links.size())
+			{
+				if (err) *err = NLMISC::toString("Physique link %u names link %d, which does not exist", i, (int)ids[j]);
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+// The node a link ends at: the node of its slot, or, for a branch the file stores without its end node, the node its
+// children start at: the parent of the end of the first of them that has an end.
+static INode *linkEnd(CReferenceMaker *modRm, const std::vector<SPhysiqueLink> &links, sint32 link, uint depth)
+{
+	if (link < 0 || depth > links.size())
+		return nullptr;
+	INode *end = dynamic_cast<CNodeImpl *>(modRm->getReference((uint)link));
+	if (end)
+		return end;
+	uint siblings = 0;
+	for (sint32 c = links[link].Child; c >= 0 && siblings <= links.size(); c = links[c].Next, ++siblings)
+	{
+		CNodeImpl *childEnd = dynamic_cast<CNodeImpl *>(linkEnd(modRm, links, c, depth + 1));
+		if (childEnd)
+			return childEnd->parent();
 	}
 	return nullptr;
 }
 
-// Stored value 0 is link k = -1 — the ROOT-ATTACH segment, which has no start bone above it
-// in the Physique link tree: the deforming bone is the link-tree root (clod corpus: the
-// references map these verts to 'Bip01 Pelvis', never the COM). A NULL ref[k+1] on a k >= 0
-// link is a deleted/free chain-attach end and ALSO deforms by the link-tree root (diranak/
-// estrasson's [-19] links end at the NULL slot ref[19]; the reference keeps them as real
-// Pelvis influences inside blends at the stored relative weights). Out-of-range k+1 stays
-// unresolved and falls through to the caller's root fallback.
-static INode *resolveBoneRef(CReferenceMaker *modRm, sint32 boneRef)
+// Stored value 0 is link k = -1, the ROOT-ATTACH segment: it deforms by the node link 0 ends at, the link-tree root
+// ('Bip01 Pelvis' on every biped-attached corpus rig, never the COM): ref[0], or where the file stores none (C04's
+// table starts [NULL, 'Bip01 Spine', ...], the kitikil's [NULL, NULL, 'Bip01 Neck', ...]) the node its children start
+// at. A link k >= 0 whose end slot ref[k+1] holds no node deforms by the end of its parent link in the tree, as the
+// links below a stored end deform by its INode parent: diranak/estrasson's [-19] links (slot 19 a branch below the
+// Pelvis link) by 'Bip01 Pelvis', the kitikil's [-1] links (slot 1 a branch below the branch of slot 0, whose children
+// start at the Pelvis) by 'Bip01 Pelvis', each corpus-pinned per vertex against the references. A top link without an
+// end node deforms by the parent of the node its children start at. Out-of-range k+1 stays unresolved and falls
+// through to the caller's root fallback.
+static INode *resolveBoneRef(CReferenceMaker *modRm, const std::vector<SPhysiqueLink> &links, sint32 boneRef)
 {
 	if (!modRm) return nullptr;
 	uint n = modRm->nbReferences();
@@ -153,11 +231,18 @@ static INode *resolveBoneRef(CReferenceMaker *modRm, sint32 boneRef)
 		k = boneRef - 1; // 1-based (deformable cross-link); 0 → the root-attach link -1
 	if (k < -1 || (uint)(k + 1) >= n) return nullptr;
 	if (k == -1)
-		return linkTreeRoot(modRm); // root-attach link
+		return linkEnd(modRm, links, 0, 0); // root-attach link
 	CNodeImpl *endImpl = dynamic_cast<CNodeImpl *>(modRm->getReference((uint)(k + 1)));
-	if (!endImpl)
-		return linkTreeRoot(modRm); // NULL chain-attach end: deforms by the root
-	INode *start = endImpl->parent();
+	INode *start;
+	if (endImpl)
+		start = endImpl->parent();
+	else if (links[k + 1].Parent >= 0)
+		start = linkEnd(modRm, links, links[k + 1].Parent, 0); // a branch without its end node
+	else
+	{
+		CNodeImpl *branchEnd = dynamic_cast<CNodeImpl *>(linkEnd(modRm, links, k + 1, 0));
+		start = branchEnd ? branchEnd->parent() : nullptr;
+	}
 	// A biped COM is not part of the DEFORMABLE spline tree: a cross-link (positive form)
 	// whose segment start lands on a linked sub-rig's COM ('Bip02' via parent('Bip02 Spine'))
 	// deforms by the bone the sub-rig is ATTACHED to — the COM's own parent ('Bip01 Spine2'
@@ -254,6 +339,10 @@ bool decodePhysiqueWeights(CSceneClass *mod,
 		return false;
 	}
 
+	std::vector<SPhysiqueLink> links;
+	if (!readLinkTree(mod, modRm->nbReferences(), links, err))
+		return false;
+
 	outVertWeights.resize(vertRecs.size());
 	uint unresolvedBones = 0;
 	uint totalBones = 0;
@@ -289,7 +378,7 @@ bool decodePhysiqueWeights(CSceneClass *mod,
 			memcpy(&weight, p, 4); p += 4;
 			(void)offset; // bind-pose only; not used for SkinWeights (Part M §M.3)
 			++totalBones;
-			INode *bone = resolveBoneRef(modRm, boneRef);
+			INode *bone = resolveBoneRef(modRm, links, boneRef);
 			if (getenv("PMB_SKIN_DUMP_REFS"))
 				fprintf(stderr, "SKINREF v%u ref=%d -> '%s'\n", v, (int)boneRef,
 				        bone ? ucstring(bone->userName()).toUtf8().c_str() : "(null)");

@@ -1468,6 +1468,41 @@ TEST_F(CUTMaxShapeCorpus, TheWeightsOfABlendedPhysiqueVertexAreDividedByTheirSum
 	freeScene(lm);
 }
 
+// A Physique link whose end slot holds no node deforms by the end of its parent link in the modifier's link tree: the
+// kitikil's table starts [NULL, NULL, 'Bip01 Neck', ...], its link 1 is a branch below link 0, whose children start at
+// the Pelvis ('Bip01 Spine' is the end of its other child). Vertex 6 stores links 23, 1 and 0 at 0.1, 0.3 and 1: the
+// reference export gives it Pelvis, Spine and Kitkil_colonne; with the root taken as the parent of the first node of
+// the table, link 0 deformed by the Spine
+TEST_F(CUTMaxShapeCorpus, APhysiqueLinkWithoutAnEndNodeDeformsByTheEndOfItsParentLink)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + "stuff/goo/agents/monsters/kitin_volant/go_mo_kitikil.max", lm));
+	INode *node = nodeOfName(lm, "GO_MO_Kitikil");
+	ASSERT_TRUE(node);
+	SCENELIB::SNodeTMCache tmCache;
+	NL3D::CMesh::CMeshBuild mesh;
+	ASSERT_TRUE(buildNodeMesh(*node, tmCache, mesh));
+	std::vector<CSceneClass *> mods;
+	std::vector<CStorageContainer *> modApps;
+	SCENELIB::baseObjectOf(*node, &mods, &modApps);
+	std::string err;
+	ASSERT_TRUE(PHYSIQUESKIN::applyPhysiqueSkinning(mesh, *node, mods, modApps, lm.Scene->container(), &err)) << err;
+	ASSERT_EQ(mesh.Vertices.size(), mesh.SkinWeights.size());
+	ASSERT_LT(6u, (uint)mesh.SkinWeights.size());
+	const NL3D::CMesh::CSkinWeight &weight = mesh.SkinWeights[6];
+	const char *bones[3] = { "Bip01 Pelvis", "Bip01 Spine", "Kitkil_colonne" };
+	const float expected[3] = { 0.714285731f, 0.214285731f, 0.0714285746f };
+	for (uint i = 0; i < 3; ++i)
+	{
+		ASSERT_LT(weight.MatrixId[i], (uint)mesh.BonesNames.size());
+		EXPECT_EQ(bones[i], mesh.BonesNames[weight.MatrixId[i]]) << i;
+		EXPECT_EQ(expected[i], weight.Weights[i]) << i;
+	}
+	EXPECT_EQ(0.f, weight.Weights[3]);
+	freeScene(lm);
+}
+
 // A radial group whose pivot name no node has stays radial around the origin of the object, as the reference exports of
 // these palm trees have it (the plugin leaves that pivot unset); the build says so once per file, in a warning that names
 // the file, however many passes of a tool build the node
