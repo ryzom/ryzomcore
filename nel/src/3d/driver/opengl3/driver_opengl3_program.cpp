@@ -774,6 +774,11 @@ bool CDriverGL3::compileInsertVertexProgram(CVertexProgram *program)
 
 bool CDriverGL3::compileVertexProgram(CVertexProgram *program)
 {
+	// Refused by this display, before the GLSL is made of a nelvp source: a program whose conversion fails is not
+	// converted again at each draw
+	if (program->m_DrvInfo == nullptr && program->m_CompileFailed)
+		return false;
+
 	// Check for VP insert profile (glsl3vi)
 	for (int i = 0; i < program->getSourceNb(); i++)
 	{

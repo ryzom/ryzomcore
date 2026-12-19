@@ -1074,6 +1074,94 @@ void testProgramRefusedByTheDisplayBefore(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// A NeL vertex program that a driver cannot build is refused at the next draw as at the first, without another try, and
+// the driver keeps nothing of it: the draws are the driver's own.
+
+/// A NeL vertex program with a line that is no instruction: no driver parses it
+const char *s_UnparsedNelVP = "!!VP1.0\n"
+                              "DP4 o[HPOS].x, c[0], v[OPOS];\n"
+                              "DP4 o[HPOS].y, c[1], v[OPOS];\n"
+                              "DP4 o[HPOS].z, c[2], v[OPOS];\n"
+                              "DP4 o[HPOS].w, c[3], v[OPOS];\n"
+                              "XYZ o[COL0], c[4];\n"
+                              "END\n";
+
+/// A NeL vertex program that the parser takes and that writes a back-face colour, which the vertex shaders of
+/// Direct3D have no register for
+const char *s_BackFaceNelVP = "!!VP1.0\n"
+                              "DP4 o[HPOS].x, c[0], v[OPOS];\n"
+                              "DP4 o[HPOS].y, c[1], v[OPOS];\n"
+                              "DP4 o[HPOS].z, c[2], v[OPOS];\n"
+                              "DP4 o[HPOS].w, c[3], v[OPOS];\n"
+                              "MOV o[COL0], c[4];\n"
+                              "MOV o[BFC0], c[4];\n"
+                              "END\n";
+
+/// The NeL vertex program of the text is refused at two draws, the second time without a word; the driver keeps no
+/// driver info on it, and the rectangle is drawn as the driver draws it without a program
+void checkNelVPRefused(CTestDriver &d, const char *text, const char *name)
+{
+	SCOPED_TRACE(name);
+	IDriver *drv = d.driver();
+	CSmartPtr<CVertexProgram> program = new CVertexProgram();
+	{
+		IProgram::CSource *source = new IProgram::CSource();
+		source->Profile = IProgram::nelvp;
+		source->DisplayName = toString("test/refused nelvp/%s", name);
+		source->setSource(text);
+		program->addSource(source);
+	}
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildRect(vb, ib, -0.8f, -0.8f, 0.8f, 0.8f, 0.f, 1, 0);
+	CMaterial mat;
+	mat.initUnlit();
+	mat.setColor(CRGBA(220, 40, 30));
+	mat.setDoubleSided(true);
+	CBitmap picture;
+	for (uint frame = 0; frame < 2; ++frame)
+	{
+		beginFrame(drv);
+		setupFrontView(drv, s_Size, s_Size);
+		drawMesh(drv, vb, ib, mat);
+		endFrame(drv, picture);
+	}
+	const CRGBA alone = pixelAt(picture, s_Size / 2, s_Size / 2);
+	size_t logSize = d.log().size();
+	for (uint attempt = 0; attempt < 2; ++attempt)
+	{
+		const char *what = attempt ? "at the second draw" : "at the first draw";
+		beginFrame(drv);
+		setupFrontView(drv, s_Size, s_Size);
+		EXPECT_FALSE(drv->activeVertexProgram(program)) << what << ": the program is built";
+		EXPECT_TRUE((IProgramDrvInfos *)program->m_DrvInfo == nullptr) << what << ": the driver keeps a driver info on the program it refused";
+		drawMesh(drv, vb, ib, mat);
+		drv->activeVertexProgram(nullptr);
+		endFrame(drv, picture);
+		const CRGBA middle = pixelAt(picture, s_Size / 2, s_Size / 2);
+		EXPECT_TRUE(nearColor(middle, alone, 3)) << what << ": drawn " << middle.toString() << ", drawn without a program " << alone.toString();
+		const std::vector<CLogCapture::CLine> lines = d.log().lines(logSize);
+		if (attempt == 0)
+			EXPECT_FALSE(problemLines(lines).empty()) << what << ": the refusal is not said";
+		else
+			EXPECT_TRUE(lines.empty()) << what << ": the program is tried again: " << formatLog(lines);
+		logSize = d.log().size();
+	}
+}
+
+template <TTestDriver D>
+void testNelVPRefusedAgain(CDriverIT<D> &)
+{
+	CTestDriver &d = *CDriverIT<D>::s_Driver;
+	if (!d.driver()->supportVertexProgram(IProgram::nelvp))
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no NeL vertex programs";
+	checkNelVPRefused(d, s_UnparsedNelVP, "unparsed");
+	// (the OpenGL drivers translate a back-face colour otherwise)
+	if (D == TestDriverDirect3d)
+		checkNelVPRefused(d, s_BackFaceNelVP, "back-face colour");
+}
+
+// ***************************************************************************
 // Materials and states drawn by every driver, compared with the legacy OpenGL driver
 
 struct CMaterialCase
@@ -6201,6 +6289,7 @@ NL_DRIVER_TEST(engineVertexPrograms, testEngineVertexPrograms)
 NL_DRIVER_TEST(programOfAReleasedDriver, testProgramOfAReleasedDriver)
 NL_DRIVER_TEST(programRefusedByAReleasedDriver, testProgramRefusedByAReleasedDriver)
 NL_DRIVER_TEST(programRefusedByTheDisplayBefore, testProgramRefusedByTheDisplayBefore)
+NL_DRIVER_TEST(nelvpRefusedAgain, testNelVPRefusedAgain)
 NL_DRIVER_TEST(drawCost, testDrawCost)
 NL_DRIVER_TEST(multiLodKeptPasses, testMultiLodKeptPasses)
 NL_DRIVER_TEST(multiLodFadedCoarseLevel, testMultiLodFadedCoarseLevel)

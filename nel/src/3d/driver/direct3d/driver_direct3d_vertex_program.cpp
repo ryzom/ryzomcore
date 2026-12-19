@@ -370,6 +370,8 @@ bool CDriverD3D::compileVertexProgram(NL3D::CVertexProgram *program)
 		{
 			nlwarning("Unable to parse a vertex program :");
 			nlwarning("%s", errorOutput.c_str());
+			delete drvInfo;
+			program->m_DrvInfo = NULL;
 			setCompileFailed(program);
 			#ifdef NL_DEBUG_D3D
 				nlassert(0);
@@ -417,6 +419,8 @@ bool CDriverD3D::compileVertexProgram(NL3D::CVertexProgram *program)
 		{
 			if (_DeviceInterface->CreateVertexShader((DWORD*)pShader->GetBufferPointer(), &(getVertexProgramD3D(*program)->Shader)) != D3D_OK)
 			{
+				delete drvInfo;
+				program->m_DrvInfo = NULL;
 				setCompileFailed(program);
 				return false;
 			}
@@ -425,6 +429,8 @@ bool CDriverD3D::compileVertexProgram(NL3D::CVertexProgram *program)
 		{
 			nlwarning ("Can't assemble vertex program:");
 			nlwarning ("%s", (const char*)pErrorMsgs->GetBufferPointer());
+			delete drvInfo;
+			program->m_DrvInfo = NULL;
 			setCompileFailed(program);
 			return false;
 		}
