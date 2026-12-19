@@ -7,14 +7,18 @@ Tiers, each over every .max file of the folder:
                stored bytes), --oldpb-selftest, --appdata-selftest.
   MODIFY-SAVE  --modify-save-test: one fixed-size ParamBlock2 edit, whole file written, surgical.
   NULL-SAVE    --mtl-null-save: load and save through the document helper (temporary file,
-               verify, replace, backup) on a scratch copy; every stream byte-identical.
+               verify, replace, backup) on a scratch copy; identical to the input with the saver
+               records a tool writes (a save of the document writes them: the input is compared
+               with the same step applied in memory), every stream byte for byte, in order, and
+               the class id; the backup identical to the input.
   EDIT         --mtl-edit-test: one edit of each kind the file offers (name, string, bitmap path,
                texture reference, placement values, Linear and Bezier Float keys, On/Off
-               controller), saved, reloaded, read back, checked for locality, edited back and
-               checked for identity. An edit of keys that a file saved away from frame 0 locks is
-               refused by the library, which the tool checks and says (REFUSED): the refusals are
-               counted apart, and each must be one --expected-refusals lists, as each one listed
-               for a file of the run must happen (mtl_write_expected_refusals.txt).
+               controller), saved, reloaded, read back, checked for locality (every other stream
+               compared as the null save is), edited back and checked for identity with the
+               input with the tool's saver records. An edit of keys that a file saved away from
+               frame 0 locks is refused by the library, which the tool checks and says (REFUSED):
+               the refusals are counted apart, and each must be one --expected-refusals lists, as
+               each one listed for a file of the run must happen (mtl_write_expected_refusals.txt).
 
   mtl_write_corpus.py --bin <dir> --scratch <dir> [--graphics <dir>] [-j N] [--tiers a,b,...]
                       [--min-edit kind=N ...] [--expected-refusals <file>]

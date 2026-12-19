@@ -5,11 +5,15 @@
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  *
- * Every save goes through PIPELINE::MAX::CMaxDocument (temporary file, verify, replace). The edit test
- * makes one edit of each kind the file offers, saves, reloads, reads the new value back, checks
- * that every stream but Scene is byte-identical to the source and that the Scene differs only in
- * the chunks the edit is about (a chunk tree comparison of the two Scene streams), then edits
- * the value back, saves again and requires every stream byte-identical to the source.
+ * Every save goes through PIPELINE::MAX::CMaxDocument (temporary file, verify, replace), whose saves
+ * write the saver records a tool writes (PIPELINE::MAX::stampToolSave): what a save writes is
+ * compared with the source as a tool's save writes it, the source with the same step applied in
+ * memory (tool_save_compare.h). A null save must be identical to it, every stream byte for byte, in
+ * order, and the class id. The edit test makes one edit of each kind the file offers, saves,
+ * reloads, reads the new value back, checks that every stream but Scene is identical to it and that
+ * the Scene differs from the source's only in the chunks the edit is about (a chunk tree
+ * comparison of the two Scene streams), then edits the value back, saves again and requires every
+ * stream identical to it.
  */
 
 /*
@@ -61,6 +65,7 @@
 #include "../pipeline_max/builtin/std_uv_gen.h"
 #include "../pipeline_max/builtin/control_on_off.h"
 #include "../pipeline_max/builtin/nel_mtl.h"
+#include "tool_save_compare.h"
 
 #ifdef NL_OS_WINDOWS
 #include <process.h>
@@ -144,60 +149,8 @@ bool sceneDiff(const std::vector<uint8> &a, const std::vector<uint8> &b, std::ve
 	return true;
 }
 
-struct SFile
-{
-	std::vector<std::pair<std::string, std::vector<uint8> > > Streams;
-};
-
-bool readFileStreams(const std::string &path, SFile &out, std::string &err)
-{
-	CStorageOleIn in;
-	if (!in.open(path))
-	{
-		err = "cannot open " + path;
-		return false;
-	}
-	out.Streams.clear();
-	for (size_t i = 0; i < in.streamNames().size(); ++i)
-	{
-		out.Streams.push_back(std::make_pair(in.streamNames()[i], std::vector<uint8>()));
-		in.readStream(in.streamNames()[i], out.Streams.back().second);
-	}
-	return true;
-}
-
-const std::vector<uint8> *findStream(const SFile &f, const std::string &name)
-{
-	for (size_t i = 0; i < f.Streams.size(); ++i)
-		if (f.Streams[i].first == name) return &f.Streams[i].second;
-	return nullptr;
-}
-
-// Every stream identical (identical == true), or every stream but Scene identical.
-bool compareStreams(const SFile &orig, const SFile &now, bool sceneToo, std::string &err)
-{
-	if (orig.Streams.size() != now.Streams.size())
-	{
-		err = "stream count changed";
-		return false;
-	}
-	for (size_t i = 0; i < orig.Streams.size(); ++i)
-	{
-		const std::vector<uint8> *b = findStream(now, orig.Streams[i].first);
-		if (!b)
-		{
-			err = "stream " + orig.Streams[i].first + " lost";
-			return false;
-		}
-		if (!sceneToo && orig.Streams[i].first == "Scene") continue;
-		if (*b != orig.Streams[i].second)
-		{
-			err = "stream " + orig.Streams[i].first + " differs";
-			return false;
-		}
-	}
-	return true;
-}
+using TOOLSAVE::findStream;
+using TOOLSAVE::SFileStreams;
 
 /// One edit kind: find a target in a loaded document, edit, check the reloaded value, edit back.
 class IEditKind
@@ -798,9 +751,11 @@ bool copyToScratch(const std::string &src, const std::string &dst, std::string &
 	return true;
 }
 
-// Edit, save, reload, check, compare, edit back, save, compare. A target whose keys the time of the file locks
-// (IEditKind::lockedAtFileTime) is refused: the edit must fail with that reason, and nothing is saved.
-bool runKind(IEditKind &kind, const std::string &maxFile, const std::string &scratch, const SFile &orig, bool verbose, std::string &result,
+// Edit, save, reload, check, compare, edit back, save, compare. toolSave is the source as a tool's save writes it (with
+// the saver records a tool writes): the saves are compared with it, the Scene of the edited file by its chunks. A target
+// whose keys the time of the file locks (IEditKind::lockedAtFileTime) is refused: the edit must fail with that reason,
+// and nothing is saved.
+bool runKind(IEditKind &kind, const std::string &maxFile, const std::string &scratch, const SFileStreams &toolSave, bool verbose, std::string &result,
     bool &refused)
 {
 	refused = false;
@@ -858,19 +813,26 @@ bool runKind(IEditKind &kind, const std::string &maxFile, const std::string &scr
 			return false;
 		}
 	}
-	SFile edited;
-	if (!readFileStreams(scratch, edited, err))
+	SFileStreams edited;
+	if (!TOOLSAVE::readFile(scratch, edited, err))
 	{
 		result = err;
 		return false;
 	}
-	if (!compareStreams(orig, edited, false, err))
+	// every stream but the Scene as a tool's save writes it, the Scene compared by its chunks below
+	if (!TOOLSAVE::compare(toolSave, edited, false, TOOLSAVE::AgainstToolSave, err))
 	{
 		result = "edited: " + err;
 		return false;
 	}
+	const std::vector<uint8> *sceneBefore = findStream(toolSave, "Scene"), *sceneEdited = findStream(edited, "Scene");
+	if (!sceneBefore)
+	{
+		result = "the source has no Scene stream";
+		return false;
+	}
 	std::vector<TChunkPath> diffs;
-	if (!sceneDiff(*findStream(orig, "Scene"), *findStream(edited, "Scene"), diffs, err))
+	if (!sceneDiff(*sceneBefore, *sceneEdited, diffs, err))
 	{
 		result = err;
 		return false;
@@ -915,13 +877,13 @@ bool runKind(IEditKind &kind, const std::string &maxFile, const std::string &scr
 			return false;
 		}
 	}
-	SFile back;
-	if (!readFileStreams(scratch, back, err))
+	SFileStreams back;
+	if (!TOOLSAVE::readFile(scratch, back, err))
 	{
 		result = err;
 		return false;
 	}
-	if (!compareStreams(orig, back, true, err))
+	if (!TOOLSAVE::compare(toolSave, back, true, TOOLSAVE::AgainstToolSave, err))
 	{
 		result = "edited back: " + err;
 		return false;
@@ -941,8 +903,8 @@ int mtlNullSave(const std::string &maxFile, const std::string &scratchDir, bool 
 {
 	std::string scratch = scratchName(scratchDir, "null_save");
 	std::string err;
-	SFile orig;
-	if (!readFileStreams(maxFile, orig, err))
+	SFileStreams orig;
+	if (!TOOLSAVE::readFile(maxFile, orig, err))
 	{
 		std::cout << "FAIL mtl-null-save: " << err << "\n";
 		return 1;
@@ -971,8 +933,10 @@ int mtlNullSave(const std::string &maxFile, const std::string &scratchDir, bool 
 		}
 		else
 		{
-			SFile now;
-			if (!readFileStreams(scratch, now, err) || !compareStreams(orig, now, true, err))
+			// What the save must have written: the source with the saver records a tool writes, every stream byte for byte
+			SFileStreams toolSave, now;
+			if (!TOOLSAVE::asAToolSavesIt(orig, toolSave, err) || !TOOLSAVE::readFile(scratch, now, err)
+			    || !TOOLSAVE::compare(toolSave, now, true, TOOLSAVE::AgainstToolSave, err))
 			{
 				std::cout << "FAIL mtl-null-save: " << err << "\n";
 				rc = 1;
@@ -985,13 +949,15 @@ int mtlNullSave(const std::string &maxFile, const std::string &scratchDir, bool 
 			else
 			{
 				// The backup holds the file as it was before the save.
-				SFile bak;
-				if (!readFileStreams(scratch + ".bak", bak, err) || !compareStreams(orig, bak, true, err))
+				SFileStreams bak;
+				if (!TOOLSAVE::readFile(scratch + ".bak", bak, err) || !TOOLSAVE::compare(orig, bak, true, "the input", err))
 				{
 					std::cout << "FAIL mtl-null-save: backup: " << err << "\n";
 					rc = 1;
 				}
-				else std::cout << "OK mtl-null-save: " << orig.Streams.size() << " streams identical\n";
+				else
+					std::cout << "OK mtl-null-save: identical to " << TOOLSAVE::AgainstToolSave << " (" << orig.Streams.size()
+					          << " streams, byte for byte)\n";
 			}
 		}
 	}
@@ -1005,8 +971,8 @@ int mtlEditTest(const std::string &maxFile, const std::string &scratchDir, bool 
 {
 	std::string scratch = scratchName(scratchDir, "edit_test");
 	std::string err;
-	SFile orig;
-	if (!readFileStreams(maxFile, orig, err))
+	SFileStreams orig, toolSave;
+	if (!TOOLSAVE::readFile(maxFile, orig, err))
 	{
 		std::cout << "FAIL mtl-edit-test: " << err << "\n";
 		return 1;
@@ -1025,6 +991,12 @@ int mtlEditTest(const std::string &maxFile, const std::string &scratchDir, bool 
 			return 0;
 		}
 	}
+	// What the saves are compared with: the source as a tool's save writes it
+	if (!TOOLSAVE::asAToolSavesIt(orig, toolSave, err))
+	{
+		std::cout << "FAIL mtl-edit-test: " << err << "\n";
+		return 1;
+	}
 	CEditName kName;
 	CEditString kString;
 	CEditBitmapPath kBitmap;
@@ -1039,7 +1011,7 @@ int mtlEditTest(const std::string &maxFile, const std::string &scratchDir, bool 
 	{
 		std::string result;
 		bool refused = false;
-		bool ok = runKind(*kinds[i], maxFile, scratch, orig, verbose, result, refused);
+		bool ok = runKind(*kinds[i], maxFile, scratch, toolSave, verbose, result, refused);
 		const char *status = !ok ? "FAIL" : (refused ? "REFUSED" : (result == "skip" ? "SKIP" : "OK"));
 		if (!ok) ++nFail;
 		else if (refused) ++nRefused;

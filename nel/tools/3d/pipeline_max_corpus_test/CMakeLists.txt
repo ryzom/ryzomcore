@@ -18,13 +18,16 @@ NL_ADD_RUNTIME_FLAGS(pipeline_max_corpus_test)
 INSTALL(TARGETS pipeline_max_corpus_test RUNTIME DESTINATION bin COMPONENT toolsmisc)
 
 # Unit tests of the .max write foundations: synthetic chunk-level edits and the document save
-# helper on the in-repository sample (always on, no corpus needed).
+# helper on the in-repository sample (always on, no corpus needed), and the comparison the material
+# write gate makes of a save with its input (tool_save_compare.cpp, a source of both programs).
 IF(COMMAND add_test_executable)
 	add_test_executable(pipeline_max_write_test
 		unit/pipeline_max_write.test.cpp
 		unit/pipeline_max_scene_edits.test.cpp
 		unit/pipeline_max_tool_stamp.test.cpp
 		unit/pipeline_max_summary_thumbnail.test.cpp
+		unit/pipeline_max_tool_save_compare.test.cpp
+		tool_save_compare.cpp
 	)
 	target_link_libraries(pipeline_max_write_test
 		PRIVATE
@@ -562,7 +565,10 @@ IF (Python3_Interpreter_FOUND)
 	# AppData re-encode selftests and --modify-save-test on every file, then on every file a null
 	# save through the document class of the library (max_document.h) and one surgical edit of each kind
 	# (--mtl-edit-test: name, string, bitmap path, texture reference, placement values, Linear and
-	# Bezier Float keys, On/Off controller; reload, read back, locality, edit back, identity).
+	# Bezier Float keys, On/Off controller; reload, read back, locality, edit back, identity). A save of the
+	# document writes the saver records a tool writes: the null save, the streams an edit leaves alone and
+	# the file edited back are compared with the input with that step applied in memory, every stream byte
+	# for byte, in order (tool_save_compare.h).
 	# Floors: files of root_develop on which each edit kind passed on 2026-12-16 (no edit failed on any of its 8634
 	# files; the floors of 2026-11-29 counted the 8635 files of an earlier graphics folder). The On/Off edit of
 	# tr_mo_cute_a_atk_02.max, saved at frame 36, is refused since the readers take the values at the frame a file was

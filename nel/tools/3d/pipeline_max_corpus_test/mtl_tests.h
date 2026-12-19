@@ -120,12 +120,16 @@ int nelWriteSamples(const std::string &maxFile, const std::string &outDir);
 int nelCloneTest(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPELINE::MAX::CSceneClassRegistry *reg, bool verbose);
 
 /// --mtl-null-save: load through the document helper, save without an edit to a scratch copy in
-/// scratchDir, require every stream byte-identical. Returns 0 on success, 1 on failure.
+/// scratchDir, require the copy identical to the input with the saver records a tool writes (the
+/// input with PIPELINE::MAX::stampToolSave applied in memory: every stream byte for byte, in order, and
+/// the class id; tool_save_compare.h) and the backup identical to the input. Returns 0 on success, 1
+/// on failure.
 int mtlNullSave(const std::string &maxFile, const std::string &scratchDir, bool verbose);
 
 /// --mtl-edit-test: one surgical edit of every kind the file offers (name, string, bitmap path,
 /// texture reference, placement values, keys), each saved to a scratch copy, reloaded, read back,
-/// checked for locality, edited back and checked for identity with the original. The edit of keys
+/// checked for locality, edited back and checked for identity with the original as a tool's save
+/// writes it (with the saver records a tool writes, as --mtl-null-save compares). The edit of keys
 /// a file saved away from frame 0 locks must be refused for that reason: REFUSED, nothing saved.
 /// Returns 0 on success (refusals included), 1 on failure.
 int mtlEditTest(const std::string &maxFile, const std::string &scratchDir, bool verbose);
