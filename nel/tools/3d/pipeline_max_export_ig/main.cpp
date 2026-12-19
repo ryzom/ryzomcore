@@ -392,9 +392,9 @@ struct SMeshData
 
 // Parametric primitive mesh: the generator the shape and the collision exports share (PRIMMESH, pinned to the program's
 // meshes: vertex order, face order, windings, multi-segment grids, negative sizes, the cylinder's ring arithmetic, the
-// hemisphere), its vertices and triangles only
+// hemisphere), its vertices and triangles only; the settings of the primitive the generator leaves out are said
 static bool buildParametricMesh(const NLMISC::CClassId &cid, const std::map<sint32, SPBlockParam> &params, std::vector<NLMISC::CVector> &verts,
-    std::vector<SMeshTri> &tris)
+    std::vector<SMeshTri> &tris, const std::string &nodeName)
 {
 	std::map<sint32, OLDPBLOCK::SParam> primParams;
 	for (std::map<sint32, SPBlockParam>::const_iterator it = params.begin(); it != params.end(); ++it)
@@ -410,6 +410,11 @@ static bool buildParametricMesh(const NLMISC::CClassId &cid, const std::map<sint
 	std::vector<PRIMMESH::SPrimTri> primTris;
 	if (!PRIMMESH::buildParametricMesh(cid, primParams, verts, primTris))
 		return false;
+	const std::string notBuilt = PRIMMESH::settingsNotBuilt(cid, primParams);
+	if (!notBuilt.empty())
+		fprintf(stderr, "WARNING: mesh '%s': settings of its primitive the export does not build, the mesh is built "
+		                "without them: %s\n",
+		    nodeName.c_str(), notBuilt.c_str());
 	tris.resize(primTris.size());
 	for (size_t i = 0; i < primTris.size(); ++i)
 	{
@@ -479,7 +484,7 @@ static bool extractObjectMesh(CSceneClass *obj, std::vector<NLMISC::CVector> &ve
 			}
 		}
 	}
-	if (buildParametricMesh(cid, params, verts, tris))
+	if (buildParametricMesh(cid, params, verts, tris, nodeName))
 		return true;
 
 	// Scripted plugin objects (nel_flare extends Sphere, nel_ps extends Box, ...) carry their
@@ -2219,7 +2224,7 @@ static int exportMain(int argc, char **argv)
 			else { fprintf(stderr, "unknown primitive kind\n"); return 1; }
 			std::vector<NLMISC::CVector> verts;
 			std::vector<SMeshTri> tris;
-			if (!buildParametricMesh(cid, params, verts, tris)) return 1;
+			if (!buildParametricMesh(cid, params, verts, tris, kind)) return 1;
 			printf("MESH\t%s\tverts\t%u\tfaces\t%u\n", kind.c_str(), (uint)verts.size(), (uint)tris.size());
 			for (uint i = 0; i < verts.size(); ++i)
 				printf("  V\t%u\t%.9g\t%.9g\t%.9g\n", i + 1, verts[i].x, verts[i].y, verts[i].z);

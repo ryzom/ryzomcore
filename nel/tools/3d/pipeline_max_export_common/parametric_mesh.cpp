@@ -656,6 +656,21 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 	return false;
 }
 
+std::string settingsNotBuilt(const NLMISC::CClassId &cid, const std::map<sint32, OLDPBLOCK::SParam> &params)
+{
+	std::string out;
+	if (cid == CLASSID_CYLINDER)
+	{
+		const sint32 capSegments = OLDPBLOCK::paramInt(params, 3);
+		if (capSegments > 1)
+			out += NLMISC::toString("cap segments %d (its caps are built of one ring)", capSegments);
+		if (OLDPBLOCK::paramInt(params, 6) != 0)
+			out += NLMISC::toString("%sslice from %g to %g as stored (its whole circle is built)", out.empty() ? "" : ", ",
+			    OLDPBLOCK::paramFloat(params, 7), OLDPBLOCK::paramFloat(params, 8));
+	}
+	return out;
+}
+
 } /* namespace PRIMMESH */
 
 /* end of file */

@@ -36,6 +36,7 @@
 #include <nel/misc/path.h>
 #include <nel/misc/ucstring.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -51,7 +52,9 @@
 #include "../3d/pipeline_max_export_common/spline_shape.h"
 #include "../3d/pipeline_max_export_common/spline_mesh.h"
 #include "../3d/pipeline_max_export_common/parametric_mesh.h"
+#include "../3d/pipeline_max_export_shape/mesh_eval.h"
 #include "../3d/pipeline_max/builtin/geom_object.h"
+#include "../3d/pipeline_max/builtin/param_block.h"
 #include "../3d/pipeline_max/builtin/storage/geom_buffers.h"
 
 using namespace PIPELINE::MAX;
@@ -811,3 +814,64 @@ TEST(CUTMaxCollisionMesh, TheFacesOfABoxHideTheDiagonalsOfItsSides)
 	}
 }
 #endif
+
+// The cap segments and the slice of a cylinder are not built, and the evaluation of a node says so: the cylinder
+// cluster_module_commerce of the brick landscape/ligo/jungle/max/zonematerial-foret-18_village_a.max (one cap segment, no
+// slice, as every cylinder of the graphics folder), given three cap segments and a slice in memory, evaluates to the mesh
+// it has without them, with a warning that names both and the warning class of the primitive
+TEST(CUTMaxCollisionMesh, TheCapSegmentsAndTheSliceOfACylinderAreSaid)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(graphicsFolder() + "landscape/ligo/jungle/max/zonematerial-foret-18_village_a.max", lm));
+	INode *cylinderNode = nullptr;
+	CParamBlock *block = nullptr;
+	CSceneClassContainer *ssc = lm.Scene->container();
+	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end() && !cylinderNode; ++it)
+	{
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
+		if (!node || ucstring(node->userName()).toUtf8() != "cluster_module_commerce")
+			continue;
+		CSceneClass *obj = dynamic_cast<CSceneClass *>(node->getReference(1));
+		while (CDerivedObject *derived = dynamic_cast<CDerivedObject *>(obj))
+			obj = derived->baseObject();
+		CReferenceMaker *maker = dynamic_cast<CReferenceMaker *>(obj);
+		if (!maker || obj->classDesc()->classId() != PRIMMESH::CLASSID_CYLINDER)
+			continue;
+		for (uint r = 0; r < maker->nbReferences() && !block; ++r)
+			block = dynamic_cast<CParamBlock *>(maker->getReference(r));
+		if (block)
+			cylinderNode = node;
+	}
+	ASSERT_TRUE(cylinderNode) << "the brick has no cylinder cluster_module_commerce";
+	MESHEVAL::SEvalMesh before;
+	std::vector<std::string> warningsBefore;
+	testing::internal::CaptureStderr();
+	const bool evaluatedBefore = MESHEVAL::evalNodeMesh(*cylinderNode, before, &warningsBefore);
+	const std::string outputBefore = testing::internal::GetCapturedStderr();
+	ASSERT_TRUE(evaluatedBefore) << outputBefore;
+	EXPECT_EQ(std::string::npos, outputBefore.find("does not build")) << outputBefore;
+
+	ASSERT_TRUE(block->setInt(3, 3));
+	ASSERT_TRUE(block->setInt(6, 1));
+	MESHEVAL::SEvalMesh after;
+	std::vector<std::string> warnings;
+	testing::internal::CaptureStderr();
+	const bool evaluated = MESHEVAL::evalNodeMesh(*cylinderNode, after, &warnings);
+	const std::string output = testing::internal::GetCapturedStderr();
+	PMAXLOAD::freeLoadedMax(lm);
+	ASSERT_TRUE(evaluated) << output;
+	EXPECT_NE(std::string::npos, output.find("settings of its primitive the export does not build")) << output;
+	EXPECT_NE(std::string::npos, output.find("cap segments 3")) << output;
+	EXPECT_NE(std::string::npos, output.find("slice from")) << output;
+	EXPECT_NE(warnings.end(), std::find(warnings.begin(), warnings.end(), "primitive:" + PRIMMESH::CLASSID_CYLINDER.toString()));
+	ASSERT_EQ(before.Verts.size(), after.Verts.size());
+	ASSERT_EQ(before.Faces.size(), after.Faces.size());
+	for (size_t v = 0; v < before.Verts.size(); ++v)
+	{
+		EXPECT_EQ(before.Verts[v].x, after.Verts[v].x) << "vertex " << v;
+		EXPECT_EQ(before.Verts[v].y, after.Verts[v].y) << "vertex " << v;
+		EXPECT_EQ(before.Verts[v].z, after.Verts[v].z) << "vertex " << v;
+	}
+}

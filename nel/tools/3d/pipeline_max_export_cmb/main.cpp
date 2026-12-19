@@ -519,6 +519,11 @@ bool extractObjectMesh(INode &node, CSceneClass *rawObj, std::vector<NLMISC::CVe
 			err = "parametric primitive build failed";
 			return false;
 		}
+		const std::string notBuilt = PRIMMESH::settingsNotBuilt(baseCid, params);
+		if (!notBuilt.empty())
+			fprintf(stderr, "WARNING: collision node '%s': settings of its primitive the export does not build, the mesh is built "
+			                "without them: %s\n",
+			    ucstring(node.userName()).toUtf8().c_str(), notBuilt.c_str());
 		verts.swap(pverts);
 		faces.resize(ptris.size());
 		for (size_t i = 0; i < ptris.size(); ++i)

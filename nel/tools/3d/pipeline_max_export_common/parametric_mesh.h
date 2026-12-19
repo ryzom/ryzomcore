@@ -39,6 +39,7 @@
 #include <nel/misc/vector.h>
 
 #include <map>
+#include <string>
 #include <vector>
 
 #include "old_param_block.h"
@@ -111,6 +112,11 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
                          std::vector<SPrimTri> &tris,
                          std::vector<NLMISC::CVector> *uvVerts = nullptr,
                          std::vector<uint32> *uvFaces = nullptr);
+
+/// The settings of a primitive that buildParametricMesh leaves out, for a warning to name them, empty when there are
+/// none: a cylinder's cap segments other than one (parameter 3), whose caps are built of one ring, and its slice
+/// (parameter 6, from and to 7 and 8), whose whole circle is built. No file of the graphics folder has either.
+std::string settingsNotBuilt(const NLMISC::CClassId &cid, const std::map<sint32, OLDPBLOCK::SParam> &params);
 
 } /* namespace PRIMMESH */
 

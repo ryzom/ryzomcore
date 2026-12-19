@@ -2659,7 +2659,8 @@ static void applyFFDBinding(CSceneClass *mod, INode &node, SEvalMesh &mesh, cons
 // Plane "generate mapping coords" UVs (Cylinder/Sphere seam handling still open — §10z-cinq
 // follow-up); when UVs aren't produced, buildMeshInterface's empty-channel path supplies
 // (0,0,0), correct for untextured/collision prims.
-static bool extractParametricPrimitive(CSceneClass *base, SEvalMesh &out, const std::string &name)
+static bool extractParametricPrimitive(CSceneClass *base, SEvalMesh &out, const std::string &name,
+    std::vector<std::string> *warnings)
 {
 	// Locate the primitive's ref-0 old-style ParamBlock (superclass 0x8).
 	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(base);
@@ -2739,6 +2740,14 @@ static bool extractParametricPrimitive(CSceneClass *base, SEvalMesh &out, const 
 	std::vector<uint32> puvFaces;
 	if (!PRIMMESH::buildParametricMesh(base->classDesc()->classId(), params, pverts, ptris, &puvs, &puvFaces))
 		return false;
+	const std::string notBuilt = PRIMMESH::settingsNotBuilt(base->classDesc()->classId(), params);
+	if (!notBuilt.empty())
+	{
+		fprintf(stderr, "WARNING: mesh '%s': settings of its primitive the export does not build, the mesh is built without "
+		                "them: %s\n",
+		    name.c_str(), notBuilt.c_str());
+		if (warnings) warnings->push_back("primitive:" + base->classDesc()->classId().toString());
+	}
 
 	out.Verts.resize(pverts.size());
 	if (!pverts.empty()) memcpy(&out.Verts[0], &pverts[0], pverts.size() * 12);
@@ -3145,7 +3154,7 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 	else if (cid == PRIMMESH::CLASSID_BOX || cid == PRIMMESH::CLASSID_CYLINDER
 	         || cid == PRIMMESH::CLASSID_SPHERE || cid == PRIMMESH::CLASSID_PLANE)
 	{
-		if (!extractParametricPrimitive(base, out, name))
+		if (!extractParametricPrimitive(base, out, name, warnings))
 			return false;
 	}
 	else
