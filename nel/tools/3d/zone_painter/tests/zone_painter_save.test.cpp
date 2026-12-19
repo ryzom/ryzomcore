@@ -53,6 +53,7 @@
 
 #include "../../pipeline_max/max_document.h"
 #include "../../pipeline_max/summary_thumbnail.h"
+#include "../../pipeline_max/tool_save_compare.h"
 #include "../../pipeline_max/tool_stamp.h"
 #include "../../pipeline_max/scene.h"
 #include "../../pipeline_max/builtin/node_impl.h"
@@ -151,28 +152,6 @@ std::vector<uint8> bytesOf(const std::string &path)
 	std::string err;
 	PIPELINE::MAX::readFileBytes(path, b, err);
 	return b;
-}
-
-bool sameStreams(const TStreams &a, const TStreams &b, std::string &why)
-{
-	if (a.size() != b.size())
-	{
-		why = NLMISC::toString("%u streams instead of %u", (uint)b.size(), (uint)a.size());
-		return false;
-	}
-	for (size_t i = 0; i < a.size(); ++i)
-	{
-		const std::vector<uint8> *found = nullptr;
-		for (size_t k = 0; k < b.size() && !found; ++k)
-			if (b[k].first == a[i].first)
-				found = &b[k].second;
-		if (!found || *found != a[i].second)
-		{
-			why = "stream '" + a[i].first + "' differs";
-			return false;
-		}
-	}
-	return true;
 }
 
 uint differingBytes(const std::vector<uint8> &a, const std::vector<uint8> &b)
@@ -510,21 +489,16 @@ TEST(ZonePainterSave, NullEditOverTheLigoFilesIsIdentical)
 						why = "not writable: " + why;
 					}
 				}
-				// The streams of the input as a tool's save writes them: with the saver records a tool writes
-				TStreams in, got;
+				// The input as a tool's save writes it: with the saver records a tool writes
+				PIPELINE::MAX::TOOLSAVE::SFileStreams in, expected, got;
 				std::string err;
-				PIPELINE::MAX::SToolStampReport stamp;
-				if (ok && (!CMaxDocument::readFileStreams(file, in, err) || !CMaxDocument::readFileStreams(out, got, err)))
+				if (ok && (!PIPELINE::MAX::TOOLSAVE::readFile(file, in, err) || !PIPELINE::MAX::TOOLSAVE::readFile(out, got, err)
+				        || !PIPELINE::MAX::TOOLSAVE::asAToolSavesIt(in, expected, err)))
 				{
 					why = err;
 					ok = false;
 				}
-				if (ok && !PIPELINE::MAX::stampToolSave(in, stamp, err))
-				{
-					why = "the saver records a tool writes are not written into it: " + err;
-					ok = false;
-				}
-				if (ok && !sameStreams(in, got, why))
+				if (ok && !PIPELINE::MAX::TOOLSAVE::compare(expected, got, true, PIPELINE::MAX::TOOLSAVE::AgainstToolSave, why))
 					ok = false;
 				if (ok && !libraryNullSave(file, ref, err))
 				{

@@ -65,7 +65,9 @@
 #include "../pipeline_max/builtin/std_uv_gen.h"
 #include "../pipeline_max/builtin/control_on_off.h"
 #include "../pipeline_max/builtin/nel_mtl.h"
-#include "tool_save_compare.h"
+#include "../pipeline_max/tool_save_compare.h"
+
+namespace TOOLSAVE = PIPELINE::MAX::TOOLSAVE;
 
 #ifdef NL_OS_WINDOWS
 #include <process.h>

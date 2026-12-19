@@ -31,48 +31,74 @@
 
 #include <nel/misc/common.h>
 
-#include "../pipeline_max/storage_ole.h"
-#include "../pipeline_max/tool_stamp.h"
+#include "storage_ole.h"
+#include "tool_stamp.h"
 
+namespace PIPELINE {
+namespace MAX {
 namespace TOOLSAVE {
 
 const char *const AgainstToolSave = "the input with the tool's saver records";
 
 SFileStreams::SFileStreams()
     : HaveClassId(false)
+    , HasTimes(false)
 {
 	memset(ClassId, 0, sizeof(ClassId));
 }
 
-bool readFile(const std::string &path, SFileStreams &out, std::string &err)
+namespace {
+
+bool readEntries(CStorageOleIn &in, const std::string &what, SFileStreams &out, std::string &err)
 {
-	PIPELINE::MAX::CStorageOleIn in;
-	if (!in.open(path))
-	{
-		err = "'" + path + "' is not a compound file";
-		return false;
-	}
-	out = SFileStreams();
 	const std::vector<std::string> &names = in.streamNames();
 	for (size_t i = 0; i < names.size(); ++i)
 	{
 		out.Streams.push_back(std::make_pair(names[i], std::vector<uint8>()));
 		if (!in.readStream(names[i], out.Streams.back().second))
 		{
-			err = "'" + path + "': the stream " + streamLabel(names[i]) + " does not read";
+			err = what + ": the stream " + streamLabel(names[i]) + " does not read";
 			return false;
 		}
 	}
 	out.Other = in.otherEntries();
 	out.HaveClassId = in.getClassId(out.ClassId);
+	out.HasTimes = in.hasEntryTimes();
 	return true;
+}
+
+} /* anonymous namespace */
+
+bool readFile(const std::string &path, SFileStreams &out, std::string &err)
+{
+	CStorageOleIn in;
+	if (!in.open(path))
+	{
+		err = "'" + path + "' is not a compound file";
+		return false;
+	}
+	out = SFileStreams();
+	out.Path = path;
+	return readEntries(in, "'" + path + "'", out, err);
+}
+
+bool readImage(const std::vector<uint8> &image, SFileStreams &out, std::string &err)
+{
+	CStorageOleIn in;
+	if (!in.openMemory(image))
+	{
+		err = "the image is not a compound file";
+		return false;
+	}
+	out = SFileStreams();
+	return readEntries(in, "the image", out, err);
 }
 
 const std::vector<uint8> *findStream(const SFileStreams &file, const std::string &name)
 {
 	for (size_t i = 0; i < file.Streams.size(); ++i)
 		if (file.Streams[i].first == name) return &file.Streams[i].second;
-	return nullptr;
+	return NULL;
 }
 
 std::string streamLabel(const std::string &name)
@@ -83,9 +109,10 @@ std::string streamLabel(const std::string &name)
 bool asAToolSavesIt(const SFileStreams &read, SFileStreams &out, std::string &err)
 {
 	out = read;
-	PIPELINE::MAX::SToolStampReport report;
+	out.HasTimes = false;
+	SToolStampReport report;
 	std::string why;
-	if (!PIPELINE::MAX::stampToolSave(out.Streams, report, why))
+	if (!stampToolSave(out.Streams, report, why))
 	{
 		out = read;
 		err = "the saver records a tool writes cannot be written into the input: " + why;
@@ -94,9 +121,10 @@ bool asAToolSavesIt(const SFileStreams &read, SFileStreams &out, std::string &er
 	return true;
 }
 
-bool compare(const SFileStreams &expected, const SFileStreams &written, bool sceneToo, const std::string &against, std::string &err)
+void differences(const SFileStreams &expected, const SFileStreams &written, bool sceneToo, const std::string &against,
+    std::vector<std::string> &diffs)
 {
-	std::vector<std::string> diffs;
+	diffs.clear();
 	for (size_t i = 0; i < expected.Streams.size(); ++i)
 	{
 		const std::string &name = expected.Streams[i].first;
@@ -127,6 +155,15 @@ bool compare(const SFileStreams &expected, const SFileStreams &written, bool sce
 		    (uint32)expected.Other.size()));
 	if (written.HaveClassId != expected.HaveClassId || (expected.HaveClassId && memcmp(written.ClassId, expected.ClassId, 16) != 0))
 		diffs.push_back("the class id of the file differs from that of " + against);
+	if (written.HasTimes)
+		diffs.push_back((written.Path.empty() ? std::string("the directory of the file") : "the directory of '" + written.Path + "'")
+		    + " holds times, which a tool's save does not write");
+}
+
+bool compare(const SFileStreams &expected, const SFileStreams &written, bool sceneToo, const std::string &against, std::string &err)
+{
+	std::vector<std::string> diffs;
+	differences(expected, written, sceneToo, against, diffs);
 	if (diffs.empty()) return true;
 	err.clear();
 	for (size_t i = 0; i < diffs.size(); ++i)
@@ -135,5 +172,7 @@ bool compare(const SFileStreams &expected, const SFileStreams &written, bool sce
 }
 
 } /* namespace TOOLSAVE */
+} /* namespace MAX */
+} /* namespace PIPELINE */
 
 /* end of file */

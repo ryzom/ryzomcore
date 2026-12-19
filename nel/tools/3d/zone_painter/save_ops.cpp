@@ -82,6 +82,7 @@
 
 #include "../pipeline_max/storage_ole.h"
 #include "max_thumbnail.h"
+#include "../pipeline_max/tool_save_compare.h"
 #include "../pipeline_max/summary_thumbnail.h"
 
 #include <algorithm>
@@ -161,11 +162,6 @@ using namespace MAXMATH;
 
 namespace {
 
-std::string streamLabel(const std::string &name)
-{
-	return !name.empty() && name[0] == '\05' ? name.substr(1) : name;
-}
-
 /** The loaded file that holds a scene (an editable file's, or the first-opened file's), NULL for
  *  a scene of a context file. */
 const PMAXLOAD::SLoadedMax *loadedOfScene(const PIPELINE::MAX::CScene *scene)
@@ -198,38 +194,17 @@ void addSummaryOverride(PIPELINE::MAX::CMaxDocument::SSaveOptions &opt, const st
 		opt.ReplaceStreams.push_back(PIPELINE::MAX::CMaxDocument::TStream(ZPTHUMB::kSummaryInformationStream, *si));
 }
 
-/** The root streams of a compound file image, in directory order, its class id, and whether its directory holds times (a tool's
- * save writes none); false when it is no compound file. */
-bool imageStreams(const std::vector<uint8> &image, std::vector<PIPELINE::MAX::CMaxDocument::TStream> &streams, uint8 classId[16], bool &haveClassId,
-    bool &hasTimes)
-{
-	PIPELINE::MAX::CStorageOleIn in;
-	if (!in.openMemory(image))
-		return false;
-	streams.clear();
-	const std::vector<std::string> &names = in.streamNames();
-	for (size_t i = 0; i < names.size(); ++i)
-	{
-		streams.push_back(PIPELINE::MAX::CMaxDocument::TStream(names[i], std::vector<uint8>()));
-		if (!in.readStream(names[i], streams.back().second))
-			return false;
-	}
-	haveClassId = in.getClassId(classId);
-	hasTimes = in.hasEntryTimes();
-	return true;
-}
-
 } // namespace
 
 /**
  * --null-edit: the opened file, written back untouched, saved to output (never the file itself).
  * A null edit writes the input as a tool's save writes it: every stream as loaded, but for the
  * saver records a tool writes (PIPELINE::MAX::stampToolSave, a step of every save of the
- * document). With verifyIdentical the output is compared with exactly that: the loaded input with
- * the same step applied in memory, every stream byte for byte, in its order, and the class id, and
- * the directory of the output holds no times, as a tool's save writes it. A stream that differs is
- * named. With verifyOnly nothing is saved: the file at output, written earlier, is the one
- * compared.
+ * document). With verifyIdentical the output is compared with exactly that, as every save of a
+ * tool is compared with its input (PIPELINE::MAX::TOOLSAVE): the loaded input with the same step
+ * applied in memory, every stream byte for byte, in its order, the other entries and the class id,
+ * and the directory of the output holds no times. Each difference is a line, a stream that differs
+ * named. With verifyOnly nothing is saved: the file at output, written earlier, is the one compared.
  */
 int saveNullEdit(const PMAXLOAD::SLoadedMax &lm, const std::string &output, bool verifyIdentical, bool verifyOnly)
 {
@@ -253,78 +228,33 @@ int saveNullEdit(const PMAXLOAD::SLoadedMax &lm, const std::string &output, bool
 		return 0;
 	}
 	// What the output must hold: the input as loaded, with the saver records a tool writes
-	std::vector<PIPELINE::MAX::CMaxDocument::TStream> in, out;
-	uint8 inId[16], outId[16];
-	bool inHasId = false, outHasId = false, inHasTimes = false, outHasTimes = false;
-	std::vector<uint8> written;
-	if (!imageStreams(doc->fileBytes(), in, inId, inHasId, inHasTimes))
+	PIPELINE::MAX::TOOLSAVE::SFileStreams read, expected, written;
+	if (!PIPELINE::MAX::TOOLSAVE::readImage(doc->fileBytes(), read, err))
 	{
-		fprintf(stderr, "ERROR: null-edit: the input as loaded is not a compound file\n");
+		fprintf(stderr, "ERROR: null-edit: the input as loaded: %s\n", err.c_str());
 		return 1;
 	}
-	if (!PIPELINE::MAX::readFileBytes(output, written, err) || !imageStreams(written, out, outId, outHasId, outHasTimes))
+	if (!PIPELINE::MAX::TOOLSAVE::readFile(output, written, err))
 	{
-		fprintf(stderr, "ERROR: null-edit: '%s' does not read back as a compound file%s%s\n", output.c_str(), err.empty() ? "" : ": ", err.c_str());
+		fprintf(stderr, "ERROR: null-edit: %s\n", err.c_str());
 		return 1;
 	}
-	PIPELINE::MAX::SToolStampReport stamp;
-	if (!PIPELINE::MAX::stampToolSave(in, stamp, err))
+	if (!PIPELINE::MAX::TOOLSAVE::asAToolSavesIt(read, expected, err))
 	{
-		fprintf(stderr, "ERROR: null-edit: the saver records a tool writes cannot be written into the input: %s\n", err.c_str());
+		fprintf(stderr, "ERROR: null-edit: %s\n", err.c_str());
 		return 1;
 	}
-	uint diffs = 0;
-	for (size_t i = 0; i < in.size(); ++i)
-	{
-		const std::vector<uint8> *got = nullptr;
-		for (size_t k = 0; k < out.size() && !got; ++k)
-			if (out[k].first == in[i].first)
-				got = &out[k].second;
-		if (!got)
-		{
-			fprintf(stderr, "ERROR: stream %s is not written\n", streamLabel(in[i].first).c_str());
-			++diffs;
-		}
-		else if (*got != in[i].second)
-		{
-			fprintf(stderr, "ERROR: stream %s differs from the input with the tool's saver records (%u -> %u bytes)\n", streamLabel(in[i].first).c_str(),
-			    (uint)in[i].second.size(), (uint)got->size());
-			++diffs;
-		}
-	}
-	if (out.size() != in.size())
-	{
-		fprintf(stderr, "ERROR: %u streams written for %u read\n", (uint)out.size(), (uint)in.size());
-		++diffs;
-	}
-	else
-	{
-		for (size_t i = 0; i < in.size(); ++i)
-		{
-			if (out[i].first != in[i].first)
-			{
-				fprintf(stderr, "ERROR: the streams are written in another order (stream %u is %s, read %s)\n", (uint)i, streamLabel(out[i].first).c_str(),
-				    streamLabel(in[i].first).c_str());
-				++diffs;
-				break;
-			}
-		}
-	}
-	if (inHasId != outHasId || (inHasId && memcmp(inId, outId, 16) != 0))
-	{
-		fprintf(stderr, "ERROR: the class id of the file differs from the input's\n");
-		++diffs;
-	}
-	if (outHasTimes)
-	{
-		fprintf(stderr, "ERROR: the directory of '%s' holds times, which a tool's save does not write\n", output.c_str());
-		++diffs;
-	}
+	std::vector<std::string> differences;
+	PIPELINE::MAX::TOOLSAVE::differences(expected, written, true, PIPELINE::MAX::TOOLSAVE::AgainstToolSave, differences);
+	for (size_t i = 0; i < differences.size(); ++i)
+		fprintf(stderr, "ERROR: %s\n", differences[i].c_str());
+	const uint diffs = (uint)differences.size();
 	if (diffs)
 		printf("FAIL null-edit: not identical to the input with the tool's saver records (%u difference%s) -> %s\n", diffs, diffs == 1 ? "" : "s",
 		    output.c_str());
 	else
-		printf("OK null-edit: identical to the input with the tool's saver records (%u streams, byte for byte) -> %s\n", (uint)in.size(), output.c_str());
+		printf("OK null-edit: identical to the input with the tool's saver records (%u streams, byte for byte) -> %s\n", (uint)expected.Streams.size(),
+		    output.c_str());
 	return diffs ? 1 : 0;
 }
 

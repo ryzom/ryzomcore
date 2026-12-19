@@ -49,7 +49,13 @@
 #include "doc/sidecar.h"
 #include "../../../pipeline_max/max_document.h"
 #include "../../../pipeline_max/storage_ole.h"
-#include "../../../pipeline_max/tool_stamp.h"
+#include "../../../pipeline_max/storage_object.h"
+#include "../../../pipeline_max/storage_stream.h"
+#include "../../../pipeline_max/scene.h"
+#include "../../../pipeline_max/scene_class.h"
+#include "../../../pipeline_max/tool_save_compare.h"
+#include "../../../pipeline_max/builtin/reference_maker.h"
+#include "../../../pipeline_max/builtin/param_block_2.h"
 
 namespace MTLEDTEST {
 
@@ -200,59 +206,118 @@ int runProgram(const QString &program, const QStringList &arguments, QString *ou
 	return process.exitCode();
 }
 
+bool savedByATool(const std::string &saved, const std::vector<uint8> &original, std::string *why)
+{
+	namespace TOOLSAVE = PIPELINE::MAX::TOOLSAVE;
+	std::string reason;
+	TOOLSAVE::SFileStreams read, expected, written;
+	if (TOOLSAVE::readImage(original, read, reason) && TOOLSAVE::asAToolSavesIt(read, expected, reason) && TOOLSAVE::readFile(saved, written, reason))
+		TOOLSAVE::compare(expected, written, true, TOOLSAVE::AgainstToolSave, reason);
+	if (why) *why = reason;
+	return reason.empty();
+}
+
+bool sameTree(const PIPELINE::MAX::CStorageContainer &a, const PIPELINE::MAX::CStorageContainer &b)
+{
+	using namespace PIPELINE::MAX;
+	if (a.chunks().size() != b.chunks().size()) return false;
+	CStorageContainer::TStorageObjectConstIt ia = a.chunks().begin(), ib = b.chunks().begin();
+	for (; ia != a.chunks().end(); ++ia, ++ib)
+	{
+		if (ia->first != ib->first) return false;
+		const CStorageContainer *ca = dynamic_cast<const CStorageContainer *>(ia->second);
+		const CStorageContainer *cb = dynamic_cast<const CStorageContainer *>(ib->second);
+		const CStorageRaw *ra = dynamic_cast<const CStorageRaw *>(ia->second);
+		const CStorageRaw *rb = dynamic_cast<const CStorageRaw *>(ib->second);
+		if (ca && cb)
+		{
+			if (!sameTree(*ca, *cb)) return false;
+		}
+		else if (ra && rb)
+		{
+			if (ra->Value != rb->Value) return false;
+		}
+		else
+			return false;
+	}
+	return true;
+}
+
 namespace {
 
-typedef std::vector<std::pair<std::string, std::vector<uint8>>> TStreamList;
-
-bool streamsOf(const std::vector<uint8> &image, TStreamList &streams, uint8 classId[16], bool &haveClassId, bool &hasTimes)
+/// The objects of a Scene stream: the container of the first chunk, parsed into tree; NULL when it has none
+const PIPELINE::MAX::CStorageContainer *sceneObjects(const std::vector<uint8> &scene, PIPELINE::MAX::CStorageContainer &tree)
 {
-	PIPELINE::MAX::CStorageOleIn in;
-	if (!in.openMemory(image)) return false;
-	streams.clear();
-	for (const std::string &name : in.streamNames())
-	{
-		streams.push_back(std::make_pair(name, std::vector<uint8>()));
-		if (!in.readStream(name, streams.back().second)) return false;
-	}
-	haveClassId = in.getClassId(classId);
-	hasTimes = in.hasEntryTimes();
-	return true;
+	using namespace PIPELINE::MAX;
+	CStorageStream s(scene);
+	tree.serial(s);
+	return tree.chunks().empty() ? nullptr : dynamic_cast<const CStorageContainer *>(tree.chunks().begin()->second);
 }
 
 } // anonymous namespace
 
-bool savedByATool(const std::string &saved, const std::vector<uint8> &original, std::string *why)
+bool changedObjects(const std::string &before, const std::string &after, std::set<uint32> &changed, std::string &why)
 {
-	std::string reason;
-	std::vector<uint8> image;
-	TStreamList was, now;
-	uint8 idWas[16], idNow[16];
-	bool haveWas = false, haveNow = false, timesWas = false, timesNow = false;
-	PIPELINE::MAX::SToolStampReport report;
-	if (!PIPELINE::MAX::readFileBytes(saved, image, reason)) {}
-	else if (!streamsOf(original, was, idWas, haveWas, timesWas))
-		reason = "the original is not a compound file";
-	else if (!streamsOf(image, now, idNow, haveNow, timesNow))
-		reason = "the saved file is not a compound file";
-	else if (!PIPELINE::MAX::stampToolSave(was, report, reason)) {}
-	else if (timesNow)
-		reason = "the saved file's directory holds times";
-	else if (haveWas != haveNow || (haveWas && memcmp(idWas, idNow, 16) != 0))
-		reason = "the class id differs";
-	else if (was.size() != now.size())
-		reason = "the number of streams differs";
-	else
+	using namespace PIPELINE::MAX;
+	TOOLSAVE::SFileStreams read, expected, written;
+	// (the tool written as the last saver: what a tool's save writes of the file before)
+	if (!TOOLSAVE::readFile(before, read, why) || !TOOLSAVE::asAToolSavesIt(read, expected, why) || !TOOLSAVE::readFile(after, written, why)
+	    || !TOOLSAVE::compare(expected, written, false, TOOLSAVE::AgainstToolSave, why))
+		return false;
+	const std::vector<uint8> *sa = TOOLSAVE::findStream(expected, "Scene"), *sb = TOOLSAVE::findStream(written, "Scene");
+	if (!sa || !sb)
 	{
-		for (size_t i = 0; i < was.size() && reason.empty(); ++i)
-		{
-			if (was[i].first != now[i].first)
-				reason = "the order of the streams differs";
-			else if (was[i].second != now[i].second)
-				reason = "the stream " + (was[i].first[0] == '\05' ? was[i].first.substr(1) : was[i].first) + " differs";
-		}
+		why = "a file has no Scene stream";
+		return false;
 	}
-	if (why) *why = reason;
-	return reason.empty();
+	CStorageContainer ta, tb;
+	const CStorageContainer *oa = sceneObjects(*sa, ta), *ob = sceneObjects(*sb, tb);
+	if (!oa || !ob || oa->chunks().size() != ob->chunks().size())
+	{
+		why = "the Scene object count differs";
+		return false;
+	}
+	CStorageContainer::TStorageObjectConstIt ia = oa->chunks().begin(), ib = ob->chunks().begin();
+	for (uint32 i = 0; ia != oa->chunks().end(); ++ia, ++ib, ++i)
+	{
+		const CStorageContainer *ca = dynamic_cast<const CStorageContainer *>(ia->second);
+		const CStorageContainer *cb = dynamic_cast<const CStorageContainer *>(ib->second);
+		const CStorageRaw *ra = dynamic_cast<const CStorageRaw *>(ia->second);
+		const CStorageRaw *rb = dynamic_cast<const CStorageRaw *>(ib->second);
+		const bool same = ia->first == ib->first && ((ca && cb && sameTree(*ca, *cb)) || (ra && rb && ra->Value == rb->Value));
+		if (!same) changed.insert(i);
+	}
+	return true;
+}
+
+void reachable(const std::string &file, const std::set<uint32> &from, std::set<uint32> &out)
+{
+	using namespace PIPELINE::MAX;
+	using namespace PIPELINE::MAX::BUILTIN;
+	CMaxDocument d;
+	std::string err;
+	if (!d.load(file, err, false)) return;
+	CSceneClassContainer *c = d.scene()->container();
+	std::map<const CSceneClass *, uint32> indexOf;
+	for (uint32 i = 0; i < c->storageObjectCount(); ++i)
+		indexOf[c->getByStorageIndex(i)] = i;
+	std::vector<uint32> todo(from.begin(), from.end());
+	while (!todo.empty())
+	{
+		const uint32 i = todo.back();
+		todo.pop_back();
+		if (out.count(i) || i >= c->storageObjectCount()) continue;
+		out.insert(i);
+		CSceneClass *sc = c->getByStorageIndex(i);
+		if (CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(sc))
+			for (uint r = 0; r < rm->nbReferences(); ++r)
+				if (CSceneClass *t = dynamic_cast<CSceneClass *>(rm->getReference(r))) todo.push_back(indexOf[t]);
+		if (CParamBlock2 *pb2 = dynamic_cast<CParamBlock2 *>(sc))
+			for (size_t k = 0; k < pb2->params().size(); ++k)
+				if (pb2->params()[k].IsTab && CParamBlock2::SParam::typeIsRefKind(pb2->params()[k].baseType()))
+					for (size_t e = 0; e < pb2->params()[k].TabI.size(); ++e)
+						if (pb2->params()[k].TabI[e] >= 0) todo.push_back((uint32)pb2->params()[k].TabI[e]);
+	}
 }
 
 } // namespace MTLEDTEST

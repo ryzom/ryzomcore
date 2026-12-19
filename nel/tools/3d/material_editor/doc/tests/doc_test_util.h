@@ -34,6 +34,7 @@
 #include <QStringList>
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -46,6 +47,12 @@ namespace NL3D {
 class CMaterial;
 class IShape;
 class ITexture;
+}
+
+namespace PIPELINE {
+namespace MAX {
+class CStorageContainer;
+}
 }
 
 namespace MTLEDTEST {
@@ -97,9 +104,21 @@ bool processEventsUntil(bool (*condition)(void *), void *data, int msecs);
 int runProgram(const QString &program, const QStringList &arguments, QString *output = nullptr, int msecs = 300000);
 
 /// Whether the file at saved holds what a tool's save writes of the file original (its bytes): its streams in their
-/// order and class id, with the tool written as the last saver (PIPELINE::MAX::stampToolSave), and no times in the
-/// directory. why says what differs.
+/// order, its other entries and class id, with the tool written as the last saver (PIPELINE::MAX::stampToolSave), and
+/// no times in the directory (PIPELINE::MAX::TOOLSAVE). why says what differs.
 bool savedByATool(const std::string &saved, const std::vector<uint8> &original, std::string *why = nullptr);
+
+/// Two chunk trees with the same ids and bytes
+bool sameTree(const PIPELINE::MAX::CStorageContainer &a, const PIPELINE::MAX::CStorageContainer &b);
+
+/// The storage indices of the Scene objects that differ between the file before and the file after a save, false when
+/// the files cannot be compared so: the file after is not what a tool's save writes of the file before but for its Scene
+/// (PIPELINE::MAX::TOOLSAVE: a stream other than the Scene that differs, the other entries, the class id, the times of
+/// the directory), or the object counts of the two Scenes differ. why says what.
+bool changedObjects(const std::string &before, const std::string &after, std::set<uint32> &changed, std::string &why);
+
+/// Every object of a file reachable from the given ones (storage indices) through references and reference tabs.
+void reachable(const std::string &file, const std::set<uint32> &from, std::set<uint32> &out);
 
 } // namespace MTLEDTEST
 

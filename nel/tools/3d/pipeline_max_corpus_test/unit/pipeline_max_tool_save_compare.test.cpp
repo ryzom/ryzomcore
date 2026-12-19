@@ -1,6 +1,6 @@
 /**
  * \file pipeline_max_tool_save_compare.test.cpp
- * \brief The comparison the material write gate makes of a save with its input (tool_save_compare.h)
+ * \brief The comparison of a tool's save with its input (pipeline_max/tool_save_compare.h)
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  *
@@ -46,7 +46,9 @@
 #include "../../pipeline_max/max_document.h"
 #include "../../pipeline_max/storage_ole.h"
 #include "../../pipeline_max/tool_stamp.h"
-#include "../tool_save_compare.h"
+#include "../../pipeline_max/tool_save_compare.h"
+
+namespace TOOLSAVE = PIPELINE::MAX::TOOLSAVE;
 
 using namespace PIPELINE::MAX;
 using TOOLSAVE::SFileStreams;
@@ -260,4 +262,52 @@ TEST(ToolSaveCompare, AStreamLeftOutOrAddedAnotherOrderAndAnotherClassIdFail)
 		EXPECT_EQ(err, "the class id of the file differs from that of the input with the tool's saver records");
 	}
 	EXPECT_TRUE(TOOLSAVE::compare(scene, scene, true, TOOLSAVE::AgainstToolSave, err)) << err;
+}
+
+// A saved file whose directory holds a time is not what a tool's save writes: the comparison says it, naming the file read,
+// and nothing else; the input of a save may hold times (the modelling program writes them), what a tool writes of it not.
+// An image in memory reads as the file it is the bytes of.
+TEST(ToolSaveCompare, ADirectoryWithATimeIsNotWhatAToolsSaveWrites)
+{
+	const std::string saved = scratch("timed_saved.max"), timed = scratch("timed.max");
+	nullSave(PIPELINE_MAX_TEST_SCENE, saved);
+	TBytes bytes;
+	std::string err;
+	ASSERT_TRUE(readFileBytes(saved, bytes, err)) << err;
+	SFileStreams image;
+	ASSERT_TRUE(TOOLSAVE::readImage(bytes, image, err)) << err;
+	const SFileStreams written = readOrFail(saved);
+	EXPECT_TRUE(image.Streams == written.Streams && image.Other == written.Other && !written.HasTimes);
+	EXPECT_TRUE(image.Path.empty());
+	EXPECT_EQ(written.Path, saved);
+	// the modification time of the root entry, the first of the directory
+	ASSERT_GE(bytes.size(), 512u);
+	uint16 shift;
+	uint32 firstDirectory;
+	memcpy(&shift, &bytes[30], 2);
+	memcpy(&firstDirectory, &bytes[48], 4);
+	const size_t root = ((size_t)firstDirectory + 1) << shift;
+	ASSERT_LT(root + 128, bytes.size());
+	ASSERT_EQ(5, bytes[root + 66]) << "the first entry of the directory is the root";
+	bytes[root + 108] = 1;
+	{
+		NLMISC::COFile f;
+		ASSERT_TRUE(f.open(timed));
+		f.serialBuffer(&bytes[0], (uint)bytes.size());
+	}
+	const SFileStreams withTime = readOrFail(timed);
+	EXPECT_TRUE(withTime.HasTimes);
+	SFileStreams expected;
+	ASSERT_TRUE(TOOLSAVE::asAToolSavesIt(readOrFail(PIPELINE_MAX_TEST_SCENE), expected, err)) << err;
+	EXPECT_TRUE(TOOLSAVE::compare(expected, written, true, TOOLSAVE::AgainstToolSave, err)) << err;
+	EXPECT_FALSE(TOOLSAVE::compare(expected, withTime, true, TOOLSAVE::AgainstToolSave, err));
+	EXPECT_EQ(err, "the directory of '" + timed + "' holds times, which a tool's save does not write");
+	std::vector<std::string> diffs;
+	TOOLSAVE::differences(expected, withTime, true, TOOLSAVE::AgainstToolSave, diffs);
+	EXPECT_EQ(diffs.size(), 1u);
+	// a save of a file whose directory holds times writes none
+	ASSERT_TRUE(TOOLSAVE::asAToolSavesIt(withTime, expected, err)) << err;
+	EXPECT_FALSE(expected.HasTimes);
+	NLMISC::CFile::deleteFile(saved);
+	NLMISC::CFile::deleteFile(timed);
 }
