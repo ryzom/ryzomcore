@@ -1678,16 +1678,16 @@ static int runDiffRig(const char *pathA, const char *pathB, const char *outPath)
 // Loads the .max through this tool's own loader/registry, independent of the caller's state.
 // Returns 1 with animOut filled, 3 when nothing to export, -1 on load/serial failure and when
 // several nodes are named Bip01 (with an error line).
-int pmbExportAnimForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
-                         std::vector<uint8> &animOut,
-                         std::vector<std::string> *bareNodesOut)
+// The animation of a scene as this tool exports it (CNelExport::exportAnim, scene=false): the selection is $Bip01 first
+// (case-insensitive and at any depth, as the export scripts select it), then every node with EXPORT_NODE_ANIMATION ==
+// "1", in scene order; each selected node's tracks are added under its prefix. bareNodesOut, when given, gets the
+// selected nodes exported with an empty prefix: they own the bare "pos"/"rotquat"/"scale" and "<target>MorphFactor"
+// track names (the Ryzom per-node convention), which the glTF sampled-channel tier needs to know. Returns
+// TOOLARGS::ExitOk with the animation built, ExitNothing when no node is selected, ExitError when the scene has
+// several skeleton roots (said, naming maxPath).
+static int buildSceneAnimation(const std::string &maxPath, CSceneClassContainer *ssc, NL3D::CAnimation &animFile,
+    std::vector<std::string> *bareNodesOut)
 {
-	NL3D::registerSerial3d(); // internally guarded
-
-	CSceneClassContainer *ssc = lm.Scene->container();
-
-	// Selection: $Bip01 first (case-insensitive, at any depth), then every EXPORT_NODE_ANIMATION == "1"
-	// node in scene order — identical to main below.
 	std::vector<INode *> selection;
 	std::set<INode *> selected;
 	INode *rootNode = ssc->scene()->rootNode();
@@ -1695,8 +1695,8 @@ int pmbExportAnimForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 	std::string why;
 	if (PMAX_RIG::findSkeletonRoot(ssc, bip01, why) == PMAX_RIG::SkeletonRootSeveral)
 	{
-		fprintf(stderr, "ERROR: the animation is not written: %s\n", why.c_str());
-		return -1;
+		std::cerr << "ERROR: " << maxPath << ": the animation is not written: " << why << "\n";
+		return TOOLARGS::ExitError;
 	}
 	if (bip01 && selected.insert(bip01).second) selection.push_back(bip01);
 	for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
@@ -1707,9 +1707,8 @@ int pmbExportAnimForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 			if (selected.insert(n).second) selection.push_back(n);
 	}
 	if (selection.empty())
-		return 3;
+		return TOOLARGS::ExitNothing;
 
-	NL3D::CAnimation animFile;
 	for (std::vector<INode *>::iterator si = selection.begin(); si != selection.end(); ++si)
 	{
 		INode *node = *si;
@@ -1722,15 +1721,33 @@ int pmbExportAnimForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 				nodeName = ucstring(node->userName()).toUtf8();
 			nodeName += ".";
 		}
+		// root flag: the selected node's parent is the scene root (see addAnimation)
 		bool root = node->parent() == rootNode;
-		// Selection nodes exported with an EMPTY prefix own the bare "pos"/"rotquat"/"scale"
-		// and "<target>MorphFactor" track names (the Ryzom per-node convention) — the glTF
-		// sampled-channel tier needs to know which nodes those are.
+		if (getenv("PMB_ANIM_DUMP_SELECTION"))
+			fprintf(stderr, "PMB_ANIM_DUMP_SELECTION: node '%s' parent '%s' root=%d prefixe='%s'\n",
+			        ucstring(node->userName()).toUtf8().c_str(),
+			        node->parent() ? ucstring(node->parent()->userName()).toUtf8().c_str() : "(null)",
+			        (int)root, prefixe.c_str());
 		if (bareNodesOut && nodeName.empty())
 			bareNodesOut->push_back(ucstring(node->userName()).toUtf8());
 		addAnimation(animFile, *node, nodeName, root, ssc);
 	}
 	sayUnsampledAnimations();
+	return TOOLARGS::ExitOk;
+}
+
+int pmbExportAnimForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
+                         std::vector<uint8> &animOut,
+                         std::vector<std::string> *bareNodesOut)
+{
+	NL3D::registerSerial3d(); // internally guarded
+
+	NL3D::CAnimation animFile;
+	const int built = buildSceneAnimation(maxPath, lm.Scene->container(), animFile, bareNodesOut);
+	if (built == TOOLARGS::ExitNothing)
+		return 3;
+	if (built != TOOLARGS::ExitOk)
+		return -1;
 
 	try
 	{
@@ -1862,62 +1879,29 @@ int main(int argc, char **argv)
 
 	CSceneClassContainer *ssc = scene.container();
 
-	// --- Build the selection: $Bip01 first (case-insensitive and at any depth, as the export scripts select it),
-	// then every node with EXPORT_NODE_ANIMATION == "1", in scene order.
-	std::vector<INode *> selection;
-	std::set<INode *> selected;
-	INode *rootNode = ssc->scene()->rootNode();
-	INode *bip01 = nullptr;
-	std::string why;
-	if (PMAX_RIG::findSkeletonRoot(ssc, bip01, why) == PMAX_RIG::SkeletonRootSeveral)
-	{
-		std::cerr << "ERROR: " << maxFile << ": the animation is not written: " << why << "\n";
-		return 1;
-	}
 	if (dumpSamples)
 	{
+		INode *bip01 = nullptr;
+		std::string why;
+		if (PMAX_RIG::findSkeletonRoot(ssc, bip01, why) == PMAX_RIG::SkeletonRootSeveral)
+		{
+			std::cerr << "ERROR: " << maxFile << ": the animation is not written: " << why << "\n";
+			return 1;
+		}
 		if (!bip01) { std::cerr << "ERROR: --dump-samples needs a Bip01\n"; return 1; }
 		return dumpBipedSamples(*bip01, ssc, dumpSamples, dumpMaxFrame);
 	}
-	if (bip01 && selected.insert(bip01).second) selection.push_back(bip01);
-	for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
-	{
-		CNodeImpl *n = dynamic_cast<CNodeImpl *>(it->second);
-		if (!n) continue;
-		if (getNodeScriptAppDataString(n, NEL3D_APPDATA_EXPORT_NODE_ANIMATION) == "1")
-			if (selected.insert(n).second) selection.push_back(n);
-	}
 
-	if (selection.empty())
+	// --- The animation of the scene (buildSceneAnimation)
+	NL3D::CAnimation animFile;
+	const int built = buildSceneAnimation(maxFile, ssc, animFile, NULL);
+	if (built == TOOLARGS::ExitNothing)
 	{
 		std::cerr << "WARNING: no node animated to export in " << maxFile << "\n";
 		return 3;
 	}
-
-	// --- Export each selected node (CNelExport::exportAnim, scene=false).
-	NL3D::CAnimation animFile;
-	for (std::vector<INode *>::iterator si = selection.begin(); si != selection.end(); ++si)
-	{
-		INode *node = *si;
-		std::string nodeName;
-		std::string prefixe = getNodeScriptAppDataString(node, NEL3D_APPDATA_EXPORT_ANIMATION_PREFIXE_NAME);
-		if (!prefixe.empty() && atoi(prefixe.c_str()) != 0)
-		{
-			nodeName = getNodeScriptAppDataString(node, NEL3D_APPDATA_INSTANCE_NAME);
-			if (nodeName.empty())
-				nodeName = ucstring(node->userName()).toUtf8();
-			nodeName += ".";
-		}
-		// root flag: the selected node's parent is the scene root (see addAnimation)
-		bool root = node->parent() == rootNode;
-		if (getenv("PMB_ANIM_DUMP_SELECTION"))
-			fprintf(stderr, "PMB_ANIM_DUMP_SELECTION: node '%s' parent '%s' root=%d prefixe='%s'\n",
-			        ucstring(node->userName()).toUtf8().c_str(),
-			        node->parent() ? ucstring(node->parent()->userName()).toUtf8().c_str() : "(null)",
-			        (int)root, prefixe.c_str());
-		addAnimation(animFile, *node, nodeName, root, ssc);
-	}
-	sayUnsampledAnimations();
+	if (built != TOOLARGS::ExitOk)
+		return built;
 
 	// --- Serialize through the real NL3D CAnimation.
 	try
