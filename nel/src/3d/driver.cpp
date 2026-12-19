@@ -663,12 +663,59 @@ std::string listProfiles(const IDriver &driver, IDriver::TProgram stage, const C
 	return list.empty() ? std::string("none") : list;
 }
 
+/// The name of a profile as the report gives it, its number where it has none
+std::string profileName(IProgram::TProfile profile)
+{
+	const CProfileName *const tables[3] = { s_VertexProfiles, s_PixelProfiles, s_GeometryProfiles };
+	const size_t counts[3] = { sizeof(s_VertexProfiles) / sizeof(s_VertexProfiles[0]), sizeof(s_PixelProfiles) / sizeof(s_PixelProfiles[0]),
+		sizeof(s_GeometryProfiles) / sizeof(s_GeometryProfiles[0]) };
+	for (size_t t = 0; t < 3; ++t)
+	{
+		for (size_t i = 0; i < counts[t]; ++i)
+		{
+			if (tables[t][i].Profile == profile)
+				return tables[t][i].Name;
+		}
+	}
+	return NLMISC::toString("0x%08x", (uint32)profile);
+}
+
 bool lessKind(const CDriverReportEntry &a, const CDriverReportEntry &b)
 {
 	return a.Kind < b.Kind;
 }
 
 } // anonymous namespace
+
+// ***************************************************************************
+void IDriver::setNoSourceTaken(IProgram *program, TProgram stage, const IProgram::TProfile *taken, uint count)
+{
+	// the program by its sources, the name of each where it has one, and its profile
+	std::string sources;
+	for (size_t i = 0; i < program->getSourceNb(); ++i)
+	{
+		const IProgram::CSource *source = program->getSource(i);
+		if (!sources.empty())
+			sources += ", ";
+		if (!source->DisplayName.empty())
+			sources += "'" + source->DisplayName + "' ";
+		sources += "(" + profileName(source->Profile) + ")";
+	}
+	if (sources.empty())
+		sources = "without sources";
+	std::string takenNames;
+	for (uint i = 0; i < count; ++i)
+	{
+		if (!takenNames.empty())
+			takenNames += " ";
+		takenNames += profileName(taken[i]);
+	}
+	if (takenNames.empty())
+		takenNames = "none";
+	nlwarning("%s: the %s program %s is not built, it has no source of a profile this display takes (%s)", getDriverInformation(),
+	    stage == VertexProgram ? "vertex" : "pixel", sources.c_str(), takenNames.c_str());
+	setCompileFailed(program);
+}
 
 // ***************************************************************************
 IDriver::CDisplayReportScope::CDisplayReportScope(IDriver &driver)

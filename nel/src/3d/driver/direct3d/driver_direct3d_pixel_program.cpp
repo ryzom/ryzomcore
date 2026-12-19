@@ -85,8 +85,15 @@ bool CDriverD3D::compilePixelProgram(CPixelProgram *program)
 		}
 		if (!source)
 		{
-			nlwarning("No supported source profile for pixel program");
-			setCompileFailed(program);
+			static const IProgram::TProfile profiles[] = { CPixelProgram::ps_1_1, CPixelProgram::ps_1_2, CPixelProgram::ps_1_3, CPixelProgram::ps_1_4, CPixelProgram::ps_2_0 };
+			IProgram::TProfile taken[sizeof(profiles) / sizeof(profiles[0])];
+			uint count = 0;
+			for (uint i = 0; i < sizeof(profiles) / sizeof(profiles[0]); ++i)
+			{
+				if (supportPixelProgram(profiles[i]))
+					taken[count++] = profiles[i];
+			}
+			setNoSourceTaken(program, PixelProgram, taken, count);
 			return false;
 		}
 

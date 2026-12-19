@@ -436,7 +436,20 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 	}
 	if (src == nullptr)
 	{
-		setCompileFailed(program);
+		// the profiles this display takes for the stage: those of the sources looked for above, and for a vertex program
+		// the nelvp and insert sources that compileVertexProgram takes before it comes here
+		IProgram::TProfile taken[4];
+		uint count = 0;
+		if (m_LinkedMegaShaders)
+			taken[count++] = linkedProfile;
+		if (m_SupportSSO)
+			taken[count++] = ssoProfile;
+		if (shaderType == GL_VERTEX_SHADER)
+		{
+			taken[count++] = IProgram::nelvp;
+			taken[count++] = IProgram::glsl3vi;
+		}
+		setNoSourceTaken(program, shaderType == GL_VERTEX_SHADER ? VertexProgram : PixelProgram, taken, count);
 		return false;
 	}
 

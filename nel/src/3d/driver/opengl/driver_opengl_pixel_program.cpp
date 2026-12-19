@@ -97,6 +97,9 @@ bool CDriverGL::activePixelProgram(CPixelProgram *program)
 		return activeARBPixelProgram(program);
 	}
 
+	// a display without pixel programs refuses a program as one with no source of a profile it takes, and says it once
+	if (program)
+		compilePixelProgram(program);
 	return false;
 }
 
@@ -110,6 +113,22 @@ bool CDriverGL::compilePixelProgram(NL3D::CPixelProgram *program)
 	{
 		if (program->m_CompileFailed)
 			return false;
+
+		// a source of a profile this display takes (setupPixelProgram builds the first)
+		bool sourceTaken = false;
+		for (uint i = 0; i < program->getSourceNb(); ++i)
+			sourceTaken = sourceTaken || supportPixelProgram(program->getSource(i)->Profile);
+		if (!sourceTaken)
+		{
+			IProgram::TProfile taken[2];
+			uint count = 0;
+			if (supportPixelProgram(CPixelProgram::arbfp1))
+				taken[count++] = CPixelProgram::arbfp1;
+			if (supportPixelProgram(CPixelProgram::fp40))
+				taken[count++] = CPixelProgram::fp40;
+			setNoSourceTaken(program, PixelProgram, taken, count);
+			return false;
+		}
 
 		glDisable(GL_FRAGMENT_PROGRAM_ARB);
 		_PixelProgramEnabled = false;

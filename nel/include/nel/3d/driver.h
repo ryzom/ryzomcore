@@ -1802,6 +1802,11 @@ protected:
 	/// does (IProgram::m_CompileFailed)
 	void setCompileFailed(IProgram *program);
 
+	/** For the drivers: none of the sources of the program, of the stage (VertexProgram or PixelProgram), is of a profile
+	 * this display takes, which are the count profiles of taken. Says it in one warning that names the program by its
+	 * sources and the profiles taken, and marks the program (setCompileFailed): the display says it once. */
+	void setNoSourceTaken(IProgram *program, TProgram stage, const IProgram::TProfile *taken, uint count);
+
 	/** For the drivers: keeps a window of the application within reach of the mouse.
 	  * A position saved under another monitor layout can be on no monitor at all. When less than a grip of the
 	  * strip along the top edge of the window (where its title bar is) lies on one of the monitors, the position

@@ -1197,6 +1197,89 @@ void testNelVPBuiltOnce(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// A program with no source of a profile the display takes is refused with one warning, which names the program by its
+// sources and the profiles the display takes, once for the display: not at each draw, and again by the display of the
+// next driver object.
+
+/// The lines of the refusal of a program: one warning that names its source and a profile the display takes
+void checkNoSourceTakenLine(const std::vector<CLogCapture::CLine> &lines, const std::string &source, const char *const *taken, uint takenCount,
+    const char *what)
+{
+	ASSERT_EQ(lines.size(), 1u) << what << ": not one line: " << formatLog(lines);
+	EXPECT_EQ(lines[0].Type, CLog::LOG_WARNING) << what << ": " << formatLog(lines);
+	EXPECT_NE(lines[0].Text.find(source), std::string::npos) << what << ": the line does not name the program as " << source << ": " << lines[0].Text;
+	bool named = false;
+	for (uint i = 0; i < takenCount; ++i)
+		named = named || lines[0].Text.find(taken[i]) != std::string::npos;
+	EXPECT_TRUE(named) << what << ": the line names none of the profiles the display takes: " << lines[0].Text;
+}
+
+template <TTestDriver D>
+void testProgramWithoutTakenSource(CDriverIT<D> &)
+{
+	// profiles of no driver
+	CSmartPtr<CVertexProgram> vp = new CVertexProgram();
+	CSmartPtr<CPixelProgram> pp = new CPixelProgram();
+	{
+		IProgram::CSource *vs = new IProgram::CSource();
+		vs->Profile = IProgram::vp40;
+		vs->DisplayName = "test/no source taken/vertex";
+		vs->setSource("!!ARBvp1.0\nOPTION NV_vertex_program3;\nMOV result.position, vertex.position;\nEND\n");
+		vp->addSource(vs);
+		IProgram::CSource *ps = new IProgram::CSource();
+		ps->Profile = IProgram::gp5fp;
+		ps->DisplayName = "test/no source taken/pixel";
+		ps->setSource("!!NVfp5.0\nMOV result.color, {1, 1, 1, 1};\nEND\n");
+		pp->addSource(ps);
+	}
+	// the display of a driver object, then of the next one
+	for (uint display = 0; display < 2; ++display)
+	{
+		CTestDriver own;
+		std::string skip, error;
+		if (!own.open(D, s_Size, s_Size, skip, error))
+		{
+			if (!skip.empty())
+				GTEST_SKIP() << skip;
+			FAIL() << error;
+		}
+		IDriver *drv = own.driver();
+		// a profile of each stage that the display takes, by the names of the driver report
+		const char *const vertexTaken[] = { "nelvp" };
+		const IProgram::TProfile pixelProfiles[] = { IProgram::arbfp1, IProgram::ps_2_0, IProgram::glsl300esf, IProgram::glsl330f };
+		const char *const pixelNames[] = { "arbfp1", "ps_2_0", "glsl300esf", "glsl330f" };
+		std::vector<const char *> pixelTaken;
+		for (uint i = 0; i < 4; ++i)
+		{
+			if (drv->supportPixelProgram(pixelProfiles[i]))
+				pixelTaken.push_back(pixelNames[i]);
+		}
+		ASSERT_TRUE(drv->supportVertexProgram(IProgram::nelvp)) << "the driver has no NeL vertex programs";
+		ASSERT_FALSE(pixelTaken.empty()) << "the driver has no pixel programs";
+		for (uint attempt = 0; attempt < 2; ++attempt)
+		{
+			const std::string what = toString("%s display, %s draw", display ? "second" : "first", attempt ? "second" : "first");
+			size_t logSize = own.log().size();
+			EXPECT_FALSE(drv->activeVertexProgram(vp)) << what << ": the vertex program is built";
+			drv->activeVertexProgram(nullptr);
+			std::vector<CLogCapture::CLine> lines = own.log().lines(logSize);
+			if (attempt == 0)
+				checkNoSourceTakenLine(lines, "'test/no source taken/vertex' (vp40)", vertexTaken, 1, (what + ", vertex program").c_str());
+			else
+				EXPECT_TRUE(lines.empty()) << what << ": the vertex program is tried again: " << formatLog(lines);
+			logSize = own.log().size();
+			EXPECT_FALSE(drv->activePixelProgram(pp)) << what << ": the pixel program is built";
+			drv->activePixelProgram(nullptr);
+			lines = own.log().lines(logSize);
+			if (attempt == 0)
+				checkNoSourceTakenLine(lines, "'test/no source taken/pixel' (gp5fp)", pixelTaken.data(), (uint)pixelTaken.size(), (what + ", pixel program").c_str());
+			else
+				EXPECT_TRUE(lines.empty()) << what << ": the pixel program is tried again: " << formatLog(lines);
+		}
+	}
+}
+
+// ***************************************************************************
 // Materials and states drawn by every driver, compared with the legacy OpenGL driver
 
 struct CMaterialCase
@@ -6326,6 +6409,7 @@ NL_DRIVER_TEST(programRefusedByAReleasedDriver, testProgramRefusedByAReleasedDri
 NL_DRIVER_TEST(programRefusedByTheDisplayBefore, testProgramRefusedByTheDisplayBefore)
 NL_DRIVER_TEST(nelvpRefusedAgain, testNelVPRefusedAgain)
 NL_DRIVER_TEST(nelvpBuiltOnce, testNelVPBuiltOnce)
+NL_DRIVER_TEST(programWithoutTakenSource, testProgramWithoutTakenSource)
 NL_DRIVER_TEST(drawCost, testDrawCost)
 NL_DRIVER_TEST(multiLodKeptPasses, testMultiLodKeptPasses)
 NL_DRIVER_TEST(multiLodFadedCoarseLevel, testMultiLodFadedCoarseLevel)

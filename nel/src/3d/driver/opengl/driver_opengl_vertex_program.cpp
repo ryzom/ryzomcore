@@ -1709,7 +1709,8 @@ bool CDriverGL::compileARBVertexProgram(NL3D::CVertexProgram *program)
 	}
 	if (!source)
 	{
-		nlwarning("OpenGL ARB driver: no 'arbvp1' or 'nelvp' profile found, vertex program cannot be used");
+		// (compileVertexProgram refused a program without either)
+		nlwarning("OpenGL ARB driver: the vertex program '%s' is not built, its arbvp1 source did not build and it has no nelvp source", arbSource ? arbSource->DisplayName.c_str() : "");
 		return false;
 	}
 
@@ -1951,6 +1952,22 @@ bool CDriverGL::compileVertexProgram(NL3D::CVertexProgram *program)
 	{
 		if (program->m_CompileFailed)
 			return false;
+
+		// a source of a profile this display takes: arbvp1 with ARB_vertex_program, nelvp with any of the extensions
+		bool sourceTaken = false;
+		for (uint i = 0; i < program->getSourceNb(); ++i)
+			sourceTaken = sourceTaken || supportVertexProgram(program->getSource(i)->Profile);
+		if (!sourceTaken)
+		{
+			IProgram::TProfile taken[2];
+			uint count = 0;
+			if (supportVertexProgram(CVertexProgram::nelvp))
+				taken[count++] = CVertexProgram::nelvp;
+			if (supportVertexProgram(CVertexProgram::arbvp1))
+				taken[count++] = CVertexProgram::arbvp1;
+			setNoSourceTaken(program, VertexProgram, taken, count);
+			return false;
+		}
 
 		bool result = false;
 

@@ -346,8 +346,19 @@ bool CDriverD3D::compileVertexProgram(NL3D::CVertexProgram *program)
 		}
 		if (!source)
 		{
-			nlwarning("Direct3D driver: no 'vs_2_0' or 'nelvp' profile found, vertex program cannot be used");
-			setCompileFailed(program);
+			if (vs20Source && supportVertexProgram(CVertexProgram::vs_2_0))
+			{
+				nlwarning("Direct3D driver: the vertex program '%s' is not built, its vs_2_0 source did not build and it has no nelvp source", vs20Source->DisplayName.c_str());
+				setCompileFailed(program);
+				return false;
+			}
+			// the profiles of the sources tried above
+			IProgram::TProfile taken[2];
+			uint count = 0;
+			if (supportVertexProgram(CVertexProgram::vs_2_0))
+				taken[count++] = CVertexProgram::vs_2_0;
+			taken[count++] = CVertexProgram::nelvp;
+			setNoSourceTaken(program, VertexProgram, taken, count);
 			return false;
 		}
 
