@@ -2682,19 +2682,23 @@ struct CCubeCase
 	int Changed; // the face drawn otherwise than in the cube of every face, -1 none, 6 every face
 	int DrawnAs; // the face drawn in its place, -1 black
 	const char *Warning; // the warning the cube gives of its faces, if any
+	bool ForcedDXTC; // drawn with the DXTC compression forced (IDriver::forceDXTCCompression), the first three faces
+	                 // allowing a degradation and the others not
 };
 
 // What CTextureCube::doGenerate makes of a cube for every driver: a face that is not set is the first face that is; a
 // face of another size is resampled (RGBA); a face of another pixel format is the first face where the upload format
 // follows the pixels, and is drawn from its own pixels where the faces share an upload format; a cube without faces is
-// drawn as a stage without a texture, with a warning
+// drawn as a stage without a texture, with a warning. Faces of which some allow a degradation and others not, with the
+// DXTC compression forced, are drawn as every face (their solid colours are the same in DXTC)
 const CCubeCase s_CubeCases[] = {
-	{ "every_face", -1, false, false, false, -1, -1, nullptr },
-	{ "one_face_unset", 5, false, false, false, 5, 0, nullptr },
-	{ "face_of_other_size", -1, true, false, false, -1, -1, nullptr },
-	{ "face_of_other_format", -1, false, true, false, 2, 0, "Bad TextureCube: different Pixel format" },
-	{ "face_of_other_format_one_upload_format", -1, false, true, true, 2, -1, nullptr },
-	{ "no_face", 6, false, false, false, 6, -1, "a cube texture without faces is drawn as a stage without a texture" },
+	{ "every_face", -1, false, false, false, -1, -1, nullptr, false },
+	{ "one_face_unset", 5, false, false, false, 5, 0, nullptr, false },
+	{ "face_of_other_size", -1, true, false, false, -1, -1, nullptr, false },
+	{ "face_of_other_format", -1, false, true, false, 2, 0, "Bad TextureCube: different Pixel format", false },
+	{ "face_of_other_format_one_upload_format", -1, false, true, true, 2, -1, nullptr, false },
+	{ "no_face", 6, false, false, false, 6, -1, "a cube texture without faces is drawn as a stage without a texture", false },
+	{ "faces_of_other_degradation_forced_dxtc", -1, false, false, false, -1, -1, nullptr, true },
 };
 
 const CRGBA s_CubeFaceColors[6] = { CRGBA(255, 0, 0), CRGBA(0, 255, 0), CRGBA(0, 0, 255), CRGBA(255, 255, 0), CRGBA(255, 0, 255), CRGBA(0, 255, 255) };
@@ -2723,6 +2727,8 @@ CSmartPtr<CTextureCube> makeCubeCase(const CCubeCase &cc)
 		    toString("nl_3d_driver_it_cube_%s_face_%u", cc.Name, f));
 		if (cc.UploadFormat)
 			face->setUploadFormat(ITexture::RGBA8888);
+		if (cc.ForcedDXTC)
+			static_cast<CTextureMem *>((ITexture *)face)->setAllowDegradation(f < 3);
 		cube->setTexture((CTextureCube::TFace)f, face);
 	}
 	cube->setFilterMode(ITexture::Nearest, ITexture::NearestMipMapOff);
@@ -2760,6 +2766,7 @@ void testCubeFaces(CDriverIT<D> &)
 		mat.setTexCoordGenMode(0, CMaterial::TexCoordGenReflect);
 		const size_t logStart = d.log().size();
 		CBitmap picture;
+		drv->forceDXTCCompression(cc.ForcedDXTC);
 		for (uint frame = 0; frame < 2; ++frame)
 		{
 			beginFrame(drv);
@@ -2767,6 +2774,7 @@ void testCubeFaces(CDriverIT<D> &)
 			drawMesh(drv, vb, ib, mat);
 			endFrame(drv, picture);
 		}
+		drv->forceDXTCCompression(false);
 		savePicture(picture, toString("%s_cube_%s.tga", testDriverName(D), cc.Name));
 		if (c == 0)
 			reference = picture;

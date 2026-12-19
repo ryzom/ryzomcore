@@ -922,6 +922,12 @@ bool CDriverGL3::setupTextureEx (ITexture& tex, bool bUpload, bool &bAllUploaded
 				// Regenerate all the texture.
 				tex.generate();
 
+				// One internal format for the cube, the one of its first face, which CTextureCube::doGenerate makes the
+				// others like: a cube whose faces have other formats is incomplete, and its programs sample black (the
+				// faces of an upload format that follows the pixels may differ in whether they allow a degradation,
+				// which decides the format under the forced DXTC compression)
+				GLint glfmt = 0;
+				bool cubeFormat = false;
 				for (uint nText = 0; nText < 6; ++nText)
 				if (pTC->getTexture((CTextureCube::TFace)nText) != nullptr)
 				{
@@ -943,7 +949,11 @@ bool CDriverGL3::setupTextureEx (ITexture& tex, bool bUpload, bool &bAllUploaded
 
 					// Get the correct texture format from texture...
 					gltext->SwizzleFormat = getEffectiveUploadFormat(*pTInTC);
-					GLint	glfmt= getGlTextureFormat(*pTInTC, gltext->Compressed);
+					if (!cubeFormat)
+					{
+						glfmt = getGlTextureFormat(*pTInTC, gltext->Compressed);
+						cubeFormat = true;
+					}
 					GLint	glSrcFmt= getGlSrcTextureFormat(*pTInTC, glfmt);
 					GLenum  glSrcType= getGlSrcTextureComponentType(*pTInTC,glSrcFmt);
 

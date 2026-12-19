@@ -407,10 +407,13 @@ bool CDriverD3D::generateD3DTexture (ITexture& tex, bool textureDegradation, D3D
 		}
 		else
 		{
-			// All cube texture must have the same format
+			// All cube texture must have the same format (given from RGBA above where they had not)
 			nlassert (srcFormatCompressed == RemapTextureFormatCompressedTypeNeL2D3D[texture->getPixelFormat()]);
 			nlassert (srcFormat == RemapTextureFormatTypeNeL2D3D[texture->getPixelFormat()]);
-			nlassert (destFormat == getD3DDestTextureFormat (*texture));
+			// and the cube has one destination format, the one of its first face, which doGenerate makes the others
+			// like, as the OpenGL drivers give the cube the internal format of its first face: the faces of an upload
+			// format that follows the pixels may differ in whether they allow a degradation, which decides the format
+			// under the forced DXTC compression
 		}
 
 		// Should not happen
