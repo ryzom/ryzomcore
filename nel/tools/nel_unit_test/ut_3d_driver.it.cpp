@@ -2516,6 +2516,132 @@ void testRefusedProgramObjects(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// The objects of the context that the OpenGL 3 driver makes for a program go with its driver info: when the program
+// goes, the program object of a separable source, the program and shader objects of a source of a linked profile, and
+// the program linked from a pair drawn together; and when the display is released, in its context, with the program
+// alive, which the display set again builds anew. On a driver object of the test's own.
+
+template <TTestDriver D>
+void testProgramObjectsReleased(CDriverIT<D> &)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the names of the GL objects are asked through the functions of opengl32 (Windows only)";
+#else
+	if (D != TestDriverOpenGl3)
+		GTEST_SKIP() << "the program objects counted are those of the OpenGL 3 driver";
+	CTestDriver own;
+	std::string skip, error;
+	if (!own.open(D, s_Size, s_Size, skip, error))
+	{
+		if (!skip.empty())
+			GTEST_SKIP() << skip;
+		FAIL() << error;
+	}
+	IDriver *drv = own.driver();
+	drv->activate();
+	typedef PROC(WINAPI * TWglGetProcAddress)(LPCSTR name);
+	HMODULE gl = GetModuleHandleA("opengl32.dll");
+	TWglGetProcAddress getProc = gl ? (TWglGetProcAddress)GetProcAddress(gl, "wglGetProcAddress") : nullptr;
+	TGlIsName isProgram = getProc ? (TGlIsName)getProc("glIsProgram") : nullptr;
+	TGlIsName isShader = getProc ? (TGlIsName)getProc("glIsShader") : nullptr;
+	ASSERT_TRUE(isProgram && isShader) << "the context has no glIsProgram or no glIsShader";
+	const size_t logStart = own.log().size();
+
+	struct CCase
+	{
+		const char *Name;
+		IProgram::TProfile Profile;
+		const char *Source;
+		uint Shaders; // the shader objects the program keeps
+	};
+	const CCase cases[] = {
+		{ "separable source", IProgram::glsl330f, "#version 330\nout vec4 fragColor;\nvoid main()\n{\n\tfragColor = vec4(0.2, 0.6, 0.9, 1.0);\n}\n", 0 },
+		{ "source of a linked profile", IProgram::glsl300esf,
+		    "#version 300 es\nprecision highp float;\nout vec4 fragColor;\nvoid main()\n{\n\tfragColor = vec4(0.2, 0.6, 0.9, 1.0);\n}\n", 1 },
+	};
+	uint built = 0;
+	for (const CCase &c : cases)
+	{
+		SCOPED_TRACE(c.Name);
+		if (!drv->supportPixelProgram(c.Profile))
+		{
+			std::cout << "  " << c.Name << ": not checked, the display does not take its profile" << std::endl;
+			continue;
+		}
+		const uint programs = countGlNames(isProgram);
+		const uint shaders = countGlNames(isShader);
+		CSmartPtr<CPixelProgram> program = new CPixelProgram();
+		IProgram::CSource *source = new IProgram::CSource();
+		source->Profile = c.Profile;
+		source->DisplayName = toString("test/program objects/%s", c.Name);
+		source->Features.NoUniforms = true;
+		source->setSource(c.Source);
+		program->addSource(source);
+		ASSERT_TRUE(drv->compilePixelProgram(program)) << "the program is not built";
+		EXPECT_EQ(countGlNames(isProgram), programs + 1) << "the program object of the program";
+		EXPECT_EQ(countGlNames(isShader), shaders + c.Shaders) << "the shader objects of the program";
+		program = nullptr;
+		EXPECT_EQ(countGlNames(isProgram), programs) << "the program object of a program that went stays";
+		EXPECT_EQ(countGlNames(isShader), shaders) << "the shader objects of a program that went stay";
+		++built;
+	}
+
+	// a pair of a linked profile drawn together, and the program linked from it
+	CSmartPtr<CVertexProgram> vp;
+	CSmartPtr<CPixelProgram> pp;
+	makeOwnPrograms(D, vp, pp);
+	if (drv->supportVertexProgram(vp->getSource(0)->Profile) && drv->supportPixelProgram(pp->getSource(0)->Profile))
+	{
+		SCOPED_TRACE("pair drawn together");
+		const uint programs = countGlNames(isProgram);
+		const uint shaders = countGlNames(isShader);
+		checkOwnPrograms(own, vp, pp, "the pair");
+		IDriver::CProgramStats stats;
+		const bool linked = drv->getProgramStats(stats) && stats.LinkedPrograms;
+		std::cout << "  the pair drawn: " << countGlNames(isProgram) - programs << " program objects, " << countGlNames(isShader) - shaders
+		          << " shader objects" << std::endl;
+		if (linked)
+			EXPECT_EQ(countGlNames(isProgram), programs + 3) << "the program objects of the stages and of the program linked from them";
+		pp = nullptr;
+		vp = nullptr;
+		EXPECT_EQ(countGlNames(isProgram), programs) << "the program objects of a pair that went stay";
+		EXPECT_EQ(countGlNames(isShader), shaders) << "the shader objects of a pair that went stay";
+		++built;
+	}
+	if (!built)
+		GTEST_SKIP() << "the display takes none of the profiles of the programs";
+
+	// the display released with a program alive: its objects go with the context of the display, in it, and the
+	// display set again builds the program anew
+	CSmartPtr<CPixelProgram> kept = new CPixelProgram();
+	{
+		IProgram::CSource *source = new IProgram::CSource();
+		const bool separable = drv->supportPixelProgram(IProgram::glsl330f);
+		source->Profile = separable ? IProgram::glsl330f : IProgram::glsl300esf;
+		source->DisplayName = "test/program objects/kept across the display";
+		source->Features.NoUniforms = true;
+		source->setSource(separable ? cases[0].Source : cases[1].Source);
+		kept->addSource(source);
+	}
+	ASSERT_TRUE(drv->compilePixelProgram(kept)) << "the kept program is not built";
+	ASSERT_TRUE(own.displayAgain(IDriver::DiagnosticDebugOutput, error)) << error;
+	drv = own.driver();
+	EXPECT_TRUE((IProgramDrvInfos *)kept->m_DrvInfo == nullptr) << "the kept program has a driver info of the display that went";
+	const uint programs = countGlNames(isProgram);
+	const uint shaders = countGlNames(isShader);
+	ASSERT_TRUE(drv->compilePixelProgram(kept)) << "the display set again does not build the kept program";
+	EXPECT_EQ(countGlNames(isProgram), programs + 1) << "the program object of the kept program, built again";
+	kept = nullptr;
+	EXPECT_EQ(countGlNames(isProgram), programs) << "the program object of the kept program stays after it went";
+	EXPECT_EQ(countGlNames(isShader), shaders) << "the shader objects of the kept program stay after it went";
+	// nothing the driver or the context says is wrong, the release of the display among it
+	const std::vector<std::string> problems = problemLines(own.log().lines(logStart));
+	for (size_t i = 0; i < problems.size(); ++i)
+		ADD_FAILURE() << "log: " << problems[i];
+#endif
+}
+
+// ***************************************************************************
 // Drawing after a specular material and then a material of one lightmap. The Direct3D driver drew wrong after this
 // sequence (unlit colours far too dark and with another alpha, nothing at all into a render target), until other
 // materials had been drawn: the lightmap effect, validated over the state the specular material left, had no technique
@@ -7007,6 +7133,7 @@ NL_DRIVER_TEST(occlusionQuery, testOcclusionQuery)
 NL_DRIVER_TEST(renderTarget, testRenderTarget)
 NL_DRIVER_TEST(renderTargetsReleased, testRenderTargetsReleased)
 NL_DRIVER_TEST(refusedProgramObjects, testRefusedProgramObjects)
+NL_DRIVER_TEST(programObjectsReleased, testProgramObjectsReleased)
 NL_DRIVER_TEST(compressedTextures, testCompressedTextures)
 NL_DRIVER_TEST(cubeFaces, testCubeFaces)
 NL_DRIVER_TEST(states, testStates)

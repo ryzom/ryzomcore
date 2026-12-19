@@ -2079,6 +2079,10 @@ public:
 	/** A program is destroyed: its pairs are forgotten, the warnings of warnUnlinked() and the linked programs that
 	 * other programs keep for it (a new program may get its address) */
 	void forgetProgram(CProgramDrvInfosGL3 *drvInfo);
+	/** The objects of the context that the info of a program made go with it: its program object, and the shader that
+	 * a single-stage program of a linked profile keeps attached (0 for none). A program in use is used no more, for its
+	 * object to go now and the state cache to say what GL has */
+	void deleteProgramObjects(GLuint program, GLuint stageShader);
 
 private:
 	// Logs the info log of a program that failed to compile or link, and keeps its first lines in m_LastProgramError
@@ -2429,6 +2433,9 @@ public:
 	// The program object was made with glCreateShaderProgramv (GL_PROGRAM_SEPARABLE) and can be a stage of the
 	// pipeline; a single-stage program of a linked profile cannot (only the programs linked from it are used)
 	bool isSeparable;
+	// The shader a single-stage program of a linked profile keeps attached, for the programs linked from it; 0 for
+	// another program. It goes with the info, as the program object
+	GLuint m_StageShader;
 
 	// VP insert program state (glsl3vi profile)
 	bool isInsertProgram;                                 // True if this VP is a VP insert

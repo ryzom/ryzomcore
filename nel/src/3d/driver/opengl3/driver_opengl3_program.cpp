@@ -670,6 +670,7 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 	program->m_DrvInfo = drvInfo;
 	drvInfo->setProgramId(id);
 	drvInfo->isSeparable = (src->Profile != linkedProfile);
+	drvInfo->m_StageShader = linkedShader;
 
 	// Set nelvp-converted flag (detected earlier) so getUniformIndex returns
 	// constant register indices instead of querying GL uniform locations.
@@ -3424,6 +3425,20 @@ void CDriverGL3::forgetProgram(CProgramDrvInfosGL3 *drvInfo)
 	}
 }
 
+void CDriverGL3::deleteProgramObjects(GLuint program, GLuint stageShader)
+{
+	if (program)
+	{
+		// (glDeleteProgram only flags a program in use, which goes when another is used)
+		if (_DriverGLStates.getCurrUsedProgram() == program)
+			_DriverGLStates.forceUseProgram(0);
+		nglDeleteProgram(program);
+	}
+	// flagged, it goes once no program has it attached: the programs linked from the stage go before their stages
+	if (stageShader)
+		nglDeleteShader(stageShader);
+}
+
 bool CDriverGL3::initMegaLinkedPrograms()
 {
 	// Linked shader programs are always fully UBO-backed.
@@ -3691,6 +3706,7 @@ IProgramDrvInfos(drv, it)
 	isNelvpConverted = false;
 	isInsertProgram = false;
 	isSeparable = false;
+	m_StageShader = 0;
 	memset(m_LinkedVPMegaPPFailed, 0, sizeof(m_LinkedVPMegaPPFailed));
 	memset(m_LinkedMegaVPPPFailed, 0, sizeof(m_LinkedMegaVPPPFailed));
 	memset(m_InsertLinkedVPMegaPPFailed, 0, sizeof(m_InsertLinkedVPMegaPPFailed));
@@ -3704,9 +3720,15 @@ CProgramDrvInfosGL3::~CProgramDrvInfosGL3()
 	m_Destroying = true;
 	releaseHeldPrograms();
 	if (m_Owner)
+	{
 		m_Owner->forgetProgram(this);
-	// FIXME GL3: Is this not released?!
+		// The objects of the program go with the info, in the context that is current, as those of the textures and
+		// the vertex buffers: the driver deletes the infos of a display in its context when it releases it
+		// (CDriverGL3::release, IDriver::release)
+		m_Owner->deleteProgramObjects(programId, m_StageShader);
+	}
 	programId = 0;
+	m_StageShader = 0;
 }
 
 void CProgramDrvInfosGL3::releaseHeldPrograms()
