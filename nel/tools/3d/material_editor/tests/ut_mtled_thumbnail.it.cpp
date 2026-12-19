@@ -251,9 +251,9 @@ TEST(CUTMtledThumbnail, aSaveWritesAPictureOfTheViewLegacyOpenGl)
 
 TEST(CUTMtledThumbnail, aSaveWritesAPictureOfTheViewOpenGl3)
 {
-	// (the samples of the test scene's materials stop the OpenGL3 driver at an assertion of its own: the scene of the
-	// keyed parameters)
-	checkASaveWritesAPictureOfTheView(ViewportOpenGl3, "nel/tools/3d/pipeline_max/test_scene/keyed_default_50.max");
+	// (after the legacy OpenGL driver in the same process: the static programs of the engine, the wind tree's of the test
+	// scene among them, built by a driver object before this one)
+	checkASaveWritesAPictureOfTheView(ViewportOpenGl3, s_TestScene);
 }
 
 TEST(CUTMtledThumbnail, aSaveWritesAPictureOfTheViewDirect3d)
