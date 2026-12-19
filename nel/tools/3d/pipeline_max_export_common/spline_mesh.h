@@ -182,9 +182,11 @@ struct SExtrudedMesh
 };
 
 /// The mesh an Extrude modifier makes of a shape, as the modelling program lays it out, for an Edit Mesh above it to
-/// find the vertices and faces it was recorded on. The curves as layCurves gives them, but a closed curve whose morph cap
-/// fails (capPolygon) in the direction it is stored in; per curve, its points at each level
-/// from the lowest (at the amount when that is negative, else at 0) to the highest, one level per segment; then per
+/// find the vertices and faces it was recorded on. The curves as layCurves gives them (a closed curve that turns clockwise
+/// in XY reversed as a whole), but a closed curve whose projection on XY crosses itself and turns as much one way as the
+/// other, or lies on a line, as it is stored; where the direction is not known (the projection touches itself, crosses
+/// itself and turns, is too close to a line or has too little area to tell, or such a curve is beside other closed
+/// curves), false with why. Per curve, its points at each level from the lowest (at the amount when that is negative, else at 0) to the highest, one level per segment; then per
 /// curve and per segment the sides, two faces between each pair of points next to each other (the first with its edges
 /// 0 and 1 visible, the second with its edges 1 and 2). Mapping coordinates: per curve and level, a map vertex per point
 /// and one more closing a closed curve, u the length along the curve over its whole length (the lengths of its pieces

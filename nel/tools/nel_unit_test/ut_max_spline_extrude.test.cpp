@@ -313,6 +313,110 @@ TEST(CUTMaxSplineExtrude, AnOpenCurveAndANegativeAmount)
 
 namespace {
 
+/// The reference's pentagon of corner knots and line segments, counter-clockwise or clockwise (the same first knot, the
+/// others in the reverse order), in the ground plane (x, y, 0), in a vertical plane (x, 0, y) or in that plane 1 % off the
+/// vertical (x, 0.01 y, y, those y as the bits listed there)
+SPLINESHAPE::SShape pentagon(char plane, bool ccw)
+{
+	const float pent[5][2] = { { 0.f, 0.f }, { 2.f, 0.f }, { 2.5f, 1.5f }, { 1.f, 2.5f }, { -0.5f, 1.2f } };
+	const uint32 tiltedY[5] = { 0x00000000, 0x00000000, 0x3c75c28f, 0x3ccccccc, 0x3c449ba6 };
+	SPLINESHAPE::SShape shape = curve(s_Square, 0, true, 1);
+	for (uint i = 0; i < 5; ++i)
+	{
+		const uint k = ccw || !i ? i : 5 - i;
+		const float a = pent[k][0], b = pent[k][1];
+		SPLINESHAPE::SKnot kn = plane == 'g' ? knot(a, b, 0.f, 1) : plane == 'v' ? knot(a, 0.f, b, 1)
+		                                                                         : knot(a, bitsFloat(tiltedY[k]), b, 1);
+		kn.LType = 1;
+		shape.Curves[0].Knots.push_back(kn);
+	}
+	return shape;
+}
+
+/// Extruded by 1 in one segment, caps off, material ids and smoothing on: the knots each level holds in order (the
+/// first level at 0, the second at 1), two faces per piece in the laid order, material id 2, the groups of a curve of
+/// corners
+void expectExtrudedInOrder(const SPLINESHAPE::SShape &shape, const uint (&order)[5], const std::string &what)
+{
+	SPLINEMESH::SExtrusion extrusion;
+	extrusion.Amount = 1.f;
+	extrusion.GenMatIds = true;
+	extrusion.Smooth = true;
+	SPLINEMESH::SExtrudedMesh mesh;
+	std::string why;
+	ASSERT_TRUE(SPLINEMESH::buildExtrudedMesh(shape, 0, true, false, extrusion, mesh, why)) << what << ": " << why;
+	ASSERT_EQ(10u, mesh.Verts.size()) << what;
+	for (uint v = 0; v < 5; ++v)
+	{
+		const CVector &k = shape.Curves[0].Knots[order[v]].Knot;
+		EXPECT_EQ(k, mesh.Verts[v]) << what << " vertex " << v;
+		EXPECT_EQ(CVector(k.x, k.y, k.z + 1.f), mesh.Verts[5 + v]) << what << " vertex " << 5 + v;
+	}
+	ASSERT_EQ(10u, mesh.Faces.size()) << what;
+	const uint32 groups[5] = { 1, 4, 2, 4, 2 };
+	for (uint k = 0; k < 5; ++k)
+	{
+		const std::string piece = NLMISC::toString("%s piece %u", what.c_str(), k);
+		expectFace(mesh.Faces[k * 2], k, (k + 1) % 5, (k + 1) % 5 + 5, 3, piece);
+		expectFace(mesh.Faces[k * 2 + 1], k, (k + 1) % 5 + 5, k + 5, 6, piece);
+		EXPECT_EQ(groups[k], mesh.Faces[k * 2].SmGroup) << piece;
+		EXPECT_EQ(groups[k], mesh.Faces[k * 2 + 1].SmGroup) << piece;
+		EXPECT_EQ(2u, mesh.Faces[k * 2].MatId) << piece;
+	}
+}
+
+} // namespace
+
+// The direction a closed curve is laid in, from the turn of its projection on XY, as the reference's pentagons show it: in
+// the ground plane, clockwise, reversed as a whole (its vertices the knots 5 4 3 2 1), counter-clockwise as stored; in a
+// vertical plane, on a line in XY, as stored whichever way it turns; 1 % off the vertical, clockwise, reversed (that case
+// is listed with caps, which do not change the sides). The figure eight, as stored, is the first test.
+TEST(CUTMaxSplineExtrude, AClosedCurveIsReversedWhereItTurnsClockwiseInXY)
+{
+	const uint stored[5] = { 0, 1, 2, 3, 4 };
+	const uint reversed[5] = { 4, 3, 2, 1, 0 };
+	expectExtrudedInOrder(pentagon('g', true), stored, "ground, counter-clockwise");
+	expectExtrudedInOrder(pentagon('g', false), reversed, "ground, clockwise");
+	expectExtrudedInOrder(pentagon('v', true), stored, "vertical, counter-clockwise");
+	expectExtrudedInOrder(pentagon('v', false), stored, "vertical, clockwise");
+	expectExtrudedInOrder(pentagon('t', false), reversed, "tilted, clockwise");
+}
+
+// A curve whose projection on XY crosses itself and turns as much one way as the other keeps its order whatever the sign
+// of its area, as the figure eight and the two shoulder rings: here a crossed quad of a negative area, which ear cutting in
+// XY would cap. A curve whose projection touches itself without crossing, or lies on a line only up to rounding (a
+// pentagon in a vertical plane turned about z), is refused, with why: the direction is not known there.
+TEST(CUTMaxSplineExtrude, ACurveThatCrossesItselfInXYKeepsItsOrder)
+{
+	const float crossed[4][2] = { { 0.f, 0.f }, { 0.f, 2.f }, { 1.f, 0.f }, { 1.f, 1.f } };
+	SPLINEMESH::SExtrusion extrusion;
+	extrusion.Amount = 1.f;
+	extrusion.Smooth = true;
+	SPLINEMESH::SExtrudedMesh mesh;
+	std::string why;
+	ASSERT_TRUE(SPLINEMESH::buildExtrudedMesh(curve(crossed, 4, true, 1), 0, true, false, extrusion, mesh, why)) << why;
+	ASSERT_EQ(8u, mesh.Verts.size());
+	for (uint v = 0; v < 4; ++v)
+		EXPECT_EQ(CVector(crossed[v][0], crossed[v][1], 0.f), mesh.Verts[v]) << "vertex " << v;
+
+	const float touching[4][2] = { { 0.f, 0.f }, { 2.f, 0.f }, { 2.f, 2.f }, { 1.f, 0.f } };
+	why.clear();
+	EXPECT_FALSE(SPLINEMESH::buildExtrudedMesh(curve(touching, 4, true, 1), 0, true, false, extrusion, mesh, why));
+	EXPECT_FALSE(why.empty());
+
+	SPLINESHAPE::SShape turned = pentagon('v', true);
+	for (uint k = 0; k < 5; ++k)
+	{
+		CVector &p = turned.Curves[0].Knots[k].Knot;
+		p = CVector(p.x * 0.6f, p.x * 0.8f, p.z);
+	}
+	why.clear();
+	EXPECT_FALSE(SPLINEMESH::buildExtrudedMesh(turned, 0, true, false, extrusion, mesh, why));
+	EXPECT_FALSE(why.empty());
+}
+
+namespace {
+
 /// The graphics folder with a closing slash, empty when NEL_GRAPHICS_DIR is not set
 std::string graphicsFolder()
 {

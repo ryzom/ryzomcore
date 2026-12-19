@@ -29,6 +29,7 @@
 #include <nel/misc/common.h>
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 
@@ -334,6 +335,112 @@ bool buildSplineMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize
 	return true;
 }
 
+// How the points of a closed curve lie projected on the XY plane of the shape, which decides the direction the modifier
+// lays the curve in. The reference's cases: a pentagon that turns clockwise in the ground plane, or in a plane 1 % off the
+// vertical, is reversed; one that turns counter-clockwise keeps its order, and so does a pentagon in a vertical plane
+// (on a line in XY) whichever way it turns, and a figure eight in the ground plane (crossing itself, turning as much one
+// way as the other); so do the two shoulder rings of the male body interface file, mirror images whose projections are
+// such figure eights, one of a negative area (the reference shapes welded to them show both as stored)
+enum TXYProjection
+{
+	/// No two pieces meet but at the points they share: laid by its turn, as layCurves lays it
+	XYSimple,
+	/// Every point on one line: no turn, laid as stored
+	XYOnALine,
+	/// Two pieces cross, and the curve turns as much one way as the other: laid as stored
+	XYCrossing,
+	/// Not known here: points too close to a line to tell, a piece of no length, pieces that touch without crossing, a
+	/// crossing curve that turns, or an area whose sign single precision does not resolve
+	XYUnknown
+};
+
+// The turn from o to a to b in XY: positive counter-clockwise
+static double turnXY(const CVector &o, const CVector &a, const CVector &b)
+{
+	return ((double)a.x - (double)o.x) * ((double)b.y - (double)o.y) - ((double)a.y - (double)o.y) * ((double)b.x - (double)o.x);
+}
+
+// Whether c lies within the box of a and b in XY
+static bool withinXY(const CVector &a, const CVector &b, const CVector &c)
+{
+	return std::min(a.x, b.x) <= c.x && c.x <= std::max(a.x, b.x) && std::min(a.y, b.y) <= c.y && c.y <= std::max(a.y, b.y);
+}
+
+static TXYProjection projectionXY(const std::vector<CVector> &p)
+{
+	const uint n = (uint)p.size();
+	// On a line: the distance of every point from the line through the first point and the one farthest from it
+	uint farthest = 0;
+	double farLength = 0.0, magnitude = 0.0;
+	for (uint i = 0; i < n; ++i)
+	{
+		const double dx = (double)p[i].x - p[0].x, dy = (double)p[i].y - p[0].y;
+		if (dx * dx + dy * dy > farLength)
+		{
+			farLength = dx * dx + dy * dy;
+			farthest = i;
+		}
+		magnitude = std::max(magnitude, std::max(fabs((double)p[i].x), fabs((double)p[i].y)));
+	}
+	if (!farthest)
+		return XYOnALine;
+	double width = 0.0;
+	for (uint i = 0; i < n; ++i)
+		width = std::max(width, fabs(turnXY(p[0], p[farthest], p[i])));
+	width /= sqrt(farLength);
+	if (width == 0.0)
+		return XYOnALine;
+	if (width <= 4.0 * FLT_EPSILON * magnitude)
+		return XYUnknown;
+	for (uint i = 0; i < n; ++i)
+		if (p[i].x == p[(i + 1) % n].x && p[i].y == p[(i + 1) % n].y)
+			return XYUnknown;
+	// Pieces that cross, or touch, other than the pieces next to each other at the point they share
+	bool crossing = false, touching = false;
+	for (uint i = 0; i < n; ++i)
+	{
+		const CVector &a = p[i], &b = p[(i + 1) % n];
+		for (uint j = i + 2; j < n; ++j)
+		{
+			if ((j + 1) % n == i)
+				continue;
+			const CVector &c = p[j], &d = p[(j + 1) % n];
+			const double ta = turnXY(c, d, a), tb = turnXY(c, d, b), tc = turnXY(a, b, c), td = turnXY(a, b, d);
+			if (((ta > 0.0 && tb < 0.0) || (ta < 0.0 && tb > 0.0)) && ((tc > 0.0 && td < 0.0) || (tc < 0.0 && td > 0.0)))
+				crossing = true;
+			else if ((ta == 0.0 && withinXY(c, d, a)) || (tb == 0.0 && withinXY(c, d, b)) || (tc == 0.0 && withinXY(a, b, c))
+			    || (td == 0.0 && withinXY(a, b, d)))
+				touching = true;
+		}
+	}
+	if (crossing)
+	{
+		// The turn of the curve: the angles between each piece and the next, which a piece turning back leaves undecided
+		double turn = 0.0;
+		for (uint i = 0; i < n; ++i)
+		{
+			const CVector &a = p[(i + n - 1) % n], &b = p[i], &c = p[(i + 1) % n];
+			const double e1x = (double)b.x - a.x, e1y = (double)b.y - a.y, e2x = (double)c.x - b.x, e2y = (double)c.y - b.y;
+			const double cross = e1x * e2y - e1y * e2x, dot = e1x * e2x + e1y * e2y;
+			if (cross == 0.0 && dot < 0.0)
+				return XYUnknown;
+			turn += atan2(cross, dot);
+		}
+		return fabs(turn) < 3.14159265358979323846 ? XYCrossing : XYUnknown;
+	}
+	if (touching)
+		return XYUnknown;
+	// The sign of the area, as single precision would sum it
+	double area = 0.0, terms = 0.0;
+	for (uint i = 0; i < n; ++i)
+	{
+		const CVector &a = p[i], &b = p[(i + 1) % n];
+		area += (double)a.x * b.y - (double)b.x * a.y;
+		terms += fabs((double)a.x * b.y) + fabs((double)b.x * a.y);
+	}
+	return fabs(area) <= (double)(n + 1) * FLT_EPSILON * terms ? XYUnknown : XYSimple;
+}
+
 // The length of the piece of a curve between two of its points, in double precision
 static double pieceLength(const CVector &a, const CVector &b)
 {
@@ -353,23 +460,43 @@ bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimi
 	layCurves(shape, steps, optimize, adaptive, laid);
 	const uint nc = (uint)laid.Points.size();
 
-	// A closed curve whose morph cap fails (in XY no ear is left to cut, as where the curve crosses itself and has no
-	// direction) keeps the direction it is stored in: the two shoulder rings of the male body interface file, mirror
-	// images of each other whose XY areas have opposite signs, are both extruded as stored (the reference shapes welded to
-	// them show it, by the collapse of the ring). The others are laid as layCurves lays them, as for a cap.
+	// The direction of each closed curve (TXYProjection): as layCurves lays it where its projection on XY is simple, as it
+	// is stored where that projection lies on a line or crosses itself; refused where it is not known. How curves beside
+	// others are laid is known for simple projections only (the holes of layCurves).
 	bool anyClosed = false, nested = false, capFails = false;
+	uint closedCurves = 0;
+	bool anyNotSimple = false;
 	for (uint c = 0; c < nc; ++c)
 	{
 		if (!laid.Closed[c])
 			continue;
 		anyClosed = true;
+		++closedCurves;
 		nested = nested || laid.Nested[c];
 		std::vector<SCapTri> tris;
 		if (!capPolygon(laid.Points[c], tris))
-		{
 			capFails = true;
+		const TXYProjection projection = projectionXY(laid.Points[c]);
+		if (projection == XYUnknown)
+		{
+			why = NLMISC::toString("the projection of closed curve %u on the XY plane of the shape lies too close to a line to tell, "
+			                       "has a piece of no length, touches itself without crossing, crosses itself and turns, or "
+			                       "has an area too small to tell its turn: the direction the modelling program lays it in is not "
+			                       "known here",
+			    c);
+			return false;
+		}
+		if (projection != XYSimple)
+		{
+			anyNotSimple = true;
 			tessellateSpline(shape.Curves[c], steps, optimize, adaptive, laid.Points[c], laid.Smooth[c]);
 		}
+	}
+	if (anyNotSimple && closedCurves > 1)
+	{
+		why = "closed curves whose projections on the XY plane of the shape cross themselves or lie on a line are beside "
+		      "other closed curves: how the modelling program lays them is not known here";
+		return false;
 	}
 
 	// The caps: where the closed curves can be capped, the program caps them, which is not built here; where their morph
