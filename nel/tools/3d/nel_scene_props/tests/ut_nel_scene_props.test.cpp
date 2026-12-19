@@ -460,13 +460,17 @@ TEST(NelSceneProps, ARowAProcessReadsHasThatProcessInItsKeptOutputs)
 	};
 	const std::map<std::string, double> ids = numberDefines(NEL_SCENE_PROPS_EXPORT_IDS);
 #define NL_ROW(x) { #x, x }
-	// the rows these sources name by their names
+	// the rows these sources name by their names (of the animation process: the nodes whose tracks it writes, the prefix
+	// of their tracks, their note and SkeletonSpawnScript tracks; of the skeleton weight process: the nodes it writes and
+	// their weight; of the biped rig: the distance at which the skeleton disables a bone)
 	const struct
 	{
 		const char *Name;
 		TNodeProp Prop;
 	} named[] = { NL_ROW(DontExport), NL_ROW(Collision), NL_ROW(CollisionExterior), NL_ROW(CharacterLod), NL_ROW(Vegetable),
-		NL_ROW(LmcAmbientAlways), NL_ROW(LmcDiffuseAlways), NL_ROW(LodCoarseMesh), NL_ROW(RadialNormal28) };
+		NL_ROW(LmcAmbientAlways), NL_ROW(LmcDiffuseAlways), NL_ROW(LodCoarseMesh), NL_ROW(RadialNormal28), NL_ROW(ExportNodeAnimation),
+		NL_ROW(AnimationPrefixName), NL_ROW(InstanceName), NL_ROW(ExportNoteTrack), NL_ROW(ExportSssTrack), NL_ROW(ExportSwt),
+		NL_ROW(ExportSwtWeight), NL_ROW(BoneLodDistance) };
 #undef NL_ROW
 	uint checked = 0;
 	for (size_t p = 0; p < sizeof(processes) / sizeof(processes[0]); ++p)
