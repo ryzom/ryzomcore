@@ -56,6 +56,13 @@ def enumerate_corpus(graphics_dir):
     return files
 
 
+def export_path(tempdir, pid, index, path):
+    """The file the T3 export of the file of the given index of the corpus writes into the temporary folder: named after
+    the process of the run and the index as well as the file, so that two files of one name in two ecosystems, which run
+    side by side in the pool, and two runs at once write paths of their own."""
+    return os.path.join(tempdir, "pacs_prim_corpus.%d.%d.%s.pacs_prim" % (pid, index, os.path.splitext(os.path.basename(path))[0]))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--graphics", default=os.path.expanduser("~/ryzomcore_graphics"))
@@ -116,7 +123,7 @@ def main():
                                        capture_output=True).returncode == 0
         if args.t3:
             base = os.path.splitext(os.path.basename(path))[0]
-            out = os.path.join(tempfile.gettempdir(), "pacs_prim_corpus.%d.%s.pacs_prim" % (os.getpid(), base))
+            out = export_path(tempfile.gettempdir(), os.getpid(), idx, path)
             r = subprocess.run([export_bin, "--frame", "0", path, out], capture_output=True, text=True)
             if r.returncode == 3:
                 res["t3"] = ("nothing", None)

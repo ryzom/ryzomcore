@@ -445,6 +445,12 @@ IF (Python3_Interpreter_FOUND)
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_pacs_prim_corpus PROPERTIES SKIP_RETURN_CODE 77)
 
+	# pacs_prim_corpus_test.py: the path the export of each file of pacs_prim_corpus.py writes, one of its own for two
+	# files of one name in two ecosystems and for two runs (needs neither binaries nor an asset checkout).
+	ADD_TEST(NAME pipeline_max_pacs_prim_paths
+		COMMAND ${Python3_EXECUTABLE} pacs_prim_corpus_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 	# cmb_corpus.py: T1/T2/T3 over the 16 direct RBankCmbSourceDirectories construction files
 	# (gated, DIRECT_DIFF_BUDGET) plus an informational (non-gated) sweep of the ligo brick
 	# corpus via --ligo. See the script docstring for the known open diff classes. The collision meshes of one name
