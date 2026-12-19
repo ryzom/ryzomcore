@@ -58,7 +58,8 @@ struct SPropEdit
 };
 
 /// Sets NeL properties of nodes of a .max file as pipeline_max_node_props set does, and saves the result to another
-/// file. False with the reason.
+/// file. False with the reason. The tool's set path is CMaxNodeProps::set after the value is read from its text: it
+/// refuses what the property table refuses (canSet, NLSCENEPROPS::nodePropAccepts), here as in the tool.
 inline bool editCopy(const std::string &source, const std::string &target, const std::vector<SPropEdit> &edits, std::string &why)
 {
 	using namespace PIPELINE::MAX;

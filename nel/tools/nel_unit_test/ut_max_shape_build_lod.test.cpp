@@ -184,6 +184,25 @@ protected:
 	std::string m_Graphics;
 };
 
+// The edited copies of the tests are made as pipeline_max_node_props set makes them: a value the tool refuses (a
+// distance below 0, a number for a switch) is refused, with the key, and nothing is written
+TEST_F(CUTMaxShapeLodCorpus, AnEditedCopyRefusesAValueTheNodePropertyToolRefuses)
+{
+	using NLSCENEPROPS::CPropValue;
+	CScratchDir scratch("max_shape_build_lod_refused");
+	const std::string target = scratch.dir() + "refused.max";
+	const CPropValue refused[] = { CPropValue::fromFloat(-1.f), CPropValue::fromInt(10) };
+	for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
+	{
+		std::string why;
+		EXPECT_FALSE(editCopy(m_Graphics + LOD_SCENE, target, std::vector<SPropEdit>(1, SPropEdit(LOD_SCENE_COARSE, "lod.dist_max", refused[i])), why));
+		EXPECT_NE(std::string::npos, why.find("lod.dist_max")) << why;
+		EXPECT_FALSE(NLMISC::CFile::fileExists(target));
+	}
+	std::string why;
+	EXPECT_TRUE(editCopy(m_Graphics + LOD_SCENE, target, std::vector<SPropEdit>(1, SPropEdit(LOD_SCENE_COARSE, "lod.dist_max", CPropValue::fromFloat(10.f))), why)) << why;
+}
+
 /// The vertices of a built geometry, in the order of its vertex buffer
 struct SVertices
 {
