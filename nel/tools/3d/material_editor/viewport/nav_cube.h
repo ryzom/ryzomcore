@@ -152,26 +152,27 @@ struct SCubeHit
  * per axis) seen in an orthographic projection with the rotation of the view's camera, so that it is turned as the
  * scene is. Positions are device pixels of the view, from its top left, y down. Each face is divided as a grid of three
  * by three: its middle is the face's straight view, a band along a side the view of the edge there, a square at a corner
- * the view of that corner; the bands are EdgeBand of the side wide. The home button is a round button at the top left
- * of the box. The axes of the world, turned as the cube, are at its bottom left, apart from the cube so that they never
- * cover its labels: red for X, green for Y and blue for Z (the colours of the Zone Painter's gizmo). The centre of the
- * button and the origin of the axes are a pair beside the cube: in one column, as far above the middle of the box as
- * below it. Only the cube and the home button take the pointer.
+ * the view of that corner; the bands are EdgeBand of the side wide. The home button is a round button in the top right
+ * corner of the box, which the cube never reaches however it is turned. The axes of the world, turned as the cube, are
+ * in a square box of their own at the bottom left corner of the view, as far from its edges as the cube's box is from
+ * the top right one: red for X, green for Y and blue for Z (the colours of the Zone Painter's gizmo). They are shown
+ * with the cube. Only the cube and the home button take the pointer.
  */
 class CNavCubeLayout
 {
 public:
-	/// In pixels at a display scale of 100 %: the side of the box, its margin from the edges of the view, half the side
-	/// of the cube, and the radius of the home button and the place of its centre from the box's top left.
+	/// In pixels at a display scale of 100 %: the side of the box, its margin from the edges of the view (and that of the
+	/// box of the axes), half the side of the cube, and the radius of the home button and the place of its centre from the
+	/// box's top right corner, each way.
 	static const float BoxSize;
 	static const float Margin;
 	static const float HalfSide;
 	static const float HomeRadius;
-	static const float HomeCentre;
+	static const float HomeCorner;
 	/// The width of the band of an edge, as a part of the side of a face.
 	static const float EdgeBand;
-	/// The origin of the axes from the box's bottom left corner, each way (as far as the centre of the home button is from
-	/// the top left one), and the length of an axis, in pixels at 100 %.
+	/// The origin of the axes from each edge of their box, in its middle (the box is twice that a side), and the length of
+	/// an axis, in pixels at 100 %.
 	static const float AxesCorner;
 	static const float AxisLength;
 	/// The cube is made smaller in a view smaller than ShrinkBelow boxes on its narrower side, down to MinimumFactor of
@@ -196,7 +197,8 @@ public:
 
 	CNavCubeLayout();
 
-	/// The view's size in device pixels and its display scale (device pixels per pixel): the box takes its place.
+	/// The view's size in device pixels and its display scale (device pixels per pixel): the box and the box of the axes
+	/// take their places.
 	void place(float viewWidth, float viewHeight, float scale);
 	/// The rotation of the view's camera (its position does not count).
 	void setRotation(const NLMISC::CMatrix &camera);
@@ -232,8 +234,13 @@ public:
 
 	/// What a point of the screen is on.
 	SCubeHit hit(const NLMISC::CVector2f &point) const;
-	/// The axes: their origin on the screen, the end of an axis (0 X, 1 Y, 2 Z) and how far it points away from the viewer
-	/// (-1 straight at the viewer, 1 straight away).
+	/// The box of the axes at the bottom left of the view: its top left corner and its side, device pixels (a side of 0
+	/// while the cube is not shown).
+	float axesLeft() const { return m_AxesLeft; }
+	float axesTop() const { return m_AxesTop; }
+	float axesSize() const { return m_AxesSize; }
+	/// The axes: their origin on the screen, the middle of their box, the end of an axis (0 X, 1 Y, 2 Z) and how far it
+	/// points away from the viewer (-1 straight at the viewer, 1 straight away).
 	NLMISC::CVector2f axesOrigin() const;
 	NLMISC::CVector2f axisTip(uint axis) const;
 	float axisDepth(uint axis) const;
@@ -248,6 +255,9 @@ private:
 	float m_Top = 0.f;
 	float m_Size = 0.f;
 	float m_Unit = 1.f;
+	float m_AxesLeft = 0.f;
+	float m_AxesTop = 0.f;
+	float m_AxesSize = 0.f;
 	NLMISC::CMatrix m_Rotation;
 	SFace m_Faces[6];
 };

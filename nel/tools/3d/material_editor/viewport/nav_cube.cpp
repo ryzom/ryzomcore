@@ -289,16 +289,15 @@ float angleToView(const NLMISC::CMatrix &camera, const SCubeView &view)
 
 } // namespace NavCube
 
-// a cube of 64 pixels (at most 55 from the middle of the box whichever way it is turned), the home button and the axes
-// in two corners of the box, clear of it. The centre of the button and the origin of the axes are as far from their corner
-// each (the axes with their letters reach 25 pixels from their origin): one column, as far above the middle of the box as
-// below it, so that the two are a pair beside the cube, each as far from it (72 pixels from its middle, 6 clear of it at the
-// least for the button)
+// a cube of 64 pixels in a box of 156 (at most 55.4 from the middle of the box whichever way it is turned), the home
+// button in the top right corner of the box, 4 pixels in from its two edges: 89 pixels from the middle of the box, its rim
+// 22 clear of the cube at the least (33 in the straight views). The axes in a box of 54 at the bottom left of the view,
+// their origin in its middle: the axes with their letters stay in it however they are turned
 const float CNavCubeLayout::BoxSize = 156.f;
 const float CNavCubeLayout::Margin = 6.f;
 const float CNavCubeLayout::HalfSide = 32.f;
 const float CNavCubeLayout::HomeRadius = 11.f;
-const float CNavCubeLayout::HomeCentre = 27.f;
+const float CNavCubeLayout::HomeCorner = 15.f;
 const float CNavCubeLayout::EdgeBand = 0.25f;
 const float CNavCubeLayout::AxesCorner = 27.f;
 const float CNavCubeLayout::AxisLength = 15.f;
@@ -338,15 +337,21 @@ void CNavCubeLayout::update()
 		m_Size = 0.f;
 		m_Unit = m_Scale;
 		m_Left = m_Top = 0.f;
+		m_AxesSize = 0.f;
+		m_AxesLeft = m_AxesTop = 0.f;
 	}
 	else
 	{
-		// on whole device pixels: the picture of the box is drawn texel for pixel
+		// on whole device pixels: the pictures of the boxes are drawn texel for pixel
 		m_Unit = m_Scale * factor;
 		m_Size = floorf(BoxSize * m_Unit + 0.5f);
 		const float margin = floorf(Margin * m_Unit + 0.5f);
 		m_Left = m_ViewWidth - margin - m_Size;
 		m_Top = margin;
+		// the axes in the opposite corner, as far from its edges
+		m_AxesSize = floorf(2.f * AxesCorner * m_Unit + 0.5f);
+		m_AxesLeft = margin;
+		m_AxesTop = m_ViewHeight - margin - m_AxesSize;
 	}
 	const NLMISC::CVector j = m_Rotation.getJ();
 	for (uint f = 0; f < faceCount(); ++f)
@@ -371,7 +376,7 @@ NLMISC::CVector2f CNavCubeLayout::centre() const
 
 NLMISC::CVector2f CNavCubeLayout::homeCentre() const
 {
-	return NLMISC::CVector2f(m_Left + HomeCentre * m_Unit, m_Top + HomeCentre * m_Unit);
+	return NLMISC::CVector2f(m_Left + m_Size - HomeCorner * m_Unit, m_Top + HomeCorner * m_Unit);
 }
 
 NLMISC::CVector2f CNavCubeLayout::project(const NLMISC::CVector &point) const
@@ -446,7 +451,7 @@ SCubeHit CNavCubeLayout::hit(const NLMISC::CVector2f &point) const
 
 NLMISC::CVector2f CNavCubeLayout::axesOrigin() const
 {
-	return NLMISC::CVector2f(m_Left + AxesCorner * m_Unit, m_Top + m_Size - AxesCorner * m_Unit);
+	return NLMISC::CVector2f(m_AxesLeft + m_AxesSize * 0.5f, m_AxesTop + m_AxesSize * 0.5f);
 }
 
 NLMISC::CVector2f CNavCubeLayout::axisTip(uint axis) const

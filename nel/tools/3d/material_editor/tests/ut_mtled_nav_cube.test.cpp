@@ -25,14 +25,21 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <QApplication>
+#include <QImage>
+#include <QPalette>
+#include <QRectF>
+
 #include "viewport/nav_cube.h"
 #include "viewport/nav_cube_control.h"
 
 #include <nel/misc/common.h>
 
+#include <algorithm>
 #include <cmath>
 #include <set>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -81,6 +88,65 @@ SCubeView sign3(float x, float y, float z)
 {
 	const auto s = [](float a) { return a > 0.f ? 1 : (a < 0.f ? -1 : 0); };
 	return SCubeView(s(x), s(y), s(z));
+}
+
+/// The rotations the placement of the home button and of the axes is checked at: the 26 views, then every heading and pitch
+/// an orbit reaches, in steps of 15 degrees.
+std::vector<CMatrix> placementRotations()
+{
+	std::vector<CMatrix> rotations;
+	for (const SCubeView &view : NavCube::views())
+		rotations.push_back(NavCube::viewRotation(view));
+	for (int heading = 0; heading < 360; heading += 15)
+	{
+		for (int pitch = -90; pitch <= 90; pitch += 15)
+		{
+			SCubeOrientation orientation;
+			orientation.Heading = (float)heading * s_Degree;
+			orientation.Pitch = (float)pitch * s_Degree;
+			rotations.push_back(NavCube::rotationOf(orientation));
+		}
+	}
+	return rotations;
+}
+
+float distanceToSegment(const CVector2f &p, const CVector2f &a, const CVector2f &b)
+{
+	const CVector2f ab = b - a;
+	const float length2 = ab * ab;
+	const float t = length2 > 0.f ? std::max(0.f, std::min(1.f, ((p - a) * ab) / length2)) : 0.f;
+	return (p - (a + ab * t)).norm();
+}
+
+/// How far a point is from the cube as the faces turned to the camera cover the screen (what is drawn of it and what takes
+/// clicks): 0 on it.
+float distanceToCube(const CNavCubeLayout &layout, const CVector2f &point)
+{
+	float least = 1e9f;
+	for (uint f = 0; f < CNavCubeLayout::faceCount(); ++f)
+	{
+		const CNavCubeLayout::SFace &face = layout.face(f);
+		if (face.Facing <= 1e-3f)
+			continue;
+		float u = 0.f, v = 0.f;
+		if (layout.faceCoordinates(f, point, u, v) && fabsf(u) <= 1.f && fabsf(v) <= 1.f)
+			return 0.f;
+		const CVector2f corners[4] = { face.Origin - face.AxisU - face.AxisV, face.Origin + face.AxisU - face.AxisV, face.Origin + face.AxisU + face.AxisV,
+			face.Origin - face.AxisU + face.AxisV };
+		for (int i = 0; i < 4; ++i)
+			least = std::min(least, distanceToSegment(point, corners[i], corners[(i + 1) % 4]));
+	}
+	return least;
+}
+
+QRectF boxOf(const CNavCubeLayout &layout)
+{
+	return QRectF(layout.left(), layout.top(), layout.size(), layout.size());
+}
+
+QRectF axesBoxOf(const CNavCubeLayout &layout)
+{
+	return QRectF(layout.axesLeft(), layout.axesTop(), layout.axesSize(), layout.axesSize());
 }
 
 } // namespace
@@ -378,9 +444,10 @@ TEST(CUTMtledNavCube, theNinePartsOfAFace)
 	EXPECT_EQ(layout.hit(facePoint(layout, 0, 1.1f, 0.f)).Kind, SCubeHit::None);
 	float u = 0.f, v = 0.f;
 	EXPECT_FALSE(layout.faceCoordinates(2, layout.centre(), u, v));
-	// the home button at the top left of the box, nothing in its other corners
+	// the home button at the top right of the box, nothing in its other corners
 	EXPECT_EQ(layout.hit(layout.homeCentre()).Kind, SCubeHit::Home);
-	EXPECT_EQ(layout.hit(layout.homeCentre() + CVector2f(layout.homeRadius() * 0.7f, 0.f)).Kind, SCubeHit::Home);
+	EXPECT_EQ(layout.hit(layout.homeCentre() + CVector2f(-layout.homeRadius() * 0.7f, 0.f)).Kind, SCubeHit::Home);
+	EXPECT_EQ(layout.hit(CVector2f(layout.left() + 2.f, layout.top() + 2.f)).Kind, SCubeHit::None);
 	EXPECT_EQ(layout.hit(CVector2f(layout.left() + 2.f, layout.top() + layout.size() - 2.f)).Kind, SCubeHit::None);
 	EXPECT_EQ(layout.hit(CVector2f(layout.left() + layout.size() - 2.f, layout.top() + layout.size() - 2.f)).Kind, SCubeHit::None);
 	// a face's middle is 32 pixels across at 100 %, its bands 16
@@ -422,11 +489,11 @@ TEST(CUTMtledNavCube, theFacesSeenThePartsOfAViewAndTheAxes)
 	EXPECT_FALSE(CNavCubeLayout::facePartOf(front, NavCube::Top, u0, v0, u1, v1));
 	EXPECT_FALSE(CNavCubeLayout::facePartOf(front, SCubeView(0, 1, 1), u0, v0, u1, v1));
 
-	// the axes at the bottom left of the box, turned as the cube: from the front X to the right, Z up, Y away from the viewer
+	// the axes in the middle of their box, turned as the cube: from the front X to the right, Z up, Y away from the viewer
 	layout.setRotation(NavCube::viewRotation(NavCube::Front));
 	const CVector2f origin = layout.axesOrigin();
-	EXPECT_EQ(origin.x, layout.left() + CNavCubeLayout::AxesCorner);
-	EXPECT_EQ(origin.y, layout.top() + layout.size() - CNavCubeLayout::AxesCorner);
+	EXPECT_EQ(origin.x, layout.axesLeft() + CNavCubeLayout::AxesCorner);
+	EXPECT_EQ(origin.y, layout.axesTop() + layout.axesSize() - CNavCubeLayout::AxesCorner);
 	EXPECT_NEAR((layout.axisTip(0) - origin).x, CNavCubeLayout::AxisLength, 1e-4f);
 	EXPECT_NEAR((layout.axisTip(0) - origin).y, 0.f, 1e-4f);
 	EXPECT_NEAR((layout.axisTip(2) - origin).y, -CNavCubeLayout::AxisLength, 1e-4f);
@@ -437,15 +504,6 @@ TEST(CUTMtledNavCube, theFacesSeenThePartsOfAViewAndTheAxes)
 	layout.setRotation(NavCube::viewRotation(NavCube::Top));
 	EXPECT_NEAR((layout.axisTip(1) - layout.axesOrigin()).y, -CNavCubeLayout::AxisLength, 1e-4f);
 	EXPECT_NEAR(layout.axisDepth(2), -1.f, 1e-5f);
-	// wherever the cube is turned the axes and their letters stay in the box (an axis and its letter reach 25 pixels from
-	// the origin), and nothing of them takes the pointer
-	for (const SCubeView &view : NavCube::views())
-	{
-		layout.setRotation(NavCube::viewRotation(view));
-		EXPECT_GE(layout.axesOrigin().x - 25.f, layout.left()) << NavCube::viewName(view);
-		EXPECT_LE(layout.axesOrigin().y + 25.f, layout.top() + layout.size()) << NavCube::viewName(view);
-		EXPECT_EQ(layout.hit(layout.axesOrigin()).Kind, SCubeHit::None) << NavCube::viewName(view);
-	}
 }
 
 TEST(CUTMtledNavCube, theLabelsAndTheTips)
@@ -464,12 +522,13 @@ TEST(CUTMtledNavCube, theLabelsAndTheTips)
 	EXPECT_NE(CNavCubeControl::toolTip(hit).indexOf("Home"), -1);
 }
 
-// The home button and the axes stand beside the cube as a pair: the centre of the button and the origin of the axes are in one
-// column at the left of the cube, as far above the middle of the box as below it, so that each is as far from the cube. The
-// button, and the axes with their letters, stay in the box and clear of the cube however it is turned; a point of the button as
-// it is drawn hits the button, at every display scale; the axes point as the faces of the cube do
-TEST(CUTMtledNavCube, theHomeButtonAndTheAxesAreAPairBesideTheCube)
+// The home button in the top right corner of the cube's box, 4 pixels of the design in from its top and right edges: clear of
+// the cube as it is drawn and of its click areas by a gap that shows, in the 26 views and wherever an orbit turns the cube,
+// at every display scale. A point of the button as it is drawn hits the button, and no point of the cube does
+TEST(CUTMtledNavCube, theHomeButtonIsInTheTopRightCornerOfTheBoxClearOfTheCube)
 {
+	const QPalette palette = QApplication::palette();
+	const std::vector<CMatrix> rotations = placementRotations();
 	const float scales[] = { 1.f, 1.25f, 1.5f, 2.f, 3.f };
 	for (float scale : scales)
 	{
@@ -477,53 +536,127 @@ TEST(CUTMtledNavCube, theHomeButtonAndTheAxesAreAPairBesideTheCube)
 		CNavCubeLayout layout;
 		layout.place(1000.f * scale, 800.f * scale, scale);
 		ASSERT_TRUE(layout.shown());
-		const float unit = layout.unit();
-		const CVector2f centre = layout.centre(), button = layout.homeCentre(), origin = layout.axesOrigin();
-		// one column, at the left of the cube; mirrored about the middle of the box (within a device pixel: the box is placed on
-		// whole pixels)
-		EXPECT_NEAR(button.x, origin.x, 1e-3f) << "the button and the axes are not in one column";
-		EXPECT_LT(button.x, centre.x - layout.halfSide());
-		EXPECT_LT(button.y, centre.y);
-		EXPECT_GT(origin.y, centre.y);
-		EXPECT_NEAR(centre.y - button.y, origin.y - centre.y, 1.f) << "the button is not as far above the middle of the box as the axes are below it";
-		EXPECT_NEAR((button - centre).norm(), (origin - centre).norm(), 1.f) << "the button and the axes are not as far from the cube";
-		// in a straight view the cube is a square: as far from its nearest corner each
-		layout.setRotation(NavCube::viewRotation(NavCube::Front));
-		const CVector2f topLeft = layout.project(CVector(-1.f, -1.f, 1.f)), bottomLeft = layout.project(CVector(-1.f, -1.f, -1.f));
-		EXPECT_NEAR((button - topLeft).norm(), (origin - bottomLeft).norm(), 1.f);
-		// the button in the box
-		EXPECT_GE(button.x - layout.homeRadius(), layout.left());
-		EXPECT_GE(button.y - layout.homeRadius(), layout.top());
-		// a point of the button as drawn hits it: its centre, and four points just inside its edge; just outside hits nothing of it
-		EXPECT_EQ(layout.hit(button).Kind, SCubeHit::Home);
-		const float inside = layout.homeRadius() - 0.75f, outside = layout.homeRadius() + 0.75f;
+		const float unit = layout.unit(), radius = layout.homeRadius();
+		const CVector2f button = layout.homeCentre();
+		// in the box, as far in from its right edge as from its top edge
+		const float fromRight = layout.left() + layout.size() - (button.x + radius), fromTop = button.y - radius - layout.top();
+		EXPECT_NEAR(fromRight, 4.f * unit, 1e-3f) << "the home button is not at the right edge of the box";
+		EXPECT_NEAR(fromTop, 4.f * unit, 1e-3f) << "the home button is not at the top edge of the box";
+		EXPECT_GT(button.x, layout.centre().x + layout.halfSide()) << "the home button is not at the right of the cube";
+		EXPECT_LT(button.y, layout.centre().y - layout.halfSide()) << "the home button is not above the cube";
+
+		// clear of the cube: the rim of the button 20 pixels of the design from it at the least; no point of a face seen hits the
+		// button
+		float least = 1e9f;
+		for (const CMatrix &rotation : rotations)
+		{
+			layout.setRotation(rotation);
+			least = std::min(least, distanceToCube(layout, button) - radius);
+			for (uint f = 0; f < CNavCubeLayout::faceCount(); ++f)
+			{
+				if (layout.face(f).Facing <= 1e-3f)
+					continue;
+				for (float u = -1.f; u <= 1.f; u += 0.25f)
+				{
+					for (float v = -1.f; v <= 1.f; v += 0.25f)
+						ASSERT_NE(layout.hit(facePoint(layout, f, u, v)).Kind, SCubeHit::Home) << "face " << f << " at " << u << ", " << v;
+				}
+			}
+		}
+		EXPECT_GE(least, 20.f * unit) << "the cube comes within " << least / unit << " pixels of the design of the home button";
+
+		// a point of the button as drawn hits the button: in every pixel of the picture around its centre that is painted at
+		// least half (the cube is far from there), the point nearest the centre; and those pixels are as many as a disc of its
+		// radius covers
+		layout.setRotation(rotations.front());
+		const QImage picture = CNavCubeControl::paint(layout, SCubeHit(), false, palette);
+		ASSERT_FALSE(picture.isNull());
+		int painted = 0;
+		const int x0 = std::max(0, (int)floorf(button.x - radius - layout.left()) - 2), x1 = std::min(picture.width() - 1, (int)ceilf(button.x + radius - layout.left()) + 2);
+		const int y0 = std::max(0, (int)floorf(button.y - radius - layout.top()) - 2), y1 = std::min(picture.height() - 1, (int)ceilf(button.y + radius - layout.top()) + 2);
+		for (int y = y0; y <= y1; ++y)
+		{
+			for (int x = x0; x <= x1; ++x)
+			{
+				if (qAlpha(picture.pixel(x, y)) < 128)
+					continue;
+				++painted;
+				const float left = layout.left() + (float)x, top = layout.top() + (float)y;
+				const CVector2f at(std::max(left, std::min(left + 1.f, button.x)), std::max(top, std::min(top + 1.f, button.y)));
+				EXPECT_EQ(layout.hit(at).Kind, SCubeHit::Home) << "the pixel " << x << ", " << y << " of the button as drawn";
+			}
+		}
+		EXPECT_GT(painted, (int)(2.8f * radius * radius)) << "the home button is not drawn at its place";
+		// just outside its rim, nothing of the button
 		const CVector2f ways[4] = { CVector2f(1.f, 0.f), CVector2f(-1.f, 0.f), CVector2f(0.f, 1.f), CVector2f(0.f, -1.f) };
 		for (const CVector2f &way : ways)
 		{
-			EXPECT_EQ(layout.hit(button + way * inside).Kind, SCubeHit::Home);
-			EXPECT_NE(layout.hit(button + way * outside).Kind, SCubeHit::Home);
+			EXPECT_EQ(layout.hit(button + way * (radius - 0.75f)).Kind, SCubeHit::Home);
+			EXPECT_EQ(layout.hit(button + way * (radius + 0.75f)).Kind, SCubeHit::None);
 		}
-		// however the cube is turned: the button is clear of the cube by two pixels of the design at least (no point of its
-		// edge, nor one two pixels outside it, hits a view), and the axes with their letters (25 pixels from their origin) stay
-		// in the box
-		for (int heading = 0; heading < 360; heading += 15)
+	}
+}
+
+// The axes in a box of their own at the bottom left corner of the view, as far in from its left and bottom edges as the cube's
+// box is from its top and right ones, their origin in its middle, at every display scale. The axes with their letters stay
+// inside that box (so inside the view) however they are turned, nothing of them takes the pointer, and they point as the
+// faces of the cube do
+TEST(CUTMtledNavCube, theAxesAreInTheBottomLeftCornerOfTheView)
+{
+	const std::vector<CMatrix> rotations = placementRotations();
+	const float scales[] = { 1.f, 1.25f, 1.5f, 2.f, 3.f };
+	for (float scale : scales)
+	{
+		SCOPED_TRACE(scale);
+		const float width = 1000.f * scale, height = 800.f * scale;
+		CNavCubeLayout layout;
+		layout.place(width, height, scale);
+		ASSERT_TRUE(layout.shown());
+		const float unit = layout.unit();
+		// the cube's box at the top right, its margin the same from both edges
+		const float margin = layout.top();
+		ASSERT_EQ(layout.left() + layout.size(), width - margin);
+		EXPECT_EQ(layout.axesLeft(), margin) << "the axes are not at the left edge of the view";
+		EXPECT_EQ(layout.axesTop() + layout.axesSize(), height - margin) << "the axes are not at the bottom edge of the view";
+		EXPECT_EQ(layout.axesSize(), floorf(2.f * CNavCubeLayout::AxesCorner * unit + 0.5f));
+		EXPECT_EQ(layout.axesOrigin().x, layout.axesLeft() + 0.5f * layout.axesSize());
+		EXPECT_EQ(layout.axesOrigin().y, layout.axesTop() + 0.5f * layout.axesSize());
+		EXPECT_TRUE(QRectF(0.f, 0.f, width, height).contains(axesBoxOf(layout)));
+
+		// the axes with their letters inside their box whichever way they are turned: painted with a border around the box,
+		// nothing in the border
+		const int border = (int)ceilf(8.f * unit);
+		for (const CMatrix &rotation : rotations)
 		{
-			for (int pitch = -90; pitch <= 90; pitch += 15)
+			layout.setRotation(rotation);
+			const QImage picture = CNavCubeControl::paintAxes(layout, border);
+			const int side = (int)layout.axesSize() + 2 * border;
+			ASSERT_EQ(picture.width(), side);
+			ASSERT_EQ(picture.height(), side);
+			int outside = 0, inside = 0;
+			for (int y = 0; y < side; ++y)
 			{
-				SCubeOrientation orientation;
-				orientation.Heading = (float)heading * s_Degree;
-				orientation.Pitch = (float)pitch * s_Degree;
-				layout.setRotation(NavCube::rotationOf(orientation));
-				for (int a = 0; a < 360; a += 10)
+				for (int x = 0; x < side; ++x)
 				{
-					const CVector2f way(cosf((float)a * s_Degree), sinf((float)a * s_Degree));
-					ASSERT_NE(layout.hit(button + way * (layout.homeRadius() + 2.f * unit)).Kind, SCubeHit::View)
-					    << "the cube reaches the home button at heading " << heading << ", pitch " << pitch;
+					if (qAlpha(picture.pixel(x, y)) == 0)
+						continue;
+					const bool inBox = x >= border && x < side - border && y >= border && y < side - border;
+					++(inBox ? inside : outside);
 				}
-				ASSERT_GE(layout.axesOrigin().x - 25.f * unit, layout.left());
-				ASSERT_LE(layout.axesOrigin().y + 25.f * unit, layout.top() + layout.size());
 			}
+			ASSERT_EQ(outside, 0) << "the axes reach out of their box: heading " << NavCube::orientationOf(rotation).Heading / s_Degree << ", pitch "
+			                      << NavCube::orientationOf(rotation).Pitch / s_Degree;
+			ASSERT_GT(inside, 0);
+			// nothing of them takes the pointer
+			ASSERT_EQ(layout.hit(layout.axesOrigin()).Kind, SCubeHit::None);
+			for (uint axis = 0; axis < 3; ++axis)
+				ASSERT_EQ(layout.hit(layout.axisTip(axis)).Kind, SCubeHit::None);
 		}
+		// the picture of the box alone is the box
+		const QImage box = CNavCubeControl::paintAxes(layout);
+		EXPECT_EQ(box.width(), (int)layout.axesSize());
+		EXPECT_EQ(box.height(), (int)layout.axesSize());
+
 		// the axes point as the faces of the cube do: each axis toward the face of its positive side (right, back, top), on the
 		// screen, wherever the cube is turned (but for an axis seen end on, which has no way on the screen)
 		const SCubeView positive[3] = { NavCube::Right, NavCube::Back, NavCube::Top };
@@ -544,4 +677,51 @@ TEST(CUTMtledNavCube, theHomeButtonAndTheAxesAreAPairBesideTheCube)
 			}
 		}
 	}
+}
+
+// The box of the axes and the cube's box apart and inside the view in every view the cube is shown in, down to the least size
+// of the view (64 by 64, CViewportWidget), at every display scale. The axes are shown with the cube: in a view whose narrower
+// side is less than 234 pixels of the design, neither is
+TEST(CUTMtledNavCube, theAxesAndTheCubeNeverMeetDownToTheLeastView)
+{
+	const float scales[] = { 1.f, 1.25f, 1.5f, 2.f, 3.f };
+	for (float scale : scales)
+	{
+		SCOPED_TRACE(scale);
+		int shown = 0, hidden = 0;
+		CNavCubeLayout layout;
+		for (int h = 64; h <= 900; h += 6)
+		{
+			for (int w = 64; w <= 1200; w += 6)
+			{
+				const float width = floorf((float)w * scale), height = floorf((float)h * scale);
+				layout.place(width, height, scale);
+				if (!layout.shown())
+				{
+					++hidden;
+					ASSERT_EQ(layout.axesSize(), 0.f) << w << " x " << h;
+					continue;
+				}
+				++shown;
+				const QRectF view(0.f, 0.f, width, height), cube = boxOf(layout), axes = axesBoxOf(layout);
+				ASSERT_TRUE(view.contains(cube)) << w << " x " << h;
+				ASSERT_TRUE(view.contains(axes)) << w << " x " << h;
+				ASSERT_FALSE(cube.intersects(axes)) << "the axes and the cube meet in a view of " << w << " x " << h;
+			}
+		}
+		EXPECT_GT(shown, 0);
+		EXPECT_GT(hidden, 0);
+	}
+	// at 100 %: the least view shows neither, 234 pixels on the narrower side both, one pixel less neither
+	CNavCubeLayout layout;
+	layout.place(64.f, 64.f, 1.f);
+	EXPECT_FALSE(layout.shown());
+	EXPECT_EQ(layout.axesSize(), 0.f);
+	layout.place(234.f, 234.f, 1.f);
+	ASSERT_TRUE(layout.shown());
+	EXPECT_GT(layout.axesSize(), 0.f);
+	EXPECT_GE(boxOf(layout).left() - axesBoxOf(layout).right(), 100.f) << "the axes and the cube in the smallest view that shows them";
+	EXPECT_GE(axesBoxOf(layout).top() - boxOf(layout).bottom(), 100.f);
+	layout.place(233.f, 600.f, 1.f);
+	EXPECT_FALSE(layout.shown());
 }

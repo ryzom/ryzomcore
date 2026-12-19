@@ -118,7 +118,8 @@ public:
 	bool highlightSelection() const;
 	void setHighlightSelection(bool highlight);
 
-	/// The navigation cube at the top right of the view (View > Navigation Cube), on when never set.
+	/// The navigation cube at the top right of the view and the axes at its bottom left (View > Navigation Cube), on when
+	/// never set.
 	bool navigationCube() const;
 	void setNavigationCube(bool shown);
 

@@ -3158,6 +3158,21 @@ TEST(MtledCtrl, TheViewsOfTheNavigationCube)
 		EXPECT_TRUE(start.get("navigation_cube").get("drawn").getBool()) << start.toString();
 		EXPECT_EQ(start.get("navigation_cube").get("box").size(), 3u);
 		EXPECT_FALSE(start.get("navigation_cube").get("turning").getBool());
+		{
+			// the home button in the top right corner of the box, the box of the axes at the bottom left of the view, as far from
+			// its left edge as the box is from the top one
+			const CJsonValue cube = start.get("navigation_cube");
+			const CJsonValue box = cube.get("box"), home = cube.get("home"), axes = cube.get("axes");
+			ASSERT_EQ(home.size(), 3u) << start.toString();
+			ASSERT_EQ(axes.size(), 3u) << start.toString();
+			const double left = box.at(0).getNumber(), top = box.at(1).getNumber(), side = box.at(2).getNumber();
+			EXPECT_GT(home.at(0).getNumber(), left + side / 2) << start.toString();
+			EXPECT_LT(home.at(0).getNumber() + home.at(2).getNumber(), left + side) << start.toString();
+			EXPECT_LT(home.at(1).getNumber(), top + side / 2) << start.toString();
+			EXPECT_GT(home.at(1).getNumber() - home.at(2).getNumber(), top) << start.toString();
+			EXPECT_EQ(axes.at(0).getNumber(), top) << start.toString();
+			EXPECT_GT(axes.at(1).getNumber(), top + side) << start.toString();
+		}
 		const double distance = start.get("target_distance").getNumber();
 
 		const CJsonValue top = ok(client, "view.turn_to", json("{\"view\": \"top\"}"));

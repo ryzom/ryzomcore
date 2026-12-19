@@ -509,8 +509,11 @@ read-back, and the three kinds of test. What each needs beyond that:
   (`CNavMouseListener::setMinFrameRadius`, `setMinTargetDistance`), so small models frame closely.
 - The navigation cube (View > Navigation Cube, on by default, kept by the settings as `view/navigationCube`): a cube at
   the top right of the view, turned as the camera, its faces labelled FRONT (the -Y side: the camera there looks along
-  +Y), BACK, LEFT (-X), RIGHT, TOP (+Z) and BOTTOM, a home button at its top left and the world's axes at its bottom left
-  (X red, Y green, Z blue, as the Zone Painter's gizmo). A click on the middle of a face turns the view to that straight
+  +Y), BACK, LEFT (-X), RIGHT, TOP (+Z) and BOTTOM, a home button in the top right corner of its box (a corner the cube
+  never reaches, 22 pixels clear of it at the least), and the world's axes turned as the cube at the bottom left corner
+  of the view, as far from its edges as the cube's box is from the top right corner (X red, Y green, Z blue, as the Zone
+  Painter's gizmo; they take no pointer). The one switch shows and hides the cube, its home button and the axes together.
+  A click on the middle of a face turns the view to that straight
   view, on the band of an edge (a quarter of the side) or the square of a corner to the view between the faces they
   join: 26 views. The part a click turns to is lit under the pointer, with a tooltip. The top view has +Y up the screen
   and the bottom view -Y, so +X is to the right in the front, top and bottom views. A turn keeps the target the
@@ -524,10 +527,11 @@ read-back, and the three kinds of test. What each needs beyond that:
   keys of the view after the numeric keypad's cross: 1 Front, Ctrl+1 Back, 3 Right, Ctrl+3 Left, 7 Top, Ctrl+7 Bottom.
   The cube is painted with QPainter in the style of the tool's icons, light faces with a light palette and darker ones
   with a dark one, the palette's highlight for the hover, at the display scale; it is smaller in a view narrower than
-  390 pixels and not shown below 234. The driver draws that picture over the frames that go to the screen, last and
-  texel for pixel (`CViewportCore::setOverlay`), the same with every driver and in the native window it draws into. It
-  is no part of the scene: `CViewportWidget::grabFrame` and `view.screenshot` leave it out, and the pictures of the
-  window (`grabWindow`, `ui.grab`) show it as the view does (`grabShownFrame`). The view has no orthographic projection
+  390 pixels and not shown below 234, and the axes with it. The driver draws the picture of the cube's box and that of
+  the axes over the frames that go to the screen, last and texel for pixel (`CViewportCore::setOverlay`, one overlay
+  each), the same with every driver and in the native window it draws into. They are no part of the scene:
+  `CViewportWidget::grabFrame` and `view.screenshot` leave them out, and the pictures of the window (`grabWindow`,
+  `ui.grab`) show them as the view does (`grabShownFrame`). The view has no orthographic projection
   to switch to: the navigation's pan and dolly go through a perspective frustum (`CViewport::getRayWithPoint`), and
   `CFrustum::unProject` stops on an orthographic one.
 - Frames are drawn on a timer (every 16 ms) while the view is shown and its window not minimised; losing the
@@ -1256,7 +1260,8 @@ marks the privileged ones. Besides the endpoint's own (`ctrl.identity`, `ctrl.st
 `right-front-top`), keeping the target and its distance, one step of the view history. `view.orientation`, which
 `view.turn_to` answers with, tells how the camera is turned: the view of the cube it is at (null between views), the
 nearest one and the angle to it, the heading, pitch and roll in degrees, direction, up, target and distance, and
-`navigation_cube` (shown, drawn with its box in device pixels, a turn under way).
+`navigation_cube` (shown, drawn with its box, the home button in it and the box of the axes in device pixels, a turn
+under way).
 
 `view.lighting` sets up the lighting of a picture in one call, as the Lighting panel would: `reset`,
 `preset` (neutral, day, dusk, night, flat), `ambient`, `lights_per_model`, `sets` (`{"view": true,
@@ -1528,14 +1533,17 @@ and one switched off), and until then the editor's path of that switch runs end 
 
 The navigation cube has tests of its own in `nl_material_editor_shell_test`: its mathematics
 (`ut_mtled_nav_cube.test.cpp`: the 26 views and their names, the orientation of each, a turn keeping the target and the
-distance and staying upright, the part of a face a point hits) and the cube in the view (`ut_mtled_nav_cube.it.cpp`: the
-overlay and the cube against their pictures, pixel for pixel, with the three drivers; clicks, the hover, the drag, the
+distance and staying upright, the part of a face a point hits, the home button in the top right corner of the box clear
+of the cube in every view, the axes in the bottom left corner of the view inside their box however they are turned, the
+two boxes apart down to the least view) and the cube in the view (`ut_mtled_nav_cube.it.cpp`: the
+overlays and the cube and the axes against their pictures, pixel for pixel, with the three drivers; clicks, the hover, the drag, the
 rest of the view's input, the focus, the menu, the keys (and that no key is taken twice by the actions of the window
 and of the view together, which would make Qt trigger neither), the setting, an animated turn and what ends it, a click while
 it turns, a double click, a press whose release the view never saw, the frame of the scene without the cube); the view in
-native windows (`CUTMtledNativeView`) checks the cube drawn by each driver in the view's own native window against its
-picture. Its pictures in the light and dark themes at 100 % and 200 % go to `review/nav_cube`, those of each driver's
-frame to `tests/screenshots`; the endpoint's test is `MtledCtrl.TheViewsOfTheNavigationCube`.
+native windows (`CUTMtledNativeView`) checks the cube and the axes drawn by each driver in the view's own native window
+against their pictures. Its pictures in the light and dark themes at 100 % and 200 %, of the placement and of the window
+with the test scene go to `review/nav_cube`, those of each driver's frame to `tests/screenshots`; the endpoint's test is
+`MtledCtrl.TheViewsOfTheNavigationCube`.
 
 A glTF of the `.max` converter in a `.glb` has tests of its own, as no tool writes one: they pack the files of
 `NEL_GLTF_SAMPLE_DIR` (`ut_glb_pack.h` of `nel_unit_test`) and are skipped without it. `ut_mtled_doc_glb.test.cpp` of

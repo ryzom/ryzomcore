@@ -92,7 +92,7 @@ public:
 	/// Draws a frame and reads it back, in device pixels; a null image, with the reason, without a
 	/// driver. The scene alone: the navigation cube is not in it.
 	QImage grabFrame(QString *error = nullptr);
-	/// The frame as the view shows it, for a picture of the window: grabFrame with the navigation cube over it.
+	/// The frame as the view shows it, for a picture of the window: grabFrame with the navigation cube and the axes over it.
 	QImage grabShownFrame(QString *error = nullptr);
 	/// A frame drawn at another size than the view's, in device pixels, when the driver draws into the
 	/// hidden window (the view keeps its size: the window is sized back after the frame); a null image
@@ -105,8 +105,8 @@ public:
 
 	CViewportCore &core() { return m_Core; }
 	CSampleRenderer &samples() { return m_Samples; }
-	/// The navigation cube at the top right of the view (nav_cube_control.h): drawn over the frames on the screen, not in
-	/// grabFrame's; a left press on it is the cube's, the pointer elsewhere is the view's.
+	/// The navigation cube at the top right of the view and the axes at its bottom left (nav_cube_control.h): drawn over the
+	/// frames on the screen, not in grabFrame's; a left press on the cube is the cube's, the pointer elsewhere is the view's.
 	CNavCubeControl &navigationCube() { return m_Cube; }
 	bool isReady() const { return m_Core.isReady(); }
 	/// Why there is no 3D view; empty while it works and before it was first shown.

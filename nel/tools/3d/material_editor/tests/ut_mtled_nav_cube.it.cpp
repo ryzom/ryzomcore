@@ -28,8 +28,12 @@
 #include <QAction>
 #include <QApplication>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <QPainter>
+#include <QRegion>
+#include <QSplitter>
 #include <QTreeView>
 #include <QWheelEvent>
 
@@ -55,6 +59,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <iostream>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -181,8 +186,8 @@ QAction *action(CEditorFixture &f, const char *name)
 	return f.window()->findChild<QAction *>(name);
 }
 
-/// The pixels of two pictures of a view that differ inside a box and outside it.
-void differences(const QImage &a, const QImage &b, const QRect &box, int &inside, int &outside)
+/// The pixels of two pictures of a view that differ inside an area and outside it.
+void differences(const QImage &a, const QImage &b, const QRegion &box, int &inside, int &outside)
 {
 	inside = outside = 0;
 	const QImage x = a.convertToFormat(QImage::Format_RGBA8888), y = b.convertToFormat(QImage::Format_RGBA8888);
@@ -193,7 +198,7 @@ void differences(const QImage &a, const QImage &b, const QRect &box, int &inside
 			const QColor p = x.pixelColor(column, row), q = y.pixelColor(column, row);
 			const bool differs = std::abs(p.red() - q.red()) > 3 || std::abs(p.green() - q.green()) > 3 || std::abs(p.blue() - q.blue()) > 3;
 			if (differs)
-				++(box.contains(column, row) ? inside : outside);
+				++(box.contains(QPoint(column, row)) ? inside : outside);
 		}
 	}
 }
@@ -201,6 +206,11 @@ void differences(const QImage &a, const QImage &b, const QRect &box, int &inside
 QRect boxOf(const CNavCubeLayout &layout)
 {
 	return QRect((int)layout.left(), (int)layout.top(), (int)layout.size(), (int)layout.size());
+}
+
+QRect axesBoxOf(const CNavCubeLayout &layout)
+{
+	return QRect((int)layout.axesLeft(), (int)layout.axesTop(), (int)layout.axesSize(), (int)layout.axesSize());
 }
 
 /// The overlay and the cube over a frame with one driver, in a hidden window.
@@ -305,7 +315,7 @@ void checkOverlay(TViewportDriver driver)
 	core.readBack(frame);
 	EXPECT_TRUE(sameColour(frame.getPixelColor(4, 230), background, 2)) << name;
 
-	// the cube itself, turned as the camera: the frame holds its picture over the background, pixel for pixel
+	// the cube itself and the axes, turned as the camera: the frame holds their pictures over the background, pixel for pixel
 	CNavCubeControl cube(core);
 	core.resetView();
 	const QPalette palette = QApplication::palette();
@@ -318,32 +328,48 @@ void checkOverlay(TViewportDriver driver)
 		core.readBack(frame);
 		const QImage drawn = CSampleRenderer::toImage(frame);
 		drawn.save(testOutputDir() + QString("/nav_cube_%1_%2.png").arg(QString::fromLatin1(name.c_str())).arg(pass));
-		QPoint place;
+		QPoint place, axesPlace;
 		const QImage cubePicture = cube.picture(palette, place);
 		ASSERT_FALSE(cubePicture.isNull());
+		const QImage axesPicture = cube.axesPicture(palette, axesPlace);
+		ASSERT_FALSE(axesPicture.isNull());
+		// the axes at the bottom left of the frame, the cube at its top right
+		EXPECT_LT(axesPlace.x(), (int)width / 4) << name;
+		EXPECT_EQ(axesPlace.y() + axesPicture.height(), (int)height - axesPlace.x()) << name;
 		QImage expected(drawn.size(), QImage::Format_ARGB32_Premultiplied);
 		expected.fill(QColor(background.R, background.G, background.B));
 		QPainter painter(&expected);
 		painter.drawImage(place, cubePicture);
+		painter.drawImage(axesPlace, axesPicture);
 		painter.end();
 		int inside = 0, outside = 0;
-		const QRect box(place, cubePicture.size());
+		const QRect box(place, cubePicture.size()), axesBox(axesPlace, axesPicture.size());
 		differences(drawn, expected, box, inside, outside);
 		EXPECT_EQ(inside, 0) << name << " pass " << pass << ": the pixels of the cube differ from its picture";
+		differences(drawn, expected, axesBox, inside, outside);
+		EXPECT_EQ(inside, 0) << name << " pass " << pass << ": the pixels of the axes differ from their picture";
 		EXPECT_EQ(outside, 0) << name << " pass " << pass;
+		int axesCovered = 0;
+		for (int y = 0; y < axesPicture.height(); ++y)
+			for (int x = 0; x < axesPicture.width(); ++x)
+				axesCovered += qAlpha(axesPicture.pixel(x, y)) > 128 ? 1 : 0;
+		EXPECT_GT(axesCovered, 40) << name << ": the axes are drawn";
 		// the cube covers a good part of its box
 		int covered = 0;
 		for (int y = 0; y < cubePicture.height(); ++y)
 			for (int x = 0; x < cubePicture.width(); ++x)
 				covered += qAlpha(cubePicture.pixel(x, y)) > 128 ? 1 : 0;
 		EXPECT_GT(covered, cubePicture.width() * cubePicture.height() / 6) << name;
-		// and is not in a frame of the scene
+		// and neither is in a frame of the scene
 		ASSERT_TRUE(core.render(false, false));
 		core.readBack(frame);
 		int scenePixels = 0;
-		for (int y = box.top(); y < box.bottom(); ++y)
-			for (int x = box.left(); x < box.right(); ++x)
-				scenePixels += sameColour(frame.getPixelColor((uint)x, (uint)y), background, 2) ? 0 : 1;
+		for (const QRect &part : { box, axesBox })
+		{
+			for (int y = part.top(); y <= part.bottom(); ++y)
+				for (int x = part.left(); x <= part.right(); ++x)
+					scenePixels += sameColour(frame.getPixelColor((uint)x, (uint)y), background, 2) ? 0 : 1;
+		}
 		EXPECT_EQ(scenePixels, 0) << name;
 	}
 	core.release();
@@ -476,6 +502,20 @@ TEST(CUTMtledNavCube, theHoverTheDragAndThePointerElsewhere)
 	hoverAt(view, corner);
 	EXPECT_EQ(cube.hovered().Kind, SCubeHit::None);
 	EXPECT_EQ(view->cursor().shape(), Qt::ArrowCursor);
+	// over the axes at the bottom left of the view too: they take no pointer
+	const CVector2f axes = layout.axesOrigin();
+	EXPECT_LT(axes.x, (float)view->core().width() / 4.f);
+	EXPECT_GT(axes.y, (float)view->core().height() * 3.f / 4.f);
+	{
+		quint32 node = 0;
+		uint index = 0;
+		TMaterialId material = 0;
+		ASSERT_FALSE(f.controller()->scene()->pickPlace((int)axes.x, (int)axes.y, node, index, material)) << "the corner of the axes shows no node";
+	}
+	hoverAt(view, axes);
+	EXPECT_EQ(cube.hovered().Kind, SCubeHit::None);
+	EXPECT_EQ(view->cursor().shape(), Qt::ArrowCursor);
+	hoverAt(view, corner);
 	EXPECT_TRUE(sameCamera(nav.getViewMatrix(), start)) << "hovering moves nothing";
 
 	// a drag on the cube orbits about the target: to the right the camera goes round, down it goes up
@@ -613,13 +653,17 @@ TEST(CUTMtledNavCube, theMenuTheKeysTheHomeViewAndTheSetting)
 	EXPECT_TRUE(shown->isChecked());
 	EXPECT_TRUE(f.settings().navigationCube());
 	const CVector2f front = facePoint(view, NavCube::Front);
+	ASSERT_TRUE(view->core().hasOverlay(CViewportCore::OverlayCube));
+	ASSERT_TRUE(view->core().hasOverlay(CViewportCore::OverlayAxes));
 	shown->setChecked(false);
 	EXPECT_FALSE(cube.shown());
 	EXPECT_FALSE(f.settings().navigationCube());
 	waitFor(60);
+	// the axes go with the cube
 	EXPECT_FALSE(view->core().hasOverlay());
 	QPoint place;
 	EXPECT_TRUE(cube.picture(view->palette(), place).isNull());
+	EXPECT_TRUE(cube.axesPicture(view->palette(), place).isNull());
 	EXPECT_EQ(cube.hitAt(QPointF(front.x, front.y)).Kind, SCubeHit::None);
 	// a click where the cube was is the view's: a click on empty space
 	clickAt(view, front);
@@ -631,7 +675,8 @@ TEST(CUTMtledNavCube, theMenuTheKeysTheHomeViewAndTheSetting)
 	EXPECT_TRUE(cube.shown());
 	EXPECT_TRUE(f.settings().navigationCube());
 	waitFor(60);
-	EXPECT_TRUE(view->core().hasOverlay());
+	EXPECT_TRUE(view->core().hasOverlay(CViewportCore::OverlayCube));
+	EXPECT_TRUE(view->core().hasOverlay(CViewportCore::OverlayAxes));
 }
 
 TEST(CUTMtledNavCube, aTurnTakesItsTimeAndAnotherNavigationEndsIt)
@@ -731,7 +776,8 @@ TEST(CUTMtledNavCube, aTurnTakesItsTimeAndAnotherNavigationEndsIt)
 TEST(CUTMtledNavCube, theSceneFrameLeavesTheCubeOutAndTheWindowShowsIt)
 {
 	CUBE_WINDOW(f);
-	const QRect box = boxOf(placed(view));
+	const QRect box = boxOf(placed(view)), axesBox = axesBoxOf(placed(view));
+	const QRegion both = QRegion(box) + QRegion(axesBox);
 	const QImage scene = view->grabFrame();
 	const QImage shown = view->grabShownFrame();
 	ASSERT_FALSE(scene.isNull());
@@ -739,21 +785,24 @@ TEST(CUTMtledNavCube, theSceneFrameLeavesTheCubeOutAndTheWindowShowsIt)
 	int inside = 0, outside = 0;
 	differences(scene, shown, box, inside, outside);
 	EXPECT_GT(inside, box.width() * box.height() / 8) << "the cube is in the picture of the view as shown";
+	differences(scene, shown, axesBox, inside, outside);
+	EXPECT_GT(inside, 40) << "the axes are in the picture of the view as shown";
+	differences(scene, shown, both, inside, outside);
 	EXPECT_EQ(outside, 0);
 	// the frame of the scene is the same with the cube hidden
 	action(f, "navigationCubeAction")->setChecked(false);
-	differences(scene, view->grabFrame(), box, inside, outside);
+	differences(scene, view->grabFrame(), both, inside, outside);
 	EXPECT_EQ(inside, 0);
 	EXPECT_EQ(outside, 0);
-	differences(scene, view->grabShownFrame(), box, inside, outside);
+	differences(scene, view->grabShownFrame(), both, inside, outside);
 	EXPECT_EQ(inside, 0) << "nothing over the view without the cube";
 	action(f, "navigationCubeAction")->setChecked(true);
-	// the frame the driver draws for the screen holds the same cube as the picture of the window
+	// the frame the driver draws for the screen holds the same cube and axes as the picture of the window
 	view->navigationCube().beforeFrame(view->palette());
 	NLMISC::CBitmap frame;
 	ASSERT_TRUE(view->core().render(false));
 	view->core().readBack(frame);
-	differences(CSampleRenderer::toImage(frame), view->grabShownFrame(), box, inside, outside);
+	differences(CSampleRenderer::toImage(frame), view->grabShownFrame(), both, inside, outside);
 	EXPECT_EQ(inside, 0);
 	f.window()->grabWindow().save(navCubeReviewDir() + "/window.png");
 }
@@ -829,14 +878,14 @@ TEST(CUTMtledNavCube, picturesInTheLightAndDarkThemesAt100And200Percent)
 	applyTheme(ThemeSystem);
 }
 
-// The home button and the axes beside the cube, enlarged for a look at their placement: the cube turned as the home view, the
-// front, the top, the right, a view from the back, the front right and one from below, at 100 % (four times enlarged) and at
-// 200 % (twice enlarged); and the first row again with the lines of the placement drawn over it: the box, its middle, and the
-// column of the centre of the home button and the origin of the axes
+// The home button and the axes, enlarged for a look at their placement: the cube turned as the home view, the front, the
+// top, the right, a view from the back, the front right and one from below, each in the top right corner of a view of 800 by
+// 600 pixels of the design (40 pixels left of the cube's box, the box and its margin, 70 below it) with the bottom left
+// corner of that view set in at the bottom left in a frame (66 pixels a side: the box of the axes and its margin), in the
+// dark theme on the view's dark background and in the light theme on a light one; at 100 % (four times enlarged) and at
+// 200 % (twice enlarged); and the first again with the boxes outlined
 TEST(CUTMtledNavCube, picturesOfThePlacementOfTheHomeButtonAndTheAxes)
 {
-	applyTheme(ThemeDark);
-	const QPalette palette = QApplication::palette();
 	CMatrix home, fromBack, fromBelow;
 	{
 		const CVector j = CVector(0.55f, 0.65f, -0.55f).normed();
@@ -851,45 +900,144 @@ TEST(CUTMtledNavCube, picturesOfThePlacementOfTheHomeButtonAndTheAxes)
 	const CMatrix rotations[] = { home, NavCube::viewRotation(NavCube::Front), NavCube::viewRotation(NavCube::Top), NavCube::viewRotation(NavCube::Right), fromBack,
 		NavCube::viewRotation(SCubeView(1, -1, 1)), fromBelow };
 	const int count = (int)(sizeof(rotations) / sizeof(rotations[0]));
-	const QColor background(78, 80, 84);
+	const struct
+	{
+		TTheme Theme;
+		QColor Ground;
+		QColor Frame;
+	} grounds[] = { { ThemeDark, QColor(78, 80, 84), QColor(255, 255, 255, 90) }, { ThemeLight, QColor(205, 210, 215), QColor(0, 0, 0, 90) } };
 	for (int scale = 1; scale <= 2; ++scale)
 	{
 		const int zoom = 4 / scale;
+		const float viewWidth = 800.f * scale, viewHeight = 600.f * scale;
 		CNavCubeLayout layout;
-		layout.place(800.f * scale, 600.f * scale, (float)scale);
-		const int side = (int)layout.size();
-		for (int guides = 0; guides < (scale == 1 ? 2 : 1); ++guides)
+		layout.place(viewWidth, viewHeight, (float)scale);
+		ASSERT_TRUE(layout.shown());
+		// in device pixels of the view: the part of its top right corner, and its bottom left corner
+		const QRect region((int)layout.left() - 40 * scale, 0, (int)viewWidth - ((int)layout.left() - 40 * scale), (int)(layout.top() + layout.size()) + 70 * scale);
+		const int cornerSide = 66 * scale;
+		const QRect corner(0, (int)viewHeight - cornerSide, cornerSide, cornerSide);
+		const QSize cell(region.width() * zoom, region.height() * zoom);
+		for (int outlined = 0; outlined < (scale == 1 ? 2 : 1); ++outlined)
 		{
-			QImage sheet(side * zoom * count, side * zoom, QImage::Format_RGB32);
-			sheet.fill(background);
+			QImage sheet(cell.width() * count, cell.height() * 2, QImage::Format_RGB32);
 			QPainter painter(&sheet);
-			for (int c = 0; c < count; ++c)
+			for (int row = 0; row < 2; ++row)
 			{
-				layout.setRotation(rotations[c]);
-				const QImage picture = CNavCubeControl::paint(layout, SCubeHit(), false, palette);
-				ASSERT_EQ(picture.width(), side);
-				painter.drawImage(QPoint(c * side * zoom, 0), picture.scaled(side * zoom, side * zoom, Qt::IgnoreAspectRatio, Qt::FastTransformation));
-				if (guides)
+				applyTheme(grounds[row].Theme);
+				const QPalette palette = QApplication::palette();
+				painter.fillRect(QRect(0, row * cell.height(), sheet.width(), cell.height()), grounds[row].Ground);
+				for (int c = 0; c < count; ++c)
 				{
-					// in the pixels of the enlarged picture, from the box's top left
-					const QPointF corner(c * side * zoom, 0);
-					const auto at = [&](const NLMISC::CVector2f &p) {
-						return corner + QPointF((p.x - layout.left()) * zoom, (p.y - layout.top()) * zoom);
-					};
-					painter.setPen(QPen(QColor(255, 255, 255, 110), 1));
-					painter.drawRect(QRectF(corner, QSizeF(side * zoom - 1, side * zoom - 1)));
-					painter.drawLine(at(layout.centre()) - QPointF(side * zoom / 2.0, 0), at(layout.centre()) + QPointF(side * zoom / 2.0, 0));
-					painter.drawLine(at(layout.centre()) - QPointF(0, side * zoom / 2.0), at(layout.centre()) + QPointF(0, side * zoom / 2.0));
-					painter.setPen(QPen(QColor(255, 210, 60, 200), 1));
-					painter.drawLine(QPointF(at(layout.homeCentre()).x(), 0), QPointF(at(layout.homeCentre()).x(), side * zoom));
-					painter.setPen(QPen(QColor(90, 220, 255, 200), 1));
-					painter.drawLine(QPointF(at(layout.axesOrigin()).x(), 0), QPointF(at(layout.axesOrigin()).x(), side * zoom));
+					layout.setRotation(rotations[c]);
+					const QPoint at(c * cell.width(), row * cell.height());
+					// the corner of the view, as the view shows it: the cube's picture and the axes' picture over the ground
+					QImage top(region.size(), QImage::Format_ARGB32_Premultiplied), bottom(corner.size(), QImage::Format_ARGB32_Premultiplied);
+					top.fill(grounds[row].Ground);
+					bottom.fill(grounds[row].Ground);
+					{
+						QPainter p(&top);
+						p.drawImage(QPoint((int)layout.left(), (int)layout.top()) - region.topLeft(), CNavCubeControl::paint(layout, SCubeHit(), false, palette));
+						QPainter q(&bottom);
+						q.drawImage(QPoint((int)layout.axesLeft(), (int)layout.axesTop()) - corner.topLeft(), CNavCubeControl::paintAxes(layout));
+						if (outlined)
+						{
+							p.setPen(QPen(QColor(255, 210, 60, 200), 1));
+							p.drawRect(QRect(QPoint((int)layout.left(), (int)layout.top()) - region.topLeft(), QSize((int)layout.size() - 1, (int)layout.size() - 1)));
+							q.setPen(QPen(QColor(90, 220, 255, 200), 1));
+							q.drawRect(QRect(QPoint((int)layout.axesLeft(), (int)layout.axesTop()) - corner.topLeft(), QSize((int)layout.axesSize() - 1, (int)layout.axesSize() - 1)));
+						}
+					}
+					painter.drawImage(at, top.scaled(cell, Qt::IgnoreAspectRatio, Qt::FastTransformation));
+					const QRect inset(at.x() + 8, at.y() + cell.height() - cornerSide * zoom - 8, cornerSide * zoom, cornerSide * zoom);
+					painter.drawImage(inset.topLeft(), bottom.scaled(inset.size(), Qt::IgnoreAspectRatio, Qt::FastTransformation));
+					painter.setPen(QPen(grounds[row].Frame, 2));
+					painter.setBrush(Qt::NoBrush);
+					painter.drawRect(inset.adjusted(-2, -2, 2, 2));
+					// the edges of the view at the top and the right of the cell
+					painter.setPen(QPen(grounds[row].Frame, 2));
+					painter.drawLine(at + QPoint(0, 1), at + QPoint(cell.width(), 1));
+					painter.drawLine(at + QPoint(cell.width() - 1, 0), at + QPoint(cell.width() - 1, cell.height()));
 				}
 			}
 			painter.end();
-			const QString file = QString("%1/placement_%2%3.png").arg(navCubeReviewDir()).arg(scale * 100).arg(guides ? QString("_lines") : QString());
+			const QString file = QString("%1/placement_%2_%3x%4.png").arg(navCubeReviewDir()).arg(scale * 100).arg(zoom).arg(outlined ? QString("_boxes") : QString());
 			EXPECT_TRUE(sheet.save(file)) << file.toStdString();
 		}
 	}
 	applyTheme(ThemeSystem);
+}
+
+namespace {
+
+/// The test scene of the .max reader open in a window of a size, with settings never used.
+void openTestScene(CEditorFixture &f, const QSize &size)
+{
+	const QString scene = f.Project.file("max/test_scene.max");
+	QDir().mkpath(QFileInfo(scene).path());
+	ASSERT_TRUE(QFile::copy(QString(MTLED_REPO_SOURCE) + "nel/tools/3d/pipeline_max/test_scene/test_scene.max", scene));
+	f.Project.writeConfig();
+	QString error;
+	ASSERT_TRUE(f.start(error, true, size)) << error.toStdString();
+	ASSERT_TRUE(f.open("max/test_scene.max", error)) << error.toStdString();
+	f.settle(1500);
+}
+
+/// The view's height made as near to a height as the splitter of the panel at the bottom lets it be (device pixels at 100 %).
+void setViewHeight(CEditorFixture &f, int height)
+{
+	CMainWindow *window = f.window();
+	QSplitter *splitter = window->bottomSplitter();
+	const QList<int> sizes = splitter->sizes();
+	ASSERT_EQ(sizes.size(), 2);
+	const int change = window->viewport()->height() - height;
+	splitter->setSizes(QList<int>() << sizes[0] - change << sizes[1] + change);
+	f.settle(300);
+	f.frame();
+}
+
+} // namespace
+
+// The whole window with the test scene open, the layout of settings never used, at 1280 x 720 and 1600 x 900; then at
+// 1280 x 720 with the view made as low as the window lets it be, and as low as it can be with the cube still shown (234
+// pixels): the cube at the top right, the axes at the bottom left, apart, both inside the view, and neither in the lowest
+TEST(CUTMtledNavCube, picturesOfTheWindowWithTheCubeAndTheAxes)
+{
+	const QSize sizes[] = { QSize(1280, 720), QSize(1600, 900) };
+	for (const QSize &size : sizes)
+	{
+		SCOPED_TRACE(size.width());
+		CEditorFixture f;
+		openTestScene(f, size);
+		if (HasFatalFailure())
+			return;
+		CViewportWidget *view = f.window()->viewport();
+		f.frame();
+		const CNavCubeLayout &layout = placed(view);
+		ASSERT_TRUE(layout.shown()) << "the view of " << view->width() << " x " << view->height();
+		const QRect view0(0, 0, (int)view->core().width(), (int)view->core().height());
+		EXPECT_TRUE(view0.contains(boxOf(layout)));
+		EXPECT_TRUE(view0.contains(axesBoxOf(layout)));
+		const QString tag = QString("%1x%2").arg(size.width()).arg(size.height());
+		const QImage picture = f.window()->grabWindow();
+		ASSERT_FALSE(picture.isNull());
+		EXPECT_TRUE(picture.save(QString("%1/window_%2.png").arg(navCubeReviewDir(), tag)));
+		if (size != sizes[0])
+			continue;
+
+		// as low as the cube is still shown, then as low as the window lets the view be
+		setViewHeight(f, 234);
+		ASSERT_EQ(view->height(), 234) << "the splitter does not let the view be 234 pixels high";
+		const CNavCubeLayout &low = placed(view);
+		EXPECT_TRUE(low.shown());
+		EXPECT_FALSE(QRect(boxOf(low)).intersects(axesBoxOf(low)));
+		EXPECT_TRUE(QRect(0, 0, view->width(), view->height()).contains(axesBoxOf(low)));
+		EXPECT_TRUE(f.window()->grabWindow().save(QString("%1/window_view_234_high_%2.png").arg(navCubeReviewDir(), tag)));
+		setViewHeight(f, 1);
+		std::cout << "[ VIEW     ] the lowest view the window takes at " << tag.toStdString() << ": " << view->width() << " x " << view->height() << std::endl;
+		EXPECT_FALSE(placed(view).shown()) << "the view of " << view->width() << " x " << view->height();
+		QPoint place;
+		EXPECT_TRUE(view->navigationCube().axesPicture(view->palette(), place).isNull());
+		EXPECT_TRUE(f.window()->grabWindow().save(QString("%1/window_view_lowest_%2.png").arg(navCubeReviewDir(), tag)));
+	}
 }

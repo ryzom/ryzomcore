@@ -376,8 +376,8 @@ void CMainWindow::createActions()
 	m_NavCubeAction->setObjectName("navigationCubeAction");
 	m_NavCubeAction->setCheckable(true);
 	m_NavCubeAction->setChecked(m_Settings->navigationCube());
-	m_NavCubeAction->setToolTip("Show the cube at the top right of the view: it turns with the view, a click on a face, an edge or a corner turns the "
-	                            "view to look from there, and a drag on it orbits");
+	m_NavCubeAction->setToolTip("Show the cube at the top right of the view and the axes at its bottom left: both turn with the view, a click on a "
+	                            "face, an edge or a corner of the cube turns the view to look from there, and a drag on it orbits");
 	connect(m_NavCubeAction, &QAction::toggled, this, [this](bool on) {
 		m_Viewport->navigationCube().setShown(on);
 		m_Settings->setNavigationCube(on);

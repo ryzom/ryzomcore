@@ -943,12 +943,15 @@ TEST(CUTMtledNativeView, DISABLED_theDriverDrawsAtTheSizeOfItsWindow)
 			}
 			view->core().render(true);
 		};
-		// the navigation cube over the frame of this native window, pixel for pixel as its picture over the background
+		// the navigation cube and the axes over the frame of this native window, pixel for pixel as their pictures over the
+		// background
 		const std::function<void()> checkCube = [view, &options]() {
-			QPoint place;
+			QPoint place, axesPlace;
 			view->navigationCube().beforeFrame(view->palette());
 			const QImage picture = view->navigationCube().picture(view->palette(), place);
 			ASSERT_FALSE(picture.isNull()) << "the cube in a view of " << clientSize(view->winId()).width() << "x" << clientSize(view->winId()).height();
+			const QImage axes = view->navigationCube().axesPicture(view->palette(), axesPlace);
+			ASSERT_FALSE(axes.isNull());
 			ASSERT_TRUE(view->core().render(false));
 			NLMISC::CBitmap frame;
 			view->core().readBack(frame);
@@ -957,6 +960,7 @@ TEST(CUTMtledNativeView, DISABLED_theDriverDrawsAtTheSizeOfItsWindow)
 			expected.fill(QColor(options.Background.R, options.Background.G, options.Background.B));
 			QPainter painter(&expected);
 			painter.drawImage(place, picture);
+			painter.drawImage(axesPlace, axes);
 			painter.end();
 			int differing = 0;
 			for (int y = 0; y < drawn.height(); ++y)
@@ -967,7 +971,7 @@ TEST(CUTMtledNativeView, DISABLED_theDriverDrawsAtTheSizeOfItsWindow)
 					differing += (std::abs(qRed(a) - qRed(b)) > 3 || std::abs(qGreen(a) - qGreen(b)) > 3 || std::abs(qBlue(a) - qBlue(b)) > 3) ? 1 : 0;
 				}
 			}
-			EXPECT_EQ(differing, 0) << "the cube drawn by the driver in its native window, against its picture";
+			EXPECT_EQ(differing, 0) << "the cube and the axes drawn by the driver in its native window, against their pictures";
 			view->core().render(true);
 		};
 		settle();
