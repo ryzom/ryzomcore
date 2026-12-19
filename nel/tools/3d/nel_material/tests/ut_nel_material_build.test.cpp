@@ -432,7 +432,8 @@ TEST(NelMaterialBuild, UnsupportedAndCubeTexMaps)
 	ASSERT_NE(cube, nullptr);
 	EXPECT_EQ(fileOf(cube->getTexture(NL3D::CTextureCube::positive_x)), "px.tga");
 	EXPECT_EQ(fileOf(cube->getTexture(NL3D::CTextureCube::negative_z)), "nz.tga");
-	EXPECT_EQ(cube->getTexture(NL3D::CTextureCube::negative_x), nullptr);
+	// a face without a file name is a file texture without one, as a bitmap without a file name
+	EXPECT_EQ(fileOf(cube->getTexture(NL3D::CTextureCube::negative_x)), "");
 	EXPECT_EQ(cube->getWrapS(), NL3D::ITexture::Clamp);
 	EXPECT_EQ(cube->getMinFilter(), NL3D::ITexture::LinearMipMapOff);
 }
