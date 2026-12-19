@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the parsed comparisons of anim_corpus.py (.anim: compare_direct_nonbiped, _key_delta) and skel_corpus.py
 (.skel: read_skel, compare_skel_tail): files are built here, as the readers of the two scripts read them. Also the path
-the export of each file of anim_corpus.py writes (export_path).
+the export of each file of the two scripts writes (export_path).
 
   anim_skel_compare_test.py
 
@@ -242,6 +242,13 @@ class ExportPathTest(unittest.TestCase):
         second = anim_corpus.export_path("out", 11, "tr_hom_magie_att_end.max")
         self.assertNotEqual(os.path.normcase(os.path.dirname(first)), os.path.normcase(os.path.dirname(second)))
         self.assertEqual(["tr_hom_magie_att_end.anim"] * 2, [os.path.basename(first), os.path.basename(second)])
+
+    def test_two_skeleton_files_of_one_name_export_to_two_paths_with_an_output_folder_too(self):
+        # (the folder of the run and an --output folder alike)
+        first = skel_corpus.export_path("out", 3, "tr_mo_chien.max")
+        second = skel_corpus.export_path("out", 4, "tr_mo_chien.max")
+        self.assertNotEqual(os.path.normcase(first), os.path.normcase(second))
+        self.assertTrue(os.path.basename(first).startswith("tr_mo_chien") and first.endswith(".skel"))
 
 
 if __name__ == "__main__":

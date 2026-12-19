@@ -297,12 +297,18 @@ def run_tests(bin_dir, files, do_t1, do_t2, do_t3, ref_biped, ref_nonbiped, outp
     scratch = tempfile.mkdtemp(prefix="skel_corpus_") if do_t3 and not output_dir else None
     try:
         return _run_tests(corpus_test, export_skel, files, do_t1, do_t2, do_t3, ref_biped, ref_nonbiped,
-                          output_dir or scratch, jobs, numbered=not output_dir)
+                          output_dir or scratch, jobs)
     finally:
         if scratch:
             shutil.rmtree(scratch, ignore_errors=True)
 
-def _run_tests(corpus_test, export_skel, files, do_t1, do_t2, do_t3, ref_biped, ref_nonbiped, output_dir, jobs, numbered):
+def export_path(output_dir, index, name):
+    """The skeleton the T3 export of the file of the given index of the corpus writes: named after the file and the index,
+    in the folder of the run as in an --output folder, so that two files of one name in two source folders, which run
+    side by side in the pool, write paths of their own."""
+    return os.path.join(output_dir, "%s_%d.skel" % (os.path.splitext(name)[0], index))
+
+def _run_tests(corpus_test, export_skel, files, do_t1, do_t2, do_t3, ref_biped, ref_nonbiped, output_dir, jobs):
 
     buckets = collections.defaultdict(lambda: {"total": 0, "t1_pass": 0, "t1_fail": [],
                                                 "t2_pass": 0, "t2_fail": [],
@@ -323,9 +329,7 @@ def _run_tests(corpus_test, export_skel, files, do_t1, do_t2, do_t3, ref_biped, 
             r = subprocess.run(a, capture_output=True, text=True, timeout=120)
             pr["t12_out"] = r.stdout.strip(); pr["t12_err"] = r.stderr.strip()
         if do_t3:
-            base = os.path.splitext(name)[0]
-            # (numbered in the folder of the run: two files of one name in two folders run side by side)
-            out_skel = os.path.join(output_dir, base + ("_%d.skel" % idx if numbered else ".skel"))
+            out_skel = export_path(output_dir, idx, name)
             r = subprocess.run([export_skel, "--frame", "0", full, out_skel], capture_output=True, text=True, timeout=120)
             pr["t3_rc"] = r.returncode; pr["t3_err"] = r.stderr.strip(); pr["out_skel"] = out_skel
         return pr
@@ -493,7 +497,7 @@ def main():
     ap.add_argument("--bin",       default=os.path.join(home, "ryzomcore/build/nel-pipeline/bin"))
     ap.add_argument("--ref-biped", default=os.path.join(home, "core4_data/characters_skeletons"))
     ap.add_argument("--ref-nonbiped", default=os.path.join(home, "core4_data/fauna_skeletons"))
-    ap.add_argument("--output",    default=None, help="directory to write .skel outputs (T3)")
+    ap.add_argument("--output",    default=None, help="directory to write .skel outputs (T3), each named <file>_<index>.skel")
     ap.add_argument("--t1", action="store_true")
     ap.add_argument("--t2", action="store_true")
     ap.add_argument("--t3", action="store_true")
