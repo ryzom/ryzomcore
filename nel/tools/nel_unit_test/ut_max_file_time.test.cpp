@@ -42,6 +42,7 @@
 #include <vector>
 
 #include "ut_pipeline_scratch.h"
+#include "ut_max_edit_copy.h"
 #include "../3d/pipeline_max_export_common/max_load.h"
 #include "../3d/pipeline_max_export_common/max_math.h"
 #include "../3d/pipeline_max_export_common/max_scene.h"
@@ -510,5 +511,74 @@ TEST(CUTMaxFileTime, TheShapeExportReadsTheFrameGiven)
 		EXPECT_NE(std::string::npos, output.find("--frame takes a whole number of frames, 0 or more, not '-1'")) << output;
 	}
 }
+
+#ifdef PMB_ANIM_EXPORTER
+namespace {
+
+/// The bytes of a file, none when it cannot be read
+std::vector<uint8> fileBytesOf(const std::string &path)
+{
+	std::vector<uint8> bytes;
+	FILE *f = NLMISC::nlfopen(path, "rb");
+	if (!f)
+		return bytes;
+	uint8 buffer[4096];
+	size_t n;
+	while ((n = fread(buffer, 1, sizeof(buffer), f)) > 0)
+		bytes.insert(bytes.end(), buffer, buffer + n);
+	fclose(f);
+	return bytes;
+}
+
+} /* anonymous namespace */
+
+// The animation export reads the file at the time it was saved at, and at the frame of --frame (it read every file at
+// frame 0): the animation of the test scene saved at frame 50, the box with two keys and the box without keys flagged to
+// export their animation, is the same at the time of the file, at frame 50 and at frame 0, where the tools read every
+// controller; at frame 25 the box with keys gives no track, its error names it, the controller and the given frame, and
+// the run fails with the animation of the other box written; a frame that is no whole number of frames is a usage error
+TEST(CUTMaxFileTime, TheAnimationExportReadsAtTheTimeOfTheFileOrAtTheFrameGiven)
+{
+	CScratchDir scratch("max_file_time_anim");
+	const std::string copy = scratch.dir() + "keyed_animated.max";
+	std::vector<NLUTPIPELINE::SPropEdit> edits;
+	edits.push_back(NLUTPIPELINE::SPropEdit("K2_twokeys", "animation.export_node", NLSCENEPROPS::CPropValue::fromBool(true)));
+	edits.push_back(NLUTPIPELINE::SPropEdit("K5_nokeys", "animation.export_node", NLSCENEPROPS::CPropValue::fromBool(true)));
+	std::string why;
+	ASSERT_TRUE(NLUTPIPELINE::editCopy(PIPELINE_MAX_TEST_KEYED_50, copy, edits, why)) << why;
+	const char *frames[] = { "", "--frame 50 ", "--frame 0 " };
+	std::vector<uint8> atFileTime;
+	for (size_t f = 0; f < sizeof(frames) / sizeof(frames[0]); ++f)
+	{
+		SCOPED_TRACE(frames[f]);
+		const std::string out = scratch.dir() + NLMISC::toString("at_%u.anim", (uint)f);
+		std::string output;
+		EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_ANIM_EXPORTER, std::string(frames[f]) + "\"" + copy + "\" \"" + out + "\"", output)) << output;
+		const std::vector<uint8> bytes = fileBytesOf(out);
+		EXPECT_FALSE(bytes.empty()) << output;
+		if (f == 0)
+			atFileTime = bytes;
+		else
+			EXPECT_TRUE(bytes == atFileTime) << output;
+	}
+	{
+		const std::string out = scratch.dir() + "at_25.anim";
+		std::string output;
+		EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_ANIM_EXPORTER, "--frame 25 \"" + copy + "\" \"" + out + "\"", output));
+		EXPECT_NE(std::string::npos, output.find("ERROR: node 'K2_twokeys': a value it is made of is not read at the given frame (its Bezier Position "
+		                                         "controller (0x00002008, 0x00000000) has no value at frame 25, the given frame, that the tools read"))
+		    << output;
+		EXPECT_NE(std::string::npos, output.find("; its tracks are not written\n")) << output;
+		const std::vector<uint8> bytes = fileBytesOf(out);
+		EXPECT_FALSE(bytes.empty()) << output;
+		EXPECT_FALSE(bytes == atFileTime) << output;
+	}
+	{
+		std::string output;
+		EXPECT_EQ(2, NLUTPIPELINE::runProgram(PMB_ANIM_EXPORTER, "--frame -1 \"" + copy + "\" \"" + scratch.dir() + "bad.anim\"", output));
+		EXPECT_NE(std::string::npos, output.find("--frame takes a whole number of frames, 0 or more, not '-1'")) << output;
+	}
+}
+#endif
 
 /* end of file */

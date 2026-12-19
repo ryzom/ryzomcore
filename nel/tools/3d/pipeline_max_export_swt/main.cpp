@@ -172,8 +172,9 @@ static const char *const s_Tool = "pipeline_max_export_swt";
 
 static void usage(FILE *f)
 {
-	fprintf(f, "usage: pipeline_max_export_swt <input.max> <output.swt>\n");
+	fprintf(f, "usage: pipeline_max_export_swt [--frame <n>] <input.max> <output.swt>\n");
 	fprintf(f, "       pipeline_max_export_swt --help\n");
+	fprintf(f, "%s", PMAXLOAD::FrameOptionHelp);
 	fprintf(f, "%s", TOOLARGS::exitCodesHelp(true));
 }
 
@@ -181,52 +182,72 @@ static int exportMain(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
 	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
-	// the tool takes no option: its input and its output
+	// the options, its input and its output
+	static const char *const valueOptions[] = { "--frame", NULL };
+	bool frameGiven = false;
+	uint32 givenFrame = 0;
+	std::vector<std::string> args;
 	for (int i = 1; i < argc; ++i)
 	{
-		if (TOOLARGS::isHelp(argv[i]))
+		const std::string a = argv[i];
+		if (TOOLARGS::isHelp(a))
 		{
 			usage(stdout);
 			return TOOLARGS::ExitOk;
 		}
-		if (TOOLARGS::refused(s_Tool, argv[i], NULL))
+		if (a == "--frame" && i + 1 < argc)
+		{
+			std::string why;
+			if (!PMAXLOAD::parseFrameOption(argv[++i], givenFrame, why))
+			{
+				std::cerr << why << "\n";
+				return TOOLARGS::ExitUsage;
+			}
+			frameGiven = true;
+		}
+		else if (TOOLARGS::refused(s_Tool, a, valueOptions))
 			return TOOLARGS::ExitUsage;
+		else if (args.size() == 2)
+		{
+			TOOLARGS::sayUnexpected(s_Tool, a);
+			return TOOLARGS::ExitUsage;
+		}
+		else
+			args.push_back(a);
 	}
-	if (argc < 3)
+	if (args.size() < 2)
 	{
 		usage(stderr);
 		return TOOLARGS::ExitUsage;
 	}
-	if (argc > 3)
-	{
-		TOOLARGS::sayUnexpected(s_Tool, argv[3]);
-		return TOOLARGS::ExitUsage;
-	}
+	const std::string input = args[0];
 	std::vector<uint8> bytes;
 	PMAXLOAD::SLoadedMax lm;
-	if (!PMAXLOAD::loadMaxFile(argv[1], lm))
+	if (!PMAXLOAD::loadMaxFile(input, lm))
+		return 1;
+	if (frameGiven && !PMAXLOAD::giveFrame(*lm.Scene, givenFrame, input))
 		return 1;
 	int rc = pmbExportSwtForGltf(lm, bytes);
 	if (rc == 3)
 	{
-		std::cerr << "WARNING: " << TOOLCONTRACTS::SwtNothing.Text << " in " << argv[1] << "\n";
+		std::cerr << "WARNING: " << TOOLCONTRACTS::SwtNothing.Text << " in " << input << "\n";
 		return TOOLCONTRACTS::SwtNothing.Code;
 	}
 	if (rc != 1) return 1;
 	NLMISC::COFile file;
-	if (!file.open(argv[2])) { std::cerr << "ERROR: cannot open output " << argv[2] << "\n"; return 1; }
+	if (!file.open(args[1])) { std::cerr << "ERROR: cannot open output " << args[1] << "\n"; return 1; }
 	try
 	{
 		file.serialBuffer(&bytes[0], (uint)bytes.size());
 		if (!file.close())
 		{
-			std::cerr << "ERROR: " << argv[2] << " is not written completely\n";
+			std::cerr << "ERROR: " << args[1] << " is not written completely\n";
 			return 1;
 		}
 	}
 	catch (const NLMISC::Exception &e)
 	{
-		std::cerr << "ERROR: write failed for " << argv[2] << ": " << e.what() << "\n";
+		std::cerr << "ERROR: write failed for " << args[1] << ": " << e.what() << "\n";
 		return 1;
 	}
 	return 0;

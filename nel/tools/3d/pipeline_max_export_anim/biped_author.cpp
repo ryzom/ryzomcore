@@ -75,6 +75,7 @@
 #include "../pipeline_max/tool_stamp.h"
 
 #include "../pipeline_max_export_common/biped_rig.h"
+#include "../pipeline_max_export_common/max_load.h"
 #include "biped_anim.h"
 
 using namespace std;
@@ -365,12 +366,14 @@ struct SLoadedMax
 	    , HaveClassId(false) { }
 };
 
-static bool loadMax(const char *path, CSceneClassRegistry *reg, SLoadedMax &out, bool keepRaw)
+// The scene through the loader of the tools (PMAXLOAD::loadMaxFile: every class the library types, the time the file was
+// saved at); with keepRaw, the streams and the class id of the file as well, for the file written back
+static bool loadMax(const char *path, SLoadedMax &out, bool keepRaw)
 {
-	CStorageOleIn in;
-	if (!in.open(path)) { std::cerr << "ERROR: not an OLE compound file: " << path << "\n"; return false; }
 	if (keepRaw)
 	{
+		CStorageOleIn in;
+		if (!in.open(path)) { std::cerr << "ERROR: not an OLE compound file: " << path << "\n"; return false; }
 		static const char *kStreams[] = {
 			"VideoPostQueue", "Config", "ClassData", "DllDirectory", "ClassDirectory3", "Scene",
 			"\05SummaryInformation", "\05DocumentSummaryInformation", nullptr
@@ -382,15 +385,12 @@ static bool loadMax(const char *path, CSceneClassRegistry *reg, SLoadedMax &out,
 		}
 		out.HaveClassId = in.getClassId(out.OleClassId);
 	}
-	out.Dll = new CDllDirectory();
-	{ std::vector<uint8> b; if (!in.readStream("DllDirectory", b)) { std::cerr << "ERROR: no DllDirectory in " << path << "\n"; return false; } CStorageStream st(b); out.Dll->serial(st); }
-	out.Dll->parse(VersionUnknown);
-	out.Cd = new CClassDirectory3(out.Dll);
-	{ std::vector<uint8> b; if (!in.readStream("ClassDirectory3", b)) { std::cerr << "ERROR: no ClassDirectory3 in " << path << "\n"; return false; } CStorageStream st(b); out.Cd->serial(st); }
-	out.Cd->parse(VersionUnknown);
-	out.Scene = new CScene(reg, out.Dll, out.Cd);
-	{ std::vector<uint8> b; if (!in.readStream("Scene", b)) { std::cerr << "ERROR: no Scene in " << path << "\n"; return false; } CStorageStream st(b); out.Scene->serial(st); }
-	out.Scene->parse(VersionUnknown);
+	PMAXLOAD::SLoadedMax lm;
+	if (!PMAXLOAD::loadMaxFile(path, lm))
+		return false;
+	out.Dll = lm.Dll;
+	out.Cd = lm.Cd;
+	out.Scene = lm.Scene;
 	return true;
 }
 
@@ -793,17 +793,11 @@ static bool patchConfigTimeRange(std::vector<uint8> &config, sint32 endTicks, si
 
 int runAuthorJump(const char *skelMax, const char *idleMax, const char *outMax)
 {
-	CSceneClassRegistry reg;
-	CBuiltin::registerClasses(&reg);
-	UPDATE1::CUpdate1::registerClasses(&reg);
-	EPOLY::CEPoly::registerClasses(&reg);
-	PIPELINE::MAX::BIPED::CBiped::registerClasses(&reg);
-
 	// --- idle templates ---------------------------------------------------------------------
 	SIdleTemplates tpl;
 	{
 		SLoadedMax idle;
-		if (!loadMax(idleMax, &reg, idle, false)) return 1;
+		if (!loadMax(idleMax, idle, false)) return 1;
 		CBipedSystem *idleSys = findBipedSystem(idle.Scene->container());
 		if (!idleSys) { std::cerr << "ERROR: idle source has no typed Biped system\n"; return 1; }
 		if (!grabTemplates(idleSys, tpl)) return 1;
@@ -813,7 +807,7 @@ int runAuthorJump(const char *skelMax, const char *idleMax, const char *outMax)
 
 	// --- skeleton scene -----------------------------------------------------------------------
 	SLoadedMax skel;
-	if (!loadMax(skelMax, &reg, skel, true)) return 1;
+	if (!loadMax(skelMax, skel, true)) return 1;
 	SRigCtx ctx;
 	if (!buildRigCtx(skel.Scene, skelMax, ctx)) return 1;
 
@@ -1447,7 +1441,7 @@ int runAuthorJump(const char *skelMax, const char *idleMax, const char *outMax)
 	// rejects; the fresh instance follows exactly the corpus-proven parse->edit->build path.
 	{
 		SLoadedMax wr;
-		if (!loadMax(skelMax, &reg, wr, true)) return 1;
+		if (!loadMax(skelMax, wr, true)) return 1;
 		CBipedSystem *wrSys = findBipedSystem(wr.Scene->container());
 		if (!wrSys) { std::cerr << "ERROR: no typed Biped system in the write scene\n"; return 1; }
 		// Chunk 0x0109 = the Figure Mode flag: 1 on the skeleton source, 0 on every corpus
@@ -1546,7 +1540,7 @@ int runAuthorJump(const char *skelMax, const char *idleMax, const char *outMax)
 	// --- reload + final verification -------------------------------------------------------------
 	{
 		SLoadedMax check;
-		if (!loadMax(outMax, &reg, check, false)) return 1;
+		if (!loadMax(outMax, check, false)) return 1;
 		SRigCtx cctx;
 		if (!buildRigCtx(check.Scene, outMax, cctx)) return 1;
 		CBipedAnimEval evalF(cctx.Sys, *cctx.Rig, cctx.Bones, cctx.BoneOf); // parse from the file

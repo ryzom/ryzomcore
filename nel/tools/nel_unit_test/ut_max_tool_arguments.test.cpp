@@ -217,13 +217,14 @@ TEST(CUTMaxToolArguments, ThePacsPrimitiveExportRefusesWhatItDoesNotTake)
 }
 
 #ifdef PMB_SWT_EXPORTER
-// The skeleton weight template export, which takes no option: a second input is not taken for the output (it was: the
+// The skeleton weight template export, which takes --frame: a second input is not taken for the output (it was: the
 // template written over it)
 TEST(CUTMaxToolArguments, TheSkeletonWeightExportRefusesWhatItDoesNotTake)
 {
 	CToolCases tool(PMB_SWT_EXPORTER, "pipeline_max_export_swt", "max_tool_args_swt");
 	tool.expectCommonCases(argsOf("{in}", "{out}/x.swt"));
-	tool.expectUsageError(argsOf("{in}", "{out}/x.swt", "--frame"), tool.unknown("--frame"));
+	tool.expectUsageError(argsOf("{in}", "{out}/x.swt", "--frame"), tool.withoutValue("--frame"));
+	tool.expectUsageError(argsOf("--frame", "x", "{in}", "{out}/x.swt"), "--frame takes a whole number of frames, 0 or more, not 'x'");
 	tool.expectUsageError(argsOf("{in}", "{in2}", "{out}/x.swt"), tool.unexpected(tool.outPath("/x.swt")));
 }
 #endif
@@ -237,6 +238,9 @@ TEST(CUTMaxToolArguments, TheAnimationExportRefusesWhatItDoesNotTake)
 	tool.expectCommonCases(argsOf("{in}", "{out}/x.anim"));
 	tool.expectUsageError(argsOf("{in}", "{out}/x.anim", "--bip", "x.bip"), tool.afterInput("--bip"));
 	tool.expectUsageError(argsOf("--bip"), tool.withoutValue("--bip"));
+	tool.expectUsageError(argsOf("--frame"), tool.withoutValue("--frame"));
+	tool.expectUsageError(argsOf("--frame", "x", "{in}", "{out}/x.anim"), "--frame takes a whole number of frames, 0 or more, not 'x'");
+	tool.expectUsageError(argsOf("{in}", "{out}/x.anim", "--frame", "0"), tool.afterInput("--frame"));
 	tool.expectUsageError(argsOf("{in}", "{in2}", "{out}/x.anim"), tool.unexpected(tool.outPath("/x.anim")));
 	tool.expectUsageError(argsOf("--diff-rig", "{in}", "{in2}"),
 	    "ERROR: the option '--diff-rig' is given without the arguments it takes (pipeline_max_export_anim --help lists what it takes)\n");
