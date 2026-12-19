@@ -35,12 +35,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of 
 import corpus_folders  # the reference folder, required
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
+import zone_corpus  # the ligo bricks
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
-ECOSYSTEMS = ["desert", "jungle", "lacustre", "primes_racines"]
-OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
 DIRECT_SOURCES = [
     ("fyros", "fy_cn_appart_joueur", "fy_appart_joueur.max"),
@@ -131,7 +130,7 @@ def over_budget(diff, exportfail, budget):
 
 def ligo_report(results):
     """The counts of the ligo tier and its lines, from the results of the bricks in the order the export
-    reads them (enumerate_ligo): each {"path", "eco", "igs": [(name, status)]}, with "exportfail": the
+    reads them (zone_corpus.ligo_bricks): each {"path", "eco", "igs": [(name, status)]}, with "exportfail": the
     end of its error output, when its export failed. The export of a brick that fails writes the
     collision meshes of its other groups all the same (exit code 1): they are compared as any, and the
     failure is counted apart. A .cmb of a name two bricks of an ecosystem write (an asset error, said
@@ -173,33 +172,6 @@ def export_command(export_bin, path, outdir, ligo):
     """The command line of the T3 export of a file into outdir, by the flow of the ligo process for a brick (ligo), as this
     gate and delta_run.py run it."""
     return [export_bin, "--frame", "0"] + (["--ligo"] if ligo else []) + [path, outdir]
-
-
-def enumerate_ligo(graphics_dir):
-    """The bricks in the order the ligo export reads them: its script takes getFiles of the folder, which lists an NTFS
-    folder by the names in upper case (nel_ligo_export.ms)."""
-    files = []
-    for eco in ECOSYSTEMS:
-        d = os.path.join(graphics_dir, "landscape", "ligo", eco, "max")
-        if not os.path.isdir(d):
-            continue
-        for fn in sorted(os.listdir(d), key=lambda n: (n.upper(), n)):
-            if not fn.endswith(".max"):
-                continue
-            toks = fn[:-4].split("-")
-            if not ((len(toks) == 3 and toks[0] == "zonematerial")
-                    or (len(toks) == 4 and toks[0] == "zonetransition")
-                    or (len(toks) == 2 and toks[0] == "zonespecial")):
-                continue
-            path = os.path.join(d, fn)
-            try:
-                with open(path, "rb") as f:
-                    if f.read(8) != OLE_MAGIC:
-                        continue
-            except OSError:
-                continue
-            files.append((eco, path))
-    return files
 
 
 def main():
@@ -311,7 +283,7 @@ def main():
     # The direct files and the bricks of the ligo tier in one pool, the bricks queued after the direct files: each
     # writes into a folder of its own (direct<n>, ligo<n>) and reads nothing the other tier writes, so the bricks do not
     # wait for the slowest direct file. The results are taken in the order of each tier.
-    ligo_corpus = enumerate_ligo(args.graphics) if args.ligo else []
+    ligo_corpus = zone_corpus.ligo_bricks(args.graphics) if args.ligo else []
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
         direct_futures = [ex.submit(process_direct, item) for item in enumerate(direct_sources)]
         ligo_futures = [ex.submit(process_ligo, item) for item in enumerate(ligo_corpus)]

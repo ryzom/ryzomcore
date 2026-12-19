@@ -51,6 +51,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of 
 import corpus_folders
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
+import zone_corpus  # the ligo bricks (ligo_bricks)
 
 # the kinds of output whose writers this script holds against the list of same_name.py
 SAME_NAME_KINDS = ("ligo_ig",)
@@ -63,43 +64,11 @@ DEF_WORKSPACE = os.path.expanduser("~/ryzomcore_leveldesign/workspace")
 DEF_REF = os.path.expanduser("~/pipeline_export")
 DEF_BIN = os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin")
 
-ECOSYSTEMS = ["desert", "jungle", "lacustre", "primes_racines"]
-OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
 # Diff budget (see the module docstring). Regression guard: any count beyond this fails --gate-t3. The last five
 # differences closed with the particle system files read where the systems store them, the XForm modifier in the mesh
 # the clusters are tested with, and a group several bricks write compared as the last writes it.
 DIFF_BUDGET = 0
-
-
-def enumerate_corpus(graphics_dir):
-    """The bricks in the order the ligo export reads them: its script takes getFiles of the folder, which lists an NTFS
-    folder by the names in upper case (nel_ligo_export.ms). The export writes the groups of each brick in turn into one
-    folder, so of a group several bricks write (an asset error) a run of the export leaves the last one's
-    (last_writers)."""
-    files = []
-    for eco in ECOSYSTEMS:
-        d = os.path.join(graphics_dir, "landscape", "ligo", eco, "max")
-        if not os.path.isdir(d):
-            continue
-        for fn in sorted(os.listdir(d), key=lambda n: (n.upper(), n)):
-            if not fn.endswith(".max"):
-                continue
-            base = fn[:-4]
-            toks = base.split("-")
-            if not ((len(toks) == 3 and toks[0] == "zonematerial")
-                    or (len(toks) == 4 and toks[0] == "zonetransition")
-                    or (len(toks) == 2 and toks[0] == "zonespecial")):
-                continue
-            path = os.path.join(d, fn)
-            try:
-                with open(path, "rb") as f:
-                    if f.read(8) != OLE_MAGIC:
-                        continue
-            except OSError:
-                continue
-            files.append((eco, path))
-    return files
 
 
 def export_command(export_bin, graphics, path, outdir):
@@ -164,7 +133,9 @@ def main():
         print(skip)
         return SKIP_CODE
 
-    corpus = enumerate_corpus(args.graphics)
+    # the bricks in the order the export reads them: it writes the groups of each brick in turn into one folder, so of a
+    # group several bricks write (an asset error) a run of the export leaves the last one's (last_writers)
+    corpus = zone_corpus.ligo_bricks(args.graphics)
     if args.only:
         corpus = [c for c in corpus if args.only.replace("/", os.sep) in c[1]]
     if not corpus:

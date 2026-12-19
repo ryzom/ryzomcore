@@ -53,6 +53,7 @@ DEF_GRAPHICS = os.path.expanduser("~/ryzomcore_graphics")
 DEF_REF = os.path.expanduser("~/pipeline_export")
 DEF_BIN = os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin")
 
+# the ecosystems of the ligo bricks (landscape/ligo/<eco>/max), in the order the ligo tiers run them
 ECOSYSTEMS = ["desert", "jungle", "lacustre", "primes_racines"]
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
@@ -207,20 +208,29 @@ def compare_zone(refPath, gotPath):
 
 # ---------------------------------------------------------------------------------------------
 
-def enumerate_corpus(graphics_dir):
+def is_ligo_brick(path):
+    """Whether a file is a ligo brick by its name, as the export tools take one (MAXZONE::ligoProtocol):
+    zonematerial-<a>-<b>, zonetransition-<a>-<b>-<c>, zonespecial-<a>. The ligo process exports a brick's zones, instance
+    groups and collision meshes by it, and the glTF converter takes the flow of a brick by it; a file of a ligo folder
+    that is not named so is an ordinary scene to both."""
+    toks = os.path.splitext(os.path.basename(path.replace("\\", "/")))[0].split("-")
+    return ((len(toks) == 3 and toks[0] == "zonematerial") or (len(toks) == 4 and toks[0] == "zonetransition")
+            or (len(toks) == 2 and toks[0] == "zonespecial"))
+
+
+def ligo_bricks(graphics_dir):
+    """[(ecosystem, path)] of the ligo bricks: the .max files of landscape/ligo/<eco>/max of each ecosystem of ECOSYSTEMS
+    that are bricks by their name (is_ligo_brick) and OLE files, in the order the ligo export reads them: its script takes
+    getFiles of the folder, which lists an NTFS folder by the names in upper case (nel_ligo_export.ms). Where several
+    bricks write an output of one name (an asset error), that order decides which copy a run of the export leaves. The
+    corpus of this gate, of the ligo tiers of the instance group and collision gates, and the bricks of the glTF gate."""
     files = []
     for eco in ECOSYSTEMS:
         d = os.path.join(graphics_dir, "landscape", "ligo", eco, "max")
         if not os.path.isdir(d):
             continue
-        for fn in sorted(os.listdir(d)):
-            if not fn.endswith(".max"):
-                continue
-            base = fn[:-4]
-            toks = base.split("-")
-            if not ((len(toks) == 3 and toks[0] == "zonematerial")
-                    or (len(toks) == 4 and toks[0] == "zonetransition")
-                    or (len(toks) == 2 and toks[0] == "zonespecial")):
+        for fn in sorted(os.listdir(d), key=lambda n: (n.upper(), n)):
+            if not fn.endswith(".max") or not is_ligo_brick(fn):
                 continue
             path = os.path.join(d, fn)
             try:
@@ -355,7 +365,7 @@ def main():
     if args.t3:
         try:
             args.ref = corpus_folders.require_dir(args.ref, "--ref")
-            banks = corpus_folders.require_smallbanks(args.smallbanks, sorted(set(e for e, p in enumerate_corpus(args.graphics))))
+            banks = corpus_folders.require_smallbanks(args.smallbanks, sorted(set(e for e, p in ligo_bricks(args.graphics))))
         except corpus_folders.FolderError as e:
             print(e)
             return 2
@@ -370,7 +380,7 @@ def main():
         print(skip)
         return SKIP_CODE
 
-    corpus = enumerate_corpus(args.graphics)
+    corpus = ligo_bricks(args.graphics)
     if args.filter:
         corpus = [(e, p) for e, p in corpus if args.filter.replace("/", os.sep) in p]
     if not corpus:

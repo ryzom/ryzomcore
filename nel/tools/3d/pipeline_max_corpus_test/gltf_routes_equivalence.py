@@ -25,12 +25,13 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gltf_props_route as routes
+import zone_corpus  # the ligo bricks
 
 
 def one(args):
 	bin_dir, graphics, env, work, n, rel, glb = args
 	source = graphics + '/' + rel
-	ligo = routes.is_ligo_brick(rel)
+	ligo = zone_corpus.is_ligo_brick(rel)
 	dst = work + '/f%05d' % n
 	shutil.rmtree(dst, ignore_errors=True)
 	os.makedirs(dst)

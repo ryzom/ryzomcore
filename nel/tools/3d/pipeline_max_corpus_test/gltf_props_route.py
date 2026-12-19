@@ -83,6 +83,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import glb_pack
+import zone_corpus  # the ligo bricks
 
 KIND_OF_EXT = {'.shape': 'shape', '.veget': 'veget', '.clod': 'clod', '.cmb': 'cmb', '.swt': 'swt', '.pacs_prim': 'pacs_prim',
 	'.skel': 'skel', '.lmscene': 'lmscene'}
@@ -131,19 +132,10 @@ def files_of(folder):
 			yield os.path.join(d, name), name
 
 
-def is_ligo_brick(max_path):
-	"""A ligo brick by the protocol of the ligo process, read from the name of the file as the zone library reads it
-	(MAXZONE::ligoProtocol): zonematerial-<a>-<b>, zonetransition-<a>-<b>-<c>, zonespecial-<a>. The export of a .max
-	file gives the instance group and collision tools their --ligo by it, and the converter takes the flow of a brick
-	by it. A file of a ligo folder that is not named so is an ordinary scene to both."""
-	tokens = os.path.splitext(os.path.basename(max_path.replace('\\', '/')))[0].split('-')
-	return ((len(tokens) == 3 and tokens[0] == 'zonematerial') or (len(tokens) == 4 and tokens[0] == 'zonetransition')
-		or (len(tokens) == 2 and tokens[0] == 'zonespecial'))
-
-
 def max_exports(bin_dir, graphics, env, max_path, dst, ligo):
 	"""What the exporters of a .max file write of it: {kind/name: hash}, the exit code of each tool, their output.
-	ligo: the file is a ligo brick (is_ligo_brick)."""
+	ligo: the file is a ligo brick (zone_corpus.is_ligo_brick: the export gives the instance group and collision
+	tools their --ligo by it)."""
 	shutil.rmtree(dst, ignore_errors=True)
 	kinds = ('shape', 'shape_coarse', 'shape_anim', 'lmscene', 'skel', 'anim', 'swt', 'clod', 'veget', 'ig', 'cmb', 'pacs_prim')
 	for k in kinds:
@@ -367,7 +359,7 @@ def main():
 	os.makedirs(work)
 	print('the folder of this run: ' + work)
 	source = a.graphics + '/' + a.max
-	ligo = is_ligo_brick(a.max)
+	ligo = zone_corpus.is_ligo_brick(a.max)
 
 	rows, out = table_rows(a.bin, work, env)
 	if not rows:

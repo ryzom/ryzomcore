@@ -59,17 +59,6 @@ TOOL_RC = (("shape", "direct_rc"), ("gltf", "gltf_rc"), ("mesh_export", "import_
            ("cmb", "cmb_rc"), ("skel", "skel_rc"))
 
 
-def ligo_brick(path):
-    """Whether the file is a ligo brick by its name, as the converter knows one (MAXZONE::ligoProtocol:
-    zonematerial-<a>-<b>, zonetransition-<a>-<b>-<c>, zonespecial-<a>). The converter carries the instance groups and the
-    collision meshes of a brick as the ligo process builds them, the flow the tools run with --ligo: that process names
-    the instance groups in lower case, the ig process of an ordinary scene as its nodes name them, and no ig process
-    takes a brick."""
-    tokens = os.path.splitext(os.path.basename(path))[0].split("-")
-    return ((len(tokens) == 3 and tokens[0] == "zonematerial") or (len(tokens) == 4 and tokens[0] == "zonetransition")
-            or (len(tokens) == 2 and tokens[0] == "zonespecial"))
-
-
 class CorpusSets(object):
     """The files of a run (corpus: [(project, path)], each file once, in the order of the processes below) and, per
     process, the paths of its sources (ig_paths, anim_paths, swt_paths, pacs_paths, veget_paths, clod_paths, cmb_paths,
@@ -108,7 +97,7 @@ def corpus_sets(graphics, workspace, smallbanks, only=None):
     # direct pipeline_max_export_zone --ligo vs the blob re-emission. Per-ecosystem smallbank.
     s.zone_banks = {}
     zone_extra = []
-    zone_files = zone_corpus.enumerate_corpus(graphics)
+    zone_files = zone_corpus.ligo_bricks(graphics)
     if only:
         zone_files = [(e, p) for e, p in zone_files if only.replace("/", os.sep) in p]
     s.banks = corpus_folders.require_smallbanks(smallbanks, sorted(set(e for e, p in zone_files)))
@@ -342,7 +331,10 @@ def main():
 
         via_igs = igs_in(vi_dir)
         if path in ig_paths or via_igs:
-            places = ["--ligo", di_dir, path] if ligo_brick(path) else [path, di_dir]
+            # (the converter carries the instance groups and the collision meshes of a brick as the ligo process builds
+            # them, the flow the tools run with --ligo: that process names the instance groups in lower case, the ig
+            # process of an ordinary scene as its nodes name them, and no ig process takes a brick)
+            places = ["--ligo", di_dir, path] if zone_corpus.is_ligo_brick(path) else [path, di_dir]
             r = subprocess.run([ig_bin, "--frame", "0", "--db", args.graphics] + places,
                                capture_output=True, text=True)
             # exit 3 = nothing to export (not an error)
@@ -455,7 +447,7 @@ def main():
             direct_clods = clods_in(dcl_dir)
 
         # Cmb differential: direct per-igname .cmb files vs the nel_cmbs blob re-emission.
-        # Ligo brick sources run the tool with --ligo (the name protocol the converter follows: ligo_brick).
+        # Ligo brick sources run the tool with --ligo (the name protocol the converter follows: zone_corpus.is_ligo_brick).
         def cmbs_in(d):
             out = {}
             if os.path.isdir(d):
@@ -469,7 +461,7 @@ def main():
         if path in cmb_paths or path in zone_banks or via_cmbs:
             dcm_dir = os.path.join(base, "direct_cmb")
             os.makedirs(dcm_dir, exist_ok=True)
-            ligo_flag = ["--ligo"] if ligo_brick(path) else []
+            ligo_flag = ["--ligo"] if zone_corpus.is_ligo_brick(path) else []
             r = subprocess.run([cmb_bin, "--frame", "0", "--db", args.graphics] + ligo_flag + [path, dcm_dir],
                                capture_output=True, text=True, timeout=300)
             res["cmb_rc"] = 0 if r.returncode in (0, 3) else r.returncode
