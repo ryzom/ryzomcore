@@ -74,6 +74,7 @@
 #include "../pipeline_max_export_common/physique_skin.h"
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/node_props.h"
+#include "../pipeline_max_export_common/tool_args.h"
 
 #include "../pipeline_max/builtin/scene_impl.h"
 #include "../pipeline_max/builtin/i_node.h"
@@ -423,6 +424,19 @@ int pmbExportClodsForGltf(PMAXLOAD::SLoadedMax &lm, bool exportLighting,
 // ---------------------------------------------------------------------------------------------
 
 #ifndef PMB_CLOD_NO_MAIN
+static const char *const s_Tool = "pipeline_max_export_clod";
+// The options of the tool that take a value (an option given without it is a usage error that names it)
+static const char *const s_ValueOptions[] = { "--frame", "--db", "--path-alias", NULL };
+
+static void usage(FILE *f)
+{
+	fprintf(f, "usage: pipeline_max_export_clod [--db <graphics-root>] [--path-alias <prefix>=<root>] [--no-lighting] [--frame <n>]\n");
+	fprintf(f, "                                [-v | --verbose] <input.max> <outdir>\n");
+	fprintf(f, "       pipeline_max_export_clod --help\n");
+	fprintf(f, "%s", TOOLARGS::exitCodesHelp(false));
+	fprintf(f, "%s", PMAXLOAD::FrameOptionHelp);
+}
+
 static int exportMain(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
@@ -446,7 +460,7 @@ static int exportMain(int argc, char **argv)
 			if (!PMAXLOAD::parseFrameOption(argv[++i], givenFrame, why))
 			{
 				fprintf(stderr, "%s\n", why.c_str());
-				return 2;
+				return TOOLARGS::ExitUsage;
 			}
 			frameGiven = true;
 		}
@@ -464,24 +478,28 @@ static int exportMain(int argc, char **argv)
 		}
 		else if (arg == "--no-lighting")
 			exportLighting = false;
+		else if (TOOLARGS::isHelp(arg))
+		{
+			usage(stdout);
+			return TOOLARGS::ExitOk;
+		}
+		else if (TOOLARGS::refused(s_Tool, arg, s_ValueOptions))
+			return TOOLARGS::ExitUsage;
 		else if (input.empty())
 			input = arg;
 		else if (outDir.empty())
 			outDir = arg;
 		else
 		{
-			fprintf(stderr, "unexpected argument: %s\n", arg.c_str());
-			return 2;
+			TOOLARGS::sayUnexpected(s_Tool, arg);
+			return TOOLARGS::ExitUsage;
 		}
 	}
 
 	if (input.empty() || outDir.empty())
 	{
-		fprintf(stderr,
-		    "usage: pipeline_max_export_clod [--db <graphics-root>] [--no-lighting] [--frame <n>] [-v] "
-		    "<input.max> <outdir>\n");
-		fputs(PMAXLOAD::FrameOptionHelp, stderr);
-		return 2;
+		usage(stderr);
+		return TOOLARGS::ExitUsage;
 	}
 
 	// Deduce db root from input path when not given

@@ -98,6 +98,7 @@
 #include "lm_scene_build.h"
 #include "../nel_gltf/shape_export_bytes.h"
 #include "../pipeline_max_export_common/node_props.h"
+#include "../pipeline_max_export_common/tool_args.h"
 #include "../nel_gltf/mesh_shape_build.h"
 #include "shape_compare.h"
 
@@ -725,6 +726,29 @@ int pmbExportLmSceneForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm
 }
 
 #ifndef PMB_SHAPE_NO_MAIN
+static const char *const s_Tool = "pipeline_max_export_shape";
+// The options of the tool that take a value (an option given without it is a usage error that names it)
+static const char *const s_ValueOptions[] = { "--db", "--path-alias", "--coarse-out", "--anim-out", "--lm-scene", "--frame", "--dump-skin",
+	"--dump-mesh", NULL };
+
+static void usage(FILE *f)
+{
+	fprintf(f, "usage: pipeline_max_export_shape [--db <graphics-root>] [--path-alias <prefix>=<root>] [--coarse-out <dir>] [--anim-out <dir>]\n");
+	fprintf(f, "                                 [--lm-scene <dir>] [--no-lighting] [--frame <n>] [-v | --verbose] <input.max> <outdir>\n");
+	fprintf(f, "       pipeline_max_export_shape --compare | --compare-mapext-mask | --compare-lightmap-mask <a.shape> <b.shape>\n");
+	fprintf(f, "       pipeline_max_export_shape --dump-skin <a.shape> | --dump-mesh <a.shape>\n");
+	fprintf(f, "       pipeline_max_export_shape --help\n");
+	fprintf(f, "--db: the graphics folder the XRef objects and the textures are found in (default: derived from the input path)\n");
+	fprintf(f, "--path-alias: a folder of other paths of the files (an XRef source authored under P:\\old_graphics: P:\\old_graphics=<root>)\n");
+	fprintf(f, "--coarse-out: the folder of the shapes with a coarse mesh (default: outdir); --anim-out: the default animations of\n");
+	fprintf(f, "        the nodes (none written without it); --lm-scene: the folder of the light map scene of the file\n");
+	fprintf(f, "--compare: compare two shapes (exit code 0 when they match); --compare-mapext-mask and --compare-lightmap-mask\n");
+	fprintf(f, "        leave out what the mapping extender and the light map computation change\n");
+	fprintf(f, "--dump-skin, --dump-mesh: what a shape holds\n");
+	fprintf(f, "%s", TOOLARGS::exitCodesHelp(false));
+	fprintf(f, "%s", PMAXLOAD::FrameOptionHelp);
+}
+
 static int exportMain(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
@@ -769,44 +793,58 @@ static int exportMain(int argc, char **argv)
 			if (!PMAXLOAD::parseFrameOption(argv[++i], s_GivenFrame, why))
 			{
 				fprintf(stderr, "%s\n", why.c_str());
-				return 2;
+				return TOOLARGS::ExitUsage;
 			}
 			s_FrameGiven = true;
 		}
-		else if (arg == "--compare")
-		{
-			for (int j = i + 1; j < argc; ++j)
-				compareArgs.push_back(argv[j]);
-			break;
-		}
-		else if (arg == "--compare-mapext-mask")
-		{
-			compareMask = SHAPECOMPARE::MaskMapExt;
-			for (int j = i + 1; j < argc; ++j)
-				compareArgs.push_back(argv[j]);
-			break;
-		}
-		else if (arg == "--compare-lightmap-mask")
+		else if (arg == "--compare" || arg == "--compare-mapext-mask" || arg == "--compare-lightmap-mask")
 		{
 			// Compare with the lightmap-mask: skip fields/paths the calc-lm phase modifies. See
 			// SHAPECOMPARE::MaskLightmap. Same argv form as --compare.
-			compareMask = SHAPECOMPARE::MaskLightmap;
-			for (int j = i + 1; j < argc; ++j)
-				compareArgs.push_back(argv[j]);
+			if (arg == "--compare-mapext-mask")
+				compareMask = SHAPECOMPARE::MaskMapExt;
+			else if (arg == "--compare-lightmap-mask")
+				compareMask = SHAPECOMPARE::MaskLightmap;
+			// the two shape files, the rest of the arguments
+			if (TOOLARGS::refusedAfterOptions(s_Tool, argc, argv, i + 1, 2))
+				return TOOLARGS::ExitUsage;
+			if (argc - (i + 1) < 2)
+			{
+				fprintf(stderr, "ERROR: the option '%s' is given without the two shape files it takes (%s --help lists what it takes)\n", arg.c_str(), s_Tool);
+				return TOOLARGS::ExitUsage;
+			}
+			compareArgs.push_back(argv[i + 1]);
+			compareArgs.push_back(argv[i + 2]);
 			break;
 		}
+		else if ((arg == "--dump-skin" || arg == "--dump-mesh") && i + 1 < argc)
+		{
+			if (i + 2 < argc)
+			{
+				TOOLARGS::sayUnexpected(s_Tool, argv[i + 2]);
+				return TOOLARGS::ExitUsage;
+			}
+			return arg == "--dump-skin" ? dumpSkin(argv[i + 1]) : dumpMesh(argv[i + 1]);
+		}
+		else if (TOOLARGS::isHelp(arg))
+		{
+			usage(stdout);
+			return TOOLARGS::ExitOk;
+		}
+		else if (TOOLARGS::refused(s_Tool, arg, s_ValueOptions))
+			return TOOLARGS::ExitUsage;
 		else if (input.empty())
 			input = arg;
 		else if (outDir.empty())
 			outDir = arg;
 		else
 		{
-			fprintf(stderr, "unexpected argument: %s\n", arg.c_str());
-			return 2;
+			TOOLARGS::sayUnexpected(s_Tool, arg);
+			return TOOLARGS::ExitUsage;
 		}
 	}
 
-	if (compareArgs.size() == 2)
+	if (!compareArgs.empty())
 	{
 		std::string output;
 		const int result = SHAPECOMPARE::compareShapeFiles(compareArgs[0], compareArgs[1], compareMask, output);
@@ -814,20 +852,10 @@ static int exportMain(int argc, char **argv)
 		return result;
 	}
 
-	for (int i = 1; i < argc; ++i)
-	{
-		if (std::string(argv[i]) == "--dump-skin" && i + 1 < argc)
-			return dumpSkin(argv[i + 1]);
-		if (std::string(argv[i]) == "--dump-mesh" && i + 1 < argc)
-			return dumpMesh(argv[i + 1]);
-	}
-
 	if (input.empty() || outDir.empty())
 	{
-		fprintf(stderr, "usage: pipeline_max_export_shape [--db <graphics-root>] [--coarse-out <dir>] [--anim-out <dir>] [--lm-scene <dir>] [--no-lighting] [--frame <n>] [-v] <input.max> <outdir>\n");
-		fprintf(stderr, "       pipeline_max_export_shape --compare <a.shape> <b.shape>\n");
-		fputs(PMAXLOAD::FrameOptionHelp, stderr);
-		return 2;
+		usage(stderr);
+		return TOOLARGS::ExitUsage;
 	}
 	if (outDirCoarse.empty())
 		outDirCoarse = outDir;

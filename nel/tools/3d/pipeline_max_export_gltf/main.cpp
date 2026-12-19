@@ -78,6 +78,7 @@
 #include "../pipeline_max_export_common/max_scene.h"
 #include "../pipeline_max/builtin/control_keyframer.h"
 #include "../pipeline_max_export_common/node_props.h"
+#include "../pipeline_max_export_common/tool_args.h"
 #include "../pipeline_max_export_zone/pmb_zone_gltf.h"
 #include "../pipeline_max_export_zone/zone_export.h"
 
@@ -2003,6 +2004,21 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	return (unreadMaterials || missingIgs || refusedFlows || notCarriedLevels || unbuiltShapes || unbuiltOutputs) ? 1 : 0;
 }
 
+static const char *const s_Tool = "pipeline_max_export_gltf";
+// The options of the converter that take a value (an option given without it is a usage error that names it)
+static const char *const s_ValueOptions[] = { "--db", "--path-alias", "--zone-bank", "--zone-cellsize", "--zone-snap", "--frame", NULL };
+
+static void usage(FILE *f)
+{
+	fprintf(f, "usage: pipeline_max_export_gltf [--db <graphics-root>] [--path-alias <prefix>=<root>] [--zone-bank <bank.smallbank>]\n");
+	fprintf(f, "                                [--zone-cellsize 160] [--zone-snap 1] [--no-lighting] [--frame <n>] [-v | --verbose]\n");
+	fprintf(f, "                                <input.max> <outdir>\n");
+	fprintf(f, "       pipeline_max_export_gltf --help\n");
+	fprintf(f, "--zone-bank, --zone-cellsize, --zone-snap: the tile bank, the cell size and the snap of the zones of a ligo brick\n");
+	fprintf(f, "%s", TOOLARGS::exitCodesHelp(false));
+	fprintf(f, "%s", PMAXLOAD::FrameOptionHelp);
+}
+
 static int exportMain(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
@@ -2043,26 +2059,32 @@ static int exportMain(int argc, char **argv)
 			if (!PMAXLOAD::parseFrameOption(argv[++i], s_GivenFrame, why))
 			{
 				fprintf(stderr, "%s\n", why.c_str());
-				return 2;
+				return TOOLARGS::ExitUsage;
 			}
 			s_FrameGiven = true;
 		}
+		else if (TOOLARGS::isHelp(arg))
+		{
+			usage(stdout);
+			return TOOLARGS::ExitOk;
+		}
+		else if (TOOLARGS::refused(s_Tool, arg, s_ValueOptions))
+			return TOOLARGS::ExitUsage;
 		else if (input.empty())
 			input = arg;
 		else if (outDir.empty())
 			outDir = arg;
 		else
 		{
-			fprintf(stderr, "unexpected argument: %s\n", arg.c_str());
-			return 2;
+			TOOLARGS::sayUnexpected(s_Tool, arg);
+			return TOOLARGS::ExitUsage;
 		}
 	}
 
 	if (input.empty() || outDir.empty())
 	{
-		fprintf(stderr, "usage: pipeline_max_export_gltf [--db <graphics-root>] [--no-lighting] [--frame <n>] [-v] <input.max> <outdir>\n");
-		fputs(PMAXLOAD::FrameOptionHelp, stderr);
-		return 2;
+		usage(stderr);
+		return TOOLARGS::ExitUsage;
 	}
 #ifdef NL_OS_WINDOWS
 	// The path of the file in any spelling of the system: '\' and '/' both separate its folders here, and the name of the

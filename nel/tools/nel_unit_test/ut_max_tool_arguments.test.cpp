@@ -255,4 +255,51 @@ TEST(CUTMaxToolArguments, TheSkeletonExportRefusesWhatItDoesNotTake)
 }
 #endif
 
+// The tools that took an option they do not know for the input or the output, then refused the argument past those (a
+// usage error that named another argument), and gave no help: the shape export (its modes too), the character LOD and
+// vegetable exports, the glTF converter
+TEST(CUTMaxToolArguments, TheShapeExportRefusesWhatItDoesNotTake)
+{
+	CToolCases tool(PMB_SHAPE_EXPORTER, "pipeline_max_export_shape", "max_tool_args_shape");
+	tool.expectCommonCases(argsOf("{in}", "{out}"));
+	tool.expectUsageError(argsOf("{in}", "{out}", "--bogus-option"), tool.unknown("--bogus-option"));
+	tool.expectUsageError(argsOf("{in}", "{out}", "--coarse-out"), tool.withoutValue("--coarse-out"));
+	tool.expectUsageError(argsOf("{in}", "{in2}", "{out}"), tool.unexpected(tool.outPath()));
+	tool.expectUsageError(argsOf("--compare", "{in}"),
+	    "ERROR: the option '--compare' is given without the two shape files it takes (pipeline_max_export_shape --help lists what it takes)\n");
+	tool.expectUsageError(argsOf("--compare", "{in}", "{in2}", "{out}"), tool.unexpected(tool.outPath()));
+	tool.expectUsageError(argsOf("--dump-mesh", "{in}", "{in2}"), tool.unexpected(tool.in2()));
+}
+
+#ifdef PMB_CLOD_EXPORTER
+TEST(CUTMaxToolArguments, TheCharacterLodExportRefusesWhatItDoesNotTake)
+{
+	CToolCases tool(PMB_CLOD_EXPORTER, "pipeline_max_export_clod", "max_tool_args_clod");
+	tool.expectCommonCases(argsOf("{in}", "{out}"));
+	tool.expectUsageError(argsOf("{in}", "{out}", "--bogus-option"), tool.unknown("--bogus-option"));
+	tool.expectUsageError(argsOf("{in}", "{out}", "--db"), tool.withoutValue("--db"));
+	tool.expectUsageError(argsOf("{in}", "{in2}", "{out}"), tool.unexpected(tool.outPath()));
+}
+#endif
+
+#ifdef PMB_VEGET_EXPORTER
+TEST(CUTMaxToolArguments, TheVegetableExportRefusesWhatItDoesNotTake)
+{
+	CToolCases tool(PMB_VEGET_EXPORTER, "pipeline_max_export_veget", "max_tool_args_veget");
+	tool.expectCommonCases(argsOf("{in}", "{out}"));
+	tool.expectUsageError(argsOf("{in}", "{out}", "--bogus-option"), tool.unknown("--bogus-option"));
+	tool.expectUsageError(argsOf("{in}", "{out}", "--path-alias"), tool.withoutValue("--path-alias"));
+	tool.expectUsageError(argsOf("{in}", "{in2}", "{out}"), tool.unexpected(tool.outPath()));
+}
+#endif
+
+TEST(CUTMaxToolArguments, TheGltfConverterRefusesWhatItDoesNotTake)
+{
+	CToolCases tool(PMB_GLTF_CONVERTER, "pipeline_max_export_gltf", "max_tool_args_gltf");
+	tool.expectCommonCases(argsOf("{in}", "{out}"));
+	tool.expectUsageError(argsOf("{in}", "{out}", "--bogus-option"), tool.unknown("--bogus-option"));
+	tool.expectUsageError(argsOf("{in}", "{out}", "--zone-bank"), tool.withoutValue("--zone-bank"));
+	tool.expectUsageError(argsOf("{in}", "{in2}", "{out}"), tool.unexpected(tool.outPath()));
+}
+
 /* end of file */
