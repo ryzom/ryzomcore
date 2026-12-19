@@ -350,7 +350,12 @@ bool CDocumentEditTarget::canChangeTexture(uint slot, STextureChange::TKind kind
 	default:
 		if (texture.Kind == NLMTL::TexMapCube || texture.Kind == NLMTL::TexMapUnsupported)
 		{
-			reason = "The slot holds a texmap of another kind; clear it first.";
+			// a .max file's texmap of that kind is not cleared or replaced either: the editor does not change it there
+			if (doc->kind() == NLMTLDOC::DocumentMax)
+				reason = texture.Kind == NLMTL::TexMapCube ? "The editor does not change a cube map of a .max file: change it in 3ds Max."
+				                                           : "The editor does not change a texmap of this kind in a .max file: change it in 3ds Max.";
+			else
+				reason = "The slot holds a texmap of another kind; clear it first.";
 			return false;
 		}
 		if (!doc->canEditParam(m_Node, NLMTL::CParamKey(NLMTL::textureParam(slot), NLMTL::TexFieldFile), &reason))

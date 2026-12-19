@@ -1210,6 +1210,46 @@ TEST(CUTMtledIntegration, messagesOfAMaxFileSayWhatToDo)
 	EXPECT_FALSE(animatedSpinner->toolTip().contains("timeline")) << animatedSpinner->toolTip().toStdString();
 }
 
+// The map button of a slot that holds a cube map of a .max file does not say "clear it first" (an emptied slot of a .max
+// file takes no map again): the editor does not change a cube map of a .max file, it is changed in the modelling program
+TEST(CUTMtledIntegration, aCubeMapOfAMaxFileIsChangedInTheModellingProgram)
+{
+	CEditorFixture f;
+	const QString scene = f.Project.file("max/test_scene.max");
+	QDir().mkpath(QFileInfo(scene).path());
+	ASSERT_TRUE(QFile::copy(QString(MTLED_REPO_SOURCE) + "nel/tools/3d/pipeline_max/test_scene/test_scene.max", scene));
+	QFile(scene).setPermissions(QFile(scene).permissions() | QFileDevice::WriteOwner);
+	f.Project.writeConfig();
+	OPEN_OR_FAIL(f, "max/test_scene.max");
+	NLMTLDOC::CDocument *doc = f.document();
+	TMaterialId material = 0;
+	uint cube = 0;
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+	{
+		const NLMTLDOC::CMaterialNode *node = doc->node(id);
+		for (uint s = 0; s < NumTextureSlots && material == 0; ++s)
+		{
+			if (node->kind() == NLMTLDOC::NodeNel && node->params().Slots[s].Kind == TexMapCube)
+			{
+				material = id;
+				cube = s;
+			}
+		}
+	}
+	ASSERT_NE(material, 0u) << "the test scene holds a NeL Material with a cube map";
+	ASSERT_TRUE(f.controller()->selectMaterial(material));
+	f.settle();
+	QString reason;
+	EXPECT_FALSE(f.target()->canChangeTexture(cube, STextureChange::SetFile, reason));
+	EXPECT_TRUE(reason.contains("does not change a cube map of a .max file")) << reason.toStdString();
+	EXPECT_TRUE(reason.contains("in 3ds Max")) << reason.toStdString();
+	EXPECT_FALSE(reason.contains("clear it first")) << reason.toStdString();
+	f.window()->statusBar()->clearMessage();
+	emit f.rollouts()->mapButton(cube)->selectRequested();
+	f.settle();
+	EXPECT_EQ(f.window()->statusBar()->currentMessage(), reason);
+}
+
 TEST(CUTMtledIntegration, theNameFieldSaysWhyAMaterialOfAModelFileIsNotRenamed)
 {
 	CEditorFixture f;
