@@ -51,11 +51,19 @@ static CVector bez(const SPLINESHAPE::SKnot &a, const SPLINESHAPE::SKnot &b, flo
 void tessellateSpline(const SPLINESHAPE::SSpline &spline, sint steps, bool optimize,
                       bool adaptive, std::vector<CVector> &outPts)
 {
+	std::vector<bool> smooth;
+	tessellateSpline(spline, steps, optimize, adaptive, outPts, smooth);
+}
+
+void tessellateSpline(const SPLINESHAPE::SSpline &spline, sint steps, bool optimize, bool adaptive,
+    std::vector<CVector> &outPts, std::vector<bool> &outSmooth)
+{
 	// Straight segments are left without intermediate points, as under the program's Optimize, which the meshes it made
 	// of the splines of the graphics folder show on; adaptive is treated as plain steps
 	(void)optimize;
 	(void)adaptive;
 	outPts.clear();
+	outSmooth.clear();
 	const std::vector<SPLINESHAPE::SKnot> &ks = spline.Knots;
 	uint n = (uint)ks.size();
 	if (n == 0) return;
@@ -63,6 +71,8 @@ void tessellateSpline(const SPLINESHAPE::SSpline &spline, sint steps, bool optim
 	for (uint i = 0; i < n; ++i)
 	{
 		outPts.push_back(ks[i].Knot);
+		// a knot that is neither a corner (1) nor a Bezier corner (3)
+		outSmooth.push_back(ks[i].KType != 1 && ks[i].KType != 3);
 		if (i >= nSeg) break;
 		uint j = (i + 1) % n;
 		// Straight segments contribute no intermediate points: line-type segments, segments between two corner knots
@@ -75,7 +85,10 @@ void tessellateSpline(const SPLINESHAPE::SSpline &spline, sint steps, bool optim
 		if (steps > 0 && !line)
 		{
 			for (sint s = 1; s <= steps; ++s)
+			{
 				outPts.push_back(bez(ks[i], ks[j], (float)s / (float)(steps + 1)));
+				outSmooth.push_back(true);
+			}
 		}
 	}
 }
@@ -226,6 +239,45 @@ bool capPolygon(const std::vector<CVector> &ptsIn, std::vector<SCapTri> &outTris
 	return true;
 }
 
+void layCurves(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool adaptive, SLaidCurves &out)
+{
+	const uint nc = (uint)shape.Curves.size();
+	out.Points.assign(nc, std::vector<CVector>());
+	out.Smooth.assign(nc, std::vector<bool>());
+	out.Closed.assign(nc, false);
+	out.Nested.assign(nc, false);
+	for (uint c = 0; c < nc; ++c)
+	{
+		tessellateSpline(shape.Curves[c], steps, optimize, adaptive, out.Points[c], out.Smooth[c]);
+		out.Closed[c] = shape.Curves[c].Closed && out.Points[c].size() >= 3;
+	}
+	for (uint c = 0; c < nc; ++c)
+	{
+		if (!out.Closed[c])
+			continue;
+		// A curve inside another closed curve is a hole of the cap around it. The program lays a curve
+		// counter-clockwise in XY, a hole (inside an odd number of others) clockwise: the points of a curve that
+		// runs the other way are reversed
+		std::vector<CVector> &p = out.Points[c];
+		uint inside = 0;
+		for (uint o = 0; o < nc; ++o)
+			if (o != c && out.Closed[o] && insideXY(p[0], out.Points[o]))
+				++inside;
+		out.Nested[c] = inside != 0;
+		double area = 0.0;
+		for (uint i = 0; i < p.size(); ++i)
+		{
+			const CVector &a = p[i], &b = p[(i + 1) % p.size()];
+			area += (double)a.x * b.y - (double)b.x * a.y;
+		}
+		if ((inside & 1) ? area > 0.0 : area < 0.0)
+		{
+			std::reverse(p.begin(), p.end());
+			std::reverse(out.Smooth[c].begin(), out.Smooth[c].end());
+		}
+	}
+}
+
 bool buildSplineMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool adaptive,
                      SSplineMesh &out)
 {
@@ -233,41 +285,22 @@ bool buildSplineMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize
 	out.Faces.clear();
 	out.NestedCurves = 0;
 	// The points of every curve, and which are capped (closed, three points or more)
-	const uint nc = (uint)shape.Curves.size();
-	std::vector<std::vector<CVector> > pts(nc);
-	std::vector<bool> capped(nc, false);
+	SLaidCurves laid;
+	layCurves(shape, steps, optimize, adaptive, laid);
+	const uint nc = (uint)laid.Points.size();
 	bool anyCap = false;
 	for (uint c = 0; c < nc; ++c)
-	{
-		tessellateSpline(shape.Curves[c], steps, optimize, adaptive, pts[c]);
-		capped[c] = shape.Curves[c].Closed && pts[c].size() >= 3;
-		anyCap = anyCap || capped[c];
-	}
+		anyCap = anyCap || laid.Closed[c];
 	if (!anyCap)
 		return true; // no closed curve → empty mesh
 	for (uint c = 0; c < nc; ++c)
 	{
-		std::vector<CVector> &p = pts[c];
+		const std::vector<CVector> &p = laid.Points[c];
 		const uint32 base = (uint32)out.Verts.size();
-		if (capped[c])
+		if (laid.Closed[c])
 		{
-			// A curve inside another capped curve is a hole of the cap around it. The program lays a curve
-			// counter-clockwise in XY, a hole (inside an odd number of others) clockwise: the points of a curve that
-			// runs the other way are reversed
-			uint inside = 0;
-			for (uint o = 0; o < nc; ++o)
-				if (o != c && capped[o] && insideXY(p[0], pts[o]))
-					++inside;
-			if (inside)
+			if (laid.Nested[c])
 				++out.NestedCurves;
-			double area = 0.0;
-			for (uint i = 0; i < p.size(); ++i)
-			{
-				const CVector &a = p[i], &b = p[(i + 1) % p.size()];
-				area += (double)a.x * b.y - (double)b.x * a.y;
-			}
-			if ((inside & 1) ? area > 0.0 : area < 0.0)
-				std::reverse(p.begin(), p.end());
 			std::vector<SCapTri> tris;
 			if (!capPolygon(p, tris))
 			{
@@ -283,6 +316,183 @@ bool buildSplineMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize
 			}
 		}
 		out.Verts.insert(out.Verts.end(), p.begin(), p.end());
+	}
+	return true;
+}
+
+bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool adaptive, const SExtrusion &extrusion,
+    SExtrudedMesh &out, std::string &why)
+{
+	out.Verts.clear();
+	out.Faces.clear();
+	out.MapVerts.clear();
+	SLaidCurves laid;
+	layCurves(shape, steps, optimize, adaptive, laid);
+	const uint nc = (uint)laid.Points.size();
+
+	// A closed curve whose morph cap fails (in XY no ear is left to cut, as where the curve crosses itself and has no
+	// direction) keeps the direction it is stored in: the two shoulder rings of the male body interface file, mirror
+	// images of each other whose XY areas have opposite signs, are both extruded as stored (the reference shapes welded to
+	// them show it, by the collapse of the ring). The others are laid as layCurves lays them, as for a cap.
+	bool anyClosed = false, nested = false, capFails = false;
+	for (uint c = 0; c < nc; ++c)
+	{
+		if (!laid.Closed[c])
+			continue;
+		anyClosed = true;
+		nested = nested || laid.Nested[c];
+		std::vector<SCapTri> tris;
+		if (!capPolygon(laid.Points[c], tris))
+		{
+			capFails = true;
+			tessellateSpline(shape.Curves[c], steps, optimize, adaptive, laid.Points[c], laid.Smooth[c]);
+		}
+	}
+
+	// The caps: where the closed curves can be capped, the program caps them, which is not built here; where their morph
+	// cap fails, the extrusion has its sides alone
+	if ((extrusion.CapStart || extrusion.CapEnd) && anyClosed)
+	{
+		if (extrusion.GridCap)
+		{
+			why = "caps of the grid kind are asked for, which are not built here";
+			return false;
+		}
+		if (nested)
+		{
+			why = "caps are asked for on closed curves inside others, which are not built here";
+			return false;
+		}
+		if (!capFails)
+		{
+			why = "caps are asked for on closed curves the modelling program caps, which are not built here";
+			return false;
+		}
+	}
+
+	const sint32 levels = extrusion.Segments < 1 ? 1 : extrusion.Segments;
+	const float amount = std::max(-1000000.f, std::min(1000000.f, extrusion.Amount));
+	const float zSize = fabsf(amount);
+	const float baseZ = amount < 0.f ? amount : 0.f;
+
+	// The vertices, and the map vertices: per curve, its points at each level
+	for (uint c = 0; c < nc; ++c)
+	{
+		const std::vector<CVector> &p = laid.Points[c];
+		const uint n = (uint)p.size();
+		if (!n)
+			continue;
+		if (extrusion.Mapping)
+		{
+			// u: the length along the curve to the point over the length of the whole curve (in real-world sizes the
+			// length itself), 1 (the whole length) at the map vertex closing a closed curve and at the last point of an
+			// open one; v: the level over the segments (in real-world sizes, times the amount)
+			const bool closed = shape.Curves[c].Closed;
+			const uint texPts = n + (closed ? 1 : 0);
+			float totalLength = 0.f;
+			for (uint i = 0; i + 1 < texPts; ++i)
+				totalLength += (p[(i + 1) % n] - p[i]).norm();
+			std::vector<float> u(texPts);
+			float length = 0.f;
+			CVector previous = p[0];
+			for (uint tp = 0; tp < texPts; ++tp)
+			{
+				if (tp == texPts - 1)
+				{
+					u[tp] = extrusion.RealWorldMapping ? totalLength : 1.f;
+				}
+				else
+				{
+					const CVector &point = p[tp % n];
+					length += (point - previous).norm();
+					u[tp] = extrusion.RealWorldMapping ? length : length / totalLength;
+					previous = point;
+				}
+			}
+			const float vScale = extrusion.RealWorldMapping ? amount : 1.f;
+			for (sint32 level = 0; level <= levels; ++level)
+			{
+				const float v = (float)level / (float)levels;
+				for (uint tp = 0; tp < texPts; ++tp)
+					out.MapVerts.push_back(CVector(u[tp], vScale * v, 0.f));
+			}
+		}
+		for (sint32 level = 0; level <= levels; ++level)
+		{
+			const CVector offset(0.f, 0.f, baseZ + (float)level / (float)levels * zSize);
+			for (uint v = 0; v < n; ++v)
+				out.Verts.push_back(p[v] + offset);
+		}
+	}
+
+	// The sides: per curve and segment, two faces between each pair of points next to each other. The first piece has
+	// smoothing group 0 and the next ones group 1; at each point that is not smooth the group changes, between 1 and 2.
+	// The second piece also has group 0 when the point it starts from is smooth, and the last piece when the first point
+	// is.
+	uint32 baseVert = 0, baseTVert = 0;
+	for (uint c = 0; c < nc; ++c)
+	{
+		const uint n = (uint)laid.Points[c].size();
+		if (!n)
+			continue;
+		const std::vector<bool> &smooth = laid.Smooth[c];
+		const bool closed = shape.Curves[c].Closed;
+		const uint pieces = closed ? n : n - 1;
+		const uint segVerts = pieces + (closed ? 0 : 1);
+		const uint segTVerts = pieces + 1;
+		for (sint32 level = 0; level < levels; ++level)
+		{
+			uint32 group = 0;
+			const bool firstSmooth = smooth[0];
+			for (uint piece = 0; piece < pieces; ++piece)
+			{
+				const uint32 v1 = baseVert + piece;
+				const uint32 v2 = baseVert + (piece + 1) % segVerts;
+				const uint32 v3 = v1 + segVerts;
+				const uint32 v4 = v2 + segVerts;
+				const bool thisSmooth = smooth[piece];
+				if (piece > 0 && !thisSmooth)
+				{
+					++group;
+					if (group > 2)
+						group = 1;
+				}
+				uint32 smGroup = 1u << group;
+				if (group == 0)
+					++group;
+				if (piece == 1 && thisSmooth)
+					smGroup |= 1;
+				if (piece == pieces - 1 && firstSmooth)
+					smGroup |= 1;
+				const uint32 tv1 = baseTVert + piece;
+				const uint32 tv2 = tv1 + 1;
+				const uint32 tv3 = tv1 + segTVerts;
+				const uint32 tv4 = tv2 + segTVerts;
+				SExtrudedFace f;
+				f.SmGroup = extrusion.Smooth ? smGroup : 0;
+				f.MatId = extrusion.GenMatIds ? 2 : 0;
+				f.V[0] = v1;
+				f.V[1] = v2;
+				f.V[2] = v4;
+				f.EdgeVis = 1 | 2;
+				f.T[0] = extrusion.Mapping ? tv1 : 0;
+				f.T[1] = extrusion.Mapping ? tv2 : 0;
+				f.T[2] = extrusion.Mapping ? tv4 : 0;
+				out.Faces.push_back(f);
+				f.V[0] = v1;
+				f.V[1] = v4;
+				f.V[2] = v3;
+				f.EdgeVis = 2 | 4;
+				f.T[0] = extrusion.Mapping ? tv1 : 0;
+				f.T[1] = extrusion.Mapping ? tv4 : 0;
+				f.T[2] = extrusion.Mapping ? tv3 : 0;
+				out.Faces.push_back(f);
+			}
+			baseVert += segVerts;
+			baseTVert += segTVerts;
+		}
+		baseVert += segVerts;
+		baseTVert += segTVerts;
 	}
 	return true;
 }

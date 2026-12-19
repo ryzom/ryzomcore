@@ -46,6 +46,7 @@
 #include <nel/misc/types_nl.h>
 #include <nel/misc/vector.h>
 
+#include <string>
 #include <vector>
 
 #include "spline_shape.h"
@@ -85,10 +86,32 @@ struct SSplineMesh
 void tessellateSpline(const SPLINESHAPE::SSpline &spline, sint steps, bool optimize,
                       bool adaptive, std::vector<NLMISC::CVector> &outPts);
 
+/// The points of tessellateSpline, and for each whether a surface made of the curve is smooth across it, as the points
+/// of the curves the modelling program extrudes are flagged: a point between two knots is smooth, a knot is unless it is
+/// a corner or a Bezier corner.
+void tessellateSpline(const SPLINESHAPE::SSpline &spline, sint steps, bool optimize, bool adaptive,
+    std::vector<NLMISC::CVector> &outPts, std::vector<bool> &outSmooth);
+
 /// Cap one closed polygon with the corpus-proven Max morph-cap rule. Returns false when the
 /// capper gets stuck (self-intersecting XY projection — Max produces an empty mesh then).
 /// Emitted triangles index into `pts`.
 bool capPolygon(const std::vector<NLMISC::CVector> &pts, std::vector<SCapTri> &outTris);
+
+/// The curves of a shape as the modelling program lays them out for the meshes it makes of them (a cap, an extrusion):
+/// the points of each curve (tessellateSpline) in curve order; a closed curve of three points or more counter-clockwise
+/// in XY, or clockwise when it lies inside an odd number of such curves (a hole), its points reversed where it runs the
+/// other way; an open curve as it is.
+struct SLaidCurves
+{
+	std::vector<std::vector<NLMISC::CVector> > Points;
+	/// Per point, whether a surface is smooth across it (tessellateSpline)
+	std::vector<std::vector<bool> > Smooth;
+	/// Closed with three points or more: the curves a cap covers
+	std::vector<bool> Closed;
+	/// Closed and inside another closed curve (see SSplineMesh::NestedCurves)
+	std::vector<bool> Nested;
+};
+void layCurves(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool adaptive, SLaidCurves &out);
 
 /// Full conversion: decoded shape (+ interpolation params) → mesh. No closed curve, or a failed cap → empty mesh.
 /// Otherwise, as the counts the Edit Mesh modifiers of the graphics folder record and the reference collision meshes
@@ -98,6 +121,66 @@ bool capPolygon(const std::vector<NLMISC::CVector> &pts, std::vector<SCapTri> &o
 /// curve are visible, those inside a cap not.
 bool buildSplineMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool adaptive,
                      SSplineMesh &out);
+
+/// The settings of an Extrude modifier that shape the mesh it makes of a shape
+struct SExtrusion
+{
+	/// The distance along the local z of the shape, and the levels of vertices it is cut into (at least 1)
+	float Amount;
+	sint32 Segments;
+	/// Caps asked for at the start and at the end, and of the grid kind (else of the morph kind)
+	bool CapStart, CapEnd, GridCap;
+	/// Material ids generated: 2 for the sides, else 0
+	bool GenMatIds;
+	/// Smoothing groups across the smooth points of the curves, else none
+	bool Smooth;
+	/// Mapping coordinates (channel 1) generated, and in real-world sizes (the length along the curve and the distance)
+	/// rather than 0 to 1
+	bool Mapping, RealWorldMapping;
+	SExtrusion()
+	    : Amount(0.f)
+	    , Segments(1)
+	    , CapStart(false)
+	    , CapEnd(false)
+	    , GridCap(false)
+	    , GenMatIds(false)
+	    , Smooth(false)
+	    , Mapping(false)
+	    , RealWorldMapping(false)
+	{
+	}
+};
+
+/// A face of an extruded mesh: its vertices, its visible edges (as SCapTri::EdgeVis), smoothing group, material id and
+/// map face (into SExtrudedMesh::MapVerts, when mapping coordinates are generated)
+struct SExtrudedFace
+{
+	uint32 V[3];
+	uint32 EdgeVis;
+	uint32 SmGroup;
+	uint32 MatId;
+	uint32 T[3];
+};
+
+struct SExtrudedMesh
+{
+	std::vector<NLMISC::CVector> Verts;
+	std::vector<SExtrudedFace> Faces;
+	std::vector<NLMISC::CVector> MapVerts;
+};
+
+/// The mesh an Extrude modifier makes of a shape, as the modelling program lays it out, for an Edit Mesh above it to
+/// find the vertices and faces it was recorded on. The curves as layCurves gives them, but a closed curve whose morph cap
+/// fails (capPolygon) in the direction it is stored in; per curve, its points at each level
+/// from the lowest (at the amount when that is negative, else at 0) to the highest, one level per segment; then per
+/// curve and per segment the sides, two faces between each pair of points next to each other (the first with its edges
+/// 0 and 1 visible, the second with its edges 1 and 2). Mapping coordinates: per curve and level, a map vertex per point
+/// and one more closing a closed curve, u the length along the curve over its whole length, v the level over the
+/// segments. Returns false, with why, for a mesh that would have caps: caps are asked for on a shape with a closed curve
+/// that the program can cap; where it cannot (the morph cap of the closed curves fails, as in buildSplineMesh), it makes
+/// the sides alone, and so does this.
+bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool adaptive, const SExtrusion &extrusion,
+    SExtrudedMesh &out, std::string &why);
 
 } /* namespace SPLINEMESH */
 
