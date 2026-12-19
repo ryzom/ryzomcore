@@ -53,9 +53,12 @@
 #include "ui/materials_panel.h"
 #include "memory_document.h"
 #include "ui/multi_sub_panel.h"
+#include "ui/node_page.h"
 #include "ui/sample_cache.h"
+#include "ui/scene_panel.h"
 #include "ui/session_controller.h"
 #include "widgets/spinner.h"
+#include "widgets/tabbed_panel.h"
 
 #include <gtest/gtest.h>
 
@@ -465,6 +468,39 @@ TEST(CUTMtledSession, gridAndMultiSubObjectSelection)
 	EXPECT_EQ(f.A->requests().last().Kind, SEditRequest::KindSubMaterialEnabled);
 	EXPECT_EQ(f.A->requests().last().SubSlot, 1);
 	EXPECT_FALSE(f.A->requests().last().SubEnabled);
+	f.Window.setSession(nullptr);
+}
+
+// The tab of the panel at the right follows the list used last: a node chosen in the Scene panel shows Node, a material
+// chosen in the Materials panel shows Material
+TEST(CUTMtledSession, theTabAtTheRightFollowsTheListUsedLast)
+{
+	CSessionFixture f;
+	ASSERT_TRUE(f.open(f.PathA));
+	NLMTLUI::CTabbedPanel *tabs = f.Window.editTabs();
+	EXPECT_EQ(tabs->currentName(), QString("material"));
+	IEditorScene *scene = f.controller()->activeScene();
+	ASSERT_TRUE(scene != nullptr);
+	const std::vector<quint32> nodes = scene->nodeIds();
+	ASSERT_FALSE(nodes.empty());
+	emit f.Window.scenePanel()->nodesSelected(std::vector<quint32>(1, nodes.front()));
+	processEvents();
+	EXPECT_EQ(tabs->currentName(), QString("node"));
+	EXPECT_EQ(tabs->currentPage(), (QWidget *)f.Window.nodePage());
+	EXPECT_EQ(f.Window.editPage(), CMainWindow::PageNode);
+	// (another material than the one the node brought: the panel says a change of its selection)
+	quint64 selected = 0;
+	f.Window.materialsPanel()->selectedMaterial(selected);
+	const TMaterialId other = f.A->findMaterial(selected == f.A->findMaterial("glass") ? "stone_wall" : "glass");
+	ASSERT_TRUE(f.Window.materialsPanel()->selectMaterial(other));
+	processEvents();
+	EXPECT_EQ(tabs->currentName(), QString("material"));
+	EXPECT_EQ(tabs->currentPage(), (QWidget *)f.Window.materialPanel());
+	EXPECT_EQ(f.Window.editPage(), CMainWindow::PageMaterial);
+	// an empty selection of the Scene panel leaves the page
+	emit f.Window.scenePanel()->nodesSelected(std::vector<quint32>());
+	processEvents();
+	EXPECT_EQ(tabs->currentName(), QString("material"));
 	f.Window.setSession(nullptr);
 }
 

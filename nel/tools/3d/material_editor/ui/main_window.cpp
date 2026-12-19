@@ -84,6 +84,7 @@
 #include "widgets/rollout.h"
 #include "widgets/severity_colours.h"
 #include "widgets/split_tool_button.h"
+#include "widgets/tabbed_panel.h"
 #include "ui/messages_panel.h"
 
 #include <nel/misc/debug.h>
@@ -97,6 +98,10 @@ namespace {
 const char *s_ColumnsName = "columns";
 const char *s_LeftName = "sceneMaterials";
 const char *s_CentreName = "centre";
+
+/// The names of the tabs of the panel at the right.
+const char *s_MaterialTabName = "material";
+const char *s_NodeTabName = "node";
 
 /// Proportions of the default layout, in percent.
 const int s_LeftColumn = 25;
@@ -611,13 +616,13 @@ void CMainWindow::createActions()
 	// the page of the panel at the right: what the selected nodes are to the export, or the current material. Keys of the
 	// window that no key of the view has (the digits and Ctrl with them turn the view)
 	QActionGroup *pages = new QActionGroup(this);
-	m_PageActions[PageNode] = new QAction("&Node Properties", this);
+	m_PageActions[PageNode] = new QAction(Icons::tabNode(), "&Node Properties", this);
 	m_PageActions[PageNode]->setObjectName("nodePageAction");
 	m_PageActions[PageNode]->setIconText("Node");
 	m_PageActions[PageNode]->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N));
 	m_PageActions[PageNode]->setToolTip(QString("Show the NeL properties of the selected nodes in the panel at the right (%1)")
 	        .arg(m_PageActions[PageNode]->shortcut().toString(QKeySequence::NativeText)));
-	m_PageActions[PageMaterial] = new QAction("&Material", this);
+	m_PageActions[PageMaterial] = new QAction(Icons::tabMaterial(), "&Material", this);
 	m_PageActions[PageMaterial]->setObjectName("materialPageAction");
 	m_PageActions[PageMaterial]->setIconText("Material");
 	m_PageActions[PageMaterial]->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M));
@@ -704,45 +709,31 @@ void CMainWindow::createPanels()
 	// right: Material
 	m_RolloutStates.reset(new NLMTLUI::CSettingsRolloutStateStore(m_Settings->store()));
 	m_MaterialPanel = new CMaterialPanel(m_RolloutStates.get());
-	// ... and the NeL properties of the selected nodes: one panel with two pages, each the editor of the list that was
-	// used last (the Scene panel: Node; the Materials panel: Material), and a switch in its header
+	// ... and the NeL properties of the selected nodes: one panel with two pages behind the tabs at its outer edge, each the
+	// editor of the list that was used last (the Scene panel: Node; the Materials panel: Material)
 	m_NodePage = new CNodePage(m_RolloutStates.get());
-	QWidget *pages = new QWidget();
-	QVBoxLayout *pagesLayout = new QVBoxLayout(pages);
-	pagesLayout->setContentsMargins(0, 0, 0, 0);
-	pagesLayout->setSpacing(0);
-	QHBoxLayout *pageSwitch = new QHBoxLayout();
-	pageSwitch->setContentsMargins(4, 2, 4, 0);
-	pageSwitch->setSpacing(2);
+	m_EditTabs = new NLMTLUI::CTabbedPanel(NLMTLUI::CTabbedPanel::EdgeEast);
+	m_EditTabs->setObjectName("materialPanel");
+	m_EditTabs->tabBar()->setObjectName("editTabs");
+	m_EditTabs->pages()->setObjectName("editPages");
+	m_EditTabs->addTab(m_MaterialPanel, Icons::tabMaterial(), "Material", s_MaterialTabName);
+	m_EditTabs->addTab(m_NodePage, Icons::tabNode(), "Node", s_NodeTabName);
 	for (int page = 0; page < 2; ++page)
-	{
-		QToolButton *button = new QToolButton(pages);
-		button->setObjectName(page == PageNode ? "nodePageButton" : "materialPageButton");
-		button->setDefaultAction(m_PageActions[page]);
-		button->setToolButtonStyle(Qt::ToolButtonTextOnly);
-		button->setAutoRaise(true);
-		// a click on the switch leaves the keys to the view
-		button->setFocusPolicy(Qt::NoFocus);
-		pageSwitch->addWidget(button);
-	}
-	pageSwitch->addStretch(1);
-	pagesLayout->addLayout(pageSwitch);
-	m_EditPages = new QStackedWidget(pages);
-	m_EditPages->setObjectName("editPages");
-	m_EditPages->addWidget(m_NodePage);
-	m_EditPages->addWidget(m_MaterialPanel);
-	m_EditPages->setCurrentIndex(PageMaterial);
-	pagesLayout->addWidget(m_EditPages, 1);
-	m_MaterialFrame = new CPanelFrame("Material", pages);
-	m_MaterialFrame->setObjectName("materialPanel");
-	m_MaterialFrame->setMinimumWidth(220);
+		m_EditTabs->setTabToolTip(m_EditTabs->indexOf(QString::fromLatin1(page == PageNode ? s_NodeTabName : s_MaterialTabName)), m_PageActions[page]->toolTip());
+	m_EditTabs->setTitleShown(true);
+	m_EditTabs->setMinimumWidth(220 + m_EditTabs->strip()->sizeHint().width());
+	connect(m_EditTabs, &NLMTLUI::CTabbedPanel::currentChanged, this, [this]() {
+		const TEditPage page = editPage();
+		m_PageActions[page]->setChecked(true);
+		emit editPageChanged(page);
+	});
 
 	m_Columns = new QSplitter(Qt::Horizontal);
 	m_Columns->setObjectName("columnsSplitter");
 	m_Columns->setChildrenCollapsible(false);
 	m_Columns->addWidget(m_Left);
 	m_Columns->addWidget(centreColumn);
-	m_Columns->addWidget(m_MaterialFrame);
+	m_Columns->addWidget(m_EditTabs);
 	// a larger window gives its room to the view
 	m_Columns->setStretchFactor(0, 0);
 	m_Columns->setStretchFactor(1, 1);
@@ -756,17 +747,14 @@ void CMainWindow::createPanels()
 
 CMainWindow::TEditPage CMainWindow::editPage() const
 {
-	return m_EditPages && m_EditPages->currentIndex() == PageNode ? PageNode : PageMaterial;
+	return m_EditTabs && m_EditTabs->currentName() == QLatin1String(s_NodeTabName) ? PageNode : PageMaterial;
 }
 
 void CMainWindow::setEditPage(TEditPage page)
 {
-	if (!m_EditPages || page == editPage())
-		return;
-	m_EditPages->setCurrentIndex(page);
-	m_PageActions[page]->setChecked(true);
-	m_MaterialFrame->setTitle(page == PageNode ? "Node" : "Material");
-	emit editPageChanged(page);
+	// (the tab says the change: the action checked, editPageChanged)
+	if (m_EditTabs && page != editPage())
+		m_EditTabs->setCurrentName(QString::fromLatin1(page == PageNode ? s_NodeTabName : s_MaterialTabName));
 }
 
 QWidget *CMainWindow::createBottomTabs()

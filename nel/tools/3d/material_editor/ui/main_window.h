@@ -75,6 +75,7 @@ class QVBoxLayout;
 namespace NLMTLUI {
 class CSettingsRolloutStateStore;
 class CSplitToolButton;
+class CTabbedPanel;
 }
 
 /**
@@ -142,9 +143,12 @@ public:
 	};
 	CNodePage *nodePage() const { return m_NodePage; }
 	TEditPage editPage() const;
-	/// Shows a page of the panel at the right, as the switch in its header does (View > Node Properties, View >
-	/// Material). The page that is not shown keeps following the selection.
+	/// Shows a page of the panel at the right, as its tabs do (View > Node Properties, View > Material). The page
+	/// that is not shown keeps following the selection.
 	void setEditPage(TEditPage page);
+	/// The panel at the right: the Material and the Node page behind the tabs at its outer edge (named "material"
+	/// and "node").
+	NLMTLUI::CTabbedPanel *editTabs() const { return m_EditTabs; }
 	QAction *editPageAction(TEditPage page) const { return m_PageActions[page]; }
 	QUndoGroup *undoGroup() const { return m_UndoGroup; }
 	QSplitter *columnsSplitter() const { return m_Columns; }
@@ -418,9 +422,8 @@ private:
 	int m_BottomHeight = 0;
 	CMaterialPanel *m_MaterialPanel = nullptr;
 	std::unique_ptr<NLMTLUI::CSettingsRolloutStateStore> m_RolloutStates;
-	CPanelFrame *m_MaterialFrame = nullptr;
 	CNodePage *m_NodePage = nullptr;
-	QStackedWidget *m_EditPages = nullptr;
+	NLMTLUI::CTabbedPanel *m_EditTabs = nullptr;
 	QAction *m_PageActions[2] = { nullptr, nullptr };
 
 	// actions

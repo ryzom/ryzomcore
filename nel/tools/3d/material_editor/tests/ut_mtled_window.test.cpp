@@ -66,12 +66,14 @@
 #include "ui/materials_panel.h"
 #include "ui/main_window.h"
 #include "ui/messages_panel.h"
+#include "ui/node_page.h"
 #include "ui/scene_panel.h"
 #include "ui/session_controller.h"
 #include "theme.h"
 #include "widgets/severity_colours.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/rollout.h"
+#include "widgets/tabbed_panel.h"
 
 #include <nel/misc/debug.h>
 
@@ -950,4 +952,86 @@ TEST(CUTMtledWindow, theIconsOfTheTabsArePaintedAtEverySize)
 	}
 	painter.end();
 	EXPECT_TRUE(sheet.save(QString("%1/icons_tabs.png").arg(testOutputDir())));
+}
+
+namespace {
+
+/// A click on a tab of a panel, sent to its bar.
+void clickTab(NLMTLUI::CTabbedPanel *panel, int index)
+{
+	const QPoint at = panel->tabBar()->tabRect(index).center();
+	QMouseEvent press(QEvent::MouseButtonPress, QPointF(at), QPointF(panel->tabBar()->mapToGlobal(at)), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+	QApplication::sendEvent(panel->tabBar(), &press);
+	QMouseEvent release(QEvent::MouseButtonRelease, QPointF(at), QPointF(panel->tabBar()->mapToGlobal(at)), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+	QApplication::sendEvent(panel->tabBar(), &release);
+	processEvents();
+}
+
+/// Every tab of a panel has an icon, a text and a name.
+void expectTabs(NLMTLUI::CTabbedPanel *panel, const QStringList &names, const QStringList &texts)
+{
+	ASSERT_EQ(panel->count(), (int)names.size());
+	for (int i = 0; i < panel->count(); ++i)
+	{
+		EXPECT_EQ(panel->tabName(i), names[i]);
+		EXPECT_TRUE(panel->tabText(i).startsWith(texts[i])) << panel->tabText(i).toStdString();
+		EXPECT_FALSE(panel->tabIcon(i).isNull()) << names[i].toStdString();
+		EXPECT_FALSE(panel->tabBar()->tabIcon(i).isNull()) << names[i].toStdString();
+	}
+	EXPECT_EQ(panel->tabBar()->focusPolicy(), Qt::NoFocus) << "a click on a tab leaves the keys to the view";
+}
+
+} // namespace
+
+// The panel at the right has the Material and the Node page behind two upright tabs at its outer edge: a click on a tab, the
+// entries of the View menu and setEditPage all show the page, and each says the change once
+TEST(CUTMtledWindow, thePanelAtTheRightHasItsPagesBehindTabs)
+{
+	CWindowFixture fixture;
+	CMainWindow window(&fixture.settings(), ViewportOpenGl);
+	window.setProject(fixture.project());
+	showAt(window, 1280, 800);
+	NLMTLUI::CTabbedPanel *tabs = window.editTabs();
+	ASSERT_TRUE(tabs != nullptr);
+	EXPECT_EQ(tabs->objectName(), QString("materialPanel"));
+	EXPECT_EQ(tabs->edge(), NLMTLUI::CTabbedPanel::EdgeEast);
+	expectTabs(tabs, QStringList() << "material" << "node", QStringList() << "Material" << "Node");
+	EXPECT_EQ(tabs->tabBar()->objectName(), QString("editTabs"));
+	EXPECT_EQ(window.findChild<QTabBar *>("editTabs"), tabs->tabBar());
+	EXPECT_EQ(tabs->page(tabs->indexOf(QString("material"))), window.materialPanel());
+	EXPECT_EQ(tabs->page(tabs->indexOf(QString("node"))), window.nodePage());
+	// the strip of the tabs is at the right edge of the window's panels
+	EXPECT_EQ(tabs->strip()->mapTo(&window, QPoint(tabs->strip()->width(), 0)).x(), window.columnsSplitter()->mapTo(&window, QPoint(window.columnsSplitter()->width(), 0)).x());
+	// the tooltip of a tab is the one of its entry of the View menu, with its key
+	EXPECT_EQ(tabs->tabBar()->tabToolTip(tabs->indexOf(QString("node"))), window.editPageAction(CMainWindow::PageNode)->toolTip());
+	EXPECT_EQ(tabs->tabBar()->tabToolTip(tabs->indexOf(QString("material"))), window.editPageAction(CMainWindow::PageMaterial)->toolTip());
+
+	QList<int> changes;
+	QObject::connect(&window, &CMainWindow::editPageChanged, [&changes](int page) { changes.append(page); });
+	EXPECT_EQ(window.editPage(), CMainWindow::PageMaterial);
+	EXPECT_EQ(tabs->currentName(), QString("material"));
+	EXPECT_TRUE(window.editPageAction(CMainWindow::PageMaterial)->isChecked());
+	EXPECT_EQ(tabs->titleLabel()->text(), QString("Material"));
+
+	clickTab(tabs, tabs->indexOf(QString("node")));
+	EXPECT_EQ(window.editPage(), CMainWindow::PageNode);
+	EXPECT_EQ(tabs->currentPage(), window.nodePage());
+	EXPECT_TRUE(window.editPageAction(CMainWindow::PageNode)->isChecked());
+	EXPECT_FALSE(window.editPageAction(CMainWindow::PageMaterial)->isChecked());
+	EXPECT_EQ(tabs->titleLabel()->text(), QString("Node"));
+	EXPECT_EQ(changes, QList<int>() << (int)CMainWindow::PageNode);
+	// the same tab again: nothing changes, and the panel does not fold
+	clickTab(tabs, tabs->indexOf(QString("node")));
+	EXPECT_FALSE(tabs->isFolded());
+	EXPECT_EQ(changes.size(), 1);
+
+	window.setEditPage(CMainWindow::PageMaterial);
+	EXPECT_EQ(tabs->currentName(), QString("material"));
+	EXPECT_EQ(tabs->currentPage(), window.materialPanel());
+	EXPECT_TRUE(window.editPageAction(CMainWindow::PageMaterial)->isChecked());
+	window.setEditPage(CMainWindow::PageMaterial);
+	window.editPageAction(CMainWindow::PageNode)->trigger();
+	EXPECT_EQ(tabs->currentName(), QString("node"));
+	EXPECT_EQ(changes, QList<int>() << (int)CMainWindow::PageNode << (int)CMainWindow::PageMaterial << (int)CMainWindow::PageNode);
+	window.close();
 }
