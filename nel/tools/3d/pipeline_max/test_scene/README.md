@@ -17,7 +17,6 @@ works on a copy.
 |---|---|---|
 | `test_scene.max` | 3,235,840 | `D1B2469A41C8FB6502C22CA70B64301E70B061F141FF3CCFE44AE886466AD375` |
 | `test_scene.ms` | 91,946 | `EBF4A17D98326FBBDE933E1793AE37310F48BD2D167DE7860A3BAF4A984E54B8` |
-| `redact_summary.py` | 12,913 | `8512CE0FEB6ACC5309212A013C3A6445CF732877E04645CFD8D83A45EE23055C` |
 
 `test_scene.ms` is the script exactly as it ran for this file. The intermediate file it also saves,
 `test_scene_step_slot.max`, is not kept here.
@@ -151,16 +150,11 @@ and its licence, in two records of the Config stream, and the user and computer 
 records and the two lines name `Ryzom Core` on `RYZOMCORE` with no licence, the directory holds no times, and
 `pipeline_max_clean_saver --check` says `CLEAN`.
 
-`redact_summary.py` blanks the two values of the document summary in place: each of their characters is set to zero,
-and the labels, the lengths and every other byte stay. It then checks its copy. `--show <file>` says where the values
-are and how long they are, without printing them.
-
-The three text files of this folder hold no user or computer names, user folders or e-mail addresses. The paths they
+The two text files of this folder hold no user or computer names, user folders or e-mail addresses. The paths they
 contain belong to the machines, not to a person:
 
 - the probe's output folder `C:\temp\nel_probe\H_test_scene\`;
-- the texture folder `R:\graphics\test_scene\`, which the scene's maps name;
-- the Python of the build environment, which `redact_summary.py` names in its usage note.
+- the texture folder `R:\graphics\test_scene\`, which the scene's maps name.
 
 The textures themselves are not part of the scene. The NeL Material Editor reports them as not found.
 
