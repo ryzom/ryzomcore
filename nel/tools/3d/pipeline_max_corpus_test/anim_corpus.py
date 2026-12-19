@@ -459,14 +459,21 @@ def compare_direct_float(a_path, b_path):
 
 # ---------------------------------------------------------------------------------------------
 
+def export_path(out_dir, index, name):
+    """The animation the T3 export of the file of the given index of the corpus writes: named as the anim process names
+    it (after the file), in a folder of the file's own under export/. Two files of one name in two source folders write
+    one animation of the project, an asset error said apart (same_name.py); here each writes its own path, whatever runs
+    beside it."""
+    return os.path.join(out_dir, "export", "f%d" % index, os.path.splitext(name)[0] + ".anim")
+
 # Per-file worker: runs the T1/T2 and T3 subprocesses and the direct-ref compare, touching NO
 # shared state — everything is returned as a result record and folded into the buckets/fails
 # aggregates by the main thread IN SUBMISSION ORDER, so the parallel run's counters, fail lists
 # and report lines are byte-identical to the serial run's. Subprocess isolation makes this safe:
-# pipeline_max_corpus_test's temp path is PID-suffixed and each T3 export writes its own
-# <base>.anim.
-def process_one(args, corpus_test, export_anim, out_dir, item):
-    group, d, name, full = item
+# pipeline_max_corpus_test's temp path is PID-suffixed and each T3 export writes into a folder
+# of its own (export_path).
+def process_one(args, corpus_test, export_anim, out_dir, indexed):
+    index, (group, d, name, full) = indexed
     res = {"name": name, "group": group}
     if is_git_lfs_stub(full):
         res["stub"] = True
@@ -487,7 +494,12 @@ def process_one(args, corpus_test, export_anim, out_dir, item):
 
     if args.t3:
         base = os.path.splitext(name)[0]
-        out_anim = os.path.join(out_dir, "export", base + ".anim")
+        # the folder of the file's own, emptied first: it holds what this export wrote
+        out_anim = export_path(out_dir, index, name)
+        folder = os.path.dirname(out_anim)
+        if os.path.isdir(folder):
+            shutil.rmtree(folder)
+        os.makedirs(folder)
         r = subprocess.run([export_anim, full, out_anim], capture_output=True, text=True, timeout=300)
         if r.returncode == 3:
             res["t3"] = ("nothing",)
@@ -545,7 +557,7 @@ def run_tests(args, files):
     fails = collections.defaultdict(list)
 
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
-        results = ex.map(lambda item: process_one(args, corpus_test, export_anim, out_dir, item), files)
+        results = ex.map(lambda indexed: process_one(args, corpus_test, export_anim, out_dir, indexed), enumerate(files))
         for res in results:
             name = res["name"]
             if res.get("stub"):
@@ -599,23 +611,27 @@ def run_tests(args, files):
             elif t3[0] == "missing_ref":
                 b["t3_missing_ref"] += 1
 
-    # anim_builder pass per project group
+    # anim_builder pass per project group with the group's cfg: one process per file, in a pool, over the folder of its
+    # export (export_path, which holds that animation alone) into a folder beside it
     if args.t3:
         for group, items in opt_groups.items():
             cfg = os.path.join(args.workspace, "common", group, "anim_builder.cfg")
-            src = os.path.join(out_dir, "opt_src_" + group)
-            dst = os.path.join(out_dir, "opt_dst_" + group)
-            os.makedirs(src, exist_ok=True); os.makedirs(dst, exist_ok=True)
-            for kind, name, base, out_anim, opt_ref in items:
-                shutil.copyfile(out_anim, os.path.join(src, base + ".anim"))
             if not os.path.isfile(anim_builder) or not os.path.isfile(cfg):
                 print(f"note: {anim_builder if not os.path.isfile(anim_builder) else cfg} missing for group {group}; optimized T3 skipped")
                 for kind, name, base, out_anim, opt_ref in items:
                     buckets[kind]["t3_missing_ref"] += 1
                 continue
-            subprocess.run([anim_builder, src, dst, cfg], capture_output=True, text=True, timeout=1800)
-            for kind, name, base, out_anim, opt_ref in items:
-                built = os.path.join(dst, base + ".anim")
+
+            def optimize(item):
+                kind, name, base, out_anim, opt_ref = item
+                dst = os.path.join(os.path.dirname(out_anim), "optimized")
+                os.makedirs(dst, exist_ok=True)
+                subprocess.run([anim_builder, os.path.dirname(out_anim), dst, cfg], capture_output=True, text=True, timeout=1800)
+                return os.path.join(dst, base + ".anim")
+
+            with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
+                built_paths = list(ex.map(optimize, items))
+            for (kind, name, base, out_anim, opt_ref), built in zip(items, built_paths):
                 if not os.path.isfile(built):
                     # anim_builder itself failed to run/produce output: a real infra problem
                     # (missing cfg, crash, timeout), not a float-rounding borderline case — stays

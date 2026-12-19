@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the parsed comparisons of anim_corpus.py (.anim: compare_direct_nonbiped, _key_delta) and skel_corpus.py
-(.skel: read_skel, compare_skel_tail): files are built here, as the readers of the two scripts read them.
+(.skel: read_skel, compare_skel_tail): files are built here, as the readers of the two scripts read them. Also the path
+the export of each file of anim_corpus.py writes (export_path).
 
   anim_skel_compare_test.py
 
@@ -231,6 +232,16 @@ class SkelCompareTest(unittest.TestCase):
         for cut in (len(data) - 1, len(data) - 12, len(data) - 40):
             with self.assertRaises(ValueError):
                 skel_corpus.read_skel(self.write(data[:cut]))
+
+
+class ExportPathTest(unittest.TestCase):
+    def test_two_animation_files_of_one_name_export_to_two_paths(self):
+        # (tr_hom_magie_att_end.max is a file of the male and of the female animation folder of the corpus); each path
+        # names the animation as the process does, in a folder that holds it alone (the anim_builder pass reads it)
+        first = anim_corpus.export_path("out", 10, "tr_hom_magie_att_end.max")
+        second = anim_corpus.export_path("out", 11, "tr_hom_magie_att_end.max")
+        self.assertNotEqual(os.path.normcase(os.path.dirname(first)), os.path.normcase(os.path.dirname(second)))
+        self.assertEqual(["tr_hom_magie_att_end.anim"] * 2, [os.path.basename(first), os.path.basename(second)])
 
 
 if __name__ == "__main__":

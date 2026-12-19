@@ -429,7 +429,8 @@ IF (Python3_Interpreter_FOUND)
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 	# anim_skel_compare_test.py: the parsed comparisons of .anim files (anim_corpus.py) and .skel files
-	# (skel_corpus.py), on files the test builds (needs neither binaries nor an asset checkout).
+	# (skel_corpus.py), on files the test builds, and the path the export of each file writes, one of its own for two
+	# files of one name (needs neither binaries nor an asset checkout).
 	ADD_TEST(NAME pipeline_max_anim_skel_compare
 		COMMAND ${Python3_EXECUTABLE} anim_skel_compare_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
