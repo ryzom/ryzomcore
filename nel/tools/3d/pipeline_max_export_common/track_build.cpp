@@ -38,10 +38,19 @@
 #include <nel/misc/vector.h>
 #include <nel/misc/quat.h>
 
+#include <nel/3d/camera.h>
+#include <nel/3d/transformable.h>
+#include <nel/misc/ucstring.h>
+
 #include "../pipeline_max/builtin/control_keyframer.h"
+#include "../pipeline_max/builtin/control_transform.h"
+#include "../pipeline_max/builtin/i_node.h"
+#include "../pipeline_max/builtin/node_impl.h"
 #include "../pipeline_max/builtin/reference_maker.h"
+#include "max_scene.h"
 
 using namespace PIPELINE::MAX::BUILTIN;
+using PIPELINE::MAX::CSceneClass;
 
 namespace TRACKBUILD {
 
@@ -49,9 +58,12 @@ namespace TRACKBUILD {
 static const sint32 TIME_NEG_INFINITY = (sint32)0x80000000;
 static const sint32 TIME_POS_INFINITY = 0x7fffffff;
 
-static inline float convertTime(sint32 ticks)
+// the watcher of the keys, none by default
+static IKeyWatcher *s_KeyWatcher = NULL;
+
+void setKeyWatcher(IKeyWatcher *watcher)
 {
-	return (float)ticks / TICKS_PER_SECOND;
+	s_KeyWatcher = watcher;
 }
 
 static inline bool bezKeyStep(uint32 flags)
@@ -293,6 +305,8 @@ NL3D::ITrack *buildATrack(CReferenceMaker *ctrl, TNelValueType type)
 		if (type != typePos && type != typeScale) return nullptr;
 		NL3D::CTrackKeyFramerBezierVector *track = new NL3D::CTrackKeyFramerBezierVector();
 		const CStorageBezScaleKey *keys = c->keys();
+		if (s_KeyWatcher)
+			s_KeyWatcher->bezierScaleKeys(keys, numKeys);
 		for (uint i = 0; i < numKeys; ++i)
 		{
 			float t = convertTime(keys[i].Time);
@@ -362,6 +376,8 @@ NL3D::ITrack *buildATrack(CReferenceMaker *ctrl, TNelValueType type)
 		if (type != typeRotation) return nullptr;
 		NL3D::CTrackKeyFramerTCBQuat *track = new NL3D::CTrackKeyFramerTCBQuat();
 		const CStorageTCBRotKey *keys = c->keys();
+		if (s_KeyWatcher)
+			s_KeyWatcher->tcbRotationKeys(keys, numKeys);
 		for (uint i = 0; i < numKeys; ++i)
 		{
 			float t = convertTime(keys[i].Time);
@@ -370,6 +386,12 @@ NL3D::ITrack *buildATrack(CReferenceMaker *ctrl, TNelValueType type)
 			NL3D::CKeyTCBQuat k;
 			if (keys[i].Flags & 0x10)
 			{
+				// Key flag 0x10 marks the stored relative angle-axis as a stale cache (observed with garbage axis + zero angle
+				// on single-key tracks in pr_mo_phytopsy_attack); Max rederives the value from the absolute quat. Only the key0
+				// derivation is known (relative-to-identity == absolute); the optimized reference confirms the final rotation is
+				// the stored absolute quat's conjugate bit-exactly, which this axis/angle reproduces through NeL's eval to within
+				// 1 ULP. Max normalizes the quat to a positive w before deriving (observed on box_arme_gauche in ca_hof_mort:
+				// axis = -xyz, angle = 2*acos(-w) for w < 0; the asin path stays for w >= 0 where it was validated byte-identical).
 				double ax = keys[i].AbsQuat[0], ay = keys[i].AbsQuat[1], az = keys[i].AbsQuat[2];
 				double aw = keys[i].AbsQuat[3];
 				if (aw < 0.0) { ax = -ax; ay = -ay; az = -az; aw = -aw; }
@@ -387,6 +409,8 @@ NL3D::ITrack *buildATrack(CReferenceMaker *ctrl, TNelValueType type)
 					k.Value.Axis.set(1.0f, 0.0f, 0.0f);
 					k.Value.Angle = -0.0f;
 				}
+				if (i > 0)
+					fprintf(stderr, "WARNING: TCB rot key %u has the stale-cache flag on a non-first key; absolute-quat derivation only validated for key 0\n", i);
 			}
 			else
 			{
@@ -436,15 +460,79 @@ NL3D::ITrack *buildATrack(CReferenceMaker *ctrl, TNelValueType type)
 	return nullptr;
 }
 
-void addTrackChecked(NL3D::CAnimation &animation, const std::string &name, NL3D::ITrack *track)
+void addNodeTracks(INode &node, const std::string &parentName, ITrackWalkSink &sink)
 {
-	if (!track) return;
-	if (animation.getTrackByName(name.c_str()))
+	CReferenceMaker *transform = node.getReference(0);
+	CControlPRS *prs = dynamic_cast<CControlPRS *>(transform);
+	CControlLookAt *lookAt = dynamic_cast<CControlLookAt *>(transform);
+	const std::string owner = ucstring(node.userName()).toUtf8();
+	if (prs || lookAt)
 	{
-		delete track;
-		return;
+		// Export order matches the reference: scale, rotation, position, then camera extras (typed sub-controller slots
+		// on CControlPRS/CControlLookAt; a LookAt controller has no rotation controller, the rotation is computed)
+		CReferenceMaker *scaleCtrl = prs ? prs->scaleController() : lookAt->scaleController();
+		NL3D::ITrack *track = buildATrack(scaleCtrl, typeScale);
+		sink.asked(scaleCtrl, track, owner, typeScale);
+		sink.take(parentName + NL3D::ITransformable::getScaleValueName(), track);
+
+		if (prs)
+		{
+			track = buildATrack(prs->rotationController(), typeRotation);
+			if (!track)
+				sink.noTransformTrack(node, prs->rotationController(), "rotation");
+			sink.asked(prs->rotationController(), track, owner, typeRotation);
+			sink.take(parentName + NL3D::ITransformable::getRotQuatValueName(), track);
+		}
+
+		CReferenceMaker *posCtrl = prs ? prs->positionController() : lookAt->positionController();
+		track = buildATrack(posCtrl, typePos);
+		if (!track)
+			sink.noTransformTrack(node, posCtrl, "position");
+		sink.asked(posCtrl, track, owner, typePos);
+		sink.take(parentName + NL3D::ITransformable::getPosValueName(), track);
+
+		// Camera roll + target position (reference: only when isCamera(node): the object of the node, its reference 1,
+		// has the camera superclass)
+		CSceneClass *object = dynamic_cast<CSceneClass *>(node.getReference(1));
+		if (lookAt && object && object->classDesc()->superClassId() == 0x00000020)
+		{
+			track = buildATrack(lookAt->rollController(), typeFloat);
+			sink.asked(lookAt->rollController(), track, owner, typeFloat);
+			sink.take(parentName + NL3D::CCamera::getRollValueName(), track);
+
+			CNodeImpl *target = dynamic_cast<CNodeImpl *>(lookAt->targetNode());
+			if (target)
+			{
+				if (CControlPRS *tprs = dynamic_cast<CControlPRS *>(target->getReference(0)))
+				{
+					track = buildATrack(tprs->positionController(), typePos);
+					sink.asked(tprs->positionController(), track, ucstring(target->userName()).toUtf8(), typePos);
+					sink.take(parentName + NL3D::CCamera::getTargetValueName(), track);
+				}
+			}
+		}
 	}
-	animation.addTrack(name, track);
+	else if (transform && dynamic_cast<CSceneClass *>(transform))
+	{
+		sink.otherTransform(node, transform);
+	}
+}
+
+void addMorphTracks(INode &node, const std::string &parentName, ITrackWalkSink &sink)
+{
+	CReferenceMaker *morpher = MAXSCENE::morpherOf(node);
+	if (!morpher) return;
+	const std::string owner = ucstring(morpher->classDesc()->displayName()).toUtf8();
+	for (uint i = 0; i < MAXSCENE::MorpherChannels; ++i)
+	{
+		CNodeImpl *target = dynamic_cast<CNodeImpl *>(MAXSCENE::morphTarget(*morpher, i));
+		if (!target) continue;
+		CReferenceMaker *pblock = MAXSCENE::morphFactorBlock(*morpher, i);
+		if (!pblock) continue;
+		NL3D::ITrack *track = buildATrack(pblock->getReference(0), typeFloat);
+		sink.asked(pblock->getReference(0), track, owner, typeFloat);
+		sink.take(parentName + ucstring(target->userName()).toUtf8() + "MorphFactor", track);
+	}
 }
 
 } /* namespace TRACKBUILD */

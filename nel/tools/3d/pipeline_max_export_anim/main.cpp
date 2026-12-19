@@ -95,13 +95,15 @@
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
+using TRACKBUILD::addTrackChecked;
+using TRACKBUILD::buildATrack;
+using TRACKBUILD::convertTime;
+using TRACKBUILD::TNelValueType;
+using TRACKBUILD::typeFloat;
+using TRACKBUILD::typePos;
+using TRACKBUILD::typeRotation;
+using TRACKBUILD::typeScale;
 
-// Max time constants: 4800 ticks per second, 30 fps / 160 ticks per frame in every corpus
-// scene. CExportNel::convertTime divides by GetTicksPerFrame()*GetFrameRate() = 4800.
-static const float TICKS_PER_SECOND = 4800.0f;
-// Max Interval sentinels (TIME_NegInfinity / TIME_PosInfinity)
-static const sint32 TIME_NEG_INFINITY = (sint32)0x80000000;
-static const sint32 TIME_POS_INFINITY = 0x7fffffff;
 
 // NeL export AppData sub-ids (plugin_max/nel_mesh_lib/export_appdata.h)
 // NeL export AppData sub-ids: pipeline_max_export_common/export_ids.h
@@ -111,15 +113,6 @@ static const NLMISC::CClassId CLASSID_BIPED_VHT_CTRL(0x00009156, 0x00000000);
 // Controllers that split a value into one float controller per component
 static const NLMISC::CClassId CLASSID_EULER_XYZ(0x00002012, 0x00000000);
 static const NLMISC::CClassId CLASSID_POSITION_XYZ(0x118f7e02, 0xffee238a);
-// Scripted-plugin class ids carry a per-script-edit PartB; match PartA only, like the
-// reference exporter (export_nel.h NEL_PARTICLE_SYSTEM_CLASS_ID / BOOL_CONTROL_CLASS_ID).
-// Camera superclass (isCamera in the reference)
-static const TSClassId SCLASS_CAMERA = 0x00000020;
-
-static inline float convertTime(sint32 ticks)
-{
-	return (float)ticks / TICKS_PER_SECOND;
-}
 
 // Read a string-valued NeL AppData script entry off a node (SubId match, same convention as
 // pipeline_max_export_skel). Returns empty string when absent.
@@ -140,320 +133,6 @@ static std::string getNodeScriptAppDataString(INode *node, uint32 subId)
 		return s;
 	}
 	return std::string();
-}
-
-// ---------------------------------------------------------------------------------------------
-// Track building, replicating createKeyFramer's range/loop handling.
-
-// Apply range/loop to a keyframer track. hasRange==false or a NEVER/FOREVER interval falls back
-// to the first/last key times, like the reference (`(FOREVER==range)||(NEVER==range)`).
-template <typename TTrack>
-static void applyRange(TTrack *track, bool hasRange, sint32 rangeStart, sint32 rangeEnd, float firstKey, float lastKey)
-{
-	bool valid = hasRange;
-	if (valid && rangeStart == TIME_NEG_INFINITY && rangeEnd == TIME_POS_INFINITY) valid = false; // FOREVER
-	if (valid && rangeStart == TIME_NEG_INFINITY && rangeEnd == TIME_NEG_INFINITY) valid = false; // NEVER
-	if (valid)
-		track->unlockRange(convertTime(rangeStart), convertTime(rangeEnd));
-	else
-		track->unlockRange(firstKey, lastKey);
-	// GetORT(ORT_AFTER): no anim in the non-biped corpus uses ORT_LOOP, and the storage bit for
-	// the ORT is not located yet (see pipeline_max_design.md §10b) — loop mode stays false.
-	track->setLoopMode(false);
-}
-
-// Max Bezier key flags: out tangent type at bits 10..12, BEZKEY_STEP == 2.
-static inline bool bezKeyStep(uint32 flags)
-{
-	return ((flags >> 10) & 7) == 2;
-}
-
-enum TNelValueType
-{
-	typePos,
-	typeRotation,
-	typeScale,
-	typeFloat
-};
-
-// Build a NeL track from a typed controller, or NULL when the controller has no keys or is not
-// a supported keyframer for the requested value type. Mirrors CExportNel::buildATrack.
-static NL3D::ITrack *buildATrack(CReferenceMaker *ctrl, TNelValueType type)
-{
-	CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(ctrl);
-	if (!kf) return nullptr;
-	uint numKeys = kf->keyCount();
-	if (!numKeys) return nullptr;
-
-	sint32 rangeStart = 0, rangeEnd = 0;
-	bool hasRange = kf->range(rangeStart, rangeEnd);
-
-	float firstKey = 0.0f, lastKey = 0.0f;
-
-	// Linear Position -> LinearVector (pos or scale request, like the reference)
-	if (CControlPosLinear *c = dynamic_cast<CControlPosLinear *>(kf))
-	{
-		if (type != typePos && type != typeScale) return nullptr;
-		NL3D::CTrackKeyFramerLinearVector *track = new NL3D::CTrackKeyFramerLinearVector();
-		const CStorageLinPoint3Key *keys = c->keys();
-		for (uint i = 0; i < numKeys; ++i)
-		{
-			float t = convertTime(keys[i].Time);
-			if (i == 0) firstKey = t;
-			lastKey = t;
-			NL3D::CKeyVector k;
-			k.Value.set(keys[i].Val[0], keys[i].Val[1], keys[i].Val[2]);
-			track->addKey(k, t);
-		}
-		applyRange(track, hasRange, rangeStart, rangeEnd, firstKey, lastKey);
-		return track;
-	}
-
-	// Linear Rotation -> LinearQuat (w negated)
-	if (CControlRotLinear *c = dynamic_cast<CControlRotLinear *>(kf))
-	{
-		if (type != typeRotation) return nullptr;
-		NL3D::CTrackKeyFramerLinearQuat *track = new NL3D::CTrackKeyFramerLinearQuat();
-		const CStorageLinRotKey *keys = c->keys();
-		for (uint i = 0; i < numKeys; ++i)
-		{
-			float t = convertTime(keys[i].Time);
-			if (i == 0) firstKey = t;
-			lastKey = t;
-			NL3D::CKeyQuat k;
-			k.Value.set(keys[i].Quat[0], keys[i].Quat[1], keys[i].Quat[2], -keys[i].Quat[3]);
-			track->addKey(k, t);
-		}
-		applyRange(track, hasRange, rangeStart, rangeEnd, firstKey, lastKey);
-		return track;
-	}
-
-	// Linear Scale -> LinearVector via the scale-matrix diagonal
-	if (CControlScaleLinear *c = dynamic_cast<CControlScaleLinear *>(kf))
-	{
-		if (type != typePos && type != typeScale) return nullptr;
-		NL3D::CTrackKeyFramerLinearVector *track = new NL3D::CTrackKeyFramerLinearVector();
-		const CStorageLinScaleKey *keys = c->keys();
-		for (uint i = 0; i < numKeys; ++i)
-		{
-			float t = convertTime(keys[i].Time);
-			if (i == 0) firstKey = t;
-			lastKey = t;
-			NL3D::CKeyVector k;
-			k.Value = TRACKBUILD::scaleKeyValue(keys[i].S, keys[i].Q);
-			track->addKey(k, t);
-		}
-		applyRange(track, hasRange, rangeStart, rangeEnd, firstKey, lastKey);
-		return track;
-	}
-
-	// Bezier Position -> BezierVector (tangents scaled to per-second)
-	if (CControlPosBezier *c = dynamic_cast<CControlPosBezier *>(kf))
-	{
-		if (type != typePos && type != typeScale) return nullptr;
-		NL3D::CTrackKeyFramerBezierVector *track = new NL3D::CTrackKeyFramerBezierVector();
-		const CStorageBezPoint3Key *keys = c->keys();
-		for (uint i = 0; i < numKeys; ++i)
-		{
-			float t = convertTime(keys[i].Time);
-			if (i == 0) firstKey = t;
-			lastKey = t;
-			NL3D::CKeyBezierVector k;
-			k.Value.set(keys[i].Val[0], keys[i].Val[1], keys[i].Val[2]);
-			k.InTan.set(TICKS_PER_SECOND * keys[i].InTan[0], TICKS_PER_SECOND * keys[i].InTan[1], TICKS_PER_SECOND * keys[i].InTan[2]);
-			k.OutTan.set(TICKS_PER_SECOND * keys[i].OutTan[0], TICKS_PER_SECOND * keys[i].OutTan[1], TICKS_PER_SECOND * keys[i].OutTan[2]);
-			k.Step = bezKeyStep(keys[i].Flags);
-			track->addKey(k, t);
-		}
-		applyRange(track, hasRange, rangeStart, rangeEnd, firstKey, lastKey);
-		return track;
-	}
-
-	// Bezier Scale -> BezierVector via the scale-matrix diagonal (tangents NOT scaled — the
-	// reference IBezScaleKey conversion keeps them as-is)
-	if (CControlScaleBezier *c = dynamic_cast<CControlScaleBezier *>(kf))
-	{
-		if (type != typePos && type != typeScale) return nullptr;
-		NL3D::CTrackKeyFramerBezierVector *track = new NL3D::CTrackKeyFramerBezierVector();
-		const CStorageBezScaleKey *keys = c->keys();
-		if (getenv("PMB_ANIM_DUMP_BEZSCALE"))
-		{
-			for (uint i = 0; i < numKeys; ++i)
-			{
-				fprintf(stderr, "bezscale t=%d f=%08x s=(%.9g,%.9g,%.9g) q=(%.9g,%.9g,%.9g,%.9g) it=(%.9g,%.9g,%.9g) ot=(%.9g,%.9g,%.9g) il=(%.9g,%.9g,%.9g) ol=(%.9g,%.9g,%.9g)\n", keys[i].Time, keys[i].Flags,
-				        keys[i].S[0], keys[i].S[1], keys[i].S[2], keys[i].Q[0], keys[i].Q[1], keys[i].Q[2], keys[i].Q[3],
-				        keys[i].InTan[0], keys[i].InTan[1], keys[i].InTan[2], keys[i].OutTan[0], keys[i].OutTan[1], keys[i].OutTan[2],
-				        keys[i].InLen[0], keys[i].InLen[1], keys[i].InLen[2], keys[i].OutLen[0], keys[i].OutLen[1], keys[i].OutLen[2]);
-			}
-		}
-		for (uint i = 0; i < numKeys; ++i)
-		{
-			float t = convertTime(keys[i].Time);
-			if (i == 0) firstKey = t;
-			lastKey = t;
-			NL3D::CKeyBezierVector k;
-			k.Value = TRACKBUILD::scaleKeyValue(keys[i].S, keys[i].Q);
-			k.InTan.set(keys[i].InTan[0], keys[i].InTan[1], keys[i].InTan[2]);
-			k.OutTan.set(keys[i].OutTan[0], keys[i].OutTan[1], keys[i].OutTan[2]);
-			k.Step = bezKeyStep(keys[i].Flags);
-			track->addKey(k, t);
-		}
-		applyRange(track, hasRange, rangeStart, rangeEnd, firstKey, lastKey);
-		return track;
-	}
-
-	// Bezier Float -> BezierFloat (tangents unscaled, like the reference IBezFloatKey conversion)
-	if (CControlFloatBezier *c = dynamic_cast<CControlFloatBezier *>(kf))
-	{
-		if (type != typeFloat) return nullptr;
-		NL3D::CTrackKeyFramerBezierFloat *track = new NL3D::CTrackKeyFramerBezierFloat();
-		const CStorageBezFloatKey *keys = c->keys();
-		for (uint i = 0; i < numKeys; ++i)
-		{
-			float t = convertTime(keys[i].Time);
-			if (i == 0) firstKey = t;
-			lastKey = t;
-			NL3D::CKeyBezierFloat k;
-			k.Value = keys[i].Val;
-			k.InTan = keys[i].InTan;
-			k.OutTan = keys[i].OutTan;
-			k.Step = bezKeyStep(keys[i].Flags);
-			track->addKey(k, t);
-		}
-		applyRange(track, hasRange, rangeStart, rangeEnd, firstKey, lastKey);
-		return track;
-	}
-
-	// TCB Position -> TCBVector
-	if (CControlPosTCB *c = dynamic_cast<CControlPosTCB *>(kf))
-	{
-		if (type != typePos && type != typeScale) return nullptr;
-		NL3D::CTrackKeyFramerTCBVector *track = new NL3D::CTrackKeyFramerTCBVector();
-		const CStorageTCBPoint3Key *keys = c->keys();
-		for (uint i = 0; i < numKeys; ++i)
-		{
-			float t = convertTime(keys[i].Time);
-			if (i == 0) firstKey = t;
-			lastKey = t;
-			NL3D::CKeyTCBVector k;
-			k.Value.set(keys[i].Val[0], keys[i].Val[1], keys[i].Val[2]);
-			k.Tension = keys[i].Tens;
-			k.Continuity = keys[i].Cont;
-			k.Bias = keys[i].Bias;
-			k.EaseTo = keys[i].EaseIn;
-			k.EaseFrom = keys[i].EaseOut;
-			track->addKey(k, t);
-		}
-		applyRange(track, hasRange, rangeStart, rangeEnd, firstKey, lastKey);
-		return track;
-	}
-
-	// TCB Rotation -> TCBQuat (relative angle-axis, angle negated)
-	if (CControlRotTCB *c = dynamic_cast<CControlRotTCB *>(kf))
-	{
-		if (type != typeRotation) return nullptr;
-		NL3D::CTrackKeyFramerTCBQuat *track = new NL3D::CTrackKeyFramerTCBQuat();
-		const CStorageTCBRotKey *keys = c->keys();
-		if (getenv("PMB_ANIM_DUMP_TCBROT"))
-		{
-			for (uint i = 0; i < numKeys; ++i)
-				fprintf(stderr, "tcbrot t=%d f=%08x abs=(%.9g,%.9g,%.9g,%.9g) rel-axis=(%.9g,%.9g,%.9g) angle=%.9g\n",
-				        keys[i].Time, keys[i].Flags,
-				        keys[i].AbsQuat[0], keys[i].AbsQuat[1], keys[i].AbsQuat[2], keys[i].AbsQuat[3],
-				        keys[i].Axis[0], keys[i].Axis[1], keys[i].Axis[2], keys[i].Angle);
-		}
-		for (uint i = 0; i < numKeys; ++i)
-		{
-			float t = convertTime(keys[i].Time);
-			if (i == 0) firstKey = t;
-			lastKey = t;
-			NL3D::CKeyTCBQuat k;
-			if (keys[i].Flags & 0x10)
-			{
-				// Key flag 0x10 marks the stored relative angle-axis as a stale cache (observed
-				// with garbage axis + zero angle on single-key tracks in pr_mo_phytopsy_attack);
-				// Max rederives the value from the absolute quat. Only the key0 derivation is
-				// known (relative-to-identity == absolute); the optimized reference confirms the
-				// final rotation is the stored absolute quat's conjugate bit-exactly, which this
-				// axis/angle reproduces through NeL's eval to within 1 ULP.
-				double ax = keys[i].AbsQuat[0], ay = keys[i].AbsQuat[1], az = keys[i].AbsQuat[2];
-				double aw = keys[i].AbsQuat[3];
-				// Max normalizes the quat to a positive w before deriving (observed on
-				// box_arme_gauche in ca_hof_mort: axis = -xyz, angle = 2*acos(-w) for w < 0;
-				// the asin path below stays for w >= 0 where it was validated byte-identical).
-				if (aw < 0.0) { ax = -ax; ay = -ay; az = -az; aw = -aw; }
-				double n = sqrt(ax * ax + ay * ay + az * az);
-				if (n > 0.0)
-				{
-					k.Value.Axis.set((float)(ax / n), (float)(ay / n), (float)(az / n));
-					double angle;
-					if (keys[i].AbsQuat[3] < 0.0f) angle = 2.0 * acos(std::min(1.0, aw));
-					else angle = 2.0 * asin(std::min(n, 1.0));
-					k.Value.Angle = -(float)angle;
-				}
-				else
-				{
-					k.Value.Axis.set(1.0f, 0.0f, 0.0f);
-					k.Value.Angle = -0.0f;
-				}
-				if (i > 0)
-					fprintf(stderr, "WARNING: TCB rot key %u has the stale-cache flag on a non-first key; absolute-quat derivation only validated for key 0\n", i);
-			}
-			else
-			{
-				// Max renormalizes the key's axis before GetKey returns it, with the norm
-				// computed in double (classic C float->double promotion) and the division
-				// rounded per component to float. The stored axis is already unit to within
-				// 1-2 ULP, so this is a no-op for most keys, but the reference exports carry
-				// the renormalized bits (surfaced by de/la_sky_dome, 1-ULP axis deltas on 2 keys).
-				double ax = keys[i].Axis[0], ay = keys[i].Axis[1], az = keys[i].Axis[2];
-				double n = sqrt(ax * ax + ay * ay + az * az);
-				if (n > 0.0)
-					k.Value.Axis.set((float)(ax / n), (float)(ay / n), (float)(az / n));
-				else
-					k.Value.Axis.set(keys[i].Axis[0], keys[i].Axis[1], keys[i].Axis[2]);
-				k.Value.Angle = -keys[i].Angle;
-			}
-			k.Tension = keys[i].Tens;
-			k.Continuity = keys[i].Cont;
-			k.Bias = keys[i].Bias;
-			k.EaseTo = keys[i].EaseIn;
-			k.EaseFrom = keys[i].EaseOut;
-			track->addKey(k, t);
-		}
-		applyRange(track, hasRange, rangeStart, rangeEnd, firstKey, lastKey);
-		return track;
-	}
-
-	// TCB Scale -> TCBVector via the scale-matrix diagonal
-	if (CControlScaleTCB *c = dynamic_cast<CControlScaleTCB *>(kf))
-	{
-		if (type != typePos && type != typeScale) return nullptr;
-		NL3D::CTrackKeyFramerTCBVector *track = new NL3D::CTrackKeyFramerTCBVector();
-		const CStorageTCBScaleKey *keys = c->keys();
-		for (uint i = 0; i < numKeys; ++i)
-		{
-			float t = convertTime(keys[i].Time);
-			if (i == 0) firstKey = t;
-			lastKey = t;
-			NL3D::CKeyTCBVector k;
-			k.Value = TRACKBUILD::scaleKeyValue(keys[i].S, keys[i].Q);
-			k.Tension = keys[i].Tens;
-			k.Continuity = keys[i].Cont;
-			k.Bias = keys[i].Bias;
-			k.EaseTo = keys[i].EaseIn;
-			k.EaseFrom = keys[i].EaseOut;
-			track->addKey(k, t);
-		}
-		applyRange(track, hasRange, rangeStart, rangeEnd, firstKey, lastKey);
-		return track;
-	}
-
-	// Any other typed controller/value-type combination: no track. (Corpus-wide survey
-	// 2026-07-06: the nine typed keyframer classes cover every PRS/LookAt/morph-factor
-	// controller in the anim corpus — no Linear/TCB Float, Bezier Rotation/Point3 or list
-	// controllers appear in exportable roles.)
-	return nullptr;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -870,18 +549,6 @@ static void sayUnsampledAnimations()
 	s_UnsampledAnimations.clear();
 }
 
-static void addTrackChecked(CTrackSink &animation, const std::string &name, NL3D::ITrack *track)
-{
-	if (!track) return;
-	if (animation.getTrackByName(name.c_str()))
-	{
-		// First track wins on name collision, like the reference exporter.
-		delete track;
-		return;
-	}
-	animation.addTrack(name, track);
-}
-
 // The node's object (reference slot 1), unwrapped: NULL-safe. Returned as CReferenceMaker
 // (every scene object that matters here is one) so both classDesc() and getReference() work.
 static CReferenceMaker *objectOfNode(INode &node)
@@ -889,80 +556,43 @@ static CReferenceMaker *objectOfNode(INode &node)
 	return dynamic_cast<CReferenceMaker *>(node.getReference(1));
 }
 
-// isCamera in the reference: the node's object has the camera superclass.
-static bool nodeIsCamera(INode &node)
+// The sink of the walks of a node's tracks (TRACKBUILD::addNodeTracks, addMorphTracks) in this tool: the tracks into the
+// holder of the node, the animated controllers that give no track listed (noteUnsampled), the Euler XYZ and Position XYZ
+// controllers said (warnUnsampledXYZ), an animated transform controller of another class listed
+class CAnimWalkSink : public TRACKBUILD::ITrackWalkSink
 {
-	CReferenceMaker *obj = objectOfNode(node);
-	return obj && obj->classDesc()->superClassId() == SCLASS_CAMERA;
-}
-
-// The node's PRS/LookAt transform sub-controllers, replicating GetScaleController & co:
-// PRS (0x2005) refs 0/1/2 = position/rotation/scale; LookAt (0x2006) refs 0/1/2/3 =
-// target-node/position/roll/scale (rotation is computed, GetRotationController is NULL).
-// Other transform types (lists, expressions, biped) have no keyframer sub-controllers the
-// reference path would export.
-static void addNodeTracks(CTrackSink &animation, INode &node, const std::string &parentName,
-                          CSSSBuild *ssBuilder)
-{
-	CReferenceMaker *transform = node.getReference(0);
-	CControlPRS *prs = dynamic_cast<CControlPRS *>(transform);
-	CControlLookAt *lookAt = dynamic_cast<CControlLookAt *>(transform);
-
-	const std::string owner = ucstring(node.userName()).toUtf8();
-	if (prs || lookAt)
+public:
+	explicit CAnimWalkSink(CTrackSink &animation)
+	    : m_Animation(animation)
 	{
-		// Export order matches the reference: scale, rotation, position, then camera extras
-		// (typed sub-controller slots on CControlPRS/CControlLookAt — §10j-dix).
-		CReferenceMaker *scaleCtrl = prs ? prs->scaleController() : lookAt->scaleController();
-		NL3D::ITrack *track = buildATrack(scaleCtrl, typeScale);
-		noteUnsampled(scaleCtrl, track, owner, typeScale);
-		addTrackChecked(animation, parentName + NL3D::ITransformable::getScaleValueName(), track);
-
-		if (prs)
-		{
-			track = buildATrack(prs->rotationController(), typeRotation);
-			if (!track)
-				warnUnsampledXYZ(node, prs->rotationController(), "rotation");
-			noteUnsampled(prs->rotationController(), track, owner, typeRotation);
-			addTrackChecked(animation, parentName + NL3D::ITransformable::getRotQuatValueName(), track);
-		}
-
-		CReferenceMaker *posCtrl = prs ? prs->positionController() : lookAt->positionController();
-		track = buildATrack(posCtrl, typePos);
-		if (!track)
-			warnUnsampledXYZ(node, posCtrl, "position");
-		noteUnsampled(posCtrl, track, owner, typePos);
-		addTrackChecked(animation, parentName + NL3D::ITransformable::getPosValueName(), track);
-
-		// Camera roll + target position (reference: only when isCamera(node)).
-		if (lookAt && nodeIsCamera(node))
-		{
-			track = buildATrack(lookAt->rollController(), typeFloat);
-			noteUnsampled(lookAt->rollController(), track, owner, typeFloat);
-			addTrackChecked(animation, parentName + NL3D::CCamera::getRollValueName(), track);
-
-			CNodeImpl *target = dynamic_cast<CNodeImpl *>(lookAt->targetNode());
-			if (target)
-			{
-				if (CControlPRS *tprs = dynamic_cast<CControlPRS *>(target->getReference(0)))
-				{
-					track = buildATrack(tprs->positionController(), typePos);
-					noteUnsampled(tprs->positionController(), track, ucstring(target->userName()).toUtf8(), typePos);
-					addTrackChecked(animation, parentName + NL3D::CCamera::getTargetValueName(), track);
-				}
-			}
-		}
 	}
-	else if (CSceneClass *transformClass = dynamic_cast<CSceneClass *>(transform))
+	virtual void take(const std::string &name, NL3D::ITrack *track) NL_OVERRIDE { addTrackChecked(m_Animation, name, track); }
+	virtual void asked(CReferenceMaker *ctrl, const NL3D::ITrack *track, const std::string &owner, TNelValueType type) NL_OVERRIDE
+	{
+		noteUnsampled(ctrl, track, owner, type);
+	}
+	virtual void noTransformTrack(INode &node, CReferenceMaker *ctrl, const char *what) NL_OVERRIDE { warnUnsampledXYZ(node, ctrl, what); }
+	virtual void otherTransform(INode &node, CReferenceMaker *transform) NL_OVERRIDE
 	{
 		// a transform controller of another class (a constraint, a list, a script): no track is built of it
-		if (!isBipedControllerClass(transformClass->classDesc()->classId()) && isAnimatedController(transform, 0))
+		if (!isBipedControllerClass(transform->classDesc()->classId()) && isAnimatedController(transform, 0))
 		{
-			const std::string entry = ucstring(transformClass->classDesc()->displayName()).toUtf8() + " of " + owner + " (matrix)";
+			const std::string entry = ucstring(transform->classDesc()->displayName()).toUtf8() + " of " + ucstring(node.userName()).toUtf8() + " (matrix)";
 			if (std::find(s_UnsampledAnimations.begin(), s_UnsampledAnimations.end(), entry) == s_UnsampledAnimations.end())
 				s_UnsampledAnimations.push_back(entry);
 		}
 	}
+
+private:
+	CTrackSink &m_Animation;
+};
+
+// The tracks of the transform of a node (TRACKBUILD::addNodeTracks), and its SkeletonSpawnScript contribution
+static void addNodeTracks(CTrackSink &animation, INode &node, const std::string &parentName,
+                          CSSSBuild *ssBuilder)
+{
+	CAnimWalkSink sink(animation);
+	TRACKBUILD::addNodeTracks(node, parentName, sink);
 
 	// SkeletonSpawnScript contribution (reference: checked on every node addNodeTracks visits)
 	if (ssBuilder && getNodeScriptAppDataString(&node, NEL3D_APPDATA_EXPORT_SSS_TRACK) == "1")
@@ -973,25 +603,11 @@ static void addNodeTracks(CTrackSink &animation, INode &node, const std::string 
 }
 
 // ---------------------------------------------------------------------------------------------
-// Morph tracks: the Morpher modifier of the node (MAXSCENE::morpherOf), a track per channel with a target, its factor
-// controller the one of the channel. Track name = parentName + targetName + "MorphFactor", replicating
-// CExportNel::addMorphTracks.
+// Morph tracks: the factors of the Morpher of the node (TRACKBUILD::addMorphTracks), replicating CExportNel::addMorphTracks
 static void addMorphTracks(CTrackSink &animation, INode &node, const std::string &parentName)
 {
-	CReferenceMaker *morpher = MAXSCENE::morpherOf(node);
-	if (!morpher) return;
-
-	for (uint i = 0; i < MAXSCENE::MorpherChannels; ++i)
-	{
-		CNodeImpl *target = dynamic_cast<CNodeImpl *>(MAXSCENE::morphTarget(*morpher, i));
-		if (!target) continue;
-		CReferenceMaker *pblock = MAXSCENE::morphFactorBlock(*morpher, i);
-		if (!pblock) continue;
-		NL3D::ITrack *track = buildATrack(pblock->getReference(0), typeFloat);
-		noteUnsampled(pblock->getReference(0), track, ucstring(morpher->classDesc()->displayName()).toUtf8(), typeFloat);
-		std::string name = parentName + ucstring(target->userName()).toUtf8() + "MorphFactor";
-		addTrackChecked(animation, name, track);
-	}
+	CAnimWalkSink sink(animation);
+	TRACKBUILD::addMorphTracks(node, parentName, sink);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1672,9 +1288,40 @@ static int runDiffRig(const char *pathA, const char *pathB, const char *outPath)
 // the values of the scene the export does not read (an error line names the node of each): the animation is built
 // without them. Returns TOOLARGS::ExitOk with the animation built, ExitNothing when no node is selected, ExitError when
 // the scene has several skeleton roots (said, naming maxPath).
+// The PMB_ANIM_DUMP_BEZSCALE and PMB_ANIM_DUMP_TCBROT switches: the keys of the Bezier scale and TCB rotation controllers
+// the tracks are built from, on the standard error
+class CDumpKeyWatcher : public TRACKBUILD::IKeyWatcher
+{
+public:
+	virtual void bezierScaleKeys(const CStorageBezScaleKey *keys, uint numKeys) NL_OVERRIDE
+	{
+		if (!getenv("PMB_ANIM_DUMP_BEZSCALE"))
+			return;
+		for (uint i = 0; i < numKeys; ++i)
+		{
+			fprintf(stderr, "bezscale t=%d f=%08x s=(%.9g,%.9g,%.9g) q=(%.9g,%.9g,%.9g,%.9g) it=(%.9g,%.9g,%.9g) ot=(%.9g,%.9g,%.9g) il=(%.9g,%.9g,%.9g) ol=(%.9g,%.9g,%.9g)\n", keys[i].Time, keys[i].Flags,
+			        keys[i].S[0], keys[i].S[1], keys[i].S[2], keys[i].Q[0], keys[i].Q[1], keys[i].Q[2], keys[i].Q[3],
+			        keys[i].InTan[0], keys[i].InTan[1], keys[i].InTan[2], keys[i].OutTan[0], keys[i].OutTan[1], keys[i].OutTan[2],
+			        keys[i].InLen[0], keys[i].InLen[1], keys[i].InLen[2], keys[i].OutLen[0], keys[i].OutLen[1], keys[i].OutLen[2]);
+		}
+	}
+	virtual void tcbRotationKeys(const CStorageTCBRotKey *keys, uint numKeys) NL_OVERRIDE
+	{
+		if (!getenv("PMB_ANIM_DUMP_TCBROT"))
+			return;
+		for (uint i = 0; i < numKeys; ++i)
+			fprintf(stderr, "tcbrot t=%d f=%08x abs=(%.9g,%.9g,%.9g,%.9g) rel-axis=(%.9g,%.9g,%.9g) angle=%.9g\n",
+			        keys[i].Time, keys[i].Flags,
+			        keys[i].AbsQuat[0], keys[i].AbsQuat[1], keys[i].AbsQuat[2], keys[i].AbsQuat[3],
+			        keys[i].Axis[0], keys[i].Axis[1], keys[i].Axis[2], keys[i].Angle);
+	}
+};
+
 static int buildSceneAnimation(const std::string &maxPath, CSceneClassContainer *ssc, NL3D::CAnimation &animFile,
     std::vector<std::string> *bareNodesOut, uint &notRead)
 {
+	static CDumpKeyWatcher dumpKeys;
+	TRACKBUILD::setKeyWatcher(getenv("PMB_ANIM_DUMP_BEZSCALE") || getenv("PMB_ANIM_DUMP_TCBROT") ? &dumpKeys : NULL);
 	notRead = 0;
 	s_ValuesNotRead = 0;
 	std::vector<INode *> selection;

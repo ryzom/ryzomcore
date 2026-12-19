@@ -117,29 +117,37 @@ bool isAnimToBeExported(INode &node)
 // ---------------------------------------------------------------------------------------------
 // Node transform tracks (addNodeTracks for a single selected root — bare track names)
 
+// The sink of the walks of a node's tracks (TRACKBUILD::addNodeTracks, addMorphTracks) in the shape route: the tracks
+// into the animation, counted as they are added; nothing said of the controllers
+class CShapeWalkSink : public TRACKBUILD::ITrackWalkSink
+{
+public:
+	explicit CShapeWalkSink(NL3D::CAnimation &animation)
+	    : Animation(animation)
+	    , Count(0)
+	{
+	}
+	virtual void take(const std::string &name, NL3D::ITrack *track) NL_OVERRIDE
+	{
+		if (!track)
+			return;
+		if (Animation.getTrackByName(name.c_str()))
+		{
+			delete track;
+			return;
+		}
+		Animation.addTrack(name, track);
+		++Count;
+	}
+	NL3D::CAnimation &Animation;
+	uint Count;
+};
+
 static uint addNodeTracks(NL3D::CAnimation &animation, INode &node)
 {
-	uint n = 0;
-	CReferenceMaker *transform = node.getReference(0);
-	CControlPRS *prs = dynamic_cast<CControlPRS *>(transform);
-	CControlLookAt *lookAt = dynamic_cast<CControlLookAt *>(transform);
-	if (!prs && !lookAt) return 0;
-
-	// Export order matches the reference: scale, rotation, position (typed sub-controller slots
-	// on CControlPRS/CControlLookAt — §10j-dix).
-	NL3D::ITrack *track = buildATrack(prs ? prs->scaleController() : lookAt->scaleController(), typeScale);
-	if (track) { addTrackChecked(animation, NL3D::ITransformable::getScaleValueName(), track); ++n; }
-
-	if (prs)
-	{
-		track = buildATrack(prs->rotationController(), typeRotation);
-		if (track) { addTrackChecked(animation, NL3D::ITransformable::getRotQuatValueName(), track); ++n; }
-	}
-
-	track = buildATrack(prs ? prs->positionController() : lookAt->positionController(), typePos);
-	if (track) { addTrackChecked(animation, NL3D::ITransformable::getPosValueName(), track); ++n; }
-
-	return n;
+	CShapeWalkSink sink(animation);
+	TRACKBUILD::addNodeTracks(node, std::string(), sink);
+	return sink.Count;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -330,24 +338,9 @@ static uint addLightTracks(NL3D::CAnimation &animation, INode &node)
 
 static uint addMorphTracks(NL3D::CAnimation &animation, INode &node)
 {
-	CReferenceMaker *morpher = MAXSCENE::morpherOf(node);
-	if (!morpher) return 0;
-
-	uint n = 0;
-	for (uint i = 0; i < MAXSCENE::MorpherChannels; ++i)
-	{
-		CNodeImpl *target = dynamic_cast<CNodeImpl *>(MAXSCENE::morphTarget(*morpher, i));
-		if (!target) continue;
-		CReferenceMaker *pblock = MAXSCENE::morphFactorBlock(*morpher, i);
-		if (!pblock) continue;
-		NL3D::ITrack *track = buildATrack(pblock->getReference(0), typeFloat);
-		if (!track) continue;
-		std::string name = ucstring(target->userName()).toUtf8() + "MorphFactor";
-		if (animation.getTrackByName(name.c_str())) { delete track; continue; }
-		animation.addTrack(name.c_str(), track);
-		++n;
-	}
-	return n;
+	CShapeWalkSink sink(animation);
+	TRACKBUILD::addMorphTracks(node, std::string(), sink);
+	return sink.Count;
 }
 
 // ---------------------------------------------------------------------------------------------
