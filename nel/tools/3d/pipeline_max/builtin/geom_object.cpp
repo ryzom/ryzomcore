@@ -29,6 +29,7 @@
 #include "geom_object.h"
 
 // STL includes
+#include <algorithm>
 
 // NeL includes
 // #include <nel/misc/debug.h>
@@ -147,19 +148,6 @@ void CGeomObject::toStringLocal(std::ostream &ostream, const std::string &pad, u
 	}
 }
 
-inline uint32 rrsub(uint32 v, uint32 size)
-{
-	if (v) return v - 1;
-	return size - 1;
-}
-
-inline uint32 rradd(uint32 v, uint32 size)
-{
-	uint32 vp = v + 1;
-	if (vp != size) return vp;
-	return 0;
-}
-
 void CGeomObject::triangulatePolyFace(std::vector<STORAGE::CGeomTriIndex> &triangles, const STORAGE::CGeomPolyFaceInfo &polyFace)
 {
 	std::vector<STORAGE::CGeomTriIndex> corners;
@@ -174,107 +162,79 @@ void CGeomObject::triangulatePolyFace(std::vector<STORAGE::CGeomTriIndex> &trian
 	}
 }
 
+static void addCornerTriangle(std::vector<STORAGE::CGeomTriIndex> &triangles, uint32 a, uint32 b, uint32 c)
+{
+	STORAGE::CGeomTriIndex tri;
+	tri.a = a;
+	tri.b = b;
+	tri.c = c;
+	triangles.push_back(tri);
+}
+
 void CGeomObject::triangulatePolyFaceCorners(std::vector<STORAGE::CGeomTriIndex> &triangles, const STORAGE::CGeomPolyFaceInfo &polyFace)
 {
 	nlassert(polyFace.Vertices.size() >= 3);
 	nlassert(polyFace.Triangulation.size() == polyFace.Vertices.size() - 3);
-	uint nbVert = polyFace.Vertices.size();
-	uint nbCuts = polyFace.Triangulation.size();
-	uint nbTriangles = 0;
+	const uint32 nbVert = (uint32)polyFace.Vertices.size();
+	const uint32 nbCuts = (uint32)polyFace.Triangulation.size();
 
-	// A face of three corners is its own triangle, with its corners in their order, as the modelling program makes it
-	// (the paths below would start it at its second corner)
+	// A face of three corners is its own triangle, with its corners in their order
 	if (nbVert == 3)
 	{
-		STORAGE::CGeomTriIndex tri;
-		tri.a = 0;
-		tri.b = 1;
-		tri.c = 2;
-		triangles.push_back(tri);
+		addCornerTriangle(triangles, 0, 1, 2);
 		return;
 	}
 
-	// This code creates a matrix, aka a table, of all possible paths
-	// that can be traveled to get directly from one vertex to another
-	// over an egde.
-	// Outer edges of the polygon are one-way, backwards.
-	// Cut edges can be traveled both ways.
-	// Each edge direction can only be traveled by one triangle.
-	// Ingenious, if I may say so myself.
-	// Bad performance by std::vector, though.
-	std::vector<std::vector<bool> > from_to;
-	from_to.resize(nbVert);
-	for (uint i = 0; i < nbVert; ++i)
+	// A quad: the triangle from the first end of its cut along the edges to the second end, then the triangle from the
+	// second end along the edges back to the first
+	if (nbVert == 4)
 	{
-		from_to[i].resize(nbVert);
-		for (uint j = 0; j < nbVert; ++j)
-		{
-			from_to[i][j] = false;
-		}
-		// Can travel backwards over the outer edge
-		from_to[i][rrsub(i, nbVert)] = true;
+		const uint32 a = polyFace.Triangulation[0].first;
+		const uint32 b = polyFace.Triangulation[0].second;
+		nlassert(a < 4 && b == ((a + 2) & 3));
+		addCornerTriangle(triangles, a, (a + 1) & 3, b);
+		addCornerTriangle(triangles, b, (b + 1) & 3, a);
+		return;
 	}
-	for (uint i = 0; i < nbCuts; ++i)
+
+	// A face of more corners: the cuts in their order each divide the part of the face that holds both their ends, in two
+	// parts that keep their corners in their order in the face: the corners from the lower end of the cut to the higher
+	// one, which take the place of the divided part, and the others with both ends, which go after the parts. At the end
+	// the parts are the triangles, in that order.
+	std::vector<std::vector<uint32> > parts(1);
+	for (uint32 i = 0; i < nbVert; ++i)
+		parts[0].push_back(i);
+	for (uint32 i = 0; i < nbCuts; ++i)
 	{
-		// Can travel both ways over cuts, but the first direction is handled directly!
-		// from_to[polyFace.Triangulation[i].first][polyFace.Triangulation[i].second] = true;
-		from_to[polyFace.Triangulation[i].second][polyFace.Triangulation[i].first] = true;
-	}
-	// Triangulate all cuts, this assumes cuts are in the direction
-	// of a triangle that is not already handled by another cut...
-	for (uint i = 0; i < nbCuts; ++i)
-	{
-		uint32 a = polyFace.Triangulation[i].first;
-		uint32 b = polyFace.Triangulation[i].second;
-		// from_to[polyFace.Triangulation[i].first][polyFace.Triangulation[i].second] = false; // handled!
-		// Try to find a path that works
-		for (uint c = 0; c < nbVert; ++c)
+		const uint32 a = std::min(polyFace.Triangulation[i].first, polyFace.Triangulation[i].second);
+		const uint32 b = std::max(polyFace.Triangulation[i].first, polyFace.Triangulation[i].second);
+		uint32 p = 0, ia = 0, ib = 0;
+		for (; p < (uint32)parts.size(); ++p)
 		{
-			// Can we make a triangle
-			if (from_to[b][c] && from_to[c][a])
+			const std::vector<uint32> &part = parts[p];
+			const std::vector<uint32>::const_iterator ita = std::find(part.begin(), part.end(), a);
+			const std::vector<uint32>::const_iterator itb = std::find(part.begin(), part.end(), b);
+			if (ita != part.end() && itb != part.end())
 			{
-				STORAGE::CGeomTriIndex tri;
-				tri.a = c;
-				tri.b = b;
-				tri.c = a;
-				triangles.push_back(tri);
-				++nbTriangles;
-				// nldebug("add tri from cut");
-				from_to[b][c] = false;
-				from_to[c][a] = false;
+				ia = (uint32)(ita - part.begin());
+				ib = (uint32)(itb - part.begin());
 				break;
 			}
 		}
+		// (a cut joins two corners of one part that are not next to each other in it)
+		nlassert(p < (uint32)parts.size());
+		nlassert(ib - ia >= 2 && ib - ia <= (uint32)parts[p].size() - 2);
+		std::vector<uint32> outer(parts[p].begin(), parts[p].begin() + ia + 1);
+		outer.insert(outer.end(), parts[p].begin() + ib, parts[p].end());
+		std::vector<uint32> inner(parts[p].begin() + ia, parts[p].begin() + ib + 1);
+		parts[p].swap(inner);
+		parts.push_back(outer);
 	}
-	// Find... The Last Triangle
-	for (uint a = 0; a < nbVert; ++a)
+	for (uint32 p = 0; p < (uint32)parts.size(); ++p)
 	{
-		uint b = rrsub(a, nbVert);
-		// Can we still travel backwards over the outer edge?
-		if (from_to[a][b])
-		{
-			for (uint c = 0; c < nbVert; ++c)
-			{
-				// Can we make a triangle
-				if (from_to[b][c] && from_to[c][a])
-				{
-					STORAGE::CGeomTriIndex tri;
-					tri.a = c;
-					tri.b = b;
-					tri.c = a;
-					triangles.push_back(tri);
-					++nbTriangles;
-					// nldebug("add final tri");
-					from_to[b][c] = false;
-					from_to[c][a] = false;
-					break;
-				}
-			}
-		}
+		nlassert(parts[p].size() == 3);
+		addCornerTriangle(triangles, parts[p][0], parts[p][1], parts[p][2]);
 	}
-	// nldebug("triangles: %i", nbTriangles);
-	// nldebug("cuts: %i", nbCuts);
-	nlassert(nbTriangles == nbCuts + 1);
 }
 
 IStorageObject *CGeomObject::createChunkById(uint16 id, bool container)

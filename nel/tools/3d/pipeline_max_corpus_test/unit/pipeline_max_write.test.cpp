@@ -920,15 +920,15 @@ TEST(PipelineMaxWrite, PolyMapChannels)
 		EXPECT_EQ((*c2.Faces)[1], (std::vector<uint32> { 0, 4, 2 }));
 
 		// The triangles by corner, and by vertex through the corners: the quad 3 0 4 1 cut from its corner 0 to its
-		// corner 2 gives the corners (1 2 0) and (2 3 0), the triangle 2 4 0 its corners in their order (0 1 2), as the
-		// modelling program gives them
+		// corner 2 gives the corners (0 1 2) and (2 3 0), the triangle 2 4 0 its corners in their order (0 1 2), as the
+		// modelling program gives them (PolyFaceTriangles)
 		const std::vector<STORAGE::CGeomPolyFaceInfo> *faces = r.Buffers.polyFaces();
 		ASSERT_TRUE(faces && faces->size() == 2);
 		std::vector<STORAGE::CGeomTriIndex> tris, corners;
 		CGeomObject::triangulatePolyFaceCorners(corners, (*faces)[0]);
 		CGeomObject::triangulatePolyFace(tris, (*faces)[0]);
-		EXPECT_EQ(flat(corners), (std::vector<uint32> { 1, 2, 0, 2, 3, 0 }));
-		EXPECT_EQ(flat(tris), (std::vector<uint32> { 0, 4, 3, 4, 1, 3 }));
+		EXPECT_EQ(flat(corners), (std::vector<uint32> { 0, 1, 2, 2, 3, 0 }));
+		EXPECT_EQ(flat(tris), (std::vector<uint32> { 3, 0, 4, 4, 1, 3 }));
 		corners.clear();
 		tris.clear();
 		CGeomObject::triangulatePolyFaceCorners(corners, (*faces)[1]);
@@ -1001,6 +1001,51 @@ TEST(PipelineMaxWrite, PolyMapChannels)
 		EXPECT_EQ(r.Channels[1].Problem, std::string());
 		EXPECT_EQ(r.Channels[2].Problem, "is stored 2 times");
 	}
+}
+
+namespace {
+
+typedef std::pair<uint32, uint32> TCut;
+
+// The corners of the triangles of a poly face of a degree, cut as given
+std::vector<uint32> polyFaceCorners(uint32 degree, const std::vector<TCut> &cuts)
+{
+	STORAGE::CGeomPolyFaceInfo face;
+	for (uint32 i = 0; i < degree; ++i)
+		face.Vertices.push_back(10 + i);
+	face.Triangulation = cuts;
+	std::vector<STORAGE::CGeomTriIndex> corners;
+	CGeomObject::triangulatePolyFaceCorners(corners, face);
+	return flat(corners);
+}
+
+} /* anonymous namespace */
+
+TEST(PipelineMaxWrite, PolyFaceTriangles)
+{
+	// The triangles of a poly face by its corners, in their order and each from its first corner, as the modelling
+	// program gives them to the export plugin: the forms of the faces of 4 and 5 corners of the graphics folder
+	// (fy_hof_underwear.max, ge_fy_wea_trib_grand_bouclier.max), whose shapes the plugin's reference export holds
+	EXPECT_EQ(polyFaceCorners(3, std::vector<TCut>()), (std::vector<uint32> { 0, 1, 2 }));
+
+	// A quad: from the first end of the cut along the edges to the second end, then from the second end back
+	EXPECT_EQ(polyFaceCorners(4, { TCut(0, 2) }), (std::vector<uint32> { 0, 1, 2, 2, 3, 0 }));
+	EXPECT_EQ(polyFaceCorners(4, { TCut(2, 0) }), (std::vector<uint32> { 2, 3, 0, 0, 1, 2 }));
+	EXPECT_EQ(polyFaceCorners(4, { TCut(1, 3) }), (std::vector<uint32> { 1, 2, 3, 3, 0, 1 }));
+
+	// More corners: each cut takes the corners between its ends out of the part that holds them, the rest follows; each
+	// triangle has its corners in their order in the face
+	EXPECT_EQ(polyFaceCorners(5, { TCut(0, 2), TCut(0, 3) }), (std::vector<uint32> { 0, 1, 2, 0, 2, 3, 0, 3, 4 }));
+	EXPECT_EQ(polyFaceCorners(5, { TCut(0, 2), TCut(2, 4) }), (std::vector<uint32> { 0, 1, 2, 2, 3, 4, 0, 2, 4 }));
+	EXPECT_EQ(polyFaceCorners(5, { TCut(1, 3), TCut(1, 4) }), (std::vector<uint32> { 1, 2, 3, 1, 3, 4, 0, 1, 4 }));
+
+	// By vertex, through the corners
+	STORAGE::CGeomPolyFaceInfo quad;
+	quad.Vertices = { 7, 3, 9, 5 };
+	quad.Triangulation.push_back(TCut(1, 3));
+	std::vector<STORAGE::CGeomTriIndex> tris;
+	CGeomObject::triangulatePolyFace(tris, quad);
+	EXPECT_EQ(flat(tris), (std::vector<uint32> { 3, 9, 5, 5, 7, 3 }));
 }
 
 namespace {
