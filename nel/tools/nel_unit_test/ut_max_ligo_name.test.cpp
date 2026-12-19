@@ -61,6 +61,24 @@ TEST(CUTMaxLigoName, TheThreeFormsOfABrick)
 	EXPECT_TRUE(LIGONAME::isBrickName("zonespecial-portal"));
 }
 
+// The export script's split (filterString) drops the empty parts between two dashes, and its comparison of the first word
+// ignores the letter case (the == of the script language): such a name is a brick, its parts as written but the empty ones
+TEST(CUTMaxLigoName, TheSplitAndTheWordAreTheExportScripts)
+{
+	std::vector<std::string> p;
+	EXPECT_EQ(LIGONAME::Material, LIGONAME::brickOf("ZoneMaterial-Bassin-Ilot", &p));
+	EXPECT_EQ(parts("ZoneMaterial", "Bassin", "Ilot"), p);
+	EXPECT_EQ(LIGONAME::Material, LIGONAME::brickOf("zonematerial--a-b", &p));
+	EXPECT_EQ(parts("zonematerial", "a", "b"), p);
+	EXPECT_EQ(LIGONAME::Special, LIGONAME::brickOf("-ZONESPECIAL-a-", &p));
+	EXPECT_EQ(parts("ZONESPECIAL", "a"), p);
+	EXPECT_EQ(LIGONAME::Transition, LIGONAME::brickOf("zoneTransition-a--b-3", &p));
+	EXPECT_EQ(parts("zoneTransition", "a", "b", "3"), p);
+	EXPECT_EQ(LIGONAME::NotABrick, LIGONAME::brickOf("zonematerial-a--"));
+	LIGONAME::split("--", p);
+	EXPECT_TRUE(p.empty());
+}
+
 // Another count of parts than the form's, or another first word, is no brick: the export passes the file over
 TEST(CUTMaxLigoName, AnotherCountOrWordIsNoBrick)
 {

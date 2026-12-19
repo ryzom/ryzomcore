@@ -214,8 +214,8 @@ void computeZoneEligibility(const std::vector<SZoneNode> &nodes,
 		return;
 	}
 
-	// The protocol of the ligo export by the name of the file, as the zone export takes it (a name of another form, or
-	// with capitals in its first token, is the direct zone process's)
+	// The protocol of the ligo export by the name of the file, as the zone export takes it (a name of another form is the
+	// direct zone process's)
 	std::vector<std::string> tokens;
 	const LIGONAME::TBrick protocol = LIGONAME::brickOf(fileBasename, &tokens);
 

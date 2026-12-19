@@ -71,22 +71,23 @@ class LigoOrderTest(unittest.TestCase):
             self.assertEqual(expected, [os.path.basename(p) for _, p in zone_corpus.ligo_bricks(graphics)])
 
     def test_the_bricks_are_the_files_named_as_the_export_takes_a_brick(self):
-        # (MAXZONE::ligoProtocol: the first token in small letters, three, four or two tokens; an OLE file)
+        # (LIGONAME::brickOf: the first part in any letter case, three, four or two parts; an OLE file)
         with tempfile.TemporaryDirectory() as graphics:
             folder = os.path.join(graphics, "landscape", "ligo", "desert", "max")
             os.makedirs(folder)
             for name, data in (("zonematerial-a-b.max", zone_corpus.OLE_MAGIC), ("zonetransition-a-b-c.max", zone_corpus.OLE_MAGIC),
-                               ("zonespecial-a.max", zone_corpus.OLE_MAGIC), ("ZoneMaterial-a-b.max", zone_corpus.OLE_MAGIC),
+                               ("zonespecial-a.max", zone_corpus.OLE_MAGIC), ("ZoneMaterial-g-h.max", zone_corpus.OLE_MAGIC),
                                ("zonematerial-a-b-c.max", zone_corpus.OLE_MAGIC), ("zonespecial-a-b.max", zone_corpus.OLE_MAGIC),
                                ("zonematerial-c-d.max", b"version https://git-lfs"), ("zonematerial-e-f.txt", zone_corpus.OLE_MAGIC)):
                 with open(os.path.join(folder, name), "wb") as f:
                     f.write(data)
-            self.assertEqual([("desert", "zonematerial-a-b.max"), ("desert", "zonespecial-a.max"),
-                              ("desert", "zonetransition-a-b-c.max")],
+            self.assertEqual([("desert", "zonematerial-a-b.max"), ("desert", "ZoneMaterial-g-h.max"),
+                              ("desert", "zonespecial-a.max"), ("desert", "zonetransition-a-b-c.max")],
                              [(eco, os.path.basename(p)) for eco, p in zone_corpus.ligo_bricks(graphics)])
         self.assertTrue(zone_corpus.is_ligo_brick("C:\\g\\landscape\\ligo\\jungle\\max\\zonematerial-a-b.max"))
         self.assertTrue(zone_corpus.is_ligo_brick("g/zonetransition-a-b-c.max"))
-        self.assertFalse(zone_corpus.is_ligo_brick("g/ZoneMaterial-a-b.max"))
+        self.assertTrue(zone_corpus.is_ligo_brick("g/ZoneMaterial-a-b.max"))
+        self.assertTrue(zone_corpus.is_ligo_brick("g/zonematerial--a-b-.max"))
         self.assertFalse(zone_corpus.is_ligo_brick("g/zonematerial-a.max"))
 
     def test_of_a_group_two_bricks_write_the_last_ones_copy_is_compared(self):

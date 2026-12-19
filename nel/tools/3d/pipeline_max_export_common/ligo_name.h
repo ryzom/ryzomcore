@@ -5,8 +5,10 @@
  * \author Claude Opus 5.5
  *
  * The ligo export (nel_ligo_export.ms) takes a .max file of the folder of the bricks by its name without the extension,
- * split at its dashes: zonematerial-<material>-<cell> is one brick of a material, zonetransition-<a>-<b>-<number> the
- * nine bricks of a transition, zonespecial-<name> one brick of the material "special"; it passes any other file over.
+ * split at its dashes (filterString, which drops an empty part: two dashes are one), the first part compared without
+ * regard to the letter case (the == of the script language): zonematerial-<material>-<cell> is one brick of a material,
+ * zonetransition-<a>-<b>-<number> the nine bricks of a transition, zonespecial-<name> one brick of the material
+ * "special"; it passes any other file over.
  * The zone, instance group and collision exports of a brick, their ligo modes, the glTF converter, the NeL Material
  * Editor and the zone painter all take a brick by this rule, and the names of the zones and instance groups of a brick
  * from its parts.
@@ -54,11 +56,12 @@ enum TBrick
 	Special
 };
 
-/// The parts of a file name without its extension between its dashes, as the export splits it.
+/// The parts of a file name without its extension between its dashes, as the export script splits it: without the empty
+/// ones (two dashes in a row, a dash at an end).
 void split(const std::string &stem, std::vector<std::string> &parts);
 
-/// The kind of brick a file name without its extension names; parts, when given, gets its parts (split), from which the
-/// export makes the names of the zones and instance groups of the brick.
+/// The kind of brick a file name without its extension names, its first part in any letter case; parts, when given, gets
+/// its parts (split, as written), from which the export makes the names of the zones and instance groups of the brick.
 TBrick brickOf(const std::string &stem, std::vector<std::string> *parts = NULL);
 
 /// Whether a file name without its extension names a brick (brickOf is not NotABrick).

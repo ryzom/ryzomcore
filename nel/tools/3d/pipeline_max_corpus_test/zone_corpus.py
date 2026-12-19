@@ -209,13 +209,16 @@ def compare_zone(refPath, gotPath):
 # ---------------------------------------------------------------------------------------------
 
 def is_ligo_brick(path):
-    """Whether a file is a ligo brick by its name, as the export tools take one (MAXZONE::ligoProtocol):
+    """Whether a file is a ligo brick by its name, as the export tools take one (LIGONAME::brickOf):
     zonematerial-<a>-<b>, zonetransition-<a>-<b>-<c>, zonespecial-<a>. The ligo process exports a brick's zones, instance
     groups and collision meshes by it, and the glTF converter takes the flow of a brick by it; a file of a ligo folder
     that is not named so is an ordinary scene to both."""
-    toks = os.path.splitext(os.path.basename(path.replace("\\", "/")))[0].split("-")
-    return ((len(toks) == 3 and toks[0] == "zonematerial") or (len(toks) == 4 and toks[0] == "zonetransition")
-            or (len(toks) == 2 and toks[0] == "zonespecial"))
+    # (the parts as the export script splits them, filterString dropping an empty one, the first compared in any letter case,
+    # as LIGONAME::brickOf takes them)
+    toks = [t for t in os.path.splitext(os.path.basename(path.replace("\\", "/")))[0].split("-") if t]
+    word = toks[0].lower() if toks else ""
+    return ((len(toks) == 3 and word == "zonematerial") or (len(toks) == 4 and word == "zonetransition")
+            or (len(toks) == 2 and word == "zonespecial"))
 
 
 def ligo_bricks(graphics_dir):

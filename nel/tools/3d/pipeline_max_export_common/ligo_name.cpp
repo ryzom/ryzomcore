@@ -27,17 +27,21 @@
 #include <nel/misc/types_nl.h>
 #include "ligo_name.h"
 
+#include <nel/misc/common.h>
+
 namespace LIGONAME {
 
 void split(const std::string &stem, std::vector<std::string> &parts)
 {
+	// filterString of the script: the parts between the dashes, an empty one (two dashes, a dash at an end) dropped
 	parts.clear();
 	std::string::size_type start = 0;
 	for (std::string::size_type i = 0; i <= stem.size(); ++i)
 	{
 		if (i == stem.size() || stem[i] == '-')
 		{
-			parts.push_back(stem.substr(start, i - start));
+			if (i > start)
+				parts.push_back(stem.substr(start, i - start));
 			start = i + 1;
 		}
 	}
@@ -48,11 +52,13 @@ TBrick brickOf(const std::string &stem, std::vector<std::string> *parts)
 	std::vector<std::string> own;
 	std::vector<std::string> &p = parts ? *parts : own;
 	split(stem, p);
-	if (p.size() == 3 && p[0] == "zonematerial")
+	// the script compares the first word with the == of its language, which ignores the letter case
+	const std::string word = p.empty() ? std::string() : NLMISC::toLowerAscii(p[0]);
+	if (p.size() == 3 && word == "zonematerial")
 		return Material;
-	if (p.size() == 4 && p[0] == "zonetransition")
+	if (p.size() == 4 && word == "zonetransition")
 		return Transition;
-	if (p.size() == 2 && p[0] == "zonespecial")
+	if (p.size() == 2 && word == "zonespecial")
 		return Special;
 	return NotABrick;
 }
