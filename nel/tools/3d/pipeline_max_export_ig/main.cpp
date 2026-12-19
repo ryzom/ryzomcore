@@ -2231,13 +2231,6 @@ static int exportMain(int argc, char **argv)
 
 	NL3D::registerSerial3d();
 
-	CSceneClassRegistry reg;
-	CBuiltin::registerClasses(&reg);
-	UPDATE1::CUpdate1::registerClasses(&reg);
-	EPOLY::CEPoly::registerClasses(&reg);
-	BIPED::CBiped::registerClasses(&reg);
-	NELPATCH::CNelPatch::registerClasses(&reg);
-
 	// Deduce the database root for XRef resolution when not passed: the ancestor directory of
 	// the input that holds the database tree (contains "stuff").
 	if (DBPATH::defaultRoot().empty())
@@ -2255,26 +2248,12 @@ static int exportMain(int argc, char **argv)
 		}
 	}
 
-	CStorageOleIn in;
-	if (!in.open(maxFile)) { std::cerr << "ERROR: not an OLE compound file: " << maxFile << "\n"; return 1; }
-
-	CDllDirectory dll;
-	{ std::vector<uint8> b; if (!in.readStream("DllDirectory", b)) { std::cerr << "ERROR: no DllDirectory stream\n"; return 1; } CStorageStream st(b); dll.serial(st); }
-	dll.parse(VersionUnknown);
-	CClassDirectory3 cd(&dll);
-	{ std::vector<uint8> b; if (!in.readStream("ClassDirectory3", b)) { std::cerr << "ERROR: no ClassDirectory3 stream\n"; return 1; } CStorageStream st(b); cd.serial(st); }
-	cd.parse(VersionUnknown);
-
-	CScene scene(&reg, &dll, &cd);
-	{ std::vector<uint8> b; if (!in.readStream("Scene", b)) { std::cerr << "ERROR: no Scene stream\n"; return 1; } CStorageStream st(b); scene.serial(st); }
-	scene.parse(VersionUnknown);
-	// the time the file was saved at, which the readers of the scene ask it for
-	{
-		std::vector<uint8> b;
-		const bool hasConfig = in.readStream("Config", b);
-		scene.readFileTime(hasConfig ? &b : NULL);
-	}
-	if (frameGiven && !PMAXLOAD::giveFrame(scene, givenFrame, maxFile)) return 1;
+	// the scene through the loader of the tools (every class the library types, the time the file was saved at, a warning
+	// for a scene version the library does not know)
+	PMAXLOAD::SLoadedMax lm;
+	if (!PMAXLOAD::loadMaxFile(maxFile, lm)) return 1;
+	if (frameGiven && !PMAXLOAD::giveFrame(*lm.Scene, givenFrame, maxFile)) return 1;
+	CScene &scene = *lm.Scene;
 
 	CSceneClassContainer *ssc = scene.container();
 	SNodeTMCache tmCache;

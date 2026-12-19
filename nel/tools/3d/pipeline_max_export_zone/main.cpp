@@ -776,45 +776,12 @@ static int exportMain(int argc, char **argv)
 
 	NL3D::registerSerial3d();
 
-	// Load the max file
-	CStorageOleIn in;
-	if (!in.open(input)) { fprintf(stderr, "ERROR: not an OLE compound file: %s\n", input.c_str()); return 1; }
-
-	CSceneClassRegistry reg;
-	CBuiltin::registerClasses(&reg);
-	UPDATE1::CUpdate1::registerClasses(&reg);
-	EPOLY::CEPoly::registerClasses(&reg);
-	BIPED::CBiped::registerClasses(&reg);
-	NELPATCH::CNelPatch::registerClasses(&reg);
-
-	CDllDirectory dll;
-	CClassDirectory3 cd(&dll);
-	CScene scene(&reg, &dll, &cd);
-	{
-		std::vector<uint8> b;
-		if (!in.readStream("DllDirectory", b)) { fprintf(stderr, "ERROR: no DllDirectory stream\n"); return 1; }
-		{ CStorageStream st(b); dll.serial(st); }
-		dll.parse(VersionUnknown);
-	}
-	{
-		std::vector<uint8> b;
-		if (!in.readStream("ClassDirectory3", b)) { fprintf(stderr, "ERROR: no ClassDirectory3 stream\n"); return 1; }
-		{ CStorageStream st(b); cd.serial(st); }
-		cd.parse(VersionUnknown);
-	}
-	{
-		std::vector<uint8> b;
-		if (!in.readStream("Scene", b)) { fprintf(stderr, "ERROR: no Scene stream\n"); return 1; }
-		{ CStorageStream st(b); scene.serial(st); }
-		scene.parse(VersionUnknown);
-	}
-	// the time the file was saved at, which the readers of the scene ask it for
-	{
-		std::vector<uint8> b;
-		const bool hasConfig = in.readStream("Config", b);
-		scene.readFileTime(hasConfig ? &b : NULL);
-	}
-	if (frameGiven && !PMAXLOAD::giveFrame(scene, givenFrame, input)) return 1;
+	// Load the max file, through the loader of the tools (every class the library types, the time the file was saved at, a
+	// warning for a scene version the library does not know)
+	PMAXLOAD::SLoadedMax lm;
+	if (!PMAXLOAD::loadMaxFile(input, lm)) return 1;
+	if (frameGiven && !PMAXLOAD::giveFrame(*lm.Scene, givenFrame, input)) return 1;
+	CScene &scene = *lm.Scene;
 
 	std::string inputBase = NLMISC::CFile::getFilenameWithoutExtension(input);
 

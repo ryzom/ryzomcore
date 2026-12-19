@@ -618,34 +618,15 @@ static int exportMain(int argc, char **argv)
 	const char *maxFile = argv[argi];
 	const char *skelOut = argv[argi + 1];
 
-	CSceneClassRegistry reg;
-	CBuiltin::registerClasses(&reg);
-	UPDATE1::CUpdate1::registerClasses(&reg);
-	EPOLY::CEPoly::registerClasses(&reg);
-	BIPED::CBiped::registerClasses(&reg);
-
-	CStorageOleIn in;
-	if (!in.open(maxFile)) { std::cerr << "cannot open " << maxFile << "\n"; return 1; }
-
-	CDllDirectory dll;
-	{ std::vector<uint8> b; in.readStream("DllDirectory", b); CStorageStream st(b); dll.serial(st); }
-	dll.parse(VersionUnknown);
-	CClassDirectory3 cd(&dll);
-	{ std::vector<uint8> b; in.readStream("ClassDirectory3", b); CStorageStream st(b); cd.serial(st); }
-	cd.parse(VersionUnknown);
-
+	// the scene through the loader of the tools (every class the library types, the time the file was saved at, a warning
+	// for a scene version the library does not know; a missing stream is an error)
+	PMAXLOAD::SLoadedMax lm;
+	if (!PMAXLOAD::loadMaxFile(maxFile, lm)) return 1;
+	if (frameGiven && !PMAXLOAD::giveFrame(*lm.Scene, givenFrame, maxFile)) return 1;
+	CScene &scene = *lm.Scene;
+	CClassDirectory3 &cd = *lm.Cd;
 	bool isBiped = looksLikeBipedFile(cd);
 	(void)allowBipedDegraded; // legacy flag, now a no-op — biped bind pose is reconstructed
-	CScene scene(&reg, &dll, &cd);
-	{ std::vector<uint8> b; in.readStream("Scene", b); CStorageStream st(b); scene.serial(st); }
-	scene.parse(VersionUnknown);
-	// the time the file was saved at, which the readers of the scene ask it for
-	{
-		std::vector<uint8> b;
-		const bool hasConfig = in.readStream("Config", b);
-		scene.readFileTime(hasConfig ? &b : NULL);
-	}
-	if (frameGiven && !PMAXLOAD::giveFrame(scene, givenFrame, maxFile)) return 1;
 
 	std::vector<Bone> bones;
 	if (g_useDouble && !isBiped)
