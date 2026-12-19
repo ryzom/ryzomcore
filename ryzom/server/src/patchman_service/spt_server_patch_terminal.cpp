@@ -24,6 +24,7 @@
 // nel
 #include "nel/misc/variable.h"
 #include "nel/misc/common.h"
+#include "nel/misc/path.h"
 #include "nel/net/service.h"
 #include "nel/net/module.h"
 #include "nel/net/module_builder_parts.h"
@@ -335,7 +336,7 @@ void CServerPatchTerminal::onModuleUpdate()
 //
 //}
 
-	
+
 //-----------------------------------------------------------------------------
 // CServerPatchTerminal message callbacks
 //-----------------------------------------------------------------------------
@@ -842,7 +843,7 @@ NLMISC_CLASS_COMMAND_IMPL(CServerPatchTerminal, depDevCfg)
 	std::map<string, stringstream> inis;
 
 	CSString adminExecutorConfig;
-	adminExecutorConfig.readFromFile("..\\admin_install\\patchman\\admin_executor_service_default.dev.cfg");
+	adminExecutorConfig.readFromFile(NLMISC::CPath::standardizePath("..\\admin_install\\patchman\\admin_executor_service_default.dev.cfg", false));
 	adminExecutorConfig+="\n\nShardName=\"dev\";\n";
 	CSString aesRegisteredServices;
 	CSString aesAddRegisteredServices;
@@ -1006,7 +1007,7 @@ NLMISC_CLASS_COMMAND_IMPL(CServerPatchTerminal, depDevCfg)
 	adminExecutorConfig << "\nAESAliasName = \"aes_" + NLMISC::toLowerAscii(IService::getInstance()->getHostName()) + "\";\n";
 
 	// write the admin_executor_service.cfg file
-	adminExecutorConfig.writeToFileIfDifferent(DevConfigDirectory.get() + "\\admin_executor_service.cfg");
+	adminExecutorConfig.writeToFileIfDifferent(NLMISC::CPath::standardizePath(DevConfigDirectory.get() + "\\admin_executor_service.cfg", false));
 
 	return true;
 }

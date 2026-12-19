@@ -63,7 +63,7 @@ if [ $RC_HAVE_DPKG -eq 1 ]; then
 	# the service dashboard (Rust, built natively)
 	check_group required rustc cargo
 	# the development web stack and the shard
-	check_group optional mariadb-server nginx php-fpm php-mysql php-xml php-curl php-mbstring php-gd rrdtool
+	check_group optional mariadb-server nginx php-fpm php-cgi php-mysql php-xml php-curl php-mbstring php-gd rrdtool
 	# assimp (the tools are configured without it when it is missing)
 	check_group optional libassimp-dev
 else
