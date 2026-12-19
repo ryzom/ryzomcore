@@ -1402,25 +1402,37 @@ static bool writeIgFile(NL3D::CInstanceGroup &ig, const std::string &outPath)
 }
 
 // ---------------------------------------------------------------------------------------------
-// What takes the instance groups of a ligo brick, each as it is built: the export writes each into its file, the
-// conversion to a glTF keeps the bytes of each. name: the name of the group's file, without the extension. False when
-// the group is not taken (the sink says why): the run fails once the other groups are taken.
-struct ILigoIgSink
+// What takes the instance groups of a scene or of a ligo brick, each as it is built: the export writes each into its
+// file, the conversion to a glTF keeps the bytes of each. name: the name of the group's file, without the extension.
+// False when the group is not taken (the sink says why): the run fails once the other groups are taken.
+struct IIgSink
 {
-	virtual ~ILigoIgSink() { }
+	virtual ~IIgSink() { }
+	/// Whether a group of that name can be taken, asked before the flow of an ordinary scene builds it (an error line
+	/// says why not)
+	virtual bool usableName(const std::string &name) { return true; }
 	virtual bool take(const std::string &name, NL3D::CInstanceGroup &ig) = 0;
 };
 
 // The sink of the export: one <name>.ig per instance group, directly in the output folder (no "igs" folder under
-// it: the folder is the one of the instance groups for the caller, as in the flow of an ordinary scene).
-struct CLigoIgFiles : public ILigoIgSink
+// it: the folder is the one of the instance groups for the caller).
+struct CIgFiles : public IIgSink
 {
 	std::string OutDir;
 	/// The files written
 	uint Written;
-	CLigoIgFiles()
+	CIgFiles()
 	    : Written(0)
 	{
+	}
+	// the file is named after the instance group: a name that cannot name a file in the output folder is an error
+	virtual bool usableName(const std::string &name) NL_OVERRIDE
+	{
+		std::string unusable;
+		if (NLMISC::CFile::isUsableFileName(name + ".ig", &unusable))
+			return true;
+		std::cerr << "ERROR: instance group '" << name << "': its name cannot name its file (" << unusable << "): rename it on its nodes\n";
+		return false;
 	}
 	virtual bool take(const std::string &name, NL3D::CInstanceGroup &ig) NL_OVERRIDE
 	{
@@ -1436,7 +1448,7 @@ struct CLigoIgFiles : public ILigoIgSink
 // does not tag as exported, and a file whose name is no name of a brick, which it passes over). Gives each instance group
 // it builds to the sink, under the name of its file.
 static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const std::string &inputBase,
-    ILigoIgSink &sink, float cellSize)
+    IIgSink &sink, float cellSize)
 {
 	std::vector<std::string> tokens;
 	const LIGONAME::TBrick brick = LIGONAME::brickOf(inputBase, &tokens);
@@ -1962,8 +1974,8 @@ static bool igToBytes(const std::string &name, NL3D::CInstanceGroup &ig,
 	return true;
 }
 
-// The sink of the conversion to a glTF: the bytes of each instance group of a ligo brick.
-struct CLigoIgBytes : public ILigoIgSink
+// The sink of the conversion to a glTF: the bytes of each instance group.
+struct CIgBytes : public IIgSink
 {
 	std::vector<std::pair<std::string, std::vector<uint8> > > *Out;
 	virtual bool take(const std::string &name, NL3D::CInstanceGroup &ig) NL_OVERRIDE
@@ -1971,6 +1983,48 @@ struct CLigoIgBytes : public ILigoIgSink
 		return igToBytes(name, ig, *Out);
 	}
 };
+
+// The flow of an ordinary scene (ig_export.ms): every instance group the nodes name (NEL3D_APPDATA_IGNAME), in the order
+// of the scene, each built with its selection (geometry, then lights, then helpers; the standalone ig export script
+// does not do the XRef-first pass of the ligo export) and given to the sink under its name. groups: the count of the
+// names found (none: nothing to export). Returns 0, or 1 when a group was not built or not taken (an error line says
+// which and why); the other groups are given.
+static int exportSceneIgs(CSceneClassContainer *ssc, SNodeTMCache &tmCache, IIgSink &sink, uint &groups)
+{
+	std::vector<std::string> igNames;
+	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
+	{
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
+		if (!node) continue;
+		std::string ig = getScriptAppDataStr(node, NEL3D_APPDATA_IGNAME, "");
+		if (ig.empty()) continue;
+		if (std::find(igNames.begin(), igNames.end(), ig) == igNames.end())
+			igNames.push_back(ig);
+	}
+	groups = (uint)igNames.size();
+	int ret = 0;
+	for (uint igIdx = 0; igIdx < igNames.size(); ++igIdx)
+	{
+		const std::string &igName = igNames[igIdx];
+		if (!sink.usableName(igName))
+		{
+			ret = 1;
+			continue;
+		}
+		SIgBuildStats stats;
+		NL3D::CInstanceGroup *ig = exportIgForName(ssc, tmCache, igName, /*lowercaseCompare*/ false,
+		                                            /*transitionZone*/ -1, /*cellSize*/ 160.0f, stats,
+		                                            /*includeXRefFirst*/ false);
+		if (stats.failed())
+			ret = 1;
+		if (!ig) continue;
+		// a group that is not taken fails the run once the others are taken
+		if (!sink.take(igName, *ig))
+			ret = 1;
+		delete ig;
+	}
+	return ret;
+}
 
 // Entry point for the conversion to a glTF (pipeline_max_export_gltf compiles this file with PMB_IG_NO_MAIN): the
 // flow of this tool over the scene the caller loaded, each instance group as the name of its file and the bytes the
@@ -1992,39 +2046,16 @@ int pmbExportIgsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, 
 	int ret = 0;
 	if (ligoMode)
 	{
-		CLigoIgBytes sink;
+		CIgBytes sink;
 		sink.Out = &igsOut;
 		ret = exportLigoIg(ssc, tmCache, NLMISC::CFile::getFilenameWithoutExtension(inputPath), sink, cellSize);
 		return ret;
 	}
 
-	std::vector<std::string> igNames;
-	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
-	{
-		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
-		if (!node) continue;
-		std::string ig = getScriptAppDataStr(node, NEL3D_APPDATA_IGNAME, "");
-		if (ig.empty()) continue;
-		if (std::find(igNames.begin(), igNames.end(), ig) == igNames.end())
-			igNames.push_back(ig);
-	}
-
-	for (uint igIdx = 0; igIdx < igNames.size(); ++igIdx)
-	{
-		SIgBuildStats stats;
-		NL3D::CInstanceGroup *ig = exportIgForName(ssc, tmCache, igNames[igIdx],
-		                                            /*lowercaseCompare*/ false, /*transitionZone*/ -1,
-		                                            /*cellSize*/ 160.0f, stats,
-		                                            /*includeXRefFirst*/ false);
-		if (stats.failed())
-			ret = 1;
-		if (!ig) continue;
-		if (!igToBytes(igNames[igIdx], *ig, igsOut))
-			ret = 1;
-		delete ig;
-	}
-
-	return ret;
+	CIgBytes sink;
+	sink.Out = &igsOut;
+	uint groups = 0;
+	return exportSceneIgs(ssc, tmCache, sink, groups);
 }
 
 #ifndef PMB_IG_NO_MAIN
@@ -2258,7 +2289,7 @@ static int exportMain(int argc, char **argv)
 	{
 		std::string inputBase = NLMISC::CFile::getFilenameWithoutExtension(maxFile);
 		NLMISC::CFile::createDirectoryTree(outDir);
-		CLigoIgFiles files;
+		CIgFiles files;
 		files.OutDir = outDir;
 		const int rc = exportLigoIg(ssc, tmCache, inputBase, files, cellSize);
 		// a brick without instance groups: nothing written, exit code 0 (the ligo export of the zone and the collision meshes
@@ -2268,57 +2299,15 @@ static int exportMain(int argc, char **argv)
 		return rc;
 	}
 
-	// --- Scan all objects for distinct ig names, in scene order (ig_export.ms).
-	std::vector<std::string> igNames;
-	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
-	{
-		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
-		if (!node) continue;
-		std::string ig = getScriptAppDataStr(node, NEL3D_APPDATA_IGNAME, "");
-		if (ig.empty()) continue;
-		if (std::find(igNames.begin(), igNames.end(), ig) == igNames.end())
-			igNames.push_back(ig);
-	}
-
-	if (igNames.empty())
+	CIgFiles files;
+	files.OutDir = outDir;
+	uint groups = 0;
+	const int ret = exportSceneIgs(ssc, tmCache, files, groups);
+	if (!groups)
 	{
 		std::cerr << "WARNING: nothing exported from ig max file " << maxFile << "\n";
 		return 3;
 	}
-
-	int ret = 0;
-	for (uint igIdx = 0; igIdx < igNames.size(); ++igIdx)
-	{
-		const std::string &igName = igNames[igIdx];
-
-		// the file is named after the instance group: a name that cannot name a file in the output folder is an error
-		std::string unusable;
-		if (!NLMISC::CFile::isUsableFileName(igName + ".ig", &unusable))
-		{
-			std::cerr << "ERROR: instance group '" << igName << "': its name cannot name its file (" << unusable << "): rename it on its nodes\n";
-			ret = 1;
-			continue;
-		}
-
-		// Selection: geometry, then lights, then helpers (selectmore passes; selection arrays
-		// keep selection order). Reuses the shared tree-walk-ordered selector (the standalone
-		// process/ig export script doesn't do the XRef-first pass — that lives in the ligo
-		// exportInstanceGroupFromZone export script only).
-		SIgBuildStats stats;
-		NL3D::CInstanceGroup *ig = exportIgForName(ssc, tmCache, igName, /*lowercaseCompare*/ false,
-		                                            /*transitionZone*/ -1, /*cellSize*/ 160.0f, stats,
-		                                            /*includeXRefFirst*/ false);
-		if (stats.failed())
-			ret = 1;
-		if (!ig) continue;
-
-		std::string outPath = NLMISC::CPath::standardizePath(outDir, true) + igName + ".ig";
-		// a file that is not written fails the run once the others are written
-		if (!writeIgFile(*ig, outPath))
-			ret = 1;
-		delete ig;
-	}
-
 	return ret;
 }
 // A value of the scene that the file does not give at the time it was saved at fails the run with its error, which names the
