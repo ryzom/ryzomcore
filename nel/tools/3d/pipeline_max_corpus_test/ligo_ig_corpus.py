@@ -101,6 +101,12 @@ def enumerate_corpus(graphics_dir):
     return files
 
 
+def export_command(export_bin, graphics, path, outdir):
+    """The command line of the T3 export of a brick into outdir by the flow of the ligo process, as this gate and
+    delta_run.py run it."""
+    return [export_bin, "--frame", "0", "--ligo", outdir, "--db", graphics, path]
+
+
 def last_writers(written):
     """For each (ecosystem, name) the index of the last brick that writes it, from the names each brick writes in the
     order the export reads the bricks: the brick whose copy a run of the export process leaves in the reference, where
@@ -190,7 +196,7 @@ def main():
         if args.t3:
             outdir = os.path.join(args.out, "f%d" % idx)
             os.makedirs(outdir, exist_ok=True)
-            r = subprocess.run([export_bin, "--frame", "0", "--ligo", outdir, "--db", args.graphics, path], capture_output=True, text=True)
+            r = subprocess.run(export_command(export_bin, args.graphics, path, outdir), capture_output=True, text=True)
             if r.returncode != 0:
                 res["t3"] = ("exportfail", r.stderr[-500:] if r.stderr else "")
                 return res

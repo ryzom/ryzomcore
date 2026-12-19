@@ -258,6 +258,12 @@ def brick_folder(workdir, eco, index):
     return os.path.join(workdir, eco, "f%d" % index)
 
 
+def export_command(export_bin, path, outdir, bank):
+    """The command line of the T3 export of a brick into outdir (its folders zones/ and zoneligos/) with the smallbank of
+    its ecosystem, as this gate and delta_run.py run it."""
+    return [export_bin, "--frame", "0", "--ligo", outdir, "--bank", bank, path]
+
+
 def run_t3(args, index, eco, path):
     """Export the file of the given index of the corpus and compare its bricks. Returns (verdict, detail) where verdict
     in {'exact', 'x87', 'budget', 'fail', 'nozone'}."""
@@ -270,8 +276,7 @@ def run_t3(args, index, eco, path):
     os.makedirs(os.path.join(outdir, "zoneligos"))
     bank = corpus_folders.smallbank_path(args.smallbanks, eco)
     refdir = os.path.join(args.ref, "ecosystems", eco, "ligo_es")
-    r = subprocess.run([os.path.join(args.bin, "pipeline_max_export_zone" + EXE),
-                        "--frame", "0", "--ligo", outdir, "--bank", bank, path],
+    r = subprocess.run(export_command(os.path.join(args.bin, "pipeline_max_export_zone" + EXE), path, outdir, bank),
                        capture_output=True, text=True)
     for key, reason in BUDGET.items():
         if key in path:

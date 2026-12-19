@@ -466,6 +466,10 @@ def export_path(out_dir, index, name):
     beside it."""
     return os.path.join(out_dir, "export", "f%d" % index, os.path.splitext(name)[0] + ".anim")
 
+def export_command(export_anim, path, out_anim):
+    """The command line of the T3 export of a file into out_anim, as this gate and delta_run.py run it."""
+    return [export_anim, path, out_anim]
+
 # Per-file worker: runs the T1/T2 and T3 subprocesses and the direct-ref compare, touching NO
 # shared state — everything is returned as a result record and folded into the buckets/fails
 # aggregates by the main thread IN SUBMISSION ORDER, so the parallel run's counters, fail lists
@@ -500,7 +504,7 @@ def process_one(args, corpus_test, export_anim, out_dir, indexed):
         if os.path.isdir(folder):
             shutil.rmtree(folder)
         os.makedirs(folder)
-        r = subprocess.run([export_anim, full, out_anim], capture_output=True, text=True, timeout=300)
+        r = subprocess.run(export_command(export_anim, full, out_anim), capture_output=True, text=True, timeout=300)
         if r.returncode == 3:
             res["t3"] = ("nothing",)
             return res

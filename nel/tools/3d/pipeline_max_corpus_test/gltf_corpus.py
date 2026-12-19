@@ -70,6 +70,116 @@ def ligo_brick(path):
             or (len(tokens) == 2 and tokens[0] == "zonespecial"))
 
 
+class CorpusSets(object):
+    """The files of a run (corpus: [(project, path)], each file once, in the order of the processes below) and, per
+    process, the paths of its sources (ig_paths, anim_paths, swt_paths, pacs_paths, veget_paths, clod_paths, cmb_paths,
+    skel_paths), the smallbank of each zone source (zone_banks: {path: smallbank}) and of each ecosystem (banks)."""
+
+
+def corpus_sets(graphics, workspace, smallbanks, only=None):
+    """The CorpusSets of the shape corpus and the sources of the other processes, as this gate and delta_run.py run them;
+    the zone sources those whose path holds only (the substring of --only) when given. Raises corpus_folders.FolderError
+    for a smallbank of an ecosystem that is not there."""
+    s = CorpusSets()
+    corpus = shape_corpus.enumerate_corpus(graphics, workspace)
+    # The ig-process sources (mostly disjoint from the shape corpus): igs ride the same
+    # differential, direct pipeline_max_export_ig .ig vs the glTF's nel_igs blob re-emitted by
+    # mesh_export. Files present in both corpora run once with both comparisons.
+    s.ig_paths = set()
+    for (proj, kind, d, path) in ig_corpus.enumerate_corpus(graphics, workspace):
+        s.ig_paths.add(path)
+    shape_paths = set(p for (_, p) in corpus)
+    corpus = corpus + [("ig/" + proj, path)
+                       for (proj, kind, d, path) in ig_corpus.enumerate_corpus(graphics, workspace)
+                       if path not in shape_paths]
+    # The anim-process sources (mostly disjoint from the shape corpus): the .anim rides the
+    # same differential, direct pipeline_max_export_anim vs the glTF's nel_anim blob re-emitted
+    # by mesh_export.
+    s.anim_paths = set()
+    seen_paths = set(p for (_, p) in corpus)
+    anim_extra = []
+    for (group, d, name, path) in anim_corpus.enumerate_corpus(graphics, workspace):
+        s.anim_paths.add(path)
+        if path not in seen_paths:
+            seen_paths.add(path)
+            anim_extra.append(("anim/" + group, path))
+    corpus = corpus + anim_extra
+    # The ligo zone sources: .zone/.ligozone ride the differential as the nel_zones blob list,
+    # direct pipeline_max_export_zone --ligo vs the blob re-emission. Per-ecosystem smallbank.
+    s.zone_banks = {}
+    zone_extra = []
+    zone_files = zone_corpus.enumerate_corpus(graphics)
+    if only:
+        zone_files = [(e, p) for e, p in zone_files if only.replace("/", os.sep) in p]
+    s.banks = corpus_folders.require_smallbanks(smallbanks, sorted(set(e for e, p in zone_files)))
+    for (eco, path) in zone_files:
+        s.zone_banks[path] = s.banks[eco]
+        if path not in seen_paths:
+            seen_paths.add(path)
+            zone_extra.append(("zone/" + eco, path))
+    corpus = corpus + zone_extra
+    # Single-output processes (full parity): swt + pacs_prim sources; the .swt/.pacs_prim ride
+    # as asset-level blobs (nel_swt/nel_pacs_prim), direct tool vs blob re-emission.
+    s.swt_paths = set()
+    swt_extra = []
+    for p in swt_corpus.enumerate_corpus(graphics, workspace):
+        s.swt_paths.add(p)
+        if p not in seen_paths:
+            seen_paths.add(p)
+            swt_extra.append(("swt", p))
+    corpus = corpus + swt_extra
+    s.pacs_paths = set()
+    pacs_extra = []
+    for (eco, p) in pacs_prim_corpus.enumerate_corpus(graphics):
+        s.pacs_paths.add(p)
+        if p not in seen_paths:
+            seen_paths.add(p)
+            pacs_extra.append(("pacs/" + eco, p))
+    corpus = corpus + pacs_extra
+    s.veget_paths = set()
+    veget_extra = []
+    for item in veget_corpus.enumerate_corpus(graphics):
+        p = item[-1]
+        s.veget_paths.add(p)
+        if p not in seen_paths:
+            seen_paths.add(p)
+            veget_extra.append(("veget", p))
+    corpus = corpus + veget_extra
+    s.clod_paths = set()
+    clod_extra = []
+    for item in clod_corpus.enumerate_corpus(graphics):
+        p = item[-1]
+        s.clod_paths.add(p)
+        if p not in seen_paths:
+            seen_paths.add(p)
+            clod_extra.append(("clod", p))
+    corpus = corpus + clod_extra
+    s.cmb_paths = set()
+    cmb_extra = []
+    for race, p in cmb_corpus.direct_files(graphics):
+        s.cmb_paths.add(p)
+        if p not in seen_paths:
+            seen_paths.add(p)
+            cmb_extra.append(("cmb/" + race, p))
+    corpus = corpus + cmb_extra
+    s.skel_paths = set()
+    skel_extra = []
+    for item in skel_corpus.enumerate_corpus(graphics, workspace):
+        p = item[-1]
+        s.skel_paths.add(p)
+        if p not in seen_paths:
+            seen_paths.add(p)
+            skel_extra.append(("skel", p))
+    s.corpus = corpus + skel_extra
+    return s
+
+
+def gltf_command(gltf_bin, graphics, path, g_dir, zone_bank=None):
+    """The command line of the glTF writer on a file into g_dir, with the smallbank of its ecosystem for a zone source, as
+    this gate and delta_run.py run it."""
+    return [gltf_bin, "--frame", "0", "--db", graphics] + (["--zone-bank", zone_bank] if zone_bank else []) + [path, g_dir]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--graphics", default=shape_corpus.DEF_GRAPHICS)
@@ -127,113 +237,17 @@ def main():
         print(skip)
         return SKIP_CODE
 
-    corpus = shape_corpus.enumerate_corpus(args.graphics, args.workspace)
-    # The ig-process sources (mostly disjoint from the shape corpus): igs ride the same
-    # differential, direct pipeline_max_export_ig .ig vs the glTF's nel_igs blob re-emitted by
-    # mesh_export. Files present in both corpora run once with both comparisons.
-    ig_paths = set()
-    for (proj, kind, d, path) in ig_corpus.enumerate_corpus(args.graphics, args.workspace):
-        ig_paths.add(path)
-    shape_paths = set(p for (_, p) in corpus)
-    corpus = corpus + [("ig/" + proj, path)
-                       for (proj, kind, d, path) in ig_corpus.enumerate_corpus(args.graphics, args.workspace)
-                       if path not in shape_paths]
-    # The anim-process sources (mostly disjoint from the shape corpus): the .anim rides the
-    # same differential, direct pipeline_max_export_anim vs the glTF's nel_anim blob re-emitted
-    # by mesh_export.
-    anim_paths = set()
-    seen_paths = set(p for (_, p) in corpus)
-    anim_extra = []
-    for (group, d, name, path) in anim_corpus.enumerate_corpus(args.graphics, args.workspace):
-        anim_paths.add(path)
-        if path not in seen_paths:
-            seen_paths.add(path)
-            anim_extra.append(("anim/" + group, path))
-    corpus = corpus + anim_extra
-    # The ligo zone sources: .zone/.ligozone ride the differential as the nel_zones blob list,
-    # direct pipeline_max_export_zone --ligo vs the blob re-emission. Per-ecosystem smallbank.
-    zone_banks = {}
-    zone_extra = []
-    zone_files = zone_corpus.enumerate_corpus(args.graphics)
-    if args.only:
-        zone_files = [(e, p) for e, p in zone_files if args.only.replace("/", os.sep) in p]
     try:
-        banks = corpus_folders.require_smallbanks(args.smallbanks, sorted(set(e for e, p in zone_files)))
+        sets = corpus_sets(args.graphics, args.workspace, args.smallbanks, args.only)
     except corpus_folders.FolderError as e:
         print(e)
         return 2
-    if banks:
-        print("smallbanks: %s" % ", ".join(banks[e] for e in sorted(banks)))
-    for (eco, path) in zone_files:
-        zone_banks[path] = banks[eco]
-        if path not in seen_paths:
-            seen_paths.add(path)
-            zone_extra.append(("zone/" + eco, path))
-    corpus = corpus + zone_extra
-    # Single-output processes (full parity): swt + pacs_prim sources; the .swt/.pacs_prim ride
-    # as asset-level blobs (nel_swt/nel_pacs_prim), direct tool vs blob re-emission.
-    swt_paths = set()
-    swt_extra = []
-    swt_cfg = os.path.join(args.workspace, "common", "characters", "directories.py")
-    if os.path.isfile(swt_cfg):
-        for d in swt_corpus.parse_workspace_dirs(swt_cfg, "SwtSourceDirectories"):
-            full = os.path.normpath(os.path.join(args.graphics, d))  # d is written with '/'
-            if not os.path.isdir(full):
-                continue
-            for name in sorted(os.listdir(full)):
-                if name.lower().endswith(".max"):
-                    p = os.path.join(full, name)
-                    swt_paths.add(p)
-                    if p not in seen_paths:
-                        seen_paths.add(p)
-                        swt_extra.append(("swt", p))
-    corpus = corpus + swt_extra
-    pacs_paths = set()
-    pacs_extra = []
-    for (eco, p) in pacs_prim_corpus.enumerate_corpus(args.graphics):
-        pacs_paths.add(p)
-        if p not in seen_paths:
-            seen_paths.add(p)
-            pacs_extra.append(("pacs/" + eco, p))
-    corpus = corpus + pacs_extra
-    veget_paths = set()
-    veget_extra = []
-    for item in veget_corpus.enumerate_corpus(args.graphics):
-        p = item[-1]
-        veget_paths.add(p)
-        if p not in seen_paths:
-            seen_paths.add(p)
-            veget_extra.append(("veget", p))
-    corpus = corpus + veget_extra
-    clod_paths = set()
-    clod_extra = []
-    for item in clod_corpus.enumerate_corpus(args.graphics):
-        p = item[-1]
-        clod_paths.add(p)
-        if p not in seen_paths:
-            seen_paths.add(p)
-            clod_extra.append(("clod", p))
-    corpus = corpus + clod_extra
-    cmb_paths = set()
-    cmb_extra = []
-    for (race, subdir, fn) in cmb_corpus.DIRECT_SOURCES:
-        p = os.path.join(args.graphics, "stuff", race, "decors", "constructions", subdir, fn)
-        if not os.path.isfile(p):
-            continue
-        cmb_paths.add(p)
-        if p not in seen_paths:
-            seen_paths.add(p)
-            cmb_extra.append(("cmb/" + race, p))
-    corpus = corpus + cmb_extra
-    skel_paths = set()
-    skel_extra = []
-    for item in skel_corpus.enumerate_corpus(args.graphics, args.workspace):
-        p = item[-1]
-        skel_paths.add(p)
-        if p not in seen_paths:
-            seen_paths.add(p)
-            skel_extra.append(("skel", p))
-    corpus = corpus + skel_extra
+    if sets.banks:
+        print("smallbanks: %s" % ", ".join(sets.banks[e] for e in sorted(sets.banks)))
+    corpus = sets.corpus
+    ig_paths, anim_paths, zone_banks, swt_paths, pacs_paths = (
+        sets.ig_paths, sets.anim_paths, sets.zone_banks, sets.swt_paths, sets.pacs_paths)
+    veget_paths, clod_paths, cmb_paths, skel_paths = sets.veget_paths, sets.clod_paths, sets.cmb_paths, sets.skel_paths
     if args.only:
         corpus = [c for c in corpus if args.only.replace("/", os.sep) in c[1]]
     if args.project:
@@ -292,10 +306,7 @@ def main():
         res["direct_rc"] = r.returncode
         res["direct_skips"] = skipclasses(r.stdout)
 
-        zone_args = []
-        if path in zone_banks:
-            zone_args = ["--zone-bank", zone_banks[path]]
-        r = subprocess.run([gltf_bin, "--frame", "0", "--db", args.graphics] + zone_args + [path, g_dir],
+        r = subprocess.run(gltf_command(gltf_bin, args.graphics, path, g_dir, zone_banks.get(path)),
                            capture_output=True, text=True)
         res["gltf_rc"] = r.returncode
         res["gltf_skips"] = skipclasses(r.stdout)

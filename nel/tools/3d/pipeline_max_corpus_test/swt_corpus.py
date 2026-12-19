@@ -40,6 +40,25 @@ def parse_workspace_dirs(path, key):
             if m: dirs.append(m.group(1))
     return dirs
 
+def enumerate_corpus(graphics_dir, workspace_dir):
+    """The paths of the .max files of the SwtSourceDirectories of the project of the characters, in the order of the
+    folders and of the names; none without the project's directories.py."""
+    files = []
+    cfg = os.path.join(workspace_dir, "common", "characters", "directories.py")
+    if not os.path.isfile(cfg):
+        return files
+    for d in parse_workspace_dirs(cfg, "SwtSourceDirectories"):
+        full = os.path.normpath(os.path.join(graphics_dir, d))  # d is written with '/'
+        if not os.path.isdir(full): continue
+        for name in sorted(os.listdir(full)):
+            if name.lower().endswith(".max"):
+                files.append(os.path.join(full, name))
+    return files
+
+def export_command(export_swt, path, out):
+    """The command line of the T3 export of a file into out, as this gate and delta_run.py run it."""
+    return [export_swt, path, out]
+
 def parse_swt(path):
     d = open(path, 'rb').read()
     if d[0:4] != b'SKWT':
@@ -89,14 +108,7 @@ def main():
         print(skip)
         sys.exit(SKIP_CODE)
 
-    files = []
-    cfg = os.path.join(args.workspace, "common", "characters", "directories.py")
-    for d in parse_workspace_dirs(cfg, "SwtSourceDirectories"):
-        full = os.path.normpath(os.path.join(args.graphics, d))  # d is written with '/'
-        if not os.path.isdir(full): continue
-        for name in sorted(os.listdir(full)):
-            if name.lower().endswith(".max"):
-                files.append(os.path.join(full, name))
+    files = enumerate_corpus(args.graphics, args.workspace)
     print("corpus: %d swt-source .max files" % len(files))
     if not files:
         print(corpus_folders.skip_no_files("source file of SwtSourceDirectories (common/characters)",
@@ -115,7 +127,7 @@ def main():
             print("T1/T2 FAIL %s: %s" % (base, r.stdout.strip()[:160])); fails += 1
             continue
         out = os.path.join(tempfile.gettempdir(), "swt_corpus.%d.%s.swt" % (os.getpid(), base))
-        r = subprocess.run([export_swt, full, out], capture_output=True, text=True, timeout=300)
+        r = subprocess.run(export_command(export_swt, full, out), capture_output=True, text=True, timeout=300)
         if r.returncode != 0:
             print("T3 FAIL %s: exporter rc=%d %s" % (base, r.returncode, r.stderr.strip()[:160])); fails += 1
             continue

@@ -320,6 +320,12 @@ def scratch_folder(scratch, proj, index):
     return os.path.join(scratch, proj.replace("/", "_"), "f%d" % index)
 
 
+def export_command(exporter, path, scenes, shapes):
+    """The command line of the export of a file's lightmap scene into scenes and its shapes into shapes, as this gate and
+    delta_run.py run it."""
+    return [exporter, "--frame", "0", "--lm-scene", scenes, path, shapes, "--coarse-out", shapes]
+
+
 def run_file(args, index, proj, path, refdirs):
     """Returns a stats Counter, report lines and the outputs written, [(kind of same_name.py, file name)], for the .max
     file of the given index of the corpus."""
@@ -339,8 +345,7 @@ def run_file(args, index, proj, path, refdirs):
     exporter = os.path.join(args.bin, "pipeline_max_export_shape" + EXE)
     lmtool = os.path.join(args.bin, "shape_lightmapper" + EXE)
 
-    r = subprocess.run([exporter, "--frame", "0", "--lm-scene", scenes, path, shapes, "--coarse-out", shapes],
-                       capture_output=True, text=True, timeout=1800)
+    r = subprocess.run(export_command(exporter, path, scenes, shapes), capture_output=True, text=True, timeout=1800)
     scene = os.path.join(scenes, stem.lower() + ".lmscene")
     if not os.path.isfile(scene):
         st["no-receivers"] += 1

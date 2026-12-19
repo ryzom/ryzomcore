@@ -308,6 +308,10 @@ def export_path(output_dir, index, name):
     side by side in the pool, write paths of their own."""
     return os.path.join(output_dir, "%s_%d.skel" % (os.path.splitext(name)[0], index))
 
+def export_command(export_skel, path, out_skel):
+    """The command line of the T3 export of a file into out_skel, as this gate and delta_run.py run it."""
+    return [export_skel, "--frame", "0", path, out_skel]
+
 def _run_tests(corpus_test, export_skel, files, do_t1, do_t2, do_t3, ref_biped, ref_nonbiped, output_dir, jobs):
 
     buckets = collections.defaultdict(lambda: {"total": 0, "t1_pass": 0, "t1_fail": [],
@@ -330,7 +334,7 @@ def _run_tests(corpus_test, export_skel, files, do_t1, do_t2, do_t3, ref_biped, 
             pr["t12_out"] = r.stdout.strip(); pr["t12_err"] = r.stderr.strip()
         if do_t3:
             out_skel = export_path(output_dir, idx, name)
-            r = subprocess.run([export_skel, "--frame", "0", full, out_skel], capture_output=True, text=True, timeout=120)
+            r = subprocess.run(export_command(export_skel, full, out_skel), capture_output=True, text=True, timeout=120)
             pr["t3_rc"] = r.returncode; pr["t3_err"] = r.stderr.strip(); pr["out_skel"] = out_skel
         return pr
 

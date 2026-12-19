@@ -182,6 +182,12 @@ def export_folders(out, proj, index):
     return os.path.join(base, "shape"), os.path.join(base, "shape_coarse"), os.path.join(base, "anim")
 
 
+def export_command(export_bin, graphics, path, outdir, coarsedir, animdir):
+    """The command line of the T3 export of a file into its folders (export_folders), as this gate and delta_run.py run
+    it."""
+    return [export_bin, "--frame", "0", "--db", graphics, "--coarse-out", coarsedir, "--anim-out", animdir, path, outdir]
+
+
 def written_outputs(outdir, coarsedir, animdir):
     """What an export wrote into its folders (export_folders): [(shape file, path, with a coarse mesh)] and [(anim file,
     path)], by name."""
@@ -348,8 +354,8 @@ def main():
                 if os.path.isdir(d):
                     shutil.rmtree(d)
                 os.makedirs(d)
-            r = subprocess.run([export_bin, "--frame", "0", "--db", args.graphics, "--coarse-out", coarsedir,
-                                "--anim-out", animdir, path, outdir], capture_output=True, text=True)
+            r = subprocess.run(export_command(export_bin, args.graphics, path, outdir, coarsedir, animdir),
+                               capture_output=True, text=True)
             res["t3rc"] = r.returncode
             res["t3out"] = r.stdout
             res["t3err"] = r.stderr

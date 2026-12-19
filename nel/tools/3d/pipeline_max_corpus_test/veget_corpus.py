@@ -61,6 +61,11 @@ def enumerate_corpus(graphics_dir):
     return files
 
 
+def export_command(export_bin, graphics, path, outdir):
+    """The command line of the T3 export of a file into outdir, as this gate and delta_run.py run it."""
+    return [export_bin, "--frame", "0", "--db", graphics, path, outdir]
+
+
 def export_folder(out, eco, index):
     """The folder the T3 export of the file of the given index of the corpus writes into: one of the file's own under the
     folder of its ecosystem, so that what it holds is what that file wrote, whatever runs beside it."""
@@ -151,8 +156,7 @@ def main():
             if os.path.isdir(outdir):
                 shutil.rmtree(outdir)
             os.makedirs(outdir)
-            r = subprocess.run([export_bin, "--frame", "0", "--db", args.graphics, path, outdir],
-                               capture_output=True, text=True)
+            r = subprocess.run(export_command(export_bin, args.graphics, path, outdir), capture_output=True, text=True)
             res["t3rc"] = r.returncode
             res["t3out"] = r.stdout
             res["t3err"] = r.stderr

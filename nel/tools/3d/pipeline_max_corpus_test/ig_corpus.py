@@ -111,6 +111,11 @@ def is_ole(path):
         return f.read(8) == OLE_MAGIC
 
 
+def export_command(export_bin, graphics, path, outdir):
+    """The command line of the T3 export of a file into outdir, as this gate and delta_run.py run it."""
+    return [export_bin, "--frame", "0", "--db", graphics, path, outdir]
+
+
 def find_refs(ref_dir):
     """ig name (lower, with .ig) -> [paths] over all reference dirs."""
     refs = collections.defaultdict(list)
@@ -222,7 +227,7 @@ def main():
         if args.t3:
             outdir = os.path.join(args.out, "f%d" % idx)
             os.makedirs(outdir, exist_ok=True)
-            r = subprocess.run([export_bin, "--frame", "0", "--db", args.graphics, path, outdir], capture_output=True, text=True)
+            r = subprocess.run(export_command(export_bin, args.graphics, path, outdir), capture_output=True, text=True)
             if r.returncode == 3:
                 res["t3"] = "nothing"
                 return res

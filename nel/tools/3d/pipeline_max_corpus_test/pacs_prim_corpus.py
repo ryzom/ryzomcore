@@ -56,6 +56,11 @@ def enumerate_corpus(graphics_dir):
     return files
 
 
+def export_command(export_bin, path, out):
+    """The command line of the T3 export of a file into out, as this gate and delta_run.py run it."""
+    return [export_bin, "--frame", "0", path, out]
+
+
 def export_path(tempdir, pid, index, path):
     """The file the T3 export of the file of the given index of the corpus writes into the temporary folder: named after
     the process of the run and the index as well as the file, so that two files of one name in two ecosystems, which run
@@ -124,7 +129,7 @@ def main():
         if args.t3:
             base = os.path.splitext(os.path.basename(path))[0]
             out = export_path(tempfile.gettempdir(), os.getpid(), idx, path)
-            r = subprocess.run([export_bin, "--frame", "0", path, out], capture_output=True, text=True)
+            r = subprocess.run(export_command(export_bin, path, out), capture_output=True, text=True)
             if r.returncode == 3:
                 res["t3"] = ("nothing", None)
             elif r.returncode != 0:

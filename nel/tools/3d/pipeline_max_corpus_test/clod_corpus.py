@@ -179,6 +179,11 @@ def compare_clod(out_path, ref_path, pos_eps=1e-5, nrm_eps=1e-3, uv_eps=1e-5, sk
     return "FLOATEQ", "size %d vs %d" % (A["size"], B["size"])
 
 
+def export_command(export_bin, graphics, path, outdir):
+    """The command line of the T3 export of a file into outdir, as this gate and delta_run.py run it."""
+    return [export_bin, "--frame", "0", "--db", graphics, path, outdir]
+
+
 def export_folder(out, label, index):
     """The folder the T3 export of the file of the given index of the corpus writes into: one of the file's own under the
     folder of its project, so that what it holds is what that file wrote, whatever runs beside it."""
@@ -291,7 +296,7 @@ def main():
             if os.path.isdir(outdir):
                 shutil.rmtree(outdir)
             os.makedirs(outdir)
-            cmd = [export_bin, "--frame", "0", "--db", args.graphics, path, outdir]
+            cmd = export_command(export_bin, args.graphics, path, outdir)
             if args.verbose:
                 cmd.insert(1, "-v")
             r = subprocess.run(cmd, capture_output=True, text=True)

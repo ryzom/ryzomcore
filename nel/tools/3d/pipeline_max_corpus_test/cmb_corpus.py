@@ -158,6 +158,22 @@ def ligo_report(results):
     return counts, lines
 
 
+def direct_files(graphics_dir):
+    """[(race, path)] of the direct sources (DIRECT_SOURCES) that the graphics folder holds, in the order of the list."""
+    files = []
+    for race, subdir, fn in DIRECT_SOURCES:
+        p = os.path.join(graphics_dir, "stuff", race, "decors", "constructions", subdir, fn)
+        if os.path.isfile(p):
+            files.append((race, p))
+    return files
+
+
+def export_command(export_bin, path, outdir, ligo):
+    """The command line of the T3 export of a file into outdir, by the flow of the ligo process for a brick (ligo), as this
+    gate and delta_run.py run it."""
+    return [export_bin, "--frame", "0"] + (["--ligo"] if ligo else []) + [path, outdir]
+
+
 def enumerate_ligo(graphics_dir):
     """The bricks in the order the ligo export reads them: its script takes getFiles of the folder, which lists an NTFS
     folder by the names in upper case (nel_ligo_export.ms)."""
@@ -228,16 +244,12 @@ def main():
         print(skip)
         return SKIP_CODE
 
-    direct_files = []
-    for race, subdir, fn in DIRECT_SOURCES:
-        p = os.path.join(args.graphics, "stuff", race, "decors", "constructions", subdir, fn)
-        if os.path.isfile(p):
-            direct_files.append(p)
-    if not direct_files:
+    direct_sources = [p for race, p in direct_files(args.graphics)]
+    if not direct_sources:
         print(corpus_folders.skip_no_files("direct collision mesh source (stuff/<race>/decors/constructions)",
                                            [(args.graphics, "--graphics")]))
         return SKIP_CODE
-    print("corpus: %d direct cmb-source .max files" % len(direct_files))
+    print("corpus: %d direct cmb-source .max files" % len(direct_sources))
 
     have_ref = args.t3  # T3 requires --ref (checked above)
     os.makedirs(args.out, exist_ok=True)
@@ -259,7 +271,7 @@ def main():
         if args.t3:
             outdir = os.path.join(args.out, "direct%d" % idx)
             os.makedirs(outdir, exist_ok=True)
-            r = subprocess.run([export_bin, "--frame", "0", path, outdir], capture_output=True, text=True)
+            r = subprocess.run(export_command(export_bin, path, outdir, False), capture_output=True, text=True)
             if r.returncode not in (0, 3):
                 res["exportfail"] = r.stderr[-300:] if r.stderr else ""
                 return res
@@ -279,7 +291,7 @@ def main():
         idx, (eco, path) = indexed
         outdir = os.path.join(args.out, "ligo%d" % idx)
         os.makedirs(outdir, exist_ok=True)
-        r = subprocess.run([export_bin, "--frame", "0", "--ligo", path, outdir], capture_output=True, text=True)
+        r = subprocess.run(export_command(export_bin, path, outdir, True), capture_output=True, text=True)
         res = {"path": path, "eco": eco}
         # (a brick whose export fails writes the collision meshes of its other groups: those are compared as any)
         if r.returncode not in (0, 3):
@@ -303,7 +315,7 @@ def main():
     # wait for the slowest direct file. The results are taken in the order of each tier.
     ligo_corpus = enumerate_ligo(args.graphics) if args.ligo else []
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
-        direct_futures = [ex.submit(process_direct, item) for item in enumerate(direct_files)]
+        direct_futures = [ex.submit(process_direct, item) for item in enumerate(direct_sources)]
         ligo_futures = [ex.submit(process_ligo, item) for item in enumerate(ligo_corpus)]
         results = [future.result() for future in direct_futures]
         lresults = [future.result() for future in ligo_futures]
