@@ -112,6 +112,8 @@ std::string nodeNameOf(CNodeImpl *node)
 	return ucstring(node->userName()).toUtf8();
 }
 
+} // namespace
+
 // ---------------------------------------------------------------------------------------------
 // Ligozone: zone template mask (CMaxToLigo::buildZoneTemplate replication) or square mask.
 
@@ -175,6 +177,8 @@ void buildSquareMask(const std::vector<NL3D::CPatchInfo> &patchinfo, float cellS
 	mask.clear();
 	mask.resize(width * height, true);
 }
+
+namespace {
 
 // ---------------------------------------------------------------------------------------------
 // Transition scheme tables (nel_ligo_export.ms).

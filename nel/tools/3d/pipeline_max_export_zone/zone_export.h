@@ -40,6 +40,12 @@
 #include <utility>
 #include <vector>
 
+struct SEvalPatch;
+
+namespace MAXMATH {
+struct Matrix3M;
+}
+
 namespace PIPELINE {
 namespace MAX {
 class CScene;
@@ -162,6 +168,17 @@ bool buildAuthoredPatches(PIPELINE::MAX::BUILTIN::CNodeImpl *node, sint32 zoneId
 /// The centre of the box of a node's patch control points in the space of the scene; false when the patch
 /// does not evaluate or is empty.
 bool patchNodeCenter(PIPELINE::MAX::BUILTIN::CNodeImpl *node, float center[3]);
+
+/// The mask of the .ligozone of a brick from its evaluated patch (patch_eval.h; CMaxToLigo::buildZoneTemplate): the open
+/// edges of the patch in the space of the scene (objectTM), turned for the symmetry of the brick, made a zone template.
+/// False with err when the template does not build. The zone painter derives the footprint of a brick by it too.
+bool buildZoneMask(const SEvalPatch &ep, const MAXMATH::Matrix3M &objectTM, bool symmetry, const NLLIGO::CLigoConfig &config,
+    std::vector<bool> &mask, uint &width, uint &height, std::string &err);
+
+/// The square mask of a brick (the ligo plug-in's getSquareMask): the cells of the box of the vertices of its built
+/// patches, from the origin, at least one, every cell filled.
+void buildSquareMask(const std::vector<NL3D::CPatchInfo> &patchinfo, float cellSize, std::vector<bool> &mask, uint &width,
+    uint &height);
 
 /// A built zone as the tool writes it: as CZone::serial writes it, of its current version (5), which the export plugin
 /// built on the NeL of this tree writes (the reference export holds it; the plugin of 2004 wrote version 4, which

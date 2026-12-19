@@ -1074,13 +1074,6 @@ void computeFootprintRect(const std::vector<SPaintZone> &zones, size_t primaryBe
                           int &cellsW, int &cellsH);
 void computeFootprintStep(const std::vector<SPaintZone> &zones, size_t primaryBegin,
                           size_t primaryEnd, float cellSize, float &stepX, float &stepY);
-bool buildZoneMaskFromEval(const SEvalPatch &ep, const MAXMATH::Matrix3M &objectTM, bool symmetry,
-                           const NLLIGO::CLigoConfig &config,
-                           std::vector<bool> &mask, uint &width, uint &height,
-                           std::string &err);
-void buildSquareMaskFromPatches(const std::vector<NL3D::CPatchInfo> &patchinfo,
-                                float cellSize, std::vector<bool> &mask,
-                                uint &width, uint &height);
 bool maskHasHole(const std::vector<bool> &mask);
 std::string maskToTFString(const std::vector<bool> &mask, int w, int h);
 bool deriveZoneFootprintMask(const SPaintZone &pz, float cellSize, float snap,

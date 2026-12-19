@@ -137,6 +137,7 @@ using namespace PIPELINE::MAX::NELPATCH;
 using namespace MAXMATH;
 
 #include "../pipeline_max_export_common/patch_eval.h"
+#include "../pipeline_max_export_zone/zone_export.h"
 
 #include "paint_core.h"
 #include "context_display.h"
@@ -980,76 +981,9 @@ void computeFootprintStep(const std::vector<SPaintZone> &zones, size_t primaryBe
 }
 
 // ---------------------------------------------------------------------------------------------
-// Footprint masks: exporter-identical derivation
-// (pipeline_max_export_zone/main.cpp:175-234 buildZoneMask / buildSquareMask)
-//
-// Reuses NLLIGO::CZoneTemplate::build + getMask and the getSquareMask AABB fallback. The
-// exporter helpers are static locals in that TU; mirror them here (same inputs: open edges,
-// objectTM, symmetry, USE_BOUNDINGBOX appdata). No pipeline_max source edits; patch_eval.h
-// stays untouchable.
-
-/** Open-edge zone template mask (export buildZoneMask @ main.cpp:175). */
-bool buildZoneMaskFromEval(const SEvalPatch &ep, const Matrix3M &objectTM, bool symmetry,
-                                  const NLLIGO::CLigoConfig &config,
-                                  std::vector<bool> &mask, uint &width, uint &height,
-                                  std::string &err)
-{
-	std::vector<NLMISC::CVector> vertices(ep.Pm.Verts.size());
-	for (size_t i = 0; i < ep.Pm.Verts.size(); ++i)
-	{
-		Point3M v = { ep.Pm.Verts[i].Pos[0], ep.Pm.Verts[i].Pos[1], ep.Pm.Verts[i].Pos[2] };
-		v = transformPoint(v, objectTM);
-		vertices[i].x = v.x;
-		vertices[i].y = v.y;
-		vertices[i].z = v.z;
-	}
-	std::vector<std::pair<uint, uint> > indexes;
-	for (size_t e = 0; e < ep.Pm.Edges.size(); ++e)
-	{
-		const SPmEdge &edge = ep.Pm.Edges[e];
-		if (edge.Patches.size() < 2)
-		{
-			if (symmetry)
-				indexes.push_back(std::pair<uint, uint>((uint)edge.V2, (uint)edge.V1));
-			else
-				indexes.push_back(std::pair<uint, uint>((uint)edge.V1, (uint)edge.V2));
-		}
-	}
-	NLLIGO::CZoneTemplate zoneTemplate;
-	NLLIGO::CLigoError errors;
-	if (!zoneTemplate.build(vertices, indexes, config, errors))
-	{
-		err = NLMISC::toString("zone template build failed (main error %d)", (int)errors.MainError);
-		return false;
-	}
-	zoneTemplate.getMask(mask, width, height);
-	return true;
-}
-
-/** getSquareMask replication (export buildSquareMask @ main.cpp:215): AABB, all cells true. */
-void buildSquareMaskFromPatches(const std::vector<NL3D::CPatchInfo> &patchinfo,
-                                       float cellSize, std::vector<bool> &mask,
-                                       uint &width, uint &height)
-{
-	sint maxX = 1;
-	sint maxY = 1;
-	for (size_t i = 0; i < patchinfo.size(); ++i)
-	{
-		for (uint v = 0; v < 4; ++v)
-		{
-			sint positionX = (sint)((patchinfo[i].Patch.Vertices[v].x + cellSize / 2) / cellSize);
-			sint positionY = (sint)((patchinfo[i].Patch.Vertices[v].y + cellSize / 2) / cellSize);
-			if (positionX > maxX) maxX = positionX;
-			if (positionY > maxY) maxY = positionY;
-		}
-	}
-	width = (uint)maxX;
-	height = (uint)maxY;
-	if (width < 1) width = 1;
-	if (height < 1) height = 1;
-	mask.clear();
-	mask.resize(width * height, true);
-}
+// Footprint masks: those of the zone export (MAXZONE::buildZoneMask, the open edges of the evaluated
+// patch made a zone template, and MAXZONE::buildSquareMask, the box of the built patches) from the
+// same inputs: the open edges, the object TM, the symmetry, the USE_BOUNDINGBOX appdata.
 
 bool maskHasHole(const std::vector<bool> &mask)
 {
@@ -1101,7 +1035,7 @@ bool deriveZoneFootprintMask(const SPaintZone &pz, float cellSize, float snap,
 	if (!pz.Node)
 	{
 		uint w = 0, h = 0;
-		buildSquareMaskFromPatches(pz.Patches, cellSize, mask, w, h);
+		MAXZONE::buildSquareMask(pz.Patches, cellSize, mask, w, h);
 		cellsW = (int)w;
 		cellsH = (int)h;
 		err = "no node: square mask";
@@ -1125,7 +1059,7 @@ bool deriveZoneFootprintMask(const SPaintZone &pz, float cellSize, float snap,
 	if (!useBB)
 	{
 		std::string terr;
-		if (buildZoneMaskFromEval(pz.Ep, objectTM, symmetry, config, mask, w, h, terr)
+		if (MAXZONE::buildZoneMask(pz.Ep, objectTM, symmetry, config, mask, w, h, terr)
 		    && w >= 1 && h >= 1 && mask.size() == (size_t)w * (size_t)h)
 		{
 			cellsW = (int)w;
@@ -1139,7 +1073,7 @@ bool deriveZoneFootprintMask(const SPaintZone &pz, float cellSize, float snap,
 		       pz.Name.c_str(), err.c_str());
 	}
 
-	buildSquareMaskFromPatches(pz.Patches, cellSize, mask, w, h);
+	MAXZONE::buildSquareMask(pz.Patches, cellSize, mask, w, h);
 	cellsW = (int)w;
 	cellsH = (int)h;
 	fromTemplate = false;

@@ -28,6 +28,7 @@ ADD_EXECUTABLE(zone_painter
 TARGET_LINK_LIBRARIES(zone_painter
 	pipeline_max
 	pipeline_max_export_common
+	pipeline_max_export_zone_lib
 	nel_material
 	nel_gltf
 	NeL::misc
