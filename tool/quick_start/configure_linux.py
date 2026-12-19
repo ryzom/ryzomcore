@@ -273,6 +273,8 @@ def GeneratePathScript():
 	else:
 		export("RC_HEADLESS", "auto")
 	export("RC_EXEDLL_PROJECTS", "")
+	# Important so the build pipeline can locate the workspace project
+	export("PYTHONPATH", os.path.join(NelRootDir, "leveldesign/workspace"))
 	lines.append('[ -f ' + Q(os.path.join(NeLConfigDir, "web_config.sh")) + ' ] && . ' + Q(os.path.join(NeLConfigDir, "web_config.sh")))
 	lines.append('. ' + Q(NeLRcLib))
 	WriteScript(NeLPathScript, lines, False)
