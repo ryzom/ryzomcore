@@ -1594,6 +1594,63 @@ TEST_F(CUTMaxShapeCorpus, APrimitiveWithoutGeneratedMappingHasNoMapChannel)
 	freeScene(lm);
 }
 
+// An Unwrap UVW of the older layout (its data stored on the modifier) that the stacks of several nodes hold gives its data
+// to none of them: FungusA01, the first of the five nodes of fungusa.max that hold one, keeps its incoming map, as in the
+// reference export (its first vertex at 0.517035067, 0.48463434; the modifier's data put it at 65/127, 62/127), and so does
+// SplashCouroneA01, the first of four, whose top ring keeps V 0.0005 (the data has 0.0222 there)
+TEST_F(CUTMaxShapeCorpus, AnInstancedUnwrapUvwGivesItsDataToNoNode)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	{
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + "sfx/meshtoparticle/fungusa.max", lm));
+		INode *node = nodeOfName(lm, "FungusA01");
+		ASSERT_TRUE(node);
+		SCENELIB::SNodeTMCache tmCache;
+		NL3D::CMesh::CMeshBuild mesh;
+		ASSERT_TRUE(buildNodeMesh(*node, tmCache, mesh));
+		const NLMISC::CVector at(0.00286268722f, -0.00122530758f, 0.117823333f);
+		uint corners = 0;
+		for (size_t f = 0; f < mesh.Faces.size(); ++f)
+		{
+			for (uint c = 0; c < 3; ++c)
+			{
+				const NL3D::CMesh::CCorner &corner = mesh.Faces[f].Corner[c];
+				if ((mesh.Vertices[corner.Vertex] - at).norm() > 1e-6f)
+					continue;
+				++corners;
+				EXPECT_EQ(0.517035067f, corner.Uvws[0].U) << "face " << f;
+				EXPECT_EQ(0.48463434f, corner.Uvws[0].V) << "face " << f;
+			}
+		}
+		EXPECT_GT(corners, 0u);
+		freeScene(lm);
+	}
+	{
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + "sfx/meshtoparticle/splahcourone.max", lm));
+		INode *node = nodeOfName(lm, "SplashCouroneA01");
+		ASSERT_TRUE(node);
+		SCENELIB::SNodeTMCache tmCache;
+		NL3D::CMesh::CMeshBuild mesh;
+		ASSERT_TRUE(buildNodeMesh(*node, tmCache, mesh));
+		uint top = 0;
+		for (size_t f = 0; f < mesh.Faces.size(); ++f)
+		{
+			for (uint c = 0; c < 3; ++c)
+			{
+				const NL3D::CMesh::CCorner &corner = mesh.Faces[f].Corner[c];
+				if (mesh.Vertices[corner.Vertex].z < 0.87f)
+					continue;
+				++top;
+				EXPECT_NEAR(0.000499486923f, corner.Uvws[0].V, 1e-6f) << "face " << f;
+			}
+		}
+		EXPECT_GT(top, 0u);
+		freeScene(lm);
+	}
+}
+
 // An XForm moves the vertices of the selection it sees, and a selection the mesh does not store selects nothing: the
 // Editable Mesh of FY_S2_savantree_D is at face level and stores no face selection, so its XForm (0.44 down along z)
 // moves no vertex, and the mesh spans z 3.4995 to 11.2369 as the reference export's bounding box has it (moved, 3.0604

@@ -1964,10 +1964,10 @@ static void applyMirror(CSceneClass *mod, CStorageContainer *app, SEvalMesh &mes
 // count geometry vertex indices, and 6 * count more int32 when flags has 0x20), 0x0260 the channel (0 map
 // channel 1, 1 channel 0, k from 2 up channel k), 0x0710 apply to the whole object. The data is used only when
 // F equals the incoming face count and every face is a triangle; at face level only the selected faces take
-// it (the texture vertices appended), otherwise every face. An instanced Unwrap gives its data to the first
-// node in storage order whose stack holds it; every other node keeps its incoming map (fungusa.max).
+// it (the texture vertices appended), otherwise every face. An instanced Unwrap gives its data to no node: each
+// keeps its incoming map (fungusa.max, splahcourone.max, papillonc.max).
 // Validated against the reference exports (PapillonA01/B01, GE_Acc_CattleStick_A, Tr_Wea_Petit_Bouclier,
-// Tr_Wea_Pistolet_sousmarin, gun01, CricketA, FungusA01..06).
+// Tr_Wea_Pistolet_sousmarin, gun01, CricketA, FungusA01..06, SplashCouroneA01..04, PapillonC01/02).
 static void applyUnwrapUvw(CSceneClass *mod, INode &node, SEvalMesh &mesh, const std::string &name,
                            std::vector<std::string> *warnings)
 {
@@ -2030,8 +2030,10 @@ static void applyUnwrapUvw(CSceneClass *mod, INode &node, SEvalMesh &mesh, const
 			return;
 		}
 	}
-	// which node owns the data: the first in storage order whose derived objects hold the modifier (walked
-	// directly, without resolving references to other files)
+	// the nodes whose derived objects hold the modifier (walked directly, without resolving references to other files):
+	// an instanced one, which the stacks of several nodes hold, gives its data to none of them, each keeps its incoming
+	// map, as in the reference exports of fungusa.max (five nodes, the stored faces those of every mesh), splahcourone.max
+	// (four) and papillonc.max (two)
 	CSceneClass *nodeClass = dynamic_cast<CSceneClass *>(&node);
 	if (!nodeClass || nodeClass->container() != mod->container())
 	{
@@ -2039,27 +2041,31 @@ static void applyUnwrapUvw(CSceneClass *mod, INode &node, SEvalMesh &mesh, const
 		if (warnings) warnings->push_back("modifier:" + mcid.toString());
 		return;
 	}
-	INode *owner = nullptr;
+	uint holders = 0;
+	bool held = false;
 	const CStorageContainer::TStorageObjectContainer &objs = mod->container()->chunks();
-	for (CStorageContainer::TStorageObjectConstIt it = objs.begin(); it != objs.end() && !owner; ++it)
+	for (CStorageContainer::TStorageObjectConstIt it = objs.begin(); it != objs.end(); ++it)
 	{
 		CNodeImpl *n = dynamic_cast<CNodeImpl *>(it->second);
 		if (!n || n->nbReferences() < 2) continue;
-		for (CDerivedObject *d = dynamic_cast<CDerivedObject *>(n->getReference(1)); d && !owner;
-		     d = dynamic_cast<CDerivedObject *>(d->baseObject()))
+		for (CDerivedObject *d = dynamic_cast<CDerivedObject *>(n->getReference(1)); d; d = dynamic_cast<CDerivedObject *>(d->baseObject()))
 		{
 			for (uint i = 0; i < d->modifierCount(); ++i)
-				if (d->modifier(i) == mod) owner = n;
+			{
+				if (d->modifier(i) != mod) continue;
+				++holders;
+				held = held || n == nodeClass;
+			}
 		}
 	}
-	if (!owner)
+	if (!held)
 	{
-		fprintf(stderr, "WARNING: mesh '%s' Unwrap UVW owner not found; evaluated without it\n", name.c_str());
+		fprintf(stderr, "WARNING: mesh '%s' Unwrap UVW not found in the stack of the node; evaluated without it\n", name.c_str());
 		if (warnings) warnings->push_back("modifier:" + mcid.toString());
 		return;
 	}
-	if (owner != &node)
-		return; // another node of the instanced modifier owns the data: the incoming map passes through
+	if (holders > 1)
+		return; // instanced: the incoming map passes through
 	const uint nf = (uint)mesh.Faces.size();
 	if (!triangles || (uint)nfStored != nf)
 	{
