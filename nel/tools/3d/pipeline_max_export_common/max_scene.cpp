@@ -43,6 +43,7 @@
 #include "../pipeline_max/builtin/root_node.h"
 
 #include "export_ids.h"
+#include "xref_resolve.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -1440,6 +1441,33 @@ std::string valueNotReadText(const EValueAtTime &e, const std::string &node)
 	if (own.Node == node)
 		own.Node.clear();
 	return std::string("a value it is made of is not read at ") + (e.Given ? "the given frame" : "the time of the file") + " (" + own.text() + ")";
+}
+
+CReferenceMaker *morpherAmong(const std::vector<CSceneClass *> &mods)
+{
+	for (size_t i = 0; i < mods.size(); ++i)
+	{
+		if (mods[i] && mods[i]->classDesc()->classId() == PMAX_EXPORT_IDS::CLASSID_MORPHER)
+			return dynamic_cast<CReferenceMaker *>(mods[i]);
+	}
+	return NULL;
+}
+
+CReferenceMaker *morpherOf(INode &node)
+{
+	std::vector<CSceneClass *> mods;
+	XREFRESOLVE::geometryObjectOfObj(dynamic_cast<CSceneClass *>(node.getReference(1)), &node, &mods, NULL, NULL);
+	return morpherAmong(mods);
+}
+
+INode *morphTarget(CReferenceMaker &morpher, uint channel)
+{
+	return channel < MorpherChannels ? dynamic_cast<INode *>(morpher.getReference(MorpherFirstTarget + channel)) : NULL;
+}
+
+CReferenceMaker *morphFactorBlock(CReferenceMaker &morpher, uint channel)
+{
+	return channel < MorpherChannels ? morpher.getReference(channel + 1) : NULL;
 }
 
 } /* namespace MAXSCENE */

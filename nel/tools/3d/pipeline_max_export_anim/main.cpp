@@ -108,7 +108,6 @@ static const sint32 TIME_POS_INFINITY = 0x7fffffff;
 
 // (PRS/LookAt TM controllers are the typed CControlPRS/CControlLookAt since §10j-dix)
 static const NLMISC::CClassId CLASSID_BIPED_VHT_CTRL(0x00009156, 0x00000000);
-static const NLMISC::CClassId CLASSID_MORPHER(0x17bb6854, 0xa5cba2a3);
 // Controllers that split a value into one float controller per component
 static const NLMISC::CClassId CLASSID_EULER_XYZ(0x00002012, 0x00000000);
 static const NLMISC::CClassId CLASSID_POSITION_XYZ(0x118f7e02, 0xffee238a);
@@ -930,28 +929,19 @@ static void addNodeTracks(NL3D::CAnimation &animation, INode &node, const std::s
 }
 
 // ---------------------------------------------------------------------------------------------
-// Morph tracks: the Morpher modifier (Morpher.dlm) on the node's derived object. Channel i
-// (0..99): target node = morpher reference 101+i, factor controller = reference 0 of the
-// channel's ParamBlock (morpher reference i+1). Track name = parentName + targetName +
-// "MorphFactor", replicating CExportNel::addMorphTracks.
+// Morph tracks: the Morpher modifier of the node (MAXSCENE::morpherOf), a track per channel with a target, its factor
+// controller the one of the channel. Track name = parentName + targetName + "MorphFactor", replicating
+// CExportNel::addMorphTracks.
 static void addMorphTracks(NL3D::CAnimation &animation, INode &node, const std::string &parentName)
 {
-	CDerivedObject *obj = dynamic_cast<CDerivedObject *>(objectOfNode(node));
-	if (!obj) return;
-	CReferenceMaker *morpher = nullptr;
-	for (uint i = 0; i < obj->modifierCount() && !morpher; ++i)
-	{
-		CSceneClass *mod = obj->modifier(i);
-		if (mod && mod->classDesc()->classId() == CLASSID_MORPHER)
-			morpher = dynamic_cast<CReferenceMaker *>(mod);
-	}
+	CReferenceMaker *morpher = MAXSCENE::morpherOf(node);
 	if (!morpher) return;
 
-	for (uint i = 0; i < 100; ++i)
+	for (uint i = 0; i < MAXSCENE::MorpherChannels; ++i)
 	{
-		CNodeImpl *target = dynamic_cast<CNodeImpl *>(morpher->getReference(101 + i));
+		CNodeImpl *target = dynamic_cast<CNodeImpl *>(MAXSCENE::morphTarget(*morpher, i));
 		if (!target) continue;
-		CReferenceMaker *pblock = morpher->getReference(i + 1);
+		CReferenceMaker *pblock = MAXSCENE::morphFactorBlock(*morpher, i);
 		if (!pblock) continue;
 		NL3D::ITrack *track = buildATrack(pblock->getReference(0), typeFloat);
 		noteUnsampled(pblock->getReference(0), track, ucstring(morpher->classDesc()->displayName()).toUtf8(), typeFloat);

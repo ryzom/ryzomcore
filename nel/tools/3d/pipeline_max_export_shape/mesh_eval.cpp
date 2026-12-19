@@ -63,6 +63,7 @@
 #include "../pipeline_max/update1/editable_mesh.h"
 
 #include "../pipeline_max_export_common/edit_mesh_mod.h"
+#include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/map_extender_mod.h"
 #include "../pipeline_max_export_common/old_param_block.h"
 #include "../pipeline_max_export_common/parametric_mesh.h"
@@ -3266,7 +3267,7 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 		{
 			applyTaper(mod, app, out, name, warnings);
 		}
-		else if (mcid == NLMISC::CClassId(0x17bb6854, 0xa5cba2a3)) // Morpher
+		else if (mcid == PMAX_EXPORT_IDS::CLASSID_MORPHER)
 		{
 			applyMorpher(mod, out, name, warnings);
 		}

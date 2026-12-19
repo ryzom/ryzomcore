@@ -168,6 +168,9 @@ const NLMISC::CClassId CLASSID_PACS_CYL(0x62a56810, 0x4b3d601c);
 // The custom UVW-mapping plugin ("Map Extender", mapext198m3.dlm — design §9 / §10z-seize)
 const NLMISC::CClassId CLASSID_MAP_EXTENDER(0x2ec82081, 0x045a6271);
 
+// The Morpher modifier (Morpher.dlm; MAXSCENE::morpherOf reads its channels)
+const NLMISC::CClassId CLASSID_MORPHER(0x17bb6854, 0xa5cba2a3);
+
 } /* namespace PMAX_EXPORT_IDS */
 
 #endif /* PIPELINE_MAX_EXPORT_COMMON_EXPORT_IDS_H */

@@ -4356,12 +4356,9 @@ bool CMaxBackend::putName(PIPELINE::MAX::BUILTIN::CNodeImpl &node, TSceneNodeId 
 std::vector<TSceneNodeId> CMaxBackend::morphTargetUsers(const CDocument &document, TSceneNodeId node) const
 {
 	(void)document;
-	using PIPELINE::MAX::BUILTIN::CDerivedObject;
 	using PIPELINE::MAX::BUILTIN::CReferenceMaker;
-	// The morph modifier, and where it holds its targets: the references 101 and up are the target nodes, a channel each
-	// (the mesh build names a blend shape after its target node, the animation builds name its track so)
-	static const NLMISC::CClassId morpherClass(0x17bb6854, 0xa5cba2a3);
-	const uint firstTarget = 101, channels = 100;
+	// The morph modifier of each node, as the exports find it, and its targets (MAXSCENE::morpherOf, morphTarget: the mesh
+	// build names a blend shape after its target node, the animation builds name its track so)
 	std::vector<TSceneNodeId> users;
 	const INode *target = node != NoSceneNode && node - 1 < m_SceneNodeObjects.size() ? m_SceneNodeObjects[node - 1] : nullptr;
 	if (!target)
@@ -4369,24 +4366,11 @@ std::vector<TSceneNodeId> CMaxBackend::morphTargetUsers(const CDocument &documen
 	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
 	{
 		INode *user = m_SceneNodeObjects[i];
-		// the modifiers of its object, and of the objects that one derives from (an object of another file has no node
-		// of this one for a target)
-		CSceneClass *object = user ? dynamic_cast<CSceneClass *>(user->getReference(1)) : nullptr;
+		// (the Morpher of a node whose object shows one of another file names nodes of that file for its targets)
+		CReferenceMaker *morpher = user ? MAXSCENE::morpherOf(*user) : nullptr;
 		bool uses = false;
-		for (uint depth = 0; object && depth < 256 && !uses; ++depth)
-		{
-			CDerivedObject *derived = dynamic_cast<CDerivedObject *>(object);
-			if (!derived)
-				break;
-			for (uint m = 0; m < derived->modifierCount() && !uses; ++m)
-			{
-				CSceneClass *modifier = derived->modifier(m);
-				CReferenceMaker *morpher = modifier && modifier->classDesc()->classId() == morpherClass ? dynamic_cast<CReferenceMaker *>(modifier) : nullptr;
-				for (uint t = 0; morpher && t < channels && firstTarget + t < morpher->nbReferences() && !uses; ++t)
-					uses = dynamic_cast<INode *>(morpher->getReference(firstTarget + t)) == target;
-			}
-			object = derived->baseObject();
-		}
+		for (uint t = 0; morpher && t < MAXSCENE::MorpherChannels && !uses; ++t)
+			uses = MAXSCENE::morphTarget(*morpher, t) == target;
 		if (uses)
 			users.push_back((TSceneNodeId)i + 1);
 	}

@@ -59,7 +59,6 @@ using MAXSCENE::convertMatrix;
 namespace MESHBUILD {
 
 // Morpher modifier (Morpher.dlm) — refs 101+i are the blend-shape target nodes (design §10d).
-static const NLMISC::CClassId CLASSID_MORPHER(0x17bb6854, 0xa5cba2a3);
 
 // Rendering-control flag bits (chunk 0x099c, read via the typed CNodeImpl renderFlags overlay).
 #define NODE_RENDERFLAG_CASTSHADOW 0x00000200
@@ -562,21 +561,13 @@ void buildBaseMeshInterface(CMeshBase::CMeshBaseBuild &buildMesh, SMaxMeshBaseBu
 	// Morpher target names (modifier refs 101+i are the target nodes; reference
 	// buildBaseMeshInterface pushes factor 0.0 + the target node's name per channel).
 	{
-		std::vector<CSceneClass *> mods;
-		baseObjectOf(node, &mods, nullptr);
-		for (uint mi = 0; mi < mods.size(); ++mi)
+		CReferenceMaker *rm = MAXSCENE::morpherOf(node);
+		for (uint i = 0; rm && i < MAXSCENE::MorpherChannels; ++i)
 		{
-			if (mods[mi]->classDesc()->classId() != CLASSID_MORPHER) continue;
-			CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(mods[mi]);
-			for (uint i = 0; rm && i < 100; ++i)
-			{
-				if (101 + i >= rm->nbReferences()) break;
-				INode *target = dynamic_cast<INode *>(rm->getReference(101 + i));
-				if (!target) continue;
-				buildMesh.DefaultBSFactors.push_back(0.0f);
-				buildMesh.BSNames.push_back(nodeName(*target));
-			}
-			break;
+			INode *target = MAXSCENE::morphTarget(*rm, i);
+			if (!target) continue;
+			buildMesh.DefaultBSFactors.push_back(0.0f);
+			buildMesh.BSNames.push_back(nodeName(*target));
 		}
 	}
 	(void)tmCache;
@@ -925,11 +916,7 @@ void buildBSList(INode &node, SNodeTMCache &tmCache,
                  bool exportLighting,
                  std::vector<NL3D::CMesh::CMeshBuild *> &bsList)
 {
-	static const NLMISC::CClassId CLASSID_MORPHER(0x17bb6854, 0xa5cba2a3);
-	CReferenceMaker *morph = nullptr;
-	for (uint i = 0; i < mods.size() && !morph; ++i)
-		if (mods[i]->classDesc()->classId() == CLASSID_MORPHER)
-			morph = dynamic_cast<CReferenceMaker *>(mods[i]);
+	CReferenceMaker *morph = MAXSCENE::morpherAmong(mods);
 	if (!morph)
 		return;
 
@@ -937,11 +924,9 @@ void buildBSList(INode &node, SNodeTMCache &tmCache,
 	if (skinned)
 		finalSpace = MAXSCENE::pluginMatrix(getNodeTM(&node, tmCache));
 
-	for (uint i = 0; i < 100; ++i)
+	for (uint i = 0; i < MAXSCENE::MorpherChannels; ++i)
 	{
-		if (101 + i >= morph->nbReferences())
-			break;
-		INode *target = dynamic_cast<INode *>(morph->getReference(101 + i));
+		INode *target = MAXSCENE::morphTarget(*morph, i);
 		if (!target)
 			continue;
 		SEvalMesh tmesh;

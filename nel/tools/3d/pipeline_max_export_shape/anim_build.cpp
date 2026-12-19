@@ -77,7 +77,6 @@ namespace SHAPEANIM {
 #define MAX_TEX_STAGE 8
 
 // Class ids (PRS/LookAt are the typed CControlPRS/CControlLookAt since §10j-dix)
-static const NLMISC::CClassId CLASSID_MORPHER(0x17bb6854, 0xa5cba2a3);
 // Light superclasses / Omni class for light detection
 static const TSClassId SCLASS_LIGHT = 0x00000030;
 
@@ -331,23 +330,15 @@ static uint addLightTracks(NL3D::CAnimation &animation, INode &node)
 
 static uint addMorphTracks(NL3D::CAnimation &animation, INode &node)
 {
-	CDerivedObject *obj = dynamic_cast<CDerivedObject *>(node.getReference(1));
-	if (!obj) return 0;
-	CReferenceMaker *morpher = nullptr;
-	for (uint i = 0; i < obj->modifierCount() && !morpher; ++i)
-	{
-		CSceneClass *mod = obj->modifier(i);
-		if (mod && mod->classDesc()->classId() == CLASSID_MORPHER)
-			morpher = dynamic_cast<CReferenceMaker *>(mod);
-	}
+	CReferenceMaker *morpher = MAXSCENE::morpherOf(node);
 	if (!morpher) return 0;
 
 	uint n = 0;
-	for (uint i = 0; i < 100; ++i)
+	for (uint i = 0; i < MAXSCENE::MorpherChannels; ++i)
 	{
-		CNodeImpl *target = dynamic_cast<CNodeImpl *>(morpher->getReference(101 + i));
+		CNodeImpl *target = dynamic_cast<CNodeImpl *>(MAXSCENE::morphTarget(*morpher, i));
 		if (!target) continue;
-		CReferenceMaker *pblock = morpher->getReference(i + 1);
+		CReferenceMaker *pblock = MAXSCENE::morphFactorBlock(*morpher, i);
 		if (!pblock) continue;
 		NL3D::ITrack *track = buildATrack(pblock->getReference(0), typeFloat);
 		if (!track) continue;

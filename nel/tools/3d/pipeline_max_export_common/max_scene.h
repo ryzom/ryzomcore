@@ -630,6 +630,25 @@ std::string instanceShapeName(PIPELINE::MAX::BUILTIN::INode &node);
 // said, node (a parent, a target), as the shape export says it of a node whose shape is not built.
 std::string valueNotReadText(const PIPELINE::MAX::BUILTIN::EValueAtTime &e, const std::string &node);
 
+// The Morpher modifier (PMAX_EXPORT_IDS::CLASSID_MORPHER): channel i (0 to MorpherChannels - 1) has its target node at
+// reference MorpherFirstTarget + i and the controller of its factor at reference 0 of its reference i + 1 (a parameter
+// block). The shape names a blend shape after the target node, the animations name the factor's track after it.
+const uint MorpherChannels = 100;
+const uint MorpherFirstTarget = 101;
+
+// The first Morpher among modifiers (in the order of XREFRESOLVE::geometryObjectOfObj), NULL when none
+PIPELINE::MAX::BUILTIN::CReferenceMaker *morpherAmong(const std::vector<PIPELINE::MAX::CSceneClass *> &mods);
+
+// The Morpher of a node: the first among the modifiers of its object chain walked to the geometry (through its derived
+// objects and the sources of XRef objects, as the shape build reads the node), NULL when none
+PIPELINE::MAX::BUILTIN::CReferenceMaker *morpherOf(PIPELINE::MAX::BUILTIN::INode &node);
+
+// The target node of a channel of a Morpher, NULL when the channel has none
+PIPELINE::MAX::BUILTIN::INode *morphTarget(PIPELINE::MAX::BUILTIN::CReferenceMaker &morpher, uint channel);
+
+// The parameter block of a channel of a Morpher (its reference 0 is the controller of the factor), NULL when none
+PIPELINE::MAX::BUILTIN::CReferenceMaker *morphFactorBlock(PIPELINE::MAX::BUILTIN::CReferenceMaker &morpher, uint channel);
+
 } /* namespace MAXSCENE */
 
 #endif /* PIPELINE_MAX_EXPORT_COMMON_MAX_SCENE_H */
