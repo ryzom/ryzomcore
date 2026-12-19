@@ -11,7 +11,8 @@
  * the mask, one texmap in two slots); the checks of a scripted plugin's blocks against its stored
  * definition; the texture of a NeL material over a flat reference array; the version guard of the
  * edits on a scene of another version; the name of a node (any length and character, read again, the
- * name it had giving the scene back byte for byte, the refusals).
+ * name it had giving the scene back byte for byte, the refusals); the Reflect/Refract texmap read and its scene
+ * written as it is stored.
  */
 
 /*
@@ -64,6 +65,7 @@
 #include "../../pipeline_max/builtin/reference_target.h"
 #include "../../pipeline_max/builtin/std_mat_2.h"
 #include "../../pipeline_max/builtin/bitmap_tex.h"
+#include "../../pipeline_max/builtin/reflect_refract.h"
 #include "../../pipeline_max/builtin/texmap_container.h"
 #include "../../pipeline_max/builtin/param_block_2.h"
 #include "../../pipeline_max/builtin/scripted_plugin.h"
@@ -2990,6 +2992,134 @@ TEST(PipelineMaxSceneEdits, AReferenceIsGivenAnotherObjectInPlace)
 	ASSERT_TRUE(bitmap);
 	EXPECT_FALSE(bitmap->canReplaceReference(0, why));
 	EXPECT_NE(why.find("stores no reference chunk"), std::string::npos) << why;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The Reflect/Refract texmap
+
+namespace {
+
+const uint32 s_RrBlock = 3, s_RrTexmap = 4;
+
+/// A string or file name tab: one element per name, a null string where the name is NULL
+TBytes stringTab(const std::vector<const char *> &names)
+{
+	TBytes b;
+	put32(b, (uint32)names.size());
+	for (size_t i = 0; i < names.size(); ++i)
+	{
+		b.push_back(0x40);
+		if (!names[i])
+		{
+			put32(b, 0xffffffffu);
+			continue;
+		}
+		const std::string s = names[i];
+		put32(b, (uint32)(s.size() + 1));
+		b.insert(b.end(), s.begin(), s.end());
+		b.push_back(0);
+	}
+	return b;
+}
+
+/// A Reflect/Refract (4) and its block (3, block id blockId) of these records, as the files store them: the
+/// texmap's references, an unknown chunk, its name in the material base container
+std::vector<SObject> reflectRefractScene(uint16 blockId, const std::vector<TBytes> &records)
+{
+	std::vector<SObject> o = sceneStart();
+	std::vector<TBytes> block;
+	block.push_back(pb2Header(blockId, 12));
+	block.insert(block.end(), records.begin(), records.end());
+	block.push_back(leaf(0x000c, TBytes(10, 1)));
+	o.push_back(SObject(CParamBlock2::ClassId, CParamBlock2::SuperClassId, block));
+	std::vector<TBytes> texmap;
+	texmap.push_back(refsFlat(std::vector<sint32>(1, (sint32)s_RrBlock)));
+	texmap.push_back(leaf(0x2045, u32(0)));
+	texmap.push_back(cont(0x4000, { leaf(0x4001, utf16("Map #27")), leaf(0x4003, u32(0x202)) }));
+	texmap.push_back(leaf(0x1040, TBytes()));
+	o.push_back(SObject(CReflectRefract::ClassId, CReflectRefract::SuperClassId, texmap));
+	o.push_back(sceneObject());
+	return o;
+}
+
+TBytes intRecord(uint16 id, sint32 v)
+{
+	return record(id, CParamBlock2::TYPE_INT, 0x40, u32((uint32)v));
+}
+
+} /* anonymous namespace */
+
+// The Reflect/Refract texmap is read as the class of its kind: its source and its six bitmap names in the order the tab
+// stores them (up, down, left, right, front, back), a name outside ASCII read as Windows-1252 and a null name as an
+// empty one; the scene it is in writes the bytes it was read from, the parameters the class does not read and the
+// chunks of the texmap the library does not decode included
+TEST(PipelineMaxSceneEdits, AReflectRefractTexmapIsReadAndWrittenAsItIsStored)
+{
+	std::vector<TBytes> records;
+	records.push_back(intRecord(0, 100));
+	records.push_back(record(4, CParamBlock2::TYPE_FLOAT, 0x40, u32(0x43fa0000)));
+	records.push_back(intRecord(5, CReflectRefract::SourceFromFile));
+	records.push_back(record(10, CParamBlock2::TYPE_FILENAME | CParamBlock2::TYPE_TAB_FLAG, 0x40,
+	    stringTab({ "R:\\t\\up.png", "R:\\t\\dn.png", "R:\\t\\lf.png", "R:\\t\\caf\xe9.png", nullptr, "R:\\t\\bk.png" })));
+	records.push_back(record(11, CParamBlock2::TYPE_FILENAME, 0x40, u32(0xffffffffu)));
+	TBytes cd, stream;
+	sceneBytes(Version9, reflectRefractScene(0, records), cd, stream);
+	CMemoryScene s(cd, stream);
+	CReflectRefract *texmap = dynamic_cast<CReflectRefract *>(s.object(s_RrTexmap));
+	ASSERT_TRUE(texmap) << "the object of class (0x250, 0) is not read as a Reflect/Refract";
+	EXPECT_EQ(texmap->name(), "Map #27");
+	EXPECT_EQ(texmap->paramsBlock(), s.object(s_RrBlock));
+	sint32 source = -1;
+	ASSERT_TRUE(texmap->source(source));
+	EXPECT_EQ((sint32)CReflectRefract::SourceFromFile, source);
+	std::vector<std::string> names;
+	std::string why;
+	ASSERT_TRUE(texmap->bitmapNames(names, why)) << why;
+	ASSERT_EQ((size_t)CReflectRefract::NumFaces, names.size());
+	EXPECT_EQ("R:\\t\\up.png", names[0]);
+	EXPECT_EQ("R:\\t\\dn.png", names[1]);
+	EXPECT_EQ("R:\\t\\lf.png", names[2]);
+	EXPECT_EQ("R:\\t\\caf\xc3\xa9.png", names[3]);
+	EXPECT_EQ("", names[4]);
+	EXPECT_EQ("R:\\t\\bk.png", names[5]);
+	EXPECT_EQ(s.write(), stream);
+}
+
+// A block that does not hold the bitmap names in the known layout gives no names, and says why: another block id, no
+// parameter 10, a parameter 10 that is no tab of names, a tab that ends before its names
+TEST(PipelineMaxSceneEdits, AReflectRefractWithoutTheBitmapNamesSaysWhy)
+{
+	const TBytes names = stringTab({ "a.png", "b.png" });
+	TBytes cut = names;
+	cut.resize(cut.size() - 3);
+	const struct
+	{
+		uint16 Block;
+		TBytes Record;
+		const char *Words;
+	} cases[] = {
+		{ 1, record(10, CParamBlock2::TYPE_FILENAME | CParamBlock2::TYPE_TAB_FLAG, 0x40, names), "no parameter block of block id 0" },
+		{ 0, intRecord(9, 1), "stores no parameter 10" },
+		{ 0, record(10, CParamBlock2::TYPE_FILENAME, 0x40, u32(0xffffffffu)), "of type 0x9, not a tab of file names" },
+		{ 0, record(10, CParamBlock2::TYPE_FILENAME | CParamBlock2::TYPE_TAB_FLAG, 0x40, cut), "ends before its 2 names" },
+	};
+	for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
+	{
+		SCOPED_TRACE(cases[c].Words);
+		TBytes cd, stream;
+		sceneBytes(Version9, reflectRefractScene(cases[c].Block, std::vector<TBytes>(1, cases[c].Record)), cd, stream);
+		CMemoryScene s(cd, stream);
+		CReflectRefract *texmap = dynamic_cast<CReflectRefract *>(s.object(s_RrTexmap));
+		ASSERT_TRUE(texmap);
+		std::vector<std::string> read;
+		std::string why;
+		EXPECT_FALSE(texmap->bitmapNames(read, why));
+		EXPECT_TRUE(read.empty());
+		EXPECT_NE(why.find(cases[c].Words), std::string::npos) << why;
+		sint32 source;
+		EXPECT_FALSE(texmap->source(source));
+		EXPECT_EQ(s.write(), stream);
+	}
 }
 
 /* end of file */

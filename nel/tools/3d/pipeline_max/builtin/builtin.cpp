@@ -71,6 +71,7 @@
 #include "std_mat_2.h"
 #include "texmap_container.h"
 #include "bitmap_tex.h"
+#include "reflect_refract.h"
 #include "std_uv_gen.h"
 #include "nel_mtl.h"
 #include "nel_objects.h"
@@ -336,9 +337,11 @@ void CBuiltin::registerClasses(CSceneClassRegistry *registry)
 	registry->add(&NelFlareClassDesc);
 
 	// texmaps and their parts (overlay classes, raw chunks authoritative): the bitmap texmap, the
-	// NeL Multi Bitmap, the placement of a bitmap, the Texmaps object of a Standard material
+	// NeL Multi Bitmap, the Reflect/Refract cube map, the placement of a bitmap, the Texmaps object
+	// of a Standard material
 	registry->add(&BitmapTexClassDesc);
 	registry->add(&NelMultiBitmapClassDesc);
+	registry->add(&ReflectRefractClassDesc);
 	registry->add(&StdUVGenClassDesc);
 	registry->add(&TexmapContainerClassDesc);
 
