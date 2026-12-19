@@ -67,6 +67,7 @@
 #include "../pipeline_max_export_shape/mesh_eval.h"
 #include "../pipeline_max_export_shape/material_build.h"
 #include "../pipeline_max_export_shape/mesh_build.h"
+#include "../pipeline_max_export_shape/max_shape_build.h"
 #include "../pipeline_max_export_shape/interface_build.h"
 #include "../pipeline_max_export_shape/anim_build.h"
 #include "../pipeline_max_export_shape/water_build.h"
@@ -536,19 +537,13 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	SNodeTMCache tmCache;
 	tmCache.SceneRoot = nullptr;
 
-	// Node collection (storage order — the same enumeration the direct exporters walk)
-	std::map<std::string, INode *> nodesByName;
-	// (the nodes of each name, as the shape exporter counts them: MAXSHAPE::SSceneNodes::NodesOfName)
-	std::map<std::string, uint> nodesOfName;
-	std::vector<INode *> allNodes;
-	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
-	{
-		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
-		if (!node) continue;
-		allNodes.push_back(node);
-		nodesByName[NLMISC::toLowerAscii(nodeName(*node))] = node;
-		++nodesOfName[NLMISC::toLowerAscii(nodeName(*node))];
-	}
+	// The nodes as the shape exporter collects them (storage order, the nodes of each lowercased name and how many have
+	// it, the names of the LOD nodes)
+	MAXSHAPE::SSceneNodes sceneNodes;
+	MAXSHAPE::collectSceneNodes(ssc, sceneNodes);
+	const std::vector<INode *> &allNodes = sceneNodes.AllNodes;
+	std::map<std::string, INode *> &nodesByName = sceneNodes.NodesByName;
+	const std::map<std::string, uint> &nodesOfName = sceneNodes.NodesOfName;
 	// A property that names a node by a name several nodes have: a mistake in the file. The glTF carries the
 	// property as it is written, and no build follows the reference (MAXSHAPE::buildNodeShape, exportNelGltfScene)
 	{
@@ -561,9 +556,9 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			fprintf(stderr, "%s\n", mistakes[i].c_str());
 	}
 
-	// LOD slave set + every node that lists each LOD node, in the order of the file + the one whose space its mesh is
-	// carried in (slaveOwner, below)
-	std::set<std::string> lodNames;
+	// The LOD slave set (MAXSHAPE::SSceneNodes::LodSlaveNames) + every node that lists each LOD node, in the order of
+	// the file + the one whose space its mesh is carried in (slaveOwner, below)
+	const std::set<std::string> &lodNames = sceneNodes.LodSlaveNames;
 	std::map<std::string, INode *> slaveOwner;
 	std::map<std::string, std::vector<INode *> > slaveListers;
 	for (uint i = 0; i < allNodes.size(); ++i)
@@ -575,7 +570,6 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			std::string nm = getScriptAppDataStr(n, NEL3D_APPDATA_LOD_NAME + l, "");
 			if (nm.empty()) continue;
 			std::string key = NLMISC::toLowerAscii(nm);
-			lodNames.insert(key);
 			std::vector<INode *> &listers = slaveListers[key];
 			if (std::find(listers.begin(), listers.end(), allNodes[i]) == listers.end())
 				listers.push_back(allNodes[i]);
@@ -1340,9 +1334,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			INode &node = *allNodes[i];
 			CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
 			const std::string name = nodeName(node);
-			CSceneClass *base = baseObjectOf(node);
-			if (!isGeometryOrShape(base) || lodNames.count(NLMISC::toLowerAscii(name)) || !shapeProcessSelectsNode(node, base->classDesc()->classId())
-			    || unreadNodes.count(&node))
+			if (!MAXSHAPE::shapeProcessExportsNode(node, sceneNodes) || unreadNodes.count(&node))
 				continue;
 			const char *path = maxPath.c_str();
 			// the shape file is named after the node
@@ -1369,28 +1361,11 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 				named.insert(&node);
 				continue;
 			}
-			// the numbers of an MRM the builder does not take, of the node and of each of its LOD nodes that gives an MRM
+			// the numbers of an MRM the builder does not take, of the node and of each of its LOD nodes that gives an MRM (the
+			// conversion has no switch that leaves the MRM of a node out)
 			const uint lodCount = (uint)getScriptAppDataInt(n, NEL3D_APPDATA_LOD_NAME_COUNT, 0);
 			{
-				std::vector<CNodeImpl *> mrmNodes;
-				if (getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0 && (lodCount == 0 || !isCoarseMeshSlot(n)))
-					mrmNodes.push_back(n);
-				for (uint l = 0; l < lodCount && l < 10; ++l)
-				{
-					std::map<std::string, INode *>::const_iterator it = nodesByName.find(NLMISC::toLowerAscii(getScriptAppDataStr(n, NEL3D_APPDATA_LOD_NAME + l, "")));
-					CNodeImpl *sn = it != nodesByName.end() ? dynamic_cast<CNodeImpl *>(it->second) : NULL;
-					if (sn && getScriptAppDataInt(sn, NEL3D_APPDATA_LOD_MRM, 0) != 0 && !isCoarseMeshSlot(sn))
-						mrmNodes.push_back(sn);
-				}
-				std::string problem;
-				for (size_t m = 0; m < mrmNodes.size() && problem.empty(); ++m)
-				{
-					NL3D::CMRMParameters parameters;
-					buildMRMParameters(mrmNodes[m], parameters);
-					problem = mrmParametersProblem(parameters);
-					if (!problem.empty() && mrmNodes[m] != n)
-						problem = "its LOD '" + nodeName(*mrmNodes[m]) + "': " + problem;
-				}
+				const std::string problem = MAXSHAPE::mrmProblemOf(node, sceneNodes, false);
 				if (!problem.empty())
 				{
 					fprintf(stderr, "ERROR: %s: node '%s': its shape is not built: %s; the glTF carries the node as the .max file holds it\n", path, name.c_str(),

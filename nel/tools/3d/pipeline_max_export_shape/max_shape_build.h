@@ -210,6 +210,12 @@ void collectSceneNodes(CSceneClassContainer *ssc, SSceneNodes &out);
 /// shapeProcessSelectsNode, and not a LOD slave of another node.
 bool shapeProcessExportsNode(INode &node, const SSceneNodes &nodes);
 
+/// The numbers of an MRM the builder does not take (NLGLTF::mrmParametersProblem: it ends the program on them), asked of
+/// the node and of each of its LOD nodes that gives an MRM, in that order: the problem of the first that has one, said
+/// "its LOD '<name>': <problem>" for a LOD node; empty when none has one. The node's own MRM counts for a node with LOD
+/// nodes unless it is the slot of a coarse mesh, for one without unless noMrm (the shape export's option).
+std::string mrmProblemOf(INode &node, const SSceneNodes &nodes, bool noMrm);
+
 /// A shape file that several nodes of the scene write: their names have the same file name (in lower case) and the shapes
 /// go to the same folder (with a coarse mesh or without).
 struct SShapeFileWriters
