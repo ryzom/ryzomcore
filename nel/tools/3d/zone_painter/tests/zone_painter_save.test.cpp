@@ -7,9 +7,11 @@
  * Runs the zone_painter executable in its headless modes (no window, no 3D driver) and checks
  * the files it writes with the library's document class:
  * - --null-edit over every .max under landscape/ligo of the graphics folder (NEL_GRAPHICS_DIR):
- *   every stream comes back, and the file is the one the document class writes for it;
+ *   every stream comes back as a tool's save writes it (the input with the saver records a tool
+ *   writes, PIPELINE::MAX::stampToolSave), and the file is the one the document class writes for it;
  * - a scripted paint: only the tiles painted change, an undo gives the null edit back, and the
- *   overwrite path keeps a .bak of the file it replaced;
+ *   overwrite path keeps a .bak of the file it replaced; a null edit that holds them is not
+ *   identical, and --verify-identical names the stream;
  * - the paint targets of a transition file (--dump-zone-props) are the patches the export takes.
  * The tests are skipped when NEL_GRAPHICS_DIR is not set.
  *
@@ -45,6 +47,7 @@
 #include <nel/misc/path.h>
 
 #include "../../pipeline_max/max_document.h"
+#include "../../pipeline_max/tool_stamp.h"
 #include "../../pipeline_max/scene.h"
 #include "../../pipeline_max/builtin/node_impl.h"
 
@@ -301,7 +304,7 @@ TEST(ZonePainterSave, NullEditOverTheLigoFilesIsIdentical)
 				const std::string log = dir + NLMISC::toString("null_%u.log", (uint)i);
 				std::string why;
 				const int rc = runPainter({ file, "--null-edit", "--out", out, "--verify-identical" }, log);
-				bool ok = rc == 0 && logHas(log, "OK null-edit: 0 stream diffs");
+				bool ok = rc == 0 && logHas(log, "OK null-edit: identical to the input with the tool's saver records");
 				if (!ok)
 				{
 					why = NLMISC::toString("exit %d\n", rc) + tail(log, 4);
@@ -312,11 +315,18 @@ TEST(ZonePainterSave, NullEditOverTheLigoFilesIsIdentical)
 						why = "not writable: " + why;
 					}
 				}
+				// The streams of the input as a tool's save writes them: with the saver records a tool writes
 				TStreams in, got;
 				std::string err;
+				PIPELINE::MAX::SToolStampReport stamp;
 				if (ok && (!CMaxDocument::readFileStreams(file, in, err) || !CMaxDocument::readFileStreams(out, got, err)))
 				{
 					why = err;
+					ok = false;
+				}
+				if (ok && !PIPELINE::MAX::stampToolSave(in, stamp, err))
+				{
+					why = "the saver records a tool writes are not written into it: " + err;
 					ok = false;
 				}
 				if (ok && !sameStreams(in, got, why))
@@ -452,6 +462,30 @@ TEST(ZonePainterSave, ScriptedPaintUndoAndOverwrite)
 	EXPECT_TRUE(logHas(dir + "ow.log", "OK save (overwrite) -> ")) << tail(dir + "ow.log", 6);
 	EXPECT_TRUE(bytesOf(ow + "src.max") == painted);
 	EXPECT_TRUE(bytesOf(ow + "src.max.bak") == bytesOf(source));
+}
+
+// --verify-identical compares with the input as a tool's save writes it, and a real difference still fails with the stream
+// named: a null edit of the lacustre fixture after a scripted paint holds the painted tiles, so its Scene differs, and
+// only its Scene (the saver records of its Config and document summary are those of the input stamped the same way)
+TEST(ZonePainterSave, ANullEditThatDiffersFromItsInputNamesTheStream)
+{
+	const std::string graphics = graphicsDir();
+	const std::string source = graphics + "landscape/ligo/lacustre/max/zonematerial-bassin-ilot_croix.max";
+	const std::string bank = graphics + "landscape/_texture_tiles/lacustre/lacustre.bank";
+	if (graphics.empty() || !NLMISC::CFile::fileExists(source) || !NLMISC::CFile::fileExists(bank))
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not hold the lacustre fixture and its bank";
+	const std::string dir = scratchDir("verify_differs");
+	{
+		std::ofstream f((dir + "paint.script").c_str());
+		f << "tile 0 0 0 0 1\n";
+	}
+	const std::string log = dir + "null.log";
+	EXPECT_EQ(1, runPainter({ source, "--bank", bank, "--paint-script", dir + "paint.script", "--null-edit", "--out", dir + "null.max", "--verify-identical" }, log))
+	    << tail(log, 6);
+	EXPECT_TRUE(logHas(log, "ERROR: stream Scene differs from the input with the tool's saver records")) << linesWith(log, "ERROR");
+	EXPECT_FALSE(logHas(log, "ERROR: stream Config")) << linesWith(log, "ERROR");
+	EXPECT_FALSE(logHas(log, "ERROR: stream DocumentSummaryInformation")) << linesWith(log, "ERROR");
+	EXPECT_TRUE(logHas(log, "FAIL null-edit: not identical to the input with the tool's saver records (1 difference)")) << tail(log, 6);
 }
 
 // A zone whose place is not read at the time of its file refuses the open as a whole, in every mode that opens a file: the

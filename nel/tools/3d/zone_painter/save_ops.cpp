@@ -95,6 +95,7 @@
 #include <vector>
 
 #include "../pipeline_max/max_document.h"
+#include "../pipeline_max/tool_stamp.h"
 #include "../pipeline_max/storage_stream.h"
 #include "../pipeline_max/storage_object.h"
 #include "../pipeline_max/storage_value.h"
@@ -152,7 +153,8 @@ using namespace MAXMATH;
 // Saves. The caller mutates the parsed scene (paint write-back) BEFORE calling; the document
 // rebuilds the Scene stream from it (and puts the live scene back in its parsed state, so the
 // session's node and carrier pointers stay valid and editing goes on after a save), keeps every
-// other stream as loaded, and writes the container with the library's writer (Assemble: every
+// other stream as loaded but for the saver records a tool writes (stampToolSave, in the Config
+// stream and the document summary), and writes the container with the library's writer (Assemble: every
 // file the painter writes has the same layout, so a null edit and a session save of the same
 // scene are byte-identical, and an edit changes only its own bytes).
 
@@ -195,11 +197,33 @@ void addSummaryOverride(PIPELINE::MAX::CMaxDocument::SSaveOptions &opt, const st
 		opt.ReplaceStreams.push_back(PIPELINE::MAX::CMaxDocument::TStream(ZPTHUMB::kSummaryInformationStream, *si));
 }
 
+/** The root streams of a compound file image, in directory order, and its class id; false when it is no compound file. */
+bool imageStreams(const std::vector<uint8> &image, std::vector<PIPELINE::MAX::CMaxDocument::TStream> &streams, uint8 classId[16], bool &haveClassId)
+{
+	PIPELINE::MAX::CStorageOleIn in;
+	if (!in.openMemory(image))
+		return false;
+	streams.clear();
+	const std::vector<std::string> &names = in.streamNames();
+	for (size_t i = 0; i < names.size(); ++i)
+	{
+		streams.push_back(PIPELINE::MAX::CMaxDocument::TStream(names[i], std::vector<uint8>()));
+		if (!in.readStream(names[i], streams.back().second))
+			return false;
+	}
+	haveClassId = in.getClassId(classId);
+	return true;
+}
+
 } // namespace
 
 /**
  * --null-edit: the opened file, written back untouched, saved to output (never the file itself).
- * With verifyIdentical every stream of the output is compared with the input's.
+ * A null edit writes the input as a tool's save writes it: every stream as loaded, but for the
+ * saver records a tool writes (PIPELINE::MAX::stampToolSave, a step of every save of the
+ * document). With verifyIdentical the output is compared with exactly that: the loaded input with
+ * the same step applied in memory, every stream byte for byte, in its order, and the class id. A
+ * stream that differs is named.
  */
 int saveNullEdit(const PMAXLOAD::SLoadedMax &lm, const std::string &output, bool verifyIdentical)
 {
@@ -222,11 +246,25 @@ int saveNullEdit(const PMAXLOAD::SLoadedMax &lm, const std::string &output, bool
 		printf("OK save -> %s\n", output.c_str());
 		return 0;
 	}
+	// What the output must hold: the input as loaded, with the saver records a tool writes
 	std::vector<PIPELINE::MAX::CMaxDocument::TStream> in, out;
-	if (!PIPELINE::MAX::CMaxDocument::readFileStreams(doc->path(), in, err)
-	    || !PIPELINE::MAX::CMaxDocument::readFileStreams(output, out, err))
+	uint8 inId[16], outId[16];
+	bool inHasId = false, outHasId = false;
+	std::vector<uint8> written;
+	if (!imageStreams(doc->fileBytes(), in, inId, inHasId))
 	{
-		fprintf(stderr, "ERROR: null-edit: %s\n", err.c_str());
+		fprintf(stderr, "ERROR: null-edit: the input as loaded is not a compound file\n");
+		return 1;
+	}
+	if (!PIPELINE::MAX::readFileBytes(output, written, err) || !imageStreams(written, out, outId, outHasId))
+	{
+		fprintf(stderr, "ERROR: null-edit: '%s' does not read back as a compound file%s%s\n", output.c_str(), err.empty() ? "" : ": ", err.c_str());
+		return 1;
+	}
+	PIPELINE::MAX::SToolStampReport stamp;
+	if (!PIPELINE::MAX::stampToolSave(in, stamp, err))
+	{
+		fprintf(stderr, "ERROR: null-edit: the saver records a tool writes cannot be written into the input: %s\n", err.c_str());
 		return 1;
 	}
 	uint diffs = 0;
@@ -236,10 +274,15 @@ int saveNullEdit(const PMAXLOAD::SLoadedMax &lm, const std::string &output, bool
 		for (size_t k = 0; k < out.size() && !got; ++k)
 			if (out[k].first == in[i].first)
 				got = &out[k].second;
-		if (!got || *got != in[i].second)
+		if (!got)
 		{
-			fprintf(stderr, "ERROR: stream %s NOT byte-identical (%u -> %u bytes)\n", streamLabel(in[i].first).c_str(),
-			    (uint)in[i].second.size(), got ? (uint)got->size() : 0u);
+			fprintf(stderr, "ERROR: stream %s is not written\n", streamLabel(in[i].first).c_str());
+			++diffs;
+		}
+		else if (*got != in[i].second)
+		{
+			fprintf(stderr, "ERROR: stream %s differs from the input with the tool's saver records (%u -> %u bytes)\n", streamLabel(in[i].first).c_str(),
+			    (uint)in[i].second.size(), (uint)got->size());
 			++diffs;
 		}
 	}
@@ -248,7 +291,29 @@ int saveNullEdit(const PMAXLOAD::SLoadedMax &lm, const std::string &output, bool
 		fprintf(stderr, "ERROR: %u streams written for %u read\n", (uint)out.size(), (uint)in.size());
 		++diffs;
 	}
-	printf("%s null-edit: %u stream diffs -> %s\n", diffs ? "FAIL" : "OK", diffs, output.c_str());
+	else
+	{
+		for (size_t i = 0; i < in.size(); ++i)
+		{
+			if (out[i].first != in[i].first)
+			{
+				fprintf(stderr, "ERROR: the streams are written in another order (stream %u is %s, read %s)\n", (uint)i, streamLabel(out[i].first).c_str(),
+				    streamLabel(in[i].first).c_str());
+				++diffs;
+				break;
+			}
+		}
+	}
+	if (inHasId != outHasId || (inHasId && memcmp(inId, outId, 16) != 0))
+	{
+		fprintf(stderr, "ERROR: the class id of the file differs from the input's\n");
+		++diffs;
+	}
+	if (diffs)
+		printf("FAIL null-edit: not identical to the input with the tool's saver records (%u difference%s) -> %s\n", diffs, diffs == 1 ? "" : "s",
+		    output.c_str());
+	else
+		printf("OK null-edit: identical to the input with the tool's saver records (%u streams, byte for byte) -> %s\n", (uint)in.size(), output.c_str());
 	return diffs ? 1 : 0;
 }
 

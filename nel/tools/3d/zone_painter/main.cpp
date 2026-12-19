@@ -7,7 +7,8 @@
  * \author Grok 4.5
  *
  * Loads a .max through pipeline_max, assembles the painting landscape, paints tiles /
- * colors / displace against a chosen bank, and saves byte-faithfully. Default mode is
+ * colors / displace against a chosen bank, and saves byte-faithfully (every stream as loaded
+ * but the bytes painted and the saver records a tool writes). Default mode is
  * the interactive viewer; headless modes cover --screenshot / --paint-script / --lua-script
  * / --null-edit / --dump-zones / --dump-rpo and related probes. See --help.
  *
@@ -22,7 +23,8 @@
  * viewer - runViewer main loop + CPaintMouseListener bodies
  *
  * Scene-assembly rules (paint_core sees this shape): eligible RklPatches -> evalNodePatch +
- * object TM at t=0 -> buildPatchInfo in AUTHORED space. Cross-zone open-edge weld
+ * object TM at the time of the file (a zone without one refuses the open, zp_value_at_time.h)
+ * -> buildPatchInfo in AUTHORED space. Cross-zone open-edge weld
  * (WELD_THRESOLD, session-only) -> CZone::build -> CZoneCornerSmoother -> Landscape.addZone.
  * Frozen nodes (CNodeImpl::isFrozen) are display+weld only.
  *
@@ -896,7 +898,9 @@ int main(int argc, char **argv)
 	args.addArg("", "include-meshes", "", "Viewer: display the scene's non-zone meshes + ambient + lights (overrides the stored 0x4003 flag on)");
 	args.addArg("", "no-include-meshes", "", "Viewer: force the context-mesh display off (overrides the stored flag)");
 	args.addArg("", "null-edit", "", "Headless: resolve carriers, write back untouched pristine blobs, save to --out");
-	args.addArg("", "verify-identical", "", "With --null-edit: byte-compare the output against the input");
+	args.addArg("", "verify-identical", "",
+	    "With --null-edit: compare the output with the input as a tool's save writes it (the input with the saver records "
+	    "a tool writes): every stream byte for byte, in order, and the class id; a stream that differs is named");
 	args.addArg("", "dump-zones", "dir", "Headless: write every built display CZone and report counts");
 	args.addArg("", "check-ligozone", "file.ligozone",
 	            "Test/CI only: after .max-derived footprint, compare mask/size to an existing "
