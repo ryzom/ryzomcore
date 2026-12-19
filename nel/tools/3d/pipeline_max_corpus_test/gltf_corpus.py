@@ -372,7 +372,8 @@ def main():
 
         via_anims = anims_in(va_dir)
         if path in anim_paths or via_anims:
-            r = subprocess.run([anim_bin, path, os.path.join(da_dir, stem + ".anim")],
+            # at the frame of the gate, as the other tools (the animation tool reads at the time of the file without it)
+            r = subprocess.run([anim_bin] + frame + [path, os.path.join(da_dir, stem + ".anim")],
                                capture_output=True, text=True, timeout=300)
             # exit 3 = nothing to export (not an error)
             res["anim_rc"] = 0 if r.returncode in (0, 3) else r.returncode
