@@ -29,15 +29,19 @@
 #include <QFileInfo>
 #include <QMenu>
 #include <QPainter>
+#include <QSplitter>
 #include <QToolButton>
 
 #include "integration_support.h"
 #include "theme.h"
+#include "ui/lighting_panel.h"
 #include "ui/main_window.h"
 #include "ui/materials_panel.h"
 #include "ui/scene_panel.h"
 #include "ui/session_controller.h"
 #include "viewport/viewport_widget.h"
+#include "widgets/color_selector_dialog.h"
+#include "widgets/color_swatch.h"
 #include "widgets/tabbed_panel.h"
 
 #include "doc/document.h"
@@ -158,7 +162,146 @@ void picturesAt(const QSize &size)
 	applyTheme(ThemeSystem);
 }
 
+/// The test scene of the .max reader open in the window of a fixture, at a size.
+void openTestScene(CEditorFixture &f, const QSize &size)
+{
+	const QString scene = f.Project.file("max/test_scene.max");
+	QDir().mkpath(QFileInfo(scene).path());
+	ASSERT_TRUE(QFile::copy(QString(MTLED_REPO_SOURCE) + "nel/tools/3d/pipeline_max/test_scene/test_scene.max", scene));
+	f.Project.writeConfig();
+	QString error;
+	ASSERT_TRUE(f.start(error, true, size)) << error.toStdString();
+	ASSERT_TRUE(f.open("max/test_scene.max", error)) << error.toStdString();
+	f.settle(1500);
+}
+
+/// A Multi/Sub-Object of the open scene that the Materials tab lists; 0 when none.
+TMaterialId firstMultiSub(CEditorFixture &f)
+{
+	NLMTLDOC::CDocument *doc = f.document();
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+	{
+		if (doc->node(id)->kind() == NLMTLDOC::NodeMultiSub && f.window()->materialsPanel()->hasMaterial(id))
+			return id;
+	}
+	return 0;
+}
+
+/// The Lights tab at the widths of the left panel: as the window gives it, as narrow as the panel goes, and dragged wide; in
+/// the light and in the dark theme (lights_rows in the folder of the pictures).
+void lightsPicturesAt(const QSize &size)
+{
+	const QString tag = QString("%1x%2").arg(size.width()).arg(size.height());
+	QDir().mkpath(tabsDir() + "/lights_rows");
+	const struct
+	{
+		TTheme Theme;
+		const char *Name;
+	} themes[] = { { ThemeLight, "light" }, { ThemeDark, "dark" } };
+	for (const auto &theme : themes)
+	{
+		applyTheme(theme.Theme);
+		{
+			CEditorFixture f;
+			openTestScene(f, size);
+			if (::testing::Test::HasFatalFailure())
+				break;
+			CMainWindow *window = f.window();
+			window->showLightingPanel();
+			saveWindow(f, QString("lights_rows/%1_%2_default.png").arg(QString::fromLatin1(theme.Name), tag));
+			QSplitter *upper = window->upperSplitter();
+			const int total = upper->width() - upper->handleWidth();
+			upper->setSizes(QList<int>() << 1 << total - 1);
+			saveWindow(f, QString("lights_rows/%1_%2_minimum.png").arg(QString::fromLatin1(theme.Name), tag));
+			upper->setSizes(QList<int>() << 560 << total - 560);
+			saveWindow(f, QString("lights_rows/%1_%2_wide.png").arg(QString::fromLatin1(theme.Name), tag));
+		}
+	}
+	applyTheme(ThemeSystem);
+}
+
+/// The panels in the dark theme, in a window made while the theme was the dark one (started) and in one made in the light
+/// theme and then given the dark one (switched), and in the light theme after a switch back (dark_theme in the folder of the
+/// pictures).
+void darkThemePictures(bool startedDark)
+{
+	const QSize size(1280, 720);
+	const QString how = startedDark ? "started_dark" : "switched_to_dark";
+	QDir().mkpath(tabsDir() + "/dark_theme");
+	applyTheme(startedDark ? ThemeDark : ThemeLight);
+	{
+		CEditorFixture f;
+		openTestScene(f, size);
+		if (!::testing::Test::HasFatalFailure())
+		{
+			CMainWindow *window = f.window();
+			const TMaterialId multi = firstMultiSub(f);
+			EXPECT_NE(multi, 0u);
+			if (multi != 0)
+				f.controller()->selectMaterial(multi);
+			// the Color Selector is made at its first use: before the switch, so that it too is a window given the theme later
+			const auto grabColorSelector = [&](const QString &name) {
+				window->lightingPanel()->editColour("view.key", 0);
+				f.settle(200);
+				NLMTLUI::CColorSelectorDialog *selector = NLMTLUI::CColorSelectorDialog::current();
+				EXPECT_TRUE(selector != nullptr);
+				if (!selector)
+					return;
+				if (!name.isEmpty())
+					EXPECT_TRUE(selector->grab().save(tabsDir() + "/" + name, "PNG")) << name.toStdString();
+				selector->close();
+				f.settle(100);
+			};
+			grabColorSelector(QString());
+			if (!startedDark)
+				applyTheme(ThemeDark);
+			// Scene, Materials with Multi/Sub-Object, Material
+			saveWindow(f, QString("dark_theme/%1_1_materials.png").arg(how));
+			// Lights, Messages, Node
+			window->showLightingPanel();
+			window->showBottomTab(CMainWindow::BottomMessages);
+			window->setEditPage(CMainWindow::PageNode);
+			saveWindow(f, QString("dark_theme/%1_2_lights_messages_node.png").arg(how));
+			// the Console
+			window->showBottomTab(CMainWindow::BottomConsole);
+			saveWindow(f, QString("dark_theme/%1_3_console.png").arg(how));
+			grabColorSelector(QString("dark_theme/%1_6_color_selector.png").arg(how));
+			// and back in the light theme
+			applyTheme(ThemeLight);
+			window->leftTabs()->setCurrentName("scene");
+			window->showBottomTab(CMainWindow::BottomMaterials);
+			window->setEditPage(CMainWindow::PageMaterial);
+			saveWindow(f, QString("dark_theme/%1_4_back_to_light_materials.png").arg(how));
+			window->showLightingPanel();
+			window->showBottomTab(CMainWindow::BottomMessages);
+			window->setEditPage(CMainWindow::PageNode);
+			saveWindow(f, QString("dark_theme/%1_5_back_to_light_lights_messages_node.png").arg(how));
+		}
+	}
+	applyTheme(ThemeSystem);
+}
+
 } // namespace
+
+TEST(CUTMtledReviewTabs, picturesOfTheLightsTabAt1600)
+{
+	lightsPicturesAt(QSize(1600, 900));
+}
+
+TEST(CUTMtledReviewTabs, picturesOfTheLightsTabAt1280)
+{
+	lightsPicturesAt(QSize(1280, 720));
+}
+
+TEST(CUTMtledReviewTabs, picturesOfAWindowStartedInTheDarkTheme)
+{
+	darkThemePictures(true);
+}
+
+TEST(CUTMtledReviewTabs, picturesOfAWindowSwitchedToTheDarkTheme)
+{
+	darkThemePictures(false);
+}
 
 TEST(CUTMtledReviewTabs, picturesAt1600)
 {
