@@ -436,6 +436,12 @@ IF (Python3_Interpreter_FOUND)
 		COMMAND ${Python3_EXECUTABLE} anim_skel_compare_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+	# snowballs_corpus_test.py: the output folder of a run of snowballs_corpus.py without --out, one of its own for two
+	# runs, and the folder the shape export of each source writes into (needs neither binaries nor the snowballs data).
+	ADD_TEST(NAME pipeline_max_snowballs_paths
+		COMMAND ${Python3_EXECUTABLE} snowballs_corpus_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 	# pacs_prim_corpus.py: T1/T2 over PacsPrimSourceDirectories (stuff/<race>/decors/vegetations)
 	# + T3 export against <reference>/ecosystems/<eco>/pacs_prim, compared as parsed XML trees
 	# where the bytes differ (xml_compare.py; only a parsed difference fails). Landing state:

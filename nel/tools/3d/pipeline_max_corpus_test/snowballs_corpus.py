@@ -16,20 +16,40 @@ Gates:
            tolerance-compare lumels against the reference lighting
 
 Self-skips (exit 77) when source/ref trees are absent.
+
+Without --out a run writes into a folder named after its process. The shape export of each source writes into a
+folder of its own; a shape file of one name several sources write is an ASSET ERROR line naming them (same_name.py),
+and each writer's copy is compared.
 """
 from __future__ import print_function
 
 import argparse
+import collections
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import same_name  # the outputs of one name several source files write
+
 HOME = os.path.expanduser("~")
 SRC = os.path.join(HOME, "snowballs_source")
 REF = os.path.join(HOME, "snowballs_reference", "data")
+
+
+def default_out(tempdir, pid):
+    """The output folder of a run without --out: named after its process, so that two runs at once do not meet."""
+    return os.path.join(tempdir, "snowballs_corpus_out.%d" % pid)
+
+
+def shape_folder(out, index):
+    """The folder the shape export of the source of the given index writes into: one of its own, so that what it holds
+    is what that source wrote."""
+    return os.path.join(out, "shapes", "f%d" % index)
 
 def find_bin(name, explicit=None):
     if explicit and os.path.isfile(explicit):
@@ -119,7 +139,7 @@ def main():
     ap.add_argument("--bin-dir", default=None, help="directory with pipeline_max_* tools")
     ap.add_argument("--src", default=SRC)
     ap.add_argument("--ref", default=REF)
-    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "snowballs_corpus_out"))
+    ap.add_argument("--out", default=default_out(tempfile.gettempdir(), os.getpid()))
     ap.add_argument("--jobs", "-j", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--skip-t12", action="store_true")
     ap.add_argument("--skip-zone", action="store_true")
@@ -282,27 +302,37 @@ def main():
 
     # --- shapes ---
     if not args.skip_shape:
-        sdir = os.path.join(args.out, "shapes")
-        os.makedirs(sdir, exist_ok=True)
         sources = []
         for sub in ("objects", "sky", "characters"):
             d = os.path.join(args.src, "max", sub)
             if os.path.isdir(d):
                 sources.extend(list_max(d))
-        produced = {}
-        for p in sources:
+        # each source exports into a folder of its own (shape_folder), emptied first; a shape file of one name that
+        # several sources write is an asset error said with its writers, and the copy of each writer is compared
+        produced = collections.OrderedDict()  # name key -> [(source, path)] in the order of the sources
+        written = []  # (kind, project, shape file, source) for same_name.py
+        for index, p in enumerate(sources):
+            sdir = shape_folder(args.out, index)
+            if os.path.isdir(sdir):
+                shutil.rmtree(sdir)
+            os.makedirs(sdir)
             rc, out = run([shape_bin, p, sdir], timeout=180)
+            mine = {}
             for line in out.splitlines():
                 line = line.strip()
                 if line.startswith("OK "):
                     sp = line[3:].strip()
                     if os.path.isfile(sp):
-                        produced[shape_name_key(sp)] = sp
+                        mine[shape_name_key(sp)] = sp
             # Also pick up anything written to sdir (stdout parsing can miss Wine wrappers).
-            if os.path.isdir(sdir):
-                for f in os.listdir(sdir):
-                    if f.lower().endswith(".shape"):
-                        produced[shape_name_key(f)] = os.path.join(sdir, f)
+            for f in sorted(os.listdir(sdir)):
+                if f.lower().endswith(".shape"):
+                    mine[shape_name_key(f)] = os.path.join(sdir, f)
+                    written.append(("shape", "snowballs", f, os.path.relpath(p, args.src).replace("\\", "/")))
+            for k, sp in mine.items():
+                produced.setdefault(k, []).append((p, sp))
+        for kind, project, output, writers in same_name.find(written):
+            print("  " + same_name.error_line(kind, project, output, writers))
         ref_shapes = {}
         rdir = os.path.join(args.ref, "shapes")
         if os.path.isdir(rdir):
@@ -319,12 +349,14 @@ def main():
                 missing += 1
                 print("  SHAPE no-export for ref", os.path.basename(rp))
                 continue
-            matched += 1
-            a, b = os.path.getsize(produced[k]), os.path.getsize(rp)
-            ratio = abs(a - b) / float(max(b, 1))
-            if ratio < 0.15:
-                size_near += 1
-            print("  SHAPE %-28s ours=%6d ref=%6d ratio=%.3f" % (k, a, b, ratio))
+            for source, sp in produced[k]:
+                matched += 1
+                a, b = os.path.getsize(sp), os.path.getsize(rp)
+                ratio = abs(a - b) / float(max(b, 1))
+                if ratio < 0.15:
+                    size_near += 1
+                print("  SHAPE %-28s ours=%6d ref=%6d ratio=%.3f%s" % (k, a, b, ratio,
+                                                                      (" (%s)" % os.path.basename(source)) if len(produced[k]) > 1 else ""))
         print("SHAPE: produced %d, ref-matched %d (size-near %d), ref-missing-export %d"
               % (len(produced), matched, size_near, missing))
         summary["shape_produced"] = len(produced)
