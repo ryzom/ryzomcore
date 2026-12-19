@@ -50,6 +50,7 @@
 #include <nel/3d/seg_remanence_shape.h>
 #include <nel/3d/lightmap_scene.h>
 #include <nel/3d/mesh_lightmapper.h>
+#include <nel/3d/texture_cube.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/texture_multi_file.h>
 #include <nel/3d/water_shape.h>
@@ -1802,6 +1803,88 @@ TEST_F(CUTMaxShapeCorpus, TheMapsOfAStandardMaterialAreThoseItsTexmapsObjectHold
 		EXPECT_EQ(cases[c].AlphaTest, material.getAlphaTest());
 		freeScene(lm);
 	}
+}
+
+// The Reflect/Refract texmap in texture slot 2 of the snowman's specular NeL Material (the one of the graphics folder that
+// a node exports, its source From File) is the cube of its six bitmaps, as in the reference export: the names of its tab,
+// in the order up, down, left, right, front, back, on the faces +z, -z, -x, +x, -y, +y, each a file texture of the file
+// name, the cube clamped and filtered without mipmaps. Before, the slot had no texture, with a warning
+TEST_F(CUTMaxShapeCorpus, AReflectRefractTexmapIsTheCubeOfItsSixBitmaps)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	const std::string file = m_Graphics + "stuff/generique/agents/accessories/ge_mission_snowman.max";
+	MATBUILD::setMessageSource(file);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(file, lm));
+	MAXSHAPE::SSceneShapes shapes;
+	testing::internal::CaptureStderr();
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	const std::string said = testing::internal::GetCapturedStderr();
+	EXPECT_EQ(std::string::npos, said.find("Material #25")) << said;
+	const NL3D::CMeshBase *mesh = nullptr;
+	for (size_t s = 0; s < shapes.Shapes.size(); ++s)
+		if (NLMISC::toLowerAscii(shapes.Shapes[s].NodeName) == "ge_mission_snowman01")
+			mesh = dynamic_cast<const NL3D::CMeshBase *>((NL3D::IShape *)shapes.Shapes[s].Shape);
+	ASSERT_TRUE(mesh);
+	ASSERT_LT(0u, mesh->getNbMaterial());
+	const NL3D::CMaterial &material = mesh->getMaterial(0);
+	EXPECT_EQ(NL3D::CMaterial::Specular, material.getShader());
+	NL3D::CTextureCube *cube = dynamic_cast<NL3D::CTextureCube *>(material.getTexture(1));
+	ASSERT_TRUE(cube) << "texture slot 2 has no cube texture";
+	EXPECT_EQ(NL3D::ITexture::Clamp, cube->getWrapS());
+	EXPECT_EQ(NL3D::ITexture::Clamp, cube->getWrapT());
+	EXPECT_EQ(NL3D::ITexture::Linear, cube->getMagFilter());
+	EXPECT_EQ(NL3D::ITexture::LinearMipMapOff, cube->getMinFilter());
+	const char *faces[6] = { "spec_box_right.png", "spec_box_left.png", "spec_box_back.png", "spec_box_front.png", "spec_box_top.png", "spec_box_bottom.png" };
+	for (uint f = 0; f < 6; ++f)
+	{
+		const NL3D::CTextureFile *face = dynamic_cast<const NL3D::CTextureFile *>(cube->getTexture((NL3D::CTextureCube::TFace)f));
+		ASSERT_TRUE(face) << "face " << f;
+		EXPECT_EQ(faces[f], face->getFileName()) << "face " << f;
+	}
+	freeScene(lm);
+	MATBUILD::setMessageSource(std::string());
+}
+
+// The Reflect/Refract texmap of the test scene's nel_reflect (texture slot 2, made with its default source, Automatic, and
+// six null bitmap names) is a cube texture as the reference exporter plugin builds it from the bitmap names alone: six
+// file textures without a file name, the cube clamped and filtered without mipmaps. The build says that the cube the
+// modelling program renders from the scene is not exported, and that the cube has no file names. Before, the slot had no
+// texture
+TEST(CUTMaxShapeBuild, AReflectRefractOnAutomaticIsTheCubeOfItsBitmapNamesAndAWarning)
+{
+	MAXSHAPE::setDatabaseRoot("");
+	MATBUILD::setMessageSource(PIPELINE_MAX_TEST_SCENE);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(PIPELINE_MAX_TEST_SCENE, lm));
+	INode *node = nodeOfName(lm, "nel_reflect_node");
+	ASSERT_TRUE(node);
+	MAXSHAPE::SSceneBuildOptions options;
+	options.OnlyNodes.push_back(node);
+	MAXSHAPE::SSceneShapes shapes;
+	testing::internal::CaptureStderr();
+	MAXSHAPE::buildSceneShapes(lm, options, shapes);
+	const std::string said = testing::internal::GetCapturedStderr();
+	ASSERT_EQ(1u, (uint)shapes.Shapes.size());
+	const NL3D::CMeshBase *mesh = dynamic_cast<const NL3D::CMeshBase *>((NL3D::IShape *)shapes.Shapes[0].Shape);
+	ASSERT_TRUE(mesh);
+	ASSERT_EQ(1u, mesh->getNbMaterial());
+	NL3D::CTextureCube *cube = dynamic_cast<NL3D::CTextureCube *>(mesh->getMaterial(0).getTexture(1));
+	ASSERT_TRUE(cube) << "texture slot 2 has no cube texture";
+	EXPECT_EQ(NL3D::ITexture::Clamp, cube->getWrapS());
+	EXPECT_EQ(NL3D::ITexture::LinearMipMapOff, cube->getMinFilter());
+	for (uint f = 0; f < 6; ++f)
+	{
+		const NL3D::CTextureFile *face = dynamic_cast<const NL3D::CTextureFile *>(cube->getTexture((NL3D::CTextureCube::TFace)f));
+		ASSERT_TRUE(face) << "face " << f;
+		EXPECT_EQ("", face->getFileName()) << "face " << f;
+	}
+	const std::string where = std::string("WARNING: material 'nel_reflect' in ") + PIPELINE_MAX_TEST_SCENE + ": ";
+	EXPECT_NE(std::string::npos, said.find(where + "the Reflect/Refract of a texture slot takes its cube from the scene (source Automatic), which is not exported")) << said;
+	EXPECT_NE(std::string::npos, said.find(where + "cube texture without file names")) << said;
+	EXPECT_EQ(std::string::npos, said.find("not supported")) << said;
+	freeScene(lm);
+	MATBUILD::setMessageSource(std::string());
 }
 
 // A radial group whose pivot name no node has stays radial around the origin of the object, as the reference exports of

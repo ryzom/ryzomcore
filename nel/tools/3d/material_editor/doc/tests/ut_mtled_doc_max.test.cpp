@@ -2167,33 +2167,22 @@ TEST_F(CUTMtledDocMaxCorpus, TheFlagsThatFollowTheShaderTypeAreNoRemark)
 	session.close(doc);
 }
 
-// A texture slot that holds a texmap the editor does not read (a Reflect/Refract cube map, a Mix) marks its material
-// with what the slot holds and that the view shows no texture for it
+// A texture slot that holds a texmap the editor does not read (a Mix) marks its material with what the slot holds,
+// that the view shows no texture for it, and the remedy
 TEST_F(CUTMtledDocMaxCorpus, ATexmapTheEditorDoesNotReadIsSaid)
 {
 	CSession session;
 	ASSERT_TRUE(init(session));
-	const struct
-	{
-		const char *File;
-		const char *Words;
-		bool Remedy;
-	} cases[] = { { "stuff/generique/agents/accessories/ge_mission_snowman.max", "holds a Reflect/Refract cube map, which the editor does not read: the view shows no texture for this slot", false },
-		{ CORPUS_STATIC_MESH, "holds a Mix texmap, from which no texture is built: the view shows none for this slot", true } };
-	for (const auto &c : cases)
-	{
-		SCOPED_TRACE(c.File);
-		CDocument *doc = open(session, c.File);
-		ASSERT_TRUE(doc);
-		uint marks = 0;
-		const std::vector<TNodeId> ids = doc->nodeIds();
-		for (size_t i = 0; i < ids.size(); ++i)
-			for (const SProblem &p : doc->node(ids[i])->problems())
-				if (p.Text.contains(c.Words) && p.Remedy.isEmpty() != c.Remedy)
-					++marks;
-		EXPECT_EQ(1u, marks);
-		session.close(doc);
-	}
+	CDocument *doc = open(session, CORPUS_STATIC_MESH);
+	ASSERT_TRUE(doc);
+	uint marks = 0;
+	const std::vector<TNodeId> ids = doc->nodeIds();
+	for (size_t i = 0; i < ids.size(); ++i)
+		for (const SProblem &p : doc->node(ids[i])->problems())
+			if (p.Text.contains("holds a Mix texmap, from which no texture is built: the view shows none for this slot") && !p.Remedy.isEmpty())
+				++marks;
+	EXPECT_EQ(1u, marks);
+	session.close(doc);
 }
 
 // What the evaluation of a mesh leaves out, which the exporter tells on its standard error only, is said by the node

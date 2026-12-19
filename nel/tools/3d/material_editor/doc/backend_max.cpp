@@ -169,7 +169,6 @@ bool hasVertexColors(NL3D::IShape *shape)
 	return false;
 }
 
-const NLMISC::CClassId s_ReflectRefractClass(0x00000250, 0x00000000);
 const NLMISC::CClassId s_MixClass(0x00000230, 0x00000000);
 
 /// The words for the texmap of a class (its class id as the extraction writes it) that a material holds in a slot,
@@ -499,12 +498,7 @@ struct CNodeMaker
 					for (uint s = 0; s < NLMTL::NumTextureSlots; ++s)
 						if (params.Slots[s].Kind == NLMTL::TexMapUnsupported)
 						{
-							if (params.Slots[s].ClassName == s_ReflectRefractClass.toString())
-								node.addProblem(SProblem(SeverityWarning, ProblemLoad,
-								    QString("Texture slot %1 holds a Reflect/Refract cube map, which the editor does not read: the view shows no texture for "
-								            "this slot.")
-								        .arg(s + 1)));
-							else if (params.Slots[s].ClassName == s_MixClass.toString())
+							if (params.Slots[s].ClassName == s_MixClass.toString())
 								node.addProblem(SProblem(SeverityWarning, ProblemLoad,
 								    QString("Texture slot %1 holds a Mix texmap, from which no texture is built: the view shows none for this slot, and the "
 								            "game neither.")

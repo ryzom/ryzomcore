@@ -82,7 +82,11 @@ The messages, by case:
   - `multi_a` with 6/7 sub materials: the empty slot;
   - `multi_nested` and `blend_mtl`: unhandled material class (std fallback);
   - `std_checker`: diffuse texmap class not supported;
-  - `nel_reflect` and `nel_mix`: texmap class not supported.
+  - `nel_reflect`: its Reflect/Refract map is read as a cube map, made with the default source Automatic and no
+    bitmap names. Two WARNINGs: the cube that the program renders from the scene is not exported (the cube is built
+    from the bitmap names, as by the reference exporter plugin), and the cube texture has no file names. Texture slot
+    2 exports a cube texture whose six faces are file textures without a file name;
+  - `nel_mix`: texmap class not supported.
 - **Placements, one line per map.**
   - NOTEs, for what the reference exporter also leaves out: `uv_mirror`, `uv_environ`, `uv_environ_screen_wu`,
     `uv_planar`.

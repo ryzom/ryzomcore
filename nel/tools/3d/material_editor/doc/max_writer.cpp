@@ -45,6 +45,7 @@
 #include "../../pipeline_max/builtin/control_keyframer.h"
 #include "../../pipeline_max/builtin/control_on_off.h"
 #include "../../pipeline_max/builtin/bitmap_tex.h"
+#include "../../pipeline_max/builtin/reflect_refract.h"
 #include "../../pipeline_max/builtin/std_uv_gen.h"
 #include "../../pipeline_max/builtin/std_mat_2.h"
 #include "../../pipeline_max/builtin/nel_mtl.h"
@@ -368,6 +369,13 @@ TTexMapKind kindOf(const STexmapParts &parts)
 	if (!parts.Texmap) return TexMapNone;
 	if (parts.Multi) return TexMapMultiBitmap;
 	if (parts.known()) return TexMapBitmap;
+	// (a cube where the reading makes one of it: MATBUILD::extractTexMapObject)
+	if (const CReflectRefract *cube = dynamic_cast<const CReflectRefract *>(parts.Texmap))
+	{
+		std::vector<std::string> names;
+		std::string why;
+		return cube->bitmapNames(names, why) ? TexMapCube : TexMapUnsupported;
+	}
 	return TexMapUnsupported;
 }
 

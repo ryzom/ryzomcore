@@ -254,7 +254,8 @@ enum TTexMapKind
 	TexMapBitmap,
 	TexMapMultiBitmap,
 	/// A cube map from six bitmap files (the reference exporter's Reflect/Refract and Composite
-	/// cube maps). The .max reader of the headless exporter does not decode those texmaps yet.
+	/// cube maps). The .max reader of the headless exporter reads the Reflect/Refract; it does not
+	/// decode the Composite yet.
 	TexMapCube,
 	/// A texmap class the exporter does not build (no texture, see ClassName).
 	TexMapUnsupported,

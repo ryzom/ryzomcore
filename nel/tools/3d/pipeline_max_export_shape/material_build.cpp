@@ -4,7 +4,8 @@
  *
  * How the objects are stored is the .max library's: the NeL Material (BUILTIN::CNelMaterial:
  * the script version, the blocks a reader by position finds), the NeL Multi Bitmap
- * (CNelMultiBitmap), the bitmap texmap (CBitmapTex: path, crop, placement), the placement
+ * (CNelMultiBitmap), the bitmap texmap (CBitmapTex: path, crop, placement), the Reflect/Refract
+ * texmap (CReflectRefract: source, bitmap names), the placement
  * (CStdUVGen), the On/Off controller (COnOffController), the Standard material (CStdMat2) and the
  * Multi/Sub-Object (CMultiMtl). What this file holds is what the values mean for NeL: the
  * parameter ids of each script version come from the nel_material catalogue (v15 inserted five
@@ -58,6 +59,7 @@
 #include "../pipeline_max/builtin/control_keyframer.h"
 #include "../pipeline_max/builtin/control_on_off.h"
 #include "../pipeline_max/builtin/bitmap_tex.h"
+#include "../pipeline_max/builtin/reflect_refract.h"
 #include "../pipeline_max/builtin/std_uv_gen.h"
 #include "../pipeline_max/builtin/std_mat_2.h"
 #include "../pipeline_max/builtin/nel_mtl.h"
@@ -465,17 +467,50 @@ static bool bitmapFileName(CBitmapTex *bitmap, std::string &out)
 	return bitmap && bitmap->path(out, err) && !out.empty();
 }
 
+// The texmap of a texture slot that is a Reflect/Refract: a cube of the bitmap names it stores (the reading half of
+// buildTextureCubeFromReflectRefract). The reference exporter plugin reads these names alone, whatever the source and the
+// other settings of the texmap: name i goes to face i of up, down, left, right, front, back (+z, -z, -x, +x, -y, +y), a
+// name past the sixth is not read, and a face without a name has no texture. The texmap has no placement: the map channel,
+// the UV transform and the tiles are those of any texmap (channel 1, the identity, both tiles on), which the slot keeps.
+static void extractReflectRefract(CReflectRefract *cube, NLMTL::CTextureSlot &slot, std::vector<std::string> &messages)
+{
+	std::vector<std::string> names;
+	std::string why;
+	if (!cube->bitmapNames(names, why))
+	{
+		messages.push_back("the Reflect/Refract of a texture slot is not read (" + why + "): no texture is built for the slot");
+		slot.Kind = NLMTL::TexMapUnsupported;
+		slot.ClassName = cube->classDesc()->classId().toString();
+		return;
+	}
+	static const CTextureCube::TFace s_Faces[NLMTL::NumCubeFaces] = { CTextureCube::positive_z, CTextureCube::negative_z, CTextureCube::negative_x,
+		CTextureCube::positive_x, CTextureCube::negative_y, CTextureCube::positive_y };
+	slot.Kind = NLMTL::TexMapCube;
+	for (uint i = 0; i < names.size() && i < NLMTL::NumCubeFaces; ++i)
+		slot.CubeFiles[s_Faces[i]] = names[i];
+	// (the cube the modelling program renders from the scene is not the reference exporter plugin's either)
+	sint32 source;
+	if (cube->source(source) && source == CReflectRefract::SourceAutomatic)
+		messages.push_back("the Reflect/Refract of a texture slot takes its cube from the scene (source Automatic), which is not exported: the cube is "
+		                   "built from the bitmap names the texmap stores, as by the reference exporter plugin; set its source to From File with six bitmaps");
+}
+
 // The texmap of a texture slot (the reading half of buildATexture).
 static void extractTexMap(CSceneClass *texmap, NLMTL::CTextureSlot &slot, std::vector<std::string> &messages)
 {
 	slot.resetTexMap();
 	if (!texmap) return;
 	slot.Name = materialName(texmap);
+	if (CReflectRefract *cube = dynamic_cast<CReflectRefract *>(texmap))
+	{
+		extractReflectRefract(cube, slot, messages);
+		return;
+	}
 	CNelMultiBitmap *multi = dynamic_cast<CNelMultiBitmap *>(texmap);
 	CBitmapTex *bitmap = multi ? multi->bitmap() : dynamic_cast<CBitmapTex *>(texmap);
 	if (!multi && !bitmap)
 	{
-		// Not built (Reflect/Refract and Composite cube maps are not decoded yet)
+		// Not built (the Composite cube map is not decoded yet)
 		slot.Kind = NLMTL::TexMapUnsupported;
 		slot.ClassName = texmap->classDesc()->classId().toString();
 		return;
