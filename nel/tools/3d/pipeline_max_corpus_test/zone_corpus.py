@@ -39,6 +39,7 @@ import argparse, collections, concurrent.futures, os, shutil, struct, subprocess
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import xml_compare  # same-directory parsed XML comparison
 import corpus_folders  # the reference and the smallbank folders
+import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 
 # the kinds of output whose writers this script holds against the list of same_name.py: the ligo export names the zones
@@ -242,13 +243,8 @@ def brick_names(base):
 
 
 def run_t1t2(args, path, parse):
-    # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
-    cmd = [os.path.join(args.bin, "pipeline_max_corpus_test" + EXE), "--temp-dir", tempfile.gettempdir()]
-    if parse:
-        cmd.append("--parse")
-    cmd.append(path)
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    return r.returncode == 0, (r.stdout + r.stderr).strip()
+    r = round_trip.run(os.path.join(args.bin, "pipeline_max_corpus_test" + EXE), path, parse, tempfile.gettempdir())
+    return r.passed, (r.stdout + r.stderr).strip()
 
 
 def brick_folder(workdir, eco, index):

@@ -41,6 +41,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the reference folders, required
+import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 
 # the kinds of output whose writers this script holds against the list of same_name.py
@@ -486,13 +487,10 @@ def process_one(args, corpus_test, export_anim, out_dir, indexed):
     res["kind"] = kind
 
     if args.t1 or args.t2:
-        # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
-        cmd = [corpus_test, "--temp-dir", tempfile.gettempdir(), full]
-        if args.t2: cmd.insert(1, "--parse")
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        r = round_trip.run(corpus_test, full, args.t2, tempfile.gettempdir(), timeout=300)
         summary = r.stdout.strip()
-        res["t1_ok"] = "T1=FAIL" not in summary and r.returncode == 0
-        res["t2_ok"] = ("T2=FAIL" not in summary and r.returncode == 0) if args.t2 else True
+        res["t1_ok"] = r.t1
+        res["t2_ok"] = r.t2 if args.t2 else True
         res["t12_summary"] = summary or f"rc={r.returncode}"
         res["t12_err"] = r.stderr.strip()[:200]
 

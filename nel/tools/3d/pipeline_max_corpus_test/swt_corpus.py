@@ -15,6 +15,7 @@ import argparse, os, struct, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the reference folder, required
+import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 
 # the kinds of output whose writers this script holds against the list of same_name.py
@@ -120,10 +121,8 @@ def main():
                              args.same_name_list, SAME_NAME_KINDS, True)
     for full in files:
         base = os.path.splitext(os.path.basename(full))[0]
-        # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
-        r = subprocess.run([corpus_test, "--temp-dir", tempfile.gettempdir(), "--parse", full],
-                           capture_output=True, text=True, timeout=300)
-        if r.returncode != 0 or "FAIL" in r.stdout:
+        r = round_trip.run(corpus_test, full, True, tempfile.gettempdir(), timeout=300)
+        if not r.passed:
             print("T1/T2 FAIL %s: %s" % (base, r.stdout.strip()[:160])); fails += 1
             continue
         out = os.path.join(tempfile.gettempdir(), "swt_corpus.%d.%s.swt" % (os.getpid(), base))

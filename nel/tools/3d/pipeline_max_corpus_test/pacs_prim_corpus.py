@@ -28,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import xml_compare  # same-directory parsed XML comparison
 import corpus_folders  # the reference folder, required
+import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 
 # the kinds of output whose writers this script holds against the list of same_name.py
@@ -119,13 +120,10 @@ def main():
     def process_file(indexed):
         idx, (eco, path) = indexed
         res = {"eco": eco, "path": path, "t1": None, "t2": None, "t3": None}
-        # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
         if args.t1:
-            res["t1"] = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), path],
-                                       capture_output=True).returncode == 0
+            res["t1"] = round_trip.run(corpus_bin, path, False, tempfile.gettempdir()).passed
         if args.t2:
-            res["t2"] = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), "--parse", path],
-                                       capture_output=True).returncode == 0
+            res["t2"] = round_trip.run(corpus_bin, path, True, tempfile.gettempdir()).passed
         if args.t3:
             base = os.path.splitext(os.path.basename(path))[0]
             out = export_path(tempfile.gettempdir(), os.getpid(), idx, path)

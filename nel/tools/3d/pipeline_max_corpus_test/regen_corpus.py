@@ -22,6 +22,9 @@ binaries aren't present.
 import argparse, collections, os, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import round_trip  # the round trip of the corpus tool and its verdict
+
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
@@ -163,9 +166,8 @@ def main():
         if not pr["exists"]:
             return pr
         if args.t12:
-            # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
-            r = subprocess.run([corpus_test, "--temp-dir", tmpdir, "--parse", full], capture_output=True, text=True, timeout=120)
-            pr["t12_ok"] = (r.returncode == 0 and "FAIL" not in r.stdout)
+            r = round_trip.run(corpus_test, full, True, tmpdir, timeout=120)
+            pr["t12_ok"] = r.passed
             pr["t12_out"] = r.stdout.strip(); pr["t12_err"] = r.stderr.strip()
         if args.gt:
             dp = os.path.join(tmpdir, f"regen_corpus.{os.getpid()}.{idx}.gt")

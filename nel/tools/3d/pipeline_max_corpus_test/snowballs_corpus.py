@@ -34,6 +34,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several source files write
 
 HOME = os.path.expanduser("~")
@@ -181,14 +182,13 @@ def main():
         ok = fail = 0
         fails = []
         def one_t12(path):
-            # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
-            rc, out = run([corpus, "--temp-dir", tempfile.gettempdir(), "--parse", path])
+            rc, out = run(round_trip.command(corpus, path, True, tempfile.gettempdir()))
             return path, rc, out
         with ThreadPoolExecutor(max_workers=args.jobs) as ex:
             futs = [ex.submit(one_t12, p) for p in maxes]
             for fut in as_completed(futs):
                 path, rc, out = fut.result()
-                if rc == 0 and "OK" in out:
+                if round_trip.passed(rc, out):
                     ok += 1
                 else:
                     fail += 1

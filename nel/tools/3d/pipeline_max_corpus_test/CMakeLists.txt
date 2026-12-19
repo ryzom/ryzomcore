@@ -472,6 +472,13 @@ IF (Python3_Interpreter_FOUND)
 		COMMAND ${Python3_EXECUTABLE} delta_run_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+	# round_trip_test.py: a round trip of the corpus tool passes only with the exit code 0 and its summary line (stub
+	# programs that end without it fail), and every script runs it through round_trip.py (needs neither binaries nor
+	# an asset checkout).
+	ADD_TEST(NAME pipeline_max_round_trip
+		COMMAND ${Python3_EXECUTABLE} round_trip_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 	# cmb_corpus.py: T1/T2/T3 over the 16 direct RBankCmbSourceDirectories construction files
 	# (gated, DIRECT_DIFF_BUDGET) plus an informational (non-gated) sweep of the ligo brick
 	# corpus via --ligo. See the script docstring for the known open diff classes. The collision meshes of one name

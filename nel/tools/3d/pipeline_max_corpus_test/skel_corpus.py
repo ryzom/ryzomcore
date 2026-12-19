@@ -31,6 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the reference folders, required
+import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 
 # the kinds of output whose writers this script holds against the list of same_name.py
@@ -327,11 +328,9 @@ def _run_tests(corpus_test, export_skel, files, do_t1, do_t2, do_t3, ref_biped, 
             return {"stub": True}
         pr = {"stub": False, "kind": "biped" if is_biped(full) else "nonbiped"}
         if do_t1 or do_t2:
-            # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
-            a = [corpus_test, "--temp-dir", tempfile.gettempdir(), full]
-            if do_t2: a.insert(1, "--parse")
-            r = subprocess.run(a, capture_output=True, text=True, timeout=120)
+            r = round_trip.run(corpus_test, full, do_t2, tempfile.gettempdir(), timeout=120)
             pr["t12_out"] = r.stdout.strip(); pr["t12_err"] = r.stderr.strip()
+            pr["t1_ok"] = r.t1; pr["t2_ok"] = r.t2 if do_t2 else True
         if do_t3:
             out_skel = export_path(output_dir, idx, name)
             r = subprocess.run(export_command(export_skel, full, out_skel), capture_output=True, text=True, timeout=120)
@@ -351,11 +350,10 @@ def _run_tests(corpus_test, export_skel, files, do_t1, do_t2, do_t3, ref_biped, 
         b["total"] += 1
 
         if do_t1 or do_t2:
+            # the summary line "OK|FAIL <path> Stream:T1=ok[,T2=ok] ...", or what the run printed without one
             summary = pr["t12_out"]
-            # Parse "OK|FAIL <path> Stream:T1=ok[,T2=ok] ..."
-            ok = summary.startswith("OK ")
-            t1_ok = "T1=FAIL" not in summary
-            t2_ok = "T2=FAIL" not in summary if do_t2 else True
+            t1_ok = pr["t1_ok"]
+            t2_ok = pr["t2_ok"]
             if t1_ok: b["t1_pass"] += 1
             else: b["t1_fail"].append((name, summary, pr["t12_err"]))
             if do_t2:

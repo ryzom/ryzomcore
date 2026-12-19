@@ -33,6 +33,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the reference folder, required
+import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 
 SKIP_CODE = 77
@@ -261,13 +262,10 @@ def main():
     def process_direct(indexed):
         idx, path = indexed
         res = {"path": path, "t1": None, "t2": None, "igs": []}
-        # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
         if args.t1:
-            res["t1"] = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), path],
-                                       capture_output=True).returncode == 0
+            res["t1"] = round_trip.run(corpus_bin, path, False, tempfile.gettempdir()).passed
         if args.t2:
-            res["t2"] = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), "--parse", path],
-                                       capture_output=True).returncode == 0
+            res["t2"] = round_trip.run(corpus_bin, path, True, tempfile.gettempdir()).passed
         if args.t3:
             outdir = os.path.join(args.out, "direct%d" % idx)
             os.makedirs(outdir, exist_ok=True)

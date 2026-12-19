@@ -49,6 +49,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of 
 import anim_corpus  # same-directory .anim reader (parsed comparison of the material animations)
 import tool_failures  # the list of the tools expected to fail on files
 import corpus_folders  # the reference folder, required
+import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 
 # the kinds of output whose writers this script holds against the list of same_name.py
@@ -339,13 +340,10 @@ def main():
         if not is_ole(path):
             res["stub"] = True
             return res
-        # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
         if args.t1:
-            r = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), path], capture_output=True)
-            res["t1"] = r.returncode == 0
+            res["t1"] = round_trip.run(corpus_bin, path, False, tempfile.gettempdir()).passed
         if args.t2:
-            r = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), "--parse", path], capture_output=True)
-            res["t2"] = r.returncode == 0
+            res["t2"] = round_trip.run(corpus_bin, path, True, tempfile.gettempdir()).passed
         if args.t3:
             # folders of the file's own (export_folders), emptied first: they hold what this export wrote, whatever the
             # other jobs write
