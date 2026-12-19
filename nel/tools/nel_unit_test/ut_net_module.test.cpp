@@ -547,12 +547,8 @@ void PrintTo(IModuleProxy *proxy, std::ostream *os)
 class CUTNetModule : public testing::Test
 {
 protected:
-	NLMISC::CApplicationContext context;
-
 	void SetUp() override
 	{
-		context = NLMISC::CApplicationContext();
-
 		NLMISC::createDebug(nullptr);
 	}
 

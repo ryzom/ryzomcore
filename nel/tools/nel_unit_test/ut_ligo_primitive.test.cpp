@@ -30,11 +30,9 @@ protected:
 	string	_WorkingPath;
 	string _RefPrimFileName;
 	NLLIGO::CLigoConfig _LigoConfig;
-	NLMISC::CApplicationContext context;
 
 	void SetUp() override
 	{
-		context = NLMISC::CApplicationContext();
 		NLMISC::createDebug(nullptr);
 		_RestorePath = NLMISC::CPath::getCurrentPath();
 		NLMISC::CPath::setCurrentPath(_WorkingPath.c_str());
