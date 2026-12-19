@@ -38,6 +38,7 @@
 
 #include <nel/misc/types_nl.h>
 #include <nel/misc/rgba.h>
+#include <nel/misc/matrix.h>
 
 #include <set>
 #include <string>
@@ -45,6 +46,7 @@
 
 namespace NL3D {
 class IShape;
+class CMesh;
 class CScene;
 class CTileBank;
 class CShapeBank;
@@ -150,15 +152,38 @@ void reloadLandscapeSeasonTextures(NL3D::CTileBank &bank, const std::string &ban
 /// the workspace source fallbacks before any context pass runs.
 void ensureDbRootFrom(const std::string &inputPath);
 
-/** Build every eligible non-zone mesh node of the loaded scene into a display shape and
- *	instance it into the viewer scene (ShapeBank->add + createInstance + clipAddChild under the
- *	landscape model, the plugin's "big hack to sort"). Eligibility is the plugin's viewport
- *	rule, broader than any export filter: every GeomObject node that is not an RklPatch zone
- *	and not a "[NELLIGO]" debug marker; nodes whose evaluation fails warn and are skipped.
- *	Instances stand at the node's world TM at t=0.
+/// A mesh of the scene shown around the zones, as the view builds it: the node's name, the display
+/// shape (owned by the caller), and the node's world TM at the time of the file
+struct SContextMesh
+{
+	std::string Name;
+	NL3D::CMesh *Mesh;
+	NLMISC::CMatrix Matrix;
+	SContextMesh()
+	    : Mesh(nullptr)
+	{
+	}
+};
+
+/** Build every eligible non-zone mesh node of the loaded scene into a display shape (no view
+ *	needed). Eligibility is the plugin's viewport rule, broader than any export filter: every
+ *	GeomObject node that is not an RklPatch zone and not a "[NELLIGO]" debug marker; nodes whose
+ *	evaluation fails warn and are skipped (stats.Skipped), meta-geometry is filtered.
+ */
+void buildContextMeshes(PMAXLOAD::SLoadedMax &lm, std::vector<SContextMesh> &out, SContextStats &stats);
+
+/** buildContextMeshes, each mesh instanced into the viewer scene (ShapeBank->add + createInstance
+ *	+ clipAddChild under the landscape model, the plugin's "big hack to sort"). Instances stand at
+ *	the node's world TM.
  */
 void addContextMeshes(PMAXLOAD::SLoadedMax &lm, NL3D::CScene *scene, NL3D::CShapeBank *shapeBank,
                       NL3D::CLandscapeModel *land, SContextStats &stats);
+
+/** --dump-context: the context meshes and the scene lights of a file, built as the view builds
+ *	them, without a view: one line each ("context mesh 'name' at (x, y, z)", "context light 'name'
+ *	type"), then a count line. Exit code 0, or 1 when the file does not load.
+ */
+int dumpContextObjects(const std::string &path);
 
 /** Scene ambient color: the render-environment reference's ambient controller (environment
  *	reference 0) default value at t=0, the storage counterpart of the original exporter's

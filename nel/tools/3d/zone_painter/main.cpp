@@ -954,6 +954,9 @@ int main(int argc, char **argv)
 	args.addArg("", "dump-zone-props", "file.max",
 	            "Headless: print Ligo Rotate / Symmetry / Passable / Use Bounding Box appdata "
 	            "for every zone node in file.max; exit (verification hook).");
+	args.addArg("", "dump-context", "file.max",
+	    "Headless: build the objects the view shows around the zones of file.max (the context meshes and "
+	    "the scene lights) as the viewer builds them, print one line each; exit. Does not open the viewer.");
 	args.addArg("", "season", "sp|su|au|wi",
 	            "Initial landscape season texture preference (spring/summer/autumn/winter). "
 	            "Default: auto (first available postfix, historically spring). Only seasons that "
@@ -1149,6 +1152,13 @@ args.addArg("", "instances", "NxM",
 	if (args.haveLongArg("dump-zone-props"))
 	{
 		return dumpZoneProps(args.getLongArg("dump-zone-props")[0]);
+	}
+
+	// Headless: the context objects of the view
+	if (args.haveLongArg("dump-context"))
+	{
+		NL3D::registerSerial3d();
+		return ZPCTX::dumpContextObjects(args.getLongArg("dump-context")[0]);
 	}
 
 	// Season preference before bank load so the first resolveBankTextures uses it

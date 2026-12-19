@@ -570,11 +570,9 @@ void resolveBankTextures(NL3D::CTileBank &bank, const std::string &bankPath,
 	resolveNamesWithSeasons(names, nullptr, resolvedOut, missingOut);
 }
 
-void addContextMeshes(PMAXLOAD::SLoadedMax &lm, NL3D::CScene *scene, NL3D::CShapeBank *shapeBank,
-                      NL3D::CLandscapeModel *land, SContextStats &stats)
+void buildContextMeshes(PMAXLOAD::SLoadedMax &lm, std::vector<SContextMesh> &out, SContextStats &stats)
 {
 	SCENELIB::SNodeTMCache tmCache;
-	std::set<std::string> usedNames;
 	CSceneClassContainer *ssc = lm.Scene->container();
 	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
 	{
@@ -654,13 +652,31 @@ void addContextMeshes(PMAXLOAD::SLoadedMax &lm, NL3D::CScene *scene, NL3D::CShap
 			fprintf(stderr, "WARNING: context mesh '%s' build failed: %s\n", name.c_str(), e.what());
 			continue;
 		}
+		SContextMesh built;
+		built.Name = name;
+		built.Mesh = mesh;
+		// The node's world TM (correct for nested parents too; root-level nodes match the baked
+		// shape defaults the plugin displayed)
+		built.Matrix = toNelMatrix(SCENELIB::getNodeTM(node, tmCache));
+		out.push_back(built);
+	}
+}
 
+void addContextMeshes(PMAXLOAD::SLoadedMax &lm, NL3D::CScene *scene, NL3D::CShapeBank *shapeBank,
+    NL3D::CLandscapeModel *land, SContextStats &stats)
+{
+	std::vector<SContextMesh> meshes;
+	buildContextMeshes(lm, meshes, stats);
+	std::set<std::string> usedNames;
+	for (size_t i = 0; i < meshes.size(); ++i)
+	{
+		const std::string &name = meshes[i].Name;
 		// Unique bank name per instance
 		std::string bankName = name;
 		int suffix = 1;
 		while (!usedNames.insert(bankName).second)
 			bankName = name + NLMISC::toString("~%d", suffix++);
-		shapeBank->add(bankName, mesh);
+		shapeBank->add(bankName, meshes[i].Mesh);
 		NL3D::CTransformShape *inst = scene->createInstance(bankName);
 		if (!inst)
 		{
@@ -668,13 +684,11 @@ void addContextMeshes(PMAXLOAD::SLoadedMax &lm, NL3D::CScene *scene, NL3D::CShap
 			fprintf(stderr, "WARNING: context mesh '%s': createInstance failed\n", name.c_str());
 			continue;
 		}
-		// Stand at the node's world TM at t=0 (correct for nested parents too; root-level
-		// nodes match the baked shape defaults the plugin displayed).
 		inst->setTransformMode(NL3D::ITransformable::DirectMatrix);
-		inst->setMatrix(toNelMatrix(SCENELIB::getNodeTM(node, tmCache)));
+		inst->setMatrix(meshes[i].Matrix);
 		// The plugin's "Big hack to sort": clip-parent the instance under the landscape model
 		land->clipAddChild(inst);
-		stats.Shapes.push_back(mesh);
+		stats.Shapes.push_back(meshes[i].Mesh);
 		++stats.Built;
 	}
 }
@@ -879,6 +893,40 @@ uint setupPaintLights(PMAXLOAD::SLoadedMax &lm, NL3D::CLandscape &landscape, NL3
 		++n;
 	}
 	return n;
+}
+
+int dumpContextObjects(const std::string &path)
+{
+	PMAXLOAD::SLoadedMax lm;
+	if (!PMAXLOAD::loadMaxFile(path, lm) || !lm.Scene)
+	{
+		fprintf(stderr, "ERROR: dump-context cannot load %s\n", path.c_str());
+		return 1;
+	}
+	// (the database root the XRef objects of the file resolve through, as the viewer derives it)
+	ensureDbRootFrom(path);
+	SContextStats stats;
+	std::vector<SContextMesh> meshes;
+	buildContextMeshes(lm, meshes, stats);
+	for (size_t i = 0; i < meshes.size(); ++i)
+	{
+		const NLMISC::CVector pos = meshes[i].Matrix.getPos();
+		printf("context mesh '%s' at (%.3f, %.3f, %.3f)\n", meshes[i].Name.c_str(), pos.x, pos.y, pos.z);
+		delete meshes[i].Mesh;
+	}
+	std::vector<SDecodedLight> lights;
+	decodeSceneLights(lm, lights);
+	static const char *const s_TypeNames[] = { "ambient", "point", "directional", "spot" };
+	for (size_t i = 0; i < lights.size(); ++i)
+	{
+		const NL3D::CLightmapLight &l = lights[i].L;
+		const uint type = (uint)l.Type;
+		printf("context light '%s' %s%s\n", l.Name.c_str(), type < 4 ? s_TypeNames[type] : "unknown", lights[i].Realtime ? " realtime" : "");
+	}
+	printf("OK dump-context: %u meshes built, %u skipped, %u filtered; %u lights\n", (uint)meshes.size(), stats.Skipped, stats.Filtered,
+	    (uint)lights.size());
+	PMAXLOAD::freeLoadedMax(lm);
+	return 0;
 }
 
 } /* namespace ZPCTX */

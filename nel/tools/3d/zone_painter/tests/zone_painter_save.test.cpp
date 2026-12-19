@@ -539,4 +539,17 @@ TEST(ZonePainterValueAtTime, TheNeighbourHintsOfAnEmbeddedCopyWithoutAPlaceAreNo
 	EXPECT_TRUE(logHas(dir + "hints0.log", "neighbor-hints dump 'copy_at_0': source=embedded count=2")) << tail(dir + "hints0.log", 6);
 }
 
+// The objects the view shows around the zones, built without a view (--dump-context): the meshes of the test scene at their
+// places (box_plain at (40, 0, 0), anim_box at (40, 80, 0), its keys' value at frame 0), its lights, no zone
+TEST(ZonePainterSave, TheContextObjectsAreBuiltAsTheViewBuildsThem)
+{
+	const std::string dir = scratchDir("context");
+	EXPECT_EQ(0, runPainter({ "--dump-context", PIPELINE_MAX_TEST_SCENE }, dir + "context.log")) << tail(dir + "context.log", 6);
+	EXPECT_TRUE(logHas(dir + "context.log", "context mesh 'box_plain' at (40.000, 0.000, 0.000)")) << tail(dir + "context.log", 6);
+	EXPECT_TRUE(logHas(dir + "context.log", "context mesh 'anim_box' at (40.000, 80.000, 0.000)")) << tail(dir + "context.log", 6);
+	EXPECT_TRUE(logHas(dir + "context.log", "context light 'light_omni' point realtime")) << linesWith(dir + "context.log", "context light");
+	EXPECT_FALSE(logHas(dir + "context.log", "context mesh '1_AA'")) << "a zone is no context object";
+	EXPECT_TRUE(logHas(dir + "context.log", "OK dump-context: ")) << tail(dir + "context.log", 6);
+}
+
 /* end of file */
