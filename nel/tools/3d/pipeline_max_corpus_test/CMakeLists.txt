@@ -271,13 +271,18 @@ IF (Python3_Interpreter_FOUND)
 	# the reference's (two shapes: one MRM shape identical, one mesh float-equal): 544 ident + 1535 floateq + 1040
 	# lightmap-verified + 132 mapext-verified = 3251 good; 157 differ + 181 lightmap-diff + 0 mapext-diff - 30
 	# collapse = 308 charged; 30 MRM shapes differ in their collapse alone.
+	# Measured 2026-12-19 a third time after the corner angle of a render normal is rounded as the reference's and the
+	# weights of a blended Physique vertex are divided by their sum first (1421 shapes better, none worse): 1954 ident
+	# + 349 floateq + 1014 lightmap-verified + 69 mapext-verified = 3386 good; 61 differ + 142 lightmap-diff + 0
+	# mapext-diff - 1 collapse = 202 charged; one MRM shape differs in its collapse alone (ge_hof_armor03_bottes, a
+	# node with two skin modifiers).
 	# The exports expected to fail are the shape entries of gltf_corpus_expected_failures.txt, each with its reason; a
 	# file that fails and is not listed fails the test, and so does a listed file that does not fail.
 	# A shape or a material animation of one name that several files of a project write is an ASSET ERROR line naming
 	# all its writers; same_name_outputs.txt lists those of the graphics folder, and one it does not list, or a listed
 	# one that is gone, fails the test (as in the scripts of the other kinds, same_name.py).
 	ADD_TEST(NAME pipeline_max_shape_corpus
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3251 --max-diff 308 --mrm-collapse 30
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3386 --max-diff 202 --mrm-collapse 1
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -346,7 +351,7 @@ IF (Python3_Interpreter_FOUND)
 	# tier (2e-6/32-ULP, normals 1e-4) must hold under the Max-2010-matching compiler/float
 	# model too (the floors of the x64 build). Self-skips (exit 77) without that build tree.
 	ADD_TEST(NAME pipeline_max_shape_corpus_vs2008
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3251 --max-diff 308 --mrm-collapse 30
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3386 --max-diff 202 --mrm-collapse 1
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin ${NEL_CORPUS_VS2008_BIN}
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -505,9 +510,13 @@ IF (Python3_Interpreter_FOUND)
 	# Measured 2026-12-17 against the reference whose MRM shapes the export plugin built from this tree wrote again
 	# (2026-12-16, against MRM shapes of the builder before it: 197 shapes differ, ge_mission_hut and fy_bt_comptoir
 	# among them): shapes 28 identical + 697 floateq + 376 repacked + 195 diff; TGAs and logs as above.
+	# Measured 2026-12-19 after the corner angle and the Physique weights follow the reference's arithmetic: shapes
+	# 156 identical, 152 diff; TGAs 1532 identical + 518 near + 334 diff. The one more is z_fy_fortress_porte03_1,
+	# whose shape now has the reference's vertices (it differed before, 156 against 152) and whose two other maps
+	# came nearer.
 	ADD_TEST(NAME pipeline_max_lightmap_corpus
 		COMMAND ${Python3_EXECUTABLE} lightmap_corpus.py --gate
-			--max-shape-diff 195 --max-tga-diff 333 --max-log-diff 1
+			--max-shape-diff 152 --max-tga-diff 334 --max-log-diff 1
 			--max-lm-fail 0 --max-harness-error 0 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
