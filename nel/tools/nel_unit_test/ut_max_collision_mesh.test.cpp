@@ -51,6 +51,7 @@
 #include "../3d/pipeline_max_export_common/edit_mesh_mod.h"
 #include "../3d/pipeline_max_export_common/spline_shape.h"
 #include "../3d/pipeline_max_export_common/spline_mesh.h"
+#include "../3d/pipeline_max_export_common/db_path.h"
 #include "../3d/pipeline_max_export_common/parametric_mesh.h"
 #include "../3d/pipeline_max_export_shape/mesh_eval.h"
 #include "../3d/pipeline_max/builtin/geom_object.h"
@@ -380,6 +381,43 @@ TEST(CUTMaxCollisionMesh, TheEdgesInsideACapAreInvisible)
 		}
 		EXPECT_EQ(r.Surface, surface) << "face " << i;
 		EXPECT_EQ(r.Material, material) << "face " << i;
+	}
+}
+
+// The shape export evaluates a spline to the visible edges of the mesh the program makes of it, which a UVW Map of face
+// mapping reads: the node fy_module_col_nb01 of the same brick (the spline of its XRef object under an Edit Mesh) evaluates
+// to the first 35 faces of the reference collision mesh, their corners and their visible edges
+TEST(CUTMaxCollisionMesh, ASplineEvaluatesToTheVisibleEdgesOfTheMeshTheProgramMakesOfIt)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	DBPATH::reset();
+	DBPATH::setDefaultRoot(graphicsFolder());
+	PMAXLOAD::SLoadedMax *lm = PMAXLOAD::loadMaxFileCached(graphicsFolder() + "landscape/ligo/desert/max/zonematerial-desert-nb01.max");
+	ASSERT_TRUE(lm && lm->Scene);
+	CNodeImpl *node = nullptr;
+	CSceneClassContainer *ssc = lm->Scene->container();
+	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end() && !node; ++it)
+	{
+		CNodeImpl *n = dynamic_cast<CNodeImpl *>(it->second);
+		if (n && ucstring(n->userName()).toUtf8() == "fy_module_col_nb01")
+			node = n;
+	}
+	ASSERT_TRUE(node);
+	MESHEVAL::SEvalMesh mesh;
+	ASSERT_TRUE(MESHEVAL::evalNodeMesh(*node, mesh));
+	const uint32 faces = 35;
+	ASSERT_EQ(faces, mesh.Faces.size());
+	for (uint32 i = 0; i < faces; ++i)
+	{
+		const SModuleFace &r = s_ModuleFaces[i];
+		// (Visibility 0, 1 and 2 of a collision face are the edges 1, 2 and 0 of the face)
+		const bool visibility[3] = { (mesh.Faces[i].Flags & 2) != 0, (mesh.Faces[i].Flags & 4) != 0, (mesh.Faces[i].Flags & 1) != 0 };
+		for (uint k = 0; k < 3; ++k)
+		{
+			EXPECT_EQ(r.V[k], mesh.Faces[i].V[k]) << "face " << i << ", corner " << k;
+			EXPECT_EQ(r.Visibility[k], visibility[k]) << "face " << i << ", edge " << k;
+		}
 	}
 }
 #endif

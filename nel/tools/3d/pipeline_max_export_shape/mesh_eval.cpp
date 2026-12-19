@@ -2973,8 +2973,10 @@ static bool extractSplineMesh(CSceneClass *base, SEvalMesh &out, const std::stri
 		f.V[0] = sm.Faces[i].V[0];
 		f.V[1] = sm.Faces[i].V[1];
 		f.V[2] = sm.Faces[i].V[2];
-		f.SmGroup = 1;   // cap faces share one smoothing group (reference normals are smooth)
-		f.Flags = 0x7;   // matID 0, all edges visible
+		f.SmGroup = 1; // cap faces share one smoothing group (reference normals are smooth)
+		// matID 0; the edges along the curves visible, those inside a cap hidden, as the program converts a spline (the
+		// collision meshes of the splines of the ligo bricks have them so), which a UVW Map of face mapping reads
+		f.Flags = sm.Faces[i].EdgeVis & 0x7u;
 	}
 	return true;
 }
