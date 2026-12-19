@@ -123,7 +123,7 @@ const int s_RightColumn = 30;
 /// The share of the height the panel of the bottom tabs opens at, the first time, in percent, and the height two rows of
 /// samples take in it with its strip, which it has at least where the window has the room.
 const int s_BottomPanelShare = 36;
-const int s_BottomPanelRows = 270;
+const int s_BottomPanelRows = 292;
 /// The share of the Materials tab Multi/Sub-Object takes the first time, in percent.
 const int s_MultiSubShare = 40;
 

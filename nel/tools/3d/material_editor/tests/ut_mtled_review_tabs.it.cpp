@@ -32,6 +32,7 @@
 #include <QToolButton>
 
 #include "integration_support.h"
+#include "theme.h"
 #include "ui/main_window.h"
 #include "ui/materials_panel.h"
 #include "ui/scene_panel.h"
@@ -144,6 +145,17 @@ void picturesAt(const QSize &size)
 	saveWindow(f, QString("6_console_%1.png").arg(tag));
 	window->setBottomPanelShown(false);
 	saveWindow(f, QString("7_collapsed_%1.png").arg(tag));
+
+	// the dark theme: the tabs and their icons on the dark palette, each panel on its second tab
+	applyTheme(ThemeDark);
+	window->setBottomPanelShown(true);
+	window->showBottomTab(CMainWindow::BottomMaterials);
+	saveWindow(f, QString("8_dark_%1.png").arg(tag));
+	window->showLightingPanel();
+	window->setEditPage(CMainWindow::PageNode);
+	window->showBottomTab(CMainWindow::BottomMessages);
+	saveWindow(f, QString("8_dark_second_tabs_%1.png").arg(tag));
+	applyTheme(ThemeSystem);
 }
 
 } // namespace
