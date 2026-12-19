@@ -10,6 +10,8 @@
  * read() below, which says the error with the file, what the painter does about it, what is not read, and
  * the error's own words (the node, the controller, the time, why, and the remedy). What the painter does
  * is decided per read:
+ * - an object shown around the zones (a context mesh or light): left out of the view, the rest loads; no
+ *   save renews a file's thumbnail from that view (leftOutOfView);
  * - a zone of an opened file, of a neighbour file or of a placed context brick, whose place decides where
  *   patches are painted and welded: the open, or the operation, is refused as a whole;
  * - a command line mode: its error line and exit code 1.
@@ -79,6 +81,7 @@ inline void say(const std::string &line)
 	static std::set<std::string> s_Said;
 	if (!s_Said.insert(line).second)
 		return;
+	fflush(stdout); // (between the lines printed before it in a log that takes both)
 	fprintf(stderr, "ERROR: %s\n", line.c_str());
 	fflush(stderr);
 }
@@ -102,6 +105,24 @@ bool read(const SWhere &where, const std::string &subject, const std::string &no
 			say(line);
 		return false;
 	}
+}
+
+/// The objects left out of the view because a value of them is not read at the time of their file ("the mesh 'box01'"),
+/// each once: a picture of the view lacks them, so while any is left out no save renews a file's thumbnail from it
+inline std::vector<std::string> &leftOutOfView()
+{
+	static std::vector<std::string> s_LeftOut;
+	return s_LeftOut;
+}
+
+/// Notes an object left out of the view (once)
+inline void noteLeftOutOfView(const std::string &what)
+{
+	std::vector<std::string> &all = leftOutOfView();
+	for (size_t i = 0; i < all.size(); ++i)
+		if (all[i] == what)
+			return;
+	all.push_back(what);
 }
 
 } /* namespace ZPTIME */

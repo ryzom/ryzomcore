@@ -67,9 +67,19 @@ struct SContextStats
 	uint Skipped;  // eligible mesh nodes whose build failed (warned)
 	uint Filtered; // meta-geometry excluded by node properties (breakdown below)
 	uint FilteredHidden, FilteredCollision, FilteredAccel, FilteredClass;
+	uint LeftOut; // mesh nodes a value of which is not read at the time of the file (an error each)
 	std::vector<NL3D::IShape *> Shapes; // built shapes (bank-owned; texture resolution walks them)
-	SContextStats() : Built(0), Skipped(0), Filtered(0),
-		FilteredHidden(0), FilteredCollision(0), FilteredAccel(0), FilteredClass(0) { }
+	SContextStats()
+	    : Built(0)
+	    , Skipped(0)
+	    , Filtered(0)
+	    , FilteredHidden(0)
+	    , FilteredCollision(0)
+	    , FilteredAccel(0)
+	    , FilteredClass(0)
+	    , LeftOut(0)
+	{
+	}
 };
 
 /** Out-of-the-box texture resolution for the context meshes: the built shapes carry BARE
@@ -168,20 +178,23 @@ struct SContextMesh
 /** Build every eligible non-zone mesh node of the loaded scene into a display shape (no view
  *	needed). Eligibility is the plugin's viewport rule, broader than any export filter: every
  *	GeomObject node that is not an RklPatch zone and not a "[NELLIGO]" debug marker; nodes whose
- *	evaluation fails warn and are skipped (stats.Skipped), meta-geometry is filtered.
+ *	evaluation fails warn and are skipped (stats.Skipped), meta-geometry is filtered. A node a value
+ *	of which is not read at the time of the file (file, the scene's) is left out of the view with
+ *	its error (ZPTIME::read, stats.LeftOut, ZPTIME::leftOutOfView); the rest builds.
  */
-void buildContextMeshes(PMAXLOAD::SLoadedMax &lm, std::vector<SContextMesh> &out, SContextStats &stats);
+void buildContextMeshes(PMAXLOAD::SLoadedMax &lm, const std::string &file, std::vector<SContextMesh> &out, SContextStats &stats);
 
 /** buildContextMeshes, each mesh instanced into the viewer scene (ShapeBank->add + createInstance
  *	+ clipAddChild under the landscape model, the plugin's "big hack to sort"). Instances stand at
  *	the node's world TM.
  */
-void addContextMeshes(PMAXLOAD::SLoadedMax &lm, NL3D::CScene *scene, NL3D::CShapeBank *shapeBank,
-                      NL3D::CLandscapeModel *land, SContextStats &stats);
+void addContextMeshes(PMAXLOAD::SLoadedMax &lm, const std::string &file, NL3D::CScene *scene, NL3D::CShapeBank *shapeBank, NL3D::CLandscapeModel *land,
+    SContextStats &stats);
 
 /** --dump-context: the context meshes and the scene lights of a file, built as the view builds
  *	them, without a view: one line each ("context mesh 'name' at (x, y, z)", "context light 'name'
- *	type"), then a count line. Exit code 0, or 1 when the file does not load.
+ *	type"), an error for each left out, then a count line. Exit code 0 (what is left out is left
+ *	out of the view, the rest shown), or 1 when the file does not load.
  */
 int dumpContextObjects(const std::string &path);
 
@@ -195,15 +208,17 @@ bool decodeSceneAmbient(PMAXLOAD::SLoadedMax &lm, NLMISC::CRGBA &out);
 /** Driver lights (the includeMeshes branch's getLights -> setLight): every decodable scene
  *	light (no appdata filter in the original driver path, directional included), color scaled
  *	by the light multiplier like the original driver conversion. Returns the light count set.
+ *	A light a value of which is not read at the time of the file is left out with its error.
  */
-uint setupDriverLights(PMAXLOAD::SLoadedMax &lm, NL3D::IDriver *driver);
+uint setupDriverLights(PMAXLOAD::SLoadedMax &lm, const std::string &file, NL3D::IDriver *driver);
 
 /** CPaintLight parity (unconditional in the plugin): enable the scene lighting system, set
  *	the landscape dynamic-light attenuation cap, and create a point-light model per scene
  *	light checked for realtime export (directional lights skipped, ambient-only respected).
- *	Returns the number of light models created.
+ *	Returns the number of light models created. A light a value of which is not read at the
+ *	time of the file is left out with its error.
  */
-uint setupPaintLights(PMAXLOAD::SLoadedMax &lm, NL3D::CLandscape &landscape, NL3D::CScene &scene);
+uint setupPaintLights(PMAXLOAD::SLoadedMax &lm, const std::string &file, NL3D::CLandscape &landscape, NL3D::CScene &scene);
 
 } /* namespace ZPCTX */
 

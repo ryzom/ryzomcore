@@ -77,6 +77,8 @@
 #include "../pipeline_max_export_shape/mesh_build.h"
 #include "../pipeline_max_export_shape/lm_scene_build.h"
 
+#include "zp_value_at_time.h"
+
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
 
@@ -570,7 +572,49 @@ void resolveBankTextures(NL3D::CTileBank &bank, const std::string &bankPath,
 	resolveNamesWithSeasons(names, nullptr, resolvedOut, missingOut);
 }
 
-void buildContextMeshes(PMAXLOAD::SLoadedMax &lm, std::vector<SContextMesh> &out, SContextStats &stats)
+/// One context mesh through the shared shape evaluation (the clod reuse route) and the mesh build: false, with its warning,
+/// when it does not build. Throws EValueAtTime where a value it is made of is not read at the time of the file
+static bool buildContextMesh(CNodeImpl &node, const std::string &name, SCENELIB::SNodeTMCache &tmCache, SContextMesh &out)
+{
+	MAXMATH::Matrix3M localTM = MESHBUILD::getLocalMatrix(node, tmCache);
+	// The node's world TM (correct for nested parents too; root-level nodes match the baked shape
+	// defaults the plugin displayed)
+	const NLMISC::CMatrix world = toNelMatrix(SCENELIB::getNodeTM(&node, tmCache));
+	MATBUILD::SMaxMeshBaseBuild maxBaseBuild;
+	NL3D::CMeshBase::CMeshBaseBuild buildBaseMesh;
+	MESHBUILD::buildBaseMeshInterface(buildBaseMesh, maxBaseBuild, node, tmCache, localTM,
+	    /*exportLighting=*/false);
+	MESHEVAL::SEvalMesh evalMesh;
+	std::vector<std::string> warnings;
+	if (!MESHEVAL::evalNodeMesh(node, evalMesh, &warnings))
+	{
+		fprintf(stderr, "WARNING: context mesh '%s' skipped:", name.c_str());
+		for (size_t w = 0; w < warnings.size(); ++w)
+			fprintf(stderr, " %s", warnings[w].c_str());
+		fprintf(stderr, "\n");
+		return false;
+	}
+	NL3D::CMesh::CMeshBuild buildMesh;
+	MESHBUILD::buildMeshInterface(evalMesh, buildMesh, buildBaseMesh, maxBaseBuild, node, tmCache,
+	    /*skinned=*/false);
+	NL3D::CMesh *mesh = new NL3D::CMesh();
+	try
+	{
+		mesh->build(buildBaseMesh, buildMesh);
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		delete mesh;
+		fprintf(stderr, "WARNING: context mesh '%s' build failed: %s\n", name.c_str(), e.what());
+		return false;
+	}
+	out.Name = name;
+	out.Mesh = mesh;
+	out.Matrix = world;
+	return true;
+}
+
+void buildContextMeshes(PMAXLOAD::SLoadedMax &lm, const std::string &file, std::vector<SContextMesh> &out, SContextStats &stats)
 {
 	SCENELIB::SNodeTMCache tmCache;
 	CSceneClassContainer *ssc = lm.Scene->container();
@@ -620,53 +664,31 @@ void buildContextMeshes(PMAXLOAD::SLoadedMax &lm, std::vector<SContextMesh> &out
 			if (APPDATA::getScriptAppDataStr(node, NEL3D_APPDATA_COLLISION_EXTERIOR, "") == "1") { ++stats.Filtered; ++stats.FilteredCollision; continue; }
 		}
 
-		// Plain-mesh build through the shared shape evaluation (the clod reuse route).
-		MAXMATH::Matrix3M localTM = MESHBUILD::getLocalMatrix(*node, tmCache);
-		MATBUILD::SMaxMeshBaseBuild maxBaseBuild;
-		NL3D::CMeshBase::CMeshBaseBuild buildBaseMesh;
-		MESHBUILD::buildBaseMeshInterface(buildBaseMesh, maxBaseBuild, *node, tmCache, localTM,
-		                                  /*exportLighting=*/false);
-		MESHEVAL::SEvalMesh evalMesh;
-		std::vector<std::string> warnings;
-		if (!MESHEVAL::evalNodeMesh(*node, evalMesh, &warnings))
-		{
-			++stats.Skipped;
-			fprintf(stderr, "WARNING: context mesh '%s' skipped:", name.c_str());
-			for (size_t w = 0; w < warnings.size(); ++w)
-				fprintf(stderr, " %s", warnings[w].c_str());
-			fprintf(stderr, "\n");
-			continue;
-		}
-		NL3D::CMesh::CMeshBuild buildMesh;
-		MESHBUILD::buildMeshInterface(evalMesh, buildMesh, buildBaseMesh, maxBaseBuild, *node, tmCache,
-		                              /*skinned=*/false);
-		NL3D::CMesh *mesh = new NL3D::CMesh();
-		try
-		{
-			mesh->build(buildBaseMesh, buildMesh);
-		}
-		catch (const NLMISC::Exception &e)
-		{
-			delete mesh;
-			++stats.Skipped;
-			fprintf(stderr, "WARNING: context mesh '%s' build failed: %s\n", name.c_str(), e.what());
-			continue;
-		}
+		// A mesh a value of which is not read at the time of the file is left out of the view, said
+		// as an error; the rest of the scene builds
 		SContextMesh built;
-		built.Name = name;
-		built.Mesh = mesh;
-		// The node's world TM (correct for nested parents too; root-level nodes match the baked
-		// shape defaults the plugin displayed)
-		built.Matrix = toNelMatrix(SCENELIB::getNodeTM(node, tmCache));
+		bool ok = false;
+		if (!ZPTIME::read(ZPTIME::SWhere(file, "the mesh '" + name + "' is left out of the view"), "a value it is made of", name,
+		        [&] { ok = buildContextMesh(*node, name, tmCache, built); }))
+		{
+			++stats.LeftOut;
+			ZPTIME::noteLeftOutOfView("the mesh '" + name + "'");
+			continue;
+		}
+		if (!ok)
+		{
+			++stats.Skipped;
+			continue;
+		}
 		out.push_back(built);
 	}
 }
 
-void addContextMeshes(PMAXLOAD::SLoadedMax &lm, NL3D::CScene *scene, NL3D::CShapeBank *shapeBank,
-    NL3D::CLandscapeModel *land, SContextStats &stats)
+void addContextMeshes(PMAXLOAD::SLoadedMax &lm, const std::string &file, NL3D::CScene *scene, NL3D::CShapeBank *shapeBank, NL3D::CLandscapeModel *land,
+    SContextStats &stats)
 {
 	std::vector<SContextMesh> meshes;
-	buildContextMeshes(lm, meshes, stats);
+	buildContextMeshes(lm, file, meshes, stats);
 	std::set<std::string> usedNames;
 	for (size_t i = 0; i < meshes.size(); ++i)
 	{
@@ -743,9 +765,13 @@ struct SDecodedLight
 	bool Realtime;
 };
 
-static void decodeSceneLights(PMAXLOAD::SLoadedMax &lm, std::vector<SDecodedLight> &out)
+// A light a value of which is not read at the time of the file (its place, its target's) is left
+// out of the view, said as an error (once a run: the paint and the driver lights decode twice)
+static void decodeSceneLights(PMAXLOAD::SLoadedMax &lm, const std::string &file, std::vector<SDecodedLight> &out, uint *leftOut = nullptr)
 {
 	out.clear();
+	if (leftOut)
+		*leftOut = 0;
 	SCENELIB::SNodeTMCache tmCache;
 	// Node-handle map for the exclusion-list resolution (unused for display, required by the
 	// decode signature)
@@ -772,11 +798,21 @@ static void decodeSceneLights(PMAXLOAD::SLoadedMax &lm, std::vector<SDecodedLigh
 		if (obj->classDesc()->superClassId() != 0x30) continue; // lights only
 		SDecodedLight dl;
 		dl.Realtime = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_EXPORT_REALTIME_LIGHT, 1) == 1;
-		if (!LMSCENE::convertLightmapLight(dl.L, *node, tmCache, nodeByHandle))
+		const std::string name = SCENELIB::nodeName(*node);
+		bool decoded = false;
+		if (!ZPTIME::read(ZPTIME::SWhere(file, "the light '" + name + "' is left out of the view"), "a value it is made of", name,
+		        [&] { decoded = LMSCENE::convertLightmapLight(dl.L, *node, tmCache, nodeByHandle); }))
+		{
+			if (leftOut)
+				++*leftOut;
+			ZPTIME::noteLeftOutOfView("the light '" + name + "'");
+			continue;
+		}
+		if (!decoded)
 		{
 			if (dl.Realtime)
 				fprintf(stderr, "WARNING: light '%s' undecodable (or lightmap-unchecked); skipped for display\n",
-				        SCENELIB::nodeName(*node).c_str());
+				    name.c_str());
 			continue;
 		}
 		out.push_back(dl);
@@ -797,10 +833,10 @@ static NLMISC::CRGBA multColor(NLMISC::CRGBA c, float mult)
 	return out;
 }
 
-uint setupDriverLights(PMAXLOAD::SLoadedMax &lm, NL3D::IDriver *driver)
+uint setupDriverLights(PMAXLOAD::SLoadedMax &lm, const std::string &file, NL3D::IDriver *driver)
 {
 	std::vector<SDecodedLight> lights;
-	decodeSceneLights(lm, lights);
+	decodeSceneLights(lm, file, lights);
 	uint n = 0;
 	for (size_t i = 0; i < lights.size() && n < 8; ++i)
 	{
@@ -851,14 +887,14 @@ uint setupDriverLights(PMAXLOAD::SLoadedMax &lm, NL3D::IDriver *driver)
 	return n;
 }
 
-uint setupPaintLights(PMAXLOAD::SLoadedMax &lm, NL3D::CLandscape &landscape, NL3D::CScene &scene)
+uint setupPaintLights(PMAXLOAD::SLoadedMax &lm, const std::string &file, NL3D::CLandscape &landscape, NL3D::CScene &scene)
 {
 	// CPaintLight::setup preamble
 	landscape.setDynamicLightingMaxAttEnd(1000);
 	scene.enableLightingSystem(true);
 
 	std::vector<SDecodedLight> lights;
-	decodeSceneLights(lm, lights);
+	decodeSceneLights(lm, file, lights);
 	uint n = 0;
 	for (size_t i = 0; i < lights.size(); ++i)
 	{
@@ -907,7 +943,7 @@ int dumpContextObjects(const std::string &path)
 	ensureDbRootFrom(path);
 	SContextStats stats;
 	std::vector<SContextMesh> meshes;
-	buildContextMeshes(lm, meshes, stats);
+	buildContextMeshes(lm, path, meshes, stats);
 	for (size_t i = 0; i < meshes.size(); ++i)
 	{
 		const NLMISC::CVector pos = meshes[i].Matrix.getPos();
@@ -915,7 +951,8 @@ int dumpContextObjects(const std::string &path)
 		delete meshes[i].Mesh;
 	}
 	std::vector<SDecodedLight> lights;
-	decodeSceneLights(lm, lights);
+	uint lightsLeftOut = 0;
+	decodeSceneLights(lm, path, lights, &lightsLeftOut);
 	static const char *const s_TypeNames[] = { "ambient", "point", "directional", "spot" };
 	for (size_t i = 0; i < lights.size(); ++i)
 	{
@@ -923,8 +960,8 @@ int dumpContextObjects(const std::string &path)
 		const uint type = (uint)l.Type;
 		printf("context light '%s' %s%s\n", l.Name.c_str(), type < 4 ? s_TypeNames[type] : "unknown", lights[i].Realtime ? " realtime" : "");
 	}
-	printf("OK dump-context: %u meshes built, %u skipped, %u filtered; %u lights\n", (uint)meshes.size(), stats.Skipped, stats.Filtered,
-	    (uint)lights.size());
+	printf("OK dump-context: %u meshes built, %u skipped, %u filtered, %u left out; %u lights, %u left out\n", (uint)meshes.size(), stats.Skipped,
+	    stats.Filtered, stats.LeftOut, (uint)lights.size(), lightsLeftOut);
 	PMAXLOAD::freeLoadedMax(lm);
 	return 0;
 }

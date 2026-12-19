@@ -418,6 +418,20 @@ bool prepareThumbnailOverride(const std::string &srcMax, std::vector<uint8> &siO
 		return true; // --no-thumbnail: byte-pure saves, SI stream always untouched
 	if (!want)
 		return true; // not requested - OK, no override
+	if (!ZPTIME::leftOutOfView().empty())
+	{
+		// A picture of the view would lack the objects its context display left out (values not
+		// read at the time of their file, each said as an error): the file keeps its thumbnail
+		const std::vector<std::string> &lacks = ZPTIME::leftOutOfView();
+		std::string names;
+		for (size_t i = 0; i < lacks.size() && i < 4; ++i)
+			names += (i ? ", " : "") + lacks[i];
+		if (lacks.size() > 4)
+			names += NLMISC::toString(" and %u more", (uint)(lacks.size() - 4));
+		fprintf(stderr, "WARNING: %s: the thumbnail is not renewed, the view lacks %s, left out as a value of it is not read at the time of the file; SI left unchanged\n",
+		    srcMax.c_str(), names.c_str());
+		return true;
+	}
 
 	NLMISC::CBitmap bmp;
 	if (captureTopDownThumbnail(bmp, zoneIds))

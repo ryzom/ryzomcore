@@ -552,4 +552,29 @@ TEST(ZonePainterSave, TheContextObjectsAreBuiltAsTheViewBuildsThem)
 	EXPECT_TRUE(logHas(dir + "context.log", "OK dump-context: ")) << tail(dir + "context.log", 6);
 }
 
+// An object shown around the zones a value of which is not read at the time of its file is left out of the view with its
+// error, and the rest of the scene is shown: the keyed box anim_box itself and the light light_omni linked under it, at
+// frame 25; box_plain and the other lights stay (--dump-context builds them as the view does)
+TEST(ZonePainterValueAtTime, AContextObjectWithoutAPlaceIsLeftOutOfTheView)
+{
+	const std::string dir = scratchDir("time_context");
+	const std::string at25 = dir + "context_at_25.max";
+	std::string err;
+	ASSERT_TRUE(testSceneCopy(at25, 4000, { "light_omni" }, err)) << err;
+	const std::string log = dir + "context.log";
+	EXPECT_EQ(0, runPainter({ "--dump-context", at25 }, log)) << tail(log, 6);
+
+	const std::string mesh = "ERROR: " + at25 + ": the mesh 'anim_box' is left out of the view: a value it is made of is not read at the time of "
+	    + "the file (its Bezier Position controller (0x00002008, 0x00000000) has no value at frame 25 that the tools read";
+	EXPECT_TRUE(logHas(log, mesh)) << linesWith(log, "ERROR");
+	const std::string light = "ERROR: " + at25 + ": the light 'light_omni' is left out of the view: a value it is made of is not read at the time of "
+	    + "the file " + s_BoxNotAt25;
+	EXPECT_TRUE(logHas(log, light)) << linesWith(log, "ERROR");
+	EXPECT_FALSE(logHas(log, "context mesh 'anim_box'")) << linesWith(log, "anim_box");
+	EXPECT_FALSE(logHas(log, "context light 'light_omni'")) << linesWith(log, "light_omni");
+	EXPECT_TRUE(logHas(log, "context mesh 'box_plain' at (40.000, 0.000, 0.000)")) << tail(log, 6);
+	EXPECT_TRUE(logHas(log, "context light 'light_dir' directional realtime")) << linesWith(log, "context light");
+	EXPECT_TRUE(logHas(log, "OK dump-context: ")) << tail(log, 6);
+}
+
 /* end of file */

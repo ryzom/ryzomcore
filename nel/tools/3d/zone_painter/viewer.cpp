@@ -1040,9 +1040,11 @@ int runViewer(std::vector<SPaintZone> &zones, NL3D::CTileBank &bank, ZPPAINT::CP
 			zpRebuildTilesetPalette();
 		}
 
-		// Scene point lights (CPaintLight parity - unconditional in the plugin's myThread)
+		// Scene point lights (CPaintLight parity - unconditional in the plugin's myThread). What the
+		// context display leaves out (values not read at the time of the file) is noted from here on.
+		ZPTIME::leftOutOfView().clear();
 		{
-			uint nPaintLights = ZPCTX::setupPaintLights(lm, theLand->Landscape, scene);
+			uint nPaintLights = ZPCTX::setupPaintLights(lm, g_InputPath, theLand->Landscape, scene);
 			if (g_verbose || nPaintLights)
 				printf("paint lights: %u point-light models\n", nPaintLights);
 		}
@@ -1058,7 +1060,7 @@ int runViewer(std::vector<SPaintZone> &zones, NL3D::CTileBank &bank, ZPPAINT::CP
 			printf("context textures: %u authored paths resolved, %u unresolved, %u directories registered\n",
 			       texResolved, texMissing, texDirs);
 			ZPCTX::SContextStats ctxStats;
-			ZPCTX::addContextMeshes(lm, &scene, shapeBank, theLand, ctxStats);
+			ZPCTX::addContextMeshes(lm, g_InputPath, &scene, shapeBank, theLand, ctxStats);
 			uint shapeTexResolved = 0, shapeTexMissing = 0;
 			ZPCTX::resolveContextShapeTextures(ctxStats, shapeTexResolved, shapeTexMissing);
 			printf("context shape textures: %u resolved, %u missing\n", shapeTexResolved, shapeTexMissing);
@@ -1066,12 +1068,12 @@ int runViewer(std::vector<SPaintZone> &zones, NL3D::CTileBank &bank, ZPPAINT::CP
 			bool haveAmbient = ZPCTX::decodeSceneAmbient(lm, ambient);
 			if (haveAmbient)
 				driver->setAmbientColor(ambient);
-			uint nDriverLights = ZPCTX::setupDriverLights(lm, driver);
-			printf("context meshes: %u built, %u skipped, %u filtered (hidden %u, collision %u, accel %u, class %u); driver lights: %u; ambient: %s\n",
-			       ctxStats.Built, ctxStats.Skipped, ctxStats.Filtered,
-			       ctxStats.FilteredHidden, ctxStats.FilteredCollision, ctxStats.FilteredAccel, ctxStats.FilteredClass,
-			       nDriverLights,
-			       haveAmbient ? NLMISC::toString("%u,%u,%u", ambient.R, ambient.G, ambient.B).c_str() : "default (not decoded)");
+			uint nDriverLights = ZPCTX::setupDriverLights(lm, g_InputPath, driver);
+			printf("context meshes: %u built, %u skipped, %u filtered (hidden %u, collision %u, accel %u, class %u), %u left out; driver lights: %u; ambient: %s\n",
+			    ctxStats.Built, ctxStats.Skipped, ctxStats.Filtered,
+			    ctxStats.FilteredHidden, ctxStats.FilteredCollision, ctxStats.FilteredAccel, ctxStats.FilteredClass,
+			    ctxStats.LeftOut, nDriverLights,
+			    haveAmbient ? NLMISC::toString("%u,%u,%u", ambient.R, ambient.G, ambient.B).c_str() : "default (not decoded)");
 		}
 
 		// 3D HUD overlay text is opt-in via --font. Panel status/hints already cover
