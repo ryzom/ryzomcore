@@ -262,13 +262,18 @@ IF (Python3_Interpreter_FOUND)
 	# of their finest level only and 23 in their finest level otherwise. 16 shapes whose interface welds run since the
 	# property fix differ between the plugin's export and the tools' in their normals (one of them in vertices as well);
 	# the cause is not traced.
+	# Measured 2026-12-19 after the shape export evaluates an Extrude modifier at the bottom of the stack of a shape
+	# (the shoulder rings of the male body interface file, with which 56 shapes of 29 files of common/characters weld
+	# at the arm holes): 543 ident + 1534 floateq + 1040 lightmap-verified + 132 mapext-verified = 3249 good; 159 differ
+	# + 181 lightmap-diff + 0 mapext-diff - 31 collapse = 309 charged; of the MRM shapes that differ, 31 in their
+	# collapse alone, 49 in the normals of their finest level only and 22 in their finest level otherwise.
 	# The exports expected to fail are the shape entries of gltf_corpus_expected_failures.txt, each with its reason; a
 	# file that fails and is not listed fails the test, and so does a listed file that does not fail.
 	# A shape or a material animation of one name that several files of a project write is an ASSET ERROR line naming
 	# all its writers; same_name_outputs.txt lists those of the graphics folder, and one it does not list, or a listed
 	# one that is gone, fails the test (as in the scripts of the other kinds, same_name.py).
 	ADD_TEST(NAME pipeline_max_shape_corpus
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3205 --max-diff 355 --mrm-collapse 29
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3249 --max-diff 309 --mrm-collapse 31
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -337,7 +342,7 @@ IF (Python3_Interpreter_FOUND)
 	# tier (2e-6/32-ULP, normals 1e-4) must hold under the Max-2010-matching compiler/float
 	# model too (the floors of the x64 build). Self-skips (exit 77) without that build tree.
 	ADD_TEST(NAME pipeline_max_shape_corpus_vs2008
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3205 --max-diff 355 --mrm-collapse 29
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3249 --max-diff 309 --mrm-collapse 31
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin ${NEL_CORPUS_VS2008_BIN}
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
