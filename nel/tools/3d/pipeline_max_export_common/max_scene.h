@@ -604,8 +604,14 @@ bool isDummy(PIPELINE::MAX::BUILTIN::INode &node);
 // every edit of the script).
 bool isParticleSystemObject(PIPELINE::MAX::CSceneClass *object);
 
-// The file of the particle system an object holds: the constant string parameter 0 of its parameter block, as the file
-// stores it. False when the object has no such parameter, or one a controller drives.
+// The parameter block of a NeL particle system object: the first reference of the object that is a ParamBlock2, which
+// the library decodes whatever the second part of the object's class id (CNelParticleSystem is registered with one of
+// them); NULL when the object has none.
+PIPELINE::MAX::BUILTIN::CParamBlock2 *particleSystemBlock(PIPELINE::MAX::CSceneClass *object);
+
+// The file of the particle system an object holds: the constant text parameter 0 (CNelParticleSystem::ParamFileName) of
+// its parameter block, as UTF-8 (CParamBlock2::getText: the stored 8-bit characters read as Windows-1252). False when
+// the object has no such parameter, or one a controller drives.
 bool particleSystemFile(PIPELINE::MAX::CSceneClass *object, std::string &file);
 
 // The instance group export writes the node as an instance of the group it names (the test it makes in each of its

@@ -150,7 +150,7 @@ int pmbExportIgsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, 
     std::vector<std::pair<std::string, std::vector<uint8> > > &igsOut);
 
 // From ../pipeline_max_export_anim/main.cpp: the anim process's whole-file flow, returning the
-// serialized CAnimation (1 = produced, 3 = nothing). bareNodesOut: selection nodes exported
+// serialized CAnimation (1 = produced, 2 = produced without a value it does not read, 3 = nothing, -1 = error). bareNodesOut: selection nodes exported
 // with an EMPTY prefix — they own the bare "pos"/"rotquat"/"scale"/"<target>MorphFactor" track
 // names (Ryzom per-node convention).
 int pmbExportAnimForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
@@ -1570,9 +1570,10 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		std::vector<uint8> anim;
 		std::vector<std::string> bareNodes;
 		const int animResult = pmbExportAnimForGltf(maxPath, lm, anim, &bareNodes);
-		if (animResult < 0)
+		// (a value the animation does not read, said by its error line, fails the run once the glTF is written with the rest)
+		if (animResult < 0 || animResult == 2)
 			refusedFlows = true;
-		if (animResult == 1 && !anim.empty())
+		if ((animResult == 1 || animResult == 2) && !anim.empty())
 		{
 			std::string animName = NLMISC::toLowerAscii(NLMISC::CFile::getFilenameWithoutExtension(maxPath));
 			embedBlob(b, "nel_anim", animName, anim);

@@ -78,10 +78,13 @@
 #include "../pipeline_max/builtin/storage/app_data.h"
 #include "../pipeline_max/builtin/control_keyframer.h"
 #include "../pipeline_max/builtin/control_transform.h"
+#include "../pipeline_max/builtin/control_on_off.h"
+#include "../pipeline_max/builtin/param_block_2.h"
 
 #include "../pipeline_max_export_common/biped_rig.h"
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/max_load.h"
+#include "../pipeline_max_export_common/max_scene.h"
 #include "../pipeline_max_export_common/tool_args.h"
 #include "../pipeline_max_export_common/tool_contracts.h"
 #include "../pipeline_max_export_common/track_build.h"
@@ -106,13 +109,11 @@ static const sint32 TIME_POS_INFINITY = 0x7fffffff;
 // (PRS/LookAt TM controllers are the typed CControlPRS/CControlLookAt since §10j-dix)
 static const NLMISC::CClassId CLASSID_BIPED_VHT_CTRL(0x00009156, 0x00000000);
 static const NLMISC::CClassId CLASSID_MORPHER(0x17bb6854, 0xa5cba2a3);
-static const NLMISC::CClassId CLASSID_PARAM_BLOCK_2(0x00000082, 0x00000000);
 // Controllers that split a value into one float controller per component
 static const NLMISC::CClassId CLASSID_EULER_XYZ(0x00002012, 0x00000000);
 static const NLMISC::CClassId CLASSID_POSITION_XYZ(0x118f7e02, 0xffee238a);
 // Scripted-plugin class ids carry a per-script-edit PartB; match PartA only, like the
 // reference exporter (export_nel.h NEL_PARTICLE_SYSTEM_CLASS_ID / BOOL_CONTROL_CLASS_ID).
-static const uint32 CLASSID_PARTA_ONOFF_CTRL = 0x984b8d27;
 // Camera superclass (isCamera in the reference)
 static const TSClassId SCLASS_CAMERA = 0x00000020;
 
@@ -968,27 +969,27 @@ static void addMorphTracks(NL3D::CAnimation &animation, INode &node, const std::
 // controllers occupy the PB2's reference slots in record order (single-controller case verified
 // against fy_hom_co_fu_tir/tir2/co_p_tir; no multi-controller PS exists in the corpus).
 
-// On/Off (bool) controller -> ConstBool track, replicating buildOnOffTrack. Storage: orphan
-// chunks 0x0130 key count, per key 0x0100 time + 0x0110 flags, 0x0140 boundary state. The
-// value toggles at each key; 0x0140 = 1 observed on every key-bearing corpus instance,
-// interpreted as the state BEFORE the first key (both boundary interpretations agree on the
-// even-key-count corpus instances; an odd-count file would discriminate — none exists).
-static NL3D::ITrack *buildOnOffTrack(CReferenceMaker *ctrl)
+// The values of the scene the export does not read, said each with an error line that names its node: the animation is
+// written without them and the run fails (buildSceneAnimation counts them)
+static uint s_ValuesNotRead = 0;
+
+// On/Off (bool) controller -> ConstBool track, replicating buildOnOffTrack: the value toggles at each key, from the state
+// before the first key (COnOffController, the one decode of the class: 0x0140 = 1 is observed on every key-bearing
+// corpus instance, both boundary interpretations agree on the even-key-count corpus instances; an odd-count file would
+// discriminate, none exists). A controller whose chunks do not have the layout is not read: an error line names the
+// node and why, and no track is made.
+static NL3D::ITrack *buildOnOffTrack(const COnOffController &onOff, INode &node, const char *what)
 {
-	std::vector<sint32> times;
-	uint32 initState = 0;
-	const CStorageContainer::TStorageObjectContainer &orphans = ctrl->orphanedChunks();
-	for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
+	if (!onOff.valid())
 	{
-		CStorageRaw *raw = dynamic_cast<CStorageRaw *>(it->second);
-		if (!raw || raw->Value.size() != 4) continue;
-		uint32 v;
-		memcpy(&v, nlVectorData(raw->Value), 4);
-		if (it->first == 0x0100) times.push_back((sint32)v);
-		else if (it->first == 0x0140) initState = v;
+		std::cerr << "ERROR: node '" << ucstring(node.userName()).toUtf8() << "': its " << what << " controller is not read: " << onOff.layoutError()
+		          << "; the track is not written\n";
+		++s_ValuesNotRead;
+		return NULL;
 	}
+	const std::vector<sint32> times = onOff.toggleTimes();
 	NL3D::CTrackKeyFramerConstBool *track = new NL3D::CTrackKeyFramerConstBool();
-	bool state = initState != 0;
+	bool state = onOff.initialState();
 	for (uint i = 0; i < times.size(); ++i)
 	{
 		state = !state;
@@ -1009,62 +1010,37 @@ static NL3D::ITrack *buildOnOffTrack(CReferenceMaker *ctrl)
 static void addParticleSystemTracks(NL3D::CAnimation &animation, INode &node, const std::string &parentName)
 {
 	CReferenceMaker *obj = objectOfNode(node);
-	if (!obj) return;
-	if (obj->classDesc()->classId().a() != CLASSID_PARTA_NEL_PS) return;
+	if (!MAXSCENE::isParticleSystemObject(obj)) return;
 
-	// Find the object's ParamBlock2 and parse its param records.
-	CReferenceMaker *pb2 = nullptr;
-	for (uint i = 0; i < obj->nbReferences() && !pb2; ++i)
-	{
-		CReferenceMaker *r = obj->getReference(i);
-		if (r && r->classDesc()->classId() == CLASSID_PARAM_BLOCK_2)
-			pb2 = r;
-	}
+	// The object's ParamBlock2: a parameter a controller drives owns the reference slot of its controller
+	// (CParamBlock2::SParam::RefSlot)
+	CParamBlock2 *pb2 = MAXSCENE::particleSystemBlock(obj);
 	if (!pb2) return;
-
-	// Param id -> PB2 reference slot, assigned in 0x000e record order for controller-backed
-	// (non-constant) params.
-	std::map<uint16, uint> ctrlSlotOfParam;
-	{
-		uint slot = 0;
-		const CStorageContainer::TStorageObjectContainer &orphans = pb2->orphanedChunks();
-		for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
-		{
-			if (it->first != 0x000e) continue;
-			CStorageRaw *raw = dynamic_cast<CStorageRaw *>(it->second);
-			if (!raw || raw->Value.size() < 15) continue;
-			uint16 paramId, paramType;
-			memcpy(&paramId, nlVectorData(raw->Value), 2);
-			memcpy(&paramType, nlVectorData(raw->Value) + 2, 2);
-			uint8 flag = raw->Value[14];
-			if (!(flag & 0x40))
-				ctrlSlotOfParam[paramId] = slot++;
-		}
-	}
 
 	// PSParam0..3 = params 1..4 (float keyframers)
 	for (uint k = 0; k < 4; ++k)
 	{
-		std::map<uint16, uint>::iterator it = ctrlSlotOfParam.find((uint16)(1 + k));
-		if (it == ctrlSlotOfParam.end()) continue;
-		NL3D::ITrack *track = buildATrack(pb2->getReference(it->second), typeFloat);
-		noteUnsampled(pb2->getReference(it->second), track, ucstring(obj->classDesc()->displayName()).toUtf8(), typeFloat);
+		const CParamBlock2::SParam *param = pb2->findParam((uint16)(CNelParticleSystem::ParamUser0 + k));
+		if (!param || !param->RefBacked) continue;
+		NL3D::ITrack *track = buildATrack(pb2->getReference(param->RefSlot), typeFloat);
+		noteUnsampled(pb2->getReference(param->RefSlot), track, ucstring(obj->classDesc()->displayName()).toUtf8(), typeFloat);
 		std::string name = parentName + NL3D::CParticleSystemModel::getPSParamName((uint)NL3D::CParticleSystemModel::PSParam0 + k);
 		addTrackChecked(animation, name, track);
 	}
 
 	// PSTrigger = param 5 (On/Off controller)
 	{
-		std::map<uint16, uint>::iterator it = ctrlSlotOfParam.find((uint16)5);
-		if (it == ctrlSlotOfParam.end()) return;
-		CReferenceMaker *ctrl = pb2->getReference(it->second);
+		const CParamBlock2::SParam *param = pb2->findParam((uint16)CNelParticleSystem::ParamTrigger);
+		if (!param || !param->RefBacked) return;
+		CReferenceMaker *ctrl = pb2->getReference(param->RefSlot);
 		if (!ctrl) return;
-		if (ctrl->classDesc()->classId().a() != CLASSID_PARTA_ONOFF_CTRL)
+		COnOffController *onOff = dynamic_cast<COnOffController *>(ctrl);
+		if (!onOff)
 		{
 			fprintf(stderr, "WARNING: PSTrigger controller is not an On/Off controller, skipped\n");
 			return;
 		}
-		NL3D::ITrack *track = buildOnOffTrack(ctrl);
+		NL3D::ITrack *track = buildOnOffTrack(*onOff, node, "PSTrigger");
 		addTrackChecked(animation, parentName + "PSTrigger", track);
 	}
 }
@@ -1671,24 +1647,19 @@ static int runDiffRig(const char *pathA, const char *pathB, const char *outPath)
 }
 
 // ---------------------------------------------------------------------------------------------
-// Entry point for the max2gltf writer (pipeline_max_export_gltf compiles this file with
-// PMB_ANIM_NO_MAIN): run exactly the standalone flow — $Bip01-first + EXPORT_NODE_ANIMATION
-// selection in scene order, addAnimation per node — and hand back the serialized CAnimation.
-// The bytes ride the glTF as the lossless nel_anim blob (dual representation per the plan:
-// sampled interop channels are a later additive tier; the blob is the byte-exact carrier).
-// Loads the .max through this tool's own loader/registry, independent of the caller's state.
-// Returns 1 with animOut filled, 3 when nothing to export, -1 on load/serial failure and when
-// several nodes are named Bip01 (with an error line).
 // The animation of a scene as this tool exports it (CNelExport::exportAnim, scene=false): the selection is $Bip01 first
 // (case-insensitive and at any depth, as the export scripts select it), then every node with EXPORT_NODE_ANIMATION ==
 // "1", in scene order; each selected node's tracks are added under its prefix. bareNodesOut, when given, gets the
 // selected nodes exported with an empty prefix: they own the bare "pos"/"rotquat"/"scale" and "<target>MorphFactor"
-// track names (the Ryzom per-node convention), which the glTF sampled-channel tier needs to know. Returns
-// TOOLARGS::ExitOk with the animation built, ExitNothing when no node is selected, ExitError when the scene has
-// several skeleton roots (said, naming maxPath).
+// track names (the Ryzom per-node convention), which the glTF sampled-channel tier needs to know. notRead: the count of
+// the values of the scene the export does not read (an error line names the node of each): the animation is built
+// without them. Returns TOOLARGS::ExitOk with the animation built, ExitNothing when no node is selected, ExitError when
+// the scene has several skeleton roots (said, naming maxPath).
 static int buildSceneAnimation(const std::string &maxPath, CSceneClassContainer *ssc, NL3D::CAnimation &animFile,
-    std::vector<std::string> *bareNodesOut)
+    std::vector<std::string> *bareNodesOut, uint &notRead)
 {
+	notRead = 0;
+	s_ValuesNotRead = 0;
 	std::vector<INode *> selection;
 	std::set<INode *> selected;
 	INode *rootNode = ssc->scene()->rootNode();
@@ -1734,9 +1705,15 @@ static int buildSceneAnimation(const std::string &maxPath, CSceneClassContainer 
 		addAnimation(animFile, *node, nodeName, root, ssc);
 	}
 	sayUnsampledAnimations();
+	notRead = s_ValuesNotRead;
 	return TOOLARGS::ExitOk;
 }
 
+// Entry point for the glTF converter (pipeline_max_export_gltf compiles this file with PMB_ANIM_NO_MAIN): the animation
+// of the scene the caller loaded, as this tool exports it (buildSceneAnimation), serialized. The bytes ride the glTF as
+// the nel_anim blob. Returns 1 with animOut filled, 2 with it filled when a value of the scene is not read (an error
+// line names its node), 3 when nothing to export, -1 on a serial failure and when several nodes are named Bip01 (with
+// an error line).
 int pmbExportAnimForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
                          std::vector<uint8> &animOut,
                          std::vector<std::string> *bareNodesOut)
@@ -1744,7 +1721,8 @@ int pmbExportAnimForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 	NL3D::registerSerial3d(); // internally guarded
 
 	NL3D::CAnimation animFile;
-	const int built = buildSceneAnimation(maxPath, lm.Scene->container(), animFile, bareNodesOut);
+	uint notRead = 0;
+	const int built = buildSceneAnimation(maxPath, lm.Scene->container(), animFile, bareNodesOut, notRead);
 	if (built == TOOLARGS::ExitNothing)
 		return 3;
 	if (built != TOOLARGS::ExitOk)
@@ -1761,7 +1739,7 @@ int pmbExportAnimForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 		fprintf(stderr, "ERROR: anim serial failed for %s: %s\n", maxPath.c_str(), e.what());
 		return -1;
 	}
-	return 1;
+	return notRead ? 2 : 1;
 }
 
 #ifndef PMB_ANIM_NO_MAIN
@@ -1895,7 +1873,8 @@ int main(int argc, char **argv)
 
 	// --- The animation of the scene (buildSceneAnimation)
 	NL3D::CAnimation animFile;
-	const int built = buildSceneAnimation(maxFile, ssc, animFile, NULL);
+	uint notRead = 0;
+	const int built = buildSceneAnimation(maxFile, ssc, animFile, NULL, notRead);
 	if (built == TOOLARGS::ExitNothing)
 	{
 		std::cerr << "WARNING: " << TOOLCONTRACTS::AnimNothing.Text << " in " << maxFile << "\n";
@@ -1926,7 +1905,8 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	return 0;
+	// a value not read (its error line says which) fails the run once the animation is written
+	return notRead ? TOOLARGS::ExitError : TOOLARGS::ExitOk;
 }
 #endif /* PMB_ANIM_NO_MAIN */
 

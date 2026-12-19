@@ -38,6 +38,7 @@
 #include "../pipeline_max/storage_object.h"
 #include "../pipeline_max/builtin/node_impl.h"
 #include "../pipeline_max/builtin/reference_maker.h"
+#include "../pipeline_max/builtin/param_block_2.h"
 
 #include "appdata_util.h"
 #include "export_ids.h"
@@ -54,7 +55,6 @@ namespace MAXSCENE {
 static const NLMISC::CClassId CLASSID_RKL_PATCH_OBJECT(0x368c679f, 0x711c22ee);
 static const NLMISC::CClassId CLASSID_TARGET_OBJECT(0x00001020, 0x00000000);
 static const uint32 CLASSID_PARTA_DUMMY = 0x876234;
-static const NLMISC::CClassId CLASSID_PARAM_BLOCK_2(0x00000082, 0x00000000);
 static const TSClassId SCLASS_GEOMOBJECT = 0x00000010;
 
 bool isZone(INode &node)
@@ -88,43 +88,21 @@ bool isParticleSystemObject(CSceneClass *object)
 	return object && object->classDesc()->classId().a() == CLASSID_PARTA_NEL_PS;
 }
 
+CParamBlock2 *particleSystemBlock(CSceneClass *object)
+{
+	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(object);
+	for (uint i = 0; rm && i < rm->nbReferences(); ++i)
+	{
+		if (CParamBlock2 *pb2 = dynamic_cast<CParamBlock2 *>(rm->getReference(i)))
+			return pb2;
+	}
+	return NULL;
+}
+
 bool particleSystemFile(CSceneClass *object, std::string &file)
 {
-	// The constant string parameter 0 of the first ParamBlock2 the object references, from the raw records of the block:
-	// 0x000e = [u16 parameter id][u16 type][10 bytes][flag byte, bit 0x40: a constant value follows][u32 length]
-	// [characters, the null counted in the length]
-	const uint16 paramId = 0;
-	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(object);
-	if (!rm) return false;
-	CReferenceMaker *pb2 = nullptr;
-	for (uint i = 0; i < rm->nbReferences() && !pb2; ++i)
-	{
-		CReferenceMaker *r = dynamic_cast<CReferenceMaker *>(rm->getReference(i));
-		if (r && dynamic_cast<CSceneClass *>(r) && dynamic_cast<CSceneClass *>(r)->classDesc()->classId() == CLASSID_PARAM_BLOCK_2)
-			pb2 = r;
-	}
-	if (!pb2) return false;
-	const CStorageContainer::TStorageObjectContainer &orphans = pb2->orphanedChunks();
-	for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
-	{
-		if (it->first != 0x000e) continue;
-		CStorageRaw *raw = dynamic_cast<CStorageRaw *>(it->second);
-		if (!raw || raw->Value.size() < 15) continue;
-		uint16 id;
-		memcpy(&id, nlVectorData(raw->Value), 2);
-		if (id != paramId) continue;
-		uint8 flag = raw->Value[14];
-		if (!(flag & 0x40)) return false; // controller-backed, not a constant
-		if (raw->Value.size() < 15 + 4) return false;
-		uint32 len;
-		memcpy(&len, nlVectorData(raw->Value) + 15, 4);
-		if (len > raw->Value.size() - 19) len = (uint32)(raw->Value.size() - 19);
-		std::string s((const char *)nlVectorData(raw->Value) + 19, len);
-		while (!s.empty() && s[s.size() - 1] == '\0') s.resize(s.size() - 1);
-		file = s;
-		return true;
-	}
-	return false;
+	CParamBlock2 *pb2 = particleSystemBlock(object);
+	return pb2 && pb2->getText((uint16)CNelParticleSystem::ParamFileName, file);
 }
 
 bool isInstanceGroupInstance(INode &node)
