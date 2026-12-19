@@ -82,6 +82,7 @@
 #include "../pipeline_max_export_common/biped_rig.h"
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/max_load.h"
+#include "../pipeline_max_export_common/tool_args.h"
 #include "../pipeline_max_export_common/track_build.h"
 #include "../pipeline_max/biped/biped_driven.h"
 #include "biped_anim.h"
@@ -1746,40 +1747,79 @@ int pmbExportAnimForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 }
 
 #ifndef PMB_ANIM_NO_MAIN
+static const char *const s_Tool = "pipeline_max_export_anim";
+// The options of the tool that take a value (an option given without it is a usage error that names it)
+static const char *const s_ValueOptions[] = { "--dump-samples", "--dump-max-frame", "--bip", "--diff-rig", "--dump-rig", "--author-jump", NULL };
+
+static void usage(FILE *f)
+{
+	fprintf(f, "usage: pipeline_max_export_anim [--bip <take.bip>] [--com-node-prefix] [--dump-samples <out.txt> [--dump-max-frame <f>]] <input.max> <output.anim>\n");
+	fprintf(f, "       pipeline_max_export_anim --diff-rig <A.max> <B.max> <out.txt>\n");
+	fprintf(f, "       pipeline_max_export_anim --dump-rig <input.max> [<out.txt>]\n");
+	fprintf(f, "       pipeline_max_export_anim --author-jump <skel.max> <idle_source.max> <out.max>\n");
+	fprintf(f, "       pipeline_max_export_anim --help\n");
+	fprintf(f, "  --bip loads Character Studio motion keys from a .bip take (Snowballs workflow:\n");
+	fprintf(f, "        figure .max + bip/*.bip) and overrides the figure file's keytracks.\n");
+	fprintf(f, "  --com-node-prefix names a bare-based COM's tracks '<nodeName>.pos/.rotquat'\n");
+	fprintf(f, "        (Snowballs 2003 anim shape; Ryzom per-node refs are bare 'pos'/'rotquat').\n");
+	fprintf(f, "  --dump-samples writes the biped samples of Bip01 up to --dump-max-frame (60) instead of the animation.\n");
+	fprintf(f, "  --diff-rig, --dump-rig: the rig of the bipeds of the files, compared or written; --author-jump: a file of the\n");
+	fprintf(f, "        jump of a skeleton made from an idle animation.\n");
+	fprintf(f, "%s", TOOLARGS::exitCodesHelp(true));
+}
+
+// The arguments of a mode of the tool that takes them alone (--diff-rig and the others): from first on, between least and
+// most of them, none an option. False, said, otherwise
+static bool modeArguments(int argc, char **argv, int first, int least, int most)
+{
+	if (TOOLARGS::refusedAfterOptions(s_Tool, argc, argv, first, most))
+		return false;
+	if (argc - first < least)
+	{
+		fprintf(stderr, "ERROR: the option '%s' is given without the arguments it takes (%s --help lists what it takes)\n", argv[first - 1], s_Tool);
+		return false;
+	}
+	return true;
+}
+
 int main(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
 	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
-	if (argc >= 5 && std::string(argv[1]) == "--diff-rig")
-		return runDiffRig(argv[2], argv[3], argv[4]);
-	if (argc >= 3 && std::string(argv[1]) == "--dump-rig")
-		return runDumpRig(argv[2], argc >= 4 ? argv[3] : nullptr);
-	if (argc >= 5 && std::string(argv[1]) == "--author-jump")
-		return BIPAUTHOR::runAuthorJump(argv[2], argv[3], argv[4]);
+	if (argc >= 2 && std::string(argv[1]) == "--diff-rig")
+		return modeArguments(argc, argv, 2, 3, 3) ? runDiffRig(argv[2], argv[3], argv[4]) : (int)TOOLARGS::ExitUsage;
+	if (argc >= 2 && std::string(argv[1]) == "--dump-rig")
+		return modeArguments(argc, argv, 2, 1, 2) ? runDumpRig(argv[2], argc >= 4 ? argv[3] : nullptr) : (int)TOOLARGS::ExitUsage;
+	if (argc >= 2 && std::string(argv[1]) == "--author-jump")
+		return modeArguments(argc, argv, 2, 3, 3) ? BIPAUTHOR::runAuthorJump(argv[2], argv[3], argv[4]) : (int)TOOLARGS::ExitUsage;
 
 	const char *dumpSamples = nullptr;
 	double dumpMaxFrame = 60.0;
 	const char *bipFile = nullptr;
 	int argi = 1;
-	while (argi < argc && argv[argi][0] == '-' && argv[argi][1] == '-')
+	while (argi < argc && TOOLARGS::isOption(argv[argi]))
 	{
+		if (TOOLARGS::isHelp(argv[argi]))
+		{
+			usage(stdout);
+			return TOOLARGS::ExitOk;
+		}
 		if (std::string(argv[argi]) == "--dump-samples" && argi + 1 < argc) { dumpSamples = argv[argi + 1]; argi += 2; }
 		else if (std::string(argv[argi]) == "--dump-max-frame" && argi + 1 < argc) { dumpMaxFrame = atof(argv[argi + 1]); argi += 2; }
 		else if (std::string(argv[argi]) == "--bip" && argi + 1 < argc) { bipFile = argv[argi + 1]; argi += 2; }
 		else if (std::string(argv[argi]) == "--com-node-prefix") { g_comNodePrefix = true; ++argi; }
-		else break;
+		else
+		{
+			TOOLARGS::refused(s_Tool, argv[argi], s_ValueOptions);
+			return TOOLARGS::ExitUsage;
+		}
 	}
+	if (TOOLARGS::refusedAfterOptions(s_Tool, argc, argv, argi, 2))
+		return TOOLARGS::ExitUsage;
 	if (argc - argi < 2)
 	{
-		std::cerr << "usage: pipeline_max_export_anim [--bip <take.bip>] [--com-node-prefix] [--dump-samples <out.txt> [--dump-max-frame <f>]] <input.max> <output.anim>\n";
-		std::cerr << "       pipeline_max_export_anim --diff-rig <A.max> <B.max> <out.txt>\n";
-		std::cerr << "       pipeline_max_export_anim --author-jump <skel.max> <idle_source.max> <out.max>\n";
-		std::cerr << "  --bip loads Character Studio motion keys from a .bip take (Snowballs workflow:\n";
-		std::cerr << "        figure .max + bip/*.bip) and overrides the figure file's keytracks.\n";
-		std::cerr << "  --com-node-prefix names a bare-based COM's tracks '<nodeName>.pos/.rotquat'\n";
-		std::cerr << "        (Snowballs 2003 anim shape; Ryzom per-node refs are bare 'pos'/'rotquat').\n";
-		std::cerr << "exit codes: 0 ok, 1 error, 3 nothing to export\n";
-		return 1;
+		usage(stderr);
+		return TOOLARGS::ExitUsage;
 	}
 	const char *maxFile = argv[argi];
 	const char *animOut = argv[argi + 1];

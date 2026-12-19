@@ -85,6 +85,7 @@ using namespace PIPELINE::MAX::BIPED;
 
 #include "../pipeline_max_export_common/biped_rig.h"
 #include "../pipeline_max_export_common/max_load.h"
+#include "../pipeline_max_export_common/tool_args.h"
 
 using namespace PMAX_RIG;
 
@@ -625,6 +626,22 @@ int pmbExportSkelForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 }
 
 #ifndef PMB_SKEL_NO_MAIN
+static const char *const s_Tool = "pipeline_max_export_skel";
+// The options of the tool that take a value (an option given without it is a usage error that names it)
+static const char *const s_ValueOptions[] = { "--frame", "--gltf", "--maxscript", "--manifest", "--dump-rig", NULL };
+
+static void usage(FILE *f)
+{
+	fprintf(f, "usage: pipeline_max_export_skel [--double] [--gltf <path>] [--maxscript <out.ms>] [--manifest <out.txt>] [--dump-rig <out.txt>]\n");
+	fprintf(f, "                                [--allow-biped-degraded] [--frame <n>] <input.max> <output.skel>\n");
+	fprintf(f, "       pipeline_max_export_skel --help\n");
+	fprintf(f, "  --double: the world matrices accumulated in double; --gltf: also a glTF of the skeleton;\n");
+	fprintf(f, "  --maxscript, --manifest, --dump-rig: also the script fragment, the manifest and the rig the decode reconstructs;\n");
+	fprintf(f, "  --allow-biped-degraded: kept for older command lines, it changes nothing\n");
+	fprintf(f, "%s", TOOLARGS::exitCodesHelp(true));
+	fprintf(f, "%s", PMAXLOAD::FrameOptionHelp);
+}
+
 static int exportMain(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
@@ -647,8 +664,13 @@ static int exportMain(int argc, char **argv)
 	bool allowBipedDegraded = false;
 	bool frameGiven = false;
 	uint32 givenFrame = 0;
-	while (argi < argc && argv[argi][0] == '-' && argv[argi][1] == '-')
+	while (argi < argc && TOOLARGS::isOption(argv[argi]))
 	{
+		if (TOOLARGS::isHelp(argv[argi]))
+		{
+			usage(stdout);
+			return TOOLARGS::ExitOk;
+		}
 		if (std::string(argv[argi]) == "--double") { g_useDouble = true; ++argi; }
 		else if (std::string(argv[argi]) == "--frame" && argi + 1 < argc)
 		{
@@ -656,7 +678,7 @@ static int exportMain(int argc, char **argv)
 			if (!PMAXLOAD::parseFrameOption(argv[argi + 1], givenFrame, why))
 			{
 				std::cerr << why << "\n";
-				return 1;
+				return TOOLARGS::ExitUsage;
 			}
 			frameGiven = true;
 			argi += 2;
@@ -666,13 +688,18 @@ static int exportMain(int argc, char **argv)
 		else if (std::string(argv[argi]) == "--manifest" && argi + 1 < argc) { manifestOut = argv[argi + 1]; argi += 2; }
 		else if (std::string(argv[argi]) == "--dump-rig" && argi + 1 < argc) { rigDumpOut = argv[argi + 1]; argi += 2; }
 		else if (std::string(argv[argi]) == "--allow-biped-degraded") { allowBipedDegraded = true; ++argi; }
-		else break;
+		else
+		{
+			TOOLARGS::refused(s_Tool, argv[argi], s_ValueOptions);
+			return TOOLARGS::ExitUsage;
+		}
 	}
+	if (TOOLARGS::refusedAfterOptions(s_Tool, argc, argv, argi, 2))
+		return TOOLARGS::ExitUsage;
 	if (argc - argi < 2)
 	{
-		std::cerr << "usage: export_skel [--double] [--gltf <path>] [--allow-biped-degraded] [--frame <n>] <input.max> <output.skel>\n"
-		          << PMAXLOAD::FrameOptionHelp;
-		return 1;
+		usage(stderr);
+		return TOOLARGS::ExitUsage;
 	}
 	const char *maxFile = argv[argi];
 	const char *skelOut = argv[argi + 1];

@@ -225,4 +225,34 @@ TEST(CUTMaxToolArguments, TheSkeletonWeightExportRefusesWhatItDoesNotTake)
 }
 #endif
 
+#ifdef PMB_ANIM_EXPORTER
+// The animation export, which takes its options before the input: an option it does not know is not taken for the input,
+// a second input is not taken for the output (it was: the animation written over it); its modes take their arguments
+TEST(CUTMaxToolArguments, TheAnimationExportRefusesWhatItDoesNotTake)
+{
+	CToolCases tool(PMB_ANIM_EXPORTER, "pipeline_max_export_anim", "max_tool_args_anim");
+	tool.expectCommonCases(argsOf("{in}", "{out}/x.anim"));
+	tool.expectUsageError(argsOf("{in}", "{out}/x.anim", "--bip", "x.bip"), tool.afterInput("--bip"));
+	tool.expectUsageError(argsOf("--bip"), tool.withoutValue("--bip"));
+	tool.expectUsageError(argsOf("{in}", "{in2}", "{out}/x.anim"), tool.unexpected(tool.outPath("/x.anim")));
+	tool.expectUsageError(argsOf("--diff-rig", "{in}", "{in2}"),
+	    "ERROR: the option '--diff-rig' is given without the arguments it takes (pipeline_max_export_anim --help lists what it takes)\n");
+	tool.expectUsageError(argsOf("--dump-rig", "{in}", "{out}/x.txt", "{in2}"), tool.unexpected(tool.in2()));
+}
+#endif
+
+#ifdef PMB_SKEL_EXPORTER
+// The skeleton export, which takes its options before the input: an option it does not know is not taken for the input, a
+// second input is not taken for the output (it was: the skeleton written over it)
+TEST(CUTMaxToolArguments, TheSkeletonExportRefusesWhatItDoesNotTake)
+{
+	CToolCases tool(PMB_SKEL_EXPORTER, "pipeline_max_export_skel", "max_tool_args_skel");
+	tool.expectCommonCases(argsOf("{in}", "{out}/x.skel"));
+	tool.expectUsageError(argsOf("{in}", "{out}/x.skel", "--frame", "0"), tool.afterInput("--frame"));
+	tool.expectUsageError(argsOf("--frame"), tool.withoutValue("--frame"));
+	tool.expectUsageError(argsOf("{in}", "{in2}", "{out}/x.skel"), tool.unexpected(tool.outPath("/x.skel")));
+	tool.expectUsageError(argsOf("--frame", "x", "{in}", "{out}/x.skel"), "--frame takes a whole number of frames, 0 or more, not 'x'");
+}
+#endif
+
 /* end of file */
