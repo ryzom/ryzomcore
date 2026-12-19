@@ -18,26 +18,31 @@
 
 #include <string>
 
+#include <memory>
+
 #include <nel/ligo/ligo_config.h>
 #include <nel/ligo/primitive_utils.h>
+
+#include "ut_pipeline_scratch.h"
 
 using std::string;
 
 class CUTLigoPrimitive : public testing::Test
 {
 protected:
-	string	_RestorePath;
 	string	_WorkingPath;
 	string _RefPrimFileName;
 	NLLIGO::CLigoConfig _LigoConfig;
+	// the folder the files of the test are written in, removed after it
+	std::unique_ptr<NLUTPIPELINE::CScratchDir> _Scratch;
 
 	void SetUp() override
 	{
 		NLMISC::createDebug(nullptr);
-		_RestorePath = NLMISC::CPath::getCurrentPath();
-		NLMISC::CPath::setCurrentPath(_WorkingPath.c_str());
+		_Scratch.reset(new NLUTPIPELINE::CScratchDir("ligo_primitive"));
+		_WorkingPath = _Scratch->dir();
 
-		_RefPrimFileName = "__test_prim.primitive";
+		_RefPrimFileName = _WorkingPath + "__test_prim.primitive";
 
 		// register ligo class factory
 		NLLIGO::Register();
@@ -45,7 +50,7 @@ protected:
 		// create a primitive config file
 		nlinfo("Building a default ligo class file");
 
-		const char	*CLASS_FILE_NAME = "__ligo_class.xml";
+		const string CLASS_FILE_NAME = _WorkingPath + "__ligo_class.xml";
 
 		string classfile;
 		classfile = string()
@@ -109,7 +114,7 @@ protected:
 
 	void TearDown() override
 	{
-		NLMISC::CPath::setCurrentPath(_RestorePath.c_str());
+		_Scratch.reset();
 	}
 };
 

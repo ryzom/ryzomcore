@@ -27,6 +27,8 @@ protected:
 
 	void TearDown() override
 	{
+		delete AudioMixer;
+		AudioMixer = nullptr;
 	}
 };
 

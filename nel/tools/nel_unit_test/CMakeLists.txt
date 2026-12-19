@@ -15,6 +15,11 @@ target_link_libraries(nel_ligo_test
         PRIVATE
         NeL::ligo
 )
+# The primitive tests write their files here
+target_compile_definitions(nel_ligo_test
+        PRIVATE
+        NEL_UNIT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/nel_ligo_test_scratch/"
+)
 
 add_test_executable(nel_misc_test
         ut_misc_base64.test.cpp
