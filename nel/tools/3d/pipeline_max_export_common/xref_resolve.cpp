@@ -266,6 +266,55 @@ CSceneClass *baseObjectOf(INode &node)
 	return baseObjectOfObj(dynamic_cast<CSceneClass *>(node.getReference(1)));
 }
 
+// the superclasses of the bases the walk to the geometry goes into
+static const TSClassId SCLASS_GEOMETRY = 0x00000010;
+static const TSClassId SCLASS_SHAPE_OBJECT = 0x00000040;
+
+CSceneClass *geometryObjectOfObj(CSceneClass *obj, INode *owner, std::vector<CSceneClass *> *mods,
+    std::vector<CStorageContainer *> *modApps, std::vector<INode *> *modNodes)
+{
+	// Deep OSM chains exist in the corpus (cococlaw LOD: 20+ nested OSM Derived wrappers
+	// before the Editable Mesh). Guard must clear that depth; a seen-set breaks pure cycles.
+	int guard = 256;
+	std::set<CSceneClass *> seen;
+	while (obj && guard-- > 0)
+	{
+		if (!seen.insert(obj).second)
+			break; // cycle
+		if (isXRefObject(obj))
+		{
+			// the object of the source node, evaluated through its own stack: its modifiers and their node follow
+			SSource source;
+			std::string error;
+			if (!findSource(obj, source, error))
+				return obj; // not resolved: the XRef object (unresolvedXRefOf says why)
+			obj = source.Object;
+			owner = source.Node;
+			continue;
+		}
+		CDerivedObject *d = dynamic_cast<CDerivedObject *>(obj);
+		if (!d) break;
+		for (uint i = 0; i < d->modifierCount(); ++i)
+		{
+			if (mods) mods->push_back(d->modifier(i));
+			if (modApps) modApps->push_back(d->modApp(i));
+			if (modNodes) modNodes->push_back(owner);
+		}
+		// This walk only descends into GeomObject / Shape / nested-wrapper / XRef bases; a
+		// Helper or Camera base (the corpus "MO" wrapper class) stops it and returns the
+		// wrapper — the historical allow-list behavior, which mesh consumers rely on.
+		CSceneClass *base = d->baseObject();
+		if (!base) break;
+		TSClassId scid = base->classDesc()->superClassId();
+		if (scid != SCLASS_GEOMETRY && scid != SCLASS_SHAPE_OBJECT
+		    && !dynamic_cast<CDerivedObject *>(base)
+		    && !isXRefObject(base))
+			break;
+		obj = base;
+	}
+	return obj;
+}
+
 bool xrefSourcesOf(INode &node, std::vector<SSource> &sources, std::string &error)
 {
 	sources.clear();

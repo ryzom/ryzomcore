@@ -119,7 +119,8 @@ PIPELINE::MAX::CSceneClass *resolveXRefObject(PIPELINE::MAX::CSceneClass *xrefOb
 /// The object chain of a node is walked by two rules, which differ by design for a derived object over a helper:
 /// - to the bottom (baseObjectOfObj, baseObjectOf): through every derived object and XRef object, whatever the base
 ///   at the bottom is: what the object of a node is (the category of a node in the instance group export).
-/// - to the geometry (SCENELIB::baseObjectOf in pipeline_max_export_shape/scene_lib.h): through the derived
+/// - to the geometry (geometryObjectOfObj, which SCENELIB::baseObjectOf in pipeline_max_export_shape/scene_lib.h
+///   calls): through the derived
 ///   objects whose base is a geometry object, a shape, another derived object or an XRef object, collecting their
 ///   modifiers; a derived object over any other base (a helper, a camera) stops it and is returned itself. The mesh
 ///   readers rely on that: a node whose chain ends in a helper has no mesh to evaluate.
@@ -134,6 +135,16 @@ PIPELINE::MAX::CSceneClass *baseObjectOfObj(PIPELINE::MAX::CSceneClass *obj);
 
 /// The node's object (reference 1) walked through baseObjectOfObj.
 PIPELINE::MAX::CSceneClass *baseObjectOf(PIPELINE::MAX::BUILTIN::INode &node);
+
+/// Walk \a obj to the geometry (the second rule above). An XRef object goes on into the object of its source node, whose
+/// modifiers follow those of the derived objects above it. mods, when given, gets the modifiers (outermost derived
+/// object first, reference order within each), modApps (parallel) their mod-app containers (NULL when absent),
+/// modNodes (parallel) the node whose stack holds each: \a owner, or the source node of the XRef object the walk went
+/// through. Returns the object it stops at; an XRef object whose source is not found is returned as it is
+/// (unresolvedXRefOf says why).
+PIPELINE::MAX::CSceneClass *geometryObjectOfObj(PIPELINE::MAX::CSceneClass *obj, PIPELINE::MAX::BUILTIN::INode *owner,
+    std::vector<PIPELINE::MAX::CSceneClass *> *mods, std::vector<PIPELINE::MAX::CStorageContainer *> *modApps,
+    std::vector<PIPELINE::MAX::BUILTIN::INode *> *modNodes);
 
 /// The XRef objects of the node's chain, outermost first, with their sources, as far as they are
 /// found. False with \a error naming the node, the stored path and the rule for the first XRef

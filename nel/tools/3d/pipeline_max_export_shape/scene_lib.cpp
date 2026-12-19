@@ -347,63 +347,16 @@ CSceneClass *objectRefOf(INode &node)
 	return dynamic_cast<CSceneClass *>(node.getReference(1));
 }
 
-// The object chain through the XRef objects (pipeline_max_export_common/xref_resolve.h): an XRef object goes on into the
-// object of its source node, whose modifiers follow those of the node.
-static CSceneClass *objectChainOf(CSceneClass *obj, INode *owner, std::vector<CSceneClass *> *mods,
-    std::vector<CStorageContainer *> *modApps, std::vector<INode *> *modNodes)
-{
-	// Deep OSM chains exist in the corpus (cococlaw LOD: 20+ nested OSM Derived wrappers
-	// before the Editable Mesh). Guard must clear that depth; a seen-set breaks pure cycles.
-	int guard = 256;
-	std::set<CSceneClass *> seen;
-	while (obj && guard-- > 0)
-	{
-		if (!seen.insert(obj).second)
-			break; // cycle
-		if (XREFRESOLVE::isXRefObject(obj))
-		{
-			// the object of the source node, evaluated through its own stack: its modifiers and their node follow
-			XREFRESOLVE::SSource source;
-			std::string error;
-			if (!XREFRESOLVE::findSource(obj, source, error))
-				return obj; // not resolved: the XRef object (XREFRESOLVE::unresolvedXRefOf says why)
-			obj = source.Object;
-			owner = source.Node;
-			continue;
-		}
-		CDerivedObject *d = dynamic_cast<CDerivedObject *>(obj);
-		if (!d) break;
-		for (uint i = 0; i < d->modifierCount(); ++i)
-		{
-			if (mods) mods->push_back(d->modifier(i));
-			if (modApps) modApps->push_back(d->modApp(i));
-			if (modNodes) modNodes->push_back(owner);
-		}
-		// This walk only descends into GeomObject / Shape / nested-wrapper / XRef bases; a
-		// Helper or Camera base (the corpus "MO" wrapper class) stops it and returns the
-		// wrapper — the historical allow-list behavior, which mesh consumers rely on.
-		CSceneClass *base = d->baseObject();
-		if (!base) break;
-		TSClassId scid = base->classDesc()->superClassId();
-		if (scid != SCLASS_GEOMOBJECT && scid != SCLASS_SHAPE
-		    && !dynamic_cast<CDerivedObject *>(base)
-		    && !XREFRESOLVE::isXRefObject(base))
-			break;
-		obj = base;
-	}
-	return obj;
-}
-
 CSceneClass *baseObjectOf(CSceneClass *obj, std::vector<CSceneClass *> *mods,
     std::vector<CStorageContainer *> *modApps, std::vector<INode *> *modNodes)
 {
-	return objectChainOf(obj, nullptr, mods, modApps, modNodes);
+	return XREFRESOLVE::geometryObjectOfObj(obj, nullptr, mods, modApps, modNodes);
 }
 
 CSceneClass *baseObjectOf(INode &node, std::vector<CSceneClass *> *mods,
     std::vector<CStorageContainer *> *modApps, std::vector<INode *> *modNodes)
 {
-	return objectChainOf(objectRefOf(node), &node, mods, modApps, modNodes);
+	return XREFRESOLVE::geometryObjectOfObj(objectRefOf(node), &node, mods, modApps, modNodes);
 }
 
 bool xrefSourceOf(INode &node, std::string &file, std::string &objectName)

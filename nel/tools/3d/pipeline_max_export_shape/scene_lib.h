@@ -295,7 +295,8 @@ CSceneClass *objectRefOf(INode &node);
 // the modifiers of the node on top. modNodes (parallel array) gets the node whose stack holds
 // each modifier: the node itself, or the source node of the XRef object the walk went through
 // (NULL from the overload without a node, until an XRef object). An XRef object whose source is
-// not found is returned as it is (XREFRESOLVE::unresolvedXRefOf says why).
+// not found is returned as it is (XREFRESOLVE::unresolvedXRefOf says why). The walk is
+// XREFRESOLVE::geometryObjectOfObj.
 CSceneClass *baseObjectOf(CSceneClass *obj, std::vector<CSceneClass *> *mods = nullptr,
     std::vector<CStorageContainer *> *modApps = nullptr, std::vector<INode *> *modNodes = nullptr);
 CSceneClass *baseObjectOf(INode &node, std::vector<CSceneClass *> *mods = nullptr,
