@@ -320,6 +320,15 @@ bool buildSplineMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize
 	return true;
 }
 
+// The length of the piece of a curve between two of its points, in double precision
+static double pieceLength(const CVector &a, const CVector &b)
+{
+	const double dx = (double)b.x - (double)a.x;
+	const double dy = (double)b.y - (double)a.y;
+	const double dz = (double)b.z - (double)a.z;
+	return sqrt(dx * dx + dy * dy + dz * dz);
+}
+
 bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool adaptive, const SExtrusion &extrusion,
     SExtrudedMesh &out, std::string &why)
 {
@@ -387,11 +396,13 @@ bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimi
 			// u: the length along the curve to the point over the length of the whole curve (in real-world sizes the
 			// length itself), 1 (the whole length) at the map vertex closing a closed curve and at the last point of an
 			// open one; v: the level over the segments (in real-world sizes, times the amount)
+			// The length of each piece is taken in double precision and added to a total in single precision, as the
+			// modifier sums them
 			const bool closed = shape.Curves[c].Closed;
 			const uint texPts = n + (closed ? 1 : 0);
 			float totalLength = 0.f;
 			for (uint i = 0; i + 1 < texPts; ++i)
-				totalLength += (p[(i + 1) % n] - p[i]).norm();
+				totalLength = (float)((double)totalLength + pieceLength(p[i], p[(i + 1) % n]));
 			std::vector<float> u(texPts);
 			float length = 0.f;
 			CVector previous = p[0];
@@ -404,7 +415,7 @@ bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimi
 				else
 				{
 					const CVector &point = p[tp % n];
-					length += (point - previous).norm();
+					length = (float)((double)length + pieceLength(previous, point));
 					u[tp] = extrusion.RealWorldMapping ? length : length / totalLength;
 					previous = point;
 				}

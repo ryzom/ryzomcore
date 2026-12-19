@@ -37,6 +37,7 @@
 #include <nel/misc/vector.h>
 
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -86,6 +87,14 @@ const float s_FigureEight[6][2] = { { 0.f, 0.f }, { 1.f, 1.f }, { -1.f, 3.f }, {
 
 /// A square in XY, counter-clockwise: its cap is made
 const float s_Square[4][2] = { { 0.f, 0.f }, { 1.f, 0.f }, { 1.f, 1.f }, { 0.f, 1.f } };
+
+/// The bits of a float
+uint32 floatBits(float f)
+{
+	uint32 bits;
+	memcpy(&bits, &f, 4);
+	return bits;
+}
 
 void expectFace(const SPLINEMESH::SExtrudedFace &f, uint32 a, uint32 b, uint32 c, uint32 edgeVis, const std::string &what)
 {
@@ -149,18 +158,19 @@ TEST(CUTMaxSplineExtrude, ACurveWhoseCapFailsIsExtrudedAsStoredWithItsSidesAlone
 		}
 	}
 
+	// the u of the seven map vertices of a level, bit for bit as the reference's figure eight lists them (the lengths of
+	// the pieces taken in double precision and added in single precision)
 	ASSERT_EQ(21u, mesh.MapVerts.size());
-	float total = 0.f;
-	for (uint i = 0; i < 6; ++i)
-		total += (mesh.Verts[(i + 1) % 6] - mesh.Verts[i]).norm();
-	float length = 0.f;
+	const uint32 uBits[7] = { 0x00000000, 0x3de04cad, 0x3ea83982, 0x3ee04cad, 0x3f1c7b18, 0x3f63f66b, 0x3f800000 };
 	for (uint tp = 0; tp < 7; ++tp)
 	{
-		if (tp > 0 && tp < 6)
-			length += (mesh.Verts[tp] - mesh.Verts[tp - 1]).norm();
-		const float u = tp == 6 ? 1.f : length / total;
 		for (uint level = 0; level < 3; ++level)
-			EXPECT_EQ(CVector(u, 0.5f * level, 0.f), mesh.MapVerts[level * 7 + tp]) << "level " << level << " map vertex " << tp;
+		{
+			const CVector &t = mesh.MapVerts[level * 7 + tp];
+			EXPECT_EQ(NLMISC::toString("%08x", uBits[tp]), NLMISC::toString("%08x", floatBits(t.x))) << "level " << level << " map vertex " << tp;
+			EXPECT_EQ(0.5f * level, t.y) << "level " << level << " map vertex " << tp;
+			EXPECT_EQ(0.f, t.z) << "level " << level << " map vertex " << tp;
+		}
 	}
 }
 

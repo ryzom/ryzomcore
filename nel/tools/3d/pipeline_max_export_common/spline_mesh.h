@@ -175,8 +175,8 @@ struct SExtrudedMesh
 /// from the lowest (at the amount when that is negative, else at 0) to the highest, one level per segment; then per
 /// curve and per segment the sides, two faces between each pair of points next to each other (the first with its edges
 /// 0 and 1 visible, the second with its edges 1 and 2). Mapping coordinates: per curve and level, a map vertex per point
-/// and one more closing a closed curve, u the length along the curve over its whole length, v the level over the
-/// segments. Returns false, with why, for a mesh that would have caps: caps are asked for on a shape with a closed curve
+/// and one more closing a closed curve, u the length along the curve over its whole length (the lengths of its pieces
+/// taken in double precision and added in single precision), v the level over the segments. Returns false, with why, for a mesh that would have caps: caps are asked for on a shape with a closed curve
 /// that the program can cap; where it cannot (the morph cap of the closed curves fails, as in buildSplineMesh), it makes
 /// the sides alone, and so does this.
 bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool adaptive, const SExtrusion &extrusion,
