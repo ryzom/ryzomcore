@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "ut_pipeline_scratch.h"
+#include "ut_max_edit_copy.h"
 
 using NLUTPIPELINE::CScratchDir;
 
@@ -401,6 +402,68 @@ TEST(CUTMaxToolArguments, TheLigoModesKnowABrickByTheNameOfItsFile)
 #endif
 }
 #endif
+
+// A run that writes nothing and ends with exit code 0 says so on a line that names the file and why: the shape export of a
+// file whose nodes are all flagged not to export (a copy of the file of the probe P_keyed_default), the character LOD and
+// vegetable exports, the ligo instance group and zone exports of a brick without groups or patches (copies of the sample
+// street.max, which has neither), the node property list of a node the file does not have. They said nothing
+TEST(CUTMaxToolArguments, ARunThatWritesNothingSaysSo)
+{
+	CScratchDir scratch("max_tool_args_nothing");
+	const std::string street = std::string(NEL_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max";
+	std::string output;
+	{
+		const std::string copy = scratch.dir() + "keyed_none.max";
+		std::vector<NLUTPIPELINE::SPropEdit> edits;
+		const char *boxes[] = { "K1_prekey", "K2_twokeys", "K3_key100", "K4_editoff", "K5_nokeys" };
+		for (size_t i = 0; i < 5; ++i)
+			edits.push_back(NLUTPIPELINE::SPropEdit(boxes[i], "instance.dont_export", NLSCENEPROPS::CPropValue::fromBool(true)));
+		std::string why;
+		ASSERT_TRUE(NLUTPIPELINE::editCopy(PIPELINE_MAX_TEST_KEYED_50, copy, edits, why)) << why;
+		const std::string out = scratch.mkdir("shape");
+		EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, quoted(copy) + " " + quoted(out), output)) << output;
+		EXPECT_NE(std::string::npos, output.find("Nothing to export in " + copy + ": no node of the scene is one the shape export takes\n")) << output;
+		EXPECT_EQ(0u, filesUnder(out)) << output;
+	}
+#ifdef PMB_CLOD_EXPORTER
+	output.clear();
+	EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_CLOD_EXPORTER, quoted(street) + " " + quoted(scratch.mkdir("clod")), output)) << output;
+	EXPECT_NE(std::string::npos, output.find("Nothing to export in " + street + ": no node at the top of the scene is flagged as a character LOD\n")) << output;
+#endif
+#ifdef PMB_VEGET_EXPORTER
+	output.clear();
+	EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_VEGET_EXPORTER, quoted(street) + " " + quoted(scratch.mkdir("veget")), output)) << output;
+	EXPECT_NE(std::string::npos, output.find("Nothing to export in " + street + ": no node at the top of the scene is flagged as a vegetable\n")) << output;
+#endif
+#ifdef PMB_IG_EXPORTER
+	{
+		const std::string brick = scratch.dir() + "zonematerial-test-street.max";
+		ASSERT_TRUE(NLMISC::CFile::copyFile(brick, street));
+		const std::string out = scratch.mkdir("ig");
+		output.clear();
+		EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_IG_EXPORTER, "--ligo " + quoted(out) + " " + quoted(brick), output)) << output;
+		EXPECT_NE(std::string::npos, output.find("Nothing to export in " + brick + ": no node of the brick is in an instance group the ligo export takes\n"))
+		    << output;
+		EXPECT_EQ(0u, filesUnder(out)) << output;
+	}
+#endif
+#ifdef PMB_ZONE_EXPORTER
+	{
+		const std::string brick = scratch.dir() + "zonetransition-a-b-1.max";
+		ASSERT_TRUE(NLMISC::CFile::copyFile(brick, street));
+		const std::string out = scratch.mkdir("zone");
+		output.clear();
+		EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_ZONE_EXPORTER, "--ligo " + quoted(out) + " " + quoted(brick), output)) << output;
+		EXPECT_NE(std::string::npos, output.find("WARNING: zonetransition-a-b-1: no NelPatchMesh to export\n")) << output;
+		EXPECT_EQ(0u, filesUnder(out)) << output;
+	}
+#endif
+#ifdef PMB_TOOL_PIPELINE_MAX_NODE_PROPS
+	output.clear();
+	EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_TOOL_PIPELINE_MAX_NODE_PROPS, "list " + quoted(street) + " no_such_node", output)) << output;
+	EXPECT_NE(std::string::npos, output.find("WARNING: " + street + ": no node is named 'no_such_node': nothing listed\n")) << output;
+#endif
+}
 
 #ifdef PMB_MESH_EXPORT
 // The build from a glTF, on NeL's argument parser in its strict mode: an option it does not know was passed over with a

@@ -417,9 +417,11 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 		int rc = 0;
 		// Classify the patches the script selects on the grid.
 		CNodeImpl *transitionZone[9] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+		bool anySelected = false;
 		for (size_t i = 0; i < nodes.size(); ++i)
 		{
 			if (!nodes[i].Selected) continue;
+			anySelected = true;
 			CNodeImpl *node = nodes[i].Node;
 			SEvalPatch ep;
 			std::string err;
@@ -498,6 +500,9 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 			}
 			zones.push_back(zone);
 		}
+		// no patch the script selects: nothing to export, as of a zonematerial file
+		if (!anySelected)
+			messages.push_back(NLMISC::toString("WARNING: %s: no NelPatchMesh to export", inputBase.c_str()));
 		return rc;
 	}
 	else if (tokens.size() == 2 && tokens[0] == "zonespecial")

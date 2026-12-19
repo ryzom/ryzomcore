@@ -1350,9 +1350,18 @@ struct ILigoIgSink
 struct CLigoIgFiles : public ILigoIgSink
 {
 	std::string OutDir;
+	/// The files written
+	uint Written;
+	CLigoIgFiles()
+	    : Written(0)
+	{
+	}
 	virtual bool take(const std::string &name, NL3D::CInstanceGroup &ig) NL_OVERRIDE
 	{
-		return writeIgFile(ig, NLMISC::CPath::standardizePath(OutDir, true) + name + ".ig");
+		if (!writeIgFile(ig, NLMISC::CPath::standardizePath(OutDir, true) + name + ".ig"))
+			return false;
+		++Written;
+		return true;
 	}
 };
 
@@ -2195,7 +2204,12 @@ static int exportMain(int argc, char **argv)
 		NLMISC::CFile::createDirectoryTree(outDir);
 		CLigoIgFiles files;
 		files.OutDir = outDir;
-		return exportLigoIg(ssc, tmCache, inputBase, files, cellSize);
+		const int rc = exportLigoIg(ssc, tmCache, inputBase, files, cellSize);
+		// a brick without instance groups: nothing written, exit code 0 (the ligo export of the zone and the collision meshes
+		// of the brick go on)
+		if (rc == 0 && files.Written == 0)
+			printf("Nothing to export in %s: no node of the brick is in an instance group the ligo export takes\n", maxFile);
+		return rc;
 	}
 
 	// --- Scan all objects for distinct ig names, in scene order (ig_export.ms).

@@ -248,9 +248,18 @@ int main(int argc, char **argv)
 	if (command == "list")
 	{
 		const std::string only = argc == 4 ? argv[3] : "";
+		uint named = 0;
 		for (size_t i = 0; i < nodes.size(); ++i)
+		{
 			if (only.empty() || nameOf(*nodes[i]) == only)
+			{
 				listNode(*nodes[i]);
+				++named;
+			}
+		}
+		// a node asked for that the file does not have: nothing listed, said
+		if (!only.empty() && !named)
+			fprintf(stderr, "WARNING: %s: no node is named '%s': nothing listed\n", source.c_str(), only.c_str());
 		return 0;
 	}
 

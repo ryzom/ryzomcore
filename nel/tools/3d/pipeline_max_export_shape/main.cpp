@@ -135,10 +135,13 @@ struct SExportStats
 {
 	uint Exported;
 	uint AnimExported;
+	/// The light map scene written (0 or 1)
+	uint LmScenes;
 	MAXSHAPE::SBuildStats Build; // skipped nodes per reason
 	SExportStats()
 	    : Exported(0)
 	    , AnimExported(0)
+	    , LmScenes(0)
 	{
 	}
 };
@@ -441,6 +444,7 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			try
 			{
 				lmc->Scene.save(scenePath);
+				++stats.LmScenes;
 				printf("LMSCENE %s (%u receivers, %u occluders, %u lights)\n", scenePath.c_str(),
 				       (uint)lmc->Scene.Receivers.size(), (uint)lmc->Scene.Occluders.size(),
 				       (uint)lmc->Scene.Lights.size());
@@ -880,6 +884,9 @@ static int exportMain(int argc, char **argv)
 	printf("EXPORTED %u shapes, %u skipped, %u anims\n", stats.Exported, stats.Build.Skipped, stats.AnimExported);
 	for (std::map<std::string, uint>::iterator it = stats.Build.SkipReasons.begin(); it != stats.Build.SkipReasons.end(); ++it)
 		printf("SKIPCLASS %s %u\n", it->first.c_str(), it->second);
+	// a run that wrote nothing, and whose errors do not say why (the build pipeline takes its exit code 0)
+	if (ret == 0 && stats.Exported == 0 && stats.AnimExported == 0 && stats.LmScenes == 0)
+		printf("Nothing to export in %s: no node of the scene is one the shape export takes\n", input.c_str());
 	return ret;
 }
 // A value of the scene that the file does not give at the time it was saved at fails the run with its error, which names the

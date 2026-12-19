@@ -280,11 +280,14 @@ static int exportLigoFile(const std::string &inputBase, CScene &scene, const NLL
 // Direct zone export (processes/zone, ExportRykolZone with findID): the zone MAXZONE::buildDirectZone
 // makes, written.
 
-static int exportDirectZone(CScene &scene, const std::string &outPath, const std::string &bankPath, int zoneIdOverride)
+static int exportDirectZone(const std::string &input, CScene &scene, const std::string &outPath, const std::string &bankPath, int zoneIdOverride)
 {
 	MAXZONE::SExportedZone exported;
 	MAXZONE::TZoneMessages messages;
 	int rc = MAXZONE::buildDirectZone(scene, bankPath, zoneIdOverride, exported, messages);
+	// the line of a file without a zone, its last, names the file (the build does not know it)
+	if (rc == 3 && !messages.empty())
+		messages.back() = "WARNING: no zone found in project " + input + ": no patch of the scene is exported as a zone";
 	printMessages(messages);
 	if (rc != 0)
 		return rc;
@@ -845,7 +848,7 @@ static int exportMain(int argc, char **argv)
 	}
 	else
 	{
-		rc = exportDirectZone(scene, zoneOut, bankPath, zoneIdOverride);
+		rc = exportDirectZone(input, scene, zoneOut, bankPath, zoneIdOverride);
 	}
 
 	return rc;

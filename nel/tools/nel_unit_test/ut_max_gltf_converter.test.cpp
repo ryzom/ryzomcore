@@ -339,7 +339,7 @@ TEST(CUTMaxGltfConverter, NothingOfAKindIsNoWarningOfTheConversion)
 		EXPECT_EQ(std::string::npos, c.Output.find(words)) << c.Output;
 	std::string output;
 	EXPECT_EQ(3, NLUTPIPELINE::runProgram(PMB_PACS_EXPORTER, "\"" + s_Street + "\" \"" + scratch.dir() + "street.pacs_prim\"", output)) << output;
-	EXPECT_NE(std::string::npos, output.find("WARNING: no PACS primitives in scene\n")) << output;
+	EXPECT_NE(std::string::npos, output.find("WARNING: no PACS primitives in " + s_Street + "\n")) << output;
 #ifdef PMB_SWT_EXPORTER
 	output.clear();
 	EXPECT_EQ(3, NLUTPIPELINE::runProgram(PMB_SWT_EXPORTER, "\"" + s_Street + "\" \"" + scratch.dir() + "street.swt\"", output)) << output;
@@ -360,7 +360,7 @@ TEST(CUTMaxGltfConverter, NothingOfAKindIsNoWarningOfTheConversion)
 #ifdef PMB_ZONE_EXPORTER
 	output.clear();
 	EXPECT_EQ(3, NLUTPIPELINE::runProgram(PMB_ZONE_EXPORTER, "--zone \"" + scratch.dir() + "street.zone\" \"" + s_Street + "\"", output)) << output;
-	EXPECT_NE(std::string::npos, output.find("WARNING: no zone found in project")) << output;
+	EXPECT_NE(std::string::npos, output.find("WARNING: no zone found in project " + s_Street + ": no patch of the scene is exported as a zone\n")) << output;
 	EXPECT_FALSE(NLMISC::CFile::fileExists(scratch.dir() + "street.zone"));
 #endif
 }

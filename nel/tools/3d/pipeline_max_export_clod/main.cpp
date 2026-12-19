@@ -573,6 +573,9 @@ static int exportMain(int argc, char **argv)
 		}
 	}
 	printf("EXPORTED %u clods, %u skipped\n", (uint)files.size(), skipped);
+	// a run that wrote nothing, and whose errors do not say why (its exit code is 0, as the build pipeline takes it)
+	if (ret == 0 && files.empty())
+		printf("Nothing to export in %s: no node at the top of the scene is flagged as a character LOD\n", input.c_str());
 	return ret;
 }
 // A value of the scene that the file does not give at the time it was saved at fails the run with its error, which names the

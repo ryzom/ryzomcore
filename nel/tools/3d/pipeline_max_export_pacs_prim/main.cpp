@@ -275,7 +275,7 @@ static int exportMain(int argc, char **argv)
 	int rc = pmbExportPacsPrimForGltf(lm, bytes);
 	if (rc == 3)
 	{
-		std::cerr << "WARNING: no PACS primitives in scene\n";
+		std::cerr << "WARNING: no PACS primitives in " << input << "\n";
 		return 3;
 	}
 	if (rc != 1) return 1;
