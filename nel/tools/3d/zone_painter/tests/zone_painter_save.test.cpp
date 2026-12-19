@@ -644,4 +644,29 @@ TEST(ZonePainterValueAtTime, AContextObjectWithoutAPlaceIsLeftOutOfTheView)
 	EXPECT_TRUE(logHas(log, "OK dump-context: ")) << tail(log, 6);
 }
 
+// The command line: an option the painter does not know and an argument past its input are usage errors (exit code 2, a
+// line that names the argument), refused before anything is read; they were passed over, and the painter went on with the
+// rest (here a headless dump). --help ends with exit code 0
+TEST(ZonePainterCommandLine, AnArgumentThePainterDoesNotTakeIsAUsageError)
+{
+	const std::string dir = scratchDir("command_line");
+	const std::string src = dir + "src.max";
+	ASSERT_TRUE(NLMISC::CFile::copyFile(src, PIPELINE_MAX_TEST_SCENE));
+	EXPECT_EQ(2, runPainter({ "--bogus-option", "--dump-zone-props", src }, dir + "unknown.log")) << tail(dir + "unknown.log", 6);
+	EXPECT_TRUE(logHas(dir + "unknown.log", "ERROR: unknown option '--bogus-option' (zone_painter")) << tail(dir + "unknown.log", 6);
+	EXPECT_FALSE(logHas(dir + "unknown.log", "1_AA")) << "the file is not read: " << tail(dir + "unknown.log", 6);
+	EXPECT_EQ(2, runPainter({ "--dump-zone-props", src, src, src }, dir + "extra.log")) << tail(dir + "extra.log", 6);
+	EXPECT_TRUE(logHas(dir + "extra.log", "ERROR: unexpected argument '" + src + "' (zone_painter")) << tail(dir + "extra.log", 6);
+	EXPECT_EQ(0, runPainter({ "--help" }, dir + "help.log")) << tail(dir + "help.log", 6);
+	EXPECT_TRUE(logHas(dir + "help.log", "Usage: zone_painter")) << tail(dir + "help.log", 6);
+}
+
+// An option given without its value is refused before it is read (a mode read the first value of none)
+TEST(ZonePainterCommandLine, AnOptionWithoutItsValueIsAUsageError)
+{
+	const std::string dir = scratchDir("command_line_value");
+	EXPECT_EQ(2, runPainter({ "--dump-zone-props" }, dir + "novalue.log")) << tail(dir + "novalue.log", 6);
+	EXPECT_TRUE(logHas(dir + "novalue.log", "ERROR: the option '--dump-zone-props' is given without its value (zone_painter")) << tail(dir + "novalue.log", 6);
+}
+
 /* end of file */

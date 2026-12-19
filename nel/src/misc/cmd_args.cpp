@@ -39,6 +39,8 @@ namespace NLMISC
 {
 
 CCmdArgs::CCmdArgs()
+    : _Strict(false)
+    , _UsageError(false)
 {
 #ifdef NL_VERSION
 	_Version = NL_VERSION;
@@ -305,10 +307,13 @@ bool CCmdArgs::parse(const std::vector<std::string> &argv)
 	// arguments count
 	uint argc = argv.size();
 
+	_UsageError = false;
+
 	// process each argument
 	for (uint i = 1; i < argc; i++)
 	{
 		std::string name = argv[i];
+		const std::string given = argv[i];
 
 #ifdef NL_OS_WINDOWS
 		// support / and - under Windows, arguments should be at least 2 characters
@@ -381,6 +386,11 @@ bool CCmdArgs::parse(const std::vector<std::string> &argv)
 					{
 						arg.values.push_back(value);
 					}
+					else if (_Strict)
+					{
+						fprintf(stderr, "ERROR: the option '%s' is given without its value (%s --help lists what it takes)\n", given.c_str(), _ProgramName.c_str());
+						_UsageError = true;
+					}
 				}
 				else if (withEquals)
 				{
@@ -394,11 +404,21 @@ bool CCmdArgs::parse(const std::vector<std::string> &argv)
 
 			if (!found)
 			{
-				printf("Warning: Argument %s not recognized, skip it!\n", name.c_str());
+				if (_Strict)
+				{
+					fprintf(stderr, "ERROR: unknown option '%s' (%s --help lists what it takes)\n", given.c_str(), _ProgramName.c_str());
+					_UsageError = true;
+				}
+				else
+				{
+					printf("Warning: Argument %s not recognized, skip it!\n", name.c_str());
+				}
 			}
 		}
 		else
 		{
+			bool taken = false;
+
 			// process each argument definition
 			for(uint j = 0, len = _Args.size(); j < len; ++j)
 			{
@@ -415,10 +435,22 @@ bool CCmdArgs::parse(const std::vector<std::string> &argv)
 				// in fact, if there are more than one required arguments, all arguments are added in first one to simplify
 				arg.values.push_back(name);
 
+				taken = true;
 				break;
+			}
+
+			// an argument past those the program takes
+			if (!taken && _Strict)
+			{
+				fprintf(stderr, "ERROR: unexpected argument '%s' (%s --help lists what it takes)\n", given.c_str(), _ProgramName.c_str());
+				_UsageError = true;
 			}
 		}
 	}
+
+	// a command line refused, each fault said
+	if (_UsageError)
+		return false;
 
 	// process version
 	if (haveLongArg("version"))
@@ -430,6 +462,16 @@ bool CCmdArgs::parse(const std::vector<std::string> &argv)
 	// process help if requested or if required arguments are missing
 	if (haveLongArg("help") || needAdditionalArg())
 	{
+		if (!haveLongArg("help") && _Strict)
+		{
+			for (uint j = 0; j < _Args.size(); ++j)
+			{
+				const TArg &arg = _Args[j];
+				if (arg.shortName.empty() && arg.longName.empty() && !arg.helpName.empty() && arg.required && !arg.found)
+					fprintf(stderr, "ERROR: the argument <%s> is missing (%s --help lists what it takes)\n", arg.helpName.c_str(), _ProgramName.c_str());
+			}
+			_UsageError = true;
+		}
 		displayHelp();
 		return false;
 	}

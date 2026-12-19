@@ -17,7 +17,9 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <vector>
 
+#include <nel/misc/app_context.h>
 #include <nel/misc/cmd_args.h>
 #include <nel/misc/string_common.h>
 
@@ -61,5 +63,87 @@ TEST(CUTMiscCmdArgs, utf8ArgumentsAreTheCommandLineOfTheProcess)
 		// as main() has them: the list ends with a null
 		ASSERT_GE(argc, 1);
 		EXPECT_TRUE(argv[argc] == NULL);
+	}
+}
+
+namespace {
+
+/// A command line of a program that takes -d <dir>, --out <file>, a flag --quiet and one input
+struct SParsed
+{
+	bool Parsed;
+	bool UsageError;
+	NLMISC::CCmdArgs Args;
+};
+
+void parseLine(const std::vector<std::string> &line, bool strict, SParsed &parsed)
+{
+	// the parser reads the current folder through NeL's path functions
+	ASSERT_TRUE(NLMISC::INelContext::getInstance().isContextInitialised());
+	parsed.Args.addArg("d", "dst", "dir", "Destination");
+	parsed.Args.addArg("", "out", "file", "Output");
+	parsed.Args.addArg("", "quiet", "", "Quiet");
+	parsed.Args.addAdditionalArg("input", "Input");
+	parsed.Args.setStrict(strict);
+	std::vector<std::string> argv(1, "program");
+	argv.insert(argv.end(), line.begin(), line.end());
+	parsed.Parsed = parsed.Args.parse(argv);
+	parsed.UsageError = parsed.Args.usageError();
+}
+
+std::vector<std::string> lineOf(const char *a0 = NULL, const char *a1 = NULL, const char *a2 = NULL, const char *a3 = NULL)
+{
+	std::vector<std::string> line;
+	const char *all[] = { a0, a1, a2, a3 };
+	for (size_t i = 0; i < 4 && all[i]; ++i)
+		line.push_back(all[i]);
+	return line;
+}
+
+} // namespace
+
+// Strict: an option the program did not add, an option without its value, an argument past those the program takes and a
+// missing required argument are refused (parse false, usageError true); the help asked for is no usage error; a line the
+// program takes parses as without it
+TEST(CUTMiscCmdArgs, strictRefusesWhatTheProgramDoesNotTake)
+{
+	const std::vector<std::string> refused[] = { lineOf("--bogus", "in"), lineOf("-x", "in"), lineOf("in", "--out"), lineOf("in", "-d"),
+		lineOf("in", "other"), lineOf("--quiet") };
+	for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
+	{
+		SParsed strict;
+		parseLine(refused[i], true, strict);
+		EXPECT_FALSE(strict.Parsed) << i;
+		EXPECT_TRUE(strict.UsageError) << i;
+	}
+	{
+		SParsed help;
+		parseLine(lineOf("--help"), true, help);
+		EXPECT_FALSE(help.Parsed);
+		EXPECT_FALSE(help.UsageError);
+	}
+	SParsed good;
+	parseLine(lineOf("--quiet", "--out", "o.txt", "in"), true, good);
+	EXPECT_TRUE(good.Parsed);
+	EXPECT_FALSE(good.UsageError);
+	EXPECT_TRUE(good.Args.haveLongArg("quiet"));
+	ASSERT_EQ(1u, good.Args.getLongArg("out").size());
+	EXPECT_EQ("o.txt", good.Args.getLongArg("out")[0]);
+	ASSERT_EQ(1u, good.Args.getAdditionalArg("input").size());
+	EXPECT_EQ("in", good.Args.getAdditionalArg("input")[0]);
+}
+
+// Not strict (the default): what the program does not take is passed over, as before
+TEST(CUTMiscCmdArgs, notStrictPassesOverWhatTheProgramDoesNotTake)
+{
+	const std::vector<std::string> passed[] = { lineOf("--bogus", "in"), lineOf("in", "--out"), lineOf("in", "other") };
+	for (size_t i = 0; i < sizeof(passed) / sizeof(passed[0]); ++i)
+	{
+		SParsed loose;
+		parseLine(passed[i], false, loose);
+		EXPECT_TRUE(loose.Parsed) << i;
+		EXPECT_FALSE(loose.UsageError) << i;
+		ASSERT_EQ(1u, loose.Args.getAdditionalArg("input").size()) << i;
+		EXPECT_EQ("in", loose.Args.getAdditionalArg("input")[0]) << i;
 	}
 }

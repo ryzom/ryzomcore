@@ -45,7 +45,10 @@ int main(int argc, char *argv[])
 	args.addArg("", "no-nel-extras", "", "Ignore nel_* per-node glTF extras; use Decompose(mTransformation) instead. Validation flag — see wiki: nel_gltf_extras.md.");
 	args.addAdditionalArg("input", "Filename of 3D model to convert", false);
 
-	if (!args.parse(argc, argv)) return EXIT_SUCCESS;
+	// an option it does not know, an option without its value, no input: a usage error (exit code 2), as in the other export
+	// tools; the help and the version asked for end it with exit code 0
+	args.setStrict(true);
+	if (!args.parse(argc, argv)) return args.usageError() ? 2 : EXIT_SUCCESS;
 
 	const std::vector<std::string> &filePathes = args.getAdditionalArg("input");
 

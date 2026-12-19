@@ -142,7 +142,19 @@ public:
 	/// Set or get version to display in -v
 	void setVersion(const std::string &version) { _Version = version; }
 	std::string getVersion() const { return _Version; }
+
+	/// Refuse what parse otherwise passes over: an option the program did not add (parse warns and skips it), an option
+	/// given without the value it takes, an argument past those the program takes, and a required argument that is
+	/// missing. Parse then says each on a line of the standard error and returns false, and usageError() is true. Off by
+	/// default: a program that others start with arguments of their own (the client, by its launcher) goes on past them.
+	void setStrict(bool strict) { _Strict = strict; }
+
+	/// After parse returned false: true when it refused the command line (setStrict), false when it showed the help or the
+	/// version, which were asked for.
+	bool usageError() const { return _UsageError; }
+
 protected:
+	// clang-format off
 	std::string		_ProgramName;	// filename of the program
 	std::string		_ProgramPath;	// full path of the program
 	std::string		_StartupPath;	// initial startup path
@@ -151,6 +163,11 @@ protected:
 
 	/// Array of arguments pass from the command line
 	TArgs			_Args;
+
+	/// See setStrict and usageError
+	bool			_Strict;
+	bool			_UsageError;
+	// clang-format on
 }; // class CCmdArgs
 
 /**

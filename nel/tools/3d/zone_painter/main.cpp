@@ -1013,8 +1013,11 @@ args.addArg("", "instances", "NxM",
 	            "Board sessions: do not stamp the neighbor-hint appdata on save. Saves become "
 	            "byte-pure (== the null-edit output of the same file) at the cost of the "
 	            "layout-memory reopen chain.");
+	// an option it does not know, an option without its value, an argument past its input: a usage error (exit code 2), as in
+	// the export tools; the help and the version asked for end it with exit code 0
+	args.setStrict(true);
 	if (!args.parse(argc, argv))
-		return 1;
+		return args.usageError() ? 2 : 0;
 
 	g_verbose = args.haveLongArg("verbose");
 	g_CliWantThumbnail = args.haveLongArg("thumbnail");

@@ -352,6 +352,32 @@ TEST(CUTMaxToolArguments, TheCleanSaverRefusesWhatItDoesNotTake)
 }
 #endif
 
+#ifdef PMB_MESH_EXPORT
+// The build from a glTF, on NeL's argument parser in its strict mode: an option it does not know was passed over with a
+// warning, and without an input the help was printed with exit code 0
+TEST(CUTMaxToolArguments, TheBuildFromAGltfRefusesWhatItDoesNotTake)
+{
+	CToolCases tool(PMB_MESH_EXPORT, "mesh_export", "max_tool_args_mesh_export");
+	tool.expectUsageError(argsOf("--bogus-option", "-d", "{out}", "{in}"), "ERROR: unknown option '--bogus-option' (mesh_export");
+	tool.expectUsageError(argsOf("-d", "{out}"), "ERROR: the argument <input> is missing (mesh_export");
+	const char *help[] = { "--help", "-h" };
+	for (size_t h = 0; h < 2; ++h)
+	{
+		std::string output;
+		EXPECT_EQ(0, tool.run(std::vector<std::string>(1, help[h]), output)) << help[h] << ": " << output;
+		EXPECT_NE(std::string::npos, output.find("Usage: mesh_export")) << help[h] << ": " << output;
+	}
+}
+
+// An option without its value is refused before it is read (the build read the first value of none and ended on an access
+// violation)
+TEST(CUTMaxToolArguments, TheBuildFromAGltfRefusesAnOptionWithoutItsValue)
+{
+	CToolCases tool(PMB_MESH_EXPORT, "mesh_export", "max_tool_args_mesh_export_value");
+	tool.expectUsageError(argsOf("-d", "{out}", "{in}", "--coarse-dst"), "ERROR: the option '--coarse-dst' is given without its value (mesh_export");
+}
+#endif
+
 TEST(CUTMaxToolArguments, TheGltfConverterRefusesWhatItDoesNotTake)
 {
 	CToolCases tool(PMB_GLTF_CONVERTER, "pipeline_max_export_gltf", "max_tool_args_gltf");
