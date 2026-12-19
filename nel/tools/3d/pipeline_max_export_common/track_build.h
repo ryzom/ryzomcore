@@ -33,6 +33,7 @@
 #define PIPELINE_MAX_EXPORT_COMMON_TRACK_BUILD_H
 
 #include <nel/misc/types_nl.h>
+#include <nel/misc/vector.h>
 
 namespace NL3D { class ITrack; class CAnimation; }
 namespace PIPELINE { namespace MAX { namespace BUILTIN { class CReferenceMaker; } } }
@@ -54,6 +55,11 @@ enum TNelValueType
 /// Build a NeL track from a typed Max keyframer controller, or NULL when unsupported / no keys.
 /// Mirrors plugin_max/nel_mesh_lib/export_anim.cpp CExportNel::buildATrack.
 NL3D::ITrack *buildATrack(PIPELINE::MAX::BUILTIN::CReferenceMaker *ctrl, TNelValueType type);
+
+/// The NeL scale of the value of a scale key (its factors s and the quaternion q of its axis system): the diagonal of
+/// Inverse(srtm) * ScaleMatrix(s) * srtm, srtm the matrix of q, as CExportNel::buildNelKey makes it with the modelling
+/// program's operations.
+NLMISC::CVector scaleKeyValue(const float s[3], const float q[4]);
 
 /// First-wins add (delete track if the name is already present).
 void addTrackChecked(NL3D::CAnimation &animation, const std::string &name, NL3D::ITrack *track);

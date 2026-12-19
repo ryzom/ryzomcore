@@ -82,6 +82,7 @@
 #include "../pipeline_max_export_common/biped_rig.h"
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/max_load.h"
+#include "../pipeline_max_export_common/track_build.h"
 #include "../pipeline_max/biped/biped_driven.h"
 #include "biped_anim.h"
 #include "bip_file.h"
@@ -137,80 +138,6 @@ static std::string getNodeScriptAppDataString(INode *node, uint32 subId)
 		return s;
 	}
 	return std::string();
-}
-
-// ---------------------------------------------------------------------------------------------
-// Max ScaleValue -> NeL scale vector, replicating CExportNel::buildNelKey for ILinScaleKey /
-// IBezScaleKey / ITCBScaleKey: srtm = q.MakeMatrix(); mat = Inverse(srtm) * ScaleMatrix(s) *
-// srtm; value = diagonal of mat. All in float, mimicking the development kit float operation order.
-// For the identity quat this reduces to s bit-exactly (multiplications by exact 1.0/0.0).
-
-struct Mat3f
-{
-	float m[3][3]; // row-major, row vectors (Max convention)
-};
-
-// Max Quat::MakeMatrix (row-vector convention)
-static Mat3f quatMakeMatrix(const float q[4])
-{
-	float x = q[0], y = q[1], z = q[2], w = q[3];
-	float xx = x * x, yy = y * y, zz = z * z;
-	float xy = x * y, xz = x * z, yz = y * z;
-	float wx = w * x, wy = w * y, wz = w * z;
-	Mat3f r;
-	r.m[0][0] = 1.0f - 2.0f * (yy + zz); r.m[0][1] = 2.0f * (xy + wz);        r.m[0][2] = 2.0f * (xz - wy);
-	r.m[1][0] = 2.0f * (xy - wz);        r.m[1][1] = 1.0f - 2.0f * (xx + zz); r.m[1][2] = 2.0f * (yz + wx);
-	r.m[2][0] = 2.0f * (xz + wy);        r.m[2][1] = 2.0f * (yz - wx);        r.m[2][2] = 1.0f - 2.0f * (xx + yy);
-	return r;
-}
-
-static Mat3f mat3Mul(const Mat3f &a, const Mat3f &b)
-{
-	Mat3f r;
-	for (int i = 0; i < 3; ++i)
-		for (int j = 0; j < 3; ++j)
-			r.m[i][j] = a.m[i][0] * b.m[0][j] + a.m[i][1] * b.m[1][j] + a.m[i][2] * b.m[2][j];
-	return r;
-}
-
-// Matrix3 inverse via classic adjugate/determinant (3x3 part; the modelling program's Matrix3 carries a
-// translation row which is identity here).
-static Mat3f mat3Inverse(const Mat3f &a)
-{
-	Mat3f r;
-	r.m[0][0] = a.m[1][1] * a.m[2][2] - a.m[1][2] * a.m[2][1];
-	r.m[0][1] = a.m[0][2] * a.m[2][1] - a.m[0][1] * a.m[2][2];
-	r.m[0][2] = a.m[0][1] * a.m[1][2] - a.m[0][2] * a.m[1][1];
-	r.m[1][0] = a.m[1][2] * a.m[2][0] - a.m[1][0] * a.m[2][2];
-	r.m[1][1] = a.m[0][0] * a.m[2][2] - a.m[0][2] * a.m[2][0];
-	r.m[1][2] = a.m[0][2] * a.m[1][0] - a.m[0][0] * a.m[1][2];
-	r.m[2][0] = a.m[1][0] * a.m[2][1] - a.m[1][1] * a.m[2][0];
-	r.m[2][1] = a.m[0][1] * a.m[2][0] - a.m[0][0] * a.m[2][1];
-	r.m[2][2] = a.m[0][0] * a.m[1][1] - a.m[0][1] * a.m[1][0];
-	float det = a.m[0][0] * r.m[0][0] + a.m[0][1] * r.m[1][0] + a.m[0][2] * r.m[2][0];
-	float ooDet = 1.0f / det;
-	for (int i = 0; i < 3; ++i)
-		for (int j = 0; j < 3; ++j)
-			r.m[i][j] *= ooDet;
-	return r;
-}
-
-static NLMISC::CVector maxScaleValueToNel(const float s[3], const float q[4])
-{
-	// Fast path shared with the reference math: identity quat leaves diag(s) exact.
-	if (q[0] == 0.0f && q[1] == 0.0f && q[2] == 0.0f && (q[3] == 1.0f || q[3] == -1.0f))
-		return NLMISC::CVector(s[0], s[1], s[2]);
-	// Also the encoded -0 variants
-	if (std::fabs(q[0]) == 0.0f && std::fabs(q[1]) == 0.0f && std::fabs(q[2]) == 0.0f)
-		return NLMISC::CVector(s[0], s[1], s[2]);
-	Mat3f srtm = quatMakeMatrix(q);
-	Mat3f stm = { { { s[0], 0.0f, 0.0f }, { 0.0f, s[1], 0.0f }, { 0.0f, 0.0f, s[2] } } };
-	// The reference code is `Inverse(srtm) * stm * srtm` with the modelling program's Matrix3 operator*, which
-	// composes left-to-right for row vectors — in this column-style convention that is
-	// srtm * stm * Inverse(srtm). (Validated against the optimized fauna references: the
-	// other order is off by ~3e-4 on animated non-identity-q scale keys, this one ~1e-6.)
-	Mat3f mat = mat3Mul(mat3Mul(srtm, stm), mat3Inverse(srtm));
-	return NLMISC::CVector(mat.m[0][0], mat.m[1][1], mat.m[2][2]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -311,7 +238,7 @@ static NL3D::ITrack *buildATrack(CReferenceMaker *ctrl, TNelValueType type)
 			if (i == 0) firstKey = t;
 			lastKey = t;
 			NL3D::CKeyVector k;
-			k.Value = maxScaleValueToNel(keys[i].S, keys[i].Q);
+			k.Value = TRACKBUILD::scaleKeyValue(keys[i].S, keys[i].Q);
 			track->addKey(k, t);
 		}
 		applyRange(track, hasRange, rangeStart, rangeEnd, firstKey, lastKey);
@@ -363,7 +290,7 @@ static NL3D::ITrack *buildATrack(CReferenceMaker *ctrl, TNelValueType type)
 			if (i == 0) firstKey = t;
 			lastKey = t;
 			NL3D::CKeyBezierVector k;
-			k.Value = maxScaleValueToNel(keys[i].S, keys[i].Q);
+			k.Value = TRACKBUILD::scaleKeyValue(keys[i].S, keys[i].Q);
 			k.InTan.set(keys[i].InTan[0], keys[i].InTan[1], keys[i].InTan[2]);
 			k.OutTan.set(keys[i].OutTan[0], keys[i].OutTan[1], keys[i].OutTan[2]);
 			k.Step = bezKeyStep(keys[i].Flags);
@@ -508,7 +435,7 @@ static NL3D::ITrack *buildATrack(CReferenceMaker *ctrl, TNelValueType type)
 			if (i == 0) firstKey = t;
 			lastKey = t;
 			NL3D::CKeyTCBVector k;
-			k.Value = maxScaleValueToNel(keys[i].S, keys[i].Q);
+			k.Value = TRACKBUILD::scaleKeyValue(keys[i].S, keys[i].Q);
 			k.Tension = keys[i].Tens;
 			k.Continuity = keys[i].Cont;
 			k.Bias = keys[i].Bias;

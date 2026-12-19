@@ -26,6 +26,7 @@
 
 #include <nel/misc/types_nl.h>
 #include "track_build.h"
+#include "max_math.h"
 
 #include <cmath>
 #include <cstdio>
@@ -58,60 +59,22 @@ static inline bool bezKeyStep(uint32 flags)
 	return ((flags >> 10) & 7) == 2;
 }
 
-// Max ScaleValue -> NeL scale vector (Inverse(srtm)*stm*srtm diagonal, Max row-vector order).
-struct Mat3f { float m[3][3]; };
-
-static Mat3f quatMakeMatrix(const float q[4])
+NLMISC::CVector scaleKeyValue(const float s[3], const float q[4])
 {
-	float x = q[0], y = q[1], z = q[2], w = q[3];
-	float xx = x * x, yy = y * y, zz = z * z;
-	float xy = x * y, xz = x * z, yz = y * z;
-	float wx = w * x, wy = w * y, wz = w * z;
-	Mat3f r;
-	r.m[0][0] = 1.0f - 2.0f * (yy + zz); r.m[0][1] = 2.0f * (xy + wz);        r.m[0][2] = 2.0f * (xz - wy);
-	r.m[1][0] = 2.0f * (xy - wz);        r.m[1][1] = 1.0f - 2.0f * (xx + zz); r.m[1][2] = 2.0f * (yz + wx);
-	r.m[2][0] = 2.0f * (xz + wy);        r.m[2][1] = 2.0f * (yz - wx);        r.m[2][2] = 1.0f - 2.0f * (xx + yy);
-	return r;
-}
-
-static Mat3f mat3Mul(const Mat3f &a, const Mat3f &b)
-{
-	Mat3f r;
-	for (int i = 0; i < 3; ++i)
-		for (int j = 0; j < 3; ++j)
-			r.m[i][j] = a.m[i][0] * b.m[0][j] + a.m[i][1] * b.m[1][j] + a.m[i][2] * b.m[2][j];
-	return r;
-}
-
-static Mat3f mat3Inverse(const Mat3f &a)
-{
-	Mat3f r;
-	r.m[0][0] = a.m[1][1] * a.m[2][2] - a.m[1][2] * a.m[2][1];
-	r.m[0][1] = a.m[0][2] * a.m[2][1] - a.m[0][1] * a.m[2][2];
-	r.m[0][2] = a.m[0][1] * a.m[1][2] - a.m[0][2] * a.m[1][1];
-	r.m[1][0] = a.m[1][2] * a.m[2][0] - a.m[1][0] * a.m[2][2];
-	r.m[1][1] = a.m[0][0] * a.m[2][2] - a.m[0][2] * a.m[2][0];
-	r.m[1][2] = a.m[0][2] * a.m[1][0] - a.m[0][0] * a.m[1][2];
-	r.m[2][0] = a.m[1][0] * a.m[2][1] - a.m[1][1] * a.m[2][0];
-	r.m[2][1] = a.m[0][1] * a.m[2][0] - a.m[0][0] * a.m[2][1];
-	r.m[2][2] = a.m[0][0] * a.m[1][1] - a.m[0][1] * a.m[1][0];
-	float det = a.m[0][0] * r.m[0][0] + a.m[0][1] * r.m[1][0] + a.m[0][2] * r.m[2][0];
-	float ooDet = 1.0f / det;
-	for (int i = 0; i < 3; ++i)
-		for (int j = 0; j < 3; ++j)
-			r.m[i][j] *= ooDet;
-	return r;
-}
-
-static NLMISC::CVector maxScaleValueToNel(const float s[3], const float q[4])
-{
-	if (q[0] == 0.0f && q[1] == 0.0f && q[2] == 0.0f && (q[3] == 1.0f || q[3] == -1.0f))
-		return NLMISC::CVector(s[0], s[1], s[2]);
-	if (std::fabs(q[0]) == 0.0f && std::fabs(q[1]) == 0.0f && std::fabs(q[2]) == 0.0f)
-		return NLMISC::CVector(s[0], s[1], s[2]);
-	Mat3f srtm = quatMakeMatrix(q);
-	Mat3f stm = { { { s[0], 0.0f, 0.0f }, { 0.0f, s[1], 0.0f }, { 0.0f, 0.0f, s[2] } } };
-	Mat3f mat = mat3Mul(mat3Mul(srtm, stm), mat3Inverse(srtm));
+	// The plugin's buildNelKey of a scale key: srtm = q.MakeMatrix(); mat = Inverse(srtm) * ScaleMatrix(s) * srtm; the
+	// diagonal of mat. Those are the modelling program's operations, which MAXMATH::stretchM3 makes to the bit (the
+	// quaternion's matrix with its length divided out, the inverse by the cofactors, the products in single precision):
+	// the program's own (Inverse(A) * S) * A of the 23 nodes with a turned scale axis the probe P_scale_axis2 printed. An
+	// axis system that is not turned gives the factors as they are.
+	MAXMATH::ScaleValueM scale;
+	scale.s.x = s[0];
+	scale.s.y = s[1];
+	scale.s.z = s[2];
+	scale.q.x = q[0];
+	scale.q.y = q[1];
+	scale.q.z = q[2];
+	scale.q.w = q[3];
+	const MAXMATH::Matrix3M mat = MAXMATH::stretchM3(scale);
 	return NLMISC::CVector(mat.m[0][0], mat.m[1][1], mat.m[2][2]);
 }
 
@@ -309,7 +272,7 @@ NL3D::ITrack *buildATrack(CReferenceMaker *ctrl, TNelValueType type)
 			if (i == 0) firstKey = t;
 			lastKey = t;
 			NL3D::CKeyVector k;
-			k.Value = maxScaleValueToNel(keys[i].S, keys[i].Q);
+			k.Value = scaleKeyValue(keys[i].S, keys[i].Q);
 			track->addKey(k, t);
 		}
 		applyRange(track, hasRange, rangeStart, rangeEnd, firstKey, lastKey, defaultLoopMode(type));
@@ -336,7 +299,7 @@ NL3D::ITrack *buildATrack(CReferenceMaker *ctrl, TNelValueType type)
 			if (i == 0) firstKey = t;
 			lastKey = t;
 			NL3D::CKeyBezierVector k;
-			k.Value = maxScaleValueToNel(keys[i].S, keys[i].Q);
+			k.Value = scaleKeyValue(keys[i].S, keys[i].Q);
 			k.InTan.set(keys[i].InTan[0], keys[i].InTan[1], keys[i].InTan[2]);
 			k.OutTan.set(keys[i].OutTan[0], keys[i].OutTan[1], keys[i].OutTan[2]);
 			k.Step = bezKeyStep(keys[i].Flags);
@@ -458,7 +421,7 @@ NL3D::ITrack *buildATrack(CReferenceMaker *ctrl, TNelValueType type)
 			if (i == 0) firstKey = t;
 			lastKey = t;
 			NL3D::CKeyTCBVector k;
-			k.Value = maxScaleValueToNel(keys[i].S, keys[i].Q);
+			k.Value = scaleKeyValue(keys[i].S, keys[i].Q);
 			k.Tension = keys[i].Tens;
 			k.Continuity = keys[i].Cont;
 			k.Bias = keys[i].Bias;

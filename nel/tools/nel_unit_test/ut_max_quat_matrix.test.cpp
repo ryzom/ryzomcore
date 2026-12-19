@@ -4,8 +4,10 @@
  * 32 bits: for 413 quaternions (the axis systems and rotations of the printed nodes, random unit ones, ones a few float
  * steps off unit or times 1 + 1e-6 to 1e-2, far from unit with squares that overflow or underflow single precision,
  * with tiny and denormal components, the identity, half turns, zero) the matrix and the inverse the program printed, and
- * the matrix of that inverse (MAXMATH::quatToMatrix3, MAXMATH::inverseQuat); and the quaternion it made back of the
- * matrices of some of them (MAXMATH::matrixToQuat). The values as constants; no file is read. Always run.
+ * the matrix of that inverse (MAXMATH::quatToMatrix3, MAXMATH::inverseQuat); the quaternion it made back of the matrices
+ * of some of them (MAXMATH::matrixToQuat); and the scale of a scale key with a turned axis system, the diagonal of the
+ * stretch the program made with its own operations for nodes of the probe scenes (TRACKBUILD::scaleKeyValue). The
+ * values as constants; no file is read. Always run.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -36,6 +38,7 @@
 #include <cstring>
 
 #include "../3d/pipeline_max_export_common/max_math.h"
+#include "../3d/pipeline_max_export_common/track_build.h"
 
 namespace {
 
@@ -1796,6 +1799,39 @@ const SBackCase s_BackCases[] = {
 };
 // clang-format on
 
+// A scale with a turned axis system (its three factors and the quaternion of its axis system) and the diagonal of
+// (Inverse(A) * ScaleMatrix(s)) * A, A the matrix of the quaternion, the program made of it with its own operations,
+// the reference values (the scale of a scale key as the export plugin takes it). Nodes of the probe scenes with a turned
+// scale axis: the scale along an axis turned about X, under turned and scaled fathers, a factor of 1.03 along an axis
+// turned about Z.
+struct SStretchCase
+{
+	uint32 S[3];
+	uint32 Q[4];
+	uint32 Diagonal[3];
+};
+
+// clang-format off
+const SStretchCase s_StretchCases[] = {
+	{ { 0x3f800000u, 0x3f83d70au, 0x3f800001u }, { 0xbe8483ebu, 0x00000000u, 0x00000000u, 0x3f7746eau },
+		{ 0x3f800000u, 0x3f82e149u, 0x3f80f5c4u } },
+	{ { 0x3efcec6bu, 0x3fc35397u, 0x3f6266aau }, { 0x3e0466d6u, 0x3d82cd38u, 0xbe8c1398u, 0x3f737314u },
+		{ 0x3f4537fdu, 0x3f99991au, 0x3f6f19deu } },
+	{ { 0x3fa718e2u, 0x3ec738abu, 0x3ffbfdacu }, { 0xbe84cc02u, 0xbe3e6dcdu, 0x3eb05192u, 0x3f620737u },
+		{ 0x3f5d8c52u, 0x3f95f5cfu, 0x3fd028c0u } },
+	{ { 0x3f7fffffu, 0x3fc00000u, 0x3f800000u }, { 0x00000000u, 0x00000000u, 0xbe31d0d4u, 0x3f7c1c5cu },
+		{ 0x3f877c90u, 0x3fb88370u, 0x3f800000u } },
+	{ { 0x3f800001u, 0x3f83d70au, 0x3f800000u }, { 0x00000000u, 0x00000000u, 0xbe8483ebu, 0x3f7746eau },
+		{ 0x3f80f5c4u, 0x3f82e149u, 0x3f800000u } },
+	{ { 0x3f7fffffu, 0x3f83d70au, 0x3f7fffffu }, { 0xbea4a701u, 0x3e10f001u, 0xbe001d76u, 0x3f6d8735u },
+		{ 0x3f8066b1u, 0x3f823a96u, 0x3f8135c4u } },
+	{ { 0x3f000001u, 0x40000001u, 0x3f800000u }, { 0xaf53c47fu, 0xb248b089u, 0xbe8483efu, 0x3f7746eau },
+		{ 0x3f600004u, 0x3fd00001u, 0x3f800000u } },
+	{ { 0x3f000000u, 0x40000000u, 0x3f800000u }, { 0x00000000u, 0x00000000u, 0xbe8483efu, 0x3f7746eau },
+		{ 0x3f600002u, 0x3fd00000u, 0x3f800000u } },
+};
+// clang-format on
+
 void expectRows(const uint32 *expected, const MAXMATH::Matrix3M &m, const char *what, int index)
 {
 	for (int i = 0; i < 3; ++i)
@@ -1850,6 +1886,23 @@ TEST(CUTMaxQuatMatrix, TheQuaternionOfAMatrixIsTheProgramsToTheBit)
 		EXPECT_EQ(c.Back[1], toBits(q.y)) << c.Kind << " " << index;
 		EXPECT_EQ(c.Back[2], toBits(q.z)) << c.Kind << " " << index;
 		EXPECT_EQ(c.Back[3], toBits(q.w)) << c.Kind << " " << index;
+		++index;
+	}
+}
+
+// The scale of a scale key is the program's to the bit: the diagonal of (Inverse(A) * ScaleMatrix(s)) * A with the
+// matrix of the quaternion, the inverse by the cofactors and the products in single precision (MAXMATH::stretchM3)
+TEST(CUTMaxQuatMatrix, TheScaleOfAScaleKeyIsTheProgramsToTheBit)
+{
+	int index = 0;
+	for (const SStretchCase &c : s_StretchCases)
+	{
+		const float s[3] = { fromBits(c.S[0]), fromBits(c.S[1]), fromBits(c.S[2]) };
+		const float q[4] = { fromBits(c.Q[0]), fromBits(c.Q[1]), fromBits(c.Q[2]), fromBits(c.Q[3]) };
+		const NLMISC::CVector v = TRACKBUILD::scaleKeyValue(s, q);
+		EXPECT_EQ(c.Diagonal[0], toBits(v.x)) << index;
+		EXPECT_EQ(c.Diagonal[1], toBits(v.y)) << index;
+		EXPECT_EQ(c.Diagonal[2], toBits(v.z)) << index;
 		++index;
 	}
 }
