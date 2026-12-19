@@ -1380,6 +1380,53 @@ TEST_F(CUTMaxShapeCorpus, TheNormalsOfARadialGroupPointAwayFromItsPivot)
 	freeScene(lm);
 }
 
+// A node whose stack holds more than one skin modifier switched on is an asset error said once per file, naming the node,
+// the modifiers bottom up, the rule, what the export does and the remedy; a node with one skin modifier says nothing, and
+// the mesh is evaluated either way
+TEST_F(CUTMaxShapeCorpus, ANodeWithTwoSkinModifiersIsAnAssetError)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	const std::string file = m_Graphics + "stuff/generique/agents/actors/female/ge_hof_armor03.max";
+	ASSERT_TRUE(load(file, lm));
+	MATBUILD::setMessageSource(file);
+	const char *twice[] = { "GE_HOF_Armor03_bottes", "GE_HOF_Armor03_pantabottes" };
+	for (uint n = 0; n < 2; ++n)
+	{
+		SCOPED_TRACE(twice[n]);
+		INode *node = nodeOfName(lm, twice[n]);
+		ASSERT_TRUE(node);
+		MESHEVAL::SEvalMesh mesh;
+		testing::internal::CaptureStderr();
+		const bool evaluated = MESHEVAL::evalNodeMesh(*node, mesh, nullptr);
+		const std::string said = testing::internal::GetCapturedStderr();
+		// (the same node evaluated again, as the next pass of a tool does)
+		testing::internal::CaptureStderr();
+		MESHEVAL::SEvalMesh again;
+		const bool evaluatedAgain = MESHEVAL::evalNodeMesh(*node, again, nullptr);
+		const std::string saidAgain = testing::internal::GetCapturedStderr();
+		ASSERT_TRUE(evaluated);
+		ASSERT_TRUE(evaluatedAgain);
+		const std::string head = NLMISC::toString("ASSET ERROR: node '%s' in %s: its modifier stack holds 2 skin modifiers (bottom up: ", twice[n], file.c_str());
+		const size_t at = said.find(head);
+		ASSERT_NE(std::string::npos, at) << said;
+		const std::string line = said.substr(at, said.find('\n', at) - at);
+		EXPECT_NE(std::string::npos, line.find("). A node carries one skin modifier: the export plugin turns off only the top one, so the one below "
+		                                       "deforms the exported mesh by the pose of the scene")) << line;
+		EXPECT_NE(std::string::npos, line.find("The export takes the mesh without any of them. Remove the lower skin modifier")) << line;
+		EXPECT_EQ(std::string::npos, saidAgain.find("ASSET ERROR")) << saidAgain;
+	}
+	INode *one = nodeOfName(lm, "GE_HOF_Armor03_gilet");
+	ASSERT_TRUE(one);
+	MESHEVAL::SEvalMesh mesh;
+	testing::internal::CaptureStderr();
+	const bool evaluated = MESHEVAL::evalNodeMesh(*one, mesh, nullptr);
+	const std::string said = testing::internal::GetCapturedStderr();
+	MATBUILD::setMessageSource(std::string());
+	ASSERT_TRUE(evaluated);
+	EXPECT_EQ(std::string::npos, said.find("ASSET ERROR")) << said;
+}
+
 // A radial group whose pivot name no node has stays radial around the origin of the object, as the reference exports of
 // these palm trees have it (the plugin leaves that pivot unset); the build says so once per file, in a warning that names
 // the file, however many passes of a tool build the node

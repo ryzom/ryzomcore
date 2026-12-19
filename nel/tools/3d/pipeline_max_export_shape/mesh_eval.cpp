@@ -71,6 +71,8 @@
 #include "../pipeline_max_export_common/uvw_map_mod.h"
 #include "../pipeline_max_export_common/xref_resolve.h"
 
+#include "material_build.h"
+
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
 using namespace MAXMATH;
@@ -3170,6 +3172,8 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 	if (getenv("PMB_STACK_DUMP"))
 		fprintf(stderr, "PMB_STACK_DUMP '%s' base %s verts=%u faces=%u mods=%u\n", name.c_str(),
 		        cid.toString().c_str(), (uint)out.Verts.size(), (uint)out.Faces.size(), (uint)mods.size());
+	// the skin modifiers of the stack that are switched on, bottom up
+	std::vector<std::string> skinModifiers;
 	for (uint i = (uint)mods.size() - consumed; i > 0; --i)
 	{
 		CSceneClass *mod = mods[i - 1];
@@ -3330,6 +3334,7 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 		{
 			// Skinning weights are applied after mesh eval (PHYSIQUESKIN); the modifier itself
 			// does not rewrite geometry at export time (the reference disables it first).
+			skinModifiers.push_back(ucstring(mod->classDesc()->displayName()).toUtf8());
 		}
 		else if (UVWMAP::isUvwMapModifier(mod))
 		{
@@ -3458,6 +3463,21 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 		if (getenv("PMB_STACK_DUMP"))
 			fprintf(stderr, "PMB_STACK_DUMP '%s' after mod %s verts=%u faces=%u\n", name.c_str(),
 			        mcid.toString().c_str(), (uint)out.Verts.size(), (uint)out.Faces.size());
+	}
+	if (skinModifiers.size() > 1)
+	{
+		// (said once per file: the node is evaluated in more than one pass of a tool, and by more than one tool of a flow)
+		std::string list;
+		for (size_t k = 0; k < skinModifiers.size(); ++k)
+			list += (k ? ", " : "") + ("'" + skinModifiers[k] + "'");
+		const std::string source = MATBUILD::messageSource();
+		const std::string line = NLMISC::toString(
+		    "ASSET ERROR: node '%s'%s: its modifier stack holds %u skin modifiers (bottom up: %s). A node carries one skin modifier: the "
+		    "export plugin turns off only the top one, so the one below deforms the exported mesh by the pose of the scene, and the "
+		    "exported mesh is not the bind shape. The export takes the mesh without any of them. Remove the lower skin modifier",
+		    name.c_str(), source.empty() ? "" : (" in " + source).c_str(), (uint)skinModifiers.size(), list.c_str());
+		if (MATBUILD::firstSaid(line))
+			fprintf(stderr, "%s\n", line.c_str());
 	}
 	return true;
 }
