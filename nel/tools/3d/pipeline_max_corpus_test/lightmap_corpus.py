@@ -20,7 +20,9 @@ limit (ShapeExportOpt* of its process.py, as the export of the reference had the
 looks the textures up in the folders texture_folders() gives (the graphics tree's nel.cfg
 among them); each texture it does not find is a TEXTURE MISSING line (texture-missing).
 
-Per-file scratch directories (no shared-outdir races — the veget_corpus lesson).
+Per-file scratch directories (no shared-outdir races — the veget_corpus lesson), one per file by its index in the corpus
+(two files of one name in a project are side by side in the pool), under a folder named after the process without
+--scratch.
 A lightmap or a lightmap log of one name that several files of a project write is an asset error, printed with all its
 writers (same_name.py, against the list same_name_outputs.txt); each file's copy is compared with the reference as any.
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
@@ -306,14 +308,26 @@ def receiver_geometries(returncode, stdout, stderr):
     return geoms, None
 
 
-def run_file(args, proj, path, refdirs):
-    """Returns a stats Counter, report lines and the outputs written, [(kind of same_name.py, file name)], for one .max
-    file."""
+def default_scratch(tempdir, pid):
+    """The scratch folder of a run without --scratch: named after its process, so that two runs at once do not meet."""
+    return os.path.join(tempdir, "lightmap_corpus.%d" % pid)
+
+
+def scratch_folder(scratch, proj, index):
+    """The scratch folder of the file of the given index of the corpus: one of the file's own under the folder of its
+    project, so that two files of one name in a project, which run side by side in the pool, do not empty or write each
+    other's."""
+    return os.path.join(scratch, proj.replace("/", "_"), "f%d" % index)
+
+
+def run_file(args, index, proj, path, refdirs):
+    """Returns a stats Counter, report lines and the outputs written, [(kind of same_name.py, file name)], for the .max
+    file of the given index of the corpus."""
     st = collections.Counter()
     lines = []
     written = []
     stem = os.path.splitext(os.path.basename(path))[0]
-    scratch = os.path.join(args.scratch, proj.replace("/", "_"), stem)
+    scratch = scratch_folder(args.scratch, proj, index)
     shutil.rmtree(scratch, ignore_errors=True)
     scenes = os.path.join(scratch, "scenes")
     shapes = os.path.join(scratch, "shapes")
@@ -482,7 +496,9 @@ def main():
     ap.add_argument("--workspace", default=DEF_WORKSPACE)
     ap.add_argument("--ref", default=DEF_REF)
     ap.add_argument("--bin", default=DEF_BIN)
-    ap.add_argument("--scratch", default=os.path.join(tempfile.gettempdir(), "lightmap_corpus"))
+    ap.add_argument("--scratch", default=None,
+                    help="the folder of the per-file scratch folders (default: one named after the process in the temporary "
+                         "folder, removed at the end without --keep)")
     ap.add_argument("--project", default=None, help="restrict to one project (e.g. continents/matis)")
     ap.add_argument("--only", default=None, help="restrict to .max basenames containing this substring")
     ap.add_argument("--limit", type=int, default=0)
@@ -500,6 +516,9 @@ def main():
                     help="the outputs of one name several files of a project write, as the graphics folder has them (the "
                          "list of same_name.py)")
     args = ap.parse_args()
+    own_scratch = args.scratch is None
+    if own_scratch:
+        args.scratch = default_scratch(tempfile.gettempdir(), os.getpid())
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
     args.graphics, args.workspace, args.ref, args.bin, args.scratch = (
         os.path.normpath(p) for p in (args.graphics, args.workspace, args.ref, args.bin, args.scratch))
@@ -533,10 +552,10 @@ def main():
     total = collections.Counter()
     report = []
 
-    def work(item):
-        proj, path = item
+    def work(indexed):
+        index, (proj, path) = indexed
         try:
-            return run_file(args, proj, path, project_ref_dirs(args.ref, proj))
+            return run_file(args, index, proj, path, project_ref_dirs(args.ref, proj))
         except Exception as e:
             st = collections.Counter()
             st["harness-error"] += 1
@@ -544,10 +563,12 @@ def main():
 
     written = []  # (kind, project, file name, source file) in the order of the corpus
     with ThreadPoolExecutor(max_workers=args.jobs) as ex:
-        for (proj, path), (st, lines, outputs) in zip(corpus, ex.map(work, corpus)):
+        for (proj, path), (st, lines, outputs) in zip(corpus, ex.map(work, enumerate(corpus))):
             total.update(st)
             report.extend(lines)
             written += [(kind, proj, name, same_name.source_name(path, args.graphics)) for kind, name in outputs]
+    if own_scratch and not args.keep:
+        shutil.rmtree(args.scratch, ignore_errors=True)
 
     for l in report:
         print(l)

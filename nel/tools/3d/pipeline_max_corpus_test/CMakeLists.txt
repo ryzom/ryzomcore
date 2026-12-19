@@ -392,7 +392,8 @@ IF (Python3_Interpreter_FOUND)
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 	# lightmap_corpus_test.py: the texture folders lightmap_corpus.py gives the lightmapper and the textures it reads
-	# as not found, on folders the test makes (needs neither binaries nor an asset checkout).
+	# as not found, on folders the test makes, and the scratch folders of each file (one of its own for two files of one
+	# name) and of a run (needs neither binaries nor an asset checkout).
 	ADD_TEST(NAME pipeline_max_lightmap_corpus_folders
 		COMMAND ${Python3_EXECUTABLE} lightmap_corpus_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})

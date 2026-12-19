@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the parts of lightmap_corpus.py that need no binaries and no asset checkout: the texture folders it gives the
-lightmapper (those of the file's tree, then the texture folders of the graphics tree's nel.cfg) and the textures the
-lightmapper says it did not find.
+lightmapper (those of the file's tree, then the texture folders of the graphics tree's nel.cfg), the textures the
+lightmapper says it did not find, and the scratch folders of each file and of a run.
 
   lightmap_corpus_test.py
 
@@ -107,6 +107,19 @@ class SceneDump(unittest.TestCase):
         geoms, error = lightmap_corpus.receiver_geometries(1, "", "ERROR: cannot load x.lmscene: truncated\n")
         self.assertIsNone(geoms)
         self.assertEqual(error, "the dump of the scene ended with 1: ERROR: cannot load x.lmscene: truncated")
+
+
+class ScratchFolders(unittest.TestCase):
+    def test_two_files_of_one_name_in_a_project_have_two_scratch_folders(self):
+        # (ma_wea_batonspellcaster.max is a file of two source folders of common/objects); each file's folder is
+        # emptied at its start, so a shared one would be emptied under the other file's feet
+        first = lightmap_corpus.scratch_folder("scratch", "common/objects", 5)
+        second = lightmap_corpus.scratch_folder("scratch", "common/objects", 6)
+        self.assertNotEqual(os.path.normcase(first), os.path.normcase(second))
+        self.assertEqual(os.path.normcase(os.path.join("scratch", "common_objects")), os.path.normcase(os.path.dirname(first)))
+
+    def test_two_runs_without_a_scratch_folder_have_two(self):
+        self.assertNotEqual(lightmap_corpus.default_scratch("tmp", 100), lightmap_corpus.default_scratch("tmp", 101))
 
 
 if __name__ == "__main__":
