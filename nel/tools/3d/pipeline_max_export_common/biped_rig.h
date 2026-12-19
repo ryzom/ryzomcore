@@ -53,7 +53,8 @@
 namespace PMAX_RIG {
 
 // A scale whose axis system is turned and whose factors are not all equal is a stretch along turned axes: only then it
-// is more than its three factors. Otherwise its factors are all of it, as they are stored.
+// is more than its three factors. Otherwise its factors are all of it, as they are stored. (The rule of the skeleton
+// walk; the node matrices have another, MAXMATH::scaleAxisApplied, where the rules are said together.)
 inline bool isTurnedScale(const MAXMATH::ScaleValueM &scale)
 {
 	return (scale.q.x != 0.0f || scale.q.y != 0.0f || scale.q.z != 0.0f) && !(scale.s.x == scale.s.y && scale.s.y == scale.s.z);

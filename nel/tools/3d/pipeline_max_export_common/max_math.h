@@ -116,9 +116,16 @@ Matrix3M applyPRS(const Matrix3M &base, const Point3M &pos, const Matrix3M &rota
 // offset without rotation leaves the rotation's product out)
 Matrix3M objectMatrix(const Matrix3M &nodeTM, const Point3M &pos, const QuatM &rot, const ScaleValueM &scale);
 
-// Whether the axis system of a scale is turned (its quaternion's vector part is not zero), and whether it is turned enough
-// for the modelling program to turn by it (scaleAxisApplied, see max_math.cpp)
-bool scaleAxisTurned(const ScaleValueM &scale);
+// Whether the axis system of a scale is turned enough for the modelling program to turn by it in a node or object matrix
+// (its quaternion's vector part has a component of 1e-6 or more, see max_math.cpp).
+//
+// When a scale counts as turned is decided by each consumer apart, each pinned to its own reference data: applyScale
+// (the node and object matrices, the default transforms, the instances) by scaleAxisApplied; the skeleton walk
+// (PMAX_RIG::isTurnedScale in biped_rig.h: the bind pose, the bone scale, Mat4D::fromTRS) by a vector part that is not
+// zero, and only for factors that are not all equal; the scale keys of the animations (TRACKBUILD::scaleKeyValue)
+// always through stretchM3. So with an axis of 3e-8 and unequal factors a node matrix scales its rows while the bind
+// pose stretches along the axis. A change of one rule changes the outputs of that consumer only: hold it against the
+// references of the others before making them one.
 bool scaleAxisApplied(const ScaleValueM &scale);
 
 // A scale applied to the matrix the rotation left, as the modelling program applies it: not at all for factors of one,

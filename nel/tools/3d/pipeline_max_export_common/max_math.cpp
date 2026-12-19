@@ -192,11 +192,6 @@ Matrix3M composePRS(const Point3M &pos, const QuatM &rot, const ScaleValueM &sca
 	return applyPRS(Matrix3M::identity(), pos, rot, scale);
 }
 
-bool scaleAxisTurned(const ScaleValueM &scale)
-{
-	return scale.q.x != 0.0f || scale.q.y != 0.0f || scale.q.z != 0.0f;
-}
-
 bool scaleAxisApplied(const ScaleValueM &scale)
 {
 	// The council hall and a jungle lift, whose axis quaternions have vector parts of 3e-8 and 3e-9 (and a w of one), and
