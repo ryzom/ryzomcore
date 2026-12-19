@@ -1594,6 +1594,35 @@ TEST_F(CUTMaxShapeCorpus, APrimitiveWithoutGeneratedMappingHasNoMapChannel)
 	freeScene(lm);
 }
 
+// An XForm moves the vertices of the selection it sees, and a selection the mesh does not store selects nothing: the
+// Editable Mesh of FY_S2_savantree_D is at face level and stores no face selection, so its XForm (0.44 down along z)
+// moves no vertex, and the mesh spans z 3.4995 to 11.2369 as the reference export's bounding box has it (moved, 3.0604
+// to 10.7978)
+TEST_F(CUTMaxShapeCorpus, AnXFormMovesTheVerticesOfTheSelectionItSees)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + "stuff/fyros/decors/vegetations/fy_s2_savantree_d.max", lm));
+	INode *node = nodeOfName(lm, "FY_S2_savantree_D");
+	ASSERT_TRUE(node);
+	SCENELIB::SNodeTMCache tmCache;
+	NL3D::CMesh::CMeshBuild mesh;
+	testing::internal::CaptureStderr();
+	ASSERT_TRUE(buildNodeMesh(*node, tmCache, mesh));
+	const std::string said = testing::internal::GetCapturedStderr();
+	EXPECT_EQ(std::string::npos, said.find("XForm")) << said;
+	ASSERT_EQ(314u, (uint)mesh.Vertices.size());
+	float minZ = mesh.Vertices[0].z, maxZ = mesh.Vertices[0].z;
+	for (size_t i = 1; i < mesh.Vertices.size(); ++i)
+	{
+		minZ = std::min(minZ, mesh.Vertices[i].z);
+		maxZ = std::max(maxZ, mesh.Vertices[i].z);
+	}
+	EXPECT_NEAR(3.49950409f, minZ, 1e-5f);
+	EXPECT_NEAR(11.2369118f, maxZ, 1e-5f);
+	freeScene(lm);
+}
+
 // A shape file that several nodes of a file write is an asset authoring fault the export says: the file of the worm
 // effects has two nodes named pr_fx_lombriqueA and two named pr_fx_lombriqueB (the later ones with an FFD modifier); the
 // reference export holds the shapes of the first ones (its export process does not write over a newer file), this export

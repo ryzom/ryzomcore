@@ -101,7 +101,9 @@ static bool readBitArray(const CStorageContainer *parent, uint16 id, std::vector
 
 // The selection the mesh was saved with: its level (0x092a: 1 object, 2 vertex, 4 face, 8 edge) and the
 // selections of every level (0x092c vertices, 0x092d faces, 0x092e edges, 3 per face), which are stored at
-// every level and only scope the modifiers at their own level.
+// every level and only scope the modifiers at their own level. A selection the mesh does not store selects
+// nothing, as an absent selection of an Edit Mesh: at face level with no face selection stored, an XForm above
+// moves no vertex in the reference export (FY_S2_savantree_D). Call it once the vertices and faces are read.
 static void readMeshSelection(CSceneClass *obj, const STORAGE::CGeomBuffers *gb, SEvalMesh &out)
 {
 	const CStorageRaw *lvl = dynamic_cast<const CStorageRaw *>(gb->findStorageObject(0x092a));
@@ -110,9 +112,14 @@ static void readMeshSelection(CSceneClass *obj, const STORAGE::CGeomBuffers *gb,
 		memcpy(&out.SelLevel, &lvl->Value[0], 4);
 	static const uint16 s_Ids[] = { 0x092c, 0x092d, 0x092e };
 	std::vector<bool> *const sels[] = { &out.SelVerts, &out.SelFaces, &out.SelEdges };
+	const size_t counts[] = { out.Verts.size(), out.Faces.size(), out.Faces.size() * 3 };
 	for (uint i = 0; i < 3; ++i)
-		if (gb->findStorageObject(s_Ids[i]) && !readBitArray(gb, s_Ids[i], *sels[i]))
+	{
+		if (!gb->findStorageObject(s_Ids[i]))
+			sels[i]->assign(counts[i], false);
+		else if (!readBitArray(gb, s_Ids[i], *sels[i]))
 			out.SelBitsUnknown = true;
+	}
 	PIPELINE::MAX::UPDATE1::CEditableMesh *em = dynamic_cast<PIPELINE::MAX::UPDATE1::CEditableMesh *>(obj);
 	out.SelSoft = em && em->softSelection();
 }
@@ -789,10 +796,12 @@ static void applyEditMeshEdits(const EDITMESH::SEdits &e, SEvalMesh &mesh, const
 		        name.c_str(), dropped);
 }
 
+static bool modifierSelection(const SEvalMesh &mesh, std::vector<bool> &sel, const char *what, const std::string &name, std::vector<std::string> *warnings);
+
 // XForm modifier: gizmo PRS (modifier reference 0) over the mod-context TM (mod-app 0x2510),
-// applied to vertices: v' = v * ctxTM * gizmo * ctxTM^-1 (Max XForm semantics: the gizmo
+// applied to the vertices of the current selection: v' = v * ctxTM * gizmo * ctxTM^-1 (the gizmo
 // transform in the context frame).
-static void applyXForm(CSceneClass *mod, CStorageContainer *app, SEvalMesh &mesh, const std::string &name)
+static void applyXForm(CSceneClass *mod, CStorageContainer *app, SEvalMesh &mesh, const std::string &name, std::vector<std::string> *warnings)
 {
 	Matrix3M gizmo = Matrix3M::identity();
 	Matrix3M ctx = Matrix3M::identity();
@@ -809,15 +818,18 @@ static void applyXForm(CSceneClass *mod, CStorageContainer *app, SEvalMesh &mesh
 	}
 	CDerivedObject::modAppContextTM(app, &ctx.m[0][0]);
 	Matrix3M full = ctx * gizmo * inverseM3(ctx);
+	std::vector<bool> sel;
+	const bool all = modifierSelection(mesh, sel, "XForm", name, warnings);
 	for (uint i = 0; i < mesh.Verts.size(); ++i)
 	{
+		if (!all && !sel[i])
+			continue;
 		Point3M &v = mesh.Verts[i];
 		float x = v.x * full.m[0][0] + v.y * full.m[1][0] + v.z * full.m[2][0] + full.m[3][0];
 		float y = v.x * full.m[0][1] + v.y * full.m[1][1] + v.z * full.m[2][1] + full.m[3][1];
 		float z = v.x * full.m[0][2] + v.y * full.m[1][2] + v.z * full.m[2][2] + full.m[3][2];
 		v.x = x; v.y = y; v.z = z;
 	}
-	(void)name;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3207,7 +3219,7 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 		}
 		else if (mcid == NLMISC::CClassId(0x25215824, 0x00000000)) // XForm
 		{
-			applyXForm(mod, app, out, name);
+			applyXForm(mod, app, out, name, warnings);
 		}
 		else if (mcid == NLMISC::CClassId(0x00000010, 0x00000000)
 		         && mod->classDesc()->superClassId() == 0x810) // Bend
