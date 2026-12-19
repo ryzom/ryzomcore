@@ -56,6 +56,7 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <nel/misc/app_context.h>
 #include <nel/misc/cmd_args.h>
 #include <nel/misc/types_nl.h>
 
@@ -691,6 +692,7 @@ static int exportMain(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
 	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
+	NLMISC::CApplicationContext appContext;
 	// Parse args
 	std::string input;
 	std::string ligoOut;
@@ -759,6 +761,13 @@ static int exportMain(int argc, char **argv)
 	{
 		fprintf(stderr, "ERROR: --ligo and --zone are two exports of a file: give one (%s --help lists what it takes)\n", s_Tool);
 		return TOOLARGS::ExitUsage;
+	}
+	input = TOOLARGS::inputPath(input);
+	// a ligo brick is known by the name of its file: the ligo export of a file of another name exports nothing of it
+	if (!ligoOut.empty() && MAXZONE::ligoProtocol(NLMISC::CFile::getFilenameWithoutExtension(input)) == MAXZONE::LigoNone)
+	{
+		fprintf(stderr, "%s\n", TOOLARGS::notALigoBrick(input).c_str());
+		return TOOLARGS::ExitError;
 	}
 
 	NL3D::registerSerial3d();

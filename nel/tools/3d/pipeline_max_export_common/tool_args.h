@@ -78,6 +78,20 @@ void sayUnexpected(const char *tool, const std::string &arg);
 /// ends with ExitUsage
 bool refusedAfterOptions(const char *tool, int argc, char **argv, int first, int count);
 
+/// The path of an input file as a tool reads it, names its outputs and finds the graphics folder from it: on Windows, where
+/// '\' and '/' both separate the folders of a path, with '/' alone (NLMISC::CPath::standardizePath), so that the name of
+/// the file is the part after the last separator of either kind (NLMISC::CFile::getFilename takes a '\' for one only in a
+/// path without '/'); elsewhere as given, '\' being a character of a name. The tool has made its NeL context.
+std::string inputPath(const std::string &arg);
+
+/// Is the name of a file, without its extension, one the ligo export takes (nel_ligo_export.ms): zonematerial-<material>-
+/// <cell>, zonetransition-<a>-<b>-<number> or zonespecial-<name>
+bool isLigoBrickName(const std::string &stem);
+
+/// The error line of the ligo mode of a tool (--ligo) given a file whose name is no name of a brick: nothing of it is
+/// exported (the ligo export script passes such a file over), and the run fails (exit code 1)
+std::string notALigoBrick(const std::string &file);
+
 } /* namespace TOOLARGS */
 
 #endif /* PIPELINE_MAX_EXPORT_COMMON_TOOL_ARGS_H */

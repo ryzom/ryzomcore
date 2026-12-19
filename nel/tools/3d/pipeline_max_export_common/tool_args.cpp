@@ -26,7 +26,10 @@
 
 #include "tool_args.h"
 
+#include <nel/misc/path.h>
+
 #include <cstdio>
+#include <vector>
 
 namespace TOOLARGS {
 
@@ -88,6 +91,39 @@ bool refusedAfterOptions(const char *tool, int argc, char **argv, int first, int
 		return true;
 	}
 	return false;
+}
+
+std::string inputPath(const std::string &arg)
+{
+#ifdef NL_OS_WINDOWS
+	return NLMISC::CPath::standardizePath(arg, false);
+#else
+	return arg;
+#endif
+}
+
+bool isLigoBrickName(const std::string &stem)
+{
+	// the parts of the name between its dashes, as the export script splits it
+	std::vector<std::string> tokens;
+	std::string::size_type start = 0;
+	for (std::string::size_type i = 0; i <= stem.size(); ++i)
+	{
+		if (i == stem.size() || stem[i] == '-')
+		{
+			tokens.push_back(stem.substr(start, i - start));
+			start = i + 1;
+		}
+	}
+	return (tokens.size() == 3 && tokens[0] == "zonematerial") || (tokens.size() == 4 && tokens[0] == "zonetransition")
+	    || (tokens.size() == 2 && tokens[0] == "zonespecial");
+}
+
+std::string notALigoBrick(const std::string &file)
+{
+	return "ERROR: " + file + ": the ligo export takes a file by its name, and this is no name of a brick (zonematerial-<material>-<cell>, "
+	                          "zonetransition-<a>-<b>-<number>, zonespecial-<name>): nothing of it is exported. Rename the file to one of these "
+	                          "forms, or move it out of the folder of the bricks";
 }
 
 } /* namespace TOOLARGS */

@@ -857,6 +857,9 @@ static int exportMain(int argc, char **argv)
 		usage(stderr);
 		return TOOLARGS::ExitUsage;
 	}
+	// the path in any spelling of the system: the name of the file, which names its light map scene, follows the last
+	// separator
+	input = TOOLARGS::inputPath(input);
 	if (outDirCoarse.empty())
 		outDirCoarse = outDir;
 

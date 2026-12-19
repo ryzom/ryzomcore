@@ -1358,7 +1358,8 @@ struct CLigoIgFiles : public ILigoIgSink
 
 // Ligo brick file classification and export (see the ligo brick export block above for the
 // per-mode contract). Returns 0 on success (including "nothing to export"), 1 on error (a file the export script
-// does not tag as exported). Gives each instance group it builds to the sink, under the name of its file.
+// does not tag as exported, and a file whose name is no name of a brick, which it passes over). Gives each instance group
+// it builds to the sink, under the name of its file.
 static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const std::string &inputBase,
     ILigoIgSink &sink, float cellSize)
 {
@@ -1437,8 +1438,9 @@ static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const 
 		}
 		return ret;
 	}
-	// Not a ligo brick filename (e.g. a debug/scratch file in the ligo source dir): nothing to do.
-	return 0;
+	// Not a ligo brick filename: the ligo export script passes the file over; the tool, asked for its instance groups, fails
+	std::cerr << TOOLARGS::notALigoBrick(inputBase) << "\n";
+	return 1;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2120,8 +2122,15 @@ static int exportMain(int argc, char **argv)
 		usage(stderr);
 		return TOOLARGS::ExitUsage;
 	}
-	const char *maxFile = argv[argi];
+	const std::string maxPath = TOOLARGS::inputPath(argv[argi]);
+	const char *maxFile = maxPath.c_str();
 	const char *outDir = ligoMode ? ligoOutDir.c_str() : (dump ? NULL : argv[argi + 1]);
+	// a ligo brick is known by the name of its file: the ligo export of a file of another name exports nothing of it
+	if (ligoMode && !TOOLARGS::isLigoBrickName(NLMISC::CFile::getFilenameWithoutExtension(maxPath)))
+	{
+		std::cerr << TOOLARGS::notALigoBrick(maxPath) << "\n";
+		return TOOLARGS::ExitError;
+	}
 
 	NL3D::registerSerial3d();
 

@@ -81,6 +81,7 @@
 #include "../pipeline_max_export_common/max_scene.h"
 #include "../pipeline_max_export_common/appdata_util.h"
 #include "../pipeline_max_export_common/export_ids.h"
+#include "../pipeline_max_export_common/tool_args.h"
 
 #include "zone_export.h"
 
@@ -545,8 +546,9 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 		return 0;
 	}
 
-	messages.push_back(NLMISC::toString("WARNING: %s: not a zonematerial/zonetransition/zonespecial file, nothing to do", inputBase.c_str()));
-	return 0;
+	// the ligo export script passes a file of another name over; the export, asked for its bricks, fails
+	messages.push_back(TOOLARGS::notALigoBrick(inputBase));
+	return 1;
 }
 
 // ---------------------------------------------------------------------------------------------

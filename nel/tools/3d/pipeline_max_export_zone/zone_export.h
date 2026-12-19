@@ -132,7 +132,7 @@ typedef std::vector<std::string> TZoneMessages;
 
 /// The ligo export of a scene (NeLLigoExportZone, the protocol by the file name): the bricks it writes, in
 /// the order it writes them. Returns the exit code of the tool: 0, or 1 when a brick failed (the others are
-/// given). bankPath is the tile bank the symmetry and rotation of a brick need.
+/// given) or the name is no name of a brick. bankPath is the tile bank the symmetry and rotation of a brick need.
 int buildLigoZones(const std::string &inputBase, PIPELINE::MAX::CScene &scene, const NLLIGO::CLigoConfig &config, const std::string &bankPath,
     std::vector<SExportedZone> &zones, TZoneMessages &messages);
 

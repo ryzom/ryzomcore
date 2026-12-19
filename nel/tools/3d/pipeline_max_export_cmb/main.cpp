@@ -65,6 +65,7 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <nel/misc/app_context.h>
 #include <nel/misc/cmd_args.h>
 #include <nel/misc/types_nl.h>
 #include <nel/misc/file.h>
@@ -529,6 +530,7 @@ static int exportMain(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
 	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
+	NLMISC::CApplicationContext appContext;
 	bool ligoMode = false;
 	bool frameGiven = false;
 	uint32 givenFrame = 0;
@@ -576,10 +578,16 @@ static int exportMain(int argc, char **argv)
 		usage(stderr);
 		return TOOLARGS::ExitUsage;
 	}
-	std::string inputPath = args[0];
+	std::string inputPath = TOOLARGS::inputPath(args[0]);
 	std::string outputDir = args[1];
 	while (!outputDir.empty() && (outputDir[outputDir.size() - 1] == '/' || outputDir[outputDir.size() - 1] == '\\'))
 		outputDir.resize(outputDir.size() - 1);
+	// a ligo brick is known by the name of its file: the ligo export of a file of another name exports nothing of it
+	if (ligoMode && !TOOLARGS::isLigoBrickName(NLMISC::CFile::getFilenameWithoutExtension(inputPath)))
+	{
+		std::cerr << TOOLARGS::notALigoBrick(inputPath) << "\n";
+		return TOOLARGS::ExitError;
+	}
 
 	std::vector<std::pair<std::string, std::vector<uint8> > > files;
 	PMAXLOAD::SLoadedMax lm;

@@ -352,6 +352,56 @@ TEST(CUTMaxToolArguments, TheCleanSaverRefusesWhatItDoesNotTake)
 }
 #endif
 
+#if defined(PMB_IG_EXPORTER) && defined(PMB_CMB_EXPORTER) && defined(PMB_ZONE_EXPORTER)
+// The ligo modes take a file by its name, as the ligo export script does: a file whose name is no name of a brick is an
+// error that says so, nothing written (the instance group and the collision exports ended with exit code 0, the first
+// silent and nothing written, the second writing the collision meshes of the file; the zone export said it in a warning, exit
+// code 0). On Windows the name is the part after the last separator of either kind: a brick's path whose folders are
+// separated by '/' and then by '\' exports the brick (the instance group export took the part after the last '/' for the
+// name, and exported nothing with exit code 0)
+TEST(CUTMaxToolArguments, TheLigoModesKnowABrickByTheNameOfItsFile)
+{
+	CScratchDir scratch("max_tool_args_ligo");
+	const std::string notBrick = scratch.dir() + "zonematerial-test.max";
+	ASSERT_TRUE(NLMISC::CFile::copyFile(notBrick, PIPELINE_MAX_TEST_SCENE));
+	const std::string said = "ERROR: " + notBrick + ": the ligo export takes a file by its name, and this is no name of a brick";
+	std::string output;
+	const std::string igOut = scratch.mkdir("ig_not");
+	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_IG_EXPORTER, "--ligo " + quoted(igOut) + " " + quoted(notBrick), output)) << output;
+	EXPECT_NE(std::string::npos, output.find(said)) << output;
+	EXPECT_EQ(0u, filesUnder(igOut));
+	output.clear();
+	const std::string cmbOut = scratch.mkdir("cmb_not");
+	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_CMB_EXPORTER, "--ligo " + quoted(notBrick) + " " + quoted(cmbOut), output)) << output;
+	EXPECT_NE(std::string::npos, output.find(said)) << output;
+	EXPECT_EQ(0u, filesUnder(cmbOut));
+	output.clear();
+	const std::string zoneOut = scratch.mkdir("zone_not");
+	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_ZONE_EXPORTER, "--ligo " + quoted(zoneOut) + " " + quoted(notBrick), output)) << output;
+	EXPECT_NE(std::string::npos, output.find(said)) << output;
+	EXPECT_EQ(0u, filesUnder(zoneOut));
+
+#ifdef NL_OS_WINDOWS
+	// the brick in a folder of the scratch folder, named with '\'
+	scratch.mkdir("sub");
+	ASSERT_TRUE(NLMISC::CFile::copyFile(scratch.dir() + "sub/zonematerial-test-1_aa.max", PIPELINE_MAX_TEST_SCENE));
+	const std::string mixed = scratch.dir() + "sub\\zonematerial-test-1_aa.max";
+	output.clear();
+	const std::string igBrick = scratch.mkdir("ig_brick");
+	EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_IG_EXPORTER, "--ligo " + quoted(igBrick) + " " + quoted(mixed), output)) << output;
+	EXPECT_TRUE(NLMISC::CFile::fileExists(igBrick + "testscene.ig")) << output;
+	output.clear();
+	const std::string cmbBrick = scratch.mkdir("cmb_brick");
+	EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_CMB_EXPORTER, "--ligo " + quoted(mixed) + " " + quoted(cmbBrick), output)) << output;
+	EXPECT_TRUE(NLMISC::CFile::fileExists(cmbBrick + "TestScene.cmb")) << output;
+	output.clear();
+	const std::string zoneBrick = scratch.mkdir("zone_brick");
+	EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_ZONE_EXPORTER, "--ligo " + quoted(zoneBrick) + " " + quoted(mixed), output)) << output;
+	EXPECT_TRUE(NLMISC::CFile::fileExists(zoneBrick + "zoneligos/test-1_aa.ligozone")) << output;
+#endif
+}
+#endif
+
 #ifdef PMB_MESH_EXPORT
 // The build from a glTF, on NeL's argument parser in its strict mode: an option it does not know was passed over with a
 // warning, and without an input the help was printed with exit code 0

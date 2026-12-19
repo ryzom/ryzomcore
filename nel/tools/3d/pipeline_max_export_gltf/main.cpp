@@ -2086,11 +2086,9 @@ static int exportMain(int argc, char **argv)
 		usage(stderr);
 		return TOOLARGS::ExitUsage;
 	}
-#ifdef NL_OS_WINDOWS
-	// The path of the file in any spelling of the system: '\' and '/' both separate its folders here, and the name of the
-	// file (the glTF and the outputs carried are named after it, a ligo brick is known by it) follows the last of either
-	input = NLMISC::CPath::standardizePath(input, false);
-#endif
+	// The path of the file in any spelling of the system: the name of the file (the glTF and the outputs carried are named
+	// after it, a ligo brick is known by it) follows the last separator
+	input = TOOLARGS::inputPath(input);
 
 	// Deduce the database root from the input path when not given (same as the shape exporter)
 	if (databaseRoot().empty())
