@@ -2068,16 +2068,9 @@ static int exportMain(int argc, char **argv)
 	// after it, a ligo brick is known by it) follows the last separator
 	input = TOOLARGS::inputPath(input);
 
-	// Deduce the database root from the input path when not given (same as the shape exporter)
-	if (databaseRoot().empty())
-	{
-		std::string abs = NLMISC::CPath::getFullPath(input, false);
-		std::string::size_type p = abs.find("/stuff/");
-		if (p == std::string::npos) p = abs.find("/landscape/");
-		if (p == std::string::npos) p = abs.find("/sky_v2/");
-		if (p != std::string::npos)
-			setDatabaseRoot(abs.substr(0, p));
-	}
+	// without --db, the root by the rule of the tools (DBPATH::deduceRoot); a path that gives none is said at the first use
+	// of the root, which fails the run
+	DBPATH::setRootFromInput(input);
 
 	std::string stem = NLMISC::toLowerAscii(NLMISC::CFile::getFilenameWithoutExtension(input));
 	std::string outPath = outDir + "/" + stem + ".gltf";
@@ -2098,7 +2091,9 @@ int main(int argc, char **argv)
 {
 	try
 	{
-		return exportMain(argc, argv);
+		const int rc = exportMain(argc, argv);
+		// a use of the database root the path of the input gives none of, said with its line, fails the run
+		return rc == 0 && DBPATH::missingRootNeeded() ? 1 : rc;
 	}
 	catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
 	{

@@ -2231,22 +2231,9 @@ static int exportMain(int argc, char **argv)
 
 	NL3D::registerSerial3d();
 
-	// Deduce the database root for XRef resolution when not passed: the ancestor directory of
-	// the input that holds the database tree (contains "stuff").
-	if (DBPATH::defaultRoot().empty())
-	{
-		std::string p = NLMISC::CPath::standardizePath(NLMISC::CPath::getFullPath(NLMISC::CFile::getPath(maxFile), false), false);
-		while (!p.empty() && p != "/")
-		{
-			if (NLMISC::CFile::isDirectory(p + "/stuff") || NLMISC::CFile::isDirectory(p + "/Stuff"))
-			{
-				DBPATH::setDefaultRoot(p);
-				break;
-			}
-			p = NLMISC::CFile::getPath(p);
-			while (!p.empty() && p[p.size() - 1] == '/' && p != "/") p.resize(p.size() - 1);
-		}
-	}
+	// The database root for the XRef resolution: without --db, the root by the rule of the tools (DBPATH::deduceRoot); a path
+	// that gives none is said at the first use of the root, which fails the run
+	DBPATH::setRootFromInput(maxFile);
 
 	// the scene through the loader of the tools (every class the library types, the time the file was saved at, a warning
 	// for a scene version the library does not know)
@@ -2297,7 +2284,9 @@ int main(int argc, char **argv)
 {
 	try
 	{
-		return exportMain(argc, argv);
+		const int rc = exportMain(argc, argv);
+		// a use of the database root the path of the input gives none of, said with its line, fails the run
+		return rc == 0 && DBPATH::missingRootNeeded() ? 1 : rc;
 	}
 	catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
 	{

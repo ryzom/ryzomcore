@@ -32,6 +32,7 @@
 #include <nel/misc/file.h>
 #include <nel/misc/path.h>
 
+#include <cstdio>
 #include <vector>
 
 namespace DBPATH {
@@ -39,6 +40,9 @@ namespace DBPATH {
 namespace {
 
 std::string g_defaultRoot;
+// why the input gave no root (setRootFromInput), said at the first resolve that needs it
+std::string g_missingRoot;
+bool g_missingRootSaid = false;
 
 struct SAlias
 {
@@ -126,6 +130,51 @@ void reset()
 {
 	g_defaultRoot.clear();
 	g_aliases.clear();
+	g_missingRoot.clear();
+	g_missingRootSaid = false;
+}
+
+bool deduceRoot(const std::string &inputPath, std::string &root, std::string &why)
+{
+	const std::string abs = normalizeSlashes(NLMISC::CPath::getFullPath(inputPath, false));
+	// the folders of the path, left to right (the last component is the file)
+	std::string::size_type start = 0;
+	for (;;)
+	{
+		const std::string::size_type slash = abs.find('/', start);
+		if (slash == std::string::npos)
+			break;
+		const std::string folder = NLMISC::toLowerAscii(abs.substr(start, slash - start));
+		if (start > 0 && (folder == "stuff" || folder == "landscape" || folder == "sky_v2"))
+		{
+			root = abs.substr(0, start - 1);
+			return true;
+		}
+		start = slash + 1;
+	}
+	why = inputPath + ": the database root is not found: it is the folder that holds the first folder of the path of the input "
+	                  "named stuff, landscape or sky_v2, and the path has none; give the root with --db <root>";
+	return false;
+}
+
+bool setRootFromInput(const std::string &inputPath)
+{
+	if (!g_defaultRoot.empty())
+		return true;
+	std::string root, why;
+	if (deduceRoot(inputPath, root, why))
+	{
+		setDefaultRoot(root);
+		g_missingRoot.clear();
+		return true;
+	}
+	g_missingRoot = why;
+	return false;
+}
+
+bool missingRootNeeded()
+{
+	return g_missingRootSaid;
 }
 
 bool resolve(const std::string &authoredPath, std::string &out)
@@ -165,7 +214,15 @@ bool resolve(const std::string &authoredPath, std::string &out)
 				rel = rel.substr(slash + 1);
 		}
 	}
-	if (g_defaultRoot.empty()) return false;
+	if (g_defaultRoot.empty())
+	{
+		if (!g_missingRoot.empty() && !g_missingRootSaid)
+		{
+			fprintf(stderr, "ERROR: %s\n", g_missingRoot.c_str());
+			g_missingRootSaid = true;
+		}
+		return false;
+	}
 	return resolvePathCI(g_defaultRoot, rel, out);
 }
 

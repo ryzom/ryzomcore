@@ -600,6 +600,49 @@ TEST(CUTMaxShapeBuild, DatabaseRootIsReset)
 	EXPECT_TRUE(DBPATH::defaultRoot().empty());
 }
 
+// The database root of an input, one rule for every tool (DBPATH::deduceRoot): the folder that holds the leftmost folder of
+// the absolute path named stuff, landscape or sky_v2, the letter case ignored; none for a path without one, said with the
+// input, the rule and the remedy at the first resolve that needs the root, once, after which the tool fails its run; a
+// root given with --db is kept whatever the path
+TEST(CUTMaxShapeBuild, TheDatabaseRootOfAnInputIsTheFolderOfItsFirstStuffLandscapeOrSkyFolder)
+{
+	CScratchDir scratch("max_shape_build_dbroot_rule");
+	const std::string base = scratch.dir();
+	std::string root, why;
+	// the leftmost: a folder landscape below stuff does not move the root
+	EXPECT_TRUE(DBPATH::deduceRoot(base + "graphics/stuff/a/landscape/b.max", root, why)) << why;
+	EXPECT_EQ(base + "graphics", root);
+	// the letter case
+	EXPECT_TRUE(DBPATH::deduceRoot(base + "Graphics/STUFF/b.max", root, why)) << why;
+	EXPECT_EQ(base + "Graphics", root);
+	EXPECT_TRUE(DBPATH::deduceRoot(base + "graphics/Landscape/ligo/b.max", root, why)) << why;
+	EXPECT_EQ(base + "graphics", root);
+	EXPECT_TRUE(DBPATH::deduceRoot(base + "graphics/sky_v2/max/b.max", root, why)) << why;
+	EXPECT_EQ(base + "graphics", root);
+	// none: a file named stuff is no folder, a folder named graphics is not looked for
+	const std::string none = base + "graphics/sfx/stuff.max";
+	EXPECT_FALSE(DBPATH::deduceRoot(none, root, why));
+	EXPECT_EQ(none + ": the database root is not found: it is the folder that holds the first folder of the path of the input named stuff, "
+	                 "landscape or sky_v2, and the path has none; give the root with --db <root>",
+	    why);
+	// said at the first resolve that needs the root
+	DBPATH::reset();
+	EXPECT_FALSE(DBPATH::setRootFromInput(none));
+	EXPECT_FALSE(DBPATH::missingRootNeeded());
+	std::string out;
+	EXPECT_FALSE(DBPATH::resolve("R:\\graphics\\stuff\\b.max", out));
+	EXPECT_TRUE(DBPATH::missingRootNeeded());
+	// --db wins
+	DBPATH::reset();
+	DBPATH::setDefaultRoot(base + "given");
+	const std::string given = DBPATH::defaultRoot();
+	EXPECT_TRUE(DBPATH::setRootFromInput(base + "graphics/stuff/b.max"));
+	EXPECT_EQ(given, DBPATH::defaultRoot());
+	EXPECT_TRUE(DBPATH::setRootFromInput(none));
+	EXPECT_EQ(given, DBPATH::defaultRoot());
+	DBPATH::reset();
+}
+
 // A database root or an alias root given with a trailing slash (or with backslashes, on Windows) gives each file the spelling
 // it has under the root given without: a second spelling, with "//", would be a second entry in the caches keyed by path
 TEST(CUTMaxShapeBuild, ARootWithATrailingSlashGivesEachFileOneSpelling)
@@ -4930,6 +4973,22 @@ TEST_F(CUTMaxShapeCorpus, TheObjectOfAnXRefIsTheObjectOfItsSourceNodeThroughItsO
 			EXPECT_EQ(0, memcmp(&a.Faces[0], &b.Faces[0], a.Faces.size() * sizeof(a.Faces[0]))) << it->first;
 	}
 	freeScene(lm);
+}
+
+// A brick with XRef objects in a folder of no database root, exported without --db: the export says that the root is not
+// found, with the input, the rule and --db, at the XRef it resolves first, and fails its run
+TEST_F(CUTMaxShapeCorpus, AnExportWithoutARootThatNeedsOneSaysWhyAndFails)
+{
+	CScratchDir scratch("max_shape_build_xref_noroot");
+	const std::string copy = scratch.dir() + "zonematerial-foret-village_nb_01.max";
+	ASSERT_TRUE(NLMISC::CFile::copyFile(copy, m_Graphics + CORPUS_XREF_VILLAGE));
+	const std::string outDir = scratch.mkdir("out");
+	std::string output;
+	EXPECT_EQ(1, runExporter(copy, outDir, std::string(), output));
+	const std::string said = "ERROR: " + copy + ": the database root is not found: it is the folder that holds the first folder of the path of the "
+	                                            "input named stuff, landscape or sky_v2, and the path has none; give the root with --db <root>\n";
+	EXPECT_NE(std::string::npos, output.find(said)) << output;
+	EXPECT_EQ(output.find(said), output.rfind(said)) << "said once: " << output;
 }
 
 TEST_F(CUTMaxShapeCorpus, AnXRefWhoseSourceIsNotFoundIsAnErrorAndGivesNoShape)

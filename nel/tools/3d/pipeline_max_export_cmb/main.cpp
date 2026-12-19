@@ -422,28 +422,8 @@ int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm,
 {
 	// XRef resolution: shared with pipeline_max_export_ig. --ligo mode's collision nodes are
 	// routinely XRefs into other .max files (§10v open), loaded through the shared cache of
-	// PMAXLOAD. Deduce the DB root from the input path when --db was not passed — same
-	// convention as pipeline_max_export_ig.
-	if (DBPATH::defaultRoot().empty())
-	{
-		// Strip "/stuff/..." or "/landscape/..." tail to find the DB root the input lives under.
-		std::string abs = inputPath;
-		std::string::size_type slash = abs.find_last_of("/\\");
-		while (slash != std::string::npos)
-		{
-			abs.resize(slash);
-			slash = abs.find_last_of("/\\");
-			if (slash != std::string::npos)
-			{
-				std::string tail = abs.substr(slash + 1);
-				if (tail == "stuff" || tail == "landscape" || tail == "graphics" || tail == "database")
-				{
-					DBPATH::setDefaultRoot(abs.substr(0, slash));
-					break;
-				}
-			}
-		}
-	}
+	// PMAXLOAD. Without --db, the root by the rule of the tools (DBPATH::deduceRoot).
+	DBPATH::setRootFromInput(inputPath);
 
 	// Select candidates: `geometry`-category nodes flagged COLLISION or COLLISION_EXTERIOR,
 	// in scene-container order (the export script's `for m in geometry` enumeration, same precedent
@@ -658,7 +638,9 @@ int main(int argc, char **argv)
 {
 	try
 	{
-		return exportMain(argc, argv);
+		const int rc = exportMain(argc, argv);
+		// a use of the database root the path of the input gives none of, said with its line, fails the run
+		return rc == 0 && DBPATH::missingRootNeeded() ? 1 : rc;
 	}
 	catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
 	{

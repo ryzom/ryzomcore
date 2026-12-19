@@ -380,17 +380,11 @@ static int exportMain(int argc, char **argv)
 		return TOOLARGS::ExitUsage;
 	}
 
-	// Deduce db root from input path when not given
-	if (dbRoot.empty())
-	{
-		std::string abs = NLMISC::CPath::getFullPath(input, false);
-		std::string::size_type p = abs.find("/stuff/");
-		if (p == std::string::npos) p = abs.find("/landscape/");
-		if (p == std::string::npos) p = abs.find("/sky_v2/");
-		if (p != std::string::npos)
-			dbRoot = abs.substr(0, p);
-	}
 	setDatabaseRoot(dbRoot);
+	// without --db, the root by the rule of the tools (DBPATH::deduceRoot); a path that gives none is said at the first
+	// use of the root, which fails the run
+	if (dbRoot.empty())
+		DBPATH::setRootFromInput(input);
 
 	uint skipped = 0;
 	std::vector<std::pair<std::string, std::vector<uint8> > > files;
@@ -459,7 +453,9 @@ int main(int argc, char **argv)
 {
 	try
 	{
-		return exportMain(argc, argv);
+		const int rc = exportMain(argc, argv);
+		// a use of the database root the path of the input gives none of, said with its line, fails the run
+		return rc == 0 && DBPATH::missingRootNeeded() ? 1 : rc;
 	}
 	catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
 	{

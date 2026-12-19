@@ -117,27 +117,11 @@ static bool looksLikeAuthoredPath(const std::string &s)
 	return s.find(":\\") != std::string::npos || s.find(":/") != std::string::npos;
 }
 
-// Database root from the input path when unset (the ig/cmb convention: parent of the first
-// stuff/landscape/graphics/database component walking up).
+// Database root from the input path when unset (--db), by the rule of the tools (DBPATH::deduceRoot); a path that gives
+// none is said at the first use of the root
 void ensureDbRootFrom(const std::string &inputPath)
 {
-	if (!DBPATH::defaultRoot().empty()) return;
-	std::string abs = inputPath;
-	std::string::size_type slash = abs.find_last_of("/\\");
-	while (slash != std::string::npos)
-	{
-		abs.resize(slash);
-		slash = abs.find_last_of("/\\");
-		if (slash != std::string::npos)
-		{
-			std::string tail = abs.substr(slash + 1);
-			if (tail == "stuff" || tail == "landscape" || tail == "graphics" || tail == "database")
-			{
-				DBPATH::setDefaultRoot(abs.substr(0, slash));
-				break;
-			}
-		}
-	}
+	DBPATH::setRootFromInput(inputPath);
 }
 
 // dds answers .tga/.png lookups (the converted sets); registered once, before any search path
