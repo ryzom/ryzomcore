@@ -277,7 +277,18 @@ bool buildCollisionMesh(const std::vector<SCandidate *> &group, MAXSCENE::SNodeT
 	{
 		SNodeMesh mesh;
 		std::string nerr;
-		if (!extractNodeMesh(*group[n]->Node, tmCache, mesh, nerr))
+		bool read = false;
+		try
+		{
+			read = extractNodeMesh(*group[n]->Node, tmCache, mesh, nerr);
+		}
+		catch (const EValueAtTime &e)
+		{
+			// a value of the node, or of a node above it, that the file does not give at its time (its place, a gizmo of its
+			// modifiers): the node is left out as one whose mesh is not read, the error names it, the controller and the time
+			nerr = MAXSCENE::valueNotReadText(e, ucstring(group[n]->Node->userName()).toUtf8());
+		}
+		if (!read)
 		{
 			// The node is one of the scene's geometry the reference plugin builds into the group, and its mesh is not
 			// read here (an object or a modifier the export does not read): the group's mesh is built without it, and

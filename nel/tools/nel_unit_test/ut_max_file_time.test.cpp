@@ -33,6 +33,7 @@
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
 #include <nel/misc/path.h>
+#include <nel/3d/scene_group.h>
 
 #include <cmath>
 #include <cstdlib>
@@ -90,11 +91,32 @@ struct SLeafEdit
 };
 
 // A copy of a scene file whose Config stream says other values of its time configuration: each leaf given another value,
-// every other byte as the program saved it. A leaf is found once in the stream
-bool copyWithLeaves(const std::string &source, const std::vector<SLeafEdit> &edits, const std::string &target, std::string &err)
+// every other byte as the program saved it. A leaf is found once in the stream. The nodes named in linked are linked under
+// the node named under
+bool copyWithLeaves(const std::string &source, const std::vector<SLeafEdit> &edits, const std::string &target, std::string &err,
+    const std::vector<std::string> &linked = std::vector<std::string>(), const std::string &under = std::string())
 {
 	CMaxDocument doc;
 	if (!doc.load(source, err, false)) return false;
+	if (!linked.empty())
+	{
+		CNodeImpl *parent = nodeNamed(doc.scene(), under);
+		if (!parent)
+		{
+			err = "no node " + under;
+			return false;
+		}
+		for (size_t i = 0; i < linked.size(); ++i)
+		{
+			CNodeImpl *node = nodeNamed(doc.scene(), linked[i]);
+			if (!node)
+			{
+				err = "no node " + linked[i];
+				return false;
+			}
+			node->setParent(parent);
+		}
+	}
 	const std::vector<uint8> *stored = doc.stream("Config");
 	if (!stored)
 	{
@@ -273,6 +295,103 @@ TEST(CUTMaxFileTime, AValueOfAMaterialNotReadAtTheTimeOfTheFileNamesTheMaterialA
 	    << output;
 	EXPECT_FALSE(NLMISC::CFile::fileExists(outDir + "nel_onoff_node.shape"));
 }
+
+#ifdef PMB_CMB_EXPORTER
+// A collision node that the file does not give at its time is left out of the collision mesh of its group, as a node
+// whose mesh is not read: the error names it, the controller and the time, the other groups and nodes are written, exit
+// code 1 (the error ended the run, and nothing more of the file was written). The test scene with its stored time moved
+// to frame 25 and its collision node col_int, of the group TestScene, linked under the keyed box anim_box; at frame 0 the
+// same file is written whole
+TEST(CUTMaxFileTime, ACollisionNodeNotReadAtTheTimeOfTheFileIsLeftOutOfItsGroup)
+{
+	CScratchDir scratch("max_file_time_cmb");
+	const std::string at25 = scratch.dir() + "test_scene_25.max", at0 = scratch.dir() + "test_scene_0.max";
+	const std::vector<std::string> linked(1, "col_int");
+	std::string err;
+	SLeafEdit time = { 0x0070, 0, 4000 }, same = { 0x0070, 0, 0 };
+	ASSERT_TRUE(copyWithLeaves(PIPELINE_MAX_TEST_SCENE, std::vector<SLeafEdit>(1, time), at25, err, linked, "anim_box")) << err;
+	ASSERT_TRUE(copyWithLeaves(PIPELINE_MAX_TEST_SCENE, std::vector<SLeafEdit>(1, same), at0, err, linked, "anim_box")) << err;
+	const std::string out = scratch.mkdir("out25");
+	std::string output;
+	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_CMB_EXPORTER, "\"" + at25 + "\" \"" + out + "\"", output)) << output;
+	EXPECT_NE(std::string::npos, output.find("ERROR: collision node 'col_int': its mesh is not read: a value it is made of is not read at the time of the file "
+	                                         "(node 'anim_box': its Bezier Position controller (0x00002008, 0x00000000) has no value at frame 25 that the "
+	                                         "tools read: it has 3 keys, from frame 0 to frame 10"))
+	    << output;
+	EXPECT_NE(std::string::npos, output.find("; the collision mesh of 'TestScene' is written without it\n")) << output;
+	EXPECT_EQ(std::string::npos, output.find("nothing more of the file is written")) << output;
+	EXPECT_TRUE(NLMISC::CFile::fileExists(out + "TestScene.cmb")) << output;
+	EXPECT_TRUE(NLMISC::CFile::fileExists(out + "unknown_ig.cmb")) << output;
+	const std::string out0 = scratch.mkdir("out0");
+	output.clear();
+	EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_CMB_EXPORTER, "\"" + at0 + "\" \"" + out0 + "\"", output)) << output;
+	EXPECT_NE(NLMISC::CFile::getFileSize(out + "TestScene.cmb"), NLMISC::CFile::getFileSize(out0 + "TestScene.cmb")) << "col_int is in the mesh at frame 0";
+}
+#endif
+
+#ifdef PMB_IG_EXPORTER
+namespace {
+
+// The number of instances and of point lights of an instance group file, and whether an instance of the name is in it
+bool readGroup(const std::string &path, uint &instances, uint &lights, const std::string &instance, bool &hasInstance)
+{
+	NL3D::CInstanceGroup ig;
+	NLMISC::CIFile f;
+	if (!f.open(path))
+		return false;
+	f.serial(ig);
+	instances = ig.getNumInstance();
+	lights = (uint)ig.getPointLightList().size();
+	hasInstance = false;
+	for (uint i = 0; i < instances; ++i)
+		hasInstance = hasInstance || ig.getInstanceName(i) == instance;
+	return true;
+}
+
+} /* anonymous namespace */
+
+// A node of an instance group that the file does not give at its time is left out of the group: the error names it, the
+// group, the controller and the time; the group is written without it, exit code 1 (the error ended the run, and nothing
+// more of the file was written). The test scene with its stored time moved to frame 25 and two nodes of the group TestScene
+// linked under the keyed box anim_box: ig_in_cluster, an instance placed at tick 0 whose clusterize flag tests its mesh
+// at the time of the file against the clusters, and the light light_omni, read at that time; at frame 0 the same file is
+// written whole
+TEST(CUTMaxFileTime, AnInstanceGroupNodeNotReadAtTheTimeOfTheFileIsLeftOutOfItsGroup)
+{
+	CScratchDir scratch("max_file_time_ig");
+	const std::string at25 = scratch.dir() + "test_scene_25.max", at0 = scratch.dir() + "test_scene_0.max";
+	std::vector<std::string> linked;
+	linked.push_back("ig_in_cluster");
+	linked.push_back("light_omni");
+	std::string err;
+	SLeafEdit time = { 0x0070, 0, 4000 }, same = { 0x0070, 0, 0 };
+	ASSERT_TRUE(copyWithLeaves(PIPELINE_MAX_TEST_SCENE, std::vector<SLeafEdit>(1, time), at25, err, linked, "anim_box")) << err;
+	ASSERT_TRUE(copyWithLeaves(PIPELINE_MAX_TEST_SCENE, std::vector<SLeafEdit>(1, same), at0, err, linked, "anim_box")) << err;
+	const std::string out = scratch.mkdir("out25");
+	std::string output;
+	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_IG_EXPORTER, "\"" + at25 + "\" \"" + out + "\"", output)) << output;
+	const std::string box = "(node 'anim_box': its Bezier Position controller (0x00002008, 0x00000000) has no value at frame 25 that the tools read: it has 3 "
+	                        "keys, from frame 0 to frame 10";
+	for (size_t i = 0; i < linked.size(); ++i)
+	{
+		const std::string said = "ERROR: node '" + linked[i] + "' of the instance group 'TestScene': a value it is made of is not read at the time of the file ";
+		EXPECT_NE(std::string::npos, output.find(said + box)) << linked[i] << ": " << output;
+	}
+	EXPECT_NE(std::string::npos, output.find("; the instance group is written without it\n")) << output;
+	EXPECT_EQ(std::string::npos, output.find("nothing more of the file is written")) << output;
+	const std::string out0 = scratch.mkdir("out0");
+	std::string output0;
+	EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_IG_EXPORTER, "\"" + at0 + "\" \"" + out0 + "\"", output0)) << output0;
+	uint instances = 0, lights = 0, instances0 = 0, lights0 = 0;
+	bool has = true, has0 = false;
+	ASSERT_TRUE(readGroup(out + "TestScene.ig", instances, lights, "ig_in_cluster", has)) << output;
+	ASSERT_TRUE(readGroup(out0 + "TestScene.ig", instances0, lights0, "ig_in_cluster", has0)) << output0;
+	EXPECT_FALSE(has);
+	EXPECT_TRUE(has0);
+	EXPECT_EQ(instances0 - 1, instances);
+	EXPECT_EQ(lights0 - 1, lights);
+}
+#endif
 
 // An object shown from another file is refused where both files store their times and they differ: the modelling program
 // shows it at the time of the file that shows it, and the tools read the other file at its own. A brick of a jungle village

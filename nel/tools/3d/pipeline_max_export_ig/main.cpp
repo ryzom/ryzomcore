@@ -718,18 +718,83 @@ struct SIgBuildStats
 	/// The last group asked of exportIgForName is not built: a node of it shows an XRef object whose source is not
 	/// found (an error line says which)
 	bool NotBuilt;
+	/// Of the last group asked of exportIgForName, the nodes left out: a value of the node the file does not give at the
+	/// time it is read at (an error line names the node and the value); the group is built of the others
+	uint LeftOut;
 	SIgBuildStats()
 	    : UnimplementedAccel(0)
 	    , NotBuilt(false)
+	    , LeftOut(0)
 	{
 	}
+	/// The run fails for the last group (once the files of the others are written)
+	bool failed() const { return NotBuilt || LeftOut != 0; }
 };
 
-static NL3D::CInstanceGroup *buildInstanceGroup(const std::vector<INode *> &vectNode, SNodeTMCache &tmCache, SNodeTMCache &instanceTM, SIgBuildStats &stats)
+// A node of a group left out for a value the file does not give at the time it is read at (EValueAtTime), said
+static void sayLeftOut(INode &node, const std::string &igName, const EValueAtTime &e, SIgBuildStats &stats)
+{
+	const std::string name = ucstring(node.userName()).toUtf8();
+	fprintf(stderr, "ERROR: node '%s' of the instance group '%s': %s; the instance group is written without it\n", name.c_str(), igName.c_str(),
+	    MAXSCENE::valueNotReadText(e, name).c_str());
+	++stats.LeftOut;
+}
+
+// The vertices an instance with the clusterize flag is tested against the clusters with: of a particle system the corners
+// of the box of its shape, else (and of a system whose shape is not read, said) its mesh in world space
+static bool clusterTestVertices(INode &node, SNodeTMCache &tmCache, std::vector<NLMISC::CVector> &vertices)
+{
+	CSceneClass *baseObj = baseObjectOf(node);
+	if (isParticleSystemObject(baseObj))
+	{
+		std::string why;
+		if (psShapeBBoxVerts(node, baseObj, tmCache, vertices, why))
+			return true;
+		fprintf(stderr, "WARNING: particle system '%s': its helper's mesh is tested against the clusters, as the "
+		                "export plugin does without a shape of the system: %s\n",
+		    ucstring(node.userName()).toUtf8().c_str(), why.c_str());
+	}
+	SMeshData mesh;
+	if (!nodeWorldMesh(node, tmCache, mesh))
+		return false;
+	vertices.swap(mesh.Vertices);
+	return true;
+}
+
+static NL3D::CInstanceGroup *buildInstanceGroup(const std::vector<INode *> &groupNodes, const std::string &igName, SNodeTMCache &tmCache,
+    SNodeTMCache &instanceTM, SIgBuildStats &stats)
 {
 	NL3D::CInstanceGroup::TInstanceArray aIGArray;
 	uint32 i, nNumIG;
 	uint32 j;
+
+	// The values an instance is read at a time of (its place at instanceTM, and of an instance with the clusterize flag the
+	// mesh it is tested against the clusters with, at the time of the scene), read first: an instance whose value the file
+	// does not give at that time is left out of the group, said, before the instances are numbered
+	std::vector<INode *> vectNode;
+	std::map<INode *, std::vector<NLMISC::CVector> > clusterTests;
+	for (i = 0; i < groupNodes.size(); ++i)
+	{
+		INode *pNode = groupNodes[i];
+		if (isInstanceGroupInstance(*pNode))
+		{
+			try
+			{
+				getNodeTM(pNode, instanceTM);
+				MAXSCENE::inverseNodeTM(pNode->parent(), instanceTM);
+				const int nAccelType = getScriptAppDataInt(dynamic_cast<CNodeImpl *>(pNode), NEL3D_APPDATA_ACCEL, 32);
+				std::vector<NLMISC::CVector> vertices;
+				if ((nAccelType & 32) && clusterTestVertices(*pNode, tmCache, vertices))
+					clusterTests[pNode].swap(vertices);
+			}
+			catch (const EValueAtTime &e)
+			{
+				sayLeftOut(*pNode, igName, e, stats);
+				continue;
+			}
+		}
+		vectNode.push_back(pNode);
+	}
 
 	aIGArray.resize(vectNode.size());
 
@@ -870,8 +935,19 @@ static NL3D::CInstanceGroup *buildInstanceGroup(const std::vector<INode *> &vect
 			temp = getScriptAppDataStr(pNodeImpl, NEL3D_APPDATA_ENV_FX, "no fx");
 			clusterTemp.setEnvironmentFx(temp != "no fx" ? temp : "");
 
+			// a cluster whose mesh the file does not give at its time is left out of the group, said
 			SMeshData mesh;
-			if (nodeWorldMesh(*pNode, tmCache, mesh))
+			bool meshRead = false;
+			try
+			{
+				meshRead = nodeWorldMesh(*pNode, tmCache, mesh);
+			}
+			catch (const EValueAtTime &e)
+			{
+				sayLeftOut(*pNode, igName, e, stats);
+				continue;
+			}
+			if (meshRead)
 			{
 				for (uint f = 0; f < mesh.Tris.size(); ++f)
 				{
@@ -914,8 +990,19 @@ static NL3D::CInstanceGroup *buildInstanceGroup(const std::vector<INode *> &vect
 			temp = getScriptAppDataStr(pNodeImpl, NEL3D_APPDATA_OPEN_OCC_MODEL, "no occlusion");
 			portalTemp.setOpenOcclusionModel(temp != "no occlusion" ? temp : "");
 
+			// a portal whose mesh the file does not give at its time is left out of the group, said
 			SMeshData mesh;
-			if (nodeWorldMesh(*pNode, tmCache, mesh) && !mesh.Tris.empty())
+			bool meshRead = false;
+			try
+			{
+				meshRead = nodeWorldMesh(*pNode, tmCache, mesh);
+			}
+			catch (const EValueAtTime &e)
+			{
+				sayLeftOut(*pNode, igName, e, stats);
+				continue;
+			}
+			if (meshRead && !mesh.Tris.empty())
 			{
 				// Stitch the faces into one ordered polygon (the reference's edge-walk loop).
 				std::vector<sint32> poly;
@@ -1012,32 +1099,19 @@ static NL3D::CInstanceGroup *buildInstanceGroup(const std::vector<INode *> &vect
 		{
 			if (nAccelType & 32) // clusterize flag
 			{
-				// The vertices tested against the clusters: FX instances use the .ps shape's
-				// world-transformed AABBox corners; everything else uses the node's mesh in
-				// world space (PS placeholder mesh as fallback when the shape is unresolvable,
-				// like the reference).
-				SMeshData mesh;
-				CSceneClass *baseObj = baseObjectOf(*pNode);
-				bool haveVerts = false;
-				if (isParticleSystemObject(baseObj))
+				// The vertices tested against the clusters (clusterTestVertices, read before the instances are numbered):
+				// FX instances use the .ps shape's world-transformed AABBox corners; everything else uses the node's mesh
+				// in world space (PS placeholder mesh as fallback when the shape is unresolvable, like the reference).
+				std::map<INode *, std::vector<NLMISC::CVector> >::const_iterator tested = clusterTests.find(pNode);
+				if (tested != clusterTests.end())
 				{
-					std::string why;
-					haveVerts = psShapeBBoxVerts(*pNode, baseObj, tmCache, mesh.Vertices, why);
-					if (!haveVerts)
-						fprintf(stderr, "WARNING: particle system '%s': its helper's mesh is tested against the clusters, as the "
-						                "export plugin does without a shape of the system: %s\n",
-						    ucstring(pNode->userName()).toUtf8().c_str(), why.c_str());
-				}
-				if (!haveVerts)
-					haveVerts = nodeWorldMesh(*pNode, tmCache, mesh);
-				if (haveVerts)
-				{
+					const std::vector<NLMISC::CVector> &vertices = tested->second;
 					for (uint32 c = 0; c < vClusters.size(); ++c)
 					{
 						bool bMeshInCluster = false;
-						for (uint32 v = 0; v < mesh.Vertices.size(); ++v)
+						for (uint32 v = 0; v < vertices.size(); ++v)
 						{
-							if (vClusters[c].isIn(mesh.Vertices[v]))
+							if (vClusters[c].isIn(vertices[v]))
 							{
 								bMeshInCluster = true;
 								break;
@@ -1064,8 +1138,16 @@ static NL3D::CInstanceGroup *buildInstanceGroup(const std::vector<INode *> &vect
 	sint nNumPointLight = 0;
 	for (i = 0; i < vectNode.size(); ++i)
 	{
-		if (convertMaxLight(pointLights[nNumPointLight], *vectNode[i], tmCache, sunLightEnabled))
-			++nNumPointLight;
+		// a light whose value the file does not give at its time is left out of the group, said
+		try
+		{
+			if (convertMaxLight(pointLights[nNumPointLight], *vectNode[i], tmCache, sunLightEnabled))
+				++nNumPointLight;
+		}
+		catch (const EValueAtTime &e)
+		{
+			sayLeftOut(*vectNode[i], igName, e, stats);
+		}
 	}
 	pointLights.resize(nNumPointLight);
 
@@ -1160,6 +1242,7 @@ static NL3D::CInstanceGroup *exportIgForName(CSceneClassContainer *ssc, SNodeTMC
 	// plugin reads from that source, so whether and how the node is in the group is not known; the group is not built.
 	// A source found by the rule the reference shows for a name several nodes have is said.
 	stats.NotBuilt = false;
+	stats.LeftOut = 0;
 	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
 	{
 		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
@@ -1293,16 +1376,28 @@ static NL3D::CInstanceGroup *exportIgForName(CSceneClassContainer *ssc, SNodeTMC
 
 	if (transitionZone >= 0)
 	{
+		// a node whose place the file does not give at its time is left out of the group, said
+		std::vector<INode *> placed;
 		for (uint i = 0; i < vectNode.size(); ++i)
 		{
-			Matrix3M orig = getNodeTM(vectNode[i], tmCache);
-			tmCache.TM[vectNode[i]] = buildTransitionMatrixObj(orig, transitionZone, cellSize);
-			if (&instanceTM != &tmCache)
-				instanceTM.TM[vectNode[i]] = buildTransitionMatrixObj(getNodeTM(vectNode[i], instanceTM), transitionZone, cellSize);
+			try
+			{
+				Matrix3M orig = getNodeTM(vectNode[i], tmCache);
+				Matrix3M origAtInstanceTime = &instanceTM != &tmCache ? getNodeTM(vectNode[i], instanceTM) : orig;
+				tmCache.TM[vectNode[i]] = buildTransitionMatrixObj(orig, transitionZone, cellSize);
+				if (&instanceTM != &tmCache)
+					instanceTM.TM[vectNode[i]] = buildTransitionMatrixObj(origAtInstanceTime, transitionZone, cellSize);
+				placed.push_back(vectNode[i]);
+			}
+			catch (const EValueAtTime &e)
+			{
+				sayLeftOut(*vectNode[i], igNameMatch, e, stats);
+			}
 		}
+		vectNode.swap(placed);
 	}
 
-	return buildInstanceGroup(vectNode, tmCache, instanceTM, stats);
+	return buildInstanceGroup(vectNode, igNameMatch, tmCache, instanceTM, stats);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1417,7 +1512,7 @@ static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const 
 				continue;
 			}
 			NL3D::CInstanceGroup *ig = exportIgForName(ssc, tmCache, igNames[i], /*lowercaseCompare*/ true, -1, cellSize, stats, /*includeXRefFirst*/ true);
-			if (stats.NotBuilt)
+			if (stats.failed())
 				ret = 1;
 			if (!ig) continue;
 			if (!sink.take(igNames[i], *ig))
@@ -1438,7 +1533,7 @@ static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const 
 		{
 			std::string zoneBaseName = tokens[1] + "-" + tokens[2] + "-" + tokens[3] + "-" + NLMISC::toString(zone);
 			NL3D::CInstanceGroup *ig = exportIgForName(ssc, tmCache, zoneBaseName, /*lowercaseCompare*/ true, zone, cellSize, stats, /*includeXRefFirst*/ true);
-			if (stats.NotBuilt)
+			if (stats.failed())
 				ret = 1;
 			if (!ig) continue;
 			if (!sink.take(NLMISC::toLowerAscii(zoneBaseName), *ig))
@@ -1960,7 +2055,7 @@ int pmbExportIgsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, 
 		                                            /*lowercaseCompare*/ false, /*transitionZone*/ -1,
 		                                            /*cellSize*/ 160.0f, stats,
 		                                            /*includeXRefFirst*/ false);
-		if (stats.NotBuilt)
+		if (stats.failed())
 			ret = 1;
 		if (!ig) continue;
 		if (!igToBytes(igNames[igIdx], *ig, igsOut))
@@ -2252,7 +2347,7 @@ static int exportMain(int argc, char **argv)
 		NL3D::CInstanceGroup *ig = exportIgForName(ssc, tmCache, igName, /*lowercaseCompare*/ false,
 		                                            /*transitionZone*/ -1, /*cellSize*/ 160.0f, stats,
 		                                            /*includeXRefFirst*/ false);
-		if (stats.NotBuilt)
+		if (stats.failed())
 			ret = 1;
 		if (!ig) continue;
 

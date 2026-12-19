@@ -1434,6 +1434,14 @@ bool ligoSelectsPatch(PIPELINE::MAX::BUILTIN::INode &node)
 	return impl && !isLigoDebugMarker(node) && !impl->isFrozen() && !stackGivesMesh(node);
 }
 
+std::string valueNotReadText(const EValueAtTime &e, const std::string &node)
+{
+	EValueAtTime own = e;
+	if (own.Node == node)
+		own.Node.clear();
+	return std::string("a value it is made of is not read at ") + (e.Given ? "the given frame" : "the time of the file") + " (" + own.text() + ")";
+}
+
 } /* namespace MAXSCENE */
 
 /* end of file */

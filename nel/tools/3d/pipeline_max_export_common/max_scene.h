@@ -48,6 +48,7 @@
 
 #include "../pipeline_max/scene.h"
 #include "../pipeline_max/scene_class.h"
+#include "../pipeline_max/builtin/control_keyframer.h"
 #include "../pipeline_max/builtin/i_node.h"
 #include "../pipeline_max/builtin/nel_objects.h"
 
@@ -616,6 +617,12 @@ bool isInstanceGroupInstance(PIPELINE::MAX::BUILTIN::INode &node);
 // system the file it holds without its folder; else the node's Instance shape (the node's name when it is empty); else
 // the Instance shape of its object without its folder (the node's name when it is empty); else the node's name.
 std::string instanceShapeName(PIPELINE::MAX::BUILTIN::INode &node);
+
+// What an export says of a node it leaves out for a value it does not read at the time of the file (EValueAtTime thrown
+// while the node is read): "a value it is made of is not read at the time of the file (<the reader's words>)", at the
+// given frame when the scene was given one (--frame); the reader's words name a node only when it is another than the one
+// said, node (a parent, a target), as the shape export says it of a node whose shape is not built.
+std::string valueNotReadText(const PIPELINE::MAX::BUILTIN::EValueAtTime &e, const std::string &node);
 
 } /* namespace MAXSCENE */
 
