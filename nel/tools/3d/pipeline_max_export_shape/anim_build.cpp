@@ -42,6 +42,7 @@
 
 #include "material_build.h"
 #include "scene_lib.h"
+#include "lm_scene_build.h"
 #include "../pipeline_max_export_common/track_build.h"
 #include "../pipeline_max/builtin/control_keyframer.h"
 #include "../pipeline_max/builtin/control_transform.h"
@@ -300,20 +301,12 @@ static CReferenceMaker *findColorController(CReferenceMaker *obj, int depth, std
 	return nullptr;
 }
 
-static std::string getAnimatedLightName(INode &node)
-{
-	std::string ret = getAppDataStr(node, NEL3D_APPDATA_LM_ANIMATED_LIGHT, "");
-	if (ret == "Sun" || ret == "GlobalLight" || ret == "(Use NelLight Modifier)")
-		ret.clear();
-	return ret;
-}
-
 static uint addLightTracks(NL3D::CAnimation &animation, INode &node)
 {
 	if (!nodeIsLight(node)) return 0;
 	if (getAppDataInt(node, NEL3D_APPDATA_LM_ANIMATED, 0) == 0) return 0;
 
-	std::string name = "LightmapController." + getAnimatedLightName(node);
+	std::string name = "LightmapController." + LMSCENE::animatedLightName(node);
 
 	// Search Color controller under the light object only (not the whole node — the PRS
 	// sub-controllers are also Point3-layout keyframers and would false-match).

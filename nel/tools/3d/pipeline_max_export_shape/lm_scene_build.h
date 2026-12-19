@@ -113,6 +113,10 @@ struct SLightExclusionNotes
  *	An entry of a light of the exported file that no node of the scene has goes to
  *	notes->Unresolved (none in those projects: their 101881 entries on 854 lights all resolve).
  */
+/// The animated light of a light node (NEL3D_APPDATA_LM_ANIMATED_LIGHT; the plug-in's getAnimatedLight): empty for none
+/// and for the names that stand for none ("Sun", "GlobalLight", "(Use NelLight Modifier)").
+std::string animatedLightName(PIPELINE::MAX::BUILTIN::INode &node);
+
 bool convertLightmapLight(NL3D::CLightmapLight &out, PIPELINE::MAX::BUILTIN::INode &node,
     SCENELIB::SNodeTMCache &tmCache,
     const std::map<uint32, std::string> &nodeByHandle,

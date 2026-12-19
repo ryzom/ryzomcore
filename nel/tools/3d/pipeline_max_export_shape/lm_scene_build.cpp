@@ -159,6 +159,156 @@ static void readExclusionList(CSceneClass *obj, INode &node, const std::map<uint
 }
 
 // ---------------------------------------------------------------------------------------------
+// One decode of a light object (the old ParamBlock on its reference 0, the chunks of the object, the node and its target),
+// from which the lightmap light and the realtime light are filled: what the two fills differ in stays in the fills.
+
+std::string animatedLightName(INode &node)
+{
+	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
+	if (!n) return std::string();
+	// getAnimatedLight: the names that stand for no animated light
+	std::string name = getScriptAppDataStr(n, NEL3D_APPDATA_LM_ANIMATED_LIGHT, "");
+	if (name == "Sun" || name == "GlobalLight" || name == "(Use NelLight Modifier)")
+		name.clear();
+	return name;
+}
+
+namespace {
+
+enum TLightKind
+{
+	LightKindNone,
+	LightKindOmni,
+	LightKindTargetSpot,
+	LightKindFreeSpot,
+	LightKindDir,
+	LightKindTargetDir
+};
+
+/// The kind of a light object by its class; LightKindNone for no light, or a light class the decode does not know (the
+/// caller says so)
+TLightKind lightKindOf(CSceneClass *obj)
+{
+	if (!obj || obj->classDesc()->superClassId() != SCLASS_LIGHT) return LightKindNone;
+	switch (obj->classDesc()->classId().a())
+	{
+	case 0x1011: return LightKindOmni;
+	case 0x1012: return LightKindTargetSpot;
+	case 0x1014: return LightKindFreeSpot;
+	case 0x1013: return LightKindDir;
+	case 0x1015: return LightKindTargetDir;
+	}
+	return LightKindNone;
+}
+
+/// What the decode reads of a light
+struct SLightDecode
+{
+	/// The color (param 0), read when it is inline (the decode is false otherwise)
+	NLMISC::CRGBA Color;
+	/// The ambient-only marker (chunk 0x2600)
+	bool AmbientOnly;
+	/// The multiplier (param 1; 1 when it has none, or one that is a Point3)
+	float Multiplier;
+	/// From the node matrix
+	NLMISC::CVector Position;
+	/// A target light: to its target node, (0, 0, -1) without one (TargetMissing); every other: -K of the node matrix
+	NLMISC::CVector Direction;
+	bool TargetMissing;
+	/// Hotspot and falloff (params 4 and 5, in degrees, 50 and 45 without them or for a Point3) as the export plugin's
+	/// half-angle radians
+	float Hotspot, Falloff;
+	/// The attenuation radii (params 6 and 7 of an omni light, 9 and 10 of the others) when the use of the attenuation is
+	/// set (word 0x2562), else 10 and 10; RadiiMissing: set, without the params
+	float RadiusMin, RadiusMax;
+	bool RadiiMissing;
+	/// The params of the old ParamBlock
+	std::map<sint32, SPBlockParam> Params;
+};
+
+/// Decode a light object of the given kind. False when its color is no inline param (the caller says so and skips it).
+bool decodeLight(INode &node, CSceneClass *obj, TLightKind kind, SCENELIB::SNodeTMCache &tmCache, SLightDecode &out)
+{
+	std::map<sint32, SPBlockParam> &params = out.Params;
+	params.clear();
+	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(obj);
+	for (uint r = 0; rm && r < rm->nbReferences(); ++r)
+	{
+		CSceneClass *ref = dynamic_cast<CSceneClass *>(rm->getReference(r));
+		if (ref && ref->classDesc()->superClassId() == SCLASS_PBLOCK)
+		{
+			readPBlockParams(ref, params);
+			break; // reference 0 is the light's own param block
+		}
+	}
+	if (params.find(0) == params.end() || !params[0].IsPoint3)
+		return false;
+
+	NLMISC::CRGBAF fcol;
+	fcol.R = params[0].V[0];
+	fcol.G = params[0].V[1];
+	fcol.B = params[0].V[2];
+	fcol.A = 1.f;
+	out.Color = fcol;
+	out.AmbientOnly = lightHasChunk(obj, 0x2600);
+
+	out.Multiplier = 1.0f;
+	if (params.find(1) != params.end() && !params[1].IsPoint3)
+		out.Multiplier = params[1].IsInt ? (float)params[1].I : params[1].V[0];
+
+	MAXMATH::Matrix3M nodeTM = MAXSCENE::getNodeTM(&node, tmCache);
+	out.Position = NLMISC::CVector(nodeTM.m[3][0], nodeTM.m[3][1], nodeTM.m[3][2]);
+	out.Direction = NLMISC::CVector(0, 0, -1);
+	out.TargetMissing = false;
+	if (kind == LightKindTargetSpot || kind == LightKindTargetDir)
+	{
+		INode *target = nullptr;
+		if (CControlLookAt *la = dynamic_cast<CControlLookAt *>(node.getReference(0)))
+			target = dynamic_cast<INode *>(la->targetNode());
+		if (target)
+		{
+			MAXMATH::Matrix3M targetTM = MAXSCENE::getNodeTM(target, tmCache);
+			out.Direction = NLMISC::CVector(targetTM.m[3][0], targetTM.m[3][1], targetTM.m[3][2]) - out.Position;
+			out.Direction.normalize();
+		}
+		else
+			out.TargetMissing = true;
+	}
+	else
+	{
+		// -Z row of the node TM (the NeL K column), normalized
+		out.Direction = -NLMISC::CVector(nodeTM.m[2][0], nodeTM.m[2][1], nodeTM.m[2][2]);
+		out.Direction.normalize();
+	}
+
+	float hotspot = 50.0f, fallsize = 45.0f;
+	if (params.find(4) != params.end() && !params[4].IsPoint3) hotspot = params[4].V[0];
+	if (params.find(5) != params.end() && !params[5].IsPoint3) fallsize = params[5].V[0];
+	out.Hotspot = (float)(NLMISC::Pi * hotspot / (2.0 * 180.0));
+	out.Falloff = (float)(NLMISC::Pi * fallsize / (2.0 * 180.0));
+
+	uint16 w = 0;
+	const bool useAtten = lightWord(obj, 0x2562, w) && w != 0;
+	out.RadiusMin = 10.0f;
+	out.RadiusMax = 10.0f;
+	out.RadiiMissing = false;
+	if (useAtten)
+	{
+		const sint attenStartIdx = (kind == LightKindOmni) ? 6 : 9;
+		if (params.find(attenStartIdx) != params.end() && params.find(attenStartIdx + 1) != params.end())
+		{
+			out.RadiusMin = params[attenStartIdx].V[0];
+			out.RadiusMax = params[attenStartIdx + 1].V[0];
+		}
+		else
+			out.RadiiMissing = true;
+	}
+	return true;
+}
+
+} /* anonymous namespace */
+
+// ---------------------------------------------------------------------------------------------
 bool convertLightmapLight(NL3D::CLightmapLight &out, INode &node, SCENELIB::SNodeTMCache &tmCache,
     const std::map<uint32, std::string> &nodeByHandle, SLightExclusionNotes *notes)
 {
@@ -166,17 +316,9 @@ bool convertLightmapLight(NL3D::CLightmapLight &out, INode &node, SCENELIB::SNod
 	if (!n) return false;
 	CSceneClass *obj = baseObjectOf(node);
 	if (!obj || obj->classDesc()->superClassId() != SCLASS_LIGHT) return false;
-
-	enum TKind { kindOmni, kindTargetSpot, kindFreeSpot, kindDir, kindTargetDir };
-	TKind kind;
-	switch (obj->classDesc()->classId().a())
+	const TLightKind kind = lightKindOf(obj);
+	if (kind == LightKindNone)
 	{
-	case 0x1011: kind = kindOmni; break;
-	case 0x1012: kind = kindTargetSpot; break;
-	case 0x1014: kind = kindFreeSpot; break;
-	case 0x1013: kind = kindDir; break;
-	case 0x1015: kind = kindTargetDir; break;
-	default:
 		fprintf(stderr, "WARNING: unknown light class %s, skipped for lightmapping\n",
 		        obj->classDesc()->classId().toString().c_str());
 		return false;
@@ -187,38 +329,18 @@ bool convertLightmapLight(NL3D::CLightmapLight &out, INode &node, SCENELIB::SNod
 		return false;
 
 	out.Name = nodeName(node);
-
 	// Animated light name + light group (getAnimatedLight/getLightGroup semantics)
-	{
-		std::string anim = getScriptAppDataStr(n, NEL3D_APPDATA_LM_ANIMATED_LIGHT, "");
-		if (anim == "Sun" || anim == "GlobalLight" || anim == "(Use NelLight Modifier)")
-			anim.clear();
-		out.AnimatedLight = anim;
-		out.LightGroup = (uint32)getScriptAppDataInt(n, NEL3D_APPDATA_LM_LIGHT_GROUP, 0);
-	}
-
+	out.AnimatedLight = animatedLightName(node);
+	out.LightGroup = (uint32)getScriptAppDataInt(n, NEL3D_APPDATA_LM_LIGHT_GROUP, 0);
 	switch (kind)
 	{
-	case kindOmni: out.Type = NL3D::CLightmapLight::LightPoint; break;
-	case kindTargetSpot: case kindFreeSpot: out.Type = NL3D::CLightmapLight::LightSpot; break;
+	case LightKindOmni: out.Type = NL3D::CLightmapLight::LightPoint; break;
+	case LightKindTargetSpot: case LightKindFreeSpot: out.Type = NL3D::CLightmapLight::LightSpot; break;
 	default: out.Type = NL3D::CLightmapLight::LightDir; break;
 	}
 
-	// Old ParamBlock on reference 0 of the light object
-	std::map<sint32, SPBlockParam> params;
-	{
-		CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(obj);
-		for (uint r = 0; rm && r < rm->nbReferences(); ++r)
-		{
-			CSceneClass *ref = dynamic_cast<CSceneClass *>(rm->getReference(r));
-			if (ref && ref->classDesc()->superClassId() == SCLASS_PBLOCK)
-			{
-				readPBlockParams(ref, params);
-				break;
-			}
-		}
-	}
-	if (params.find(0) == params.end() || !params[0].IsPoint3)
+	SLightDecode d;
+	if (!decodeLight(node, obj, kind, tmCache, d))
 	{
 		// Animated color (the animated-light class): the color param's value chunk is
 		// replaced by the controller marker; take the controller's value at the time of the file through
@@ -233,95 +355,34 @@ bool convertLightmapLight(NL3D::CLightmapLight &out, INode &node, SCENELIB::SNod
 		return false;
 	}
 
-	NLMISC::CRGBAF fcol;
-	fcol.R = params[0].V[0];
-	fcol.G = params[0].V[1];
-	fcol.B = params[0].V[2];
-	fcol.A = 1.f;
-	NLMISC::CRGBA color = fcol;
-
-	// Ambient-only marker
-	out.bAmbientOnly = lightHasChunk(obj, 0x2600);
+	out.bAmbientOnly = d.AmbientOnly;
 	out.Ambient = NLMISC::CRGBA(0, 0, 0);
 	out.Diffuse = NLMISC::CRGBA(0, 0, 0);
 	out.Specular = NLMISC::CRGBA(0, 0, 0);
 	if (out.bAmbientOnly)
 	{
-		out.Ambient = color;
+		out.Ambient = d.Color;
 	}
 	else
 	{
 		// Affect-diffuse/specular storage was never located; every corpus light exports
-		// with both enabled (same conclusion as the ig light decode) — unconditional.
-		out.Diffuse = color;
-		out.Specular = color;
+		// with both enabled (same conclusion as the realtime light) — unconditional.
+		out.Diffuse = d.Color;
+		out.Specular = d.Color;
 	}
 
 	// Intensity/multiplier: param 1 (corpus: 1.5 on the animated-street braseros, 1.0 default)
-	out.rMult = 1.0f;
-	if (params.find(1) != params.end() && !params[1].IsPoint3)
-		out.rMult = params[1].IsInt ? (float)params[1].I : params[1].V[0];
-
-	// Position from the node TM
-	MAXMATH::Matrix3M nodeTM = MAXSCENE::getNodeTM(&node, tmCache);
-	out.Position = NLMISC::CVector(nodeTM.m[3][0], nodeTM.m[3][1], nodeTM.m[3][2]);
-
-	// Direction: target node when present, else -K of the node TM
-	out.Direction = NLMISC::CVector(0, 0, -1);
-	if (kind == kindTargetSpot || kind == kindTargetDir)
-	{
-		INode *target = nullptr;
-		if (CControlLookAt *la = dynamic_cast<CControlLookAt *>(node.getReference(0)))
-			target = dynamic_cast<INode *>(la->targetNode());
-		if (target)
-		{
-			MAXMATH::Matrix3M targetTM = MAXSCENE::getNodeTM(target, tmCache);
-			out.Direction = NLMISC::CVector(targetTM.m[3][0], targetTM.m[3][1], targetTM.m[3][2])
-				- out.Position;
-			out.Direction.normalize();
-		}
-		else
-		{
-			fprintf(stderr, "WARNING: targeted light '%s' without target node\n", out.Name.c_str());
-		}
-	}
-	else
-	{
-		out.Direction = -NLMISC::CVector(nodeTM.m[2][0], nodeTM.m[2][1], nodeTM.m[2][2]);
-		out.Direction.normalize();
-	}
-
-	// Hotspot / falloff (degrees at params 4/5 -> the exporter's half-angle radians)
-	{
-		float hotspot = 50.0f, fallsize = 45.0f;
-		if (params.find(4) != params.end() && !params[4].IsPoint3) hotspot = params[4].V[0];
-		if (params.find(5) != params.end() && !params[5].IsPoint3) fallsize = params[5].V[0];
-		out.rHotspot = (float)(NLMISC::Pi * hotspot / (2.0 * 180.0));
-		out.rFallof = (float)(NLMISC::Pi * fallsize / (2.0 * 180.0));
-	}
-
-	// Attenuation
-	{
-		uint16 w = 0;
-		bool useAtten = lightWord(obj, 0x2562, w) && w != 0;
-		out.rRadiusMin = 10.0f;
-		out.rRadiusMax = 10.0f;
-		if (useAtten)
-		{
-			sint attenStartIdx = (kind == kindOmni) ? 6 : 9;
-			if (params.find(attenStartIdx) != params.end()
-				&& params.find(attenStartIdx + 1) != params.end())
-			{
-				out.rRadiusMin = params[attenStartIdx].V[0];
-				out.rRadiusMax = params[attenStartIdx + 1].V[0];
-			}
-			else
-			{
-				fprintf(stderr, "WARNING: light '%s' with attenuation but no radii params\n",
-				        out.Name.c_str());
-			}
-		}
-	}
+	out.rMult = d.Multiplier;
+	out.Position = d.Position;
+	out.Direction = d.Direction;
+	if (d.TargetMissing)
+		fprintf(stderr, "WARNING: targeted light '%s' without target node\n", out.Name.c_str());
+	out.rHotspot = d.Hotspot;
+	out.rFallof = d.Falloff;
+	out.rRadiusMin = d.RadiusMin;
+	out.rRadiusMax = d.RadiusMax;
+	if (d.RadiiMissing)
+		fprintf(stderr, "WARNING: light '%s' with attenuation but no radii params\n", out.Name.c_str());
 
 	// Cast shadows: word 0x2570 (provisional decode — see lm_scene_build.h)
 	{
@@ -348,42 +409,24 @@ bool convertLightmapLight(NL3D::CLightmapLight &out, INode &node, SCENELIB::SNod
 }
 
 // ---------------------------------------------------------------------------------------------
-// The realtime decode (moved from the ig exporter's convertMaxLight, unchanged in what it gives)
-
-enum TMaxLightKind
-{
-	maxLightNone,
-	maxLightOmni,
-	maxLightTargetSpot,
-	maxLightFreeSpot,
-	maxLightDir
-};
-
-static TMaxLightKind maxLightKind(CSceneClass *obj)
-{
-	if (!obj || obj->classDesc()->superClassId() != SCLASS_LIGHT) return maxLightNone;
-	switch (obj->classDesc()->classId().a())
-	{
-	case 0x1011: return maxLightOmni;
-	case 0x1012: return maxLightTargetSpot;
-	case 0x1014: return maxLightFreeSpot;
-	case 0x1013:
-	case 0x1015: return maxLightDir;
-	}
-	fprintf(stderr, "WARNING: unknown light class %s, skipped\n", obj->classDesc()->classId().toString().c_str());
-	return maxLightNone;
-}
+// The realtime light (moved from the ig exporter's convertMaxLight): the multiplier is left out, as the export plugin
+// leaves it out of a realtime light
 
 bool convertRealtimeLight(NL3D::CPointLightNamed &plNamed, INode &node, CSceneClass *obj,
     SCENELIB::SNodeTMCache &tmCache, bool &sunLight)
 {
 	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
 	if (!n) return false;
-	TMaxLightKind kind = maxLightKind(obj);
-	if (kind == maxLightNone) return false;
+	if (!obj || obj->classDesc()->superClassId() != SCLASS_LIGHT) return false;
+	const TLightKind kind = lightKindOf(obj);
+	if (kind == LightKindNone)
+	{
+		fprintf(stderr, "WARNING: unknown light class %s, skipped\n", obj->classDesc()->classId().toString().c_str());
+		return false;
+	}
 
 	// Directional: only the sun check.
-	if (kind == maxLightDir)
+	if (kind == LightKindDir || kind == LightKindTargetDir)
 	{
 		if (getScriptAppDataInt(n, NEL3D_APPDATA_EXPORT_AS_SUN_LIGHT, 0) == 1)
 			sunLight = true;
@@ -394,99 +437,30 @@ bool convertRealtimeLight(NL3D::CPointLightNamed &plNamed, INode &node, CSceneCl
 	if (getScriptAppDataInt(n, NEL3D_APPDATA_EXPORT_REALTIME_LIGHT, 1) != 1)
 		return false;
 
-	std::map<sint32, SPBlockParam> params;
-	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(obj);
-	for (uint r = 0; rm && r < rm->nbReferences(); ++r)
-	{
-		CSceneClass *ref = dynamic_cast<CSceneClass *>(rm->getReference(r));
-		if (ref && ref->classDesc()->superClassId() == 0x8)
-		{
-			readPBlockParams(ref, params);
-			break; // reference 0 is the light's own param block
-		}
-	}
-	if (params.find(0) == params.end() || !params[0].IsPoint3)
+	SLightDecode d;
+	if (!decodeLight(node, obj, kind, tmCache, d))
 	{
 		fprintf(stderr, "WARNING: light '%s' without color param, skipped\n", ucstring(n->userName()).toUtf8().c_str());
 		return false;
 	}
 
-	// Color
-	NLMISC::CRGBAF nelFColor;
-	nelFColor.R = params[0].V[0];
-	nelFColor.G = params[0].V[1];
-	nelFColor.B = params[0].V[2];
-	nelFColor.A = 1.f;
-	NLMISC::CRGBA nelColor = nelFColor;
-
-	uint16 w = 0;
-	bool ambientOnly = lightHasChunk(obj, 0x2600);
 	// Affect-diffuse/specular storage is not located (0x2561 was a false lead: the outgame
 	// lights carry 0 there yet export colored diffuse in the raw intermediates). Every corpus
 	// light exports with both enabled — unconditional until a counterexample appears.
-	bool affectDiffuse = true;
-	bool affectSpecular = true;
-	bool useAtten = lightWord(obj, 0x2562, w) && w != 0;
-
 	NLMISC::CRGBA ambient(0, 0, 0), diffuse(0, 0, 0), specular(0, 0, 0);
-	if (ambientOnly)
-	{
-		ambient = nelColor;
-	}
+	if (d.AmbientOnly)
+		ambient = d.Color;
 	else
-	{
-		if (affectDiffuse) diffuse = nelColor;
-		if (affectSpecular) specular = nelColor;
-	}
+		diffuse = specular = d.Color;
 
-	// Position from the node TM
-	MAXMATH::Matrix3M nodeTM = MAXSCENE::getNodeTM(&node, tmCache);
-	NLMISC::CVector position(nodeTM.m[3][0], nodeTM.m[3][1], nodeTM.m[3][2]);
-
-	// Direction: target node when present, else -K of the node TM
-	NLMISC::CVector direction(0, 0, -1);
-	if (kind == maxLightTargetSpot)
-	{
-		INode *target = nullptr;
-		if (CControlLookAt *la = dynamic_cast<CControlLookAt *>(node.getReference(0)))
-			target = dynamic_cast<INode *>(la->targetNode());
-		if (target)
-		{
-			MAXMATH::Matrix3M targetTM = MAXSCENE::getNodeTM(target, tmCache);
-			direction = NLMISC::CVector(targetTM.m[3][0], targetTM.m[3][1], targetTM.m[3][2]) - position;
-			direction.normalize();
-		}
-		else
-		{
-			fprintf(stderr, "WARNING: target spot '%s' without target node\n", ucstring(n->userName()).toUtf8().c_str());
-		}
-	}
-	else if (kind == maxLightFreeSpot)
-	{
-		// -Z row of the node TM (the NeL K column), normalized
-		direction = -NLMISC::CVector(nodeTM.m[2][0], nodeTM.m[2][1], nodeTM.m[2][2]);
-		direction.normalize();
-	}
-
-	// Attenuation radii
-	float rRadiusMin = 10.0f, rRadiusMax = 10.0f;
-	sint attenStartIdx = (kind == maxLightOmni) ? 6 : 9;
-	if (useAtten)
-	{
-		if (params.find(attenStartIdx) != params.end() && params.find(attenStartIdx + 1) != params.end())
-		{
-			rRadiusMin = params[attenStartIdx].V[0];
-			rRadiusMax = params[attenStartIdx + 1].V[0];
-		}
-		else
-		{
-			fprintf(stderr, "WARNING: light '%s' with attenuation but no radii params\n", ucstring(n->userName()).toUtf8().c_str());
-		}
-	}
+	if (d.TargetMissing)
+		fprintf(stderr, "WARNING: target spot '%s' without target node\n", ucstring(n->userName()).toUtf8().c_str());
+	if (d.RadiiMissing)
+		fprintf(stderr, "WARNING: light '%s' with attenuation but no radii params\n", ucstring(n->userName()).toUtf8().c_str());
 
 	// Fill the CPointLightNamed like the reference PointLight block.
-	plNamed.setPosition(position);
-	plNamed.setupAttenuation(rRadiusMin, rRadiusMax);
+	plNamed.setPosition(d.Position);
+	plNamed.setupAttenuation(d.RadiusMin, d.RadiusMax);
 	ambient.A = 255;
 	plNamed.setDefaultAmbient(ambient);
 	plNamed.setAmbient(ambient);
@@ -496,33 +470,24 @@ bool convertRealtimeLight(NL3D::CPointLightNamed &plNamed, INode &node, CSceneCl
 	plNamed.setSpecular(specular);
 
 	// GroupName
-	std::string anim = getScriptAppDataStr(n, NEL3D_APPDATA_LM_ANIMATED_LIGHT, "");
-	if (anim == "Sun" || anim == "GlobalLight" || anim == "(Use NelLight Modifier)")
-		anim.clear();
-	plNamed.AnimatedLight = anim;
+	plNamed.AnimatedLight = animatedLightName(node);
 	plNamed.LightGroup = (uint32)getScriptAppDataInt(n, NEL3D_APPDATA_LM_LIGHT_GROUP, 0);
 
-	if (ambientOnly)
+	if (d.AmbientOnly)
 	{
 		plNamed.setType(NL3D::CPointLight::AmbientLight);
 		plNamed.setAddAmbientWithSun(getScriptAppDataInt(n, NEL3D_APPDATA_REALTIME_AMBIENT_ADD_SUN, 0) == 1);
 	}
-	else if (kind == maxLightOmni)
+	else if (kind == LightKindOmni)
 	{
 		plNamed.setType(NL3D::CPointLight::PointLight);
 	}
 	else
 	{
 		plNamed.setType(NL3D::CPointLight::SpotLight);
-		plNamed.setupSpotDirection(direction);
+		plNamed.setupSpotDirection(d.Direction);
 		// rHotspot/rFallof: degrees -> the reference exporter's half-angle radians
-		float hotspot = 50.0f, fallsize = 45.0f;
-		sint hotIdx = 4, fallIdx = 5;
-		if (params.find(hotIdx) != params.end()) hotspot = params[hotIdx].V[0];
-		if (params.find(fallIdx) != params.end()) fallsize = params[fallIdx].V[0];
-		float rHotspot = (float)(NLMISC::Pi * hotspot / (2.0 * 180.0));
-		float rFallof = (float)(NLMISC::Pi * fallsize / (2.0 * 180.0));
-		plNamed.setupSpotAngle(rHotspot, rFallof);
+		plNamed.setupSpotAngle(d.Hotspot, d.Falloff);
 	}
 
 	return true;
