@@ -13,7 +13,7 @@
  * is named. The directory of a tool's save holds no times either.
  *
  * The material write gate of the corpus tool, the null edit of the zone painter and the tests of the editor and of
- * the painter compare a save with its input by it.
+ * the painter compare a save with its input by it; the gate also the backup a save keeps with the input it is a copy of.
  */
 
 /*
@@ -86,11 +86,12 @@ bool asAToolSavesIt(const SFileStreams &read, SFileStreams &out, std::string &er
 
 /// A written file against what it must be: the same streams (each of expected written, none more), each byte for byte
 /// but the Scene when sceneToo is false, in the same order, the same other entries and the same class id, and a
-/// directory without times, as a tool's save writes none. against says what expected is ("the input with the tool's
-/// saver records", AgainstToolSave; "the input"). One line in differences for every stream that differs ("stream
-/// Config differs from <against> (5662 -> 5669 bytes)"), that is not written or that is written for none read, else the
-/// order; for the other entries, the class id and the times of the directory ("the directory of '<path>' holds times,
-/// which a tool's save does not write"). None when the file is what it must be.
+/// directory with times when that of expected has them, without when not: what a tool's save writes has none
+/// (asAToolSavesIt), a copy of a file (a backup) the times of the file. against says what expected is ("the input with
+/// the tool's saver records", AgainstToolSave; "the input"). One line in differences for every stream that differs
+/// ("stream Config differs from <against> (5662 -> 5669 bytes)"), that is not written or that is written for none read,
+/// else the order; for the other entries, the class id and the times of the directory ("the directory of '<path>' holds
+/// times, and that of <against> none"). None when the file is what it must be.
 void differences(const SFileStreams &expected, const SFileStreams &written, bool sceneToo, const std::string &against,
     std::vector<std::string> &differences);
 

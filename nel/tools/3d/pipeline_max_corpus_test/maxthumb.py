@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Extract and decode the thumbnail of a 3ds Max .max file.
+"""Extract and decode the thumbnail of a .max file.
 
 The thumbnail lives in the OLE \x05SummaryInformation property-set stream, property 17
 (PIDSI_THUMBNAIL), type VT_CF (71): [cb u32][cfFormat i32; -1 = a u32 Windows clipboard
-format id follows][data]. Max stores CF_DIB (8): a BITMAPINFOHEADER + palette + bottom-up
-pixel rows. Output: PNG (minimal encoder, no PIL needed).
+format id follows][data]. The data is a CF_METAFILEPICT (3) whose metafile carries a
+BITMAPINFOHEADER + pixel rows, or a bare CF_DIB (8). Output: PNG (minimal encoder, no PIL needed).
 
 Usage: maxthumb.py <file.max> <out.png>
 """
@@ -100,7 +100,7 @@ def write_png(path, w, h, rows):
 
 
 def find_dib_in_metafile(blob):
-    """Max 9 stores CF_METAFILEPICT: an 8-byte METAFILEPICT header (mm, xExt, yExt as u16s),
+    """The modelling program stores CF_METAFILEPICT: an 8-byte METAFILEPICT header (mm, xExt, yExt as u16s),
     then a memory WMF whose META_STRETCHDIB record carries the BITMAPINFOHEADER + pixels.
     Locate the header by signature (biSize == 40, sane dims, plausible bpp)."""
     for i in range(0, len(blob) - 40, 2):

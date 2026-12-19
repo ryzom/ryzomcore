@@ -4,7 +4,7 @@
 Enumerates every ligo-source .max from the ryzomcore_leveldesign workspace ecosystems
 (LigoMaxSourceDirectory of desert/jungle/lacustre/primes_racines — the listing
 build_gamedata processes/ligo/1_export.py drives, filtered to the zonematerial-*/
-zonetransition-*/zonespecial-* protocol files like the maxscript), and runs test tiers:
+zonetransition-*/zonespecial-* protocol files like the export script), and runs test tiers:
 
   T1  structural roundtrip:  the pipeline_max_corpus_test binary, no --parse.
   T2  parse/build roundtrip: the pipeline_max_corpus_test binary with --parse.

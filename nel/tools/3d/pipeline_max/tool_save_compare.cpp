@@ -155,9 +155,10 @@ void differences(const SFileStreams &expected, const SFileStreams &written, bool
 		    (uint32)expected.Other.size()));
 	if (written.HaveClassId != expected.HaveClassId || (expected.HaveClassId && memcmp(written.ClassId, expected.ClassId, 16) != 0))
 		diffs.push_back("the class id of the file differs from that of " + against);
-	if (written.HasTimes)
+	// (what a tool's save writes has none, asAToolSavesIt; a copy of a file, as a backup, has those of the file)
+	if (written.HasTimes != expected.HasTimes)
 		diffs.push_back((written.Path.empty() ? std::string("the directory of the file") : "the directory of '" + written.Path + "'")
-		    + " holds times, which a tool's save does not write");
+		    + (written.HasTimes ? " holds times, and that of " + against + " none" : " holds no times, and that of " + against + " does"));
 }
 
 bool compare(const SFileStreams &expected, const SFileStreams &written, bool sceneToo, const std::string &against, std::string &err)
