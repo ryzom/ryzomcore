@@ -66,6 +66,7 @@
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/max_load.h"
 #include "../pipeline_max_export_common/tool_args.h"
+#include "../pipeline_max_export_common/tool_contracts.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -208,8 +209,8 @@ static int exportMain(int argc, char **argv)
 	int rc = pmbExportSwtForGltf(lm, bytes);
 	if (rc == 3)
 	{
-		std::cerr << "WARNING: no node flagged for swt export in " << argv[1] << "\n";
-		return 3;
+		std::cerr << "WARNING: " << TOOLCONTRACTS::SwtNothing.Text << " in " << argv[1] << "\n";
+		return TOOLCONTRACTS::SwtNothing.Code;
 	}
 	if (rc != 1) return 1;
 	NLMISC::COFile file;

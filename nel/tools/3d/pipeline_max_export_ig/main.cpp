@@ -106,6 +106,7 @@
 #include "../pipeline_max_export_common/old_param_block.h"
 #include "../pipeline_max_export_common/parametric_mesh.h"
 #include "../pipeline_max_export_common/tool_args.h"
+#include "../pipeline_max_export_common/tool_contracts.h"
 #include "../pipeline_max_export_common/ligo_name.h"
 #include "../pipeline_max_export_common/xref_resolve.h"
 #include "../pipeline_max_export_shape/lm_scene_build.h"
@@ -1429,14 +1430,14 @@ struct CIgFiles : public IIgSink
 	virtual bool usableName(const std::string &name) NL_OVERRIDE
 	{
 		std::string unusable;
-		if (NLMISC::CFile::isUsableFileName(name + ".ig", &unusable))
+		if (NLMISC::CFile::isUsableFileName(name + TOOLCONTRACTS::IgExtension, &unusable))
 			return true;
 		std::cerr << "ERROR: instance group '" << name << "': its name cannot name its file (" << unusable << "): rename it on its nodes\n";
 		return false;
 	}
 	virtual bool take(const std::string &name, NL3D::CInstanceGroup &ig) NL_OVERRIDE
 	{
-		if (!writeIgFile(ig, NLMISC::CPath::standardizePath(OutDir, true) + name + ".ig"))
+		if (!writeIgFile(ig, NLMISC::CPath::standardizePath(OutDir, true) + name + TOOLCONTRACTS::IgExtension))
 			return false;
 		++Written;
 		return true;
@@ -1478,7 +1479,7 @@ static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const 
 			// exportIgForName lowercases each candidate node's igname before comparing.
 			// the file is named after the instance group: a name that cannot name a file in the output folder is an error
 			std::string unusable;
-			if (!NLMISC::CFile::isUsableFileName(igNames[i] + ".ig", &unusable))
+			if (!NLMISC::CFile::isUsableFileName(igNames[i] + TOOLCONTRACTS::IgExtension, &unusable))
 			{
 				std::cerr << "ERROR: instance group '" << igNames[i] << "': its name cannot name its file (" << unusable << "): rename it on its nodes\n";
 				ret = 1;
@@ -2305,8 +2306,8 @@ static int exportMain(int argc, char **argv)
 	const int ret = exportSceneIgs(ssc, tmCache, files, groups);
 	if (!groups)
 	{
-		std::cerr << "WARNING: nothing exported from ig max file " << maxFile << "\n";
-		return 3;
+		std::cerr << "WARNING: " << TOOLCONTRACTS::IgNothing.Text << " from ig max file " << maxFile << "\n";
+		return TOOLCONTRACTS::IgNothing.Code;
 	}
 	return ret;
 }

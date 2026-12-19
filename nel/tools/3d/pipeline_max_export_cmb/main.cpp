@@ -103,6 +103,7 @@
 #include "../pipeline_max_export_common/db_path.h"
 #include "../pipeline_max_export_common/max_load.h"
 #include "../pipeline_max_export_common/tool_args.h"
+#include "../pipeline_max_export_common/tool_contracts.h"
 #include "../pipeline_max_export_common/ligo_name.h"
 #include "../pipeline_max_export_shape/mesh_eval.h"
 
@@ -610,7 +611,10 @@ static int exportMain(int argc, char **argv)
 	uint notRead = 0;
 	int rc = pmbExportCmbsForGltf(inputPath, lm, ligoMode, files, notRead);
 	if (rc == 3)
-		std::cerr << "WARNING: no collision geometry in " << inputPath << "\n";
+	{
+		std::cerr << "WARNING: " << TOOLCONTRACTS::CmbNothing.Text << " in " << inputPath << "\n";
+		return TOOLCONTRACTS::CmbNothing.Code;
+	}
 	if (rc != 0 && rc != 1) return rc;
 	// a group that is not built and a node of a group whose mesh is not read (their error lines say why) fail the run once
 	// the files of the other groups are written (exit code 1, an error), as a node the other export tools do not write
@@ -621,13 +625,13 @@ static int exportMain(int argc, char **argv)
 	{
 		// the file is named after the instance group: a name that cannot name a file in the output folder is an error
 		std::string unusable;
-		if (!NLMISC::CFile::isUsableFileName(files[i].first + ".cmb", &unusable))
+		if (!NLMISC::CFile::isUsableFileName(files[i].first + TOOLCONTRACTS::CmbExtension, &unusable))
 		{
 			std::cerr << "ERROR: instance group '" << files[i].first << "': its name cannot name its collision file (" << unusable << "): rename it on its nodes\n";
 			hadError = true;
 			continue;
 		}
-		std::string outPath = outputDir + "/" + files[i].first + ".cmb";
+		std::string outPath = outputDir + "/" + files[i].first + TOOLCONTRACTS::CmbExtension;
 		NLMISC::COFile file;
 		if (!file.open(outPath)) { std::cerr << "ERROR: cannot open output " << outPath << "\n"; hadError = true; continue; }
 		try

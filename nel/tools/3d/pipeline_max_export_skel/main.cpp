@@ -86,6 +86,7 @@ using namespace PIPELINE::MAX::BIPED;
 #include "../pipeline_max_export_common/biped_rig.h"
 #include "../pipeline_max_export_common/max_load.h"
 #include "../pipeline_max_export_common/tool_args.h"
+#include "../pipeline_max_export_common/tool_contracts.h"
 
 using namespace PMAX_RIG;
 
@@ -747,8 +748,8 @@ static int exportMain(int argc, char **argv)
 		}
 		if (!bip01)
 		{
-			std::cerr << "WARNING: Bip01 not found in " << maxFile << ": no skeleton to export\n";
-			return 3;
+			std::cerr << "WARNING: " << TOOLCONTRACTS::SkelNothing.Text << " in " << maxFile << ": no skeleton to export\n";
+			return TOOLCONTRACTS::SkelNothing.Code;
 		}
 		clearRigState();
 		std::set<std::string> nameSet;
@@ -765,8 +766,8 @@ static int exportMain(int argc, char **argv)
 				std::cerr << "ERROR: " << maxFile << ": the skeleton is not written: " << why << "\n";
 				return 1;
 			}
-			std::cerr << "WARNING: Bip01 not found in " << maxFile << ": no skeleton to export\n";
-			return 3;
+			std::cerr << "WARNING: " << TOOLCONTRACTS::SkelNothing.Text << " in " << maxFile << ": no skeleton to export\n";
+			return TOOLCONTRACTS::SkelNothing.Code;
 		}
 	}
 

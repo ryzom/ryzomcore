@@ -68,6 +68,7 @@
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/node_props.h"
 #include "../pipeline_max_export_common/tool_args.h"
+#include "../pipeline_max_export_common/tool_contracts.h"
 
 #include "../pipeline_max/builtin/scene_impl.h"
 #include "../pipeline_max/builtin/i_node.h"
@@ -410,7 +411,7 @@ static int exportMain(int argc, char **argv)
 	{
 		// the file is named after the node: a name that cannot name a file in the output folder is the node's error
 		std::string unusable;
-		if (!NLMISC::CFile::isUsableFileName(files[i].first + ".veget", &unusable))
+		if (!NLMISC::CFile::isUsableFileName(files[i].first + TOOLCONTRACTS::VegetExtension, &unusable))
 		{
 			fprintf(stderr, "ERROR: veget '%s': its name cannot name its file (%s): rename the node\n", files[i].first.c_str(), unusable.c_str());
 			++skipped;
@@ -418,7 +419,7 @@ static int exportMain(int argc, char **argv)
 			ret = 1;
 			continue;
 		}
-		std::string outPath = outDir + "/" + files[i].first + ".veget";
+		std::string outPath = outDir + "/" + files[i].first + TOOLCONTRACTS::VegetExtension;
 		// a file that is not written fails the run once the others are written
 		NLMISC::COFile file;
 		if (!file.open(outPath))

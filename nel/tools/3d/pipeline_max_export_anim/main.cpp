@@ -83,6 +83,7 @@
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/max_load.h"
 #include "../pipeline_max_export_common/tool_args.h"
+#include "../pipeline_max_export_common/tool_contracts.h"
 #include "../pipeline_max_export_common/track_build.h"
 #include "../pipeline_max/biped/biped_driven.h"
 #include "biped_anim.h"
@@ -1897,8 +1898,8 @@ int main(int argc, char **argv)
 	const int built = buildSceneAnimation(maxFile, ssc, animFile, NULL);
 	if (built == TOOLARGS::ExitNothing)
 	{
-		std::cerr << "WARNING: no node animated to export in " << maxFile << "\n";
-		return 3;
+		std::cerr << "WARNING: " << TOOLCONTRACTS::AnimNothing.Text << " in " << maxFile << "\n";
+		return TOOLCONTRACTS::AnimNothing.Code;
 	}
 	if (built != TOOLARGS::ExitOk)
 		return built;

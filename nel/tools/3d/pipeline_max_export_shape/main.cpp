@@ -99,6 +99,7 @@
 #include "../nel_gltf/shape_export_bytes.h"
 #include "../pipeline_max_export_common/node_props.h"
 #include "../pipeline_max_export_common/tool_args.h"
+#include "../pipeline_max_export_common/tool_contracts.h"
 #include "../nel_gltf/mesh_shape_build.h"
 #include "shape_compare.h"
 
@@ -296,7 +297,7 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 
 		// The shape file is named after the node: a name that cannot name a file in the output folder is an error of
 		// the node (the lightmap scene of the glTF writer names no file)
-		const std::string shapeFile = NLMISC::toLowerAscii(name) + ".shape";
+		const std::string shapeFile = NLMISC::toLowerAscii(name) + TOOLCONTRACTS::ShapeExtension;
 		std::string unusable;
 		if (!lmOnly && !NLMISC::CFile::isUsableFileName(shapeFile, &unusable))
 		{
@@ -473,7 +474,7 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			std::string name = nodeName(node);
 			// the animation file is named after the node as it is: a name that cannot name a file is the node's error
 			std::string unusable;
-			if (!NLMISC::CFile::isUsableFileName(name + ".anim", &unusable))
+			if (!NLMISC::CFile::isUsableFileName(name + TOOLCONTRACTS::AnimExtension, &unusable))
 			{
 				fprintf(stderr, "ERROR: node '%s': its name cannot name its animation file (%s): rename the node\n", name.c_str(), unusable.c_str());
 				ret = 1;
@@ -493,7 +494,7 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			// reference corpus (Sun.anim, 29 bytes) for nodes with AUTOMATIC_ANIMATION but
 			// no exportable keyed controllers.
 			(void)nTracks;
-			std::string animPath = animDir + "/" + name + ".anim"; // raw node name, like the reference
+			std::string animPath = animDir + "/" + name + TOOLCONTRACTS::AnimExtension; // raw node name, like the reference
 			// a file that is not written fails the run once the others are written
 			try
 			{

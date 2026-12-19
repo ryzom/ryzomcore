@@ -89,6 +89,7 @@
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/max_load.h"
 #include "../pipeline_max_export_common/tool_args.h"
+#include "../pipeline_max_export_common/tool_contracts.h"
 
 #include <cmath>
 #include <cstdio>
@@ -275,8 +276,8 @@ static int exportMain(int argc, char **argv)
 	int rc = pmbExportPacsPrimForGltf(lm, bytes);
 	if (rc == 3)
 	{
-		std::cerr << "WARNING: no PACS primitives in " << input << "\n";
-		return 3;
+		std::cerr << "WARNING: " << TOOLCONTRACTS::PacsPrimNothing.Text << " in " << input << "\n";
+		return TOOLCONTRACTS::PacsPrimNothing.Code;
 	}
 	if (rc != 1) return 1;
 	NLMISC::COFile file;

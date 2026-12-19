@@ -43,6 +43,7 @@
 
 #include "../../nel_gltf/gltf_json_patch.h"
 #include "../../nel_gltf/json_value.h"
+#include "../../pipeline_max_export_common/tool_contracts.h"
 
 #ifdef NL_MTLED_WITH_ASSIMP
 #include "model_file_access.h"
@@ -147,7 +148,7 @@ void checkConvertedNames(const NLGLTF::CJsonValue &root, QStringList &names)
 		const QString name = QString::fromUtf8(node->getString("name", std::string()).c_str());
 		const NLGLTF::CJsonValue *shapeName = extras->get("nel_shape_name");
 		const QString shape = shapeName ? QString::fromUtf8(extras->getString("nel_shape_name", std::string()).c_str()) : asciiLower(name);
-		checkName(shape == asciiLower(name) ? QString("the object") : QString("the shape name of the object '%1':").arg(name), shape, shape + ".shape", names);
+		checkName(shape == asciiLower(name) ? QString("the object") : QString("the shape name of the object '%1':").arg(name), shape, shape + TOOLCONTRACTS::ShapeExtension, names);
 	}
 	const NLGLTF::CJsonValue *asset = root.get("asset");
 	const NLGLTF::CJsonValue *extras = asset ? asset->get("extras") : nullptr;
@@ -155,15 +156,15 @@ void checkConvertedNames(const NLGLTF::CJsonValue &root, QStringList &names)
 		return;
 	// clang-format off
 	static const struct { const char *Key; const char *Ext; const char *What; bool List; } s_Entries[] = {
-		{ "nel_igs", ".ig", "the instance group", true },
-		{ "nel_vegets", ".veget", "the vegetable", true },
-		{ "nel_clods", ".clod", "the character LOD", true },
-		{ "nel_cmbs", ".cmb", "the collision mesh", true },
-		{ "nel_anim", ".anim", "the animation", false },
-		{ "nel_swt", ".swt", "the skeleton weight template", false },
-		{ "nel_pacs_prim", ".pacs_prim", "the PACS primitives", false },
-		{ "nel_skel", ".skel", "the skeleton", false },
-		{ "nel_lmscene", ".lmscene", "the lightmap setup", false },
+		{ "nel_igs", TOOLCONTRACTS::IgExtension, "the instance group", true },
+		{ "nel_vegets", TOOLCONTRACTS::VegetExtension, "the vegetable", true },
+		{ "nel_clods", TOOLCONTRACTS::ClodExtension, "the character LOD", true },
+		{ "nel_cmbs", TOOLCONTRACTS::CmbExtension, "the collision mesh", true },
+		{ "nel_anim", TOOLCONTRACTS::AnimExtension, "the animation", false },
+		{ "nel_swt", TOOLCONTRACTS::SwtExtension, "the skeleton weight template", false },
+		{ "nel_pacs_prim", TOOLCONTRACTS::PacsPrimExtension, "the PACS primitives", false },
+		{ "nel_skel", TOOLCONTRACTS::SkelExtension, "the skeleton", false },
+		{ "nel_lmscene", TOOLCONTRACTS::LmsceneExtension, "the lightmap setup", false },
 	};
 	// clang-format on
 	for (const auto &e : s_Entries)
@@ -304,11 +305,11 @@ bool exportContentOf(const CDocument &document, SExportContent &content, QString
 		if (!n)
 			continue;
 		if (n->Export & ExportShape)
-			checkName("the object", n->Name, asciiLower(n->Name) + ".shape", content.UnusableNames);
+			checkName("the object", n->Name, asciiLower(n->Name) + TOOLCONTRACTS::ShapeExtension, content.UnusableNames);
 		if ((n->Export & ExportInstanceGroup) && !n->InstanceGroup.isEmpty())
 		{
 			const QString ig = ligo ? asciiLower(n->InstanceGroup) : n->InstanceGroup;
-			checkName("the instance group", ig, ig + ".ig", content.UnusableNames);
+			checkName("the instance group", ig, ig + TOOLCONTRACTS::IgExtension, content.UnusableNames);
 		}
 		// (the root of a skeleton by its name, as the skeleton and animation exports find it)
 		if (nodeNameIsSkeletonRoot(n->Name.toStdString()))
@@ -682,8 +683,8 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		skel.Title = "Skeleton";
 		skel.Tool = "pipeline_max_export_skel";
 		skel.Arguments << frame << "{source}" << QString("{stage:skel}/%1.skel").arg(stem);
-		skel.NothingCode = 3;
-		skel.NothingLine = "Bip01 not found";
+		skel.NothingCode = TOOLCONTRACTS::SkelNothing.Code;
+		skel.NothingLine = TOOLCONTRACTS::SkelNothing.Text;
 		skel.Outputs.push_back(output("skel", "skel"));
 		plan.Steps.push_back(skel);
 		plan.Kinds.push_back(kind("skel", "Skeleton", true, "The skeleton of the node Bip01, wherever it is in the scene, and the bones below it."));
@@ -705,8 +706,8 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		anim.Title = "Animation";
 		anim.Tool = "pipeline_max_export_anim";
 		anim.Arguments << "{source}" << QString("{stage:anim}/%1.anim").arg(stem);
-		anim.NothingCode = 3;
-		anim.NothingLine = "no node animated to export";
+		anim.NothingCode = TOOLCONTRACTS::AnimNothing.Code;
+		anim.NothingLine = TOOLCONTRACTS::AnimNothing.Text;
 		anim.Outputs.push_back(output("anim", "anim"));
 		plan.Steps.push_back(anim);
 		plan.Kinds.push_back(kind("anim", "Animation", true, "The animation of Bip01 and of the objects flagged to export their animation, when the scene has them."));
@@ -719,8 +720,8 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		swt.Title = "Skeleton weight template";
 		swt.Tool = "pipeline_max_export_swt";
 		swt.Arguments << "{source}" << QString("{stage:swt}/%1.swt").arg(stem);
-		swt.NothingCode = 3;
-		swt.NothingLine = "no node flagged for swt export";
+		swt.NothingCode = TOOLCONTRACTS::SwtNothing.Code;
+		swt.NothingLine = TOOLCONTRACTS::SwtNothing.Text;
 		swt.Outputs.push_back(output("swt", "swt"));
 		plan.Steps.push_back(swt);
 		plan.Kinds.push_back(kind("swt", "Skeleton weight template", true, "The visible objects flagged for the skeleton weight template, when the scene has them."));
@@ -760,8 +761,8 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		else
 		{
 			ig.Arguments << "{source}" << "{stage:ig}";
-			ig.NothingCode = 3;
-			ig.NothingLine = "nothing exported";
+			ig.NothingCode = TOOLCONTRACTS::IgNothing.Code;
+			ig.NothingLine = TOOLCONTRACTS::IgNothing.Text;
 		}
 		ig.Outputs.push_back(output("ig", "ig"));
 		plan.Steps.push_back(ig);
@@ -784,8 +785,8 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		if (ligo)
 			cmb.Arguments << "--ligo";
 		cmb.Arguments << "--db" << db << "{source}" << "{stage:cmb}";
-		cmb.NothingCode = 3;
-		cmb.NothingLine = "no collision geometry";
+		cmb.NothingCode = TOOLCONTRACTS::CmbNothing.Code;
+		cmb.NothingLine = TOOLCONTRACTS::CmbNothing.Text;
 		cmb.Outputs.push_back(output("cmb", "cmb"));
 		plan.Steps.push_back(cmb);
 		plan.Kinds.push_back(kind("cmb", "Collision meshes", true, "One per instance group of the objects flagged for collision."));
@@ -803,8 +804,8 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		pacs.Title = "PACS primitives";
 		pacs.Tool = "pipeline_max_export_pacs_prim";
 		pacs.Arguments << frame << "{source}" << QString("{stage:pacs_prim}/%1.pacs_prim").arg(stem);
-		pacs.NothingCode = 3;
-		pacs.NothingLine = "no PACS primitives";
+		pacs.NothingCode = TOOLCONTRACTS::PacsPrimNothing.Code;
+		pacs.NothingLine = TOOLCONTRACTS::PacsPrimNothing.Text;
 		pacs.Outputs.push_back(output("pacs_prim", "pacs_prim"));
 		plan.Steps.push_back(pacs);
 		plan.Kinds.push_back(kind("pacs_prim", "PACS primitives", true, "The PACS boxes and cylinders of the scene, in one file."));
@@ -846,8 +847,8 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		else
 		{
 			zone.Arguments << "--zone" << QString("{stage:zone}/%1.zone").arg(stem) << "{source}";
-			zone.NothingCode = 3;
-			zone.NothingLine = "no zone found";
+			zone.NothingCode = TOOLCONTRACTS::ZoneNothing.Code;
+			zone.NothingLine = TOOLCONTRACTS::ZoneNothing.Text;
 			zone.Outputs.push_back(output("zone", "zone", QStringList() << "zone"));
 			plan.Kinds.push_back(kind("zone", "Zones", true, "The zone of the first patch mesh of the scene."));
 			plan.Kinds.push_back(kind("zoneligo", "Ligo zones", false, "The file name is not one of a ligo brick (zonematerial-, zonetransition-, zonespecial-)."));

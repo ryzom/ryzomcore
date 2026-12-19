@@ -39,6 +39,7 @@
 
 #include "ut_pipeline_scratch.h"
 #include "ut_max_edit_copy.h"
+#include "../3d/pipeline_max_export_common/tool_contracts.h"
 
 using NLUTPIPELINE::CScratchDir;
 
@@ -463,6 +464,75 @@ TEST(CUTMaxToolArguments, ARunThatWritesNothingSaysSo)
 	EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_TOOL_PIPELINE_MAX_NODE_PROPS, "list " + quoted(street) + " no_such_node", output)) << output;
 	EXPECT_NE(std::string::npos, output.find("WARNING: " + street + ": no node is named 'no_such_node': nothing listed\n")) << output;
 #endif
+}
+
+namespace {
+
+/// The line of the output that holds text (without its end), empty when none does
+std::string lineHolding(const std::string &output, const std::string &text)
+{
+	const std::string::size_type at = output.find(text);
+	if (at == std::string::npos)
+		return std::string();
+	const std::string::size_type begin = output.rfind('\n', at) == std::string::npos ? 0 : output.rfind('\n', at) + 1;
+	const std::string::size_type end = output.find_first_of("\r\n", at);
+	return output.substr(begin, (end == std::string::npos ? output.size() : end) - begin);
+}
+
+} /* anonymous namespace */
+
+// A run on a file with nothing of the tool's kind ends with the exit code of the tool's contract (TOOLCONTRACTS), writes
+// nothing, and says so on a warning line that holds the text of the contract and names the input: the NeL Material Editor
+// tells a step that had nothing to do by the code and the text, so a line reworded in a tool fails here and not in the
+// editor's export. The seven tools that end so, on the sample street.max, which has none of their kinds
+TEST(CUTMaxToolArguments, ARunOnAFileWithNothingOfTheToolsKindEndsAsItsContractSays)
+{
+	CScratchDir scratch("max_tool_args_contracts");
+	const std::string street = std::string(NEL_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max";
+	struct SCase
+	{
+		const char *Program;
+		const char *Name;
+		const TOOLCONTRACTS::SNothing *Nothing;
+		/// The output: a file of this name in the output folder, the folder itself when empty
+		const char *File;
+		/// The zone export takes its output with --zone, before the input
+		bool ZoneOption;
+	};
+	std::vector<SCase> cases;
+#ifdef PMB_SKEL_EXPORTER
+	{ SCase c = { PMB_SKEL_EXPORTER, "skel", &TOOLCONTRACTS::SkelNothing, "street.skel", false }; cases.push_back(c); }
+#endif
+#ifdef PMB_ANIM_EXPORTER
+	{ SCase c = { PMB_ANIM_EXPORTER, "anim", &TOOLCONTRACTS::AnimNothing, "street.anim", false }; cases.push_back(c); }
+#endif
+#ifdef PMB_SWT_EXPORTER
+	{ SCase c = { PMB_SWT_EXPORTER, "swt", &TOOLCONTRACTS::SwtNothing, "street.swt", false }; cases.push_back(c); }
+#endif
+#ifdef PMB_IG_EXPORTER
+	{ SCase c = { PMB_IG_EXPORTER, "ig", &TOOLCONTRACTS::IgNothing, "", false }; cases.push_back(c); }
+#endif
+#ifdef PMB_CMB_EXPORTER
+	{ SCase c = { PMB_CMB_EXPORTER, "cmb", &TOOLCONTRACTS::CmbNothing, "", false }; cases.push_back(c); }
+#endif
+	{ SCase c = { PMB_PACS_EXPORTER, "pacs_prim", &TOOLCONTRACTS::PacsPrimNothing, "street.pacs_prim", false }; cases.push_back(c); }
+#ifdef PMB_ZONE_EXPORTER
+	{ SCase c = { PMB_ZONE_EXPORTER, "zone", &TOOLCONTRACTS::ZoneNothing, "street.zone", true }; cases.push_back(c); }
+#endif
+	for (size_t i = 0; i < cases.size(); ++i)
+	{
+		const SCase &c = cases[i];
+		SCOPED_TRACE(c.Name);
+		const std::string outDir = scratch.mkdir(c.Name);
+		const std::string out = outDir + c.File;
+		const std::string args = c.ZoneOption ? "--zone " + quoted(out) + " " + quoted(street) : quoted(street) + " " + quoted(out);
+		std::string output;
+		EXPECT_EQ(c.Nothing->Code, NLUTPIPELINE::runProgram(c.Program, args, output)) << output;
+		const std::string line = lineHolding(output, c.Nothing->Text);
+		EXPECT_EQ(0u, line.find("WARNING: ")) << output;
+		EXPECT_NE(std::string::npos, line.find(street)) << output;
+		EXPECT_EQ(0u, filesUnder(outDir)) << output;
+	}
 }
 
 #ifdef PMB_MESH_EXPORT

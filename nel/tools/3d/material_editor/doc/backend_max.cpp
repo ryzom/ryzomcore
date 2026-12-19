@@ -72,6 +72,7 @@
 #include "../../pipeline_max_export_common/biped_rig.h"
 #include "../../pipeline_max_export_common/node_props.h"
 #include "../../pipeline_max_export_common/export_ids.h"
+#include "../../pipeline_max_export_common/tool_contracts.h"
 #include "../../pipeline_max_export_common/xref_resolve.h"
 #include "../../pipeline_max_export_shape/lm_scene_build.h"
 #include "../../pipeline_max_export_shape/max_shape_build.h"
@@ -1343,9 +1344,9 @@ SProblem zoneExportMessage(const std::string &line)
 		text = QString("The outline of the patch does not fit the 160 m cells of a brick");
 	else if (patchWithoutZoneNumber(text, unnumbered))
 		text = QString("The name of the patch '%1' gives no zone number (a zone is named like 193_EE)").arg(unnumbered);
-	else if (text.contains("no zone found in project"))
+	else if (text.contains(TOOLCONTRACTS::ZoneNothing.Text))
 		text = QString("No patch of the scene is exported as a zone");
-	else if (text.contains("no NelPatchMesh to export"))
+	else if (text.contains(TOOLCONTRACTS::LigoZoneNothingText))
 		text = QString("Every patch of the scene is frozen: no zone is exported");
 	else if ((m = QRegularExpression("node '(.*)' is not at a transition scheme position").match(text)).hasMatch())
 		text = QString("The patch '%1' is not on a cell of the transition scheme").arg(m.captured(1));

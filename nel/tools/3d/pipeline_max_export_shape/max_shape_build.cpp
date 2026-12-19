@@ -27,6 +27,7 @@
 
 #include <nel/misc/types_nl.h>
 #include "max_shape_build.h"
+#include "../pipeline_max_export_common/tool_contracts.h"
 
 #include <nel/misc/atomic.h>
 #include <nel/misc/common.h>
@@ -1119,7 +1120,7 @@ void shapeFilesOfSeveralNodes(const SSceneNodes &nodes, std::vector<SShapeFileWr
 		if (!shapeProcessExportsNode(node, nodes))
 			continue;
 		const std::string name = nodeName(node);
-		const std::pair<bool, std::string> key(nodeHasCoarseLod(node, nodes), NLMISC::toLowerAscii(name) + ".shape");
+		const std::pair<bool, std::string> key(nodeHasCoarseLod(node, nodes), NLMISC::toLowerAscii(name) + TOOLCONTRACTS::ShapeExtension);
 		std::map<std::pair<bool, std::string>, size_t>::const_iterator it = at.find(key);
 		if (it == at.end())
 		{

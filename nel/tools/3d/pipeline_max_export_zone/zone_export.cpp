@@ -83,6 +83,7 @@
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/ligo_name.h"
 #include "../pipeline_max_export_common/tool_args.h"
+#include "../pipeline_max_export_common/tool_contracts.h"
 
 #include "zone_export.h"
 
@@ -363,7 +364,7 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 		}
 		if (sel.empty())
 		{
-			messages.push_back(NLMISC::toString("WARNING: %s: no NelPatchMesh to export", inputBase.c_str()));
+			messages.push_back(NLMISC::toString("WARNING: %s: %s", inputBase.c_str(), TOOLCONTRACTS::LigoZoneNothingText));
 			return 0;
 		}
 		CNodeImpl *node = sel[0].Node;
@@ -487,7 +488,7 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 		}
 		// no patch the script selects: nothing to export, as of a zonematerial file
 		if (!anySelected)
-			messages.push_back(NLMISC::toString("WARNING: %s: no NelPatchMesh to export", inputBase.c_str()));
+			messages.push_back(NLMISC::toString("WARNING: %s: %s", inputBase.c_str(), TOOLCONTRACTS::LigoZoneNothingText));
 		return rc;
 	}
 	else if (brick == LIGONAME::Special)
@@ -502,7 +503,7 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 		}
 		if (sel.empty())
 		{
-			messages.push_back(NLMISC::toString("WARNING: %s: no NelPatchMesh to export", inputBase.c_str()));
+			messages.push_back(NLMISC::toString("WARNING: %s: %s", inputBase.c_str(), TOOLCONTRACTS::LigoZoneNothingText));
 			return 0;
 		}
 		CNodeImpl *node = sel[0].Node;
@@ -628,8 +629,8 @@ int buildDirectZone(CScene &scene, const std::string &bankPath, int zoneIdOverri
 	// every patch the export takes failed (an error, its lines say why), or the file has none (nothing to export)
 	if (failed)
 		return 1;
-	messages.push_back("WARNING: no zone found in project");
-	return 3;
+	messages.push_back(std::string("WARNING: ") + TOOLCONTRACTS::ZoneNothing.Text);
+	return TOOLCONTRACTS::ZoneNothing.Code;
 }
 
 void collectPatchNodes(CScene &scene, std::vector<SPatchNode> &nodes)

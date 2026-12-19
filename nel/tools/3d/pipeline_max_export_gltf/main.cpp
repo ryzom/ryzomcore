@@ -80,6 +80,7 @@
 #include "../pipeline_max/builtin/control_keyframer.h"
 #include "../pipeline_max_export_common/node_props.h"
 #include "../pipeline_max_export_common/tool_args.h"
+#include "../pipeline_max_export_common/tool_contracts.h"
 #include "../pipeline_max_export_common/ligo_name.h"
 #include "../pipeline_max_export_zone/pmb_zone_gltf.h"
 #include "../pipeline_max_export_zone/zone_export.h"
@@ -1339,7 +1340,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			const char *path = maxPath.c_str();
 			// the shape file is named after the node
 			std::string unusable;
-			if (!NLMISC::CFile::isUsableFileName(NLMISC::toLowerAscii(name) + ".shape", &unusable))
+			if (!NLMISC::CFile::isUsableFileName(NLMISC::toLowerAscii(name) + TOOLCONTRACTS::ShapeExtension, &unusable))
 			{
 				fprintf(stderr, "ERROR: %s: node '%s': its name cannot name its shape file (%s): rename the node\n", path, name.c_str(), unusable.c_str());
 				unbuiltShapes = true;
@@ -1507,7 +1508,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		for (size_t i = 0; i < igs.size(); ++i)
 		{
 			std::string unusable;
-			if (!NLMISC::CFile::isUsableFileName(igs[i].first + ".ig", &unusable))
+			if (!NLMISC::CFile::isUsableFileName(igs[i].first + TOOLCONTRACTS::IgExtension, &unusable))
 			{
 				fprintf(stderr, "ERROR: %s: instance group '%s': its name cannot name its file (%s): rename it on its nodes\n", maxPath.c_str(),
 				    igs[i].first.c_str(), unusable.c_str());
@@ -1535,7 +1536,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			// (the shape exporter names the file of the animation after the node as it is: a name that cannot name it fails
 			// its run, and the build from the glTF refuses it as well; the glTF carries it)
 			std::string unusable;
-			if (!NLMISC::CFile::isUsableFileName(name + ".anim", &unusable))
+			if (!NLMISC::CFile::isUsableFileName(name + TOOLCONTRACTS::AnimExtension, &unusable))
 			{
 				fprintf(stderr, "ERROR: %s: node '%s': its name cannot name the file of its default animation (%s): rename the node\n", maxPath.c_str(),
 				    name.c_str(), unusable.c_str());
@@ -1801,7 +1802,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		for (size_t i = 0; i < vegets.size(); ++i)
 		{
 			std::string unusable;
-			if (!NLMISC::CFile::isUsableFileName(vegets[i].first + ".veget", &unusable))
+			if (!NLMISC::CFile::isUsableFileName(vegets[i].first + TOOLCONTRACTS::VegetExtension, &unusable))
 			{
 				fprintf(stderr, "ERROR: %s: veget '%s': its name cannot name its file (%s): rename the node\n", maxPath.c_str(), vegets[i].first.c_str(),
 				    unusable.c_str());
@@ -1831,7 +1832,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		for (size_t i = 0; i < clods.size(); ++i)
 		{
 			std::string unusable;
-			if (!NLMISC::CFile::isUsableFileName(clods[i].first + ".clod", &unusable))
+			if (!NLMISC::CFile::isUsableFileName(clods[i].first + TOOLCONTRACTS::ClodExtension, &unusable))
 			{
 				fprintf(stderr, "ERROR: %s: clod '%s': its name cannot name its file (%s): rename the node\n", maxPath.c_str(), clods[i].first.c_str(),
 				    unusable.c_str());
@@ -1876,7 +1877,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		for (size_t i = 0; i < cmbs.size(); ++i)
 		{
 			std::string unusable;
-			if (!NLMISC::CFile::isUsableFileName(cmbs[i].first + ".cmb", &unusable))
+			if (!NLMISC::CFile::isUsableFileName(cmbs[i].first + TOOLCONTRACTS::CmbExtension, &unusable))
 			{
 				fprintf(stderr, "ERROR: %s: instance group '%s': its name cannot name its collision file (%s): rename it on its nodes\n", maxPath.c_str(),
 				    cmbs[i].first.c_str(), unusable.c_str());

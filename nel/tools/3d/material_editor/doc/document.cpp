@@ -63,6 +63,7 @@
 
 #include "../../nel_material/material_build.h"
 #include "../../nel_material/material_catalogue.h"
+#include "../../pipeline_max_export_common/tool_contracts.h"
 
 using namespace NLMTL;
 
@@ -3088,25 +3089,25 @@ std::vector<SNamedFile> filesNamedAfter(const SSceneNode &node, const CNodePropV
 	if (node.Export & ExportShape)
 	{
 		file.What = "its shape";
-		file.File = NLMISC::toLowerAscii(name) + ".shape";
+		file.File = NLMISC::toLowerAscii(name) + TOOLCONTRACTS::ShapeExtension;
 		files.push_back(file);
 	}
 	if (topGeometry && props.value(Vegetable).asBool())
 	{
 		file.What = "its vegetable";
-		file.File = name + ".veget";
+		file.File = name + TOOLCONTRACTS::VegetExtension;
 		files.push_back(file);
 	}
 	if (topGeometry && props.value(CharacterLod).asBool())
 	{
 		file.What = "its character LOD";
-		file.File = name + ".clod";
+		file.File = name + TOOLCONTRACTS::ClodExtension;
 		files.push_back(file);
 	}
 	if (!flaggedOff && props.value(AutomaticAnimation).asBool() && !props.value(Collision).asBool() && !props.value(CollisionExterior).asBool())
 	{
 		file.What = "its default animation";
-		file.File = name + ".anim";
+		file.File = name + TOOLCONTRACTS::AnimExtension;
 		files.push_back(file);
 	}
 	return files;
@@ -3134,9 +3135,9 @@ bool namesSkeletonPart(const std::string &name)
 QString instanceShapeNote(const SSceneNode &node, const CNodePropValues &props, TSceneNodeId of, const QString &oldName, const QString &name)
 {
 	const QString shape = fromUtf8(props.value(NLSCENEPROPS::InstanceShape).asString());
-	if (shape.isEmpty() || (shape.compare(oldName, Qt::CaseInsensitive) != 0 && shape.compare(oldName + ".shape", Qt::CaseInsensitive) != 0))
+	if (shape.isEmpty() || (shape.compare(oldName, Qt::CaseInsensitive) != 0 && shape.compare(oldName + TOOLCONTRACTS::ShapeExtension, Qt::CaseInsensitive) != 0))
 		return QString();
-	const QString written = fromUtf8(NLMISC::toLowerAscii(toUtf8(name))) + ".shape";
+	const QString written = fromUtf8(NLMISC::toLowerAscii(toUtf8(name))) + TOOLCONTRACTS::ShapeExtension;
 	if (node.Id == of)
 		return QString("The Instance shape of '%1' is '%2', the shape of the name '%3' it had: an instance group places that shape, not '%4', which the "
 		               "export writes of the node now. Set the Instance shape again if it is to follow the name.")
@@ -3624,7 +3625,7 @@ bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeR
 	const bool lodAfter = lodNamed(after, self);
 	const bool geometry = (node->PropKinds & KindGeometry) != 0;
 	const bool shapeNow = (node->Export & ExportShape) != 0;
-	const QString ownShape = fromUtf8(NLMISC::toLowerAscii(from)) + ".shape";
+	const QString ownShape = fromUtf8(NLMISC::toLowerAscii(from)) + TOOLCONTRACTS::ShapeExtension;
 
 	// 1. The references by name that did not follow, as they named no node or several, and that name other nodes after the
 	// rename. The shape process gives a node that a LOD list names no shape of its own, builds the shape of the node of the
@@ -3907,7 +3908,7 @@ bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeR
 		// of the shape follows the name with the instance group, which the files above say. (A particle system gives its
 		// instance the name of its file.)
 		const auto shapePlaced = [](const std::string &of) {
-			return fromUtf8(NLMISC::toLowerAscii(of)) + (of.find('.') == std::string::npos ? QString(".shape") : QString());
+			return fromUtf8(NLMISC::toLowerAscii(of)) + (of.find('.') == std::string::npos ? QString(TOOLCONTRACTS::ShapeExtension) : QString());
 		};
 		const bool instance = accelerator == 0 && nodePropApplies(*node, InstanceName) && !props.value(Collision).asBool();
 		const bool shapeThen = shapeNow && !lodAfter && !partIs;

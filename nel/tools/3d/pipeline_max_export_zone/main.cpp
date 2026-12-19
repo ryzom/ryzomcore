@@ -119,6 +119,7 @@
 #include "../pipeline_max_export_common/appdata_util.h"
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/tool_args.h"
+#include "../pipeline_max_export_common/tool_contracts.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -286,8 +287,8 @@ static int exportDirectZone(const std::string &input, CScene &scene, const std::
 	MAXZONE::TZoneMessages messages;
 	int rc = MAXZONE::buildDirectZone(scene, bankPath, zoneIdOverride, exported, messages);
 	// the line of a file without a zone, its last, names the file (the build does not know it)
-	if (rc == 3 && !messages.empty())
-		messages.back() = "WARNING: no zone found in project " + input + ": no patch of the scene is exported as a zone";
+	if (rc == TOOLCONTRACTS::ZoneNothing.Code && !messages.empty())
+		messages.back() = std::string("WARNING: ") + TOOLCONTRACTS::ZoneNothing.Text + " " + input + ": no patch of the scene is exported as a zone";
 	printMessages(messages);
 	if (rc != 0)
 		return rc;
