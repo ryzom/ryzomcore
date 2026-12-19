@@ -256,11 +256,14 @@ typedef std::list<COcclusionQueryGL3 *> TOcclusionQueryList;
 class COcclusionQueryGL3 : public IOcclusionQuery
 {
 public:
+	// clang-format off
 	GLuint							ID;				// id of gl object
 	NLMISC::CRefPtr<CDriverGL3>		Driver;			// owner driver
 	TOcclusionQueryList::iterator   Iterator;		// iterator in owner driver list of queries
 	TOcclusionType					OcclusionType;  // current type of occlusion
 	uint							VisibleCount;	// number of samples that passed the test
+	uint64							EndFrame;		// the swap count when the query ended (IDriver::DiagnosticLateOcclusionQueries)
+	// clang-format on
 	// From IOcclusionQuery
 	virtual void begin() NL_OVERRIDE;
 	virtual void end() NL_OVERRIDE;

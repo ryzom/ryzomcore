@@ -167,6 +167,7 @@ typedef std::list<COcclusionQueryD3D *> TOcclusionQueryList;
 class COcclusionQueryD3D : public IOcclusionQuery
 {
 public:
+	// clang-format off
 	IDirect3DQuery9					*Query;
 	NLMISC::CRefPtr<CDriverD3D>		Driver;			// owner driver
 	TOcclusionQueryList::iterator   Iterator;		// iterator in owner driver list of queries
@@ -174,6 +175,8 @@ public:
 	uint							VisibleCount;	// number of samples that passed the test
 	bool							QueryIssued;
 	bool							WasLost; // tells that query was lost, so calls to end() will have not effects (there's no matching begin)
+	uint64							EndFrame; // the swap count when the query ended (IDriver::DiagnosticLateOcclusionQueries)
+	// clang-format on
 	// From IOcclusionQuery
 	virtual void begin();
 	virtual void end();

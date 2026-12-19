@@ -2772,6 +2772,112 @@ void testFlareFade(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// A flare whose occlusion results come frames late (IDriver::DiagnosticLateOcclusionQueries, as from a device that draws
+// frames behind the program): it fades in with the time of the flares as one whose results come in time. Each result
+// moves the fade by the time since the result before, the frames that waited for it included: the level holds while a
+// result is late, and is on the time line of the fade when it comes
+
+template <TTestDriver D>
+void testFlareFadeLateResults(CDriverIT<D> &)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden window of the driver tests is made on Windows only";
+#else
+	// the static material and vertex buffer of the flares, as testFlareFade
+	const TOwnProcess own = runInOwnProcess(testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(), "flareFadeLateResults");
+	if (own == SkippedElsewhere)
+		GTEST_SKIP() << "skipped in its own process";
+	if (own == RanElsewhere)
+		return;
+	CLogCapture log;
+	log.attach();
+	CHiddenWindow window((int)s_Size, (int)s_Size);
+	ASSERT_TRUE(window.isValid()) << window.error();
+	CUserDriverScope scope;
+	try
+	{
+		scope.Driver = UDriver::createDriver(0, userDriverType(D));
+	}
+	catch (const Exception &e)
+	{
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver cannot be loaded: " << e.what();
+	}
+	UDriver *drv = scope.Driver;
+	if (!drv)
+		GTEST_SKIP() << "this build has no " << testDriverName(D) << " driver";
+	IDriver *idrv = static_cast<CDriverUser *>(drv)->getDriver();
+	if ((idrv->setDiagnostics(IDriver::DiagnosticLateOcclusionQueries) & IDriver::DiagnosticLateOcclusionQueries) == 0)
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no occlusion results made late for tests";
+	ASSERT_TRUE(drv->setDisplay(window.child(), UDriver::CMode((uint16)s_Size, (uint16)s_Size, 32, true), false, false))
+	    << "the " << testDriverName(D) << " driver has no display in the hidden window";
+	{
+		typedef void (*TWindowProc)(IDriver *, HWND, UINT, WPARAM, LPARAM);
+		TWindowProc proc = (TWindowProc)idrv->getWindowProc();
+		if (proc)
+			proc(idrv, (HWND)window.child(), WM_SIZE, SIZE_RESTORED, MAKELPARAM(s_Size, s_Size));
+	}
+	if (!idrv->supportOcclusionQuery())
+		GTEST_SKIP() << "the driver has no occlusion queries, without which a flare is not drawn";
+	const size_t logStart = log.size();
+	scope.Scene = drv->createScene(false);
+	UScene *scene = scope.Scene;
+	scene->getCam().setPerspective(float(Pi / 3.0), 1.f, 0.1f, 50.f);
+	scene->getCam().lookAt(CVector(0.f, -5.f, 0.f), CVector(0.f, 0.f, 0.f));
+	CShapeBank *bank = static_cast<CSceneUser *>(scene)->getScene().getShapeBank();
+	bank->add("nl_3d_driver_it_flare.shape", buildTestFlare());
+	UInstance flare = scene->createInstance("nl_3d_driver_it_flare.shape");
+	ASSERT_FALSE(flare.empty());
+
+	// frames of a tenth of a second, the fade of the flare a second
+	const uint numFrames = 32;
+	const double step = 0.1;
+	double time = 1.0;
+	std::vector<uint> levels;
+	CBitmap picture;
+	for (uint f = 0; f < numFrames; ++f)
+	{
+		time += step;
+		scene->animate(time);
+		drv->clearBuffers(CRGBA::Black);
+		scene->render();
+		drv->getBuffer(picture);
+		levels.push_back(pixelAt(picture, s_Size / 2, s_Size / 2).R);
+		drv->swapBuffers();
+	}
+	std::cout << "  results " << (uint)IDriver::DiagnosticLateOcclusionFrames << " frames after their query: " << flareLevels(levels) << std::endl;
+
+	const uint delay = CFlareModel::OcclusionTestFrameDelay;
+	const uint full = levels.back();
+	EXPECT_GT(full, 200u) << "the flare is not drawn at full intensity: " << flareLevels(levels);
+	uint firstLit = numFrames;
+	for (uint f = 0; f < numFrames && firstLit == numFrames; ++f)
+		firstLit = levels[f] ? f : numFrames;
+	// the results are late: the first comes after the frame the flare first reads one in
+	EXPECT_GT(firstLit, delay) << "the results are not late: " << flareLevels(levels);
+	for (uint f = 1; f < numFrames; ++f)
+	{
+		// the time of the fade at this frame, from the first frame a result could have come in
+		const double onTimeLine = (double)full * std::min(1.0, (double)(f + 1 - std::min(f + 1, delay)) * step);
+		EXPECT_GE(levels[f], levels[f - 1]) << "frame " << f << ": " << flareLevels(levels);
+		EXPECT_LE((double)levels[f], onTimeLine + 2.0) << "frame " << f << ", beyond the time of the fade: " << flareLevels(levels);
+		if (levels[f] != levels[f - 1])
+			EXPECT_GE((double)levels[f], onTimeLine - 3.0) << "frame " << f << ", a result that moved the fade by less than the time since the result before: " << flareLevels(levels);
+	}
+	// full at the first result after a second of fade
+	const uint fullBy = delay - 1 + (uint)(1.0 / step + 0.5) + (uint)IDriver::DiagnosticLateOcclusionFrames;
+	ASSERT_LT(fullBy, numFrames);
+	EXPECT_EQ(levels[fullBy], full) << "a fade of a second, with results " << (uint)IDriver::DiagnosticLateOcclusionFrames << " frames late: " << flareLevels(levels);
+
+	const std::vector<std::string> problems = problemLines(log.lines(logStart));
+	for (size_t i = 0; i < problems.size(); ++i)
+		std::cout << "  [" << testDriverName(D) << " flare] " << problems[i] << std::endl;
+	EXPECT_TRUE(problems.empty());
+	scene->deleteInstance(flare);
+	log.detach();
+#endif
+}
+
+// ***************************************************************************
 // The other vertex programs of the engine that the driver links with its pixel programs: the landscape and the
 // vegetables (NeL vertex programs, translated by the driver) and the inserts of the GPU skinning (spliced into the
 // driver's vertex program). The per-pixel lighting of the meshes is a NeL vertex program too, which the OpenGL 3
@@ -5893,6 +5999,7 @@ NL_DRIVER_TEST(lightmapFactors, testLightmapFactors)
 NL_DRIVER_TEST(viewSetup, testViewSetup)
 NL_DRIVER_TEST(windTree, testWindTree)
 NL_DRIVER_TEST(flareFade, testFlareFade)
+NL_DRIVER_TEST(flareFadeLateResults, testFlareFadeLateResults)
 NL_DRIVER_TEST(engineVertexPrograms, testEngineVertexPrograms)
 NL_DRIVER_TEST(programOfAReleasedDriver, testProgramOfAReleasedDriver)
 NL_DRIVER_TEST(drawCost, testDrawCost)

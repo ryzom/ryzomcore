@@ -1678,8 +1678,14 @@ public:
 		/// For the time a first start takes: every shader text the driver gives to the compiler of the graphics API gets
 		/// a declaration at its end that nothing reads and that no other text has, in this run of the process or in
 		/// another, so that no cache of the graphics driver holds what it compiles to (OpenGL 3)
-		DiagnosticUniqueProgramSources = 0x200
+		DiagnosticUniqueProgramSources = 0x200,
+		/// For tests of the paths of a slower device: the result of an occlusion query is not available before the
+		/// DiagnosticLateOcclusionFrames-th swapBuffers() after the query ended, as on a device that draws frames behind
+		/// the program (Direct3D, OpenGL 3)
+		DiagnosticLateOcclusionQueries = 0x400
 	};
+	/// The frames a result of an occlusion query comes after its query with DiagnosticLateOcclusionQueries
+	enum { DiagnosticLateOcclusionFrames = 4 };
 	/** Sets the diagnostic options (TDiagnostic bits). Call it before setDisplay(): they take effect when the
 	  * display is set. Returns the options the driver has, the others are ignored.
 	  */

@@ -55,6 +55,7 @@ public:
 	void renderOcclusionTestMesh(IDriver &drv);
 private:
 	friend class CFlareShape;
+	// clang-format off
 	float					 _Intensity[MaxNumContext];
 	CScene					 *_Scene;
 	IOcclusionQuery			 *_OcclusionQuery[MaxNumContext][OcclusionTestFrameDelay]; // delay real test by a whole frame to avoid any stall
@@ -62,11 +63,12 @@ private:
 	NLMISC::CRefPtr<IDriver> _LastDrv; // last driver used for render
 	uint64					 _LastRenderIntervalBegin[MaxNumContext]; // Interval of frames during which this flare was traversed for render
 	uint64					 _LastRenderIntervalEnd[MaxNumContext];
-	uint64					 _NumFrameForOcclusionQuery[MaxNumContext]; // number of frames that were necessary to get the occlusion query result
+	float					 _LateResultTime[MaxNumContext]; // the time of the flares of the frames whose occlusion result was not available yet: the next result moves the fade by it too
 	static CMaterial		 _OcclusionQueryMaterial; // STATIC GPU RESOURCE: Blocks multiple driver instances
 	static CMaterial		 _DrawQueryMaterial; // STATIC GPU RESOURCE: Blocks multiple driver instances
 	static bool				 _OcclusionQuerySettuped;
 	static CVertexBuffer	 _OcclusionQueryVB; // STATIC GPU RESOURCE: Blocks multiple driver instances
+	// clang-format on
 private:
 	void resetOcclusionQuerries();
 	// Issue an occlusion query with the given mesh to get the visibility ratio

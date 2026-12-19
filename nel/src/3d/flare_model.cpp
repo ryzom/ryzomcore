@@ -59,7 +59,7 @@ CFlareModel::CFlareModel()
 	resetOcclusionQuerries();
 	std::fill(_LastRenderIntervalBegin, _LastRenderIntervalBegin + MaxNumContext, (uint64) -2);
 	std::fill(_LastRenderIntervalEnd, _LastRenderIntervalEnd + MaxNumContext, (uint64) -2);
-	std::fill(_NumFrameForOcclusionQuery, _NumFrameForOcclusionQuery + MaxNumContext, 1);
+	std::fill(_LateResultTime, _LateResultTime + MaxNumContext, 0.f);
 	Next = nullptr;
 }
 
@@ -207,11 +207,11 @@ void	CFlareModel::traverseRender()
 				// occlusion test are possibles if at least OcclusionTestFrameDelay frames have ellapsed
 				if (lastOQ)
 				{
+					// clang-format off
 					switch(lastOQ->getOcclusionType())
 					{
 						case IOcclusionQuery::NotAvailable:
 							issueNewQuery = false;
-							++ _NumFrameForOcclusionQuery[flareContext];
 						break;
 						case IOcclusionQuery::Occluded:
 							visibilityRetrieved = true;
@@ -245,6 +245,11 @@ void	CFlareModel::traverseRender()
 							}
 						break;
 					}
+					// clang-format on
+					// a result that is not there yet (of the query, or of the draw query of the occlusion test mesh): the
+					// next result moves the fade by the time of this frame too
+					if (!visibilityRetrieved)
+						_LateResultTime[flareContext] += (float)_Scene->getEllapsedTime(UScene::AnimateFlares);
 				}
 			}
 		}
@@ -272,7 +277,7 @@ void	CFlareModel::traverseRender()
 	}
 	else if (firstRenderThisFrame)
 	{
-		_NumFrameForOcclusionQuery[flareContext] = 1;
+		_LateResultTime[flareContext] = 0.f;
 		visibilityRetrieved = true;
 		// The device doesn't support asynchronous query -> must read the z-buffer directly in a slow fashion
 		CViewport vp;
@@ -305,6 +310,7 @@ void	CFlareModel::traverseRender()
 		{
 			//nlwarning("*");
 			_Intensity[flareContext] = 0.f;
+			_LateResultTime[flareContext] = 0.f;
 			_LastRenderIntervalBegin[flareContext] = currFrame;
 		}
 		_LastRenderIntervalEnd[flareContext] = currFrame;
@@ -314,7 +320,9 @@ void	CFlareModel::traverseRender()
 	{
 		nlassert(visibilityRatio >= 0.f);
 		nlassert(visibilityRatio <= 1.f);
-		_NumFrameForOcclusionQuery[flareContext] = 1; // reset number of frame needed to do the occlusion query
+		// the time since the result before: that of this frame, and that of the frames whose result came late
+		const float fadeTime = (float)_Scene->getEllapsedTime(UScene::AnimateFlares) + _LateResultTime[flareContext];
+		_LateResultTime[flareContext] = 0.f;
 		if (visibilityRatio < _Intensity[flareContext])
 		{
 			float p = fs->getPersistence();
@@ -324,7 +332,7 @@ void	CFlareModel::traverseRender()
 			}
 			else
 			{
-				_Intensity[flareContext] -= 1.f / p * (float)_Scene->getEllapsedTime(UScene::AnimateFlares) * (float)_NumFrameForOcclusionQuery[flareContext];
+				_Intensity[flareContext] -= fadeTime / p;
 				if (_Intensity[flareContext] < visibilityRatio)
 				{
 					_Intensity[flareContext] = visibilityRatio;
@@ -341,8 +349,7 @@ void	CFlareModel::traverseRender()
 			}
 			else
 			{
-				//nlwarning("num frame = %d, currFrame = %d, ", (int) _NumFrameForOcclusionQuery[flareContext], (int) currFrame);
-				_Intensity[flareContext] += 1.f / p * (float)_Scene->getEllapsedTime(UScene::AnimateFlares) * (float)_NumFrameForOcclusionQuery[flareContext];
+				_Intensity[flareContext] += fadeTime / p;
 				if (_Intensity[flareContext] > visibilityRatio)
 				{
 					_Intensity[flareContext] = visibilityRatio;

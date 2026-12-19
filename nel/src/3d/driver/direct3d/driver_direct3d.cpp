@@ -3843,6 +3843,7 @@ IOcclusionQuery *CDriverD3D::createOcclusionQuery()
 	oqd3d->OcclusionType = IOcclusionQuery::NotAvailable;
 	oqd3d->QueryIssued = false;
 	oqd3d->WasLost = false;
+	oqd3d->EndFrame = 0;
 	_OcclusionQueryList.push_front(oqd3d);
 	oqd3d->Iterator = _OcclusionQueryList.begin();
 	return oqd3d;
@@ -3896,6 +3897,7 @@ void COcclusionQueryD3D::end()
 	}
 	Driver->_CurrentOcclusionQuery = NULL;
 	QueryIssued = true;
+	EndFrame = Driver->getSwapBufferCounter();
 }
 
 // ***************************************************************************
@@ -3906,6 +3908,10 @@ IOcclusionQuery::TOcclusionType COcclusionQueryD3D::getOcclusionType()
 	nlassert(Driver);
 	nlassert(Query);
 	nlassert(Driver->_CurrentOcclusionQuery != this); // can't query result between a begin/end pair!
+	// IDriver::DiagnosticLateOcclusionQueries: the result comes frames after the query, as from a device that draws behind
+	if (OcclusionType == NotAvailable && (Driver->m_Diagnostics & IDriver::DiagnosticLateOcclusionQueries) != 0
+	    && Driver->getSwapBufferCounter() < EndFrame + IDriver::DiagnosticLateOcclusionFrames)
+		return NotAvailable;
 	if (OcclusionType == NotAvailable)
 	{
 		DWORD numPix;

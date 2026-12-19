@@ -2440,7 +2440,7 @@ void CDriverGL3::displayBench (class NLMISC::CLog *log)
 uint32 CDriverGL3::setDiagnostics(uint32 options)
 {
 	uint32 supported = DiagnosticDebugOutput | DiagnosticAllPrograms | DiagnosticProgramSources | DiagnosticNoSeparablePrograms
-	    | DiagnosticFailCombinedVertexProgram | DiagnosticFailLinkedProgram | DiagnosticUniqueProgramSources;
+	    | DiagnosticFailCombinedVertexProgram | DiagnosticFailLinkedProgram | DiagnosticUniqueProgramSources | DiagnosticLateOcclusionQueries;
 #ifndef USE_OPENGLES3
 	// the programs generated for each material are separable GLSL 3.30 programs, which OpenGL ES has not
 	supported |= DiagnosticPerMaterialPrograms;
@@ -2641,6 +2641,7 @@ IOcclusionQuery *CDriverGL3::createOcclusionQuery()
 	_OcclusionQueryList.push_front(oqgl);
 	oqgl->Iterator = _OcclusionQueryList.begin();
 	oqgl->VisibleCount = 0;
+	oqgl->EndFrame = 0;
 	return oqgl;
 
 }
@@ -2700,7 +2701,7 @@ void COcclusionQueryGL3::end()
 	nlassert(ID);
 	nglEndQuery(NL_GL3_OCCLUSION_QUERY_TARGET);
 	Driver->_CurrentOcclusionQuery = nullptr;
-
+	EndFrame = Driver->_SwapBufferCounter;
 }
 
 // ***************************************************************************
@@ -2712,6 +2713,10 @@ IOcclusionQuery::TOcclusionType COcclusionQueryGL3::getOcclusionType()
 	nlassert(ID);
 	nlassert(Driver->_CurrentOcclusionQuery != this); // can't query result between a begin/end pair!
 
+	// IDriver::DiagnosticLateOcclusionQueries: the result comes frames after the query, as from a device that draws behind
+	if (OcclusionType == NotAvailable && (Driver->m_Diagnostics & IDriver::DiagnosticLateOcclusionQueries) != 0
+	    && Driver->_SwapBufferCounter < EndFrame + IDriver::DiagnosticLateOcclusionFrames)
+		return NotAvailable;
 	if (OcclusionType == NotAvailable)
 	{
 		GLuint result;
