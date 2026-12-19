@@ -267,13 +267,17 @@ IF (Python3_Interpreter_FOUND)
 	# at the arm holes): 543 ident + 1534 floateq + 1040 lightmap-verified + 132 mapext-verified = 3249 good; 159 differ
 	# + 181 lightmap-diff + 0 mapext-diff - 31 collapse = 309 charged; of the MRM shapes that differ, 31 in their
 	# collapse alone, 49 in the normals of their finest level only and 22 in their finest level otherwise.
+	# Measured 2026-12-19 again after the triangles of the poly faces of four and five corners start and follow as
+	# the reference's (two shapes: one MRM shape identical, one mesh float-equal): 544 ident + 1535 floateq + 1040
+	# lightmap-verified + 132 mapext-verified = 3251 good; 157 differ + 181 lightmap-diff + 0 mapext-diff - 30
+	# collapse = 308 charged; 30 MRM shapes differ in their collapse alone.
 	# The exports expected to fail are the shape entries of gltf_corpus_expected_failures.txt, each with its reason; a
 	# file that fails and is not listed fails the test, and so does a listed file that does not fail.
 	# A shape or a material animation of one name that several files of a project write is an ASSET ERROR line naming
 	# all its writers; same_name_outputs.txt lists those of the graphics folder, and one it does not list, or a listed
 	# one that is gone, fails the test (as in the scripts of the other kinds, same_name.py).
 	ADD_TEST(NAME pipeline_max_shape_corpus
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3249 --max-diff 309 --mrm-collapse 31
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3251 --max-diff 308 --mrm-collapse 30
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -342,7 +346,7 @@ IF (Python3_Interpreter_FOUND)
 	# tier (2e-6/32-ULP, normals 1e-4) must hold under the Max-2010-matching compiler/float
 	# model too (the floors of the x64 build). Self-skips (exit 77) without that build tree.
 	ADD_TEST(NAME pipeline_max_shape_corpus_vs2008
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3249 --max-diff 309 --mrm-collapse 31
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3251 --max-diff 308 --mrm-collapse 30
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin ${NEL_CORPUS_VS2008_BIN}
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
