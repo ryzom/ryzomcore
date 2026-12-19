@@ -2562,6 +2562,91 @@ void testCubeFaces(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// A pixel program whose source does not build is refused at the next draw as at the first, with one warning that names
+// it and says what is wrong, and the driver keeps nothing of it: the rectangle is drawn as without the program. In a
+// process of its own: an assertion of a driver ends it, and fails the test.
+
+/// The pixel program of the profile and text is refused at two draws, at the first with one warning that has each of the
+/// texts said, at the second without a word
+void checkPixelProgramRefused(CTestDriver &d, IProgram::TProfile profile, const char *text, const char *name, const char *const *said, uint saidCount)
+{
+	SCOPED_TRACE(name);
+	IDriver *drv = d.driver();
+	CSmartPtr<CPixelProgram> program = new CPixelProgram();
+	{
+		IProgram::CSource *source = new IProgram::CSource();
+		source->Profile = profile;
+		source->DisplayName = toString("test/refused pixel program/%s", name);
+		source->setSource(text);
+		program->addSource(source);
+	}
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildRect(vb, ib, -0.8f, -0.8f, 0.8f, 0.8f, 0.f, 1, 0);
+	CMaterial mat;
+	mat.initUnlit();
+	mat.setColor(CRGBA(220, 40, 30));
+	mat.setDoubleSided(true);
+	CBitmap picture;
+	for (uint frame = 0; frame < 2; ++frame)
+	{
+		beginFrame(drv);
+		setupFrontView(drv, s_Size, s_Size);
+		drawMesh(drv, vb, ib, mat);
+		endFrame(drv, picture);
+	}
+	const CRGBA alone = pixelAt(picture, s_Size / 2, s_Size / 2);
+	size_t logSize = d.log().size();
+	for (uint attempt = 0; attempt < 2; ++attempt)
+	{
+		const char *what = attempt ? "at the second draw" : "at the first draw";
+		beginFrame(drv);
+		setupFrontView(drv, s_Size, s_Size);
+		EXPECT_FALSE(drv->activePixelProgram(program)) << what << ": the program is built";
+		EXPECT_TRUE((IProgramDrvInfos *)program->m_DrvInfo == nullptr) << what << ": the driver keeps a driver info on the program it refused";
+		drawMesh(drv, vb, ib, mat);
+		drv->activePixelProgram(nullptr);
+		endFrame(drv, picture);
+		const CRGBA middle = pixelAt(picture, s_Size / 2, s_Size / 2);
+		EXPECT_TRUE(nearColor(middle, alone, 3)) << what << ": drawn " << middle.toString() << ", drawn without a program " << alone.toString();
+		const std::vector<CLogCapture::CLine> lines = d.log().lines(logSize);
+		if (attempt == 0)
+		{
+			ASSERT_EQ(lines.size(), 1u) << what << ": not one line: " << formatLog(lines);
+			EXPECT_EQ(lines[0].Type, CLog::LOG_WARNING) << what << ": " << formatLog(lines);
+			for (uint i = 0; i < saidCount; ++i)
+				EXPECT_NE(lines[0].Text.find(said[i]), std::string::npos) << what << ": the line does not say " << said[i] << ": " << lines[0].Text;
+		}
+		else
+			EXPECT_TRUE(lines.empty()) << what << ": the program is tried again: " << formatLog(lines);
+		logSize = d.log().size();
+	}
+}
+
+template <TTestDriver D>
+void testPixelProgramRefused(CDriverIT<D> &)
+{
+	if (D != TestDriverOpenGl)
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver says more than one line of a source that does not build";
+#ifdef NL_OS_WINDOWS
+	const TOwnProcess own = runInOwnProcess(testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(), "pixelProgramRefused");
+	if (own == SkippedElsewhere)
+		GTEST_SKIP() << "skipped in its own process";
+	if (own == RanElsewhere)
+		return;
+	// a fault ends this process, and fails the test, without a dialog
+	SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#endif
+	CTestDriver &d = *CDriverIT<D>::s_Driver;
+	if (!d.driver()->supportPixelProgram(IProgram::arbfp1))
+		GTEST_SKIP() << "the context has no ARB_fragment_program";
+	// a name the third line reads that the program does not declare
+	const char *const said[] = { "'test/refused pixel program/syntax error' (arbfp1)", "line 3" };
+	checkPixelProgramRefused(d, IProgram::arbfp1, "!!ARBfp1.0\nPARAM color = { 0.2, 0.6, 0.9, 1.0 };\nMOV result.color, colour;\nEND\n",
+	    "syntax error", said, 2);
+}
+
+// ***************************************************************************
 // Depth read back, scissor, stencil and depth bias
 
 template <TTestDriver D>
@@ -6572,6 +6657,7 @@ NL_DRIVER_TEST(programRefusedByTheDisplayBefore, testProgramRefusedByTheDisplayB
 NL_DRIVER_TEST(nelvpRefusedAgain, testNelVPRefusedAgain)
 NL_DRIVER_TEST(nelvpBuiltOnce, testNelVPBuiltOnce)
 NL_DRIVER_TEST(programWithoutTakenSource, testProgramWithoutTakenSource)
+NL_DRIVER_TEST(pixelProgramRefused, testPixelProgramRefused)
 NL_DRIVER_TEST(drawCost, testDrawCost)
 NL_DRIVER_TEST(multiLodKeptPasses, testMultiLodKeptPasses)
 NL_DRIVER_TEST(multiLodFadedCoarseLevel, testMultiLodFadedCoarseLevel)

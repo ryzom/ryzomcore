@@ -224,40 +224,52 @@ bool CDriverGL::setupPixelProgram(CPixelProgram *program, GLuint id/*, bool &spe
 	GLenum err = glGetError();
 	if (err != GL_NO_ERROR)
 	{
+		// refused as a vertex program whose source does not build: one warning, which says where the error is and what
+		// the context says of it, and compilePixelProgram releases the info and marks the program for this display
+		std::string error;
 		if (err == GL_INVALID_OPERATION)
 		{
-			GLint position;
+			GLint position = -1;
 			glGetIntegerv(GL_PROGRAM_ERROR_POSITION_ARB, &position);
-			nlassert(position != -1); // there was an error..
-			nlassert(position < (GLint) source->SourceLen);
-			uint line = 0;
-			const char *lineStart = source->SourcePtr;
-			for(uint k = 0; k < (uint) position; ++k)
-			{
-				if (source->SourcePtr[k] == '\n') 
-				{
-					lineStart = source->SourcePtr + k;
-					++line;
-				}
-			}
-			nlwarning("ARB fragment program parse error at line %d.", (int) line);
-			// search end of line
-			const char *lineEnd = source->SourcePtr + source->SourceLen;
-			for(uint k = position; k < source->SourceLen; ++k)
-			{
-				if (source->SourcePtr[k] == '\n')
-				{
-					lineEnd = source->SourcePtr + k;
-					break;
-				}
-			}
-			nlwarning("%s", std::string(lineStart, lineEnd).c_str());
-			// display the gl error msg
 			const GLubyte *errorMsg = glGetString(GL_PROGRAM_ERROR_STRING_ARB);
-			nlassert((const char *) errorMsg);
-			nlwarning("%s", (const char *) errorMsg);
+			if (position >= 0 && (size_t)position <= source->SourceLen)
+			{
+				// the line and the character of the position, from 1, and the text of that line
+				uint line = 1;
+				uint character = 1;
+				size_t lineStart = 0;
+				for (size_t k = 0; k < (size_t)position; ++k)
+				{
+					if (source->SourcePtr[k] == '\n')
+					{
+						++line;
+						character = 1;
+						lineStart = k + 1;
+					}
+					else
+						++character;
+				}
+				size_t lineEnd = lineStart;
+				while (lineEnd < source->SourceLen && source->SourcePtr[lineEnd] != '\n' && source->SourcePtr[lineEnd] != '\r')
+					++lineEnd;
+				error = NLMISC::toString("an error at line %u, character %u ('%s')", line, character,
+				    std::string(source->SourcePtr + lineStart, lineEnd - lineStart).c_str());
+			}
+			else
+				error = "an error";
+			// what the context says, on the line of the warning
+			std::string said = errorMsg ? (const char *)errorMsg : "";
+			std::replace(said.begin(), said.end(), '\n', ' ');
+			std::replace(said.begin(), said.end(), '\r', ' ');
+			while (!said.empty() && said[said.size() - 1] == ' ')
+				said.resize(said.size() - 1);
+			if (!said.empty())
+				error += ": " + said;
 		}
-		nlassert(0);
+		else
+			error = NLMISC::toString("GL error 0x%x", (uint)err);
+		nlwarning("OpenGL driver: the pixel program '%s' (%s) is not built, its source has %s", source->DisplayName.c_str(),
+		    source->Profile == CPixelProgram::fp40 ? "fp40" : "arbfp1", error.c_str());
 		return false;
 	}
 
