@@ -400,8 +400,8 @@ bool CDriverGL3::supportVertexProgram(CVertexProgram::TProfile profile) const
 }
 
 bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
-	IProgram::TProfile linkedProfile, IProgram::TProfile ssoProfile,
-	const char *stageName)
+    IProgram::TProfile linkedProfile, IProgram::TProfile ssoProfile,
+    const char *stageName, IProgram::CSource *generated)
 {
 	if (program->m_DrvInfo != nullptr)
 		return true;
@@ -410,7 +410,13 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 		return false;
 
 	IProgram::CSource *src = nullptr;
-	if (m_LinkedMegaShaders)
+	if (generated)
+	{
+		// the source the driver made from one of the program's, taken where a source of the program of its profile would be
+		if ((m_LinkedMegaShaders && generated->Profile == linkedProfile) || (m_SupportSSO && generated->Profile == ssoProfile))
+			src = generated;
+	}
+	else if (m_LinkedMegaShaders)
 	{
 		for (int i = 0; i < program->getSourceNb(); i++)
 		{
@@ -419,7 +425,7 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 			{ src = s; break; }
 		}
 	}
-	if (!src && m_SupportSSO)
+	if (!src && !generated && m_SupportSSO)
 	{
 		for (int i = 0; i < program->getSourceNb(); i++)
 		{
@@ -787,10 +793,14 @@ bool CDriverGL3::compileVertexProgram(CVertexProgram *program)
 		if (s->Profile == IProgram::nelvp)
 			hasNelvp = true;
 	}
+	// The GLSL made of the nelvp source is the driver's: compiled in place of a source of the program, it is the source
+	// the program is built from (IProgram::source()), and never one of its sources, which are its user's. A program
+	// outlives the driver object that builds it, and the next one builds it again (the static programs of the engine)
+	NLMISC::CSmartPtr<IProgram::CSource> converted;
 	if (hasNelvp && !hasGLSL)
 	{
-		bool linked = m_LinkedMegaShaders;
-		if (!convertNelvpToGLSL(program, linked, false))
+		converted = convertNelvpToGLSL(program, m_LinkedMegaShaders, false);
+		if (!converted)
 		{
 			nlwarning("GL3: Failed to convert nelvp to GLSL");
 			program->m_CompileFailed = true;
@@ -799,7 +809,7 @@ bool CDriverGL3::compileVertexProgram(CVertexProgram *program)
 	}
 
 	if (!compileProgram(program, GL_VERTEX_SHADER,
-		IProgram::glsl300esv, IProgram::glsl330v, "VP"))
+	        IProgram::glsl300esv, IProgram::glsl330v, "VP", converted))
 		return false;
 
 	// Post-compilation setup for nelvp-converted programs
@@ -846,9 +856,10 @@ bool CDriverGL3::compileVertexProgram(CVertexProgram *program)
 					src->ParamIndices = nelvpSrc->ParamIndices;
 					src->Features = nelvpSrc->Features;
 					clipVP->addSource(src);
-					if (convertNelvpToGLSL(clipVP, m_LinkedMegaShaders, true)
-						&& compileProgram(clipVP, GL_VERTEX_SHADER,
-							IProgram::glsl300esv, IProgram::glsl330v, "VP"))
+					NLMISC::CSmartPtr<IProgram::CSource> clipSource = convertNelvpToGLSL(clipVP, m_LinkedMegaShaders, true);
+					if (clipSource
+					    && compileProgram(clipVP, GL_VERTEX_SHADER,
+					        IProgram::glsl300esv, IProgram::glsl330v, "VP", clipSource))
 					{
 						drvInfo->NelvpClipVP = clipVP;
 					}

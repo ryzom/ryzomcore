@@ -754,6 +754,132 @@ void testClipPlane(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// A program outlives the driver object that builds it, and the next driver object of the process builds it again: the
+// static programs of the engine (the wind tree's) where a process opens scenes with one driver after another, as the
+// editor's test programs do. A NeL vertex program drawn by a driver object that is then released is drawn by the next as
+// by the first, with and without a clip plane, it says nothing, and the program keeps the one source it was made with.
+
+/// A rectangle drawn with the NeL vertex program of the clip cases (s_ClipNelVP), coloured drawn, with a clip plane at
+/// z = 0 when clip: its colour above the plane and below it
+void drawNelVPRect(IDriver *drv, CVertexProgram *program, CRGBA drawn, bool clip, CRGBA &top, CRGBA &bottom)
+{
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildRect(vb, ib, -0.8f, -0.8f, 0.8f, 0.8f, 0.f, 4, 0, drawn, drawn);
+	// as the clip cases: a lit material without lights
+	CMaterial mat;
+	mat.initLighted();
+	mat.setDiffuse(CRGBA::Black);
+	mat.setAmbient(CRGBA::Black);
+	mat.setEmissive(CRGBA::Black);
+	mat.setSpecular(CRGBA::Black);
+	mat.setDoubleSided(true);
+	CBitmap picture;
+	for (uint frame = 0; frame < 2; ++frame)
+	{
+		beginFrame(drv);
+		setupFrontView(drv, s_Size, s_Size);
+		if (clip)
+		{
+			CPlane plane;
+			plane.make(CVector::K, CVector::Null);
+			drv->setClipPlane(0, plane);
+			drv->enableClipPlane(0, true);
+		}
+		EXPECT_TRUE(drv->activeVertexProgram(program)) << "the program is not built";
+		CMatrix model;
+		model.identity();
+		drv->setupModelMatrix(model);
+		drv->activeVertexBuffer(vb);
+		drv->activeIndexBuffer(ib);
+		drv->setUniformMatrix(IDriver::VertexProgram, 0, IDriver::ModelViewProjection, IDriver::Identity);
+		drv->setUniform4f(IDriver::VertexProgram, 4, drawn.R / 255.f, drawn.G / 255.f, drawn.B / 255.f, 1.f);
+		drv->renderTriangles(mat, 0, ib.getNumIndexes() / 3);
+		drv->activeVertexProgram(nullptr);
+		if (clip)
+			drv->enableClipPlane(0, false);
+		endFrame(drv, picture);
+	}
+	top = pixelAt(picture, s_Size / 2, s_Size / 4);
+	bottom = pixelAt(picture, s_Size / 2, (s_Size * 3) / 4);
+}
+
+/// Draws the program with the driver, without a clip plane and with one where the driver clips NeL vertex programs
+void checkNelVPRect(CTestDriver &d, CVertexProgram *program, const char *what)
+{
+	const CRGBA drawn(230, 200, 30);
+	const size_t logStart = d.log().size();
+	for (uint pass = 0; pass < 2; ++pass)
+	{
+		const bool clip = pass == 1;
+		if (clip && !d.driver()->supportVertexProgramClipPlanes())
+			continue;
+		CRGBA top, bottom;
+		drawNelVPRect(d.driver(), program, drawn, clip, top, bottom);
+		const char *how = clip ? "with a clip plane" : "without a clip plane";
+		EXPECT_TRUE(nearColor(top, drawn, 12)) << what << ", " << how << ": drawn " << top.toString() << ", made to draw " << drawn.toString();
+		if (clip)
+			EXPECT_TRUE(nearColor(bottom, s_Background, 3)) << what << ": below the plane, not clipped: " << bottom.toString();
+		else
+			EXPECT_TRUE(nearColor(bottom, drawn, 12)) << what << ", " << how << ": below the middle " << bottom.toString();
+	}
+	const std::vector<std::string> problems = problemLines(d.log().lines(logStart));
+	for (size_t i = 0; i < problems.size(); ++i)
+		ADD_FAILURE() << what << ", log: " << problems[i];
+	// the sources of a program are its user's: a driver builds it from them and adds none
+	EXPECT_EQ(program->getSourceNb(), 1u) << what << ": the program has sources it was not made with";
+}
+
+/// The program drawn by a driver object of type first, which is released, then by one of type second
+void checkProgramOfAReleasedDriver(TTestDriver first, TTestDriver second)
+{
+	const std::string pair = toString("built by %s, then by %s", testDriverName(first), testDriverName(second));
+	SCOPED_TRACE(pair);
+	CSmartPtr<CVertexProgram> program = new CVertexProgram();
+	{
+		IProgram::CSource *source = new IProgram::CSource();
+		source->Profile = IProgram::nelvp;
+		source->DisplayName = "test/released driver/nelvp";
+		source->setSource(s_ClipNelVP);
+		program->addSource(source);
+	}
+	const TTestDriver types[2] = { first, second };
+	for (uint i = 0; i < 2; ++i)
+	{
+		CTestDriver d;
+		std::string skip, error;
+		if (!d.open(types[i], s_Size, s_Size, skip, error))
+		{
+			if (skip.empty())
+				ADD_FAILURE() << error;
+			else
+				std::cout << "  " << pair << ": not checked, " << skip << std::endl;
+			return;
+		}
+		if (!d.driver()->supportVertexProgram(IProgram::nelvp))
+		{
+			std::cout << "  " << pair << ": not checked, the " << testDriverName(types[i]) << " driver has no NeL vertex programs" << std::endl;
+			return;
+		}
+		checkNelVPRect(d, program, i ? "by the second driver" : "by the first driver");
+	}
+	std::cout << "  " << pair << ": drawn" << std::endl;
+}
+
+template <TTestDriver D>
+void testProgramOfAReleasedDriver(CDriverIT<D> &)
+{
+	// from a driver object of the type of the test, then of each other type the build makes
+	checkProgramOfAReleasedDriver(D, D);
+	const TTestDriver others[] = { TestDriverOpenGl, TestDriverOpenGl3, TestDriverDirect3d, TestDriverOpenGlEs3 };
+	for (const TTestDriver first : others)
+	{
+		if (first != D && testDriverBuilt(first))
+			checkProgramOfAReleasedDriver(first, D);
+	}
+}
+
+// ***************************************************************************
 // Materials and states drawn by every driver, compared with the legacy OpenGL driver
 
 struct CMaterialCase
@@ -5768,6 +5894,7 @@ NL_DRIVER_TEST(viewSetup, testViewSetup)
 NL_DRIVER_TEST(windTree, testWindTree)
 NL_DRIVER_TEST(flareFade, testFlareFade)
 NL_DRIVER_TEST(engineVertexPrograms, testEngineVertexPrograms)
+NL_DRIVER_TEST(programOfAReleasedDriver, testProgramOfAReleasedDriver)
 NL_DRIVER_TEST(drawCost, testDrawCost)
 NL_DRIVER_TEST(multiLodKeptPasses, testMultiLodKeptPasses)
 NL_DRIVER_TEST(multiLodFadedCoarseLevel, testMultiLodFadedCoarseLevel)

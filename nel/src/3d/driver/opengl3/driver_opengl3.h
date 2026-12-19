@@ -1896,7 +1896,9 @@ private:
 
 	bool			compileVertexProgram(CVertexProgram *program) NL_OVERRIDE;
 	bool			compileInsertVertexProgram(CVertexProgram *program);
-	bool			convertNelvpToGLSL(CVertexProgram *program, bool linked, bool clip);
+	/// The GLSL of the nelvp source of a program: a source of the driver, not added to the program (see
+	/// compileVertexProgram); null when it cannot be made
+	IProgram::CSource *convertNelvpToGLSL(const CVertexProgram *program, bool linked, bool clip);
 	CUniformBuffer	*getNelvpUB(TProgram program) const;
 	void			flushNelvpUserVP();
 
@@ -1991,9 +1993,11 @@ private:
 
 
 private:
+	/// Compiles the source of the program of the profile this context takes, or generated: a source the driver made from
+	/// one of the program's, which it compiles in its place and which is not one of the program's sources
 	bool compileProgram(IProgram *program, GLenum shaderType,
-		IProgram::TProfile linkedProfile, IProgram::TProfile ssoProfile,
-		const char *stageName);
+	    IProgram::TProfile linkedProfile, IProgram::TProfile ssoProfile,
+	    const char *stageName, IProgram::CSource *generated = nullptr);
 	bool initProgramPipeline();
 
 	uint32 ppoId;

@@ -296,11 +296,14 @@ static void writeBroadcastAssign(std::stringstream &ss, const CVPOperand &dest,
 	ss << ";\n";
 }
 
-// Convert a nelvp program to GLSL and append as a new source entry.
+// Convert the nelvp source of a program to GLSL, as a new source that the
+// caller compiles in its place (compileProgram) and that is not added to
+// the program: the sources of a program are its user's, and the program
+// outlives this driver object (see compileVertexProgram).
 // 'clip' emits the gl_ClipDistance epilogue (native clip variant, selected
 // per pass when clip planes are enabled; never used when the PP handles
 // clip planes via discard).
-bool CDriverGL3::convertNelvpToGLSL(CVertexProgram *program, bool linked, bool clip)
+IProgram::CSource *CDriverGL3::convertNelvpToGLSL(const CVertexProgram *program, bool linked, bool clip)
 {
 	// Find the nelvp source
 	IProgram::CSource *nelvpSrc = nullptr;
@@ -314,7 +317,7 @@ bool CDriverGL3::convertNelvpToGLSL(CVertexProgram *program, bool linked, bool c
 		}
 	}
 	if (!nelvpSrc || !nelvpSrc->SourcePtr)
-		return false;
+		return nullptr;
 
 	// Parse
 	CVPParser parser;
@@ -323,7 +326,7 @@ bool CDriverGL3::convertNelvpToGLSL(CVertexProgram *program, bool linked, bool c
 	if (!parser.parse(nelvpSrc->SourcePtr, parsed, parseError))
 	{
 		nlwarning("GL3: nelvp parse error: %s", parseError.c_str());
-		return false;
+		return nullptr;
 	}
 
 	// Analyze register usage
@@ -802,10 +805,7 @@ bool CDriverGL3::convertNelvpToGLSL(CVertexProgram *program, bool linked, bool c
 	// Carry over ParamIndices from nelvp source (maps friendly names to constant register indices)
 	newSrc->ParamIndices = nelvpSrc->ParamIndices;
 
-	// Add source to program
-	program->addSource(newSrc);
-
-	return true;
+	return newSrc;
 }
 
 } // NLDRIVERGL3
