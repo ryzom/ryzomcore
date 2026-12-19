@@ -1,6 +1,6 @@
 /**
  * \file ut_mtled_console.test.cpp
- * \brief The tools' console (shared_widgets: NLQT::CCommandLogDisplayer), which the editor's Log tab is: the colours of its
+ * \brief The tools' console (shared_widgets: NLQT::CCommandLogDisplayer), which the editor's Console tab is: the colours of its
  * lines after the palette as servdash's console derives them, again after a theme change; the bound on its lines; what a line
  * says by default and with the editor's properties, switched for every line kept; lines of another thread taken in one go;
  * a command entered, its output, the history and the completion of the command line.

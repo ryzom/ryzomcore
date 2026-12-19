@@ -859,7 +859,7 @@ TEST(CUTMtledZones, reviewPicturesOfTheMessagesAndTheLog)
 		f.settle(100);
 		EXPECT_FALSE(window->messagesPanel()->messages().isEmpty()) << name.toStdString();
 		bottomPicture(window).save(reviewZonesDir() + QString("/tabs_messages_%1_light.png").arg(name));
-		window->showBottomTab(CMainWindow::BottomLog);
+		window->showBottomTab(CMainWindow::BottomConsole);
 		// two commands of the editor typed in the console, as a user does
 		for (const char *command : { "help sleep", "stohr 3725" })
 		{

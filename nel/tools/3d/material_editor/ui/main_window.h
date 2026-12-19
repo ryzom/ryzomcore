@@ -1,7 +1,7 @@
 /**
  * \file main_window.h
  * \brief The main window of the NeL Material Editor: the Scene and the Lights tab at the left of the
- * view, the Materials, Messages and Log tabs under both, the Material and the Node tab at the right, at
+ * view, the Materials, Messages and Console tabs under both, the Material and the Node tab at the right, at
  * the whole height; one scene open at a time.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
@@ -187,10 +187,10 @@ public:
 	{
 		BottomMaterials = 0,
 		BottomMessages = 1,
-		BottomLog = 2
+		BottomConsole = 2
 	};
 	CMessagesPanel *messagesPanel() const { return m_MessagesPanel; }
-	/// The Log tab: the tools' console (NLQT::CCommandLogDisplayer), NeL's log of the editor and a line for its commands.
+	/// The Console tab: the tools' console (NLQT::CCommandLogDisplayer), NeL's log of the editor and a line for its commands.
 	NLQT::CCommandLogDisplayer *logPanel() const { return m_LogPanel; }
 	/// The panel of the tabs (its tabs are named "materials", "messages" and "console"), and its parts: the bar, the pages
 	/// and the button at the end of the bar that closes and opens the panel.

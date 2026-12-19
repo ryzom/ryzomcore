@@ -140,7 +140,7 @@ void picturesAt(const QSize &size)
 
 	window->showBottomTab(CMainWindow::BottomMessages);
 	saveWindow(f, QString("5_messages_%1.png").arg(tag));
-	window->showBottomTab(CMainWindow::BottomLog);
+	window->showBottomTab(CMainWindow::BottomConsole);
 	saveWindow(f, QString("6_console_%1.png").arg(tag));
 	window->setBottomPanelShown(false);
 	saveWindow(f, QString("7_collapsed_%1.png").arg(tag));

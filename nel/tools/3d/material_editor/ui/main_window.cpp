@@ -1,7 +1,7 @@
 /**
  * \file main_window.cpp
  * \brief The main window of the NeL Material Editor: the Scene and the Lights tab at the left of the
- * view, the Materials, Messages and Log tabs under both, the Material and the Node tab at the right, at
+ * view, the Materials, Messages and Console tabs under both, the Material and the Node tab at the right, at
  * the whole height; one scene open at a time.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
@@ -130,7 +130,7 @@ const int s_MultiSubShare = 40;
 /// View > Lighting > File Lights lists this many lights of a file; the panel lists them all.
 const int s_FileLightsInMenu = 40;
 
-/// The command line of the Log tab.
+/// The command line of the Console tab.
 const char *s_CommandLineTip = "A command of the editor, as the console of a NeL program runs it: Enter runs it, its output comes in the log. 'help' lists "
                                "the commands, 'help <command>' says what one does; Tab completes a name, Shift+Tab goes to the next one that fits; Up and "
                                "Down go through the commands entered.";
@@ -837,13 +837,13 @@ void CMainWindow::createBottomTabs()
 	m_BottomPanel->strip()->setObjectName("bottomStrip");
 	m_BottomPanel->addTab(m_MaterialsSplit, Icons::tabMaterials(), "Materials", s_MaterialsTabName);
 	m_BottomPanel->addTab(m_MessagesPanel, Icons::tabMessages(), "Messages", s_MessagesTabName);
-	m_BottomPanel->addTab(m_LogPanel, Icons::tabConsole(), "Log", s_ConsoleTabName);
+	m_BottomPanel->addTab(m_LogPanel, Icons::tabConsole(), "Console", s_ConsoleTabName);
 	m_BottomPanel->setTabToolTip(BottomMaterials,
 	    "Every material of the scene as a sample, those on nodes first; beside them the slots of a Multi/Sub-Object while one is concerned.");
-	m_BottomPanel->setTabToolTip(BottomLog,
+	m_BottomPanel->setTabToolTip(BottomConsole,
 	    "The log of the editor since the window opened, each line with its time and in the colour of its level (the log file has every line), and a "
 	    "command line: a command of the editor typed there runs at Enter, its output in the log ('help' lists the commands, Tab completes a name, Up and "
-	    "Down go through those entered). The menu of the log copies, clears, and switches wrapping, times and where each line was logged.");
+	    "Down go through those entered). The menu of the console copies, clears, and switches wrapping, times and where each line was logged.");
 	m_BottomPanel->pages()->setMinimumHeight(90);
 	// a click on a tab opens the panel there; on the tab that is open, it closes the panel
 	m_BottomPanel->setFoldable(true);
@@ -950,7 +950,7 @@ void CMainWindow::updateBottomToggle()
 {
 	const bool shown = isBottomPanelShown();
 	bottomToggle()->setToolTip(shown ? QString("Close the panel of the tabs; the tabs stay, with their counts.")
-	                                 : QString("Open the panel of the tab: the materials of the scene, the messages of the scene's load, or the log."));
+	                                 : QString("Open the panel of the tab: the materials of the scene, the messages of the scene's load, or the console."));
 }
 
 void CMainWindow::updateBottomTabs()

@@ -122,7 +122,7 @@ public:
 	bool navigationCube() const;
 	void setNavigationCube(bool shown);
 
-	/// The panel of the tabs at the bottom of the window (Materials, Messages, Log): shown (the default), or its tab bar
+	/// The panel of the tabs at the bottom of the window (Materials, Messages, Console): shown (the default), or its tab bar
 	/// alone. Its height when shown is a size of the layout (Reset Layout forgets it); 0 when never set.
 	bool bottomPanelShown() const;
 	void setBottomPanelShown(bool shown);

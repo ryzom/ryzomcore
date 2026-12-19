@@ -561,7 +561,7 @@ TEST(CUTMtledWindow, panelsForTheLaterStages)
 
 namespace {
 
-/// The type of the log of the line of the Log tab that holds a text; -1 when none
+/// The type of the log of the line of the Console tab that holds a text; -1 when none
 int logType(NLQT::CCommandLogDisplayer *log, const QString &text)
 {
 	QApplication::processEvents();
@@ -627,7 +627,7 @@ TEST(CUTMtledWindow, theMessagesOfALoadShowInTheMessagesTabAndTheLog)
 	EXPECT_EQ(tabs->currentIndex(), (int)CMainWindow::BottomMaterials);
 	EXPECT_EQ(tabs->tabText(CMainWindow::BottomMaterials), QString("Materials"));
 	EXPECT_EQ(tabs->tabText(CMainWindow::BottomMessages), QString("Messages"));
-	EXPECT_EQ(tabs->tabText(CMainWindow::BottomLog), QString("Log"));
+	EXPECT_EQ(tabs->tabText(CMainWindow::BottomConsole), QString("Console"));
 	EXPECT_EQ(window.bottomTabsPanel()->tabIcon(CMainWindow::BottomMessages).cacheKey(), Icons::tabMessages().cacheKey());
 	EXPECT_FALSE(window.loadMessagesButton()->isVisible());
 	EXPECT_TRUE(panel->header()->text().startsWith("No scene is open.")) << panel->header()->text().toStdString();
@@ -742,11 +742,11 @@ TEST(CUTMtledWindow, theTabsAtTheBottomKeepTheirPlace)
 		QTabBar *tabs = window.bottomTabs();
 		QWidget *bar = tabs->parentWidget();
 		EXPECT_EQ(bar->objectName(), QString("bottomStrip"));
-		expectTabs(panel, QStringList() << "materials" << "messages" << "console", QStringList() << "Materials" << "Messages" << "Log");
+		expectTabs(panel, QStringList() << "materials" << "messages" << "console", QStringList() << "Materials" << "Messages" << "Console");
 		EXPECT_EQ(panel->edge(), NLMTLUI::CTabbedPanel::EdgeSouth);
 		EXPECT_EQ(panel->page((int)CMainWindow::BottomMaterials), (QWidget *)window.materialsSplitter());
 		EXPECT_EQ(panel->page((int)CMainWindow::BottomMessages), (QWidget *)window.messagesPanel());
-		EXPECT_EQ(panel->page((int)CMainWindow::BottomLog), (QWidget *)window.logPanel());
+		EXPECT_EQ(panel->page((int)CMainWindow::BottomConsole), (QWidget *)window.logPanel());
 		// the bar: at the bottom of the panels, from the left edge of the window to the panel at the right
 		const int barTop = bar->mapTo(&window, QPoint(0, 0)).y();
 		EXPECT_EQ(bar->mapTo(&window, QPoint(0, 0)).x(), window.columnsSplitter()->mapTo(&window, QPoint(0, 0)).x());
@@ -772,10 +772,10 @@ TEST(CUTMtledWindow, theTabsAtTheBottomKeepTheirPlace)
 		EXPECT_EQ(window.viewportArea()->height(), viewOpen + openHeight - bar->height());
 		EXPECT_EQ(window.upperSplitter()->widget(0)->height(), window.viewportArea()->height());
 		EXPECT_FALSE(window.bottomSplitter()->handle(1)->isEnabled()) << "nothing to drag while it is closed";
-		// a click on the Log tab opens the panel there, at the height it had
-		clickTab(panel, CMainWindow::BottomLog);
+		// a click on the Console tab opens the panel there, at the height it had
+		clickTab(panel, CMainWindow::BottomConsole);
 		EXPECT_TRUE(window.isBottomPanelShown());
-		EXPECT_EQ(tabs->currentIndex(), (int)CMainWindow::BottomLog);
+		EXPECT_EQ(tabs->currentIndex(), (int)CMainWindow::BottomConsole);
 		EXPECT_EQ(window.bottomPanel()->currentWidget(), window.logPanel());
 		EXPECT_EQ(window.bottomToggle()->arrowType(), Qt::DownArrow);
 		EXPECT_EQ(bar->mapTo(&window, QPoint(0, 0)).y(), barTop) << "the bar moved";
@@ -797,8 +797,8 @@ TEST(CUTMtledWindow, theTabsAtTheBottomKeepTheirPlace)
 		processEvents();
 		EXPECT_EQ(panel->height(), openHeight);
 		EXPECT_EQ(window.viewportArea()->size(), view);
-		// the panel made taller by its splitter, then closed from the Log tab with the button at the end of the bar
-		clickTab(panel, CMainWindow::BottomLog);
+		// the panel made taller by its splitter, then closed from the Console tab with the button at the end of the bar
+		clickTab(panel, CMainWindow::BottomConsole);
 		const int column = window.bottomSplitter()->height() - window.bottomSplitter()->handleWidth();
 		window.bottomSplitter()->setSizes(QList<int>() << column - (openHeight + 40) << openHeight + 40);
 		processEvents();
@@ -819,7 +819,7 @@ TEST(CUTMtledWindow, theTabsAtTheBottomKeepTheirPlace)
 		window.setProject(fixture.project());
 		showAt(window, 1280, 800);
 		EXPECT_FALSE(window.isBottomPanelShown());
-		EXPECT_EQ(window.bottomTabs()->currentIndex(), (int)CMainWindow::BottomLog);
+		EXPECT_EQ(window.bottomTabs()->currentIndex(), (int)CMainWindow::BottomConsole);
 		EXPECT_EQ(window.bottomTabsPanel()->height(), window.bottomTabs()->parentWidget()->height());
 		window.setBottomPanelShown(true);
 		processEvents();
@@ -843,29 +843,29 @@ TEST(CUTMtledWindow, theTabsAtTheBottomKeepTheirPlace)
 	}
 }
 
-/// The Log tab is the tools' console: each line with its time and level, without where it was logged, in a font of even widths;
+/// The Console tab is the tools' console: each line with its time and level, without where it was logged, in a font of even widths;
 /// a command typed in its line runs at Enter, the line and its output in the log, and Up brings it back
-TEST(CUTMtledWindow, theLogTabIsTheConsoleWithItsCommandLine)
+TEST(CUTMtledWindow, theConsoleTabIsTheToolsConsoleWithItsCommandLine)
 {
 	CWindowFixture fixture;
 	CMainWindow window(&fixture.settings(), ViewportOpenGl);
 	window.setProject(fixture.project());
 	showAt(window, 1280, 800);
 	NLQT::CCommandLogDisplayer *log = window.logPanel();
-	EXPECT_EQ(window.bottomPanel()->widget(CMainWindow::BottomLog), log);
+	EXPECT_EQ(window.bottomPanel()->widget(CMainWindow::BottomConsole), log);
 	EXPECT_TRUE(log->showTime());
 	EXPECT_FALSE(log->showSource());
 	EXPECT_TRUE(log->fixedFont());
-	EXPECT_TRUE(window.bottomTabs()->tabToolTip(CMainWindow::BottomLog).contains("command line")) << window.bottomTabs()->tabToolTip(CMainWindow::BottomLog).toStdString();
+	EXPECT_TRUE(window.bottomTabs()->tabToolTip(CMainWindow::BottomConsole).contains("command line")) << window.bottomTabs()->tabToolTip(CMainWindow::BottomConsole).toStdString();
 	EXPECT_TRUE(log->commandInput()->toolTip().contains("'help' lists the commands")) << log->commandInput()->toolTip().toStdString();
-	window.showBottomTab(CMainWindow::BottomLog);
+	window.showBottomTab(CMainWindow::BottomConsole);
 	processEvents();
 	// a line of the log: its time apart, its level and its message
-	nlinfo("A line of the window test for the Log tab");
+	nlinfo("A line of the window test for the Console tab");
 	QApplication::processEvents();
 	ASSERT_FALSE(log->lines().empty());
 	const NLQT::CCommandLog::SLine &logged = log->lines().back();
-	EXPECT_EQ(logged.Plain, QString("INF A line of the window test for the Log tab"));
+	EXPECT_EQ(logged.Plain, QString("INF A line of the window test for the Console tab"));
 	EXPECT_EQ(logged.Time.size(), 8) << logged.Time.toStdString();
 	// a command of the editor
 	log->commandInput()->setText("toUpper console");

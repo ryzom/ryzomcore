@@ -110,7 +110,7 @@ SET(NL_MATERIAL_EDITOR_SOURCES
 ADD_LIBRARY(nl_material_editor_lib STATIC ${NL_MATERIAL_EDITOR_SOURCES})
 # "nel_material/..." for the NeL Material library beside this directory
 TARGET_INCLUDE_DIRECTORIES(nl_material_editor_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/..)
-# the Log tab is the tools' console (shared_widgets/command_log.h)
+# the Console tab is the tools' console (shared_widgets/command_log.h)
 TARGET_LINK_LIBRARIES(nl_material_editor_lib PUBLIC nl_material_editor_widgets nel_material shared_widgets NeL::misc NeL::3d NeL::pipeline Qt::Core Qt::Gui Qt::Widgets)
 TARGET_COMPILE_FEATURES(nl_material_editor_lib PUBLIC cxx_std_17)
 NL_DEFAULT_PROPS(nl_material_editor_lib "NeL, Tools, 3D: Material Editor Library")

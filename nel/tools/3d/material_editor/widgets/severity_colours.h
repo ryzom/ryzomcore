@@ -34,7 +34,7 @@
 namespace NLMTLUI {
 
 /// A severity of the editor. None is a level of NeL's log: none is fatal, and the editor writes its errors and its warnings
-/// into NeL's log at the warning level (the Log tab colours NeL's levels with the log's own colours).
+/// into NeL's log at the warning level (the Console tab colours NeL's levels with the log's own colours).
 enum class TSeverity
 {
 	Note,

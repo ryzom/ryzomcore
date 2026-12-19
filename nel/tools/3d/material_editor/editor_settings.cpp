@@ -145,7 +145,7 @@ void CEditorSettings::dropObsolete()
 	if (m_Store->contains("splitters/left"))
 		m_Store->remove("splitters/left");
 	// the Materials panel went from under the Scene panel to a tab of the panel at the bottom, which held the Messages
-	// and the Log tab under the view alone and was closed when never set: what was kept of that panel is of another one
+	// and the Log tab (the Console tab now) under the view alone and was closed when never set: what was kept of that panel is of another one
 	if (m_Store->contains("splitters/sceneMaterials"))
 		m_Store->remove("splitters/sceneMaterials");
 	if (m_Store->contains("splitters/bottomPanelHeight"))

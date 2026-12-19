@@ -3036,9 +3036,9 @@ TEST(MtledCtrl, TheMessagesTabAndTheLogThroughAnEndpointWithUntrustedContent)
 	CMainWindow *window = f.Editor.window();
 	QCoreApplication::processEvents();
 	EXPECT_TRUE(window->logPanel()->output()->toPlainText().contains(QDir::toNativeSeparators(outside)));
-	window->showBottomTab(CMainWindow::BottomLog);
+	window->showBottomTab(CMainWindow::BottomConsole);
 	f.run([&](CCtrlTestClient &client) {
-		EXPECT_TRUE(ok(client, "app.messages", json("{\"max\": 1}")).get("open").getBool() == false) << "the Log tab is open, not the Messages tab";
+		EXPECT_TRUE(ok(client, "app.messages", json("{\"max\": 1}")).get("open").getBool() == false) << "the Console tab is open, not the Messages tab";
 		const CJsonValue log = ok(client, "ui.tree", json("{\"root\": \"commandLogOutput\", \"depth\": 0}"));
 		EXPECT_NE(std::string::npos, log.toString().find("A line of the test about")) << log.toString().substr(0, 2000);
 		expectNoPlace(placeForms({ outside }), log, "the text of the log in ui.tree");

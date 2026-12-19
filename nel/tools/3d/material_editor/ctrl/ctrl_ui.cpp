@@ -405,7 +405,7 @@ CJsonValue widgetJson(CEditorCtrl &ctrl, QWidget *widget, const QHash<QWidget *,
 	}
 	else if (qobject_cast<QPlainTextEdit *>(widget) || qobject_cast<QTextEdit *>(widget))
 	{
-		// the last lines of a text (the Log tab, a list of failures): the log of the window is window text
+		// the last lines of a text (the Console tab, a list of failures): the log of the window is window text
 		QPlainTextEdit *plain = qobject_cast<QPlainTextEdit *>(widget);
 		const QTextDocument *document = plain ? plain->document() : qobject_cast<QTextEdit *>(widget)->document();
 		w.set("lines", (sint32)document->blockCount());
@@ -1698,7 +1698,7 @@ void registerUiMethods(CEditorCtrl &ctrl)
 	    "methods), class, object name, text or value, enabled, visible, tooltip, focus, rectangle in pixels of its window; the controls of the Material panel with "
 	    "their parameter, script control id, caption and rollout; the rows of a list or a tree with their text, a row of the Scene panel with its node id and "
 	    "for a primitive its index in the node, from 0, as scene.nodes gives it (the row's text counts from 1); the tabs of a tab bar and the one shown, counted from 0 (bottomTabs: "
-	    "Materials, Messages, Log; editTabs: Material, Node); the last 40 lines of a text view and its count of lines (commandLogOutput: the Log tab, whose command line is commandLogInput). depth and max bound it; truncated says when they cut it.",
+	    "Materials, Messages, Console; editTabs: Material, Node); the last 40 lines of a text view and its count of lines (commandLogOutput: the Console tab, whose command line is commandLogInput). depth and max bound it; truncated says when they cut it.",
 	    CSchema()
 	        .str("root", "Where the tree starts: an id or an object name (the window by default).", false, 2048)
 	        .integer("depth", "Levels under the root, 0 to 40 (4 by default).", 0, 40)
