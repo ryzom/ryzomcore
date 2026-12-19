@@ -88,12 +88,29 @@ const float s_FigureEight[6][2] = { { 0.f, 0.f }, { 1.f, 1.f }, { -1.f, 3.f }, {
 /// A square in XY, counter-clockwise: its cap is made
 const float s_Square[4][2] = { { 0.f, 0.f }, { 1.f, 0.f }, { 1.f, 1.f }, { 0.f, 1.f } };
 
-/// The bits of a float
+/// The bits of a float, and the float of the given bits
 uint32 floatBits(float f)
 {
 	uint32 bits;
 	memcpy(&bits, &f, 4);
 	return bits;
+}
+float bitsFloat(uint32 bits)
+{
+	float f;
+	memcpy(&f, &bits, 4);
+	return f;
+}
+
+/// A knot of the given type from the bits of its point, its in handle and its out handle (x, y and z of each), as the
+/// reference's listings give them
+SPLINESHAPE::SKnot knotOfBits(const uint32 (&bits)[9], sint32 type)
+{
+	SPLINESHAPE::SKnot k = knot(0.f, 0.f, 0.f, type);
+	k.Knot = CVector(bitsFloat(bits[0]), bitsFloat(bits[1]), bitsFloat(bits[2]));
+	k.InVec = CVector(bitsFloat(bits[3]), bitsFloat(bits[4]), bitsFloat(bits[5]));
+	k.OutVec = CVector(bitsFloat(bits[6]), bitsFloat(bits[7]), bitsFloat(bits[8]));
+	return k;
 }
 
 void expectFace(const SPLINEMESH::SExtrudedFace &f, uint32 a, uint32 b, uint32 c, uint32 edgeVis, const std::string &what)
@@ -207,10 +224,20 @@ TEST(CUTMaxSplineExtrude, CapsTheProgramMakesAreRefusedAndSmoothPointsShareAGrou
 }
 
 // A negative amount: the first level at the amount, the last at 0; an open curve: one piece fewer than its points and no
-// piece from the last point back to the first, its pieces smooth across its smooth points
+// piece from the last point back to the first, its pieces smooth across its smooth points, and its last piece without the
+// group of the first. The reference's open square of smooth knots (curve segments, no steps, amount -2): the knots and
+// their handles as listed there, groups 1, 3, 2
 TEST(CUTMaxSplineExtrude, AnOpenCurveAndANegativeAmount)
 {
-	const SPLINESHAPE::SShape shape = curve(s_Square, 4, false, 0);
+	const uint32 knots[4][9] = {
+		{ 0x00000000, 0x00000000, 0, 0x00000000, 0x00000000, 0, 0x3f000000, 0xbe2aaaab, 0 },
+		{ 0x3f800000, 0x00000000, 0, 0x3f555555, 0xbe2aaaab, 0, 0x3f955555, 0x3e2aaaab, 0 },
+		{ 0x3f800000, 0x3f800000, 0, 0x3f955555, 0x3f555555, 0, 0x3f555555, 0x3f955555, 0 },
+		{ 0x00000000, 0x3f800000, 0, 0x3f000000, 0x3f955555, 0, 0x00000000, 0x3f800000, 0 }
+	};
+	SPLINESHAPE::SShape shape = curve(s_Square, 0, false, 0);
+	for (uint k = 0; k < 4; ++k)
+		shape.Curves[0].Knots.push_back(knotOfBits(knots[k], 0));
 	SPLINEMESH::SExtrusion extrusion;
 	extrusion.Amount = -2.f;
 	extrusion.Smooth = true;
@@ -224,13 +251,15 @@ TEST(CUTMaxSplineExtrude, AnOpenCurveAndANegativeAmount)
 		EXPECT_EQ(CVector(s_Square[v][0], s_Square[v][1], 0.f), mesh.Verts[4 + v]) << "point " << v;
 	}
 	ASSERT_EQ(6u, mesh.Faces.size());
-	const uint32 groups[3] = { 1, 3, 3 };
+	const uint32 groups[3] = { 1, 3, 2 };
 	for (uint k = 0; k < 3; ++k)
 	{
 		const std::string what = NLMISC::toString("piece %u", k);
 		expectFace(mesh.Faces[k * 2], k, k + 1, k + 5, 3, what);
 		expectFace(mesh.Faces[k * 2 + 1], k, k + 5, k + 4, 6, what);
 		EXPECT_EQ(groups[k], mesh.Faces[k * 2].SmGroup) << what;
+		EXPECT_EQ(groups[k], mesh.Faces[k * 2 + 1].SmGroup) << what;
+		EXPECT_EQ(0u, mesh.Faces[k * 2].MatId) << what;
 	}
 }
 

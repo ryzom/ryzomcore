@@ -438,8 +438,8 @@ bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimi
 
 	// The sides: per curve and segment, two faces between each pair of points next to each other. The first piece has
 	// smoothing group 0 and the next ones group 1; at each point that is not smooth the group changes, between 1 and 2.
-	// The second piece also has group 0 when the point it starts from is smooth, and the last piece when the first point
-	// is.
+	// The second piece also has group 0 when the point it starts from is smooth, and the last piece of a closed curve when
+	// the first point is (the last piece of an open curve does not end there).
 	uint32 baseVert = 0, baseTVert = 0;
 	for (uint c = 0; c < nc; ++c)
 	{
@@ -473,7 +473,7 @@ bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimi
 					++group;
 				if (piece == 1 && thisSmooth)
 					smGroup |= 1;
-				if (piece == pieces - 1 && firstSmooth)
+				if (closed && piece == pieces - 1 && firstSmooth)
 					smGroup |= 1;
 				const uint32 tv1 = baseTVert + piece;
 				const uint32 tv2 = tv1 + 1;
