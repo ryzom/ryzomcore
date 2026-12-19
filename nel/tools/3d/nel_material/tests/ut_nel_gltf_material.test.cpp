@@ -31,6 +31,7 @@
 #include <string>
 #include <vector>
 
+#include <nel/misc/common.h>
 #include <nel/misc/mem_stream.h>
 #include <nel/3d/material.h>
 #include <nel/3d/register_3d.h>
@@ -154,28 +155,58 @@ CMaterialParams cubeMaterial(const char *const files[6])
 
 } // namespace
 
-// The keys hold one texture for the six faces of a cube: a cube of one file goes through, one of
-// several files or with an empty face is refused with the face and the remedy.
-TEST(NelGltfMaterial, ACubeIsOneTextureOnSixFaces)
+// A cube of one texture on its six faces (the specular shader's copies) is that texture once, under "cube_"; a cube of
+// six textures (a Reflect/Refract texmap), or with a face without a texture, is each face under "face<f>_", "none" for
+// a face without a texture: both give the cube back to the byte
+TEST(NelGltfMaterial, ACubeIsOneTextureOrOneTexturePerFace)
 {
 	const char *same[6] = { "sky.tga", "sky.tga", "sky.tga", "sky.tga", "sky.tga", "sky.tga" };
-	expectCodecRoundTrip(cubeMaterial(same));
-
 	const char *different[6] = { "px.tga", "px.tga", "nx.tga", "px.tga", "px.tga", "px.tga" };
 	const char *empty[6] = { "px.tga", "px.tga", "px.tga", "", "px.tga", "px.tga" };
-	const char *expected[2] = { "cube texture whose face 2 is 'nx.tga' and face 0 'px.tga'", "cube texture whose face 3 has no texture" };
-	const char *const *cases[2] = { different, empty };
-	for (uint c = 0; c < 2; ++c)
+	const char *none[6] = { "", "", "", "", "", "" };
+	const struct
 	{
-		SCOPED_TRACE(expected[c]);
+		const char *const *Files;
+		const char *Class;
+	} cases[] = { { same, "cube" }, { different, "cube_faces" }, { empty, "cube_faces" }, { none, "cube_faces" } };
+	for (const auto &c : cases)
+	{
+		SCOPED_TRACE(std::string(c.Files[2]) + "/" + c.Files[3]);
+		expectCodecRoundTrip(cubeMaterial(c.Files));
 		CMaterial built;
 		SMaterialInfo info;
-		ASSERT_TRUE(buildMaterial(cubeMaterial(cases[c]), CBaseNameResolver(), CBuildOptions(), built, info));
+		ASSERT_TRUE(buildMaterial(cubeMaterial(c.Files), CBaseNameResolver(), CBuildOptions(), built, info));
 		CJsonValue extras;
 		std::string err;
-		EXPECT_FALSE(NLGLTF::materialToExtras(built, extras, &err));
-		EXPECT_EQ(err, std::string(expected[c]) + ": the nel_* keys hold one texture for all six faces of a cube; give the six faces the same file");
+		ASSERT_TRUE(NLGLTF::materialToExtras(built, extras, &err)) << err;
+		EXPECT_EQ(c.Class, extras.getString("nel_tex0_class", ""));
+		if (std::string(c.Class) == "cube")
+		{
+			EXPECT_EQ("sky.tga", extras.getString("nel_tex0_cube_file", ""));
+			EXPECT_FALSE(extras.get("nel_tex0_face0_class"));
+			continue;
+		}
+		EXPECT_FALSE(extras.get("nel_tex0_cube_class"));
+		for (uint f = 0; f < 6; ++f)
+		{
+			const std::string face = NLMISC::toString("nel_tex0_face%u_", f);
+			EXPECT_EQ(c.Files[f][0] ? "file" : "none", extras.getString((face + "class").c_str(), "")) << face;
+			EXPECT_EQ(c.Files[f], extras.getString((face + "file").c_str(), "")) << face;
+		}
 	}
+
+	// A face of another class, or without its class, is refused where it is read
+	CMaterial built;
+	SMaterialInfo info;
+	ASSERT_TRUE(buildMaterial(cubeMaterial(different), CBaseNameResolver(), CBuildOptions(), built, info));
+	CJsonValue extras;
+	std::string err;
+	ASSERT_TRUE(NLGLTF::materialToExtras(built, extras, &err)) << err;
+	extras.setString("nel_tex0_face4_class", "cube");
+	CMaterial decoded;
+	EXPECT_FALSE(NLGLTF::materialFromExtras(extras, decoded, &err));
+	EXPECT_NE(std::string::npos, err.find("nel_tex0_face4_class")) << err;
+	EXPECT_NE(std::string::npos, err.find("of a face of a cube also 'none'")) << err;
 }
 
 // A UserColor material whose stage 1 does not repeat stage 0 cannot come from NL3D: refused.

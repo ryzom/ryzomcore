@@ -133,7 +133,7 @@ static uint32 defaultTexEnvPacked()
 
 // ---------------------------------------------------------------------------------------------
 // Texture descriptors. Key prefix is "nel_tex<i>_" (or "nel_tex<i>_cube_" for the cube's inner
-// texture descriptor).
+// texture descriptor, "nel_tex<i>_face<f>_" for each face of a cube of six textures).
 
 static void textureBaseToExtras(const ITexture &tex, CJsonValue &extras, const std::string &prefix)
 {
@@ -234,8 +234,21 @@ static ITexture *flatTextureFromExtras(const CJsonValue &extras, const std::stri
 			tm->setFileName(i, names[i].c_str());
 		return tm;
 	}
-	checks.fail(prefix + "class", *extras.get((prefix + "class").c_str()), "the class of a texture is 'file' or 'multi' (in a cube: 'cube')");
+	checks.fail(prefix + "class", *extras.get((prefix + "class").c_str()),
+	    "the class of a texture is 'file' or 'multi' (of a stage also 'cube' or 'cube_faces', of a face of a cube also 'none')");
 	return nullptr;
+}
+
+// The keys of a face of a cube as text, the texture and the state of its base, for the comparison of the faces; false
+// (with *err) for a texture the codec does not write
+static bool faceKeysText(const ITexture *face, std::string &text, std::string *err)
+{
+	CJsonValue keys(CJsonValue::Object);
+	if (!flatTextureToExtras(face, keys, "", err))
+		return false;
+	textureBaseToExtras(*face, keys, "");
+	keys.write(text);
+	return true;
 }
 
 static bool textureToExtras(const ITexture *tex, CJsonValue &extras, const std::string &prefix,
@@ -243,51 +256,50 @@ static bool textureToExtras(const ITexture *tex, CJsonValue &extras, const std::
 {
 	if (const CTextureCube *tc = dynamic_cast<const CTextureCube *>(tex))
 	{
-		// Export cubes hold 6 fresh copies of one source texture (the specular-shader side-2
-		// duplication in buildATexture). Verify that invariant and encode the single source.
+		// The cube of the specular shader's stage 1 holds six copies of one texture (buildATexture copies its 2D
+		// texture onto the faces): the class "cube", and that texture once under "cube_". A cube of six bitmaps (a
+		// Reflect/Refract texmap) holds a texture of its own on each face, or none: the class "cube_faces", and each
+		// face under "face<f>_" (f in the order of CTextureCube::TFace), the class "none" for a face without a texture.
 		CTextureCube *ncc = const_cast<CTextureCube *>(tc);
-		const ITexture *face0 = ncc->getTexture((CTextureCube::TFace)0);
-		static const char *s_Remedy = ": the nel_* keys hold one texture for all six faces of a cube; give the six faces the same file";
+		bool oneTexture = true;
+		std::string text0;
+		for (uint i = 0; i < 6 && oneTexture; ++i)
+		{
+			const ITexture *fi = ncc->getTexture((CTextureCube::TFace)i);
+			std::string text;
+			if (!fi)
+				oneTexture = false;
+			else if (!faceKeysText(fi, text, err))
+				return false;
+			else if (i == 0)
+				text0 = text;
+			else if (text != text0)
+				oneTexture = false;
+		}
+		if (oneTexture)
+		{
+			const ITexture *face0 = ncc->getTexture((CTextureCube::TFace)0);
+			extras.setString((prefix + "class").c_str(), "cube");
+			if (!flatTextureToExtras(face0, extras, prefix + "cube_", err))
+				return false;
+			textureBaseToExtras(*face0, extras, prefix + "cube_");
+			textureBaseToExtras(*tex, extras, prefix);
+			return true;
+		}
+		extras.setString((prefix + "class").c_str(), "cube_faces");
 		for (uint i = 0; i < 6; ++i)
 		{
-			ITexture *fi = ncc->getTexture((CTextureCube::TFace)i);
+			const std::string facePrefix = prefix + NLMISC::toString("face%u_", i);
+			const ITexture *fi = ncc->getTexture((CTextureCube::TFace)i);
 			if (!fi)
 			{
-				if (err) *err = NLMISC::toString("cube texture whose face %u has no texture", i) + s_Remedy;
+				extras.setString((facePrefix + "class").c_str(), "none");
+				continue;
+			}
+			if (!flatTextureToExtras(fi, extras, facePrefix, err))
 				return false;
-			}
-			if (fi->getClassName() != const_cast<ITexture *>(face0)->getClassName())
-			{
-				if (err) *err = NLMISC::toString("cube texture whose face %u is a texture of another class than face 0", i) + s_Remedy;
-				return false;
-			}
-			std::vector<std::string> names, names0;
-			if (const CTextureFile *file = dynamic_cast<const CTextureFile *>(fi))
-			{
-				names.push_back(file->getFileName());
-				names0.push_back(static_cast<const CTextureFile *>(face0)->getFileName());
-			}
-			else if (const CTextureMultiFile *multi = dynamic_cast<const CTextureMultiFile *>(fi))
-			{
-				const CTextureMultiFile *multi0 = static_cast<const CTextureMultiFile *>(face0);
-				for (uint k = 0; k < multi->getNumFileName(); ++k)
-					names.push_back(multi->getFileName(k));
-				for (uint k = 0; k < multi0->getNumFileName(); ++k)
-					names0.push_back(multi0->getFileName(k));
-			}
-			if (names != names0)
-			{
-				if (err)
-					*err = NLMISC::toString("cube texture whose face %u is '%s' and face 0 '%s'", i, names.empty() ? "" : names[0].c_str(),
-					           names0.empty() ? "" : names0[0].c_str())
-					    + s_Remedy;
-				return false;
-			}
+			textureBaseToExtras(*fi, extras, facePrefix);
 		}
-		extras.setString((prefix + "class").c_str(), "cube");
-		if (!flatTextureToExtras(face0, extras, prefix + "cube_", err))
-			return false;
-		textureBaseToExtras(*face0, extras, prefix + "cube_");
 		textureBaseToExtras(*tex, extras, prefix);
 		return true;
 	}
@@ -326,6 +338,37 @@ static ITexture *textureFromExtras(const CJsonValue &extras, const std::string &
 			cube->setTexture((CTextureCube::TFace)i, copy);
 		}
 		delete src;
+		if (!textureBaseFromExtras(*cube, extras, prefix, checks))
+		{
+			delete cube;
+			return nullptr;
+		}
+		return cube;
+	}
+	if (cls == "cube_faces")
+	{
+		// Each face its own texture, or none
+		CTextureCube *cube = new CTextureCube;
+		for (uint i = 0; i < 6; ++i)
+		{
+			const std::string facePrefix = prefix + NLMISC::toString("face%u_", i);
+			std::string faceClass;
+			if (!checks.text(&extras, "", (facePrefix + "class").c_str(), faceClass, true))
+			{
+				delete cube;
+				return nullptr;
+			}
+			if (faceClass == "none")
+				continue;
+			ITexture *face = flatTextureFromExtras(extras, facePrefix, checks);
+			if (!face || !textureBaseFromExtras(*face, extras, facePrefix, checks))
+			{
+				delete face;
+				delete cube;
+				return nullptr;
+			}
+			cube->setTexture((CTextureCube::TFace)i, face);
+		}
 		if (!textureBaseFromExtras(*cube, extras, prefix, checks))
 		{
 			delete cube;
