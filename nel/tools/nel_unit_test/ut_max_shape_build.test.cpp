@@ -1503,6 +1503,37 @@ TEST_F(CUTMaxShapeCorpus, APhysiqueLinkWithoutAnEndNodeDeformsByTheEndOfItsParen
 	freeScene(lm);
 }
 
+// A Physique vertex blended between links that all weigh 0 is an asset error: the export plugin divides the weights by
+// their sum, 0, and writes not-a-number weights (the reference export of TR_HOM_underwear_hand_FP holds them on vertex
+// 836); the export binds it to the root of the skeleton and says so
+TEST_F(CUTMaxShapeCorpus, APhysiqueVertexWhoseLinksAllWeighZeroIsAnAssetError)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + "stuff/tryker/agents/actors/male/tr_hom_underwear_hand_fp.max", lm));
+	INode *node = nodeOfName(lm, "TR_HOM_underwear_hand_FP");
+	ASSERT_TRUE(node);
+	SCENELIB::SNodeTMCache tmCache;
+	NL3D::CMesh::CMeshBuild mesh;
+	ASSERT_TRUE(buildNodeMesh(*node, tmCache, mesh));
+	std::vector<CSceneClass *> mods;
+	std::vector<CStorageContainer *> modApps;
+	SCENELIB::baseObjectOf(*node, &mods, &modApps);
+	std::string err;
+	testing::internal::CaptureStderr();
+	const bool skinned = PHYSIQUESKIN::applyPhysiqueSkinning(mesh, *node, mods, modApps, lm.Scene->container(), &err);
+	const std::string said = testing::internal::GetCapturedStderr();
+	ASSERT_TRUE(skinned) << err;
+	EXPECT_NE(std::string::npos,
+	    said.find("ASSET ERROR: the Physique of 'TR_HOM_underwear_hand_FP' has 1 vertices blended between links that all weigh 0 "
+	              "(the first is vertex 836)"))
+	    << said;
+	ASSERT_LT(836u, (uint)mesh.SkinWeights.size());
+	EXPECT_EQ("Bip01", mesh.BonesNames[mesh.SkinWeights[836].MatrixId[0]]);
+	EXPECT_EQ(1.f, mesh.SkinWeights[836].Weights[0]);
+	freeScene(lm);
+}
+
 // A radial group whose pivot name no node has stays radial around the origin of the object, as the reference exports of
 // these palm trees have it (the plugin leaves that pivot unset); the build says so once per file, in a warning that names
 // the file, however many passes of a tool build the node

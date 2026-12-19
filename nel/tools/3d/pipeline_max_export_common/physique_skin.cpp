@@ -279,12 +279,17 @@ static void normalizeBlendedWeights(std::vector<SBoneWeight> &weights)
 		weights[i].Weight = (float)((double)weights[i].Weight / (double)sum);
 }
 
+// clang-format off
 bool decodePhysiqueWeights(CSceneClass *mod,
                            CStorageContainer *modApp,
                            std::vector<std::vector<SBoneWeight> > &outVertWeights,
-                           std::string *err)
+                           std::string *err,
+                           std::vector<uint> *weightless)
+// clang-format on
 {
 	outVertWeights.clear();
+	if (weightless)
+		weightless->clear();
 	if (!mod || !modApp)
 	{
 		if (err) *err = "null mod or modApp";
@@ -368,6 +373,7 @@ bool decodePhysiqueWeights(CSceneClass *mod,
 			if (numBones > maxFit) numBones = maxFit;
 		}
 		outVertWeights[v].reserve(numBones);
+		bool weighsZero = false;
 		for (uint32 b = 0; b < numBones; ++b)
 		{
 			sint32 boneRef = 0;
@@ -396,7 +402,11 @@ bool decodePhysiqueWeights(CSceneClass *mod,
 			// semantics; forcing 1.0 on one-link records is the ConvertToRigid read.
 			// Multi-link records keep the stored blend values, dropping non-positive entries.
 			if (numBones == 1) weight = 1.f;
-			else if (weight <= 0.f) continue;
+			else if (weight <= 0.f)
+			{
+				weighsZero = true;
+				continue;
+			}
 			SBoneWeight bw;
 			bw.Bone = bone;
 			bw.Weight = weight;
@@ -405,6 +415,8 @@ bool decodePhysiqueWeights(CSceneClass *mod,
 		// the links the decode keeps of a record of several links, divided by their sum as the program divides them
 		if (numBones > 1)
 			normalizeBlendedWeights(outVertWeights[v]);
+		if (weightless && weighsZero && outVertWeights[v].empty())
+			weightless->push_back(v);
 	}
 	if (getenv("PMB_SKIN_STATS"))
 	{
@@ -660,9 +672,19 @@ bool applyPhysiqueSkinning(NL3D::CMesh::CMeshBuild &buildMesh,
 	}
 
 	std::vector<std::vector<SBoneWeight> > vertWeights;
+	std::vector<uint> weightless;
 	if (isSkin ? !decodeSkinWeights(physMod, physApp, ucstring(node.userName()).toUtf8(), vertWeights, err)
-	           : !decodePhysiqueWeights(physMod, physApp, vertWeights, err))
+	           : !decodePhysiqueWeights(physMod, physApp, vertWeights, err, &weightless))
 		return false;
+	if (!weightless.empty())
+	{
+		// The export plugin divides the weights of such a vertex by their sum, 0, and writes not-a-number weights: the vertex
+		// is lost in the game. The export binds it to the root of the skeleton, as a vertex without a resolved link.
+		fprintf(stderr, "ASSET ERROR: the Physique of '%s' has %u vertices blended between links that all weigh 0 (the first is "
+		                "vertex %u): the export plugin writes their weights as not-a-number; here they deform by the root of "
+		                "the skeleton. Give those vertices a weight in the Physique modifier\n",
+		    ucstring(node.userName()).toUtf8().c_str(), (uint)weightless.size(), weightless[0]);
+	}
 
 	if (vertWeights.size() != buildMesh.Vertices.size())
 	{

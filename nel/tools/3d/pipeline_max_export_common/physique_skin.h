@@ -86,10 +86,15 @@ struct SBoneWeight
 /// `mod` is the Physique scene object (for its reference bone table); `modApp` is the per-node
 /// 0x2500 container on the OSM Derived wrapper. Returns false if the payload is unreadable.
 /// Vertices that cannot resolve any bone get an empty list (caller may assign root fallback).
+/// `weightless` (optional) receives the vertices blended between several links that all weigh 0: they get an empty
+/// list too (the export plugin divides their weights by a sum of 0).
+// clang-format off
 bool decodePhysiqueWeights(PIPELINE::MAX::CSceneClass *mod,
                            PIPELINE::MAX::CStorageContainer *modApp,
                            std::vector<std::vector<SBoneWeight> > &outVertWeights,
-                           std::string *err = nullptr);
+                           std::string *err = nullptr,
+                           std::vector<uint> *weightless = nullptr);
+// clang-format on
 
 /// Walk the skeleton tree rooted at `root` (scene-order children) into a bone-id map + name list,
 /// matching the reference's buildSkeletonShape mapId convention (duplicate names get "_Second").
