@@ -386,6 +386,52 @@ CSmartPtr<ITexture> makeCube()
 }
 
 // ***************************************************************************
+// Tests in a process of their own
+
+#ifdef NL_OS_WINDOWS
+/** Runs one test in a process of its own, out of the way of the other tests. The static objects of the engine (the
+ * programs of the wind tree and the skinning inserts among them) hold the driver infos of the driver object that set
+ * them up for as long as its display lives: another driver object alive at the same time, such as the shared driver of
+ * a suite beside the driver of a scene test, would take them for its own. A display that goes takes its infos with it,
+ * and the programs it could not build are tried again: the next driver object sets them up anew. Returns RunHere when
+ * this is that process, RanElsewhere or SkippedElsewhere when the test ran in its own. */
+enum TOwnProcess
+{
+	RunHere,
+	RanElsewhere,
+	SkippedElsewhere
+};
+
+TOwnProcess runInOwnProcess(const char *suite, const char *test)
+{
+	char value[8];
+	if (GetEnvironmentVariableA("NL_3D_DRIVER_IT_OWN_PROCESS", value, sizeof(value)) > 0)
+		return RunHere;
+	char exe[MAX_PATH];
+	GetModuleFileNameA(nullptr, exe, MAX_PATH);
+	std::string command = toString("\"\"%s\" --gtest_filter=%s.%s\"", exe, suite, test);
+	SetEnvironmentVariableA("NL_3D_DRIVER_IT_OWN_PROCESS", "1");
+	FILE *child = _popen(command.c_str(), "r");
+	SetEnvironmentVariableA("NL_3D_DRIVER_IT_OWN_PROCESS", nullptr);
+	if (!child)
+	{
+		ADD_FAILURE() << "the process of " << suite << "." << test << " cannot be started";
+		return RanElsewhere;
+	}
+	std::string output;
+	char buffer[512];
+	while (fgets(buffer, sizeof(buffer), child))
+		output += buffer;
+	const int code = _pclose(child);
+	std::cout << output;
+	if (output.find("[  SKIPPED ]") != std::string::npos && code == 0)
+		return SkippedElsewhere;
+	EXPECT_EQ(code, 0) << suite << "." << test << " failed in its own process";
+	return RanElsewhere;
+}
+#endif
+
+// ***************************************************************************
 // Startup
 
 template <TTestDriver D>
@@ -1028,46 +1074,82 @@ void testProgramRefusedByAReleasedDriver(CDriverIT<D> &)
 	}
 }
 
-/// A program with a separable source alone, refused by a display without separable programs, drawn by the display set
-/// again on the same driver object with them
+/// A program refused by a display that takes fewer sources, drawn by the display set again on the same driver object
+/// without that diagnostic: on OpenGL 3 a vertex program with a separable source alone, refused by a display without
+/// separable programs; on Direct3D a pixel program of pixel shaders 2.0, refused by a display without pixel shaders. In a
+/// process of its own: a fault of a driver ends it, and fails the test.
 template <TTestDriver D>
 void testProgramRefusedByTheDisplayBefore(CDriverIT<D> &)
 {
-	if (D != TestDriverOpenGl3)
+	if (D != TestDriverOpenGl3 && D != TestDriverDirect3d)
 		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no display that takes fewer sources than another";
-	CSmartPtr<CVertexProgram> vp = new CVertexProgram();
+#ifdef NL_OS_WINDOWS
+	const TOwnProcess ownProcess = runInOwnProcess(testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(), "programRefusedByTheDisplayBefore");
+	if (ownProcess == SkippedElsewhere)
+		GTEST_SKIP() << "skipped in its own process";
+	if (ownProcess == RanElsewhere)
+		return;
+	// a fault ends this process, and fails the test, without a dialog
+	SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#endif
+	const bool vertex = D == TestDriverOpenGl3;
+	CSmartPtr<CVertexProgram> vp;
+	CSmartPtr<CPixelProgram> pp;
+	IProgram::CSource *source = new IProgram::CSource();
+	source->Features.NoUniforms = true;
+	if (vertex)
 	{
-		IProgram::CSource *source = new IProgram::CSource();
 		source->Profile = IProgram::glsl330v;
 		source->DisplayName = "test/refused program/separable vertex";
-		source->Features.NoUniforms = true;
 		source->setSource("#version 330\nlayout(location = 0) in vec4 vposition;\nout gl_PerVertex\n{\n\tvec4 gl_Position;\n};\n"
 		                  "void main()\n{\n\tgl_Position = vec4(vposition.xz * 0.5, 0.0, 1.0);\n}\n");
+		vp = new CVertexProgram();
 		vp->addSource(source);
 	}
+	else
+	{
+		source->Profile = IProgram::ps_2_0;
+		source->DisplayName = "test/refused program/pixel shader 2.0";
+		source->setSource("ps_2_0\ndef c0, 0.2, 0.6, 0.9, 1.0\nmov oC0, c0\n");
+		pp = new CPixelProgram();
+		pp->addSource(source);
+	}
+	const char *program = vertex ? "a program with a separable source alone" : "a program of pixel shaders 2.0";
+	const char *lesser = vertex ? "the display without separable programs" : "the display without pixel shaders";
+	const char *full = vertex ? "the display with separable programs" : "the display with pixel shaders";
 	CTestDriver own;
 	std::string skip, error;
-	if (!own.open(D, s_Size, s_Size, skip, error, -1, IDriver::DiagnosticDebugOutput | IDriver::DiagnosticNoSeparablePrograms))
+	if (!own.open(D, s_Size, s_Size, skip, error, -1, IDriver::DiagnosticDebugOutput | (vertex ? IDriver::DiagnosticNoSeparablePrograms : IDriver::DiagnosticNoPixelShaders)))
 	{
 		if (!skip.empty())
 			GTEST_SKIP() << skip;
 		FAIL() << error;
 	}
+	if (!vertex && !(own.diagnostics() & IDriver::DiagnosticNoPixelShaders))
+		GTEST_SKIP() << "the driver has no diagnostic for a display without pixel shaders";
 	IDriver *drv = own.driver();
 	size_t logSize = own.log().size();
 	for (uint attempt = 0; attempt < 2; ++attempt)
 	{
-		EXPECT_FALSE(drv->activeVertexProgram(vp)) << "the display without separable programs builds a program with a separable source alone";
-		drv->activeVertexProgram(nullptr);
+		EXPECT_FALSE(vertex ? drv->activeVertexProgram(vp) : drv->activePixelProgram(pp)) << lesser << " builds " << program;
+		if (vertex)
+			drv->activeVertexProgram(nullptr);
+		else
+			drv->activePixelProgram(nullptr);
 		if (attempt == 1)
 			EXPECT_EQ(own.log().size(), logSize) << "the program is tried again: " << formatLog(own.log().lines(logSize));
 		logSize = own.log().size();
 	}
 	ASSERT_TRUE(own.displayAgain(IDriver::DiagnosticDebugOutput, error)) << error;
 	drv = own.driver();
+	if (!vertex && !drv->supportPixelProgram(IProgram::ps_2_0))
+		GTEST_SKIP() << "the device has no pixel shaders 2.0";
 	const size_t logStart = own.log().size();
-	EXPECT_TRUE(drv->activeVertexProgram(vp)) << "the display with separable programs does not build the program that the display before refused";
-	drv->activeVertexProgram(nullptr);
+	EXPECT_TRUE(vertex ? drv->activeVertexProgram(vp) : drv->activePixelProgram(pp)) << full << " does not build the program that " << lesser << " refused";
+	if (vertex)
+		drv->activeVertexProgram(nullptr);
+	else
+		drv->activePixelProgram(nullptr);
 	const std::vector<std::string> problems = problemLines(own.log().lines(logStart));
 	for (size_t i = 0; i < problems.size(); ++i)
 		ADD_FAILURE() << "log: " << problems[i];
@@ -2040,52 +2122,6 @@ void testOcclusionQuery(CDriverIT<D> &)
 	drv->deleteOcclusionQuery(hidden);
 	drv->deleteOcclusionQuery(shown);
 }
-
-// ***************************************************************************
-// Tests in a process of their own
-
-#ifdef NL_OS_WINDOWS
-/** Runs one test in a process of its own, out of the way of the other tests. The static objects of the engine (the
- * programs of the wind tree and the skinning inserts among them) hold the driver infos of the driver object that set
- * them up for as long as its display lives: another driver object alive at the same time, such as the shared driver of
- * a suite beside the driver of a scene test, would take them for its own. A display that goes takes its infos with it,
- * and the programs it could not build are tried again: the next driver object sets them up anew. Returns RunHere when
- * this is that process, RanElsewhere or SkippedElsewhere when the test ran in its own. */
-enum TOwnProcess
-{
-	RunHere,
-	RanElsewhere,
-	SkippedElsewhere
-};
-
-TOwnProcess runInOwnProcess(const char *suite, const char *test)
-{
-	char value[8];
-	if (GetEnvironmentVariableA("NL_3D_DRIVER_IT_OWN_PROCESS", value, sizeof(value)) > 0)
-		return RunHere;
-	char exe[MAX_PATH];
-	GetModuleFileNameA(nullptr, exe, MAX_PATH);
-	std::string command = toString("\"\"%s\" --gtest_filter=%s.%s\"", exe, suite, test);
-	SetEnvironmentVariableA("NL_3D_DRIVER_IT_OWN_PROCESS", "1");
-	FILE *child = _popen(command.c_str(), "r");
-	SetEnvironmentVariableA("NL_3D_DRIVER_IT_OWN_PROCESS", nullptr);
-	if (!child)
-	{
-		ADD_FAILURE() << "the process of " << suite << "." << test << " cannot be started";
-		return RanElsewhere;
-	}
-	std::string output;
-	char buffer[512];
-	while (fgets(buffer, sizeof(buffer), child))
-		output += buffer;
-	const int code = _pclose(child);
-	std::cout << output;
-	if (output.find("[  SKIPPED ]") != std::string::npos && code == 0)
-		return SkippedElsewhere;
-	EXPECT_EQ(code, 0) << suite << "." << test << " failed in its own process";
-	return RanElsewhere;
-}
-#endif
 
 // ***************************************************************************
 // A texture as render target, then drawn

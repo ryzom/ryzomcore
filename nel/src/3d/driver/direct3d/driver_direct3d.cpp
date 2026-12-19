@@ -2061,6 +2061,15 @@ bool CDriverD3D::release()
 	_NormalPixelShaders[0].clear ();
 	_NormalPixelShaders[1].clear ();
 
+	// The scene that setDisplay began, or the last swapBuffers, goes with the device: the next setDisplay of this driver
+	// object begins its own
+	if (_SceneBegun)
+	{
+		if (_DeviceInterface != NULL)
+			_DeviceInterface->EndScene();
+		_SceneBegun = false;
+	}
+
     if( _DeviceInterface != NULL)
 	{
         _DeviceInterface->Release();
