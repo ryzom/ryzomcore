@@ -503,6 +503,12 @@ IF (Python3_Interpreter_FOUND)
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_clod_corpus_vs2008 PROPERTIES SKIP_RETURN_CODE 77)
 
+	# clod_corpus_test.py: the folder the export of each file of clod_corpus.py writes into, one of its own for two files
+	# of one name (needs neither binaries nor an asset checkout).
+	ADD_TEST(NAME pipeline_max_clod_paths
+		COMMAND ${Python3_EXECUTABLE} clod_corpus_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 	# export_nodes_test.py: the nodes an export tool takes (those the export script of its process gives
 	# the reference plugin) and what it does with one it takes and does not write. Cases on files of the
 	# graphics folder NEL_CORPUS_GRAPHICS (skipped without one), with node properties set on a copy

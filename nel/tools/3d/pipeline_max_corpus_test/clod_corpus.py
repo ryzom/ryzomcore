@@ -33,7 +33,7 @@ below) + 6 residual. The 6 are the shape-shared Max-closed-source accumulation t
 chaotic-sign cancellation vert on sagass_selle), all codegen-stable under VS2008/x87.
 """
 
-import argparse, os, struct, subprocess, sys, tempfile
+import argparse, os, shutil, struct, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
@@ -179,6 +179,12 @@ def compare_clod(out_path, ref_path, pos_eps=1e-5, nrm_eps=1e-3, uv_eps=1e-5, sk
     return "FLOATEQ", "size %d vs %d" % (A["size"], B["size"])
 
 
+def export_folder(out, label, index):
+    """The folder the T3 export of the file of the given index of the corpus writes into: one of the file's own under the
+    folder of its project, so that what it holds is what that file wrote, whatever runs beside it."""
+    return os.path.join(out, label, "f%d" % index)
+
+
 def find_ref(ref_dir, basename):
     direct = os.path.join(ref_dir, basename)
     if os.path.isfile(direct):
@@ -266,8 +272,8 @@ def main():
     export_not_failed = []
     os.makedirs(args.out, exist_ok=True)
 
-    def run_file(item):
-        label, ref_rel, path = item
+    def run_file(indexed):
+        index, (label, ref_rel, path) = indexed
         res = {"label": label, "ref_rel": ref_rel, "path": path}
         if not is_ole(path):
             res["stub"] = True
@@ -280,9 +286,11 @@ def main():
             r = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), "--parse", path], capture_output=True)
             res["t2"] = r.returncode == 0
         if args.t3:
-            stem = os.path.splitext(os.path.basename(path))[0]
-            outdir = os.path.join(args.out, label, stem)
-            os.makedirs(outdir, exist_ok=True)
+            # the folder of the file's own (export_folder), emptied first: it holds what this export wrote
+            outdir = export_folder(args.out, label, index)
+            if os.path.isdir(outdir):
+                shutil.rmtree(outdir)
+            os.makedirs(outdir)
             cmd = [export_bin, "--frame", "0", "--db", args.graphics, path, outdir]
             if args.verbose:
                 cmd.insert(1, "-v")
@@ -296,7 +304,7 @@ def main():
 
     results = []
     with ThreadPoolExecutor(max_workers=args.jobs) as ex:
-        for res in ex.map(run_file, corpus):
+        for res in ex.map(run_file, enumerate(corpus)):
             results.append(res)
 
     identical = floateq = hard_diff = us_only = mapext_masked = 0
