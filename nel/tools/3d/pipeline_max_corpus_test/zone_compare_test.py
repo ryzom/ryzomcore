@@ -22,14 +22,18 @@ sys.path.insert(0, HERE)  # the folder of the script is not on the path of every
 import zone_corpus
 
 
-def zone_bytes(version, vertices=4):
+def zone_bytes(version, vertices=4, borders=()):
     """A zone without patches as CZone::serial writes it: its version, the magic, the zone id, the box (its version, its
-    centre and half size), the bias and scale of the patches, the number of vertices, and no border vertex, patch or
-    connection"""
+    centre and half size), the bias and scale of the patches, the number of vertices, the border vertices (each
+    (current vertex, neighbour zone, neighbour vertex) as CBorderVertex::serial writes it: its version and three uint16),
+    and no patch or connection"""
     out = bytes([version]) + b"ZONE" + struct.pack("<H", 17)
     out += bytes([0]) + struct.pack("<6f", 1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
     out += struct.pack("<3f", 0.5, 0.25, 0.125) + struct.pack("<f", 2.0)
-    out += struct.pack("<I", vertices) + struct.pack("<I", 0) + struct.pack("<I", 0) + struct.pack("<I", 0)
+    out += struct.pack("<I", vertices) + struct.pack("<I", len(borders))
+    for current, zone, neighbor in borders:
+        out += bytes([0]) + struct.pack("<3H", current, zone, neighbor)
+    out += struct.pack("<I", 0) + struct.pack("<I", 0)
     return out
 
 
@@ -57,6 +61,15 @@ class ZoneCompareTest(unittest.TestCase):
         current = self.write("current.zone", zone_bytes(5))
         other = self.write("other.zone", zone_bytes(4, vertices=5))
         self.assertNotEqual("exact", zone_corpus.compare_zone(current, other)[0])
+
+    def test_a_zone_with_border_vertices_is_read_past_them(self):
+        # (7 bytes each, as NeL writes them; a reader that skips another size reads the patches from the wrong place)
+        borders = [(1, 18, 2), (3, 16, 0)]
+        current = self.write("current.zone", zone_bytes(5, borders=borders))
+        older = self.write("older.zone", zone_bytes(4, borders=borders))
+        self.assertEqual("exact", zone_corpus.compare_zone(current, older)[0])
+        other = self.write("other.zone", zone_bytes(4, borders=[(1, 18, 2), (3, 16, 1)]))
+        self.assertEqual("diff", zone_corpus.compare_zone(current, other)[0])
 
 
 class BrickFolderTest(unittest.TestCase):

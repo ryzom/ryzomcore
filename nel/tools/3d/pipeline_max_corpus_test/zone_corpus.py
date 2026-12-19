@@ -108,7 +108,7 @@ def zone_masks(d):
     p.skip(24 + 12 + 4)
     p.skip(4)          # NumVertices
     nBorder = p.u32()
-    p.skip(nBorder * 11)
+    p.skip(nBorder * 7)  # CBorderVertex: its version, CurrentVertex, NeighborZoneId, NeighborVertex (uint16)
     nPatch = p.u32()
     for _ in range(nPatch):
         pver = p.u8()
