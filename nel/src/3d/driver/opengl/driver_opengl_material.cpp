@@ -1133,7 +1133,8 @@ ITexture *CDriverGL::lightMapBaseTexture(const CMaterial &mat)
 	// A LightMap material without a texture at stage 0 is drawn as with a white one: its lightmaps as they are lit,
 	// doubled in the x2 mode, in every driver. (The texture stages of legacy OpenGL left a stage without a texture
 	// out, the doubling of the x2 mode with it; the effects of Direct3D sample a texture there)
-	ITexture *text = mat.getTexture(0);
+	// (a cube texture without faces is none: CTextureCube::drawnTexture)
+	ITexture *text = CTextureCube::drawnTexture(mat.getTexture(0));
 	if (text)
 		return text;
 	if (!m_WhiteTexture)

@@ -1630,6 +1630,9 @@ bool CDriverGL3::uploadTextureCube (ITexture& tex, CRect& /* rect */, uint8 /* n
 bool CDriverGL3::activateTexture(uint stage, ITexture *tex)
 {
 	H_AUTO_OGL(activateTexture)
+	// a cube texture without faces has no image: the stage is one without a texture, as the incomplete texture of the
+	// legacy OpenGL driver leaves its unit (the programs read the stages from the textures activated here)
+	tex = CTextureCube::drawnTexture(tex);
 	if (_CurrentTexture[stage] != tex)
 	{
 		// The unit is made the active one below, and only when something is set on it:

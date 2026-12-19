@@ -52,6 +52,25 @@ public:
 	void setTexture(TFace f, ITexture *t);
 	ITexture* getTexture(TFace f) { return _Textures[f]; }
 
+	/// Whether a face is set. A cube without faces has no image: a stage of a material with it draws as a stage without
+	/// a texture, in every driver (see drawnTexture; doGenerate says it)
+	bool hasFaces() const
+	{
+		for (uint i = 0; i < 6; ++i)
+		{
+			if (_Textures[i] != nullptr)
+				return true;
+		}
+		return false;
+	}
+
+	/// The texture a stage of a material draws with: the texture, or none for a cube texture without faces
+	static ITexture *drawnTexture(ITexture *texture)
+	{
+		if (texture && texture->isTextureCube() && !static_cast<const CTextureCube *>(texture)->hasFaces())
+			return nullptr;
+		return texture;
+	}
 
 	/**
 	 * Set the name of the file containing the texture

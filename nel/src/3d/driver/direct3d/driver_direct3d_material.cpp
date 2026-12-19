@@ -322,12 +322,21 @@ static inline void setShaderParam(CMaterialDrvInfosD3D *pShader, uint index, flo
 }
 
 // ***************************************************************************
+/// The texture a stage of the material draws with: none for a cube texture without faces, which has no image, so that
+/// the stage draws as a stage without a texture, as in the OpenGL drivers (the texture is still set up)
+static inline ITexture *stageTexture(const CMaterial &mat, uint stage)
+{
+	return CTextureCube::drawnTexture(mat.getTexture(uint8(stage)));
+}
+
+// ***************************************************************************
 ITexture *CDriverD3D::lightMapBaseTexture(const CMaterial &mat)
 {
 	// A LightMap material without a texture at stage 0 is drawn as with a white one: its lightmaps as they are lit,
 	// doubled in the x2 mode, in every driver. (The texture stages of legacy OpenGL left a stage without a texture
 	// out, the doubling of the x2 mode with it; the effects of Direct3D sample a texture there)
-	ITexture *text = mat.getTexture(0);
+	// (a cube texture without faces is none: CTextureCube::drawnTexture)
+	ITexture *text = CTextureCube::drawnTexture(mat.getTexture(0));
 	if (text)
 		return text;
 	if (!m_WhiteTexture)
@@ -428,7 +437,7 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 		uint numUsedTexStages = 0;
 		for(numUsedTexStages = 0; numUsedTexStages < IDRV_MAT_MAXTEXTURES; ++numUsedTexStages)
 		{
-			if (mat.getTexture(uint8(numUsedTexStages)) == NULL) break;
+			if (stageTexture(mat, numUsedTexStages) == NULL) break;
 		}
 
 		H_AUTO_D3D(CDriverD3D_setupMaterial_touchupdate)
@@ -530,7 +539,7 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 						for(stage=0 ; stage<maxTexture; ++stage)
 						{
 							// Build the tex env
-							pShader->buildTexEnv (stage, mat._TexEnvs[stage], mat.getTexture(uint8(stage)) != NULL);
+							pShader->buildTexEnv(stage, mat._TexEnvs[stage], stageTexture(mat, stage) != NULL);
 						}
 					}
 				}
@@ -543,7 +552,7 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 						pShader->ActivateInvViewModelTexMT[stage] = false;
 
 						// Build the tex env
-						ITexture	*text= mat.getTexture(uint8(stage));
+						ITexture *text = stageTexture(mat, stage);
 						if (text && text->isTextureCube())
 						{
 							if (mat.getTexCoordGen(stage))
@@ -618,7 +627,7 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 							for(stage=0 ; stage<(uint)maxTexture; stage++)
 							{
 								// Stage used ?
-								normalShaderDesc.StageUsed[stage] = mat.getTexture (uint8(stage)) != NULL;
+								normalShaderDesc.StageUsed[stage] = stageTexture(mat, stage) != NULL;
 								normalShaderDesc.TexEnvMode[stage] = mat.getTexEnvMode(uint8(stage));
 							}
 
@@ -732,7 +741,7 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 			uint stage;
 			for(stage=0 ; stage<maxTexture; ++stage)
 			{
-				ITexture	*text= mat.getTexture(uint8(stage));
+				ITexture *text = stageTexture(mat, stage);
 				if (text)
 				{
 					// activate the texture, or disable texturing if NULL.
@@ -811,7 +820,7 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 				{
 					// If tex gen mode is used, or a cube texture is used, then use the matrix 'as it'.
 					// Must build a 3x3 matrix for 2D texture coordinates in D3D (which is kind of weird ...)
-					if (pShader->TexGen[stage] != D3DTSS_TCI_PASSTHRU || (mat.getTexture(uint8(stage)) && mat.getTexture(uint8(stage))->isTextureCube()))
+					if (pShader->TexGen[stage] != D3DTSS_TCI_PASSTHRU || (text && text->isTextureCube()))
 					{
 						NL_D3D_MATRIX(userMtx, mat.getUserTexMat(stage));
 					}
@@ -1431,7 +1440,7 @@ bool CDriverD3D::needsConstants (uint &numConstant, uint &firstConstant, uint &s
 	std::set<uint> alphaPipe[2];  // constant used to compute the alpha component
 	for (uint i=0; i<IDRV_MAT_MAXTEXTURES; i++)
 	{
-		if (!mat.getTexture(uint8(i))) break;
+		if (!stageTexture(mat, i)) break;
 		CMaterial::CTexEnv texEnv;
 		texEnv.EnvPacked = mat.getTexEnvMode(i);
 		rgbPipe[1].clear();
@@ -1531,14 +1540,14 @@ bool CDriverD3D::needsConstantForDiffuse (CMaterial &mat)
 	// If lighted, don't need the tfactor
 	if (mat.isLighted())
 		return false;
-	if (mat.getTexture(0) == NULL) return true; // RGB diffuse is output
+	if (stageTexture(mat, 0) == NULL) return true; // RGB diffuse is output
 	// Inspect the RGB & alpha pipe : if a diffuse value manage to propagate to the last stage, and if the pipe is required for
 	// fragment blending, then diffuse is useful in the shader, and thus must be replaced by constant for unlighted material
 	bool propRGB = false;     // diffuse RGB propagated to current stage
 	bool propAlpha = false;   // diffuse RGB propagated to current stage
 	for (uint i=0; i<IDRV_MAT_MAXTEXTURES; i++)
 	{
-		if (!mat.getTexture(uint8(i))) break;
+		if (!stageTexture(mat, i)) break;
 		CMaterial::CTexEnv texEnv;
 		texEnv.EnvPacked = mat.getTexEnvMode(i);
 		bool newPropRGB = false;
@@ -1635,7 +1644,7 @@ void CDriverD3D::computeRelevantTexEnv(CMaterial &mat, bool rgbPipe[IDRV_MAT_MAX
 	uint numStages = 0;
 	for (uint i=0; i<IDRV_MAT_MAXTEXTURES; i++)
 	{
-		if (mat.getTexture(uint8(i)) == NULL) break;
+		if (stageTexture(mat, i) == NULL) break;
 		++ numStages;
 	}
 	std::fill(rgbPipe, rgbPipe + IDRV_MAT_MAXTEXTURES, false);

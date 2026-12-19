@@ -642,7 +642,8 @@ void CDriverGL3::setupNormalMaterial()
 			uint64 texSamplerMode = 0;
 			for (uint stage = 0; stage < maxTex; ++stage)
 			{
-				NL3D::ITexture *tex = mat._Textures[stage];
+				// (a stage of a cube texture without faces is one without a texture, as activateTexture leaves it)
+				NL3D::ITexture *tex = CTextureCube::drawnTexture(mat._Textures[stage]);
 				if (tex)
 				{
 					textureActive |= (1 << stage);
@@ -1146,7 +1147,8 @@ ITexture *CDriverGL3::lightMapBaseTexture(const CMaterial &mat)
 	// A LightMap material without a texture at stage 0 is drawn as with a white one: its lightmaps as they are lit,
 	// doubled in the x2 mode, in every driver. (The texture stages of legacy OpenGL left a stage without a texture
 	// out, the doubling of the x2 mode with it; the effects of Direct3D sample a texture there)
-	ITexture *text = mat.getTexture(0);
+	// (a cube texture without faces is none: CTextureCube::drawnTexture)
+	ITexture *text = CTextureCube::drawnTexture(mat.getTexture(0));
 	if (text)
 		return text;
 	if (!m_WhiteTexture)

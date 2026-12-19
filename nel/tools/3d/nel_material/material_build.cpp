@@ -561,9 +561,10 @@ ITexture *buildSlotTexture(const CTextureSlot &slot, SMaterialDesc &remap, bool 
 	{
 		// The reference exporter's cube maps from six bitmaps (Reflect/Refract, Composite). Each face is a file texture,
 		// as the reference exporter builds the six faces of a Reflect/Refract from its bitmap names: a face without a file
-		// name is a file texture without one, as a bitmap without a file name is. (The Direct3D driver reads the format of
-		// each face of a cube, and finds none on a face without a texture. The reference exporter leaves such a face to a
-		// Composite with a missing map, a texmap the .max reader does not decode.)
+		// name is a file texture without one, as a bitmap without a file name is. (A face that is not set is drawn as the
+		// first face that is, CTextureCube::doGenerate, and a cube without faces as a stage without a texture, with a
+		// warning, in every driver. The reference exporter leaves faces unset for a Composite with a missing map, a texmap
+		// the .max reader does not decode.)
 		CTextureCube *cube = new CTextureCube;
 		cube->setWrapS(ITexture::Clamp);
 		cube->setWrapT(ITexture::Clamp);

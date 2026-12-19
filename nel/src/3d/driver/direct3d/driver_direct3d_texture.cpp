@@ -360,7 +360,8 @@ bool CDriverD3D::generateD3DTexture (ITexture& tex, bool textureDegradation, D3D
 		// set the first face that is, as it gives a face of another upload format, or of another pixel format where
 		// the upload format follows the pixels (Auto): a cube has six faces or none, and its faces differ in pixel
 		// format only where they share an upload format that is not Auto. A cube without faces makes no texture, as
-		// the OpenGL drivers give their texture no image, and the stage draws without one.
+		// the OpenGL drivers give their texture no image, and the material draws its stage as one without a texture
+		// (CTextureCube::drawnTexture).
 		CTextureCube *textureCube = static_cast<CTextureCube *>(&tex);
 		ITexture *reference = NULL;
 		bool sameSource = true;

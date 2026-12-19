@@ -2681,19 +2681,20 @@ struct CCubeCase
 	bool UploadFormat; // every face uploaded as RGBA8888 (else as its pixels are)
 	int Changed; // the face drawn otherwise than in the cube of every face, -1 none, 6 every face
 	int DrawnAs; // the face drawn in its place, -1 black
-	bool Warning; // the cube says that a face is not as the first
+	const char *Warning; // the warning the cube gives of its faces, if any
 };
 
 // What CTextureCube::doGenerate makes of a cube for every driver: a face that is not set is the first face that is; a
 // face of another size is resampled (RGBA); a face of another pixel format is the first face where the upload format
-// follows the pixels, and is drawn from its own pixels where the faces share an upload format
+// follows the pixels, and is drawn from its own pixels where the faces share an upload format; a cube without faces is
+// drawn as a stage without a texture, with a warning
 const CCubeCase s_CubeCases[] = {
-	{ "every_face", -1, false, false, false, -1, -1, false },
-	{ "one_face_unset", 5, false, false, false, 5, 0, false },
-	{ "face_of_other_size", -1, true, false, false, -1, -1, false },
-	{ "face_of_other_format", -1, false, true, false, 2, 0, true },
-	{ "face_of_other_format_one_upload_format", -1, false, true, true, 2, -1, false },
-	{ "no_face", 6, false, false, false, 6, -1, false },
+	{ "every_face", -1, false, false, false, -1, -1, nullptr },
+	{ "one_face_unset", 5, false, false, false, 5, 0, nullptr },
+	{ "face_of_other_size", -1, true, false, false, -1, -1, nullptr },
+	{ "face_of_other_format", -1, false, true, false, 2, 0, "Bad TextureCube: different Pixel format" },
+	{ "face_of_other_format_one_upload_format", -1, false, true, true, 2, -1, nullptr },
+	{ "no_face", 6, false, false, false, 6, -1, "a cube texture without faces is drawn as a stage without a texture" },
 };
 
 const CRGBA s_CubeFaceColors[6] = { CRGBA(255, 0, 0), CRGBA(0, 255, 0), CRGBA(0, 0, 255), CRGBA(255, 255, 0), CRGBA(255, 0, 255), CRGBA(0, 255, 255) };
@@ -2799,17 +2800,41 @@ void testCubeFaces(CDriverIT<D> &)
 			EXPECT_GT(changed, 0u) << "the face is not seen on the sphere";
 		if (cc.Changed == 6)
 		{
-			// no face: the sphere in one colour, as the driver draws a stage of a texture without an image
+			// no face: the sphere as the driver draws it without the texture, the stage without a texture, which is the
+			// colour of the material on every driver
 			EXPECT_EQ(wrong, 0u) << "the sphere of a cube without faces is not of one colour";
 			std::cout << "  " << testDriverName(D) << ", cube without faces: the sphere drawn in " << uniform.toString() << std::endl;
+			EXPECT_TRUE(nearColor(uniform, s_CubeMaterialColor, 3)) << "the sphere of a cube without faces is drawn in " << uniform.toString()
+			                                                        << ", not in the colour of the material " << s_CubeMaterialColor.toString();
+			CMaterial without;
+			without.initUnlit();
+			without.setColor(s_CubeMaterialColor);
+			CBitmap plain;
+			for (uint frame = 0; frame < 2; ++frame)
+			{
+				beginFrame(drv);
+				setupFrontView(drv, s_Size, s_Size);
+				drawMesh(drv, vb, ib, without);
+				endFrame(drv, plain);
+			}
+			EXPECT_EQ(countDiffering(picture, plain, 3), 0u) << "the sphere of a cube without faces is drawn otherwise than without the texture";
 		}
 		else if (cc.Changed >= 0)
 			EXPECT_EQ(wrong, 0u) << "the face is not drawn as " << cubeFaceDrawn(cc.DrawnAs).toString() << " (" << first.toString() << ")";
-		bool warned = false;
+		// the warning of the case, once, and no other of the cube
+		uint warned = 0, other = 0;
 		const std::vector<CLogCapture::CLine> lines = d.log().lines(logStart);
 		for (size_t i = 0; i < lines.size(); ++i)
-			warned = warned || (lines[i].Type == CLog::LOG_WARNING && lines[i].Text.find("Bad TextureCube") != std::string::npos);
-		EXPECT_EQ(warned, cc.Warning) << formatLog(lines);
+		{
+			if (lines[i].Type != CLog::LOG_WARNING || lines[i].Text.find("Bad TextureCube") == std::string::npos)
+				continue;
+			if (cc.Warning && lines[i].Text.find(cc.Warning) != std::string::npos)
+				++warned;
+			else
+				++other;
+		}
+		EXPECT_EQ(warned, cc.Warning ? 1u : 0u) << (cc.Warning ? cc.Warning : "no warning") << ": " << formatLog(lines);
+		EXPECT_EQ(other, 0u) << formatLog(lines);
 	}
 }
 

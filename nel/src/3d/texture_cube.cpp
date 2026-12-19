@@ -70,7 +70,11 @@ void CTextureCube::doGenerate(bool /* async */)
 		}
 
 	if( pRefTex == nullptr)
-		return; // There are NO texture
+	{
+		// no image: the drivers draw a stage with it as a stage without a texture (drawnTexture)
+		nlwarning("Bad TextureCube: a cube texture without faces is drawn as a stage without a texture");
+		return;
+	}
 
 	pRefTex->generate();
 	// The reference texture must be square and power of 2
