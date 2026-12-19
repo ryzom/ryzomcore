@@ -1161,6 +1161,41 @@ void testNelVPRefusedAgain(CDriverIT<D> &)
 		checkNelVPRefused(d, s_BackFaceNelVP, "back-face colour");
 }
 
+/// A NeL vertex program that the driver built is not built again by a later compileVertexProgram (the wind tree asks
+/// for its programs at each mesh block it draws): no text of it goes to a compiler again, and it draws as before
+template <TTestDriver D>
+void testNelVPBuiltOnce(CDriverIT<D> &)
+{
+	CTestDriver own;
+	std::string skip, error;
+	if (!own.open(D, s_Size, s_Size, skip, error, -1, IDriver::DiagnosticDebugOutput | IDriver::DiagnosticProgramSources))
+	{
+		if (!skip.empty())
+			GTEST_SKIP() << skip;
+		FAIL() << error;
+	}
+	IDriver *drv = own.driver();
+	if (!drv->supportVertexProgram(IProgram::nelvp))
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no NeL vertex programs";
+	CSmartPtr<CVertexProgram> program = new CVertexProgram();
+	{
+		IProgram::CSource *source = new IProgram::CSource();
+		source->Profile = IProgram::nelvp;
+		source->DisplayName = "test/built once/nelvp";
+		source->setSource(s_ClipNelVP);
+		program->addSource(source);
+	}
+	ASSERT_TRUE(drv->compileVertexProgram(program)) << "the program is not built";
+	for (uint call = 0; call < 2; ++call)
+	{
+		const size_t logSize = own.log().size();
+		EXPECT_TRUE(drv->compileVertexProgram(program)) << "the program built is refused";
+		const std::vector<CLogCapture::CLine> lines = own.log().lines(logSize);
+		EXPECT_TRUE(lines.empty()) << "the program is built again: " << formatLog(lines);
+	}
+	checkNelVPRect(own, program, "built once");
+}
+
 // ***************************************************************************
 // Materials and states drawn by every driver, compared with the legacy OpenGL driver
 
@@ -6290,6 +6325,7 @@ NL_DRIVER_TEST(programOfAReleasedDriver, testProgramOfAReleasedDriver)
 NL_DRIVER_TEST(programRefusedByAReleasedDriver, testProgramRefusedByAReleasedDriver)
 NL_DRIVER_TEST(programRefusedByTheDisplayBefore, testProgramRefusedByTheDisplayBefore)
 NL_DRIVER_TEST(nelvpRefusedAgain, testNelVPRefusedAgain)
+NL_DRIVER_TEST(nelvpBuiltOnce, testNelVPBuiltOnce)
 NL_DRIVER_TEST(drawCost, testDrawCost)
 NL_DRIVER_TEST(multiLodKeptPasses, testMultiLodKeptPasses)
 NL_DRIVER_TEST(multiLodFadedCoarseLevel, testMultiLodFadedCoarseLevel)

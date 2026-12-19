@@ -774,9 +774,12 @@ bool CDriverGL3::compileInsertVertexProgram(CVertexProgram *program)
 
 bool CDriverGL3::compileVertexProgram(CVertexProgram *program)
 {
-	// Refused by this display, before the GLSL is made of a nelvp source: a program whose conversion fails is not
-	// converted again at each draw
-	if (program->m_DrvInfo == nullptr && program->m_CompileFailed)
+	// Built, or refused by this display, before the GLSL is made of a nelvp source: a program whose conversion fails is not
+	// converted again at each draw, and the constant buffer and the clip variant of one that is built are not made again
+	// at each call (the wind tree asks for its programs at each mesh block it draws, CMeshVPWindTree::isMBRVpOk)
+	if (program->m_DrvInfo != nullptr)
+		return true;
+	if (program->m_CompileFailed)
 		return false;
 
 	// Check for VP insert profile (glsl3vi)
