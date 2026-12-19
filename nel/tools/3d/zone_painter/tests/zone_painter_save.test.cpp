@@ -488,6 +488,39 @@ TEST(ZonePainterSave, ANullEditThatDiffersFromItsInputNamesTheStream)
 	EXPECT_TRUE(logHas(log, "FAIL null-edit: not identical to the input with the tool's saver records (1 difference)")) << tail(log, 6);
 }
 
+// --verify-identical also fails for a file whose directory holds a time, which a tool's save does not write: the null edit of
+// a copy of the test scene is identical, and the same file with a time in its root entry is not, with a line that names it
+// (a file of the document class has none, so the time is put there; --verify-only compares a file written earlier)
+TEST(ZonePainterSave, ANullEditWhoseDirectoryHoldsATimeIsNotIdentical)
+{
+	const std::string dir = scratchDir("verify_times");
+	const std::string src = dir + "src.max", saved = dir + "null.max", timed = dir + "timed.max";
+	std::string err;
+	ASSERT_TRUE(testSceneCopy(src, 0, {}, err)) << err;
+	ASSERT_EQ(0, runPainter({ src, "--null-edit", "--out", saved, "--verify-identical" }, dir + "null.log")) << tail(dir + "null.log", 6);
+	EXPECT_FALSE(logHas(dir + "null.log", "holds times")) << linesWith(dir + "null.log", "ERROR");
+
+	std::vector<uint8> bytes = bytesOf(saved);
+	ASSERT_GE(bytes.size(), 512u);
+	uint16 shift;
+	uint32 firstDirectory;
+	memcpy(&shift, &bytes[30], 2);
+	memcpy(&firstDirectory, &bytes[48], 4);
+	const size_t root = ((size_t)firstDirectory + 1) << shift;
+	ASSERT_LT(root + 128, bytes.size());
+	ASSERT_EQ(5, bytes[root + 66]) << "the first entry of the directory is the root";
+	bytes[root + 108] = 1; // the modification time of the root entry
+	{
+		std::ofstream f(timed.c_str(), std::ios::binary);
+		f.write((const char *)&bytes[0], (std::streamsize)bytes.size());
+	}
+	const std::string log = dir + "timed.log";
+	EXPECT_EQ(1, runPainter({ src, "--null-edit", "--out", timed, "--verify-identical", "--verify-only" }, log)) << tail(log, 6);
+	EXPECT_TRUE(logHas(log, "ERROR: the directory of '" + timed + "' holds times")) << linesWith(log, "ERROR");
+	EXPECT_FALSE(logHas(log, "ERROR: stream")) << "only the time differs: " << linesWith(log, "ERROR");
+	EXPECT_EQ(0, runPainter({ src, "--null-edit", "--out", saved, "--verify-identical", "--verify-only" }, dir + "again.log")) << tail(dir + "again.log", 6);
+}
+
 // A zone whose place is not read at the time of its file refuses the open as a whole, in every mode that opens a file: the
 // error names the file, the zone, the node and its controller, and the remedy; exit code 1, nothing written. The brick 1_AA
 // linked under anim_box: at frame 25 it has no place, at frame 0 the same file opens

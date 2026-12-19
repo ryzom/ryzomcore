@@ -1139,7 +1139,7 @@ bool zpLegacyWantThumbnail();
 bool prepareThumbnailOverride(const std::string &srcMax, std::vector<uint8> &siOut,
                               bool &haveOverride, bool want,
                               const std::vector<uint> *zoneIds = nullptr);
-int saveNullEdit(const PMAXLOAD::SLoadedMax &lm, const std::string &output, bool verifyIdentical);
+int saveNullEdit(const PMAXLOAD::SLoadedMax &lm, const std::string &output, bool verifyIdentical, bool verifyOnly);
 
 // script_and_ui.cpp
 /** Draw one zone's patch control cage (and, at vertex level, its corner markers). */

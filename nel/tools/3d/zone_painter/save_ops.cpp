@@ -197,8 +197,10 @@ void addSummaryOverride(PIPELINE::MAX::CMaxDocument::SSaveOptions &opt, const st
 		opt.ReplaceStreams.push_back(PIPELINE::MAX::CMaxDocument::TStream(ZPTHUMB::kSummaryInformationStream, *si));
 }
 
-/** The root streams of a compound file image, in directory order, and its class id; false when it is no compound file. */
-bool imageStreams(const std::vector<uint8> &image, std::vector<PIPELINE::MAX::CMaxDocument::TStream> &streams, uint8 classId[16], bool &haveClassId)
+/** The root streams of a compound file image, in directory order, its class id, and whether its directory holds times (a tool's
+ * save writes none); false when it is no compound file. */
+bool imageStreams(const std::vector<uint8> &image, std::vector<PIPELINE::MAX::CMaxDocument::TStream> &streams, uint8 classId[16], bool &haveClassId,
+    bool &hasTimes)
 {
 	PIPELINE::MAX::CStorageOleIn in;
 	if (!in.openMemory(image))
@@ -212,6 +214,7 @@ bool imageStreams(const std::vector<uint8> &image, std::vector<PIPELINE::MAX::CM
 			return false;
 	}
 	haveClassId = in.getClassId(classId);
+	hasTimes = in.hasEntryTimes();
 	return true;
 }
 
@@ -222,10 +225,12 @@ bool imageStreams(const std::vector<uint8> &image, std::vector<PIPELINE::MAX::CM
  * A null edit writes the input as a tool's save writes it: every stream as loaded, but for the
  * saver records a tool writes (PIPELINE::MAX::stampToolSave, a step of every save of the
  * document). With verifyIdentical the output is compared with exactly that: the loaded input with
- * the same step applied in memory, every stream byte for byte, in its order, and the class id. A
- * stream that differs is named.
+ * the same step applied in memory, every stream byte for byte, in its order, and the class id, and
+ * the directory of the output holds no times, as a tool's save writes it. A stream that differs is
+ * named. With verifyOnly nothing is saved: the file at output, written earlier, is the one
+ * compared.
  */
-int saveNullEdit(const PMAXLOAD::SLoadedMax &lm, const std::string &output, bool verifyIdentical)
+int saveNullEdit(const PMAXLOAD::SLoadedMax &lm, const std::string &output, bool verifyIdentical, bool verifyOnly)
 {
 	PIPELINE::MAX::CMaxDocument *doc = lm.Document;
 	if (!doc)
@@ -236,7 +241,7 @@ int saveNullEdit(const PMAXLOAD::SLoadedMax &lm, const std::string &output, bool
 	PIPELINE::MAX::CMaxDocument::SSaveOptions opt;
 	opt.Assemble = true;
 	std::string err;
-	if (!doc->saveCopy(output, err, opt))
+	if (!verifyOnly && !doc->saveCopy(output, err, opt))
 	{
 		fprintf(stderr, "ERROR: save: %s\n", err.c_str());
 		return 1;
@@ -249,14 +254,14 @@ int saveNullEdit(const PMAXLOAD::SLoadedMax &lm, const std::string &output, bool
 	// What the output must hold: the input as loaded, with the saver records a tool writes
 	std::vector<PIPELINE::MAX::CMaxDocument::TStream> in, out;
 	uint8 inId[16], outId[16];
-	bool inHasId = false, outHasId = false;
+	bool inHasId = false, outHasId = false, inHasTimes = false, outHasTimes = false;
 	std::vector<uint8> written;
-	if (!imageStreams(doc->fileBytes(), in, inId, inHasId))
+	if (!imageStreams(doc->fileBytes(), in, inId, inHasId, inHasTimes))
 	{
 		fprintf(stderr, "ERROR: null-edit: the input as loaded is not a compound file\n");
 		return 1;
 	}
-	if (!PIPELINE::MAX::readFileBytes(output, written, err) || !imageStreams(written, out, outId, outHasId))
+	if (!PIPELINE::MAX::readFileBytes(output, written, err) || !imageStreams(written, out, outId, outHasId, outHasTimes))
 	{
 		fprintf(stderr, "ERROR: null-edit: '%s' does not read back as a compound file%s%s\n", output.c_str(), err.empty() ? "" : ": ", err.c_str());
 		return 1;
@@ -307,6 +312,11 @@ int saveNullEdit(const PMAXLOAD::SLoadedMax &lm, const std::string &output, bool
 	if (inHasId != outHasId || (inHasId && memcmp(inId, outId, 16) != 0))
 	{
 		fprintf(stderr, "ERROR: the class id of the file differs from the input's\n");
+		++diffs;
+	}
+	if (outHasTimes)
+	{
+		fprintf(stderr, "ERROR: the directory of '%s' holds times, which a tool's save does not write\n", output.c_str());
 		++diffs;
 	}
 	if (diffs)

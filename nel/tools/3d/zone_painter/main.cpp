@@ -900,7 +900,10 @@ int main(int argc, char **argv)
 	args.addArg("", "null-edit", "", "Headless: resolve carriers, write back untouched pristine blobs, save to --out");
 	args.addArg("", "verify-identical", "",
 	    "With --null-edit: compare the output with the input as a tool's save writes it (the input with the saver records "
-	    "a tool writes): every stream byte for byte, in order, and the class id; a stream that differs is named");
+	    "a tool writes): every stream byte for byte, in order, and the class id, and the directory holds no times; a stream "
+	    "that differs is named");
+	args.addArg("", "verify-only", "",
+	    "Test/CI only: with --null-edit --verify-identical, save nothing and compare the file --out names, written earlier");
 	args.addArg("", "dump-zones", "dir", "Headless: write every built display CZone and report counts");
 	args.addArg("", "check-ligozone", "file.ligozone",
 	            "Test/CI only: after .max-derived footprint, compare mask/size to an existing "
@@ -1801,6 +1804,11 @@ args.addArg("", "instances", "NxM",
 		fprintf(stderr, "ERROR: --null-edit refuses to save in place; give --out <output.max>\n");
 		return 1;
 	}
+	if (args.haveLongArg("verify-only") && !(nullEdit && args.haveLongArg("verify-identical")))
+	{
+		fprintf(stderr, "ERROR: --verify-only goes with --null-edit --verify-identical\n");
+		return 1;
+	}
 	if (nullEdit && args.haveLongArg("out")
 	    && absFilePath(args.getLongArg("out")[0]) == input)
 	{
@@ -2622,7 +2630,7 @@ args.addArg("", "instances", "NxM",
 	{
 		std::string err;
 		if (!core.writeBack(err)) { fprintf(stderr, "ERROR: write-back: %s\n", err.c_str()); return 1; }
-		int saveRc = saveNullEdit(lm, args.getLongArg("out")[0], args.haveLongArg("verify-identical"));
+		int saveRc = saveNullEdit(lm, args.getLongArg("out")[0], args.haveLongArg("verify-identical"), args.haveLongArg("verify-only"));
 		return saveRc ? saveRc : rc;
 	}
 	if (!savePath.empty())
