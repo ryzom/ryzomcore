@@ -189,6 +189,28 @@ QString texmapWords(CSceneClass *mtl, const std::string &classId)
 	return QString("a texmap of class %1").arg(fromUtf8(classId));
 }
 
+/// What a texture slot of a .max file that holds a cube map (a Reflect/Refract texmap) is: its bitmaps by the faces as the
+/// texmap names them (up, down, left, right, front, back: the faces +Z, -Z, -X, +X, -Y, +Y of NL3D::CTextureCube), and
+/// that the editor shows it and does not change it
+QString cubeMapText(uint slot, const NLMTL::CTextureSlot &texture)
+{
+	static const struct
+	{
+		uint Face;
+		const char *Name;
+	} faces[] = { { 4, "Up" }, { 5, "Down" }, { 1, "Left" }, { 0, "Right" }, { 3, "Front" }, { 2, "Back" } };
+	QStringList files;
+	for (const auto &f : faces)
+	{
+		const QString name = QFileInfo(fromUtf8(texture.CubeFiles[f.Face]).replace('\\', '/')).fileName();
+		files << QString("%1 %2").arg(QString::fromLatin1(f.Name), name.isEmpty() ? QString("(no bitmap)") : name);
+	}
+	return QString("Texture slot %1 holds the Reflect/Refract cube map '%2', of the bitmaps %3. The view draws the cube; the editor does not change it, as it "
+	               "writes no cube map into a .max file.")
+	    .arg(slot + 1)
+	    .arg(fromUtf8(texture.Name), files.join(", "));
+}
+
 /// A mesh shape without a vertex (an open spline converts to one): nothing of it is drawn
 bool hasNoVertex(NL3D::IShape *shape)
 {
@@ -510,6 +532,10 @@ struct CNodeMaker
 								        .arg(s + 1)
 								        .arg(texmapWords(mtl, params.Slots[s].ClassName))));
 						}
+					// a texture slot that holds a cube map: its bitmaps, and that it is shown and not changed
+					for (uint s = 0; s < NLMTL::NumTextureSlots; ++s)
+						if (params.Slots[s].Kind == NLMTL::TexMapCube)
+							node.addProblem(SProblem(SeverityInfo, ProblemLoad, cubeMapText(s, params.Slots[s]), "Change it in 3ds Max."));
 					// values NeL stops on: the shapes show the default material for it until one is chosen
 					NLMTL::CBuildOptions check;
 					check.ExportLighting = false;

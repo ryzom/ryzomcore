@@ -57,6 +57,7 @@
 #include <nel/3d/particle_system.h>
 #include <nel/3d/particle_system_shape.h>
 #include <nel/3d/seg_remanence_shape.h>
+#include <nel/3d/texture_cube.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/water_shape.h>
 #include <nel/pipeline/asset_paths.h>
@@ -2182,6 +2183,108 @@ TEST_F(CUTMtledDocMaxCorpus, ATexmapTheEditorDoesNotReadIsSaid)
 			if (p.Text.contains("holds a Mix texmap, from which no texture is built: the view shows none for this slot") && !p.Remedy.isEmpty())
 				++marks;
 	EXPECT_EQ(1u, marks);
+	session.close(doc);
+}
+
+namespace {
+
+/// The NeL Materials of a document whose texture slot holds a cube map
+std::vector<TNodeId> cubeMapMaterials(CDocument *doc, uint slot)
+{
+	std::vector<TNodeId> found;
+	const std::vector<TNodeId> ids = doc->nodeIds();
+	for (size_t i = 0; i < ids.size(); ++i)
+		if (doc->node(ids[i])->kind() == NodeNel && doc->node(ids[i])->params().Slots[slot].Kind == TexMapCube)
+			found.push_back(ids[i]);
+	return found;
+}
+
+/// The problems of a node that contain a text
+std::vector<SProblem> problemsWith(const CMaterialNode *node, const QString &words)
+{
+	std::vector<SProblem> found;
+	for (const SProblem &p : node->problems())
+		if (p.Text.contains(words))
+			found.push_back(p);
+	return found;
+}
+
+} // namespace
+
+// A texture slot that holds a Reflect/Refract texmap (the snowman's slot 2, of a specular material, its source From File)
+// is a cube map of its six bitmaps on the faces of NL3D; a note of the load names them by the faces of the texmap and says
+// that the view draws the cube and that the editor does not change it, as it writes no cube map into a .max file; its
+// files are refused for an edit with that reason; the view's material has the cube of the six files found in the
+// graphics folder, and the material built from the document is that of the built shape. Before, the slot was said not to
+// be read
+TEST_F(CUTMtledDocMaxCorpus, ACubeMapIsShownAndNotChanged)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, "stuff/generique/agents/accessories/ge_mission_snowman.max");
+	ASSERT_TRUE(doc);
+	const std::vector<TNodeId> cubes = cubeMapMaterials(doc, 1);
+	ASSERT_EQ(1u, cubes.size()) << "no NeL Material with a cube map in texture slot 2";
+	const CMaterialNode *node = doc->node(cubes[0]);
+	const CTextureSlot &slot = node->params().Slots[1];
+	const char *faces[NumCubeFaces] = { "spec_box_right.png", "spec_box_left.png", "spec_box_back.png", "spec_box_front.png", "spec_box_top.png", "spec_box_bottom.png" };
+	for (uint f = 0; f < NumCubeFaces; ++f)
+		EXPECT_TRUE(fromUtf8(slot.CubeFiles[f]).endsWith(QString("\\") + faces[f])) << "face " << f << ": " << slot.CubeFiles[f];
+	const std::vector<SProblem> notes = problemsWith(node, "holds the Reflect/Refract cube map");
+	ASSERT_EQ(1u, notes.size());
+	EXPECT_EQ(SeverityInfo, notes[0].Severity);
+	EXPECT_EQ(QString("Texture slot 2 holds the Reflect/Refract cube map 'Map #27', of the bitmaps Up spec_box_top.png, Down spec_box_bottom.png, Left "
+	                  "spec_box_left.png, Right spec_box_right.png, Front spec_box_front.png, Back spec_box_back.png. The view draws the cube; the editor does "
+	                  "not change it, as it writes no cube map into a .max file."),
+	    notes[0].Text);
+	EXPECT_FALSE(notes[0].Remedy.isEmpty());
+	EXPECT_TRUE(problemsWith(node, "does not read").empty());
+	QString why;
+	EXPECT_FALSE(doc->canEditParam(cubes[0], CParamKey(textureParam(1), TexFieldCubeFile1), &why));
+	EXPECT_TRUE(why.contains("cube maps are not written into .max files")) << why.toStdString();
+	NL3D::CMaterial preview;
+	ASSERT_TRUE(doc->buildMaterial(cubes[0], TexturesForPreview, preview, &why)) << why.toStdString();
+	NL3D::CTextureCube *cube = dynamic_cast<NL3D::CTextureCube *>(preview.getTexture(1));
+	ASSERT_TRUE(cube) << "the view's material has no cube in stage 1";
+	for (uint f = 0; f < NumCubeFaces; ++f)
+	{
+		const NL3D::CTextureFile *face = dynamic_cast<const NL3D::CTextureFile *>(cube->getTexture((NL3D::CTextureCube::TFace)f));
+		ASSERT_TRUE(face) << "face " << f;
+		EXPECT_TRUE(QString::fromStdString(face->getFileName()).endsWith(QString("/") + faces[f])) << "face " << f << ": " << face->getFileName();
+	}
+	uint nel = 0, places = 0;
+	checkMaxDocument(doc, nel, places);
+	EXPECT_GT(places, 0u);
+	session.close(doc);
+}
+
+// The Reflect/Refract texmap of the test scene's nel_reflect, made with its default source (Automatic) and no bitmap
+// names, is a cube map too: the note names no bitmap on any face, and the load says, as the export does, that the cube the
+// modelling program renders from the scene is not exported
+TEST(CUTMtledDocMax, ACubeMapWithoutBitmapsIsShownAndItsSourceIsSaid)
+{
+	CScratchProject project("doc_max_cube_map");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	const std::string copy = project.scratch().dir() + "test_scene.max";
+	ASSERT_TRUE(NLMISC::CFile::copyFile(copy, std::string(NEL_REPO_SOURCE) + "nel/tools/3d/pipeline_max/test_scene/test_scene.max"));
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	const std::vector<TNodeId> cubes = cubeMapMaterials(doc, 1);
+	ASSERT_EQ(1u, cubes.size()) << "no NeL Material with a cube map in texture slot 2";
+	const CMaterialNode *node = doc->node(cubes[0]);
+	EXPECT_EQ(QString("nel_reflect"), node->name());
+	for (uint f = 0; f < NumCubeFaces; ++f)
+		EXPECT_TRUE(node->params().Slots[1].CubeFiles[f].empty()) << "face " << f;
+	const std::vector<SProblem> notes = problemsWith(node, "holds the Reflect/Refract cube map");
+	ASSERT_EQ(1u, notes.size());
+	EXPECT_TRUE(notes[0].Text.startsWith("Texture slot 2 holds the Reflect/Refract cube map 'map_reflect_refract', of the bitmaps Up (no bitmap), Down (no "
+	                                     "bitmap), Left (no bitmap), Right (no bitmap), Front (no bitmap), Back (no bitmap). "))
+	    << notes[0].Text.toStdString();
+	const std::vector<SProblem> source = problemsWith(node, "takes its cube from the scene (source Automatic), which is not exported");
+	ASSERT_EQ(1u, source.size());
+	EXPECT_EQ(SeverityWarning, source[0].Severity);
+	EXPECT_TRUE(problemsWith(node, "does not read").empty());
 	session.close(doc);
 }
 

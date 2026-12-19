@@ -1475,11 +1475,28 @@ void CMaterialRollouts::refreshMapButtonWidget(CMapButton *button, uint slot)
 		button->setKind(CMapButton::KindMultiBitmap, kindChangeable, kindReason);
 		break;
 	}
-	case NLMTL::TexMapCube:
+	case NLMTL::TexMapCube: {
+		// the bitmaps of the faces, named as the Reflect/Refract texmap names them (up, down, left, right, front, back: the
+		// faces +Z, -Z, -X, +X, -Y, +Y of NL3D::CTextureCube)
+		static const struct
+		{
+			uint Face;
+			const char *Name;
+		} faces[] = { { 4, "Up" }, { 5, "Down" }, { 1, "Left" }, { 0, "Right" }, { 3, "Front" }, { 2, "Back" } };
+		QStringList lines;
+		for (const auto &f : faces)
+		{
+			const QString authored = fromStd(texture.CubeFiles[f.Face]);
+			const QString fileName = QFileInfo(QString(authored).replace('\\', '/')).fileName();
+			lines << QString("%1: %2").arg(QString::fromLatin1(f.Name), fileName.isEmpty() ? QString("no bitmap") : fileName);
+		}
+		lines << QString("The panel shows the bitmaps of a cube map; it has no field to change them.");
+		note = lines.join("\n");
 		button->setMap(fromStd(texture.Name), QStringLiteral("Cube Map"));
 		button->setError(QString());
 		button->setKind(CMapButton::KindOther, false);
 		break;
+	}
 	case NLMTL::TexMapUnsupported:
 		button->setMap(fromStd(texture.Name), fromStd(texture.ClassName));
 		button->setError(QString("%1 is a %2, which the export does not support: the slot draws nothing in the game.").arg(slotWords, fromStd(texture.ClassName)));

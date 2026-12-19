@@ -622,6 +622,34 @@ TEST(CUTMtledRollouts, textureSlotFlows)
 	EXPECT_FALSE(r->rollout(CMaterialRollouts::RolloutMultiBitmap)->isVisibleTo(&f.Panel));
 }
 
+// The button of a texture slot that holds a cube map says "Cube Map", and its tooltip lists the bitmaps by the faces as the
+// Reflect/Refract texmap names them (up, down, left, right, front, back: the faces +Z, -Z, -X, +X, -Y, +Y), with no
+// bitmap where a face has none, and that the panel has no field to change them; it opens no placement
+TEST(CUTMtledRollouts, aCubeMapListsItsBitmaps)
+{
+	CPanelFixture f;
+	f.openAll();
+	CMaterialParams cubed = newMaterialParams("cubed");
+	cubed.Version = ScriptVersion14;
+	cubed.Slots[1].Enabled = true;
+	cubed.Slots[1].Kind = TexMapCube;
+	cubed.Slots[1].Name = "Map #27";
+	const char *files[NumCubeFaces] = { "R:\\t\\rt.png", "R:\\t\\lf.png", "R:\\t\\bk.png", "R:\\t\\fr.png", "R:\\t\\up.png", "" };
+	for (uint face = 0; face < NumCubeFaces; ++face)
+		cubed.Slots[1].CubeFiles[face] = files[face];
+	f.select(f.Document.addMaterial(cubed));
+	NLMTLUI::CMapButton *button = f.rollouts()->mapButton(1);
+	ASSERT_TRUE(button);
+	EXPECT_TRUE(button->displayText().contains("Map #27")) << button->displayText().toStdString();
+	EXPECT_TRUE(button->displayText().contains("Cube Map")) << button->displayText().toStdString();
+	EXPECT_EQ(QString("Up: up.png\nDown: no bitmap\nLeft: lf.png\nRight: rt.png\nFront: fr.png\nBack: bk.png\n"
+	                  "The panel shows the bitmaps of a cube map; it has no field to change them."),
+	    button->note());
+	EXPECT_TRUE(button->toolTip().endsWith(button->note())) << button->toolTip().toStdString();
+	EXPECT_FALSE(button->isExpandable());
+	EXPECT_FALSE(button->hasError());
+}
+
 // A coordinate of a placement with keys is greyed, and the reason says whether View > Play Animation moves it: only
 // where the material exports its texture matrix, on a node that exports its animated materials
 TEST(CUTMtledRollouts, anAnimatedCoordinateSaysWhetherPlayMovesIt)
