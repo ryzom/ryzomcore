@@ -434,8 +434,10 @@ bool CDriverD3D::generateD3DTexture (ITexture& tex, bool textureDegradation, D3D
 		}
 		renderTarget = texture->getRenderTarget();
 
-		// Texture degradation
-		if (_ForceTextureResizePower>0 && texture->allowDegradation() && (!srcFormatCompressed || levels>1) && textureDegradation)
+		// Texture degradation. The faces of a cube keep their size, as the OpenGL drivers upload them: the cube is made
+		// at the size of its faces, which CTextureCube::doGenerate makes alike, whether each allows a degradation or
+		// not, and a face that fills several places of the cube is one texture
+		if (_ForceTextureResizePower > 0 && texture->allowDegradation() && (!srcFormatCompressed || levels > 1) && textureDegradation && !cube)
 		{
 			// New size
 			width = max(1U, (UINT)(texture->getWidth(0) >> _ForceTextureResizePower));
@@ -445,17 +447,8 @@ bool CDriverD3D::generateD3DTexture (ITexture& tex, bool textureDegradation, D3D
 			// Modify source texture
 			if (srcFormatCompressed)
 			{
-				if (cube && !_CubbedMipMapSupported)
-				{
-					// just uses one the level of interest and not the others
-					firstMipMap = (texture->getMipMapCount()>_ForceTextureResizePower)?_ForceTextureResizePower : texture->getMipMapCount() - 1;
-					levels = 1;
-				}
-				else
-				{
-					// Skip a compressed mipmap
-					firstMipMap = texture->getMipMapCount()-levels;
-				}
+				// Skip a compressed mipmap
+				firstMipMap = texture->getMipMapCount() - levels;
 			}
 			else
 			{
