@@ -101,6 +101,7 @@
 #include "../pipeline_max_export_common/xref_resolve.h"
 #include "../pipeline_max_export_common/db_path.h"
 #include "../pipeline_max_export_common/max_load.h"
+#include "../pipeline_max_export_common/tool_args.h"
 #include "../pipeline_max_export_shape/mesh_eval.h"
 
 
@@ -512,6 +513,18 @@ int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm,
 }
 
 #ifndef PMB_CMB_NO_MAIN
+static const char *const s_Tool = "pipeline_max_export_cmb";
+// The options of the tool that take a value (an option given without it is a usage error that names it)
+static const char *const s_ValueOptions[] = { "--db", "--frame", "--path-alias", NULL };
+
+static void usage(FILE *f)
+{
+	fprintf(f, "usage: pipeline_max_export_cmb [--ligo] [--db <root>] [--path-alias <prefix>=<root>] [--frame <n>] <input.max> <output_dir>\n");
+	fprintf(f, "       pipeline_max_export_cmb --help\n");
+	fprintf(f, "%s", TOOLARGS::exitCodesHelp(true));
+	fprintf(f, "%s", PMAXLOAD::FrameOptionHelp);
+}
+
 static int exportMain(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
@@ -523,7 +536,12 @@ static int exportMain(int argc, char **argv)
 	for (int i = 1; i < argc; ++i)
 	{
 		std::string a = argv[i];
-		if (a == "--ligo") ligoMode = true;
+		if (TOOLARGS::isHelp(a))
+		{
+			usage(stdout);
+			return TOOLARGS::ExitOk;
+		}
+		else if (a == "--ligo") ligoMode = true;
 		else if (a == "--db" && i + 1 < argc) { DBPATH::setDefaultRoot(argv[++i]); }
 		else if (a == "--frame" && i + 1 < argc)
 		{
@@ -531,7 +549,7 @@ static int exportMain(int argc, char **argv)
 			if (!PMAXLOAD::parseFrameOption(argv[++i], givenFrame, why))
 			{
 				std::cerr << why << "\n";
-				return 1;
+				return TOOLARGS::ExitUsage;
 			}
 			frameGiven = true;
 		}
@@ -544,14 +562,19 @@ static int exportMain(int argc, char **argv)
 			else
 				DBPATH::addAlias(kv.substr(0, eq), kv.substr(eq + 1));
 		}
+		else if (TOOLARGS::refused(s_Tool, a, s_ValueOptions))
+			return TOOLARGS::ExitUsage;
+		else if (args.size() == 2)
+		{
+			TOOLARGS::sayUnexpected(s_Tool, a);
+			return TOOLARGS::ExitUsage;
+		}
 		else args.push_back(a);
 	}
 	if (args.size() < 2)
 	{
-		std::cerr << "usage: pipeline_max_export_cmb [--ligo] [--db <root>] [--path-alias <prefix>=<root>] [--frame <n>] <input.max> <output_dir>\n";
-		std::cerr << "exit codes: 0 ok, 1 error, 3 nothing to export (no output written)\n";
-		std::cerr << PMAXLOAD::FrameOptionHelp;
-		return 1;
+		usage(stderr);
+		return TOOLARGS::ExitUsage;
 	}
 	std::string inputPath = args[0];
 	std::string outputDir = args[1];

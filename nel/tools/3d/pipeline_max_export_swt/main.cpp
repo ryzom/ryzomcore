@@ -65,6 +65,7 @@
 #include "../pipeline_max/builtin/storage/app_data.h"
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/max_load.h"
+#include "../pipeline_max_export_common/tool_args.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -166,15 +167,39 @@ int pmbExportSwtForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 }
 
 #ifndef PMB_SWT_NO_MAIN
+static const char *const s_Tool = "pipeline_max_export_swt";
+
+static void usage(FILE *f)
+{
+	fprintf(f, "usage: pipeline_max_export_swt <input.max> <output.swt>\n");
+	fprintf(f, "       pipeline_max_export_swt --help\n");
+	fprintf(f, "%s", TOOLARGS::exitCodesHelp(true));
+}
+
 static int exportMain(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
 	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
+	// the tool takes no option: its input and its output
+	for (int i = 1; i < argc; ++i)
+	{
+		if (TOOLARGS::isHelp(argv[i]))
+		{
+			usage(stdout);
+			return TOOLARGS::ExitOk;
+		}
+		if (TOOLARGS::refused(s_Tool, argv[i], NULL))
+			return TOOLARGS::ExitUsage;
+	}
 	if (argc < 3)
 	{
-		std::cerr << "usage: pipeline_max_export_swt <input.max> <output.swt>\n";
-		std::cerr << "exit codes: 0 ok, 1 error, 3 nothing to export\n";
-		return 1;
+		usage(stderr);
+		return TOOLARGS::ExitUsage;
+	}
+	if (argc > 3)
+	{
+		TOOLARGS::sayUnexpected(s_Tool, argv[3]);
+		return TOOLARGS::ExitUsage;
 	}
 	std::vector<uint8> bytes;
 	PMAXLOAD::SLoadedMax lm;

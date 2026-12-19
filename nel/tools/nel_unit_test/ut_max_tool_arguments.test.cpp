@@ -1,0 +1,228 @@
+/**
+ * \file ut_max_tool_arguments.test.cpp
+ * \brief The command lines of the export tools, run as the scripts and the build pipeline run them: an option a tool does
+ * not know, an option given without its value, an input or an output missing, an argument too many are usage errors
+ * (exit code 2, a line that names the argument, nothing read or written); --help and -h print the usage text on the
+ * standard output (exit code 0). The inputs are the test scene of the repository and copies of it in scratch folders.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026  by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE.  If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <gtest/gtest.h>
+
+#include <nel/misc/types_nl.h>
+#include <nel/misc/algo.h>
+#include <nel/misc/file.h>
+#include <nel/misc/path.h>
+
+#include <string>
+#include <vector>
+
+#include "ut_pipeline_scratch.h"
+
+using NLUTPIPELINE::CScratchDir;
+
+namespace {
+
+std::string quoted(const std::string &s)
+{
+	return "\"" + s + "\"";
+}
+
+/// The bytes of a file
+std::string bytesOf(const std::string &path)
+{
+	std::string bytes;
+	FILE *f = NLMISC::nlfopen(path, "rb");
+	if (!f)
+		return bytes;
+	char buffer[4096];
+	size_t n;
+	while ((n = fread(buffer, 1, sizeof(buffer), f)) > 0)
+		bytes.append(buffer, n);
+	fclose(f);
+	return bytes;
+}
+
+/// The number of files under a folder
+size_t filesUnder(const std::string &dir)
+{
+	std::vector<std::string> files;
+	NLMISC::CPath::getPathContent(dir, true, false, true, files);
+	return files.size();
+}
+
+/// The cases of one tool. Its command line is the program, then the arguments of a run; "{in}" stands for an input (a
+/// copy of the test scene), "{in2}" for a second copy, "{out}" for the output (a folder or a file in the folder "out" of
+/// the scratch folder, which is empty before each run)
+class CToolCases
+{
+public:
+	CToolCases(const char *program, const char *tool, const std::string &scratchName)
+	    : m_Program(program)
+	    , m_Tool(tool)
+	    , m_Scratch(scratchName)
+	{
+		m_In = m_Scratch.dir() + "in.max";
+		m_In2 = m_Scratch.dir() + "in2.max";
+		NLMISC::CFile::copyFile(m_In, PIPELINE_MAX_TEST_SCENE);
+		NLMISC::CFile::copyFile(m_In2, PIPELINE_MAX_TEST_SCENE);
+		m_Scene = bytesOf(PIPELINE_MAX_TEST_SCENE);
+	}
+
+	/// Runs the tool with the arguments (each quoted); returns its exit code, the output in output
+	int run(const std::vector<std::string> &args, std::string &output)
+	{
+		NLUTPIPELINE::removeTree(m_Scratch.dir() + "out");
+		m_Scratch.mkdir("out");
+		std::string line;
+		for (size_t i = 0; i < args.size(); ++i)
+		{
+			std::string a = args[i];
+			NLMISC::strFindReplace(a, "{in}", m_In);
+			NLMISC::strFindReplace(a, "{in2}", m_In2);
+			NLMISC::strFindReplace(a, "{out}", m_Scratch.dir() + "out");
+			line += (i ? " " : "") + quoted(a);
+		}
+		output.clear();
+		return NLUTPIPELINE::runProgram(m_Program, line, output);
+	}
+
+	/// A usage error: exit code 2, the line said, nothing written into the output folder, the inputs as they were
+	void expectUsageError(const std::vector<std::string> &args, const std::string &said)
+	{
+		std::string output;
+		EXPECT_EQ(2, run(args, output)) << m_Tool << ": " << output;
+		EXPECT_NE(std::string::npos, output.find(said)) << m_Tool << ": " << output;
+		EXPECT_EQ(0u, filesUnder(m_Scratch.dir() + "out")) << m_Tool << ": " << output;
+		EXPECT_TRUE(bytesOf(m_In) == m_Scene && bytesOf(m_In2) == m_Scene) << m_Tool << ": an input is written over: " << output;
+	}
+
+	/// The line of an unknown option, of an option without its value, of an argument too many, of an option after the input
+	/// of a tool that takes its options first
+	std::string unknown(const std::string &option) const { return "ERROR: unknown option '" + option + "' (" + m_Tool + " --help lists what it takes)\n"; }
+	std::string withoutValue(const std::string &option) const { return "ERROR: the option '" + option + "' is given without its value (" + m_Tool + " --help lists what it takes)\n"; }
+	std::string unexpected(const std::string &arg) const { return "ERROR: unexpected argument '" + arg + "' (" + m_Tool + " --help lists what it takes)\n"; }
+	std::string afterInput(const std::string &option) const { return "ERROR: the option '" + option + "' is given after the input: " + m_Tool + " takes its options first (--help lists them)\n"; }
+	std::string outPath(const std::string &rel = std::string()) const { return m_Scratch.dir() + "out" + rel; }
+	const std::string &in2() const { return m_In2; }
+
+	/// The cases every tool has: normal is a command line the tool takes (with {in} and {out}); an option it does not know
+	/// before it, nothing, --help and -h
+	void expectCommonCases(const std::vector<std::string> &normal)
+	{
+		// an option the tool does not know
+		std::vector<std::string> args(1, "--bogus-option");
+		args.insert(args.end(), normal.begin(), normal.end());
+		expectUsageError(args, unknown("--bogus-option"));
+		// nothing: the usage text
+		expectUsageError(std::vector<std::string>(), std::string("usage: ") + m_Tool);
+		// --help and -h: the usage text on the standard output, exit code 0
+		const char *help[] = { "--help", "-h" };
+		for (size_t h = 0; h < 2; ++h)
+		{
+			std::string output;
+			EXPECT_EQ(0, run(std::vector<std::string>(1, help[h]), output)) << m_Tool << " " << help[h] << ": " << output;
+			EXPECT_NE(std::string::npos, output.find(std::string("usage: ") + m_Tool)) << m_Tool << " " << help[h] << ": " << output;
+			EXPECT_NE(std::string::npos, output.find("exit codes: 0 ok, 1 error, 2 usage error")) << m_Tool << " " << help[h] << ": " << output;
+		}
+	}
+
+private:
+	std::string m_Program;
+	std::string m_Tool;
+	CScratchDir m_Scratch;
+	std::string m_In;
+	std::string m_In2;
+	std::string m_Scene;
+};
+
+std::vector<std::string> argsOf(const char *a0, const char *a1 = NULL, const char *a2 = NULL, const char *a3 = NULL)
+{
+	std::vector<std::string> args;
+	const char *all[] = { a0, a1, a2, a3 };
+	for (size_t i = 0; i < 4 && all[i]; ++i)
+		args.push_back(all[i]);
+	return args;
+}
+
+} /* anonymous namespace */
+
+#ifdef PMB_CMB_EXPORTER
+// The collision export: an option it does not know is not taken for the input (it was: "not an OLE compound file:
+// --ps-path"), nor an option given last for nothing, nor a third argument
+TEST(CUTMaxToolArguments, TheCollisionExportRefusesWhatItDoesNotTake)
+{
+	CToolCases tool(PMB_CMB_EXPORTER, "pipeline_max_export_cmb", "max_tool_args_cmb");
+	tool.expectCommonCases(argsOf("{in}", "{out}"));
+	tool.expectUsageError(argsOf("--ps-path", "x", "{in}", "{out}"), tool.unknown("--ps-path"));
+	tool.expectUsageError(argsOf("{in}", "{out}", "--bogus-option"), tool.unknown("--bogus-option"));
+	tool.expectUsageError(argsOf("{in}", "{out}", "--frame"), tool.withoutValue("--frame"));
+	tool.expectUsageError(argsOf("--ligo", "{in}", "{out}", "--db"), tool.withoutValue("--db"));
+	tool.expectUsageError(argsOf("{in}", "{in2}", "{out}"), tool.unexpected(tool.outPath()));
+	tool.expectUsageError(argsOf("--frame", "x", "{in}", "{out}"), "--frame takes a whole number of frames, 0 or more, not 'x'");
+}
+#endif
+
+#ifdef PMB_IG_EXPORTER
+// The instance group export, which takes its options before the input: an option it does not know is not taken for the
+// input (it was: "not an OLE compound file: --ps-path"), nor are an option and an argument after the inputs passed over;
+// --ligo and --dump take the input alone
+TEST(CUTMaxToolArguments, TheInstanceGroupExportRefusesWhatItDoesNotTake)
+{
+	CToolCases tool(PMB_IG_EXPORTER, "pipeline_max_export_ig", "max_tool_args_ig");
+	tool.expectCommonCases(argsOf("{in}", "{out}"));
+	tool.expectUsageError(argsOf("--ps-path", "x", "{in}", "{out}"), tool.unknown("--ps-path"));
+	tool.expectUsageError(argsOf("{in}", "{out}", "--frame", "0"), tool.afterInput("--frame"));
+	tool.expectUsageError(argsOf("--db"), tool.withoutValue("--db"));
+	tool.expectUsageError(argsOf("--ligo"), tool.withoutValue("--ligo"));
+	tool.expectUsageError(argsOf("{in}", "{in2}", "{out}"), tool.unexpected(tool.outPath()));
+	tool.expectUsageError(argsOf("--ligo", "{out}", "{in}", "{in2}"), tool.unexpected(tool.in2()));
+	tool.expectUsageError(argsOf("--dump", "{in}", "{in2}"), tool.unexpected(tool.in2()));
+	tool.expectUsageError(argsOf("--compare", "{in}", "{in2}", "--mask-everything"), tool.unknown("--mask-everything"));
+	tool.expectUsageError(argsOf("--info", "{in}", "{in2}"), tool.unexpected(tool.in2()));
+	tool.expectUsageError(argsOf("--frame", "x", "{in}", "{out}"), "--frame takes a whole number of frames, 0 or more, not 'x'");
+}
+#endif
+
+// The PACS primitive export: a second input is not taken for the output (it was: the primitives written over it)
+TEST(CUTMaxToolArguments, ThePacsPrimitiveExportRefusesWhatItDoesNotTake)
+{
+	CToolCases tool(PMB_PACS_EXPORTER, "pipeline_max_export_pacs_prim", "max_tool_args_pacs_prim");
+	tool.expectCommonCases(argsOf("{in}", "{out}/x.pacs_prim"));
+	tool.expectUsageError(argsOf("{in}", "{out}/x.pacs_prim", "--frame"), tool.withoutValue("--frame"));
+	tool.expectUsageError(argsOf("{in}", "{in2}", "{out}/x.pacs_prim"), tool.unexpected(tool.outPath("/x.pacs_prim")));
+}
+
+#ifdef PMB_SWT_EXPORTER
+// The skeleton weight template export, which takes no option: a second input is not taken for the output (it was: the
+// template written over it)
+TEST(CUTMaxToolArguments, TheSkeletonWeightExportRefusesWhatItDoesNotTake)
+{
+	CToolCases tool(PMB_SWT_EXPORTER, "pipeline_max_export_swt", "max_tool_args_swt");
+	tool.expectCommonCases(argsOf("{in}", "{out}/x.swt"));
+	tool.expectUsageError(argsOf("{in}", "{out}/x.swt", "--frame"), tool.unknown("--frame"));
+	tool.expectUsageError(argsOf("{in}", "{in2}", "{out}/x.swt"), tool.unexpected(tool.outPath("/x.swt")));
+}
+#endif
+
+/* end of file */

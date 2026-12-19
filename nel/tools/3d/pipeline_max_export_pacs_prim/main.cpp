@@ -88,6 +88,7 @@
 #include "../pipeline_max_export_common/max_scene.h"
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/max_load.h"
+#include "../pipeline_max_export_common/tool_args.h"
 
 #include <cmath>
 #include <cstdio>
@@ -208,6 +209,18 @@ int pmbExportPacsPrimForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 }
 
 #ifndef PMB_PACS_PRIM_NO_MAIN
+static const char *const s_Tool = "pipeline_max_export_pacs_prim";
+// The options of the tool that take a value (an option given without it is a usage error that names it)
+static const char *const s_ValueOptions[] = { "--frame", NULL };
+
+static void usage(FILE *f)
+{
+	fprintf(f, "usage: pipeline_max_export_pacs_prim [--frame <n>] <input.max> <output.pacs_prim>\n");
+	fprintf(f, "       pipeline_max_export_pacs_prim --help\n");
+	fprintf(f, "%s", TOOLARGS::exitCodesHelp(true));
+	fprintf(f, "%s", PMAXLOAD::FrameOptionHelp);
+}
+
 static int exportMain(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
@@ -218,15 +231,29 @@ static int exportMain(int argc, char **argv)
 	for (int i = 1; i < argc; ++i)
 	{
 		const std::string arg = argv[i];
-		if (arg == "--frame" && i + 1 < argc)
+		if (TOOLARGS::isHelp(arg))
+		{
+			usage(stdout);
+			return TOOLARGS::ExitOk;
+		}
+		else if (arg == "--frame" && i + 1 < argc)
 		{
 			std::string why;
 			if (!PMAXLOAD::parseFrameOption(argv[++i], givenFrame, why))
 			{
 				std::cerr << why << "\n";
-				return 1;
+				return TOOLARGS::ExitUsage;
 			}
 			frameGiven = true;
+		}
+		else if (TOOLARGS::refused(s_Tool, arg, s_ValueOptions))
+		{
+			return TOOLARGS::ExitUsage;
+		}
+		else if (args.size() == 2)
+		{
+			TOOLARGS::sayUnexpected(s_Tool, arg);
+			return TOOLARGS::ExitUsage;
 		}
 		else
 		{
@@ -235,10 +262,8 @@ static int exportMain(int argc, char **argv)
 	}
 	if (args.size() < 2)
 	{
-		std::cerr << "usage: pipeline_max_export_pacs_prim [--frame <n>] <input.max> <output.pacs_prim>\n";
-		std::cerr << "exit codes: 0 ok, 1 error, 3 nothing to export (no output written)\n";
-		std::cerr << PMAXLOAD::FrameOptionHelp;
-		return 1;
+		usage(stderr);
+		return TOOLARGS::ExitUsage;
 	}
 	const std::string &input = args[0], &output = args[1];
 	std::vector<uint8> bytes;

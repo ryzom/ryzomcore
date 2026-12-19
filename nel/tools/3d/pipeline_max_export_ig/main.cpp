@@ -105,6 +105,7 @@
 #include "../pipeline_max_export_common/max_load.h"
 #include "../pipeline_max_export_common/old_param_block.h"
 #include "../pipeline_max_export_common/parametric_mesh.h"
+#include "../pipeline_max_export_common/tool_args.h"
 #include "../pipeline_max_export_common/xref_resolve.h"
 #include "../pipeline_max_export_shape/lm_scene_build.h"
 #include "../pipeline_max_export_shape/mesh_eval.h"
@@ -1960,6 +1961,36 @@ int pmbExportIgsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, 
 }
 
 #ifndef PMB_IG_NO_MAIN
+static const char *const s_Tool = "pipeline_max_export_ig";
+// The options of the tool that take a value (an option given without it is a usage error that names it)
+static const char *const s_ValueOptions[] = { "--dump-obj", "--dump-light", "--db", "--frame", "--path-alias", "--ligo", "--cellsize",
+	"--dump-prim", "--info", "--compare", NULL };
+
+static void usage(FILE *f)
+{
+	fprintf(f, "usage: pipeline_max_export_ig [--db <graphics-root>] [--path-alias <prefix>=<root>] [--frame <n>] [--verbose] <input.max> <output_dir>\n");
+	fprintf(f, "       pipeline_max_export_ig [--db <graphics-root>] [--path-alias <prefix>=<root>] [--frame <n>] [--verbose] --ligo <output_dir>\n");
+	fprintf(f, "                              [--cellsize 160] <input.max>\n");
+	fprintf(f, "       pipeline_max_export_ig [--frame <n>] --dump | --dump-obj <node name> | --dump-light <node name or *> <input.max>\n");
+	fprintf(f, "       pipeline_max_export_ig --dump-prim <box|plane|cylinder|sphere> <p0> [<p1> ...]\n");
+	fprintf(f, "       pipeline_max_export_ig --info <a.ig>\n");
+	fprintf(f, "       pipeline_max_export_ig --compare <a.ig> <b.ig> [--mask-lighting] [--mask-z] [--mask-uninit]\n");
+	fprintf(f, "       pipeline_max_export_ig --help\n");
+	fprintf(f, "--ligo: NeLLigoBuild-ig-from-zone protocol by input filename (zonematerial/\n");
+	fprintf(f, "        zonespecial: every distinct ig name, lowercased; zonetransition: one\n");
+	fprintf(f, "        ig per grid slot 0..8, repositioned) - see the ligo export script's\n");
+	fprintf(f, "        exportInstanceGroupFromZone.\n");
+	fprintf(f, "--db: the graphics folder the XRef objects and the particle systems are found in (default: derived from the input path)\n");
+	fprintf(f, "--path-alias: a folder of other paths of the files (an XRef source authored under P:\\old_graphics: P:\\old_graphics=<root>)\n");
+	fprintf(f, "--dump, --dump-obj, --dump-light: print how the nodes are taken (of one node, of one light, of every light with *),\n");
+	fprintf(f, "        nothing exported\n");
+	fprintf(f, "--dump-prim: the vertices and faces of a parametric primitive of the parameters given, nothing read\n");
+	fprintf(f, "--info: what an instance group holds; --compare: compare two instance groups (exit code 0 when they match)\n");
+	fprintf(f, "--verbose: a line for each file written\n");
+	fprintf(f, "%s", TOOLARGS::exitCodesHelp(true));
+	fprintf(f, "%s", PMAXLOAD::FrameOptionHelp);
+}
+
 static int exportMain(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
@@ -1973,9 +2004,14 @@ static int exportMain(int argc, char **argv)
 	bool frameGiven = false;
 	uint32 givenFrame = 0;
 	int argi = 1;
-	while (argi < argc && argv[argi][0] == '-' && argv[argi][1] == '-')
+	while (argi < argc && TOOLARGS::isOption(argv[argi]))
 	{
 		std::string arg = argv[argi];
+		if (TOOLARGS::isHelp(arg))
+		{
+			usage(stdout);
+			return TOOLARGS::ExitOk;
+		}
 		if (arg == "--dump") { dump = true; ++argi; }
 		else if (arg == "--dump-obj" && argi + 1 < argc) { dump = true; g_dumpObjName = argv[argi + 1]; argi += 2; }
 		else if (arg == "--dump-light" && argi + 1 < argc) { dump = true; g_dumpLightName = argv[argi + 1]; argi += 2; }
@@ -1986,7 +2022,7 @@ static int exportMain(int argc, char **argv)
 			if (!PMAXLOAD::parseFrameOption(argv[argi + 1], givenFrame, why))
 			{
 				std::cerr << why << "\n";
-				return 1;
+				return TOOLARGS::ExitUsage;
 			}
 			frameGiven = true;
 			argi += 2;
@@ -2040,6 +2076,11 @@ static int exportMain(int argc, char **argv)
 		}
 		else if (arg == "--info" && argi + 1 < argc)
 		{
+			if (argi + 2 < argc)
+			{
+				TOOLARGS::sayUnexpected(s_Tool, argv[argi + 2]);
+				return TOOLARGS::ExitUsage;
+			}
 			NL3D::registerSerial3d();
 			return infoIg(argv[argi + 1]);
 		}
@@ -2049,32 +2090,38 @@ static int exportMain(int argc, char **argv)
 			bool maskLighting = false, maskZ = false, maskUninit = false;
 			for (int k = argi + 3; k < argc; ++k)
 			{
-				if (std::string(argv[k]) == "--mask-lighting") maskLighting = true;
-				if (std::string(argv[k]) == "--mask-z") maskZ = true;
-				if (std::string(argv[k]) == "--mask-uninit") maskUninit = true;
+				const std::string mask = argv[k];
+				if (mask == "--mask-lighting") maskLighting = true;
+				else if (mask == "--mask-z") maskZ = true;
+				else if (mask == "--mask-uninit") maskUninit = true;
+				else
+				{
+					if (!TOOLARGS::refused(s_Tool, mask, NULL))
+						TOOLARGS::sayUnexpected(s_Tool, mask);
+					return TOOLARGS::ExitUsage;
+				}
 			}
 			NL3D::registerSerial3d();
 			return compareIgs(argv[argi + 1], argv[argi + 2], maskLighting, maskZ, maskUninit);
 		}
-		else break;
+		else
+		{
+			TOOLARGS::refused(s_Tool, arg, s_ValueOptions);
+			return TOOLARGS::ExitUsage;
+		}
 	}
 	bool ligoMode = !ligoOutDir.empty();
-	if (argc - argi < 1 || (argc - argi < 2 && !dump && !ligoMode))
+	// the input, and the output folder unless the folder is the one of --ligo or nothing is written (--dump)
+	const int positionals = (dump || ligoMode) ? 1 : 2;
+	if (TOOLARGS::refusedAfterOptions(s_Tool, argc, argv, argi, positionals))
+		return TOOLARGS::ExitUsage;
+	if (argc - argi < positionals)
 	{
-		std::cerr << "usage: pipeline_max_export_ig [--frame <n>] <input.max> <output_dir>\n";
-		std::cerr << "       pipeline_max_export_ig --dump <input.max>\n";
-		std::cerr << "       pipeline_max_export_ig --ligo <outdir> [--cellsize 160] <input.max>\n";
-		std::cerr << "       pipeline_max_export_ig --compare <a.ig> <b.ig> [--mask-lighting] [--mask-z]\n";
-		std::cerr << "--ligo: NeLLigoBuild-ig-from-zone protocol by input filename (zonematerial/\n";
-		std::cerr << "        zonespecial: every distinct ig name, lowercased; zonetransition: one\n";
-		std::cerr << "        ig per grid slot 0..8, repositioned) — see the ligo maxscript's\n";
-		std::cerr << "        exportInstanceGroupFromZone.\n";
-		std::cerr << "exit codes: 0 ok, 1 error, 3 nothing to export\n";
-		std::cerr << PMAXLOAD::FrameOptionHelp;
-		return 1;
+		usage(stderr);
+		return TOOLARGS::ExitUsage;
 	}
 	const char *maxFile = argv[argi];
-	const char *outDir = ligoMode ? ligoOutDir.c_str() : ((argc - argi >= 2) ? argv[argi + 1] : NULL);
+	const char *outDir = ligoMode ? ligoOutDir.c_str() : (dump ? NULL : argv[argi + 1]);
 
 	NL3D::registerSerial3d();
 
