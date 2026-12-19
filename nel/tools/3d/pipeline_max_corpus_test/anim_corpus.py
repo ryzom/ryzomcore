@@ -410,8 +410,9 @@ def compare_direct_nonbiped(a_path, b_path):
 
 
 def compare_direct_float(a_path, b_path):
-    """Float-level compare for direct references: track sets, key counts, SSS shape set and
-    min-end-time must match; returns (verdict, worst, msg) with verdict IDENT | STRUCT | FAIL."""
+    """Float-level compare for direct references: track sets, key counts, the range lock and loop mode of a keyframer
+    track (and its range, within NB_DIRECT_EPS, where it is not locked), SSS shape set and min-end-time must match;
+    returns (verdict, worst, msg) with verdict IDENT | STRUCT | FAIL."""
     da = open(a_path, 'rb').read(); db = open(b_path, 'rb').read()
     if da == db:
         return 'IDENT', 0.0, ''
@@ -435,6 +436,9 @@ def compare_direct_float(a_path, b_path):
         ka, kb = ta['keys'], tb['keys']
         if len(ka) != len(kb):
             return 'FAIL', 9.9, '%s: keycount %d vs %d' % (name, len(ka), len(kb))
+        why = _range_difference(ta, tb)
+        if why:
+            return 'FAIL', 9.9, '%s: %s' % (name, why)
         for x, y in zip(ka, kb):
             d = _key_delta(ca, x, y)
             if d > worst: worst = d

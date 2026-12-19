@@ -133,6 +133,21 @@ class AnimCompareTest(unittest.TestCase):
         self.assertEqual(self.verdict(a, dict(a, end=INF)), "FAIL")
         self.assertEqual(self.verdict(dict(a, end=2.0 + 1.9e-7), a), "FLOATEQ")
 
+    def verdict_biped(self, ours, ref):
+        return anim_corpus.compare_direct_float(self.write(anim_bytes(float_track(**ours))),
+                                                self.write(anim_bytes(float_track(**ref))))[0]
+
+    def test_the_biped_compare_takes_the_range_and_loop_mode_as_the_other(self):
+        # (the keys of a biped animation are compared by their worst delta, the range and loop mode exactly)
+        a = {"keys": KEYS, "lock": 0, "begin": 0.0, "end": 2.0}
+        self.assertEqual(self.verdict_biped({"keys": KEYS}, {"keys": KEYS}), "IDENT")
+        self.assertEqual(self.verdict_biped({"keys": keys_with(1, 0.6)}, {"keys": KEYS}), "STRUCT")
+        self.assertEqual(self.verdict_biped({"keys": KEYS, "loop": 1}, {"keys": KEYS}), "FAIL")
+        self.assertEqual(self.verdict_biped(a, {"keys": KEYS}), "FAIL")
+        self.assertEqual(self.verdict_biped(dict(a, begin=0.5), a), "FAIL")
+        self.assertEqual(self.verdict_biped(dict(a, end=3.0), a), "FAIL")
+        self.assertEqual(self.verdict_biped(dict(a, end=2.0 + 1.9e-7), a), "STRUCT")
+
 
 def skel_bytes(names, parents=None, lods=None, bone_map=None, version=1, bone_version=2, tail=b""):
     """A .skel of bones without a bind matrix: CSkeletonShape::serial with its version, the bones, the bone map and,
