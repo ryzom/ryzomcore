@@ -1594,6 +1594,52 @@ TEST_F(CUTMaxShapeCorpus, APrimitiveWithoutGeneratedMappingHasNoMapChannel)
 	freeScene(lm);
 }
 
+// The sides of a Cylinder with generated mapping run u from 0 to 1 around it, the seam towards +Y: the 18-sided cylinder
+// NrgCircle01 (its caps taken off by an Edit Mesh, its map turned half round by its material) has in the reference export
+// U = 0.25 - k/18 at its ring vertex k, wrapped into 0..1, and 0.25 - 4/18 + 1 at vertex 4 on the side between the
+// vertices 4 and 5, the side across the seam; before, u ran on from 0.75 to 1.75 with the seam at vertex 0
+TEST_F(CUTMaxShapeCorpus, TheSidesOfACylinderHaveTheSeamOfItsMapTowardsY)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + "sfx/meshtoparticle/nrgcircle.max", lm));
+	INode *node = nodeOfName(lm, "NrgCircle01");
+	ASSERT_TRUE(node);
+	SCENELIB::SNodeTMCache tmCache;
+	NL3D::CMesh::CMeshBuild mesh;
+	ASSERT_TRUE(buildNodeMesh(*node, tmCache, mesh));
+	ASSERT_EQ(36u, (uint)mesh.Faces.size());
+	uint seamCorners = 0;
+	for (uint f = 0; f < mesh.Faces.size(); ++f)
+	{
+		uint k[3];
+		bool hasFive = false;
+		for (uint c = 0; c < 3; ++c)
+		{
+			const NLMISC::CVector &p = mesh.Vertices[mesh.Faces[f].Corner[c].Vertex];
+			double degrees = atan2((double)p.y, (double)p.x) * 180.0 / NLMISC::Pi;
+			if (degrees < 0.0)
+				degrees += 360.0;
+			k[c] = (uint)floor(degrees / 20.0 + 0.5) % 18;
+			hasFive |= k[c] == 5;
+		}
+		for (uint c = 0; c < 3; ++c)
+		{
+			double expected = 0.25 - k[c] / 18.0;
+			if (expected < 0.0)
+				expected += 1.0;
+			if (k[c] == 4 && hasFive)
+			{
+				expected += 1.0;
+				++seamCorners;
+			}
+			EXPECT_NEAR(expected, mesh.Faces[f].Corner[c].Uvws[0].U, 1e-5) << "face " << f << ", corner " << c << ", ring vertex " << k[c];
+		}
+	}
+	EXPECT_EQ(3u, seamCorners);
+	freeScene(lm);
+}
+
 // The maps of a Standard material are those its Texmaps object holds, the sub-texmaps the reference exporter gets from the
 // material: in these files the maps element of a slot holds no texmap where the Texmaps object holds one. In the reference
 // export the materials 2 and 6 of the rifle have the Diffuse maps g_amphore.png and g_centretronc.png, and the material 5

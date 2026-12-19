@@ -338,7 +338,6 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 				uvVerts->push_back(NLMISC::CVector(_uC, (vc), 0.f)); \
 			} \
 		} while (0)
-		// clang-format on
 		(void)cylTriUV; // silence unused
 		curMat = 1; curSg = 0x01;
 		curHidden = 1 | 4;
@@ -354,16 +353,23 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 		for (sint v = 0; v < hs; ++v)
 			for (sint k = 0; k < sides; ++k)
 			{
+				// The sides run u from 0 to 1 around the cylinder, the seam where u passes 1 (towards +Y): u is
+				// fract(0.75 + k/N), and the quad across the seam takes the u of its corners on ring vertex k minus 1,
+				// as the reference export of an 18-sided cylinder has its sides (the quad of k = 4 and 5)
+				float uk = CYL_U_BASE(k), uk1 = CYL_U_BASE(k + 1);
+				if (uk >= 1.0f) uk -= 1.0f;
+				if (uk1 >= 1.0f) uk1 -= 1.0f;
+				if (uk1 < uk) uk -= 1.0f;
 				curHidden = 1;
 				CYL_TRI_UV(CYL_RING(v, k), CYL_RING(v + 1, k + 1), CYL_RING(v + 1, k),
-				           CYL_U_BASE(k), CYL_V_SIDE(v),
-				           CYL_U_BASE(k + 1), CYL_V_SIDE(v + 1),
-				           CYL_U_BASE(k), CYL_V_SIDE(v + 1));
+				           uk, CYL_V_SIDE(v),
+				           uk1, CYL_V_SIDE(v + 1),
+				           uk, CYL_V_SIDE(v + 1));
 				curHidden = 4;
 				CYL_TRI_UV(CYL_RING(v, k), CYL_RING(v, k + 1), CYL_RING(v + 1, k + 1),
-				           CYL_U_BASE(k), CYL_V_SIDE(v),
-				           CYL_U_BASE(k + 1), CYL_V_SIDE(v),
-				           CYL_U_BASE(k + 1), CYL_V_SIDE(v + 1));
+				           uk, CYL_V_SIDE(v),
+				           uk1, CYL_V_SIDE(v),
+				           uk1, CYL_V_SIDE(v + 1));
 			}
 		curMat = 0; curSg = 0x01;
 		curHidden = 1 | 4;
@@ -380,6 +386,7 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 		#undef CYL_U_BASE
 		#undef CYL_V_SIDE
 		#undef CYL_RING
+		// clang-format on
 		return true;
 	}
 

@@ -1,12 +1,12 @@
 /**
  * \file parametric_mesh.h
- * \brief Ground-truth-exact topology generation for Max's parametric primitives (Box/Cylinder/
- * Sphere/Plane). Shared by pipeline_max_export_ig (cluster/portal geometry evaluation) and
- * pipeline_max_export_shape (a node whose base object is a parametric primitive exports as a
+ * \brief Ground-truth-exact topology generation for the modelling program's parametric primitives
+ * (Box/Cylinder/Sphere/Plane). Shared by pipeline_max_export_ig (cluster/portal geometry evaluation)
+ * and pipeline_max_export_shape (a node whose base object is a parametric primitive exports as a
  * plain CMesh — the ~50 direct-shape-primitive references in the workspace corpus, §10i handoff).
- * Vertex order, face order and windings are pinned to the Max-side `gen_prim_mesh_dataset.ms`
- * ground-truth dataset (~/prim_mesh_dataset, 2026-07-06) — see the design doc §10g primitive
- * dataset round for the derivation.
+ * Vertex order, face order and windings are pinned to the ground-truth dataset a script of the
+ * modelling program dumped (`gen_prim_mesh_dataset.ms`, ~/prim_mesh_dataset, 2026-07-06) — see the
+ * design doc §10g primitive dataset round for the derivation.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 4.7 (1M context)
  * \author Grok 4.5
@@ -46,19 +46,21 @@
 namespace PRIMMESH {
 
 /// A parametric-primitive triangle: three vertex indices in the caller-provided vertex list plus
-/// the 0-based material id and smoothing-group bitmask Max's own primitive builder assigns to it
-/// (corpus-validated against ~/shape_export_dataset/manifest.txt: plain_box / primuv_box(_multiseg)
-/// / primuv_cyl / primuv_sphere / primuv_plane). The 0-based `MatId` is the low half-word of Max's
-/// Face::flags matID field (MAXScript `getFaceMatID` returns `MatId + 1`); `SmGroup` is the raw
-/// smoothing-group bitmask.
+/// the 0-based material id and smoothing-group bitmask the modelling program's own primitive builder
+/// assigns to it (corpus-validated against ~/shape_export_dataset/manifest.txt: plain_box /
+/// primuv_box(_multiseg) / primuv_cyl / primuv_sphere / primuv_plane). The 0-based `MatId` is the low
+/// half-word of the matID field of the program's face flags (its script's face material id is
+/// `MatId + 1`); `SmGroup` is the raw smoothing-group bitmask.
 ///
 /// The collision export takes the material id and the edge visibility (HiddenEdges) of each face, the
 /// shape export the material id and the smoothing groups.
 struct SPrimTri
 {
+	// clang-format off
 	uint32 V[3];
-	uint32 MatId;   ///< 0-based; MAXScript convention = MatId + 1
+	uint32 MatId;   ///< 0-based; the program's script counts from 1 (MatId + 1)
 	uint32 SmGroup; ///< smoothing-group bitmask, one bit per group
+	// clang-format on
 	/// The hidden edges (1: V0-V1, 2: V1-V2, 4: V2-V0): the cylinder hides the diagonals of its side quads and the
 	/// spokes of its caps; 0 (every edge visible) for the other primitives
 	uint32 HiddenEdges;
@@ -87,8 +89,9 @@ extern const NLMISC::CClassId CLASSID_PLANE;    ///< {0x081f1dfc, 0x77566f65}
 ///    quad rows (u[k], lo[k], lo[k+1])+(u[k], lo[k+1], u[k+1]).
 ///  - Plane: grid at z=0 (ix fastest); per cell (d, a, c)+(b, c, a).
 ///
-/// When `uvVerts` is non-NULL, the "generate mapping coords" UVs are also emitted (Box + Plane
-/// only for now — Cylinder/Sphere need per-primitive seam handling, design §10z-cinq). `uvVerts`
+/// When `uvVerts` is non-NULL, the "generate mapping coords" UVs are also emitted (the Cylinder's
+/// sides from 0 to 1 around it with the seam towards +Y, the quad across it with u - 1 at its earlier
+/// ring vertex; the seam handling of its caps and of the Sphere is per primitive). `uvVerts`
 /// receives exactly `3 x tris.size()` entries, one UV per triangle corner in tri order (corner c
 /// of tri t is `(*uvVerts)[t*3 + c]`); the caller builds a map channel whose face t maps its 3
 /// corners to `t*3 + {0,1,2}`. No dedup here: the consuming mesh build dedups the final vertex
