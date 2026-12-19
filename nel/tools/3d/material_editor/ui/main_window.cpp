@@ -1,8 +1,8 @@
 /**
  * \file main_window.cpp
- * \brief The main window of the NeL Material Editor: the Scene panel above the Materials panel on the
- * left, the view and the Multi/Sub-Object panel in the centre, the Material panel on the right; one
- * scene open at a time.
+ * \brief The main window of the NeL Material Editor: the Scene and the Lights tab at the left of the
+ * view, the Materials, Messages and Log tabs under both, the Material and the Node tab at the right, at
+ * the whole height; one scene open at a time.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -51,9 +51,11 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QResizeEvent>
+#include <QScrollArea>
 #include <QActionGroup>
 #include <QSplitter>
 #include <QTabBar>
+#include <QTimer>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QToolBar>
@@ -93,21 +95,37 @@
 
 namespace {
 
-/// The names the splitter sizes are saved under ("left" held Browse, Models and Materials before: the
-/// settings drop it, CEditorSettings::dropObsolete).
+/// The names the splitter sizes are saved under: the panel at the right beside the rest ("columns"), the left panel beside
+/// the view ("upper"), the view above the timeline ("centre"), the samples beside Multi/Sub-Object in the Materials tab
+/// ("materials"). A list kept under a name by another layout has another number of sizes and is not taken ("columns" had
+/// three, "centre" had three); "left" and "sceneMaterials" are dropped by the settings (CEditorSettings::dropObsolete).
 const char *s_ColumnsName = "columns";
-const char *s_LeftName = "sceneMaterials";
+const char *s_UpperName = "upper";
 const char *s_CentreName = "centre";
+const char *s_MaterialsName = "materials";
 
 /// The names of the tabs of the panel at the right.
 const char *s_MaterialTabName = "material";
 const char *s_NodeTabName = "node";
+/// The name the settings keep the tab of the left panel under, and the names of its tabs.
+const char *s_LeftPanelName = "left";
+const char *s_SceneTabName = "scene";
+const char *s_LightsTabName = "lights";
+/// The name the settings keep the tab of the panel at the bottom under, and the names of its tabs.
+const char *s_BottomPanelName = "bottom";
+const char *s_MaterialsTabName = "materials";
+const char *s_MessagesTabName = "messages";
+const char *s_ConsoleTabName = "console";
 
-/// Proportions of the default layout, in percent.
+/// Proportions of the default layout, in percent of the width of the window.
 const int s_LeftColumn = 25;
 const int s_RightColumn = 30;
-/// The share of the centre column the panel of the bottom tabs opens at, the first time, in percent.
-const int s_BottomPanelShare = 28;
+/// The share of the height the panel of the bottom tabs opens at, the first time, in percent, and the height two rows of
+/// samples take in it with its strip, which it has at least where the window has the room.
+const int s_BottomPanelShare = 36;
+const int s_BottomPanelRows = 270;
+/// The share of the Materials tab Multi/Sub-Object takes the first time, in percent.
+const int s_MultiSubShare = 40;
 
 /// View > Lighting > File Lights lists this many lights of a file; the panel lists them all.
 const int s_FileLightsInMenu = 40;
@@ -236,8 +254,6 @@ CMainWindow::CMainWindow(CEditorSettings *settings, TViewportDriver driver, QWid
 	qApp->installEventFilter(this);
 	createActions();
 	createPanels();
-	m_Lighting = new CLightingController(m_Settings, &m_Viewport->core(), this);
-	m_LightingPopup = new CLightingPopup(m_Lighting, this, this);
 	createMenus();
 	createToolBar();
 	createStatusBar();
@@ -645,25 +661,7 @@ void CMainWindow::createActions()
 
 void CMainWindow::createPanels()
 {
-	// left: what is in the scene, above the materials of the scene
-	m_ScenePanel = new CScenePanel(m_Settings);
-	m_ScenePanel->setContextActions(QList<QAction *>() << m_AssignAction << m_RemoveMaterialAction << nullptr << m_FrameSelectionAction);
-	CPanelFrame *scene = new CPanelFrame("Scene", m_ScenePanel);
-	scene->setObjectName("scenePanel");
-
-	m_MaterialsPanel = new CMaterialsPanel(m_Settings);
-	m_MaterialsPanel->setActions(m_AssignAction, m_RemoveMaterialAction);
-	CPanelFrame *materials = new CPanelFrame("Materials", m_MaterialsPanel);
-	materials->setObjectName("materialsPanel");
-
-	m_Left = new QSplitter(Qt::Vertical);
-	m_Left->setObjectName("leftSplitter");
-	m_Left->setChildrenCollapsible(false);
-	m_Left->addWidget(scene);
-	m_Left->addWidget(materials);
-	m_Left->setMinimumWidth(180);
-
-	// centre: the view (or the start page), the timeline strip, Multi/Sub-Object
+	// the view (or the start page) above the timeline strip
 	m_Viewport = new CViewportWidget();
 	m_Viewport->setDriverChoice(m_ActiveDriver);
 	// F, G, F3 and F4 are keys of the view, as Z is: the tree, the sample grids and the fields keep their type-ahead, and a
@@ -691,22 +689,60 @@ void CMainWindow::createPanels()
 	m_TimelineFrame = new CPanelFrame("Timeline", nullptr);
 	m_TimelineFrame->setObjectName("timelineStrip");
 	m_TimelineFrame->hide();
-	m_MultiSubFrame = new CPanelFrame("Multi/Sub-Object", nullptr);
-	m_MultiSubFrame->setObjectName("multiSubPanel");
-	m_MultiSubFrame->hide();
 
 	m_Centre = new QSplitter(Qt::Vertical);
 	m_Centre->setObjectName("centreSplitter");
 	m_Centre->setChildrenCollapsible(false);
 	m_Centre->addWidget(m_ViewportStack);
 	m_Centre->addWidget(m_TimelineFrame);
-	m_Centre->addWidget(m_MultiSubFrame);
 	m_Centre->setStretchFactor(0, 1);
 	m_Centre->setStretchFactor(1, 0);
-	m_Centre->setStretchFactor(2, 0);
-	QWidget *centreColumn = createBottomTabs();
 
-	// right: Material
+	// left of the view, behind the tabs at the left edge of the window: what is in the scene, and the lights of the view
+	m_ScenePanel = new CScenePanel(m_Settings);
+	m_ScenePanel->setContextActions(QList<QAction *>() << m_AssignAction << m_RemoveMaterialAction << nullptr << m_FrameSelectionAction);
+	// (the tab and the title line of the panel name it)
+	CPanelFrame *scene = new CPanelFrame("Scene", m_ScenePanel);
+	scene->setObjectName("scenePanel");
+	scene->setBare(true);
+	// the lights: one state for the Lights tab, View > Lighting and the settings. Its controls keep their columns: a
+	// panel narrower or lower than they are scrolls
+	m_Lighting = new CLightingController(m_Settings, &m_Viewport->core(), this);
+	m_LightingPanel = new CLightingPanel(m_Lighting, this);
+	QScrollArea *lights = new QScrollArea();
+	lights->setObjectName("lightsScroll");
+	lights->setFrameShape(QFrame::NoFrame);
+	lights->setWidgetResizable(true);
+	lights->setWidget(m_LightingPanel);
+	m_LeftTabs = new NLMTLUI::CTabbedPanel(NLMTLUI::CTabbedPanel::EdgeWest);
+	m_LeftTabs->setObjectName("leftPanel");
+	m_LeftTabs->tabBar()->setObjectName("leftTabs");
+	m_LeftTabs->pages()->setObjectName("leftPages");
+	m_LeftTabs->addTab(scene, Icons::tabScene(), "Scene", s_SceneTabName);
+	m_LeftTabs->addTab(lights, Icons::lighting(), "Lights", s_LightsTabName);
+	m_LeftTabs->setTabToolTip(m_LeftTabs->indexOf(QString::fromLatin1(s_SceneTabName)), "The nodes of the scene: their materials, what the view shows of them, and their selection.");
+	m_LeftTabs->setTabToolTip(m_LeftTabs->indexOf(QString::fromLatin1(s_LightsTabName)),
+	    "The lights of the view: the presets, the ambient, and every light of the view, of the scene and of the file with its switch, its colors and its "
+	    "place; the lightmaps and their layers.");
+	m_LeftTabs->setTitleShown(true);
+	m_LeftTabs->setMinimumWidth(180 + m_LeftTabs->strip()->sizeHint().width());
+	// as it was left: the tab by its name (a name of no tab leaves the first)
+	m_LeftTabs->setCurrentName(m_Settings->panelTab(s_LeftPanelName));
+	connect(m_LeftTabs, &NLMTLUI::CTabbedPanel::currentChanged, this, [this](int index) { m_Settings->setPanelTab(s_LeftPanelName, m_LeftTabs->tabName(index)); });
+
+	// a larger window gives its room to the view
+	m_Upper = new QSplitter(Qt::Horizontal);
+	m_Upper->setObjectName("upperSplitter");
+	m_Upper->setChildrenCollapsible(false);
+	m_Upper->addWidget(m_LeftTabs);
+	m_Upper->addWidget(m_Centre);
+	m_Upper->setStretchFactor(0, 0);
+	m_Upper->setStretchFactor(1, 1);
+
+	// under both, from the left edge of the window to the panel at the right: the panel of the tabs at the bottom
+	createBottomTabs();
+
+	// right, at the whole height: Material
 	m_RolloutStates.reset(new NLMTLUI::CSettingsRolloutStateStore(m_Settings->store()));
 	m_MaterialPanel = new CMaterialPanel(m_RolloutStates.get());
 	// ... and the NeL properties of the selected nodes: one panel with two pages behind the tabs at its outer edge, each the
@@ -731,13 +767,10 @@ void CMainWindow::createPanels()
 	m_Columns = new QSplitter(Qt::Horizontal);
 	m_Columns->setObjectName("columnsSplitter");
 	m_Columns->setChildrenCollapsible(false);
-	m_Columns->addWidget(m_Left);
-	m_Columns->addWidget(centreColumn);
+	m_Columns->addWidget(m_CentreBottom);
 	m_Columns->addWidget(m_EditTabs);
-	// a larger window gives its room to the view
-	m_Columns->setStretchFactor(0, 0);
-	m_Columns->setStretchFactor(1, 1);
-	m_Columns->setStretchFactor(2, 0);
+	m_Columns->setStretchFactor(0, 1);
+	m_Columns->setStretchFactor(1, 0);
 	setCentralWidget(m_Columns);
 
 	connect(m_Viewport, &CViewportWidget::driverReady, this, &CMainWindow::onDriverReady);
@@ -757,11 +790,32 @@ void CMainWindow::setEditPage(TEditPage page)
 		m_EditTabs->setCurrentName(QString::fromLatin1(page == PageNode ? s_NodeTabName : s_MaterialTabName));
 }
 
-QWidget *CMainWindow::createBottomTabs()
+void CMainWindow::createBottomTabs()
 {
-	// the tabs of the messages of the scene's load and of the log, under the view, the timeline and Multi/Sub-Object: the bar
-	// stays at the bottom of the column, the panel of the tab opens above it in a splitter of its own, so that
-	// Multi/Sub-Object coming and going moves the view's lower edge alone and the panel keeps its height
+	// the panel of the tabs at the bottom, under the left panel and the view: the materials of the scene, the messages of the
+	// scene's load and the log. It is in a splitter of its own under them and folds to its tab bar, which stays: the height
+	// it gives up goes to the left panel and the view
+	m_MaterialsPanel = new CMaterialsPanel(m_Settings);
+	m_MaterialsPanel->setActions(m_AssignAction, m_RemoveMaterialAction);
+	// (its tab names it)
+	CPanelFrame *materials = new CPanelFrame("Materials", m_MaterialsPanel);
+	materials->setObjectName("materialsPanel");
+	materials->setBare(true);
+	materials->setMinimumWidth(180);
+	// the slots of the Multi/Sub-Object concerned, at the right of the samples while there is one
+	m_MultiSubFrame = new CPanelFrame("Multi/Sub-Object", nullptr);
+	m_MultiSubFrame->setObjectName("multiSubPanel");
+	m_MultiSubFrame->setMinimumWidth(220);
+	m_MultiSubFrame->hide();
+	m_MaterialsSplit = new QSplitter(Qt::Horizontal);
+	m_MaterialsSplit->setObjectName("materialsSplitter");
+	m_MaterialsSplit->setChildrenCollapsible(false);
+	m_MaterialsSplit->addWidget(materials);
+	m_MaterialsSplit->addWidget(m_MultiSubFrame);
+	m_MaterialsSplit->setStretchFactor(0, 1);
+	m_MaterialsSplit->setStretchFactor(1, 0);
+	connect(m_MaterialsSplit, &QSplitter::splitterMoved, this, [this]() { noteMultiSubWidth(); });
+
 	m_MessagesPanel = new CMessagesPanel();
 	// the log as the tools' console shows it, its time and level per line, a line for the commands of the editor
 	m_LogPanel = new NLQT::CCommandLogDisplayer(nullptr);
@@ -773,110 +827,102 @@ QWidget *CMainWindow::createBottomTabs()
 	m_LogPanel->setFixedFont(true);
 	m_LogPanel->commandInput()->setPlaceholderText("command (help lists them)");
 	m_LogPanel->commandInput()->setToolTip(s_CommandLineTip);
-	m_BottomStack = new QStackedWidget();
-	m_BottomStack->setObjectName("bottomPanel");
-	m_BottomStack->addWidget(m_MessagesPanel);
-	m_BottomStack->addWidget(m_LogPanel);
-	m_BottomStack->setMinimumHeight(90);
-	m_BottomStack->hide();
-	m_CentreBottom = new QSplitter(Qt::Vertical);
-	m_CentreBottom->setObjectName("bottomSplitter");
-	m_CentreBottom->setChildrenCollapsible(false);
-	m_CentreBottom->addWidget(m_Centre);
-	m_CentreBottom->addWidget(m_BottomStack);
-	m_CentreBottom->setStretchFactor(0, 1);
-	m_CentreBottom->setStretchFactor(1, 0);
 
-	m_BottomTabs = new QTabBar();
-	m_BottomTabs->setObjectName("bottomTabs");
-	m_BottomTabs->setShape(QTabBar::RoundedSouth);
-	m_BottomTabs->setExpanding(false);
-	m_BottomTabs->setDrawBase(false);
-	// a click on a tab leaves the keys to the view
-	m_BottomTabs->setFocusPolicy(Qt::NoFocus);
-	m_BottomTabs->addTab("Messages");
-	m_BottomTabs->addTab("Log");
-	m_BottomTabs->setTabToolTip(BottomLog,
+	// (the tabs in the order of TBottomTab; a click on a tab leaves the keys to the view)
+	m_BottomPanel = new NLMTLUI::CTabbedPanel(NLMTLUI::CTabbedPanel::EdgeSouth);
+	m_BottomPanel->setObjectName("bottomTabsPanel");
+	m_BottomPanel->tabBar()->setObjectName("bottomTabs");
+	m_BottomPanel->pages()->setObjectName("bottomPanel");
+	m_BottomPanel->foldButton()->setObjectName("bottomToggle");
+	m_BottomPanel->strip()->setObjectName("bottomStrip");
+	m_BottomPanel->addTab(m_MaterialsSplit, Icons::tabMaterials(), "Materials", s_MaterialsTabName);
+	m_BottomPanel->addTab(m_MessagesPanel, Icons::tabMessages(), "Messages", s_MessagesTabName);
+	m_BottomPanel->addTab(m_LogPanel, Icons::tabConsole(), "Log", s_ConsoleTabName);
+	m_BottomPanel->setTabToolTip(BottomMaterials,
+	    "Every material of the scene as a sample, those on nodes first; beside them the slots of a Multi/Sub-Object while one is concerned.");
+	m_BottomPanel->setTabToolTip(BottomLog,
 	    "The log of the editor since the window opened, each line with its time and in the colour of its level (the log file has every line), and a "
 	    "command line: a command of the editor typed there runs at Enter, its output in the log ('help' lists the commands, Tab completes a name, Up and "
 	    "Down go through those entered). The menu of the log copies, clears, and switches wrapping, times and where each line was logged.");
-	m_BottomToggle = new QToolButton();
-	m_BottomToggle->setObjectName("bottomToggle");
-	m_BottomToggle->setAutoRaise(true);
-	m_BottomToggle->setFocusPolicy(Qt::NoFocus);
-	QWidget *strip = new QWidget();
-	strip->setObjectName("bottomStrip");
-	QHBoxLayout *stripLayout = new QHBoxLayout(strip);
-	stripLayout->setContentsMargins(0, 0, 2, 0);
-	stripLayout->setSpacing(0);
-	stripLayout->addWidget(m_BottomTabs);
-	stripLayout->addStretch(1);
-	stripLayout->addWidget(m_BottomToggle);
-
-	QWidget *column = new QWidget();
-	column->setObjectName("centreColumn");
-	QVBoxLayout *columnLayout = new QVBoxLayout(column);
-	columnLayout->setContentsMargins(0, 0, 0, 0);
-	columnLayout->setSpacing(0);
-	columnLayout->addWidget(m_CentreBottom, 1);
-	columnLayout->addWidget(strip);
-
+	m_BottomPanel->pages()->setMinimumHeight(90);
 	// a click on a tab opens the panel there; on the tab that is open, it closes the panel
-	connect(m_BottomTabs, &QTabBar::tabBarClicked, this, [this](int index) {
-		if (index < 0)
-			return;
-		if (!isBottomPanelShown())
-		{
-			m_BottomTabs->setCurrentIndex(index);
-			setBottomPanelShown(true);
-		}
-		else if (index == m_BottomTabs->currentIndex())
-		{
-			setBottomPanelShown(false);
-		}
+	m_BottomPanel->setFoldable(true);
+
+	m_CentreBottom = new QSplitter(Qt::Vertical);
+	m_CentreBottom->setObjectName("bottomSplitter");
+	m_CentreBottom->setChildrenCollapsible(false);
+	m_CentreBottom->addWidget(m_Upper);
+	m_CentreBottom->addWidget(m_BottomPanel);
+	m_CentreBottom->setStretchFactor(0, 1);
+	m_CentreBottom->setStretchFactor(1, 0);
+
+	connect(m_BottomPanel, &NLMTLUI::CTabbedPanel::currentChanged, this,
+	    [this](int index) { m_Settings->setPanelTab(s_BottomPanelName, m_BottomPanel->tabName(index)); });
+	connect(m_BottomPanel, &NLMTLUI::CTabbedPanel::foldedChanged, this, &CMainWindow::onBottomFolded);
+	connect(m_CentreBottom, &QSplitter::splitterMoved, this, [this]() {
+		if (isBottomPanelShown())
+			m_BottomHeight = m_BottomPanel->height();
 	});
-	connect(m_BottomTabs, &QTabBar::currentChanged, this, [this](int index) {
-		m_BottomStack->setCurrentIndex(index);
-		m_Settings->setBottomPanelTab(index);
-	});
-	connect(m_BottomToggle, &QToolButton::clicked, this, [this]() { setBottomPanelShown(!isBottomPanelShown()); });
 	connect(m_MessagesPanel, &CMessagesPanel::messagesChanged, this, &CMainWindow::updateBottomTabs);
+	// as it was left: the tab by its name (a name of no tab leaves the first), open unless it was closed
+	m_BottomPanel->setCurrentName(m_Settings->panelTab(s_BottomPanelName));
+	m_BottomPanel->setFolded(!m_Settings->bottomPanelShown());
 	updateBottomTabs();
 	updateBottomToggle();
-	return column;
+}
+
+QTabBar *CMainWindow::bottomTabs() const
+{
+	return m_BottomPanel->tabBar();
+}
+
+QStackedWidget *CMainWindow::bottomPanel() const
+{
+	return m_BottomPanel->pages();
+}
+
+QToolButton *CMainWindow::bottomToggle() const
+{
+	return m_BottomPanel->foldButton();
 }
 
 bool CMainWindow::isBottomPanelShown() const
 {
-	return !m_BottomStack->isHidden();
+	return !m_BottomPanel->isFolded();
 }
 
 void CMainWindow::setBottomPanelShown(bool shown)
 {
-	if (shown != isBottomPanelShown())
+	m_BottomPanel->setFolded(!shown);
+}
+
+void CMainWindow::onBottomFolded(bool folded)
+{
+	if (folded)
 	{
-		if (!shown)
-		{
-			// its height for the next time
-			const QList<int> sizes = m_CentreBottom->sizes();
-			if (sizes.size() == 2 && sizes[1] > 0)
-				m_BottomHeight = sizes[1];
-			m_BottomStack->hide();
-		}
-		else
-		{
-			m_BottomStack->show();
-			placeBottomPanel();
-		}
-		m_Settings->setBottomPanelShown(shown);
+		// its height for the next time
+		if (m_LayoutRestored && m_BottomPanel->unfoldedSize().height() > m_BottomPanel->maximumHeight())
+			m_BottomHeight = m_BottomPanel->unfoldedSize().height();
 	}
+	placeBottomPanel();
+	// folded, the panel is its strip: nothing to drag
+	if (QSplitterHandle *handle = m_CentreBottom->handle(1))
+		handle->setEnabled(!folded);
+	m_Settings->setBottomPanelShown(!folded);
 	updateBottomToggle();
 }
 
 void CMainWindow::showBottomTab(TBottomTab tab)
 {
-	m_BottomTabs->setCurrentIndex(tab);
+	m_BottomPanel->setCurrentIndex(tab);
 	setBottomPanelShown(true);
+}
+
+int CMainWindow::defaultBottomHeight(int total) const
+{
+	// a share of the height, and where the window has the room at least what two rows of samples take: the view keeps the
+	// larger part
+	return qMax(total * s_BottomPanelShare / 100, qMin(s_BottomPanelRows, total * 45 / 100));
 }
 
 void CMainWindow::placeBottomPanel()
@@ -885,17 +931,26 @@ void CMainWindow::placeBottomPanel()
 	const int total = m_CentreBottom->height() - m_CentreBottom->handleWidth();
 	if (!m_LayoutRestored || total <= 0)
 		return;
-	const int minimum = m_BottomStack->minimumHeight();
-	const int height = qBound(minimum, m_BottomHeight > 0 ? m_BottomHeight : total * s_BottomPanelShare / 100, qMax(minimum, total * 3 / 4));
+	if (!isBottomPanelShown())
+	{
+		// closed, it is its bar: the room goes to the left panel and the view (a splitter leaves a part that got a lower limit
+		// the place it had)
+		const int strip = m_BottomPanel->maximumHeight();
+		if (total > strip)
+			m_CentreBottom->setSizes(QList<int>() << total - strip << strip);
+		return;
+	}
+	const int minimum = m_BottomPanel->minimumSizeHint().height();
+	const int height = qBound(minimum, m_BottomHeight > 0 ? m_BottomHeight : defaultBottomHeight(total), qMax(minimum, total * 3 / 4));
 	m_CentreBottom->setSizes(QList<int>() << total - height << height);
+	m_BottomHeight = height;
 }
 
 void CMainWindow::updateBottomToggle()
 {
 	const bool shown = isBottomPanelShown();
-	m_BottomToggle->setArrowType(shown ? Qt::DownArrow : Qt::UpArrow);
-	m_BottomToggle->setToolTip(shown ? QString("Close the panel of the tabs; the tabs stay, with their counts.")
-	                                 : QString("Open the panel of the tab: the messages of the scene's load, or the log."));
+	bottomToggle()->setToolTip(shown ? QString("Close the panel of the tabs; the tabs stay, with their counts.")
+	                                 : QString("Open the panel of the tab: the materials of the scene, the messages of the scene's load, or the log."));
 }
 
 void CMainWindow::updateBottomTabs()
@@ -903,9 +958,10 @@ void CMainWindow::updateBottomTabs()
 	const int total = m_MessagesPanel->messages().size();
 	const QString counts = m_MessagesPanel->countText();
 	const QString scene = m_MessagesPanel->scene();
-	m_BottomTabs->setTabText(BottomMessages, total ? QString("Messages (%1)").arg(total) : QString("Messages"));
-	m_BottomTabs->setTabIcon(BottomMessages, total ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel(), palette()) : QIcon());
-	m_BottomTabs->setTabToolTip(BottomMessages, total ? QString("What opening %1 said: %2.").arg(scene, counts) : QString("What opening the scene said: its errors, warnings and notes."));
+	// the tab says what a load left, also while another tab is shown: their number, and the mark of the worst in place of its icon
+	m_BottomPanel->setTabText(BottomMessages, total ? QString("Messages (%1)").arg(total) : QString("Messages"));
+	m_BottomPanel->setTabIcon(BottomMessages, total ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel(), palette()) : Icons::tabMessages());
+	m_BottomPanel->setTabToolTip(BottomMessages, total ? QString("What opening %1 said: %2.").arg(scene, counts) : QString("What opening the scene said: its errors, warnings and notes."));
 	if (!m_LoadMessages)
 		return;
 	// the status bar's line: a load that left warnings or notes says so, and leads to them
@@ -913,7 +969,7 @@ void CMainWindow::updateBottomTabs()
 	const QString name = m_LoadMessages->fontMetrics().elidedText(scene, Qt::ElideMiddle, 260);
 	m_LoadMessages->setText(said ? QString("%1 opened with %2").arg(name, counts) : QString());
 	m_LoadMessages->setIcon(said ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel(), palette()) : QIcon());
-	m_LoadMessages->setToolTip(said ? QString("Opening %1 said %2: a click shows them in the Messages tab under the view.").arg(scene, counts) : QString());
+	m_LoadMessages->setToolTip(said ? QString("Opening %1 said %2: a click shows them in the Messages tab at the bottom.").arg(scene, counts) : QString());
 	m_LoadMessages->setVisible(said);
 }
 
@@ -1170,9 +1226,25 @@ void CMainWindow::createToolBar()
 	m_LightingButton->setObjectName("lightingButton");
 	m_LightingButton->setIcon(Icons::lighting());
 	m_LightingButton->setText("Lighting");
-	m_LightingButton->setToolTip("Open the Lighting panel: the presets and every light of the view, of the scene and of the file");
+	m_LightingButton->setToolTip("Lighting: switch a whole set of lights, the lightmaps or a preset; the Lights tab at the left has every light");
+	m_LightingButton->setPopupMode(QToolButton::InstantPopup);
 	m_LightingButton->setAutoRaise(true);
-	connect(m_LightingButton, &QToolButton::clicked, this, &CMainWindow::showLightingPanel);
+	// the switches that are changed often, in a menu: a set of lights as a whole, the lightmaps, the presets, the reset, and the
+	// way to the Lights tab, which has the rest. The entries View > Lighting has are the same actions
+	m_LightingQuickMenu = new QMenu(m_LightingButton);
+	m_LightingQuickMenu->setObjectName("lightingQuickMenu");
+	m_LightingQuickMenu->setToolTipsVisible(true);
+	for (QAction *action : m_LightSetActions)
+		m_LightingQuickMenu->addAction(action);
+	m_LightingQuickMenu->addSeparator();
+	m_LightingQuickMenu->addAction(m_LightmapsAction);
+	m_LightingQuickMenu->addSeparator();
+	m_LightingQuickMenu->addActions(m_PresetGroup->actions());
+	m_LightingQuickMenu->addSeparator();
+	m_LightingQuickMenu->addAction(m_ResetLightingAction);
+	m_LightingQuickMenu->addSeparator();
+	m_LightingQuickMenu->addAction(m_LightingPanelAction);
+	m_LightingButton->setMenu(m_LightingQuickMenu);
 	toolBar->addWidget(m_LightingButton);
 	toolBar->addSeparator();
 	// Play, with what moves while it plays in the menu of its arrow
@@ -1260,13 +1332,15 @@ void CMainWindow::showEvent(QShowEvent *event)
 
 void CMainWindow::applyDefaultSizes()
 {
+	// the panel at the right at its share of the width, at the whole height; the left panel at its share of the width of the
+	// window too, beside the view
 	const int width = qMax(m_Columns->width(), 1);
-	m_Columns->setSizes(percentages(width, QList<int>() << s_LeftColumn << (100 - s_LeftColumn - s_RightColumn) << s_RightColumn));
-	// the scene above the materials, the larger part to the scene
-	const int leftHeight = qMax(m_Left->height(), 1);
-	m_Left->setSizes(percentages(leftHeight, QList<int>() << 55 << 45));
+	const int right = width * s_RightColumn / 100;
+	m_Columns->setSizes(QList<int>() << width - right << right);
+	const int left = width * s_LeftColumn / 100;
+	m_Upper->setSizes(QList<int>() << left << qMax(1, width - right - left));
 	const int centreHeight = qMax(m_Centre->height(), 1);
-	m_Centre->setSizes(percentages(centreHeight, QList<int>() << 62 << 8 << 30));
+	m_Centre->setSizes(percentages(centreHeight, QList<int>() << 88 << 12));
 }
 
 void CMainWindow::restoreLayout()
@@ -1277,21 +1351,21 @@ void CMainWindow::restoreLayout()
 		const char *Name;
 		QSplitter *Splitter;
 	};
-	const SSplitter splitters[] = { { s_ColumnsName, m_Columns }, { s_LeftName, m_Left }, { s_CentreName, m_Centre } };
+	// a list of another number of sizes than the splitter has parts is of another layout: the default stays for it
+	const SSplitter splitters[] = { { s_ColumnsName, m_Columns }, { s_UpperName, m_Upper }, { s_CentreName, m_Centre } };
 	for (const SSplitter &entry : splitters)
 	{
 		const QList<int> sizes = m_Settings->splitterSizes(entry.Name);
 		if (sizes.size() == entry.Splitter->count())
 			entry.Splitter->setSizes(sizes);
 	}
-	// the tabs under the view as they were left
+	// the panel of the tabs at the bottom at the height it was left at (its tab and whether it is open are set as it is made)
 	m_BottomHeight = m_Settings->bottomPanelHeight();
-	m_BottomTabs->setCurrentIndex(m_Settings->bottomPanelTab());
-	if (m_Settings->bottomPanelShown() || isBottomPanelShown())
-	{
-		m_BottomStack->show();
-		placeBottomPanel();
-	}
+	placeBottomPanel();
+	// Multi/Sub-Object at the width it had beside the samples (kept while both were shown)
+	const QList<int> materials = m_Settings->splitterSizes(s_MaterialsName);
+	m_MultiSubWidth = materials.size() == 2 && materials[0] > 0 && materials[1] > 0 ? materials[1] : 0;
+	placeMultiSub();
 	updateBottomToggle();
 }
 
@@ -1300,8 +1374,9 @@ void CMainWindow::resetLayout()
 	m_Settings->clearLayout();
 	applyDefaultSizes();
 	m_BottomHeight = 0;
-	if (isBottomPanelShown())
-		placeBottomPanel();
+	placeBottomPanel();
+	m_MultiSubWidth = 0;
+	placeMultiSub();
 	showHint("The panels are back in the proportions of the default layout.");
 }
 
@@ -1309,11 +1384,15 @@ void CMainWindow::saveLayout()
 {
 	m_Settings->setWindowGeometry(saveGeometry());
 	m_Settings->setSplitterSizes(s_ColumnsName, m_Columns->sizes());
-	m_Settings->setSplitterSizes(s_LeftName, m_Left->sizes());
+	m_Settings->setSplitterSizes(s_UpperName, m_Upper->sizes());
 	m_Settings->setSplitterSizes(s_CentreName, m_Centre->sizes());
-	const int bottom = isBottomPanelShown() ? m_CentreBottom->sizes().value(1) : m_BottomHeight;
+	const int bottom = isBottomPanelShown() ? m_BottomPanel->height() : m_BottomHeight;
 	if (bottom > 0)
 		m_Settings->setBottomPanelHeight(bottom);
+	// the samples beside Multi/Sub-Object: as they are while both are shown, else as they were when they last were
+	noteMultiSubWidth();
+	if (m_MultiSubWidth > 0)
+		m_Settings->setSplitterSizes(s_MaterialsName, QList<int>() << qMax(1, m_MaterialsSplit->width() - m_MaterialsSplit->handleWidth() - m_MultiSubWidth) << m_MultiSubWidth);
 }
 
 void CMainWindow::closeEvent(QCloseEvent *event)
@@ -1418,7 +1497,38 @@ void CMainWindow::setMultiSubContent(QWidget *content)
 
 void CMainWindow::setMultiSubVisible(bool visible)
 {
+	if (visible == isMultiSubVisible())
+		return;
+	// its width for the next time, before it goes
+	if (!visible)
+		noteMultiSubWidth();
 	m_MultiSubFrame->setVisible(visible);
+	if (visible)
+		placeMultiSub();
+	// the samples have another width and their rows other places: the selected one stays in sight, once they are laid out
+	QTimer::singleShot(0, m_MaterialsPanel, [this]() { m_MaterialsPanel->revealSelected(); });
+}
+
+void CMainWindow::noteMultiSubWidth()
+{
+	// (a splitter that was never laid out has no sizes)
+	if (!isMultiSubVisible())
+		return;
+	const QList<int> sizes = m_MaterialsSplit->sizes();
+	if (sizes.size() == 2 && sizes[0] > 0 && sizes[1] > 0)
+		m_MultiSubWidth = sizes[1];
+}
+
+void CMainWindow::placeMultiSub()
+{
+	// before the window is laid out the splitter has no width: the layout's restore places it
+	const int total = m_MaterialsSplit->width() - m_MaterialsSplit->handleWidth();
+	if (!m_LayoutRestored || total <= 0 || !isMultiSubVisible())
+		return;
+	// the width it had, else its share; the samples keep their least width
+	const int least = m_MultiSubFrame->minimumWidth(), most = qMax(least, total - m_MaterialsSplit->widget(0)->minimumWidth());
+	const int width = qBound(least, m_MultiSubWidth > 0 ? m_MultiSubWidth : total * s_MultiSubShare / 100, most);
+	m_MaterialsSplit->setSizes(QList<int>() << total - width << width);
 }
 
 bool CMainWindow::isMultiSubVisible() const
@@ -2000,7 +2110,13 @@ void CMainWindow::chooseBackground()
 
 void CMainWindow::showLightingPanel()
 {
-	m_LightingPopup->showBelow(m_LightingButton && m_LightingButton->isVisible() ? (QWidget *)m_LightingButton : (QWidget *)m_Viewport);
+	m_LeftTabs->setCurrentName(QString::fromLatin1(s_LightsTabName));
+	m_LeftTabs->setFolded(false);
+}
+
+bool CMainWindow::isLightingPanelShown() const
+{
+	return m_LeftTabs->currentName() == QLatin1String(s_LightsTabName) && !m_LeftTabs->isFolded();
 }
 
 void CMainWindow::createLightingMenu()
@@ -2065,8 +2181,21 @@ void CMainWindow::createLightingMenu()
 	m_ResetLightingAction = menu->addAction("&Reset Lighting");
 	m_ResetLightingAction->setToolTip("The built-in lights in their places with Neutral Studio; the lights of the file switched on");
 	connect(m_ResetLightingAction, &QAction::triggered, m_Lighting, &CLightingController::reset);
-	m_LightingPanelAction = menu->addAction("Lighting &Panel...");
+	m_LightingPanelAction = menu->addAction(Icons::lighting(), "Lights &Panel");
+	m_LightingPanelAction->setObjectName("lightingPanelAction");
+	m_LightingPanelAction->setToolTip("Show the Lights tab of the panel at the left: every light with its switch, its colors and its place");
 	connect(m_LightingPanelAction, &QAction::triggered, this, &CMainWindow::showLightingPanel);
+	// a set of lights as a whole, for the menu of the toolbar's lighting button: checked while every light of the set is on; a
+	// click switches all on, or all off when all are on, as the check box of the set in the Lights tab does
+	for (int s = 0; s < LightSetCount; ++s)
+	{
+		const TLightSet set = (TLightSet)s;
+		QAction *action = new QAction(QString("%1 Lights").arg(lightSetLabel(set)), this);
+		action->setObjectName(QString("lightSetAction_%1").arg(lightSetName(set)));
+		action->setCheckable(true);
+		connect(action, &QAction::triggered, this, [this, set](bool checked) { m_Lighting->setSetEnabled(set, checked); });
+		m_LightSetActions[s] = action;
+	}
 
 	connect(m_Lighting, &CLightingController::lightingChanged, this, &CMainWindow::updateLightingMenu);
 	connect(m_Lighting, &CLightingController::lightmapsChanged, this, &CMainWindow::updateLightingMenu);
@@ -2103,7 +2232,7 @@ void CMainWindow::rebuildFileLightsMenu()
 	}
 	if ((int)lights.size() > s_FileLightsInMenu)
 	{
-		QAction *more = setMenu->addAction(QString("%1 more in the Lighting panel").arg((int)lights.size() - s_FileLightsInMenu));
+		QAction *more = setMenu->addAction(QString("%1 more in the Lights tab").arg((int)lights.size() - s_FileLightsInMenu));
 		more->setEnabled(false);
 	}
 	if (!lights.empty())
@@ -2128,6 +2257,26 @@ void CMainWindow::updateLightingMenu()
 			const SLight *light = lighting.find(action->data().toString().toStdString());
 			action->setChecked(light && light->Enabled);
 		}
+	}
+	// the sets as wholes: checked while every light of the set is on; a set without a light is greyed and says why
+	for (int s = 0; s < LightSetCount; ++s)
+	{
+		const TLightSet set = (TLightSet)s;
+		const TLightSetState state = lighting.setState(set);
+		QAction *action = m_LightSetActions[s];
+		action->setEnabled(state != SetEmpty);
+		action->setChecked(state == SetOn);
+		QString tip;
+		if (state == SetEmpty)
+			tip = set == LightSetFile && !m_Lighting->fileMessage().isEmpty() ? m_Lighting->fileMessage() : QString("This set has no lights.");
+		else if (state == SetOn)
+			tip = QString("The %1 lights are all on: switch them off").arg(lightSetLabel(set));
+		else if (state == SetPartial)
+			tip = QString("Some of the %1 lights are on: switch them all on").arg(lightSetLabel(set));
+		else
+			tip = QString("The %1 lights are off: switch them all on").arg(lightSetLabel(set));
+		action->setToolTip(tip);
+		action->setStatusTip(tip);
 	}
 	m_LightmapsAction->setChecked(lighting.Lightmaps);
 	QString unavailable;

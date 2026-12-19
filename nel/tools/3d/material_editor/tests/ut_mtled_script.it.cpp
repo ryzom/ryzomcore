@@ -127,11 +127,19 @@ void checkPicture(const SRun &run, const QString &picture)
 
 void checkSketchLayout(const SRun &run)
 {
+	// the panel at the right 30 percent of the width; in the rest, the left panel a quarter of the width beside the view, above
+	// the panel of the tabs at the bottom
 	const QList<int> columns = numbers(run.Lines, "layout: columnsSplitter ");
-	ASSERT_EQ(columns.size(), 3);
-	const double total = columns[0] + columns[1] + columns[2];
-	EXPECT_NEAR(columns[0] / total, 0.25, 0.02);
-	EXPECT_NEAR(columns[2] / total, 0.30, 0.02);
+	ASSERT_EQ(columns.size(), 2);
+	const double total = columns[0] + columns[1];
+	EXPECT_NEAR(columns[1] / total, 0.30, 0.02);
+	const QList<int> upper = numbers(run.Lines, "layout: upperSplitter ");
+	ASSERT_EQ(upper.size(), 2);
+	EXPECT_NEAR(upper[0] / total, 0.25, 0.02);
+	const QList<int> rows = numbers(run.Lines, "layout: bottomSplitter ");
+	ASSERT_EQ(rows.size(), 2);
+	EXPECT_GT(rows[0], rows[1]) << "the view and the left panel have the larger part of the height";
+	EXPECT_GT(rows[1], 0);
 }
 
 } // namespace

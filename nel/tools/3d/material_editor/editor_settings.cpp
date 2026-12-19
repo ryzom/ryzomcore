@@ -144,6 +144,14 @@ void CEditorSettings::dropObsolete()
 	// the left column held Browse, Models and Materials; it holds Scene and Materials now
 	if (m_Store->contains("splitters/left"))
 		m_Store->remove("splitters/left");
+	// the Materials panel went from under the Scene panel to a tab of the panel at the bottom, which held the Messages
+	// and the Log tab under the view alone and was closed when never set: what was kept of that panel is of another one
+	if (m_Store->contains("splitters/sceneMaterials"))
+		m_Store->remove("splitters/sceneMaterials");
+	if (m_Store->contains("splitters/bottomPanelHeight"))
+		m_Store->remove("splitters/bottomPanelHeight");
+	if (m_Store->contains("view/bottomPanel/shown") || m_Store->contains("view/bottomPanel/tab"))
+		m_Store->remove("view/bottomPanel");
 }
 
 QSettings *CEditorSettings::createUserStore(QObject *parent)
@@ -467,32 +475,32 @@ void CEditorSettings::setTextureDialogSplitChannels(bool split)
 
 bool CEditorSettings::bottomPanelShown() const
 {
-	return m_Store->value("view/bottomPanel/shown", false).toBool();
+	return m_Store->value("view/tabs/bottomShown", true).toBool();
 }
 
 void CEditorSettings::setBottomPanelShown(bool shown)
 {
-	m_Store->setValue("view/bottomPanel/shown", shown);
-}
-
-int CEditorSettings::bottomPanelTab() const
-{
-	return qBound(0, m_Store->value("view/bottomPanel/tab", 0).toInt(), 1);
-}
-
-void CEditorSettings::setBottomPanelTab(int tab)
-{
-	m_Store->setValue("view/bottomPanel/tab", tab);
+	m_Store->setValue("view/tabs/bottomShown", shown);
 }
 
 int CEditorSettings::bottomPanelHeight() const
 {
-	return qMax(0, m_Store->value("splitters/bottomPanelHeight", 0).toInt());
+	return qMax(0, m_Store->value("splitters/bottomTabsHeight", 0).toInt());
 }
 
 void CEditorSettings::setBottomPanelHeight(int height)
 {
-	m_Store->setValue("splitters/bottomPanelHeight", height);
+	m_Store->setValue("splitters/bottomTabsHeight", height);
+}
+
+QString CEditorSettings::panelTab(const QString &panel) const
+{
+	return m_Store->value("view/tabs/" + panel).toString();
+}
+
+void CEditorSettings::setPanelTab(const QString &panel, const QString &tab)
+{
+	m_Store->setValue("view/tabs/" + panel, tab);
 }
 
 bool CEditorSettings::highlightSelection() const

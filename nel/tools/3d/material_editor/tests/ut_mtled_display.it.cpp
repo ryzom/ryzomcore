@@ -52,6 +52,7 @@
 #include "ui/lighting_controller.h"
 #include "ui/lighting_panel.h"
 #include "ui/main_window.h"
+#include "widgets/tabbed_panel.h"
 #include "ui/material_panel.h"
 #include "ui/material_rollouts.h"
 #include "ui/messages_panel.h"
@@ -2669,14 +2670,14 @@ TEST(CUTMtledReviewDisplay, theHandlesOfALightTheGameAloneReads)
 		EXPECT_FALSE(limits.contains("does not show a light")) << limits.toStdString();
 		window->showLightingPanel();
 		QCoreApplication::processEvents();
-		ASSERT_TRUE(window->lightingPopup() && window->lightingPopup()->panel());
-		QLabel *role = window->lightingPopup()->panel()->findChild<QLabel *>(QString("light_%1_role").arg(QString::fromStdString(light.Id)));
+		ASSERT_TRUE(window->lightingPanel());
+		QLabel *role = window->lightingPanel()->findChild<QLabel *>(QString("light_%1_role").arg(QString::fromStdString(light.Id)));
 		ASSERT_TRUE(role) << light.Id;
 		EXPECT_EQ(QString("not read"), role->text());
 		EXPECT_TRUE(role->toolTip().startsWith("The lighting of the view does not read this light, and lights nothing with it.")) << role->toolTip().toStdString();
 		EXPECT_TRUE(role->toolTip().contains(note)) << role->toolTip().toStdString();
 		EXPECT_FALSE(role->toolTip().contains("could not be read")) << role->toolTip().toStdString();
-		window->lightingPopup()->hide();
+		window->leftTabs()->setCurrentIndex(0);
 	}
 	const SViewHelper realtime = helperOf();
 	ASSERT_EQ(HelperViewNodeBase + machine, realtime.ViewNode);

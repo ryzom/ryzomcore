@@ -64,6 +64,14 @@ QString CPanelFrame::title() const
 	return m_Title->text();
 }
 
+void CPanelFrame::setBare(bool bare)
+{
+	m_Title->setVisible(!bare);
+	setFrameShape(bare ? QFrame::NoFrame : QFrame::StyledPanel);
+	const int margin = bare ? 0 : 1;
+	m_Layout->setContentsMargins(margin, margin, margin, margin);
+}
+
 QWidget *CPanelFrame::setContent(QWidget *content)
 {
 	QWidget *previous = m_Content;

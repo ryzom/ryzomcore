@@ -1,6 +1,6 @@
 /**
  * \file lighting_panel.cpp
- * \brief The Lighting panel that drops down from the toolbar's lighting button: the presets, the
+ * \brief The Lighting panel, the page of the Lights tab of the window: the presets, the
  * ambient, the per-model limit, and the three sets of lights with a switch per set and per light,
  * the colour swatches and the directions of the built-in lights.
  * \author Jan Boon (Kaetemi)
@@ -29,13 +29,11 @@
 // before the NeL headers, which bring the X11 ones on Linux
 #include <QApplication>
 #include <QComboBox>
-#include <QKeyEvent>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
 #include <QPlainTextEdit>
-#include <QScreen>
 #include <QScrollArea>
 #include <QStandardItemModel>
 #include <QStyle>
@@ -955,9 +953,6 @@ void CLightingPanel::refreshLightmaps()
 		row.Check->setToolTip(tip);
 	}
 	m_Refreshing = refreshing;
-	adjustSize();
-	if (QWidget *popup = parentWidget())
-		popup->adjustSize();
 }
 
 void CLightingPanel::updateSummary()
@@ -1035,9 +1030,6 @@ void CLightingPanel::updateSummary()
 	{
 		m_Summary->setText(text);
 		m_Summary->setFixedHeight(m_Summary->heightForWidth(m_ContentWidth));
-		adjustSize();
-		if (QWidget *popup = parentWidget())
-			popup->adjustSize();
 	}
 }
 
@@ -1052,120 +1044,4 @@ void CLightingPanel::hideEvent(QHideEvent *event)
 {
 	QFrame::hideEvent(event);
 	m_Refresh.stop();
-}
-
-// ---------------------------------------------------------------------------------------------
-// CLightingPopup
-
-CLightingPopup::CLightingPopup(CLightingController *controller, QWidget *colourParent, QWidget *parent)
-    : QFrame(parent, Qt::Tool | Qt::FramelessWindowHint)
-{
-	setObjectName("lightingPopup");
-	setProperty("dropDownPanel", true);
-	setFrameShape(QFrame::StyledPanel);
-	QVBoxLayout *layout = new QVBoxLayout(this);
-	layout->setContentsMargins(0, 0, 0, 0);
-	// the popup takes the size of the panel, which changes with the lights of the file
-	layout->setSizeConstraint(QLayout::SetFixedSize);
-	m_Panel = new CLightingPanel(controller, colourParent, this);
-	layout->addWidget(m_Panel);
-}
-
-void CLightingPopup::showBelow(QWidget *anchor)
-{
-	m_Anchor = anchor;
-	adjustSize();
-	place();
-	show();
-	raise();
-	// the keys go to it, as to a popup (Escape closes it)
-	activateWindow();
-	m_Panel->setFocus(Qt::PopupFocusReason);
-}
-
-bool CLightingPopup::closesOnPressAt(QWidget *widget) const
-{
-	if (!widget || widget->window() == this)
-		return false;
-	// a menu or a drop-down list (of the panel's rows, its preset) handles the presses while it is open
-	if (QApplication::activePopupWidget())
-		return false;
-	// the Color Selector while it edits a colour of the panel
-	NLMTLUI::CColorSelectorDialog *selector = NLMTLUI::CColorSelectorDialog::current();
-	if (selector && selector->isVisible() && widget->window() == selector && selector->target() && isAncestorOf(selector->target()))
-		return false;
-	return true;
-}
-
-void CLightingPopup::showEvent(QShowEvent *event)
-{
-	QFrame::showEvent(event);
-	qApp->installEventFilter(this);
-}
-
-void CLightingPopup::hideEvent(QHideEvent *event)
-{
-	qApp->removeEventFilter(this);
-	QFrame::hideEvent(event);
-}
-
-void CLightingPopup::keyPressEvent(QKeyEvent *event)
-{
-	if (event->key() == Qt::Key_Escape)
-	{
-		hide();
-		event->accept();
-		return;
-	}
-	QFrame::keyPressEvent(event);
-}
-
-bool CLightingPopup::eventFilter(QObject *watched, QEvent *event)
-{
-	switch (event->type())
-	{
-	case QEvent::MouseButtonPress:
-	case QEvent::MouseButtonDblClick:
-	case QEvent::NonClientAreaMouseButtonPress: {
-		QWidget *widget = qobject_cast<QWidget *>(watched);
-		if (!isVisible() || !widget || !closesOnPressAt(widget))
-			break;
-		hide();
-		// the press on the toolbar's button closes the drop-down and does not open it again
-		if (m_Anchor && (widget == m_Anchor || m_Anchor->isAncestorOf(widget)))
-			return true;
-		break;
-	}
-	case QEvent::ApplicationStateChange:
-		if (QGuiApplication::applicationState() != Qt::ApplicationActive)
-			hide();
-		break;
-	default:
-		break;
-	}
-	return QFrame::eventFilter(watched, event);
-}
-
-void CLightingPopup::place()
-{
-	if (!m_Anchor)
-		return;
-	QPoint position = m_Anchor->mapToGlobal(QPoint(0, m_Anchor->height()));
-	if (QScreen *screen = m_Anchor->screen())
-	{
-		const QRect area = screen->availableGeometry();
-		if (position.x() + width() > area.right())
-			position.setX(qMax(area.left(), area.right() - width()));
-		if (position.y() + height() > area.bottom())
-			position.setY(qMax(area.top(), m_Anchor->mapToGlobal(QPoint(0, 0)).y() - height()));
-	}
-	move(position);
-}
-
-void CLightingPopup::resizeEvent(QResizeEvent *event)
-{
-	QFrame::resizeEvent(event);
-	// the panel grows with the lines of its summary while it is open: it stays on the screen
-	if (isVisible())
-		place();
 }

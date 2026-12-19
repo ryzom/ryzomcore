@@ -230,10 +230,10 @@ void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &leve
 			           .arg(m_Owner->m_ViewLightmapsUnavailable);
 		else if (m_Owner->m_ViewLightmaps)
 			line = "Lightmaps is on: the view shows this material with the lightmaps calculated in the background, and the one dynamic light the "
-			       "game lets reach them (the camera light, marked LM in the Lighting panel).";
+			       "game lets reach them (the camera light, marked LM in the Lights tab).";
 		else
 			line = "Lightmaps is off: the view shows this material without its lightmaps, as a Normal material lit by the lights of the view. Switch "
-			       "Lightmaps on in the Lighting panel to see the lightmaps, calculated in the background.";
+			       "Lightmaps on in the Lights tab to see the lightmaps, calculated in the background.";
 		if (!node->params().Slots[0].Enabled || node->params().Slots[0].Kind == NLMTL::TexMapNone)
 			line += " It has no texture in texture slot 1: with Lightmaps on, the view draws it with a white "
 			        "texture in its place.";

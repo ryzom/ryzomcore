@@ -158,6 +158,8 @@ public:
 	bool selectMaterial(quint64 id);
 	/// The selected material; false when none is.
 	bool selectedMaterial(quint64 &id) const;
+	/// Scrolls to the first place shown of the selected material (the panel got another width, and its rows other places).
+	void revealSelected();
 	void clearSelection();
 
 	bool isSectionOpen(TSection section) const;

@@ -27,6 +27,7 @@
  */
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QComboBox>
 #include <QLabel>
@@ -47,6 +48,7 @@
 #include "ui/lighting_controller.h"
 #include "ui/lighting_panel.h"
 #include "ui/main_window.h"
+#include "widgets/tabbed_panel.h"
 #include "ui/material_panel.h"
 #include "ui/session_controller.h"
 #include "viewport/file_lights.h"
@@ -962,7 +964,7 @@ TEST(CUTMtledLighting, fileLightsLightTheModel)
 	ASSERT_TRUE(f.open("models/dark.gltf", error)) << error.toStdString();
 	EXPECT_EQ(lighting->lighting().setState(LightSetFile), SetEmpty);
 	EXPECT_EQ(lighting->fileMessage(), QString("This file has no lights."));
-	EXPECT_TRUE(f.window()->lightingPopup()->panel()->fileMessage()->text().contains("no lights"));
+	EXPECT_TRUE(f.window()->lightingPanel()->fileMessage()->text().contains("no lights"));
 	ASSERT_TRUE(f.open("models/lamps.gltf", error)) << error.toStdString();
 	EXPECT_EQ(lighting->lighting().setState(LightSetFile), SetPartial);
 	EXPECT_FALSE(lighting->lighting().find(red)->Enabled);
@@ -990,7 +992,7 @@ TEST(CUTMtledLighting, manyFileLights)
 	ASSERT_EQ(lighting->lighting().lightsOf(LightSetFile).size(), 1500u);
 	f.window()->showLightingPanel();
 	f.frame();
-	f.window()->lightingPopup()->panel()->refresh();
+	f.window()->lightingPanel()->refresh();
 	processEvents();
 	const qint64 shown = clock.restart();
 	// a switch of a set over all of them, and a frame
@@ -1008,9 +1010,9 @@ TEST(CUTMtledLighting, manyFileLights)
 	ASSERT_NE(fileMenu, nullptr);
 	bool more = false;
 	for (QAction *action : fileMenu->menu()->actions())
-		more = more || action->text().contains("more in the Lighting panel");
+		more = more || action->text().contains("more in the Lights tab");
 	EXPECT_TRUE(more);
-	f.window()->lightingPopup()->hide();
+	f.window()->leftTabs()->setCurrentIndex(0);
 }
 
 TEST(CUTMtledLighting, maxFileLights)
@@ -1140,13 +1142,16 @@ TEST(CUTMtledLighting, panelMenuAndSettings)
 		window.show();
 		processEvents();
 		CLightingController *lighting = window.lighting();
+		// the panel is the page of the Lights tab of the left panel, which Show Lights Panel shows
+		CLightingPanel *panel = window.lightingPanel();
+		EXPECT_FALSE(window.isLightingPanelShown());
+		EXPECT_FALSE(panel->isVisible());
 		window.showLightingPanel();
 		processEvents();
-		CLightingPopup *popup = window.lightingPopup();
-		ASSERT_TRUE(popup->isVisible());
-		// under the toolbar's button
-		EXPECT_NEAR(popup->geometry().top(), window.lightingButton()->mapToGlobal(QPoint(0, window.lightingButton()->height())).y(), 2);
-		CLightingPanel *panel = popup->panel();
+		EXPECT_TRUE(window.isLightingPanelShown());
+		ASSERT_TRUE(panel->isVisible());
+		EXPECT_EQ(window.leftTabs()->currentName(), QString("lights"));
+		EXPECT_TRUE(window.leftTabs()->currentPage()->isAncestorOf(panel));
 		EXPECT_EQ(panel->presetCombo()->currentIndex(), (int)PresetNeutralStudio);
 		// the key and the fill, not the camera light
 		EXPECT_EQ(panel->setCheck(LightSetView)->checkState(), Qt::PartiallyChecked);
@@ -1270,7 +1275,6 @@ TEST(CUTMtledLighting, panelMenuAndSettings)
 		back.Elevation = 12.f;
 		back.Diffuse = NLMISC::CRGBA(1, 100, 200);
 		lighting->updateLight(back);
-		keyClick(popup, Qt::Key_Escape);
 		processEvents();
 		window.close();
 	}
@@ -1284,7 +1288,7 @@ TEST(CUTMtledLighting, panelMenuAndSettings)
 		EXPECT_TRUE(back->Enabled);
 		EXPECT_EQ(back->Elevation, 12.f);
 		EXPECT_TRUE(back->Diffuse == NLMISC::CRGBA(1, 100, 200));
-		EXPECT_EQ(window.lightingPopup()->panel()->lightCheck("scene.back")->isChecked(), true);
+		EXPECT_EQ(window.lightingPanel()->lightCheck("scene.back")->isChecked(), true);
 	}
 }
 
@@ -1328,7 +1332,7 @@ TEST(CUTMtledLighting, theLightmapSettingsOfTheMenuAreThoseOfThePanel)
 		EXPECT_FALSE(project->isChecked());
 		window.showLightingPanel();
 		processEvents();
-		CLightingPanel *panel = window.lightingPopup()->panel();
+		CLightingPanel *panel = window.lightingPanel();
 		panel->refresh();
 		processEvents();
 		EXPECT_EQ(panel->lightmapSettingsCombo()->currentIndex(), (int)LightmapSettingsFast);
@@ -1348,7 +1352,7 @@ TEST(CUTMtledLighting, theLightmapSettingsOfTheMenuAreThoseOfThePanel)
 		panel->refresh();
 		processEvents();
 		EXPECT_EQ(panel->lightmapSettingsCombo()->currentIndex(), (int)LightmapSettingsFast);
-		window.lightingPopup()->hide();
+		window.leftTabs()->setCurrentIndex(0);
 		window.close();
 	}
 	// a new run reads it back, and its menu shows it
@@ -1363,7 +1367,9 @@ TEST(CUTMtledLighting, theLightmapSettingsOfTheMenuAreThoseOfThePanel)
 	}
 }
 
-TEST(CUTMtledLighting, thePanelStaysOpenWhileTheColorSelectorEditsOneOfItsColors)
+// The Lights tab is a panel of the window, no drop-down: it stays shown while the Color Selector edits one of its colors, with
+// the light following the selector live, and at a press anywhere else in the window
+TEST(CUTMtledLighting, theLightsTabStaysWhileTheColorSelectorEditsOneOfItsColors)
 {
 	CScratchDir scratch;
 	QSettings store(scratch.filePath("window.ini"), QSettings::IniFormat);
@@ -1376,10 +1382,10 @@ TEST(CUTMtledLighting, thePanelStaysOpenWhileTheColorSelectorEditsOneOfItsColors
 	lighting->applyPreset(PresetNeutralStudio);
 	window.showLightingPanel();
 	processEvents();
-	CLightingPopup *popup = window.lightingPopup();
-	ASSERT_TRUE(popup->isVisible());
-	EXPECT_TRUE(popup->property("dropDownPanel").toBool());
-	CLightingPanel *panel = popup->panel();
+	CLightingPanel *panel = window.lightingPanel();
+	ASSERT_TRUE(panel->isVisible());
+	// no window of its own: nothing for the control endpoint to tell as a popup
+	EXPECT_EQ(panel->window(), (QWidget *)&window);
 
 	// a swatch of the panel opens the Color Selector on the light
 	clickAt(panel->lightSwatch("view.key"));
@@ -1390,47 +1396,194 @@ TEST(CUTMtledLighting, thePanelStaysOpenWhileTheColorSelectorEditsOneOfItsColors
 	// the selector in use, by presses in it: the panel stays open and the light follows live
 	NLMTLUI::CGradientSlider *red = selector->findChildren<NLMTLUI::CGradientSlider *>().value(1);
 	ASSERT_NE(red, nullptr);
-	EXPECT_FALSE(popup->closesOnPressAt(red));
 	const NLMISC::CRGBA before = lighting->lighting().find("view.key")->Diffuse;
 	sendMouse(red, QEvent::MouseButtonPress, QPoint(red->width() / 5, red->height() / 2), Qt::LeftButton, Qt::LeftButton);
 	sendMouse(red, QEvent::MouseButtonRelease, QPoint(red->width() / 5, red->height() / 2), Qt::LeftButton, Qt::NoButton);
 	processEvents();
-	EXPECT_TRUE(popup->isVisible()) << "a press in the Color Selector that edits a colour of the panel keeps it open";
+	EXPECT_TRUE(panel->isVisible());
 	EXPECT_FALSE(lighting->lighting().find("view.key")->Diffuse == before) << "the light follows the selector";
 	EXPECT_EQ(panel->lightSwatch("view.key")->color(), selector->color());
 	selector->setColor(QColor(12, 34, 56));
 	EXPECT_TRUE(lighting->lighting().find("view.key")->Diffuse == NLMISC::CRGBA(12, 34, 56));
-	EXPECT_TRUE(popup->isVisible());
-	// a press elsewhere in the window closes it, as a drop-down
+	EXPECT_TRUE(panel->isVisible());
+	// a press elsewhere in the window, and Escape: the tab stays
 	QWidget *outside = window.findChild<QWidget *>("materialPanel");
 	ASSERT_NE(outside, nullptr);
-	EXPECT_TRUE(popup->closesOnPressAt(outside));
 	clickAt(outside, QPoint(10, 10));
 	processEvents();
-	EXPECT_FALSE(popup->isVisible());
+	EXPECT_TRUE(panel->isVisible());
 	selector->close();
 	processEvents();
+	keyClick(panel, Qt::Key_Escape);
+	EXPECT_TRUE(panel->isVisible());
+	EXPECT_TRUE(window.isLightingPanelShown());
+	// the Scene tab hides it, and its tab is the one the settings keep
+	window.leftTabs()->setCurrentName("scene");
+	processEvents();
+	EXPECT_FALSE(panel->isVisible());
+	EXPECT_FALSE(window.isLightingPanelShown());
+	EXPECT_EQ(settings.panelTab("left"), QString("scene"));
+	window.showLightingPanel();
+	EXPECT_EQ(settings.panelTab("left"), QString("lights"));
+}
 
-	// the Color Selector of another swatch (a material's) does not keep it open
+// The toolbar's lighting button opens a menu of the switches that are changed often: a check for each set of lights as a whole,
+// Lightmaps, the presets, Reset Lighting and Lights Panel. The entries View > Lighting has are the same actions, and the Lights
+// tab follows them at once
+TEST(CUTMtledLighting, theLightingButtonHasTheSwitchesOfWholeSets)
+{
+	CScratchDir scratch;
+	QSettings store(scratch.filePath("window.ini"), QSettings::IniFormat);
+	CEditorSettings settings(&store);
+	CMainWindow window(&settings, ViewportOpenGl);
+	window.resize(1280, 800);
+	window.show();
+	processEvents();
+	CLightingController *lighting = window.lighting();
+	lighting->reset();
+	CLightingPanel *panel = window.lightingPanel();
+	QToolButton *button = window.lightingButton();
+	QMenu *menu = window.lightingQuickMenu();
+	ASSERT_TRUE(button && menu);
+	EXPECT_EQ(button->popupMode(), QToolButton::InstantPopup);
+	EXPECT_EQ(button->menu(), menu);
+	EXPECT_FALSE(button->icon().isNull());
+	EXPECT_TRUE(menu->toolTipsVisible());
+
+	// the entries, in their order: the sets, Lightmaps, the presets, Reset Lighting, Lights Panel
+	QList<QAction *> entries;
+	for (QAction *action : menu->actions())
+	{
+		if (!action->isSeparator())
+			entries.append(action);
+	}
+	ASSERT_EQ(entries.size(), LightSetCount + 1 + LightingPresetCount + 2);
+	for (int s = 0; s < LightSetCount; ++s)
+	{
+		EXPECT_EQ(entries[s], window.lightSetAction((TLightSet)s));
+		EXPECT_TRUE(entries[s]->isCheckable());
+		EXPECT_EQ(entries[s]->text(), QString("%1 Lights").arg(lightSetLabel((TLightSet)s)));
+	}
+	EXPECT_EQ(entries[LightSetCount], window.lightmapsAction());
+	EXPECT_TRUE(window.lightingMenu()->actions().contains(window.lightmapsAction())) << "the action of View > Lighting";
+	QList<QAction *> presets;
+	for (QAction *action : window.lightingMenu()->actions())
+	{
+		for (int i = 0; i < LightingPresetCount; ++i)
+		{
+			if (action->text() == QString::fromLatin1(lightingPresetLabel((TLightingPreset)i)))
+				presets.append(action);
+		}
+	}
+	ASSERT_EQ(presets.size(), (int)LightingPresetCount);
+	for (int i = 0; i < LightingPresetCount; ++i)
+	{
+		EXPECT_EQ(entries[LightSetCount + 1 + i], presets[i]) << "the preset entries of View > Lighting";
+		EXPECT_TRUE(presets[i]->isCheckable());
+		EXPECT_TRUE(presets[i]->actionGroup() && presets[i]->actionGroup()->isExclusive());
+	}
+	QAction *reset = entries[LightSetCount + 1 + LightingPresetCount];
+	EXPECT_EQ(reset->text(), QString("&Reset Lighting"));
+	EXPECT_TRUE(window.lightingMenu()->actions().contains(reset));
+	QAction *showPanel = entries.last();
+	EXPECT_EQ(showPanel, window.lightingPanelAction());
+	EXPECT_EQ(showPanel->text(), QString("Lights &Panel"));
+	EXPECT_TRUE(window.lightingMenu()->actions().contains(showPanel));
+	// nothing of single lights: no entry with a submenu, no widget
+	for (QAction *action : entries)
+		EXPECT_EQ(action->menu(), nullptr) << action->text().toStdString();
+
+	// Neutral Studio: the key and the fill of the View set, the Scene set off, no file: the File set greyed with its reason
+	EXPECT_FALSE(window.lightSetAction(LightSetView)->isChecked()) << "the camera light is off: not the whole set";
+	EXPECT_TRUE(window.lightSetAction(LightSetView)->isEnabled());
+	EXPECT_FALSE(window.lightSetAction(LightSetScene)->isChecked());
+	EXPECT_FALSE(window.lightSetAction(LightSetFile)->isEnabled());
+	EXPECT_FALSE(window.lightSetAction(LightSetFile)->toolTip().isEmpty());
+	EXPECT_EQ(window.lightSetAction(LightSetFile)->toolTip(), lighting->fileMessage().isEmpty() ? QString("This set has no lights.") : lighting->fileMessage());
+	EXPECT_EQ(window.lightSetAction(LightSetFile)->statusTip(), window.lightSetAction(LightSetFile)->toolTip());
+	// Lightmaps: the switch of the controller, greyed with the controller's reason when it has nothing to light
+	QString unavailable;
+	const bool available = lighting->lightmapsAvailable(&unavailable);
+	EXPECT_EQ(window.lightmapsAction()->isEnabled(), available);
+	EXPECT_TRUE(window.lightmapsAction()->isCheckable());
+	if (!available)
+		EXPECT_EQ(window.lightmapsAction()->toolTip(), unavailable);
+	// the preset the lighting matches is the one checked
+	EXPECT_TRUE(presets[PresetNeutralStudio]->isChecked());
+
+	// a set from the menu: the controller, and the check box of the set in the Lights tab
+	window.lightSetAction(LightSetScene)->trigger();
+	EXPECT_EQ(lighting->lighting().setState(LightSetScene), SetOn);
+	EXPECT_TRUE(window.lightSetAction(LightSetScene)->isChecked());
+	EXPECT_EQ(panel->setCheck(LightSetScene)->checkState(), Qt::Checked);
+	EXPECT_TRUE(panel->lightCheck("scene.sun")->isChecked());
+	EXPECT_FALSE(presets[PresetNeutralStudio]->isChecked()) << "the lighting matches no preset any more";
+	// one light of it off, in the tab: the entry is not checked; a click on it switches all on again, the next all off
 	window.showLightingPanel();
 	processEvents();
-	ASSERT_TRUE(popup->isVisible());
-	NLMTLUI::CColorSwatch elsewhere(&window);
-	NLMTLUI::CColorSelectorDialog::shared(&window)->edit(&elsewhere);
-	EXPECT_TRUE(popup->closesOnPressAt(red));
-	NLMTLUI::CColorSelectorDialog::shared(&window)->close();
+	ASSERT_TRUE(panel->isVisible());
+	clickAt(panel->lightCheck("scene.fill"));
+	EXPECT_EQ(lighting->lighting().setState(LightSetScene), SetPartial);
+	EXPECT_FALSE(window.lightSetAction(LightSetScene)->isChecked());
+	EXPECT_TRUE(window.lightSetAction(LightSetScene)->toolTip().startsWith("Some of the Scene lights are on")) << window.lightSetAction(LightSetScene)->toolTip().toStdString();
+	window.lightSetAction(LightSetScene)->trigger();
+	EXPECT_EQ(lighting->lighting().setState(LightSetScene), SetOn);
+	EXPECT_EQ(panel->setCheck(LightSetScene)->checkState(), Qt::Checked);
+	window.lightSetAction(LightSetScene)->trigger();
+	EXPECT_EQ(lighting->lighting().setState(LightSetScene), SetOff);
+	EXPECT_EQ(panel->setCheck(LightSetScene)->checkState(), Qt::Unchecked);
+	EXPECT_FALSE(panel->lightCheck("scene.sun")->isChecked());
+	// the set of the tab changes the entry
+	clickAt(panel->setCheck(LightSetView));
+	EXPECT_TRUE(window.lightSetAction(LightSetView)->isChecked());
+
+	// a preset, the reset
+	presets[PresetDay]->trigger();
+	EXPECT_EQ(lighting->preset(), (int)PresetDay);
+	EXPECT_EQ(panel->presetCombo()->currentIndex(), (int)PresetDay);
+	reset->trigger();
+	EXPECT_EQ(lighting->preset(), (int)PresetNeutralStudio);
+	EXPECT_TRUE(presets[PresetNeutralStudio]->isChecked());
+
+	// Lights Panel: the Lights tab of the left panel
+	window.leftTabs()->setCurrentName("scene");
 	processEvents();
-	// the press on the toolbar's button closes it without opening it again
-	ASSERT_TRUE(popup->isVisible());
-	clickAt(window.lightingButton());
+	EXPECT_FALSE(window.isLightingPanelShown());
+	EXPECT_FALSE(panel->isVisible());
+	showPanel->trigger();
 	processEvents();
-	EXPECT_FALSE(popup->isVisible());
-	// Escape closes it
-	window.showLightingPanel();
-	processEvents();
-	ASSERT_TRUE(popup->isVisible());
-	keyClick(popup, Qt::Key_Escape);
-	EXPECT_FALSE(popup->isVisible());
+	EXPECT_TRUE(window.isLightingPanelShown());
+	EXPECT_EQ(window.leftTabs()->currentName(), QString("lights"));
+	EXPECT_TRUE(panel->isVisible());
+	window.close();
+}
+
+// The File set in the menu of the lighting button: greyed with the reason for a file without lights, a switch of all its lights
+// for a file that has some
+TEST(CUTMtledLighting, theFileLightsEntryOfTheLightingButton)
+{
+	CEditorFixture f;
+	f.Project.writeGltfModel("models/dark.gltf");
+	f.Project.writeLitGltfModel("models/lamps.gltf");
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	CLightingController *lighting = f.window()->lighting();
+	QAction *entry = f.window()->lightSetAction(LightSetFile);
+	ASSERT_TRUE(f.open("models/dark.gltf", error)) << error.toStdString();
+	EXPECT_FALSE(entry->isEnabled());
+	EXPECT_EQ(entry->toolTip(), QString("This file has no lights."));
+	EXPECT_EQ(entry->statusTip(), QString("This file has no lights."));
+	ASSERT_TRUE(f.open("models/lamps.gltf", error)) << error.toStdString();
+	f.settle(100);
+	EXPECT_TRUE(entry->isEnabled());
+	EXPECT_EQ(lighting->lighting().setState(LightSetFile), SetOn) << "the lights of a file are on when it opens";
+	EXPECT_TRUE(entry->isChecked());
+	entry->trigger();
+	EXPECT_EQ(lighting->lighting().setState(LightSetFile), SetOff);
+	EXPECT_EQ(f.window()->lightingPanel()->setCheck(LightSetFile)->checkState(), Qt::Unchecked);
+	entry->trigger();
+	EXPECT_EQ(lighting->lighting().setState(LightSetFile), SetOn);
+	EXPECT_EQ(f.window()->lightingPanel()->setCheck(LightSetFile)->checkState(), Qt::Checked);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1448,7 +1601,7 @@ TEST(CUTMtledLighting, theLightThatReachesLightmaps)
 	processEvents();
 	window.showLightingPanel();
 	processEvents();
-	CLightingPanel *panel = window.lightingPopup()->panel();
+	CLightingPanel *panel = window.lightingPanel();
 	QLabel *marker = panel->lightmapMarker("view.camera");
 	ASSERT_NE(marker, nullptr);
 	EXPECT_TRUE(marker->isVisibleTo(panel));
@@ -1473,7 +1626,7 @@ TEST(CUTMtledLighting, theLightThatReachesLightmaps)
 	for (const SLight &light : window.lighting()->lighting().Lights)
 		EXPECT_EQ(panel->lightmapMarker(light.Id) != nullptr, light.InfluencesLightmaps) << light.Id;
 	EXPECT_EQ(panel->lightmapMarker("scene.sun"), nullptr);
-	window.lightingPopup()->hide();
+	window.leftTabs()->setCurrentIndex(0);
 }
 
 TEST(CUTMtledLighting, aLightMapMaterialSaysItIsShownWithoutItsLightmaps)

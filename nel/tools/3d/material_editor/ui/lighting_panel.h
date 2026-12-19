@@ -1,6 +1,6 @@
 /**
  * \file lighting_panel.h
- * \brief The Lighting panel that drops down from the toolbar's lighting button: the presets, the
+ * \brief The Lighting panel, the page of the Lights tab of the window: the presets, the
  * ambient, the per-model limit, and the three sets of lights with a switch per set and per light,
  * the colour swatches and the directions of the built-in lights.
  * \author Jan Boon (Kaetemi)
@@ -82,7 +82,7 @@ class CLightingPanel : public QFrame
 	Q_OBJECT
 
 public:
-	/// `colourParent`: the window the shared Colour Selector belongs to (not the popup).
+	/// `colourParent`: the window the shared Colour Selector belongs to.
 	CLightingPanel(CLightingController *controller, QWidget *colourParent, QWidget *parent = nullptr);
 	~CLightingPanel() override;
 
@@ -200,39 +200,6 @@ private:
 	int m_RoleWidth = 0;
 	/// The width of the shared columns, which the wrapped lines take too.
 	int m_ContentWidth = 0;
-};
-
-/// The drop-down that holds the panel under the toolbar's lighting button: a frameless window over the main
-/// window, closed by a press outside it, Escape, or the application losing the focus, as a popup is. Unlike a
-/// popup window, which closes at any press outside it, it stays open while the Color Selector edits one of its
-/// swatches (the light follows the selector live), and while a menu or a drop-down list of it is open. The
-/// property "dropDownPanel" marks it for the control endpoint, which reports it as a popup.
-class CLightingPopup : public QFrame
-{
-	Q_OBJECT
-
-public:
-	CLightingPopup(CLightingController *controller, QWidget *colourParent, QWidget *parent = nullptr);
-
-	CLightingPanel *panel() const { return m_Panel; }
-	/// Shows the popup under a widget (the toolbar button), inside the screen.
-	void showBelow(QWidget *anchor);
-	/// Whether a press on this widget closes the drop-down: one outside it, its menus and lists, and the Color
-	/// Selector while that edits a swatch of it.
-	bool closesOnPressAt(QWidget *widget) const;
-
-protected:
-	void resizeEvent(QResizeEvent *event) override;
-	void showEvent(QShowEvent *event) override;
-	void hideEvent(QHideEvent *event) override;
-	void keyPressEvent(QKeyEvent *event) override;
-	bool eventFilter(QObject *watched, QEvent *event) override;
-
-private:
-	void place();
-
-	CLightingPanel *m_Panel;
-	QPointer<QWidget> m_Anchor;
 };
 
 #endif // NL_MATERIAL_EDITOR_LIGHTING_PANEL_H

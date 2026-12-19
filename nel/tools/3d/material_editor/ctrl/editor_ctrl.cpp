@@ -640,15 +640,14 @@ void CEditorCtrl::trackDialogs()
 	{
 		if (widget == window() || !widget->isVisible())
 			continue;
-		// the Lighting panel is a drop-down window of its own (ui/lighting_panel.h), told as a popup
-		if (qobject_cast<QDialog *>(widget) || widget->windowType() == Qt::Popup || widget->windowType() == Qt::Dialog || widget->property("dropDownPanel").toBool())
+		if (qobject_cast<QDialog *>(widget) || widget->windowType() == Qt::Popup || widget->windowType() == Qt::Dialog)
 			shown.append(widget);
 	}
 	for (const QPointer<QWidget> &widget : shown)
 	{
 		if (m_Dialogs.contains(widget))
 			continue;
-		addEvent(widget->windowType() == Qt::Popup || widget->property("dropDownPanel").toBool() ? "popup_opened" : "dialog_opened",
+		addEvent(widget->windowType() == Qt::Popup ? "popup_opened" : "dialog_opened",
 		    CJsonValue::object().set("dialog", windowJson(*this, describe(widget))).set("modal", widget->isModal() || widget == modalDialog()));
 		// the switch of Select Texture, as it changes (once per dialog, which may be shown again)
 		NLMTLUI::CTextureSelectDialog *textures = qobject_cast<NLMTLUI::CTextureSelectDialog *>(widget.data());

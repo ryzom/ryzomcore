@@ -1,8 +1,8 @@
 /**
  * \file main_window.h
- * \brief The main window of the NeL Material Editor: the Scene panel above the Materials panel on the
- * left, the view and the Multi/Sub-Object panel in the centre, the Material panel on the right; one
- * scene open at a time.
+ * \brief The main window of the NeL Material Editor: the Scene and the Lights tab at the left of the
+ * view, the Materials, Messages and Log tabs under both, the Material and the Node tab at the right, at
+ * the whole height; one scene open at a time.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -46,7 +46,7 @@ class CLightingController;
 namespace NLQT {
 class CCommandLogDisplayer;
 }
-class CLightingPopup;
+class CLightingPanel;
 class CMessagesPanel;
 class CSessionController;
 class IDocumentSession;
@@ -151,9 +151,14 @@ public:
 	NLMTLUI::CTabbedPanel *editTabs() const { return m_EditTabs; }
 	QAction *editPageAction(TEditPage page) const { return m_PageActions[page]; }
 	QUndoGroup *undoGroup() const { return m_UndoGroup; }
+	/// The splitters: the panel at the right, at the whole height, beside the rest (columnsSplitter); in the rest, the
+	/// panel of the tabs at the bottom under the others (bottomSplitter); above it the left panel beside the view
+	/// (upperSplitter), and the view above the timeline (centreSplitter); in the Materials tab, the samples beside
+	/// Multi/Sub-Object (materialsSplitter).
 	QSplitter *columnsSplitter() const { return m_Columns; }
-	QSplitter *leftSplitter() const { return m_Left; }
+	QSplitter *upperSplitter() const { return m_Upper; }
 	QSplitter *centreSplitter() const { return m_Centre; }
+	QSplitter *materialsSplitter() const { return m_MaterialsSplit; }
 	/// The view, the message shown in its place when there is no 3D view, and the start page.
 	QStackedWidget *viewportArea() const { return m_ViewportStack; }
 	QWidget *startPage() const { return m_StartPage; }
@@ -173,22 +178,27 @@ public:
 	void setTimelineVisible(bool visible);
 	bool isTimelineVisible() const;
 
-	/// The tabs at the bottom of the centre column: the messages of the last load of the scene, and the log of the editor.
-	/// Their bar stays under the view; the panel of the tab shown opens above the bar, in a splitter of its own under the
-	/// view, the timeline and Multi/Sub-Object, or is closed with the bar alone left (the default). Nothing opens it by
-	/// itself: a message that comes shows as a count on its tab.
+	/// The tabs at the bottom of the window, from its left edge to the panel at the right: the materials of the scene (the
+	/// samples, and beside them the slots of the Multi/Sub-Object concerned), the messages of the last load of the scene, and
+	/// the log of the editor. Their bar stays at the bottom; the panel of the tab shown is above the bar, in a splitter of its
+	/// own under the left panel and the view (open on Materials by default), or is closed with the bar alone left. Nothing
+	/// opens it or changes its tab by itself: a message that comes shows as a count on its tab.
 	enum TBottomTab
 	{
-		BottomMessages = 0,
-		BottomLog = 1
+		BottomMaterials = 0,
+		BottomMessages = 1,
+		BottomLog = 2
 	};
 	CMessagesPanel *messagesPanel() const { return m_MessagesPanel; }
 	/// The Log tab: the tools' console (NLQT::CCommandLogDisplayer), NeL's log of the editor and a line for its commands.
 	NLQT::CCommandLogDisplayer *logPanel() const { return m_LogPanel; }
-	QTabBar *bottomTabs() const { return m_BottomTabs; }
-	QStackedWidget *bottomPanel() const { return m_BottomStack; }
-	QToolButton *bottomToggle() const { return m_BottomToggle; }
-	/// The splitter of the centre (centreSplitter) above the panel of the tabs.
+	/// The panel of the tabs (its tabs are named "materials", "messages" and "console"), and its parts: the bar, the pages
+	/// and the button at the end of the bar that closes and opens the panel.
+	NLMTLUI::CTabbedPanel *bottomTabsPanel() const { return m_BottomPanel; }
+	QTabBar *bottomTabs() const;
+	QStackedWidget *bottomPanel() const;
+	QToolButton *bottomToggle() const;
+	/// The left panel and the view (upperSplitter) above the panel of the tabs.
 	QSplitter *bottomSplitter() const { return m_CentreBottom; }
 	/// The panel of the tabs open or closed (the bar stays); the settings keep it, and its height.
 	void setBottomPanelShown(bool shown);
@@ -276,14 +286,28 @@ public:
 	/// applied to the view and the settings as that menu does.
 	const SViewportOptions &viewportOptions() const { return m_ViewportOptions; }
 	void setViewportOptions(const SViewportOptions &options) { applyViewportOptions(options); }
-	/// The lights of the view: the Lighting panel under the toolbar's lighting button, and View >
-	/// Lighting, its menu for the keyboard, work on it.
+	/// The lights of the view: the Lighting panel in the Lights tab, the menu of the toolbar's lighting button and
+	/// View > Lighting, its menu for the keyboard, work on it.
 	CLightingController *lighting() const { return m_Lighting; }
+	/// The Lighting panel: the page of the Lights tab of the left panel.
+	CLightingPanel *lightingPanel() const { return m_LightingPanel; }
+	/// The left panel: the Scene panel and the Lighting panel behind the tabs at its outer edge (named "scene" and
+	/// "lights"); the settings keep the tab shown.
+	NLMTLUI::CTabbedPanel *leftTabs() const { return m_LeftTabs; }
+	/// The toolbar's lighting button and its menu, the switches that are changed often: a check for each set of lights as
+	/// a whole (lightSetAction), Lightmaps, the presets, Reset Lighting, and Lights Panel; all but the checks of the sets
+	/// are the actions of View > Lighting.
 	QToolButton *lightingButton() const { return m_LightingButton; }
-	CLightingPopup *lightingPopup() const { return m_LightingPopup; }
+	QMenu *lightingQuickMenu() const { return m_LightingQuickMenu; }
+	/// Checked while every light of the set is on; a click switches all on, or all off when all are on. Disabled, with
+	/// the reason as its tooltip, for a set without a light.
+	QAction *lightSetAction(TLightSet set) const { return m_LightSetActions[set]; }
+	/// View > Lighting > Lights Panel, also the last entry of the button's menu.
+	QAction *lightingPanelAction() const { return m_LightingPanelAction; }
 	QMenu *lightingMenu() const { return m_LightingMenu; }
-	/// Drops the Lighting panel down from the toolbar's button.
+	/// Shows the Lighting panel: the Lights tab of the left panel.
 	void showLightingPanel();
+	bool isLightingPanelShown() const;
 
 	// --- status bar
 	void showHint(const QString &text, int timeout = 0);
@@ -320,7 +344,8 @@ public:
 	QImage grabWindow(QString *viewError = nullptr);
 
 	// --- layout
-	/// The proportions of the default layout at the current size: left a quarter, right 30 percent.
+	/// The proportions of the default layout at the current size: the panel at the right 30 percent of the width, the
+	/// left panel a quarter of it, the panel of the tabs at the bottom a good third of the height.
 	void resetLayout();
 	/// Writes the geometry and the splitter sizes to the settings.
 	void saveLayout();
@@ -355,13 +380,20 @@ private:
 	void createMenus();
 	void createToolBar();
 	void createStatusBar();
-	/// The tab bar, the panel and the splitter at the bottom of the centre column; returns the column.
-	QWidget *createBottomTabs();
+	/// The panel of the tabs at the bottom and the splitter it is in, under the left panel and the view.
+	void createBottomTabs();
 	/// The texts of the tabs and the status bar's line after the messages of the scene.
 	void updateBottomTabs();
 	void updateBottomToggle();
-	/// The panel of the tabs at the height it had, else at s_BottomPanelShare of the column.
+	/// The panel of the tabs was closed or opened: its height kept or given back, the settings.
+	void onBottomFolded(bool folded);
+	/// The panel of the tabs at the height it had, else at defaultBottomHeight.
 	void placeBottomPanel();
+	/// The height the panel of the tabs opens at the first time, in a splitter of a height.
+	int defaultBottomHeight(int total) const;
+	/// Multi/Sub-Object at the width it had beside the samples, else at its share; its width as it is, for the next time.
+	void placeMultiSub();
+	void noteMultiSubWidth();
 	void restoreLayout();
 	void applyDefaultSizes();
 	void onDriverReady();
@@ -394,8 +426,9 @@ private:
 
 	// panels
 	QSplitter *m_Columns = nullptr;
-	QSplitter *m_Left = nullptr;
+	QSplitter *m_Upper = nullptr;
 	QSplitter *m_Centre = nullptr;
+	QSplitter *m_MaterialsSplit = nullptr;
 	CScenePanel *m_ScenePanel = nullptr;
 	CMaterialsPanel *m_MaterialsPanel = nullptr;
 	CViewportWidget *m_Viewport = nullptr;
@@ -413,13 +446,13 @@ private:
 	CPanelFrame *m_TimelineFrame = nullptr;
 	CPanelFrame *m_MultiSubFrame = nullptr;
 	QSplitter *m_CentreBottom = nullptr;
-	QStackedWidget *m_BottomStack = nullptr;
-	QTabBar *m_BottomTabs = nullptr;
-	QToolButton *m_BottomToggle = nullptr;
+	NLMTLUI::CTabbedPanel *m_BottomPanel = nullptr;
 	CMessagesPanel *m_MessagesPanel = nullptr;
 	NLQT::CCommandLogDisplayer *m_LogPanel = nullptr;
-	/// The height of the panel of the tabs when it was last open; 0 for none yet.
+	/// The height of the panel of the tabs, with its bar, when it was last open; 0 for none yet.
 	int m_BottomHeight = 0;
+	/// The width of Multi/Sub-Object beside the samples when both were last shown; 0 for none yet.
+	int m_MultiSubWidth = 0;
 	CMaterialPanel *m_MaterialPanel = nullptr;
 	std::unique_ptr<NLMTLUI::CSettingsRolloutStateStore> m_RolloutStates;
 	CNodePage *m_NodePage = nullptr;
@@ -482,7 +515,10 @@ private:
 	QAction *m_BackgroundAction = nullptr;
 	CLightingController *m_Lighting = nullptr;
 	QToolButton *m_LightingButton = nullptr;
-	CLightingPopup *m_LightingPopup = nullptr;
+	QMenu *m_LightingQuickMenu = nullptr;
+	QAction *m_LightSetActions[LightSetCount] = { nullptr, nullptr, nullptr };
+	CLightingPanel *m_LightingPanel = nullptr;
+	NLMTLUI::CTabbedPanel *m_LeftTabs = nullptr;
 	QMenu *m_LightingMenu = nullptr;
 	QMenu *m_LightSetMenus[LightSetCount] = { nullptr, nullptr, nullptr };
 	QActionGroup *m_PresetGroup = nullptr;

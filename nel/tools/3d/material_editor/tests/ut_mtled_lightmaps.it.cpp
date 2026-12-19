@@ -48,6 +48,7 @@
 #include "ui/lighting_controller.h"
 #include "ui/lighting_panel.h"
 #include "ui/main_window.h"
+#include "widgets/tabbed_panel.h"
 #include "ui/sample_cache.h"
 #include "ui/session_controller.h"
 #include "icons.h"
@@ -1697,7 +1698,7 @@ TEST(CUTMtledLightmaps, aFileInNoProjectIsLitWithTheFastSettingsAndSaysWhy)
 	compareWithTool(f, true);
 	// the panel shows the setting, and its choice is the controller's
 	f.window()->showLightingPanel();
-	CLightingPanel *panel = f.window()->lightingPopup()->panel();
+	CLightingPanel *panel = f.window()->lightingPanel();
 	panel->refresh();
 	QApplication::processEvents();
 	ASSERT_TRUE(panel->lightmapSettingsCombo());
@@ -1717,7 +1718,7 @@ TEST(CUTMtledLightmaps, aFileInNoProjectIsLitWithTheFastSettingsAndSaysWhy)
 	panel->refresh();
 	QApplication::processEvents();
 	EXPECT_EQ(panel->lightmapSettingsCombo()->currentIndex(), (int)LightmapSettingsFast);
-	f.window()->lightingPopup()->hide();
+	f.window()->leftTabs()->setCurrentIndex(0);
 }
 
 /// The receivers whose calculation failed, in the window: the Lighting panel's lightmap status lists them with their
@@ -1741,7 +1742,7 @@ TEST(CUTMtledLightmaps, theFailedReceiversShowInTheWindow)
 	ASSERT_EQ(receivers[0].Status, QString("failed"));
 	// the Lighting panel
 	f.window()->showLightingPanel();
-	CLightingPanel *panel = f.window()->lightingPopup()->panel();
+	CLightingPanel *panel = f.window()->lightingPanel();
 	panel->refresh();
 	QApplication::processEvents();
 	const QString tip = panel->lightmapStatus()->toolTip();
@@ -2096,7 +2097,7 @@ TEST(CUTMtledLightmaps, aGenericModelHasNone)
 	EXPECT_TRUE(both.endsWith(" Landscape: The scene has no landscape zones.")) << both.toStdString();
 	f.window()->showLightingPanel();
 	QApplication::processEvents();
-	CLightingPanel *panel = f.window()->lightingPopup()->panel();
+	CLightingPanel *panel = f.window()->lightingPanel();
 	EXPECT_FALSE(panel->lightmapsCheck()->isEnabled());
 	EXPECT_TRUE(panel->lightmapsCheck()->toolTip().contains("carries no lightmap scene"));
 	EXPECT_TRUE(panel->lightmapsCheck()->toolTip().contains("Landscape: The scene has no landscape zones.")) << panel->lightmapsCheck()->toolTip().toStdString();
@@ -2107,7 +2108,7 @@ TEST(CUTMtledLightmaps, aGenericModelHasNone)
 	QApplication::processEvents();
 	EXPECT_EQ(preview->status().State, LightmapUnavailable);
 	EXPECT_TRUE(preview->status().Text.contains("carries no lightmap scene"));
-	f.window()->lightingPopup()->hide();
+	f.window()->leftTabs()->setCurrentIndex(0);
 }
 
 /// A glTF of the .max converter gives the lightmap scene it stores: the same receivers as the .max file,
@@ -2215,11 +2216,11 @@ TEST(CUTMtledLightmaps, reviewPictures)
 		f.frame().save(lightmapReviewDir() + QString("/%1_4_scene_sun.png").arg(stem));
 		f.window()->showLightingPanel();
 		f.settle(400);
-		CLightingPanel *panel = f.window()->lightingPopup()->panel();
+		CLightingPanel *panel = f.window()->lightingPanel();
 		panel->refresh();
 		QApplication::processEvents();
-		f.window()->lightingPopup()->grab().save(lightmapReviewDir() + QString("/%1_5_panel.png").arg(stem));
-		f.window()->lightingPopup()->hide();
+		f.window()->lightingPanel()->grab().save(lightmapReviewDir() + QString("/%1_5_panel.png").arg(stem));
+		f.window()->leftTabs()->setCurrentIndex(0);
 	}
 }
 

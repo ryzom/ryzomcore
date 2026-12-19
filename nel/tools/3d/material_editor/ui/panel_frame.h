@@ -43,6 +43,8 @@ public:
 
 	void setTitle(const QString &title);
 	QString title() const;
+	/// Without its title strip and its frame: a panel that is the page of a tab is named and framed by the tabbed panel.
+	void setBare(bool bare);
 
 	QWidget *content() const { return m_Content; }
 	/// Replaces the content; the previous one is handed back to the caller (unparented), or null.

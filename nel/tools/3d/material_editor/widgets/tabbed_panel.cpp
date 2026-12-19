@@ -264,6 +264,9 @@ void CTabbedPanel::setFolded(bool folded)
 {
 	if (folded == m_Folded)
 		return;
+	// (the limit of a folded panel brings it to the size of its strip at once)
+	if (folded)
+		m_UnfoldedSize = size();
 	m_Folded = folded;
 	m_Body->setVisible(!folded);
 	updateFold();

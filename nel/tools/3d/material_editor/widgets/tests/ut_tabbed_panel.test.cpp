@@ -278,6 +278,8 @@ TEST(CUTMtlTabbedPanel, aClickOnTheTabShownFoldsThePanel)
 	EXPECT_EQ(f.Panel.currentIndex(), 2) << "the tab stays the one shown";
 	EXPECT_EQ(f.Panel.foldButton()->arrowType(), Qt::UpArrow);
 	EXPECT_EQ(f.Panel.maximumHeight(), f.Panel.strip()->sizeHint().height());
+	EXPECT_LT(f.Panel.height(), 240) << "the limit takes its height at once";
+	EXPECT_EQ(f.Panel.unfoldedSize(), QSize(400, 240)) << "the size it had, to give it back";
 	// any tab: open at that tab
 	f.clickTab(0);
 	EXPECT_FALSE(f.Panel.isFolded());

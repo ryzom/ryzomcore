@@ -29,6 +29,7 @@
 
 #include <QIcon>
 #include <QList>
+#include <QSize>
 #include <QString>
 #include <QStringList>
 #include <QWidget>
@@ -52,7 +53,8 @@ namespace NLMTLUI {
  *
  * A panel that folds (setFoldable) closes its pages at a click on the tab that is shown, and opens them at a click on
  * any tab; the strip of the tabs stays, with a button at its end that folds and unfolds. Folded, the panel is as
- * high (or as wide) as its strip and no higher: a splitter it is in gives the room to its other parts.
+ * high (or as wide) as its strip and no higher; the owner of a splitter it is in gives the room it leaves to the other
+ * parts at foldedChanged (a splitter keeps the place of a part whose limit got lower).
  */
 class CTabbedPanel : public QWidget
 {
@@ -107,6 +109,8 @@ public:
 	/// Folds or unfolds the panel, whether it is foldable by a click or not.
 	void setFolded(bool folded);
 	bool isFolded() const { return m_Folded; }
+	/// The size the panel had as it was last folded (invalid when it never was): the size to give it back.
+	QSize unfoldedSize() const { return m_UnfoldedSize; }
 
 	/// The parts: the tab bar, the strip it is in (with the fold button), the frame of the pages with the title line, the
 	/// pages. The owner names them (object names).
@@ -140,6 +144,7 @@ private:
 	bool m_TitleShown = false;
 	bool m_Foldable = false;
 	bool m_Folded = false;
+	QSize m_UnfoldedSize;
 };
 
 } // namespace NLMTLUI

@@ -54,6 +54,7 @@
 #include "ui/lighting_controller.h"
 #include "ui/lighting_panel.h"
 #include "ui/main_window.h"
+#include "widgets/tabbed_panel.h"
 #include "ui/material_list_model.h"
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
@@ -276,11 +277,10 @@ TEST(CUTMtledReviewGuide, workshopPanelsAndDialogs)
 	f.settle(150);
 	f.frame();
 	f.window()->showLightingPanel();
-	CLightingPopup *popup = f.window()->lightingPopup();
-	popup->panel()->refresh();
+	f.window()->lightingPanel()->refresh();
 	f.settle(150);
-	save(popup->grab().toImage(), "lighting_panel_lightmaps_off.png");
-	popup->hide();
+	save(f.window()->lightingPanel()->grab().toImage(), "lighting_panel_lightmaps_off.png");
+	f.window()->leftTabs()->setCurrentIndex(0);
 
 	// the presets on the workshop with the lights of the file on, the view alone, framed on the building (the largest
 	// node; the fences and crates around it stay at the edges)

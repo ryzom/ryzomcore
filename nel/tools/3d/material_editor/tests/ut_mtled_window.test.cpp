@@ -41,6 +41,8 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSet>
 #include <QSettings>
 #include <QPlainTextEdit>
@@ -62,6 +64,7 @@
 #include "test_events.h"
 #include "test_tree.h"
 #include "shared_widgets/command_log.h"
+#include "ui/lighting_panel.h"
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
 #include "ui/main_window.h"
@@ -73,6 +76,7 @@
 #include "widgets/severity_colours.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/rollout.h"
+#include "widgets/spinner.h"
 #include "widgets/tabbed_panel.h"
 
 #include <nel/misc/debug.h>
@@ -112,6 +116,31 @@ void showAt(CMainWindow &window, int width, int height)
 		QApplication::processEvents();
 }
 
+/// A click on a tab of a panel, sent to its bar.
+void clickTab(NLMTLUI::CTabbedPanel *panel, int index)
+{
+	const QPoint at = panel->tabBar()->tabRect(index).center();
+	QMouseEvent press(QEvent::MouseButtonPress, QPointF(at), QPointF(panel->tabBar()->mapToGlobal(at)), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+	QApplication::sendEvent(panel->tabBar(), &press);
+	QMouseEvent release(QEvent::MouseButtonRelease, QPointF(at), QPointF(panel->tabBar()->mapToGlobal(at)), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+	QApplication::sendEvent(panel->tabBar(), &release);
+	processEvents();
+}
+
+/// Every tab of a panel has an icon, a text and a name.
+void expectTabs(NLMTLUI::CTabbedPanel *panel, const QStringList &names, const QStringList &texts)
+{
+	ASSERT_EQ(panel->count(), (int)names.size());
+	for (int i = 0; i < panel->count(); ++i)
+	{
+		EXPECT_EQ(panel->tabName(i), names[i]);
+		EXPECT_TRUE(panel->tabText(i).startsWith(texts[i])) << panel->tabText(i).toStdString();
+		EXPECT_FALSE(panel->tabIcon(i).isNull()) << names[i].toStdString();
+		EXPECT_FALSE(panel->tabBar()->tabIcon(i).isNull()) << names[i].toStdString();
+	}
+	EXPECT_EQ(panel->tabBar()->focusPolicy(), Qt::NoFocus) << "a click on a tab leaves the keys to the view";
+}
+
 double share(const QList<int> &sizes, int index)
 {
 	int total = 0;
@@ -129,35 +158,69 @@ void checkProportions(int width, int height)
 	EXPECT_EQ(window.width(), width);
 	EXPECT_EQ(window.height(), height);
 
-	// three columns, the left a quarter, the right 30 percent, the view the rest
+	// the panel at the right 30 percent of the width, at the whole height of the panels
 	const QList<int> columns = window.columnsSplitter()->sizes();
-	ASSERT_EQ(columns.size(), 3);
-	EXPECT_NEAR(share(columns, 0), 0.25, 0.02);
-	EXPECT_NEAR(share(columns, 2), 0.30, 0.02);
-	EXPECT_NEAR(share(columns, 1), 0.45, 0.02);
-	// what is in the scene above the materials of the scene
-	const QList<int> left = window.leftSplitter()->sizes();
-	ASSERT_EQ(left.size(), 2);
-	EXPECT_NEAR(share(left, 0), 0.55, 0.03);
-	EXPECT_EQ(window.leftSplitter()->widget(0)->objectName(), QString("scenePanel"));
-	EXPECT_EQ(window.leftSplitter()->widget(1)->objectName(), QString("materialsPanel"));
-	// the view fills the centre while Multi/Sub-Object and the timeline are hidden
+	ASSERT_EQ(columns.size(), 2);
+	EXPECT_NEAR(share(columns, 1), 0.30, 0.02);
+	EXPECT_EQ(window.columnsSplitter()->widget(1)->objectName(), QString("materialPanel"));
+	EXPECT_EQ(window.columnsSplitter()->widget(1)->height(), window.columnsSplitter()->height());
+	// beside it, the panel of the tabs at the bottom under the others, from the left edge of the window: a good third of the
+	// height, the room of two rows of samples at least, and less than the half
+	EXPECT_EQ(window.columnsSplitter()->widget(0), (QWidget *)window.bottomSplitter());
+	const QList<int> rows = window.bottomSplitter()->sizes();
+	ASSERT_EQ(rows.size(), 2);
+	EXPECT_TRUE(window.isBottomPanelShown()) << "open on settings never used";
+	EXPECT_EQ(window.bottomTabs()->currentIndex(), (int)CMainWindow::BottomMaterials);
+	EXPECT_GE(share(rows, 1), 0.34);
+	EXPECT_LE(share(rows, 1), 0.46);
+	EXPECT_EQ(window.bottomTabsPanel()->mapTo(&window, QPoint(0, 0)).x(), window.columnsSplitter()->mapTo(&window, QPoint(0, 0)).x());
+	EXPECT_EQ(window.bottomTabsPanel()->width(), columns[0]);
+	// above it the left panel, a quarter of the width of the window, beside the view, which has the rest
+	const QList<int> upper = window.upperSplitter()->sizes();
+	ASSERT_EQ(upper.size(), 2);
+	EXPECT_NEAR((double)upper[0] / window.columnsSplitter()->width(), 0.25, 0.02);
+	EXPECT_NEAR((double)upper[1] / window.columnsSplitter()->width(), 0.45, 0.02);
+	EXPECT_EQ(window.upperSplitter()->widget(0), (QWidget *)window.leftTabs());
+	EXPECT_TRUE(window.upperSplitter()->widget(0)->isAncestorOf(window.scenePanel()));
+	// each panel on its first tab: Scene, Materials, Material
+	EXPECT_EQ(window.leftTabs()->currentName(), QString("scene"));
+	EXPECT_EQ(window.bottomTabsPanel()->currentName(), QString("materials"));
+	EXPECT_EQ(window.editTabs()->currentName(), QString("material"));
+	EXPECT_TRUE(window.scenePanel()->isVisible());
+	EXPECT_TRUE(window.materialsPanel()->isVisible());
+	EXPECT_TRUE(window.materialPanel()->isVisible());
+	EXPECT_EQ(window.upperSplitter()->widget(1), (QWidget *)window.centreSplitter());
+	EXPECT_EQ(window.upperSplitter()->height(), rows[0]);
+	// the view fills the centre while the timeline is hidden, and is the largest of the areas
 	EXPECT_FALSE(window.isMultiSubVisible());
 	EXPECT_FALSE(window.isTimelineVisible());
-	EXPECT_GT(window.viewportArea()->height(), height / 2);
+	ASSERT_EQ(window.centreSplitter()->count(), 2);
+	EXPECT_EQ(window.viewportArea()->height(), window.centreSplitter()->height());
+	EXPECT_GT(window.viewportArea()->height(), window.bottomTabsPanel()->height());
+	EXPECT_GT(window.viewportArea()->width(), upper[0]);
 
 	const QImage picture = window.grab().toImage();
 	EXPECT_EQ(picture.size(), QSize(width, height));
 	picture.save(QString("%1/window_%2x%3.png").arg(testOutputDir()).arg(width).arg(height));
 
-	// Multi/Sub-Object under the view when shown
+	// the samples take the whole Materials tab; Multi/Sub-Object comes at their right when shown, and the view keeps its size
+	QSplitter *materials = window.materialsSplitter();
+	ASSERT_EQ(materials->count(), 2);
+	EXPECT_EQ(materials->widget(0)->objectName(), QString("materialsPanel"));
+	EXPECT_EQ(materials->widget(1)->objectName(), QString("multiSubPanel"));
+	EXPECT_EQ(materials->widget(0)->width(), materials->width());
+	const QSize view = window.viewportArea()->size();
 	window.setMultiSubVisible(true);
 	QApplication::processEvents();
-	const QList<int> centre = window.centreSplitter()->sizes();
-	ASSERT_EQ(centre.size(), 3);
-	EXPECT_GT(centre[0], centre[2]);
-	EXPECT_GT(centre[2], height / 6);
+	const QList<int> split = materials->sizes();
+	EXPECT_NEAR(share(split, 1), 0.40, 0.03);
+	EXPECT_EQ(materials->widget(1)->mapTo(materials, QPoint(0, 0)).x(), split[0] + materials->handleWidth());
+	EXPECT_EQ(materials->widget(0)->height(), materials->widget(1)->height());
+	EXPECT_EQ(window.viewportArea()->size(), view);
 	window.grab().save(QString("%1/window_%2x%3_multisub.png").arg(testOutputDir()).arg(width).arg(height));
+	window.setMultiSubVisible(false);
+	QApplication::processEvents();
+	EXPECT_EQ(materials->widget(0)->width(), materials->width());
 	window.close();
 }
 
@@ -555,14 +618,17 @@ TEST(CUTMtledWindow, theMessagesOfALoadShowInTheMessagesTabAndTheLog)
 	window.setSession(&session);
 	showAt(window, 1280, 800);
 
-	// the tabs under the view, their panel closed
+	// the tabs at the bottom, their panel open on Materials: the Messages tab beside it, with its own icon while there are none
 	CMessagesPanel *panel = window.messagesPanel();
 	QTabBar *tabs = window.bottomTabs();
-	EXPECT_FALSE(window.isBottomPanelShown());
+	EXPECT_TRUE(window.isBottomPanelShown());
 	EXPECT_TRUE(tabs->isVisible());
-	ASSERT_EQ(tabs->count(), 2);
+	ASSERT_EQ(tabs->count(), 3);
+	EXPECT_EQ(tabs->currentIndex(), (int)CMainWindow::BottomMaterials);
+	EXPECT_EQ(tabs->tabText(CMainWindow::BottomMaterials), QString("Materials"));
 	EXPECT_EQ(tabs->tabText(CMainWindow::BottomMessages), QString("Messages"));
 	EXPECT_EQ(tabs->tabText(CMainWindow::BottomLog), QString("Log"));
+	EXPECT_EQ(window.bottomTabsPanel()->tabIcon(CMainWindow::BottomMessages).cacheKey(), Icons::tabMessages().cacheKey());
 	EXPECT_FALSE(window.loadMessagesButton()->isVisible());
 	EXPECT_TRUE(panel->header()->text().startsWith("No scene is open.")) << panel->header()->text().toStdString();
 	const int viewHeight = window.viewportArea()->height();
@@ -570,13 +636,16 @@ TEST(CUTMtledWindow, theMessagesOfALoadShowInTheMessagesTabAndTheLog)
 	QString openError;
 	ASSERT_TRUE(window.openFile(a, openError)) << openError.toStdString();
 	processEvents(6);
-	// the three, errors first, counted; the panel stays closed and the view keeps its height
+	// the three, errors first, counted; the tab shown stays Materials and the view keeps its height: the Messages tab says them
+	// from there, with their number and the mark of the worst in place of its icon
 	ASSERT_EQ(panel->messages().size(), 3);
 	EXPECT_EQ(panel->scene(), QString("fy_hof_armor.max"));
 	EXPECT_EQ(panel->countText(), QString("1 error, 1 warning, 1 note"));
 	EXPECT_EQ(tabs->tabText(CMainWindow::BottomMessages), QString("Messages (3)"));
 	EXPECT_FALSE(tabs->tabIcon(CMainWindow::BottomMessages).isNull());
-	EXPECT_FALSE(window.isBottomPanelShown());
+	EXPECT_NE(window.bottomTabsPanel()->tabIcon(CMainWindow::BottomMessages).cacheKey(), Icons::tabMessages().cacheKey());
+	EXPECT_TRUE(window.isBottomPanelShown());
+	EXPECT_EQ(tabs->currentIndex(), (int)CMainWindow::BottomMaterials);
 	EXPECT_EQ(window.viewportArea()->height(), viewHeight);
 	QTreeWidget *tree = panel->tree();
 	ASSERT_EQ(tree->topLevelItemCount(), 3);
@@ -610,8 +679,18 @@ TEST(CUTMtledWindow, theMessagesOfALoadShowInTheMessagesTabAndTheLog)
 	EXPECT_TRUE(window.isBottomPanelShown());
 	EXPECT_EQ(tabs->currentIndex(), (int)CMainWindow::BottomMessages);
 	EXPECT_EQ(window.bottomPanel()->currentWidget(), panel);
-	EXPECT_LT(window.viewportArea()->height(), viewHeight);
+	EXPECT_EQ(window.viewportArea()->height(), viewHeight) << "the panel was open: another tab of it";
 	window.grab().save(QString("%1/window_messages_tab.png").arg(testOutputDir()));
+	// from a closed panel too
+	window.setBottomPanelShown(false);
+	window.bottomTabsPanel()->setCurrentIndex(CMainWindow::BottomMaterials);
+	processEvents();
+	EXPECT_GT(window.viewportArea()->height(), viewHeight);
+	line->click();
+	processEvents();
+	EXPECT_TRUE(window.isBottomPanelShown());
+	EXPECT_EQ(tabs->currentIndex(), (int)CMainWindow::BottomMessages);
+	EXPECT_EQ(window.viewportArea()->height(), viewHeight);
 
 	// a line about a node selects it in the scene, one about a material selects the material
 	tree->setCurrentItem(tree->topLevelItem(2)->child(0));
@@ -640,62 +719,91 @@ TEST(CUTMtledWindow, theMessagesOfALoadShowInTheMessagesTabAndTheLog)
 	EXPECT_TRUE(panel->messages().isEmpty());
 	EXPECT_TRUE(panel->scene().isEmpty());
 	EXPECT_EQ(tabs->tabText(CMainWindow::BottomMessages), QString("Messages"));
+	EXPECT_EQ(window.bottomTabsPanel()->tabIcon(CMainWindow::BottomMessages).cacheKey(), Icons::tabMessages().cacheKey());
 	EXPECT_FALSE(line->isVisible());
 	EXPECT_TRUE(panel->header()->text().startsWith("No scene is open.")) << panel->header()->text().toStdString();
 	window.setSession(nullptr);
 	window.close();
 }
 
-/// The tabs under the view keep their place: the bar at the bottom of the centre column, the panel above it at its own height
-/// whether Multi/Sub-Object shows or not; a click on a tab opens the panel there, one on the open tab closes it; the settings keep
-/// whether it is open, the tab and its height
-TEST(CUTMtledWindow, theTabsUnderTheViewKeepTheirPlace)
+/// The tabs at the bottom keep their place: the bar at the bottom edge, from the left edge of the window to the panel at the right,
+/// the panel above it at its own height whether Multi/Sub-Object shows beside the samples or not. A click on the open tab closes
+/// the panel, and the left panel and the view take its height; a click on a tab opens it there. The settings keep whether it is
+/// open, the tab by its name and its height.
+TEST(CUTMtledWindow, theTabsAtTheBottomKeepTheirPlace)
 {
 	CWindowFixture fixture;
+	int openHeight = 0;
 	{
 		CMainWindow window(&fixture.settings(), ViewportOpenGl);
 		window.setProject(fixture.project());
 		showAt(window, 1280, 800);
+		NLMTLUI::CTabbedPanel *panel = window.bottomTabsPanel();
 		QTabBar *tabs = window.bottomTabs();
 		QWidget *bar = tabs->parentWidget();
+		EXPECT_EQ(bar->objectName(), QString("bottomStrip"));
+		expectTabs(panel, QStringList() << "materials" << "messages" << "console", QStringList() << "Materials" << "Messages" << "Log");
+		EXPECT_EQ(panel->edge(), NLMTLUI::CTabbedPanel::EdgeSouth);
+		EXPECT_EQ(panel->page((int)CMainWindow::BottomMaterials), (QWidget *)window.materialsSplitter());
+		EXPECT_EQ(panel->page((int)CMainWindow::BottomMessages), (QWidget *)window.messagesPanel());
+		EXPECT_EQ(panel->page((int)CMainWindow::BottomLog), (QWidget *)window.logPanel());
+		// the bar: at the bottom of the panels, from the left edge of the window to the panel at the right
 		const int barTop = bar->mapTo(&window, QPoint(0, 0)).y();
-		// closed: the view reaches the bar
+		EXPECT_EQ(bar->mapTo(&window, QPoint(0, 0)).x(), window.columnsSplitter()->mapTo(&window, QPoint(0, 0)).x());
+		EXPECT_EQ(bar->width(), window.columnsSplitter()->sizes().value(0));
+		EXPECT_EQ(barTop + bar->height(), window.columnsSplitter()->mapTo(&window, QPoint(0, window.columnsSplitter()->height())).y());
+		EXPECT_EQ(window.editTabs()->height(), window.columnsSplitter()->height()) << "the panel at the right has the whole height";
+		// open on Materials
+		EXPECT_TRUE(window.isBottomPanelShown());
+		EXPECT_EQ(tabs->currentIndex(), (int)CMainWindow::BottomMaterials);
+		EXPECT_EQ(window.bottomToggle()->arrowType(), Qt::DownArrow);
+		openHeight = panel->height();
+		const int viewOpen = window.viewportArea()->height();
+		const int sceneOpen = window.upperSplitter()->widget(0)->height();
+		EXPECT_EQ(viewOpen, sceneOpen) << "the left panel and the view share the height above the tabs";
+		// a click on the open tab closes the panel: the bar stays where it is, the left panel and the view take the height
+		QWidget *focus = QApplication::focusWidget();
+		clickTab(panel, CMainWindow::BottomMaterials);
 		EXPECT_FALSE(window.isBottomPanelShown());
 		EXPECT_EQ(window.bottomToggle()->arrowType(), Qt::UpArrow);
-		// a click on the Log tab opens the panel there, at its share of the column
-		QWidget *focus = QApplication::focusWidget();
-		const QRect logTab = tabs->tabRect(CMainWindow::BottomLog);
-		QMouseEvent press(QEvent::MouseButtonPress, QPointF(logTab.center()), QPointF(tabs->mapToGlobal(logTab.center())), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-		QApplication::sendEvent(tabs, &press);
-		QMouseEvent release(QEvent::MouseButtonRelease, QPointF(logTab.center()), QPointF(tabs->mapToGlobal(logTab.center())), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-		QApplication::sendEvent(tabs, &release);
-		processEvents();
+		EXPECT_TRUE(bar->isVisible());
+		EXPECT_EQ(bar->mapTo(&window, QPoint(0, 0)).y(), barTop) << "the bar moved";
+		EXPECT_EQ(panel->height(), bar->height());
+		EXPECT_EQ(window.viewportArea()->height(), viewOpen + openHeight - bar->height());
+		EXPECT_EQ(window.upperSplitter()->widget(0)->height(), window.viewportArea()->height());
+		EXPECT_FALSE(window.bottomSplitter()->handle(1)->isEnabled()) << "nothing to drag while it is closed";
+		// a click on the Log tab opens the panel there, at the height it had
+		clickTab(panel, CMainWindow::BottomLog);
 		EXPECT_TRUE(window.isBottomPanelShown());
 		EXPECT_EQ(tabs->currentIndex(), (int)CMainWindow::BottomLog);
 		EXPECT_EQ(window.bottomPanel()->currentWidget(), window.logPanel());
 		EXPECT_EQ(window.bottomToggle()->arrowType(), Qt::DownArrow);
 		EXPECT_EQ(bar->mapTo(&window, QPoint(0, 0)).y(), barTop) << "the bar moved";
-		const int panelHeight = window.bottomPanel()->height();
-		const int column = window.bottomSplitter()->height();
-		EXPECT_NEAR((double)panelHeight / column, 0.28, 0.03);
+		EXPECT_EQ(panel->height(), openHeight);
+		EXPECT_EQ(window.viewportArea()->height(), viewOpen);
+		EXPECT_TRUE(window.bottomSplitter()->handle(1)->isEnabled());
 		EXPECT_EQ(QApplication::focusWidget(), focus) << "a tab took the focus";
-		// Multi/Sub-Object comes and goes: the panel keeps its height, the bar its place, the view gives the room
-		const int viewOpen = window.viewportArea()->height();
+		// Multi/Sub-Object comes and goes beside the samples: the panel keeps its height, the bar its place, the view its size
+		clickTab(panel, CMainWindow::BottomMaterials);
+		EXPECT_TRUE(window.isBottomPanelShown());
+		const QSize view = window.viewportArea()->size();
 		window.setMultiSubVisible(true);
 		processEvents();
-		EXPECT_EQ(window.bottomPanel()->height(), panelHeight);
+		EXPECT_EQ(panel->height(), openHeight);
 		EXPECT_EQ(bar->mapTo(&window, QPoint(0, 0)).y(), barTop);
-		EXPECT_LT(window.viewportArea()->height(), viewOpen);
+		EXPECT_EQ(window.viewportArea()->size(), view);
 		window.grab().save(QString("%1/window_tabs_multisub.png").arg(testOutputDir()));
 		window.setMultiSubVisible(false);
 		processEvents();
-		EXPECT_EQ(window.bottomPanel()->height(), panelHeight);
-		EXPECT_EQ(window.viewportArea()->height(), viewOpen);
-		// the panel made taller by its splitter, then closed with a click on the open tab: the view gets the room back
-		window.bottomSplitter()->setSizes(QList<int>() << column - window.bottomSplitter()->handleWidth() - 260 << 260);
+		EXPECT_EQ(panel->height(), openHeight);
+		EXPECT_EQ(window.viewportArea()->size(), view);
+		// the panel made taller by its splitter, then closed from the Log tab with the button at the end of the bar
+		clickTab(panel, CMainWindow::BottomLog);
+		const int column = window.bottomSplitter()->height() - window.bottomSplitter()->handleWidth();
+		window.bottomSplitter()->setSizes(QList<int>() << column - (openHeight + 40) << openHeight + 40);
 		processEvents();
-		QApplication::sendEvent(tabs, &press);
-		QApplication::sendEvent(tabs, &release);
+		EXPECT_EQ(panel->height(), openHeight + 40);
+		window.bottomToggle()->click();
 		processEvents();
 		EXPECT_FALSE(window.isBottomPanelShown());
 		EXPECT_GT(window.viewportArea()->height(), viewOpen);
@@ -703,21 +811,34 @@ TEST(CUTMtledWindow, theTabsUnderTheViewKeepTheirPlace)
 		window.close();
 	}
 	EXPECT_FALSE(fixture.settings().bottomPanelShown());
-	EXPECT_EQ(fixture.settings().bottomPanelTab(), 1);
-	EXPECT_EQ(fixture.settings().bottomPanelHeight(), 260);
+	EXPECT_EQ(fixture.settings().panelTab("bottom"), QString("console"));
+	EXPECT_EQ(fixture.settings().bottomPanelHeight(), openHeight + 40);
 	{
-		// opened again at the tab and the height it had
+		// closed as it was left, at its tab; opened again at the height it had
+		CMainWindow window(&fixture.settings(), ViewportOpenGl);
+		window.setProject(fixture.project());
+		showAt(window, 1280, 800);
+		EXPECT_FALSE(window.isBottomPanelShown());
+		EXPECT_EQ(window.bottomTabs()->currentIndex(), (int)CMainWindow::BottomLog);
+		EXPECT_EQ(window.bottomTabsPanel()->height(), window.bottomTabs()->parentWidget()->height());
+		window.setBottomPanelShown(true);
+		processEvents();
+		EXPECT_EQ(window.bottomTabsPanel()->height(), openHeight + 40);
+		// Reset Layout: its height goes back to its share
+		window.resetLayout();
+		processEvents();
+		EXPECT_EQ(window.bottomTabsPanel()->height(), openHeight);
+		window.close();
+	}
+	{
+		// a tab name the panel has no tab of (a setting of another version): the first tab, and nothing to complain about
+		fixture.settings().setPanelTab("bottom", "timeline");
 		fixture.settings().setBottomPanelShown(true);
 		CMainWindow window(&fixture.settings(), ViewportOpenGl);
 		window.setProject(fixture.project());
 		showAt(window, 1280, 800);
 		EXPECT_TRUE(window.isBottomPanelShown());
-		EXPECT_EQ(window.bottomTabs()->currentIndex(), (int)CMainWindow::BottomLog);
-		EXPECT_EQ(window.bottomPanel()->height(), 260);
-		// Reset Layout: its height goes back to its share
-		window.resetLayout();
-		processEvents();
-		EXPECT_NEAR((double)window.bottomPanel()->height() / window.bottomSplitter()->height(), 0.28, 0.03);
+		EXPECT_EQ(window.bottomTabs()->currentIndex(), (int)CMainWindow::BottomMaterials);
 		window.close();
 	}
 }
@@ -779,9 +900,7 @@ QColor markColour(const QIcon &icon)
 /// The panel of the tabs and their bar, as the window shows them
 QImage bottomArea(CMainWindow &window)
 {
-	QWidget *column = window.bottomTabs()->parentWidget()->parentWidget();
-	const int top = window.bottomPanel()->mapTo(column, QPoint(0, 0)).y();
-	return column->grab(QRect(0, top, column->width(), column->height() - top)).toImage();
+	return window.bottomTabsPanel()->grab().toImage();
 }
 
 } // namespace
@@ -954,34 +1073,95 @@ TEST(CUTMtledWindow, theIconsOfTheTabsArePaintedAtEverySize)
 	EXPECT_TRUE(sheet.save(QString("%1/icons_tabs.png").arg(testOutputDir())));
 }
 
-namespace {
-
-/// A click on a tab of a panel, sent to its bar.
-void clickTab(NLMTLUI::CTabbedPanel *panel, int index)
+// The left panel has the Scene panel and the Lighting panel behind two upright tabs at the left edge of the window. The Lights
+// tab holds the controls of the lighting, which keep their columns and scroll in a panel narrower than they are; the settings
+// keep the tab shown, by its name
+TEST(CUTMtledWindow, theLeftPanelHasTheSceneAndTheLightsBehindTabs)
 {
-	const QPoint at = panel->tabBar()->tabRect(index).center();
-	QMouseEvent press(QEvent::MouseButtonPress, QPointF(at), QPointF(panel->tabBar()->mapToGlobal(at)), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-	QApplication::sendEvent(panel->tabBar(), &press);
-	QMouseEvent release(QEvent::MouseButtonRelease, QPointF(at), QPointF(panel->tabBar()->mapToGlobal(at)), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-	QApplication::sendEvent(panel->tabBar(), &release);
-	processEvents();
-}
-
-/// Every tab of a panel has an icon, a text and a name.
-void expectTabs(NLMTLUI::CTabbedPanel *panel, const QStringList &names, const QStringList &texts)
-{
-	ASSERT_EQ(panel->count(), (int)names.size());
-	for (int i = 0; i < panel->count(); ++i)
+	CWindowFixture fixture;
 	{
-		EXPECT_EQ(panel->tabName(i), names[i]);
-		EXPECT_TRUE(panel->tabText(i).startsWith(texts[i])) << panel->tabText(i).toStdString();
-		EXPECT_FALSE(panel->tabIcon(i).isNull()) << names[i].toStdString();
-		EXPECT_FALSE(panel->tabBar()->tabIcon(i).isNull()) << names[i].toStdString();
-	}
-	EXPECT_EQ(panel->tabBar()->focusPolicy(), Qt::NoFocus) << "a click on a tab leaves the keys to the view";
-}
+		CMainWindow window(&fixture.settings(), ViewportOpenGl);
+		window.setProject(fixture.project());
+		showAt(window, 1280, 800);
+		NLMTLUI::CTabbedPanel *tabs = window.leftTabs();
+		ASSERT_TRUE(tabs != nullptr);
+		EXPECT_EQ(tabs->objectName(), QString("leftPanel"));
+		EXPECT_EQ(tabs->edge(), NLMTLUI::CTabbedPanel::EdgeWest);
+		expectTabs(tabs, QStringList() << "scene" << "lights", QStringList() << "Scene" << "Lights");
+		EXPECT_EQ(tabs->tabBar()->objectName(), QString("leftTabs"));
+		EXPECT_EQ(tabs->tabIcon(1).cacheKey(), Icons::lighting().cacheKey()) << "the icon of the lighting button";
+		// the strip of the tabs is at the left edge of the window's panels, above the panel of the tabs at the bottom
+		EXPECT_EQ(tabs->strip()->mapTo(&window, QPoint(0, 0)).x(), window.columnsSplitter()->mapTo(&window, QPoint(0, 0)).x());
+		EXPECT_EQ(tabs->mapTo(&window, QPoint(0, tabs->height())).y() + window.bottomSplitter()->handleWidth(), window.bottomTabsPanel()->mapTo(&window, QPoint(0, 0)).y());
+		// Scene first, with the title line of the panel
+		EXPECT_EQ(tabs->currentName(), QString("scene"));
+		EXPECT_TRUE(tabs->currentPage()->isAncestorOf(window.scenePanel()));
+		EXPECT_EQ(tabs->currentPage()->objectName(), QString("scenePanel"));
+		EXPECT_TRUE(tabs->isTitleShown());
+		EXPECT_EQ(tabs->titleLabel()->text(), QString("Scene"));
+		EXPECT_FALSE(window.isLightingPanelShown());
 
-} // namespace
+		// the Lights tab: the Lighting panel with its controls, in a scroll area
+		clickTab(tabs, 1);
+		EXPECT_EQ(tabs->currentName(), QString("lights"));
+		EXPECT_EQ(tabs->titleLabel()->text(), QString("Lights"));
+		EXPECT_TRUE(window.isLightingPanelShown());
+		CLightingPanel *panel = window.lightingPanel();
+		ASSERT_TRUE(panel != nullptr);
+		EXPECT_TRUE(tabs->currentPage()->isAncestorOf(panel));
+		EXPECT_TRUE(panel->isVisible());
+		EXPECT_FALSE(window.scenePanel()->isVisible());
+		for (QWidget *control : QList<QWidget *>({ panel->presetCombo(), panel->resetButton(), panel->lightmapsCheck(), panel->setCheck(LightSetView),
+		         panel->setCheck(LightSetScene), panel->setCheck(LightSetFile), panel->lightCheck("view.key"), panel->azimuthSpinner("scene.sun") }))
+		{
+			ASSERT_TRUE(control != nullptr);
+			EXPECT_TRUE(panel->isAncestorOf(control));
+			EXPECT_TRUE(control->isVisibleTo(panel));
+		}
+		QScrollArea *scroll = qobject_cast<QScrollArea *>(tabs->currentPage());
+		ASSERT_TRUE(scroll != nullptr);
+		EXPECT_EQ(scroll->widget(), (QWidget *)panel);
+		// the panel keeps the width of its columns in a tab narrower than they are: the tab scrolls to the rest
+		EXPECT_GE(panel->width(), panel->minimumSizeHint().width());
+		if (scroll->viewport()->width() < panel->minimumSizeHint().width())
+		{
+			EXPECT_GT(scroll->horizontalScrollBar()->maximum(), 0);
+			scroll->ensureWidgetVisible(panel->azimuthSpinner("scene.sun"));
+			processEvents();
+			const QRect spinner(panel->azimuthSpinner("scene.sun")->mapTo(scroll->viewport(), QPoint(0, 0)), panel->azimuthSpinner("scene.sun")->size());
+			EXPECT_TRUE(scroll->viewport()->rect().contains(spinner)) << "the last column is reached by scrolling";
+		}
+		// the tab wide enough for the panel: nothing to scroll sideways
+		window.upperSplitter()->setSizes(QList<int>() << panel->minimumSizeHint().width() + tabs->strip()->width() + 40 << 300);
+		processEvents();
+		EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
+		window.grab().save(QString("%1/window_lights_tab.png").arg(testOutputDir()));
+		window.close();
+	}
+	EXPECT_EQ(fixture.settings().panelTab("left"), QString("lights"));
+	{
+		// the tab it was left on
+		CMainWindow window(&fixture.settings(), ViewportOpenGl);
+		window.setProject(fixture.project());
+		showAt(window, 1280, 800);
+		EXPECT_EQ(window.leftTabs()->currentName(), QString("lights"));
+		EXPECT_TRUE(window.isLightingPanelShown());
+		clickTab(window.leftTabs(), 0);
+		EXPECT_EQ(window.leftTabs()->currentName(), QString("scene"));
+		EXPECT_TRUE(window.scenePanel()->isVisible());
+		window.close();
+	}
+	EXPECT_EQ(fixture.settings().panelTab("left"), QString("scene"));
+	{
+		// a name the panel has no tab of: the first tab
+		fixture.settings().setPanelTab("left", "browse");
+		CMainWindow window(&fixture.settings(), ViewportOpenGl);
+		window.setProject(fixture.project());
+		showAt(window, 1280, 800);
+		EXPECT_EQ(window.leftTabs()->currentName(), QString("scene"));
+		window.close();
+	}
+}
 
 // The panel at the right has the Material and the Node page behind two upright tabs at its outer edge: a click on a tab, the
 // entries of the View menu and setEditPage all show the page, and each says the change once

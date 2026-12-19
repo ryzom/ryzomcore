@@ -1285,7 +1285,7 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	    MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodScreenshot(*c, call); });
 	addMethod(ctrl, "view.state",
 	    "The view: background (colors [r, g, b] 0 to 255), the lighting (ambient, lights per model, the matching preset or custom, the state of each set, the sun, "
-	    "the light the Lighting panel marks as the one that would reach lightmapped surfaces with the engine's rule and, for one that is no point light, why it "
+	    "the light the Lights tab marks as the one that would reach lightmapped surfaces with the engine's rule and, for one that is no point light, why it "
 	    "reaches none as it is (lightmaps: light, rule, note), and every light: id, set, name, "
 	    "kind, switch, role in the NeL scene, colors, place, attenuation, the models it lit in the last frame), the texture set (texture_set: the engine's index "
 	    "from 0; texture_set_shown: as the toolbar shows it, from 1), the highlight of the selection, "
@@ -1352,7 +1352,7 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "view.click", "A left click at a point of the view, as in the window: it selects the material under it for the Material panel.", pointArgs(), 0,
 	    [c](CCtrlCall &call) { methodClick(*c, call); });
 	addMethod(ctrl, "view.lighting",
-	    "Sets the background and the lighting of the view as View > Background Color and the Lighting panel do (the settings keep the built-in lights, the "
+	    "Sets the background and the lighting of the view as View > Background Color and the Lights tab do (the settings keep the built-in lights, the "
 	    "Lightmaps switch and its settings; the lights of the file are on whenever a model opens), in this order: reset, preset, ambient, lights_per_model, sets, "
 	    "lights, lightmaps, lightmap_settings, layers. Everything is checked first: a refused argument applies nothing. Answers with view.state, whose "
 	    "lighting.lightmaps has the light that "

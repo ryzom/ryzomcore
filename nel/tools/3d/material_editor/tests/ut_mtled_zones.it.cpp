@@ -39,6 +39,7 @@
 #include "viewport/lightmap_preview.h"
 #include "viewport/scene_binding.h"
 #include "ui/main_window.h"
+#include "widgets/tabbed_panel.h"
 #include "viewport/viewport_core.h"
 #include "viewport/viewport_widget.h"
 #include "viewport/zone_light_preview.h"
@@ -102,13 +103,10 @@ quint32 firstZone(CEditorFixture &f, quint32 &patchNode)
 	return ZoneViewNodeBase;
 }
 
-/// The panel of the tabs under the view and their bar, as the window shows them
+/// The panel of the tabs at the bottom with their bar, as the window shows it (the bar alone while the panel is closed)
 QImage bottomPicture(CMainWindow *window)
 {
-	QWidget *column = window->bottomTabs()->parentWidget()->parentWidget();
-	const int top = window->bottomPanel()->isHidden() ? window->bottomTabs()->parentWidget()->mapTo(column, QPoint(0, 0)).y()
-	                                                  : window->bottomPanel()->mapTo(column, QPoint(0, 0)).y();
-	return column->grab(QRect(0, top, column->width(), column->height() - top)).toImage();
+	return window->bottomTabsPanel()->grab().toImage();
 }
 
 const char *driverName(TViewportDriver driver)
@@ -166,7 +164,8 @@ TEST(CUTMtledZones, theLandscapeIsDrawnPickedAndHiddenWithEachDriver)
 		const QImage shown = f.frame();
 		const QColor background = shown.pixelColor(0, 0);
 		const int covered = foregroundPixels(shown, background);
-		EXPECT_GT(covered, shown.width() * shown.height() / 4);
+		// (a framed zone fits the height of a view that is wider than it is high: it covers less of its area than of a high view)
+		EXPECT_GT(covered, shown.width() * shown.height() / 8);
 		shown.save(reviewZonesDir() + QString("/plain_zone_%1.png").arg(driverName((TViewportDriver)d)));
 		// a pick at the middle is the patch node
 		quint32 picked = 0;
@@ -210,7 +209,8 @@ TEST(CUTMtledZones, theViewFilterHidesTheLandscape)
 	const QImage shown = f.frame();
 	const QColor background = shown.pixelColor(0, 0);
 	const int covered = foregroundPixels(shown, background);
-	EXPECT_GT(covered, shown.width() * shown.height() / 4);
+	// (a framed zone fits the height of a view that is wider than it is high: it covers less of its area than of a high view)
+	EXPECT_GT(covered, shown.width() * shown.height() / 8);
 
 	// unchecked: nothing of the landscape is drawn or picked
 	window->showAction(ShowZones)->trigger();
@@ -395,7 +395,9 @@ TEST(CUTMtledZones, withoutATileBankTheZonesShowInChecks)
 	EXPECT_TRUE(f.window()->loadMessagesButton()->isVisible());
 	EXPECT_TRUE(f.window()->loadMessagesButton()->text().startsWith("testzone.max opened with ")) << f.window()->loadMessagesButton()->text().toStdString();
 	EXPECT_FALSE(f.window()->errorText().contains("check pattern")) << f.window()->errorText().toStdString();
-	EXPECT_FALSE(f.window()->isBottomPanelShown());
+	// (a load that leaves messages does not change the tab shown: the Messages tab says them with its count)
+	EXPECT_EQ(f.window()->bottomTabs()->currentIndex(), (int)CMainWindow::BottomMaterials);
+	EXPECT_TRUE(f.window()->bottomTabs()->tabText(CMainWindow::BottomMessages).startsWith("Messages (")) << f.window()->bottomTabs()->tabText(CMainWindow::BottomMessages).toStdString();
 	CSceneBinding *scene = f.controller()->scene();
 	// the zones alone (the file has a water plane and foam meshes over them)
 	for (const std::pair<quint32, QString> &node : scene->shownNodes())
@@ -667,7 +669,7 @@ TEST(CUTMtledZones, theLightmapsSwitchLightsTheZonesOfASceneWithoutLightmapRecei
 	EXPECT_TRUE(action->toolTip().contains("the landscape zones with their lumels")) << action->toolTip().toStdString();
 	f.window()->showLightingPanel();
 	QApplication::processEvents();
-	CLightingPanel *panel = f.window()->lightingPopup()->panel();
+	CLightingPanel *panel = f.window()->lightingPanel();
 	EXPECT_TRUE(panel->lightmapsCheck()->isEnabled()) << panel->lightmapsCheck()->toolTip().toStdString();
 
 	// on, from the menu as a user does: the zones are lit
@@ -691,7 +693,7 @@ TEST(CUTMtledZones, theLightmapsSwitchLightsTheZonesOfASceneWithoutLightmapRecei
 	const QString line = panel->lightmapStatus()->text();
 	EXPECT_TRUE(line.startsWith("Landscape: ")) << line.toStdString();
 	EXPECT_FALSE(line.contains("none for this scene")) << line.toStdString();
-	f.window()->lightingPopup()->panel()->grab().save(reviewZonesDir() + "/lightmaps_zones_alone_panel.png");
+	f.window()->lightingPanel()->grab().save(reviewZonesDir() + "/lightmaps_zones_alone_panel.png");
 
 	// off again: the zone as the export writes it
 	action->trigger();
@@ -699,7 +701,7 @@ TEST(CUTMtledZones, theLightmapsSwitchLightsTheZonesOfASceneWithoutLightmapRecei
 	EXPECT_FALSE(core.landscapeStaticLighting());
 	EXPECT_EQ(preview->status().State.toStdString(), "off");
 	EXPECT_TRUE(action->isEnabled());
-	f.window()->lightingPopup()->hide();
+	f.window()->leftTabs()->setCurrentIndex(0);
 }
 
 TEST(CUTMtledZones, orbitingRelightsTheLandscapeOnlyAtRest)

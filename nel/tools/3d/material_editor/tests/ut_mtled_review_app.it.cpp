@@ -42,6 +42,7 @@
 #include "ui/lighting_controller.h"
 #include "ui/lighting_panel.h"
 #include "ui/main_window.h"
+#include "widgets/tabbed_panel.h"
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
 #include "ui/multi_sub_panel.h"
@@ -180,25 +181,17 @@ void reviewLighting(CEditorFixture &f, const QString &model)
 		EXPECT_TRUE(viewError.isEmpty()) << viewError.toStdString();
 		saveLighting(image, QString("%1_%2.png").arg(model, QString::fromLatin1(setup.Name)));
 	}
-	// the panel as it drops down, after a frame of the lights it lists
+	// the panel in the Lights tab, after a frame of the lights it lists
 	lighting->reset();
 	f.settle(100);
 	f.frame();
 	f.window()->showLightingPanel();
-	CLightingPopup *popup = f.window()->lightingPopup();
-	popup->panel()->refresh();
+	f.window()->lightingPanel()->refresh();
 	f.settle(100);
-	const QImage panel = popup->grab().toImage();
-	saveLighting(panel, QString("%1_panel.png").arg(model));
-	// the window with the panel where it drops down (a popup is a window of its own, which a grab of
-	// the main window leaves out)
-	QImage window = f.window()->grabWindow();
-	{
-		QPainter painter(&window);
-		painter.drawImage(popup->mapToGlobal(QPoint(0, 0)) - f.window()->mapToGlobal(QPoint(0, 0)), panel);
-	}
-	saveLighting(window, QString("%1_window_with_panel.png").arg(model));
-	popup->hide();
+	saveLighting(f.window()->lightingPanel()->grab().toImage(), QString("%1_panel.png").arg(model));
+	// the window with the Lights tab shown
+	saveLighting(f.window()->grabWindow(), QString("%1_window_with_panel.png").arg(model));
+	f.window()->leftTabs()->setCurrentIndex(0);
 }
 
 #define REVIEW_SETUP(f, file)                                                                  \
@@ -309,10 +302,10 @@ TEST(CUTMtledReviewApp, lightingFileLights)
 	f.window()->showLightingPanel();
 	lighting->setLighting(own);
 	f.frame();
-	f.window()->lightingPopup()->panel()->refresh();
+	f.window()->lightingPanel()->refresh();
 	f.settle(100);
-	saveLighting(f.window()->lightingPopup()->grab().toImage(), "atelier_panel_file_lights_only.png");
-	f.window()->lightingPopup()->hide();
+	saveLighting(f.window()->lightingPanel()->grab().toImage(), "atelier_panel_file_lights_only.png");
+	f.window()->leftTabs()->setCurrentIndex(0);
 }
 
 TEST(CUTMtledReviewApp, characterPart)

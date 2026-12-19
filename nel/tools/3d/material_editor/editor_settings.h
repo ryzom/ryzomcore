@@ -122,14 +122,16 @@ public:
 	bool navigationCube() const;
 	void setNavigationCube(bool shown);
 
-	/// The panel under the view, the Messages and Log tabs: shown, or its tab bar alone (the default), and the tab shown
-	/// (0 Messages, 1 Log). Its height when shown is a size of the layout (Reset Layout forgets it); 0 when never set.
+	/// The panel of the tabs at the bottom of the window (Materials, Messages, Log): shown (the default), or its tab bar
+	/// alone. Its height when shown is a size of the layout (Reset Layout forgets it); 0 when never set.
 	bool bottomPanelShown() const;
 	void setBottomPanelShown(bool shown);
-	int bottomPanelTab() const;
-	void setBottomPanelTab(int tab);
 	int bottomPanelHeight() const;
 	void setBottomPanelHeight(int height);
+	/// The tab a tabbed panel of the window shows, by the names of the panel ("bottom") and of the tab ("materials");
+	/// empty when never set. A name the panel has no tab of is for the window to ignore.
+	QString panelTab(const QString &panel) const;
+	void setPanelTab(const QString &panel, const QString &tab);
 
 	/// What moves by itself while the animation plays (View > While Playing), by name ("water"); on when never set. A
 	/// value that is not a switch is a problem (takeProblems), and on is taken.

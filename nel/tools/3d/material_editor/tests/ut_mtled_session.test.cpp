@@ -37,7 +37,9 @@
 #include <QListView>
 #include <QMenu>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSettings>
+#include <QSplitter>
 #include <QStackedWidget>
 #include <QThread>
 #include <QUndoGroup>
@@ -468,6 +470,59 @@ TEST(CUTMtledSession, gridAndMultiSubObjectSelection)
 	EXPECT_EQ(f.A->requests().last().Kind, SEditRequest::KindSubMaterialEnabled);
 	EXPECT_EQ(f.A->requests().last().SubSlot, 1);
 	EXPECT_FALSE(f.A->requests().last().SubEnabled);
+	f.Window.setSession(nullptr);
+}
+
+// The slots of a Multi/Sub-Object show at the right of the samples, in the Materials tab, while a Multi/Sub-Object is concerned,
+// and go when none is: the samples take the whole width then. The selected sample stays in sight when the samples get narrower.
+TEST(CUTMtledSession, multiSubObjectShowsBesideTheSamples)
+{
+	CSessionFixture f;
+	ASSERT_TRUE(f.open(f.PathA));
+	CMaterialsPanel *grid = f.Window.materialsPanel();
+	QSplitter *split = f.Window.materialsSplitter();
+	QWidget *multiFrame = f.Window.findChild<QWidget *>("multiSubPanel");
+	QWidget *samplesFrame = f.Window.findChild<QWidget *>("materialsPanel");
+	ASSERT_TRUE(multiFrame && samplesFrame);
+	EXPECT_EQ(split->widget(0), samplesFrame);
+	EXPECT_EQ(split->widget(1), multiFrame);
+	EXPECT_EQ(f.Window.bottomTabsPanel()->currentPage(), (QWidget *)split) << "the Materials tab is the one shown";
+	EXPECT_TRUE(samplesFrame->isAncestorOf(grid));
+	const QSize view = f.Window.viewportArea()->size();
+
+	ASSERT_TRUE(grid->selectMaterial(f.A->findMaterial("stone_wall")));
+	processEvents();
+	EXPECT_FALSE(f.Window.isMultiSubVisible());
+	EXPECT_FALSE(multiFrame->isVisible());
+	EXPECT_EQ(samplesFrame->width(), split->width());
+
+	const TMaterialId building = f.A->findMaterial("building");
+	ASSERT_TRUE(grid->selectMaterial(building));
+	processEvents();
+	EXPECT_TRUE(f.Window.isMultiSubVisible());
+	EXPECT_TRUE(multiFrame->isVisible());
+	EXPECT_TRUE(multiFrame->isAncestorOf(f.controller()->multiSubPanel()));
+	// at the right of the samples, at the same height, a handle between them
+	EXPECT_EQ(multiFrame->mapTo(split, QPoint(0, 0)).x(), samplesFrame->width() + split->handleWidth());
+	EXPECT_EQ(multiFrame->height(), samplesFrame->height());
+	EXPECT_EQ(samplesFrame->width() + split->handleWidth() + multiFrame->width(), split->width());
+	EXPECT_GT(samplesFrame->width(), multiFrame->width()) << "the samples keep the larger part";
+	EXPECT_EQ(f.Window.viewportArea()->size(), view) << "the view keeps its size";
+	// the sample selected is in sight
+	const QList<QPair<CSampleGridView *, int>> places = grid->placesOf(building);
+	ASSERT_FALSE(places.isEmpty());
+	const QRect cell = places.first().first->visualRect(places.first().first->slotModel()->index(places.first().second));
+	const QRect inViewport(places.first().first->mapTo(grid->scrollArea()->viewport(), cell.topLeft()), cell.size());
+	EXPECT_TRUE(grid->scrollArea()->viewport()->rect().intersects(inViewport)) << "the selected sample went out of sight";
+
+	// a slot of it is still its Multi/Sub-Object: the slots stay; another material: they go
+	clickAt(f.controller()->multiSubPanel()->slotButton(1));
+	EXPECT_TRUE(f.Window.isMultiSubVisible());
+	ASSERT_TRUE(grid->selectMaterial(f.A->findMaterial("glass")));
+	processEvents();
+	EXPECT_FALSE(f.Window.isMultiSubVisible());
+	EXPECT_FALSE(multiFrame->isVisible());
+	EXPECT_EQ(samplesFrame->width(), split->width());
 	f.Window.setSession(nullptr);
 }
 

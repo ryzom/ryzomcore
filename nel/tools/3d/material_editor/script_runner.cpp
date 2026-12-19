@@ -440,7 +440,8 @@ bool CScriptRunner::run(const QString &command, QString &error)
 
 	if (name == "layout")
 	{
-		const QSplitter *splitters[] = { m_Window->columnsSplitter(), m_Window->leftSplitter(), m_Window->centreSplitter() };
+		const QSplitter *splitters[] = { m_Window->columnsSplitter(), m_Window->bottomSplitter(), m_Window->upperSplitter(), m_Window->centreSplitter(),
+			m_Window->materialsSplitter() };
 		for (const QSplitter *splitter : splitters)
 		{
 			QStringList sizes;

@@ -1012,6 +1012,21 @@ bool CMaterialsPanel::selectMaterial(quint64 id)
 	return true;
 }
 
+void CMaterialsPanel::revealSelected()
+{
+	if (m_Selected == 0)
+		return;
+	for (const QPair<CSampleGridView *, int> &place : placesOf(m_Selected))
+	{
+		if (!place.first->isVisibleTo(m_Content))
+			continue;
+		const QRect cell = place.first->visualRect(place.first->slotModel()->index(place.second));
+		const QPoint at = place.first->mapTo(m_Content, cell.center());
+		m_Scroll->ensureVisible(at.x(), at.y(), cell.width(), cell.height());
+		return;
+	}
+}
+
 bool CMaterialsPanel::selectedMaterial(quint64 &id) const
 {
 	if (m_Selected == 0)

@@ -29,11 +29,13 @@
 #include <QMenu>
 #include <QSettings>
 #include <QSplitter>
+#include <QTabBar>
 
 #include "editor_settings.h"
 #include "project.h"
 #include "test_tree.h"
 #include "ui/main_window.h"
+#include "widgets/tabbed_panel.h"
 
 #include <gtest/gtest.h>
 
@@ -326,20 +328,43 @@ TEST(CUTMtledSettings, windowLayoutRoundTrip)
 
 	// a size that fits the screen of the offscreen platform (800 by 800), which a restored geometry
 	// is kept inside
-	QList<int> columns;
+	QList<int> columns, upper, materials;
+	int bottom = 0;
 	{
 		CMainWindow window(&settings, ViewportOpenGl);
 		window.setProject(project);
 		window.resize(760, 560);
 		window.show();
 		QApplication::processEvents();
-		window.columnsSplitter()->setSizes(QList<int>() << 200 << 270 << 280);
+		// the panel at the right narrower, the left panel wider, the panel of the tabs lower, on its Messages tab; then
+		// Multi/Sub-Object beside the samples, narrower than its share
+		window.columnsSplitter()->setSizes(QList<int>() << 500 << 250);
+		QApplication::processEvents();
+		window.upperSplitter()->setSizes(QList<int>() << 230 << 265);
+		const int rows = window.bottomSplitter()->height() - window.bottomSplitter()->handleWidth();
+		window.bottomSplitter()->setSizes(QList<int>() << rows - 170 << 170);
+		QApplication::processEvents();
+		window.setMultiSubVisible(true);
+		QApplication::processEvents();
+		const int samples = window.materialsSplitter()->width() - window.materialsSplitter()->handleWidth();
+		window.materialsSplitter()->setSizes(QList<int>() << samples - 225 << 225);
+		QApplication::processEvents();
+		window.showBottomTab(CMainWindow::BottomMessages);
 		QApplication::processEvents();
 		columns = window.columnsSplitter()->sizes();
+		upper = window.upperSplitter()->sizes();
+		materials = QList<int>() << samples - 225 << 225;
+		bottom = window.bottomTabsPanel()->height();
+		EXPECT_EQ(bottom, 170);
 		window.close();
 	}
 	EXPECT_FALSE(settings.windowGeometry().isEmpty());
 	EXPECT_EQ(settings.splitterSizes("columns"), columns);
+	EXPECT_EQ(settings.splitterSizes("upper"), upper);
+	EXPECT_EQ(settings.splitterSizes("materials"), materials);
+	EXPECT_EQ(settings.bottomPanelHeight(), bottom);
+	EXPECT_EQ(settings.panelTab("bottom"), QString("messages"));
+	EXPECT_TRUE(settings.bottomPanelShown());
 
 	{
 		CMainWindow window(&settings, ViewportOpenGl);
@@ -349,8 +374,69 @@ TEST(CUTMtledSettings, windowLayoutRoundTrip)
 		EXPECT_EQ(window.width(), 760);
 		EXPECT_EQ(window.height(), 560);
 		EXPECT_EQ(window.columnsSplitter()->sizes(), columns);
+		EXPECT_EQ(window.upperSplitter()->sizes(), upper);
+		EXPECT_EQ(window.bottomTabsPanel()->height(), bottom);
+		EXPECT_EQ(window.bottomTabs()->currentIndex(), (int)CMainWindow::BottomMessages);
+		EXPECT_TRUE(window.isBottomPanelShown());
+		// Multi/Sub-Object comes at the width it was left at
+		window.showBottomTab(CMainWindow::BottomMaterials);
+		window.setMultiSubVisible(true);
+		QApplication::processEvents();
+		EXPECT_EQ(window.materialsSplitter()->sizes(), materials);
 		window.close();
 	}
+}
+
+// What the window before the tabbed panels kept (three columns, Scene above Materials at the left, Multi/Sub-Object under the
+// view, the Messages and Log tabs closed under the view) starts the window in the layout of settings never used: a list of sizes
+// of another number of parts is not taken, the keys of the panels that went are dropped, and nothing is complained about
+TEST(CUTMtledSettings, theSettingsOfTheWindowBeforeTheTabbedPanelsStartTheWindow)
+{
+	CScratchDir scratch;
+	makeTestProject(scratch);
+	QSettings store(scratch.filePath("old.ini"), QSettings::IniFormat);
+	store.setValue("splitters/columns", QVariantList() << 150 << 400 << 210);
+	store.setValue("splitters/sceneMaterials", QVariantList() << 300 << 200);
+	store.setValue("splitters/centre", QVariantList() << 300 << 40 << 160);
+	store.setValue("splitters/bottomPanelHeight", 120);
+	store.setValue("view/bottomPanel/shown", false);
+	store.setValue("view/bottomPanel/tab", 1);
+	store.sync();
+	CEditorSettings settings(&store);
+	EXPECT_FALSE(store.contains("splitters/sceneMaterials"));
+	EXPECT_FALSE(store.contains("splitters/bottomPanelHeight"));
+	EXPECT_FALSE(store.contains("view/bottomPanel/shown"));
+	EXPECT_FALSE(store.contains("view/bottomPanel/tab"));
+	EXPECT_TRUE(settings.takeProblems().isEmpty());
+	EXPECT_TRUE(settings.bottomPanelShown());
+	EXPECT_EQ(settings.bottomPanelHeight(), 0);
+	EXPECT_TRUE(settings.panelTab("bottom").isEmpty());
+
+	QList<int> columns, upper, rows;
+	{
+		// settings never used
+		QSettings fresh(scratch.filePath("fresh.ini"), QSettings::IniFormat);
+		CEditorSettings never(&fresh);
+		CMainWindow window(&never, ViewportOpenGl);
+		window.resize(760, 560);
+		window.show();
+		QApplication::processEvents();
+		columns = window.columnsSplitter()->sizes();
+		upper = window.upperSplitter()->sizes();
+		rows = window.bottomSplitter()->sizes();
+		window.close();
+	}
+	CMainWindow window(&settings, ViewportOpenGl);
+	window.resize(760, 560);
+	window.show();
+	QApplication::processEvents();
+	EXPECT_EQ(window.columnsSplitter()->sizes(), columns);
+	EXPECT_EQ(window.upperSplitter()->sizes(), upper);
+	EXPECT_EQ(window.bottomSplitter()->sizes(), rows);
+	EXPECT_EQ(window.centreSplitter()->count(), 2);
+	EXPECT_TRUE(window.isBottomPanelShown());
+	EXPECT_EQ(window.bottomTabs()->currentIndex(), (int)CMainWindow::BottomMaterials);
+	window.close();
 }
 
 TEST(CUTMtledSettings, theSettingsOfTheWindowWithBrowseAndModelsStartTheWindow)
@@ -375,13 +461,19 @@ TEST(CUTMtledSettings, theSettingsOfTheWindowWithBrowseAndModelsStartTheWindow)
 	EXPECT_EQ(settings.splitterSizes("columns"), QList<int>() << 250 << 300 << 210);
 	EXPECT_FALSE(settings.viewportOptions().Grid);
 	EXPECT_TRUE(settings.takeProblems().isEmpty());
-	// the window starts with Scene and Materials in the left column, both shown
+	// the window starts with its panels shown: the left panel beside the view, the panel of the tabs under them, the panel at
+	// the right (the three columns kept are of another layout and are not taken)
 	CMainWindow window(&settings, ViewportOpenGl);
 	window.resize(760, 560);
 	window.show();
 	QApplication::processEvents();
-	ASSERT_EQ(window.leftSplitter()->count(), 2);
-	for (int size : window.leftSplitter()->sizes())
+	ASSERT_EQ(window.upperSplitter()->count(), 2);
+	for (int size : window.upperSplitter()->sizes())
+		EXPECT_GT(size, 50);
+	ASSERT_EQ(window.columnsSplitter()->count(), 2);
+	for (int size : window.columnsSplitter()->sizes())
+		EXPECT_GT(size, 50);
+	for (int size : window.bottomSplitter()->sizes())
 		EXPECT_GT(size, 50);
 	EXPECT_FALSE(window.gridAction()->isChecked());
 	EXPECT_TRUE(window.recentMenu()->actions().size() <= 2) << "no recent file yet";
