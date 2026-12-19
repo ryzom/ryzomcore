@@ -683,6 +683,7 @@ std::vector<std::string> g_AvailableSeasons;
 SPaintCtx g_PaintCtx;
 bool g_CliWantThumbnail = false;
 bool g_NoThumbnailWrites = false;
+std::string g_CliThumbnailPicture;
 NLMISC::CBitmap g_CapturedThumb;
 bool g_HaveCapturedThumb = false;
 std::string g_LastSaveStatus;
@@ -996,10 +997,12 @@ args.addArg("", "instances", "NxM",
 	            "Ecosystem-only. Same as ?instances=NxM on --startup-auto. "
 	            "Ignored with a warning on the legacy .max path.");
 	args.addArg("", "thumb-extract", "out.tga",
-	            "Headless: extract OLE PIDSI_THUMBNAIL from the input .max into out.tga (and refresh thumbcache); exit");
-	args.addArg("", "thumb-roundtrip-test", "file.max",
-	            "Headless: parse and re-encode SummaryInformation with the UNCHANGED thumbnail; "
-	            "exit 0 only if the stream is byte-identical (property-set gate)");
+	            "Headless: extract the thumbnail of the input .max into out.tga (and refresh thumbcache); exit. "
+	            "A thumbnail that is not in the form of the modelling program (that of earlier saves of the painter) "
+	            "is refused with the reason");
+	args.addArg("", "thumbnail-picture", "picture",
+	            "With --save and --thumbnail: the thumbnail is made of this picture (a .tga or .png) in place of "
+	            "the view, so that the save needs no display");
 	args.addArg("", "thumbnail", "",
 	            "With --save: render a top-down orthographic thumbnail of the primary zone and "
 	            "write it into SummaryInformation PIDSI_THUMBNAIL (requires a display - use "
@@ -1022,6 +1025,8 @@ args.addArg("", "instances", "NxM",
 	g_verbose = args.haveLongArg("verbose");
 	g_CliWantThumbnail = args.haveLongArg("thumbnail");
 	g_NoThumbnailWrites = args.haveLongArg("no-thumbnail");
+	if (args.haveLongArg("thumbnail-picture"))
+		g_CliThumbnailPicture = args.getLongArg("thumbnail-picture")[0];
 	g_HintStampEnabled = !args.haveLongArg("no-hint-stamp");
 	g_AllZones = args.haveLongArg("all-zones");
 	g_EmbeddedContext = args.haveLongArg("embedded-context");
@@ -1185,18 +1190,6 @@ args.addArg("", "instances", "NxM",
 	}
 
 	// Hidden thumbnail tools (no driver / scene required)
-	if (args.haveLongArg("thumb-roundtrip-test"))
-	{
-		std::string f = args.getLongArg("thumb-roundtrip-test")[0];
-		std::string err;
-		if (ZPTHUMB::thumbRoundtripIdentical(f, err))
-		{
-			printf("OK thumb-roundtrip: byte-identical SummaryInformation -> %s\n", f.c_str());
-			return 0;
-		}
-		fprintf(stderr, "FAIL thumb-roundtrip: %s (%s)\n", err.c_str(), f.c_str());
-		return 1;
-	}
 	if (args.haveLongArg("thumb-extract"))
 	{
 		if (!args.haveAdditionalArg("input"))
@@ -1207,9 +1200,10 @@ args.addArg("", "instances", "NxM",
 		std::string maxPath = args.getAdditionalArg("input")[0];
 		std::string outTga = args.getLongArg("thumb-extract")[0];
 		NLMISC::CBitmap bmp;
-		if (!ZPTHUMB::extractThumbnailBitmap(maxPath, bmp))
+		std::string why;
+		if (!ZPTHUMB::extractThumbnailBitmap(maxPath, bmp, why))
 		{
-			fprintf(stderr, "FAIL thumb-extract: no thumbnail in %s\n", maxPath.c_str());
+			fprintf(stderr, "FAIL thumb-extract: %s: %s\n", maxPath.c_str(), why.c_str());
 			return 1;
 		}
 		try
@@ -1703,8 +1697,9 @@ args.addArg("", "instances", "NxM",
 	// Viewer runs for --screenshot and for the plain interactive invocation (a paint script
 	// without a display mode is headless; the dump-only modes are headless too).
 	// --panel-save-test is always headless (same path as paint-script without display).
-	// --save --thumbnail needs a display pass to capture the top-down view (use xvfb-run).
-	const bool needThumbDisplay = g_CliWantThumbnail && !savePath.empty();
+	// --save --thumbnail needs a display pass to capture the top-down view (use xvfb-run), unless
+	// --thumbnail-picture gives the picture.
+	const bool needThumbDisplay = g_CliWantThumbnail && !savePath.empty() && g_CliThumbnailPicture.empty();
 	bool viewerMode = !nullEdit && !args.haveLongArg("dump-zones") && panelSaveTest.empty()
 		&& (args.haveLongArg("screenshot") || needThumbDisplay
 		    || (scriptPath.empty() && luaScriptPath.empty()

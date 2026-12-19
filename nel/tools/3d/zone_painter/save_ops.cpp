@@ -82,6 +82,7 @@
 
 #include "../pipeline_max/storage_ole.h"
 #include "max_thumbnail.h"
+#include "../pipeline_max/summary_thumbnail.h"
 
 #include <algorithm>
 #include <cctype>
@@ -411,8 +412,8 @@ bool captureTopDownThumbnail(NLMISC::CBitmap &out, const std::vector<uint> *zone
 	const float cy = minY + rectH * 0.5f;
 	const float zTop = bbox.getMax().z + std::max(bbox.getHalfSize().z * 2.f, 50.f);
 
-	// Output budget: ≈256 px per cell, longest side capped at 1024 (the SI encoder's
-	// 128px maxDim pass makes the final thumb from this)
+	// Output budget: ≈256 px per cell, longest side capped at 1024 (the thumbnail is made
+	// 128 pixels wide from this, in the proportions of the cells)
 	const uint kPerCell = 256;
 
 	NL3D::UDriver *udriver = g_PaintCtx.UDriver;
@@ -459,7 +460,7 @@ bool captureTopDownThumbnail(NLMISC::CBitmap &out, const std::vector<uint> *zone
 	if (full.getPixelFormat() != NLMISC::CBitmap::RGBA)
 		full.convertToType(NLMISC::CBitmap::RGBA);
 	// Undo the pow2 stretch: resample to the cell rect's true aspect at the oversampled
-	// budget; the SI encoder's maxDim pass makes the final thumb.
+	// budget; the thumbnail is made 128 pixels wide from it.
 	uint outW = kPerCell * (uint)cellsW, outH = kPerCell * (uint)cellsH;
 	const uint maxSide = std::max(outW, outH);
 	if (maxSide > 1024) { outW = outW * 1024 / maxSide; outH = outH * 1024 / maxSide; }
@@ -509,7 +510,27 @@ bool prepareThumbnailOverride(const std::string &srcMax, std::vector<uint8> &siO
 	}
 
 	NLMISC::CBitmap bmp;
-	if (captureTopDownThumbnail(bmp, zoneIds))
+	if (!g_CliThumbnailPicture.empty())
+	{
+		// the picture given in place of the view (--thumbnail-picture): no display needed
+		bool read = false;
+		try
+		{
+			NLMISC::CIFile f;
+			read = f.open(g_CliThumbnailPicture) && bmp.load(f) > 0 && bmp.getWidth() && bmp.getHeight();
+		}
+		catch (const NLMISC::Exception &)
+		{
+			read = false;
+		}
+		if (!read)
+		{
+			fprintf(stderr, "ERROR: thumbnail: %s is no picture the painter reads (--thumbnail-picture); SI left unchanged\n",
+			    g_CliThumbnailPicture.c_str());
+			return true;
+		}
+	}
+	else if (captureTopDownThumbnail(bmp, zoneIds))
 	{
 		if (!zoneIds)
 		{
@@ -534,13 +555,15 @@ bool prepareThumbnailOverride(const std::string &srcMax, std::vector<uint8> &siO
 		return true; // save continues without thumb update
 	}
 	std::string err;
-	if (!ZPTHUMB::buildSummaryInformationWithThumbnail(srcMax, bmp, siOut, 128, true, &err))
+	if (!ZPTHUMB::buildSummaryInformationWithThumbnail(srcMax, bmp, siOut, err))
 	{
-		fprintf(stderr, "WARNING: thumbnail: %s - SI left unchanged\n", err.c_str());
+		fprintf(stderr, "WARNING: thumbnail: %s: %s - SI left unchanged\n", srcMax.c_str(), err.c_str());
 		return true;
 	}
 	haveOverride = true;
-	printf("OK thumbnail: %ux%u -> SummaryInformation (%s)\n", bmp.getWidth(), bmp.getHeight(),
+	uint width = 0, height = 0;
+	PIPELINE::MAX::summaryThumbnailSize(siOut, width, height, err);
+	printf("OK thumbnail: %ux%u -> SummaryInformation (%s)\n", width, height,
 	       NLMISC::CFile::getFilenameWithoutExtension(srcMax).c_str());
 	return true;
 }

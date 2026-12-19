@@ -60,6 +60,7 @@
 #include <sstream>
 #include <thread>
 
+#include <nel/misc/bitmap.h>
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
 
@@ -724,6 +725,60 @@ TEST(CUTMtledDocMaxSaveSample, TheThumbnailIsThePictureOfTheSourceOrStaysAsItWas
 	EXPECT_EQ(width, 128u);
 	EXPECT_EQ(height, 115u);
 	session.close(doc);
+}
+
+// A file the zone painter saved with a thumbnail holds it in the form of the modelling program: the editor reads its size, and
+// asks its view for a picture of that size as for a file the program saved
+TEST(CUTMtledDocMaxSaveSample, TheThumbnailOfAFileThePainterSavedIsRead)
+{
+#ifndef MTLED_ZONE_PAINTER_EXE
+	GTEST_SKIP() << "the zone painter is not built";
+#else
+	const std::string graphics = graphicsDir();
+	const std::string source = graphics + "landscape/ligo/lacustre/max/zonematerial-bassin-ilot_croix.max";
+	const std::string bank = graphics + "landscape/_texture_tiles/lacustre/lacustre.bank";
+	if (graphics.empty() || !NLMISC::CFile::fileExists(source) || !NLMISC::CFile::fileExists(bank))
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not hold the lacustre brick and its bank";
+	CScratchProject project("doc_max_save_painter_thumbnail");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	const std::string dir = project.scratch().dir();
+	// a picture of 128 x 64 pixels as the painter's thumbnail of the brick, after a paint of one tile
+	{
+		NLMISC::CBitmap picture;
+		picture.resize(128, 64, NLMISC::CBitmap::RGBA);
+		NLMISC::CObjectVector<uint8> &px = picture.getPixels();
+		for (size_t i = 0; i < px.size(); ++i)
+			px[i] = (uint8)(i * 5);
+		NLMISC::COFile f;
+		ASSERT_TRUE(f.open(dir + "picture.tga") && picture.writeTGA(f, 32, false));
+	}
+	{
+		std::ofstream f((dir + "paint.script").c_str());
+		f << "tile 0 0 0 0 1\n";
+	}
+	const std::string painted = dir + "painted.max";
+	QString output;
+	ASSERT_EQ(0, runProgram(MTLED_ZONE_PAINTER_EXE, QStringList() << QString::fromStdString(source) << "--bank" << QString::fromStdString(bank)
+	    << "--paint-script" << QString::fromStdString(dir + "paint.script") << "--save" << QString::fromStdString(painted) << "--thumbnail"
+	    << "--thumbnail-picture" << QString::fromStdString(dir + "picture.tga"), &output))
+	    << output.toStdString();
+	CDocument *doc = session.open(QString::fromStdString(painted), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	uint askedWidth = 0, askedHeight = 0;
+	doc->setThumbnailSource([&askedWidth, &askedHeight](uint width, uint height, std::vector<uint8> &rgb, QString &) {
+		askedWidth = width;
+		askedHeight = height;
+		rgb.assign((size_t)width * height * 3, 0x80);
+		return true;
+	});
+	QString error;
+	ASSERT_TRUE(maxBackend(doc)->save(*doc, error)) << error.toStdString();
+	EXPECT_TRUE(maxBackend(doc)->thumbnailNote().isEmpty()) << maxBackend(doc)->thumbnailNote().toStdString();
+	EXPECT_EQ(askedWidth, 128u);
+	EXPECT_EQ(askedHeight, 64u);
+	session.close(doc);
+#endif
 }
 
 // ---------------------------------------------------------------------------------------------

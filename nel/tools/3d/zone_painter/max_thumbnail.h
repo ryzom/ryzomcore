@@ -1,12 +1,13 @@
 /**
  * \file max_thumbnail.h
- * \brief OLE SummaryInformation thumbnail R/W for zone_painter browsers + save
+ * \brief The thumbnail of a .max file for the browsers and the saves of zone_painter, and the caches of previews
  * \author Jan Boon (Kaetemi)
  * \author Grok 4.5
+ * \author Claude Opus 5.5
  *
  * Public include contract: NLMISC only (path/file/bitmap types via strings). No
- * patch_eval, SCENELIB, NLGUI. The .cpp opens OLE via pipeline_max CStorageOleIn/Out
- * read-only for extract; write rebuilds only the SummaryInformation stream.
+ * patch_eval, SCENELIB, NLGUI. The thumbnail is read and written through pipeline_max
+ * (summary_thumbnail.h), in the form the modelling program writes it.
  *
  * Cache layout: CPath::getApplicationDirectory("zone_painter") + "thumbcache/"
  * keyed by source path hash + mtime.
@@ -58,78 +59,31 @@ std::string thumbCacheDir();
 std::string cachedThumbPath(const std::string &maxPath);
 
 /**
- * Extract PIDSI_THUMBNAIL (property 17, VT_CF) from a .max file into a CBitmap.
- * Handles absence gracefully (no stream / no property / non-DIB → false).
- * Decodes 24bpp bottom-up DIB at minimum (CF_DIB or DIB embedded in CF_METAFILEPICT).
+ * The thumbnail of a .max file as a picture (RGBA), read through pipeline_max
+ * (PIPELINE::MAX::summaryThumbnailPixels). False when the file has none or one the
+ * library does not read, with the reason: the form earlier saves of the painter
+ * wrote (a bare bitmap instead of the metafile picture of the modelling program) is
+ * refused there, and the next save with a thumbnail writes the program's form.
  */
-bool extractThumbnailBitmap(const std::string &maxPath, NLMISC::CBitmap &out);
-
-/**
- * Extract raw CLIPDATA bytes of PIDSI_THUMBNAIL (after type/cbSize/ulClipFmt header
- * fields as stored; full property value starting at VT). Used by roundtrip tests.
- * Returns false if missing.
- */
-bool extractThumbnailProperty(const std::string &maxPath, std::vector<uint8> &outPropValue);
-
-/**
- * Read SummaryInformation stream bytes from a .max (empty if absent).
- */
-bool readSummaryInformationStream(const std::string &maxPath, std::vector<uint8> &out);
+bool extractThumbnailBitmap(const std::string &maxPath, NLMISC::CBitmap &out, std::string &why);
 
 /**
  * Ensure a cached .tga exists for maxPath (extract on miss / stale mtime).
  * On success sets outTgaPath to the absolute cache path and returns true.
- * On failure (no thumb) outTgaPath is cleared and returns false.
+ * On failure outTgaPath is cleared and returns false; a file whose thumbnail the
+ * library does not read is said once, with the reason (a file without one is not).
  */
 bool ensureCachedThumbnail(const std::string &maxPath, std::string &outTgaPath);
 
 /**
- * Replace PIDSI_THUMBNAIL in a SummaryInformation stream with a 24bpp DIB thumbnail
- * built from `bmp` (max dimension scaled to maxDim, default 128). Other properties
- * preserved. Returns false on parse failure.
- *
- * When `bmp` is NULL and keepExisting is true: re-encode the stream with the existing
- * thumbnail (roundtrip null test path).
+ * The SummaryInformation stream of maxPath with `picture` as its thumbnail, in the
+ * form the modelling program writes (PIPELINE::MAX::setSummaryThumbnail): 128 pixels
+ * wide and as high as the proportions of the picture give, every other byte of the
+ * stream kept; a stream of its own when the file has none. False with err, when the
+ * file cannot be read or its stream is not one the library writes into.
  */
-bool rebuildSummaryInformationWithThumbnail(const std::vector<uint8> &inStream,
-                                            const NLMISC::CBitmap *bmp,
-                                            std::vector<uint8> &outStream,
-                                            uint maxDim = 128,
-                                            bool keepExisting = false);
-
-/**
- * Encode `bmp` as a 24bpp bottom-up DIB (BITMAPINFOHEADER + pixels, BGR, row-padded).
- * Scales so max(w,h) <= maxDim. Out is the raw DIB (no CF wrapper).
- */
-bool encodeDib24(const NLMISC::CBitmap &bmp, std::vector<uint8> &outDib, uint maxDim = 128);
-
-/**
- * Roundtrip test: parse SummaryInformation and re-serialize without changing the
- * thumbnail; returns true if out bytes == in bytes. Fills err on failure/mismatch.
- */
-bool thumbRoundtripIdentical(const std::string &maxPath, std::string &err);
-
-/**
- * Build a replacement SummaryInformation stream for maxPath with `bmp` as the
- * new PIDSI_THUMBNAIL (scaled to maxDim). Returns false if the input SI cannot
- * be parsed (or is missing and cannot be synthesized). On success, outStream is
- * the full SI bytes to write into the OLE container.
- *
- * When gateRoundtrip is true, requires that a keep-existing re-encode of the
- * input SI is byte-identical first (warn-and-skip safety for odd Max variants).
- */
-bool buildSummaryInformationWithThumbnail(const std::string &maxPath,
-                                          const NLMISC::CBitmap &bmp,
-                                          std::vector<uint8> &outStream,
-                                          uint maxDim = 128,
-                                          bool gateRoundtrip = true,
-                                          std::string *err = nullptr);
-
-/**
- * Build a CF_DIB (clipboard format 8) CLIPDATA property value (VT_CF) from a DIB.
- * Layout: type=71, cbSize, ulClipFmt=-1, cf=8, dib bytes.
- */
-void wrapDibAsVtCfProperty(const std::vector<uint8> &dib, std::vector<uint8> &outPropValue);
+bool buildSummaryInformationWithThumbnail(const std::string &maxPath, const NLMISC::CBitmap &picture,
+                                          std::vector<uint8> &outStream, std::string &err);
 
 // ---------------------------------------------------------------------------------------------
 // Tileset palette previews: 64x64 TGA cache under thumbcache/tileset/

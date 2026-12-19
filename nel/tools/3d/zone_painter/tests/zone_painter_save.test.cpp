@@ -12,7 +12,11 @@
  * - a scripted paint: only the tiles painted change, an undo gives the null edit back, and the
  *   overwrite path keeps a .bak of the file it replaced; a null edit that holds them is not
  *   identical, and --verify-identical names the stream;
- * - the paint targets of a transition file (--dump-zone-props) are the patches the export takes.
+ * - the paint targets of a transition file (--dump-zone-props) are the patches the export takes;
+ * - a save with a thumbnail (made of a picture given in place of the view, --thumbnail-picture) writes it in the
+ *   form of the modelling program, read back by the library (summaryThumbnailPixels); a thumbnail an earlier save
+ *   of the painter wrote (a bare bitmap) is refused by --thumb-extract with the library's reason, and written
+ *   again in the program's form by the next save with one.
  * The tests are skipped when NEL_GRAPHICS_DIR is not set.
  *
  * And the values of a file the painter does not read at the time it was saved at: copies of the test scene
@@ -42,11 +46,13 @@
 
 #include <nel/misc/types_nl.h>
 #include <nel/misc/app_context.h>
+#include <nel/misc/bitmap.h>
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
 #include <nel/misc/path.h>
 
 #include "../../pipeline_max/max_document.h"
+#include "../../pipeline_max/summary_thumbnail.h"
 #include "../../pipeline_max/tool_stamp.h"
 #include "../../pipeline_max/scene.h"
 #include "../../pipeline_max/builtin/node_impl.h"
@@ -271,7 +277,196 @@ std::string linesWith(const std::string &log, const std::string &text)
 	return out;
 }
 
+/// The stream of a file, or empty
+std::vector<uint8> streamOf(const TStreams &streams, const std::string &name)
+{
+	for (size_t i = 0; i < streams.size(); ++i)
+		if (streams[i].first == name)
+			return streams[i].second;
+	return std::vector<uint8>();
+}
+
+const char *const s_Summary = "\05SummaryInformation";
+
+/// A picture whose pixels differ from their neighbours, red green blue, rows from the top
+std::vector<uint8> patternRgb(uint width, uint height)
+{
+	std::vector<uint8> rgb((size_t)width * height * 3);
+	for (size_t i = 0; i < rgb.size(); ++i)
+		rgb[i] = (uint8)(i * 7 + i / 384);
+	return rgb;
+}
+
+/// The picture written as a 32-bit .tga
+bool writePicture(const std::string &path, uint width, uint height, const std::vector<uint8> &rgb)
+{
+	NLMISC::CBitmap bmp;
+	bmp.resize(width, height, NLMISC::CBitmap::RGBA);
+	NLMISC::CObjectVector<uint8> &px = bmp.getPixels();
+	for (size_t i = 0; i < (size_t)width * height; ++i)
+	{
+		px[i * 4] = rgb[i * 3];
+		px[i * 4 + 1] = rgb[i * 3 + 1];
+		px[i * 4 + 2] = rgb[i * 3 + 2];
+		px[i * 4 + 3] = 255;
+	}
+	NLMISC::COFile f;
+	return f.open(path) && bmp.writeTGA(f, 32, false);
+}
+
+void put32(std::vector<uint8> &b, uint32 v)
+{
+	for (int i = 0; i < 4; ++i)
+		b.push_back((uint8)(v >> (8 * i)));
+}
+
+/// A summary information stream as earlier saves of the painter wrote one for a file without: the code page and the
+/// thumbnail as a clipboard value of a bare bitmap (format 8: its header, then the rows from the bottom), not the
+/// metafile picture of the modelling program
+std::vector<uint8> earlierPainterSummary(uint width, uint height)
+{
+	std::vector<uint8> dib;
+	const uint32 stride = (width * 3 + 3) & ~3u;
+	put32(dib, 40);
+	put32(dib, width);
+	put32(dib, height);
+	put32(dib, 1 | (24 << 16));
+	put32(dib, 0);
+	put32(dib, stride * height);
+	put32(dib, 2834);
+	put32(dib, 2834);
+	put32(dib, 0);
+	put32(dib, 0);
+	dib.resize(dib.size() + stride * height, 0x40);
+	std::vector<uint8> value;
+	put32(value, 71); // VT_CF
+	put32(value, 4 + 4 + (uint32)dib.size());
+	put32(value, 0xFFFFFFFF);
+	put32(value, 8); // a bitmap
+	value.insert(value.end(), dib.begin(), dib.end());
+	while (value.size() % 4)
+		value.push_back(0);
+	const uint8 fmtid[16] = { 0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0x00, 0x2b, 0x27, 0xb3, 0xd9 };
+	std::vector<uint8> s;
+	put32(s, 0xFFFE);
+	put32(s, 0x00020105);
+	s.insert(s.end(), 16, 0);
+	put32(s, 1);
+	s.insert(s.end(), fmtid, fmtid + 16);
+	put32(s, 48);
+	put32(s, 8 + 16 + 8 + (uint32)value.size());
+	put32(s, 2);
+	put32(s, 1);
+	put32(s, 24);
+	put32(s, 17);
+	put32(s, 32);
+	put32(s, 2); // VT_I2: the code page 1252
+	put32(s, 1252);
+	s.insert(s.end(), value.begin(), value.end());
+	return s;
+}
+
 } // namespace
+
+// A save with a thumbnail writes it as the modelling program does, 128 pixels wide in the proportions of the picture, and
+// changes no other stream than the summary information: read back by the library, it is the picture given
+TEST(ZonePainterSave, AThumbnailIsWrittenInTheFormOfTheModellingProgram)
+{
+	const std::string graphics = graphicsDir();
+	const std::string source = graphics + "landscape/ligo/lacustre/max/zonematerial-bassin-ilot_croix.max";
+	const std::string bank = graphics + "landscape/_texture_tiles/lacustre/lacustre.bank";
+	if (graphics.empty() || !NLMISC::CFile::fileExists(source) || !NLMISC::CFile::fileExists(bank))
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not hold the lacustre fixture and its bank";
+	const std::string dir = scratchDir("thumbnail");
+	const std::string src = dir + "src.max";
+	ASSERT_TRUE(NLMISC::CFile::copyFile(src, source));
+	{
+		std::ofstream f((dir + "paint.script").c_str());
+		f << "tile 0 0 0 0 1\n";
+	}
+	const std::vector<uint8> rgb = patternRgb(128, 64);
+	ASSERT_TRUE(writePicture(dir + "picture.tga", 128, 64, rgb));
+	ASSERT_EQ(0, runPainter({ src, "--bank", bank, "--paint-script", dir + "paint.script", "--save", dir + "plain.max" }, dir + "plain.log"))
+	    << tail(dir + "plain.log", 6);
+	ASSERT_EQ(0, runPainter({ src, "--bank", bank, "--paint-script", dir + "paint.script", "--save", dir + "thumb.max", "--thumbnail",
+	                          "--thumbnail-picture", dir + "picture.tga" }, dir + "thumb.log"))
+	    << tail(dir + "thumb.log", 6);
+	EXPECT_TRUE(logHas(dir + "thumb.log", "OK thumbnail: 128x64 -> SummaryInformation")) << tail(dir + "thumb.log", 6);
+
+	TStreams plain, thumb;
+	std::string err;
+	ASSERT_TRUE(CMaxDocument::readFileStreams(dir + "plain.max", plain, err)) << err;
+	ASSERT_TRUE(CMaxDocument::readFileStreams(dir + "thumb.max", thumb, err)) << err;
+	ASSERT_EQ(plain.size(), thumb.size());
+	for (size_t i = 0; i < plain.size(); ++i)
+	{
+		if (plain[i].first == s_Summary)
+			EXPECT_NE(plain[i].second, thumb[i].second);
+		else
+			EXPECT_EQ(plain[i].second, thumb[i].second) << plain[i].first;
+	}
+	uint width = 0, height = 0;
+	std::vector<uint8> back;
+	ASSERT_TRUE(PIPELINE::MAX::summaryThumbnailPixels(streamOf(thumb, s_Summary), width, height, back, err)) << err;
+	EXPECT_EQ(128u, width);
+	EXPECT_EQ(64u, height);
+	EXPECT_TRUE(back == rgb);
+
+	// a larger picture is made 128 pixels wide, in its proportions
+	ASSERT_TRUE(writePicture(dir + "large.tga", 300, 100, patternRgb(300, 100)));
+	ASSERT_EQ(0, runPainter({ src, "--bank", bank, "--paint-script", dir + "paint.script", "--save", dir + "large.max", "--thumbnail",
+	                          "--thumbnail-picture", dir + "large.tga" }, dir + "large.log"))
+	    << tail(dir + "large.log", 6);
+	TStreams large;
+	ASSERT_TRUE(CMaxDocument::readFileStreams(dir + "large.max", large, err)) << err;
+	ASSERT_TRUE(PIPELINE::MAX::summaryThumbnailSize(streamOf(large, s_Summary), width, height, err)) << err;
+	EXPECT_EQ(128u, width);
+	EXPECT_EQ(43u, height);
+}
+
+// A thumbnail an earlier save of the painter wrote (a bare bitmap) is not the program's form: --thumb-extract refuses it
+// with the library's reason, and the next save with a thumbnail writes the program's form in its place
+TEST(ZonePainterSave, AThumbnailOfAnEarlierSaveIsRefusedAndWrittenAgain)
+{
+	const std::string graphics = graphicsDir();
+	const std::string source = graphics + "landscape/ligo/lacustre/max/zonematerial-bassin-ilot_croix.max";
+	const std::string bank = graphics + "landscape/_texture_tiles/lacustre/lacustre.bank";
+	if (graphics.empty() || !NLMISC::CFile::fileExists(source) || !NLMISC::CFile::fileExists(bank))
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not hold the lacustre fixture and its bank";
+	const std::string dir = scratchDir("thumbnail_earlier");
+	const std::string earlier = dir + "earlier.max";
+	{
+		CMaxDocument doc;
+		std::string err;
+		ASSERT_TRUE(doc.load(source, err, false)) << err;
+		CMaxDocument::SSaveOptions options;
+		options.ReplaceStreams.push_back(CMaxDocument::TStream(s_Summary, earlierPainterSummary(128, 64)));
+		ASSERT_TRUE(doc.saveCopy(earlier, err, options)) << err;
+	}
+	const std::string log = dir + "extract.log";
+	EXPECT_EQ(1, runPainter({ earlier, "--thumb-extract", dir + "out.tga" }, log)) << tail(log, 6);
+	EXPECT_TRUE(logHas(log, "FAIL thumb-extract: " + earlier + ": the thumbnail is not a metafile picture")) << tail(log, 6);
+	EXPECT_FALSE(NLMISC::CFile::fileExists(dir + "out.tga"));
+
+	{
+		std::ofstream f((dir + "paint.script").c_str());
+		f << "tile 0 0 0 0 1\n";
+	}
+	const std::vector<uint8> rgb = patternRgb(128, 64);
+	ASSERT_TRUE(writePicture(dir + "picture.tga", 128, 64, rgb));
+	ASSERT_EQ(0, runPainter({ earlier, "--bank", bank, "--paint-script", dir + "paint.script", "--save", dir + "again.max", "--thumbnail",
+	                          "--thumbnail-picture", dir + "picture.tga" }, dir + "again.log"))
+	    << tail(dir + "again.log", 6);
+	TStreams again;
+	std::string err;
+	ASSERT_TRUE(CMaxDocument::readFileStreams(dir + "again.max", again, err)) << err;
+	uint width = 0, height = 0;
+	std::vector<uint8> back;
+	ASSERT_TRUE(PIPELINE::MAX::summaryThumbnailPixels(streamOf(again, s_Summary), width, height, back, err)) << err;
+	EXPECT_EQ(128u, width);
+	EXPECT_EQ(64u, height);
+	EXPECT_TRUE(back == rgb);
+}
 
 TEST(ZonePainterSave, NullEditOverTheLigoFilesIsIdentical)
 {

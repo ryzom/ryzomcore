@@ -979,6 +979,8 @@ extern std::vector<std::string> g_AvailableSeasons;
 extern SPaintCtx g_PaintCtx;
 extern bool g_CliWantThumbnail;
 extern bool g_NoThumbnailWrites;
+/// The picture a save with a thumbnail takes in place of the view (--thumbnail-picture); empty: the view
+extern std::string g_CliThumbnailPicture;
 extern NLMISC::CBitmap g_CapturedThumb;
 extern bool g_HaveCapturedThumb;
 extern std::string g_LastSaveStatus;

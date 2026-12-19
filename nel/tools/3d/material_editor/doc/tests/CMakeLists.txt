@@ -93,6 +93,11 @@ FOREACH(MTLED_TOOL pipeline_max_export_skel pipeline_max_export_anim pipeline_ma
     add_dependencies(nl_material_editor_doc_test ${MTLED_TOOL})
   ENDIF()
 ENDFOREACH()
+# The thumbnail of a file the zone painter saved is read as that of a file the modelling program saved
+IF(TARGET zone_painter)
+  add_dependencies(nl_material_editor_doc_test zone_painter)
+  target_compile_definitions(nl_material_editor_doc_test PRIVATE MTLED_ZONE_PAINTER_EXE="$<TARGET_FILE:zone_painter>")
+ENDIF()
 # The panoply variants are compared with panoply_maker's files (built with squish; without it that test is skipped)
 IF(TARGET panoply_maker)
   add_dependencies(nl_material_editor_doc_test panoply_maker)
