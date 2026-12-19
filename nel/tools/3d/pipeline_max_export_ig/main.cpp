@@ -575,17 +575,8 @@ static bool psShapeBBoxVerts(INode &node, CSceneClass *obj, SNodeTMCache &tmCach
 	// inflation is what the plugin does; corpus regression confirmed swapping to a direct
 	// 8-corner transform breaks Matis hall_conseil / hall_vitrine (their FX instances land in
 	// FEWER clusters than the reference under the tight box).
-	Matrix3M tm = getNodeTM(&node, tmCache);
 	NLMISC::CMatrix nelXForm;
-	nelXForm.identity();
-	{
-		float m[16];
-		m[0] = tm.m[0][0]; m[4] = tm.m[1][0]; m[8] = tm.m[2][0]; m[12] = tm.m[3][0];
-		m[1] = tm.m[0][1]; m[5] = tm.m[1][1]; m[9] = tm.m[2][1]; m[13] = tm.m[3][1];
-		m[2] = tm.m[0][2]; m[6] = tm.m[1][2]; m[10] = tm.m[2][2]; m[14] = tm.m[3][2];
-		m[3] = 0.0f; m[7] = 0.0f; m[11] = 0.0f; m[15] = 1.0f;
-		nelXForm.set(m);
-	}
+	MAXSCENE::convertMatrix(nelXForm, getNodeTM(&node, tmCache));
 	bbox = NLMISC::CAABBox::transformAABBox(nelXForm, bbox);
 	out.clear();
 	out.reserve(8);
@@ -672,32 +663,14 @@ static bool nodeWorldMesh(INode &node, SNodeTMCache &tmCache, SMeshData &out)
 	Matrix3M objectTM = objectMatrix(nodeTM, opos, orot, oscale);
 	Matrix3M objectToLocal = objectTM * MAXSCENE::inverseNodeTM(&node, tmCache);
 
-	// convertMatrix: Max row-vector Matrix3 -> NeL column CMatrix
 	NLMISC::CMatrix toExportSpace;
-	toExportSpace.identity();
-	{
-		float m[16];
-		m[0] = objectToLocal.m[0][0]; m[4] = objectToLocal.m[1][0]; m[8] = objectToLocal.m[2][0]; m[12] = objectToLocal.m[3][0];
-		m[1] = objectToLocal.m[0][1]; m[5] = objectToLocal.m[1][1]; m[9] = objectToLocal.m[2][1]; m[13] = objectToLocal.m[3][1];
-		m[2] = objectToLocal.m[0][2]; m[6] = objectToLocal.m[1][2]; m[10] = objectToLocal.m[2][2]; m[14] = objectToLocal.m[3][2];
-		m[3] = 0.0f; m[7] = 0.0f; m[11] = 0.0f; m[15] = 1.0f;
-		toExportSpace.set(m);
-	}
+	MAXSCENE::convertMatrix(toExportSpace, objectToLocal);
 
 	// m1 = translate(DefaultPos) * rotate(DefaultRotQuat) * scale(DefaultScale) from the
 	// decompMatrix parts of the node's local matrix.
-	Matrix3M localTM = nodeTM * MAXSCENE::inverseNodeTM(node.parent(), tmCache);
-	AffinePartsM parts;
-	decompAffine(localTM, parts);
-	NLMISC::CVector pos(parts.t.x, parts.t.y, parts.t.z);
-	NLMISC::CQuat rot(parts.q.x, parts.q.y, parts.q.z, -parts.q.w);
-	Matrix3M srtm = quatToMatrix3(parts.u);
-	Matrix3M stm = Matrix3M::identity();
-	stm.m[0][0] = parts.k.x;
-	stm.m[1][1] = parts.k.y;
-	stm.m[2][2] = parts.k.z;
-	Matrix3M smat = inverseM3(srtm) * stm * srtm;
-	NLMISC::CVector scale(parts.f * smat.m[0][0], parts.f * smat.m[1][1], parts.f * smat.m[2][2]);
+	NLMISC::CVector pos, scale;
+	NLMISC::CQuat rot;
+	MAXSCENE::decompMatrix(scale, rot, pos, MAXSCENE::getLocalMatrix(node, tmCache));
 
 	NLMISC::CMatrix m1;
 	m1.identity();
@@ -900,23 +873,9 @@ static NL3D::CInstanceGroup *buildInstanceGroup(const std::vector<INode *> &grou
 		{
 			aIGArray[nNumIG].Name = instanceShapeName(*pNode);
 
-			// localTM = nodeTM(0) * Inverse(parentTM(0)), at tick 0 as the export plugin takes it (instanceTM)
-			Matrix3M nodeTM = getNodeTM(pNode, instanceTM);
-			Matrix3M localTM = nodeTM * MAXSCENE::inverseNodeTM(pNode->parent(), instanceTM);
-
-			// decompMatrix
-			AffinePartsM parts;
-			decompAffine(localTM, parts);
-			aIGArray[nNumIG].Rot = NLMISC::CQuat(parts.q.x, parts.q.y, parts.q.z, -parts.q.w);
-			aIGArray[nNumIG].Pos = NLMISC::CVector(parts.t.x, parts.t.y, parts.t.z);
-			// Scale via the stretch matrix diagonal
-			Matrix3M srtm = quatToMatrix3(parts.u);
-			Matrix3M stm = Matrix3M::identity();
-			stm.m[0][0] = parts.k.x;
-			stm.m[1][1] = parts.k.y;
-			stm.m[2][2] = parts.k.z;
-			Matrix3M mat = inverseM3(srtm) * stm * srtm;
-			aIGArray[nNumIG].Scale = NLMISC::CVector(parts.f * mat.m[0][0], parts.f * mat.m[1][1], parts.f * mat.m[2][2]);
+			// the decompMatrix parts of nodeTM(0) * Inverse(parentTM(0)), at tick 0 as the export plugin takes it (instanceTM)
+			MAXSCENE::decompMatrix(aIGArray[nNumIG].Scale, aIGArray[nNumIG].Rot, aIGArray[nNumIG].Pos,
+			    MAXSCENE::getLocalMatrix(*pNode, instanceTM));
 
 			++nNumIG;
 		}
