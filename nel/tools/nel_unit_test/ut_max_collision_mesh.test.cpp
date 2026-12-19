@@ -780,6 +780,36 @@ TEST(CUTMaxCollisionMesh, ABoxAndAPlaneHideTheEdgesOfTheMeshesTheProgramMakesOfT
 	}
 }
 
+// The shape export evaluates a box to the visible edges of the mesh the program makes of one, which a UVW Map of face
+// mapping reads: the faces of the box col_int of the test scene have the visible edges (and the material ids) of the
+// editable mesh col_rs made from a box, one face after the other
+TEST(CUTMaxCollisionMesh, ABoxEvaluatesToTheVisibleEdgesOfTheMeshTheProgramMakesOfIt)
+{
+	PMAXLOAD::SLoadedMax *lm = PMAXLOAD::loadMaxFileCached(PIPELINE_MAX_TEST_SCENE);
+	ASSERT_TRUE(lm && lm->Scene);
+	CNodeImpl *box = nullptr, *mesh = nullptr;
+	CSceneClassContainer *ssc = lm->Scene->container();
+	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
+	{
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
+		if (node && ucstring(node->userName()).toUtf8() == "col_int")
+			box = node;
+		if (node && ucstring(node->userName()).toUtf8() == "col_rs")
+			mesh = node;
+	}
+	ASSERT_TRUE(box && mesh);
+	MESHEVAL::SEvalMesh boxMesh, meshMesh;
+	ASSERT_TRUE(MESHEVAL::evalNodeMesh(*box, boxMesh));
+	ASSERT_TRUE(MESHEVAL::evalNodeMesh(*mesh, meshMesh));
+	ASSERT_EQ(12u, boxMesh.Faces.size());
+	ASSERT_EQ(meshMesh.Faces.size(), boxMesh.Faces.size());
+	for (size_t f = 0; f < boxMesh.Faces.size(); ++f)
+	{
+		EXPECT_EQ(meshMesh.Faces[f].Flags & 7u, boxMesh.Faces[f].Flags & 7u) << "face " << f;
+		EXPECT_EQ(meshMesh.Faces[f].matID(), boxMesh.Faces[f].matID()) << "face " << f;
+	}
+}
+
 #ifdef PMB_CMB_EXPORTER
 // The faces of a box take the edges the box hides in the collision mesh: in the group TestScene of the test scene, the
 // boxes col_ext and col_int (its last 24 faces) have the visibility of the editable mesh col_rs made from a box (its first

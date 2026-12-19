@@ -2764,7 +2764,9 @@ static bool extractParametricPrimitive(CSceneClass *base, SEvalMesh &out, const 
 		out.Faces[i].V[2] = ptris[i].V[2];
 		out.Faces[i].SmGroup = ptris[i].SmGroup;
 		out.Faces[i].Flags = (ptris[i].MatId & 0xFFFFu) << MAX_FACE_MATID_SHIFT;
-		out.Faces[i].Flags |= 0x7; // all edges visible
+		// the edges the generator does not hide (the diagonals of the quads of a box, a plane and the side of a cylinder,
+		// the spokes of a cylinder's caps), which a UVW Map of face mapping reads
+		out.Faces[i].Flags |= ~ptris[i].HiddenEdges & 0x7u;
 	}
 	// Map channel 1: the primitive's own shared map verts when the generator numbers them (Box, hemisphere), else
 	// per-corner UVs: face t's three corners map to indices t*3+{0,1,2} into the UV vert list.
