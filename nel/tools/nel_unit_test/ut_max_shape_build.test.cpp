@@ -1569,6 +1569,31 @@ TEST_F(CUTMaxShapeCorpus, AMapVertexThatIsNotANumberSpreadsThroughTheIdentityUVT
 	freeScene(lm);
 }
 
+// A Box whose "generate mapping coordinates" is off has no map channel: the coarse mesh PR_S1_rotaflore_A_X, a Box (its
+// parameter 6 at 0) of which an Edit Mesh keeps one triangle, has the UVs (0, 0) at its three corners in the reference
+// export; the map the primitive makes when the parameter is on gave (1, 0), (0, 0) and (0, 1)
+TEST_F(CUTMaxShapeCorpus, APrimitiveWithoutGeneratedMappingHasNoMapChannel)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + "stuff/primes_racines/decors/vegetations/pr_s1_rotaflore_a.max", lm));
+	INode *node = nodeOfName(lm, "PR_S1_rotaflore_A_X");
+	ASSERT_TRUE(node);
+	MESHEVAL::SEvalMesh eval;
+	ASSERT_TRUE(MESHEVAL::evalNodeMesh(*node, eval, nullptr));
+	EXPECT_FALSE(eval.mapSupport(1));
+	SCENELIB::SNodeTMCache tmCache;
+	NL3D::CMesh::CMeshBuild mesh;
+	ASSERT_TRUE(buildNodeMesh(*node, tmCache, mesh));
+	ASSERT_EQ(1u, (uint)mesh.Faces.size());
+	for (uint c = 0; c < 3; ++c)
+	{
+		EXPECT_EQ(0.f, mesh.Faces[0].Corner[c].Uvws[0].U) << c;
+		EXPECT_EQ(0.f, mesh.Faces[0].Corner[c].Uvws[0].V) << c;
+	}
+	freeScene(lm);
+}
+
 // A radial group whose pivot name no node has stays radial around the origin of the object, as the reference exports of
 // these palm trees have it (the plugin leaves that pivot unset); the build says so once per file, in a warning that names
 // the file, however many passes of a tool build the node

@@ -126,6 +126,17 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 	using OLDPBLOCK::paramFloat;
 	using OLDPBLOCK::paramInt;
 
+	// A Box, Sphere or Cylinder makes its map channel only when its "generate mapping coordinates" is on (parameter 6, 6
+	// and 9 of their blocks): without it the mesh has no map channel, and the export plugin leaves the UVs of its corners
+	// at zero (the coarse meshes of pr_s1_rotaflore_a and its kin, boxes whose single triangle an Edit Mesh keeps)
+	const sint genUVsParam = cid == CLASSID_BOX || cid == CLASSID_SPHERE ? 6 : (cid == CLASSID_CYLINDER ? 9 : -1);
+	if (genUVsParam >= 0 && !paramInt(params, genUVsParam))
+	{
+		if (uvVerts) uvVerts->clear();
+		uvVerts = nullptr;
+		uvFaces = nullptr;
+	}
+
 	// Box (0x10, 0): params 0/1/2 = length/width/height, 3/4/5 = w/l/h segments.
 	if (cid == CLASSID_BOX)
 	{
@@ -160,9 +171,9 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 		if (uvVerts) uvVerts->clear();
 		bool flip = h < 0.0f;
 		// Per-side (matId, smoothing-group) tables — corpus-validated against
-		// ~/shape_export_dataset/manifest.txt (plain_box, primuv_box, primuv_box_multiseg): Max's
-		// Box primitive assigns a distinct matId + smoothing group per face type.
-		//   Bottom (z=0):  matId 1, sg 0x02  (MAXScript mid=2)
+		// ~/shape_export_dataset/manifest.txt (plain_box, primuv_box, primuv_box_multiseg): the modelling
+		// program's Box primitive assigns a distinct matId + smoothing group per face type.
+		//   Bottom (z=0):  matId 1, sg 0x02  (script mid=2)
 		//   Top (z=h):     matId 0, sg 0x04  (mid=1)
 		//   -Y side:       matId 4, sg 0x08  (mid=5)
 		//   +X side:       matId 3, sg 0x10  (mid=4)
@@ -286,9 +297,10 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 		// The hidden edges: the spokes of the caps, as the reference collision meshes of the lacustre villages have them
 		// on the bottom caps, and the diagonals of the side quads (1: V0-V1, 4: V2-V0)
 		uint32 curHidden = 0;
-		// Max "Generate Mapping Coords" for Cylinder unwraps the whole cylinder onto a strip:
+		// clang-format off
+		// The program's "Generate Mapping Coords" for Cylinder unwraps the whole cylinder onto a strip:
 		//   u = fract(0.75 + k/N) — offset places the seam at k = N/4 (Y+ direction), the
-		//     conventional Max cylinder UV origin. Corpus-validated against primuv_cyl (sides=8):
+		//     program's conventional cylinder UV origin. Corpus-validated against primuv_cyl (sides=8):
 		//     u_ring[0..7] = 0.75, 0.875, 0.0, 0.125, 0.25, 0.375, 0.5, 0.625.
 		//   v = z / h  (bottom cap collapses to v=0, side varies with z, top cap collapses to v=1)
 		//   Bottom cap center: (0.5, 0). Top cap center: (0.5, 1).
@@ -301,7 +313,6 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 		#define CYL_U_BASE(k) (0.75f + (float)((k) % sides) / (float)sides)
 		#define CYL_V_SIDE(v) ((float)(v) / (float)hs)
 		float cylTriUV[3] = { 0.f, 0.f, 0.f };
-		// clang-format off
 		#define CYL_TRI(a, b, c) do { \
 			SPrimTri _t = { { (uint32)(a), (uint32)(b), (uint32)(c) }, curMat, curSg, curHidden }; \
 			tris.push_back(_t); \
@@ -381,7 +392,7 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 		float hemiParam = paramFloat(params, 3);
 		sint squash = paramInt(params, 4);
 		sint recenter = paramInt(params, 5);
-		// Hemisphere path — SDK SphereObject::BuildMesh (samples/objects/sphere.cpp), non-pie form,
+		// Hemisphere path — the sphere primitive's own build (SphereObject::BuildMesh), non-pie form,
 		// float accumulation kept as in the source (alt/secang step, last ring altitude forced to
 		// hemi). Discovered via the 4 primes_racines sky domes (base sphere must build rows=9
 		// rings, hemi=0.5, so the Map Extender cache face count lines up — §10z-quatorze skies).
@@ -422,10 +433,12 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 					verts[i].z -= shift;
 			}
 			#define SPHH_RING(i, k) (1 + ((i) - 1) * segs + ((k) % segs))
-			// Texture v advances by basedelta per ROW INDEX (the SDK's genUVs loop does NOT clamp
+			// clang-format off
+			// Texture v advances by basedelta per ROW INDEX (the primitive's genUVs loop does NOT clamp
 			// the last row's alt to hemi — texture squashes uniformly); u = k/segs like the full
 			// sphere. Per-tri seam shift shared with the full-sphere macro below.
 			#define SPHH_V(i) (1.0f - (float)(i) * basedelta / (float)NLMISC::Pi)
+			// clang-format on
 			tris.clear();
 			if (uvVerts) uvVerts->clear();
 			uint32 curMat = 1, curSg = 0x01;
@@ -463,7 +476,7 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 					            SPHH_U(k + 1), SPHH_V(i + 1),
 					            SPHH_U(k + 1), SPHH_V(i));
 				}
-			// Bottom conic cap — the hemisphere cut disc: smG 2, matID 0 (the SDK's !noHemi cap
+			// Bottom conic cap — the hemisphere cut disc: smG 2, matID 0 (the primitive's !noHemi cap
 			// attributes, distinct from the full sphere's smG 1 / matID 1 cap).
 			curMat = 0; curSg = 0x02;
 			for (sint k = 0; k < segs; ++k)
@@ -525,19 +538,20 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 		verts.push_back(NLMISC::CVector(0.0f, 0.0f, -r));
 		if (recenter)
 		{
-			// SDK applies the base-to-pivot shift for the full sphere too: hemi = π, shift = −r.
+			// The primitive applies the base-to-pivot shift for the full sphere too: hemi = π, shift = −r.
 			for (uint i = 0; i < verts.size(); ++i)
 				verts[i].z += r;
 		}
 		#define SPH_RING(i, k) (1 + ((i) - 1) * segs + ((k) % segs))
 		tris.clear();
 		if (uvVerts) uvVerts->clear();
+		// clang-format off
 		// Sphere: matId 1, sg 0x01 uniformly across the surface (~/shape_export_dataset primuv_sphere).
-		// Max "Generate Mapping Coords" for Sphere: rectangular strip UV, corpus-validated against
+		// The program's "Generate Mapping Coords" for Sphere: rectangular strip UV, corpus-validated against
 		// primuv_sphere (segs=16, rows=8):
 		//   u_wrap(k) = k / segs                 (seam at k=0/segs = +Y direction, NO offset unlike
 		//                                         Cylinder — corpus-validated)
-		//   Ring i (i=1..rows-1) v = 1 - i/rows  (NOT z/r — Max maps by index, not latitude angle)
+		//   Ring i (i=1..rows-1) v = 1 - i/rows  (NOT z/r — the program maps by index, not latitude angle)
 		//   Top pole v=1, bottom pole v=0.
 		//   Pole-fan tri k: pole corner gets u = k/segs (the LOWER-k side of the tri).
 		//   Seam-crossing rule: within a tri, keep consecutive |Δu| <= 0.5 by shifting by ±1
@@ -558,6 +572,7 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 				uvVerts->push_back(NLMISC::CVector(_uC, (vc), 0.f)); \
 			} \
 		} while (0)
+		// clang-format on
 		// Top pole fan
 		for (sint k = 0; k < segs; ++k)
 			SPH_TRI_UV(0, SPH_RING(1, k), SPH_RING(1, k + 1),
