@@ -447,7 +447,7 @@ TEST(CUTMtledDocExport, theSceneDecidesTheSkeletonInstanceGroupsCollisionAndPacs
 	ASSERT_TRUE(planSceneExport(c, false, plan, error));
 	ASSERT_TRUE(stepOf(plan, "skel"));
 	EXPECT_TRUE(stepOf(plan, "skel")->Arguments.contains("{stage:skel}/Fy_Hom_Skel.skel"));
-	EXPECT_EQ(2, stepOf(plan, "skel")->NothingCode);
+	EXPECT_EQ(3, stepOf(plan, "skel")->NothingCode);
 	ASSERT_TRUE(stepOf(plan, "ig"));
 	EXPECT_FALSE(stepOf(plan, "ig")->Arguments.contains("--ligo"));
 	ASSERT_TRUE(stepOf(plan, "cmb"));

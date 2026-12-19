@@ -137,7 +137,8 @@ int buildLigoZones(const std::string &inputBase, PIPELINE::MAX::CScene &scene, c
     std::vector<SExportedZone> &zones, TZoneMessages &messages);
 
 /// The direct zone export (ExportRykolZone): the first patch node that exports, its zone id from its name
-/// (findID) unless zoneIdOverride >= 0. Returns 0 with the zone, 2 when no node exports.
+/// (findID) unless zoneIdOverride >= 0. Returns the exit code of the tool: 0 with the zone, 1 when every patch node it takes
+/// fails (their error lines say why), 3 when the scene has none (nothing to export).
 int buildDirectZone(PIPELINE::MAX::CScene &scene, const std::string &bankPath, int zoneIdOverride, SExportedZone &zone, TZoneMessages &messages);
 
 /// The zone id the direct zone process derives from a node name ("<number>_<two letters>"); false when the

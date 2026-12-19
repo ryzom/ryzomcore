@@ -720,8 +720,8 @@ static int exportMain(int argc, char **argv)
 		}
 		if (!bip01)
 		{
-			std::cerr << "Bip01 not found in " << maxFile << "\n";
-			return 2;
+			std::cerr << "WARNING: Bip01 not found in " << maxFile << ": no skeleton to export\n";
+			return 3;
 		}
 		clearRigState();
 		std::set<std::string> nameSet;
@@ -738,8 +738,8 @@ static int exportMain(int argc, char **argv)
 				std::cerr << "ERROR: " << maxFile << ": the skeleton is not written: " << why << "\n";
 				return 1;
 			}
-			std::cerr << "Bip01 not found in " << maxFile << "\n";
-			return 2;
+			std::cerr << "WARNING: Bip01 not found in " << maxFile << ": no skeleton to export\n";
+			return 3;
 		}
 	}
 

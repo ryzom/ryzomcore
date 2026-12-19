@@ -682,7 +682,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		skel.Title = "Skeleton";
 		skel.Tool = "pipeline_max_export_skel";
 		skel.Arguments << frame << "{source}" << QString("{stage:skel}/%1.skel").arg(stem);
-		skel.NothingCode = 2;
+		skel.NothingCode = 3;
 		skel.NothingLine = "Bip01 not found";
 		skel.Outputs.push_back(output("skel", "skel"));
 		plan.Steps.push_back(skel);
@@ -846,7 +846,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		else
 		{
 			zone.Arguments << "--zone" << QString("{stage:zone}/%1.zone").arg(stem) << "{source}";
-			zone.NothingCode = 2;
+			zone.NothingCode = 3;
 			zone.NothingLine = "no zone found";
 			zone.Outputs.push_back(output("zone", "zone", QStringList() << "zone"));
 			plan.Kinds.push_back(kind("zone", "Zones", true, "The zone of the first patch mesh of the scene."));

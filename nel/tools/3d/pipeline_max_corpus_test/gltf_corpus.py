@@ -392,8 +392,8 @@ def main():
         if path in skel_paths or os.path.isfile(via_skel):
             dpath = os.path.join(base, "direct_skel_" + stem + ".skel")
             r = subprocess.run([skel_bin, "--frame", "0", path, dpath], capture_output=True, text=True, timeout=300)
-            # exit 2 = no Bip01 (nothing to export), symmetric with the writer's rc-3 skip
-            res["skel_rc"] = 0 if r.returncode in (0, 2, 3) else r.returncode
+            # exit 3 = no Bip01 (nothing to export), symmetric with the writer's rc-3 skip
+            res["skel_rc"] = 0 if r.returncode in (0, 3) else r.returncode
             singles.append(("skel", dpath if os.path.isfile(dpath) else None,
                             via_skel if os.path.isfile(via_skel) else None))
         # Lightmap scene graph (.lmscene): direct --lm-scene output vs the nel_lmscene blob

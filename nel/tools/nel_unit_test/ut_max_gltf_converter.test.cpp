@@ -350,6 +350,19 @@ TEST(CUTMaxGltfConverter, NothingOfAKindIsNoWarningOfTheConversion)
 	EXPECT_EQ(3, NLUTPIPELINE::runProgram(PMB_CMB_EXPORTER, "\"" + s_Street + "\" \"" + scratch.mkdir("cmb") + "\"", output)) << output;
 	EXPECT_NE(std::string::npos, output.find("WARNING: no collision geometry in " + s_Street + "\n")) << output;
 #endif
+	// the skeleton and the zone of the zone process too: 3, as every tool (2 is the code of a command line the tool refuses)
+#ifdef PMB_SKEL_EXPORTER
+	output.clear();
+	EXPECT_EQ(3, NLUTPIPELINE::runProgram(PMB_SKEL_EXPORTER, "\"" + s_Street + "\" \"" + scratch.dir() + "street.skel\"", output)) << output;
+	EXPECT_NE(std::string::npos, output.find("WARNING: Bip01 not found in " + s_Street + ": no skeleton to export\n")) << output;
+	EXPECT_FALSE(NLMISC::CFile::fileExists(scratch.dir() + "street.skel"));
+#endif
+#ifdef PMB_ZONE_EXPORTER
+	output.clear();
+	EXPECT_EQ(3, NLUTPIPELINE::runProgram(PMB_ZONE_EXPORTER, "--zone \"" + scratch.dir() + "street.zone\" \"" + s_Street + "\"", output)) << output;
+	EXPECT_NE(std::string::npos, output.find("WARNING: no zone found in project")) << output;
+	EXPECT_FALSE(NLMISC::CFile::fileExists(scratch.dir() + "street.zone"));
+#endif
 }
 
 // pr_web.max, a mesh and a helper, converts without a line the editor would show as a warning of the file (WARNING or

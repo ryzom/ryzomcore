@@ -61,7 +61,7 @@ if MaxDirectExporters:
 		mkPath(log, outDir)
 		for dir in SkelSourceDirectories:
 			mkPath(log, DatabaseDirectory + "/" + dir)
-			directExportMaxDirectory(log, DatabaseDirectory + "/" + dir, lambda name: outDir + "/" + name + ".skel", lambda maxFile, name: [ MaxExport, "--frame", "0", maxFile, outDir + "/" + name + ".skel" ], False, (0, 2, 3))
+			directExportMaxDirectory(log, DatabaseDirectory + "/" + dir, lambda name: outDir + "/" + name + ".skel", lambda maxFile, name: [ MaxExport, "--frame", "0", maxFile, outDir + "/" + name + ".skel" ], False, (0, 3))
 elif MaxAvailable:
 	# Find tools
 	Max = findMax(log, MaxDirectory, MaxExecutable)

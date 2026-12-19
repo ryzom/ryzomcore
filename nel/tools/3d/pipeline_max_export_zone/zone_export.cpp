@@ -587,6 +587,8 @@ int buildDirectZone(CScene &scene, const std::string &bankPath, int zoneIdOverri
 	collectZoneNodes(scene, nodes);
 	SNodeTMCache tmCache;
 
+	// a patch the export takes whose zone is not built (its error line says why)
+	bool failed = false;
 	for (size_t i = 0; i < nodes.size(); ++i)
 	{
 		CNodeImpl *node = nodes[i].Node;
@@ -601,6 +603,7 @@ int buildDirectZone(CScene &scene, const std::string &bankPath, int zoneIdOverri
 			if (!zoneIdFromName(nodeNameOf(node), zoneId))
 			{
 				messages.push_back(NLMISC::toString("ERROR: cannot derive zone id from node name '%s'", nodeNameOf(node).c_str()));
+				failed = true;
 				continue;
 			}
 		}
@@ -610,6 +613,7 @@ int buildDirectZone(CScene &scene, const std::string &bankPath, int zoneIdOverri
 		if (!evalNodePatch(node, ep, err))
 		{
 			messages.push_back(NLMISC::toString("ERROR: node '%s': %s", nodeNameOf(node).c_str(), err.c_str()));
+			failed = true;
 			continue;
 		}
 		Matrix3M objectTM = getObjectTM(node, tmCache);
@@ -619,6 +623,7 @@ int buildDirectZone(CScene &scene, const std::string &bankPath, int zoneIdOverri
 		if (!exportZoneToPatchInfo(ep, objectTM, zoneId, symmetry, rotate, 160.0f, 1.0f, ctx, patchinfo, err))
 		{
 			messages.push_back(NLMISC::toString("ERROR: node '%s': %s", nodeNameOf(node).c_str(), err.c_str()));
+			failed = true;
 			continue;
 		}
 		zone = SExportedZone();
@@ -628,8 +633,11 @@ int buildDirectZone(CScene &scene, const std::string &bankPath, int zoneIdOverri
 		zone.Transformed = symmetry || rotate != 0;
 		return 0;
 	}
+	// every patch the export takes failed (an error, its lines say why), or the file has none (nothing to export)
+	if (failed)
+		return 1;
 	messages.push_back("WARNING: no zone found in project");
-	return 2;
+	return 3;
 }
 
 void collectPatchNodes(CScene &scene, std::vector<SPatchNode> &nodes)
