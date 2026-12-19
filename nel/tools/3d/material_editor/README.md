@@ -26,7 +26,7 @@ Material script. The panels and the view work on the interfaces of
 | `ui/edit_interfaces.h` | what the panels and the view need from a document: `IMaterialEditTarget` (one material), `IMaterialList` (the materials, their uses and the Multi/Sub-Object slots), `IEditorScene` (the node tree, the selection, the assignments, the NeL properties and the names of the nodes), `IEditorDocument` (one model), `IDocumentSession` (the models of the session) |
 | `viewport/` | `CViewportCore` (driver, scene, camera, lights, navigation; no Qt), `CViewportWidget` (the native widget, or a hidden native window on the offscreen platform), `CHiddenWindow`, `CNavInput` (Qt input to `NL3D::CNavMouseListener`), `CSampleRenderer`, `CSceneBinding` (a document in the view, picking, the default animations, the outlined nodes), `buildPreviewMaterial` (textures from exactly the resolved files), the Textures switch (`display_modes.*`: `CCheckerTexture`, `CWhiteTexture`, `CTileStandInTexture`, `CTextureModes`), the test sphere, the lighting (`lighting.*`: the lights, their sets, the presets and how they map onto NeL), the lights of a model (`file_lights.h`: `IFileLights`; `file_lights_max.*`, `file_lights_assimp.*`), the lightmap preview (`lightmap_preview.*`: `CLightmapPreview`; `lightmap_job.*`: the calculation of one model in a thread of its own; `lightmap_source.*`: the lightmap scene of a document), the panoply colors (`panoply_view.*`: `CPanoplyView`) |
 | `viewport/nav_cube*` | the navigation cube of the view (see The view): `nav_cube.*` its 26 views and their names, how a camera is turned (`SCubeOrientation`), the turns between orientations and the cube in its box with what a point hits (`CNavCubeLayout`), without Qt; `nav_cube_control.*` its picture, the pointer on it and the animated turns (`CNavCubeControl`) |
-| `widgets/` | the property widgets and dialogs (rollout layout, spinner, color swatch, map button, Select Texture, Color Selector), the panel of pages behind a tab bar on one of its edges (`CTabbedPanel`) |
+| `widgets/` | the property widgets and dialogs (rollout layout, spinner, color swatch, map button, Select Texture, Color Selector), the panel of pages behind a tab bar on one of its edges (`CTabbedPanel`), the rows in shared columns that take two lines each where one does not fit (`CWrapRowsLayout`) and the scroll area that is never narrower than its widget can be made (`CVerticalScrollArea`), the colors of a widget worked out from the palette and made again at a change of theme (`setDerivedPalette`) |
 | `ctrl/` | the control endpoint (`--ctrl-listen`, see Control endpoint): `CEditorCtrl`, the method groups, the input for the widgets; library `nl_material_editor_ctrl` |
 | `tests/`, `doc/tests/`, `widgets/tests/`, `ctrl/tests/` | the test programs (see Tests) |
 
@@ -176,7 +176,9 @@ the bottom under the others), `upperSplitter` (the left panel beside the view), 
 timeline) and `materialsSplitter` (the samples beside Multi/Sub-Object). A window of settings never used has the panel
 at the right at 30 percent of the width, the left panel at a quarter of it, and the panel of the tabs at the bottom at
 36 percent of the height or the height of two rows of samples, whichever is more. A larger window gives its room to the
-view.
+view. The left panel never scrolls sideways: it is at least as wide as the Lights tab needs with its lights on two lines
+each. The rollouts of the panel at the right keep their width: that panel scrolls sideways where it is dragged narrower
+than they are.
 
 | Part | What happens |
 |---|---|
@@ -893,9 +895,16 @@ How each light reaches NeL (`TLightRole`):
   model `setInfluenceLightMap`), and the Lighting panel marks it LM with that rule as tooltip. The
   material samples keep their own light.
 
-The Lights tab of the left panel holds the Lighting panel (`CLightingPanel`, in a scroll area: its rows keep their columns, and
-a tab narrower or lower than they are scrolls; View > Lighting > Lights Panel and the last entry of the menu of the toolbar's
-lighting button show the tab, `CMainWindow::showLightingPanel`). The Color Selector edits its colours, which the light follows
+The Lights tab of the left panel holds the Lighting panel (`CLightingPanel`, in a scroll area that scrolls up and down
+only, `NLMTLUI::CVerticalScrollArea`; View > Lighting > Lights Panel and the last entry of the menu of the toolbar's
+lighting button show the tab, `CMainWindow::showLightingPanel`). The panel takes the width of the tab and never scrolls
+sideways. In a tab as wide as the columns of the lights, a light is one line. In a narrower tab every light of every set is
+two lines: its switch and name, its color and its menu, and under them, further in, the LM mark, the role and the direction
+(or, for a light of the file, what it is). All the lights wrap together, exactly where one line no longer fits
+(`NLMTLUI::CWrapRowsLayout`, `CLightingPanel::rowsWrapped`), so the columns of the sets stay in line. In a tab narrower still
+the names and the roles are cut with an ellipsis (their tooltips have them whole), the notes wrap their words, the two
+drop-downs cut their item (their tooltips start with it), and Lights per model goes under the Ambient. The left panel is
+never narrower than that takes. The Color Selector edits its colours, which the light follows
 live. The panel has the preset (Neutral Studio; Day, Dusk
 and Night, the sun of the game's continents; Flat, the ambient alone, for unlit and self-illuminated
 materials; a preset leaves the View camera light as it is, a working light for lightmaps rather than a
