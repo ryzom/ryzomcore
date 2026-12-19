@@ -465,6 +465,13 @@ IF (Python3_Interpreter_FOUND)
 		COMMAND ${Python3_EXECUTABLE} pacs_prim_corpus_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+	# delta_run_test.py: the comparison of delta_run.py of two runs of an export tool built twice (their output files,
+	# exit codes and messages), on stub programs, and the command line each kind takes from its gate (needs neither
+	# binaries nor an asset checkout). delta_run.py itself compares two builds and is run by hand.
+	ADD_TEST(NAME pipeline_max_delta_run
+		COMMAND ${Python3_EXECUTABLE} delta_run_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 	# cmb_corpus.py: T1/T2/T3 over the 16 direct RBankCmbSourceDirectories construction files
 	# (gated, DIRECT_DIFF_BUDGET) plus an informational (non-gated) sweep of the ligo brick
 	# corpus via --ligo. See the script docstring for the known open diff classes. The collision meshes of one name

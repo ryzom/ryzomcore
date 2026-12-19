@@ -52,6 +52,13 @@ The lightmap gate prints a line per file that differs from the reference and cou
 with the same counts can differ by their files. `lightmap_runs_compare.py`, given the output of two runs (as printed, or
 as `ctest -V` logged it), lists the files that differ in one run and not in the other, per kind of line.
 
+`delta_run.py` compares two builds of one export tool instead of a build and the reference: given two folders of
+programs (`--base`, `--new`) and a kind (`shape`, `lmscene`, `ig`, `ligo_ig`, `cmb`, `cmb_ligo`, `anim`, `skel`, `swt`,
+`clod`, `veget`, `pacs_prim`, `zone`, `gltf`), it runs the tool of each folder on every file of the corpus of that
+kind's gate, with the gate's own enumeration and command line, and compares the two outputs file by file, with the exit
+code and the messages of each run. A change that is meant to change no output is proven by a delta run that finds no
+difference (exit code 0); the listing says, per file, what differs.
+
 ## What a reference made by the modelling program lacks
 
 The reference export made by running the export processes in the modelling program (the reference since 2026-12-14)
