@@ -1329,6 +1329,99 @@ void testNelVPBesideUntakenSource(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// The parameters a caller sets after the driver refused its vertex program, as callers do that set them whatever the
+// activation says: the refused program is not the active one, nothing is set on it, and the context says nothing of it.
+// On the display of the suite, and on OpenGL 3 also on one without separable programs.
+
+/// Two frames of a rectangle drawn with the NeL vertex program, which the driver refuses, its parameters set as for a
+/// program that is built; the GL debug messages of the context in those frames, from the log of a driver that has a
+/// debug output of its own, and from that of the context the test catches for one that has not
+uint debugMessagesOfRefusedDraws(CTestDriver &d, CVertexProgram *program, std::vector<std::string> &messages)
+{
+	IDriver *drv = d.driver();
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildRect(vb, ib, -0.8f, -0.8f, 0.8f, 0.8f, 0.f, 1, 0);
+	CMaterial mat;
+	mat.initUnlit();
+	mat.setColor(CRGBA(220, 40, 30));
+	mat.setDoubleSided(true);
+	const size_t logStart = d.log().size();
+	const size_t debugStart = d.debugMessageCount();
+	CBitmap picture;
+	for (uint frame = 0; frame < 2; ++frame)
+	{
+		beginFrame(drv);
+		setupFrontView(drv, s_Size, s_Size);
+		EXPECT_FALSE(drv->activeVertexProgram(program)) << "the program is built";
+		CMatrix model;
+		model.identity();
+		drv->setupModelMatrix(model);
+		drv->activeVertexBuffer(vb);
+		drv->activeIndexBuffer(ib);
+		drv->setUniformMatrix(IDriver::VertexProgram, 0, IDriver::ModelViewProjection, IDriver::Identity);
+		drv->setUniform4f(IDriver::VertexProgram, 4, 0.9f, 0.8f, 0.1f, 1.f);
+		drv->renderTriangles(mat, 0, ib.getNumIndexes() / 3);
+		drv->activeVertexProgram(nullptr);
+		endFrame(drv, picture);
+	}
+	const std::vector<CLogCapture::CLine> lines = d.log().lines(logStart);
+	for (size_t i = 0; i < lines.size(); ++i)
+	{
+		if (lines[i].Text.find("GL debug") != std::string::npos)
+			messages.push_back(lines[i].Text);
+	}
+	const std::vector<CGlDebugMessage> caught = d.debugMessages(debugStart);
+	for (size_t i = 0; i < caught.size(); ++i)
+		messages.push_back(caught[i].Text);
+	return (uint)messages.size();
+}
+
+template <TTestDriver D>
+void testUniformsOfARefusedProgram(CDriverIT<D> &)
+{
+	CTestDriver &shared = *CDriverIT<D>::s_Driver;
+	if (!shared.driver()->supportVertexProgram(IProgram::nelvp))
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no NeL vertex programs";
+	if (D == TestDriverDirect3d)
+		std::cout << "  (the Direct3D driver has no debug output: the log alone is read)" << std::endl;
+	const char *displays[2] = { "the display of the suite", "a display without separable programs" };
+	for (uint display = 0; display < 2; ++display)
+	{
+		SCOPED_TRACE(displays[display]);
+		CTestDriver own;
+		CTestDriver *d = &shared;
+		if (display == 1)
+		{
+			if (D != TestDriverOpenGl3)
+				continue;
+			std::string skip, error;
+			if (!own.open(D, s_Size, s_Size, skip, error, -1, IDriver::DiagnosticDebugOutput | IDriver::DiagnosticNoSeparablePrograms))
+			{
+				if (skip.empty())
+					ADD_FAILURE() << error;
+				else
+					std::cout << "  " << displays[display] << ": not checked, " << skip << std::endl;
+				continue;
+			}
+			d = &own;
+		}
+		CSmartPtr<CVertexProgram> program = new CVertexProgram();
+		IProgram::CSource *source = new IProgram::CSource();
+		source->Profile = IProgram::nelvp;
+		source->DisplayName = "test/uniforms of a refused program/unparsed nelvp";
+		source->setSource(s_UnparsedNelVP);
+		program->addSource(source);
+		std::vector<std::string> messages;
+		const uint count = debugMessagesOfRefusedDraws(*d, program, messages);
+		std::cout << "  " << testDriverName(D) << ", " << displays[display] << ": " << count << " debug messages in the draws" << std::endl;
+		EXPECT_EQ(count, 0u) << "the context says something of the parameters set after the refusal";
+		for (size_t i = 0; i < messages.size() && i < 4; ++i)
+			ADD_FAILURE() << "debug message: " << messages[i];
+	}
+}
+
+// ***************************************************************************
 // A program with no source of a profile the display takes is refused with one warning, which names the program by its
 // sources and the profiles the display takes, once for the display: not at each draw, and again by the display of the
 // next driver object.
@@ -7155,6 +7248,7 @@ NL_DRIVER_TEST(programRefusedByTheDisplayBefore, testProgramRefusedByTheDisplayB
 NL_DRIVER_TEST(nelvpRefusedAgain, testNelVPRefusedAgain)
 NL_DRIVER_TEST(nelvpBuiltOnce, testNelVPBuiltOnce)
 NL_DRIVER_TEST(nelvpBesideUntakenSource, testNelVPBesideUntakenSource)
+NL_DRIVER_TEST(uniformsOfARefusedProgram, testUniformsOfARefusedProgram)
 NL_DRIVER_TEST(programWithoutTakenSource, testProgramWithoutTakenSource)
 NL_DRIVER_TEST(profilesTaken, testProfilesTaken)
 NL_DRIVER_TEST(pixelProgramRefused, testPixelProgramRefused)

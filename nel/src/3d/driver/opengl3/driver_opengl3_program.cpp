@@ -1184,9 +1184,21 @@ IProgram* CDriverGL3::getProgram(TProgram program) const
 	return nullptr;
 }
 
+bool CDriverGL3::uniformProgramId(TProgram program, uint32 &id) const
+{
+	// A program the driver refused is not the active one, and nothing is set on it: with no program of the stage active
+	// the parameters go to no program
+	if (!getProgram(program))
+		return false;
+	id = getProgramId(program);
+	return true;
+}
+
 int CDriverGL3::getUniformLocation(TProgram program, const char *name)
 {
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return -1;
 	return nglGetUniformLocation(id, name);
 }
 
@@ -1195,7 +1207,9 @@ void CDriverGL3::setUniform1f(TProgram program, uint index, float f0)
 	if (index == ~0u) return;
 	CUniformBuffer *ub = getNelvpUB(program);
 	if (ub) { ub->lock(); ub->set(index * 16, f0, 0.0f, 0.0f, 0.0f); ub->unlock(); return; }
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniform1f(id, index, f0);
 }
 
@@ -1204,7 +1218,9 @@ void CDriverGL3::setUniform2f(TProgram program, uint index, float f0, float f1)
 	if (index == ~0u) return;
 	CUniformBuffer *ub = getNelvpUB(program);
 	if (ub) { ub->lock(); ub->set(index * 16, f0, f1, 0.0f, 0.0f); ub->unlock(); return; }
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniform2f(id, index, f0, f1);
 }
 
@@ -1213,7 +1229,9 @@ void CDriverGL3::setUniform3f(TProgram program, uint index, float f0, float f1, 
 	if (index == ~0u) return;
 	CUniformBuffer *ub = getNelvpUB(program);
 	if (ub) { ub->lock(); ub->set(index * 16, f0, f1, f2, 0.0f); ub->unlock(); return; }
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniform3f(id, index, f0, f1, f2);
 }
 
@@ -1222,63 +1240,81 @@ void CDriverGL3::setUniform4f(TProgram program, uint index, float f0, float f1, 
 	if (index == ~0u) return;
 	CUniformBuffer *ub = getNelvpUB(program);
 	if (ub) { ub->lock(); ub->set(index * 16, f0, f1, f2, f3); ub->unlock(); return; }
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniform4f(id, index, f0, f1, f2, f3);
 }
 
 void CDriverGL3::setUniform1i(TProgram program, uint index, sint32 i0)
 {
 	if (index == ~0u) return;
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniform1i(id, index, i0);
 }
 
 void CDriverGL3::setUniform2i(TProgram program, uint index, sint32 i0, sint32 i1)
 {
 	if (index == ~0u) return;
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniform2i(id, index, i0, i1);
 }
 
 void CDriverGL3::setUniform3i(TProgram program, uint index, sint32 i0, sint32 i1, sint32 i2)
 {
 	if (index == ~0u) return;
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniform3i(id, index, i0, i1, i2);
 }
 
 void CDriverGL3::setUniform4i(TProgram program, uint index, sint32 i0, sint32 i1, sint32 i2, sint32 i3)
 {
 	if (index == ~0u) return;
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniform4i(id, index, i0, i1, i2, i3);
 }
 
 void CDriverGL3::setUniform1ui(TProgram program, uint index, uint32 ui0)
 {
 	if (index == ~0u) return;
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniform1ui(id, index, ui0);
 }
 
 void CDriverGL3::setUniform2ui(TProgram program, uint index, uint32 ui0, uint32 ui1)
 {
 	if (index == ~0u) return;
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniform2ui(id, index, ui0, ui1);
 }
 
 void CDriverGL3::setUniform3ui(TProgram program, uint index, uint32 ui0, uint32 ui1, uint32 ui2)
 {
 	if (index == ~0u) return;
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniform3ui(id, index, ui0, ui1, ui2);
 }
 
 void CDriverGL3::setUniform4ui(TProgram program, uint index, uint32 ui0, uint32 ui1, uint32 ui2, uint32 ui3)
 {
 	if (index == ~0u) return;
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniform4ui(id, index, ui0, ui1, ui2, ui3);
 }
 
@@ -1287,7 +1323,9 @@ void CDriverGL3::setUniform3f(TProgram program, uint index, const CVector &v)
 	if (index == ~0u) return;
 	CUniformBuffer *ub = getNelvpUB(program);
 	if (ub) { ub->lock(); ub->set(index * 16, v.x, v.y, v.z, 0.0f); ub->unlock(); return; }
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniform3f(id, index, v.x, v.y, v.z);
 }
 
@@ -1296,7 +1334,9 @@ void CDriverGL3::setUniform4f(TProgram program, uint index, const CVector &v, fl
 	if (index == ~0u) return;
 	CUniformBuffer *ub = getNelvpUB(program);
 	if (ub) { ub->lock(); ub->set(index * 16, v.x, v.y, v.z, f3); ub->unlock(); return; }
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniform4f(id, index, v.x, v.y, v.z, f3);
 }
 
@@ -1305,7 +1345,9 @@ void CDriverGL3::setUniform4f(TProgram program, uint index, const NLMISC::CRGBAF
 	if (index == ~0u) return;
 	CUniformBuffer *ub = getNelvpUB(program);
 	if (ub) { ub->lock(); ub->set(index * 16, rgba.R, rgba.G, rgba.B, rgba.A); ub->unlock(); return; }
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniform4f(id, index, rgba.R, rgba.G, rgba.B, rgba.A);
 }
 
@@ -1313,7 +1355,9 @@ void CDriverGL3::setUniform3x3f(TProgram program, uint index, const float *src)
 {
 	if (index == ~0u) return;
 	// nelvp: 3x3 matrix not used by nelvp programs, no interception needed
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniformMatrix3fv(id, index, 1, false, src);
 }
 
@@ -1331,7 +1375,9 @@ void CDriverGL3::setUniform4x4f(TProgram program, uint index, const CMatrix &m)
 		ub->unlock();
 		return;
 	}
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniformMatrix4fv(id, index, 1, false, m.get());
 }
 
@@ -1350,7 +1396,9 @@ void CDriverGL3::setUniform4x4f(TProgram program, uint index, const float *src)
 		ub->unlock();
 		return;
 	}
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniformMatrix4fv(id, index, 1, false, src);
 }
 
@@ -1366,21 +1414,27 @@ void CDriverGL3::setUniform4fv(TProgram program, uint index, size_t num, const f
 		ub->unlock();
 		return;
 	}
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniform4fv(id, index, num, src);
 }
 
 void CDriverGL3::setUniform4iv(TProgram program, uint index, size_t num, const sint32 *src)
 {
 	if (index == ~0u) return;
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniform4iv(id, index, num, src);
 }
 
 void CDriverGL3::setUniform4uiv(TProgram program, uint index, size_t num, const uint32 *src)
 {
 	if (index == ~0u) return;
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniform4uiv(id, index, num, src);
 }
 
@@ -1449,7 +1503,9 @@ void CDriverGL3::setUniformMatrix(TProgram program, uint index, TMatrix matrix, 
 		return;
 	}
 
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	nglProgramUniformMatrix4fv(id, index, 1, false, mat.get());
 }
 
@@ -1467,7 +1523,9 @@ void CDriverGL3::setUniformFog(TProgram program, uint index)
 		ub->unlock();
 		return;
 	}
-	uint32 id = getProgramId(program);
+	uint32 id;
+	if (!uniformProgramId(program, id))
+		return;
 	const float *v = _ModelViewMatrix.get();
 	nglProgramUniform4f(id, index, -v[ 2 ], -v[ 6 ], -v[ 10 ], -v[ 4 ]);
 }

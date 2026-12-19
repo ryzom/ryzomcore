@@ -2085,6 +2085,9 @@ public:
 	void deleteProgramObjects(GLuint program, GLuint stageShader);
 
 private:
+	/** The program the parameters of a stage are set on (getProgramId): false when no program of the stage is active, a
+	 * program the driver refused among them, and nothing is set then */
+	bool uniformProgramId(TProgram program, uint32 &id) const;
 	// Logs the info log of a program that failed to compile or link, and keeps its first lines in m_LastProgramError
 	void noteProgramError(const std::string &what, const std::string &infoLog);
 	// The compiler's or linker's text of the last program that failed (see noteProgramError)
