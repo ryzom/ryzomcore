@@ -293,6 +293,25 @@ TEST(CUTMaxToolArguments, TheVegetableExportRefusesWhatItDoesNotTake)
 }
 #endif
 
+#ifdef PMB_ZONE_EXPORTER
+// The zone export, which takes every argument that starts with '-' for an option: --help was an unknown option, an option
+// given last was said unknown, a frame that is not one and an option it does not know ended it with exit code 1, and of two
+// inputs it read the last
+TEST(CUTMaxToolArguments, TheZoneExportRefusesWhatItDoesNotTake)
+{
+	CToolCases tool(PMB_ZONE_EXPORTER, "pipeline_max_export_zone", "max_tool_args_zone");
+	tool.expectCommonCases(argsOf("--zone", "{out}/x.zone", "{in}"));
+	tool.expectUsageError(argsOf("-x", "--zone", "{out}/x.zone", "{in}"), tool.unknown("-x"));
+	tool.expectUsageError(argsOf("--zone", "{out}/x.zone", "{in}", "--frame"), tool.withoutValue("--frame"));
+	tool.expectUsageError(argsOf("--zone", "{out}/x.zone", "{in}", "{in2}"), tool.unexpected(tool.in2()));
+	tool.expectUsageError(argsOf("--ligo", "{out}", "--zone", "{out}/x.zone"), "usage: pipeline_max_export_zone");
+	std::vector<std::string> both = argsOf("--ligo", "{out}", "--zone", "{out}/x.zone");
+	both.push_back("{in}");
+	tool.expectUsageError(both, "ERROR: --ligo and --zone are two exports of a file: give one (pipeline_max_export_zone --help lists what it takes)\n");
+	tool.expectUsageError(argsOf("--frame", "x", "--zone", "{out}/x.zone"), "--frame takes a whole number of frames, 0 or more, not 'x'");
+}
+#endif
+
 TEST(CUTMaxToolArguments, TheGltfConverterRefusesWhatItDoesNotTake)
 {
 	CToolCases tool(PMB_GLTF_CONVERTER, "pipeline_max_export_gltf", "max_tool_args_gltf");

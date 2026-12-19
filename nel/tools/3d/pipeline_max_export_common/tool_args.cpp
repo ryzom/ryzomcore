@@ -58,8 +58,13 @@ bool refused(const char *tool, const std::string &arg, const char *const *valueO
 			return true;
 		}
 	}
-	fprintf(stderr, "ERROR: unknown option '%s' (%s --help lists what it takes)\n", arg.c_str(), tool);
+	sayUnknown(tool, arg);
 	return true;
+}
+
+void sayUnknown(const char *tool, const std::string &arg)
+{
+	fprintf(stderr, "ERROR: unknown option '%s' (%s --help lists what it takes)\n", arg.c_str(), tool);
 }
 
 void sayUnexpected(const char *tool, const std::string &arg)

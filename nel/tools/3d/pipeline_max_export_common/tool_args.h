@@ -65,6 +65,10 @@ bool isOption(const std::string &arg);
 /// False for any other argument, which the tool takes as an input or an output
 bool refused(const char *tool, const std::string &arg, const char *const *valueOptions);
 
+/// An option the tool does not know (for a tool that takes every argument that starts with '-' for an option), said on a
+/// line of the standard error; the tool ends with ExitUsage
+void sayUnknown(const char *tool, const std::string &arg);
+
 /// An argument past the inputs and outputs the tool takes, said on a line of the standard error; the tool ends with
 /// ExitUsage
 void sayUnexpected(const char *tool, const std::string &arg);
