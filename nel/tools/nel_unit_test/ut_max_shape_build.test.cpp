@@ -4550,8 +4550,8 @@ TEST_F(CUTMaxShapeCorpus, ASkeletonUnderAnotherNodeIsBoundAsInItsSkeletonFile)
 	}
 }
 
-// The converter on that file: the glTF is written without a skeleton and an animation, two error lines say why, and the
-// run fails
+// The converter on that file: the glTF is written without a skeleton and an animation, two error lines say why (the one
+// of the animation as the animation tool says it, with the file), and the run fails
 TEST_F(CUTMaxShapeCorpus, TheConverterRefusesTheSkeletonAndAnimationOfTwoNodesNamedBip01)
 {
 	CScratchDir scratch("max_shape_build_two_bip01");
@@ -4560,7 +4560,7 @@ TEST_F(CUTMaxShapeCorpus, TheConverterRefusesTheSkeletonAndAnimationOfTwoNodesNa
 	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_GLTF_CONVERTER, "--db \"" + m_Graphics + "\" \"" + m_Graphics + CORPUS_TWO_BIP01 + "\" \"" + outDir + "\"", output));
 	const std::string reason = "2 nodes are named Bip01 (the objects 1966 and 2872 of the file)";
 	EXPECT_NE(std::string::npos, output.find("ERROR: the skeleton is not written: " + reason)) << output;
-	EXPECT_NE(std::string::npos, output.find("ERROR: the animation is not written: " + reason)) << output;
+	EXPECT_NE(std::string::npos, output.find("ERROR: " + m_Graphics + CORPUS_TWO_BIP01 + ": the animation is not written: " + reason)) << output;
 	const std::string gltf = outDir + "ge_hom_armor03_poor01.gltf";
 	ASSERT_TRUE(NLMISC::CFile::fileExists(gltf)) << output;
 	std::vector<uint8> text = fileBytes(gltf);
