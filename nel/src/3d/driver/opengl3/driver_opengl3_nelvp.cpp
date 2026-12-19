@@ -329,6 +329,20 @@ IProgram::CSource *CDriverGL3::convertNelvpToGLSL(const CVertexProgram *program,
 		return nullptr;
 	}
 
+	// A back-face colour has no output in this driver (supportVertexProgramDoubleSidedColor), as in Direct3D, whose
+	// vertex shaders have no such register: the program is refused, not given a text that does not compile
+	for (size_t i = 0; i < parsed.size(); i++)
+	{
+		const CVPOperand &dest = parsed[i].Dest;
+		if (dest.Type == CVPOperand::OutputRegister
+		    && (dest.Value.OutputRegisterValue == CVPOperand::OBackFacePrimaryColor || dest.Value.OutputRegisterValue == CVPOperand::OBackFaceSecondaryColor))
+		{
+			nlwarning("GL3: the NeL vertex program '%s' is not built, its instruction %u writes %s, a back-face colour, which this driver has no output for",
+			    nelvpSrc->DisplayName.c_str(), (uint)(i + 1), dest.Value.OutputRegisterValue == CVPOperand::OBackFacePrimaryColor ? "o[BFC0]" : "o[BFC1]");
+			return nullptr;
+		}
+	}
+
 	// Analyze register usage
 	bool inputUsed[16];
 	bool outputUsed[CVPOperand::OutputRegisterCount];

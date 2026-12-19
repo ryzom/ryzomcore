@@ -1170,7 +1170,7 @@ const char *s_UnparsedNelVP = "!!VP1.0\n"
                               "END\n";
 
 /// A NeL vertex program that the parser takes and that writes a back-face colour, which the vertex shaders of
-/// Direct3D have no register for
+/// Direct3D have no register for and the OpenGL 3 driver no output
 const char *s_BackFaceNelVP = "!!VP1.0\n"
                               "DP4 o[HPOS].x, c[0], v[OPOS];\n"
                               "DP4 o[HPOS].y, c[1], v[OPOS];\n"
@@ -1180,9 +1180,10 @@ const char *s_BackFaceNelVP = "!!VP1.0\n"
                               "MOV o[BFC0], c[4];\n"
                               "END\n";
 
-/// The NeL vertex program of the text is refused at two draws, the second time without a word; the driver keeps no
-/// driver info on it, and the rectangle is drawn as the driver draws it without a program
-void checkNelVPRefused(CTestDriver &d, const char *text, const char *name)
+/// The NeL vertex program of the text is refused at two draws, the second time without a word, the first with a line
+/// that says said where it is given; the driver keeps no driver info on it, and the rectangle is drawn as the driver
+/// draws it without a program
+void checkNelVPRefused(CTestDriver &d, const char *text, const char *name, const char *said = nullptr)
 {
 	SCOPED_TRACE(name);
 	IDriver *drv = d.driver();
@@ -1225,7 +1226,16 @@ void checkNelVPRefused(CTestDriver &d, const char *text, const char *name)
 		EXPECT_TRUE(nearColor(middle, alone, 3)) << what << ": drawn " << middle.toString() << ", drawn without a program " << alone.toString();
 		const std::vector<CLogCapture::CLine> lines = d.log().lines(logSize);
 		if (attempt == 0)
+		{
 			EXPECT_FALSE(problemLines(lines).empty()) << what << ": the refusal is not said";
+			if (said)
+			{
+				bool found = false;
+				for (size_t i = 0; i < lines.size(); ++i)
+					found = found || lines[i].Text.find(said) != std::string::npos;
+				EXPECT_TRUE(found) << what << ": no line says " << said << ": " << formatLog(lines);
+			}
+		}
 		else
 			EXPECT_TRUE(lines.empty()) << what << ": the program is tried again: " << formatLog(lines);
 		logSize = d.log().size();
@@ -1239,9 +1249,12 @@ void testNelVPRefusedAgain(CDriverIT<D> &)
 	if (!d.driver()->supportVertexProgram(IProgram::nelvp))
 		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no NeL vertex programs";
 	checkNelVPRefused(d, s_UnparsedNelVP, "unparsed");
-	// (the OpenGL drivers translate a back-face colour otherwise)
+	// a back-face colour, which the legacy OpenGL driver gives as the two-sided colour of the context, and which
+	// Direct3D, whose assembler has no such register, and OpenGL 3 refuse
 	if (D == TestDriverDirect3d)
-		checkNelVPRefused(d, s_BackFaceNelVP, "back-face colour");
+		checkNelVPRefused(d, s_BackFaceNelVP, "back-face colour", "oBFC0");
+	if (D == TestDriverOpenGl3 || D == TestDriverOpenGlEs3)
+		checkNelVPRefused(d, s_BackFaceNelVP, "back-face colour", "o[BFC0], a back-face colour");
 }
 
 /// A NeL vertex program that the driver built is not built again by a later compileVertexProgram (the wind tree asks
