@@ -137,6 +137,7 @@ using namespace PIPELINE::MAX::NELPATCH;
 using namespace MAXMATH;
 
 #include "../pipeline_max_export_common/patch_eval.h"
+#include "../pipeline_max_export_zone/zone_export.h"
 
 #include "paint_core.h"
 #include "context_display.h"
@@ -179,7 +180,8 @@ bool writeZone(NL3D::CZone &zone, const std::string &path)
 // targets. That matches the export product (one .zone per protocol brick) and is why
 // board footprint also derives from that single eligible zone.
 //
-// Mirrors pipeline_max_export_zone + ligo/zone maxscript selection:
+// Mirrors pipeline_max_export_zone + the selection of the ligo and zone export scripts, the protocol by the name of the file as
+// the export takes it (MAXZONE::ligoProtocol: zonematerial-<a>-<b>, zonespecial-<a>, zonetransition-<a>-<b>-<c>):
 // - collectZoneNodes skips [NELLIGO] debug markers (shared patch_eval rule).
 // - zonematerial- / zonespecial-: export requires exactly one. If multiple non-frozen,
 // prefer node name matching the cell token (case-insensitive); otherwise first
@@ -212,20 +214,11 @@ void computeZoneEligibility(const std::vector<SZoneNode> &nodes,
 		return;
 	}
 
-	// Tokenize basename on '-'
+	// The protocol of the ligo export by the name of the file, as the zone export takes it (a name of another form, or
+	// with capitals in its first token, is the direct zone process's)
+	const MAXZONE::TLigoProtocol protocol = MAXZONE::ligoProtocol(fileBasename);
 	std::vector<std::string> tokens;
-	{
-		std::string::size_type pos = 0;
-		const std::string &s = fileBasename;
-		while (pos <= s.size())
-		{
-			std::string::size_type dash = s.find('-', pos);
-			if (dash == std::string::npos) { tokens.push_back(s.substr(pos)); break; }
-			tokens.push_back(s.substr(pos, dash - pos));
-			pos = dash + 1;
-		}
-	}
-	const std::string t0 = tokens.empty() ? std::string() : NLMISC::toLowerAscii(tokens[0]);
+	NLMISC::explode(fileBasename, std::string("-"), tokens);
 
 	// Gather non-frozen indices
 	std::vector<size_t> nonFrozen;
@@ -233,14 +226,11 @@ void computeZoneEligibility(const std::vector<SZoneNode> &nodes,
 		if (!nodes[i].Frozen)
 			nonFrozen.push_back(i);
 
-	if (t0 == "zonematerial" || t0 == "zonespecial")
+	if (protocol == MAXZONE::LigoMaterial || protocol == MAXZONE::LigoSpecial)
 	{
 		// Ligo single-brick: one non-frozen. Prefer name match to cell token.
-		std::string cell;
-		if (t0 == "zonematerial" && tokens.size() >= 3)
-			cell = tokens.back(); // e.g. 200_dz
-		else if (t0 == "zonespecial" && tokens.size() >= 2)
-			cell = tokens[1];
+		// (zonematerial-<material>-<cell>, e.g. 200_dz; zonespecial-<name>)
+		const std::string cell = tokens.back();
 		int match = -1;
 		if (!cell.empty())
 		{
@@ -267,7 +257,7 @@ void computeZoneEligibility(const std::vector<SZoneNode> &nodes,
 				       ucstring(nodes[nonFrozen[k]].Node->userName()).toUtf8().c_str());
 		return;
 	}
-	if (t0 == "zonetransition")
+	if (protocol == MAXZONE::LigoTransition)
 	{
 		// The patches the export classifies on the transition grid: those the script selects
 		for (size_t i = 0; i < nodes.size(); ++i)
