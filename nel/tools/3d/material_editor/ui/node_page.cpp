@@ -28,6 +28,7 @@
 #include "ui/node_page.h"
 
 #include "widgets/color_swatch.h"
+#include "widgets/derived_palette.h"
 #include "widgets/elided_label.h"
 #include "widgets/rollout.h"
 #include "widgets/rollout_layout.h"
@@ -972,8 +973,12 @@ void CNodePage::commitName()
 void CNodePage::changeEvent(QEvent *event)
 {
 	QWidget::changeEvent(event);
+	// another theme: the colours of the header's lines, and those the rows put in their tooltips and their lists
 	if (event->type() == QEvent::PaletteChange && m_Built)
+	{
 		refreshHeader();
+		refreshRows();
+	}
 }
 
 bool CNodePage::eventFilter(QObject *watched, QEvent *event)
@@ -1513,17 +1518,20 @@ void CNodePage::refreshRow(SRow &row)
 		}
 		// a row the export of this file does not follow, or not wholly: its caption in the color of a warning (the
 		// tooltip says what the export leaves out, the header of the page that there are such rows)
-		QPalette marked;
-		if (!state.Note.isEmpty())
-		{
-			marked = row.Caption->parentWidget() ? row.Caption->parentWidget()->palette() : palette();
-			marked.setColor(QPalette::WindowText, amberColor);
-			marked.setColor(QPalette::ButtonText, amberColor);
-		}
 		if (row.Caption->property("nlNoted").toBool() != !state.Note.isEmpty())
 		{
 			row.Caption->setProperty("nlNoted", !state.Note.isEmpty());
-			row.Caption->setPalette(marked);
+			// (the amber of the theme in force: made again at a change of the palette)
+			NLMTLUI::TDerivePalette marked;
+			if (!state.Note.isEmpty())
+			{
+				marked = [](const QPalette &inherited, QPalette &own) {
+					const QColor amber = NLMTLUI::severityColour(inherited, NLMTLUI::TSeverity::Warning);
+					own.setColor(QPalette::WindowText, amber);
+					own.setColor(QPalette::ButtonText, amber);
+				};
+			}
+			NLMTLUI::setDerivedPalette(row.Caption, marked);
 		}
 	}
 }

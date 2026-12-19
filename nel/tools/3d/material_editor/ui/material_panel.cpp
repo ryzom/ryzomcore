@@ -27,6 +27,7 @@
 #include "ui/material_panel.h"
 #include "ui/edit_interfaces.h"
 #include "ui/material_rollouts.h"
+#include "widgets/derived_palette.h"
 #include "widgets/rollout.h"
 #include "widgets/severity_colours.h"
 #include "widgets/rollout_layout.h"
@@ -133,10 +134,11 @@ CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *pare
 	m_DiskBar->setObjectName("diskBar");
 	m_DiskBar->setFrameShape(QFrame::StyledPanel);
 	m_DiskBar->setAutoFillBackground(true);
-	QPalette barPalette = m_DiskBar->palette();
-	const bool dark = barPalette.color(QPalette::Window).lightness() < 128;
-	barPalette.setColor(QPalette::Window, dark ? QColor(0x5A, 0x48, 0x20) : QColor(0xFF, 0xF1, 0xC4));
-	m_DiskBar->setPalette(barPalette);
+	// (a pale amber on a light theme, a dark one on a dark theme: made again at a change of the palette)
+	NLMTLUI::setDerivedPalette(m_DiskBar, [](const QPalette &inherited, QPalette &own) {
+		const bool dark = inherited.color(QPalette::Window).lightness() < 128;
+		own.setColor(QPalette::Window, dark ? QColor(0x5A, 0x48, 0x20) : QColor(0xFF, 0xF1, 0xC4));
+	});
 	QHBoxLayout *bar = new QHBoxLayout(m_DiskBar);
 	bar->setContentsMargins(6, 4, 6, 4);
 	bar->setSpacing(6);

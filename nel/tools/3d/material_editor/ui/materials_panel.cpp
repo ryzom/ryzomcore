@@ -30,6 +30,7 @@
 #include "icons.h"
 #include "ui/material_list_model.h"
 #include "ui/sample_cache.h"
+#include "widgets/derived_palette.h"
 
 #include <QAction>
 #include <QDrag>
@@ -284,10 +285,8 @@ CSampleGridView::CSampleGridView(QWidget *parent)
 	setDragEnabled(true);
 	setDragDropMode(QAbstractItemView::DragOnly);
 	setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-	// the slots sit on the panel's colour, a shade darker, as in the old editor
-	QPalette viewPalette = palette();
-	viewPalette.setColor(QPalette::Base, viewPalette.color(QPalette::Window).darker(108));
-	setPalette(viewPalette);
+	// the slots sit on the panel's colour, a shade darker, as in the old editor (of the theme in force: made again at a change)
+	NLMTLUI::setDerivedPalette(this, [](const QPalette &inherited, QPalette &own) { own.setColor(QPalette::Base, inherited.color(QPalette::Window).darker(108)); });
 }
 
 CMaterialListModel *CSampleGridView::slotModel() const
@@ -407,9 +406,7 @@ CMaterialsPanel::CMaterialsPanel(CEditorSettings *settings, QWidget *parent)
 	m_Scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 	m_Content = new QWidget();
 	m_Content->setObjectName("materialsContent");
-	QPalette contentPalette = m_Content->palette();
-	contentPalette.setColor(QPalette::Window, contentPalette.color(QPalette::Window).darker(108));
-	m_Content->setPalette(contentPalette);
+	NLMTLUI::setDerivedPalette(m_Content, [](const QPalette &inherited, QPalette &own) { own.setColor(QPalette::Window, inherited.color(QPalette::Window).darker(108)); });
 	m_Content->setAutoFillBackground(true);
 	m_ContentLayout = new QVBoxLayout(m_Content);
 	m_ContentLayout->setContentsMargins(2, 2, 2, 2);

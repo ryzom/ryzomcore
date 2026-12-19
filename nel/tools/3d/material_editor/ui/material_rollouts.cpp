@@ -47,6 +47,7 @@
 #include "doc/param_diff.h"
 #include "widgets/color_selector_dialog.h"
 #include "widgets/color_swatch.h"
+#include "widgets/derived_palette.h"
 #include "widgets/elided_label.h"
 #include "widgets/map_button.h"
 #include "widgets/rollout.h"
@@ -1561,9 +1562,9 @@ void CMaterialRollouts::refreshMultiBitmap()
 		QString error;
 		const QString path = resolvedFile(texture.MultiFiles[k], &error);
 		field->setProperty("resolvedPath", path);
-		QPalette palette = field->palette();
-		palette.setColor(QPalette::Text, (!authored.isEmpty() && path.isEmpty()) ? NLMTLUI::severityColour(QApplication::palette(), NLMTLUI::TSeverity::Error) : QApplication::palette().color(QPalette::Text));
-		field->setPalette(palette);
+		// a file that is not found in the color of an error (of the theme in force: made again at a change of the palette)
+		const bool missing = !authored.isEmpty() && path.isEmpty();
+		NLMTLUI::setDerivedPalette(field, missing ? [](const QPalette &inherited, QPalette &own) { own.setColor(QPalette::Text, NLMTLUI::severityColour(inherited, NLMTLUI::TSeverity::Error)); } : NLMTLUI::TDerivePalette());
 		const QString note = m_TextureNote && !path.isEmpty() ? m_TextureNote(path) : QString();
 		field->setToolTip(authored.isEmpty() ? QString("ID %1 has no file: Get chooses one, or drop a texture file here").arg(k + 1)
 		                                     : (path.isEmpty() ? error : NLMTLDOC::pathInText(path) + (note.isEmpty() ? QString() : "\n" + note)));

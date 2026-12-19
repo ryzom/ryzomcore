@@ -83,6 +83,7 @@
 #include "ui/session_controller.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
+#include "widgets/derived_palette.h"
 #include "widgets/rollout.h"
 #include "widgets/severity_colours.h"
 #include "widgets/split_tool_button.h"
@@ -979,9 +980,8 @@ void CMainWindow::createStartPage()
 	m_StartPage = new QWidget();
 	m_StartPage->setObjectName("startPage");
 	m_StartPage->setAutoFillBackground(true);
-	QPalette palette = m_StartPage->palette();
-	palette.setColor(QPalette::Window, palette.color(QPalette::Window).darker(112));
-	m_StartPage->setPalette(palette);
+	// (a shade darker than the panels, of the theme in force: made again at a change of the palette)
+	NLMTLUI::setDerivedPalette(m_StartPage, [](const QPalette &inherited, QPalette &own) { own.setColor(QPalette::Window, inherited.color(QPalette::Window).darker(112)); });
 	QVBoxLayout *layout = new QVBoxLayout(m_StartPage);
 	layout->setContentsMargins(32, 24, 32, 24);
 	layout->addStretch(2);

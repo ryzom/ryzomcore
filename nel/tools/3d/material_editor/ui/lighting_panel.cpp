@@ -46,6 +46,7 @@
 #include "viewport/zone_light_preview.h"
 #include "widgets/color_selector_dialog.h"
 #include "widgets/color_swatch.h"
+#include "widgets/derived_palette.h"
 #include "widgets/spinner.h"
 
 #include <nel/misc/common.h>
@@ -98,13 +99,13 @@ QString fromStd(const std::string &text)
 
 /// The text of a label in a colour, or in the muted colour of the application's palette (which follows
 /// the theme) without one.
-void mute(QLabel *label, const QColor &colour = QColor())
+void mute(QWidget *label, const QColor &colour = QColor())
 {
-	QPalette palette = label->palette();
-	const QColor shown = colour.isValid() ? colour : QApplication::palette().color(QPalette::Disabled, QPalette::WindowText);
-	palette.setColor(QPalette::Active, QPalette::WindowText, shown);
-	palette.setColor(QPalette::Inactive, QPalette::WindowText, shown);
-	label->setPalette(palette);
+	NLMTLUI::setDerivedPalette(label, [colour](const QPalette &inherited, QPalette &own) {
+		const QColor shown = colour.isValid() ? colour : inherited.color(QPalette::Disabled, QPalette::WindowText);
+		own.setColor(QPalette::Active, QPalette::WindowText, shown);
+		own.setColor(QPalette::Inactive, QPalette::WindowText, shown);
+	});
 }
 
 /// What a light of the file is, in a few words: "point 2-6 m", "spot 0-10 m 45 degrees" (with an en

@@ -49,6 +49,7 @@
 #include "project.h"
 #include "test_events.h"
 #include "test_tree.h"
+#include "theme.h"
 #include "ui/main_window.h"
 #include "ui/material_list_model.h"
 #include "ui/material_panel.h"
@@ -524,6 +525,109 @@ TEST(CUTMtledSession, multiSubObjectShowsBesideTheSamples)
 	EXPECT_FALSE(multiFrame->isVisible());
 	EXPECT_EQ(samplesFrame->width(), split->width());
 	f.Window.setSession(nullptr);
+}
+
+namespace {
+
+/// The lightness (0 to 255) of a pixel of a widget as it is drawn.
+int lightnessAt(QWidget *widget, const QPoint &at)
+{
+	return widget->grab().toImage().pixelColor(at).lightness();
+}
+
+/// The grounds of the panels that have colours of their own, in a window with a Multi/Sub-Object selected: the start page is
+/// not shown then, so it is looked at before the scene opens (startPage).
+struct SGrounds
+{
+	int StartPage = -1;
+	int Samples = -1;
+	int Group = -1;
+	int MultiSubRow = -1;
+};
+
+int startPageGround(CSessionFixture &f)
+{
+	return lightnessAt(f.Window.startPage(), QPoint(3, 3));
+}
+
+void groundsOf(CSessionFixture &f, SGrounds &grounds)
+{
+	CMaterialsPanel *grid = f.Window.materialsPanel();
+	const TMaterialId building = f.A->findMaterial("building");
+	// the ground of the samples: a corner of the first grid, beyond its last slot
+	CSampleGridView *plain = grid->grids().first();
+	grounds.Samples = lightnessAt(plain->viewport(), QPoint(plain->viewport()->width() - 2, plain->viewport()->height() - 2));
+	// the frame of the group of a Multi/Sub-Object, inside its right edge
+	QFrame *group = grid->groupOf(building);
+	ASSERT_TRUE(group != nullptr);
+	grounds.Group = lightnessAt(group, QPoint(group->width() - 3, group->height() / 2));
+	// a row of the Multi/Sub-Object panel that is not the selected one, at its left edge
+	CMultiSubPanel *multi = f.controller()->multiSubPanel();
+	ASSERT_GE(multi->rowCount(), 2);
+	const int other = multi->selectedSlot() == 0 ? 1 : 0;
+	QWidget *row = multi->idLabel(other)->parentWidget();
+	grounds.MultiSubRow = lightnessAt(row, QPoint(1, row->height() / 2));
+}
+
+void expectGrounds(const SGrounds &grounds, bool dark, const char *what)
+{
+	SCOPED_TRACE(what);
+	const int values[4] = { grounds.StartPage, grounds.Samples, grounds.Group, grounds.MultiSubRow };
+	const char *names[4] = { "the start page", "the ground of the samples", "the frame of a group", "a row of the Multi/Sub-Object panel" };
+	for (int i = 0; i < 4; ++i)
+	{
+		if (values[i] < 0)
+			continue;
+		if (dark)
+			EXPECT_LT(values[i], 100) << names[i] << " is light in the dark theme";
+		else
+			EXPECT_GT(values[i], 160) << names[i] << " is dark in the light theme";
+	}
+}
+
+} // namespace
+
+// The panels with colours of their own (the start page, the ground of the samples, the frames of their groups, the rows of
+// the Multi/Sub-Object panel) take them from the theme in force: in a window made in the theme, and in a window that is
+// given the theme later, either way round
+TEST(CUTMtledSession, thePanelsTakeTheColoursOfAThemeChosenLater)
+{
+	for (int startedDark = 0; startedDark < 2; ++startedDark)
+	{
+		SCOPED_TRACE(startedDark ? "made in the dark theme" : "made in the light theme");
+		applyTheme(startedDark ? ThemeDark : ThemeLight);
+		{
+			CSessionFixture f;
+			SGrounds made, switched, back;
+			made.StartPage = startPageGround(f);
+			// the other theme, and back, before a scene is open: the start page
+			applyTheme(startedDark ? ThemeLight : ThemeDark);
+			processEvents();
+			switched.StartPage = startPageGround(f);
+			applyTheme(startedDark ? ThemeDark : ThemeLight);
+			processEvents();
+			back.StartPage = startPageGround(f);
+
+			ASSERT_TRUE(f.open(f.PathA));
+			ASSERT_TRUE(f.Window.materialsPanel()->selectMaterial(f.A->findMaterial("building")));
+			processEvents();
+			ASSERT_TRUE(f.Window.isMultiSubVisible());
+			groundsOf(f, made);
+			expectGrounds(made, startedDark != 0, "as the window was made");
+
+			applyTheme(startedDark ? ThemeLight : ThemeDark);
+			processEvents();
+			groundsOf(f, switched);
+			expectGrounds(switched, startedDark == 0, "after the other theme was chosen");
+
+			applyTheme(startedDark ? ThemeDark : ThemeLight);
+			processEvents();
+			groundsOf(f, back);
+			expectGrounds(back, startedDark != 0, "after its first theme was chosen again");
+			f.Window.setSession(nullptr);
+		}
+	}
+	applyTheme(ThemeSystem);
 }
 
 // The tab of the panel at the right follows the list used last: a node chosen in the Scene panel shows Node, a material

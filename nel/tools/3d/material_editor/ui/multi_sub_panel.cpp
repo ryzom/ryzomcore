@@ -36,6 +36,7 @@
 
 #include "ui/multi_sub_panel.h"
 #include "ui/sample_cache.h"
+#include "widgets/derived_palette.h"
 #include "widgets/spinner.h"
 
 const int CMultiSubPanel::SampleSize;
@@ -191,10 +192,11 @@ void CMultiSubPanel::refreshRows()
 		}
 		const bool selected = i == m_Selected;
 		row.Button->setChecked(selected);
-		QPalette palette = row.Row->palette();
-		palette.setColor(QPalette::Window, selected ? palette.color(QPalette::Highlight) : QPalette().color(QPalette::Base));
-		palette.setColor(QPalette::WindowText, selected ? palette.color(QPalette::HighlightedText) : QPalette().color(QPalette::Text));
-		row.Row->setPalette(palette);
+		// (of the theme in force: made again at a change of the palette)
+		NLMTLUI::setDerivedPalette(row.Row, [selected](const QPalette &inherited, QPalette &own) {
+			own.setColor(QPalette::Window, inherited.color(selected ? QPalette::Highlight : QPalette::Base));
+			own.setColor(QPalette::WindowText, inherited.color(selected ? QPalette::HighlightedText : QPalette::Text));
+		});
 		refreshSample(i);
 	}
 }
