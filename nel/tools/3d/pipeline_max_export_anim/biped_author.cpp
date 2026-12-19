@@ -93,35 +93,15 @@ namespace BIPAUTHOR {
 
 typedef NLMISC::CVectorD Vec;
 
-static QuatD qMirrorLR(const QuatD &q) { return QuatD(q.x, q.y, -q.z, -q.w); }
-
-// crisp frame constants from the §10c decode (duplicated from biped_anim.cpp, where they are
-// file-local)
-static const QuatD Q_C(0.70710678118654752, 0.0, 0.0, 0.70710678118654752); // Rx(+90)
-static const QuatD Q_PELVIS_A(1.0, 0.0, 0.0, 0.0);                          // Rx(pi)
-static const QuatD Q_PELVIS_B(-0.5, -0.5, 0.5, -0.5);
-static const QuatD Q_UPPERARM_A(0.5, 0.5, -0.5, 0.5);
-static const QuatD Q_UPPERARM_B(1.0, 0.0, 0.0, 0.0);
-static const QuatD Q_THIGH_A(0.5, 0.5, 0.5, -0.5);
-static const QuatD Q_THIGH_B(0.0, 1.0, 0.0, 0.0);
-static const QuatD Q_HEAD_B(-0.70710678118654752, -0.70710678118654752, 0.0, 0.0);
-
-// shortest rotation mapping unit vector a onto unit vector b
-static QuatD qBetween(const Vec &a, const Vec &b)
-{
-	double d = a * b;
-	if (d > 0.999999) return QuatD();
-	if (d < -0.999999)
-	{
-		// pick any axis perpendicular to a
-		Vec ax = fabs(a.x) < 0.9 ? Vec(1, 0, 0) : Vec(0, 1, 0);
-		Vec p = a ^ ax; p.normalize();
-		return qAxisAngle(p, 3.14159265358979323846);
-	}
-	Vec c = a ^ b;
-	double s = sqrt((1.0 + d) * 2.0);
-	return qNorm(QuatD(c.x / s, c.y / s, c.z / s, s / 2.0));
-}
+// crisp frame constants from the §10c decode (biped_frames.h)
+static const QuatD Q_C = BIPEDFRAMES::quat<QuatD, double>(BIPEDFRAMES::C); // Rx(+90): the Y-up basis
+static const QuatD Q_PELVIS_A = BIPEDFRAMES::quat<QuatD, double>(BIPEDFRAMES::PelvisA);
+static const QuatD Q_PELVIS_B = BIPEDFRAMES::quat<QuatD, double>(BIPEDFRAMES::PelvisB);
+static const QuatD Q_UPPERARM_A = BIPEDFRAMES::quat<QuatD, double>(BIPEDFRAMES::UpperarmA);
+static const QuatD Q_UPPERARM_B = BIPEDFRAMES::quat<QuatD, double>(BIPEDFRAMES::UpperarmB);
+static const QuatD Q_THIGH_A = BIPEDFRAMES::quat<QuatD, double>(BIPEDFRAMES::ThighA);
+static const QuatD Q_THIGH_B = BIPEDFRAMES::quat<QuatD, double>(BIPEDFRAMES::ThighB);
+static const QuatD Q_HEAD_B = BIPEDFRAMES::quat<QuatD, double>(BIPEDFRAMES::HeadB);
 
 // Y-up storage <-> NeL Z-up world
 static Vec yupToNel(double x, double yUp, double zUp) { return Vec(x, -zUp, yUp); }
@@ -576,33 +556,33 @@ static QuatD storedFromThigh(const QuatD &world, const QuatD &comRot, bool leftL
 {
 	QuatD c = qMul(qMul(qConj(Q_THIGH_A), qConj(comRot)), qMul(world, qConj(Q_THIGH_B)));
 	QuatD sUsed = qNorm(qConj(c));
-	return leftLeg ? sUsed : qMirrorLR(sUsed);
+	return leftLeg ? sUsed : BIPEDFRAMES::mirrorLR(sUsed);
 }
 static QuatD thighFromStored(const QuatD &stored, const QuatD &comRot, bool leftLeg)
 {
-	QuatD sUsed = leftLeg ? stored : qMirrorLR(stored);
+	QuatD sUsed = leftLeg ? stored : BIPEDFRAMES::mirrorLR(stored);
 	return qNorm(qMul(comRot, qMul(qMul(Q_THIGH_A, qConj(sUsed)), Q_THIGH_B)));
 }
 static QuatD storedFromUpperArm(const QuatD &world, const QuatD &comRot, bool leftArm)
 {
 	QuatD c = qMul(qMul(qConj(Q_UPPERARM_A), qConj(comRot)), qMul(world, qConj(Q_UPPERARM_B)));
 	QuatD sUsed = qNorm(qConj(c));
-	return leftArm ? qMirrorLR(sUsed) : sUsed;
+	return leftArm ? BIPEDFRAMES::mirrorLR(sUsed) : sUsed;
 }
 static QuatD upperArmFromStored(const QuatD &stored, const QuatD &comRot, bool leftArm)
 {
-	QuatD sUsed = leftArm ? qMirrorLR(stored) : stored;
+	QuatD sUsed = leftArm ? BIPEDFRAMES::mirrorLR(stored) : stored;
 	return qNorm(qMul(comRot, qMul(qMul(Q_UPPERARM_A, qConj(sUsed)), Q_UPPERARM_B)));
 }
 static QuatD handLocalFromStored(const QuatD &stored, bool leftArm)
 {
 	if (leftArm) return qMul(qConj(stored), qAxisAngle(Vec(1, 0, 0), -3.14159265358979323846 / 2.0));
-	return qMul(qConj(qMirrorLR(stored)), qAxisAngle(Vec(1, 0, 0), 3.14159265358979323846 / 2.0));
+	return qMul(qConj(BIPEDFRAMES::mirrorLR(stored)), qAxisAngle(Vec(1, 0, 0), 3.14159265358979323846 / 2.0));
 }
 static QuatD storedFromHandLocal(const QuatD &local, bool leftArm)
 {
 	if (leftArm) return qNorm(qConj(qMul(local, qAxisAngle(Vec(1, 0, 0), 3.14159265358979323846 / 2.0))));
-	return qMirrorLR(qNorm(qConj(qMul(local, qAxisAngle(Vec(1, 0, 0), -3.14159265358979323846 / 2.0)))));
+	return BIPEDFRAMES::mirrorLR(qNorm(qConj(qMul(local, qAxisAngle(Vec(1, 0, 0), -3.14159265358979323846 / 2.0)))));
 }
 
 // =============================================================================================
@@ -653,7 +633,7 @@ static void solveLimb(const SLimbGeom &g, const Vec &H, const Vec &T, const Vec 
 	Vec vHat = v / vn;
 	Vec uHat = toT / d;
 	// align chain onto target dir, then spin about the target dir to put local z toward nWorld
-	QuatD w0 = qBetween(qRotate(g.Twist, vHat), uHat); // pre-twist so the calibration is exact
+	QuatD w0 = BIPEDFRAMES::rotationBetweenForAuthoring<SQuatDOps>(qRotate(g.Twist, vHat), uHat); // pre-twist so the calibration is exact
 	QuatD base = qMul(w0, g.Twist);
 	Vec z0 = qRotate(base, Vec(0, 0, 1));
 	// project both onto the plane perpendicular to uHat
@@ -926,7 +906,7 @@ int runAuthorJump(const char *skelMax, const char *idleMax, const char *outMax)
 			Vec v = chainVec(legGeom[s], hinge);
 			Vec vHat = v / v.norm();
 			Vec uHat = (A - H); uHat.normalize();
-			QuatD w0 = qBetween(vHat, uHat);
+			QuatD w0 = BIPEDFRAMES::rotationBetweenForAuthoring<SQuatDOps>(vHat, uHat);
 			// twist = conj(w0) * actual; then solveLimb's pre-twist alignment makes idle exact
 			legGeom[s].Twist = qNorm(qMul(qConj(w0), wIdeal));
 		}
@@ -949,7 +929,7 @@ int runAuthorJump(const char *skelMax, const char *idleMax, const char *outMax)
 			Vec v = chainVec(armGeom[s], eHinge);
 			Vec vHat = v / v.norm();
 			Vec uHat = (W - HS); uHat.normalize();
-			QuatD w0 = qBetween(vHat, uHat);
+			QuatD w0 = BIPEDFRAMES::rotationBetweenForAuthoring<SQuatDOps>(vHat, uHat);
 			armGeom[s].Twist = qNorm(qMul(qConj(w0), wIdeal));
 		}
 		armNIdle[s] = qRotate(qConj(comRotIdle), qRotate(stIdle[nUpArm[s]].WorldRot, Vec(0, 0, 1)));
@@ -966,7 +946,7 @@ int runAuthorJump(const char *skelMax, const char *idleMax, const char *outMax)
 	{
 		// The mirror lives in the FOOT frame (the idle stance splays the feet, so a world-plane
 		// mirror lands off the foot): pLocal_L = LR-mirror of pLocal_R = (x, y, -z) under the
-		// qMirrorLR convention. Verified against fy_hom_emot_victory's stored legL piv-5 pA at
+		// BIPEDFRAMES::mirrorLR convention. Verified against fy_hom_emot_victory's stored legL piv-5 pA at
 		// the same idle pose (NeL (0.1378, -0.0384, -0.0005)).
 		Vec ankL = stIdle[nFoot[1]].WorldPos;
 		pLocal[1] = Vec(pLocal[0].x, pLocal[0].y, -pLocal[0].z);

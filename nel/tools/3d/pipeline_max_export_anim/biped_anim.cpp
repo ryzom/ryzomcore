@@ -80,8 +80,6 @@ QuatD qAxisAngle(const NLMISC::CVectorD &axis, double angle)
 	return QuatD(axis.x*s, axis.y*s, axis.z*s, cos(angle * 0.5));
 }
 
-static QuatD qMirrorLR(const QuatD &q) { return QuatD(q.x, q.y, -q.z, -q.w); }
-
 static QuatD qClosest(const QuatD &q, const QuatD &ref)
 {
 	double d = q.x*ref.x + q.y*ref.y + q.z*ref.z + q.w*ref.w;
@@ -368,24 +366,15 @@ void parseBipAnimKeys(CSceneClass *sys, SBipAnimKeys &out)
 // ---------------------------------------------------------------------------------------------
 // evaluator
 
-// crisp constants from the decode (see pipeline_max_design.md §10c)
-static const QuatD Q_C(0.70710678118654752, 0.0, 0.0, 0.70710678118654752); // Rx(+90) — Y-up basis
-static const QuatD Q_PELVIS_A(1.0, 0.0, 0.0, 0.0);                          // Rx(pi)
-static const QuatD Q_PELVIS_B(-0.5, -0.5, 0.5, -0.5);
-static const QuatD Q_UPPERARM_A(0.5, 0.5, -0.5, 0.5);
-static const QuatD Q_UPPERARM_B(1.0, 0.0, 0.0, 0.0);
-static const QuatD Q_THIGH_A(0.5, 0.5, 0.5, -0.5);
-static const QuatD Q_THIGH_B(0.0, 1.0, 0.0, 0.0);
-static const QuatD Q_HEAD_B(-0.70710678118654752, -0.70710678118654752, 0.0, 0.0);
-
-// chain angle composition R = Rx(a3) * Rz(-a1) * Ry(a2) (double)
-static QuatD chainAngleQuatD(double a1, double a2, double a3)
-{
-	QuatD qx = qAxisAngle(NLMISC::CVectorD(1, 0, 0), a3);
-	QuatD qz = qAxisAngle(NLMISC::CVectorD(0, 0, 1), -a1);
-	QuatD qy = qAxisAngle(NLMISC::CVectorD(0, 1, 0), a2);
-	return qNorm(qMul(qMul(qx, qz), qy));
-}
+// crisp constants from the decode (biped_frames.h, pipeline_max_design.md §10c)
+static const QuatD Q_C = BIPEDFRAMES::quat<QuatD, double>(BIPEDFRAMES::C); // Rx(+90): the Y-up basis
+static const QuatD Q_PELVIS_A = BIPEDFRAMES::quat<QuatD, double>(BIPEDFRAMES::PelvisA);
+static const QuatD Q_PELVIS_B = BIPEDFRAMES::quat<QuatD, double>(BIPEDFRAMES::PelvisB);
+static const QuatD Q_UPPERARM_A = BIPEDFRAMES::quat<QuatD, double>(BIPEDFRAMES::UpperarmA);
+static const QuatD Q_UPPERARM_B = BIPEDFRAMES::quat<QuatD, double>(BIPEDFRAMES::UpperarmB);
+static const QuatD Q_THIGH_A = BIPEDFRAMES::quat<QuatD, double>(BIPEDFRAMES::ThighA);
+static const QuatD Q_THIGH_B = BIPEDFRAMES::quat<QuatD, double>(BIPEDFRAMES::ThighB);
+static const QuatD Q_HEAD_B = BIPEDFRAMES::quat<QuatD, double>(BIPEDFRAMES::HeadB);
 
 static NLMISC::CVectorD yupPos(const float *p)
 {
@@ -958,11 +947,11 @@ void CBipedAnimEval::evalFkAt(double t, std::map<INode *, SBipNodeState> &out)
 				{
 					if (!m_ChSpineAng.empty() && m_ChSpineAng.size() >= 3)
 					{
-						QuatD figAng = chainAngleQuatD(m_Rig && !m_Rig->Spine.Angles.empty() ? m_Rig->Spine.Angles[0].x : 0.0,
+						QuatD figAng = BIPEDFRAMES::chainAngle<SQuatDOps>(m_Rig && !m_Rig->Spine.Angles.empty() ? m_Rig->Spine.Angles[0].x : 0.0,
 						                               m_Rig && !m_Rig->Spine.Angles.empty() ? m_Rig->Spine.Angles[0].y : 0.0,
 						                               m_Rig && !m_Rig->Spine.Angles.empty() ? m_Rig->Spine.Angles[0].z : 0.0);
 						QuatD C = qMul(qMul(figComInv, ni.FigWorldRot), qConj(figAng));
-						QuatD R = chainAngleQuatD(m_ChSpineAng[0].eval(t), m_ChSpineAng[1].eval(t), m_ChSpineAng[2].eval(t));
+						QuatD R = BIPEDFRAMES::chainAngle<SQuatDOps>(m_ChSpineAng[0].eval(t), m_ChSpineAng[1].eval(t), m_ChSpineAng[2].eval(t));
 						worldRot = qNorm(qMul(comRot, qMul(C, R)));
 					}
 					else
@@ -973,12 +962,12 @@ void CBipedAnimEval::evalFkAt(double t, std::map<INode *, SBipNodeState> &out)
 				}
 				else if (m_ChSpineAng.size() >= (ni.Link + 1) * 3)
 				{
-					QuatD figAng = chainAngleQuatD(
+					QuatD figAng = BIPEDFRAMES::chainAngle<SQuatDOps>(
 						m_Rig && ni.Link < m_Rig->Spine.Angles.size() ? m_Rig->Spine.Angles[ni.Link].x : 0.0,
 						m_Rig && ni.Link < m_Rig->Spine.Angles.size() ? m_Rig->Spine.Angles[ni.Link].y : 0.0,
 						m_Rig && ni.Link < m_Rig->Spine.Angles.size() ? m_Rig->Spine.Angles[ni.Link].z : 0.0);
 					QuatD C = qMul(ni.FigLocalRot, qConj(figAng));
-					QuatD R = chainAngleQuatD(m_ChSpineAng[ni.Link*3].eval(t), m_ChSpineAng[ni.Link*3+1].eval(t), m_ChSpineAng[ni.Link*3+2].eval(t));
+					QuatD R = BIPEDFRAMES::chainAngle<SQuatDOps>(m_ChSpineAng[ni.Link*3].eval(t), m_ChSpineAng[ni.Link*3+1].eval(t), m_ChSpineAng[ni.Link*3+2].eval(t));
 					worldRot = qNorm(qMul(parentRot, qMul(C, R)));
 				}
 				lastSpineRot = worldRot;
@@ -997,11 +986,11 @@ void CBipedAnimEval::evalFkAt(double t, std::map<INode *, SBipNodeState> &out)
 				}
 				if (!m_ChTailAng.empty() && m_ChTailAng.size() >= (ni.Link + 1) * 3)
 				{
-					QuatD figAng = chainAngleQuatD(
+					QuatD figAng = BIPEDFRAMES::chainAngle<SQuatDOps>(
 						m_Rig && ni.Link < m_Rig->Tail.Angles.size() ? m_Rig->Tail.Angles[ni.Link].x : 0.0,
 						m_Rig && ni.Link < m_Rig->Tail.Angles.size() ? m_Rig->Tail.Angles[ni.Link].y : 0.0,
 						m_Rig && ni.Link < m_Rig->Tail.Angles.size() ? m_Rig->Tail.Angles[ni.Link].z : 0.0);
-					QuatD R = chainAngleQuatD(m_ChTailAng[ni.Link*3].eval(t), m_ChTailAng[ni.Link*3+1].eval(t), m_ChTailAng[ni.Link*3+2].eval(t));
+					QuatD R = BIPEDFRAMES::chainAngle<SQuatDOps>(m_ChTailAng[ni.Link*3].eval(t), m_ChTailAng[ni.Link*3+1].eval(t), m_ChTailAng[ni.Link*3+2].eval(t));
 					if (ni.Link == 0)
 					{
 						QuatD C = qMul(qMul(figComInv, ni.FigWorldRot), qConj(figAng));
@@ -1023,36 +1012,36 @@ void CBipedAnimEval::evalFkAt(double t, std::map<INode *, SBipNodeState> &out)
 			case BID_PONY1:
 				if (!m_ChPony1Ang.empty() && m_ChPony1Ang.size() >= (ni.Link + 1) * 3)
 				{
-					QuatD figAng = chainAngleQuatD(
+					QuatD figAng = BIPEDFRAMES::chainAngle<SQuatDOps>(
 						m_Rig && ni.Link < m_Rig->Pony1.Angles.size() ? m_Rig->Pony1.Angles[ni.Link].x : 0.0,
 						m_Rig && ni.Link < m_Rig->Pony1.Angles.size() ? m_Rig->Pony1.Angles[ni.Link].y : 0.0,
 						m_Rig && ni.Link < m_Rig->Pony1.Angles.size() ? m_Rig->Pony1.Angles[ni.Link].z : 0.0);
 					QuatD C = qMul(ni.FigLocalRot, qConj(figAng));
-					QuatD R = chainAngleQuatD(m_ChPony1Ang[ni.Link*3].eval(t), m_ChPony1Ang[ni.Link*3+1].eval(t), m_ChPony1Ang[ni.Link*3+2].eval(t));
+					QuatD R = BIPEDFRAMES::chainAngle<SQuatDOps>(m_ChPony1Ang[ni.Link*3].eval(t), m_ChPony1Ang[ni.Link*3+1].eval(t), m_ChPony1Ang[ni.Link*3+2].eval(t));
 					worldRot = qNorm(qMul(parentRot, qMul(C, R)));
 				}
 				break;
 			case BID_PONY2:
 				if (!m_ChPony2Ang.empty() && m_ChPony2Ang.size() >= (ni.Link + 1) * 3)
 				{
-					QuatD figAng = chainAngleQuatD(
+					QuatD figAng = BIPEDFRAMES::chainAngle<SQuatDOps>(
 						m_Rig && ni.Link < m_Rig->Pony2.Angles.size() ? m_Rig->Pony2.Angles[ni.Link].x : 0.0,
 						m_Rig && ni.Link < m_Rig->Pony2.Angles.size() ? m_Rig->Pony2.Angles[ni.Link].y : 0.0,
 						m_Rig && ni.Link < m_Rig->Pony2.Angles.size() ? m_Rig->Pony2.Angles[ni.Link].z : 0.0);
 					QuatD C = qMul(ni.FigLocalRot, qConj(figAng));
-					QuatD R = chainAngleQuatD(m_ChPony2Ang[ni.Link*3].eval(t), m_ChPony2Ang[ni.Link*3+1].eval(t), m_ChPony2Ang[ni.Link*3+2].eval(t));
+					QuatD R = BIPEDFRAMES::chainAngle<SQuatDOps>(m_ChPony2Ang[ni.Link*3].eval(t), m_ChPony2Ang[ni.Link*3+1].eval(t), m_ChPony2Ang[ni.Link*3+2].eval(t));
 					worldRot = qNorm(qMul(parentRot, qMul(C, R)));
 				}
 				break;
 			case BID_NECK:
 				if (!m_ChNeckAng.empty() && m_ChNeckAng.size() >= (ni.Link + 1) * 3)
 				{
-					QuatD figAng = chainAngleQuatD(
+					QuatD figAng = BIPEDFRAMES::chainAngle<SQuatDOps>(
 						m_Rig && ni.Link < m_Rig->NeckAngles.size() ? m_Rig->NeckAngles[ni.Link].x : 0.0,
 						m_Rig && ni.Link < m_Rig->NeckAngles.size() ? m_Rig->NeckAngles[ni.Link].y : 0.0,
 						m_Rig && ni.Link < m_Rig->NeckAngles.size() ? m_Rig->NeckAngles[ni.Link].z : 0.0);
 					QuatD C = qMul(ni.FigLocalRot, qConj(figAng));
-					QuatD R = chainAngleQuatD(m_ChNeckAng[ni.Link*3].eval(t), m_ChNeckAng[ni.Link*3+1].eval(t), m_ChNeckAng[ni.Link*3+2].eval(t));
+					QuatD R = BIPEDFRAMES::chainAngle<SQuatDOps>(m_ChNeckAng[ni.Link*3].eval(t), m_ChNeckAng[ni.Link*3+1].eval(t), m_ChNeckAng[ni.Link*3+2].eval(t));
 					worldRot = qNorm(qMul(parentRot, qMul(C, R)));
 				}
 				break;
@@ -1082,7 +1071,7 @@ void CBipedAnimEval::evalFkAt(double t, std::map<INode *, SBipNodeState> &out)
 						QuatD qa = qAxisAngle(NLMISC::CVectorD(1, 0, 0), -a);
 						QuatD qe = qAxisAngle(NLMISC::CVectorD(0, 0, 1), -(double)BIPED_EPS_TWIST);
 						QuatD rel = qMul(qMul(qa, qe), qb);
-						if (!isLeftArm) rel = qMirrorLR(rel);
+						if (!isLeftArm) rel = BIPEDFRAMES::mirrorLR(rel);
 						worldRot = qNorm(qMul(haveLastSpine ? lastSpineRot : parentRot, rel));
 					}
 					// clavicle attach: fixed offset off the LAST SPINE LINK (validated 3.6e-5 on
@@ -1100,7 +1089,7 @@ void CBipedAnimEval::evalFkAt(double t, std::map<INode *, SBipNodeState> &out)
 					if (!up.empty())
 					{
 						QuatD s = up.eval(t);
-						if (isLeftArm) s = qMirrorLR(s);
+						if (isLeftArm) s = BIPEDFRAMES::mirrorLR(s);
 						worldRot = qNorm(qMul(comRot, qMul(qMul(Q_UPPERARM_A, qConj(s)), Q_UPPERARM_B)));
 					}
 					else
@@ -1123,7 +1112,7 @@ void CBipedAnimEval::evalFkAt(double t, std::map<INode *, SBipNodeState> &out)
 						if (isLeftArm)
 							local = qMul(qConj(s), qAxisAngle(NLMISC::CVectorD(1, 0, 0), -M_PI/2.0));
 						else
-							local = qMul(qConj(qMirrorLR(s)), qAxisAngle(NLMISC::CVectorD(1, 0, 0), M_PI/2.0));
+							local = qMul(qConj(BIPEDFRAMES::mirrorLR(s)), qAxisAngle(NLMISC::CVectorD(1, 0, 0), M_PI/2.0));
 						worldRot = qNorm(qMul(parentRot, local));
 					}
 				}
@@ -1136,7 +1125,7 @@ void CBipedAnimEval::evalFkAt(double t, std::map<INode *, SBipNodeState> &out)
 					if (!m_ChLegUpper[sLeg].empty())
 					{
 						QuatD s = m_ChLegUpper[sLeg].eval(t);
-						if (!isLeftLeg) s = qMirrorLR(s);
+						if (!isLeftLeg) s = BIPEDFRAMES::mirrorLR(s);
 						worldRot = qNorm(qMul(comRot, qMul(qMul(Q_THIGH_A, qConj(s)), Q_THIGH_B)));
 					}
 					else
@@ -1195,7 +1184,7 @@ void CBipedAnimEval::evalFkAt(double t, std::map<INode *, SBipNodeState> &out)
 						{
 							QuatD s = m_ChFingerBase[side][fi].eval(t);
 							QuatD local = qMul(QuatD(fingers[fi].Rot), qConj(s));
-							if (side == 0) local = qMirrorLR(local);
+							if (side == 0) local = BIPEDFRAMES::mirrorLR(local);
 							worldRot = qNorm(qMul(parentRot, local));
 						}
 					}
@@ -1241,10 +1230,10 @@ void CBipedAnimEval::evalFkAt(double t, std::map<INode *, SBipNodeState> &out)
 							else
 							{
 								// Legacy: raw rows-as-IJK matrix (undo the z-flip).
-								QuatD Mraw = qMirrorLR(QuatD(toes[ti].Rot));
+								QuatD Mraw = BIPEDFRAMES::mirrorLR(QuatD(toes[ti].Rot));
 								local = qMul(Mraw, qConj(s));
 							}
-							if (side == 1) local = qMirrorLR(local);
+							if (side == 1) local = BIPEDFRAMES::mirrorLR(local);
 							worldRot = qNorm(qMul(parentRot, local));
 						}
 					}
@@ -1435,19 +1424,6 @@ void CBipedAnimEval::applyIk(double t, std::map<INode *, SBipNodeState> &out)
 // exactly as before.
 
 namespace {
-
-// Minimal rotation mapping unit vector a onto unit vector b.
-QuatD quatBetween(const NLMISC::CVectorD &a, const NLMISC::CVectorD &b)
-{
-	NLMISC::CVectorD c(a.y*b.z - a.z*b.y, a.z*b.x - a.x*b.z, a.x*b.y - a.y*b.x);
-	double d = std::min(1.0, std::max(-1.0, a * b));
-	if (d > -0.99999)
-	{
-		double s2 = sqrt((1.0 + d) * 2.0);
-		return qNorm(QuatD(c.x / s2, c.y / s2, c.z / s2, s2 / 2.0));
-	}
-	return QuatD(1.0, 0.0, 0.0, 0.0);
-}
 
 // Stored Y-up triple at rec[off..off+2] -> NeL space.
 NLMISC::CVectorD recYup(const std::vector<float> &rec, int off)
@@ -1980,7 +1956,7 @@ void CBipedAnimEval::applyPivotIk(double t, std::map<INode *, SBipNodeState> &ou
 			double nu = uT.norm();
 			if (nu < 1e-9) continue;
 			uT = uT / nu;
-			QuatD thigh1 = qMul(quatBetween(uFk, uT), stUp.WorldRot);
+			QuatD thigh1 = qMul(BIPEDFRAMES::rotationBetweenForIk<SQuatDOps>(uFk, uT), stUp.WorldRot);
 			double aIk = acos(std::min(1.0, std::max(-1.0, (L1*L1 + L2*L2 - d*d) / (2.0*L1*L2))));
 			double phiT = acos(std::min(1.0, std::max(-1.0, (L1*L1 + d*d - L2*L2) / (2.0*L1*d))));
 			NLMISC::CVectorD thX = qRotate(thigh1, NLMISC::CVectorD(1, 0, 0));

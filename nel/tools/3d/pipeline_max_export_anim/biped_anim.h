@@ -103,6 +103,7 @@
 #include <vector>
 
 #include "../pipeline_max_export_common/biped_rig.h"
+#include "../pipeline_max_export_common/biped_frames.h"
 
 namespace BIPANIM {
 
@@ -121,6 +122,17 @@ QuatD qConj(const QuatD &q);
 QuatD qNorm(const QuatD &q);
 NLMISC::CVectorD qRotate(const QuatD &q, const NLMISC::CVectorD &v);
 QuatD qAxisAngle(const NLMISC::CVectorD &axis, double angle);
+
+// The operations of QuatD for the helpers of biped_frames.h
+struct SQuatDOps
+{
+	typedef QuatD TQuat;
+	typedef double TScalar;
+	static QuatD make(double x, double y, double z, double w) { return QuatD(x, y, z, w); }
+	static QuatD axisAngle(double x, double y, double z, double angle) { return qAxisAngle(NLMISC::CVectorD(x, y, z), angle); }
+	static QuatD mul(const QuatD &a, const QuatD &b) { return qMul(a, b); }
+	static QuatD norm(const QuatD &q) { return qNorm(q); }
+};
 
 // One keyframe channel with Max-style TCB interpolation (see header comment).
 struct TCBScalarKey { sint32 Time; double Value; float Tens, Cont, Bias, EaseTo, EaseFrom; };

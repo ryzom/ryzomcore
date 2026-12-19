@@ -27,6 +27,7 @@
  */
 
 #include "biped_rig.h"
+#include "biped_frames.h"
 
 #include <nel/misc/common.h>
 
@@ -525,12 +526,7 @@ NLMISC::CQuat matRowsIJKQuat(const float *m)
 // Empirical 3-DOF per-link angle composition (see the header comment): R = Rx(a3) * Rz(-a1) * Ry(a2).
 NLMISC::CQuat chainAngleQuat(const NLMISC::CVector &a)
 {
-	NLMISC::CQuat qx(NLMISC::CAngleAxis(NLMISC::CVector(1.0f, 0.0f, 0.0f), a.z));
-	NLMISC::CQuat qz(NLMISC::CAngleAxis(NLMISC::CVector(0.0f, 0.0f, 1.0f), -a.x));
-	NLMISC::CQuat qy(NLMISC::CAngleAxis(NLMISC::CVector(0.0f, 1.0f, 0.0f), a.y));
-	NLMISC::CQuat r = qx * qz * qy;
-	r.normalize();
-	return r;
+	return BIPEDFRAMES::chainAngle<BIPEDFRAMES::SFloatOps>(a.x, a.y, a.z);
 }
 
 // Fresh-format (BodyType 0) chain layout: element positions include the first-order shift
@@ -579,14 +575,14 @@ bool readSideQuat(uint16 chunkId, bool leftSide, int off, NLMISC::CQuat &out)
 // Mirror a left-side world/local rotation to the right side: (x,y,z,w) -> (x,y,-z,-w).
 NLMISC::CQuat mirrorQuatLR(const NLMISC::CQuat &q)
 {
-	return NLMISC::CQuat(q.x, q.y, -q.z, -q.w);
+	return BIPEDFRAMES::mirrorLR(q);
 }
 
-// The biped-internal Y-up basis change as a rotation: C = [[1,0,0],[0,0,-1],[0,1,0]] = Rx(+90deg).
-const NLMISC::CQuat QUAT_C(0.70710678f, 0.0f, 0.0f, 0.70710678f);
+// The biped-internal Y-up basis change as a rotation (BIPEDFRAMES::C, Rx(+90deg)), rounded to float.
+const NLMISC::CQuat QUAT_C = BIPEDFRAMES::quat<NLMISC::CQuat, float>(BIPEDFRAMES::C);
 // 180-degree axis rotations used by the per-side upperarm frames.
-const NLMISC::CQuat QUAT_I(1.0f, 0.0f, 0.0f, 0.0f); // Rx(pi)
-const NLMISC::CQuat QUAT_J(0.0f, 1.0f, 0.0f, 0.0f); // Ry(pi)
+const NLMISC::CQuat QUAT_I = BIPEDFRAMES::quat<NLMISC::CQuat, float>(BIPEDFRAMES::RxPi);
+const NLMISC::CQuat QUAT_J = BIPEDFRAMES::quat<NLMISC::CQuat, float>(BIPEDFRAMES::RyPi);
 
 // Thigh: stored per side at [2..5] of the 0x0069 half, pelvis-relative, gathered as
 // q = (s2, s3, -s0, s1) — which yields the LEFT-convention rotation; the right half is
