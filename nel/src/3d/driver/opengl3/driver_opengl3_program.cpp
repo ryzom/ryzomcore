@@ -511,6 +511,8 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 	if (m_Diagnostics & DiagnosticProgramSources)
 		logSource(stageName, src->DisplayName, s);
 	unsigned int id;
+	// the shader a program of a linked profile keeps attached, which goes with it where the program is refused below
+	GLuint linkedShader = 0;
 	if (src->Profile == linkedProfile)
 	{
 		// Pipeline stage: compile as shader object, create single-stage program,
@@ -551,6 +553,7 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 
 		id = nglCreateProgram();
 		nglAttachShader(id, shader);
+		linkedShader = shader;
 
 		// Under GL ES 3.0 / WebGL 2.0, single-stage programs cannot be linked
 		// (both vertex and fragment shaders are required). Skip the link here;
@@ -604,6 +607,8 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 			noteProgramError(NLMISC::toString("%s compile failed for '%s':", stageName, src->DisplayName.c_str()), programLog);
 			if (!(m_Diagnostics & DiagnosticProgramSources))
 				logSource(stageName, src->DisplayName, s);
+			// (glCreateShaderProgramv makes the program whether its shader compiles or not)
+			nglDeleteProgram(id);
 			setCompileFailed(program);
 #ifdef NL_DEBUG
 			nlerror("GL3: %s program compilation failed", stageName);
@@ -647,6 +652,7 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 	{
 		nlwarning("GL3: %s '%s' has non-UBO uniforms (linked path requires UBOs only)", stageName, src->DisplayName.c_str());
 		nglDeleteProgram(id);
+		nglDeleteShader(linkedShader);
 		setCompileFailed(program);
 #ifdef NL_DEBUG
 		nlerror("GL3: %s program has non-UBO uniforms (linked path)", stageName);

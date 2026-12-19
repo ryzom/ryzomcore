@@ -2264,6 +2264,63 @@ void testRenderTargetsReleased(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// A program of the user that the OpenGL 3 driver refuses leaves no object of the context behind: the separable program
+// of a source that does not compile, and the shader of a source of a linked profile that has uniforms outside blocks
+
+template <TTestDriver D>
+void testRefusedProgramObjects(CDriverIT<D> &)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the names of the GL objects are asked through the functions of opengl32 (Windows only)";
+#else
+	if (D != TestDriverOpenGl3)
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no exits of its program builds that make objects of the context";
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	drv->activate();
+	typedef PROC(WINAPI * TWglGetProcAddress)(LPCSTR name);
+	HMODULE gl = GetModuleHandleA("opengl32.dll");
+	TWglGetProcAddress getProc = gl ? (TWglGetProcAddress)GetProcAddress(gl, "wglGetProcAddress") : nullptr;
+	TGlIsName isProgram = getProc ? (TGlIsName)getProc("glIsProgram") : nullptr;
+	TGlIsName isShader = getProc ? (TGlIsName)getProc("glIsShader") : nullptr;
+	ASSERT_TRUE(isProgram && isShader) << "the context has no glIsProgram or no glIsShader";
+	IDriver::CProgramStats stats;
+	ASSERT_TRUE(drv->getProgramStats(stats));
+	if (!stats.LinkedPrograms)
+		GTEST_SKIP() << "the display has no linked programs";
+
+	struct CCase
+	{
+		const char *Name;
+		IProgram::TProfile Profile;
+		const char *Source;
+	};
+	const CCase cases[] = {
+		// separable: a name the program does not declare
+		{ "separable source that does not compile", IProgram::glsl330f,
+		    "#version 330\nout vec4 fragColor;\nvoid main()\n{\n\tfragColor = colour;\n}\n" },
+		// linked: a uniform outside a block, which the linked programs do not set
+		{ "linked source with a uniform outside a block", IProgram::glsl300esf,
+		    "#version 300 es\nprecision highp float;\nuniform vec4 colour;\nout vec4 fragColor;\nvoid main()\n{\n\tfragColor = colour;\n}\n" },
+	};
+	for (const CCase &c : cases)
+	{
+		SCOPED_TRACE(c.Name);
+		CSmartPtr<CPixelProgram> program = new CPixelProgram();
+		IProgram::CSource *source = new IProgram::CSource();
+		source->Profile = c.Profile;
+		source->DisplayName = toString("test/refused program objects/%s", c.Name);
+		source->setSource(c.Source);
+		program->addSource(source);
+		const uint programs = countGlNames(isProgram);
+		const uint shaders = countGlNames(isShader);
+		EXPECT_FALSE(drv->compilePixelProgram(program)) << "the program is built";
+		EXPECT_EQ(countGlNames(isProgram), programs) << "program objects of the refused program stay";
+		EXPECT_EQ(countGlNames(isShader), shaders) << "shader objects of the refused program stay";
+	}
+#endif
+}
+
+// ***************************************************************************
 // Drawing after a specular material and then a material of one lightmap. The Direct3D driver drew wrong after this
 // sequence (unlit colours far too dark and with another alpha, nothing at all into a render target), until other
 // materials had been drawn: the lightmap effect, validated over the state the specular material left, had no technique
@@ -6636,6 +6693,7 @@ NL_DRIVER_TEST(perMaterialEngineVertexPrograms, testPerMaterialEngineVertexProgr
 NL_DRIVER_TEST(occlusionQuery, testOcclusionQuery)
 NL_DRIVER_TEST(renderTarget, testRenderTarget)
 NL_DRIVER_TEST(renderTargetsReleased, testRenderTargetsReleased)
+NL_DRIVER_TEST(refusedProgramObjects, testRefusedProgramObjects)
 NL_DRIVER_TEST(compressedTextures, testCompressedTextures)
 NL_DRIVER_TEST(cubeFaces, testCubeFaces)
 NL_DRIVER_TEST(states, testStates)
