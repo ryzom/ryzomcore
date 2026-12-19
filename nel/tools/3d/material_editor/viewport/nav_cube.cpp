@@ -290,12 +290,15 @@ float angleToView(const NLMISC::CMatrix &camera, const SCubeView &view)
 } // namespace NavCube
 
 // a cube of 64 pixels (at most 55 from the middle of the box whichever way it is turned), the home button and the axes
-// in two corners of the box, clear of it
+// in two corners of the box, clear of it. The centre of the button and the origin of the axes are as far from their corner
+// each (the axes with their letters reach 25 pixels from their origin): one column, as far above the middle of the box as
+// below it, so that the two are a pair beside the cube, each as far from it (72 pixels from its middle, 6 clear of it at the
+// least for the button)
 const float CNavCubeLayout::BoxSize = 156.f;
 const float CNavCubeLayout::Margin = 6.f;
 const float CNavCubeLayout::HalfSide = 32.f;
 const float CNavCubeLayout::HomeRadius = 11.f;
-const float CNavCubeLayout::HomeCentre = 15.f;
+const float CNavCubeLayout::HomeCentre = 27.f;
 const float CNavCubeLayout::EdgeBand = 0.25f;
 const float CNavCubeLayout::AxesCorner = 27.f;
 const float CNavCubeLayout::AxisLength = 15.f;

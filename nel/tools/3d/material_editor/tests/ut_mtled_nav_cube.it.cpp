@@ -801,3 +801,68 @@ TEST(CUTMtledNavCube, picturesInTheLightAndDarkThemesAt100And200Percent)
 	}
 	applyTheme(ThemeSystem);
 }
+
+// The home button and the axes beside the cube, enlarged for a look at their placement: the cube turned as the home view, the
+// front, the top, the right, a view from the back, the front right and one from below, at 100 % (four times enlarged) and at
+// 200 % (twice enlarged); and the first row again with the lines of the placement drawn over it: the box, its middle, and the
+// column of the centre of the home button and the origin of the axes
+TEST(CUTMtledNavCube, picturesOfThePlacementOfTheHomeButtonAndTheAxes)
+{
+	applyTheme(ThemeDark);
+	const QPalette palette = QApplication::palette();
+	CMatrix home, fromBack, fromBelow;
+	{
+		const CVector j = CVector(0.55f, 0.65f, -0.55f).normed();
+		const CVector i = (j ^ CVector::K).normed();
+		home.identity();
+		home.setRot(i, j, i ^ j, true);
+	}
+	SCubeOrientation orbit = NavCube::viewOrientation(SCubeView(1, 1, 1));
+	orbit.Heading += 0.3f;
+	fromBack = NavCube::rotationOf(orbit);
+	fromBelow = NavCube::viewRotation(SCubeView(-1, -1, -1));
+	const CMatrix rotations[] = { home, NavCube::viewRotation(NavCube::Front), NavCube::viewRotation(NavCube::Top), NavCube::viewRotation(NavCube::Right), fromBack,
+		NavCube::viewRotation(SCubeView(1, -1, 1)), fromBelow };
+	const int count = (int)(sizeof(rotations) / sizeof(rotations[0]));
+	const QColor background(78, 80, 84);
+	for (int scale = 1; scale <= 2; ++scale)
+	{
+		const int zoom = 4 / scale;
+		CNavCubeLayout layout;
+		layout.place(800.f * scale, 600.f * scale, (float)scale);
+		const int side = (int)layout.size();
+		for (int guides = 0; guides < (scale == 1 ? 2 : 1); ++guides)
+		{
+			QImage sheet(side * zoom * count, side * zoom, QImage::Format_RGB32);
+			sheet.fill(background);
+			QPainter painter(&sheet);
+			for (int c = 0; c < count; ++c)
+			{
+				layout.setRotation(rotations[c]);
+				const QImage picture = CNavCubeControl::paint(layout, SCubeHit(), false, palette);
+				ASSERT_EQ(picture.width(), side);
+				painter.drawImage(QPoint(c * side * zoom, 0), picture.scaled(side * zoom, side * zoom, Qt::IgnoreAspectRatio, Qt::FastTransformation));
+				if (guides)
+				{
+					// in the pixels of the enlarged picture, from the box's top left
+					const QPointF corner(c * side * zoom, 0);
+					const auto at = [&](const NLMISC::CVector2f &p) {
+						return corner + QPointF((p.x - layout.left()) * zoom, (p.y - layout.top()) * zoom);
+					};
+					painter.setPen(QPen(QColor(255, 255, 255, 110), 1));
+					painter.drawRect(QRectF(corner, QSizeF(side * zoom - 1, side * zoom - 1)));
+					painter.drawLine(at(layout.centre()) - QPointF(side * zoom / 2.0, 0), at(layout.centre()) + QPointF(side * zoom / 2.0, 0));
+					painter.drawLine(at(layout.centre()) - QPointF(0, side * zoom / 2.0), at(layout.centre()) + QPointF(0, side * zoom / 2.0));
+					painter.setPen(QPen(QColor(255, 210, 60, 200), 1));
+					painter.drawLine(QPointF(at(layout.homeCentre()).x(), 0), QPointF(at(layout.homeCentre()).x(), side * zoom));
+					painter.setPen(QPen(QColor(90, 220, 255, 200), 1));
+					painter.drawLine(QPointF(at(layout.axesOrigin()).x(), 0), QPointF(at(layout.axesOrigin()).x(), side * zoom));
+				}
+			}
+			painter.end();
+			const QString file = QString("%1/placement_%2%3.png").arg(navCubeReviewDir()).arg(scale * 100).arg(guides ? QString("_lines") : QString());
+			EXPECT_TRUE(sheet.save(file)) << file.toStdString();
+		}
+	}
+	applyTheme(ThemeSystem);
+}

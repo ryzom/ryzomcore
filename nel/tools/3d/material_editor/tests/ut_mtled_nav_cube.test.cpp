@@ -463,3 +463,85 @@ TEST(CUTMtledNavCube, theLabelsAndTheTips)
 	hit.Kind = SCubeHit::Home;
 	EXPECT_NE(CNavCubeControl::toolTip(hit).indexOf("Home"), -1);
 }
+
+// The home button and the axes stand beside the cube as a pair: the centre of the button and the origin of the axes are in one
+// column at the left of the cube, as far above the middle of the box as below it, so that each is as far from the cube. The
+// button, and the axes with their letters, stay in the box and clear of the cube however it is turned; a point of the button as
+// it is drawn hits the button, at every display scale; the axes point as the faces of the cube do
+TEST(CUTMtledNavCube, theHomeButtonAndTheAxesAreAPairBesideTheCube)
+{
+	const float scales[] = { 1.f, 1.25f, 1.5f, 2.f, 3.f };
+	for (float scale : scales)
+	{
+		SCOPED_TRACE(scale);
+		CNavCubeLayout layout;
+		layout.place(1000.f * scale, 800.f * scale, scale);
+		ASSERT_TRUE(layout.shown());
+		const float unit = layout.unit();
+		const CVector2f centre = layout.centre(), button = layout.homeCentre(), origin = layout.axesOrigin();
+		// one column, at the left of the cube; mirrored about the middle of the box (within a device pixel: the box is placed on
+		// whole pixels)
+		EXPECT_NEAR(button.x, origin.x, 1e-3f) << "the button and the axes are not in one column";
+		EXPECT_LT(button.x, centre.x - layout.halfSide());
+		EXPECT_LT(button.y, centre.y);
+		EXPECT_GT(origin.y, centre.y);
+		EXPECT_NEAR(centre.y - button.y, origin.y - centre.y, 1.f) << "the button is not as far above the middle of the box as the axes are below it";
+		EXPECT_NEAR((button - centre).norm(), (origin - centre).norm(), 1.f) << "the button and the axes are not as far from the cube";
+		// in a straight view the cube is a square: as far from its nearest corner each
+		layout.setRotation(NavCube::viewRotation(NavCube::Front));
+		const CVector2f topLeft = layout.project(CVector(-1.f, -1.f, 1.f)), bottomLeft = layout.project(CVector(-1.f, -1.f, -1.f));
+		EXPECT_NEAR((button - topLeft).norm(), (origin - bottomLeft).norm(), 1.f);
+		// the button in the box
+		EXPECT_GE(button.x - layout.homeRadius(), layout.left());
+		EXPECT_GE(button.y - layout.homeRadius(), layout.top());
+		// a point of the button as drawn hits it: its centre, and four points just inside its edge; just outside hits nothing of it
+		EXPECT_EQ(layout.hit(button).Kind, SCubeHit::Home);
+		const float inside = layout.homeRadius() - 0.75f, outside = layout.homeRadius() + 0.75f;
+		const CVector2f ways[4] = { CVector2f(1.f, 0.f), CVector2f(-1.f, 0.f), CVector2f(0.f, 1.f), CVector2f(0.f, -1.f) };
+		for (const CVector2f &way : ways)
+		{
+			EXPECT_EQ(layout.hit(button + way * inside).Kind, SCubeHit::Home);
+			EXPECT_NE(layout.hit(button + way * outside).Kind, SCubeHit::Home);
+		}
+		// however the cube is turned: the button is clear of the cube by two pixels of the design at least (no point of its
+		// edge, nor one two pixels outside it, hits a view), and the axes with their letters (25 pixels from their origin) stay
+		// in the box
+		for (int heading = 0; heading < 360; heading += 15)
+		{
+			for (int pitch = -90; pitch <= 90; pitch += 15)
+			{
+				SCubeOrientation orientation;
+				orientation.Heading = (float)heading * s_Degree;
+				orientation.Pitch = (float)pitch * s_Degree;
+				layout.setRotation(NavCube::rotationOf(orientation));
+				for (int a = 0; a < 360; a += 10)
+				{
+					const CVector2f way(cosf((float)a * s_Degree), sinf((float)a * s_Degree));
+					ASSERT_NE(layout.hit(button + way * (layout.homeRadius() + 2.f * unit)).Kind, SCubeHit::View)
+					    << "the cube reaches the home button at heading " << heading << ", pitch " << pitch;
+				}
+				ASSERT_GE(layout.axesOrigin().x - 25.f * unit, layout.left());
+				ASSERT_LE(layout.axesOrigin().y + 25.f * unit, layout.top() + layout.size());
+			}
+		}
+		// the axes point as the faces of the cube do: each axis toward the face of its positive side (right, back, top), on the
+		// screen, wherever the cube is turned (but for an axis seen end on, which has no way on the screen)
+		const SCubeView positive[3] = { NavCube::Right, NavCube::Back, NavCube::Top };
+		for (const SCubeView &view : NavCube::views())
+		{
+			layout.setRotation(NavCube::viewRotation(view));
+			for (uint axis = 0; axis < 3; ++axis)
+			{
+				const CVector2f along = layout.axisTip(axis) - layout.axesOrigin();
+				const CVector2f toFace = layout.project(positive[axis].side()) - layout.centre();
+				if (along.norm() < 1e-3f)
+				{
+					EXPECT_LT(toFace.norm(), 1e-3f * layout.halfSide() + 1e-3f) << NavCube::viewName(view) << " axis " << axis;
+					continue;
+				}
+				EXPECT_NEAR(along.x * toFace.y - along.y * toFace.x, 0.f, 1e-2f * layout.halfSide()) << NavCube::viewName(view) << " axis " << axis;
+				EXPECT_GT(along.x * toFace.x + along.y * toFace.y, 0.f) << NavCube::viewName(view) << " axis " << axis;
+			}
+		}
+	}
+}

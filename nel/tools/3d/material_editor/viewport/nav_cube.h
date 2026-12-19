@@ -154,8 +154,9 @@ struct SCubeHit
  * by three: its middle is the face's straight view, a band along a side the view of the edge there, a square at a corner
  * the view of that corner; the bands are EdgeBand of the side wide. The home button is a round button at the top left
  * of the box. The axes of the world, turned as the cube, are at its bottom left, apart from the cube so that they never
- * cover its labels: red for X, green for Y and blue for Z (the colours of the Zone Painter's gizmo). Only the cube and
- * the home button take the pointer.
+ * cover its labels: red for X, green for Y and blue for Z (the colours of the Zone Painter's gizmo). The centre of the
+ * button and the origin of the axes are a pair beside the cube: in one column, as far above the middle of the box as
+ * below it. Only the cube and the home button take the pointer.
  */
 class CNavCubeLayout
 {
@@ -169,7 +170,8 @@ public:
 	static const float HomeCentre;
 	/// The width of the band of an edge, as a part of the side of a face.
 	static const float EdgeBand;
-	/// The origin of the axes from the box's bottom left corner, each way, and the length of an axis, in pixels at 100 %.
+	/// The origin of the axes from the box's bottom left corner, each way (as far as the centre of the home button is from
+	/// the top left one), and the length of an axis, in pixels at 100 %.
 	static const float AxesCorner;
 	static const float AxisLength;
 	/// The cube is made smaller in a view smaller than ShrinkBelow boxes on its narrower side, down to MinimumFactor of
