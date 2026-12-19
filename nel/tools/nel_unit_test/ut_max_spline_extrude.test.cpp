@@ -385,7 +385,8 @@ TEST(CUTMaxSplineExtrude, AClosedCurveIsReversedWhereItTurnsClockwiseInXY)
 // A curve whose projection on XY crosses itself and turns as much one way as the other keeps its order whatever the sign
 // of its area, as the figure eight and the two shoulder rings: here a crossed quad of a negative area, which ear cutting in
 // XY would cap. A curve whose projection touches itself without crossing, or lies on a line only up to rounding (a
-// pentagon in a vertical plane turned about z), is refused, with why: the direction is not known there.
+// pentagon in a vertical plane turned about z), is refused, with why, which says which of the two: the direction is not
+// known there.
 TEST(CUTMaxSplineExtrude, ACurveThatCrossesItselfInXYKeepsItsOrder)
 {
 	const float crossed[4][2] = { { 0.f, 0.f }, { 0.f, 2.f }, { 1.f, 0.f }, { 1.f, 1.f } };
@@ -402,7 +403,8 @@ TEST(CUTMaxSplineExtrude, ACurveThatCrossesItselfInXYKeepsItsOrder)
 	const float touching[4][2] = { { 0.f, 0.f }, { 2.f, 0.f }, { 2.f, 2.f }, { 1.f, 0.f } };
 	why.clear();
 	EXPECT_FALSE(SPLINEMESH::buildExtrudedMesh(curve(touching, 4, true, 1), 0, true, false, extrusion, mesh, why));
-	EXPECT_FALSE(why.empty());
+	EXPECT_NE(std::string::npos, why.find("touches itself without crossing")) << why;
+	EXPECT_EQ(std::string::npos, why.find("rounding")) << why;
 
 	SPLINESHAPE::SShape turned = pentagon('v', true);
 	for (uint k = 0; k < 5; ++k)
@@ -412,7 +414,8 @@ TEST(CUTMaxSplineExtrude, ACurveThatCrossesItselfInXYKeepsItsOrder)
 	}
 	why.clear();
 	EXPECT_FALSE(SPLINEMESH::buildExtrudedMesh(turned, 0, true, false, extrusion, mesh, why));
-	EXPECT_FALSE(why.empty());
+	EXPECT_NE(std::string::npos, why.find("on a line only up to the rounding")) << why;
+	EXPECT_EQ(std::string::npos, why.find("touches")) << why;
 }
 
 // Caps asked for: the program caps the reference's pentagons, in the ground plane, in a vertical plane (whose projection

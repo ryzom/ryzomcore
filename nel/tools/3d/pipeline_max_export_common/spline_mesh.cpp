@@ -366,7 +366,8 @@ static bool withinXY(const CVector &a, const CVector &b, const CVector &c)
 	return std::min(a.x, b.x) <= c.x && c.x <= std::max(a.x, b.x) && std::min(a.y, b.y) <= c.y && c.y <= std::max(a.y, b.y);
 }
 
-static TXYProjection projectionXY(const std::vector<CVector> &p)
+// The projection of the closed curve of the points, and where it is not known why (what the projection does)
+static TXYProjection projectionXY(const std::vector<CVector> &p, std::string &unknown)
 {
 	const uint n = (uint)p.size();
 	// On a line: the distance of every point from the line through the first point and the one farthest from it
@@ -391,10 +392,18 @@ static TXYProjection projectionXY(const std::vector<CVector> &p)
 	if (width == 0.0)
 		return XYOnALine;
 	if (width <= 4.0 * FLT_EPSILON * magnitude)
+	{
+		unknown = "lies on a line only up to the rounding of its points";
 		return XYUnknown;
+	}
 	for (uint i = 0; i < n; ++i)
+	{
 		if (p[i].x == p[(i + 1) % n].x && p[i].y == p[(i + 1) % n].y)
+		{
+			unknown = "has a piece of no length (a point above or below the next)";
 			return XYUnknown;
+		}
+	}
 	// Pieces that cross, or touch, other than the pieces next to each other at the point they share
 	bool crossing = false, touching = false;
 	for (uint i = 0; i < n; ++i)
@@ -423,13 +432,22 @@ static TXYProjection projectionXY(const std::vector<CVector> &p)
 			const double e1x = (double)b.x - a.x, e1y = (double)b.y - a.y, e2x = (double)c.x - b.x, e2y = (double)c.y - b.y;
 			const double cross = e1x * e2y - e1y * e2x, dot = e1x * e2x + e1y * e2y;
 			if (cross == 0.0 && dot < 0.0)
+			{
+				unknown = "crosses itself and has a piece that turns back along the one before";
 				return XYUnknown;
+			}
 			turn += atan2(cross, dot);
 		}
-		return fabs(turn) < 3.14159265358979323846 ? XYCrossing : XYUnknown;
+		if (fabs(turn) < 3.14159265358979323846)
+			return XYCrossing;
+		unknown = "crosses itself and turns more one way than the other";
+		return XYUnknown;
 	}
 	if (touching)
+	{
+		unknown = "touches itself without crossing";
 		return XYUnknown;
+	}
 	// The sign of the area, as single precision would sum it
 	double area = 0.0, terms = 0.0;
 	for (uint i = 0; i < n; ++i)
@@ -438,7 +456,12 @@ static TXYProjection projectionXY(const std::vector<CVector> &p)
 		area += (double)a.x * b.y - (double)b.x * a.y;
 		terms += fabs((double)a.x * b.y) + fabs((double)b.x * a.y);
 	}
-	return fabs(area) <= (double)(n + 1) * FLT_EPSILON * terms ? XYUnknown : XYSimple;
+	if (fabs(area) <= (double)(n + 1) * FLT_EPSILON * terms)
+	{
+		unknown = "has an area whose sign single precision does not resolve";
+		return XYUnknown;
+	}
+	return XYSimple;
 }
 
 // The length of the piece of a curve between two of its points, in double precision
@@ -473,15 +496,14 @@ bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimi
 		anyClosed = true;
 		++closedCurves;
 		nested = nested || laid.Nested[c];
-		const TXYProjection projection = projectionXY(laid.Points[c]);
+		std::string unknown;
+		const TXYProjection projection = projectionXY(laid.Points[c], unknown);
 		crossing = crossing || projection == XYCrossing;
 		if (projection == XYUnknown)
 		{
-			why = NLMISC::toString("the projection of closed curve %u on the XY plane of the shape lies too close to a line to tell, "
-			                       "has a piece of no length, touches itself without crossing, crosses itself and turns, or "
-			                       "has an area too small to tell its turn: the direction the modelling program lays it in is not "
-			                       "known here",
-			    c);
+			why = NLMISC::toString("the projection of closed curve %u on the XY plane of the shape %s: the direction the modelling "
+			                       "program lays it in is not known here",
+			    c, unknown.c_str());
 			return false;
 		}
 		if (projection != XYSimple)
