@@ -64,9 +64,10 @@ usage: gltf_props_route.py --bin <tools dir> --externals <dir of the externals> 
 --with sets properties on the node before anything else (on a copy), for the rows that count only together with
 another: the prefix of the animation tracks with the instance name.
 
-The rows run in a pool of -j jobs (default: the processors less two), each in a folder of its own under the work
-folder, its steps one after the other; their lines and counts come in the order of the table. The work folder is
-emptied once, at the start.
+A run works in a folder of its own under the work folder, run<process id> (emptied at the start should one of that
+name be left), and touches nothing else there: two runs given one work folder do not meet. The rows run in a pool of
+-j jobs (default: the processors less two), each in a folder of its own under the folder of the run, its steps one
+after the other; their lines and counts come in the order of the table.
 
 The externals are put on PATH from <externals>/env_ryz.txt and the report tool is switched off, so a failing tool
 never opens a window. Nothing is written into the graphics folder.
@@ -101,6 +102,12 @@ def tool_env(externals):
 	env['PATH'] = path + ';' + env.get('PATH', '')
 	env['NL_REPORT_TOOL'] = '0'
 	return env
+
+
+def run_folder(work, pid):
+	"""The folder a run works in: one named after its process under the work folder, so that two runs given one work
+	folder do not empty or write each other's (the settings files of the editor runs among them)."""
+	return work.rstrip('/') + '/run%d' % pid
 
 
 def run(cmd, cwd, env):
@@ -353,10 +360,12 @@ def main():
 	a.bin = a.bin.replace('\\', '/').rstrip('/')
 	a.graphics = a.graphics.replace('\\', '/').rstrip('/')
 	env = tool_env(a.externals.replace('\\', '/'))
-	# (one kind of separator in every path a tool is given)
-	work = os.path.abspath(a.work).replace('\\', '/')
+	# (one kind of separator in every path a tool is given); the folder of this run's own (run_folder), emptied should
+	# one of its name be left
+	work = run_folder(os.path.abspath(a.work).replace('\\', '/'), os.getpid())
 	shutil.rmtree(work, ignore_errors=True)
 	os.makedirs(work)
+	print('the folder of this run: ' + work)
 	source = a.graphics + '/' + a.max
 	ligo = is_ligo_brick(a.max)
 

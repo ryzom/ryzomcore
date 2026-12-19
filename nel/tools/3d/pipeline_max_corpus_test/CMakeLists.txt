@@ -443,6 +443,12 @@ IF (Python3_Interpreter_FOUND)
 		COMMAND ${Python3_EXECUTABLE} snowballs_corpus_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+	# gltf_props_route_test.py: the folder a run of gltf_props_route.py works in, one of its own under the work folder
+	# it is given (needs neither binaries nor an asset checkout).
+	ADD_TEST(NAME pipeline_max_gltf_props_route_folder
+		COMMAND ${Python3_EXECUTABLE} gltf_props_route_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 	# pacs_prim_corpus.py: T1/T2 over PacsPrimSourceDirectories (stuff/<race>/decors/vegetations)
 	# + T3 export against <reference>/ecosystems/<eco>/pacs_prim, compared as parsed XML trees
 	# where the bytes differ (xml_compare.py; only a parsed difference fails). Landing state:
