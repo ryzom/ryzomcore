@@ -94,7 +94,8 @@ INSTALL(TARGETS zone_painter RUNTIME DESTINATION bin COMPONENT toolsmisc)
 
 # Saves of the painter, run as a program in its headless modes (no window, no 3D driver) over the
 # landscape files of NEL_GRAPHICS_DIR, checked with the document class of the library; skipped
-# when NEL_GRAPHICS_DIR is not set. Built with the other tests of NeL (WITH_NEL_TESTS).
+# when NEL_GRAPHICS_DIR is not set. Built with the other tests of NeL (WITH_NEL_TESTS). Its cases
+# of values not read at the time of a file run on copies of the repository's test scene.
 IF(WITH_NEL_TESTS)
 	add_test_executable(zone_painter_save_test
 		tests/zone_painter_save.test.cpp
@@ -108,6 +109,7 @@ IF(WITH_NEL_TESTS)
 		PRIVATE
 		ZONE_PAINTER_EXE="$<TARGET_FILE:zone_painter>"
 		ZONE_PAINTER_TEST_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/zone_painter_save_test_scratch"
+		PIPELINE_MAX_TEST_SCENE="${CMAKE_CURRENT_SOURCE_DIR}/../pipeline_max/test_scene/test_scene.max"
 	)
 	add_dependencies(zone_painter_save_test zone_painter)
 ENDIF()

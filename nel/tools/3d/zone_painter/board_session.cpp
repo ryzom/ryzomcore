@@ -185,14 +185,20 @@ void clearContextFiles()
 	g_NeighborScenes.clear();
 }
 
-void loadNeighborContextFiles(std::vector<SPaintZone> &zones, float cellSize,
-                                     const std::vector<std::string> &skipBasenames)
+/**
+ * The neighbour files of the open files (the hint chain), loaded read-only and placed. A neighbour's
+ * zones weld to the open zones and take part in their painting, so a neighbour whose zone has no
+ * place at the time of its file is not left out: false with the error in timeError, which the
+ * caller says, and the open (the session's, or a board operation's) is refused.
+ */
+bool loadNeighborContextFiles(std::vector<SPaintZone> &zones, float cellSize, const std::vector<std::string> &skipBasenames, std::string &timeError)
 {
+	timeError.clear();
 	clearContextFiles();
 	g_SessionHintCells.clear();
-	if (!g_LoadNeighbors) return;
-	if (g_StartupWorld.MaxDir.empty()) return;
-	if (!g_BoardSession && g_StartupWorld.Kind != ZPWS::Continent) return;
+	if (!g_LoadNeighbors) return true;
+	if (g_StartupWorld.MaxDir.empty()) return true;
+	if (!g_BoardSession && g_StartupWorld.Kind != ZPWS::Continent) return true;
 
 	// Home footprint origin (for ecosystem translation): globals when derived
 	float homeOriginX = 0.f, homeOriginY = 0.f;
@@ -373,10 +379,13 @@ void loadNeighborContextFiles(std::vector<SPaintZone> &zones, float cellSize,
 		const uint minBase = (uint)((g_EditableFiles.size() + g_ContextFiles.size() + 1) * 1000);
 		if (base < minBase) base = minBase;
 		const size_t before = zones.size();
-		if (!buildPaintZones(*nlm->Scene, zones, base, /*forceFrozen=*/true, p.Zone.Basename))
+		if (!buildPaintZones(*nlm->Scene, zones, base, /*forceFrozen=*/true, p.Zone.Basename,
+		        ZPTIME::SWhere(p.Zone.MaxPath, "the neighbour file cannot be placed, so the file that names it is not opened"), timeError))
 		{
-			fprintf(stderr, "WARNING: neighbor has no paint zones: %s\n", p.Zone.MaxPath.c_str());
 			freeLoadedMax(nlm);
+			if (!timeError.empty())
+				return false;
+			fprintf(stderr, "WARNING: neighbor has no paint zones: %s\n", p.Zone.MaxPath.c_str());
 			continue;
 		}
 		if (!p.Translate && before < zones.size() && havePrimaryBox)
@@ -488,6 +497,7 @@ void loadNeighborContextFiles(std::vector<SPaintZone> &zones, float cellSize,
 		       cf.Mirror ? " M" : "", base,
 		       p.Translate ? " (translated)" : "");
 	}
+	return true;
 }
 
 
@@ -685,7 +695,14 @@ bool rebuildWorkingSet(std::string &err, uint &outWelds, bool skipWriteBack, boo
 		const size_t before = zones.size();
 		// When demoted to RO (Editable=false), forceFrozen=true for all zones in file
 		const bool forceRo = !efi.Editable;
-		bool ok = buildPaintZones(*sceneLm->Scene, zones, base, forceRo, efi.Basename);
+		// (the board's opens check the file first, zonePlacesAtFileTime: a file of the working set has its places)
+		std::string timeError;
+		bool ok = buildPaintZones(*sceneLm->Scene, zones, base, forceRo, efi.Basename, ZPTIME::SWhere(efi.Path, "the file is not opened"), timeError);
+		if (!timeError.empty())
+		{
+			err = timeError;
+			return false;
+		}
 		if (!ok)
 		{
 			fprintf(stderr, "WARNING: rebuild: no zones in %s\n", efi.Path.c_str());
@@ -758,17 +775,30 @@ bool rebuildWorkingSet(std::string &err, uint &outWelds, bool skipWriteBack, boo
 		// hint of a spec'd brick reloads a second copy at the OLD cell after a drag/rotate.
 		for (size_t i = 0; i < g_PlaceContextSpecs.size(); ++i)
 			skip.push_back(g_PlaceContextSpecs[i].Basename);
-		loadNeighborContextFiles(zones, g_SessionCellSize, skip);
+		// (a neighbour without a place refuses the open that brings it: the caller rolls back)
+		std::string timeError;
+		if (!loadNeighborContextFiles(zones, g_SessionCellSize, skip, timeError))
+		{
+			err = timeError;
+			return false;
+		}
 	}
 	// re-apply place-context specs (CLI + scratch UI) after hint load.
 	// Failed specs are DROPPED - same rule as the initial assembly path. Keeping a
 	// soft-failed spec produced phantom C: board cells (provisional 1×1 occupancy, no
 	// RO geometry) that still collided and recorded as placeContext success.
+	// A brick whose zone has no place at the time of its file is not dropped: the rebuild
+	// fails, and the placement that asked for it is refused (the caller rolls back).
 	for (size_t pci = g_PlaceContextSpecs.size(); pci-- > 0; )
 	{
-		std::string perr;
-		if (!loadOnePlaceContext(zones, g_SessionCellSize, g_PlaceContextSpecs[pci], perr))
+		std::string perr, timeError;
+		if (!loadOnePlaceContext(zones, g_SessionCellSize, g_PlaceContextSpecs[pci], perr, timeError))
 		{
+			if (!timeError.empty())
+			{
+				err = timeError + "; its placement is refused";
+				return false;
+			}
 			fprintf(stderr, "WARNING: rebuild place-context: %s - dropping the placement\n",
 			        perr.c_str());
 			g_PlaceContextSpecs.erase(g_PlaceContextSpecs.begin() + (std::ptrdiff_t)pci);
@@ -1214,10 +1244,15 @@ bool scratchGetCellState(const std::string &basename, ZPUI::ESessionCellState &o
 	return false;
 }
 
-
-bool loadOnePlaceContext(std::vector<SPaintZone> &zones, float cellSize,
-                                const SPlaceContextSpec &pc, std::string &err)
+/**
+ * A context brick placed on the board (--place-context, the board's Place context), loaded
+ * read-only. False with err when it cannot be placed; when that is because its zone has no
+ * place at the time of its file, the same error in timeError too: its zones weld to the open
+ * ones like a neighbour's, so the caller refuses what placed it instead of dropping the spec.
+ */
+bool loadOnePlaceContext(std::vector<SPaintZone> &zones, float cellSize, const SPlaceContextSpec &pc, std::string &err, std::string &timeError)
 {
+	timeError.clear();
 	if (g_StartupWorld.MaxDir.empty())
 	{
 		err = "no world";
@@ -1252,10 +1287,11 @@ bool loadOnePlaceContext(std::vector<SPaintZone> &zones, float cellSize,
 	const uint minBase = (uint)((g_EditableFiles.size() + g_ContextFiles.size() + 1) * 1000);
 	if (base < minBase) base = minBase;
 	const size_t before = zones.size();
-	if (!buildPaintZones(*nlm->Scene, zones, base, /*forceFrozen=*/true, ze.Basename))
+	if (!buildPaintZones(*nlm->Scene, zones, base, /*forceFrozen=*/true, ze.Basename,
+	        ZPTIME::SWhere(ze.MaxPath, "the context brick cannot be placed"), timeError))
 	{
 		freeLoadedMax(nlm);
-		err = "no zones in " + ze.Basename;
+		err = timeError.empty() ? "no zones in " + ze.Basename : timeError;
 		return false;
 	}
 	// Home footprint origin (prefer derived globals when set)
@@ -1928,6 +1964,12 @@ bool scratchOpenEditableImpl(int cx, int cy, const std::string &basenameIn, std:
 	}
 	std::string roWhy;
 	const bool saveable = zpLoadedSaveable(extra, roWhy);
+	// The places of its zones, before the board changes: a zone without one refuses the open whole
+	if (!zonePlacesAtFileTime(*extra, ze.MaxPath, ze.Basename, !saveable, err))
+	{
+		freeLoadedMax(extra);
+		return false;
+	}
 	if (!saveable)
 		fprintf(stderr, "WARNING: '%s' opens read-only, it cannot be saved: %s\n", ze.Basename.c_str(), roWhy.c_str());
 	SEditableFileInfo efi;

@@ -256,6 +256,12 @@ bool sessionOpenZoneImpl(const std::string &basename, std::string &err)
 	}
 	std::string roWhy;
 	const bool saveable = zpLoadedSaveable(extra, roWhy);
+	// The places of its zones, before the session changes: a zone without one refuses the open whole
+	if (!zonePlacesAtFileTime(*extra, ze->MaxPath, ze->Basename, !saveable, err))
+	{
+		freeLoadedMax(extra);
+		return false;
+	}
 	if (!saveable)
 		fprintf(stderr, "WARNING: '%s' opens read-only, it cannot be saved: %s\n", ze->Basename.c_str(), roWhy.c_str());
 	SEditableFileInfo efi;

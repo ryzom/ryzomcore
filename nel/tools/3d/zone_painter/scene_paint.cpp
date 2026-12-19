@@ -196,9 +196,10 @@ bool writeZone(NL3D::CZone &zone, const std::string &path)
 // of editable files; null-edit round-trips the whole file.
 //
 // Returns a same-length bool vector: true = eligible paint target when not forceFrozen.
+// quiet: the read-only context lines are not printed (a check that runs before the build).
 void computeZoneEligibility(const std::vector<SZoneNode> &nodes,
-                                   const std::string &fileBasename,
-                                   std::vector<bool> &eligible)
+    const std::string &fileBasename,
+    std::vector<bool> &eligible, bool quiet)
 {
 	eligible.assign(nodes.size(), false);
 	if (nodes.empty())
@@ -260,7 +261,7 @@ void computeZoneEligibility(const std::vector<SZoneNode> &nodes,
 		else if (!nonFrozen.empty())
 			eligible[nonFrozen[0]] = true;
 		for (size_t k = 0; k < nonFrozen.size(); ++k)
-			if (!eligible[nonFrozen[k]])
+			if (!quiet && !eligible[nonFrozen[k]])
 				printf("eligibility: '%s' node '%s' non-export → read-only context\n",
 				       fileBasename.c_str(),
 				       ucstring(nodes[nonFrozen[k]].Node->userName()).toUtf8().c_str());
@@ -272,7 +273,7 @@ void computeZoneEligibility(const std::vector<SZoneNode> &nodes,
 		for (size_t i = 0; i < nodes.size(); ++i)
 			eligible[i] = nodes[i].Selected;
 		for (size_t k = 0; k < nonFrozen.size(); ++k)
-			if (!eligible[nonFrozen[k]])
+			if (!quiet && !eligible[nonFrozen[k]])
 				printf("eligibility: '%s' node '%s' non-export → read-only context\n",
 				    fileBasename.c_str(),
 				    ucstring(nodes[nonFrozen[k]].Node->userName()).toUtf8().c_str());
@@ -321,7 +322,7 @@ void computeZoneEligibility(const std::vector<SZoneNode> &nodes,
 			// Only the FIRST (export writes one .zone and exits)
 			for (size_t j = i + 1; j < nodes.size(); ++j)
 			{
-				if (nodes[j].Frozen) continue;
+				if (quiet || nodes[j].Frozen) continue;
 				printf("eligibility: '%s' node '%s' not first exportable → read-only context\n",
 				       fileBasename.c_str(),
 				       ucstring(nodes[j].Node->userName()).toUtf8().c_str());
@@ -352,11 +353,17 @@ bool boardSkipEmbedded()
  * eligible zone(s) as RO. Legacy direct-.max and --embedded-context keep display of
  * embedded RO copies. Save still round-trips every carrier byte-faithfully (load-time
  * display filter only; nodes remain in the scene graph).
+ *
+ * The place of each zone shown is its object TM at the time of the file. Where a value of it
+ * is not read there, the file adds no zone at all (refused as a whole, as `where` says, the
+ * zones it had added taken off again): false with the error in timeError, which the caller
+ * says. quiet: nothing printed (zonePlacesAtFileTime checks an open with it).
  */
-bool buildPaintZones(CScene &scene, std::vector<SPaintZone> &zones,
-                            uint zoneIdOffset, bool forceFrozen,
-                            const std::string &fileBasename)
+bool buildPaintZones(CScene &scene, std::vector<SPaintZone> &zones, uint zoneIdOffset, bool forceFrozen, const std::string &fileBasename,
+    const ZPTIME::SWhere &where, std::string &timeError, bool quiet)
 {
+	timeError.clear();
+	const size_t firstAdded = zones.size();
 	std::vector<SZoneNode> nodes;
 	collectZoneNodes(scene, nodes);
 	std::vector<bool> eligible;
@@ -365,7 +372,7 @@ bool buildPaintZones(CScene &scene, std::vector<SPaintZone> &zones,
 	if (forceFrozen && !boardSkipEmbedded())
 		eligible.assign(nodes.size(), false); // legacy neighbor: all RO display
 	else
-		computeZoneEligibility(nodes, fileBasename, eligible);
+		computeZoneEligibility(nodes, fileBasename, eligible, quiet);
 
 	const bool skipEmb = boardSkipEmbedded();
 	SNodeTMCache tmCache;
@@ -398,10 +405,16 @@ bool buildPaintZones(CScene &scene, std::vector<SPaintZone> &zones,
 		if (!evalNodePatch(node, ep, err))
 		{
 			// The plugin showed a message box and kept going; keep the surviving zones displayed.
-			fprintf(stderr, "WARNING: node '%s': %s (zone skipped)\n", name.c_str(), err.c_str());
+			if (!quiet)
+				fprintf(stderr, "WARNING: node '%s': %s (zone skipped)\n", name.c_str(), err.c_str());
 			continue;
 		}
-		Matrix3M objectTM = getObjectTM(node, tmCache);
+		Matrix3M objectTM;
+		if (!ZPTIME::read(where, "the place of its zone '" + name + "'", name, [&] { objectTM = getObjectTM(node, tmCache); }, &timeError))
+		{
+			zones.erase(zones.begin() + (std::ptrdiff_t)firstAdded, zones.end());
+			return false;
+		}
 		SPaintZone pz;
 		pz.Node = node;
 		// Neighbor files / non-eligible / frozen → read-only context (when displayed).
@@ -412,7 +425,8 @@ bool buildPaintZones(CScene &scene, std::vector<SPaintZone> &zones,
 		pz.ZoneId = zoneIdOffset + (uint)i;
 		if (!buildPatchInfo(ep, objectTM, (int)pz.ZoneId, pz.Patches, err))
 		{
-			fprintf(stderr, "WARNING: node '%s': %s (zone skipped)\n", name.c_str(), err.c_str());
+			if (!quiet)
+				fprintf(stderr, "WARNING: node '%s': %s (zone skipped)\n", name.c_str(), err.c_str());
 			continue;
 		}
 		pz.Ep = ep;
@@ -422,18 +436,34 @@ bool buildPaintZones(CScene &scene, std::vector<SPaintZone> &zones,
 		zones.push_back(pz);
 		any = true;
 		if (pz.Frozen) ++nRo; else ++nEligible;
-		if (g_verbose)
+		if (g_verbose && !quiet)
 			printf("zone %u '%s'%s: %u patches\n", pz.ZoneId, pz.Name.c_str(),
 			       pz.Frozen ? " FROZEN" : "", (uint)pz.Patches.size());
 	}
-	if (skipEmb && nSkipped)
+	if (skipEmb && nSkipped && !quiet)
 		printf("board authority '%s': skipped %u embedded/non-eligible zone(s): %s\n",
 		       fileBasename.c_str(), nSkipped, skippedNames.c_str());
-	if (!forceFrozen && any)
+	if (!forceFrozen && any && !quiet)
 		printf("eligibility '%s': %u editable, %u read-only context (all-zones=%s board-skip=%s)\n",
 		       fileBasename.c_str(), nEligible, nRo, g_AllZones ? "on" : "off",
 		       skipEmb ? "on" : "off");
 	return any;
+}
+
+/**
+ * What opening a file as an editable reads at the time of the file, read before anything of
+ * the session changes (the board's opens): the place of every zone buildPaintZones shows of it.
+ * False with the error, "the file is not opened", when a value of one is not read there.
+ */
+bool zonePlacesAtFileTime(PMAXLOAD::SLoadedMax &lm, const std::string &path, const std::string &fileBasename, bool forceFrozen, std::string &err)
+{
+	std::vector<SPaintZone> probe;
+	std::string timeError;
+	buildPaintZones(*lm.Scene, probe, 0, forceFrozen, fileBasename, ZPTIME::SWhere(path, "the file is not opened"), timeError, true);
+	if (timeError.empty())
+		return true;
+	err = timeError;
+	return false;
 }
 
 /** Next free zone id base after the highest already-assigned id (leave a gap of 1). */

@@ -12,6 +12,11 @@
  *   overwrite path keeps a .bak of the file it replaced;
  * - the paint targets of a transition file (--dump-zone-props) are the patches the export takes.
  * The tests are skipped when NEL_GRAPHICS_DIR is not set.
+ *
+ * And the values of a file the painter does not read at the time it was saved at: copies of the test scene
+ * of the repository (pipeline_max/test_scene/test_scene.max), made here and never kept, whose stored time
+ * says frame 25, where its controllers with keys at frames 0 to 10 hold no value the tools read, and in
+ * which a node of the case is linked under the keyed box anim_box.
  */
 
 /*
@@ -40,6 +45,8 @@
 #include <nel/misc/path.h>
 
 #include "../../pipeline_max/max_document.h"
+#include "../../pipeline_max/scene.h"
+#include "../../pipeline_max/builtin/node_impl.h"
 
 #include <gtest/gtest.h>
 
@@ -47,6 +54,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <string>
@@ -176,6 +184,88 @@ bool libraryNullSave(const std::string &file, const std::string &out, std::strin
 	CMaxDocument::SSaveOptions opt;
 	opt.Assemble = true;
 	return doc.saveCopy(out, err, opt);
+}
+
+PIPELINE::MAX::BUILTIN::CNodeImpl *nodeNamed(PIPELINE::MAX::CScene *scene, const std::string &name)
+{
+	PIPELINE::MAX::CSceneClassContainer *container = scene->container();
+	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+	{
+		PIPELINE::MAX::BUILTIN::CNodeImpl *node = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(container->getByStorageIndex(i));
+		if (node && ucstring(node->userName()).toUtf8() == name)
+			return node;
+	}
+	return nullptr;
+}
+
+/// A copy of the test scene whose stored time says the given ticks (the leaf 0x0070 of the time configuration of its Config
+/// stream, 4 bytes, stored 0) and in which the nodes named are linked under the keyed box anim_box (its position has keys at
+/// frames 0, 5 and 10, the value the file stores of it holds at frame 0 only)
+bool testSceneCopy(const std::string &target, sint32 ticks, const std::vector<std::string> &underKeyedBox, std::string &err)
+{
+	CMaxDocument doc;
+	if (!doc.load(PIPELINE_MAX_TEST_SCENE, err, false))
+		return false;
+	PIPELINE::MAX::BUILTIN::CNodeImpl *box = nodeNamed(doc.scene(), "anim_box");
+	if (!box)
+	{
+		err = "no node anim_box in the test scene";
+		return false;
+	}
+	for (size_t i = 0; i < underKeyedBox.size(); ++i)
+	{
+		PIPELINE::MAX::BUILTIN::CNodeImpl *node = nodeNamed(doc.scene(), underKeyedBox[i]);
+		if (!node)
+		{
+			err = "no node " + underKeyedBox[i] + " in the test scene";
+			return false;
+		}
+		node->setParent(box);
+	}
+	CMaxDocument::SSaveOptions options;
+	if (ticks != 0)
+	{
+		const std::vector<uint8> *stored = doc.stream("Config");
+		if (!stored)
+		{
+			err = "no Config stream";
+			return false;
+		}
+		std::vector<uint8> config = *stored;
+		const uint8 leaf[10] = { 0x70, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+		size_t found = std::string::npos, count = 0;
+		for (size_t i = 0; i + sizeof(leaf) <= config.size(); ++i)
+		{
+			if (memcmp(&config[i], leaf, sizeof(leaf)) == 0)
+			{
+				found = i;
+				++count;
+			}
+		}
+		if (count != 1)
+		{
+			err = NLMISC::toString("the time leaf is found %u times in the Config stream", (uint)count);
+			return false;
+		}
+		memcpy(&config[found + 6], &ticks, 4);
+		options.ReplaceStreams.push_back(CMaxDocument::TStream("Config", config));
+	}
+	return doc.saveCopy(target, err, options);
+}
+
+/// The error the readers give for the position of anim_box at frame 25, as the painter says it of a node linked under it
+const char *const s_BoxNotAt25 = "(node 'anim_box': its Bezier Position controller (0x00002008, 0x00000000) has no value at frame 25 that the tools read: "
+                                 "it has 3 keys, from frame 0 to frame 10";
+
+/// The lines of a log that hold a text
+std::string linesWith(const std::string &log, const std::string &text)
+{
+	std::ifstream f(log.c_str());
+	std::string line, out;
+	while (std::getline(f, line))
+		if (line.find(text) != std::string::npos)
+			out += line + "\n";
+	return out;
 }
 
 } // namespace
@@ -362,6 +452,70 @@ TEST(ZonePainterSave, ScriptedPaintUndoAndOverwrite)
 	EXPECT_TRUE(logHas(dir + "ow.log", "OK save (overwrite) -> ")) << tail(dir + "ow.log", 6);
 	EXPECT_TRUE(bytesOf(ow + "src.max") == painted);
 	EXPECT_TRUE(bytesOf(ow + "src.max.bak") == bytesOf(source));
+}
+
+// A zone whose place is not read at the time of its file refuses the open as a whole, in every mode that opens a file: the
+// error names the file, the zone, the node and its controller, and the remedy; exit code 1, nothing written. The brick 1_AA
+// linked under anim_box: at frame 25 it has no place, at frame 0 the same file opens
+TEST(ZonePainterValueAtTime, AZoneWithoutAPlaceAtTheTimeOfItsFileRefusesTheOpen)
+{
+	const std::string dir = scratchDir("time_zone");
+	const std::string at25 = dir + "brick_at_25.max", at0 = dir + "brick_at_0.max";
+	std::string err;
+	ASSERT_TRUE(testSceneCopy(at25, 4000, { "1_AA" }, err)) << err;
+	ASSERT_TRUE(testSceneCopy(at0, 0, { "1_AA" }, err)) << err;
+	const std::string said = "ERROR: " + at25 + ": the file is not opened: the place of its zone '1_AA' is not read at the time of the file " + s_BoxNotAt25;
+
+	EXPECT_EQ(1, runPainter({ at25, "--null-edit", "--out", dir + "null.max" }, dir + "null.log")) << tail(dir + "null.log", 6);
+	EXPECT_TRUE(logHas(dir + "null.log", said)) << tail(dir + "null.log", 6);
+	EXPECT_TRUE(logHas(dir + "null.log", "Save the file with the time slider at frame 0, where the tools read every controller)"))
+	    << linesWith(dir + "null.log", "ERROR");
+	EXPECT_FALSE(NLMISC::CFile::fileExists(dir + "null.max"));
+
+	const std::string zonesDir = dir + "zones/";
+	NLMISC::CFile::createDirectoryTree(zonesDir);
+	EXPECT_EQ(1, runPainter({ at25, "--dump-zones", zonesDir }, dir + "zones.log")) << tail(dir + "zones.log", 6);
+	EXPECT_TRUE(logHas(dir + "zones.log", said)) << tail(dir + "zones.log", 6);
+	std::vector<std::string> written;
+	NLMISC::CPath::getPathContent(zonesDir, false, false, true, written);
+	EXPECT_TRUE(written.empty()) << written.size() << " zones written";
+
+	// the file at frame 0: the zone has its place, the open goes on
+	EXPECT_EQ(0, runPainter({ at0, "--dump-zones", dir + "zones0/" }, dir + "zones0.log")) << tail(dir + "zones0.log", 6);
+	EXPECT_FALSE(logHas(dir + "zones0.log", "is not read at the time of the file")) << linesWith(dir + "zones0.log", "ERROR");
+}
+
+// No save is written from a file whose zone has no place at the time of the file: the scripted paint with --save, and the
+// overwrite of the panel's save, write no file and no backup (the bank of the lacustre fixture, NEL_GRAPHICS_DIR)
+TEST(ZonePainterValueAtTime, NoSaveIsWrittenFromAFileWhoseZoneHasNoPlace)
+{
+	const std::string graphics = graphicsDir();
+	const std::string bank = graphics + "landscape/_texture_tiles/lacustre/lacustre.bank";
+	if (graphics.empty() || !NLMISC::CFile::fileExists(bank))
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not hold the lacustre bank";
+	const std::string dir = scratchDir("time_save");
+	const std::string src = dir + "src.max";
+	std::string err;
+	ASSERT_TRUE(testSceneCopy(src, 4000, { "1_AA" }, err)) << err;
+	{
+		std::ofstream f((dir + "none.script").c_str());
+		f << "# nothing painted\n";
+	}
+	const std::string said = "ERROR: " + src + ": the file is not opened: the place of its zone '1_AA' is not read at the time of the file " + s_BoxNotAt25;
+
+	EXPECT_EQ(1, runPainter({ src, "--bank", bank, "--paint-script", dir + "none.script", "--save", dir + "saved.max" }, dir + "save.log"))
+	    << tail(dir + "save.log", 6);
+	EXPECT_TRUE(logHas(dir + "save.log", said)) << tail(dir + "save.log", 6);
+	EXPECT_FALSE(NLMISC::CFile::fileExists(dir + "saved.max"));
+
+	const std::string ow = dir + "ow/";
+	NLMISC::CFile::createDirectoryTree(ow);
+	EXPECT_EQ(1, runPainter({ src, "--bank", bank, "--paint-script", dir + "none.script", "--panel-save-test", "overwrite", "--out", ow + "x.max" }, dir + "ow.log"))
+	    << tail(dir + "ow.log", 6);
+	EXPECT_TRUE(logHas(dir + "ow.log", said)) << tail(dir + "ow.log", 6);
+	std::vector<std::string> written;
+	NLMISC::CPath::getPathContent(ow, false, false, true, written);
+	EXPECT_TRUE(written.empty()) << written.size() << " files written, the first " << (written.empty() ? std::string() : written[0]);
 }
 
 /* end of file */

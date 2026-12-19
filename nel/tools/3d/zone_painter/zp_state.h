@@ -50,6 +50,7 @@
 // nested types the shared structs embed.)
 #include "workspace_discovery.h"
 #include "../pipeline_max_export_common/patch_eval.h"
+#include "zp_value_at_time.h"
 
 // Forward decls (heavy headers pulled in by the .cpp TUs themselves)
 namespace NL3D
@@ -1002,12 +1003,12 @@ bool zpKeyDigitPushed(uint digit);
 // scene_paint.cpp
 bool writeZone(NL3D::CZone &zone, const std::string &path);
 void computeZoneEligibility(const std::vector<SZoneNode> &nodes,
-                            const std::string &fileBasename,
-                            std::vector<bool> &eligible);
+    const std::string &fileBasename,
+    std::vector<bool> &eligible, bool quiet = false);
 bool boardSkipEmbedded();
-bool buildPaintZones(PIPELINE::MAX::CScene &scene, std::vector<SPaintZone> &zones,
-                     uint zoneIdOffset, bool forceFrozen,
-                     const std::string &fileBasename = std::string());
+bool buildPaintZones(PIPELINE::MAX::CScene &scene, std::vector<SPaintZone> &zones, uint zoneIdOffset, bool forceFrozen, const std::string &fileBasename,
+    const ZPTIME::SWhere &where, std::string &timeError, bool quiet = false);
+bool zonePlacesAtFileTime(PMAXLOAD::SLoadedMax &lm, const std::string &path, const std::string &fileBasename, bool forceFrozen, std::string &err);
 uint nextZoneIdBase(const std::vector<SPaintZone> &zones);
 void translateZonesXY(std::vector<SPaintZone> &zones, size_t begin, size_t end,
                       float dx, float dy);
@@ -1264,10 +1265,8 @@ bool zpScriptScreenshotImpl(const std::string &path, std::string &err);
 
 // board_session.cpp
 void clearContextFiles();
-void loadNeighborContextFiles(std::vector<SPaintZone> &zones, float cellSize,
-                              const std::vector<std::string> &skipBasenames);
-bool loadOnePlaceContext(std::vector<SPaintZone> &zones, float cellSize,
-                         const SPlaceContextSpec &pc, std::string &err);
+bool loadNeighborContextFiles(std::vector<SPaintZone> &zones, float cellSize, const std::vector<std::string> &skipBasenames, std::string &timeError);
+bool loadOnePlaceContext(std::vector<SPaintZone> &zones, float cellSize, const SPlaceContextSpec &pc, std::string &err, std::string &timeError);
 void placeContextRange(std::vector<SPaintZone> &zones, size_t rb, size_t re,
                        float cOx, float cOy, int cw, int ch,
                        float boardOriginX, float boardOriginY, float cellSize,

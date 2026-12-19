@@ -1918,8 +1918,15 @@ args.addArg("", "instances", "NxM",
 		const bool saveable = zpLoadedSaveable(sceneLm, roWhy);
 		if (!saveable)
 			fprintf(stderr, "WARNING: '%s' opens read-only, it cannot be saved: %s\n", editables[ei].Basename.c_str(), roWhy.c_str());
-		bool ok = buildPaintZones(*sceneLm->Scene, zones, base, /*forceFrozen=*/!saveable,
-		    editables[ei].Basename);
+		std::string timeError;
+		bool ok = buildPaintZones(*sceneLm->Scene, zones, base, /*forceFrozen=*/!saveable, editables[ei].Basename,
+		    ZPTIME::SWhere(editables[ei].MaxPath, "the file is not opened"), timeError);
+		if (!timeError.empty())
+		{
+			// (a zone whose place is not read: nothing is opened, nothing written)
+			ZPTIME::say(timeError);
+			return 1;
+		}
 		if (!ok && ei == 0 && !nullEdit)
 		{
 			fprintf(stderr, "ERROR: no displayable RklPatch zone in %s\n", editables[ei].MaxPath.c_str());
@@ -2079,8 +2086,17 @@ args.addArg("", "instances", "NxM",
 			const bool saveable = zpLoadedSaveable(extra, roWhy);
 			if (!saveable)
 				fprintf(stderr, "WARNING: --open-editable: '%s' opens read-only, it cannot be saved: %s\n", ze.Basename.c_str(), roWhy.c_str());
-			if (!buildPaintZones(*extra->Scene, zones, base, /*forceFrozen=*/!saveable, ze.Basename))
+			std::string timeError;
+			if (!buildPaintZones(*extra->Scene, zones, base, /*forceFrozen=*/!saveable, ze.Basename, ZPTIME::SWhere(ze.MaxPath, "the file is not opened"),
+			        timeError))
+			{
+				if (!timeError.empty())
+				{
+					ZPTIME::say(timeError);
+					return 1;
+				}
 				fprintf(stderr, "WARNING: --open-editable: no paint zones in %s\n", ze.MaxPath.c_str());
+			}
 			SEditableFileInfo efi;
 			efi.Path = ze.MaxPath;
 			efi.Basename = ze.Basename;
@@ -2165,17 +2181,28 @@ args.addArg("", "instances", "NxM",
 		// Specs are authoritative - same rule as the session rebuild
 		for (size_t i = 0; i < g_PlaceContextSpecs.size(); ++i)
 			skip.push_back(g_PlaceContextSpecs[i].Basename);
-		loadNeighborContextFiles(zones, cellSize, skip);
+		std::string timeError;
+		if (!loadNeighborContextFiles(zones, cellSize, skip, timeError))
+		{
+			ZPTIME::say(timeError);
+			return 1;
+		}
 	}
 
 	// --place-context "dx,dy:basename" (ecosystem / board) - load as RO at offset.
-	// Failed specs are DROPPED (they would retry on every rebuild and show phantom cells).
+	// Failed specs are DROPPED (they would retry on every rebuild and show phantom cells),
+	// but for a brick whose zone has no place at the time of its file: that refuses the open.
 	normalizePlaceContextSpecBasenames(); // idempotent; covers the no-neighbor-load path
 	for (size_t pci = g_PlaceContextSpecs.size(); pci-- > 0; )
 	{
-		std::string perr;
-		if (!loadOnePlaceContext(zones, cellSize, g_PlaceContextSpecs[pci], perr))
+		std::string perr, timeError;
+		if (!loadOnePlaceContext(zones, cellSize, g_PlaceContextSpecs[pci], perr, timeError))
 		{
+			if (!timeError.empty())
+			{
+				ZPTIME::say(timeError + "; nothing is opened");
+				return 1;
+			}
 			fprintf(stderr, "WARNING: %s - dropping the placement\n", perr.c_str());
 			g_PlaceContextSpecs.erase(g_PlaceContextSpecs.begin() + (std::ptrdiff_t)pci);
 		}
