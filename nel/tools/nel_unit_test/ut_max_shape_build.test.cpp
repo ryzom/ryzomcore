@@ -1594,6 +1594,43 @@ TEST_F(CUTMaxShapeCorpus, APrimitiveWithoutGeneratedMappingHasNoMapChannel)
 	freeScene(lm);
 }
 
+// A shape file that several nodes of a file write is an asset authoring fault the export says: the file of the worm
+// effects has two nodes named pr_fx_lombriqueA and two named pr_fx_lombriqueB (the later ones with an FFD modifier); the
+// reference export holds the shapes of the first ones (its export process does not write over a newer file), this export
+// wrote both and kept the later ones. A file whose nodes have names of their own has none
+TEST_F(CUTMaxShapeCorpus, AShapeFileThatSeveralNodesWriteIsAnAssetFault)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	{
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + "sfx/meshtoparticle/pr_fx_lombrique.max", lm));
+		MAXSHAPE::SSceneNodes nodes;
+		MAXSHAPE::collectSceneNodes(lm.Scene->container(), nodes);
+		std::vector<MAXSHAPE::SShapeFileWriters> several;
+		MAXSHAPE::shapeFilesOfSeveralNodes(nodes, several);
+		ASSERT_EQ(2u, (uint)several.size());
+		EXPECT_EQ("pr_fx_lombriquea.shape", several[0].File);
+		EXPECT_EQ("pr_fx_lombriqueb.shape", several[1].File);
+		for (size_t i = 0; i < several.size(); ++i)
+		{
+			EXPECT_FALSE(several[i].Coarse);
+			ASSERT_EQ(2u, (uint)several[i].Nodes.size());
+			EXPECT_EQ(several[i].Nodes[0], several[i].Nodes[1]);
+		}
+		freeScene(lm);
+	}
+	{
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + "sfx/meshtoparticle/nrgcircle.max", lm));
+		MAXSHAPE::SSceneNodes nodes;
+		MAXSHAPE::collectSceneNodes(lm.Scene->container(), nodes);
+		std::vector<MAXSHAPE::SShapeFileWriters> several;
+		MAXSHAPE::shapeFilesOfSeveralNodes(nodes, several);
+		EXPECT_TRUE(several.empty());
+		freeScene(lm);
+	}
+}
+
 // The sides of a Cylinder with generated mapping run u from 0 to 1 around it, the seam towards +Y: the 18-sided cylinder
 // NrgCircle01 (its caps taken off by an Edit Mesh, its map turned half round by its material) has in the reference export
 // U = 0.25 - k/18 at its ring vertex k, wrapped into 0..1, and 0.25 - 4/18 + 1 at vertex 4 on the side between the

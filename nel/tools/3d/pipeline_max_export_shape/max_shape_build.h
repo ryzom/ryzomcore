@@ -210,6 +210,23 @@ void collectSceneNodes(CSceneClassContainer *ssc, SSceneNodes &out);
 /// shapeProcessSelectsNode, and not a LOD slave of another node.
 bool shapeProcessExportsNode(INode &node, const SSceneNodes &nodes);
 
+/// A shape file that several nodes of the scene write: their names have the same file name (in lower case) and the shapes
+/// go to the same folder (with a coarse mesh or without).
+struct SShapeFileWriters
+{
+	std::string File; ///< the file name, "<node name in lower case>.shape"
+	bool Coarse; ///< in the folder of the shapes with a coarse mesh
+	std::vector<std::string> Nodes; ///< the names of the nodes, in the order of the scene
+	SShapeFileWriters()
+	    : Coarse(false)
+	{
+	}
+};
+
+/// The shape files that several nodes the shape process exports write, in the order of the scene: an asset authoring
+/// fault (one output comes from one input), which the export reports
+void shapeFilesOfSeveralNodes(const SSceneNodes &nodes, std::vector<SShapeFileWriters> &out);
+
 /// The exporter's per-node build: the special shapes (remanence, flare, water), the multi-LOD
 /// mesh, or the single mesh (CMesh, CMeshMRM, CMeshMRMSkinned), with skinning, the interface weld,
 /// animated materials, auto animation and the dist max. Returns NULL when the node gives no

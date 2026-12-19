@@ -230,6 +230,19 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 		NODEPROPS::ambiguousNodeReferences(impls, mistakes);
 		for (size_t i = 0; i < mistakes.size(); ++i)
 			fprintf(stderr, "%s\n", mistakes[i].c_str());
+		// A shape file that several nodes write: an asset authoring fault, said once for the scene (each shape is written,
+		// the file holds the last; the export process of the modelling program does not write a shape over a file newer
+		// than the .max file, so its file holds the first)
+		std::vector<MAXSHAPE::SShapeFileWriters> several;
+		MAXSHAPE::shapeFilesOfSeveralNodes(nodes, several);
+		for (size_t i = 0; i < several.size(); ++i)
+		{
+			std::string names;
+			for (size_t n = 0; n < several[i].Nodes.size(); ++n)
+				names += (n ? ", '" : "'") + several[i].Nodes[n] + "'";
+			fprintf(stderr, "ASSET ERROR: the shape '%s' of %s is written by %u nodes (%s): which of their shapes the folder keeps depends on the order of the export (this export leaves the last one's, the export process of the reference the first one's); give each node a name of its own\n",
+			    several[i].File.c_str(), maxPath.c_str(), (uint)several[i].Nodes.size(), names.c_str());
+		}
 	}
 	if (lmc)
 		MAXSHAPE::beginLightmapScene(nodes, *lmc);

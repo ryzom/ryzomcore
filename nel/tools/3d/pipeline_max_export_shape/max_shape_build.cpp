@@ -1103,6 +1103,35 @@ bool shapeProcessExportsNode(INode &node, const SSceneNodes &nodes)
 	return true;
 }
 
+void shapeFilesOfSeveralNodes(const SSceneNodes &nodes, std::vector<SShapeFileWriters> &out)
+{
+	out.clear();
+	// (a file and its folder: the shapes with a coarse mesh go to a folder of their own)
+	std::map<std::pair<bool, std::string>, size_t> at;
+	std::vector<SShapeFileWriters> files;
+	for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
+	{
+		INode &node = *nodes.AllNodes[i];
+		if (!shapeProcessExportsNode(node, nodes))
+			continue;
+		const std::string name = nodeName(node);
+		const std::pair<bool, std::string> key(nodeHasCoarseLod(node, nodes), NLMISC::toLowerAscii(name) + ".shape");
+		std::map<std::pair<bool, std::string>, size_t>::const_iterator it = at.find(key);
+		if (it == at.end())
+		{
+			at[key] = files.size();
+			files.push_back(SShapeFileWriters());
+			files.back().File = key.second;
+			files.back().Coarse = key.first;
+			it = at.find(key);
+		}
+		files[it->second].Nodes.push_back(name);
+	}
+	for (size_t i = 0; i < files.size(); ++i)
+		if (files[i].Nodes.size() > 1)
+			out.push_back(files[i]);
+}
+
 // Geometry classes the shape build has no builder for (built only by other processes).
 static bool hasNoShapeBuilder(const NLMISC::CClassId &cid)
 {
