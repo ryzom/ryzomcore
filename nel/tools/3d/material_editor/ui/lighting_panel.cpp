@@ -29,12 +29,14 @@
 // before the NeL headers, which bring the X11 ones on Linux
 #include <QApplication>
 #include <QComboBox>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
+#include <QPainter>
 #include <QPlainTextEdit>
+#include <QResizeEvent>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QStandardItemModel>
 #include <QStyle>
 #include <QToolButton>
@@ -47,7 +49,9 @@
 #include "widgets/color_selector_dialog.h"
 #include "widgets/color_swatch.h"
 #include "widgets/derived_palette.h"
+#include "widgets/elided_controls.h"
 #include "widgets/spinner.h"
+#include "widgets/wrap_rows_layout.h"
 
 #include <nel/misc/common.h>
 
@@ -56,14 +60,19 @@
 namespace {
 
 /// The columns every set shares, so that the rows of all sets line up: the indent of the lights
-/// under their set, the switch and name, the swatch, the row's menu, the role, the azimuth and the
-/// elevation (a light of the file has its details over the last two).
+/// under their set, the switch and name, the swatch, the row's menu; then the mark of the light that
+/// reaches lightmaps, the role, the azimuth and the elevation (a light of the file has its details over
+/// the last two). In a panel as wide as all of them a light is one line. In a narrower one every light
+/// is two lines, the columns from the mark on under the first ones (NLMTLUI::CWrapRowsLayout): the name
+/// and the role give up width before anything is cut off, so the panel never needs to scroll sideways.
 enum TColumn
 {
 	ColumnIndent = 0,
 	ColumnName,
 	ColumnSwatch,
 	ColumnMenu,
+	/// The first column of the second line of a wrapped row.
+	ColumnMark,
 	ColumnRole,
 	ColumnAzimuth,
 	ColumnElevation,
@@ -73,8 +82,12 @@ const int s_Indent = 14;
 const int s_NameWidth = 150;
 const int s_SwatchWidth = 30;
 const int s_MenuWidth = 16;
+const int s_MarkWidth = 18;
 const int s_SpinnerWidth = 52;
 const int s_Spacing = 6;
+/// What the name and the role may shrink to in a wrapped row.
+const int s_NameShrunk = 60;
+const int s_RoleShrunk = 40;
 /// The File set scrolls beyond this height.
 const int s_FileRowsHeight = 180;
 const char *s_ColourNames[3] = { "Diffuse", "Ambient", "Specular" };
@@ -155,24 +168,93 @@ bool pointModelRole(TLightRole role)
 	return role == RoleFarPoint || role == RolePoint || role == RoleSpot || role == RoleAmbientPoint;
 }
 
-/// The column widths of a grid of the panel.
-void setupColumns(QGridLayout *grid, int roleWidth)
+/// A table of the panel: the columns of the lights.
+NLMTLUI::CWrapRowsLayout *makeTable(QWidget *parent, int roleWidth)
 {
-	grid->setHorizontalSpacing(s_Spacing);
-	grid->setVerticalSpacing(2);
-	grid->setContentsMargins(0, 0, 0, 0);
-	const int widths[ColumnCount] = { s_Indent - s_Spacing, s_NameWidth, s_SwatchWidth, s_MenuWidth, roleWidth, s_SpinnerWidth, s_SpinnerWidth };
+	NLMTLUI::CWrapRowsLayout *table = new NLMTLUI::CWrapRowsLayout(parent);
+	table->setColumns(ColumnCount, ColumnMark);
+	table->setSpacings(s_Spacing, 2, 1);
+	table->setSecondLineIndent(s_Indent);
+	const int widths[ColumnCount] = { s_Indent - s_Spacing, s_NameWidth, s_SwatchWidth, s_MenuWidth, s_MarkWidth, roleWidth, s_SpinnerWidth, s_SpinnerWidth };
 	for (int c = 0; c < ColumnCount; ++c)
-		grid->setColumnMinimumWidth(c, widths[c]);
-	grid->setColumnStretch(ColumnCount, 1);
+		table->setColumnWidth(c, widths[c], c == ColumnName ? s_NameShrunk : (c == ColumnRole ? s_RoleShrunk : -1));
+	return table;
+}
+
+/// A label of one line that cuts its text with an ellipsis where it is narrower than the text (a role, the details of a
+/// light of the file, in a column that gave up width).
+class CCutLabel : public QLabel
+{
+public:
+	explicit CCutLabel(const QString &text = QString(), QWidget *parent = nullptr)
+	    : QLabel(text, parent)
+	{
+	}
+
+	QSize minimumSizeHint() const override
+	{
+		return QSize(fontMetrics().horizontalAdvance(QStringLiteral("a...")), QLabel::minimumSizeHint().height());
+	}
+
+protected:
+	void paintEvent(QPaintEvent *event) override
+	{
+		Q_UNUSED(event);
+		QPainter painter(this);
+		const QRect area = contentsRect();
+		style()->drawItemText(&painter, area, (int)alignment() | Qt::TextSingleLine, palette(), isEnabled(), fontMetrics().elidedText(text(), Qt::ElideRight, area.width()),
+		    foregroundRole());
+	}
+};
+
+/// A label of several lines that takes the width it is given: its words wrap, it asks for no width of its own, and it is as
+/// high as its lines are at the width it has.
+class CWrappingLabel : public QLabel
+{
+public:
+	CWrappingLabel()
+	{
+		setWordWrap(true);
+		QSizePolicy policy(QSizePolicy::Ignored, QSizePolicy::Minimum);
+		policy.setHeightForWidth(true);
+		setSizePolicy(policy);
+	}
+
+	/// The least height at any width: its text in one line. (A label that wraps says the height of its text at a width of
+	/// its own choice, which is more than the panel needs where it is wider than that; the layout asks for the height at
+	/// the width it gives.)
+	QSize sizeHint() const override
+	{
+		return QSize(0, QLabel::heightForWidth(QWIDGETSIZE_MAX));
+	}
+
+	QSize minimumSizeHint() const override
+	{
+		return sizeHint();
+	}
+};
+
+QLabel *wrappingLabel()
+{
+	return new CWrappingLabel();
+}
+
+/// A drop-down that is as wide as its row leaves it and cuts the text of its item where it is narrower.
+QComboBox *shrinkingCombo()
+{
+	QComboBox *combo = new NLMTLUI::CElidedComboBox();
+	combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+	combo->setMinimumContentsLength(3);
+	combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+	return combo;
 }
 
 /// The header row of a set: its check box over the name columns, and the titles of the direction
 /// columns for the built-in lights.
-void addHeader(QGridLayout *grid, CLightSetCheckBox *check, TLightSet set)
+void addHeader(NLMTLUI::CWrapRowsLayout *grid, CLightSetCheckBox *check, TLightSet set)
 {
 	// as wide as its text: a check box takes clicks on its box and its text
-	grid->addWidget(check, 0, ColumnIndent, 1, ColumnAzimuth, Qt::AlignLeft);
+	grid->addWidget(check, 0, ColumnIndent, ColumnMark, Qt::AlignLeft);
 	if (set == LightSetFile)
 		return;
 	QLabel *azimuth = new QLabel(QString("Az") + QChar(0x00b0));
@@ -219,7 +301,6 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 {
 	setObjectName("lightingPanel");
 	m_RoleWidth = qMax(fontMetrics().horizontalAdvance("lightmap only"), fontMetrics().horizontalAdvance("out of reach")) + 4;
-	m_ContentWidth = s_Indent + s_NameWidth + s_SwatchWidth + s_MenuWidth + m_RoleWidth + 2 * s_SpinnerWidth + (ColumnCount - 1) * s_Spacing;
 	QVBoxLayout *layout = new QVBoxLayout(this);
 	layout->setContentsMargins(8, 8, 8, 8);
 	layout->setSpacing(4);
@@ -228,15 +309,17 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 	QHBoxLayout *top = new QHBoxLayout();
 	QLabel *presetLabel = new QLabel("Preset");
 	top->addWidget(presetLabel);
-	m_Preset = new QComboBox();
+	// (as wide as the row leaves it: its item is cut where it is narrower, and its tooltip starts with the item)
+	m_Preset = shrinkingCombo();
 	m_Preset->setObjectName("lightingPreset");
 	for (int i = 0; i < LightingPresetCount; ++i)
 		m_Preset->addItem(lightingPresetLabel((TLightingPreset)i), QString::fromLatin1(lightingPresetName((TLightingPreset)i)));
 	m_Preset->addItem("Custom");
 	if (QStandardItemModel *items = qobject_cast<QStandardItemModel *>(m_Preset->model()))
 		items->item(LightingPresetCount)->setEnabled(false);
-	m_Preset->setToolTip("Sets the switches and the colors of the built-in lights and the ambient together; their places and the lights of the "
-	                     "file stay. Day, Dusk and Night are the sun of the game's continents.");
+	m_PresetTip = "Sets the switches and the colors of the built-in lights and the ambient together; their places and the lights of the "
+	              "file stay. Day, Dusk and Night are the sun of the game's continents.";
+	m_Preset->setToolTip(m_PresetTip);
 	presetLabel->setBuddy(m_Preset);
 	top->addWidget(m_Preset, 1);
 	m_Reset = new QToolButton();
@@ -254,23 +337,27 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 	m_Lightmaps->setToolTip(s_LightmapsTip);
 	lightmaps->addWidget(m_Lightmaps);
 	// the settings of the calculation: the project's or the fast ones (a view setting, kept for the next start)
-	m_LightmapSettings = new QComboBox();
+	m_LightmapSettings = shrinkingCombo();
 	m_LightmapSettings->setObjectName("lightingLightmapSettings");
 	for (int i = 0; i < LightmapSettingsCount; ++i)
 	{
 		m_LightmapSettings->addItem(lightmapSettingsLabel((TLightmapSettings)i), QString::fromLatin1(lightmapSettingsName((TLightmapSettings)i)));
 		m_LightmapSettings->setItemData(i, QString::fromLatin1(lightmapSettingsTip((TLightmapSettings)i)), Qt::ToolTipRole);
 	}
-	m_LightmapSettings->setToolTip(QString("The settings the lightmaps are calculated with.\n\n%1\n\n%2")
-	                                   .arg(QString::fromLatin1(lightmapSettingsTip(LightmapSettingsProject)), QString::fromLatin1(lightmapSettingsTip(LightmapSettingsFast))));
-	lightmaps->addWidget(m_LightmapSettings);
-	lightmaps->addStretch(1);
+	m_LightmapSettingsTip = QString("The settings the lightmaps are calculated with.\n\n%1\n\n%2")
+	                            .arg(QString::fromLatin1(lightmapSettingsTip(LightmapSettingsProject)), QString::fromLatin1(lightmapSettingsTip(LightmapSettingsFast)));
+	m_LightmapSettings->setToolTip(m_LightmapSettingsTip);
+	// no wider than its widest item
+	int widestSetting = 0;
+	for (int i = 0; i < m_LightmapSettings->count(); ++i)
+		widestSetting = qMax(widestSetting, m_LightmapSettings->fontMetrics().horizontalAdvance(m_LightmapSettings->itemText(i)));
+	m_LightmapSettings->setMaximumWidth(widestSetting + 40);
+	lightmaps->addWidget(m_LightmapSettings, 1);
+	lightmaps->addStretch(0);
 	layout->addLayout(lightmaps);
-	m_LightmapStatus = new QLabel();
+	m_LightmapStatus = wrappingLabel();
 	m_LightmapStatus->setObjectName("lightingLightmapStatus");
-	m_LightmapStatus->setWordWrap(true);
 	m_LightmapStatus->setIndent(s_Indent);
-	m_LightmapStatus->setFixedWidth(m_ContentWidth);
 	m_LightmapStatus->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
 	mute(m_LightmapStatus);
 	layout->addWidget(m_LightmapStatus);
@@ -278,7 +365,8 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 	m_LightmapFailures = new QPlainTextEdit();
 	m_LightmapFailures->setObjectName("lightingLightmapFailures");
 	m_LightmapFailures->setReadOnly(true);
-	m_LightmapFailures->setFixedWidth(m_ContentWidth);
+	m_LightmapFailures->setMinimumWidth(0);
+	m_LightmapFailures->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 	m_LightmapFailures->setMaximumHeight(120);
 	m_LightmapFailures->hide();
 	layout->addWidget(m_LightmapFailures);
@@ -292,10 +380,13 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 			m_Controller->setLightmapSettings((TLightmapSettings)index);
 	});
 
-	// ambient and the per-model limit
-	QHBoxLayout *globals = new QHBoxLayout();
+	// ambient and the per-model limit: side by side, or the limit under the ambient in a panel too narrow for both
+	QWidget *globalsRow = new QWidget();
+	NLMTLUI::CWrapRowsLayout *globals = new NLMTLUI::CWrapRowsLayout(globalsRow);
+	globals->setColumns(4, 2);
+	globals->setSpacings(s_Spacing, 2, 4);
 	QLabel *ambientLabel = new QLabel("Ambient");
-	globals->addWidget(ambientLabel);
+	globals->addWidget(ambientLabel, 0, 0);
 	m_Ambient = new NLMTLUI::CColorSwatch();
 	m_Ambient->setObjectName("lightingAmbient");
 	m_Ambient->setLabel("Ambient Light");
@@ -303,10 +394,9 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 	m_Ambient->setFixedSize(s_SwatchWidth + 10, 16);
 	m_Ambient->setToolTip("The ambient of the scene: added to the sun's ambient, which NeL gives every model; it stays when every light is off");
 	ambientLabel->setToolTip(m_Ambient->toolTip());
-	globals->addWidget(m_Ambient);
-	globals->addStretch(1);
+	globals->addWidget(m_Ambient, 0, 1);
 	QLabel *perModelLabel = new QLabel("Lights per model");
-	globals->addWidget(perModelLabel);
+	globals->addWidget(perModelLabel, 0, 2);
 	m_PerModel = new NLMTLUI::CSpinner();
 	m_PerModel->setObjectName("lightingPerModel");
 	m_PerModel->setKind(NLMTLUI::CSpinner::Integer);
@@ -318,8 +408,8 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 	        .arg(SLighting::GameLightsPerModel)
 	        .arg(SLighting::MostLightsPerModel));
 	perModelLabel->setToolTip(m_PerModel->toolTip());
-	globals->addWidget(m_PerModel);
-	layout->addLayout(globals);
+	globals->addWidget(m_PerModel, 0, 3);
+	layout->addWidget(globalsRow);
 
 	// the sets, each a grid of the shared columns with its check box in the first row
 	for (int s = 0; s < LightSetCount; ++s)
@@ -345,16 +435,11 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 			break;
 		}
 		entry.Rows = new QWidget();
-		entry.Grid = new QGridLayout(entry.Rows);
-		setupColumns(entry.Grid, m_RoleWidth);
+		entry.Grid = makeTable(entry.Rows, m_RoleWidth);
 		if (set == LightSetFile)
 		{
 			// the header stays, the lights scroll when there are many
-			QWidget *header = new QWidget();
-			QGridLayout *headerGrid = new QGridLayout(header);
-			setupColumns(headerGrid, m_RoleWidth);
-			addHeader(headerGrid, entry.Check, set);
-			layout->addWidget(header);
+			layout->addWidget(entry.Check, 0, Qt::AlignLeft);
 			m_FileScroll = new QScrollArea();
 			m_FileScroll->setObjectName("lightingFileLights");
 			m_FileScroll->setFrameShape(QFrame::NoFrame);
@@ -362,11 +447,9 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 			m_FileScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 			m_FileScroll->setWidget(entry.Rows);
 			layout->addWidget(m_FileScroll);
-			m_FileMessage = new QLabel();
+			m_FileMessage = wrappingLabel();
 			m_FileMessage->setObjectName("lightingFileMessage");
-			m_FileMessage->setWordWrap(true);
 			m_FileMessage->setIndent(s_Indent);
-			m_FileMessage->setFixedWidth(m_ContentWidth);
 			mute(m_FileMessage);
 			layout->addWidget(m_FileMessage);
 		}
@@ -388,19 +471,18 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 	layersLayout->setSpacing(4);
 	layersLayout->addWidget(separator());
 	QWidget *layerRows = new QWidget();
-	m_LayersGrid = new QGridLayout(layerRows);
-	setupColumns(m_LayersGrid, m_RoleWidth);
+	m_LayersGrid = makeTable(layerRows, m_RoleWidth);
 	layersLayout->addWidget(layerRows);
 	m_Layers->hide();
 	layout->addWidget(m_Layers);
 
 	layout->addWidget(separator());
-	m_Summary = new QLabel();
+	m_Summary = wrappingLabel();
 	m_Summary->setObjectName("lightingSummary");
-	m_Summary->setWordWrap(true);
-	m_Summary->setFixedWidth(m_ContentWidth);
 	m_Summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
 	layout->addWidget(m_Summary);
+	// in a tab higher than the panel its lines stay together at the top
+	layout->addStretch(1);
 
 	connect(m_Preset, QOverload<int>::of(&QComboBox::activated), this, [this](int index) {
 		if (index >= 0 && index < LightingPresetCount)
@@ -445,7 +527,7 @@ void CLightingPanel::rebuildFileRows()
 			kept.push_back(entry);
 	}
 	m_Rows.swap(kept);
-	QGridLayout *grid = m_Sets[LightSetFile].Grid;
+	NLMTLUI::CWrapRowsLayout *grid = m_Sets[LightSetFile].Grid;
 	while (QLayoutItem *item = grid->takeAt(0))
 	{
 		delete item->widget();
@@ -454,20 +536,14 @@ void CLightingPanel::rebuildFileRows()
 	const std::vector<const SLight *> lights = m_Controller->lighting().lightsOf(LightSetFile);
 	for (size_t i = 0; i < lights.size(); ++i)
 		m_Rows.push_back(makeRow(*lights[i], grid, (int)i));
-	grid->activate();
-	const int rowsHeight = m_Sets[LightSetFile].Rows->sizeHint().height();
-	m_FileScroll->setVisible(!lights.empty());
-	const bool scrolls = rowsHeight > s_FileRowsHeight;
-	m_FileScroll->setFixedHeight(qMin(rowsHeight, s_FileRowsHeight));
-	m_FileScroll->setVerticalScrollBarPolicy(scrolls ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAlwaysOff);
-	// the scroll bar comes beside the rows, not over their last columns
-	m_FileScroll->setFixedWidth(m_Sets[LightSetFile].Rows->sizeHint().width() + (scrolls ? style()->pixelMetric(QStyle::PM_ScrollBarExtent) : 0));
+	// the rows at the width of the panel: on one line or two, the list as high as its rows or scrolling
+	reflow();
 	m_Sets[LightSetFile].Check->setToolTip(QString("The lights stored in the file, used as the game uses them; they are switched on whenever a scene opens.%1")
 	        .arg(m_Controller->fileLimits().isEmpty() ? QString() : "\n\n" + m_Controller->fileLimits()));
 	refresh();
 }
 
-CLightingPanel::SRow CLightingPanel::makeRow(const SLight &light, QGridLayout *grid, int line)
+CLightingPanel::SRow CLightingPanel::makeRow(const SLight &light, NLMTLUI::CWrapRowsLayout *grid, int line)
 {
 	SRow entry;
 	entry.Id = light.Id;
@@ -475,19 +551,16 @@ CLightingPanel::SRow CLightingPanel::makeRow(const SLight &light, QGridLayout *g
 	const QString name = fromStd(light.Name);
 	const std::string lightId = light.Id;
 
-	entry.Check = new QCheckBox();
-	entry.Check->setObjectName("light_" + id);
-	// long names of the file are shortened in the middle; the tooltip has them whole. An ampersand of
-	// a name is no mnemonic
-	QString text = entry.Check->fontMetrics().elidedText(name, Qt::ElideMiddle, s_NameWidth - 24);
+	// a name longer than its column is cut at its end; the tooltip has it whole. An ampersand of a name is no mnemonic
+	QString text = name;
 	text.replace('&', "&&");
-	entry.Check->setText(text);
-	entry.Check->setMaximumWidth(s_NameWidth);
+	entry.Check = new NLMTLUI::CElidedCheckBox(text);
+	entry.Check->setObjectName("light_" + id);
 	entry.Check->setEnabled(light.Decoded);
-	grid->addWidget(entry.Check, line, ColumnName, Qt::AlignLeft);
+	// as wide as its text, and no wider than its column: a check box takes clicks on its box and its text
+	grid->addWidget(entry.Check, line, ColumnName, 1, Qt::AlignLeft);
 	connect(entry.Check, &QCheckBox::clicked, this, [this, lightId](bool checked) { m_Controller->setLightEnabled(lightId, checked); });
-	// the one light that reaches lightmapped surfaces in the engine: a small marker at the end of the name
-	// column, which the elided name leaves free
+	// the one light that reaches lightmapped surfaces in the engine: a small marker in a column of its own, before the role
 	if (light.InfluencesLightmaps)
 	{
 		entry.Lightmaps = new QLabel("LM");
@@ -502,7 +575,7 @@ CLightingPanel::SRow CLightingPanel::makeRow(const SLight &light, QGridLayout *g
 		const std::string note = lightmapLightNote(light);
 		entry.Lightmaps->setToolTip(QString::fromLatin1(lightmapLightRule()) + (note.empty() ? QString() : "\n\n" + QString::fromStdString(note)));
 		mute(entry.Lightmaps);
-		grid->addWidget(entry.Lightmaps, line, ColumnName, Qt::AlignRight);
+		grid->addWidget(entry.Lightmaps, line, ColumnMark, 1, Qt::AlignLeft | Qt::AlignVCenter);
 	}
 
 	// the swatch of the row shows the colour the light lights with: the ambient one of an ambient light
@@ -562,9 +635,9 @@ CLightingPanel::SRow CLightingPanel::makeRow(const SLight &light, QGridLayout *g
 	entry.Menu->setMenu(menu);
 	grid->addWidget(entry.Menu, line, ColumnMenu);
 
-	entry.Role = new QLabel();
+	// (cut where its column gave up width in a wrapped row: the tooltip says the role in words)
+	entry.Role = new CCutLabel();
 	entry.Role->setObjectName("light_" + id + "_role");
-	entry.Role->setFixedWidth(m_RoleWidth);
 	grid->addWidget(entry.Role, line, ColumnRole);
 
 	if (light.AtCamera)
@@ -615,11 +688,12 @@ CLightingPanel::SRow CLightingPanel::makeRow(const SLight &light, QGridLayout *g
 	}
 	else
 	{
-		entry.Details = new QLabel(fileDetails(light));
+		entry.Details = new CCutLabel(fileDetails(light));
 		entry.Details->setObjectName("light_" + id + "_details");
+		entry.Details->setToolTip(fileDetails(light));
 		mute(entry.Details);
-		// over the direction columns, and into the stretch after them when longer
-		grid->addWidget(entry.Details, line, ColumnAzimuth, 1, ColumnCount + 1 - ColumnAzimuth);
+		// over the direction columns, cut where it is longer
+		grid->addWidget(entry.Details, line, ColumnAzimuth, ColumnCount - ColumnAzimuth);
 	}
 	return entry;
 }
@@ -743,6 +817,8 @@ void CLightingPanel::refresh()
 	const SLighting &lighting = m_Controller->lighting();
 	const int preset = m_Controller->preset();
 	m_Preset->setCurrentIndex(preset >= 0 ? preset : LightingPresetCount);
+	// (the item may be cut in a narrow panel: the tooltip starts with it)
+	m_Preset->setToolTip(QString("%1\n\n%2").arg(m_Preset->currentText(), m_PresetTip));
 	m_Ambient->setColor(toQColor(lighting.Ambient));
 	m_PerModel->setValue(lighting.LightsPerModel);
 	for (int s = 0; s < LightSetCount; ++s)
@@ -774,7 +850,6 @@ void CLightingPanel::refresh()
 	}
 	m_FileMessage->setText(m_Controller->fileMessage());
 	m_FileMessage->setVisible(!m_Controller->fileMessage().isEmpty());
-	m_FileMessage->setFixedHeight(m_FileMessage->heightForWidth(m_ContentWidth));
 	m_Refreshing = false;
 	refreshLightmaps();
 	updateSummary();
@@ -806,6 +881,7 @@ void CLightingPanel::refreshLightmaps()
 	CLightmapPreview *preview = m_Controller->lightmapPreview();
 	m_Lightmaps->setChecked(lighting.Lightmaps);
 	m_LightmapSettings->setCurrentIndex((int)lighting.LightmapSettings);
+	m_LightmapSettings->setToolTip(QString("%1\n\n%2").arg(m_LightmapSettings->currentText(), m_LightmapSettingsTip));
 	QString unavailable;
 	const bool available = preview && m_Controller->lightmapsAvailable(&unavailable);
 	// a model with neither a lightmap receiver nor landscape zones to light: the switch is disabled, with what each misses
@@ -860,7 +936,6 @@ void CLightingPanel::refreshLightmaps()
 	if (m_LightmapFailures->toPlainText() != failedText)
 		m_LightmapFailures->setPlainText(failedText);
 	m_LightmapStatus->setToolTip(details);
-	m_LightmapStatus->setFixedHeight(m_LightmapStatus->heightForWidth(m_ContentWidth));
 
 	// the layers, made again when the model's layers change
 	const std::vector<SLightmapLayerState> layers = preview && lighting.Lightmaps ? preview->layers() : std::vector<SLightmapLayerState>();
@@ -884,7 +959,7 @@ void CLightingPanel::refreshLightmaps()
 			title->setFont(bold);
 			title->setToolTip("One layer per light group and animated light of the lights: each is switched and tinted as the "
 			                  "game switches its light groups, without calculating again");
-			m_LayersGrid->addWidget(title, 0, ColumnIndent, 1, ColumnAzimuth, Qt::AlignLeft);
+			m_LayersGrid->addWidget(title, 0, ColumnIndent, ColumnMark, Qt::AlignLeft);
 		}
 		for (size_t i = 0; i < layers.size(); ++i)
 		{
@@ -893,10 +968,9 @@ void CLightingPanel::refreshLightmaps()
 			SLayerRow row;
 			row.Id = layer.Id;
 			const std::string id = layer.Id;
-			row.Check = new QCheckBox(layer.Name);
+			row.Check = new NLMTLUI::CElidedCheckBox(layer.Name);
 			row.Check->setObjectName(QString("layer_%1").arg(QString::fromStdString(layer.Id)));
-			row.Check->setMaximumWidth(s_NameWidth);
-			m_LayersGrid->addWidget(row.Check, line, ColumnName, Qt::AlignLeft);
+			m_LayersGrid->addWidget(row.Check, line, ColumnName, 1, Qt::AlignLeft);
 			connect(row.Check, &QCheckBox::clicked, this, [this, id](bool checked) {
 				QString error;
 				if (CLightmapPreview *p = m_Controller->lightmapPreview())
@@ -927,13 +1001,12 @@ void CLightingPanel::refreshLightmaps()
 				connect(swatch, &NLMTLUI::CColorSwatch::valueEdited, this, tint);
 				m_LayersGrid->addWidget(row.Swatch, line, ColumnSwatch);
 			}
-			row.Details = new QLabel();
+			row.Details = new CCutLabel();
 			row.Details->setObjectName(QString("layer_%1_details").arg(QString::fromStdString(layer.Id)));
 			mute(row.Details);
-			m_LayersGrid->addWidget(row.Details, line, ColumnRole, 1, ColumnCount + 1 - ColumnRole);
+			m_LayersGrid->addWidget(row.Details, line, ColumnRole, ColumnCount - ColumnRole);
 			m_LayerRows.push_back(row);
 		}
-		m_LayersGrid->activate();
 	}
 	m_Layers->setVisible(!layers.empty());
 	const bool refreshing = m_Refreshing;
@@ -1028,10 +1101,7 @@ void CLightingPanel::updateSummary()
 		             .arg(report.Models);
 	const QString text = lines.join(' ');
 	if (text != m_Summary->text())
-	{
 		m_Summary->setText(text);
-		m_Summary->setFixedHeight(m_Summary->heightForWidth(m_ContentWidth));
-	}
 }
 
 void CLightingPanel::showEvent(QShowEvent *event)
@@ -1045,4 +1115,69 @@ void CLightingPanel::hideEvent(QHideEvent *event)
 {
 	QFrame::hideEvent(event);
 	m_Refresh.stop();
+}
+
+void CLightingPanel::resizeEvent(QResizeEvent *event)
+{
+	QFrame::resizeEvent(event);
+	if (event->size().width() != event->oldSize().width())
+		reflow();
+}
+
+void CLightingPanel::reflow()
+{
+	NLMTLUI::CWrapRowsLayout *file = m_Sets[LightSetFile].Grid;
+	const QMargins margins = layout()->contentsMargins();
+	const int width = contentsRect().width() - margins.left() - margins.right();
+	const int bar = m_FileScroll->verticalScrollBar()->sizeHint().width();
+	const bool any = file->rowCount() > 0;
+	// one line per light where the panel holds the columns, beside the scroll bar of the lights of the file where
+	// they scroll; two lines per light in a narrower panel. Every set has the same columns: they wrap together
+	bool wrapped = false;
+	int height = any ? file->heightFor(width, false) : 0;
+	bool scrolls = height > s_FileRowsHeight;
+	if (width - (scrolls ? bar : 0) < file->oneLineWidth())
+	{
+		wrapped = true;
+		height = any ? file->heightFor(width, true) : 0;
+		scrolls = height > s_FileRowsHeight;
+	}
+	m_Wrapped = wrapped;
+	const NLMTLUI::CWrapRowsLayout::TWrap wrap = wrapped ? NLMTLUI::CWrapRowsLayout::WrapAlways : NLMTLUI::CWrapRowsLayout::WrapNever;
+	// the other sets leave the width of that scroll bar free, so that the columns of all sets stay in line
+	NLMTLUI::CWrapRowsLayout *others[3] = { m_Sets[LightSetView].Grid, m_Sets[LightSetScene].Grid, m_LayersGrid };
+	for (NLMTLUI::CWrapRowsLayout *table : others)
+	{
+		table->setWrap(wrap);
+		table->setContentsMargins(0, 0, scrolls ? bar : 0, 0);
+	}
+	file->setWrap(wrap);
+	m_FileScroll->setVisible(any);
+	m_FileScroll->setVerticalScrollBarPolicy(scrolls ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAlwaysOff);
+	m_FileScroll->setFixedHeight(qMin(height, s_FileRowsHeight));
+	// the panel is never narrower than the two lines of a light beside that scroll bar
+	const bool scrollsWrapped = any && file->heightFor(width, true) > s_FileRowsHeight;
+	m_FileScroll->setMinimumWidth(file->wrappedWidth() + (scrollsWrapped ? bar : 0));
+}
+
+int CLightingPanel::lineOf(const QWidget *control) const
+{
+	const NLMTLUI::CWrapRowsLayout *tables[4] = { m_Sets[LightSetView].Grid, m_Sets[LightSetScene].Grid, m_Sets[LightSetFile].Grid, m_LayersGrid };
+	for (const NLMTLUI::CWrapRowsLayout *table : tables)
+	{
+		const int line = table->lineOf(control);
+		if (line >= 0)
+			return line;
+	}
+	return -1;
+}
+
+int CLightingPanel::oneLineWidth() const
+{
+	const NLMTLUI::CWrapRowsLayout *file = m_Sets[LightSetFile].Grid;
+	const QMargins margins = layout()->contentsMargins();
+	const int columns = file->oneLineWidth();
+	// (with the scroll bar of the lights of the file where they scroll on one line each)
+	const bool scrolls = file->rowCount() > 0 && file->heightFor(columns, false) > s_FileRowsHeight;
+	return columns + margins.left() + margins.right() + 2 * frameWidth() + (scrolls ? m_FileScroll->verticalScrollBar()->sizeHint().width() : 0);
 }

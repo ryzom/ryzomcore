@@ -51,7 +51,6 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QResizeEvent>
-#include <QScrollArea>
 #include <QActionGroup>
 #include <QSplitter>
 #include <QTabBar>
@@ -88,6 +87,7 @@
 #include "widgets/severity_colours.h"
 #include "widgets/split_tool_button.h"
 #include "widgets/tabbed_panel.h"
+#include "widgets/vertical_scroll_area.h"
 #include "ui/messages_panel.h"
 
 #include <nel/misc/debug.h>
@@ -706,14 +706,15 @@ void CMainWindow::createPanels()
 	CPanelFrame *scene = new CPanelFrame("Scene", m_ScenePanel);
 	scene->setObjectName("scenePanel");
 	scene->setBare(true);
-	// the lights: one state for the Lights tab, View > Lighting and the settings. Its controls keep their columns: a
-	// panel narrower or lower than they are scrolls
+	scene->setMinimumWidth(180);
+	// the lights: one state for the Lights tab, View > Lighting and the settings. The panel takes the width of the tab (a
+	// light is one line where that fits and two where it does not) and scrolls up and down where it is higher: the tab is
+	// never narrower than the panel can be made
 	m_Lighting = new CLightingController(m_Settings, &m_Viewport->core(), this);
 	m_LightingPanel = new CLightingPanel(m_Lighting, this);
-	QScrollArea *lights = new QScrollArea();
+	NLMTLUI::CVerticalScrollArea *lights = new NLMTLUI::CVerticalScrollArea();
 	lights->setObjectName("lightsScroll");
 	lights->setFrameShape(QFrame::NoFrame);
-	lights->setWidgetResizable(true);
 	lights->setWidget(m_LightingPanel);
 	m_LeftTabs = new NLMTLUI::CTabbedPanel(NLMTLUI::CTabbedPanel::EdgeWest);
 	m_LeftTabs->setObjectName("leftPanel");
@@ -726,7 +727,6 @@ void CMainWindow::createPanels()
 	    "The lights of the view: the presets, the ambient, and every light of the view, of the scene and of the file with its switch, its colors and its "
 	    "place; the lightmaps and their layers.");
 	m_LeftTabs->setTitleShown(true);
-	m_LeftTabs->setMinimumWidth(180 + m_LeftTabs->strip()->sizeHint().width());
 	// as it was left: the tab by its name (a name of no tab leaves the first)
 	m_LeftTabs->setCurrentName(m_Settings->panelTab(s_LeftPanelName));
 	connect(m_LeftTabs, &NLMTLUI::CTabbedPanel::currentChanged, this, [this](int index) { m_Settings->setPanelTab(s_LeftPanelName, m_LeftTabs->tabName(index)); });

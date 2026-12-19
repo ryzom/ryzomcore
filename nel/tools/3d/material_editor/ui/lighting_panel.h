@@ -41,7 +41,6 @@
 
 class CLightingController;
 class QComboBox;
-class QGridLayout;
 class QLabel;
 class QPlainTextEdit;
 class QScrollArea;
@@ -51,6 +50,7 @@ class QVBoxLayout;
 namespace NLMTLUI {
 class CColorSwatch;
 class CSpinner;
+class CWrapRowsLayout;
 }
 
 /// The check box of a set of lights: shows all on, all off or some on; a click switches all on,
@@ -73,9 +73,16 @@ protected:
  * specular colours), what the engine makes of it (sun, point, far point...; after a frame "merged"
  * when the engine merged it into the ambient of every model it reaches, "out of reach" when it reaches
  * no model's pivot), and for the built-in lights the azimuth and elevation spinners. The light that would
- * reach lightmapped surfaces in the engine has a small "LM" marker after its name, the engine's rule as
+ * reach lightmapped surfaces in the engine has a small "LM" marker before its role, the engine's rule as
  * its tooltip. All sets share their columns. The lines at the bottom say which light is the sun and what
  * the per-model limit does.
+ *
+ * The panel is as wide as it is given and never needs to scroll sideways. Where it holds all the columns
+ * a light is one line. Where it does not, every light of every set is two lines: its switch and name,
+ * its colour and its menu, and under them, indented, the marker, the role and the direction (rowsWrapped).
+ * The lights wrap together, exactly where one line no longer fits, so the columns stay in line. The names
+ * and the roles are cut where their columns are narrower than they are (the tooltips have them whole),
+ * the notes wrap their words, and the drop-downs take the width their rows leave.
  */
 class CLightingPanel : public QFrame
 {
@@ -121,6 +128,14 @@ public:
 	QWidget *layersBox() const { return m_Layers; }
 	QCheckBox *layerCheck(const std::string &id) const;
 	NLMTLUI::CColorSwatch *layerSwatch(const std::string &id) const;
+	/// The list of the lights of the file, which scrolls on its own when they are many.
+	QScrollArea *fileLights() const { return m_FileScroll; }
+	/// Whether the lights are on two lines each, as the panel was last laid out.
+	bool rowsWrapped() const { return m_Wrapped; }
+	/// The line of a control of a light or of a layer: 0, or 1 for the second line of a light on two lines; -1 for another widget.
+	int lineOf(const QWidget *control) const;
+	/// The least width the panel needs for one line per light.
+	int oneLineWidth() const;
 	/// Opens the Colour Selector on a colour of a light (0 diffuse, 1 ambient, 2 specular), as the
 	/// swatch and the row's menu do.
 	void editColour(const std::string &id, int which);
@@ -132,6 +147,7 @@ public:
 protected:
 	void showEvent(QShowEvent *event) override;
 	void hideEvent(QHideEvent *event) override;
+	void resizeEvent(QResizeEvent *event) override;
 
 private:
 	struct SRow
@@ -151,7 +167,7 @@ private:
 	{
 		CLightSetCheckBox *Check = nullptr;
 		QWidget *Rows = nullptr;
-		QGridLayout *Grid = nullptr;
+		NLMTLUI::CWrapRowsLayout *Grid = nullptr;
 		/// The row of the grid of the first light (the View and Scene sets have their check box in
 		/// row 0; the File set's is above the scrolling rows).
 		int FirstRow = 0;
@@ -159,7 +175,10 @@ private:
 
 	void buildBuiltinRows(TLightSet set);
 	void rebuildFileRows();
-	SRow makeRow(const SLight &light, QGridLayout *grid, int line);
+	SRow makeRow(const SLight &light, NLMTLUI::CWrapRowsLayout *grid, int line);
+	/// The lights on one line or on two at the width of the panel, all sets together, and the list of the lights of the
+	/// file as high as its rows up to where it scrolls.
+	void reflow();
 	const SRow *row(const std::string &id) const;
 	void onColour(const std::string &id, int which, const QColor &colour);
 	void onDirection(const std::string &id, bool azimuth, double value);
@@ -183,7 +202,7 @@ private:
 	QLabel *m_LightmapStatus = nullptr;
 	QPlainTextEdit *m_LightmapFailures = nullptr;
 	QWidget *m_Layers = nullptr;
-	QGridLayout *m_LayersGrid = nullptr;
+	NLMTLUI::CWrapRowsLayout *m_LayersGrid = nullptr;
 	struct SLayerRow
 	{
 		std::string Id;
@@ -198,8 +217,10 @@ private:
 	QTimer m_Refresh;
 	bool m_Refreshing = false;
 	int m_RoleWidth = 0;
-	/// The width of the shared columns, which the wrapped lines take too.
-	int m_ContentWidth = 0;
+	bool m_Wrapped = false;
+	/// What the tooltips of the drop-downs say after the item that is chosen.
+	QString m_PresetTip;
+	QString m_LightmapSettingsTip;
 };
 
 #endif // NL_MATERIAL_EDITOR_LIGHTING_PANEL_H

@@ -29,10 +29,15 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QMenu>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QSplitter>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -390,8 +395,8 @@ void checkDriver(TViewportDriver driver)
 #endif
 }
 
-/// A glTF of one quad and `count` point lights of KHR_lights_punctual in a grid in front of it.
-QString writeManyLightsGltf(CIntegrationProject &project, const QString &relative, int count)
+/// A glTF of one quad and `count` point lights of KHR_lights_punctual in a grid in front of it, named `name` and their number.
+QString writeManyLightsGltf(CIntegrationProject &project, const QString &relative, int count, const QString &name = "Lamp")
 {
 	const QString path = project.file(relative);
 	QDir().mkpath(QFileInfo(path).absolutePath());
@@ -406,7 +411,8 @@ QString writeManyLightsGltf(CIntegrationProject &project, const QString &relativ
 	for (int i = 0; i < count; ++i)
 	{
 		lights << QString("{\"type\":\"point\",\"color\":[1,0.9,0.7],\"intensity\":1,\"range\":0.5}");
-		nodes << QString("{\"name\":\"Lamp%1\",\"translation\":[%2,-0.3,%3],\"extensions\":{\"KHR_lights_punctual\":{\"light\":%4}}}")
+		nodes << QString("{\"name\":\"%1%2\",\"translation\":[%3,-0.3,%4],\"extensions\":{\"KHR_lights_punctual\":{\"light\":%5}}}")
+		             .arg(name)
 		             .arg(i)
 		             .arg((i % 40) * 0.025 - 0.5)
 		             .arg((i / 40) * 0.025)
@@ -1013,6 +1019,213 @@ TEST(CUTMtledLighting, manyFileLights)
 		more = more || action->text().contains("more in the Lights tab");
 	EXPECT_TRUE(more);
 	f.window()->leftTabs()->setCurrentIndex(0);
+}
+
+namespace {
+
+/// The controls of the rows of the lights and of the head of the Lighting panel that are shown.
+QList<QWidget *> shownControls(CLightingPanel *panel, const SLighting &lighting)
+{
+	QList<QWidget *> controls;
+	controls << panel->presetCombo() << panel->resetButton() << panel->lightmapsCheck() << panel->lightmapSettingsCombo() << panel->lightmapStatus() << panel->ambientSwatch()
+	         << panel->perModelSpinner() << panel->fileMessage() << panel->summary();
+	for (int set = 0; set < LightSetCount; ++set)
+		controls << panel->setCheck((TLightSet)set);
+	for (const SLight &light : lighting.Lights)
+	{
+		controls << panel->lightCheck(light.Id) << panel->lightMenuButton(light.Id) << panel->roleLabel(light.Id) << panel->lightmapMarker(light.Id)
+		         << panel->azimuthSpinner(light.Id) << panel->elevationSpinner(light.Id) << panel->radiusSpinner(light.Id, false) << panel->radiusSpinner(light.Id, true)
+		         << panel->findChild<QLabel *>(QString("light_%1_details").arg(QString::fromStdString(light.Id)));
+		for (int which = 0; which < 3; ++which)
+			controls << panel->lightSwatch(light.Id, which);
+	}
+	QList<QWidget *> shown;
+	for (QWidget *control : controls)
+	{
+		if (control && control->isVisibleTo(panel))
+			shown << control;
+	}
+	return shown;
+}
+
+/// Whether a widget is inside the width of each widget it is in, up to `top`: nothing of it is cut off at a side, and nothing
+/// of it is where only scrolling sideways shows it.
+::testing::AssertionResult insideTheWidthOf(QWidget *widget, QWidget *top)
+{
+	for (QWidget *parent = widget->parentWidget(); parent; parent = parent->parentWidget())
+	{
+		const int left = widget->mapTo(parent, QPoint(0, 0)).x();
+		if (left < 0 || left + widget->width() > parent->width())
+		{
+			return ::testing::AssertionFailure() << widget->objectName().toStdString() << " (" << widget->metaObject()->className() << ") is at " << left << " to "
+			                                     << left + widget->width() << " in " << parent->objectName().toStdString() << " (" << parent->metaObject()->className()
+			                                     << "), which is " << parent->width() << " wide";
+		}
+		if (parent == top)
+			break;
+	}
+	return ::testing::AssertionSuccess();
+}
+
+/// Whether the role of a light is under its switch (a light on two lines) and not beside it (on one line).
+bool onTwoLines(CLightingPanel *panel, const std::string &id)
+{
+	const QWidget *check = panel->lightCheck(id);
+	const QWidget *role = panel->roleLabel(id);
+	return role->mapTo(panel, QPoint(0, 0)).y() >= check->mapTo(panel, QPoint(0, check->height())).y();
+}
+
+} // namespace
+
+// The Lights tab takes the width of the left panel: at no width of the panel is there anything to scroll to sideways, and every
+// control of every light is inside what the tab shows. A light is one line in a panel as wide as the columns of the lights, and
+// two lines in a narrower one (its switch and name, its color and its menu; under them, further in, its role and its direction),
+// all the lights together. The controls of a light on two lines work as on one
+TEST(CUTMtledLighting, theLightsTabTakesTheWidthOfTheLeftPanel)
+{
+	CEditorFixture f;
+	// lights of the file with names longer than their column, more than their list shows at once
+	writeManyLightsGltf(f.Project, "models/hall.gltf", 14, "A lamp of the great hall, number ");
+	QString error;
+	ASSERT_TRUE(f.start(error, true, QSize(1600, 900))) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open("models/hall.gltf", error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	CLightingController *lighting = window->lighting();
+	ASSERT_EQ(lighting->lighting().lightsOf(LightSetFile).size(), 14u);
+	window->showLightingPanel();
+	f.settle();
+	CLightingPanel *panel = window->lightingPanel();
+	QScrollArea *scroll = window->findChild<QScrollArea *>("lightsScroll");
+	ASSERT_TRUE(scroll != nullptr);
+	ASSERT_EQ(scroll->widget(), (QWidget *)panel);
+	QSplitter *upper = window->upperSplitter();
+	const int total = upper->width() - upper->handleWidth();
+	const int asShown = upper->sizes().at(0);
+	const struct
+	{
+		const char *Name;
+		int Width;
+		/// 1: every light on one line; 2: on two; 0: either, all the same
+		int Lines;
+	} widths[] = { { "as the window gives it", asShown, 0 }, { "the least", 1, 2 }, { "wide", 720, 1 }, { "the least again", 1, 2 } };
+	for (const auto &width : widths)
+	{
+		SCOPED_TRACE(width.Name);
+		upper->setSizes(QList<int>() << width.Width << total - width.Width);
+		f.settle();
+		// nothing to scroll to sideways: the panel is as wide as the tab shows
+		EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
+		EXPECT_FALSE(scroll->horizontalScrollBar()->isVisible());
+		EXPECT_EQ(panel->width(), scroll->viewport()->width());
+		// and as high as its lines are at that width: the tab scrolls down to its last line, not past it
+		ASSERT_GT(panel->height(), scroll->viewport()->height());
+		EXPECT_EQ(panel->summary()->mapTo(panel, QPoint(0, panel->summary()->height())).y() + panel->layout()->contentsMargins().bottom(), panel->height());
+		const QList<QWidget *> controls = shownControls(panel, lighting->lighting());
+		EXPECT_GE(controls.size(), 20 * 4);
+		for (QWidget *control : controls)
+			EXPECT_TRUE(insideTheWidthOf(control, scroll->viewport()));
+		// the lights are all on one line or all on two
+		const bool two = onTwoLines(panel, "view.key");
+		if (width.Lines != 0)
+			EXPECT_EQ(two, width.Lines == 2);
+		for (const SLight &light : lighting->lighting().Lights)
+		{
+			SCOPED_TRACE(light.Id);
+			EXPECT_EQ(onTwoLines(panel, light.Id), two);
+			// the color and the menu stay on the line of the switch
+			const int line = panel->lightCheck(light.Id)->mapTo(panel, QPoint(0, 0)).y() + panel->lightCheck(light.Id)->height() / 2;
+			const QWidget *menu = panel->lightMenuButton(light.Id);
+			EXPECT_LE(menu->mapTo(panel, QPoint(0, 0)).y(), line);
+			EXPECT_GE(menu->mapTo(panel, QPoint(0, menu->height())).y(), line);
+			// the second line starts further in than the name
+			if (two)
+				EXPECT_GT(panel->roleLabel(light.Id)->mapTo(panel, QPoint(0, 0)).x(), panel->lightCheck(light.Id)->mapTo(panel, QPoint(0, 0)).x());
+		}
+		// the direction of a built-in light is beside its role, on either line
+		const QWidget *role = panel->roleLabel("scene.sun");
+		const QWidget *azimuth = panel->azimuthSpinner("scene.sun");
+		EXPECT_GT(azimuth->mapTo(panel, QPoint(0, 0)).x(), role->mapTo(panel, QPoint(0, 0)).x());
+		EXPECT_LT(azimuth->mapTo(panel, QPoint(0, 0)).y(), role->mapTo(panel, QPoint(0, role->height())).y());
+		EXPECT_GT(azimuth->mapTo(panel, QPoint(0, azimuth->height())).y(), role->mapTo(panel, QPoint(0, 0)).y());
+
+		// the switches work where they are: a built-in light, and a light of the file in its list
+		const std::string fileLight = lighting->lighting().lightsOf(LightSetFile)[9]->Id;
+		for (const std::string &id : { std::string("scene.sun"), fileLight })
+		{
+			SCOPED_TRACE(id);
+			QCheckBox *check = panel->lightCheck(id);
+			if (QScrollArea *list = panel->findChild<QScrollArea *>("lightingFileLights"); list && list->isAncestorOf(check))
+				list->ensureWidgetVisible(check, 0, 4);
+			scroll->ensureWidgetVisible(check, 0, 4);
+			f.settle();
+			const QPoint box(8, check->height() / 2);
+			EXPECT_EQ(window->childAt(check->mapTo(window, box)), (QWidget *)check) << "the switch is under the pointer";
+			const bool before = lighting->lighting().find(id)->Enabled;
+			sendMouse(window->childAt(check->mapTo(window, box)), QEvent::MouseButtonPress, box, Qt::LeftButton, Qt::LeftButton);
+			sendMouse(window->childAt(check->mapTo(window, box)), QEvent::MouseButtonRelease, box, Qt::LeftButton, Qt::NoButton);
+			f.settle();
+			EXPECT_EQ(lighting->lighting().find(id)->Enabled, !before);
+			EXPECT_EQ(check->isChecked(), !before);
+		}
+		scroll->verticalScrollBar()->setValue(0);
+	}
+	window->leftTabs()->setCurrentIndex(0);
+}
+
+// The lights are on two lines each exactly where the panel is narrower than its columns take in one line: one line at that
+// width, two lines a pixel narrower, and one line again when the panel is given the width back
+TEST(CUTMtledLighting, theLightsAreOnTwoLinesWhereOneLineNoLongerFits)
+{
+	CScratchDir scratch;
+	QSettings store(scratch.filePath("window.ini"), QSettings::IniFormat);
+	CEditorSettings settings(&store);
+	CMainWindow window(&settings, ViewportOpenGl);
+	// (high enough for the lights on two lines: the scroll bar of the tab takes no width at any point of this test)
+	window.resize(1600, 1400);
+	window.show();
+	window.showLightingPanel();
+	processEvents();
+	CLightingPanel *panel = window.lightingPanel();
+	QScrollArea *scroll = window.findChild<QScrollArea *>("lightsScroll");
+	ASSERT_TRUE(scroll != nullptr);
+	QSplitter *upper = window.upperSplitter();
+	const int total = upper->width() - upper->handleWidth();
+	const auto give = [&](int width) {
+		upper->setSizes(QList<int>() << width << total - width);
+		processEvents();
+	};
+	give(600);
+	const int around = upper->sizes().at(0) - panel->width();
+	const int need = panel->oneLineWidth();
+	EXPECT_GT(need, 300);
+	EXPECT_LT(need, 560);
+	const QList<QWidget *> first = { panel->lightCheck("view.key"), panel->lightSwatch("view.key"), panel->lightMenuButton("view.key"), panel->lightCheck("scene.back") };
+	const QList<QWidget *> second = { panel->roleLabel("view.key"), panel->lightmapMarker("view.camera"), panel->azimuthSpinner("scene.sun"), panel->elevationSpinner("scene.back"),
+		panel->radiusSpinner("view.camera", true) };
+	for (int width : { need + 2, need + 1, need, need - 1, need - 2, need - 1, need, need + 1 })
+	{
+		SCOPED_TRACE(width);
+		give(width + around);
+		ASSERT_FALSE(scroll->verticalScrollBar()->isVisible());
+		ASSERT_EQ(panel->width(), width);
+		const bool two = width < need;
+		EXPECT_EQ(panel->rowsWrapped(), two);
+		for (QWidget *control : first)
+		{
+			ASSERT_TRUE(control != nullptr);
+			EXPECT_EQ(panel->lineOf(control), 0) << control->objectName().toStdString();
+		}
+		for (QWidget *control : second)
+		{
+			ASSERT_TRUE(control != nullptr);
+			EXPECT_EQ(panel->lineOf(control), two ? 1 : 0) << control->objectName().toStdString();
+		}
+		EXPECT_EQ(panel->lineOf(panel->presetCombo()), -1);
+		EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
+	}
+	window.close();
 }
 
 TEST(CUTMtledLighting, maxFileLights)

@@ -1074,8 +1074,8 @@ TEST(CUTMtledWindow, theIconsOfTheTabsArePaintedAtEverySize)
 }
 
 // The left panel has the Scene panel and the Lighting panel behind two upright tabs at the left edge of the window. The Lights
-// tab holds the controls of the lighting, which keep their columns and scroll in a panel narrower than they are; the settings
-// keep the tab shown, by its name
+// tab holds the controls of the lighting at the width of the tab, with nothing to scroll to sideways; the settings keep the tab
+// shown, by its name
 TEST(CUTMtledWindow, theLeftPanelHasTheSceneAndTheLightsBehindTabs)
 {
 	CWindowFixture fixture;
@@ -1121,20 +1121,19 @@ TEST(CUTMtledWindow, theLeftPanelHasTheSceneAndTheLightsBehindTabs)
 		QScrollArea *scroll = qobject_cast<QScrollArea *>(tabs->currentPage());
 		ASSERT_TRUE(scroll != nullptr);
 		EXPECT_EQ(scroll->widget(), (QWidget *)panel);
-		// the panel keeps the width of its columns in a tab narrower than they are: the tab scrolls to the rest
-		EXPECT_GE(panel->width(), panel->minimumSizeHint().width());
-		if (scroll->viewport()->width() < panel->minimumSizeHint().width())
-		{
-			EXPECT_GT(scroll->horizontalScrollBar()->maximum(), 0);
-			scroll->ensureWidgetVisible(panel->azimuthSpinner("scene.sun"));
-			processEvents();
-			const QRect spinner(panel->azimuthSpinner("scene.sun")->mapTo(scroll->viewport(), QPoint(0, 0)), panel->azimuthSpinner("scene.sun")->size());
-			EXPECT_TRUE(scroll->viewport()->rect().contains(spinner)) << "the last column is reached by scrolling";
-		}
-		// the tab wide enough for the panel: nothing to scroll sideways
-		window.upperSplitter()->setSizes(QList<int>() << panel->minimumSizeHint().width() + tabs->strip()->width() + 40 << 300);
-		processEvents();
+		// the panel takes the width of the tab, which is never narrower than the panel can be made: nothing to scroll to sideways,
+		// at the width the window gives the tab and at the least the splitter lets it have
+		EXPECT_EQ(panel->width(), scroll->viewport()->width());
 		EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
+		EXPECT_EQ(scroll->horizontalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
+		window.upperSplitter()->setSizes(QList<int>() << 1 << window.upperSplitter()->width());
+		processEvents();
+		EXPECT_GE(scroll->viewport()->width(), panel->minimumSizeHint().width());
+		EXPECT_EQ(panel->width(), scroll->viewport()->width());
+		EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
+		const QRect spinner(panel->azimuthSpinner("scene.sun")->mapTo(scroll->viewport(), QPoint(0, 0)), panel->azimuthSpinner("scene.sun")->size());
+		EXPECT_GE(spinner.left(), 0);
+		EXPECT_LE(spinner.right(), scroll->viewport()->width()) << "the last column is inside the tab";
 		window.grab().save(QString("%1/window_lights_tab.png").arg(testOutputDir()));
 		window.close();
 	}

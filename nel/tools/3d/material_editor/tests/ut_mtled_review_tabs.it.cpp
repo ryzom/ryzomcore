@@ -29,6 +29,8 @@
 #include <QFileInfo>
 #include <QMenu>
 #include <QPainter>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSplitter>
 #include <QToolButton>
 
@@ -188,7 +190,8 @@ TMaterialId firstMultiSub(CEditorFixture &f)
 }
 
 /// The Lights tab at the widths of the left panel: as the window gives it, as narrow as the panel goes, and dragged wide; in
-/// the light and in the dark theme (lights_rows in the folder of the pictures).
+/// the light and in the dark theme (lights_rows in the folder of the pictures). Each twice: the top of the tab, and its end
+/// with the lights of the file.
 void lightsPicturesAt(const QSize &size)
 {
 	const QString tag = QString("%1x%2").arg(size.width()).arg(size.height());
@@ -208,13 +211,23 @@ void lightsPicturesAt(const QSize &size)
 				break;
 			CMainWindow *window = f.window();
 			window->showLightingPanel();
-			saveWindow(f, QString("lights_rows/%1_%2_default.png").arg(QString::fromLatin1(theme.Name), tag));
 			QSplitter *upper = window->upperSplitter();
 			const int total = upper->width() - upper->handleWidth();
+			QAbstractScrollArea *scroll = window->findChild<QAbstractScrollArea *>("lightsScroll");
+			EXPECT_TRUE(scroll != nullptr);
+			const auto save = [&](const char *width) {
+				saveWindow(f, QString("lights_rows/%1_%2_%3.png").arg(QString::fromLatin1(theme.Name), tag, QString::fromLatin1(width)));
+				if (!scroll)
+					return;
+				scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+				saveWindow(f, QString("lights_rows/%1_%2_%3_end.png").arg(QString::fromLatin1(theme.Name), tag, QString::fromLatin1(width)));
+				scroll->verticalScrollBar()->setValue(0);
+			};
+			save("default");
 			upper->setSizes(QList<int>() << 1 << total - 1);
-			saveWindow(f, QString("lights_rows/%1_%2_minimum.png").arg(QString::fromLatin1(theme.Name), tag));
+			save("minimum");
 			upper->setSizes(QList<int>() << 560 << total - 560);
-			saveWindow(f, QString("lights_rows/%1_%2_wide.png").arg(QString::fromLatin1(theme.Name), tag));
+			save("wide");
 		}
 	}
 	applyTheme(ThemeSystem);
