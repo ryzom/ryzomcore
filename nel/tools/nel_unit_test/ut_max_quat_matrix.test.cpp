@@ -4,8 +4,8 @@
  * 32 bits: for 413 quaternions (the axis systems and rotations of the printed nodes, random unit ones, ones a few float
  * steps off unit or times 1 + 1e-6 to 1e-2, far from unit with squares that overflow or underflow single precision,
  * with tiny and denormal components, the identity, half turns, zero) the matrix and the inverse the program printed, and
- * the matrix of that inverse (MAXMATH::quatToMatrix3, MAXMATH::inverseQuat). The values as constants; no file is
- * read. Always run.
+ * the matrix of that inverse (MAXMATH::quatToMatrix3, MAXMATH::inverseQuat); and the quaternion it made back of the
+ * matrices of some of them (MAXMATH::matrixToQuat). The values as constants; no file is read. Always run.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -1731,6 +1731,71 @@ const SQuatCase s_QuatCases[] = {
 };
 // clang-format on
 
+// A matrix the program printed (the matrix of a quaternion of the table above, rows) and the quaternion it made back of
+// it, the reference values; the kind of the quaternion the matrix was made of. The rows: those the arithmetic of the
+// square root's argument decides (in double precision when the largest diagonal entry leads), those its test of the
+// trace decides (strictly positive), matrices with infinite entries (not a number in every component), one a few float
+// steps from the identity, and a spread of the others.
+struct SBackCase
+{
+	const char *Kind;
+	uint32 M[9];
+	uint32 Back[4];
+};
+
+// clang-format off
+const SBackCase s_BackCases[] = {
+	{ "open", { 0x3f7014beu, 0x3d25c370u, 0x3eb084f0u, 0xbd25c36au, 0x3f7fc89cu, 0xbbebef44u, 0xbeb084f0u, 0xbbebee48u, 0x3f704c22u },
+		{ 0x33000174u, 0x3e335441u, 0xbca866eau, 0x3f7bfd24u } },
+	{ "open", { 0x3f800000u, 0x23880002u, 0x32080001u, 0x23880002u, 0x3f800000u, 0xb1800001u, 0xb2080001u, 0x31800001u, 0x3f800000u },
+		{ 0x31000001u, 0x31880001u, 0x00000000u, 0x3f800000u } },
+	{ "open", { 0x33800000u, 0x333bbd2fu, 0xbf800000u, 0xb33bbd2fu, 0x3f800000u, 0x333bbd2eu, 0x3f800000u, 0x333bbd2eu, 0x33800000u },
+		{ 0x00000000u, 0xbf3504f3u, 0xb304c063u, 0x3f3504f3u } },
+	{ "unit", { 0xbf49db7eu, 0xbf1c79f2u, 0x3d8ba90cu, 0x3efdb5b1u, 0xbf32724au, 0xbf04aaf1u, 0x3eba8531u, 0xbebfeac6u, 0x3f5a3e80u },
+		{ 0x3df265d9u, 0xbe7a44feu, 0x3f69dc79u, 0x3e9b139au } },
+	{ "unit", { 0xbf1320dcu, 0x3f4fbc53u, 0x3dd8e88cu, 0x3c950340u, 0x3e117768u, 0xbf7d5c68u, 0xbf517222u, 0xbf111e54u, 0xbdc56f40u },
+		{ 0x3e9dbb3du, 0x3f2c5b8eu, 0xbf13f6b9u, 0x3eafadcdu } },
+	{ "unit", { 0xbf663f20u, 0x3d8bfa72u, 0x3edd0e21u, 0xbe97f05eu, 0x3f213710u, 0xbf37c728u, 0xbea454a9u, 0xbf4616f8u, 0xbf0bcdf6u },
+		{ 0xbd855f88u, 0x3f607753u, 0xbed9c1cau, 0x3e5bc362u } },
+	{ "ulp", { 0xbdb68d50u, 0xbee339eeu, 0x3f644536u, 0x3e126803u, 0xbf6444c8u, 0xbedbe829u, 0x3f7c571eu, 0x3db6b03cu, 0x3e125d1cu },
+		{ 0x3f24e595u, 0xbdef1e68u, 0x3f3a890cu, 0x3e4e275fu } },
+	{ "ulp", { 0x3e3bf6e4u, 0xbf6bdb80u, 0xbeaf7d3eu, 0x3f34a080u, 0x3ebb86a2u, 0xbf1b4d11u, 0x3f2f3819u, 0xbe059d17u, 0x3f37a03au },
+		{ 0x3e21ea6eu, 0xbeaea57bu, 0x3f0a4da5u, 0x3f40ba86u } },
+	{ "ulp", { 0xbca2a500u, 0xbf7f6fceu, 0x3d818dcbu, 0xbf78338cu, 0x3d0dfc50u, 0x3e784d1bu, 0xbe7a0014u, 0xbd677eccu, 0xbf77d4dau },
+		{ 0xbf31109eu, 0x3f360a28u, 0x3d85e5d3u, 0x3ddd5564u } },
+	{ "near", { 0x3f4802abu, 0x3f1e0b95u, 0xbdbc3808u, 0x3b717700u, 0x3e121a24u, 0x3f7d6111u, 0x3f1fc8b8u, 0xbf460cabu, 0x3ddfa350u },
+		{ 0xbf1e4c07u, 0xbe808f25u, 0xbe5c5b30u, 0x3f36839du } },
+	{ "near", { 0x3f35cf17u, 0xbf1a7908u, 0x3eb9af30u, 0xbb38eb80u, 0xbf047ff8u, 0xbf5b0aa9u, 0x3f34398eu, 0x3f1b4ca9u, 0xbebd127cu },
+		{ 0x3f4e46d6u, 0xbe409aeau, 0x3ea971f1u, 0x3ee849ccu } },
+	{ "near", { 0xbf0bfee8u, 0xbf4ea751u, 0xbe63626bu, 0x3f2fb60du, 0xbe8f8f80u, 0xbf2bc849u, 0x3ef57604u, 0xbf04f54du, 0x3f351847u },
+		{ 0x3da58853u, 0xbebf69b2u, 0x3f4bc896u, 0x3ef02b82u } },
+	{ "far", { 0xff800000u, 0xffc00000u, 0xff800000u, 0x7f800000u, 0xff800000u, 0xffc00000u, 0xffc00000u, 0xff800000u, 0xff800000u },
+		{ 0xffc00000u, 0xffc00000u, 0xffc00000u, 0xffc00000u } },
+	{ "far", { 0xff800000u, 0xff800000u, 0xffc00000u, 0xffc00000u, 0xff800000u, 0xff800000u, 0x7f800000u, 0xffc00000u, 0xff800000u },
+		{ 0xffc00000u, 0xffc00000u, 0xffc00000u, 0xffc00000u } },
+	{ "far", { 0x3eea4d72u, 0xbf2979cau, 0x3f17f3d7u, 0x3f5bd152u, 0x3f009995u, 0xbdd058c2u, 0xbe6c5d78u, 0x3f0e64dau, 0x3f4c5f66u },
+		{ 0x3e4ad658u, 0x3e7e2533u, 0x3eea6643u, 0x3f54957cu } },
+	{ "far", { 0xbed67cacu, 0x3f3fc888u, 0xbf035ab8u, 0xbdb87cecu, 0x3f072b15u, 0x3f582e09u, 0x3f674ea2u, 0x3eccca1au, 0xbe1d64d0u },
+		{ 0x3e68d301u, 0x3f39846bu, 0x3edbcdf9u, 0xbefa3913u } },
+	{ "far", { 0x3eff5dc6u, 0x3f43233au, 0xbed33a64u, 0xbdd08c2cu, 0xbed7a19cu, 0xbf66b899u, 0xbf5c5936u, 0x3efba8c6u, 0xbe079d38u },
+		{ 0x3f375f8du, 0x3e6c07d8u, 0xbee38816u, 0x3ef8e210u } },
+	{ "far", { 0x3f7098d5u, 0xbeac3084u, 0x3d763314u, 0x3e2352b2u, 0x3f16671au, 0x3f4b1880u, 0xbe9aaf96u, 0xbf3c6bf0u, 0x3f1b15c4u },
+		{ 0xbedd3008u, 0x3dd18d55u, 0x3e0f69bfu, 0x3f62919eu } },
+	{ "tiny", { 0xbf399cbau, 0x3d879b26u, 0x3f2f7d75u, 0xbd879b26u, 0x3f7beafdu, 0xbe290bbdu, 0xbf2f7d75u, 0xbe290bbdu, 0xbf3587b8u },
+		{ 0x00000000u, 0x3f6ca6beu, 0xbdb6ddf8u, 0x3ebdd692u } },
+	{ "tiny", { 0xbf530574u, 0x3eab592cu, 0x3ee9cd93u, 0x3eab592cu, 0xbeb99eecu, 0x3f5eaba9u, 0x3ee9cd93u, 0x3f5eaba9u, 0x3e3f539cu },
+		{ 0x3e97c0e2u, 0x3f10871au, 0x3f4534e6u, 0x00000000u } },
+	{ "tiny", { 0xbdd078c0u, 0xbe80a34du, 0xbf766a10u, 0xbe80a34du, 0x3f715547u, 0xbe60c358u, 0x3f766a10u, 0x3e60c358u, 0xbe22e748u },
+		{ 0x3e2d506au, 0xbf3e0264u, 0x00000000u, 0x3f25ff4du } },
+	{ "tiny", { 0x3e0734b4u, 0x3f7be343u, 0x3df60f99u, 0x3f7be343u, 0xbe144378u, 0x3dd5de9fu, 0x3df60f99u, 0x3dd5de9fu, 0xbf7cbc50u },
+		{ 0x3f40997cu, 0x3f276705u, 0x3da387acu, 0x00000000u } },
+	{ "special", { 0x00000000u, 0x00000000u, 0x3f800000u, 0xbf800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0xbf800000u, 0x00000000u },
+		{ 0x3f000000u, 0xbf000000u, 0x3f000000u, 0xbf000000u } },
+	{ "special", { 0x00000000u, 0x3f800000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0x3f800000u, 0x00000000u, 0x00000000u },
+		{ 0x3f000000u, 0x3f000000u, 0x3f000000u, 0xbf000000u } },
+};
+// clang-format on
+
 void expectRows(const uint32 *expected, const MAXMATH::Matrix3M &m, const char *what, int index)
 {
 	for (int i = 0; i < 3; ++i)
@@ -1764,6 +1829,27 @@ TEST(CUTMaxQuatMatrix, TheInverseOfAQuaternionIsTheProgramsToTheBit)
 		EXPECT_EQ(c.Inverse[2], toBits(inv.z)) << c.Kind << " " << index;
 		EXPECT_EQ(c.Inverse[3], toBits(inv.w)) << c.Kind << " " << index;
 		expectRows(c.InverseM, MAXMATH::quatToMatrix3(quat(c.Inverse)), c.Kind, index);
+		++index;
+	}
+}
+
+// The quaternion of a matrix is the program's to the bit: the trace summed in single precision, the argument of the
+// square root in double precision, the rest in single precision; the w component leads for a trace strictly positive,
+// else the largest diagonal entry
+TEST(CUTMaxQuatMatrix, TheQuaternionOfAMatrixIsTheProgramsToTheBit)
+{
+	int index = 0;
+	for (const SBackCase &c : s_BackCases)
+	{
+		MAXMATH::Matrix3M m = MAXMATH::Matrix3M::identity();
+		for (int i = 0; i < 3; ++i)
+			for (int j = 0; j < 3; ++j)
+				m.m[i][j] = fromBits(c.M[i * 3 + j]);
+		const MAXMATH::QuatM q = MAXMATH::matrixToQuat(m);
+		EXPECT_EQ(c.Back[0], toBits(q.x)) << c.Kind << " " << index;
+		EXPECT_EQ(c.Back[1], toBits(q.y)) << c.Kind << " " << index;
+		EXPECT_EQ(c.Back[2], toBits(q.z)) << c.Kind << " " << index;
+		EXPECT_EQ(c.Back[3], toBits(q.w)) << c.Kind << " " << index;
 		++index;
 	}
 }

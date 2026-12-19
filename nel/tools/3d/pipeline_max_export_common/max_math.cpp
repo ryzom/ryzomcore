@@ -248,6 +248,48 @@ QuatM inverseQuat(const QuatM &q)
 	return r;
 }
 
+QuatM matrixToQuat(const Matrix3M &m)
+{
+	// The quaternion the modelling program makes of a matrix, to the bit: the trace summed in single precision, (m00 +
+	// m11) + m22; for a trace strictly positive the w component leads, s = sqrt(trace + 1) with the argument and the
+	// root in double precision rounded once, w = s / 2, the others the differences of the opposite entries times 0.5 / s,
+	// in single precision; otherwise the largest diagonal entry leads (x, then y if m11 > m00, then z if m22 is greater
+	// still), s = sqrt((mii - (mjj + mkk)) + 1) with its argument wholly in double precision. The probe P_quat_matrix
+	// printed the quaternion the program made back of the matrices of 413 quaternions: this gives all of them (the
+	// infinite matrices of the quaternions whose squares overflow give not a number in every component); with the inner
+	// sum and difference in single precision 403, every operation in single precision 373, the trace test >= 0 411. The
+	// quaternion of an Euler XYZ controller is this of its angle matrix: the 13 controllers the probe P_scale_axis printed.
+	QuatM q;
+	const float trace = (m.m[0][0] + m.m[1][1]) + m.m[2][2];
+	if (trace > 0.0f)
+	{
+		const float s = (float)sqrt((double)trace + 1.0);
+		const float r = 0.5f / s;
+		q.w = s * 0.5f;
+		q.x = (m.m[2][1] - m.m[1][2]) * r;
+		q.y = (m.m[0][2] - m.m[2][0]) * r;
+		q.z = (m.m[1][0] - m.m[0][1]) * r;
+		return q;
+	}
+	int i = 0;
+	if (m.m[1][1] > m.m[0][0])
+		i = 1;
+	if (m.m[2][2] > m.m[i][i])
+		i = 2;
+	const int j = (i + 1) % 3, k = (i + 2) % 3;
+	const float s = (float)sqrt(((double)m.m[i][i] - ((double)m.m[j][j] + (double)m.m[k][k])) + 1.0);
+	const float r = 0.5f / s;
+	float v[3];
+	v[i] = s * 0.5f;
+	v[j] = (m.m[i][j] + m.m[j][i]) * r;
+	v[k] = (m.m[k][i] + m.m[i][k]) * r;
+	q.x = v[0];
+	q.y = v[1];
+	q.z = v[2];
+	q.w = (m.m[k][j] - m.m[j][k]) * r;
+	return q;
+}
+
 Matrix3M composeWithTurnedScaleAxis(const Matrix3M &m, const ScaleValueM &scale)
 {
 	// The modelling program applies a scale whose axis system is turned to the matrix the rotation left (or the Look At

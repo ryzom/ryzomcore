@@ -173,46 +173,6 @@ static float componentValue(CSceneClass *ctrl, uint i, float def, const SReadCtx
 	return v;
 }
 
-// The quaternion whose quatToMatrix3 is the rotation part of m.
-static QuatM rotationToQuat(const Matrix3M &m)
-{
-	QuatM q;
-	const float trace = m.m[0][0] + m.m[1][1] + m.m[2][2];
-	if (trace > 0.0f)
-	{
-		const float s = sqrtf(trace + 1.0f) * 2.0f;
-		q.w = 0.25f * s;
-		q.x = (m.m[2][1] - m.m[1][2]) / s;
-		q.y = (m.m[0][2] - m.m[2][0]) / s;
-		q.z = (m.m[1][0] - m.m[0][1]) / s;
-	}
-	else if (m.m[0][0] > m.m[1][1] && m.m[0][0] > m.m[2][2])
-	{
-		const float s = sqrtf(1.0f + m.m[0][0] - m.m[1][1] - m.m[2][2]) * 2.0f;
-		q.w = (m.m[2][1] - m.m[1][2]) / s;
-		q.x = 0.25f * s;
-		q.y = (m.m[0][1] + m.m[1][0]) / s;
-		q.z = (m.m[0][2] + m.m[2][0]) / s;
-	}
-	else if (m.m[1][1] > m.m[2][2])
-	{
-		const float s = sqrtf(1.0f + m.m[1][1] - m.m[0][0] - m.m[2][2]) * 2.0f;
-		q.w = (m.m[0][2] - m.m[2][0]) / s;
-		q.x = (m.m[0][1] + m.m[1][0]) / s;
-		q.y = 0.25f * s;
-		q.z = (m.m[1][2] + m.m[2][1]) / s;
-	}
-	else
-	{
-		const float s = sqrtf(1.0f + m.m[2][2] - m.m[0][0] - m.m[1][1]) * 2.0f;
-		q.w = (m.m[1][0] - m.m[0][1]) / s;
-		q.x = (m.m[0][2] + m.m[2][0]) / s;
-		q.y = (m.m[1][2] + m.m[2][1]) / s;
-		q.z = 0.25f * s;
-	}
-	return q;
-}
-
 static Point3M readPos(CSceneClass *ctrl, const SReadCtx &c)
 {
 	Point3M p = { 0.0f, 0.0f, 0.0f };
@@ -321,7 +281,7 @@ static QuatM readRot(CSceneClass *ctrl, const SReadCtx &c, bool &read, SEulerRot
 		e.Angles[0] = componentValue(ctrl, 0, 0.0f, c, STransformGap::Rotation);
 		e.Angles[1] = componentValue(ctrl, 1, 0.0f, c, STransformGap::Rotation);
 		e.Angles[2] = componentValue(ctrl, 2, 0.0f, c, STransformGap::Rotation);
-		q = rotationToQuat(eulerMatrix(e));
+		q = matrixToQuat(eulerMatrix(e));
 		if (euler)
 			*euler = e;
 		read = true;

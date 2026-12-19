@@ -78,6 +78,9 @@ Matrix3M quatToMatrix3(const QuatM &q); // Max Quat::MakeMatrix (rotation rows, 
 // The inverse of a quaternion as the modelling program makes it (the conjugate divided by the length squared in double
 // precision; a quaternion of length zero gives its conjugate)
 QuatM inverseQuat(const QuatM &q);
+// The quaternion the modelling program makes of a rotation matrix, whose quatToMatrix3 is the matrix (the quaternion of
+// an Euler XYZ controller is this of its angle matrix); see max_math.cpp
+QuatM matrixToQuat(const Matrix3M &m);
 // Post-multiply by a rotation about X, Y or Z (0, 1, 2), row vectors (v' = v * M): the rotate-about-axis
 // step of the gizmo deformers and the Euler rotation controller.
 Matrix3M rotateAxisM3(const Matrix3M &m, int axis, double angle);
