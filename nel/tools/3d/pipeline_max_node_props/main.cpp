@@ -48,6 +48,7 @@
 #include "../pipeline_max/builtin/node_impl.h"
 
 #include "../pipeline_max_export_common/node_props.h"
+#include "../pipeline_max_export_common/tool_args.h"
 #include "../nel_scene_props/scene_props.h"
 
 #include <cstdio>
@@ -61,14 +62,17 @@ using namespace NLSCENEPROPS;
 
 namespace {
 
-int usage()
+const char *const s_Tool = "pipeline_max_node_props";
+
+void usage(FILE *f)
 {
-	fprintf(stderr, "usage: pipeline_max_node_props list <file.max> [<node name>]\n"
-	                "       pipeline_max_node_props keys\n"
-	                "       pipeline_max_node_props references <file.max>\n"
-	                "       pipeline_max_node_props set <file.max> <out.max> <node name> <key> <value>\n"
-	                "       pipeline_max_node_props erase <file.max> <out.max> <node name> <key>\n");
-	return 2;
+	fprintf(f, "usage: pipeline_max_node_props list <file.max> [<node name>]\n"
+	           "       pipeline_max_node_props keys\n"
+	           "       pipeline_max_node_props references <file.max>\n"
+	           "       pipeline_max_node_props set <file.max> <out.max> <node name> <key> <value>\n"
+	           "       pipeline_max_node_props erase <file.max> <out.max> <node name> <key>\n"
+	           "       pipeline_max_node_props --help\n");
+	fprintf(f, "%s", TOOLARGS::exitCodesHelp(false));
 }
 
 std::string nameOf(const CNodeImpl &node)
@@ -172,8 +176,44 @@ int main(int argc, char **argv)
 {
 	NLMISC::CApplicationContext appContext;
 	if (argc < 2)
-		return usage();
+	{
+		usage(stderr);
+		return TOOLARGS::ExitUsage;
+	}
 	const std::string command = argv[1];
+	if (TOOLARGS::isHelp(command))
+	{
+		usage(stdout);
+		return TOOLARGS::ExitOk;
+	}
+	if (TOOLARGS::refused(s_Tool, command, NULL))
+		return TOOLARGS::ExitUsage;
+	// the arguments of the command: at least and at most (the node name of list may be left out)
+	int least = 0, most = 0;
+	if (command == "keys") least = most = 2;
+	else if (command == "list") least = 3, most = 4;
+	else if (command == "references") least = most = 3;
+	else if (command == "set") least = most = 7;
+	else if (command == "erase") least = most = 6;
+	else
+	{
+		fprintf(stderr, "ERROR: unknown command '%s' (%s --help lists what it takes)\n", command.c_str(), s_Tool);
+		return TOOLARGS::ExitUsage;
+	}
+	// the files (the source, and the copy the edit is written to): an option there is none
+	for (int i = 2; i < argc && i < ((command == "set" || command == "erase") ? 4 : 3); ++i)
+		if (TOOLARGS::refused(s_Tool, argv[i], NULL))
+			return TOOLARGS::ExitUsage;
+	if (argc > most)
+	{
+		TOOLARGS::sayUnexpected(s_Tool, argv[most]);
+		return TOOLARGS::ExitUsage;
+	}
+	if (argc < least)
+	{
+		usage(stderr);
+		return TOOLARGS::ExitUsage;
+	}
 	if (command == "keys")
 	{
 		// one row per line: key, type, default, the range (0 and 0: none), the number of captions of an enumeration,
@@ -191,12 +231,6 @@ int main(int argc, char **argv)
 		}
 		return 0;
 	}
-	if (command != "list" && command != "set" && command != "erase" && command != "references")
-		return usage();
-	if ((command == "list" && (argc < 3 || argc > 4)) || (command == "set" && argc != 7) || (command == "erase" && argc != 6)
-	    || (command == "references" && argc != 3))
-		return usage();
-
 	const std::string source = argv[2];
 	CMaxDocument document;
 	std::string err;

@@ -143,7 +143,8 @@ public:
 			std::string output;
 			EXPECT_EQ(0, run(std::vector<std::string>(1, help[h]), output)) << m_Tool << " " << help[h] << ": " << output;
 			EXPECT_NE(std::string::npos, output.find(std::string("usage: ") + m_Tool)) << m_Tool << " " << help[h] << ": " << output;
-			EXPECT_NE(std::string::npos, output.find("exit codes: 0 ok, 1 error, 2 usage error")) << m_Tool << " " << help[h] << ": " << output;
+			EXPECT_NE(std::string::npos, output.find("exit codes: 0 ")) << m_Tool << " " << help[h] << ": " << output;
+			EXPECT_NE(std::string::npos, output.find(", 2 usage error")) << m_Tool << " " << help[h] << ": " << output;
 		}
 	}
 
@@ -309,6 +310,45 @@ TEST(CUTMaxToolArguments, TheZoneExportRefusesWhatItDoesNotTake)
 	both.push_back("{in}");
 	tool.expectUsageError(both, "ERROR: --ligo and --zone are two exports of a file: give one (pipeline_max_export_zone --help lists what it takes)\n");
 	tool.expectUsageError(argsOf("--frame", "x", "--zone", "{out}/x.zone"), "--frame takes a whole number of frames, 0 or more, not 'x'");
+}
+#endif
+
+#ifdef PMB_TOOL_PIPELINE_MAX_NODE_PROPS
+// The node property tool: an option and an unknown command were refused with the usage text alone, an option where a file
+// goes was read as the file, an argument past those of keys was passed over; --help printed the usage text as an error
+TEST(CUTMaxToolArguments, TheNodePropertyToolRefusesWhatItDoesNotTake)
+{
+	CToolCases tool(PMB_TOOL_PIPELINE_MAX_NODE_PROPS, "pipeline_max_node_props", "max_tool_args_node_props");
+	tool.expectCommonCases(argsOf("references", "{in}"));
+	tool.expectUsageError(argsOf("list", "--bogus-option"), tool.unknown("--bogus-option"));
+	tool.expectUsageError(argsOf("references", "{in}", "{in2}"), tool.unexpected(tool.in2()));
+	tool.expectUsageError(argsOf("keys", "{in2}"), tool.unexpected(tool.in2()));
+	tool.expectUsageError(argsOf("frobnicate", "{in}"), "ERROR: unknown command 'frobnicate' (pipeline_max_node_props --help lists what it takes)\n");
+}
+#endif
+
+#ifdef PMB_TOOL_PIPELINE_MAX_DUMP
+// The dump tool: without an argument it read a file at a path of another machine, and --help and an option were taken for
+// the file; a second file was passed over
+TEST(CUTMaxToolArguments, TheDumpToolRefusesWhatItDoesNotTake)
+{
+	CToolCases tool(PMB_TOOL_PIPELINE_MAX_DUMP, "pipeline_max_dump", "max_tool_args_dump");
+	tool.expectCommonCases(argsOf("{in}"));
+	tool.expectUsageError(argsOf("{in}", "{in2}"), tool.unexpected(tool.in2()));
+}
+#endif
+
+#ifdef PMB_TOOL_PIPELINE_MAX_CLEAN_SAVER
+// The clean saver: an option it does not know and --out without its folder were refused with the usage text alone, and
+// --help printed it as an error
+TEST(CUTMaxToolArguments, TheCleanSaverRefusesWhatItDoesNotTake)
+{
+	CToolCases tool(PMB_TOOL_PIPELINE_MAX_CLEAN_SAVER, "pipeline_max_clean_saver", "max_tool_args_clean_saver");
+	tool.expectCommonCases(argsOf("--check", "{in}"));
+	tool.expectUsageError(argsOf("-x", "{in}"), tool.unknown("-x"));
+	tool.expectUsageError(argsOf("{in}", "--out"), tool.withoutValue("--out"));
+	tool.expectUsageError(argsOf("--check", "--out", "{out}", "{in}"),
+	    "ERROR: --check writes nothing, and --out names the folder of what is written: give one (pipeline_max_clean_saver --help lists what it takes)\n");
 }
 #endif
 

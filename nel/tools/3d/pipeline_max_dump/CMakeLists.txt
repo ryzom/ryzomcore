@@ -8,6 +8,7 @@ ADD_EXECUTABLE(pipeline_max_dump
 
 TARGET_LINK_LIBRARIES(pipeline_max_dump
 	pipeline_max
+	pipeline_max_export_common
 	NeL::misc
 )
 

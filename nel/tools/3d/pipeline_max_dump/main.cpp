@@ -56,6 +56,7 @@
 #include "../pipeline_max/config.h"
 #include "../pipeline_max/scene.h"
 #include "../pipeline_max/scene_class_registry.h"
+#include "../pipeline_max_export_common/tool_args.h"
 
 // Testing
 #include "../pipeline_max/builtin/builtin.h"
@@ -77,16 +78,9 @@ using namespace PIPELINE::MAX::BUILTIN::STORAGE;
 using namespace PIPELINE::MAX::UPDATE1;
 using namespace PIPELINE::MAX::EPOLY;
 
-//static const char *filename = "/srv/work/database/interfaces/anims_max/cp_fy_hof_species.max";
-//static const char *filename = "/home/kaetemi/source/minimax/GE_Acc_MikotoBaniere.max";
-//static const char *filename = "/home/kaetemi/3dsMax/scenes/test2008.max";
-//static const char *filename = "/home/kaetemi/3dsMax/scenes/teapot_test_scene.max";
-//static const char *filename = "/home/kaetemi/3dsMax/scenes/testplane.max";
-//static const char *filename = "/home/kaetemi/3dsMax/scenes/geomobjects.max";
-static const char *filename = "/mnt/tsurugi/ryzom-assets/database/landscape/ligo/desert/pipeline_max/zonematerial-converted-165_eg.max";
+// The file dumped: the one argument of the tool
+static const char *filename = NULL;
 static const char *streamname = "Scene";
-
-// Overridden by argv[1] if provided.
 
 #define PBMS_GEOM_BUFFERS_POLY_A_VERTEX_CHUNK_ID 0x0100
 #define PBMS_GEOM_BUFFERS_POLY_A_EDGE_CHUNK_ID 0x010a
@@ -145,6 +139,16 @@ void exportObj(const std::string &fileName, const CReferenceMaker *geomObject)
 	nlerror("Not handled!");
 }
 
+static const char *const s_Tool = "pipeline_max_dump";
+
+static void usage(FILE *f)
+{
+	fprintf(f, "usage: pipeline_max_dump <file.max>\n"
+	           "       pipeline_max_dump --help\n"
+	           "Prints the DLL directory, the class directory and the scene of the file, as the library parses them\n");
+	fprintf(f, "%s", TOOLARGS::exitCodesHelp(false));
+}
+
 // int __stdcall WinMain(void *, void *, void *, int)
 int main(int argc, char **argv)
 {
@@ -154,8 +158,28 @@ int main(int argc, char **argv)
 
 	char const *me = (argv[0] ? argv[0] : "pipeline_max_dump");
 
-	if (argc > 1)
-		filename = argv[1];
+	// the one file it dumps
+	for (int i = 1; i < argc; ++i)
+	{
+		if (TOOLARGS::isHelp(argv[i]))
+		{
+			usage(stdout);
+			return TOOLARGS::ExitOk;
+		}
+		if (TOOLARGS::refused(s_Tool, argv[i], NULL))
+			return TOOLARGS::ExitUsage;
+	}
+	if (argc < 2)
+	{
+		usage(stderr);
+		return TOOLARGS::ExitUsage;
+	}
+	if (argc > 2)
+	{
+		TOOLARGS::sayUnexpected(s_Tool, argv[2]);
+		return TOOLARGS::ExitUsage;
+	}
+	filename = argv[1];
 
 	// Register all plugin classes
 	CSceneClassRegistry sceneClassRegistry;

@@ -52,6 +52,7 @@
 #include "../pipeline_max/max_document.h"
 #include "../pipeline_max/storage_ole.h"
 #include "../pipeline_max/tool_stamp.h"
+#include "../pipeline_max_export_common/tool_args.h"
 
 #include <cstdio>
 #include <cstring>
@@ -65,10 +66,15 @@ namespace {
 
 typedef std::vector<std::pair<std::string, std::vector<uint8> > > TStreams;
 
-int usage()
+const char *const s_Tool = "pipeline_max_clean_saver";
+// The options of the tool that take a value (an option given without it is a usage error that names it)
+const char *const s_ValueOptions[] = { "--out", NULL };
+
+void usage(FILE *f)
 {
-	fprintf(stderr,
+	fprintf(f,
 	    "usage: pipeline_max_clean_saver [--check] [--out <folder>] <file.max>...\n"
+	    "       pipeline_max_clean_saver --help\n"
 	    "  Writes \"%s\" on \"%s\", with no licence, as the last saver of each file (the saver record of\n"
 	    "  its Config stream and the User Name= and Computer Name= lines of its document summary), and no\n"
 	    "  times into its directory; the record of its creator too when that names a licence. Every other\n"
@@ -80,7 +86,7 @@ int usage()
 	    "                         those this tool writes (its creator names no licence)\n"
 	    "    REFUSED              the file is not one this tool writes, with the reason\n",
 	    ToolSaverUserName, ToolSaverComputerName);
-	return 2;
+	fprintf(f, "exit codes: 0 every file written or clean, 1 a file refused or not clean, 2 usage error (nothing read or written)\n");
 }
 
 bool readStreams(const std::vector<uint8> &image, TStreams &streams, uint8 classId[16], bool &haveClassId, bool &hasTimes, std::string &err)
@@ -197,16 +203,36 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; ++i)
 	{
 		const std::string a = argv[i];
+		if (TOOLARGS::isHelp(a))
+		{
+			usage(stdout);
+			return TOOLARGS::ExitOk;
+		}
 		if (a == "--check") check = true;
 		else if (a == "--out" && i + 1 < argc) outFolder = argv[++i];
-		else if (!a.empty() && a[0] == '-') return usage();
+		else if (!a.empty() && a[0] == '-')
+		{
+			// every argument that starts with '-' is an option of the tool
+			if (!TOOLARGS::refused(s_Tool, a, s_ValueOptions))
+				TOOLARGS::sayUnknown(s_Tool, a);
+			return TOOLARGS::ExitUsage;
+		}
 		else files.push_back(a);
 	}
-	if (files.empty() || (check && !outFolder.empty())) return usage();
+	if (files.empty())
+	{
+		usage(stderr);
+		return TOOLARGS::ExitUsage;
+	}
+	if (check && !outFolder.empty())
+	{
+		fprintf(stderr, "ERROR: --check writes nothing, and --out names the folder of what is written: give one (%s --help lists what it takes)\n", s_Tool);
+		return TOOLARGS::ExitUsage;
+	}
 	if (!outFolder.empty() && !NLMISC::CFile::isDirectory(outFolder))
 	{
 		fprintf(stderr, "ERROR: --out %s is not a folder\n", outFolder.c_str());
-		return 2;
+		return TOOLARGS::ExitUsage;
 	}
 	int result = 0;
 	for (size_t i = 0; i < files.size(); ++i)
