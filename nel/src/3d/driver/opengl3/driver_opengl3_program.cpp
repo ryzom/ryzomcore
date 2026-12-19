@@ -396,7 +396,11 @@ static bool rewriteLinkedStageToDesktop(const char *source, std::string &result)
 
 bool CDriverGL3::supportVertexProgram(CVertexProgram::TProfile profile) const
 {
-	return (profile == IProgram::glsl330v) || (profile == IProgram::glsl300esv) || (profile == IProgram::nelvp) || (profile == IProgram::glsl3vi);
+	// the profiles of this display, as compileProgram takes them: the linked profile where the display links its
+	// programs, the separable one where it has separable programs; nelvp is made into whichever, and an insert is built
+	// into the combined programs
+	return (profile == IProgram::glsl330v && m_SupportSSO) || (profile == IProgram::glsl300esv && m_LinkedMegaShaders)
+	    || (profile == IProgram::nelvp) || (profile == IProgram::glsl3vi);
 }
 
 bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
@@ -1000,7 +1004,8 @@ bool CDriverGL3::activeVertexProgram(CVertexProgram *program, bool driver)
 
 bool CDriverGL3::supportPixelProgram(IProgram::TProfile profile) const
 {
-	return (profile == IProgram::glsl330f) || (profile == IProgram::glsl300esf);
+	// as supportVertexProgram
+	return (profile == IProgram::glsl330f && m_SupportSSO) || (profile == IProgram::glsl300esf && m_LinkedMegaShaders);
 }
 
 bool CDriverGL3::compilePixelProgram(CPixelProgram *program)

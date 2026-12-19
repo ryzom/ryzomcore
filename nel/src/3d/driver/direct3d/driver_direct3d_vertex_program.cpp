@@ -53,11 +53,12 @@ CVertexProgamDrvInfosD3D::~CVertexProgamDrvInfosD3D()
 bool CDriverD3D::supportVertexProgram (CVertexProgram::TProfile profile) const
 {
 	H_AUTO_D3D(CDriverD3D_supportVertexProgram )
+	// the profiles compileVertexProgram builds: a vs_2_0 source, and a nelvp source, which it makes a vs.1.1 text of (a
+	// source of vs_1_1 itself is not built)
 	if (profile == CVertexProgram::nelvp)
 		return _VertexProgram;
-	// D3D vertex program profiles: 0xD901MMNN
-	if ((profile & 0xFFFF0000) == 0xD9010000)
-		return _VertexProgramVersion >= (uint16)(profile & 0x0000FFFF);
+	if (profile == CVertexProgram::vs_2_0)
+		return _VertexProgramVersion >= 0x0200;
 	return false;
 }
 

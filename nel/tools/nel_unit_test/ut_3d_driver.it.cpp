@@ -1362,6 +1362,115 @@ void testProgramWithoutTakenSource(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// The profiles a display says it takes (supportVertexProgram and supportPixelProgram, of which the driver report makes
+// its lists) are those its builds take: a program with a source of a profile it does not say it takes is refused as a
+// program without a source it takes, and one of a profile it says it takes is tried (here with a text that is no
+// program, which does not build).
+
+struct CProfileCase
+{
+	IProgram::TProfile Profile;
+	const char *Name;
+};
+
+// clang-format off
+const CProfileCase s_VertexProfileCases[] = {
+	{ IProgram::nelvp, "nelvp" }, { IProgram::vs_1_1, "vs_1_1" }, { IProgram::vs_2_0, "vs_2_0" },
+	{ IProgram::arbvp1, "arbvp1" }, { IProgram::vp30, "vp30" }, { IProgram::vp40, "vp40" }, { IProgram::gp4vp, "gp4vp" }, { IProgram::gp5vp, "gp5vp" },
+	{ IProgram::glsl330v, "glsl330v" }, { IProgram::glsl300esv, "glsl300esv" }, { IProgram::glsl3vi, "glsl3vi" }
+};
+const CProfileCase s_PixelProfileCases[] = {
+	{ IProgram::ps_1_1, "ps_1_1" }, { IProgram::ps_1_2, "ps_1_2" }, { IProgram::ps_1_3, "ps_1_3" }, { IProgram::ps_1_4, "ps_1_4" }, { IProgram::ps_2_0, "ps_2_0" },
+	{ IProgram::arbfp1, "arbfp1" }, { IProgram::fp40, "fp40" }, { IProgram::gp4fp, "gp4fp" }, { IProgram::gp5fp, "gp5fp" },
+	{ IProgram::glsl330f, "glsl330f" }, { IProgram::glsl300esf, "glsl300esf" }
+};
+// clang-format on
+
+/// For each profile, the display says it takes it if and only if it does not refuse a source of it as one it does not take
+void checkProfilesTaken(CTestDriver &d, const char *display)
+{
+	IDriver *drv = d.driver();
+	for (uint stage = 0; stage < 2; ++stage)
+	{
+		const bool vertex = stage == 0;
+		const CProfileCase *cases = vertex ? s_VertexProfileCases : s_PixelProfileCases;
+		const uint count = vertex ? sizeof(s_VertexProfileCases) / sizeof(s_VertexProfileCases[0]) : sizeof(s_PixelProfileCases) / sizeof(s_PixelProfileCases[0]);
+		for (uint i = 0; i < count; ++i)
+		{
+			const bool said = vertex ? drv->supportVertexProgram(cases[i].Profile) : drv->supportPixelProgram(cases[i].Profile);
+			CSmartPtr<CVertexProgram> vp;
+			CSmartPtr<CPixelProgram> pp;
+			IProgram::CSource *source = new IProgram::CSource();
+			source->Profile = cases[i].Profile;
+			source->DisplayName = toString("test/profile taken/%s", cases[i].Name);
+			source->setSource("not a program\n");
+			if (vertex)
+			{
+				vp = new CVertexProgram();
+				vp->addSource(source);
+			}
+			else
+			{
+				pp = new CPixelProgram();
+				pp->addSource(source);
+			}
+			const size_t logStart = d.log().size();
+			if (vertex)
+			{
+				drv->activeVertexProgram(vp);
+				drv->activeVertexProgram(nullptr);
+			}
+			else
+			{
+				drv->activePixelProgram(pp);
+				drv->activePixelProgram(nullptr);
+			}
+			const std::vector<CLogCapture::CLine> lines = d.log().lines(logStart);
+			bool refused = false;
+			for (size_t l = 0; l < lines.size(); ++l)
+				refused = refused || lines[l].Text.find("it has no source of a profile this display takes") != std::string::npos;
+			EXPECT_EQ(refused, !said) << display << ", " << (vertex ? "vertex" : "pixel") << " profile " << cases[i].Name << ": the display says it "
+			                          << (said ? "takes" : "does not take") << " the profile, and " << (refused ? "refuses" : "tries")
+			                          << " a source of it: " << formatLog(lines);
+		}
+	}
+}
+
+template <TTestDriver D>
+void testProfilesTaken(CDriverIT<D> &)
+{
+	// the display the driver has, then those of the diagnostics that take fewer programs
+	struct CDisplay
+	{
+		const char *Name;
+		uint32 Diagnostics;
+	};
+	std::vector<CDisplay> displays;
+	displays.push_back({ "the display", 0 });
+	if (D == TestDriverOpenGl3)
+		displays.push_back({ "a display without separable programs", IDriver::DiagnosticNoSeparablePrograms });
+	if (D == TestDriverDirect3d)
+		displays.push_back({ "a display without pixel shaders", IDriver::DiagnosticNoPixelShaders });
+	for (const CDisplay &display : displays)
+	{
+		CTestDriver own;
+		std::string skip, error;
+		if (!own.open(D, s_Size, s_Size, skip, error, -1, IDriver::DiagnosticDebugOutput | display.Diagnostics))
+		{
+			if (!skip.empty())
+				GTEST_SKIP() << skip;
+			FAIL() << error;
+		}
+		if ((own.diagnostics() & display.Diagnostics) != display.Diagnostics)
+		{
+			std::cout << "  " << display.Name << ": not checked, the driver has not its diagnostic" << std::endl;
+			continue;
+		}
+		checkProfilesTaken(own, display.Name);
+	}
+}
+
+// ***************************************************************************
 // Materials and states drawn by every driver, compared with the legacy OpenGL driver
 
 struct CMaterialCase
@@ -6802,6 +6911,7 @@ NL_DRIVER_TEST(programRefusedByTheDisplayBefore, testProgramRefusedByTheDisplayB
 NL_DRIVER_TEST(nelvpRefusedAgain, testNelVPRefusedAgain)
 NL_DRIVER_TEST(nelvpBuiltOnce, testNelVPBuiltOnce)
 NL_DRIVER_TEST(programWithoutTakenSource, testProgramWithoutTakenSource)
+NL_DRIVER_TEST(profilesTaken, testProfilesTaken)
 NL_DRIVER_TEST(pixelProgramRefused, testPixelProgramRefused)
 NL_DRIVER_TEST(vertexProgramRefused, testVertexProgramRefused)
 NL_DRIVER_TEST(drawCost, testDrawCost)
