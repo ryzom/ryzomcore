@@ -4,10 +4,10 @@
  * \author Claude Fable 5
  * \author Claude Opus 4.8
  */
-// Ig export: .max -> .ig, replicating the NelExportInstanceGroup path of the 3ds Max plugin
-// (build_gamedata processes/ig) without 3ds Max.
+// Ig export: .max -> .ig, replicating the NelExportInstanceGroup path of the export plugin
+// (build_gamedata processes/ig) without the modelling program.
 //
-// The ig maxscript (processes/ig/maxscript/ig_export.ms) scans every scene object for the
+// The ig export script (processes/ig/maxscript/ig_export.ms) scans every scene object for the
 // NEL3D_APPDATA_IGNAME appdata, then per distinct ig name selects the geometry, light and
 // helper nodes carrying that name (three passes, in that order) and calls the plugin's
 // NelExportInstanceGroup over the selection; the plugin side is CExportNel::buildInstanceGroup
@@ -15,7 +15,7 @@
 // that per-file: one <igname>.ig per distinct ig name into the output directory.
 //
 // Instance transforms replicate GetNodeTM(0) (PRS controller values at tick 0, whatever the time of the file,
-// composed through the node hierarchy in Max float Matrix3 math; the clusters, portals and lights are taken
+// composed through the node hierarchy in the modelling program's float Matrix3 math; the clusters, portals and lights are taken
 // at the time of the file, as the export plugin takes them at the time it exports at) -> localTM = nodeTM * Inverse(parentTM) ->
 // decomp_affine (see max_math.cpp) -> the decompMatrix Rot/Pos/Scale convention.
 //
@@ -155,7 +155,7 @@ using APPDATA::getScriptAppDataInt;
 // ---------------------------------------------------------------------------------------------
 // Object resolution: XREFRESOLVE::baseObjectOf.
 
-// The category superclass the maxscript selection passes see (geometry/lights/helpers object
+// The category superclass the export script selection passes see (geometry/lights/helpers object
 // sets in MaxScript go by the evaluated object's superclass).
 static TSClassId nodeCategory(INode &node)
 {
@@ -183,13 +183,13 @@ static TSClassId nodeCategory(INode &node)
 // zonematerial-<mat>-<cell>.max / zonespecial-<name>.max / zonetransition-<a>-<b>-<t>.max
 // filename protocol pipeline_max_export_zone classifies. Ligo bricks carry the same
 // NEL3D_APPDATA_IGNAME-tagged ig content as the standalone ig process, with two differences
-// (see exportInstanceGroupFromZone / getIg in the maxscript): the ig name is matched and
+// (see exportInstanceGroupFromZone / getIg in the export script): the ig name is matched and
 // filenamed LOWERCASED (the standalone tool keeps the appdata's original casing), and
 // zonetransition files export one ig PER GRID SLOT (0..8) rather than one per distinct name —
 // only nodes whose ig name matches that exact slot's zoneBaseName are selected, and each
 // selected node is repositioned into the slot via buildTransitionMatrixObj before the normal
 // instance-group build. zonematerial/zonespecial export every distinct name in the file, same
-// as the standalone tool otherwise (igName == "" in the maxscript).
+// as the standalone tool otherwise (igName == "" in the export script).
 //
 // The transition tables below are the same literal game constants pipeline_max_export_zone
 // already carries (duplicated here rather than shared — they are static data, not design
@@ -200,7 +200,7 @@ static TSClassId nodeCategory(INode &node)
 // one repositions a live node's WORLD transform by recentering the pivot at the CELL CENTER
 // before the mirror/rotate (so a mirrored/rotated template object flips about the cell it sits
 // in, not about the world origin) and composing the result as (original world TM) * (placement
-// matrix) — matching the maxscript composing `mt * copyMt` rather than overwriting `mt` in
+// matrix) — matching the export script composing `mt * copyMt` rather than overwriting `mt` in
 // place.
 
 static const bool TransitionScale[9] = { false, false, false, false, true, false, false, false, false };
@@ -259,7 +259,7 @@ static Matrix3M buildTransitionMatrixObj(const Matrix3M &mt, int transitionZone,
 }
 
 // The bbox center of an RklPatch node's own (pre-modifier) patch vertices, for 160m-cell grid
-// classification only (the maxscript's node.center via getTransitionZoneCoordinates). Using the
+// classification only (the export script's node.center via getTransitionZoneCoordinates). Using the
 // RklPatch's raw stored vertices rather than evaluating the NeL Edit/Paint modifier stack is
 // sufficient here: modifier deltas are geometry-local, far smaller than a cell, and this check
 // only needs to land in the right 160m bucket, not be vertex-exact (unlike the .zone/.ligozone
@@ -298,7 +298,7 @@ static bool rklPatchCenter(NELPATCH::CRklPatchObject *rpo, CNodeImpl *node, SNod
 }
 
 // True if every RklPatch node the script selects (MAXSCENE::ligoSelectsPatch, the zone export's selection) classifies
-// into a valid transition grid cell (the maxscript's getTransitionZoneCoordinates gate: exportInstanceGroupFromZone only
+// into a valid transition grid cell (the export script's getTransitionZoneCoordinates gate: exportInstanceGroupFromZone only
 // runs per zone when this holds for the whole file, same as the .ligozone export it runs alongside).
 static bool classifyTransitionGrid(CSceneClassContainer *ssc, SNodeTMCache &tmCache, float cellSize, std::string &err)
 {
@@ -389,7 +389,7 @@ struct SMeshData
 };
 
 // Parametric primitive mesh generation, GROUND-TRUTH EXACT per ~/prim_mesh_dataset
-// (gen_prim_mesh_dataset.ms, Max 9 run 2026-07-06): vertex order, face order, windings,
+// (gen_prim_mesh_dataset.ms, version 9 run 2026-07-06): vertex order, face order, windings,
 // including multi-segment grids and the negative-height winding flip. Validated by
 // prim_check.py against the dataset manifest (ctest pipeline_max_prim_mesh).
 static bool buildParametricMesh(const NLMISC::CClassId &cid, std::map<sint32, SPBlockParam> &params, std::vector<NLMISC::CVector> &verts, std::vector<SMeshTri> &tris)
@@ -397,7 +397,7 @@ static bool buildParametricMesh(const NLMISC::CClassId &cid, std::map<sint32, SP
 	#define PBF(i) (params.find(i) != params.end() ? params[i].V[0] : 0.0f)
 	#define PBI(i) (params.find(i) != params.end() ? (params[i].IsInt ? (sint)params[i].I : (sint)params[i].V[0]) : 0)
 	// Parametric primitive topology below is GROUND-TRUTH EXACT per ~/prim_mesh_dataset
-	// (gen_prim_mesh_dataset.ms, Max 9 run 2026-07-06): vertex order, face order, windings,
+	// (gen_prim_mesh_dataset.ms, version 9 run 2026-07-06): vertex order, face order, windings,
 	// including multi-segment grids and the negative-height winding flip. Validated by
 	// prim_check.py against the dataset manifest.
 
@@ -580,7 +580,7 @@ static bool buildParametricMesh(const NLMISC::CClassId &cid, std::map<sint32, SP
 	return false;
 }
 
-// Vertex/face extraction in Max OBJECT space per source object type.
+// Vertex/face extraction in the modelling program's OBJECT space per source object type.
 static bool extractObjectMesh(CSceneClass *obj, std::vector<NLMISC::CVector> &verts, std::vector<SMeshTri> &tris, const std::string &nodeName)
 {
 	NLMISC::CClassId cid = obj->classDesc()->classId();
@@ -1005,7 +1005,7 @@ static bool nodeWorldMesh(INode &node, SNodeTMCache &tmCache, SMeshData &out)
 		}
 	}
 
-	// objectToLocal = objectTM * Inverse(nodeTM) in Max float ops; objectTM = offsetTM * nodeTM.
+	// objectToLocal = objectTM * Inverse(nodeTM) in the modelling program's float ops; objectTM = offsetTM * nodeTM.
 	Matrix3M nodeTM = getNodeTM(&node, tmCache);
 	Point3M opos;
 	QuatM orot;
@@ -1485,21 +1485,21 @@ static int treeOrderOf(const std::map<INode *, int> &orderMap, INode *n)
 	return it == orderMap.end() ? (int)0x7fffffff : it->second;
 }
 
-// Select nodes (geometry, then lights, then helpers — the maxscript's three selectmore passes)
+// Select nodes (geometry, then lights, then helpers — the export script's three selectmore passes)
 // whose ig name appdata matches igNameMatch, build the instance group, or return NULL when
-// nothing matched (the maxscript's "ig_array.count != 0" gate is implicit: an empty selection
+// nothing matched (the export script's "ig_array.count != 0" gate is implicit: an empty selection
 // yields no output file rather than an error). When transitionZone >= 0, each matched node's
 // world TM is overridden in tmCache via buildTransitionMatrixObj before the build — this mirrors
-// the maxscript literally overwriting node.transform for the SAME nodes it just selected.
+// the export script literally overwriting node.transform for the SAME nodes it just selected.
 //
-// includeXRefFirst=true replicates the ligo maxscript's `exportInstanceGroupFromZone` extra
+// includeXRefFirst=true replicates the ligo export script's `exportInstanceGroupFromZone` extra
 // XRef pre-pass (`for node in objects where classOf node == XRefObject`) that adds XRef-object
-// nodes in scene-tree order BEFORE the three geometry/lights/helpers passes; the ligo maxscript
+// nodes in scene-tree order BEFORE the three geometry/lights/helpers passes; the ligo export script
 // treats `$selection as array` as returning in `selectmore` insertion order (empirically
 // confirmed by corpus regression: enabling the XRef pass drops the ligo diff count from ~88
-// to ~29 in one commit, disabling it swings the same delta back — Max's `$selection` iterator
+// to ~29 in one commit, disabling it swings the same delta back — the modelling program's `$selection` iterator
 // isn't documented as insertion-vs-scene ordered so we replicate the observed behavior). The
-// standalone `processes/ig` maxscript doesn't have this XRef pass, so the standalone caller
+// standalone `processes/ig` export script doesn't have this XRef pass, so the standalone caller
 // passes false and the selection is purely the three per-category tree-ordered walks.
 static NL3D::CInstanceGroup *exportIgForName(CSceneClassContainer *ssc, SNodeTMCache &tmCache,
                                               const std::string &igNameMatch, bool lowercaseCompare,
@@ -1540,7 +1540,7 @@ static NL3D::CInstanceGroup *exportIgForName(CSceneClassContainer *ssc, SNodeTMC
 	std::vector<INode *> vectNode;
 	std::set<INode *> picked;
 
-	// Ligo-only XRef-first pass. The maxscript filter is (per Kaetemi's Max 9
+	// Ligo-only XRef-first pass. The export script filter is (per Kaetemi's version 9
 	// gen_ig_selorder_probe.ms run on `zonematerial-desert-nb01.max`/`fy_module_village_nb_01`):
 	//   for node in objects where classOf node == XRefObject do (
 	//     sourceObject = node.GetSourceObject false   -- SINGLE-STEP resolve, no recursion
@@ -1550,7 +1550,7 @@ static NL3D::CInstanceGroup *exportIgForName(CSceneClassContainer *ssc, SNodeTMC
 	//   )
 	// Not the ordering-inert catch-all it looked like — probing this specific file exposed both
 	// exclusion cases: 5 "ascenseur" XRefs whose source is a chained XRefObject (not resolved
-	// further by the maxscript, ours single-step resolve returns them as such), plus
+	// further by the export script, ours single-step resolve returns them as such), plus
 	// `fy_module_col_nb01` whose source is a `SplineShape`/sClass=shape 0x40 (none of the three
 	// `selectmore` branches fire). Both were being incorrectly added to our pre-pass before this
 	// fix — see §10w for the full ligo diff-count drop and the 23 village-bundle-file class.
@@ -1567,17 +1567,17 @@ static NL3D::CInstanceGroup *exportIgForName(CSceneClassContainer *ssc, SNodeTMC
 			if (lowercaseCompare) ig = NLMISC::toLowerAscii(ig);
 			if (ig != want) continue;
 
-			// Single-step XRef source resolution. The maxscript's `GetSourceObject false` never
+			// Single-step XRef source resolution. The export script's `GetSourceObject false` never
 			// unwraps a nested XRef — it returns the direct target object as stored on the XRef,
 			// which may itself be an XRefObject if the source .max chains a reference: the OBJECT
 			// REFERENCE of the source node, not its fully-unwrapped base (XREFRESOLVE::resolveXRefObject).
 			CSceneClass *source = XREFRESOLVE::resolveXRefObject(directObj);
-			if (!source) continue; // unresolvable → maxscript's `sourceObject == undefined` fall-through
-			// Nested-XRef check: maxscript raises "FAIL XREF STILL XREF" and skips.
+			if (!source) continue; // unresolvable → export script's `sourceObject == undefined` fall-through
+			// Nested-XRef check: export script raises "FAIL XREF STILL XREF" and skips.
 			if (source->classDesc()->classId().a() == 0x92aab38c) continue;
 			// Category filter: only Geom/Helper/Light superclasses have a matching `selectmore`
-			// branch in the maxscript. Everything else (Shape 0x40, Camera 0x20, ...) falls
-			// through unadded. UNWRAP OSM/WSM derived-object wrappers first — the maxscript's
+			// branch in the export script. Everything else (Shape 0x40, Camera 0x20, ...) falls
+			// through unadded. UNWRAP OSM/WSM derived-object wrappers first — the export script's
 			// `superclassOf sourceObject` sees the base-of-derived, not the wrapper.
 			CSceneClass *unwrapped = source;
 			for (int guard = 0; unwrapped && guard < 8; ++guard)
@@ -1593,7 +1593,7 @@ static NL3D::CInstanceGroup *exportIgForName(CSceneClassContainer *ssc, SNodeTMC
 
 			xrefNodes.push_back(node);
 		}
-		// Sort by tree order; the maxscript's `for node in objects` uses the scene walk.
+		// Sort by tree order; the export script's `for node in objects` uses the scene walk.
 		for (uint a = 0; a < xrefNodes.size(); ++a)
 			for (uint b = a + 1; b < xrefNodes.size(); ++b)
 				if (treeOrderOf(treeOrder, xrefNodes[a]) > treeOrderOf(treeOrder, xrefNodes[b]))
@@ -1620,7 +1620,7 @@ static NL3D::CInstanceGroup *exportIgForName(CSceneClassContainer *ssc, SNodeTMC
 			if (ig != want) continue;
 			catNodes.push_back(node);
 		}
-		// Sort matched nodes in tree-walk order (matches Max's per-category collection order).
+		// Sort matched nodes in tree-walk order (matches the modelling program's per-category collection order).
 		for (uint a = 0; a < catNodes.size(); ++a)
 			for (uint b = a + 1; b < catNodes.size(); ++b)
 				if (treeOrderOf(treeOrder, catNodes[a]) > treeOrderOf(treeOrder, catNodes[b]))
@@ -1734,7 +1734,7 @@ static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const 
 
 	if ((tokens.size() == 3 && tokens[0] == "zonematerial") || (tokens.size() == 2 && tokens[0] == "zonespecial"))
 	{
-		// igName == "" in the maxscript: every distinct (lowercased) ig name in the file.
+		// igName == "" in the export script: every distinct (lowercased) ig name in the file.
 		std::vector<std::string> igNames;
 		for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
 		{
@@ -2531,8 +2531,8 @@ static int exportMain(int argc, char **argv)
 
 		// Selection: geometry, then lights, then helpers (selectmore passes; selection arrays
 		// keep selection order). Reuses the shared tree-walk-ordered selector (the standalone
-		// process/ig maxscript doesn't do the XRef-first pass — that lives in the ligo
-		// exportInstanceGroupFromZone maxscript only).
+		// process/ig export script doesn't do the XRef-first pass — that lives in the ligo
+		// exportInstanceGroupFromZone export script only).
 		SIgBuildStats stats;
 		NL3D::CInstanceGroup *ig = exportIgForName(ssc, tmCache, igName, /*lowercaseCompare*/ false,
 		                                            /*transitionZone*/ -1, /*cellSize*/ 160.0f, stats,

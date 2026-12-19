@@ -1,6 +1,6 @@
 /**
  * \file edit_mesh_mod.h
- * \brief Decode + apply the Edit Mesh modifier (class {0x50, 0}) per-node data — the Max SDK
+ * \brief Decode + apply the Edit Mesh modifier (class {0x50, 0}) per-node data — the development kit
  * `MeshDelta` record stored in the OSM Derived wrapper's orphaned 0x2500 modifier-app containers.
  * Consolidated from pipeline_max_export_ig's corpus-validated decode (see design-doc §10w: the
  * correct chunk map is 0x0130 = created verts (16-byte srcTag+Point3), 0x0208 = created faces
@@ -58,8 +58,8 @@ namespace EDITMESH {
 
 /// A created face carried through the modifier apply: the three vertex indices reference the
 /// mesh vertex space at apply time (see applyEdits — created verts are appended before created
-/// faces are laid down), `SmGroup` is Max's per-face smoothing bitmask, and `FaceFlags` is the
-/// packed face-flag word (matID lives in the high 16 bits; the low bits carry Max's own edge-
+/// faces are laid down), `SmGroup` is the modelling program's per-face smoothing bitmask, and `FaceFlags` is the
+/// packed face-flag word (matID lives in the high 16 bits; the low bits carry the modelling program's own edge-
 /// visibility bits: EDGE_A=1, EDGE_B=2, EDGE_C=4).
 struct SFace
 {
@@ -205,7 +205,7 @@ struct SEdits
 /// 0x4000, so a true return + all-empty vectors is the norm).
 bool readModApp(PIPELINE::MAX::CStorageContainer *c2500, SEdits &out);
 
-/// Apply a decoded edit-record to an object-space mesh, mirroring the Max SDK's `MeshDelta::Apply`
+/// Apply a decoded edit-record to an object-space mesh, mirroring the development kit's `MeshDelta::Apply`
 /// semantics: moves, then the 0x0210 FACE-VERTEX REMAP over the input face set (per-corner index
 /// rewrites, indices may reference verts that don't exist yet — the append below will land the
 /// created verts at exactly those indices), then face-deletes on the input face set, then

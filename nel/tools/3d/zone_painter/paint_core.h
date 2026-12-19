@@ -19,8 +19,8 @@
  * per-vertex bind records (opEditBinds), edge-flag ops the per-patch EdgeFlags
  * (opSetEdgeFlags). The evaluated mesh (PatchMesh positions and rp.Verts bind caches the
  * eval/refresh path may rewrite) is for topology/display only and is NEVER encoded back. An
- * untouched pristine copy re-encodes byte-identical, so the paint save path is a no-op for
- * a null edit.
+ * untouched pristine copy re-encodes byte-identical, so a null edit changes no patch data (the file as saved is
+ * identical except the saver records a tool writes).
  *
  * DISPLAY INSTANCES / SHARED BACKING: carriers are keyed by the leaf or base RPO POINTER.
  * Multiple SPaintZoneInput entries that resolve to the same pointer (same Node stack, e.g.
@@ -304,7 +304,7 @@ struct SPaintZoneInput
  * no modifier stack at all -> write the base PatchMesh position += move.
  *
  * All three are 12-byte in-place overwrites of three floats - no chunk resizes, no re-encode,
- * so an untouched file stays byte-identical. That is what makes this Tier A.
+ * so an untouched file stays identical, except the saver records a tool writes. That is what makes this Tier A.
  *
  * Prevalence is why both mapper and non-mapper paths are mainline rather than one being an
  * edge case. Survey over 40 lacustre ligo files / 72 zone nodes: 67 modifier slots, all 67

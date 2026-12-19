@@ -110,7 +110,7 @@ static size_t findTrackStart(const std::vector<uint8> &data)
 	return (size_t)-1;
 }
 
-// Expected body size in bytes for a track (Snowballs CS Max 3 BIP measurements).
+// Expected body size in bytes for a track (Snowballs CS version 3 BIP measurements).
 // Time tracks: count×10 dwords + 3 trailing UI-TCB floats (25,25,25) = count*40 + 12.
 // Data tracks: count × recFloats × 4 (vertical = two banks of 13 without a second count).
 // Returns 0 when unknown — fall back to scan-to-next-id.
@@ -127,7 +127,7 @@ static size_t expectedBodySize(uint16 id, uint32 count)
 			// body = count*104*4 + (count==3 ? 4 : 0) for arms/legs. Prefer next-id scan
 			// with a tight min, but for the LAST track (no next id) use floor formula.
 			if (sd->DataRecFloats == 110)
-				return (size_t)count * 104 * 4; // Max 3 era shorter limb record
+				return (size_t)count * 104 * 4; // version 3 era shorter limb record
 			return (size_t)count * (size_t)sd->DataRecFloats * 4;
 		}
 		// Variable spine/head/tail/pony DATA: unknown fixed size — scan only.
@@ -291,7 +291,7 @@ static void fillDataTrack(SBipKeyTrack &out, uint32 count, const std::vector<uin
 		size_t per = nf / count;
 		if (per == 0) return;
 		if (per != rec)
-			rec = per; // Max 3 CS limb records can be shorter/longer than the Max 9 110-float form
+			rec = per; // version 3 CS limb records can be shorter/longer than the version 9 110-float form
 	}
 	else
 	{
@@ -312,7 +312,7 @@ static void fillDataTrack(SBipKeyTrack &out, uint32 count, const std::vector<uin
 	}
 }
 
-// BIP time records (Snowballs Max 3 CS): body is count × 10 dwords, Max-compatible layout
+// BIP time records (Snowballs version 3 CS): body is count × 10 dwords, Max-compatible layout
 // after a possible short alignment pad:
 //   [0] time ticks (sint32)
 //   [1] key index

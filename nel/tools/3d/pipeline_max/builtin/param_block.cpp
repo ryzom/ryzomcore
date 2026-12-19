@@ -42,7 +42,7 @@
 using namespace std;
 // using namespace NLMISC;
 
-// Old ParamBlock chunk stream (corpus-established, stable Max 3 .. Max 2010; see param_block.h):
+// Old ParamBlock chunk stream (corpus-established, stable version 3 .. version 2010; see param_block.h):
 // object-level 0x0001 (4 bytes) and 0x0005 (2 bytes) leaves stay raw/undecoded; one 0x0002
 // container per parameter with 0x0003 index, optional empty 0x0004 marker, and one value leaf
 // 0x0100+typecode — or an empty 0x0200 marker for an animated (controller-backed) parameter.

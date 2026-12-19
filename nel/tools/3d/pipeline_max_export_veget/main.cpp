@@ -3,10 +3,10 @@
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 4.7 (1M context)
  */
-// Vegetable export: .max -> .veget, replicating the NelExportVegetable path of the 3ds Max
-// plugin (build_gamedata processes/veget) without 3ds Max.
+// Vegetable export: .max -> .veget, replicating the NelExportVegetable path of the export
+// plugin (build_gamedata processes/veget) without the modelling program.
 //
-// The veget maxscript (processes/veget/maxscript/veget_export.ms::isToBeExported) iterates
+// The veget export script (processes/veget/maxscript/veget_export.ms::isToBeExported) iterates
 // $geometry, keeps only scene-root nodes (parent == undefined) that aren't "Bip01", filters out
 // nel_ps and DONOTEXPORT flagged nodes, and emits one .veget per node whose
 // NEL3D_APPDATA_VEGETABLE appdata == "1". Per node: NelExportVegetable
@@ -82,7 +82,7 @@ using namespace MESHBUILD;
 
 // NeL vegetable appdata sub-ids: pipeline_max_export_common/export_ids.h. (A former local
 // NEL3D_APPDATA_CHARACTER_LOD define here carried a wrong id — 1423062634 is
-// REMANENCE_SHIFTING_TEXTURE — but was never used; the veget maxscript's isToBeExported
+// REMANENCE_SHIFTING_TEXTURE — but was never used; the veget export script's isToBeExported
 // filters on nel_ps / DONOTEXPORT / VEGETABLE only.)
 
 // Windows tri-state checkbox constants (BST_UNCHECKED=0, BST_CHECKED=1) — the reference impl

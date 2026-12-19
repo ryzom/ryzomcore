@@ -55,13 +55,13 @@ namespace BUILTIN {
  * block: a header chunk 0x0009 = { u32 class index of the object that holds the block (the files of
  * the graphics repository: equal to the class index of its NeL Material in every block of every
  * material; scriptVersion() is the old name of the accessor), u16 blockId, u16 (a mark of the
- * version that saved the file), u16 magic (0x2328 modern / 0x0c1c Max 3), u16 paramCount, u32
+ * version that saved the file), u16 magic (0x2328 modern / 0x0c1c version 3), u16 paramCount, u32
  * storage index of the object that holds the block }, followed by
- * one parameter record per param. Modern Max 4+ uses chunk **0x000e** = { u16 paramId, u16 type,
- * 10 opaque bytes, u8 flagByte, payload }; Max 3 uses chunk **0x000a** with the same fields but
- * only 6 opaque bytes (11-byte header before payload). flagByte bit 0x40 (and Max 3's 0xc0) =
+ * one parameter record per param. Modern version 4+ uses chunk **0x000e** = { u16 paramId, u16 type,
+ * 10 opaque bytes, u8 flagByte, payload }; version 3 uses chunk **0x000a** with the same fields but
+ * only 6 opaque bytes (11-byte header before payload). flagByte bit 0x40 (and version 3's 0xc0) =
  * an inline constant value follows. Reference-kind params (MTL/TEXMAP/NODE/REFTARG) and
- * controller-backed params own the PB2's reference slots in record order (Max 3 may also store
+ * controller-backed params own the PB2's reference slots in record order (version 3 may also store
  * TEXMAP as an inline storage index under 0x40). Tab (array) params (type bit 0x800) carry a
  * u32 count then per-element flag+value.
  *

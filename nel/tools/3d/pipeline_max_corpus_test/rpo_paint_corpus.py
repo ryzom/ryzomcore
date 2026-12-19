@@ -11,8 +11,9 @@ Two tiers over every OLE .max under the graphics + snowballs workspaces:
   MODIFY-SAVE  pipeline_max_corpus_test --rpo-modify-save-test on every blob-carrying file:
                push every blob through the write path in place (setRPatch / re-encoded
                0x4001 leaf), rebuild the Scene stream, write the whole .max back, and
-               require EVERY stream byte-identical — the painter's save path must be a
-               no-op for a null edit.
+               require EVERY stream byte-identical — the patch blob encoding with the
+               container writer must be a no-op for a null edit (the zone painter's own
+               save goes through the document and writes the saver records a tool writes).
 
 A file is one task of a pool of -j jobs (default: the processors less two): its selftest, then, when it carries a blob,
 its modify-save, which needs nothing but that selftest; so the modify-saves do not wait for the selftests of every

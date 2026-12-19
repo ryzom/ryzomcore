@@ -3,8 +3,8 @@
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5
  */
-// Anim export: .max -> .anim, replicating the NelExportAnimation path of the 3ds Max plugin
-// (build_gamedata processes/anim) without 3ds Max, for non-biped rigs.
+// Anim export: .max -> .anim, replicating the NelExportAnimation path of the export plugin
+// (build_gamedata processes/anim) without the modelling program, for non-biped rigs.
 //
 // Node selection replicates anim_export.ms: the node named "Bip01" (the database convention —
 // non-biped animation rigs use a plain Box named Bip01 as the animated root precisely so the
@@ -142,7 +142,7 @@ static std::string getNodeScriptAppDataString(INode *node, uint32 subId)
 // ---------------------------------------------------------------------------------------------
 // Max ScaleValue -> NeL scale vector, replicating CExportNel::buildNelKey for ILinScaleKey /
 // IBezScaleKey / ITCBScaleKey: srtm = q.MakeMatrix(); mat = Inverse(srtm) * ScaleMatrix(s) *
-// srtm; value = diagonal of mat. All in float, mimicking the Max SDK float operation order.
+// srtm; value = diagonal of mat. All in float, mimicking the development kit float operation order.
 // For the identity quat this reduces to s bit-exactly (multiplications by exact 1.0/0.0).
 
 struct Mat3f
@@ -173,7 +173,7 @@ static Mat3f mat3Mul(const Mat3f &a, const Mat3f &b)
 	return r;
 }
 
-// Matrix3 inverse via classic adjugate/determinant (3x3 part; Max's Matrix3 carries a
+// Matrix3 inverse via classic adjugate/determinant (3x3 part; the modelling program's Matrix3 carries a
 // translation row which is identity here).
 static Mat3f mat3Inverse(const Mat3f &a)
 {
@@ -205,7 +205,7 @@ static NLMISC::CVector maxScaleValueToNel(const float s[3], const float q[4])
 		return NLMISC::CVector(s[0], s[1], s[2]);
 	Mat3f srtm = quatMakeMatrix(q);
 	Mat3f stm = { { { s[0], 0.0f, 0.0f }, { 0.0f, s[1], 0.0f }, { 0.0f, 0.0f, s[2] } } };
-	// The reference code is `Inverse(srtm) * stm * srtm` with Max's Matrix3 operator*, which
+	// The reference code is `Inverse(srtm) * stm * srtm` with the modelling program's Matrix3 operator*, which
 	// composes left-to-right for row vectors — in this column-style convention that is
 	// srtm * stm * Inverse(srtm). (Validated against the optimized fauna references: the
 	// other order is off by ~3e-4 on animated non-identity-q scale keys, this one ~1e-6.)
@@ -1521,8 +1521,8 @@ static void addAnimation(NL3D::CAnimation &animation, INode &node, const std::st
 // ---------------------------------------------------------------------------------------------
 
 // Evaluate the biped at quarter-frame steps over [0, maxFrame] and dump world transforms in the
-// differential anim dataset's manifest SAMPLE format (MAXScript-convention quats): the compare
-// side of the Max 9 ground truth (~/biped_anim_dataset). World state straight from evalAt — no
+// differential anim dataset's manifest SAMPLE format (script-convention quats): the compare
+// side of the version 9 ground truth (~/biped_anim_dataset). World state straight from evalAt — no
 // local conversion, exactly what biped.getTransform reported.
 static int dumpBipedSamples(INode &root, CSceneClassContainer *ssc, const char *outPath, double maxFrame)
 {

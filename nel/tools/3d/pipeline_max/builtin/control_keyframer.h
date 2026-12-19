@@ -94,7 +94,7 @@ struct EValueAtTime : public NLMISC::Exception
  * Key record layouts as stored in the .max key-table chunks: little-endian dwords, no
  * padding (corpus-verified: every table's byte size is an exact multiple of the record size).
  *
- * Common fields: Time is in Max ticks (4800/s, 160/frame); Flags is the Max key-flags dword
+ * Common fields: Time is in the modelling program's ticks (4800/s, 160/frame); Flags is the key-flags dword
  * (Bezier: tangent types at bits 7..9 in / 10..12 out, BEZKEY_STEP = 2).
  *
  * "Extra" fields are interpolation caches rebuilt by Max at load time (cached quats/tangent
@@ -193,7 +193,7 @@ struct CStorageTCBPoint3Key
 
 /// TCB Rotation (0x442313, 0) — chunk 0x2522. AbsQuat is the cumulative absolute rotation at
 /// this key; Axis+Angle is the RELATIVE angle-axis from the previous key (axis in world space)
-/// — this is what Max's GetKey returns in ITCBRotKey.val and what the reference exporter
+/// — this is what the modelling program's GetKey returns in ITCBRotKey.val and what the reference exporter
 /// converts to NeL's CKeyTCBQuat (with the angle negated).
 struct CStorageTCBRotKey
 {

@@ -174,7 +174,7 @@ void TCBScalarChannel::compile()
 }
 
 // Max segment ease curve: piecewise-quadratic time warp; a = start key's easeFrom, b = end
-// key's easeTo, both 0..1. Classic Max SDK formula (identical in the 2004-era exporter's Max).
+// key's easeTo, both 0..1. Classic development kit formula (identical in the modelling program of the 2004-era exporter).
 static double easeWarp(double u, double a, double b)
 {
 	double s = a + b;
@@ -626,7 +626,7 @@ void CBipedAnimEval::buildChannels()
 	{
 		// angle + residual decomposition (see m_ChTurnAngle in the header) — gated to tracks with
 		// a pathological turn step (a segment beyond ~115°, where the quat squad's shape visibly
-		// diverges from Max's own scalar-angle interpolation — the demitour/pompous class). Tracks
+		// diverges from the modelling program's own scalar-angle interpolation — the demitour/pompous class). Tracks
 		// with ordinary steps keep the plain quat squad: on non-pure turns (death anims pitching
 		// the body) the angle and residual channels interpolate independently and their
 		// composition diverges from the true path (fy_hof_*_mort regressed 0.16 -> 0.85 under an
@@ -743,7 +743,7 @@ void CBipedAnimEval::buildChannels()
 			scalarChannelFrom(*legs[s], 12 + legShift, m_ChIkBlend[1][s]);
 			vec3ChannelFrom(*legs[s], 18 + legShift, 19 + legShift, 20 + legShift, m_ChIkTarget[1][s]);
 			// ikAnkleTension = limb record [109] (+legShift on 4-link). Pinned 2026-07-09:
-			// Max 9 residual-probe c_ankle_t0/t05/t1 --diff-rig: only payload diffs are
+			// version 9 residual-probe c_ankle_t0/t05/t1 --diff-rig: only payload diffs are
 			// 0x013a floats [113]/[223] (= key0/key1 field 109 with 4-float header) and
 			// live twin 0x025d [219]; values 0 / 0.5 / 1.0. Channel built, not applied —
 			// no in-plant foot-rot model consumes it yet (body-space probe samples were
@@ -850,7 +850,7 @@ void CBipedAnimEval::evalFkAt(double t, std::map<INode *, SBipNodeState> &out)
 	}
 	// Base COM. Start at figure; keyed channels override per-axis below. For the UNKEYED VERTICAL,
 	// what Max evaluates in animation mode is the biped's current-position frame (0x0104[13] /
-	// 0x0260[5] + the 0x0260[1] height-correction), NOT the figure height — confirmed live in Max 9:
+	// 0x0260[5] + the 0x0260[1] height-correction), NOT the figure height — confirmed live in the modelling program (version 9):
 	// changing figure-mode Z leaves the non-figure COM at its baseline, "delete curves" keeps it,
 	// and "Clear All Animation" is precisely what resets those current-position chunks to figure
 	// (diffed: 0x0104[13]/0x0260[5] 1.275->6, 0x0260[1] 0.052->0). The figure-mode ComDisp
@@ -1142,7 +1142,7 @@ void CBipedAnimEval::evalFkAt(double t, std::map<INode *, SBipNodeState> &out)
 					else
 						worldRot = qNorm(qMul(comRot, qMul(figComInv, ni.FigWorldRot))); // world-hold: COM-anchored even under pelvis keys (b_fk_pelvis)
 					// thigh attach: fixed offset in the PELVIS frame — the walk parent differs by
-					// era (fresh Max 9 rigs hang thighs off the lowest spine link) but the attach
+					// era (fresh version 9 rigs hang thighs off the lowest spine link) but the attach
 					// doesn't (differential anim dataset: a_fk_spine's legs stay put).
 					if (m_HaveFigPelvis)
 					{
@@ -1431,7 +1431,7 @@ void CBipedAnimEval::applyIk(double t, std::map<INode *, SBipNodeState> &out)
 // ---------------------------------------------------------------------------------------------
 // Pivot-constrained leg IK (§10r). See biped_anim.h's header comment for the decoded storage
 // semantics and the model. Everything here is data-gated off the leg keytrack record tail; files
-// without recorded pivot state (scripted keys, the Max 9 datasets) build no sessions and evaluate
+// without recorded pivot state (scripted keys, the version 9 datasets) build no sessions and evaluate
 // exactly as before.
 
 namespace {

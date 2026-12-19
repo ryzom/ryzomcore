@@ -5,8 +5,8 @@
  * \author Claude Sonnet 5
  * \author Claude Fable 5
  */
-// Skel export: .max -> .skel, replicating the NelExportSkeleton path of the 3ds Max plugin
-// (build_gamedata processes/skel) without 3ds Max.
+// Skel export: .max -> .skel, replicating the NelExportSkeleton path of the export plugin
+// (build_gamedata processes/skel) without the modelling program.
 // Reads Bip01, walks children in scene order, and emits the .skel binary in the same format
 // NeL's CShapeStream + CSkeletonShape + CBoneBase produce (including skeleton LODs built from
 // the NEL3D_APPDATA_BONE_LOD_DISTANCE AppData, same algorithm as CSkeletonShape::build).
@@ -88,8 +88,8 @@ using namespace PIPELINE::MAX::BIPED;
 
 using namespace PMAX_RIG;
 
-// Emit the MAXScript fragment (one parenthesized block per file) that regenerates this file's
-// biped in Max 9. Uses helper functions (S2 / regenFinalize) provided once by the driver's header
+// Emit the script fragment (one parenthesized block per file) that regenerates this file's
+// biped in the modelling program (version 9). Uses helper functions (S2 / regenFinalize) provided once by the driver's header
 // (gen_biped_regen.py). Returns false (with a SKIP comment written) when regeneration isn't
 // supported for this file (no biped, or multiple biped systems).
 static bool writeMaxscriptFragment(FILE *fp, const std::string &baseName)
@@ -167,7 +167,7 @@ static bool writeMaxscriptFragment(FILE *fp, const std::string &baseName)
 
 	fprintf(fp, "-- FILE %s\n(\n", baseName.c_str());
 	fprintf(fp, "  resetMaxFile #noPrompt\n");
-	// MAXScript parses "f 1.8 -90.0" as a subtraction — every positional numeric literal that can
+	// script parses "f 1.8 -90.0" as a subtraction — every positional numeric literal that can
 	// be negative gets its own parentheses.
 	fprintf(fp, "  local com = biped.createNew %.9g (-90.0) [%.9g,%.9g,%.9g] \\\n", height, wpos.x, wpos.y, wpos.z);
 	fprintf(fp, "      arms:%s neckLinks:%d spineLinks:%d legLinks:%d \\\n",
@@ -238,7 +238,7 @@ static bool writeMaxscriptFragment(FILE *fp, const std::string &baseName)
 		if (!mb.IsCom && !mb.IsBiped) continue;              // PRS markers aren't biped-creatable
 		if (mb.IsBiped && mb.Id >= BID_RFINGERNUB) continue; // end-effector dummies follow parents
 		if (mb.IsBiped && (mb.Id == BID_VERTICAL || mb.Id == BID_HORIZONTAL || mb.Id == BID_TURN || mb.Id == BID_FOOTPRINTS)) continue;
-		// MAXScript quats are the conjugate of the NeL convention.
+		// script quats are the conjugate of the NeL convention.
 		fprintf(fp, "    S2 com \"%s\" [%.9g,%.9g,%.9g] (quat (%.9g) (%.9g) (%.9g) (%.9g))\n",
 		        mb.Name.c_str(), mb.WorldPos.x, mb.WorldPos.y, mb.WorldPos.z,
 		        -mb.WorldRot.x, -mb.WorldRot.y, -mb.WorldRot.z, mb.WorldRot.w);
@@ -250,8 +250,8 @@ static bool writeMaxscriptFragment(FILE *fp, const std::string &baseName)
 }
 
 // Dump the walked bones' figure-mode WORLD transforms in the biped_regen manifest.txt line format
-// (biped.getTransform ground truth from Max 9): one BONE line per walked node, positions in world
-// Z-up meters, rotations as MAXScript quats (the conjugate of the NeL convention). id/link are the
+// (biped.getTransform ground truth from version 9): one BONE line per walked node, positions in world
+// Z-up meters, rotations as script quats (the conjugate of the NeL convention). id/link are the
 // MaxScript-facing 1-based pair for biped bones, 0/0 otherwise (the harness matches by name).
 // This is the decode side of the encode-direction cross-validation: run against a regenerated
 // fresh-format .max and diff against the manifest entry Max wrote for the same rig.

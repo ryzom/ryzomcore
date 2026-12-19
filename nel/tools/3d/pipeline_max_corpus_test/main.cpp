@@ -1246,7 +1246,7 @@ static int mapChannelSelfTest(const char *maxFile, CStorageOleIn &in, CSceneClas
 				}
 				if (currentChannel < 0)
 				{
-					// Corpus-witnessed once (Max 3 snowballs PI_PO_tree_A.max): a '2398 2394 2396'
+					// Corpus-witnessed once (version 3 snowballs PI_PO_tree_A.max): a '2398 2394 2396'
 					// group with no leading 0x0959 announce. Informational — mesh_eval drops such
 					// a channel by design (currentChannel < 0), and the typed leaves don't care.
 					++nOrphanFamily;
@@ -1802,13 +1802,14 @@ static int rpoSelfTest(const char *maxFile, CStorageOleIn &in, CSceneClassRegist
 	return fail ? 1 : 0;
 }
 
-// The whole-file NULL-EDIT proof for the zone painter's save path: parse the .max, push every
+// The whole-file NULL-EDIT proof of the patch blob encoding, with the container writer: parse the .max, push every
 // RPatchMesh blob in the file through the decode->encode write path IN PLACE (every RklPatch
 // 0x08FD via CRklPatchObject::setRPatch, every modifier-snapshot 0x4001 via encodeRPatchMesh
 // into the raw leaf), rebuild the Scene stream from the typed graph, write the whole .max back
 // (other streams verbatim, OLE class id preserved), and require EVERY stream byte-identical to
-// the original — an unmodified decode written back through the painter's save path must be a
-// no-op on the file. Skips (exit 0, "no-rpo") files without any blob.
+// the original — an unmodified decode written back must be a no-op on the file. (The zone
+// painter's own save goes through the document and writes the saver records a tool writes; this mode
+// proves the blob encoding only.) Skips (exit 0, "no-rpo") files without any blob.
 static int rpoModifySaveTest(const char *maxFile, CStorageOleIn &in, CSceneClassRegistry *reg, const std::string &tempMax, bool verbose)
 {
 	static const char *kStreams[] = {
@@ -1931,7 +1932,7 @@ static int rpoModifySaveTest(const char *maxFile, CStorageOleIn &in, CSceneClass
 // back through encodePatchMesh IN PLACE (element streams, selection BitArrays, hooks, map
 // channel; every other chunk untouched), rebuild the Scene stream, write the whole .max back
 // and require EVERY stream byte-identical — decode -> encode must be the identity before any
-// topological op is allowed to exist. Max 3 streams (reconstructed edge tables) are counted
+// topological op is allowed to exist. version 3 streams (reconstructed edge tables) are counted
 // and skipped: their edge data is derived at decode and must never be written back.
 // Temporary probe (editing-methods plan A1/A2/A3): histogram the element Flags words of
 // every PatchMesh in the file and cross-tab the VERTEX flag value against ring-derived
@@ -1943,7 +1944,7 @@ static void pmFlagsProbeMesh(const NELPATCH::SPatchMesh &pm)
 	using NELPATCH::SPmVec;
 	using NELPATCH::SPmPatch;
 	// Attached tangent vecs per vertex, derived from the patch table (the Vectors list is
-	// absent on Max 3): corner c of patch p owns leaving tangent Vec[2c] and arriving
+	// absent on version 3): corner c of patch p owns leaving tangent Vec[2c] and arriving
 	// tangent Vec[2*((c+3)&3)+1]. Interior vecs never attach to a vertex.
 	std::vector<std::vector<sint32> > vertVecs(pm.Verts.size());
 	for (size_t p = 0; p < pm.Patches.size(); ++p)
@@ -2168,7 +2169,7 @@ static int pmModifySaveTest(const char *maxFile, CStorageOleIn &in, CSceneClassR
 	}
 	if (!nBase && !nMod && !fails)
 	{
-		// Max 3 only: nothing encodable in the file; skip rather than prove nothing.
+		// version 3 only: nothing encodable in the file; skip rather than prove nothing.
 		std::cout << "OK pm-modify-save: max3-only, " << nMax3 << " skipped\n";
 		return 0;
 	}
@@ -2839,8 +2840,8 @@ int main(int argc, char **argv)
 	}
 
 	// Chunk-formatted streams that participate in the CStorageContainer round-trip. The two
-	// \05Summary* streams and the OLE class-id are raw byte blobs (copied verbatim by any full
-	// rewrite tool), so byte identity is trivially met and they aren't retested here.
+	// \05Summary* streams and the OLE class-id are raw byte blobs (the container writer copies them
+	// verbatim; a tool's save rewrites the name lines of the summary), so they aren't retested here.
 	std::vector<std::string> streamNames;
 	streamNames.push_back("DllDirectory");
 	streamNames.push_back("ClassDirectory3");

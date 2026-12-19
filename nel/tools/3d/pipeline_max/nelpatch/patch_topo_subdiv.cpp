@@ -225,7 +225,7 @@ struct SNew
 	{
 		// Authored interiors carry PVEC_INTERIOR (bit 0), no vertex attachment, and
 		// never appear in a vertex's Vectors list - the identity the detach ownership
-		// derivation and Max's own linkage machinery key on.
+		// derivation and the modelling program's own linkage machinery key on.
 		SPmVec v;
 		v.Flags = VecTpl.Flags | 1;
 		v.HasVert = VecTpl.HasVert;

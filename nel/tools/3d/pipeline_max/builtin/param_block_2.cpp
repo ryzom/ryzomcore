@@ -49,10 +49,10 @@ using namespace std;
 
 #define PMB_PB2_HEADER_CHUNK_ID 0x0009
 #define PMB_PB2_PARAM_CHUNK_ID 0x000e
-// Max 3 / early Max 4 ParamBlock2 parameter records use chunk id 0x000a with an 11-byte
+// version 3 / early version 4 ParamBlock2 parameter records use chunk id 0x000a with an 11-byte
 // header (vs modern 0x000e's 15-byte header): { u16 id, u16 type, 6 opaque, u8 flagByte,
 // payload }. Same flag 0x40/0xc0 = constant, tab layout (count + per-element flag+value),
-// and type enum. Snowballs Max 3 (Scene 0x2004) is entirely 0x000a; the Ryzom Max 9+ corpus
+// and type enum. Snowballs version 3 (Scene 0x2004) is entirely 0x000a; the Ryzom version 9+ corpus
 // is 0x000e. Both must round-trip (raw authoritative) and decode for export.
 #define PMB_PB2_PARAM_CHUNK_ID_MAX3 0x000a
 #define PMB_PB2_PARAM_HDR_MODERN 15
@@ -212,7 +212,7 @@ const ISceneClassDesc *CParamBlock2::classDesc() const
 	return &ParamBlock2ClassDesc;
 }
 
-// Shared body for modern 0x000e (hdr=15) and Max 3 0x000a (hdr=11) parameter records.
+// Shared body for modern 0x000e (hdr=15) and version 3 0x000a (hdr=11) parameter records.
 // Layout after the type word: (hdr-5) opaque bytes, then flagByte at [hdr-1], payload at [hdr].
 static void decodeParamRecord(CParamBlock2::SParam &p, CStorageRaw *raw, size_t hdr,
 	sint &refSlot, std::vector<CParamBlock2::SParam> &out)
@@ -225,7 +225,7 @@ static void decodeParamRecord(CParamBlock2::SParam &p, CStorageRaw *raw, size_t 
 	p.IsTab = (p.Type & CParamBlock2::TYPE_TAB_FLAG) != 0;
 	const uint8 flagByte = raw->Value[hdr - 1];
 	const bool refKind = SParam::typeIsRefKind(p.baseType());
-	// 0x40 = constant (modern); Max 3 also uses 0xc0 for the same (animatable-but-constant).
+	// 0x40 = constant (modern); version 3 also uses 0xc0 for the same (animatable-but-constant).
 	const bool isConstant = (flagByte & 0x40) != 0;
 	const uint8 *payload = nlVectorData(raw->Value) + hdr;
 	const size_t payloadSize = raw->Value.size() - hdr;
@@ -233,11 +233,11 @@ static void decodeParamRecord(CParamBlock2::SParam &p, CStorageRaw *raw, size_t 
 	if (p.IsTab)
 	{
 		// Tab: after the record flag byte, u32 count then per-element (u8 flag + value).
-		// Max 3 tabs often have record flag 0x00 (not 0x40); count still follows at payload[0].
+		// version 3 tabs often have record flag 0x00 (not 0x40); count still follows at payload[0].
 		const uint8 *base0 = nlVectorData(raw->Value);
 		const uint8 *q = payload;
 		const uint8 *end = base0 + raw->Value.size();
-		// Modern puts the record flag at [hdr-1] and count at payload start. Max 3 tabs put
+		// Modern puts the record flag at [hdr-1] and count at payload start. version 3 tabs put
 		// count at payload start too (flag at [hdr-1] is 0x00). Same walk for both.
 		if (q + 4 <= end)
 		{
@@ -328,7 +328,7 @@ static void decodeParamRecord(CParamBlock2::SParam &p, CStorageRaw *raw, size_t 
 		p.RefBacked = true;
 		p.RefSlot = refSlot++;
 	}
-	// Max 3 stores TYPE_TEXMAP / TYPE_MTL etc. as inline storage indices under flag 0x40
+	// version 3 stores TYPE_TEXMAP / TYPE_MTL etc. as inline storage indices under flag 0x40
 	// (e.g. 0xffffffff = none) rather than as PB2 reference slots — treat that as a constant
 	// int for the consumer (std_maps TEXMAP_TAB already uses TabI storage indices).
 	if (isConstant && payloadSize > 0)
@@ -407,7 +407,7 @@ void CParamBlock2::decodeModel()
 		if (it->first == PMB_PB2_HEADER_CHUNK_ID && raw->Value.size() >= 16)
 		{
 			// Header layout is the same across eras; only the magic word (0x2328 modern /
-			// 0x0c1c Max 3) differs — we don't gate on it.
+			// 0x0c1c version 3) differs — we don't gate on it.
 			memcpy(&m_ScriptVersion, nlVectorData(raw->Value), 4);
 			memcpy(&m_BlockId, nlVectorData(raw->Value) + 4, 2);
 			memcpy(&m_ParamCount, nlVectorData(raw->Value) + 10, 2);

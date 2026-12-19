@@ -1,19 +1,19 @@
 /**
  * \file spline_mesh.h
- * \brief Max Shape-superclass (spline) → TriObject mesh conversion, replicating what the
+ * \brief Shape-superclass (spline) → TriObject mesh conversion, replicating what the
  * reference exporter triggers via os.obj->ConvertToType(triObjectClassID) on a shape node:
  *  - OPEN splines convert to an EMPTY mesh (0 verts / 0 faces) — the corpus references store
  *    literally empty CMesh shapes for them (tr_wea_hache2m_trail_00, shape02/03).
  *  - CLOSED splines convert to a capped mesh: tessellate each spline to a polygon (steps /
  *    optimize / adaptive from the shape's interpolation params), project onto the XY plane
- *    (Max's shape objects are conceptually 2D in their local XY — corpus-proven: the two
- *    closed splines whose XY projection self-intersects, shape02/03, export EMPTY from real
- *    Max 2010 while every other projection choice caps them), then ear-clip with the
+ *    (the modelling program's shape objects are conceptually 2D in their local XY — corpus-proven: the two
+ *    closed splines whose XY projection self-intersects, shape02/03, export EMPTY from the real
+ *    modelling program while every other projection choice caps them), then ear-clip with the
  *    MINIMUM-INTERIOR-ANGLE valid-ear rule (ties → LAST minimal ear in ring order; polygon
  *    with negative XY area processes the REVERSED ring; triangles emitted (prev, ear, next)
  *    verbatim — cap winding follows the spline direction). Verified face-for-face against the
  *    corpus references (shape01/04/05/06/07 + mirrors — 61 triangles, zero deviation).
- *  - Rectangle (0x1065) generates its knots from the pblock length/width/fillet per the SDK
+ *  - Rectangle (0x1065) generates its knots from the pblock length/width/fillet per the development kit
  *    sample source (rectangl.cpp BuildShape) — it stores no BezierShape chunks.
  *
  * See pipeline_max_design.md (spline-mesh session) for the derivation and GT method.
@@ -104,8 +104,8 @@ enum TPointSmoothness
 void tessellateSpline(const SPLINESHAPE::SSpline &spline, sint steps, bool optimize, bool adaptive,
     std::vector<NLMISC::CVector> &outPts, std::vector<TPointSmoothness> &outSmooth);
 
-/// Cap one closed polygon with the corpus-proven Max morph-cap rule. Returns false when the
-/// capper gets stuck (self-intersecting XY projection — Max produces an empty mesh then).
+/// Cap one closed polygon with the corpus-proven morph-cap rule of the modelling program. Returns false when the
+/// capper gets stuck (self-intersecting XY projection — the modelling program produces an empty mesh then).
 /// Emitted triangles index into `pts`.
 bool capPolygon(const std::vector<NLMISC::CVector> &pts, std::vector<SCapTri> &outTris);
 

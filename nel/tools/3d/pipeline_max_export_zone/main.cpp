@@ -4,10 +4,10 @@
  * \author Claude Fable 5
  */
 // Zone export: .max -> .zone / .ligozone, replicating the ExportRykolZone and NeLLigoExportZone
-// paths of the 3ds Max plugins (build_gamedata processes/zone and processes/ligo) without
-// 3ds Max.
+// paths of the export plugins (build_gamedata processes/zone and processes/ligo) without
+// the modelling program.
 //
-// The ligo maxscript (processes/ligo/maxscript/nel_ligo_export.ms) classifies files by name:
+// The ligo export script (processes/ligo/maxscript/nel_ligo_export.ms) classifies files by name:
 //   zonematerial-<mat>-<cell>.max   -> one brick: select the single non-frozen RklPatch,
 //                                      NeLLigoExportZone -> zones/<mat>-<cell>.zone +
 //                                      zoneLigos/<mat>-<cell>.ligozone
@@ -22,7 +22,7 @@
 // scene order with the zone id derived from the node name (findID).
 //
 // The plugin side both paths share is RPatchMesh::exportZone (plugin_max/nel_patch_lib/
-// rpo2nel.cpp): PatchMesh+RPatchMesh (+node object TM at the time of the file in Max float math) ->
+// rpo2nel.cpp): PatchMesh+RPatchMesh (+node object TM at the time of the file in the modelling program's float math) ->
 // CPatchInfo[] -> optional CPatchInfo::transform (symmetry/rotate with the tile bank) ->
 // CZone::build -> serial. This tool replicates the conversion on the storage-level data (see
 // pipeline_max/nelpatch/) and links real NL3D/NLLIGO for everything downstream. NeL Edit Patch

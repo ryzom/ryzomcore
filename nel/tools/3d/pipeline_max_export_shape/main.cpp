@@ -5,10 +5,10 @@
  * \author Claude Opus 4.8
  * \author Grok 4.5
  */
-// Shape export: .max -> .shape, replicating the NelExportShapeEx path of the 3ds Max plugin
-// (build_gamedata processes/shape) without 3ds Max.
+// Shape export: .max -> .shape, replicating the NelExportShapeEx path of the export plugin
+// (build_gamedata processes/shape) without the modelling program.
 //
-// The shape maxscript (processes/shape/maxscript/shape_export.ms) iterates the geometry and
+// The shape export script (processes/shape/maxscript/shape_export.ms) iterates the geometry and
 // shapes categories of every node, skips Bip*-rooted nodes, RklPatch/nel_ps/nel_pacs objects,
 // accelerators, DONOTEXPORT/COLLISION-flagged nodes and LOD slave meshes, then calls
 // NelExportShapeEx per node — CNelExport::exportMesh -> CExportNel::buildShape
@@ -388,7 +388,7 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 
 	// Lightmap scene-graph: when receivers were collected, add the lights and the occluder
 	// meshes and write <lmSceneDir>/<maxstem>.lmscene (design doc §11-lm). Occluder selection
-	// replicates the reference flow: the shape maxscript selects ROOT-level geometry nodes
+	// replicates the reference flow: the shape export script selects ROOT-level geometry nodes
 	// with the cast-shadow node flag, and CRTWorld::addNode then filters non-zone,
 	// non-accelerator, shadow-casting meshes (bExcludeNonSelected=true in the batch export).
 	// Receivers themselves ride the lightmapper's include path, not this list.

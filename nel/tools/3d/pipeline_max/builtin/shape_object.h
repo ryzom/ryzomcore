@@ -54,7 +54,7 @@ namespace BUILTIN {
  * and the parametric spline primitives (Rectangle, Circle, Helix).
  *
  * Chunk stream (corpus-established over every 0x40 object in the corpus — 5922 objects, all in
- * Scene-version 0x200e files; the Max 3 corpus carries none):
+ * Scene-version 0x200e files; the version 3 corpus carries none):
  *
  * - The parametric classes (Rectangle 0x1065, Circle 0x1999, Helix 0x1994) store NO spline
  *   chunks at all — their geometry regenerates from their old-style ParamBlock (CParamBlock).

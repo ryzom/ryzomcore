@@ -1738,7 +1738,7 @@ TEST_F(CUTMtledDocMaxSave, StandardMaterialEditedInPlace)
 	ASSERT_TRUE(doc->setParam(id, CParamKey(P_cDiffuse), CParamValue::fromColor(diffuse), 0, &error)) << error.toStdString();
 	ASSERT_TRUE(doc->setParam(id, CParamKey(P_pOpacity), CParamValue::fromFloat(0.5f), 0, &error)) << error.toStdString();
 	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!before.bTwoSided), 0, &error)) << error.toStdString();
-	// the specular values, in the ranges 3ds Max has for a Standard material: a Specular Level above 100 percent is
+	// the specular values, in the ranges the modelling program has for a Standard material: a Specular Level above 100 percent is
 	// one, which the control of a NeL Material does not take
 	float lowest = 0.f, highest = 0.f;
 	EXPECT_TRUE(doc->paramRange(id, CParamKey(P_pSpecularLevel), lowest, highest));

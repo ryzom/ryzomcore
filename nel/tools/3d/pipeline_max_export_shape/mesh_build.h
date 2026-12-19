@@ -132,7 +132,7 @@ void buildBSList(INode &node, SNodeTMCache &tmCache,
                  bool exportLighting,
                  std::vector<NL3D::CMesh::CMeshBuild *> &bsList);
 
-// getLocalMatrix: nodeTM * Inverse(parentTM) in Max float math.
+// getLocalMatrix: nodeTM * Inverse(parentTM) in the modelling program's float math.
 using MAXSCENE::getLocalMatrix;
 
 } /* namespace MESHBUILD */

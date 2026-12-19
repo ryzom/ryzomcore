@@ -85,7 +85,7 @@ IStorageObject *findChunkAnywhere(CSceneClass *sc, uint16 id)
 //                              non-biped roots. Not used yet.
 //   0x096c  28 bytes  CVector + CQuat — on non-biped nodes the CVector is scale (~1,1,1) and the
 //                              quat is identity; on biped bones the CVector is the bone's own
-//                              physical dimensions in Max biped's convention (X=length along the
+//                              physical dimensions in the biped convention of the modelling program (X=length along the
 //                              bone, Y=width, Z=depth), which for straight-chain descendants
 //                              equals the LOCAL POSITION OFFSET of the child from this bone.
 // All three decode through the typed CNodeImpl overlay (objectOffsetPos/Rot/Scale[Vec]).
@@ -479,7 +479,7 @@ const float *bipedChunkFloats(uint16 chunkId, size_t minFloats, size_t *countOut
 
 // Paired pose records (legs 0x0069, arms 0x006a) and the paired sections of the structure records
 // (0x000f, 0x0010) store the RIGHT side in the first half and the LEFT side in the second half.
-// Established 2026-07-06 via the Max 9 differential dataset (single-bone rotations: R Hand lands at
+// Established 2026-07-06 via the version 9 differential dataset (single-bone rotations: R Hand lands at
 // [28..31], L Hand at [half+28..]; R Clavicle at 0x0010[6..7], L at [half+6..7]). The earlier
 // assumption of left-first was undetectable on symmetric rigs (L == mirror(R)) and is exactly what
 // broke on the asymmetric-edited ones (bird-rig L forearm, kami_guide_4 L toe).
@@ -496,7 +496,7 @@ const float *bipedSideHalf(uint16 chunkId, bool leftSide, size_t minFloats, size
 }
 
 // The biped runtime bakes a tiny constant twist into several of its procedural default frames —
-// measured 0.0008 rad (0.0456 deg) on the Max 9 differential dataset, invariant across rig
+// measured 0.0008 rad (0.0456 deg) on the version 9 differential dataset, invariant across rig
 // structure, pose and scale, and confirmed present in the corpus era (19 corpus hands become
 // bit-exact with it, 0 without). Appears in the hand default (Rx(-/+(pi/2 - eps)) off the forearm)
 // and as an Rz(-eps) factor inside the clavicle orientation.
@@ -555,7 +555,7 @@ NLMISC::CVector chainEpsShift(const NLMISC::CVector &angles, float len)
 
 // The leg pose-record half's head grows by 2 floats per leg link beyond 3 (observed: 3-link
 // rigs put the thigh quat at [2], foot quat at [28]; 4-link rigs at [4]/[30] — confirmed on the
-// Max 9 dataset's s_leg4 AND the corpus mounts/birds). The knee ([0]) and horse ankle ([1])
+// version 9 dataset's s_leg4 AND the corpus mounts/birds). The knee ([0]) and horse ankle ([1])
 // hinge slots do NOT shift. Everything at or after the thigh quat does.
 int legHeadShift()
 {
@@ -848,7 +848,7 @@ void parseArmRecord(SBipedRig &rig)
 // the field comment in biped_rig.h and pipeline_max_design.md §10n: the two normally agree, and
 // figure height (0x006c) is the well-supported general default where they don't (evidence tally,
 // §10n "Seventh") — a per-file divergence is healed by any later Figure Mode entry/exit for any
-// reason (§10n "Tenth", confirmed live in Max), which is why no byte-level rule distinguishes the
+// reason (§10n "Tenth", confirmed live in the modelling program), which is why no byte-level rule distinguishes the
 // files where it stayed diverged.
 void parseComRecord(SBipedRig &rig)
 {
@@ -966,7 +966,7 @@ void parsePelvisRecord(SBipedRig &rig)
 }
 
 // Parse neck angles. The authoritative source is the neck record 0x0065 ([0]=int count of angle
-// floats = 3 per link, [1..count] = (a1,a2,a3) triples, then a 4x4 base-attach matrix) — the Max 9
+// floats = 3 per link, [1..count] = (a1,a2,a3) triples, then a 4x4 base-attach matrix) — the version 9
 // differential dataset shows neck edits land there, and 48/169 corpus files carry stale copies in
 // the head record's [8..] region (tr_mo_arma/bul, the ge_ kami pair). Fall back to the head-record
 // copy (0x0064: [7]=int count, [8..] triples) only when 0x0065 is absent.
@@ -1094,7 +1094,7 @@ void getBipedLocal(INode *node, const NLMISC::CMatrix &parentWorld,
 		if (haveId && (id == BID_LLEG || id == BID_RLEG) && link == 0 && rig.HasThighZ)
 		{
 			// Thigh position: pure side offset in the PELVIS frame, per-side leg record value.
-			// The walk parent depends on the era (legacy corpus: pelvis; Max 9 triangle-pelvis
+			// The walk parent depends on the era (legacy corpus: pelvis; version 9 triangle-pelvis
 			// rigs: lowest spine link), so when the parent isn't the pelvis, anchor through the
 			// pelvis world matrix and convert into the parent frame. The parent-is-pelvis path
 			// stays the direct local value to keep the legacy corpus bit-stable.
@@ -1227,7 +1227,7 @@ void getBipedLocal(INode *node, const NLMISC::CMatrix &parentWorld,
 				// side's delta is mirror-encoded, so the mirror wraps the composed local).
 				// Which side the ROTATION matrix stores directly flipped between eras: legacy
 				// corpus files hold the LEFT toe rotation direct (right = LR mirror), fresh-format
-				// (Max 9) files hold the RIGHT one direct (left = LR mirror) — regen corpus GT,
+				// (version 9) files hold the RIGHT one direct (left = LR mirror) — regen corpus GT,
 				// discriminated by tr_mo_kakty (R toe) and tr_mo_kami_guide_4 (both sides). The
 				// POSITION keeps the left-direct/right-z-negate rule in BOTH eras (ryzerb-family
 				// GT: record z -0.4599, L toe -0.4599, R toe +0.4599).
@@ -1335,7 +1335,7 @@ void getBipedLocal(INode *node, const NLMISC::CMatrix &parentWorld,
 			worldRot = parentWorldRot * rot;
 			// The tail record is PELVIS-relative (like the thigh offset). The legacy corpus parents
 			// the tail node to the pelvis, so parent-frame composition was correct by construction;
-			// Max 9 triangle-pelvis rigs parent it to the lowest spine link — anchor through the
+			// version 9 triangle-pelvis rigs parent it to the lowest spine link — anchor through the
 			// pelvis world matrix there. Pony records stay head-relative (parented to the head in
 			// both eras).
 			if (id == BID_TAIL)
@@ -1461,10 +1461,10 @@ void getBipedLocal(INode *node, const NLMISC::CMatrix &parentWorld,
 	}
 }
 
-// --- MAXScript regeneration support (--maxscript) ---------------------------------------------
-// Captures, during the walk, everything needed to emit a Max 9 MAXScript that recreates the biped
+// --- script regeneration support (--maxscript) ---------------------------------------------
+// Captures, during the walk, everything needed to emit a version 9 script that recreates the biped
 // from OUR decoded reconstruction: structure counts via biped.createNew, then per-bone figure-mode
-// world transforms via biped.setTransform. Running the emitted script in Max 9 regenerates a
+// world transforms via biped.setTransform. Running the emitted script in the modelling program (version 9) regenerates a
 // "clean" fresh-format rig whose figure state should match the original — cross-validating the
 // decode in the encode direction (Max re-derives its own records from our values).
 
@@ -1748,7 +1748,7 @@ void walkNode(INode *node, sint32 fatherId, const NLMISC::CMatrix &parentWorld,
 	sint32 myId = (sint32)bones.size();
 	bones.push_back(b);
 
-	// MAXScript regeneration capture (see SMsBone).
+	// script regeneration capture (see SMsBone).
 	{
 		SMsBone mb;
 		mb.Name = name;
@@ -1823,7 +1823,7 @@ void walkNode(INode *node, sint32 fatherId, const NLMISC::CMatrix &parentWorld,
 }
 
 // The Footsteps marker sits at ground level: its world height equals the (left) toe attach height
-// (exact on the Max 9 differential dataset across ankle/height/foot-scale variants; the value is
+// (exact on the version 9 differential dataset across ankle/height/foot-scale variants; the value is
 // derived, not stored — which is why exhaustive scans never found e.g. ca_spaceship's 7.73).
 // The Footsteps bone precedes the toes in walk order, so patch it after the walk: keep its world
 // X/Y, set world Z to the toe attach height, recompute local pos + InvBindPos.
@@ -1874,7 +1874,7 @@ void patchFootstepsGround(std::vector<Bone> &bones)
 		invBind.invert();
 		b.InvBindPos = invBind;
 		// Keep the world-transform views coherent with the patch: WorldTM feeds the anim
-		// exporter's attach-offset derivation and g_msBones feeds the maxscript/manifest dumps
+		// exporter's attach-offset derivation and g_msBones feeds the script/manifest dumps
 		// (both are index-parallel with bones).
 		b.WorldTM = newWorld;
 		if ((size_t)rig.FootstepsBoneIdx < g_msBones.size() && g_msBones[(size_t)rig.FootstepsBoneIdx].Name == b.Name)
@@ -1991,7 +1991,7 @@ void walkNodeD(INode *node, sint32 fatherId, const Mat4D &parentWorld,
 // (fauna corpus, of 222 bones: DefaultPos bit-exact 47→84 on the x64/SSE build, 47→53 on the VS2008
 // x87 reference build) with NO regression on any other field on either codegen. DefaultRot/Scale and
 // InvBindPos stay on the direct/NeL path deliberately: routing them through our decomp_affine port
-// (which is not bit-identical to Max's SDK object code) only adds ULP noise on skeletons' many
+// (which is not bit-identical to the development kit's object code) only adds ULP noise on skeletons' many
 // near-identity local rotations — see pipeline_max_design.md's skel float-precision note.
 static void walkNodeMaxRec(INode *node, sint32 fatherId, MAXSCENE::SNodeTMCache &cache,
                            const NLMISC::CMatrix &nelParentWorld,
@@ -2091,7 +2091,7 @@ NLMISC::CMatrix skeletonParentWorld(INode *root, CSceneClassContainer *ssc, bool
 	return world;
 }
 
-// Biped ClassIds are confirmed from the character-studio MAXScript reference:
+// Biped ClassIds are confirmed from the character-studio script reference:
 //   bipedSystem                    {9155,0}  — the biped system (root, superclass 0x60/Object)
 //   Vertical_Horizontal_Turn       {9156,0}  — COM/body controller (superclass 0x9008/ControlTransform)
 //   BipDriven_Control              {9154,0}  — per-body-part controller (was BipSlave_Control pre-2022)

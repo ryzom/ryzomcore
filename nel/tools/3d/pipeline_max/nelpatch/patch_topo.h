@@ -93,7 +93,7 @@ struct STopoRemap
  * The optional mapper keeps its input-indexed record slots; records whose output element
  * died flip Vert to -1, the rest remap.
  *
- * Refuses (false + err): parallel-size mismatch, reconstructed (Max 3) edge tables, and
+ * Refuses (false + err): parallel-size mismatch, reconstructed (version 3) edge tables, and
  * meshes with a non-empty hook table (hook remap is deferred until a real corpus case
  * exists; the observed corpus hook count is zero).
  */
@@ -144,7 +144,7 @@ bool topoTurnPatches(SPatchMesh &pm, SRPatchMesh &rp,
  * T-junction, exactly the shape the corpus authored (and the midpoint IS the bindWhere
  * 0.5 point by construction, so the bind refresh moves nothing).
  *
- * Refuses: reconstructed (Max 3) streams, hook tables, map-channel meshes (TVPatch
+ * Refuses: reconstructed (version 3) streams, hook tables, map-channel meshes (TVPatch
  * assignment for children needs a design pass), patches with a tile order of 1 (halving
  * needs NbTiles >= 1 on both axes), patches whose corners are bound, and patches whose
  * edges are bind targets (splitting a T-junction target breaks the junction).
@@ -181,7 +181,7 @@ bool topoSubdividePatches(SPatchMesh &pm, SRPatchMesh &rp,
  * (the color midline duplicates), outer edge flags follow their parent edge and the
  * fresh internal edge starts clear.
  *
- * Refuses everything the 4-way refuses (Max 3, hooks, map channels, bound corners,
+ * Refuses everything the 4-way refuses (version 3, hooks, map channels, bound corners,
  * bind-target patches, order-1 on the SPLIT axis), plus the incoherent configuration
  * where a crossed edge's neighbor splits along the PARALLEL axis - the bind would
  * target a patch this same op is replacing.
@@ -205,7 +205,7 @@ bool topoSubdivideEdges(SPatchMesh &pm, SRPatchMesh &rp,
  * vecs sweep out with the delete-style compaction; the mapper's dropped outputs flip to
  * -1, survivors remap.
  *
- * Refuses: reconstructed (Max 3) streams, hooks, bound cluster members (release binds
+ * Refuses: reconstructed (version 3) streams, hooks, bound cluster members (release binds
  * first), merges that would put more than two patches on one edge, and merges that would
  * degenerate a patch (two of its corners in one cluster). Returns with err "nothing
  * within threshold" when no cluster has two members. `remap` reports the vertex map like
@@ -257,7 +257,7 @@ bool topoAddQuads(SPatchMesh &pm, SRPatchMesh &rp,
  * end up on different sides release whole (the unbind group rule). Paint is untouched.
  * Map-channel meshes are fine: patch count and TVPatch rows do not change.
  *
- * Refuses: reconstructed (Max 3) streams, hooks, the whole-mesh selection, and a
+ * Refuses: reconstructed (version 3) streams, hooks, the whole-mesh selection, and a
  * selection that is already a separate element (no shared vertex). `evalPm` supplies the
  * positions the (unmapped) duplicates copy, so a mapper-driven boundary stays an
  * invisible seam (see topoSubdividePatches).
@@ -326,7 +326,7 @@ bool topoExtrudePatches(SPatchMesh &pm, SRPatchMesh &rp, SPmVertMapper *mapper,
  * selection BitArrays grow with the appended elements unselected. The target keeps its
  * own RPatchMesh header fields (tile mode, trailer shape).
  *
- * Refuses: reconstructed (Max 3) streams and hook tables on either side, map-channel
+ * Refuses: reconstructed (version 3) streams and hook tables on either side, map-channel
  * meshes on either side, parallel-size mismatches, and an empty source.
  */
 bool topoAppendMesh(SPatchMesh &pm, SRPatchMesh &rp,

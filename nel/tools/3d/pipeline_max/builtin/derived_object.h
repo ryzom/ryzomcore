@@ -56,7 +56,7 @@ namespace BUILTIN {
  * CSceneClassContainer::createChunkById, which is also why their classDesc()->superClassId()
  * is 0x0: the file stores no superclass for them.
  *
- * Format (corpus-established, identical from Max 3 through Max 2010; no era fork):
+ * Format (corpus-established, identical from version 3 through version 2010; no era fork):
  *
  * - The reference array (0x2034 flat form on every corpus wrapper; no 0x2035, no empty slots)
  *   holds the MODIFIER references first (superclass 0x810 object-space modifier or 0x820

@@ -4,7 +4,7 @@
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  *
- * Moved out of pipeline_max_export_zone/main.cpp, which writes what is built here. The ligo maxscript
+ * Moved out of pipeline_max_export_zone/main.cpp, which writes what is built here. The ligo export script
  * (processes/ligo/maxscript/nel_ligo_export.ms) classifies files by name; the direct zone process
  * (processes/zone/maxscript/zone_export.ms, ExportRykolZone) exports the first patch node in scene order
  * with the zone id derived from the node name. See main.cpp for the whole flow.
@@ -194,7 +194,7 @@ const int TransitionIdsLen[4] = { 2, 2, 2, 4 };
 const char *TransitionType[9] = { "CornerA", "CornerA", "Flat", "CornerA", "CornerB", "CornerB", "Flat", "Flat", "CornerB" };
 const int TransitionNumBis[9] = { 5, 4, 2, 3, 7, 6, 0, 1, 8 };
 
-// buildTransitionMatrix (MAXScript float ops): zero the translation, optional mirror
+// buildTransitionMatrix (script float ops): zero the translation, optional mirror
 // (post-multiply scale [-1,1,1]), optional rotateZ (90*rot degrees), then translate to
 // TransitionPos*cellSize + original position.
 Matrix3M buildTransitionMatrix(const Matrix3M &mt, int transitionZone, float cellSize)
@@ -231,7 +231,7 @@ Matrix3M buildTransitionMatrix(const Matrix3M &mt, int transitionZone, float cel
 	return copyMt;
 }
 
-// Node world bbox center over the evaluated patch's control points (MAXScript node.center
+// Node world bbox center over the evaluated patch's control points (script node.center
 // equivalent for the 160m cell classification).
 bool nodeCenter(const SEvalPatch &ep, const Matrix3M &objectTM, float center[3])
 {
@@ -463,7 +463,7 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 				continue;
 			}
 			// The transformed instance: node TM through the transition matrix; the appdata
-			// symmetry/rotate the maxscript sets on the instance.
+			// symmetry/rotate the export script sets on the instance.
 			Matrix3M nodeTM = getNodeTM(node, tmCache);
 			Matrix3M instTM = buildTransitionMatrix(nodeTM, brick, config.CellSize);
 			// objectTM = offset * instance node TM

@@ -60,7 +60,7 @@ namespace STORAGE {
  *   (containers; only 0x2846 observed, 12 instances), and the 0x4000 MDELTA container that
  *   carries the geometry deltas. The legacy pre-MDELTA chunk set
  *   (0x2750/0x2755/0x2756/0x2760/0x2761/0x2765/0x3000) does not occur anywhere in the corpus
- *   (Max 3 snowballs included) and is NOT decoded here; such ids would surface through
+ *   (version 3 snowballs included) and is NOT decoded here; such ids would surface through
  *   unknownLocalDataIds().
  * - 0x4000 children, each a count-prefixed record table (uint32 count + count x stride):
  *   0x0140 vertex moves (16 B: index + Point3 delta), 0x0130 created verts (16 B: srcTag +

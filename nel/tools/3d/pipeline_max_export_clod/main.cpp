@@ -3,10 +3,10 @@
  * \author Jan Boon (Kaetemi)
  * \author Grok 4.5
  */
-// Lod-character export: .max -> .clod, replicating the NelExportLodCharacter path of the 3ds Max
-// plugin (build_gamedata processes/clodbank) without 3ds Max.
+// Lod-character export: .max -> .clod, replicating the NelExportLodCharacter path of the export
+// plugin (build_gamedata processes/clodbank) without the modelling program.
 //
-// The clod maxscript (processes/clodbank/maxscript/clod_export.ms::runNelMaxExport) iterates
+// The clod export script (processes/clodbank/maxscript/clod_export.ms::runNelMaxExport) iterates
 // $geometry, keeps only scene-root nodes (parent == undefined) that pass isToBeExported (not
 // RklPatch / nel_ps / nel_pacs_* / DONOTEXPORT) and isLodCharacter (NEL3D_APPDATA_CHARACTER_LOD
 // == "1"), and emits one .clod per node named after the node. Per node: NelExportLodCharacter

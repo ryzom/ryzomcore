@@ -25,11 +25,11 @@
  * [22..24] unit pole vector (Y-up; mid-bone direction ⊥ upper→end — decoded 2026-07-09),
  * [28..31] foot/hand quat, [46+10k..49+10k] finger/toe base delta quat,
  * [54+10k],[55+10k] bend angles, [109] ikAnkleTension (0..1; last float — pinned 2026-07-09
- * via Max 9 residual-probe --diff-rig on c_ankle_t0/t05/t1; +legShift on 4-link legs).
+ * via version 9 residual-probe --diff-rig on c_ankle_t0/t05/t1; +legShift on 4-link legs).
  * ([50+10k..53+10k] etc are caches — ignore.)
  *
  * Time chunk: hdr 7 dwords (count, ?, ?, ?, ?, trackType, ?), then count x 10 dwords:
- * (time_ticks, index, p0..p4, tens, cont, bias) — TCB in Max UI units (25 = default);
+ * (time_ticks, index, p0..p4, tens, cont, bias) — TCB in the modelling program's UI units (25 = default);
  * tail/pony time recs are 26 dwords (per-link TCB param sets), times still at [0].
  *
  * Interpolation: per-channel TCB in STORED space (Max/NeL TCB formulas — see NeL track_tcb.h —
@@ -53,7 +53,7 @@
  * pB-handoff knot, and the in-plant foot rotation rule are documented at their implementation
  * sites and in §10r; the rule set was corpus-arbitrated over six full sweeps. Blend transitions
  * (0->1, 1->0) evaluate pure channel-FK (corpus-verified). Data-gated: keys without recorded
- * pivot positions (scripted / body-space keys, the Max 9 datasets) keep the previous behavior.
+ * pivot positions (scripted / body-space keys, the version 9 datasets) keep the previous behavior.
  * The residual open item is the true in-plant foot rotation (solver-derived in the reference;
  * the key-yaw composition here is the measured best interpolation). PMB_BIPED_IK=0 forces pure
  * FK for A/B; 1/2 are the older superseded experiments; PMB_BIPED_IK_ROT / PMB_BIPED_IK_ARMS
@@ -301,7 +301,7 @@ private:
 	NLMISC::CVectorD m_FigComPos;
 	std::string m_ComNodeName; // for multi-biped-file diagnostics (PMB_ANIM_DUMP_VERTFALLBACK/HORZFALLBACK)
 	// figure pelvis state — thigh positions anchor to the pelvis frame (the node hierarchy
-	// differs by era: fresh Max 9 rigs parent thighs to the lowest spine link).
+	// differs by era: fresh version 9 rigs parent thighs to the lowest spine link).
 	QuatD m_FigPelvisRot;
 	NLMISC::CVectorD m_FigPelvisPos;
 	bool m_HaveFigPelvis;

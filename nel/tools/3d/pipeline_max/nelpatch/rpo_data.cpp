@@ -292,7 +292,7 @@ bool readCountedInts(const CStorageRaw *raw, std::vector<sint32> &dst, const cha
 	return true;
 }
 
-// Optional adjacency tables: Max 3 (Scene version 0x2004) PatchMesh omits the count-prefixed
+// Optional adjacency tables: version 3 (Scene version 0x2004) PatchMesh omits the count-prefixed
 // adjacency lists on verts/vecs and the entire edge stream. Absent → empty (or -1 for owner).
 bool readOptionalCountedInts(const CStorageRaw *raw, std::vector<sint32> &dst, const char *what, std::string &err)
 {
@@ -308,7 +308,7 @@ bool readOptionalInt(const CStorageRaw *raw, sint32 &dst, sint32 defaultVal)
 	return true;
 }
 
-/// Rebuild the Max 4+ edge table from patch topology. Max 3 stores only verts/vecs/patches;
+/// Rebuild the version 4+ edge table from patch topology. version 3 stores only verts/vecs/patches;
 /// each quad edge is (V[i], Vec[2i], Vec[2i+1], V[(i+1)%n]). Shared undirected sides reuse one
 /// edge record; edge.Patches lists every patch that uses it (order = first writer, then later).
 bool reconstructEdgesFromPatches(SPatchMesh &out, std::string &err)
@@ -398,7 +398,7 @@ bool decodePatchMesh(const CStorageContainer::TStorageObjectContainer &chunks, S
 	// The count chunks (0x0BD6 verts, 0x0BC2 vecs, 0x0BD1 edges, 0x0BEA patches) precede their
 	// element containers, but decode is tolerant of order: collect elements by id, then verify
 	// against the counts.
-	// Max 3 (Scene 0x2004): no 0x0BD1/0x0BD2 edges; vertex/vector adjacency sub-chunks absent;
+	// version 3 (Scene 0x2004): no 0x0BD1/0x0BD2 edges; vertex/vector adjacency sub-chunks absent;
 	// patch Type (0x0424) and Edge (0x042E) absent. Adjacency is optional; edges are rebuilt.
 	sint32 numVerts = -1, numVecs = -1, numEdges = -1, numPatches = -1;
 	bool anyEdgeChunk = false;
@@ -427,7 +427,7 @@ bool decodePatchMesh(const CStorageContainer::TStorageObjectContainer &chunks, S
 			SPmVert &vt = out.Verts.back();
 			if (!readRawFloats(rawSub(c, 0x03e8), vt.Pos, 3, "vertex pos", err)) return false;
 			if (!readRawInts(rawSub(c, 0x03fc), &vt.Flags, 1, "vertex flags", err)) return false;
-			// Max 3 omits 0x0406/0x0410/0x041a adjacency tables entirely.
+			// version 3 omits 0x0406/0x0410/0x041a adjacency tables entirely.
 			vt.HasVectors = rawSub(c, 0x0406) != nullptr;
 			vt.HasPatches = rawSub(c, 0x0410) != nullptr;
 			vt.HasEdges = rawSub(c, 0x041a) != nullptr;
@@ -444,7 +444,7 @@ bool decodePatchMesh(const CStorageContainer::TStorageObjectContainer &chunks, S
 			SPmVec &vc = out.Vecs.back();
 			if (!readRawFloats(rawSub(c, 0x03e8), vc.Pos, 3, "vector pos", err)) return false;
 			if (!readRawInts(rawSub(c, 0x03fc), &vc.Flags, 1, "vector flags", err)) return false;
-			// Max 3: no owner vert (0x0410) / patch list (0x0406).
+			// version 3: no owner vert (0x0410) / patch list (0x0406).
 			vc.HasVert = rawSub(c, 0x0410) != nullptr;
 			vc.HasPatches = rawSub(c, 0x0406) != nullptr;
 			if (!readOptionalInt(rawSub(c, 0x0410), vc.Vert, -1)) { err = "bad vector vert"; return false; }
@@ -471,7 +471,7 @@ bool decodePatchMesh(const CStorageContainer::TStorageObjectContainer &chunks, S
 			if (!c) { err = "patch chunk not a container"; return false; }
 			out.Patches.resize(out.Patches.size() + 1);
 			SPmPatch &p = out.Patches.back();
-			// Max 3: Type (0x0424) absent — NumVerts (0x03e8) carries 3/4; Type defaults to it.
+			// version 3: Type (0x0424) absent — NumVerts (0x03e8) carries 3/4; Type defaults to it.
 			p.HasType = rawSub(c, 0x0424) != nullptr;
 			if (!readOptionalInt(rawSub(c, 0x0424), p.Type, 0)) { err = "bad patch type"; return false; }
 			if (!readRawInts(rawSub(c, 0x03e8), &p.NumVerts, 1, "patch numverts", err)) return false;
@@ -481,7 +481,7 @@ bool decodePatchMesh(const CStorageContainer::TStorageObjectContainer &chunks, S
 			if (!readRawInts(rawSub(c, 0x0406), p.Interior, 4, "patch interiors", err)) return false;
 			if (!readRawInts(rawSub(c, 0x0410), &p.SmGroup, 1, "patch smgroup", err)) return false;
 			if (!readRawInts(rawSub(c, 0x041a), &p.Flags, 1, "patch flags", err)) return false;
-			// Max 3: Edge indices (0x042E) absent — rebuilt below when the edge stream is missing.
+			// version 3: Edge indices (0x042E) absent — rebuilt below when the edge stream is missing.
 			if (rawSub(c, 0x042e))
 			{
 				anyPatchEdgeIdx = true;
@@ -562,7 +562,7 @@ bool decodePatchMesh(const CStorageContainer::TStorageObjectContainer &chunks, S
 	if (numEdges >= 0 && (size_t)numEdges != out.Edges.size()) { err = "edge count mismatch"; return false; }
 	if (numPatches >= 0 && (size_t)numPatches != out.Patches.size()) { err = "patch count mismatch"; return false; }
 
-	// Max 3: no edge stream and no per-patch edge indices — derive both from patch topology so
+	// version 3: no edge stream and no per-patch edge indices — derive both from patch topology so
 	// exportZone's bind pass (edge.Patches adjacency) and getEdge lookups work unchanged.
 	if (!anyEdgeChunk || !anyPatchEdgeIdx)
 	{
@@ -756,7 +756,7 @@ bool encodeElemStream(CStorageContainer::TStorageObjectContainer &chunks,
 	}
 	if (countIt == chunks.end())
 	{
-		// No count chunk (Max 3 shape, or a stream this list never had): only an empty
+		// No count chunk (version 3 shape, or a stream this list never had): only an empty
 		// element set is representable without inventing stream placement.
 		if (!elems.empty() && found.empty())
 		{ err = std::string(what) + ": no count chunk to anchor a new stream"; return false; }

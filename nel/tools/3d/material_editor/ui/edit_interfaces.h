@@ -245,7 +245,7 @@ public:
 	/// for the page. The default: it is none.
 	virtual bool isStandardInPlace(QString *exportText = nullptr) const;
 	/// The range of a number of this material where it is another than the catalogue's (a Standard material has the
-	/// ranges of 3ds Max, not those of the NeL Material's controls); false keeps the catalogue's. The default: false.
+	/// ranges of the modelling program, not those of the NeL Material's controls); false keeps the catalogue's. The default: false.
 	virtual bool paramRange(const NLMTL::CParamKey &key, float &minimum, float &maximum) const;
 
 	/// The name of the material alone (title() says where a sub-material is).

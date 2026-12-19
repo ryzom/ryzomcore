@@ -197,7 +197,7 @@ bool topoAddQuads(SPatchMesh &pm, SRPatchMesh &rp,
 			{
 				// Authored interiors carry PVEC_INTERIOR (bit 0), no vertex attachment,
 				// and never appear in a vertex's Vectors list - the identity the detach
-				// ownership derivation and Max's own linkage machinery key on.
+				// ownership derivation and the modelling program's own linkage machinery key on.
 				SPmVec v = *Tpl;
 				v.Patches.clear();
 				v.Flags |= 1;

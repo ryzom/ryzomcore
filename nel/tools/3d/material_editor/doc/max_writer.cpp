@@ -1664,7 +1664,7 @@ bool writeTexmapContent(const STexmapParts &parts, const std::vector<CBitmapTex 
 				    + quoted(after.File) + " too");
 		}
 	}
-	// 3ds Max shows the preview of a NeL Multi Bitmap from its bitmap, which only Get and the texture sets set from ID 1
+	// the modelling program shows the preview of a NeL Multi Bitmap from its bitmap, which only Get and the texture sets set from ID 1
 	if (apply && notes && parts.Multi && before.MultiFiles[0] != after.MultiFiles[0] && before.File == after.File)
 		notes->push_back(label + ": 3ds Max shows the previous image of ID 1 of the NeL Multi Bitmap until Get or a texture set is used there; the export "
 		                         "takes the new file");

@@ -1,7 +1,7 @@
 /**
  * \file max_scene.h
  * \brief Shared Max scene-graph transform helpers for the headless exporters: the node world-TM
- * accumulation the reference plugin gets from 3ds Max's GetNodeTM (PRS / LookAt controllers
+ * accumulation the reference plugin gets from the modelling program's GetNodeTM (PRS / LookAt controllers
  * evaluated at the time of the file, composed through the Max Matrix3 math in max_math.h), the getLocalMatrix /
  * decompMatrix / convertMatrix operations of CExportNel, and the readers of controller values at the time of the file.
  * These were duplicated across pipeline_max_export_ig / _shape (and now _skel); consolidated here
@@ -354,7 +354,7 @@ struct SNodeTMCache
 	}
 };
 
-// The node's world TM at the time of the file (or at tick 0, by the cache's KeyValue) — Max's
+// The node's world TM at the time of the file (or at tick 0, by the cache's KeyValue) — the modelling program's
 // GetNodeTM(time) reproduced by composing the node's PRS
 // controller (composePRS) with its parent's world TM (Max Matrix3 order: local * parent),
 // recursively and memoized. A controller whose value the file does not give at that time throws
@@ -376,7 +376,7 @@ bool withoutScale(const SLocalPRS &prs, bool fatherWithoutScale);
 bool nodeTMWithoutScale(PIPELINE::MAX::BUILTIN::INode *node, SNodeTMCache &cache);
 MAXMATH::Matrix3M inverseNodeTM(PIPELINE::MAX::BUILTIN::INode *node, SNodeTMCache &cache);
 
-// CExportNel::getLocalMatrix: nodeTM * Inverse(parentTM) in Max Matrix3 math.
+// CExportNel::getLocalMatrix: nodeTM * Inverse(parentTM) in the modelling program's Matrix3 math.
 MAXMATH::Matrix3M getLocalMatrix(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache);
 
 // CExportNel::decompMatrix: decomp_affine (max_math) into the NeL default-track convention —

@@ -110,7 +110,7 @@ static CRGBA colorFromF3(const float c[3])
 }
 
 // Since the scripted flare object stores its PB2 across ONE reference (the plugin's own pblock
-// declared with `parameters pblock`, the standard MAXScript scripted-plugin case), we look up
+// declared with `parameters pblock`, the standard scripted-plugin case), we look up
 // every param in block 0 of the object's PB2 reference list.
 static const SPB2Param *fp(const std::vector<SPB2Block> &blocks, uint16 id)
 {

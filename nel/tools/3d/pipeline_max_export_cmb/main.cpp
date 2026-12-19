@@ -3,9 +3,9 @@
  * \author Jan Boon (Kaetemi)
  * \author Claude Sonnet 5
  */
-// Cmb export: .max -> .cmb, replicating the NelExportCollision path of the 3ds Max plugin
+// Cmb export: .max -> .cmb, replicating the NelExportCollision path of the export plugin
 // (build_gamedata processes/rbank, and the ligo process's own collision-from-zone-brick call)
-// without 3ds Max.
+// without the modelling program.
 //
 // Two independent node-selection callers share ONE underlying operation
 // (CExportNel::createCollisionMeshBuildList / createCollisionMeshBuild, nel_mesh_lib/
@@ -18,7 +18,7 @@
 // raw (NOT lowercased, unlike ig names) NEL3D_APPDATA_IGNAME value (default "unknown_ig" when
 // absent) and calls createCollisionMeshBuild ONCE PER GROUP — a node whose ONLY flag is
 // COLLISION_EXTERIOR (no COLLISION) is silently dropped at this point (selected by the
-// maxscript, never grouped, never contributes geometry). One .cmb file is written per distinct
+// export script, never grouped, never contributes geometry). One .cmb file is written per distinct
 // ig-name group, named "<igname>.cmb" — exactly the ig/zone --ligo precedent
 // (pipeline_max_design.md §10g-bis), not lowercased.
 //
@@ -27,7 +27,7 @@
 //     node's world transform composed with its object-offset, matching every other tri-mesh
 //     reader in this project),
 //   - per face: Visibility[0..2] from the Mesh face's edge-visibility bits (REMAPPED: index 0
-//     reads Max's EDGE_B bit, 1 reads EDGE_C, 2 reads EDGE_A — the reference's own field-order
+//     reads the modelling program's EDGE_B bit, 1 reads EDGE_C, 2 reads EDGE_A — the reference's own field-order
 //     choice, reproduced verbatim), Material = the face's Max material id, Surface = -1 when the
 //     NODE's own COLLISION_EXTERIOR flag is set, else a running (totalSurfaces + faceMatId)
 //     offset that increments by (this node's own max material id + 1) after EVERY processed
@@ -134,7 +134,7 @@ const sint GRID_SIZE = 64;
 const float GRID_WIDTH = 1.0f;
 
 // One raw (pre-weld, object-space) face carrying everything a collision face needs. The three
-// edge-visibility bools are ALREADY index-remapped to Visibility[0..2] (Max's EDGE_A/B/C bits
+// edge-visibility bools are ALREADY index-remapped to Visibility[0..2] (the modelling program's EDGE_A/B/C bits
 // come off the face flags in a different order; see extractObjectMesh's edge decode).
 struct SRawFace
 {
@@ -835,7 +835,7 @@ int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm,
 	}
 
 	// Select candidates: `geometry`-category nodes flagged COLLISION or COLLISION_EXTERIOR,
-	// in scene-container order (the maxscript's `for m in geometry` enumeration, same precedent
+	// in scene-container order (the export script's `for m in geometry` enumeration, same precedent
 	// as every other tool in this family). --ligo mode additionally accepts XRefObject nodes,
 	// unwrapped through XREFRESOLVE::resolveXRefObject (shared with pipeline_max_export_ig)
 	// exactly as the reference plugin's EvalWorldState resolves them live; this closes design-
@@ -854,7 +854,7 @@ int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm,
 
 		bool collision = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_COLLISION, 0) == 1;
 		bool exterior = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_COLLISION_EXTERIOR, 0) == 1;
-		if (!collision && !exterior) continue; // not selected by the maxscript at all
+		if (!collision && !exterior) continue; // not selected by the export script at all
 		if (!isGeometryNode(rawObj)) continue; // a shape or a helper without modifiers is no node of the scene's geometry
 
 		SCandidate c;

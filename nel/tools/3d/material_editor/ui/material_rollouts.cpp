@@ -1223,7 +1223,7 @@ void CMaterialRollouts::setStandardOnly(bool standardOnly)
 		if (QWidget *label = layout(RolloutBasic)->widget(QString::fromLatin1(name)))
 			label->setVisible(!standardOnly);
 	// the percent spinners of the rollout take the ranges of the material shown: a Standard material has those of
-	// 3ds Max (a Specular Level up to 999), a NeL Material those of its script
+	// the modelling program (a Specular Level up to 999), a NeL Material those of its script
 	for (NLMTL::TParamId id : { NLMTL::P_pOpacity, NLMTL::P_pSpecularLevel, NLMTL::P_pGlossiness, NLMTL::P_pSelfIllumAmount })
 	{
 		const NLMTL::CParamInfo &info = NLMTL::paramInfo(id);

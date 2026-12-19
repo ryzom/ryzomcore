@@ -2580,7 +2580,7 @@ TEST(MtledCtrl, GraphicsCheckout)
 }
 
 // A Standard material of a .max file, edited in place: it has no script version and none of the presets of a NeL
-// Material, its Specular Level and Glossiness have the ranges 3ds Max has for them, a value above 100 percent is
+// Material, its Specular Level and Glossiness have the ranges the modelling program has for them, a value above 100 percent is
 // taken, and a setting of a NeL Material is refused as that
 TEST(MtledCtrl, AStandardMaterialEditedInPlace)
 {

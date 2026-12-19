@@ -4,7 +4,7 @@
  * faces with smoothing group + Max face flags incl. the matID high word, and the per-channel
  * map vertex/face arrays) of a node's object with the modifier stack applied — the headless
  * counterpart of EvalWorldState + ConvertToType(TRIOBJ) that CExportNel::buildMeshInterface
- * reads. Chunk-level decode established on the Max 9 shape corpus (see max_geometry_formats.md
+ * reads. Chunk-level decode established on the version 9 shape corpus (see max_geometry_formats.md
  * Part F and pipeline_max_design.md §10i).
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5

@@ -2000,7 +2000,7 @@ TEST(CUTMtledReviewDisplay, theViewFilterShowsTheOtherShapes)
 	EXPECT_EQ(ShowExportedOnly, f.settings().viewportOptions().Shown);
 }
 
-// Everything is the scene as 3ds Max shows it: a node the file itself hides starts hidden when it is one the export
+// Everything is the scene as the modelling program shows it: a node the file itself hides starts hidden when it is one the export
 // writes no shape of (the labels and the frames of an animation scene), with its eye off, and its eye shows it; a
 // node the export writes is shown whether the file hides it or not
 TEST(CUTMtledReviewDisplay, whatTheFileHidesStartsHidden)
@@ -2329,7 +2329,7 @@ TEST(CUTMtledReviewDisplay, standardMaterialPage)
 	EXPECT_EQ(before.getDiffuse(), after.getDiffuse());
 	EXPECT_FALSE(doc->isDirty());
 
-	// the Specular Level of a Standard material goes to 999 percent in 3ds Max, its Glossiness to 100: the spinners of
+	// the Specular Level of a Standard material goes to 999 percent in the modelling program, its Glossiness to 100: the spinners of
 	// the page have those ranges (the controls of a NeL Material stop at 100 and 80), and show such a value as it is
 	NLMTLUI::CSpinner *level = qobject_cast<NLMTLUI::CSpinner *>(rollouts->layout(CMaterialRollouts::RolloutBasic)->widget("spSpecularLevel"));
 	NLMTLUI::CSpinner *glossiness = qobject_cast<NLMTLUI::CSpinner *>(rollouts->layout(CMaterialRollouts::RolloutBasic)->widget("spGlossiness"));

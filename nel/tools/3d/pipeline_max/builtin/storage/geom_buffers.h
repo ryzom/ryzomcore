@@ -227,14 +227,14 @@ public:
 	//! prefixed CVector map vertices, 0x2396 count-prefixed CGeomTriIndex map-face corner
 	//! triples (parallel to the 0x0912 mesh faces; count equality holds corpus-wide). The
 	//! family occurs on EditableMesh objects only; the EditablePoly channels are another id set
-	//! (polyMapChannels below). One Max 3 witness carries a group with no leading
+	//! (polyMapChannels below). One version 3 witness carries a group with no leading
 	//! 0x0959 (Channel stays -1); consumers drop it, matching the historical raw read.
 	//@{
 	struct CMapChannelView
 	{
 		CMapChannelView() : Channel(-1), SupportFlag(0), HasSupportFlag(false), Verts(nullptr)
 		    , Faces(nullptr) { }
-		/// 0x0959 value; -1 when the group lacks the announce leaf (one Max 3 corpus witness).
+		/// 0x0959 value; -1 when the group lacks the announce leaf (one version 3 corpus witness).
 		sint32 Channel;
 		/// 0x2398 value (1 corpus-wide), valid when HasSupportFlag.
 		uint32 SupportFlag;

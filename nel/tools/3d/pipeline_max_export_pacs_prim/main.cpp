@@ -4,9 +4,9 @@
  * \author Claude Sonnet 5
  */
 // Pacs_prim export: .max -> .pacs_prim, replicating the NelExportPACSPrimitives path of the
-// 3ds Max plugin (build_gamedata processes/pacs_prim) without 3ds Max.
+// export plugin (build_gamedata processes/pacs_prim) without the modelling program.
 //
-// The pacs_prim maxscript (processes/pacs_prim/maxscript/pacs_prim_export.ms) selects every
+// The pacs_prim export script (processes/pacs_prim/maxscript/pacs_prim_export.ms) selects every
 // `geometry` node whose class is the scripted "PACS Box" (nel_pacs_box, ClassId
 // {0x7f374277,0x5d3971df}, extends:Box) or "PACS Cyl" (nel_pacs_cylinder, ClassId
 // {0x62a56810,0x4b3d601c}, extends:Cylinder) plugin and calls NelExportPACSPrimitives once over
@@ -17,7 +17,7 @@
 //     OverlapTrigger, CollisionMask, OcclusionMask, UserData0-3, Absorbtion) — these plugins are
 //     "extends" scripted plugins: reference 0 is the delegate Box/Cylinder GeomObject (a real Max
 //     primitive with its own old-style ParamBlock, superclass 0x8), reference 1 is a ParamBlock2
-//     with the 12 custom params above in that MAXScript declaration order (param id == index,
+//     with the 12 custom params above in that script declaration order (param id == index,
 //     no explicit `id:` in nel_pacs_box.ms/nel_pacs_cylinder.ms) — corpus-confirmed byte-exact
 //     against ~/pipeline_export/*/pacs_prim references (2026-07-08 session).
 //   - reads the delegate's own dimension params (Box: index 0=length, 1=width, 2=height;
@@ -30,7 +30,7 @@
 //     cylinders (2D-oriented primitives only rotate about Z, and a cylinder's cross-section is
 //     rotationally symmetric so the plugin never bothers to compute it).
 // If the source .max has zero PACS-primitive nodes, no output file is written at all (matching
-// the maxscript's `if (arrayNode.count != 0) then (Export...) else (WARNING, tag anyway)` — the
+// the export script's `if (arrayNode.count != 0) then (Export...) else (WARNING, tag anyway)` — the
 // "tag anyway" means the source is still marked done, just with no artifact).
 //
 // Output format: the real NLPACS::CPrimitiveBlock/CPrimitiveDesc (nel/pacs/primitive_block.h) —

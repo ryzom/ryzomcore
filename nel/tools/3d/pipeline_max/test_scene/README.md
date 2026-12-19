@@ -47,13 +47,20 @@ Every row of the NeL property table except `interface.file` is stored off its de
 
 ## What each tool prints (exit codes and messages)
 
-All tools exit 0 on the whole file, and the glTF route and the direct route write all 179 outputs alike. The lines
+Three tools exit 1 on the whole file, the others 0. The shape export exits 1 because it builds no shape for five nodes
+(the Circles `Circle01` and `spline_edit`, `line_empty`, the wave makers `wave_a` and `wave_plain`: one ERROR line each).
+The glTF converter exits 1 for the same five nodes and for one more, a LOD node two lister nodes share (an ERROR line
+too), and `mesh_export` exits 1 for the shape it does not write from that glTF, the one of `lod_shared_lister_b`. The
+direct exporters write 179 outputs (165 shapes, 3 coarse shapes, 1 shape animation, the light map scene, `.skel`,
+`.anim`, `.swt`, `.clod`, `.veget`, `.ig`, 2 `.cmb`, `.pacs_prim`); the glTF route writes 178 of them alike, and not
+`lod_shared_lister_b.shape`: its LOD node `lod_shared_l1` is a LOD node of `lod_shared_lister_a` too, and the glTF
+carries a LOD mesh once, in the space of one lister. That shape comes from the `.max` file. The lines
 below are what the file is meant to make the tools say; any other line is a change. Counting lines (`EXPORTED`,
 `LIGHTMAP`, `LMSCENE`, `GLTF`, `SKIPCLASS`, the bones of the skeleton) are not listed.
 
 | Tool | Exit | Writes | Lines, and the case each comes from |
 |---|---|---|---|
-| `pipeline_max_export_shape` | 0 | 168 shapes, 1 shape animation, the light map scene | the two ASSET ERRORs below; the spline, material and placement WARNINGs and NOTEs below; `multilod 'lod_missing_lister': slave LOD 'lod_none' not found`; `SKIP shape 'wave_a'` and `'wave_plain'`: wave maker not implemented; `Skin of 'skin_envelope' ... weighted by envelopes`; `lightmap light 'light_anim' without inline color param`; `mesh extraction ... not implemented` for the light and camera targets, the two flares and the two wave makers |
+| `pipeline_max_export_shape` | 1 | 168 shapes (165, and 3 coarse), 1 shape animation, the light map scene | the ASSET ERROR below; the radial normal, spline, material and placement WARNINGs and NOTEs below; one `ERROR: node '...': its shape is not built` for each of `Circle01`, `spline_edit`, `line_empty`, `wave_a` and `wave_plain` (they set the exit code); `multilod 'lod_missing_lister': slave LOD 'lod_none' not found`; `SKIP shape 'wave_a'` and `'wave_plain'`: wave maker not implemented; `Skin of 'skin_envelope' ... weighted by envelopes`; `lightmap light 'light_anim' without inline color param`; `mesh extraction ... not implemented` for the light and camera targets, the two flares and the two wave makers |
 | `pipeline_max_export_skel` | 0 | `test_scene.skel` (5 bones) | none |
 | `pipeline_max_export_anim` | 0 | `test_scene.anim` | `node anim_euler: its rotation controller (Euler XYZ) is animated, ... no rotation track` |
 | `pipeline_max_export_swt` | 0 | `test_scene.swt` | none |
@@ -62,20 +69,24 @@ below are what the file is meant to make the tools say; any other line is a chan
 | `pipeline_max_export_ig` | 0 | `TestScene.ig` | none |
 | `pipeline_max_export_cmb` | 0 | `TestScene.cmb`, `unknown_ig.cmb` (the collision mesh outside any group) | none |
 | `pipeline_max_export_pacs_prim` | 0 | `test_scene.pacs_prim` | `PACS primitive 'pacs_cyl_anim': its size is animated; the size at tick 0 is exported` |
-| `pipeline_max_export_gltf` | 0 | `test_scene.gltf`, `.bin` | the shape export's lines, and: `LOD slave 'lod_shared_l1' claimed by multiple parents`; `node 'dummy_link': its transform controller Link Constraint (0x873fe764, 0xaabe8601) is not read; no position, rotation or scale used`; `the entry 1423062999 ... is carried as it is stored (nel_props_raw)`; the anim export's line; `SKIP gltf 'wave_a'` and `'wave_plain'`; the PACS line |
-| `mesh_export` (from the glTF) | 0 | the same 179 outputs | the two ASSET ERRORs; the `lod_missing_lister` line |
+| `pipeline_max_export_gltf` | 1 | `test_scene.gltf`, `.bin` | the shape export's lines (its `ERROR: node ...: its shape is not carried` for the same five nodes), and: `ERROR: node 'lod_shared_l1': its level in the shape of 'lod_shared_lister_b' is not carried: it is a LOD node of 'lod_shared_lister_a' too, ...`; `node 'dummy_link': its transform controller Link Constraint (0x873fe764, 0xaabe8601) is not read; no position, rotation or scale used`; `the entry 1423062999 ... is carried as it is stored (nel_props_raw)`; the anim export's line; `SKIP shape 'wave_a'` and `'wave_plain'`; the PACS line |
+| `mesh_export` (from the glTF) | 1 | 178 outputs: the 179 of the direct exporters but `lod_shared_lister_b.shape` | the ASSET ERROR; `ERROR: ...: the shape of the node 'lod_shared_lister_b' is not written: its LOD node 'lod_shared_l1' is a LOD node of another node too, ...`; the `lod_missing_lister` line |
 | `pipeline_max_export_zone`, direct | 0 | `test_scene.zone` (the brick `1_AA`) | none |
 | `pipeline_max_export_zone --ligo`, on copies named `zonematerial-test-1_aa.max` and `zonespecial-test.max` | 0 | `.zone` and `.ligozone` of the brick | none |
 
 The messages, by case:
 
-- **ASSET ERROR, two cases of a name that two nodes have.** These are ERROR lines that set no exit code.
-  - `rn_mesh_c` names `casetwin` in its radial normals; two nodes have that name by case.
+- **ASSET ERROR, a name that two nodes have.** An ASSET ERROR line sets no exit code.
   - `Bip01 Head`'s bone scale reference names `Bip01 Head_ref_scale`, which two nodes have by case.
+- **Radial normals, two WARNINGs of `rn_mesh_c`.** Smoothing group 30 names the pivot `rn_none`, which no node has: its
+  normals point away from the origin of the object. Group 31 names `casetwin`, which two nodes have by case: the nearest
+  is taken.
 - **Splines.** `shape-class 'Circle01' / 'spline_edit' — a Circle (radius 0.5, 6 interpolation steps) is not built`,
   with the reason (the triangles of the cap the reference exporter plugin writes are chosen among equal ones by the
   last bits of the program's arithmetic, which the export does not reproduce), and `shape-class 'line_empty' — no spline
-  data decoded`: what the mesh evaluation leaves out. The open lines give empty shapes and the closed `Line06` a capped
+  data decoded` (a WARNING each, then the ERROR of the shape that is not built, which sets the exit code of the shape
+  export): what the mesh evaluation leaves out. The wave makers `wave_a` and `wave_plain` are the same: `SKIP shape`,
+  then that ERROR. The open lines give empty shapes and the closed `Line06` a capped
   one, without a message.
 - **Materials:**
   - `std_spec`: specular texture cube not implemented;
@@ -100,8 +111,8 @@ The messages, by case:
 - Its streams: Scene 3,106,268; Config 45,895; ClassData 712; DllDirectory 2,662; VideoPostQueue 52;
   ClassDirectory3 5,478; SummaryInformation 32,476; DocumentSummaryInformation 13,996.
 - The exports of the whole file:
-  - `test_scene.gltf` 2,361,272 and `.bin` 199,720;
-  - the light map scene 864,091;
+  - `test_scene.gltf` 2,326,755 and `.bin` 206,056;
+  - the light map scene 845,126;
   - `test_scene.zone` 20,521;
   - `TestScene.ig` 2,352;
   - `test_scene.skel` 973;
@@ -143,7 +154,7 @@ so a ligo test copies the file as `zonematerial-<material>-<name>.max` or `zones
    - `pipeline_max_corpus_test <file> --parse --temp-dir <dir>` on the file before and after step 2: both parse,
      every stream.
    - Every tool of the table above on the file: the exit codes and lines as listed, and the glTF route writing every
-     output as the direct exporters do.
+     output but `lod_shared_lister_b.shape` as the direct exporters do.
 
 ## Saver records
 

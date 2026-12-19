@@ -1,6 +1,6 @@
 /**
  * \file old_param_block.h
- * \brief Reader for the pre-ParamBlock2 "old" Max ParamBlock (superclass 0x8) — the format Max's
+ * \brief Reader for the pre-ParamBlock2 "old" Max ParamBlock (superclass 0x8) — the format the modelling program's
  * own built-in parametric primitives (Box, Cylinder, Sphere, ...) still use for their dimension
  * parameters. The decode itself lives in the library's typed BUILTIN::CParamBlock (every
  * superclass-0x8 object parses through it; see pipeline_max/builtin/param_block.h for the chunk

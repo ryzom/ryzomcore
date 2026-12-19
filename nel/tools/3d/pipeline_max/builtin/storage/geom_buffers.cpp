@@ -77,7 +77,7 @@ namespace STORAGE {
 #define PBMS_GEOM_BUFFERS_POLY_A_FACE_CHUNK_ID 0x011a
 // Map-channel chunk family, repeated per stored channel in file order (corpus-established:
 // 0x0959 always 4 bytes, 0x2398 always 4 bytes value 1, 0x2394/0x2396 always exactly
-// count-prefixed at stride 12; EditableMesh only, stable from Max 3 through Max 2010).
+// count-prefixed at stride 12; EditableMesh only, stable from version 3 through version 2010).
 #define PMBS_GEOM_BUFFERS_MAP_CHANNEL_CHUNK_ID 0x0959
 #define PMBS_GEOM_BUFFERS_MAP_SUPPORT_CHUNK_ID 0x2398
 #define PMBS_GEOM_BUFFERS_MAP_VERTEX_CHUNK_ID 0x2394
@@ -455,7 +455,7 @@ void CGeomBuffers::mapChannels(std::vector<CMapChannelView> &out) const
 {
 	// Walk the chunk list in file order; 0x0959 opens a new group, the family leaves that follow
 	// attach to it. A family leaf before any 0x0959 opens an announce-less group (Channel -1, one
-	// Max 3 corpus witness) — the consumer decides what to do with it, matching the historical
+	// version 3 corpus witness) — the consumer decides what to do with it, matching the historical
 	// raw read that skipped such channels.
 	out.clear();
 	bool haveGroup = false;

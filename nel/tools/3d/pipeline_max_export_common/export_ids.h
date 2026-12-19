@@ -2,7 +2,7 @@
  * \file export_ids.h
  * \brief The NeL export contract identifiers, defined once for every headless exporter and the
  * glTF writer: the NEL3D_APPDATA_* script AppData sub-ids (plugin_max/nel_mesh_lib/
- * export_appdata.h and the per-process maxscripts) and the special-object scene class ids the
+ * export_appdata.h and the per-process export scripts) and the special-object scene class ids the
  * node selection gates dispatch on. Previously each tool main carried its own subset — one copy
  * even held a wrong (unused) value — and the shape/glTF routes had to keep their copies in sync
  * by hand.
@@ -37,7 +37,7 @@
 
 // ---------------------------------------------------------------------------------------------
 // NeL export script AppData sub-ids (keyed MAXSCRIPT_UTILITY_CLASS_ID / superclass 4128 — see
-// appdata_util.h). Values follow the reference export_appdata.h / maxscripts; the maxscripts'
+// appdata_util.h). Values follow the reference export_appdata.h / export scripts; the export scripts'
 // DONOTEXPORT spelling is the one used here.
 
 // Node/shape export flags

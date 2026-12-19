@@ -247,7 +247,7 @@ struct SBipedRig
 	// rig's figure-mode COM position, which coincides with the biped's current world position for
 	// the overwhelming majority of corpus files — because EXITING Figure Mode unconditionally
 	// recommits the figure value as current, healing any prior divergence even with no deliberate
-	// edit (confirmed live in Max 9, pipeline_max_design.md §10n "Tenth"). An ordinary Move outside
+	// edit (confirmed live in the modelling program (version 9), pipeline_max_design.md §10n "Tenth"). An ordinary Move outside
 	// Figure Mode is the only thing that diverges the two; per-file, whichever of {0x006c, 0x0104}
 	// is correct depends entirely on whether the file was, at some later point for any reason,
 	// re-entered into and exited from Figure Mode after that move — information the format does not
@@ -339,11 +339,11 @@ struct SBipedRig
 	bool HaveLastSpineWorldRot;
 	// Pelvis record (0x000d) attach translation in MatPos convention. Zero on the legacy corpus;
 	// fresh-format (BodyType 0) rigs store the last-spine-link-end -> neck attach offset here
-	// (Max 9 keeps the neck off the stored spine-link length by this amount; regen-corpus GT).
+	// (version 9 keeps the neck off the stored spine-link length by this amount; regen-corpus GT).
 	NLMISC::CVector PelvisRecTrans;
 	// Pelvis bone world matrix, captured by walkNode when the pelvis is walked (before any thigh).
 	// Thighs anchor to the pelvis frame in world space: their node parent differs by era (legacy
-	// corpus: pelvis; Max 9 triangle-pelvis rigs: lowest spine link), the attach rule doesn't.
+	// corpus: pelvis; version 9 triangle-pelvis rigs: lowest spine link), the attach rule doesn't.
 	NLMISC::CMatrix PelvisWorldTM;
 	bool HavePelvisWorldTM;
 	// Last spine link's world matrix (last assignment during the walk wins) — fresh-format
@@ -372,7 +372,7 @@ extern std::map<PIPELINE::MAX::CSceneClass *, SBipedRig> g_bipedRigs;
 // The rig currently being decoded by getBipedLocal / the chunk readers.
 extern SBipedRig *g_rig;
 
-// MAXScript regeneration capture (export_skel --maxscript).
+// script regeneration capture (export_skel --maxscript).
 struct SMsBone
 {
 	std::string Name;

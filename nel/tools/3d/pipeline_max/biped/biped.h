@@ -50,7 +50,7 @@ namespace BIPED {
  * \author Jan Boon (Kaetemi)
  * \author Claude Sonnet 5
  * Registers the typed classes for character studio's Biped controller (biped.dlc), a third-party
- * plugin DLL like UPDATE1/EPOLY — not part of 3ds Max's own builtin classes. Confirmed via corpus
+ * plugin DLL like UPDATE1/EPOLY — not part of the modelling program's own builtin classes. Confirmed via corpus
  * inspection: every observed Biped-related ClassId (0x9155 Biped system, 0x9156 Vertical/
  * Horizontal/Turn, 0x9154 BipDriven/BipSlave Control, Biped SubAnim, 0x9125 Biped Object)
  * resolves through ClassDirectory3 to a DllDirectory entry named "biped.dlc", never to the

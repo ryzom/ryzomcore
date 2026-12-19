@@ -1405,7 +1405,7 @@ void finishLightmapScene(CSceneClassContainer *ssc, const SSceneNodes &nodes, SN
 		INode &node = *allNodes[i];
 		CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
 		if (!n) continue;
-		// Root-level only (the maxscript's `node.parent == undefined` selection)
+		// Root-level only (the export script's `node.parent == undefined` selection)
 		if (dynamic_cast<CNodeImpl *>(n->parent())) continue;
 		std::string name = nodeName(node);
 		CSceneClass *base = baseObjectOf(node, nullptr, nullptr);
@@ -1429,7 +1429,7 @@ void finishLightmapScene(CSceneClassContainer *ssc, const SSceneNodes &nodes, SN
 		SMaxMeshBaseBuild occMaxBase;
 		Matrix3M occLocalTM = getLocalMatrix(node, tmCache);
 		buildBaseMeshInterface(occ.BaseBuild, occMaxBase, node, tmCache, occLocalTM, exportLighting);
-		// The cast-shadow node flag gates the world (same flag the maxscript selection
+		// The cast-shadow node flag gates the world (same flag the export script selection
 		// and addNode's bCastShadows check read)
 		if (!occ.BaseBuild.bCastShadows) continue;
 		// Occluders evaluate as plain meshes (the reference's createMeshBuild ignores

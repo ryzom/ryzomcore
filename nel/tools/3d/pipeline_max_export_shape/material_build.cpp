@@ -1166,7 +1166,7 @@ void buildSceneMaterial(CMaterial &material, SMaterialInfo &materialInfo, CScene
 	}
 
 	uint32 version = nelMaterialScriptVersion(mtl);
-	// Max 3-era NeL Material (script version 2, snowballs / early NeL): a thin wrapper over a
+	// version 3-era NeL Material (script version 2, snowballs / early NeL): a thin wrapper over a
 	// Standard material (ref 0) plus one NeL-flag ParamBlock2 (ref 1). Colors and textures live on
 	// the Standard delegate — same structure the live Max exporter resolves via
 	// getValueByNameUsingParamBlock2 sub-anim recursion. Script version 14+ (the Ryzom corpus)

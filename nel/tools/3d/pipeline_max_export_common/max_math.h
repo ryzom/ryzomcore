@@ -1,6 +1,6 @@
 /**
  * \file max_math.h
- * \brief Headless replication of the 3ds Max float matrix/quat math the reference ig/zone/shape
+ * \brief Headless replication of the modelling program's float matrix/quat math the reference ig/zone/shape
  * exporters run through: Matrix3 (row-vector, 4x3), the PRS transform composition, and the
  * Graphics Gems IV polar/affine matrix decomposition (Shoemake) that CExportNel::decompMatrix
  * wraps. All arithmetic in float, mimicking the SDK operation order — see pipeline_max_design.md

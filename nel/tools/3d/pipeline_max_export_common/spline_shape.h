@@ -103,7 +103,7 @@ struct SShape
 };
 
 /// Generate a parametric Rectangle's knots from its pblock length/width/fillet — the Rectangle
-/// class (0x1065) stores no BezierShape chunks; construction per the Max SDK sample source
+/// class (0x1065) stores no BezierShape chunks; construction per the development kit sample source
 /// (rectangl.cpp BuildShape): fillet == 0 → 4 corner knots (w2,l2), (−w2,l2), (−w2,−l2),
 /// (w2,−l2) with degenerate handles; fillet > 0 → 8 bezier knots with circle-arc handles
 /// (CIRCLE_VECTOR_LENGTH = 0.5517861843). Closed.

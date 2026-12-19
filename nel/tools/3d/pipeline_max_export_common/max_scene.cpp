@@ -58,7 +58,7 @@ namespace MAXSCENE {
 // into the MAXMATH value types. There is deliberately NO raw-chunk fallback for non-keyframer
 // controllers: the corpus-wide 0x9008 inventory (design doc §10j-dix) established that no
 // non-keyframer sub-controller carries a default-value chunk (0x2501/0x2503/0x2504/0x2505)
-// anywhere, Max 3 included — the historical fallback never fired, and a non-keyframer resolves
+// anywhere, version 3 included — the historical fallback never fired, and a non-keyframer resolves
 // to the default of its part (what the gap, when the caller asks for the gaps, says).
 // The composite controllers that split a value into one float controller per component are
 // evaluated through those: Position XYZ and Scale XYZ (references 0, 1, 2 are x, y, z) and Euler XYZ

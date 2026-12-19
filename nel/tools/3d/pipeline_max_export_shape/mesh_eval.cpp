@@ -377,7 +377,7 @@ static bool extractEditablePoly(CSceneClass *obj, SEvalMesh &out, const std::str
 		// EditablePoly Material is 0-based when the format stores it, else the packed-bitfield
 		// path left it 0 (interpreted the same way as EditableMesh matID). Smoothing group is
 		// the poly's bitmask; face-flags carry all-edges-visible (edges 0..2 set) since the poly
-		// triangulation subdivides the polygon interior and Max's convention for these interior
+		// triangulation subdivides the polygon interior and the modelling program's convention for these interior
 		// edges is invisible — but since the export path reads the low 3 bits only to determine
 		// edge visibility for shading, we leave them all visible here (matches the interior of a
 		// triangulated poly as rendered).
@@ -2743,7 +2743,7 @@ static bool extractParametricPrimitive(CSceneClass *base, SEvalMesh &out, const 
 	out.Verts.resize(pverts.size());
 	if (!pverts.empty()) memcpy(&out.Verts[0], &pverts[0], pverts.size() * 12);
 	out.Faces.resize(ptris.size());
-	// PRIMMESH::buildParametricMesh assigns Max's own per-face matId + smoothing group per prim
+	// PRIMMESH::buildParametricMesh assigns the modelling program's own per-face matId + smoothing group per prim
 	// class (Box: 6 distinct per-side matIds + smoothing bits; Cylinder: bottom cap/sides/top cap;
 	// Sphere/Plane: uniform). Corpus-validated GT: ~/shape_export_dataset/manifest.txt. Before
 	// this, all faces got matId 0 + sg 1, which collapsed a Box + MultiMtl (box01.shape corpus
@@ -2785,7 +2785,7 @@ static bool extractParametricPrimitive(CSceneClass *base, SEvalMesh &out, const 
 	return true;
 }
 
-// Spline (Shape-superclass) → mesh, replicating Max's SplineShape→TriObject conversion that the
+// Spline (Shape-superclass) → mesh, replicating the modelling program's SplineShape→TriObject conversion that the
 // reference exporter triggers via ConvertToType: open splines yield an EMPTY mesh (0 verts,
 // 0 faces — the corpus references literally store empty CMesh shapes for them), closed splines
 // yield a capped mesh. Decode via the shared SPLINESHAPE library; cap replication is developed
@@ -3152,7 +3152,7 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 	{
 		// Shape-superclass base objects (SplineShape 0x0a, Line 0x1040, Rectangle 0x1065): the
 		// reference plugin CONVERTS them to TriObject (os.obj->ConvertToType), which produces
-		// Max's spline mesh — a capped planar-ish mesh for closed splines, an EMPTY mesh (0 verts,
+		// the modelling program's spline mesh — a capped planar-ish mesh for closed splines, an EMPTY mesh (0 verts,
 		// 0 faces) for open ones. Corpus GT: the 9 characters/sfx spline references (rectangle01
 		// 4v/2f, shape01 18v/16f, shape04 9v/7f, …, shape02/03 + tr_wea_hache2m_trail_00 empty).
 		TSClassId scid = base->classDesc()->superClassId();

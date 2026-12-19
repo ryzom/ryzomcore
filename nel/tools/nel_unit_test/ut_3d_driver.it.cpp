@@ -2803,8 +2803,8 @@ void testFlareFade(CDriverIT<D> &)
 #ifndef NL_OS_WINDOWS
 	GTEST_SKIP() << "the hidden window of the driver tests is made on Windows only";
 #else
-	// the flares draw with a vertex buffer and materials of their own, static ones, which belong to the first driver
-	// that draws a flare in a process
+	// the flares draw with a vertex buffer and materials of their own, static ones, which hold the driver infos of the driver
+	// object that draws a flare first, for as long as its display lives (see runInOwnProcess)
 	const TOwnProcess own = runInOwnProcess(testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(), "flareFade");
 	if (own == SkippedElsewhere)
 		GTEST_SKIP() << "skipped in its own process";

@@ -40,7 +40,6 @@ IF(COMMAND add_test_executable)
 		PIPELINE_MAX_TEST_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/../../../samples/3d/cluster_viewer/max/street.max"
 		PIPELINE_MAX_TEST_SCENE="${CMAKE_CURRENT_SOURCE_DIR}/../pipeline_max/test_scene/test_scene.max"
 		PIPELINE_MAX_TEST_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/pipeline_max_write_test_scratch"
-		PIPELINE_MAX_TEST_SCENE="${CMAKE_CURRENT_SOURCE_DIR}/../pipeline_max/test_scene/test_scene.max"
 		PIPELINE_MAX_TEST_KEYED_50="${CMAKE_CURRENT_SOURCE_DIR}/../pipeline_max/test_scene/keyed_default_50.max"
 	)
 ENDIF()
@@ -104,7 +103,7 @@ IF (Python3_Interpreter_FOUND)
 	# paths to Windows form so the native x64 harness can drive the .exe under Wine. This is a
 	# second, independent build tree (not part of this CMake project — ~/build_vs2008_wine_pipeline,
 	# NEL_CORPUS_VS2008_BIN, is a personal path rather than a CMake target reference) that matches the
-	# Max 2010 reference exporter's own compiler/float model. Confirms T1/T2 byte-identity and the
+	# reference exporter's own compiler/float model. Confirms T1/T2 byte-identity and the
 	# T3 accuracy floor hold independently of SSE-vs-x87 codegen, not just on the x64/SSE build —
 	# self-skips (exit 77) on any machine without that build, same as every other line here.
 	ADD_TEST(NAME pipeline_max_skel_corpus_vs2008
@@ -114,10 +113,10 @@ IF (Python3_Interpreter_FOUND)
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_skel_corpus_vs2008 PROPERTIES SKIP_RETURN_CODE 77)
 
-	# regen_corpus.py validates the fresh-format (Max 9, figure-version 0x0115 == 0) biped decode
+	# regen_corpus.py validates the fresh-format (version 9, figure-version 0x0115 == 0) biped decode
 	# against the regenerated corpus in ~/biped_regen: T1/T2 roundtrip over the regenerated .max
 	# files plus a bone-by-bone compare of our reconstructed figure-mode world transforms against
-	# the manifest.txt ground truth Max 9 logged when writing them (encode-direction
+	# the manifest.txt ground truth the version 9 program logged when writing them (encode-direction
 	# cross-validation, see pipeline_max_design.md). Self-skips when ~/biped_regen isn't present.
 	ADD_TEST(NAME pipeline_max_regen_corpus
 		COMMAND ${Python3_EXECUTABLE} regen_corpus.py --all --gate-gt
@@ -173,7 +172,7 @@ IF (Python3_Interpreter_FOUND)
 	# system stores it, in the graphics folder. The processed tier (--ref, client data) is not
 	# run by the gate. --gate-t3 fails on T1/T2 mismatches, export failures, and direct-tier
 	# field-compare failures beyond --max-direct-diff (0).
-	# prim_check.py: parametric primitive topology (--dump-prim) vs the Max 9 ground-truth
+	# prim_check.py: parametric primitive topology (--dump-prim) vs the version 9 ground-truth
 	# dump in ~/prim_mesh_dataset (gen_prim_mesh_dataset.ms) — exact face indices, vertex
 	# positions to manifest precision. Self-skips without the dataset.
 	ADD_TEST(NAME pipeline_max_prim_mesh

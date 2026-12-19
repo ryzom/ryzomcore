@@ -284,7 +284,7 @@ static bool applyEditPatch(CStorageContainer *localData, SEvalPatch &current, st
 }
 
 // RPatchMesh::UpdateBindingPos + PatchMesh::computeInteriors replication. In the reference
-// flow the exporter ran inside 3ds Max after the scene was loaded and displayed, which runs
+// flow the exporter ran inside the modelling program after the scene was loaded and displayed, which runs
 // RPatchMesh::UpdateBinding on the evaluated object (BuildMesh/Display): every bound vertex's
 // position and cached tangents (nBefore2/nBefore/nAfter/nAfter2, nT translated by the delta)
 // are recomputed from the bind target edge's bezier, then auto patches get their interior
@@ -295,7 +295,7 @@ enum { BIND_25 = 0, BIND_75 = 1, BIND_50 = 2, BIND_SINGLE = 3 };
 
 // The refresh arithmetic runs in long double: the reference exporter was a 32-bit x87 build
 // whose inlined Point3 math kept intermediates at extended precision, rounding only when
-// storing into the patch arrays. Stored .max data carries the bits of Max's own last refresh,
+// storing into the patch arrays. Stored .max data carries the bits of the modelling program's own last refresh,
 // so matching that precision model keeps the refresh bit-idempotent on already-refreshed data.
 struct PtF
 {
@@ -596,7 +596,7 @@ static bool evalNodePatch(CNodeImpl *node, SEvalPatch &out, std::string &err)
 		if (!applyEditPatch(localData, out, err)) return false;
 	}
 	// Binding/interior refresh: gated for A/B testing against the references (the batch
-	// reference exports ran 3ds Max in silent mode, where the viewport display path that
+	// reference exports ran the modelling program in silent mode, where the viewport display path that
 	// triggers RPatchMesh::UpdateBinding may never have run).
 	if (getenv("PMB_ZONE_REFRESH_BINDS"))
 	{

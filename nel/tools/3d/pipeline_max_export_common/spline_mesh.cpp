@@ -224,7 +224,7 @@ bool capPolygon(const std::vector<CVector> &ptsIn, std::vector<SCapTri> &outTris
 		}
 		if (best < 0)
 		{
-			// Stuck (self-intersecting projection): Max's cap fails → empty mesh.
+			// Stuck (self-intersecting projection): the modelling program's cap fails → empty mesh.
 			outTris.clear();
 			return false;
 		}

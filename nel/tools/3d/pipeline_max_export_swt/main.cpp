@@ -3,10 +3,10 @@
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5
  */
-// Swt export: .max -> .swt, replicating the NelExportSkeletonWeight path of the 3ds Max
-// plugin (build_gamedata processes/swt) without 3ds Max.
+// Swt export: .max -> .swt, replicating the NelExportSkeletonWeight path of the export
+// plugin (build_gamedata processes/swt) without the modelling program.
 //
-// The swt maxscript does `max select all` and calls the plugin's exportSWT over the whole
+// The swt export script does `max select all` and calls the plugin's exportSWT over the whole
 // selection; exportSWT (plugin_max/nel_export/nel_export_swt.cpp) keeps every node whose
 // NEL3D_APPDATA_EXPORT_SWT appdata is checked, reads one float from
 // NEL3D_APPDATA_EXPORT_SWT_WEIGHT, and emits three CSkeletonWeight entries per node —

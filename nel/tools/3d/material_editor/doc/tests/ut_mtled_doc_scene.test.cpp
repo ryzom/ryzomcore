@@ -600,7 +600,7 @@ TEST_F(CUTMtledDocSceneMax, StreetTheTreeAndAnAssignment)
 	ASSERT_TRUE(maxBackend(doc)->storageIndex(held, index));
 	EXPECT_EQ(held, (TNodeId)index + 1);
 
-	// a file of Scene version 0x2004 (Max 3) saves as it was loaded: its nodes take no material
+	// a file of Scene version 0x2004 (version 3) saves as it was loaded: its nodes take no material
 	TSceneNodeId mesh = NoSceneNode;
 	for (TSceneNodeId id : doc->sceneNodeIds())
 		if (doc->sceneNode(id)->Kind == SceneNodeMesh && !doc->sceneNode(id)->Shapes.empty() && mesh == NoSceneNode)

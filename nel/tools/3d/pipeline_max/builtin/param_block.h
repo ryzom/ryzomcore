@@ -53,7 +53,7 @@ namespace BUILTIN {
  * parametric primitives (Box, Cylinder, Sphere, ...), the builtin lights, the UVW-mapping and
  * Mirror modifiers, and StdUVGen still use for their parameters.
  *
- * Chunk stream (corpus-established, identical from Max 3 (Scene 0x2004) through Max 2010):
+ * Chunk stream (corpus-established, identical from version 3 (Scene 0x2004) through version 2010):
  * two object-level leaves 0x0001 (4 bytes) and 0x0005 (2 bytes, kept raw/undecoded here), then
  * one 0x0002 container per parameter holding, in order: 0x0003 = sint32 declared param index
  * (4 bytes); optionally 0x0004 = an EMPTY marker leaf (never a value); then ONE value leaf
