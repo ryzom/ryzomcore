@@ -832,10 +832,10 @@ bool CDriverGL3::compileVertexProgram(CVertexProgram *program)
 	NLMISC::CSmartPtr<IProgram::CSource> converted;
 	if (hasNelvp && !hasTakenGLSL)
 	{
+		// (the conversion says why it fails, in one line)
 		converted = convertNelvpToGLSL(program, m_LinkedMegaShaders, false);
 		if (!converted)
 		{
-			nlwarning("GL3: Failed to convert nelvp to GLSL");
 			setCompileFailed(program);
 			return false;
 		}

@@ -125,6 +125,8 @@ public:
 	void close();
 	/// IDriver::disableHardwareTextureShader() before the display is set, as the client does with DisableTextureShdr
 	bool DisableTextureShaders;
+	/// IDriver::disableHardwareVertexProgram() before the display is set, as the client does with DisableVtxProgram
+	bool DisableVertexPrograms;
 	/** Releases the display of the driver and sets one again on the same driver object and window, with other
 	 * diagnostic options; false with error set when it is refused. */
 	bool displayAgain(uint32 diagnostics, std::string &error);

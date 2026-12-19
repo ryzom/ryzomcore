@@ -137,8 +137,7 @@ bool CDriverGL::compileNVVertexProgram(CVertexProgram *program)
 	bool result = parser.parse(source->SourcePtr, parsedProgram, errorOutput);
 	if (!result)
 	{
-		nlwarning("Unable to parse a vertex program :");
-		nlwarning("%s", errorOutput.c_str());
+		nlwarning("OpenGL driver: the vertex program '%s' (nelvp) is not built, its source does not parse: %s", source->DisplayName.c_str(), errorOutput.c_str());
 		#ifdef NL_DEBUG
 			nlassert(0);
 		#endif
@@ -1721,7 +1720,7 @@ bool CDriverGL::compileARBVertexProgram(NL3D::CVertexProgram *program)
 	bool result = parser.parse(source->SourcePtr, parsedProgram, errorOutput);
 	if (!result)
 	{
-		nlwarning("Unable to parse a vertex program.");
+		nlwarning("OpenGL driver: the vertex program '%s' (nelvp) is not built, its source does not parse: %s", source->DisplayName.c_str(), errorOutput.c_str());
 		#ifdef NL_DEBUG
 			nlerror("%s", errorOutput.c_str());
 		#endif
@@ -1863,7 +1862,7 @@ bool CDriverGL::compileEXTVertexShader(CVertexProgram *program)
 	bool result = parser.parse(source->SourcePtr, parsedProgram, errorOutput);
 	if (!result)
 	{
-		nlwarning("Unable to parse a vertex program.");
+		nlwarning("OpenGL driver: the vertex program '%s' (nelvp) is not built, its source does not parse: %s", source->DisplayName.c_str(), errorOutput.c_str());
 		#ifdef NL_DEBUG
 			nlerror("%s", errorOutput.c_str());
 		#endif

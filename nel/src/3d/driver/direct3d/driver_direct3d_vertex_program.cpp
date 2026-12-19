@@ -299,23 +299,60 @@ std::string CDriverD3D::programSourceName(const IProgram::CSource &source)
 
 // ***************************************************************************
 
+/// Where the position "(line,column):" begins in a line of the messages of the assembler, npos in a line without one
+static std::string::size_type assemblerPosition(const std::string &line)
+{
+	for (std::string::size_type open = line.find('('); open != std::string::npos; open = line.find('(', open + 1))
+	{
+		std::string::size_type i = open + 1;
+		const std::string::size_type row = i;
+		while (i < line.size() && line[i] >= '0' && line[i] <= '9')
+			++i;
+		if (i == row || i >= line.size() || line[i] != ',')
+			continue;
+		const std::string::size_type column = ++i;
+		while (i < line.size() && line[i] >= '0' && line[i] <= '9')
+			++i;
+		if (i != column && i + 1 < line.size() && line[i] == ')' && line[i + 1] == ':')
+			return open;
+	}
+	return std::string::npos;
+}
+
 ID3DXBuffer *CDriverD3D::assembleShader(const char *text, size_t length, std::string &error)
 {
 	ID3DXBuffer *code = NULL;
 	ID3DXBuffer *messages = NULL;
 	const HRESULT hr = D3DXAssembleShader(text, (UINT)length, NULL, NULL, 0, &code, &messages);
-	// what the assembler says, its lines on one line (an assembly that fails may say nothing)
+	// what the assembler says, its lines on one line (an assembly that fails may say nothing), each from its position in
+	// the text: the assembler names the text it was given as a file "memory" in the current folder of the process
 	std::string said;
 	if (messages)
 	{
 		const char *p = (const char *)messages->GetBufferPointer();
 		const size_t size = messages->GetBufferSize();
-		for (size_t i = 0; i < size && p[i]; ++i)
+		std::string line;
+		for (size_t i = 0; i <= size; ++i)
 		{
-			if (p[i] == '\n')
-				said += "; ";
-			else if (p[i] != '\r')
-				said += p[i];
+			const bool end = i == size || !p[i];
+			if (!end && p[i] != '\n')
+			{
+				if (p[i] != '\r')
+					line += p[i];
+				continue;
+			}
+			const std::string::size_type position = assemblerPosition(line);
+			if (position != std::string::npos)
+				line.erase(0, position);
+			if (!line.empty())
+			{
+				if (!said.empty())
+					said += "; ";
+				said += line;
+			}
+			line.clear();
+			if (end)
+				break;
 		}
 		while (!said.empty() && (said[said.size() - 1] == ' ' || said[said.size() - 1] == ';'))
 			said.resize(said.size() - 1);
@@ -414,12 +451,13 @@ bool CDriverD3D::compileVertexProgram(NL3D::CVertexProgram *program)
 		}
 		if (!source)
 		{
-			// the profiles of the sources tried above
+			// the profiles of the sources tried above that the display takes: none on a device without vertex shaders
 			IProgram::TProfile taken[2];
 			uint count = 0;
 			if (supportVertexProgram(CVertexProgram::vs_2_0))
 				taken[count++] = CVertexProgram::vs_2_0;
-			taken[count++] = CVertexProgram::nelvp;
+			if (supportVertexProgram(CVertexProgram::nelvp))
+				taken[count++] = CVertexProgram::nelvp;
 			setNoSourceTaken(program, VertexProgram, taken, count);
 			return false;
 		}
@@ -441,8 +479,7 @@ bool CDriverD3D::compileVertexProgram(NL3D::CVertexProgram *program)
 		bool result = parser.parse(source->SourcePtr, parsedProgram, errorOutput);
 		if (!result)
 		{
-			nlwarning("Unable to parse a vertex program :");
-			nlwarning("%s", errorOutput.c_str());
+			nlwarning("Direct3D driver: the vertex program %s is not built, its source does not parse: %s", programSourceName(*source).c_str(), errorOutput.c_str());
 			delete drvInfo;
 			program->m_DrvInfo = NULL;
 			setCompileFailed(program);

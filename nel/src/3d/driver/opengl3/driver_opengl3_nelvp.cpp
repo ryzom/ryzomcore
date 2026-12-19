@@ -316,8 +316,13 @@ IProgram::CSource *CDriverGL3::convertNelvpToGLSL(const CVertexProgram *program,
 			break;
 		}
 	}
+	// Each failure is said in one line, which names the program
 	if (!nelvpSrc || !nelvpSrc->SourcePtr)
+	{
+		nlwarning("GL3: the NeL vertex program '%s' is not built, it has no nelvp text to convert",
+		    nelvpSrc ? nelvpSrc->DisplayName.c_str() : (program->getSourceNb() ? program->getSource(0)->DisplayName.c_str() : ""));
 		return nullptr;
+	}
 
 	// Parse
 	CVPParser parser;
@@ -325,7 +330,7 @@ IProgram::CSource *CDriverGL3::convertNelvpToGLSL(const CVertexProgram *program,
 	std::string parseError;
 	if (!parser.parse(nelvpSrc->SourcePtr, parsed, parseError))
 	{
-		nlwarning("GL3: nelvp parse error: %s", parseError.c_str());
+		nlwarning("GL3: the NeL vertex program '%s' is not built, its source does not parse: %s", nelvpSrc->DisplayName.c_str(), parseError.c_str());
 		return nullptr;
 	}
 

@@ -225,6 +225,7 @@ void APIENTRY testDebugCallback(unsigned source, unsigned type, unsigned id, uns
 
 CTestDriver::CTestDriver()
     : DisableTextureShaders(false)
+    , DisableVertexPrograms(false)
     , m_Type(TestDriverCount)
     , m_Driver(nullptr)
     , m_Window(nullptr)
@@ -310,6 +311,8 @@ bool CTestDriver::open(TTestDriver type, uint32 width, uint32 height, std::strin
 
 	if (DisableTextureShaders)
 		m_Driver->disableHardwareTextureShader();
+	if (DisableVertexPrograms)
+		m_Driver->disableHardwareVertexProgram();
 	m_Diagnostics = m_Driver->setDiagnostics(diagnostics);
 	GfxMode mode((uint16)width, (uint16)height, 32, true, type == TestDriverOpenGlEs3, 0, antiAlias);
 	bool displayed = false;

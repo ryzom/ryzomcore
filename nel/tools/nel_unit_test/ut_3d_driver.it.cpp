@@ -1180,9 +1180,21 @@ const char *s_BackFaceNelVP = "!!VP1.0\n"
                               "MOV o[BFC0], c[4];\n"
                               "END\n";
 
-/// The NeL vertex program of the text is refused at two draws, the second time without a word, the first with a line
-/// that says said where it is given; the driver keeps no driver info on it, and the rectangle is drawn as the driver
-/// draws it without a program
+/// The current folder of the process, which a line of the log has no reason to carry; empty where it is not known
+std::string currentFolder()
+{
+#ifdef NL_OS_WINDOWS
+	char folder[MAX_PATH];
+	const DWORD length = GetCurrentDirectoryA(MAX_PATH, folder);
+	if (length > 0 && length < MAX_PATH)
+		return std::string(folder, length);
+#endif
+	return std::string();
+}
+
+/// The NeL vertex program of the text is refused at two draws, the second time without a word, the first with one line
+/// that names it and says said where it is given, and does not carry the current folder of the process; the driver keeps
+/// no driver info on it, and the rectangle is drawn as the driver draws it without a program
 void checkNelVPRefused(CTestDriver &d, const char *text, const char *name, const char *said = nullptr)
 {
 	SCOPED_TRACE(name);
@@ -1227,14 +1239,15 @@ void checkNelVPRefused(CTestDriver &d, const char *text, const char *name, const
 		const std::vector<CLogCapture::CLine> lines = d.log().lines(logSize);
 		if (attempt == 0)
 		{
-			EXPECT_FALSE(problemLines(lines).empty()) << what << ": the refusal is not said";
+			ASSERT_EQ(lines.size(), 1u) << what << ": not one line: " << formatLog(lines);
+			EXPECT_EQ(lines[0].Type, CLog::LOG_WARNING) << what << ": " << formatLog(lines);
+			const std::string program = toString("test/refused nelvp/%s", name);
+			EXPECT_NE(lines[0].Text.find(program), std::string::npos) << what << ": the line does not name the program " << program << ": " << lines[0].Text;
 			if (said)
-			{
-				bool found = false;
-				for (size_t i = 0; i < lines.size(); ++i)
-					found = found || lines[i].Text.find(said) != std::string::npos;
-				EXPECT_TRUE(found) << what << ": no line says " << said << ": " << formatLog(lines);
-			}
+				EXPECT_NE(lines[0].Text.find(said), std::string::npos) << what << ": the line does not say " << said << ": " << lines[0].Text;
+			const std::string folder = currentFolder();
+			if (!folder.empty())
+				EXPECT_EQ(lines[0].Text.find(folder), std::string::npos) << what << ": the line carries the current folder of the process: " << lines[0].Text;
 		}
 		else
 			EXPECT_TRUE(lines.empty()) << what << ": the program is tried again: " << formatLog(lines);
@@ -1248,7 +1261,8 @@ void testNelVPRefusedAgain(CDriverIT<D> &)
 	CTestDriver &d = *CDriverIT<D>::s_Driver;
 	if (!d.driver()->supportVertexProgram(IProgram::nelvp))
 		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no NeL vertex programs";
-	checkNelVPRefused(d, s_UnparsedNelVP, "unparsed");
+	// what the parser says of it: the unknown opcode
+	checkNelVPRefused(d, s_UnparsedNelVP, "unparsed", "unknow opcode");
 	// a back-face colour, which the legacy OpenGL driver gives as the two-sided colour of the context, and which
 	// Direct3D, whose assembler has no such register, and OpenGL 3 refuse
 	if (D == TestDriverDirect3d)
@@ -1610,6 +1624,127 @@ void testProfilesTaken(CDriverIT<D> &)
 			continue;
 		}
 		checkProfilesTaken(own, display.Name);
+	}
+}
+
+// ***************************************************************************
+// The line of a program refused for having no source of a profile the display takes lists the profiles of its stage
+// that the display says it takes, every one and those alone ("none" for none): on the display of each driver, on
+// OpenGL 3 also one without separable programs, on Direct3D also one with its vertex programs disabled, as the client
+// disables them with DisableVtxProgram.
+
+/// The profiles in the parentheses at the end of a line, by their names; "none" for a line that lists none
+std::set<std::string> listedProfiles(const std::string &line)
+{
+	std::set<std::string> listed;
+	const std::string::size_type open = line.rfind('(');
+	const std::string::size_type close = line.rfind(')');
+	if (open == std::string::npos || close == std::string::npos || close < open)
+		return listed;
+	std::string name;
+	for (std::string::size_type i = open + 1; i <= close; ++i)
+	{
+		if (i == close || line[i] == ' ')
+		{
+			if (!name.empty())
+				listed.insert(name);
+			name.clear();
+		}
+		else
+			name += line[i];
+	}
+	return listed;
+}
+
+std::string joinNames(const std::set<std::string> &names)
+{
+	std::string joined;
+	for (std::set<std::string>::const_iterator it = names.begin(); it != names.end(); ++it)
+		joined += (joined.empty() ? "" : " ") + *it;
+	return joined;
+}
+
+template <TTestDriver D>
+void testNoSourceTakenProfiles(CDriverIT<D> &)
+{
+	struct CDisplay
+	{
+		const char *Name;
+		uint32 Diagnostics;
+		bool NoVertexPrograms;
+	};
+	std::vector<CDisplay> displays;
+	displays.push_back({ "the display", 0, false });
+	if (D == TestDriverOpenGl3)
+		displays.push_back({ "a display without separable programs", IDriver::DiagnosticNoSeparablePrograms, false });
+	if (D == TestDriverDirect3d)
+		displays.push_back({ "a display with its vertex programs disabled", 0, true });
+	for (const CDisplay &display : displays)
+	{
+		SCOPED_TRACE(display.Name);
+		CTestDriver own;
+		own.DisableVertexPrograms = display.NoVertexPrograms;
+		std::string skip, error;
+		if (!own.open(D, s_Size, s_Size, skip, error, -1, IDriver::DiagnosticDebugOutput | display.Diagnostics))
+		{
+			if (!skip.empty())
+				GTEST_SKIP() << skip;
+			FAIL() << error;
+		}
+		if ((own.diagnostics() & display.Diagnostics) != display.Diagnostics)
+		{
+			std::cout << "  " << display.Name << ": not checked, the driver has not its diagnostic" << std::endl;
+			continue;
+		}
+		IDriver *drv = own.driver();
+		for (uint stage = 0; stage < 2; ++stage)
+		{
+			const bool vertex = stage == 0;
+			const CProfileCase *cases = vertex ? s_VertexProfileCases : s_PixelProfileCases;
+			const uint count = vertex ? sizeof(s_VertexProfileCases) / sizeof(s_VertexProfileCases[0]) : sizeof(s_PixelProfileCases) / sizeof(s_PixelProfileCases[0]);
+			std::set<std::string> taken;
+			for (uint i = 0; i < count; ++i)
+			{
+				if (vertex ? drv->supportVertexProgram(cases[i].Profile) : drv->supportPixelProgram(cases[i].Profile))
+					taken.insert(cases[i].Name);
+			}
+			if (taken.empty())
+				taken.insert("none");
+			// a source of a profile of no driver here
+			const IProgram::TProfile profile = vertex ? IProgram::vp40 : IProgram::gp5fp;
+			if (vertex ? drv->supportVertexProgram(profile) : drv->supportPixelProgram(profile))
+			{
+				std::cout << "  " << display.Name << ": " << (vertex ? "vp40" : "gp5fp") << " is taken, not checked" << std::endl;
+				continue;
+			}
+			IProgram::CSource *source = new IProgram::CSource();
+			source->Profile = profile;
+			source->DisplayName = toString("test/profiles listed/%s", vertex ? "vertex" : "pixel");
+			source->setSource("not a program\n");
+			CSmartPtr<CVertexProgram> vp;
+			CSmartPtr<CPixelProgram> pp;
+			const size_t logStart = own.log().size();
+			if (vertex)
+			{
+				vp = new CVertexProgram();
+				vp->addSource(source);
+				EXPECT_FALSE(drv->compileVertexProgram(vp)) << "the vertex program is built";
+			}
+			else
+			{
+				pp = new CPixelProgram();
+				pp->addSource(source);
+				EXPECT_FALSE(drv->compilePixelProgram(pp)) << "the pixel program is built";
+			}
+			const std::vector<CLogCapture::CLine> lines = own.log().lines(logStart);
+			ASSERT_EQ(lines.size(), 1u) << (vertex ? "vertex" : "pixel") << " program, not one line: " << formatLog(lines);
+			EXPECT_NE(lines[0].Text.find("it has no source of a profile this display takes"), std::string::npos) << lines[0].Text;
+			const std::set<std::string> listed = listedProfiles(lines[0].Text);
+			std::cout << "  " << testDriverName(D) << ", " << display.Name << ", " << (vertex ? "vertex" : "pixel") << " profiles said taken: "
+			          << joinNames(taken) << "; listed: " << joinNames(listed) << std::endl;
+			EXPECT_TRUE(listed == taken) << (vertex ? "vertex" : "pixel") << " program: the line lists " << joinNames(listed)
+			                             << ", the display says it takes " << joinNames(taken) << ": " << lines[0].Text;
+		}
 	}
 }
 
@@ -3166,6 +3301,9 @@ void checkProgramRefused(CTestDriver &d, IDriver::TProgram stage, IProgram::TPro
 			EXPECT_EQ(lines[0].Type, CLog::LOG_WARNING) << what << ": " << formatLog(lines);
 			for (uint i = 0; i < saidCount; ++i)
 				EXPECT_NE(lines[0].Text.find(said[i]), std::string::npos) << what << ": the line does not say " << said[i] << ": " << lines[0].Text;
+			const std::string folder = currentFolder();
+			if (!folder.empty())
+				EXPECT_EQ(lines[0].Text.find(folder), std::string::npos) << what << ": the line carries the current folder of the process: " << lines[0].Text;
 		}
 		else
 			EXPECT_TRUE(lines.empty()) << what << ": the program is tried again: " << formatLog(lines);
@@ -7251,6 +7389,7 @@ NL_DRIVER_TEST(nelvpBesideUntakenSource, testNelVPBesideUntakenSource)
 NL_DRIVER_TEST(uniformsOfARefusedProgram, testUniformsOfARefusedProgram)
 NL_DRIVER_TEST(programWithoutTakenSource, testProgramWithoutTakenSource)
 NL_DRIVER_TEST(profilesTaken, testProfilesTaken)
+NL_DRIVER_TEST(noSourceTakenProfiles, testNoSourceTakenProfiles)
 NL_DRIVER_TEST(pixelProgramRefused, testPixelProgramRefused)
 NL_DRIVER_TEST(vertexProgramRefused, testVertexProgramRefused)
 NL_DRIVER_TEST(drawCost, testDrawCost)
