@@ -177,6 +177,23 @@ static INode *resolveBoneRef(CReferenceMaker *modRm, sint32 boneRef)
 	return start;
 }
 
+// The weights of a vertex blended between several links as the program's Physique interface gives them to the export
+// plugin: each weight the record stores divided by the sum of the weights of the vertex, the sum taken in single
+// precision in the order of the record, each quotient rounded to float. The export divides the highest four of them by
+// their sum once more (applyPhysiqueSkinning), as the plugin does; the stored weights divided only once come out an ulp
+// off, which turns a weight on a half step of the packing of a skinned shape (stored 1, 0.45 and 0.25: 67.5 and 37.5 of
+// 255) into the other byte, and two weights an ulp apart into the other order.
+static void normalizeBlendedWeights(std::vector<SBoneWeight> &weights)
+{
+	float sum = 0.f;
+	for (size_t i = 0; i < weights.size(); ++i)
+		sum = (float)((double)sum + (double)weights[i].Weight);
+	if (sum <= 0.f)
+		return;
+	for (size_t i = 0; i < weights.size(); ++i)
+		weights[i].Weight = (float)((double)weights[i].Weight / (double)sum);
+}
+
 bool decodePhysiqueWeights(CSceneClass *mod,
                            CStorageContainer *modApp,
                            std::vector<std::vector<SBoneWeight> > &outVertWeights,
@@ -296,6 +313,9 @@ bool decodePhysiqueWeights(CSceneClass *mod,
 			bw.Weight = weight;
 			outVertWeights[v].push_back(bw);
 		}
+		// the links the decode keeps of a record of several links, divided by their sum as the program divides them
+		if (numBones > 1)
+			normalizeBlendedWeights(outVertWeights[v]);
 	}
 	if (getenv("PMB_SKIN_STATS"))
 	{

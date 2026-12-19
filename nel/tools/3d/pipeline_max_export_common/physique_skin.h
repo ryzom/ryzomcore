@@ -12,7 +12,8 @@
  *  - Skeleton bone-id map = scene-tree walk from the skeleton root (first resolvable bone's
  *    top-level ancestor), matching the reference's buildSkeletonShape mapId order via
  *    orderedChildrenOf.
- *  - Top-4 highest weights, normalize by sum — same as the reference.
+ *  - The weights of a vertex of several links divided by their sum, as the program's Physique interface gives
+ *    them; then the top-4 highest weights, normalize by sum — same as the reference.
  *  - Vertices that resolve to no valid skeleton bone fall back to skeleton root weight 1.0
  *    (covers the ConvertToRigid root-link promotion class approximately; see Part M §M.3).
  *

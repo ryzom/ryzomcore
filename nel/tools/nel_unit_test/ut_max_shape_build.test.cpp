@@ -94,6 +94,7 @@
 #include "../3d/pipeline_max_export_common/export_ids.h"
 #include "../3d/pipeline_max_export_common/biped_rig.h"
 #include "../3d/pipeline_max_export_common/map_extender_mod.h"
+#include "../3d/pipeline_max_export_common/physique_skin.h"
 #include "../3d/pipeline_max_export_common/xref_resolve.h"
 #include "../3d/nel_gltf/shape_export_bytes.h"
 #include "../3d/nel_gltf/mesh_shape_build.h"
@@ -1425,6 +1426,46 @@ TEST_F(CUTMaxShapeCorpus, ANodeWithTwoSkinModifiersIsAnAssetError)
 	MATBUILD::setMessageSource(std::string());
 	ASSERT_TRUE(evaluated);
 	EXPECT_EQ(std::string::npos, said.find("ASSET ERROR")) << said;
+}
+
+// The weights of a vertex blended between several Physique links are divided by their sum as the program's Physique
+// interface gives them, then the highest four by theirs as the export does: at the shoulders of GE_HOM_armor04_gilet,
+// a vertex stores 1, 0.45 and 0.25, whose weights lie on half steps of the packing of a skinned shape (67.5 and 37.5 of
+// 255). Divided twice they are those the reference export packs as 149, 68 and 38; divided once they pack as 151, 67, 37
+TEST_F(CUTMaxShapeCorpus, TheWeightsOfABlendedPhysiqueVertexAreDividedByTheirSumTwice)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + "stuff/generique/agents/actors/male/ge_hom_armor04.max", lm));
+	INode *node = nodeOfName(lm, "GE_HOM_armor04_gilet");
+	ASSERT_TRUE(node);
+	SCENELIB::SNodeTMCache tmCache;
+	NL3D::CMesh::CMeshBuild mesh;
+	ASSERT_TRUE(buildNodeMesh(*node, tmCache, mesh));
+	std::vector<CSceneClass *> mods;
+	std::vector<CStorageContainer *> modApps;
+	SCENELIB::baseObjectOf(*node, &mods, &modApps);
+	std::string err;
+	ASSERT_TRUE(PHYSIQUESKIN::applyPhysiqueSkinning(mesh, *node, mods, modApps, lm.Scene->container(), &err)) << err;
+	// the vertex of each shoulder
+	const uint vertices[2] = { 25, 237 };
+	const char *bones[2][3] = { { "Bip01 Spine2", "Bip01 L Clavicle", "Bip01 L UpperArm" }, { "Bip01 Spine2", "Bip01 R Clavicle", "Bip01 R UpperArm" } };
+	const float expected[3] = { 0.588235319f, 0.264705896f, 0.14705883f };
+	ASSERT_EQ(mesh.Vertices.size(), mesh.SkinWeights.size());
+	for (uint s = 0; s < 2; ++s)
+	{
+		SCOPED_TRACE(vertices[s]);
+		ASSERT_LT(vertices[s], (uint)mesh.SkinWeights.size());
+		const NL3D::CMesh::CSkinWeight &weight = mesh.SkinWeights[vertices[s]];
+		for (uint i = 0; i < 3; ++i)
+		{
+			ASSERT_LT(weight.MatrixId[i], (uint)mesh.BonesNames.size());
+			EXPECT_EQ(bones[s][i], mesh.BonesNames[weight.MatrixId[i]]);
+			EXPECT_EQ(expected[i], weight.Weights[i]) << i;
+		}
+		EXPECT_EQ(0.f, weight.Weights[3]);
+	}
+	freeScene(lm);
 }
 
 // A radial group whose pivot name no node has stays radial around the origin of the object, as the reference exports of
