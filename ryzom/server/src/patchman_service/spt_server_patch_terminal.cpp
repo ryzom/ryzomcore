@@ -841,8 +841,11 @@ NLMISC_CLASS_COMMAND_IMPL(CServerPatchTerminal, depDevCfg)
 	std::map<string, stringstream> batches;
 	std::map<string, stringstream> inis;
 
+	// the AES configuration is built on the default of the dev domain: nothing is written without it
 	CSString adminExecutorConfig;
-	adminExecutorConfig.readFromFile("..\\admin_install\\patchman\\admin_executor_service_default.dev.cfg");
+	const std::string adminExecutorDefaultFileName = "../admin_install/patchman/admin_executor_service_default.dev.cfg";
+	ok = adminExecutorConfig.readFromFile(adminExecutorDefaultFileName);
+	DROP_IF(!ok, "Aborting operation: the default AES configuration could not be read: " + CPath::getFullPath(adminExecutorDefaultFileName, false), return true);
 	adminExecutorConfig+="\n\nShardName=\"dev\";\n";
 	CSString aesRegisteredServices;
 	CSString aesAddRegisteredServices;
@@ -1006,7 +1009,7 @@ NLMISC_CLASS_COMMAND_IMPL(CServerPatchTerminal, depDevCfg)
 	adminExecutorConfig << "\nAESAliasName = \"aes_" + NLMISC::toLowerAscii(IService::getInstance()->getHostName()) + "\";\n";
 
 	// write the admin_executor_service.cfg file
-	adminExecutorConfig.writeToFileIfDifferent(DevConfigDirectory.get() + "\\admin_executor_service.cfg");
+	adminExecutorConfig.writeToFileIfDifferent(DevConfigDirectory.get() + "/admin_executor_service.cfg");
 
 	return true;
 }
