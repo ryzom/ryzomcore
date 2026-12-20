@@ -1,11 +1,11 @@
 #!/usr/bin/python
-# 
+#
 # \file export.py
 # \brief Useful scripts
 # \date 2009-02-18 09:22GMT
 # \author Jan Boon (Kaetemi)
 # Useful scripts
-# 
+#
 # NeL - MMORPG Framework <https://wiki.ryzom.dev/>
 # Copyright (C) 2009-2022  by authors
 #
@@ -21,7 +21,7 @@
 #
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
-# 
+#
 
 import time, sys, os, shutil, subprocess, multiprocessing, math, socket, json
 
@@ -69,12 +69,7 @@ def remapProjectDrive(path, root):
 # A path outside the root (rrdtool, system folders) stays as it is.
 def toCfgPath(path):
 	if NeLRootDir and os.name != "nt":
-		root = NeLRootDir.replace("\\", "/").rstrip("/")
-		p = path.replace("\\", "/")
-		if p == root:
-			return "R:"
-		if p.startswith(root + "/"):
-			return "R:" + p[len(root):]
+		return remapProjectDrive(path, NeLRootDir)
 	return path
 
 def mapProjectPath(path):
@@ -378,7 +373,7 @@ def copyFileListExtReplaceNoTreeIfNeeded(log, dir_source, dir_target, files, fil
 				destFile = dir_target + "/" + os.path.basename(fileName)[0:-len(file_ext)] + target_ext
 				if needUpdateLogRemoveDest(log, srcFile, destFile):
 					shutil.copy(srcFile, destFile)
-	
+
 def copyFilesExtReplaceNoTreeIfNeeded(log, dir_source, dir_target, file_ext, target_ext):
 	files = findFiles(log, dir_source, "", file_ext)
 	copyFileListExtReplaceNoTreeIfNeeded(log, dir_source, dir_target, files, file_ext, target_ext)
