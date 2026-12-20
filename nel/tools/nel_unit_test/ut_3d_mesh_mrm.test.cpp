@@ -1200,7 +1200,8 @@ TEST(CUT3DMeshMRM, noLevelDragsTheTextureOfADiscAcrossItsBorder)
 	params.Divisor = 2;
 	std::vector<NL3D::CMesh::CMeshBuild *> blendShapes;
 	NL3D::CMeshMRMGeom geom;
-	geom.build(discInABand(), blendShapes, 2, params);
+	NL3D::CMesh::CMeshBuild mb = discInABand();
+	geom.build(mb, blendShapes, 2, params);
 	ASSERT_EQ(11u, geom.getNbLod());
 	for (uint l = 0; l < geom.getNbLod(); ++l)
 	{
