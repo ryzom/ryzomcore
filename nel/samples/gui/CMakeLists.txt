@@ -15,8 +15,7 @@ ENDIF()
 # Interface textures come from a checkout of the public ryzomcore_graphics
 # repository; no texture copies live in this code repo. The interface atlas is
 # packed on the fly at build time with the build_interface tool.
-SET(NL_GRAPHICS_DIR "${CMAKE_SOURCE_DIR}/../ryzomcore_graphics" CACHE PATH
-  "Path to a ryzomcore_graphics checkout (https://github.com/ryzom/ryzomcore_graphics) for sample assets")
+include(FindRyzomGraphics)
 
 SET(GUI_SAMPLE_ASSETS_DIR "${CMAKE_CURRENT_BINARY_DIR}/assets")
 
