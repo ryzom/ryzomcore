@@ -590,6 +590,9 @@ TEST(CUTMaxShapeBuild, DatabaseRootIsReset)
 	DBPATH::addAlias("Q:\\somewhere", scratch.dir() + "aliased");
 	EXPECT_TRUE(DBPATH::resolve("R:\\graphics\\stuff\\in_first.max", out));
 	EXPECT_TRUE(DBPATH::resolve("Q:\\somewhere\\in_alias.max", out));
+	// The historical database drive and network share resolve like R:\graphics
+	EXPECT_TRUE(DBPATH::resolve("W:\\database\\stuff\\in_first.max", out));
+	EXPECT_TRUE(DBPATH::resolve("\\\\Amiga\\3D\\Database\\stuff\\in_first.max", out));
 	// Another root: the first root and the alias are gone
 	MAXSHAPE::setDatabaseRoot(scratch.dir() + "second");
 	EXPECT_EQ(scratch.dir() + "second", DBPATH::defaultRoot());

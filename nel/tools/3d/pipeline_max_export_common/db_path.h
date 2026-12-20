@@ -40,7 +40,8 @@ namespace DBPATH {
 /// Sets/gets the fallback database root: an authored path whose first path component (after the
 /// drive letter) is literally "graphics" or "database" (case-insensitive) has that component
 /// stripped and the remainder resolved case-insensitively under this root. This is the
-/// convention every corpus file observed so far actually uses.
+/// convention every corpus file observed so far actually uses. The historical network share
+/// \\Amiga\3D\Database\ counts as the "database" component of W:\database\.
 void setDefaultRoot(const std::string &root);
 const std::string &defaultRoot();
 

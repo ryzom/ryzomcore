@@ -204,6 +204,13 @@ bool resolve(const std::string &authoredPath, std::string &out)
 	std::string rel = norm;
 	std::string::size_type colon = rel.find(':');
 	if (colon != std::string::npos) rel = rel.substr(colon + 1);
+	// The historical network share of the database (\\Amiga\3D\Database), still stored in old files,
+	// is the same as the "database" component of W:\database
+	{
+		static const char share[] = "//amiga/3d/database/";
+		if (NLMISC::toLowerAscii(rel.substr(0, sizeof(share) - 1)) == share)
+			rel = rel.substr(sizeof(share) - 1);
+	}
 	while (!rel.empty() && rel[0] == '/') rel = rel.substr(1);
 	{
 		std::string::size_type slash = rel.find('/');
