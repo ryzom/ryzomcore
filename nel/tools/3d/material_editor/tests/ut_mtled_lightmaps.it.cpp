@@ -88,6 +88,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -823,6 +824,41 @@ TEST(CUTMtledLightmaps, theKeyOfABlendedOccluderFollowsItsTextureFile)
 	EXPECT_EQ(opaqueBefore, CLightmapPreview::materialFingerprint(opaque));
 }
 
+namespace {
+
+/// The lightmaps the preview holds, by receiver and stage.
+std::vector<std::vector<NLMISC::CBitmap>> heldLightmaps(CLightmapPreview &preview)
+{
+	std::vector<std::vector<NLMISC::CBitmap>> held;
+	for (const SLightmapReceiverState &receiver : preview.receivers())
+	{
+		held.push_back(std::vector<NLMISC::CBitmap>());
+		for (const NLMISC::CBitmap *bitmap : receiver.Bitmaps)
+			held.back().push_back(*bitmap);
+	}
+	return held;
+}
+
+bool sameBitmap(const NLMISC::CBitmap &a, const NLMISC::CBitmap &b)
+{
+	return a.getWidth() == b.getWidth() && a.getHeight() == b.getHeight() && a.getPixels().size() == b.getPixels().size()
+	    && (a.getPixels().empty() || std::memcmp(&a.getPixels()[0], &b.getPixels()[0], a.getPixels().size()) == 0);
+}
+
+bool sameLightmaps(const std::vector<NLMISC::CBitmap> &a, const std::vector<NLMISC::CBitmap> &b)
+{
+	if (a.size() != b.size())
+		return false;
+	for (size_t i = 0; i < a.size(); ++i)
+	{
+		if (!sameBitmap(a[i], b[i]))
+			return false;
+	}
+	return true;
+}
+
+} // namespace
+
 #ifdef NL_OS_WINDOWS
 
 TEST(CUTMtledLightmaps, codeSceneOpenGl)
@@ -994,41 +1030,6 @@ TEST(CUTMtledLightmaps, cancellations)
 	ASSERT_TRUE(v.waitDone());
 	EXPECT_EQ(nodesLightmapped(v.Binding), 3);
 }
-
-namespace {
-
-/// The lightmaps the preview holds, by receiver and stage.
-std::vector<std::vector<NLMISC::CBitmap>> heldLightmaps(CLightmapPreview &preview)
-{
-	std::vector<std::vector<NLMISC::CBitmap>> held;
-	for (const SLightmapReceiverState &receiver : preview.receivers())
-	{
-		held.push_back(std::vector<NLMISC::CBitmap>());
-		for (const NLMISC::CBitmap *bitmap : receiver.Bitmaps)
-			held.back().push_back(*bitmap);
-	}
-	return held;
-}
-
-bool sameBitmap(const NLMISC::CBitmap &a, const NLMISC::CBitmap &b)
-{
-	return a.getWidth() == b.getWidth() && a.getHeight() == b.getHeight() && a.getPixels().size() == b.getPixels().size()
-	    && (a.getPixels().empty() || std::memcmp(&a.getPixels()[0], &b.getPixels()[0], a.getPixels().size()) == 0);
-}
-
-bool sameLightmaps(const std::vector<NLMISC::CBitmap> &a, const std::vector<NLMISC::CBitmap> &b)
-{
-	if (a.size() != b.size())
-		return false;
-	for (size_t i = 0; i < a.size(); ++i)
-	{
-		if (!sameBitmap(a[i], b[i]))
-			return false;
-	}
-	return true;
-}
-
-} // namespace
 
 /// A receiver whose calculation fails (here it throws, as the lightmapper's test hook makes it, an exception or out of
 /// memory) comes as a failed result with the reason, which the receiver shows; the others are lit and the
