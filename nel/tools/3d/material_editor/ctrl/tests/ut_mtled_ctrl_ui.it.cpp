@@ -174,6 +174,55 @@ TEST(MtledCtrlUi, TreePicturesAndControls)
 	});
 }
 
+// The Lights tab through the endpoint: its controls by the names they have, a control of a closed rollout refused with the reason until
+// ui.rollout opens it for the run, and what the title bars say (remark)
+TEST(MtledCtrlUi, TheRolloutsOfTheLightsTab)
+{
+	CCtrlFixture f;
+	f.Editor.Project.writeLitGltfModel("models/lamps.gltf");
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", json("{\"path\": \"models/lamps.gltf\"}"), 70000);
+		ok(client, "view.lighting", json("{\"reset\": true, \"lightmaps\": false}"));
+		ok(client, "ui.action", json("{\"action\": \"View/Lighting/Lights Panel\"}"));
+		// a switch and a field, as a user does; view.lighting says the same lights
+		ok(client, "ui.click", json("{\"name\": \"light_scene.sun\"}"));
+		ok(client, "ui.spinner_drag", json("{\"name\": \"light_scene.sun_azimuth\", \"pixels\": 10}"));
+		const CJsonValue lights = ok(client, "view.state").get("lighting").get("lights");
+		bool found = false;
+		for (uint i = 0; i < lights.size(); ++i)
+		{
+			if (lights.at(i).get("id").getString() != "scene.sun")
+				continue;
+			found = true;
+			EXPECT_TRUE(lights.at(i).get("enabled").getBool()) << lights.at(i).toString();
+			EXPECT_GT(lights.at(i).get("azimuth").getNumber(), 190.0) << lights.at(i).toString();
+		}
+		EXPECT_TRUE(found);
+		// the rollouts in the tree, with what their title bars say
+		const std::string tree = ok(client, "ui.tree", json("{\"root\": \"lightingPanel\", \"depth\": 12, \"max\": 2000}")).toString();
+		for (const char *part : { "\"Sun: Scene Sun\"", "\"View Lights\"", "\"2 of 3 on\"", "\"1 of 3 on\"", "\"2 of 2 on\"", "lightingPreset", "lightingLightmaps", "lightSet_view", "light_view.camera_radius_end",
+		         "light_file.0_details" })
+			EXPECT_NE(tree.find(part), std::string::npos) << part << ": " << tree.substr(0, 3000);
+		// closed, for this run: its controls are not reached, and the reason says so
+		EXPECT_FALSE(ok(client, "ui.rollout", json("{\"panel\": \"lights\", \"title\": \"Scene Lights\", \"open\": false}")).get("open").getBool());
+		EXPECT_FALSE(refused(client, "ui.click", json("{\"name\": \"light_scene.fill\"}")).empty());
+		EXPECT_TRUE(ok(client, "ui.rollout", json("{\"panel\": \"lights\", \"title\": \"Scene Lights\"}")).get("open").getBool());
+		ok(client, "ui.click", json("{\"name\": \"light_scene.fill\"}"));
+		// ... or by its title bar, which the next start remembers
+		ok(client, "ui.click", json("{\"panel\": \"lights\", \"rollout\": \"Scene Lights\"}"));
+		const CJsonValue closed = ok(client, "ui.tree", json("{\"root\": \"lightsRollout:3\", \"depth\": 0}")).get("tree");
+		EXPECT_EQ(closed.get("title").getString(), "Scene Lights") << closed.toString();
+		EXPECT_FALSE(closed.get("open").getBool()) << closed.toString();
+		ok(client, "ui.click", json("{\"panel\": \"lights\", \"rollout\": \"Scene Lights\"}"));
+		// a title of another panel is none of this one
+		const std::string wrong = refused(client, "ui.rollout", json("{\"panel\": \"lights\", \"title\": \"NeL Textures\"}"));
+		EXPECT_NE(wrong.find("in the Lights panel; its rollouts are: Lighting, Lightmaps, View Lights, Scene Lights, File Lights"), std::string::npos) << wrong;
+		ok(client, "view.lighting", json("{\"reset\": true}"));
+	});
+}
+
 TEST(MtledCtrlUi, ControlsByInput)
 {
 	CCtrlFixture f;

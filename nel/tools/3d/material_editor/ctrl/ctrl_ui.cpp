@@ -62,9 +62,11 @@
 #include "ctrl/ctrl_method.h"
 #include "ctrl/editor_ctrl.h"
 
+#include "ui/lighting_panel.h"
 #include "ui/main_window.h"
 #include "ui/material_panel.h"
 #include "ui/material_rollouts.h"
+#include "ui/node_page.h"
 #include "ui/scene_panel.h"
 #include "ui/scene_tree_model.h"
 #include "ui/session_controller.h"
@@ -476,10 +478,36 @@ CJsonValue treeJson(CEditorCtrl &ctrl, QWidget *widget, const QHash<QWidget *, S
 // ---------------------------------------------------------------------------------------------
 // Targets
 
+/// The rollouts of a page by the argument panel: material (the default), node or lights
+NLMTLUI::CRolloutStack *rolloutStackOf(CEditorCtrl &ctrl, const CCtrlCall &call)
+{
+	const QString panel = argText(call, "panel");
+	if (panel == QLatin1String("node"))
+		return ctrl.window()->nodePage()->rolloutStack();
+	if (panel == QLatin1String("lights"))
+		return ctrl.window()->lightingPanel()->rolloutStack();
+	return ctrl.window()->materialPanel()->rolloutStack();
+}
+
+/// A rollout of a page by its title, or null with its page and the titles it has
+NLMTLUI::CRollout *findRollout(CEditorCtrl &ctrl, const CCtrlCall &call, const QString &title, QString &error)
+{
+	NLMTLUI::CRolloutStack *stack = rolloutStackOf(ctrl, call);
+	NLMTLUI::CRollout *rollout = stack->rollout(title);
+	if (rollout)
+		return rollout;
+	QStringList titles;
+	for (int i = 0; i < stack->count(); ++i)
+		titles << stack->rolloutAt(i)->title();
+	const QString panel = argText(call, "panel");
+	error = QString("no rollout '%1' in the %2 panel; its rollouts are: %3").arg(title, panel.isEmpty() ? QString("Material") : panel.left(1).toUpper() + panel.mid(1), titles.join(", "));
+	return nullptr;
+}
+
 /// The widget an input or a query is about. The forms, by argument: id (a path of ui.tree), name (an
 /// object name, which must be unique among what is shown), param (the control of a parameter of the
 /// Material panel), control (a control id of the NeL Material script), text (a button by its caption,
-/// in dialog or the window), rollout (the title bar of a rollout).
+/// in dialog or the window), rollout (the title bar of a rollout, of the page panel names).
 QWidget *findTarget(CEditorCtrl &ctrl, const CCtrlCall &call, QString &error)
 {
 	const QString id = argText(call, "id");
@@ -514,13 +542,8 @@ QWidget *findTarget(CEditorCtrl &ctrl, const CCtrlCall &call, QString &error)
 	const QString rolloutTitle = argText(call, "rollout");
 	if (!rolloutTitle.isEmpty())
 	{
-		NLMTLUI::CRollout *rollout = ctrl.window()->materialPanel()->rolloutStack()->rollout(rolloutTitle);
-		if (!rollout)
-		{
-			error = QString("no rollout '%1' in the Material panel").arg(rolloutTitle);
-			return nullptr;
-		}
-		return rollout->titleButton();
+		NLMTLUI::CRollout *rollout = findRollout(ctrl, call, rolloutTitle, error);
+		return rollout ? rollout->titleButton() : nullptr;
 	}
 	// the window, or one dialog, and what is shown in it
 	QList<QWidget *> scopes;
@@ -595,7 +618,8 @@ CSchema targetArgs(CSchema schema = CSchema())
 	    .str("control", "A control of the Material panel by the id of the NeL Material script (cpAmbient...).", false, 128)
 	    .str("text", "A button by its caption (Save, Discard...).", false, 256)
 	    .str("dialog", "Where text and name look: a dialog by its title or class (the dialog that takes the input, else the window, by default).", false, 256)
-	    .str("rollout", "The title bar of a rollout of the Material panel, by its title.", false, 128);
+	    .str("rollout", "The title bar of a rollout, by its title, in the panel given by panel.", false, 128)
+	    .choice("panel", "material|node|lights", "Where rollout looks: the Material page (the default), the Node page or the Lights tab.");
 }
 
 /// The state of a widget after an input, for the answer
@@ -1400,19 +1424,16 @@ void methodMenu(CEditorCtrl &ctrl, CCtrlCall &call)
 void methodRollout(CEditorCtrl &ctrl, CCtrlCall &call)
 {
 	const QString title = argText(call, "title");
-	NLMTLUI::CRollout *rollout = ctrl.window()->materialPanel()->rolloutStack()->rollout(title);
+	QString error;
+	NLMTLUI::CRollout *rollout = findRollout(ctrl, call, title, error);
 	if (!rollout)
 	{
-		QStringList titles;
-		NLMTLUI::CRolloutStack *stack = ctrl.window()->materialPanel()->rolloutStack();
-		for (int i = 0; i < stack->count(); ++i)
-			titles << stack->rolloutAt(i)->title();
-		failCall(ctrl, call, QString("no rollout '%1' in the Material panel; its rollouts are: %2").arg(title, titles.join(", ")));
+		failCall(ctrl, call, error);
 		return;
 	}
 	const bool open = argBool(call, "open", true);
 	// no input reaches the panel, and the state the panel keeps for the next start is the user's: this run only
-	ctrl.window()->materialPanel()->rolloutStack()->setOpenUnsaved(rollout, open);
+	rolloutStackOf(ctrl, call)->setOpenUnsaved(rollout, open);
 	if (rollout->isOpen() != open)
 	{
 		call.fail("the rollout did not open or close");
@@ -1699,7 +1720,7 @@ void registerUiMethods(CEditorCtrl &ctrl)
 	    "methods), class, object name, text or value, enabled, visible, tooltip, focus, rectangle in pixels of its window; the controls of the Material panel with "
 	    "their parameter, script control id, caption and rollout; the rows of a list or a tree with their text, a row of the Scene panel with its node id and "
 	    "for a primitive its index in the node, from 0, as scene.nodes gives it (the row's text counts from 1); the tabs of a tab bar and the one shown, counted from 0 (bottomTabs: "
-	    "Materials, Messages, Console; editTabs: Material, Node); the last 40 lines of a text view and its count of lines (commandLogOutput: the Console tab, whose command line is commandLogInput). depth and max bound it; truncated says when they cut it.",
+	    "Materials, Messages, Console; editTabs: Material, Node; leftTabs: Scene, Lights); the last 40 lines of a text view and its count of lines (commandLogOutput: the Console tab, whose command line is commandLogInput). depth and max bound it; truncated says when they cut it.",
 	    CSchema()
 	        .str("root", "Where the tree starts: an id or an object name (the window by default).", false, 2048)
 	        .integer("depth", "Levels under the root, 0 to 40 (4 by default).", 0, 40)
@@ -1745,9 +1766,11 @@ void registerUiMethods(CEditorCtrl &ctrl)
 	                             "tooltip when it is disabled. The answer comes when it was handled, or when it opened a dialog. Privileged.",
 	    CSchema().str("action", "The entry: its text, or its menu path.", true, 256).boolean("checked", "For an on/off entry: the state wanted."), input, [c](CCtrlCall &call) { methodAction(*c, call); }, pollInputStep, cancelInputStep);
 	addMethod(ctrl, "ui.menu", "Chooses an entry of the menu that is open (the context menu of a map button...), as a click on it. Privileged.", CSchema().str("item", "The entry by its text.", true, 256), input, [c](CCtrlCall &call) { methodMenu(*c, call); }, pollInputStep, cancelInputStep);
-	addMethod(ctrl, "ui.rollout", "Opens or closes a rollout of the Material panel for this run, without input to the window: the state the panel keeps for the next start "
-	                              "stays the user's.",
-	    CSchema().str("title", "The title of the rollout (NeL Textures...).", true, 128).boolean("open", "Open (true, the default) or closed.", false), 0,
+	addMethod(ctrl, "ui.rollout", "Opens or closes a rollout of the Material page, of the Node page or of the Lights tab (panel) for this run, without input to the window: the "
+	                              "state the panel keeps for the next start stays the user's. The rollouts of the Lights tab: Lighting, Lightmaps, View Lights, Scene Lights, File "
+	                              "Lights, and Lightmap Layers once a calculation has them; each has in ui.tree what its title bar says at its end (remark): the light that is the "
+	                              "sun, the progress of the lightmaps, how many of its lights are on.",
+	    CSchema().str("title", "The title of the rollout (NeL Textures...).", true, 128).boolean("open", "Open (true, the default) or closed.", false).choice("panel", "material|node|lights", "The Material page (the default), the Node page or the Lights tab."), 0,
 	    [c](CCtrlCall &call) { methodRollout(*c, call); });
 	addMethod(ctrl, "ui.texture_dialog",
 	    "The Select Texture dialog that is open: its groups (the projects of the build workspace, the one that exports the model first; the texture search paths "
