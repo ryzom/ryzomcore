@@ -2906,6 +2906,66 @@ CSmartPtr<ITexture> makeQuarteredFace(CBitmap::TType type, const std::string &sh
 
 CBitmap s_QuarteredCubes[2]; // the picture of a cube with a texture in each place, by the first driver that draws it
 
+// ***************************************************************************
+// A display set again on a driver object that has drawn: nothing it kept of the display before is taken for the new one's.
+// A textured rectangle and a lit sphere, whose materials, texture and buffers outlive the display, are drawn as on the
+// first display.
+
+template <TTestDriver D>
+void testDrawOnDisplayAgain(CDriverIT<D> &)
+{
+	CTestDriver own;
+	std::string skip, error;
+	if (!own.open(D, s_Size, s_Size, skip, error))
+	{
+		if (!skip.empty())
+			GTEST_SKIP() << skip;
+		FAIL() << error;
+	}
+	const size_t logStart = own.log().size();
+	CVertexBuffer rectVb, sphereVb;
+	CIndexBuffer rectIb, sphereIb;
+	buildRect(rectVb, rectIb, -1.f, -1.f, 1.f, 1.f, 0.f, 1, TestVertexUV0);
+	buildSphere(sphereVb, sphereIb, 0.8f, 32, 16, TestVertexNormal | TestVertexUV0);
+	CSmartPtr<ITexture> texture = makeQuarteredFace(CBitmap::RGBA, toString("nl_3d_driver_it_display_again_%s", testDriverName(D)));
+	// (the materials outlive the display, as the textures and the buffers)
+	CMaterial textured, lit;
+	textured.initUnlit();
+	textured.setDoubleSided(true);
+	textured.setTexture(0, texture);
+	lit.initLighted();
+	lit.setLighting(true, CRGBA::Black, CRGBA(90, 90, 90), CRGBA(200, 180, 120), CRGBA(120, 120, 120), 20.f);
+	lit.setTexture(0, texture);
+	CBitmap pictures[3][2];
+	for (uint display = 0; display < 3; ++display)
+	{
+		SCOPED_TRACE(toString("display %u", display));
+		if (display)
+			ASSERT_TRUE(own.displayAgain(IDriver::DiagnosticDebugOutput, error)) << error;
+		IDriver *drv = own.driver();
+		CLight light;
+		light.setupDirectional(CRGBA(40, 40, 40), CRGBA::White, CRGBA::White, CVector(-0.4f, 1.f, -0.6f).normed());
+		for (uint what = 0; what < 2; ++what)
+		{
+			beginFrame(drv);
+			setupFrontView(drv, s_Size, s_Size);
+			drv->setLight(0, light);
+			drv->enableLight(0, what == 1);
+			if (what)
+				drawMesh(drv, sphereVb, sphereIb, lit);
+			else
+				drawMesh(drv, rectVb, rectIb, textured);
+			endFrame(drv, pictures[display][what]);
+			savePicture(pictures[display][what], toString("%s_display_again_%u_%u.tga", testDriverName(D), display, what));
+			EXPECT_FALSE(isUniform(pictures[display][what]));
+			EXPECT_EQ(countDiffering(pictures[display][what], pictures[0][what], 3), 0u) << (what ? "the lit sphere" : "the texture") << " is drawn otherwise than on the first display";
+		}
+	}
+	const std::vector<std::string> problems = problemLines(own.log().lines(logStart));
+	for (size_t i = 0; i < problems.size(); ++i)
+		ADD_FAILURE() << "log: " << problems[i];
+}
+
 template <TTestDriver D>
 void testCubeFaceInPlaces(CDriverIT<D> &)
 {
@@ -8415,6 +8475,7 @@ NL_DRIVER_TEST(programObjectsReleased, testProgramObjectsReleased)
 NL_DRIVER_TEST(objectsReleasedInTheirContext, testObjectsReleasedInTheirContext)
 NL_DRIVER_TEST(compressedTextures, testCompressedTextures)
 NL_DRIVER_TEST(cubeFaces, testCubeFaces)
+NL_DRIVER_TEST(drawOnDisplayAgain, testDrawOnDisplayAgain)
 NL_DRIVER_TEST(cubeFaceInPlaces, testCubeFaceInPlaces)
 NL_DRIVER_TEST(cubeMipMaps, testCubeMipMaps)
 NL_DRIVER_TEST(states, testStates)

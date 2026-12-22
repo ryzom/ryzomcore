@@ -553,6 +553,13 @@ bool CDriverD3D::initRenderVariables()
 	// The internal effects first: choosing their techniques writes the device directly (see validateShader), so it
 	// is done before the cache below starts, not knowing any state of the device
 	bool shadersOk = initInternalShaders();
+	// What the display before this one changed after its last flush (as its textures went) is not applied to this one: a
+	// state left in the list would be, with the value the caches below start with
+	while (_ModifiedRenderState)
+	{
+		_ModifiedRenderState->Modified = false;
+		_ModifiedRenderState = _ModifiedRenderState->NextModified;
+	}
 	uint i;
 	for (i=0; i<MaxRenderState; i++)
 	{
