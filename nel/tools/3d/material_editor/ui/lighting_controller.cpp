@@ -261,14 +261,81 @@ QStringList CLightingController::lightmapStatusLines() const
 	return lines;
 }
 
+QString CLightingController::lightmapStatusLabel() const
+{
+	QStringList labels;
+	const bool landscape = m_ZonePreview && m_ZonePreview->available();
+	if (m_Preview && m_Preview->enabled() && !m_Preview->status().Label.isEmpty() && (m_Preview->available() || !landscape))
+	{
+		const QString &label = m_Preview->status().Label;
+		labels << "Lightmaps: " + label.left(1).toLower() + label.mid(1);
+	}
+	if (m_ZonePreview && !m_ZonePreview->status().Label.isEmpty())
+		labels << m_ZonePreview->status().Label;
+	return labels.join(". ");
+}
+
+QVector<SNote> CLightingController::lightmapNotes() const
+{
+	QVector<SNote> notes;
+	if (!m_Preview || !m_Preview->enabled())
+		return notes;
+	const bool landscape = m_ZonePreview && m_ZonePreview->available();
+	const SLightmapStatus &status = m_Preview->status();
+	// (a scene whose landscape alone is lit: "none for this scene" of the shapes says nothing then)
+	if (!status.Label.isEmpty() && (m_Preview->available() || !landscape))
+	{
+		QStringList texts(status.Text);
+		const bool calculation = status.State != LightmapUnavailable;
+		if (calculation)
+			texts << m_Preview->layerRule();
+		const QString limits = m_Preview->limits();
+		if (!limits.isEmpty())
+			texts << limits;
+		// the settings of one of several projects that export the folder of the file
+		const SLightmapSettingsUse &settings = status.Settings;
+		if (settings.FromProject && !settings.OtherProjects.isEmpty())
+			texts << QString("The projects %1 export the folder too: the settings of '%2' are used.").arg(settings.OtherProjects.join(", "), settings.Project);
+		notes << SNote(status.State == LightmapFailed ? ProblemError : ProblemInformation, calculation ? status.Label : QString("No lightmaps for this scene"), texts.join("\n\n"));
+		if (calculation && !settings.Problems.isEmpty())
+			notes << SNote(ProblemWarning, "Project settings not known",
+			    "The settings of Fast are used. " + settings.Problems.join(" ") + " Choose Fast to calculate with these settings without this note.");
+		if (!status.Notes.isEmpty())
+			notes << SNote(ProblemWarning, status.Notes.size() == 1 ? QString("A problem of the scene") : QString("%1 problems of the scene").arg(status.Notes.size()),
+			    status.Notes.join("\n"));
+		// the receivers whose calculation failed, each with its reason
+		QStringList failed;
+		for (const SLightmapReceiverState &receiver : m_Preview->receivers())
+		{
+			if (receiver.Status == "failed")
+				failed << QString("%1: %2").arg(receiver.Node, receiver.Reason.isEmpty() ? QString("the lightmapper gave no reason") : receiver.Reason);
+		}
+		if (!failed.isEmpty())
+			notes << SNote(ProblemError, failed.size() == 1 ? QString("1 receiver failed") : QString("%1 receivers failed").arg(failed.size()),
+			    "Receivers that failed:\n" + failed.join("\n"));
+	}
+	if (m_ZonePreview && !m_ZonePreview->status().Label.isEmpty())
+	{
+		const CZoneLightPreview::SStatus &zones = m_ZonePreview->status();
+		notes << SNote(zones.State == "none" ? ProblemWarning : ProblemInformation, zones.Label, zones.Text);
+		if (!zones.MissingTextures.isEmpty())
+			notes << SNote(ProblemWarning, zones.MissingTextures.size() == 1 ? QString("Landscape: 1 shadow texture is not found") : QString("Landscape: %1 shadow textures are not found").arg(zones.MissingTextures.size()),
+			    "Not found, so their shadows differ from the export's:\n" + zones.MissingTextures.join("\n"));
+		if (!zones.Failures.isEmpty())
+			notes << SNote(ProblemError, "Landscape: the lighting failed", zones.Failures.join("\n"));
+	}
+	return notes;
+}
+
 namespace {
 
 /// What the File lights say of a file the lighting read no light of: that it has none, or, for a kind of file whose
 /// light nodes do not carry their lights, why the lighting reads none (IEditorScene::showCategoryNotShown, as the Show
-/// menu says it)
-QString noFileLightsMessage(IEditorDocument *document)
+/// menu says it), with a few words for that in label
+QString noFileLightsMessage(IEditorDocument *document, QString &label)
 {
 	const QString notShown = document && document->scene() ? document->scene()->showCategoryNotShown(ShowLights) : QString();
+	label = notShown.isEmpty() ? QString() : QString("Not shown for this kind of file");
 	return notShown.isEmpty() ? QString("This file has no lights.") : notShown;
 }
 
@@ -290,6 +357,7 @@ void CLightingController::setDocument(IEditorDocument *document)
 	}
 	std::vector<SLight> lights;
 	m_FileLimits.clear();
+	m_FileLabel.clear();
 	m_DocumentPath.clear();
 	if (!document)
 	{
@@ -303,7 +371,7 @@ void CLightingController::setDocument(IEditorDocument *document)
 		{
 			lights = cached->Lights;
 			m_FileLimits = cached->Limits;
-			m_FileMessage = lights.empty() ? noFileLightsMessage(document) : QString();
+			m_FileMessage = lights.empty() ? noFileLightsMessage(document, m_FileLabel) : QString();
 		}
 		else if (std::unique_ptr<IFileLights> provider = createFileLights(document))
 		{
@@ -312,12 +380,13 @@ void CLightingController::setDocument(IEditorDocument *document)
 			if (!provider->readLights(lights, error))
 			{
 				m_FileMessage = QString("The lights of this file cannot be read: %1.").arg(QString::fromUtf8(error.c_str()));
+				m_FileLabel = "The lights cannot be read";
 				nlwarning("Material editor: %s", m_FileMessage.toUtf8().constData());
 				lights.clear();
 			}
 			else
 			{
-				m_FileMessage = lights.empty() ? noFileLightsMessage(document) : QString();
+				m_FileMessage = lights.empty() ? noFileLightsMessage(document, m_FileLabel) : QString();
 				// the lights of this load of the model, until it is loaded again or closed (a read again after an edit of a light
 				// keeps the connection the first read made)
 				if (!m_Watched.contains(document))

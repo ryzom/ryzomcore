@@ -34,6 +34,7 @@
 #include "shared_widgets/command_log.h"
 #include "ui/messages_panel.h"
 #include "ui/node_page.h"
+#include "ui/note_list.h"
 #include "theme.h"
 #include "ui/session_controller.h"
 #include "viewport/lightmap_preview.h"
@@ -541,7 +542,11 @@ TEST(CUTMtledZones, theLightmapPreviewLightsTheLandscapeWithTheShadowsOfTheMeshe
 	next.Ambient = NLMISC::CRGBA(60, 60, 60);
 	lighting->setLighting(next);
 	f.settle(150);
-	// the ground alone in the pictures
+	// the ground alone in the pictures, without the markers of the particle systems over the village
+	const SViewportOptions options = f.window()->viewportOptions();
+	SViewportOptions ground = options;
+	ground.Shown = showBit(ShowZones);
+	f.window()->setViewportOptions(ground);
 	for (const std::pair<quint32, QString> &node : scene->shownNodes())
 		scene->setNodeVisible(node.first, false);
 	const QImage dynamic = f.frame();
@@ -571,7 +576,11 @@ TEST(CUTMtledZones, theLightmapPreviewLightsTheLandscapeWithTheShadowsOfTheMeshe
 	EXPECT_GT(darkLumels(core, 1, 128), 100u);
 	f.settle(200);
 	const QImage lit = f.frame();
-	EXPECT_GT(differingPixels(dynamic, lit), dynamic.width() * dynamic.height() / 50);
+	// (the view keeps its size while the status bar says what is calculated: pictures of two sizes differ in every pixel)
+	ASSERT_EQ(dynamic.size(), lit.size());
+	// the shadows of the village on its ground, which takes a seventh of the picture: 1,654 of 234,060 pixels measured
+	EXPECT_GT(differingPixels(dynamic, lit), dynamic.width() * dynamic.height() / 250);
+	f.window()->setViewportOptions(options);
 	for (const std::pair<quint32, QString> &node : scene->shownNodes())
 		scene->setNodeVisible(node.first, true);
 	f.settle(100);
@@ -690,9 +699,13 @@ TEST(CUTMtledZones, theLightmapsSwitchLightsTheZonesOfASceneWithoutLightmapRecei
 	const QString bar = f.window()->lightmapStatusLabel()->toolTip();
 	EXPECT_TRUE(bar.startsWith("Landscape: ")) << bar.toStdString();
 	EXPECT_FALSE(bar.contains("none for this scene")) << bar.toStdString();
-	const QString line = panel->lightmapStatus()->text();
+	ASSERT_EQ(panel->lightmapStatus()->lines().size(), 1) << panel->lightmapStatus()->fullText().toStdString();
+	const QString line = panel->lightmapStatus()->lines()[0];
+	EXPECT_EQ(line, preview->status().Label);
 	EXPECT_TRUE(line.startsWith("Landscape: ")) << line.toStdString();
-	EXPECT_FALSE(line.contains("none for this scene")) << line.toStdString();
+	// (the label of the status bar is that line, its tooltip the whole)
+	EXPECT_EQ(f.window()->lightmapStatusLabel()->text(), line);
+	EXPECT_EQ(panel->lightmapStatus()->lineToolTip(0), preview->status().Text);
 	f.window()->lightingPanel()->grab().save(reviewZonesDir() + "/lightmaps_zones_alone_panel.png");
 
 	// off again: the zone as the export writes it

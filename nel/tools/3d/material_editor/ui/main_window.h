@@ -311,8 +311,9 @@ public:
 
 	// --- status bar
 	void showHint(const QString &text, int timeout = 0);
-	/// The line of the lightmap preview in the status bar (its state and progress); empty hides it.
-	void setLightmapStatus(const QString &text);
+	/// The line of the lightmap preview in the status bar (its state and progress), and the text of its tooltip; an empty line
+	/// hides it.
+	void setLightmapStatus(const QString &label, const QString &text);
 	QLabel *lightmapStatusLabel() const { return m_LightmapStatus; }
 	/// The status bar's line of a load that left warnings or notes: the scene and the counts; a click opens the Messages tab.
 	/// Hidden when the last load left none (its errors are the error line's).

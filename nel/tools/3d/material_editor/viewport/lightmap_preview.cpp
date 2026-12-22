@@ -1266,7 +1266,7 @@ SLightmapLightUse CLightmapPreview::lightUse(const SLight &light) const
 		{
 			use.Use = light.Enabled ? LightmapUseNoRoom : LightmapUseOff;
 			use.Label = light.Enabled ? QString("no room") : QString();
-			use.Tip = QString("The lightmaps have no layer left for the Scene lights: %1 It lights only what has no lightmaps.").arg(layerRule());
+			use.Tip = QString("The lightmaps have no layer left for the Scene lights: it lights only what has no lightmaps. %1").arg(layerRule());
 			return use;
 		}
 		if (light.Enabled)
@@ -1330,7 +1330,7 @@ QString CLightmapPreview::layerRule() const
 {
 	const uint limit = m_Core->lightmapsPerMaterial();
 	const QString draws = limit <= 4 ? QString("Direct3D draws at most %1 lightmaps of a material at once").arg(limit)
-	                                 : QString("this driver draws up to %1 lightmaps of a material (Direct3D: 4)").arg(limit);
+	                                 : QString("This driver draws up to %1 lightmaps of a material (Direct3D: 4)").arg(limit);
 	uint32 keys = 0;
 	for (const std::unique_ptr<SDoc> &doc : m_Docs)
 	{
@@ -1443,6 +1443,7 @@ void CLightmapPreview::updateStatus(SDoc &doc)
 	    ? QString("the settings of %1: %2").arg(doc.Settings.Project, lightmapOptionsText(doc.Settings.Options))
 	    : QString("the lightmapper's defaults: %1").arg(lightmapOptionsText(doc.Settings.Options));
 	bool calculation = true;
+	s.Label.clear();
 	switch (s.State)
 	{
 	case LightmapOff:
@@ -1451,25 +1452,32 @@ void CLightmapPreview::updateStatus(SDoc &doc)
 		break;
 	case LightmapUnavailable:
 		s.Text = QString("Lightmaps: none for this scene. %1").arg(s.Reason);
+		s.Label = "None for this scene";
 		calculation = false;
 		break;
 	case LightmapWaiting:
 		s.Text = "Lightmaps: calculating again when the changes settle.";
+		s.Label = "Waiting for the changes to settle";
 		break;
 	case LightmapCollecting:
 		s.Text = QString("%1: reading the scene (%2%).").arg(lead).arg(percent);
+		s.Label = QString("Reading the scene (%1%)").arg(percent);
 		break;
 	case LightmapPreparing:
 		s.Text = QString("%1: preparing the scene (%2%).").arg(lead).arg(percent);
+		s.Label = QString("Preparing the scene (%1%)").arg(percent);
 		break;
 	case LightmapCalculating:
 		s.Text = QString("%1: %2 of %3 receivers (%4%).").arg(lead).arg(s.Done).arg(s.Total).arg(percent);
+		s.Label = QString("Calculating receiver %1 of %2").arg(qMin(s.Done + 1, s.Total)).arg(s.Total);
 		break;
 	case LightmapDone:
 		s.Text = QString("%1: %2 of %3 receivers lit%4, in %5 s, with %6.").arg(lead).arg(s.Lit).arg(s.Total).arg(others).arg(s.DoneSeconds, 0, 'f', 1).arg(with);
+		s.Label = QString("%1 of %2 receivers lit in %3 s").arg(s.Lit).arg(s.Total).arg(s.DoneSeconds, 0, 'f', 1);
 		break;
 	case LightmapFailed:
 		s.Text = QString("Lightmaps failed: %1").arg(s.Reason);
+		s.Label = "The calculation failed";
 		break;
 	default:
 		s.Text = "Lightmaps: no scene is open.";

@@ -629,19 +629,30 @@ void CZoneLightPreview::setText()
 		missing = QString(" %1 shadow texture(s) not found, so those shadows differ from the export's: %2.")
 		              .arg(m_Status.MissingTextures.size())
 		              .arg(m_Status.MissingTextures.join(", "));
+	const uint zone = std::min(m_Status.Done + 1, m_Status.Total);
+	m_Status.Label.clear();
 	if (m_Status.State == "off")
 		m_Status.Text.clear();
 	else if (m_Status.State == "none")
-		m_Status.Text = QString("Landscape: not lit, its tile bank is not found.");
+	{
+		m_Status.Text = QString("Landscape: not lit, its tile bank is not found (the Messages tab says where it is looked for).");
+		m_Status.Label = "Landscape: no tile bank";
+	}
 	else if (m_Status.State == "waiting")
 		m_Status.Text = QString("Landscape: waiting for the changes to settle.");
 	else if (m_Status.State == "calculating")
+		m_Status.Label = QString("Landscape: lighting zone %1 of %2").arg(zone).arg(m_Status.Total);
+	else
+		m_Status.Label = QString("Landscape: %1 of %2 zones lit in %3 s").arg(m_Status.Done - (uint)m_Status.Failures.size()).arg(m_Status.Total).arg(m_Status.Seconds, 0, 'f', 1);
+	if (m_Status.State == "calculating")
 		m_Status.Text = QString("Landscape: lighting zone %1 of %2, %3 meshes casting shadows. %4%5")
-		                    .arg(std::min(m_Status.Done + 1, m_Status.Total))
+		                    .arg(zone)
 		                    .arg(m_Status.Total)
 		                    .arg(m_Status.Casters)
 		                    .arg(alone, missing);
-	else
+	else if (m_Status.Label.isEmpty())
+		m_Status.Label = m_Status.Text.endsWith('.') ? m_Status.Text.left(m_Status.Text.size() - 1) : m_Status.Text;
+	else if (m_Status.State != "none")
 		m_Status.Text = QString("Landscape: %1 of %2 zones lit in %3 s%4, %5 meshes casting shadows. %6%7")
 		                    .arg(m_Status.Done - (uint)m_Status.Failures.size())
 		                    .arg(m_Status.Total)

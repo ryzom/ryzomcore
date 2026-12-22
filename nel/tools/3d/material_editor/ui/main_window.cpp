@@ -1311,11 +1311,11 @@ void CMainWindow::createStatusBar()
 	updateBottomTabs();
 }
 
-void CMainWindow::setLightmapStatus(const QString &text)
+void CMainWindow::setLightmapStatus(const QString &label, const QString &text)
 {
-	m_LightmapStatus->setText(m_LightmapStatus->fontMetrics().elidedText(text, Qt::ElideRight, 420));
+	m_LightmapStatus->setText(m_LightmapStatus->fontMetrics().elidedText(label, Qt::ElideRight, 420));
 	m_LightmapStatus->setToolTip(text);
-	m_LightmapStatus->setVisible(!text.isEmpty());
+	m_LightmapStatus->setVisible(!label.isEmpty());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2217,8 +2217,10 @@ void CMainWindow::rebuildFileLightsMenu()
 	const std::vector<const SLight *> lights = m_Lighting->lighting().lightsOf(LightSetFile);
 	if (lights.empty())
 	{
-		QAction *none = setMenu->addAction(m_Lighting->fileMessage().isEmpty() ? QString("This file has no lights.") : m_Lighting->fileMessage());
+		QAction *none = setMenu->addAction(m_Lighting->fileMessage().isEmpty() ? QString("This file has no lights.") : m_Lighting->fileLabel());
+		none->setToolTip(m_Lighting->fileMessage());
 		none->setEnabled(false);
+		setMenu->setToolTipsVisible(true);
 	}
 	for (size_t i = 0; i < lights.size() && (int)i < s_FileLightsInMenu; ++i)
 	{

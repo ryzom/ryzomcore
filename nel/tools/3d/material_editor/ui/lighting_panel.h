@@ -40,9 +40,9 @@
 #include <vector>
 
 class CLightingController;
+class CNoteList;
 class QComboBox;
 class QLabel;
-class QPlainTextEdit;
 class QScrollArea;
 class QToolButton;
 class QVBoxLayout;
@@ -115,20 +115,22 @@ public:
 	/// The attenuation radii of the View camera light (begin: full light up to it; end: none beyond),
 	/// in the columns of the azimuth and the elevation; null for the other lights.
 	NLMTLUI::CSpinner *radiusSpinner(const std::string &id, bool end) const;
-	QLabel *fileMessage() const { return m_FileMessage; }
+	/// Why the File set has no lights, in a line; hidden when it has.
+	CNoteList *fileMessage() const { return m_FileMessage; }
+	/// What the engine makes of the lights that are on, in a few words each; the tooltip has the sentences.
 	QLabel *summary() const { return m_Summary; }
-	/// The Lightmaps switch, the line of the preview's state, the layers of the shown model (their
-	/// switches and, for the file's, their colours) and the layer rule.
+	/// The Lightmaps switch, the layers of the shown model (their switches and, for the file's, their colours).
 	QCheckBox *lightmapsCheck() const { return m_Lightmaps; }
 	/// The settings of the calculation beside the switch: as the project builds them, or fast (SLighting::LightmapSettings).
 	QComboBox *lightmapSettingsCombo() const { return m_LightmapSettings; }
-	QLabel *lightmapStatus() const { return m_LightmapStatus; }
-	/// The list of the receivers whose calculation failed, each with its reason, which "Show them" of the status opens.
-	QPlainTextEdit *lightmapFailures() const { return m_LightmapFailures; }
+	/// What the switch does now, a line each (CLightingController::lightmapNotes); hidden while it is off. Its details have the
+	/// receivers whose calculation failed, each with its reason.
+	CNoteList *lightmapStatus() const { return m_LightmapStatus; }
 	QWidget *layersBox() const { return m_Layers; }
 	QCheckBox *layerCheck(const std::string &id) const;
 	NLMTLUI::CColorSwatch *layerSwatch(const std::string &id) const;
-	/// The list of the lights of the file, which scrolls on its own when they are many.
+	/// The list of the lights of the file. It is as high as its rows where the tab has the room under the other sets; where it
+	/// has not, it scrolls on its own when they are many.
 	QScrollArea *fileLights() const { return m_FileScroll; }
 	/// Whether the lights are on two lines each, as the panel was last laid out.
 	bool rowsWrapped() const { return m_Wrapped; }
@@ -176,9 +178,13 @@ private:
 	void buildBuiltinRows(TLightSet set);
 	void rebuildFileRows();
 	SRow makeRow(const SLight &light, NLMTLUI::CWrapRowsLayout *grid, int line);
-	/// The lights on one line or on two at the width of the panel, all sets together, and the list of the lights of the
-	/// file as high as its rows up to where it scrolls.
+	/// The lights on one line or on two at the width of the panel, all sets together, their names as wide as the panel has room
+	/// for, and the list of the lights of the file as high as its rows up to where it scrolls.
 	void reflow();
+	/// The height the list of the lights of the file may have: what the tab shows less the rest of the panel, at least
+	/// what it always has.
+	int fileRoom() const;
+	void setNameWidth(int width);
 	const SRow *row(const std::string &id) const;
 	void onColour(const std::string &id, int which, const QColor &colour);
 	void onDirection(const std::string &id, bool azimuth, double value);
@@ -195,12 +201,11 @@ private:
 	NLMTLUI::CSpinner *m_PerModel = nullptr;
 	SSet m_Sets[LightSetCount];
 	QScrollArea *m_FileScroll = nullptr;
-	QLabel *m_FileMessage = nullptr;
+	CNoteList *m_FileMessage = nullptr;
 	QLabel *m_Summary = nullptr;
 	QCheckBox *m_Lightmaps = nullptr;
 	QComboBox *m_LightmapSettings = nullptr;
-	QLabel *m_LightmapStatus = nullptr;
-	QPlainTextEdit *m_LightmapFailures = nullptr;
+	CNoteList *m_LightmapStatus = nullptr;
 	QWidget *m_Layers = nullptr;
 	NLMTLUI::CWrapRowsLayout *m_LayersGrid = nullptr;
 	struct SLayerRow
@@ -217,6 +222,9 @@ private:
 	QTimer m_Refresh;
 	bool m_Refreshing = false;
 	int m_RoleWidth = 0;
+	/// The width of the names, the same in every set.
+	int m_NameWidth = 0;
+	bool m_Reflowing = false;
 	bool m_Wrapped = false;
 	/// What the tooltips of the drop-downs say after the item that is chosen.
 	QString m_PresetTip;

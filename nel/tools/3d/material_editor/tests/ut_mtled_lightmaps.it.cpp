@@ -39,6 +39,7 @@
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QSettings>
+#include <QToolButton>
 
 #include "editor_settings.h"
 #include "integration_support.h"
@@ -49,6 +50,7 @@
 #include "ui/lighting_panel.h"
 #include "ui/main_window.h"
 #include "widgets/tabbed_panel.h"
+#include "ui/note_list.h"
 #include "ui/sample_cache.h"
 #include "ui/session_controller.h"
 #include "icons.h"
@@ -1705,7 +1707,17 @@ TEST(CUTMtledLightmaps, aFileInNoProjectIsLitWithTheFastSettingsAndSaysWhy)
 	ASSERT_TRUE(panel->lightmapSettingsCombo());
 	EXPECT_EQ(panel->lightmapSettingsCombo()->currentIndex(), (int)LightmapSettingsProject);
 	EXPECT_EQ(panel->lightmapSettingsCombo()->currentText().toStdString(), "As the project builds them");
-	EXPECT_TRUE(panel->lightmapStatus()->text().contains("the project's settings are not known")) << panel->lightmapStatus()->text().toStdString();
+	// the status: a warning in a few words with the reason and the remedy behind it, over the line of the calculation
+	const CNoteList *status = panel->lightmapStatus();
+	ASSERT_EQ(status->lines().size(), 2) << status->fullText().toStdString();
+	EXPECT_EQ(status->lineLevel(0), ProblemWarning);
+	EXPECT_EQ(status->lines()[0].toStdString(), "Project settings not known");
+	EXPECT_TRUE(status->lineToolTip(0).contains(settings.Problems[0])) << status->lineToolTip(0).toStdString();
+	EXPECT_TRUE(status->lineToolTip(0).startsWith("The settings of Fast are used. ")) << status->lineToolTip(0).toStdString();
+	EXPECT_TRUE(status->lineToolTip(0).contains("Choose Fast")) << status->lineToolTip(0).toStdString();
+	EXPECT_EQ(status->lineLevel(1), ProblemInformation);
+	EXPECT_EQ(status->lines()[1], preview->status().Label);
+	EXPECT_TRUE(status->lineToolTip(1).contains(text)) << status->lineToolTip(1).toStdString();
 	const uint runs = preview->counters().Runs;
 	emit panel->lightmapSettingsCombo()->activated((int)LightmapSettingsFast);
 	f.settle(400);
@@ -1719,12 +1731,13 @@ TEST(CUTMtledLightmaps, aFileInNoProjectIsLitWithTheFastSettingsAndSaysWhy)
 	panel->refresh();
 	QApplication::processEvents();
 	EXPECT_EQ(panel->lightmapSettingsCombo()->currentIndex(), (int)LightmapSettingsFast);
+	EXPECT_EQ(status->lines().size(), 1) << status->fullText().toStdString();
 	f.window()->leftTabs()->setCurrentIndex(0);
 }
 
-/// The receivers whose calculation failed, in the window: the Lighting panel's lightmap status lists them with their
-/// reasons in its tooltip, and "Show them" opens the whole list; the Scene tree marks their nodes with the problem and the
-/// reason while the preview is on.
+/// The receivers whose calculation failed, in the window: the lightmap status of the Lights tab counts them in a line of its own,
+/// marked as an error, with their names and reasons in its tooltip and in its details; the Scene tree marks their nodes with the
+/// problem and the reason while the preview is on.
 TEST(CUTMtledLightmaps, theFailedReceiversShowInTheWindow)
 {
 	if (corpusGraphics().isEmpty())
@@ -1746,17 +1759,24 @@ TEST(CUTMtledLightmaps, theFailedReceiversShowInTheWindow)
 	CLightingPanel *panel = f.window()->lightingPanel();
 	panel->refresh();
 	QApplication::processEvents();
-	const QString tip = panel->lightmapStatus()->toolTip();
+	// (first, over the warnings and the line of the calculation)
+	CNoteList *status = panel->lightmapStatus();
+	ASSERT_GE(status->lines().size(), 2) << status->fullText().toStdString();
+	EXPECT_EQ(status->lines().last(), preview->status().Label);
+	EXPECT_EQ(status->lineLevel(0), ProblemError);
+	EXPECT_EQ(status->lines()[0], QString("1 receiver failed"));
+	const QString tip = status->lineToolTip(0);
 	EXPECT_TRUE(tip.contains("Receivers that failed")) << tip.toStdString();
 	EXPECT_TRUE(tip.contains(receivers[0].Node + ": ")) << tip.toStdString();
 	EXPECT_TRUE(tip.contains("the test failure of the receiver")) << tip.toStdString();
-	EXPECT_TRUE(panel->lightmapStatus()->text().contains("Show them")) << panel->lightmapStatus()->text().toStdString();
-	EXPECT_TRUE(panel->lightmapFailures()->isHidden());
-	emit panel->lightmapStatus()->linkActivated("failed");
+	EXPECT_TRUE(status->hasDetails());
+	EXPECT_TRUE(status->detailsBox()->isHidden());
+	status->detailsButton()->click();
 	QApplication::processEvents();
-	EXPECT_FALSE(panel->lightmapFailures()->isHidden());
-	EXPECT_TRUE(panel->lightmapFailures()->toPlainText().contains(receivers[0].Node)) << panel->lightmapFailures()->toPlainText().toStdString();
-	EXPECT_TRUE(panel->lightmapStatus()->text().contains("Hide them"));
+	EXPECT_FALSE(status->detailsBox()->isHidden());
+	EXPECT_TRUE(status->detailsBox()->toPlainText().contains(receivers[0].Node + ": ")) << status->detailsBox()->toPlainText().toStdString();
+	status->detailsButton()->click();
+	EXPECT_TRUE(status->detailsBox()->isHidden());
 	// the Scene tree
 	CSceneTreeModel *tree = f.window()->scenePanel()->model();
 	ASSERT_NE(receivers[0].ViewNode, 0u);
@@ -1773,7 +1793,7 @@ TEST(CUTMtledLightmaps, theFailedReceiversShowInTheWindow)
 	QApplication::processEvents();
 	EXPECT_TRUE(tree->viewProblems().empty());
 	panel->refresh();
-	EXPECT_FALSE(panel->lightmapStatus()->toolTip().contains("Receivers that failed"));
+	EXPECT_TRUE(status->isHidden()) << status->fullText().toStdString();
 	preview->setTestReceiverFailure(0, NL3D::CLightmapContext::TestFailNone);
 }
 

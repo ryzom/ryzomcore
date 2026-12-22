@@ -55,6 +55,7 @@
 #include "ui/main_window.h"
 #include "widgets/tabbed_panel.h"
 #include "ui/material_panel.h"
+#include "ui/note_list.h"
 #include "ui/session_controller.h"
 #include "viewport/file_lights.h"
 #include "viewport/hidden_window.h"
@@ -971,7 +972,8 @@ TEST(CUTMtledLighting, fileLightsLightTheModel)
 	ASSERT_TRUE(f.open("models/dark.gltf", error)) << error.toStdString();
 	EXPECT_EQ(lighting->lighting().setState(LightSetFile), SetEmpty);
 	EXPECT_EQ(lighting->fileMessage(), QString("This file has no lights."));
-	EXPECT_TRUE(f.window()->lightingPanel()->fileMessage()->text().contains("no lights"));
+	ASSERT_EQ(f.window()->lightingPanel()->fileMessage()->lines().size(), 1);
+	EXPECT_EQ(f.window()->lightingPanel()->fileMessage()->lines()[0], QString("This file has no lights."));
 	ASSERT_TRUE(f.open("models/lamps.gltf", error)) << error.toStdString();
 	EXPECT_EQ(lighting->lighting().setState(LightSetFile), SetPartial);
 	EXPECT_FALSE(lighting->lighting().find(red)->Enabled);
@@ -1153,11 +1155,13 @@ TEST(CUTMtledLighting, theLightsTabTakesTheWidthOfTheLeftPanel)
 
 		// the switches work where they are: a built-in light, and a light of the file in its list
 		const std::string fileLight = lighting->lighting().lightsOf(LightSetFile)[9]->Id;
-		// a name longer than its column is cut in its middle: the end, where such names differ, stays
+		// a name longer than its column is cut in its middle: the end, where such names differ, stays. A tab with room to spare
+		// gives it to the names
 		{
 			const NLMTLUI::CElidedCheckBox *name = dynamic_cast<const NLMTLUI::CElidedCheckBox *>(panel->lightCheck(fileLight));
 			ASSERT_TRUE(name != nullptr);
-			EXPECT_TRUE(name->isElided());
+			if (width.Lines != 0)
+				EXPECT_EQ(name->isElided(), width.Lines == 2) << name->shownText().toStdString();
 			EXPECT_TRUE(name->shownText().endsWith(name->text().right(2))) << name->shownText().toStdString();
 			EXPECT_TRUE(name->toolTip().startsWith(QString::fromStdString(lighting->lighting().find(fileLight)->Name)));
 		}
@@ -1180,6 +1184,51 @@ TEST(CUTMtledLighting, theLightsTabTakesTheWidthOfTheLeftPanel)
 		}
 		scroll->verticalScrollBar()->setValue(0);
 	}
+	window->leftTabs()->setCurrentIndex(0);
+}
+
+// The list of the lights of the file takes the height the tab has left: in a low window it is a short list that scrolls, in a high
+// one it has every light or ends where the tab does, and the tab itself scrolls in neither more than it must
+TEST(CUTMtledLighting, theLightsOfTheFileTakeTheHeightTheTabHasLeft)
+{
+	CEditorFixture f;
+	writeManyLightsGltf(f.Project, "models/hall.gltf", 14, "A lamp of the great hall, number ");
+	writeManyLightsGltf(f.Project, "models/city.gltf", 200, "A lamp of the city, number ");
+	QString error;
+	ASSERT_TRUE(f.start(error, true, QSize(1600, 700))) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open("models/hall.gltf", error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	window->setBottomPanelShown(false);
+	window->showLightingPanel();
+	f.settle();
+	CLightingPanel *panel = window->lightingPanel();
+	QScrollArea *tab = window->findChild<QScrollArea *>("lightsScroll");
+	ASSERT_TRUE(tab != nullptr);
+	QScrollArea *list = panel->fileLights();
+	const int low = list->height();
+	EXPECT_TRUE(list->verticalScrollBar()->isVisible());
+	EXPECT_GT(tab->verticalScrollBar()->maximum(), 0) << "the window is low: the built-in lights alone fill the tab";
+
+	window->resize(1600, 1700);
+	f.settle();
+	EXPECT_GT(list->height(), low);
+	EXPECT_FALSE(list->verticalScrollBar()->isVisible()) << "the 14 lights fit";
+	EXPECT_EQ(0, tab->verticalScrollBar()->maximum());
+
+	// more lights than any window: the list ends where the tab does
+	ASSERT_TRUE(f.open("models/city.gltf", error)) << error.toStdString();
+	f.settle();
+	EXPECT_TRUE(list->verticalScrollBar()->isVisible());
+	EXPECT_GT(list->height(), low);
+	EXPECT_EQ(0, tab->verticalScrollBar()->maximum());
+	EXPECT_LE(tab->viewport()->height() - panel->summary()->mapTo(tab->viewport(), QPoint(0, panel->summary()->height())).y(), 24) << "room is left under the last line";
+
+	// low again: the short list
+	window->resize(1600, 700);
+	f.settle();
+	EXPECT_EQ(low, list->height());
 	window->leftTabs()->setCurrentIndex(0);
 }
 

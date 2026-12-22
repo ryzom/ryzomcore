@@ -76,8 +76,10 @@ public:
 		/// not those the export gives.
 		QStringList MissingTextures;
 		double Seconds = 0.0;
-		/// The state in one line for the Lighting panel.
+		/// The state in full: what the lighting of this scene alone leaves out, and the textures that are not found.
 		QString Text;
+		/// The same in a few words, for the panel and the status bar, which have the text behind it.
+		QString Label;
 	};
 
 	CZoneLightPreview(CLightingController *lighting, CSceneBinding *scene, CViewportCore *core, QObject *parent = nullptr);

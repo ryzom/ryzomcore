@@ -126,8 +126,11 @@ struct SLightmapStatus
 	double DoneSeconds = -1.0;
 	/// The settings of the calculation, those the results shown are of.
 	SLightmapSettingsUse Settings;
-	/// One line for the panel and the status bar.
+	/// The state in full: the settings of the calculation, and why they are not the project's where they are not known.
 	QString Text;
+	/// The same in a few words, for the panel and the status bar, which have the text behind it ("4 of 4 receivers lit in 0.8 s");
+	/// empty while the switch is off and without a scene.
+	QString Label;
 	/// What the collection of the scene found wrong with it (ILightmapSceneSource::notes), one line each.
 	QStringList Notes;
 };

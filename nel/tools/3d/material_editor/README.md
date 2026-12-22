@@ -907,8 +907,10 @@ sideways. In a tab as wide as the columns of the lights, a light is one line. In
 two lines: its switch and name, its color and its menu, and under them, further in, the LM mark, the role and the direction
 (or, for a light of the file, what it is). All the lights wrap together, exactly where one line no longer fits
 (`NLMTLUI::CWrapRowsLayout`, `CLightingPanel::rowsWrapped`), so the columns of the sets stay in line. In a tab narrower still
-the names and the roles are cut with an ellipsis (a name in its middle, so that names that differ at their end stay apart; their tooltips have them whole), the notes wrap their words, the two
-drop-downs cut their item (their tooltips start with it), and Lights per model goes under the Ambient. The left panel is
+the names and the roles are cut with an ellipsis (a name in its middle, so that names that differ at their end stay apart; their tooltips have them whole), the notes are cut at the edge, the two
+drop-downs cut their item (their tooltips start with it), and Lights per model goes under the Ambient. In a tab with width to spare the column of the names grows up
+to the longest name; the list of the lights of the file takes the height the tab has left (`CLightingPanel::fileRoom`, at least 180
+pixels) and scrolls beyond it. The left panel is
 never narrower than that takes. The Color Selector edits its colours, which the light follows
 live. The panel has the preset (Neutral Studio; Day, Dusk
 and Night, the sun of the game's continents; Flat, the ambient alone, for unlit and self-illuminated
@@ -918,12 +920,13 @@ with a row per light: its switch, its color (the Color Selector; the row's menu 
 the specular colors), what the engine made of it in the last frame (sun, point, far point, merged,
 out of reach, lightmap only, not read) and, for the built-in lights, azimuth and elevation (for the
 camera light the begin and end radii of its attenuation in their place). The
-line at the bottom names the sun and counts the models whose lights were merged. View > Lighting has
+lines at the bottom name the sun and count the point lights that are on and the models that take no more lights, each with what it
+means in the tooltip. View > Lighting has
 the same switches, the presets and Reset for the keyboard. The toolbar's lighting button opens a menu of
 the switches that are changed often (`CMainWindow::lightingQuickMenu`): a check for each set of lights as a
 whole (View Lights, Scene Lights, File Lights: checked while every light of the set is on; a click switches
 all on, or all off when all are on, as the check box of the set in the tab; a set without a light is greyed
-with the reason as its tooltip, for the File set the line the tab shows, "This file has no lights."),
+with the reason as its tooltip, for the File set the text of the line the tab shows, "This file has no lights."),
 Lightmaps (greyed with the reason when the scene has nothing to light), the presets (the one the lighting
 matches checked, none when it matches none), Reset Lighting and Lights Panel; all but the checks of the sets
 are the actions of View > Lighting. The settings keep the built-in lights (the
@@ -950,8 +953,10 @@ The Lighting panel's Lightmaps switch (View > Lighting > Lightmaps; the settings
 It drives two calculations, the shapes' lightmaps and the lumels of the landscape zones (both below), and is
 available when the shown model has something for either: a lightmap receiver, or landscape zones with their tile
 bank (`CLightingController::lightmapsAvailable`). Disabled, its tooltip says what each of the two misses
-("Lightmaps has nothing to light in this scene. Shapes: ... Landscape: ..."). The status bar and the panel's status
-line show the two together, the shapes' line above the landscape's (`CLightingController::lightmapStatusLines`); a
+("Lightmaps has nothing to light in this scene. Shapes: ... Landscape: ..."). The status bar and the panel
+show the two together, the shapes' line above the landscape's, in a few words each ("4 of 4 receivers lit in 0.5 s", "Landscape: 1 of
+1 zones lit in 5.4 s"; `CLightingController::lightmapNotes`, `lightmapStatusLabel`), with the settings, the limits of the driver and what
+the calculation leaves out behind them (`lightmapStatusLines`); while the switch is off the panel says nothing under it. A
 scene whose landscape alone is lit shows the landscape's line alone. `view.state` says it as `lighting.lightmaps.available`
 and `unavailable`. Beside the switch, the panel's Lightmaps settings (View > Lighting > Lightmap Settings;
 `SLighting::LightmapSettings`, a view setting the settings keep, `lighting/lightmapSettings`: `project` or `fast`) choose the
@@ -986,8 +991,8 @@ options of the shapes' lightmaps (below).
   lumels, no oversampling, lighting limit 0). The project's are read when the switch goes on, when the setting
   changes to them and when the model is loaded again. Where they are asked for and not known (a file in no
   project of the build workspace, no workspace, a `process.py` that cannot be read or not to its end, an option it
-  gives that the reader does not follow: `SShapeOptions::Problems`), the fast ones are used and the status says so,
-  why and the remedy ("Lightmaps (fast: the project's settings are not known): ..."). A project that exports the
+  gives that the reader does not follow: `SShapeOptions::Problems`), the fast ones are used and the status says so
+  in a warning of its own ("Project settings not known"), why, that Fast is used and the remedy behind it. A project that exports the
   file without lighting (`ShapeExportOptExportLighting` false) gives it no lightmaps: nothing is calculated, the
   stand-ins stay, and the state is `unavailable` with that reason and the remedy (Fast). The lightmaps of one set of
   options are never shown for another: other options drop every result at once and calculate every receiver
@@ -1053,8 +1058,8 @@ options of the shapes' lightmaps (below).
 - **Failures.** A receiver whose calculation fails (the lightmapper gives a failed result with the
   reason, an exception or out of memory on its thread included) keeps its stand-in and says the
   reason with the receiver; the others are lit and the state counts the failed ones. The Lighting panel's
-  lightmap status lists the failed receivers with their reasons in its tooltip, and its Show them link
-  opens the whole list; the Scene tree marks their nodes with the problem and the reason while the
+  lightmap status counts them in a line of its own with the mark of an error ("1 receiver failed"), their names and reasons
+  behind it and in its Details; the Scene tree marks their nodes with the problem and the reason while the
   preview is on. A call the
   lightmapper's context refuses (another call of it runs) ends the calculation failed with the
   reason, never as a cancel.

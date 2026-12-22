@@ -37,6 +37,7 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QVector>
 
 #include <string>
 #include <vector>
@@ -46,6 +47,7 @@ class CLightmapPreview;
 class CViewportCore;
 class CZoneLightPreview;
 class IEditorDocument;
+struct SNote;
 
 /**
  * Every change goes through here: the lights are given to the view at once (the next frame shows
@@ -92,9 +94,11 @@ public:
 	/// The model shown, whose lights become the File set; null for none. They are read again when an edit of the NeL
 	/// properties of a light changes them (IEditorDocument::fileLightsChanged).
 	void setDocument(IEditorDocument *document);
-	/// One line about the File set when it has no lights: no scene is open, the file has none, or
+	/// About the File set when it has no lights: no scene is open, the file has none, or
 	/// why they cannot be read; empty when it has lights.
 	const QString &fileMessage() const { return m_FileMessage; }
+	/// The same in a few words, for a line of the panel and the entry of the menu.
+	const QString &fileLabel() const { return m_FileLabel.isEmpty() ? m_FileMessage : m_FileLabel; }
 	/// What the decode of the shown model's lights does not see (IFileLights::limits).
 	const QString &fileLimits() const { return m_FileLimits; }
 
@@ -109,10 +113,15 @@ public:
 	/// (CLightmapPreview::available) or landscape zones with their tile bank (CZoneLightPreview::available). False with
 	/// what is missing of each; true while there is no lightmap preview.
 	bool lightmapsAvailable(QString *reason = nullptr) const;
-	/// The calculations of the switch in one line each, the shapes' lightmaps then the landscape's lumels: the status bar
-	/// and the Lighting panel show them together. The shapes' line goes while the switch is off, and for a scene whose
-	/// landscape alone is lit.
+	/// The calculations of the switch in full, a paragraph each, the shapes' lightmaps then the landscape's lumels: the tooltip
+	/// of the status bar's line. The shapes' goes while the switch is off, and for a scene whose landscape alone is lit.
 	QStringList lightmapStatusLines() const;
+	/// The same in a few words, on one line for the status bar ("Lightmaps: 4 of 4 receivers lit in 0.8 s").
+	QString lightmapStatusLabel() const;
+	/// What the Lighting panel says under the switch, a line each with the text behind it: the state of each calculation, that
+	/// the project's settings are not known, what is wrong with the scene, the receivers and the zones that failed with their
+	/// reasons, the shadow textures that are not found. None while the switch is off.
+	QVector<SNote> lightmapNotes() const;
 
 signals:
 	void lightingChanged();
@@ -136,6 +145,8 @@ private:
 	CZoneLightPreview *m_ZonePreview = nullptr;
 	SLighting m_Lighting;
 	QString m_FileMessage;
+	/// Its few words where it is a sentence with a reason; empty where it is short.
+	QString m_FileLabel;
 	QString m_FileLimits;
 	QString m_DocumentPath;
 	/// Per model of this run: the lights switched off, by "node <id>" (the light of a node), else by "<index>|<name>".

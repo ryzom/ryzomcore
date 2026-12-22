@@ -33,7 +33,6 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPainter>
-#include <QPlainTextEdit>
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -44,14 +43,15 @@
 
 #include "ui/lighting_panel.h"
 #include "ui/lighting_controller.h"
+#include "ui/note_list.h"
 #include "viewport/lightmap_preview.h"
-#include "viewport/zone_light_preview.h"
 #include "widgets/color_selector_dialog.h"
 #include "widgets/color_swatch.h"
 #include "widgets/derived_palette.h"
 #include "widgets/elided_controls.h"
 #include "widgets/spinner.h"
 #include "widgets/wrap_rows_layout.h"
+#include "widgets/wrapping_label.h"
 
 #include <nel/misc/common.h>
 
@@ -88,7 +88,7 @@ const int s_Spacing = 6;
 /// What the name and the role may shrink to in a wrapped row.
 const int s_NameShrunk = 60;
 const int s_RoleShrunk = 40;
-/// The File set scrolls beyond this height.
+/// The height the File set has at least before it scrolls (more where the tab has the room).
 const int s_FileRowsHeight = 180;
 const char *s_ColourNames[3] = { "Diffuse", "Ambient", "Specular" };
 const char *s_LightmapsTip = "On: LightMap materials show their lightmaps, calculated in the background from the lightmap lights of the file "
@@ -207,38 +207,6 @@ protected:
 	}
 };
 
-/// A label of several lines that takes the width it is given: its words wrap, it asks for no width of its own, and it is as
-/// high as its lines are at the width it has.
-class CWrappingLabel : public QLabel
-{
-public:
-	CWrappingLabel()
-	{
-		setWordWrap(true);
-		QSizePolicy policy(QSizePolicy::Ignored, QSizePolicy::Minimum);
-		policy.setHeightForWidth(true);
-		setSizePolicy(policy);
-	}
-
-	/// The least height at any width: its text in one line. (A label that wraps says the height of its text at a width of
-	/// its own choice, which is more than the panel needs where it is wider than that; the layout asks for the height at
-	/// the width it gives.)
-	QSize sizeHint() const override
-	{
-		return QSize(0, QLabel::heightForWidth(QWIDGETSIZE_MAX));
-	}
-
-	QSize minimumSizeHint() const override
-	{
-		return sizeHint();
-	}
-};
-
-QLabel *wrappingLabel()
-{
-	return new CWrappingLabel();
-}
-
 /// A drop-down that is as wide as its row leaves it and cuts the text of its item where it is narrower.
 QComboBox *shrinkingCombo()
 {
@@ -355,25 +323,8 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 	lightmaps->addWidget(m_LightmapSettings, 1);
 	lightmaps->addStretch(0);
 	layout->addLayout(lightmaps);
-	m_LightmapStatus = wrappingLabel();
-	m_LightmapStatus->setObjectName("lightingLightmapStatus");
-	m_LightmapStatus->setIndent(s_Indent);
-	m_LightmapStatus->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
-	mute(m_LightmapStatus);
+	m_LightmapStatus = new CNoteList("lightingLightmapStatus");
 	layout->addWidget(m_LightmapStatus);
-	// the receivers that failed, each with its reason, behind "Show them" of the status
-	m_LightmapFailures = new QPlainTextEdit();
-	m_LightmapFailures->setObjectName("lightingLightmapFailures");
-	m_LightmapFailures->setReadOnly(true);
-	m_LightmapFailures->setMinimumWidth(0);
-	m_LightmapFailures->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-	m_LightmapFailures->setMaximumHeight(120);
-	m_LightmapFailures->hide();
-	layout->addWidget(m_LightmapFailures);
-	connect(m_LightmapStatus, &QLabel::linkActivated, this, [this]() {
-		m_LightmapFailures->setVisible(m_LightmapFailures->isHidden());
-		refreshLightmaps();
-	});
 	connect(m_Lightmaps, &QCheckBox::clicked, this, [this](bool checked) { m_Controller->setLightmaps(checked); });
 	connect(m_LightmapSettings, QOverload<int>::of(&QComboBox::activated), this, [this](int index) {
 		if (index >= 0 && index < LightmapSettingsCount)
@@ -447,10 +398,7 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 			m_FileScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 			m_FileScroll->setWidget(entry.Rows);
 			layout->addWidget(m_FileScroll);
-			m_FileMessage = wrappingLabel();
-			m_FileMessage->setObjectName("lightingFileMessage");
-			m_FileMessage->setIndent(s_Indent);
-			mute(m_FileMessage);
+			m_FileMessage = new CNoteList("lightingFileMessage");
 			layout->addWidget(m_FileMessage);
 		}
 		else
@@ -477,7 +425,7 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 	layout->addWidget(m_Layers);
 
 	layout->addWidget(separator());
-	m_Summary = wrappingLabel();
+	m_Summary = new NLMTLUI::CWrappingLabel();
 	m_Summary->setObjectName("lightingSummary");
 	m_Summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
 	layout->addWidget(m_Summary);
@@ -851,8 +799,10 @@ void CLightingPanel::refresh()
 			entry.Radius[1]->setValue(light->AttenuationEnd);
 		}
 	}
-	m_FileMessage->setText(m_Controller->fileMessage());
-	m_FileMessage->setVisible(!m_Controller->fileMessage().isEmpty());
+	QVector<SNote> none;
+	if (!m_Controller->fileMessage().isEmpty())
+		none << SNote(ProblemInformation, m_Controller->fileLabel(), m_Controller->fileMessage());
+	m_FileMessage->setNotes(none);
 	m_Refreshing = false;
 	refreshLightmaps();
 	updateSummary();
@@ -890,55 +840,10 @@ void CLightingPanel::refreshLightmaps()
 	// a model with neither a lightmap receiver nor landscape zones to light: the switch is disabled, with what each misses
 	m_Lightmaps->setEnabled(available);
 	m_Lightmaps->setToolTip(available ? QString::fromLatin1(s_LightmapsTip) : QString("%1\n\n%2").arg(QString::fromLatin1(s_LightmapsTip), unavailable));
-	QString status = preview ? preview->status().Text : QString("The view has no lightmap preview.");
-	if (preview && lighting.Lightmaps && preview->status().State != LightmapUnavailable && preview->status().State != LightmapNoModel)
-		status += " " + preview->layerRule();
-	QString details = preview ? preview->limits() : QString();
-	// the settings of one of several projects that export the folder of the file
-	const SLightmapSettingsUse *settings = preview && lighting.Lightmaps ? &preview->status().Settings : nullptr;
-	if (settings && settings->FromProject && !settings->OtherProjects.isEmpty())
-		details += (details.isEmpty() ? QString() : QString("\n\n"))
-		    + QString("The projects %1 export the folder too: the settings of '%2' are used.").arg(settings->OtherProjects.join(", "), settings->Project);
-	if (preview && !preview->status().Notes.isEmpty())
-	{
-		// the lists are long: the line says there are some, the tooltip has them
-		status += QString(" %1 (the tooltip has the list).").arg(preview->status().Notes.size() == 1 ? QString("A problem of the scene") : QString("Problems of the scene"));
-		details += (details.isEmpty() ? QString() : QString("\n\n")) + preview->status().Notes.join("\n");
-	}
-	// the landscape's lumels under the shapes' lightmaps, as in the status bar (CLightingController::lightmapStatusLines); a scene
-	// whose landscape alone is lit says nothing of the shapes
-	CZoneLightPreview *zones = m_Controller->zoneLightPreview();
-	const QString landscape = zones ? zones->status().Text : QString();
-	if (preview && lighting.Lightmaps && !preview->available() && zones && zones->available())
-		status = landscape;
-	else if (!landscape.isEmpty())
-		status += "\n" + landscape;
-	// the receivers whose calculation failed, each with its reason: in the tooltip, and all of them behind "Show them"
-	QStringList failed;
-	if (preview && lighting.Lightmaps)
-	{
-		for (const SLightmapReceiverState &receiver : preview->receivers())
-			if (receiver.Status == "failed")
-				failed << QString("%1: %2").arg(receiver.Node, receiver.Reason.isEmpty() ? QString("the lightmapper gave no reason") : receiver.Reason);
-	}
-	if (!failed.isEmpty())
-	{
-		details += (details.isEmpty() ? QString() : QString("\n\n")) + QString("Receivers that failed:\n") + failed.mid(0, 20).join("\n")
-		    + (failed.size() > 20 ? QString("\n... and %1 more").arg(failed.size() - 20) : QString());
-		m_LightmapStatus->setTextFormat(Qt::RichText);
-		m_LightmapStatus->setText(status.toHtmlEscaped().replace("\n", "<br>")
-		    + QString(" <a href=\"failed\">%1</a>").arg(m_LightmapFailures->isHidden() ? QString("Show them") : QString("Hide them")));
-	}
-	else
-	{
-		m_LightmapStatus->setTextFormat(Qt::PlainText);
-		m_LightmapStatus->setText(status);
-		m_LightmapFailures->hide();
-	}
-	const QString failedText = failed.join("\n");
-	if (m_LightmapFailures->toPlainText() != failedText)
-		m_LightmapFailures->setPlainText(failedText);
-	m_LightmapStatus->setToolTip(details);
+	// what the switch does now: the shapes' lightmaps and the landscape's lumels, what is wrong and what failed
+	const int linesBefore = m_LightmapStatus->isHidden() ? 0 : m_LightmapStatus->lines().size();
+	m_LightmapStatus->setNotes(m_Controller->lightmapNotes());
+	bool changedHeight = (m_LightmapStatus->isHidden() ? 0 : m_LightmapStatus->lines().size()) != linesBefore;
 
 	// the layers, made again when the model's layers change
 	const std::vector<SLightmapLayerState> layers = preview && lighting.Lightmaps ? preview->layers() : std::vector<SLightmapLayerState>();
@@ -947,6 +852,7 @@ void CLightingPanel::refreshLightmaps()
 		ids.push_back(layer.Id);
 	if (ids != m_LayerIds)
 	{
+		changedHeight = true;
 		m_LayerIds = ids;
 		m_LayerRows.clear();
 		while (QLayoutItem *item = m_LayersGrid->takeAt(0))
@@ -1030,6 +936,9 @@ void CLightingPanel::refreshLightmaps()
 		row.Check->setToolTip(tip);
 	}
 	m_Refreshing = refreshing;
+	// the room the rest of the panel leaves the list of the lights of the file
+	if (changedHeight)
+		reflow();
 }
 
 void CLightingPanel::updateSummary()
@@ -1095,16 +1004,22 @@ void CLightingPanel::updateSummary()
 		mute(entry->Role, colour);
 	}
 
-	QStringList lines;
-	lines << (sun.isEmpty() ? QString("No sun: no directional light is on (the ambient stays).") : QString("Sun: %1.").arg(sun));
-	lines << QString("%1 point light%2 on; a model takes %3 at most.").arg(pointLights).arg(pointLights == 1 ? "" : "s").arg(lighting.LightsPerModel);
+	QStringList lines, sentences;
+	lines << (sun.isEmpty() ? QString("No sun") : QString("Sun: %1").arg(sun));
+	sentences << (sun.isEmpty() ? QString("No sun: no directional light is on (the ambient stays).") : QString("Sun: %1.").arg(sun));
+	lines << QString("%1 point light%2 on, at most %3 per model").arg(pointLights).arg(pointLights == 1 ? "" : "s").arg(lighting.LightsPerModel);
+	sentences << QString("%1 point light%2 on; a model takes %3 at most.").arg(pointLights).arg(pointLights == 1 ? "" : "s").arg(lighting.LightsPerModel);
 	if (reportUsable && report.ModelsMerging > 0)
-		lines << QString("On %1 of %2 models more lights reach than they take: the engine merged the rest into their ambient.")
-		             .arg(report.ModelsMerging)
-		             .arg(report.Models);
-	const QString text = lines.join(' ');
+	{
+		lines << QString("%1 of %2 models take no more lights").arg(report.ModelsMerging).arg(report.Models);
+		sentences << QString("On %1 of %2 models more lights reach than they take: the engine merged the rest into their ambient.")
+		                 .arg(report.ModelsMerging)
+		                 .arg(report.Models);
+	}
+	const QString text = lines.join('\n');
 	if (text != m_Summary->text())
 		m_Summary->setText(text);
+	m_Summary->setToolTip(sentences.join('\n'));
 }
 
 void CLightingPanel::showEvent(QShowEvent *event)
@@ -1123,29 +1038,62 @@ void CLightingPanel::hideEvent(QHideEvent *event)
 void CLightingPanel::resizeEvent(QResizeEvent *event)
 {
 	QFrame::resizeEvent(event);
-	if (event->size().width() != event->oldSize().width())
+	if (event->size() != event->oldSize())
 		reflow();
+}
+
+int CLightingPanel::fileRoom() const
+{
+	// (the panel is the widget of the scroll area of the tab)
+	const QWidget *shown = parentWidget();
+	if (!shown || !layout())
+		return s_FileRowsHeight;
+	const int others = layout()->totalHeightForWidth(contentsRect().width()) - (m_FileScroll->isHidden() ? 0 : m_FileScroll->minimumHeight());
+	return qMax(s_FileRowsHeight, shown->height() - 2 * frameWidth() - others);
+}
+
+void CLightingPanel::setNameWidth(int width)
+{
+	if (width == m_NameWidth)
+		return;
+	m_NameWidth = width;
+	for (NLMTLUI::CWrapRowsLayout *table : { m_Sets[LightSetView].Grid, m_Sets[LightSetScene].Grid, m_Sets[LightSetFile].Grid, m_LayersGrid })
+		table->setColumnWidth(ColumnName, width, s_NameShrunk);
 }
 
 void CLightingPanel::reflow()
 {
+	// (what it sets gives the panel another height)
+	if (m_Reflowing)
+		return;
+	m_Reflowing = true;
 	NLMTLUI::CWrapRowsLayout *file = m_Sets[LightSetFile].Grid;
 	const QMargins margins = layout()->contentsMargins();
 	const int width = contentsRect().width() - margins.left() - margins.right();
 	const int bar = m_FileScroll->verticalScrollBar()->sizeHint().width();
 	const bool any = file->rowCount() > 0;
+	const int room = fileRoom();
 	// one line per light where the panel holds the columns, beside the scroll bar of the lights of the file where
 	// they scroll; two lines per light in a narrower panel. Every set has the same columns: they wrap together
+	setNameWidth(s_NameWidth);
 	bool wrapped = false;
 	int height = any ? file->heightFor(width, false) : 0;
-	bool scrolls = height > s_FileRowsHeight;
+	bool scrolls = height > room;
 	if (width - (scrolls ? bar : 0) < file->oneLineWidth())
 	{
 		wrapped = true;
 		height = any ? file->heightFor(width, true) : 0;
-		scrolls = height > s_FileRowsHeight;
+		scrolls = height > room;
 	}
 	m_Wrapped = wrapped;
+	// the names take the width the other columns of their line leave, up to that of the longest
+	int longest = 0;
+	for (const SRow &entry : m_Rows)
+		longest = qMax(longest, entry.Check->sizeHint().width());
+	for (const SLayerRow &entry : m_LayerRows)
+		longest = qMax(longest, entry.Check->sizeHint().width());
+	const int line = wrapped ? s_Indent - s_Spacing + s_NameWidth + s_SwatchWidth + s_MenuWidth + 3 * s_Spacing : file->oneLineWidth();
+	setNameWidth(qBound(s_NameWidth, longest, qMax(s_NameWidth, s_NameWidth + width - (scrolls ? bar : 0) - line)));
 	const NLMTLUI::CWrapRowsLayout::TWrap wrap = wrapped ? NLMTLUI::CWrapRowsLayout::WrapAlways : NLMTLUI::CWrapRowsLayout::WrapNever;
 	// the other sets leave the width of that scroll bar free, so that the columns of all sets stay in line
 	NLMTLUI::CWrapRowsLayout *others[3] = { m_Sets[LightSetView].Grid, m_Sets[LightSetScene].Grid, m_LayersGrid };
@@ -1157,10 +1105,11 @@ void CLightingPanel::reflow()
 	file->setWrap(wrap);
 	m_FileScroll->setVisible(any);
 	m_FileScroll->setVerticalScrollBarPolicy(scrolls ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAlwaysOff);
-	m_FileScroll->setFixedHeight(qMin(height, s_FileRowsHeight));
-	// the panel is never narrower than the two lines of a light beside that scroll bar
+	m_FileScroll->setFixedHeight(qMin(height, room));
+	// the panel is never narrower than the two lines of a light beside that scroll bar, in a tab of any height
 	const bool scrollsWrapped = any && file->heightFor(width, true) > s_FileRowsHeight;
 	m_FileScroll->setMinimumWidth(file->wrappedWidth() + (scrollsWrapped ? bar : 0));
+	m_Reflowing = false;
 }
 
 int CLightingPanel::lineOf(const QWidget *control) const
@@ -1179,8 +1128,9 @@ int CLightingPanel::oneLineWidth() const
 {
 	const NLMTLUI::CWrapRowsLayout *file = m_Sets[LightSetFile].Grid;
 	const QMargins margins = layout()->contentsMargins();
-	const int columns = file->oneLineWidth();
+	// (with the names as wide as they are at least)
+	const int columns = file->oneLineWidth() - (m_NameWidth - s_NameWidth);
 	// (with the scroll bar of the lights of the file where they scroll on one line each)
-	const bool scrolls = file->rowCount() > 0 && file->heightFor(columns, false) > s_FileRowsHeight;
+	const bool scrolls = file->rowCount() > 0 && file->heightFor(columns, false) > fileRoom();
 	return columns + margins.left() + margins.right() + 2 * frameWidth() + (scrolls ? m_FileScroll->verticalScrollBar()->sizeHint().width() : 0);
 }
