@@ -22,6 +22,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/dependency_watcher.h
   ui/edit_interfaces.cpp
   ui/edit_interfaces.h
+  ui/info_split.cpp
+  ui/info_split.h
   ui/lighting_controller.cpp
   ui/lighting_controller.h
   ui/lighting_panel.cpp

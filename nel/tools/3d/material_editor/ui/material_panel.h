@@ -34,6 +34,7 @@
 #include "ui/edit_interfaces.h"
 
 class CMaterialRollouts;
+class CInfoSplit;
 class CNoteList;
 class QAction;
 class QComboBox;
@@ -84,8 +85,14 @@ public:
 	/// What there is to say of the material, in full: the read-only reason, the problems and the notes of the last save, a
 	/// line each; empty when none. The panel shows each in a few words (noteList).
 	QString messageText() const;
-	/// The lines under the title.
+	/// The lines of the notes, at the head of the section under the rollouts.
 	CNoteList *noteList() const { return m_NoteList; }
+	/// The rollouts right under the name, and under them the section of what there is to say of the material: its notes, what
+	/// the export makes of a Standard material and its conversion, where it is used, and where the model keeps its NeL data. It is
+	/// shown for a material there is something to say of besides where it is used.
+	CInfoSplit *infoSplit() const { return m_Split; }
+	/// The most serious level of what is wrong with the material (information for nothing), for a mark on the tab of the panel.
+	TProblemLevel noticeLevel() const { return m_NoticeLevel; }
 	/// What the last save of the shown model reported (IEditorDocument::saveNotes): listed under the
 	/// material's own messages until the next save, a revert or another model.
 	void setSaveNotes(const QStringList &lines);
@@ -99,7 +106,7 @@ public:
 
 	CMaterialRollouts *rollouts() const { return m_Rollouts; }
 	NLMTLUI::CRolloutStack *rolloutStack() const { return m_Stack; }
-	/// Where the shown material is used (IMaterialEditTarget::useText), under its name.
+	/// Where the shown material is used (IMaterialEditTarget::useText): in the section, and in the tooltip of the name.
 	QLabel *useLabel() const { return m_Use; }
 
 	/// The folders of the project: a path inside them is shown relative to them in the messages (the full
@@ -108,7 +115,7 @@ public:
 	/// A text with the paths inside the project shown relative to it.
 	QString shortenPaths(const QString &text) const;
 
-	/// Where the shown model keeps its NeL data: the small selector of the header ("NeL data: in file /
+	/// Where the shown model keeps its NeL data: the small selector of the section ("NeL data: in file /
 	/// sidecar"), disabled with the reason as its tooltip when the model has no choice, and under it what the next save
 	/// moves or replaces, a line each; hidden for a model without the choice (a .max file) and without a model. What holds of
 	/// every save is in the tooltip of the selector.
@@ -123,6 +130,7 @@ protected:
 signals:
 	/// The user chose where the NeL data goes.
 	void storageRequested(bool inFile);
+	void noticeLevelChanged(TProblemLevel level);
 
 private:
 	void updateState();
@@ -130,6 +138,8 @@ private:
 	void commitName();
 	/// The name field takes a name, or shows the name as a title with the reason as its tooltip
 	void setNameEditable(bool editable, const QString &toolTip);
+	void updateInfoShown();
+	void setNoticeLevel(TProblemLevel level);
 
 	QPointer<IMaterialEditTarget> m_Target;
 	QWidget *m_StorageRow;
@@ -139,7 +149,9 @@ private:
 	NLMTLUI::CElidedLabel *m_TitleContext;
 	QString m_TitleText;
 	bool m_Renaming = false;
+	CInfoSplit *m_Split;
 	CNoteList *m_NoteList;
+	TProblemLevel m_NoticeLevel = ProblemInformation;
 	/// The texts of the notes in full.
 	QString m_MessageText;
 	QStringList m_SaveNotes;

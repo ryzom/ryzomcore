@@ -82,6 +82,10 @@ public:
 
 	QString title() const { return m_Title; }
 	void setTitle(const QString &title);
+	/// A few words at the right end of the title bar, dimmed, about what the rollout shows now ("1 of 2 nodes"); toolTip says it
+	/// in full. They take no room of the content, and the title, by which the state of the rollout is kept, stays.
+	void setRemark(const QString &remark, const QString &toolTip = QString());
+	QString remark() const { return m_Remark; }
 
 	/// The widget the rollout shows when it is open. The rollout takes it over; one that was set before is deleted.
 	void setContent(QWidget *content);
@@ -108,6 +112,7 @@ private:
 	friend class CRolloutBody;
 
 	QString m_Title;
+	QString m_Remark;
 	bool m_Open = true;
 	bool m_FillWidth = false;
 	QWidget *m_Content = nullptr;

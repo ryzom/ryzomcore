@@ -26,6 +26,7 @@
  */
 
 #include "ui/node_page.h"
+#include "ui/info_split.h"
 #include "ui/note_list.h"
 
 #include "widgets/color_swatch.h"
@@ -209,12 +210,35 @@ CNodePage::CNodePage(NLMTLUI::IRolloutStateStore *store, QWidget *parent, double
 	// Enter takes a new name (as the focus leaving the field with a name typed does), Esc gives the name back
 	m_Name->installEventFilter(this);
 	connect(m_Name, &QLineEdit::editingFinished, this, &CNodePage::commitName);
+	// (as high without its frame as with it: the rollouts under it stay where they are)
+	m_Name->setFrame(true);
+	m_Name->setFixedHeight(m_Name->sizeHint().height());
+	m_Name->setFrame(false);
 	layout->addWidget(m_Name);
-	m_Kind = new QLabel(this);
-	m_Kind->setObjectName("nodeKind");
-	m_Kind->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	m_Kind->setForegroundRole(QPalette::PlaceholderText);
-	layout->addWidget(m_Kind);
+	m_Placeholder = new QLabel("Select nodes in the Scene panel or in the view to edit their NeL properties.", this);
+	m_Placeholder->setObjectName("nodePlaceholder");
+	m_Placeholder->setWordWrap(true);
+	m_Placeholder->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+	m_Placeholder->setForegroundRole(QPalette::PlaceholderText);
+	layout->addWidget(m_Placeholder);
+
+	m_Stack = new NLMTLUI::CRolloutStack(this);
+	m_Stack->setObjectName("nodeRolloutScroll");
+	m_Stack->setName("node");
+	m_Stack->setStateStore(store);
+	m_Stack->setFillWidth(true);
+	m_Stack->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+	m_Stack->setMaximumContentWidth(qRound(CRolloutLayout::LegacyWidth * 1.4 * m_Scale) + 8);
+	// right under the name, whatever is selected; what there is to say of the nodes is in a section under them
+	m_Split = new CInfoSplit("node", "Notes", m_Stack, this);
+	layout->addWidget(m_Split, 1);
+	// never narrower than a rollout with the scroll bar beside it, also while no node is selected (as the Material page)
+	layout->addStrut(m_Stack->widthForContent(qRound(CRolloutLayout::LegacyWidth * m_Scale)) + 2 * m_Split->frameWidth());
+
+	// the section: a line for each thing to say of the nodes, the most serious first
+	QVBoxLayout *info = m_Split->infoLayout();
+	m_NoteList = new CNoteList("nodeMessage", this);
+	info->addWidget(m_NoteList);
 	// what the export makes of the node, with a mark where the tooltip says more; as wide as the panel, whatever the node is
 	m_ExportRow = new QWidget(this);
 	QHBoxLayout *exportRow = new QHBoxLayout(m_ExportRow);
@@ -231,28 +255,12 @@ CNodePage::CNodePage(NLMTLUI::IRolloutStateStore *store, QWidget *parent, double
 	m_Export->setTextFormat(Qt::PlainText);
 	m_Export->setTextInteractionFlags(Qt::TextSelectableByMouse);
 	exportRow->addWidget(m_Export, 1);
-	layout->addWidget(m_ExportRow);
-	m_NoteList = new CNoteList("nodeMessage", this);
-	layout->addWidget(m_NoteList);
-
-	m_Placeholder = new QLabel("Select nodes in the Scene panel or in the view to edit their NeL properties.", this);
-	m_Placeholder->setObjectName("nodePlaceholder");
-	m_Placeholder->setWordWrap(true);
-	m_Placeholder->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
-	m_Placeholder->setForegroundRole(QPalette::PlaceholderText);
-	layout->addWidget(m_Placeholder);
-
-	m_Stack = new NLMTLUI::CRolloutStack(this);
-	m_Stack->setObjectName("nodeRolloutScroll");
-	m_Stack->setName("node");
-	m_Stack->setStateStore(store);
-	m_Stack->setFillWidth(true);
-	m_Stack->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-	m_Stack->setMaximumContentWidth(qRound(CRolloutLayout::LegacyWidth * 1.4 * m_Scale) + 8);
-	layout->addWidget(m_Stack, 1);
-	// never narrower than a rollout with the scroll bar beside it, also while no node is selected (as the Material page)
-	layout->addStrut(m_Stack->widthForContent(qRound(CRolloutLayout::LegacyWidth * m_Scale)));
-
+	info->addWidget(m_ExportRow);
+	m_Kind = new QLabel(this);
+	m_Kind->setObjectName("nodeKind");
+	m_Kind->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	m_Kind->setForegroundRole(QPalette::PlaceholderText);
+	info->addWidget(m_Kind);
 	// what the nodes store of rows the export does not read on them
 	m_UnreadRow = new QWidget(this);
 	QHBoxLayout *unread = new QHBoxLayout(m_UnreadRow);
@@ -266,17 +274,18 @@ CNodePage::CNodePage(NLMTLUI::IRolloutStateStore *store, QWidget *parent, double
 	m_UnreadButton->setAutoDefault(false);
 	unread->addWidget(m_UnreadLabel, 1);
 	unread->addWidget(m_UnreadButton);
-	layout->addWidget(m_UnreadRow);
+	info->addWidget(m_UnreadRow);
 	m_UnreadList = new QWidget(this);
 	m_UnreadList->setObjectName("nodeUnreadList");
 	m_UnreadLayout = new QVBoxLayout(m_UnreadList);
 	m_UnreadLayout->setContentsMargins(0, 0, 0, 0);
 	m_UnreadLayout->setSpacing(2);
-	layout->addWidget(m_UnreadList);
+	info->addWidget(m_UnreadList);
 	connect(m_UnreadButton, &QPushButton::clicked, this, [this]() {
 		m_UnreadOpen = !m_UnreadOpen;
 		refreshUnread();
 	});
+	info->addStretch(1);
 	m_Built = true;
 	refresh();
 }
@@ -504,8 +513,6 @@ void CNodePage::buildRollouts(uint32 kinds)
 		QWidget *panel = new QWidget();
 		CRolloutLayout *layout = new CRolloutLayout(panel, m_Scale);
 		layout->setFillWidth(true);
-		// how many of the selected nodes the rollout is about, when not all (refreshRows gives the text)
-		layout->addLabel(QString("part:%1").arg(r), QString(), attrs().left());
 		QString group;
 		bool open = false;
 		for (TNodeProp prop : props)
@@ -1114,7 +1121,10 @@ void CNodePage::refresh()
 	m_Name->setVisible(!m_Nodes.empty());
 	m_Kind->setVisible(!m_Nodes.empty());
 	m_ExportRow->setVisible(!m_Nodes.empty());
-	m_Stack->setVisible(!m_Nodes.empty() && !m_Rows.isEmpty());
+	// (without a row to show its place stays: the section is at the bottom)
+	m_Stack->setVisible(!m_Nodes.empty());
+	// what the export makes of a node is always said
+	m_Split->setInfoShown(!m_Nodes.empty());
 	// a name typed for other nodes is not one of these
 	if (m_Nodes != before)
 		m_Name->setModified(false);
@@ -1136,6 +1146,7 @@ void CNodePage::refreshHeader()
 		m_Export->clear();
 		m_MessageText.clear();
 		m_NoteList->setNotes(QVector<SNote>());
+		setNoticeLevel(ProblemInformation);
 		return;
 	}
 	const SSceneNode *first = m_Scene->node(m_Nodes[0]);
@@ -1266,6 +1277,18 @@ void CNodePage::refreshHeader()
 	}
 	m_MessageText = plain.join("\n");
 	m_NoteList->setNotes(notes);
+	TProblemLevel worst = exportProblem ? ProblemWarning : ProblemInformation;
+	for (const SNote &note : notes)
+		worst = qMax(worst, note.Level);
+	setNoticeLevel(worst);
+}
+
+void CNodePage::setNoticeLevel(TProblemLevel level)
+{
+	if (level == m_NoticeLevel)
+		return;
+	m_NoticeLevel = level;
+	emit noticeLevelChanged(level);
 }
 
 void CNodePage::refreshRows()
@@ -1274,15 +1297,11 @@ void CNodePage::refreshRows()
 		return;
 	for (SRow &row : m_Rows)
 		refreshRow(row);
-	// a rollout that is about a part of the selected nodes says so in its first line
+	// a rollout that is about a part of the selected nodes says so in its title bar
 	for (int i = 0; i < m_Stack->count(); ++i)
 	{
 		NLMTLUI::CRollout *rollout = m_Stack->rolloutAt(i);
-		CRolloutLayout *layout = rollout->content() ? qobject_cast<CRolloutLayout *>(rollout->content()->layout()) : nullptr;
-		if (!layout)
-			continue;
 		const uint r = rollout->objectName().section(':', 1).toUInt();
-		const QString id = QString("part:%1").arg(r);
 		int reads = 0;
 		for (quint32 node : m_Nodes)
 		{
@@ -1292,9 +1311,7 @@ void CNodePage::refreshRows()
 			reads += any ? 1 : 0;
 		}
 		const bool part = reads < (int)m_Nodes.size();
-		if (NLMTLUI::CElidedLabel *label = layout->find<NLMTLUI::CElidedLabel>(id))
-			label->setText(part ? QString("Read on %1 of the %2 selected nodes.").arg(reads).arg(m_Nodes.size()) : QString());
-		layout->setCollapsed(id, !part);
+		rollout->setRemark(part ? QString("%1 of %2 nodes").arg(reads).arg(m_Nodes.size()) : QString(), QString("Read on %1 of the %2 selected nodes.").arg(reads).arg(m_Nodes.size()));
 	}
 }
 

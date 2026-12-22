@@ -1242,23 +1242,27 @@ QIcon sceneKind(int kind)
 	return s_Icons[at];
 }
 
+QIcon marked(const QIcon &icon, const QColor &colour)
+{
+	QIcon marked;
+	for (int size : s_IconSizes)
+	{
+		QPixmap pixmap = icon.pixmap(QSize(size, size), 1.0);
+		QPainter painter(&pixmap);
+		const int side = qMax(6, size * 9 / 16);
+		painter.drawPixmap(size - side, size - side, Icons::light(colour, side));
+		painter.end();
+		marked.addPixmap(pixmap);
+	}
+	return marked;
+}
+
 QIcon sceneKindProblem(int kind)
 {
 	static QIcon s_Icons[16];
 	const int at = kind >= 0 && kind < 16 ? kind : 15;
 	if (s_Icons[at].isNull())
-	{
-		const QIcon plain = sceneKind(kind);
-		for (int size : s_IconSizes)
-		{
-			QPixmap pixmap = plain.pixmap(size, size);
-			QPainter painter(&pixmap);
-			const int side = qMax(6, size * 9 / 16);
-			painter.drawPixmap(size - side, size - side, Icons::light(s_FailedRed, side));
-			painter.end();
-			s_Icons[at].addPixmap(pixmap);
-		}
-	}
+		s_Icons[at] = marked(sceneKind(kind), s_FailedRed);
 	return s_Icons[at];
 }
 

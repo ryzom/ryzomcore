@@ -40,6 +40,7 @@
 #include <functional>
 #include <vector>
 
+class CInfoSplit;
 class CNoteList;
 class QLabel;
 class QLineEdit;
@@ -119,6 +120,11 @@ public:
 	QString messageText() const { return m_MessageText; }
 	/// The lines under the header.
 	CNoteList *noteList() const { return m_NoteList; }
+	/// The rollouts right under the name, and under them the section of what there is to say of the nodes: the notes, what the
+	/// export makes of them, their class, and the stored properties without an effect. It is shown while a node is selected.
+	CInfoSplit *infoSplit() const { return m_Split; }
+	/// The most serious level of what is wrong with the nodes (information for nothing), for a mark on the tab of the page.
+	TProblemLevel noticeLevel() const { return m_NoticeLevel; }
 	QLabel *placeholder() const { return m_Placeholder; }
 	NLMTLUI::CRolloutStack *rolloutStack() const { return m_Stack; }
 	/// The titles of the rollouts shown, in order.
@@ -186,6 +192,7 @@ protected:
 signals:
 	/// A passing message for the status bar (why an edit or a rename was refused).
 	void hint(const QString &text);
+	void noticeLevelChanged(TProblemLevel level);
 	/// The user asked for a node by a name of the LOD list.
 	void selectNodeRequested(quint32 node);
 
@@ -196,6 +203,7 @@ private:
 	void buildRollouts(uint32 kinds);
 	void addRow(NLMTLUI::CRolloutLayout *layout, NLSCENEPROPS::TNodeProp prop);
 	void refreshHeader();
+	void setNoticeLevel(TProblemLevel level);
 	/// The name field taken (Enter, or the focus leaving it with a text typed)
 	void commitName();
 	void refreshRows();
@@ -230,7 +238,9 @@ private:
 	QWidget *m_ExportRow;
 	QLabel *m_ExportMark;
 	QLabel *m_Export;
+	CInfoSplit *m_Split;
 	CNoteList *m_NoteList;
+	TProblemLevel m_NoticeLevel = ProblemInformation;
 	QString m_MessageText;
 	QLabel *m_Placeholder;
 	NLMTLUI::CRolloutStack *m_Stack;

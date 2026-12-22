@@ -338,6 +338,8 @@ CJsonValue widgetJson(CEditorCtrl &ctrl, QWidget *widget, const QHash<QWidget *,
 	else if (NLMTLUI::CRollout *rollout = qobject_cast<NLMTLUI::CRollout *>(widget))
 	{
 		w.set("title", windowJson(ctrl, rollout->title()));
+		if (!rollout->remark().isEmpty())
+			w.set("remark", windowJson(ctrl, rollout->remark()));
 		w.set("open", rollout->isOpen());
 	}
 	else if (NLMTLUI::CGroupBox *group = qobject_cast<NLMTLUI::CGroupBox *>(widget))

@@ -116,6 +116,13 @@ protected:
 
 		painter.setPen(palette().color(group, QPalette::ButtonText));
 		painter.drawText(box.adjusted(signSize + 14, 0, -(signSize + 14), 0), Qt::AlignHCenter | Qt::AlignVCenter | Qt::TextSingleLine, fontMetrics().elidedText(m_Rollout->title(), Qt::ElideRight, box.width() - 2 * (signSize + 14)));
+		// the remark at the right, up to the title
+		if (!m_Rollout->remark().isEmpty())
+		{
+			const int room = (box.width() - fontMetrics().horizontalAdvance(m_Rollout->title())) / 2 - 12;
+			painter.setPen(palette().color(group, QPalette::PlaceholderText));
+			painter.drawText(box.adjusted(0, 0, -6, 0), Qt::AlignRight | Qt::AlignVCenter | Qt::TextSingleLine, fontMetrics().elidedText(m_Rollout->remark(), Qt::ElideRight, room));
+		}
 	}
 
 private:
@@ -223,6 +230,13 @@ void CRollout::setTitle(const QString &title)
 {
 	m_Title = title;
 	m_TitleBar->updateGeometry();
+	m_TitleBar->update();
+}
+
+void CRollout::setRemark(const QString &remark, const QString &toolTip)
+{
+	m_Remark = remark;
+	m_TitleBar->setToolTip(remark.isEmpty() ? QString() : toolTip);
 	m_TitleBar->update();
 }
 

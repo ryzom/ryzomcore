@@ -40,9 +40,12 @@
 
 #include <functional>
 #include <memory>
+#include <utility>
+#include <vector>
 
 class CEditorSettings;
 class CFileNoticeBar;
+class CInfoSplit;
 class CLightingController;
 namespace NLQT {
 class CCommandLogDisplayer;
@@ -389,6 +392,8 @@ private:
 	void createBottomTabs();
 	/// The texts of the tabs and the status bar's line after the messages of the scene.
 	void updateBottomTabs();
+	/// The icons of the Material and the Node tab: with a light where something is wrong with what the page shows.
+	void updateEditTabs();
 	void updateBottomToggle();
 	/// The panel of the tabs was closed or opened: its height kept or given back, the settings.
 	void onBottomFolded(bool folded);
@@ -398,6 +403,8 @@ private:
 	int defaultBottomHeight(int total) const;
 	/// Multi/Sub-Object at the width it had beside the samples, else at its share; its width as it is, for the next time.
 	void placeMultiSub();
+	/// The sections under the rollouts of the Material and the Node page, with the names the settings keep their heights by.
+	std::vector<std::pair<const char *, CInfoSplit *>> infoSplits() const;
 	void noteMultiSubWidth();
 	void restoreLayout();
 	void applyDefaultSizes();

@@ -74,6 +74,7 @@
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
 #include "ui/model_formats.h"
+#include "ui/info_split.h"
 #include "ui/node_page.h"
 #include "ui/notice_bar.h"
 #include "ui/panel_frame.h"
@@ -106,6 +107,8 @@ const char *s_ColumnsName = "columns";
 const char *s_UpperName = "upper";
 const char *s_CentreName = "centre";
 const char *s_MaterialsName = "materials";
+const char *s_MaterialInfoName = "materialInfo";
+const char *s_NodeInfoName = "nodeInfo";
 
 /// The names of the tabs of the panel at the right.
 const char *s_MaterialTabName = "material";
@@ -770,6 +773,9 @@ void CMainWindow::createPanels()
 		emit editPageChanged(page);
 	});
 
+	connect(m_MaterialPanel, &CMaterialPanel::noticeLevelChanged, this, &CMainWindow::updateEditTabs);
+	connect(m_NodePage, &CNodePage::noticeLevelChanged, this, &CMainWindow::updateEditTabs);
+
 	m_Columns = new QSplitter(Qt::Horizontal);
 	m_Columns->setObjectName("columnsSplitter");
 	m_Columns->setChildrenCollapsible(false);
@@ -782,6 +788,19 @@ void CMainWindow::createPanels()
 	connect(m_Viewport, &CViewportWidget::driverReady, this, &CMainWindow::onDriverReady);
 	connect(m_Viewport, &CViewportWidget::driverFailed, this, &CMainWindow::onDriverFailed);
 	connect(m_Viewport, &CViewportWidget::viewProblem, this, [this](const QString &text) { showError(text); });
+}
+
+void CMainWindow::updateEditTabs()
+{
+	// what is wrong with the material or the nodes is said at the foot of their page: a light on the icon of its tab says from
+	// the edge of the window that there is something, also while the other page is shown
+	const auto icon = [this](const QIcon &plain, TProblemLevel level) {
+		if (level == ProblemInformation)
+			return plain;
+		return Icons::marked(plain, NLMTLUI::severityColour(palette(), level == ProblemError ? NLMTLUI::TSeverity::Error : NLMTLUI::TSeverity::Warning));
+	};
+	m_EditTabs->setTabIcon(m_EditTabs->indexOf(QString::fromLatin1(s_MaterialTabName)), icon(Icons::tabMaterial(), m_MaterialPanel->noticeLevel()));
+	m_EditTabs->setTabIcon(m_EditTabs->indexOf(QString::fromLatin1(s_NodeTabName)), icon(Icons::tabNode(), m_NodePage->noticeLevel()));
 }
 
 CMainWindow::TEditPage CMainWindow::editPage() const
@@ -1369,7 +1388,18 @@ void CMainWindow::restoreLayout()
 	const QList<int> materials = m_Settings->splitterSizes(s_MaterialsName);
 	m_MultiSubWidth = materials.size() == 2 && materials[0] > 0 && materials[1] > 0 ? materials[1] : 0;
 	placeMultiSub();
+	// the sections under the rollouts of the two pages, each at the height it was given
+	for (const std::pair<const char *, CInfoSplit *> &page : infoSplits())
+	{
+		const QList<int> sizes = m_Settings->splitterSizes(page.first);
+		page.second->setInfoHeight(sizes.size() == 2 ? sizes[1] : 0);
+	}
 	updateBottomToggle();
+}
+
+std::vector<std::pair<const char *, CInfoSplit *>> CMainWindow::infoSplits() const
+{
+	return { { s_MaterialInfoName, m_MaterialPanel->infoSplit() }, { s_NodeInfoName, m_NodePage->infoSplit() } };
 }
 
 void CMainWindow::resetLayout()
@@ -1380,6 +1410,8 @@ void CMainWindow::resetLayout()
 	placeBottomPanel();
 	m_MultiSubWidth = 0;
 	placeMultiSub();
+	for (const std::pair<const char *, CInfoSplit *> &page : infoSplits())
+		page.second->setInfoHeight(0);
 	showHint("The panels are back in the proportions of the default layout.");
 }
 
@@ -1392,6 +1424,13 @@ void CMainWindow::saveLayout()
 	const int bottom = isBottomPanelShown() ? m_BottomPanel->height() : m_BottomHeight;
 	if (bottom > 0)
 		m_Settings->setBottomPanelHeight(bottom);
+	// the sections under the rollouts, at the height the user gave them, also while they are not shown
+	for (const std::pair<const char *, CInfoSplit *> &page : infoSplits())
+	{
+		const int height = page.second->infoHeight();
+		if (height > 0)
+			m_Settings->setSplitterSizes(page.first, QList<int>() << qMax(1, page.second->height() - page.second->handleWidth() - height) << height);
+	}
 	// the samples beside Multi/Sub-Object: as they are while both are shown, else as they were when they last were
 	noteMultiSubWidth();
 	if (m_MultiSubWidth > 0)
@@ -1416,9 +1455,11 @@ void CMainWindow::changeEvent(QEvent *event)
 	QMainWindow::changeEvent(event);
 	if (event->type() == QEvent::ActivationChange && isActiveWindow())
 		emit windowActivated();
-	// a theme change: the marks of the Messages tab, of the status bar's line and of its error line in the colours of the new palette
+	// a theme change: the marks of the tabs, of the status bar's line and of its error line in the colours of the new palette
 	if (event->type() == QEvent::PaletteChange && m_MessagesPanel)
 		updateBottomTabs();
+	if (event->type() == QEvent::PaletteChange && m_EditTabs)
+		updateEditTabs();
 	if (event->type() == QEvent::PaletteChange && m_ErrorIcon)
 		m_ErrorIcon->setPixmap(Icons::light(NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Error), 12));
 }

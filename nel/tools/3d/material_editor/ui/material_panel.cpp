@@ -26,6 +26,7 @@
 
 #include "ui/material_panel.h"
 #include "ui/edit_interfaces.h"
+#include "ui/info_split.h"
 #include "ui/material_rollouts.h"
 #include "ui/note_list.h"
 #include "widgets/derived_palette.h"
@@ -71,28 +72,6 @@ CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *pare
 	layout->setContentsMargins(4, 4, 4, 4);
 	layout->setSpacing(4);
 
-	// where the model keeps its NeL data: a choice of the model, in the header
-	m_StorageRow = new QWidget(this);
-	m_StorageRow->setObjectName("storageRow");
-	QHBoxLayout *storage = new QHBoxLayout(m_StorageRow);
-	storage->setContentsMargins(0, 0, 0, 0);
-	storage->setSpacing(4);
-	QLabel *storageLabel = new QLabel("NeL data:", m_StorageRow);
-	m_StorageSelector = new QComboBox(m_StorageRow);
-	m_StorageSelector->setObjectName("storageSelector");
-	m_StorageSelector->addItem("in file");
-	m_StorageSelector->addItem("sidecar");
-	m_StorageSelector->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-	storageLabel->setBuddy(m_StorageSelector);
-	storage->addWidget(storageLabel);
-	storage->addWidget(m_StorageSelector);
-	storage->addStretch(1);
-	layout->addWidget(m_StorageRow);
-	connect(m_StorageSelector, QOverload<int>::of(&QComboBox::activated), this, [this](int index) { emit storageRequested(index == 0); });
-	m_StorageNote = new CNoteList("storageNote", this);
-	layout->addWidget(m_StorageNote);
-	m_StorageRow->hide();
-
 	// the name of the material, which renames it where the document allows it, and where a sub-material is
 	QHBoxLayout *titleRow = new QHBoxLayout();
 	titleRow->setSpacing(4);
@@ -106,35 +85,12 @@ CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *pare
 	m_TitleContext = new NLMTLUI::CElidedLabel(QString(), this);
 	m_TitleContext->setObjectName("materialTitleContext");
 	m_TitleContext->setElideMode(Qt::ElideMiddle);
+	// (as high with its frame as without it: the rollouts under it stay where they are)
+	m_NameEdit->setFixedHeight(m_NameEdit->sizeHint().height());
 	titleRow->addWidget(m_NameEdit, 1);
 	titleRow->addWidget(m_TitleContext);
 	layout->addLayout(titleRow);
 	connect(m_NameEdit, &QLineEdit::editingFinished, this, &CMaterialPanel::commitName);
-	// where the material is used: on which nodes, in which Multi/Sub-Object, or held by something else
-	m_Use = new NLMTLUI::CWrappingLabel(QString(), this);
-	m_Use->setObjectName("materialUse");
-	m_Use->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	m_Use->setForegroundRole(QPalette::PlaceholderText);
-	m_Use->hide();
-	layout->addWidget(m_Use);
-
-	// a line for each thing to say of it: the rollouts keep their place whatever that is
-	m_NoteList = new CNoteList("materialMessage", this);
-	layout->addWidget(m_NoteList);
-
-	// a Standard material: the conversion, when the document can make it
-	m_Convert = new QPushButton("Convert to NeL Material", this);
-	m_Convert->setObjectName("convertButton");
-	m_Convert->hide();
-	layout->addWidget(m_Convert, 0, Qt::AlignLeft);
-	connect(m_Convert, &QPushButton::clicked, this, [this]() {
-		if (m_Target)
-			m_Target->requestConvertToNel();
-	});
-	// a Standard material edited in place: what the export makes of it
-	m_StandardInfo = new CNoteList("standardInfo", this);
-	layout->addWidget(m_StandardInfo);
-
 	m_Placeholder = new QLabel("Select a material in the Materials panel or in the view.", this);
 	m_Placeholder->setObjectName("materialPlaceholder");
 	m_Placeholder->setWordWrap(true);
@@ -142,6 +98,7 @@ CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *pare
 	m_Placeholder->setForegroundRole(QPalette::PlaceholderText);
 	layout->addWidget(m_Placeholder);
 
+	// the rollouts right under the name, whatever the material is; what there is to say of it is in a section under them
 	m_Stack = new NLMTLUI::CRolloutStack(this);
 	m_Stack->setObjectName("rolloutScroll");
 	m_Stack->setName("material");
@@ -157,10 +114,59 @@ CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *pare
 	// wider than the legacy rollout up to the point where the longest texts of the script fit; a wider
 	// panel keeps the rollouts at the left, dense as they were
 	m_Stack->setMaximumContentWidth(qRound(NLMTLUI::CRolloutLayout::LegacyWidth * MaximumWidthFactor * layoutScale) + 8);
-	layout->addWidget(m_Stack, 1);
+	m_Split = new CInfoSplit("material", "Notes", m_Stack, this);
+	layout->addWidget(m_Split, 1);
 	// never narrower than a rollout with the scroll bar beside it, also while no material is shown: no rollout is cut
 	// or scrolls sideways, and the least width of the panel does not change with what it shows
-	layout->addStrut(m_Stack->widthForContent(qRound(NLMTLUI::CRolloutLayout::LegacyWidth * layoutScale)));
+	layout->addStrut(m_Stack->widthForContent(qRound(NLMTLUI::CRolloutLayout::LegacyWidth * layoutScale)) + 2 * m_Split->frameWidth());
+
+	// the section: a line for each thing to say of the material, the most serious first
+	QVBoxLayout *info = m_Split->infoLayout();
+	m_NoteList = new CNoteList("materialMessage", this);
+	info->addWidget(m_NoteList);
+	// a Standard material edited in place: what the export makes of it
+	m_StandardInfo = new CNoteList("standardInfo", this);
+	info->addWidget(m_StandardInfo);
+	// a Standard material: the conversion, when the document can make it
+	m_Convert = new QPushButton("Convert to NeL Material", this);
+	m_Convert->setObjectName("convertButton");
+	m_Convert->hide();
+	info->addWidget(m_Convert, 0, Qt::AlignLeft);
+	connect(m_Convert, &QPushButton::clicked, this, [this]() {
+		if (m_Target)
+			m_Target->requestConvertToNel();
+	});
+	// where the material is used: on which nodes, in which Multi/Sub-Object, or held by something else
+	m_Use = new NLMTLUI::CWrappingLabel(QString(), this);
+	m_Use->setObjectName("materialUse");
+	m_Use->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	m_Use->setForegroundRole(QPalette::PlaceholderText);
+	m_Use->hide();
+	info->addWidget(m_Use);
+
+	// where the model keeps its NeL data: a choice of the model
+	m_StorageRow = new QWidget(this);
+	m_StorageRow->setObjectName("storageRow");
+	QHBoxLayout *storage = new QHBoxLayout(m_StorageRow);
+	storage->setContentsMargins(0, 0, 0, 0);
+	storage->setSpacing(4);
+	QLabel *storageLabel = new QLabel("NeL data:", m_StorageRow);
+	m_StorageSelector = new QComboBox(m_StorageRow);
+	m_StorageSelector->setObjectName("storageSelector");
+	m_StorageSelector->addItem("in file");
+	m_StorageSelector->addItem("sidecar");
+	m_StorageSelector->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+	storageLabel->setBuddy(m_StorageSelector);
+	storage->addWidget(storageLabel);
+	storage->addWidget(m_StorageSelector);
+	storage->addStretch(1);
+	info->addWidget(m_StorageRow);
+	connect(m_StorageSelector, QOverload<int>::of(&QComboBox::activated), this, [this](int index) { emit storageRequested(index == 0); });
+	m_StorageNote = new CNoteList("storageNote", this);
+	info->addWidget(m_StorageNote);
+	m_StorageRow->hide();
+
+	info->addStretch(1);
 	updateState();
 }
 
@@ -250,6 +256,10 @@ void CMaterialPanel::updateState()
 			notes << SNote(level, i < labels.size() ? labels[i] : QString(), problems[i], i < details.size() ? details[i] : QString());
 		}
 	}
+	// the most serious of what is wrong with the material (what a save said was said when it was made)
+	TProblemLevel worst = ProblemInformation;
+	for (const SNote &note : notes)
+		worst = qMax(worst, note.Level);
 	// what the last save of the model said, whichever material is shown
 	for (const QString &line : m_SaveNotes)
 	{
@@ -258,6 +268,7 @@ void CMaterialPanel::updateState()
 	}
 	m_MessageText = lines.join("\n");
 	m_NoteList->setNotes(notes);
+	setNoticeLevel(worst);
 	if (!m_Target)
 	{
 		setTitle(QString());
@@ -266,6 +277,7 @@ void CMaterialPanel::updateState()
 		m_StandardInfo->setNotes(QVector<SNote>());
 		m_Use->hide();
 		m_Rollouts->setRolloutsVisible(false);
+		updateInfoShown();
 		return;
 	}
 	m_Placeholder->hide();
@@ -278,7 +290,9 @@ void CMaterialPanel::updateState()
 	m_Use->setVisible(!uses.isEmpty());
 	QString renameReason;
 	const bool renamable = m_Target->canRename(renameReason);
-	setNameEditable(renamable, renamable ? QString("The name of the material: type another one and press Enter to rename it (one undo step)") : renameReason);
+	// (where it is used is said here too: the section with it is not shown for a material there is nothing else to say of)
+	const QString rename = renamable ? QString("The name of the material: type another one and press Enter to rename it (one undo step)") : renameReason;
+	setNameEditable(renamable, uses.isEmpty() ? rename : uses + "\n" + rename);
 	// a material of another class has no NeL parameters to show; a Standard material that is edited in place shows the
 	// values the export reads of it, and what the export makes of them
 	const bool nel = m_Target->params().Kind == NLMTL::MaterialNel;
@@ -289,7 +303,7 @@ void CMaterialPanel::updateState()
 	QVector<SNote> info;
 	if (standard)
 		info << SNote(ProblemInformation, exportLabel.isEmpty() ? QString("A Standard material") : "Export: " + exportLabel,
-		    QString("A Standard material. The export reads the values below, its Diffuse map, and whether it has an Opacity and a Specular map that "
+		    QString("A Standard material. The export reads the values shown here, its Diffuse map, and whether it has an Opacity and a Specular map that "
 		            "are switched on. %1")
 		        .arg(exportText)
 		        .trimmed());
@@ -310,6 +324,21 @@ void CMaterialPanel::updateState()
 			tip += "\n- " + consequences[i];
 	}
 	m_Convert->setToolTip(tip);
+	updateInfoShown();
+}
+
+void CMaterialPanel::updateInfoShown()
+{
+	// where the material is used opens the section for no material alone: it is said for nearly every one
+	m_Split->setInfoShown(!m_NoteList->notes().isEmpty() || !m_StandardInfo->notes().isEmpty() || !m_Convert->isHidden() || !m_StorageRow->isHidden());
+}
+
+void CMaterialPanel::setNoticeLevel(TProblemLevel level)
+{
+	if (level == m_NoticeLevel)
+		return;
+	m_NoticeLevel = level;
+	emit noticeLevelChanged(level);
 }
 
 void CMaterialPanel::setTitle(const QString &title)
@@ -402,4 +431,5 @@ void CMaterialPanel::setStorage(const IEditorDocument::SStorageState &state)
 	                                                      "on the next save. The materials assigned to its nodes are always written into the model file.")
 	                                            : state.Reason);
 	m_StorageNote->setNotes(state.Shown ? state.Notes : QVector<SNote>());
+	updateInfoShown();
 }
