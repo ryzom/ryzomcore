@@ -196,6 +196,9 @@ public:
 	/// that opens read-only, a material without a name...). A material that cannot be edited is
 	/// shown with every control disabled and this reason at the top of the panel.
 	virtual QString readOnlyReason() const = 0;
+	/// That reason is the file of the material being read-only on disk: of every material alike, said once for the file above the
+	/// view (IEditorDocument::readOnlyFile) and not on the page of each.
+	virtual bool isFileReadOnly() const { return false; }
 	/// What is wrong with the material as it is (values the build refuses, textures that do not
 	/// resolve...), one message per problem; shown under the title.
 	virtual QStringList problems() const = 0;
@@ -657,6 +660,8 @@ public:
 		reason = "This model has no NeL properties on its nodes to edit.";
 		return false;
 	}
+	/// The nodes take no edits because the file is read-only on disk, as IMaterialEditTarget::isFileReadOnly.
+	virtual bool isFileReadOnly() const { return false; }
 	/// Stores a value on the nodes of the list the export reads the row on, one undo step (a gesture: one step for
 	/// all its updates); false with the reason when it is refused (nothing is stored then).
 	virtual bool setNodeProp(const std::vector<quint32> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue &value,
@@ -827,6 +832,11 @@ public:
 	/// isChangedOnDisk holds because the model, read-only on disk when it was loaded, can be written now: a
 	/// reload opens it for editing (the file itself did not change).
 	virtual bool isWritableAgain() const { return false; }
+	/// The file a save writes (the model, or its sidecar) when it is read-only on disk, as checkDisk() found it last: a model
+	/// opened so takes no edit (canSave has the reason), one that could be written then, or keeps its data in a sidecar, takes
+	/// them, and they are in the window alone until the file can be written. Empty when it can be. A change is told by
+	/// diskStateChanged.
+	virtual QString readOnlyFile() const { return QString(); }
 	/// Why the model takes no further edit and no save until it is loaded again: the editor's own copies of the file no longer
 	/// agree (with the remedy); empty when they do. The window offers the reload, as for a change on disk (diskStateChanged).
 	virtual QString structureError() const { return QString(); }

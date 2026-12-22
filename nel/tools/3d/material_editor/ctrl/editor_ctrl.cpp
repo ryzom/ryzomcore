@@ -517,7 +517,7 @@ void CEditorCtrl::watchDocument(IEditorDocument *document)
 	});
 	connect(document, &IEditorDocument::diskStateChanged, this, [this, guarded](bool changed) {
 		if (guarded)
-			addEvent("disk_changed", CJsonValue::object().set("path", toJson(relativeToGraphics(*this, guarded->path()))).set("changed", changed));
+			addEvent("disk_changed", CJsonValue::object().set("path", toJson(relativeToGraphics(*this, guarded->path()))).set("changed", changed).set("read_only_on_disk", !guarded->readOnlyFile().isEmpty()));
 	});
 	connect(document, &IEditorDocument::contentReplaced, this, [this, guarded]() {
 		if (guarded)

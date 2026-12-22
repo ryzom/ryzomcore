@@ -580,6 +580,13 @@ public:
 	/// reason (SLoadResult::ReadOnlyOnDisk), and the file can be written now (it was checked out, its attribute
 	/// changed): a reload opens it for editing. what names it.
 	bool writableAgain(QString *what = nullptr) const;
+	/// The document is read-only because its model file was read-only on disk when it was loaded, for no other reason: of
+	/// every material and node of it alike.
+	bool openedReadOnly() const { return m_StructureError.isEmpty() && !m_ReadOnlyReason.isEmpty() && m_ReadOnlyOnDisk; }
+	/// The file a save would write that is read-only on disk now: the model file of a document opened read-only for it, and
+	/// the file of the next save (IBackend::savedFile) of one that takes edits, which cannot be saved until it can be
+	/// written. Empty when it can be, and for a document read-only for another reason.
+	QString readOnlyFile() const;
 	/// Per node that differs from the load: what changed, by catalogue key (what a writer of the file
 	/// needs). New nodes are listed with StructureChanged and every key that differs from a new
 	/// material.

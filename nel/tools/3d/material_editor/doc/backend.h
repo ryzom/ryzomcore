@@ -502,6 +502,9 @@ public:
 	/// before choosing to overwrite, not only on hovering.
 	virtual bool overwriteWithoutCopy() const { return false; }
 
+	/// The file the next save writes the NeL data into: a save is refused while it is read-only on disk (the window says so
+	/// before, CDocument::readOnlyFile). Empty (the default) for a backend that has none to name.
+	virtual QString savedFile() const { return QString(); }
 	/// After a successful save: the files that were written (the document records their new stamps).
 	virtual QStringList writtenFiles() const { return QStringList(); }
 	/// After a save, whether it wrote or failed: what the user should know about it besides its result, one line each, by its

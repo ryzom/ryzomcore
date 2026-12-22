@@ -239,7 +239,8 @@ void CMaterialPanel::updateState()
 		const QStringList labels = m_Target->problemLabels();
 		// (the full messages of the path rules)
 		const QStringList details = m_Target->problemDetails();
-		if (!reason.isEmpty())
+		// (a file that is read-only on disk is said once, above the view)
+		if (!reason.isEmpty() && !m_Target->isFileReadOnly())
 		{
 			lines << shortenPaths(reason);
 			notes << readOnlyNote(reason);

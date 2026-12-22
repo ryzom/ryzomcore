@@ -191,6 +191,7 @@ public:
 	/// build, in the thread of the caller.
 	std::unique_ptr<ILightmapSceneSource> lightmapSceneSource(const CDocument &document, const std::shared_ptr<IBackend> &self,
 	    QString &reason) const override;
+	QString savedFile() const override { return m_Context.Path; }
 	QStringList writtenFiles() const override { return m_Written; }
 	SSaveNotes saveNotes() const override { return m_SaveNotes; }
 	QString thumbnailNote() const override { return m_ThumbnailNote; }

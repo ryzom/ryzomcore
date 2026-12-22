@@ -352,6 +352,10 @@ private:
 	void forgetAssignChecks();
 	/// The notice above the view about the file on disk: changed, writable again, or to be loaded again.
 	void updateDiskNotice();
+	/// The notice that the file a save writes is read-only on disk (IEditorDocument::readOnlyFile): information, a warning while
+	/// there are edits that cannot be saved. It gives way to the notice of a save that failed for it.
+	void updateReadOnlyNotice();
+	void clearSaveNotice();
 	/// A save as File > Save: one that fails is said above the view, with Save Again.
 	void saveOrSay();
 	/// The NeL data selector of the Material panel, for the shown model.

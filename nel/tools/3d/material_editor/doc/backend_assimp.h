@@ -105,6 +105,8 @@ public:
 	/// role of its shape, loses it or gets one, and the nodes say again what the export makes of them.
 	TRebuildOutcome tryRebuild(const CDocument &document, const SRebuildRequest &request, SRebuildResult &result, QString &error) override;
 	bool save(const CDocument &document, QString &error) override;
+	/// The model file or its sidecar, by where the next save puts the NeL data of the materials (metadataStorage).
+	QString savedFile() const override;
 	QStringList writtenFiles() const override;
 	SSaveNotes saveNotes() const override { return m_SaveNotes; }
 	std::unique_ptr<IBackend> newInstance() const override { return std::unique_ptr<IBackend>(new CAssimpBackend()); }

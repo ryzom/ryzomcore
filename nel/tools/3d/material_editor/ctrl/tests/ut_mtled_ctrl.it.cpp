@@ -3173,6 +3173,65 @@ TEST(MtledCtrl, TheNotedPathsOfTheWindowHideNothingOfTheProjectAndLeaveNoPieceOf
 	});
 }
 
+// A file that is read-only on disk, through the endpoint: the notice above the view in app.state (a note, without an action) and in
+// the tree of the widgets, not in the texts of the pages; the notice that offers Reload once the file can be written. A glTF that
+// keeps its NeL data in the file takes edits all the same: a warning while it has some
+TEST(MtledCtrl, AFileReadOnlyOnDisk)
+{
+	CCtrlFixture f;
+	QDir().mkpath(f.Editor.Project.file("max"));
+	const QString street = f.Editor.Project.file("max/street.max"), quads = f.Editor.Project.writeGltfModel("props/quads.gltf");
+	ASSERT_TRUE(QFile::copy(QString::fromUtf8(MTLED_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max", street));
+	const QFile::Permissions writable = QFile::permissions(quads) | QFile::WriteOwner | QFile::WriteUser;
+	const QFile::Permissions locked = QFile::ReadOwner | QFile::ReadUser | QFile::ReadGroup | QFile::ReadOther;
+	ASSERT_TRUE(QFile::setPermissions(street, locked));
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", json("{\"path\": \"max/street.max\"}"), 70000);
+		CJsonValue notices = ok(client, "app.state").get("notices");
+		ASSERT_EQ(notices.size(), 1u) << notices.toString();
+		EXPECT_EQ(notices.at(0).get("name").getString(), "readOnlyNotice");
+		EXPECT_EQ(notices.at(0).get("level").getString(), "note");
+		EXPECT_EQ(notices.at(0).get("text").getString(), "street.max is read-only on disk: it takes no edits.");
+		EXPECT_NE(notices.at(0).get("detail").getString().find("not checked out?"), std::string::npos) << notices.toString();
+		EXPECT_EQ(notices.at(0).get("actions").size(), 0u) << notices.toString();
+		const std::string bar = ok(client, "ui.tree", json("{\"root\": \"fileNotices\"}")).toString();
+		for (const char *part : { "readOnlyNoticeText", "street.max is read-only on disk" })
+			EXPECT_NE(bar.find(part), std::string::npos) << part << ": " << bar;
+		for (const char *page : { "node", "material" })
+		{
+			ok(client, "ui.page", CJsonValue::object().set("page", page));
+			EXPECT_EQ(ok(client, "ui.tree", json("{\"root\": \"materialPanel\", \"depth\": 12}")).toString().find("is read-only on disk\""), std::string::npos) << page;
+			EXPECT_EQ(ok(client, "app.state").get("notices").size(), 1u) << page;
+		}
+		CJsonValue disk = ok(client, "doc.check_disk");
+		EXPECT_TRUE(disk.get("read_only_on_disk").getBool()) << disk.toString();
+		EXPECT_FALSE(disk.get("writable_again").getBool()) << disk.toString();
+		ASSERT_TRUE(QFile::setPermissions(street, writable));
+		disk = ok(client, "doc.check_disk");
+		EXPECT_FALSE(disk.get("read_only_on_disk").getBool()) << disk.toString();
+		EXPECT_TRUE(disk.get("writable_again").getBool()) << disk.toString();
+		notices = ok(client, "app.state").get("notices");
+		ASSERT_EQ(notices.size(), 1u) << notices.toString();
+		EXPECT_EQ(notices.at(0).get("name").getString(), "diskNotice");
+
+		// a glTF: the choice of the place of its data decides which file a save writes
+		ok(client, "doc.open", json("{\"path\": \"props/quads.gltf\"}"), 70000);
+		ASSERT_TRUE(QFile::setPermissions(quads, locked));
+		EXPECT_FALSE(ok(client, "doc.check_disk").get("read_only_on_disk").getBool()) << "its data goes into a sidecar";
+		ok(client, "doc.storage", json("{\"place\": \"file\"}"));
+		notices = ok(client, "app.state").get("notices");
+		ASSERT_EQ(notices.size(), 1u) << notices.toString();
+		EXPECT_EQ(notices.at(0).get("level").getString(), "warning") << "an edit that cannot be saved";
+		EXPECT_EQ(notices.at(0).get("text").getString(), "quads.gltf is read-only on disk: its edits cannot be saved.");
+		ok(client, "doc.undo");
+		EXPECT_EQ(ok(client, "app.state").get("notices").size(), 0u);
+	});
+	QFile::setPermissions(street, writable);
+	QFile::setPermissions(quads, writable);
+}
+
 /// view.turn_to and view.orientation: the views of the navigation cube by name, at once, about the same target at the same
 /// distance, each a step of the view history
 TEST(MtledCtrl, TheViewsOfTheNavigationCube)

@@ -3623,6 +3623,11 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 	return true;
 }
 
+QString CAssimpBackend::savedFile() const
+{
+	return m_Storage == StorageModelFile ? fromUtf8(m_Path) : fromUtf8(m_SidecarPath);
+}
+
 QStringList CAssimpBackend::writtenFiles() const
 {
 	return m_Written;

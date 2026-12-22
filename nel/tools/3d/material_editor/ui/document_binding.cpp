@@ -183,6 +183,12 @@ QString CDocumentEditTarget::readOnlyReason() const
 	return reason.isEmpty() ? QString("The material cannot be edited.") : reason;
 }
 
+bool CDocumentEditTarget::isFileReadOnly() const
+{
+	const NLMTLDOC::CDocument *doc = document();
+	return doc && doc->isLoaded() && !doc->reloading() && doc->openedReadOnly();
+}
+
 QString CDocumentEditTarget::viewText(QString *label) const
 {
 	// a LightMap material: with the Lightmaps switch off (or unavailable for the model) its Normal stand-in (doc/: lightmaps built
@@ -1076,6 +1082,12 @@ bool CDocumentBindingScene::canEditNodeProp(quint32 node, NLSCENEPROPS::TNodePro
 	return doc->canEditNodeProp((NLMTLDOC::TSceneNodeId)node, prop, &reason);
 }
 
+bool CDocumentBindingScene::isFileReadOnly() const
+{
+	const NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc && doc->isLoaded() && !doc->reloading() && doc->openedReadOnly();
+}
+
 bool CDocumentBindingScene::setNodeProp(const std::vector<quint32> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue &value,
     const SInteraction &interaction, QString &error)
 {
@@ -1475,7 +1487,11 @@ CDocumentBindingDocument::CDocumentBindingDocument(NLMTLDOC::CSession *session, 
 	connect(document, &NLMTLDOC::CDocument::structureChanged, this, &CDocumentBindingDocument::onStructureChanged);
 	connect(document, &NLMTLDOC::CDocument::shapesRebuilt, this, &CDocumentBindingDocument::onShapesRebuilt);
 	connect(document, &NLMTLDOC::CDocument::reverted, this, &CDocumentBindingDocument::onReverted);
-	connect(document, &NLMTLDOC::CDocument::metadataStorageChanged, this, &IEditorDocument::storageChanged);
+	connect(document, &NLMTLDOC::CDocument::metadataStorageChanged, this, [this]() {
+		// (the next save writes another file)
+		checkDisk();
+		emit storageChanged();
+	});
 	connect(document, &NLMTLDOC::CDocument::reverted, this, &IEditorDocument::storageChanged);
 	connect(document, &NLMTLDOC::CDocument::saveNotesChanged, this, &IEditorDocument::saveNotesChanged);
 	// a .max file's save reads the saved file again, its animations with it
@@ -1658,10 +1674,12 @@ void CDocumentBindingDocument::checkDisk()
 	// a file made writable since it was loaded read-only is a change of the disk too: the bar offers Reload
 	const bool writable = !m_Document->isLoading() && m_Document->writableAgain();
 	const bool changed = m_Document->changedOnDisk() || writable;
-	if (changed != m_ChangedOnDisk || writable != m_WritableAgain)
+	const QString readOnly = m_Document->isLoading() ? QString() : m_Document->readOnlyFile();
+	if (changed != m_ChangedOnDisk || writable != m_WritableAgain || readOnly != m_ReadOnlyFile)
 	{
 		m_ChangedOnDisk = changed;
 		m_WritableAgain = writable;
+		m_ReadOnlyFile = readOnly;
 		emit diskStateChanged(changed);
 	}
 }

@@ -4801,6 +4801,17 @@ bool CDocument::writableAgain(QString *what) const
 	return true;
 }
 
+QString CDocument::readOnlyFile() const
+{
+	if (m_LoadState != LoadLoaded || !m_Backend)
+		return QString();
+	const QString file = readOnly() ? (openedReadOnly() ? m_Path : QString()) : (m_Capabilities.CanSave ? m_Backend->savedFile() : QString());
+	if (file.isEmpty())
+		return QString();
+	const SFileStamp now = SFileStamp::of(file);
+	return now.Exists && !now.Writable ? file : QString();
+}
+
 std::vector<SNodeChanges> CDocument::changesSinceLoad() const
 {
 	std::vector<SNodeChanges> result;

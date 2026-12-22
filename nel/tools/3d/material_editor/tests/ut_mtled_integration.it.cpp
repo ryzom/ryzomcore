@@ -53,12 +53,15 @@
 #include "review_support.h"
 #include "test_events.h"
 #include "ui/document_binding.h"
+#include "ui/info_split.h"
 #include "ui/main_window.h"
 #include "ui/material_list_model.h"
 #include "ui/material_panel.h"
 #include "ui/notice_bar.h"
 #include "ui/materials_panel.h"
 #include "ui/multi_sub_panel.h"
+#include "ui/node_page.h"
+#include "ui/note_list.h"
 #include "ui/scene_panel.h"
 #include "ui/sample_cache.h"
 #include "ui/session_controller.h"
@@ -1010,21 +1013,209 @@ TEST(CUTMtledIntegration, theOverwriteSaysWhatBecomesOfTheVersionOnDisk)
 	}
 }
 
+namespace {
+
+/// A file made read-only and writable by a test: it is writable again at the end whatever the test does, so that it can be removed.
+class CReadOnlySwitch
+{
+public:
+	explicit CReadOnlySwitch(const QString &path)
+	    : m_Path(path)
+	    , m_Permissions(QFile::permissions(path) | QFile::WriteOwner | QFile::WriteUser)
+	{
+	}
+	~CReadOnlySwitch() { QFile::setPermissions(m_Path, m_Permissions); }
+	bool setReadOnly(bool readOnly)
+	{
+		return QFile::setPermissions(m_Path, readOnly ? QFile::Permissions(QFile::ReadOwner | QFile::ReadUser | QFile::ReadGroup | QFile::ReadOther) : m_Permissions);
+	}
+
+private:
+	QString m_Path;
+	QFile::Permissions m_Permissions;
+};
+
+/// The street of the samples of the repository in a project: a .max file every checkout has.
+QString copyStreet(CEditorFixture &f)
+{
+	const QString path = f.Project.file("max/street.max");
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	EXPECT_TRUE(QFile::copy(QString::fromUtf8(MTLED_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max", path));
+	QFile::setPermissions(path, QFile::permissions(path) | QFile::WriteOwner | QFile::WriteUser);
+	return path;
+}
+
+/// The ids of the notices above the view, each with the letter of its level.
+QStringList noticesOf(const CMainWindow *window)
+{
+	QStringList ids;
+	for (const SFileNotice &notice : window->fileNotices()->notices())
+		ids << notice.Id + (notice.Level == ProblemError ? ":E" : (notice.Level == ProblemWarning ? ":W" : ":I"));
+	return ids;
+}
+
+} // namespace
+
+// A file that is read-only on disk is said once, for the whole file: a notice above the view without a button, there with either
+// page of the panel at the right and with nothing selected, information as the file takes no edits and nothing can be lost. The
+// pages of its materials and nodes have nothing of it, nor do their tabs. Once the file can be written it gives way to the notice
+// that offers Reload
+TEST(CUTMtledIntegration, aFileReadOnlyOnDiskIsSaidOnceAboveTheView)
+{
+	CEditorFixture f;
+	const QString path = copyStreet(f);
+	CReadOnlySwitch file(path);
+	ASSERT_TRUE(file.setReadOnly(true));
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "max/street.max");
+	NLMTLDOC::CDocument *doc = f.document();
+	ASSERT_TRUE(doc && doc->readOnly());
+	CMainWindow *window = f.window();
+	TMaterialId nel = 0, standard = 0;
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+	{
+		if (doc->node(id)->kind() == NLMTLDOC::NodeNel && !nel)
+			nel = id;
+		if (doc->node(id)->kind() == NLMTLDOC::NodeStandard && !standard)
+			standard = id;
+	}
+	ASSERT_TRUE(nel || standard);
+	const quint32 node = (quint32)doc->sceneNodeIds().front();
+	const CMaterialPanel *materialPage = window->materialPanel();
+	const CNodePage *nodePage = window->nodePage();
+	for (const TMaterialId material : { (TMaterialId)0, nel, standard })
+	{
+		for (const CMainWindow::TEditPage page : { CMainWindow::PageMaterial, CMainWindow::PageNode })
+		{
+			SCOPED_TRACE(QString("material %1, page %2").arg(material).arg(page).toStdString());
+			f.controller()->selectMaterial(material);
+			f.controller()->selectNodes(material ? std::vector<quint32>(1, node) : std::vector<quint32>());
+			if (material)
+				f.controller()->selectMaterial(material);
+			window->setEditPage(page);
+			f.settle(100);
+			emit window->windowActivated();
+			EXPECT_EQ(noticesOf(window), QStringList() << "readOnlyNotice:I");
+			EXPECT_TRUE(window->fileNotices()->isVisible());
+			const CFileNoticeRow *row = window->fileNotices()->row("readOnlyNotice");
+			ASSERT_TRUE(row);
+			EXPECT_EQ(row->text()->text().toStdString(), "street.max is read-only on disk: it takes no edits.");
+			EXPECT_EQ(row->text()->toolTip(), doc->readOnlyReason());
+			EXPECT_TRUE(row->notice().Actions.isEmpty()) << "nothing can be done here";
+			// nothing of it on the pages, whichever is shown
+			EXPECT_FALSE(materialPage->messageText().contains("read-only on disk")) << materialPage->messageText().toStdString();
+			EXPECT_FALSE(materialPage->noteList()->fullText().contains("read-only on disk")) << materialPage->noteList()->fullText().toStdString();
+			EXPECT_FALSE(nodePage->messageText().contains("read-only on disk")) << nodePage->messageText().toStdString();
+			EXPECT_FALSE(nodePage->noteList()->fullText().contains("read-only on disk")) << nodePage->noteList()->fullText().toStdString();
+			// (the controls still say why they are off)
+			if (material)
+				EXPECT_EQ(f.target()->readOnlyReason(), doc->readOnlyReason());
+		}
+	}
+
+	// checked out: the notice that offers Reload in its place, and nothing once the file is loaded again
+	ASSERT_TRUE(file.setReadOnly(false));
+	emit window->windowActivated();
+	EXPECT_EQ(noticesOf(window), QStringList() << "diskNotice:W");
+	clickAt(window->fileNotices()->row("diskNotice")->button("reloadButton"));
+	f.settle();
+	ASSERT_TRUE(waitUntil([&f]() { return f.document() && f.document()->isLoaded() && !f.document()->reloading(); }, 120000));
+	f.settle(100);
+	EXPECT_FALSE(f.document()->readOnly());
+	EXPECT_TRUE(noticesOf(window).isEmpty()) << noticesOf(window).join(", ").toStdString();
+}
+
+// A file that becomes read-only on disk while it is open still takes edits, and none of them can be saved: information while there
+// is nothing to save, a warning while there is, until the file can be written again. A File > Save that fails for it says so
+// itself, in the place of the warning
+TEST(CUTMtledIntegration, aFileThatBecomesReadOnlyIsAWarningWhileItHasEdits)
+{
+	CORPUS_OR_SKIP();
+	CEditorFixture f;
+	COPY_OR_FAIL(f, NLMTLCORPUS::Building);
+	const QString path = f.Project.file(NLMTLCORPUS::Building), name = QFileInfo(path).fileName();
+	CReadOnlySwitch file(path);
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, NLMTLCORPUS::Building);
+	NLMTLDOC::CDocument *doc = f.document();
+	CMainWindow *window = f.window();
+	TMaterialId material = 0;
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+		if (!material && doc->canEdit(id))
+			material = id;
+	ASSERT_NE(material, 0u);
+	ASSERT_TRUE(f.controller()->selectMaterial(material));
+	f.settle(100);
+	EXPECT_TRUE(noticesOf(window).isEmpty()) << noticesOf(window).join(", ").toStdString();
+
+	ASSERT_TRUE(file.setReadOnly(true));
+	emit window->windowActivated();
+	EXPECT_EQ(noticesOf(window), QStringList() << "readOnlyNotice:I");
+	const auto words = [window, name]() {
+		const CFileNoticeRow *row = window->fileNotices()->row("readOnlyNotice");
+		return row ? row->text()->text().replace(name, "<file>").toStdString() : std::string();
+	};
+	EXPECT_EQ(words(), "<file> is read-only on disk: edits cannot be saved.");
+	EXPECT_TRUE(window->fileNotices()->row("readOnlyNotice")->text()->toolTip().contains("Make it writable (check it out), then save."));
+	const QColor calm = window->fileNotices()->row("readOnlyNotice")->palette().color(QPalette::Window);
+
+	// an edit: it cannot be saved
+	f.target()->requestRename("renamed_here");
+	f.settle(100);
+	ASSERT_TRUE(f.active()->isDirty());
+	EXPECT_EQ(noticesOf(window), QStringList() << "readOnlyNotice:W");
+	EXPECT_EQ(words(), "<file> is read-only on disk: its edits cannot be saved.");
+	EXPECT_NE(window->fileNotices()->row("readOnlyNotice")->palette().color(QPalette::Window), calm) << "on the amber ground of a warning";
+	EXPECT_FALSE(window->materialPanel()->messageText().contains("read-only")) << window->materialPanel()->messageText().toStdString();
+
+	// File > Save: the failure alone, with what can be done; dismissed, the warning is there again
+	window->saveAction()->trigger();
+	f.settle(100);
+	EXPECT_EQ(noticesOf(window), QStringList() << "saveNotice:E");
+	EXPECT_EQ(window->fileNotices()->row("saveNotice")->text()->text(), name + " was not saved: it is read-only on disk.");
+	EXPECT_TRUE(window->fileNotices()->row("saveNotice")->text()->toolTip().contains("make it writable")) << window->fileNotices()->row("saveNotice")->text()->toolTip().toStdString();
+	clickAt(window->fileNotices()->row("saveNotice")->button("dismissSaveButton"));
+	EXPECT_EQ(noticesOf(window), QStringList() << "readOnlyNotice:W");
+
+	// undone: nothing to save
+	f.active()->undoStack()->undo();
+	f.settle(100);
+	EXPECT_EQ(noticesOf(window), QStringList() << "readOnlyNotice:I");
+	f.active()->undoStack()->redo();
+	f.settle(100);
+
+	// writable again: nothing is left to say, and the save goes through without a reload
+	ASSERT_TRUE(file.setReadOnly(false));
+	emit window->windowActivated();
+	EXPECT_TRUE(noticesOf(window).isEmpty()) << noticesOf(window).join(", ").toStdString();
+	window->saveAction()->trigger();
+	f.settle(100);
+	EXPECT_FALSE(f.active()->isDirty()) << window->messageText().toStdString();
+	EXPECT_TRUE(noticesOf(window).isEmpty()) << noticesOf(window).join(", ").toStdString();
+
+	// a file changed since only the last look, by a program that never had the focus: a save that fails looks again
+	f.target()->requestRename("renamed_again");
+	f.settle(100);
+	ASSERT_TRUE(file.setReadOnly(true));
+	EXPECT_TRUE(noticesOf(window).isEmpty());
+	window->saveAction()->trigger();
+	f.settle(100);
+	EXPECT_EQ(noticesOf(window), QStringList() << "saveNotice:E");
+	clickAt(window->fileNotices()->row("saveNotice")->button("dismissSaveButton"));
+	EXPECT_EQ(noticesOf(window), QStringList() << "readOnlyNotice:W");
+	ASSERT_TRUE(file.setReadOnly(false));
+	f.active()->undoStack()->undo();
+	f.settle(100);
+}
+
 TEST(CUTMtledIntegration, aReadOnlyMaxFileMadeWritableIsReloadedForEditing)
 {
 	CORPUS_OR_SKIP();
 	CEditorFixture f;
 	COPY_OR_FAIL(f, NLMTLCORPUS::Building);
 	const QString path = f.Project.file(NLMTLCORPUS::Building);
-	const QFile::Permissions writable = QFile::permissions(path);
-	// the scratch copy is writable again whatever the test does, so that it can be removed
-	struct SWritableAtEnd
-	{
-		QString Path;
-		QFile::Permissions Permissions;
-		~SWritableAtEnd() { QFile::setPermissions(Path, Permissions | QFile::WriteOwner | QFile::WriteUser); }
-	} atEnd { path, writable };
-	ASSERT_TRUE(QFile::setPermissions(path, QFile::ReadOwner | QFile::ReadUser | QFile::ReadGroup | QFile::ReadOther));
+	CReadOnlySwitch file(path);
+	ASSERT_TRUE(file.setReadOnly(true));
 	START_OR_FAIL(f);
 	OPEN_OR_FAIL(f, NLMTLCORPUS::Building);
 	NLMTLDOC::CDocument *doc = f.document();
@@ -1039,13 +1230,19 @@ TEST(CUTMtledIntegration, aReadOnlyMaxFileMadeWritableIsReloadedForEditing)
 	EXPECT_FALSE(doc->canEdit(nel));
 	ASSERT_TRUE(f.controller()->selectMaterial(nel));
 	f.settle();
-	// nothing changed yet: no bar
+	// said for the file above the view, and nothing is wrong with the material: no section at the foot of its page, no light on the
+	// tab, and its controls say why they are off
+	EXPECT_TRUE(f.window()->fileNotices()->hasNotice("readOnlyNotice"));
+	EXPECT_EQ(f.window()->materialPanel()->noticeLevel(), ProblemInformation);
+	EXPECT_FALSE(f.window()->materialPanel()->infoSplit()->isInfoShown()) << f.window()->materialPanel()->messageText().toStdString();
+	EXPECT_EQ(f.target()->readOnlyReason(), doc->readOnlyReason());
+	// nothing changed yet: nothing to reload
 	emit f.window()->windowActivated();
 	EXPECT_FALSE(f.window()->fileNotices()->hasNotice("diskNotice"));
 	EXPECT_FALSE(f.active()->isChangedOnDisk());
 
 	// checked out: the window that gets the focus back offers Reload, and nothing to overwrite
-	ASSERT_TRUE(QFile::setPermissions(path, writable | QFile::WriteOwner | QFile::WriteUser));
+	ASSERT_TRUE(file.setReadOnly(false));
 	emit f.window()->windowActivated();
 	ASSERT_TRUE(f.window()->fileNotices()->hasNotice("diskNotice"));
 	EXPECT_TRUE(f.active()->isChangedOnDisk());

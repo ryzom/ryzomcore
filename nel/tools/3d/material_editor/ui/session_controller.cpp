@@ -86,6 +86,7 @@ namespace {
 const char *const s_DiskNotice = "diskNotice";
 const char *const s_ReloadAction = "reloadButton";
 const char *const s_OverwriteAction = "overwriteButton";
+const char *const s_ReadOnlyNotice = "readOnlyNotice";
 const char *const s_SaveNotice = "saveNotice";
 const char *const s_SaveAgainAction = "saveAgainButton";
 const char *const s_DismissSaveAction = "dismissSaveButton";
@@ -339,7 +340,7 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 		else if (action == QLatin1String(s_SaveAgainAction))
 			saveOrSay();
 		else if (action == QLatin1String(s_DismissSaveAction))
-			m_Window->fileNotices()->clearNotice(s_SaveNotice);
+			clearSaveNotice();
 		if (failed && !error.isEmpty())
 			m_Window->showError(error);
 	});
@@ -950,8 +951,8 @@ void CSessionController::activate(IEditorDocument *document)
 	m_Window->setDocumentTitle(document ? document->path() : QString(), document && document->isDirty());
 	m_Window->materialPanel()->setSaveNotes(document ? document->saveWarnings() : QStringList());
 	updateStorage();
-	updateDiskNotice();
 	m_Window->fileNotices()->clearNotice(s_SaveNotice);
+	updateDiskNotice();
 	updateViewLightmaps();
 	// the selection the model keeps (a reload starts without one)
 	if (IEditorScene *scene = activeScene())
@@ -1609,11 +1610,11 @@ void CSessionController::updateDirty(IEditorDocument *document)
 	if (document == m_Active)
 	{
 		m_Window->setDocumentTitle(document->path(), dirty);
-		// Overwrite needs edits to write
-		updateDiskNotice();
 		// saved, reverted or undone: nothing is left unsaved
 		if (!dirty)
 			m_Window->fileNotices()->clearNotice(s_SaveNotice);
+		// Overwrite needs edits to write
+		updateDiskNotice();
 	}
 	updateActions();
 }
@@ -1789,6 +1790,46 @@ void CSessionController::updateDiskNotice()
 		m_Window->fileNotices()->clearNotice(s_DiskNotice);
 	else
 		m_Window->fileNotices()->setNotice(notice);
+	updateReadOnlyNotice();
+}
+
+void CSessionController::updateReadOnlyNotice()
+{
+	const QString file = m_Active ? m_Active->readOnlyFile() : QString();
+	// a save that failed for it says so, with what can be done, while its notice stands
+	if (file.isEmpty() || m_Window->fileNotices()->hasNotice(s_SaveNotice))
+	{
+		m_Window->fileNotices()->clearNotice(s_ReadOnlyNotice);
+		return;
+	}
+	SFileNotice notice;
+	notice.Id = s_ReadOnlyNotice;
+	// it needs attention once there are edits that cannot be saved; until then it says why the file takes none, or what an edit
+	// would meet
+	const bool edits = m_Active->isDirty();
+	notice.Level = edits ? ProblemWarning : ProblemInformation;
+	const QString name = fileNameOf(file);
+	if (!m_Active->canSave(notice.ToolTip))
+	{
+		notice.Text = QString("%1 is read-only on disk: it takes no edits.").arg(name);
+	}
+	else
+	{
+		// (the sidecar of a model is not what the user opened)
+		const QString of = sameFile(file, m_Active->path()) ? QString() : QString(" of %1").arg(fileNameOf(m_Active->path()));
+		notice.Text = edits ? (of.isEmpty() ? QString("%1 is read-only on disk: its edits cannot be saved.").arg(name) : QString("%1 is read-only on disk: the edits%2 cannot be saved.").arg(name, of))
+		                    : QString("%1 is read-only on disk: edits%2 cannot be saved.").arg(name, of);
+		notice.ToolTip = QString("'%1' is read-only on disk (not checked out?): a save does not replace it, so edits stay in the window alone. Make it "
+		                         "writable (check it out), then save.")
+		                     .arg(NLMTLDOC::pathInText(file));
+	}
+	m_Window->fileNotices()->setNotice(notice);
+}
+
+void CSessionController::clearSaveNotice()
+{
+	m_Window->fileNotices()->clearNotice(s_SaveNotice);
+	updateReadOnlyNotice();
 }
 
 void CSessionController::saveOrSay()
@@ -1814,6 +1855,10 @@ void CSessionController::saveOrSay()
 	static const QRegularExpression again("^(?:'[^']*'|The sidecar) was not saved: ");
 	reason.remove(again);
 	notice.Text = what + shortReason(reason) + ".";
+	// (the notice of the read-only file gives way to this one)
+	const QString readOnly = m_Active->readOnlyFile();
+	if (!readOnly.isEmpty())
+		notice.Text = what + (sameFile(readOnly, m_Active->path()) ? QString("it is read-only on disk.") : QString("%1 is read-only on disk.").arg(fileNameOf(readOnly)));
 	notice.ToolTip = error;
 	SFileNotice::SAction retry, dismiss;
 	retry.Id = s_SaveAgainAction;
@@ -1826,6 +1871,7 @@ void CSessionController::saveOrSay()
 	// (the save before may still be said to have gone well)
 	m_Window->statusBar()->clearMessage();
 	m_Window->fileNotices()->setNotice(notice);
+	updateReadOnlyNotice();
 }
 
 void CSessionController::saySaved(IEditorDocument *document, const QString &said)
@@ -2006,6 +2052,8 @@ bool CSessionController::saveDocument(IEditorDocument *document, QString &error)
 	prepareThumbnail(document);
 	if (!document->save(error))
 	{
+		// (its file may have become read-only on disk meanwhile)
+		document->checkDisk();
 		if (document->isChangedOnDisk() && document == m_Active)
 			updateDiskNotice();
 		error = QString("%1 was not saved: %2").arg(fileNameOf(document->path()), error);

@@ -71,6 +71,7 @@ public:
 	QString title() const override;
 	const NLMTL::CMaterialParams &params() const override;
 	QString readOnlyReason() const override;
+	bool isFileReadOnly() const override;
 	QStringList problems() const override;
 	QVector<int> problemLevels() const override;
 	QStringList problemDetails() const override;
@@ -180,6 +181,7 @@ public:
 	const NLMTLDOC::CNodePropValues *nodeProps(quint32 node) const override;
 	bool nodePropsEdited(quint32 node) const override;
 	bool canEditNodeProp(quint32 node, NLSCENEPROPS::TNodeProp prop, QString &reason) const override;
+	bool isFileReadOnly() const override;
 	bool setNodeProp(const std::vector<quint32> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue &value, const SInteraction &interaction,
 	    QString &error) override;
 	bool resetNodeProp(const std::vector<quint32> &nodes, NLSCENEPROPS::TNodeProp prop, QString &error) override;
@@ -229,6 +231,7 @@ public:
 	QString overwriteConsequence() const override;
 	bool overwriteWithoutCopy() const override;
 	bool isWritableAgain() const override;
+	QString readOnlyFile() const override { return m_ReadOnlyFile; }
 	QString structureError() const override;
 	void checkDisk() override;
 	std::vector<SPreviewNode> previewNodes() const override;
@@ -284,6 +287,7 @@ private:
 	std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>> m_Targets;
 	bool m_ChangedOnDisk = false;
 	bool m_WritableAgain = false;
+	QString m_ReadOnlyFile;
 	/// NLMTLDOC::CDocument::structureError as the window was last told of it (diskStateChanged)
 	QString m_StructureError;
 	quint64 m_ContentRevision = 1;

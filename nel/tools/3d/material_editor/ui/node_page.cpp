@@ -1242,8 +1242,9 @@ void CNodePage::refreshHeader()
 			why = "This model has no NeL properties on its nodes to edit.";
 		say(SNote(ProblemInformation, "No NeL properties to edit", why));
 	}
-	else if (!m_Scene->canEditNodeProp(m_Nodes[0], InstanceName, why) && !why.isEmpty())
+	else if (!m_Scene->canEditNodeProp(m_Nodes[0], InstanceName, why) && !why.isEmpty() && !m_Scene->isFileReadOnly())
 	{
+		// (a file that is read-only on disk is said once, above the view)
 		say(readOnlyNote(why));
 	}
 	// the rows the export of this file does not follow, or not wholly, and those whose value the export makes something of that

@@ -525,7 +525,8 @@ void methodCheckDisk(CEditorCtrl &ctrl, CCtrlCall &call)
 	CJsonValue r = CJsonValue::object()
 	                   .set("path", toJson(relativeToGraphics(ctrl, document->path())))
 	                   .set("changed_on_disk", document->isChangedOnDisk())
-	                   .set("writable_again", document->isWritableAgain());
+	                   .set("writable_again", document->isWritableAgain())
+	                   .set("read_only_on_disk", !document->readOnlyFile().isEmpty());
 	setOverwriteConsequence(ctrl, r, document);
 	call.reply(r);
 }
@@ -723,7 +724,8 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	    "Looks again whether the file of a model changed on disk since it was loaded, as the window does when it gets the focus back; a change shows a notice above the "
 	    "view (notices of app.state), and overwrite_consequence says what an overwrite would do to the version on disk now (overwrite_without_copy: it would be replaced without a "
 	    "copy, which the notice says). writable_again: the file did not change, but it was read-only on disk when it was loaded and can be written now; the notice offers Reload "
-	    "(doc.resolve_disk_change reload), which opens it for editing.",
+	    "(doc.resolve_disk_change reload), which opens it for editing. read_only_on_disk: the file a save writes (the model, or its sidecar) is read-only on disk now, "
+	    "which the notice readOnlyNotice says: a note while there is nothing to save, a warning while the scene has edits that cannot be saved.",
 	    documentArgs(), 0, [c](CCtrlCall &call) { methodCheckDisk(*c, call); });
 	addMethod(ctrl, "doc.undo",
 	    "Undoes the last edits of the scene, as Edit > Undo; answers with the stack after, and whether the model has "
