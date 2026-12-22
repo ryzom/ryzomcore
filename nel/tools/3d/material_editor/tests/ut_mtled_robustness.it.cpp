@@ -1,6 +1,6 @@
 /**
  * \file ut_mtled_robustness.it.cpp
- * \brief What a first-time user meets: no project root, a graphics folder without nel.cfg or with
+ * \brief What a first-time user meets: no project root, a project without a build workspace, or with
  * a damaged one, a folder of hundreds of models, a model whose textures are all missing, a sidecar
  * that cannot be written or read, models selected one after the other while they open, the window
  * closed while a model loads, and a large scene loading while the window stays alive.
@@ -124,42 +124,59 @@ TEST(CUTMtledRobustness, aFileInNoProjectIsRefused)
 	EXPECT_EQ(scratch.countNelDirectories(), 0);
 }
 
-TEST(CUTMtledRobustness, aGraphicsFolderWithoutNelCfg)
+namespace {
+
+/// The notice of the texture folders above the view; null when there is none
+SFileNotice textureFolderNotice(CEditorFixture &f)
 {
-	CEditorFixture f;
-	f.Project.writeObjModel("props/crate.obj");
-	QFile::remove(f.Project.file("nel.cfg"));
-	START_OR_FAIL(f);
-	// said once; the models open, their textures found by their paths
-	EXPECT_TRUE(f.window()->errorText().contains("nel.cfg' does not exist")) << f.window()->errorText().toStdString();
-	OPEN_OR_FAIL(f, "props/crate.obj");
-	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Wood")));
-	EXPECT_TRUE(f.target()->resolveTexture("wood.png").ok());
+	for (const SFileNotice &notice : f.window()->fileNotices()->notices())
+		if (notice.Id == "textureFolderNotice")
+			return notice;
+	return SFileNotice();
 }
 
-TEST(CUTMtledRobustness, aNelCfgWithoutIdentifier)
+} // namespace
+
+TEST(CUTMtledRobustness, aProjectWithoutABuildWorkspace)
 {
 	CEditorFixture f;
 	f.Project.writeObjModel("props/crate.obj");
-	writeFile(f.Project.file("nel.cfg"), "DatabaseTextureSearchPaths = {\n\t\"textures\",\n};\n");
-	QDir().mkpath(f.Project.file("props"));
-	ASSERT_TRUE(QFile::copy(QString(MTLED_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max", f.Project.file("props/street.max")));
+	writeFile(f.Project.file("props/lost.mtl"), "newmtl Bark\nKd 0.5 0.4 0.3\nmap_Kd bark.png\n");
+	writeFile(f.Project.file("props/lost.obj"), "mtllib lost.mtl\no Stump\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\nusemtl Bark\nf 1/1/1 2/2/1 3/3/1\n");
+	f.Project.writeTexture("textures/bark.png", QColor(90, 60, 30), QColor(60, 40, 20));
+	// a nel.cfg that lists the folder of the texture is not read
+	writeFile(f.Project.file("nel.cfg"), "Identifier = \"NL_MTLED_ROBUSTNESS\";\nDatabaseTextureSearchPaths = {\n\t\"textures\",\n};\n");
+	ASSERT_TRUE(QDir(f.Project.workspace()).removeRecursively());
 	START_OR_FAIL(f);
-	// the rest of the file is used: its texture folders, and the missing line is named once
-	EXPECT_TRUE(f.window()->errorText().contains("has no Identifier")) << f.window()->errorText().toStdString();
-	EXPECT_EQ(f.app()->documents()->textureFolders().size(), 1);
-	// a generic model opens, and says the same with its load messages
+	EXPECT_EQ(f.window()->errorText(), QString());
+	// a model whose textures are found (beside it) has nothing to say
 	OPEN_OR_FAIL(f, "props/crate.obj");
-	bool told = false;
-	for (const NLMTLDOC::SProblem &problem : f.document()->messages())
-		told = told || problem.Text.contains("has no Identifier");
-	EXPECT_TRUE(told);
-	EXPECT_FALSE(f.document()->readOnly());
 	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Wood")));
 	EXPECT_TRUE(f.target()->resolveTexture("wood.png").ok());
-	// a .max scene opens
-	OPEN_OR_FAIL(f, "props/street.max");
-	EXPECT_FALSE(f.document()->shapes().empty());
+	EXPECT_EQ(textureFolderNotice(f).Text, QString());
+	// one that is not found: said once above the view, with where the workspace is looked for and what to do behind it
+	OPEN_OR_FAIL(f, "props/lost.obj");
+	const SFileNotice notice = textureFolderNotice(f);
+	EXPECT_EQ(notice.Text, QString("No build workspace: textures are found by their paths only, not by their names."));
+	EXPECT_EQ(notice.Level, ProblemWarning);
+	EXPECT_TRUE(notice.Actions.isEmpty());
+	EXPECT_TRUE(notice.ToolTip.contains(QDir::toNativeSeparators(f.Project.workspace()))) << notice.ToolTip.toStdString();
+	EXPECT_TRUE(notice.ToolTip.contains("Check out the leveldesign folder of the project there")) << notice.ToolTip.toStdString();
+	// the workspace put there and the scene loaded again: the texture is found and the notice goes
+	f.Project.writeConfig();
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	OPEN_OR_FAIL(f, "props/lost.obj");
+	EXPECT_EQ(textureFolderNotice(f).Text, QString());
+	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Bark")));
+	EXPECT_TRUE(f.target()->resolveTexture("bark.png").ok());
+	// an entry of a texture list the editor does not understand is nothing while every texture is found, and said once one is not
+	f.Project.writeWorkspaceProject("common/odd", "MapSourceDirectories = [ Somewhere + \"/maps\" ]\n");
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	EXPECT_EQ(textureFolderNotice(f).Text, QString());
+	ASSERT_TRUE(QFile::remove(f.Project.file("textures/bark.png")));
+	OPEN_OR_FAIL(f, "props/lost.obj");
+	EXPECT_EQ(textureFolderNotice(f).Text, QString("Not all of the build workspace is understood: the folder of a texture that is not found may be missing."));
+	EXPECT_TRUE(textureFolderNotice(f).ToolTip.startsWith("common/odd/directories.py:1: ")) << textureFolderNotice(f).ToolTip.toStdString();
 }
 
 TEST(CUTMtledRobustness, aModelWhoseTexturesAreAllMissing)

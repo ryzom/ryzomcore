@@ -39,6 +39,7 @@
 #include <QLineEdit>
 #include <QListView>
 #include <QPushButton>
+#include <QToolButton>
 #include <QSortFilterProxyModel>
 #include <QTreeWidget>
 #include <QUndoGroup>
@@ -53,6 +54,7 @@
 #include "ui/material_list_model.h"
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
+#include "ui/messages_panel.h"
 #include "ui/multi_sub_panel.h"
 #include "ui/note_list.h"
 #include "ui/scene_panel.h"
@@ -907,10 +909,9 @@ TEST(CUTMtledIntegration, theSelectTextureDialogListsTheFoldersOfTheBuildWorkspa
 	ASSERT_EQ(seen.Shown, 1);
 	EXPECT_EQ(filtered, QStringList() << "common/another:Maps/Shared/"
 	                                  << ":Browse folders...");
-	// the model's project first and marked, then the other projects, then the texture search paths of nel.cfg
+	// the model's project first and marked, then the other projects by name
 	EXPECT_EQ(seen.Groups, QStringList() << "common/props"
-	                                     << "common/another"
-	                                     << "Texture search paths of nel.cfg");
+	                                     << "common/another" << CIntegrationProject::TextureWorkspaceProject);
 	EXPECT_EQ(seen.FirstGroupMark, QString("exports this scene"));
 	ASSERT_GE(seen.Texts.size(), 6) << seen.Texts.join(" | ").toStdString();
 	EXPECT_EQ(seen.Texts[0], QString("props/"));
@@ -921,7 +922,7 @@ TEST(CUTMtledIntegration, theSelectTextureDialogListsTheFoldersOfTheBuildWorkspa
 	EXPECT_EQ(seen.RowGroups[3], QString("common/another"));
 	EXPECT_EQ(seen.Texts[3], QString("Maps/Shared/")) << "a folder of two projects is under each";
 	EXPECT_EQ(seen.Texts[4], QString("textures/"));
-	EXPECT_EQ(seen.RowGroups[4], QString("Texture search paths of nel.cfg"));
+	EXPECT_EQ(seen.RowGroups[4], QString(CIntegrationProject::TextureWorkspaceProject));
 	// the folder of the model is one of the project's: no entry of its own; the browse entry last
 	EXPECT_EQ(seen.Texts.size(), 6);
 	EXPECT_EQ(seen.Texts[5], QString("Browse folders..."));
@@ -944,10 +945,43 @@ TEST(CUTMtledIntegration, theSelectTextureDialogListsTheFoldersOfTheBuildWorkspa
 	EXPECT_TRUE(folders[0].ToolTip.contains("common/props/directories.py:3, MapSourceDirectories")) << folders[0].ToolTip.toStdString();
 }
 
+// Refresh of the dialog reads the build workspace again, for the lookup of the textures too: a texture that no folder had is found
+// in the folder of a project that is new to the workspace, by the view, the material and the messages, without a selection made
+TEST(CUTMtledIntegration, theRefreshOfTheDialogLooksTheTexturesUpAgain)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	QDir().mkpath(f.Project.file("stuff/maps"));
+	ASSERT_TRUE(QFile::rename(f.Project.file("props/wood.png"), f.Project.file("stuff/maps/wood.png")));
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	ASSERT_TRUE(clickInGrid(f, f.material("Wood")));
+	f.settle();
+	const auto notFound = [&f]() {
+		for (const SLoadMessage &message : f.window()->messagesPanel()->messages())
+			if (message.Text.contains("'wood.png' is not found"))
+				return true;
+		return false;
+	};
+	EXPECT_TRUE(notFound());
+	EXPECT_FALSE(f.target()->resolveTexture("wood.png").ok());
+	const QImage without = f.frame();
+	f.Project.writeWorkspaceProject("common/new", "MapSourceDirectories = [ \"stuff/maps\" ]\n");
+	const SDialogSeen seen = seeTheDialog(f, [](NLMTLUI::CTextureSelectDialog &dialog) { dialog.refreshButton()->click(); });
+	ASSERT_EQ(seen.Shown, 1);
+	f.settle(200);
+	EXPECT_FALSE(notFound());
+	const STextureResolution found = f.target()->resolveTexture("wood.png");
+	EXPECT_TRUE(found.Path.endsWith("stuff/maps/wood.png")) << found.Message.toStdString();
+	EXPECT_NE(without, f.frame()) << "the view shows the placeholder still";
+	EXPECT_FALSE(f.active()->isDirty());
+}
+
 TEST(CUTMtledIntegration, withoutABuildWorkspaceTheDialogSaysSoOnce)
 {
 	CEditorFixture f;
 	f.Project.writeObjModel("props/crate.obj");
+	ASSERT_TRUE(QDir(f.Project.workspace()).removeRecursively());
 	START_OR_FAIL(f);
 	OPEN_OR_FAIL(f, "props/crate.obj");
 	ASSERT_TRUE(clickInGrid(f, f.material("Wood")));
@@ -955,10 +989,9 @@ TEST(CUTMtledIntegration, withoutABuildWorkspaceTheDialogSaysSoOnce)
 	const SDialogSeen seen = seeTheDialog(f);
 	ASSERT_EQ(seen.Shown, 1);
 	EXPECT_TRUE(seen.Groups.isEmpty());
-	EXPECT_EQ(seen.Texts, QStringList() << "textures/"
-	                                    << "props/"
+	EXPECT_EQ(seen.Texts, QStringList() << "props/"
 	                                    << "Browse folders...");
-	EXPECT_EQ(seen.Marks[1], QString("folder of the model"));
+	EXPECT_EQ(seen.Marks[0], QString("folder of the model"));
 	EXPECT_TRUE(seen.Notes.contains("No build workspace")) << seen.Notes.toStdString();
 	EXPECT_TRUE(seen.Notes.contains(QDir::toNativeSeparators(f.Project.root() + "/leveldesign/workspace"))) << seen.Notes.toStdString();
 	EXPECT_EQ(seen.Notes.count('\n'), 0) << "one message";

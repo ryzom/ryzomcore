@@ -232,6 +232,7 @@ public:
 	bool overwriteWithoutCopy() const override;
 	bool isWritableAgain() const override;
 	QString readOnlyFile() const override { return m_ReadOnlyFile; }
+	STextureFolderNotice textureFolderNotice() const override;
 	QString structureError() const override;
 	void checkDisk() override;
 	std::vector<SPreviewNode> previewNodes() const override;
@@ -247,6 +248,9 @@ public:
 	std::vector<SPreviewParticleSystem> previewParticles() const override;
 	SDependencies viewDependencies() const override;
 	std::vector<NLMTLDOC::SParticleFileNote> dependenciesChanged(const QStringList &changed, const QStringList &vanished) override;
+	/// dependenciesChanged after the session listed its folders again; folders: the texture folders were read again, so that any
+	/// texture may be found otherwise (every one is looked up again and what reads one found otherwise is told as changed).
+	std::vector<NLMTLDOC::SParticleFileNote> texturesLookedUpAgain(const QStringList &changed, const QStringList &vanished, bool folders);
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
 	QString loadSummary() const override;
 	QString shownAtText() const override;
@@ -369,6 +373,7 @@ public:
 	QList<NLMTLUI::STextureFolder> textureFolders(const QString &modelPath) const override;
 	STextureFolderNotes textureFolderNotes() const override;
 	void refreshTextureFolders() override;
+	int textureLookupFolderCount() const override;
 	QString textureBrowseBase() const override;
 	void setPreferredStorage(bool inFile) override;
 

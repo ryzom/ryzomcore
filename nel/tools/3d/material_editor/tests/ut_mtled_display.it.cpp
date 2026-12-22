@@ -3426,6 +3426,8 @@ TEST(CUTMtledReviewDisplay, aParticleSystemNotFoundIsCountedAndSaid)
 	CEditorFixture f;
 	QString error;
 	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	// (the project without a build workspace, which would list the particle folders)
+	ASSERT_TRUE(QDir(f.Project.workspace()).removeRecursively());
 	ASSERT_TRUE(f.start(error)) << error.toStdString();
 	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
 	NLMTLDOC::CDocument *doc = f.document();

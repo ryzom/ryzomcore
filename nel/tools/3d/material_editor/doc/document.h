@@ -785,6 +785,8 @@ private:
 	bool checkEditable(TNodeId id, QString *error) const;
 	bool validateNewParams(TNodeId id, const NLMTL::CMaterialParams &after, QString *error) const;
 	void refreshTextureProblems(CMaterialNode &node);
+	/// The messages about the textures of the flares, found again (their place is the end of the messages)
+	void refreshFlareTextureProblems();
 	void scheduleRebuild(TNodeId id);
 	void runScheduledRebuild();
 	void setSaveNotes(const SSaveNotes &notes);

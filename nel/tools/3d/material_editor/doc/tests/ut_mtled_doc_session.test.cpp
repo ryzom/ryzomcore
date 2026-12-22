@@ -1,6 +1,6 @@
 /**
  * \file ut_mtled_doc_session.test.cpp
- * \brief The project of a session: taken as a whole (its path rules, nel.cfg, the workspace, the key of
+ * \brief The project of a session: taken as a whole (its path rules, the workspace, the key of
  * the probe's results), refused while a model is open, and none after a project that cannot be used.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
@@ -28,6 +28,9 @@
 #include <QDir>
 #include <QFileInfo>
 
+#include <nel/misc/common.h>
+#include <nel/misc/path.h>
+
 #include <gtest/gtest.h>
 
 #include "doc/document.h"
@@ -53,7 +56,7 @@ QString resolved(const CSession &session, const std::string &name)
 }
 
 /// A project with a texture of a name and a model that names it (an OBJ in models/, the texture in the
-/// texture folder of nel.cfg)
+/// texture folder of the build workspace)
 void writeProject(const CScratchProject &project, const std::string &textureContent)
 {
 	project.write("textures/stone.png", textureContent);
@@ -76,7 +79,7 @@ TEST(CUTMtledDocSession, AnotherProjectIsTakenAsAWhole)
 	const std::shared_ptr<CSessionProject> before = session.project();
 	EXPECT_EQ(resolved(session, "stone.png"), qs(first.graphics()) + "/textures/stone.png");
 	EXPECT_EQ(session.probe()->settings().Graphics, qs(first.graphics()));
-	// the workspace of the first project is read once asked for
+	// the workspace of the first project
 	EXPECT_EQ(session.workspaceFolders().workspace().Folder, qs(first.root()) + "/leveldesign/workspace");
 
 	ASSERT_TRUE(second.initSession(session));
@@ -103,6 +106,118 @@ TEST(CUTMtledDocSession, AnotherProjectIsTakenAsAWhole)
 	doc = session.open(qs(first.graphics()) + "/models/crate.obj", OpenBlocking);
 	ASSERT_TRUE(doc && doc->isLoaded());
 	EXPECT_EQ(fileText(doc->resolveTexture("stone.png").Path), "first");
+}
+
+namespace {
+
+/// The problems of the textures of a document (of one material: only), text and remedy, one line each
+QStringList textureProblems(const CDocument &doc, TNodeId only = NoNode)
+{
+	QStringList said;
+	for (TNodeId id : doc.nodeIds())
+		for (const SProblem &problem : doc.node(id)->problems())
+			if ((only == NoNode || id == only) && problem.Source == ProblemTexture && problem.Severity == SeverityError)
+				said << problem.Text + " " + problem.Remedy;
+	return said;
+}
+
+/// An OBJ of one triangle per texture name, in the folder of the graphics folder
+std::string writeModel(const CScratchProject &project, const std::string &relative, const std::vector<std::string> &textures)
+{
+	const std::string stem = NLMISC::CFile::getFilenameWithoutExtension(relative);
+	std::string obj = "mtllib " + stem + ".mtl\no Model\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\n", mtl;
+	for (size_t i = 0; i < textures.size(); ++i)
+	{
+		const std::string name = NLMISC::toString("M%u", (uint)i);
+		mtl += "newmtl " + name + "\nKd 0.5 0.5 0.5\nmap_Kd " + textures[i] + "\n";
+		obj += "usemtl " + name + "\nf 1/1/1 2/2/1 3/3/1\n";
+	}
+	project.write(NLMISC::CFile::getPath(relative) + stem + ".mtl", mtl);
+	return project.write(relative, obj);
+}
+
+} // namespace
+
+// A texture is looked up by its name in the texture folders of every project of the build workspace, and in no folder only
+// graphics/nel.cfg names
+TEST(CUTMtledDocSession, ATextureNameIsLookedUpInTheFoldersOfEveryProjectOfTheWorkspace)
+{
+	CScratchProject project("doc_session_lookup", false);
+	project.writeWorkspaceProject("common/props", "ShapeSourceDirectories = [ \"stuff/props\" ]\nMapSourceDirectories = [ \"stuff/props/maps\", \"stuff/props/gone\" ]\n");
+	project.writeWorkspaceProject("continents/other", "Name = \"other\"\nMapSourceDirectories = [ \"stuff/\" + Name + \"/maps\" ]\n"
+	                                                  "MapUncompressedSourceDirectories = [ \"stuff/other/plain\" ]\n");
+	project.write("nel.cfg", "Identifier = \"NL_MTLED_LOOKUP\";\nDatabaseTextureSearchPaths = { \"stuff/unlisted\" };\n");
+	project.write("stuff/props/maps/own.png", "own");
+	project.write("stuff/other/maps/theirs.tga", "theirs");
+	project.write("stuff/other/plain/plain.png", "plain");
+	project.write("stuff/unlisted/unlisted.png", "unlisted");
+	// the same name in two projects: one file twice, and two files
+	project.write("stuff/props/maps/copied.png", "one");
+	project.write("stuff/other/maps/copied.png", "one");
+	project.write("stuff/props/maps/two.png", "a file");
+	project.write("stuff/other/maps/two.png", "another file");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	const QString graphics = qs(project.graphics());
+	EXPECT_EQ(session.textureFolders(), QStringList() << graphics + "/stuff/props/maps/" << graphics + "/stuff/other/maps/" << graphics + "/stuff/other/plain/");
+	// a folder of a list that is not on disk has no textures: no error
+	EXPECT_TRUE(session.textureFolderErrors().isEmpty()) << session.textureFolderErrors().join("\n").toStdString();
+	EXPECT_EQ(resolved(session, "own.png"), graphics + "/stuff/props/maps/own.png");
+	EXPECT_EQ(resolved(session, "theirs.png"), graphics + "/stuff/other/maps/theirs.tga") << "of another project, by its stem";
+	EXPECT_EQ(resolved(session, "R:\\graphics\\stuff\\moved\\plain.png"), graphics + "/stuff/other/plain/plain.png") << "a path that is not there, by its name";
+	EXPECT_EQ(resolved(session, "copied.png"), graphics + "/stuff/props/maps/copied.png");
+	EXPECT_TRUE(resolved(session, "unlisted.png").isEmpty()) << resolved(session, "unlisted.png").toStdString();
+	EXPECT_EQ(resolved(session, "R:\\graphics\\stuff\\unlisted\\unlisted.png"), graphics + "/stuff/unlisted/unlisted.png") << "by its path";
+
+	// what is said of the two that are not found, with the project of the model as the place of a texture folder
+	CDocument *doc = session.open(qs(writeModel(project, "stuff/props/crate.obj", { "own.png", "theirs.tga", "unlisted.png", "two.png" })), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	const QStringList said = textureProblems(*doc);
+	ASSERT_EQ(said.size(), 2) << said.join("\n").toStdString();
+	EXPECT_EQ(said[0], QString("Texture 1 of 'M2': 'unlisted.png' is not found: the material stores its name only, and no file of that name is in the 3 texture "
+	                           "folders of the build workspace or beside the model. Choose the texture again, put the file into a texture folder, or list its "
+	                           "folder in MapSourceDirectories of common/props/directories.py."));
+	EXPECT_EQ(said[1], QString("Texture 1 of 'M3': 'two.png' is in several texture folders of the build workspace as files that differ, of which the build keeps "
+	                           "one: '%1', '%2'. Remove or rename the duplicates, or choose the texture by its path.")
+	                       .arg(QDir::toNativeSeparators("stuff/props/maps/two.png"), QDir::toNativeSeparators("stuff/other/maps/two.png")));
+	session.close(doc);
+
+	// the workspace is read again before a load
+	project.writeWorkspaceProject("continents/other", "MapSourceDirectories = [ \"stuff/unlisted\" ]\n");
+	EXPECT_TRUE(resolved(session, "unlisted.png").isEmpty());
+	doc = session.open(qs(project.graphics()) + "/stuff/props/crate.obj", OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	EXPECT_EQ(resolved(session, "unlisted.png"), graphics + "/stuff/unlisted/unlisted.png");
+	EXPECT_EQ(resolved(session, "two.png"), graphics + "/stuff/props/maps/two.png");
+	const QStringList after = textureProblems(*doc);
+	ASSERT_EQ(after.size(), 1) << after.join("\n").toStdString();
+	EXPECT_TRUE(after[0].contains("'theirs.tga' is not found")) << after[0].toStdString();
+}
+
+// Without a build workspace nothing is looked up by its name, which is said with the path looked for, the rule and the remedy
+TEST(CUTMtledDocSession, WithoutAWorkspaceTexturesAreFoundByTheirPathsOnly)
+{
+	CScratchProject project("doc_session_no_workspace", false);
+	project.write("nel.cfg", "Identifier = \"NL_MTLED_LOOKUP\";\nDatabaseTextureSearchPaths = { \"textures\" };\n");
+	project.write("textures/stone.png", "stone");
+	project.write("models/beside.png", "beside");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	EXPECT_TRUE(session.textureFolders().isEmpty()) << session.textureFolders().join(", ").toStdString();
+	ASSERT_EQ(session.textureFolderErrors().size(), 1);
+	EXPECT_EQ(session.textureFolderErrors()[0],
+	    QString("Textures are looked for by their names in the texture folders the projects of the build workspace list (MapSourceDirectories and the like of each "
+	            "directories.py), and there is no build workspace: '%1' does not exist. Check out the leveldesign folder of the project there.")
+	        .arg(QDir::toNativeSeparators(qs(project.root()) + "/leveldesign/workspace")));
+	EXPECT_TRUE(resolved(session, "stone.png").isEmpty());
+	EXPECT_EQ(resolved(session, "R:\\graphics\\textures\\stone.png"), qs(project.graphics()) + "/textures/stone.png");
+	CDocument *doc = session.open(qs(writeModel(project, "models/crate.obj", { "stone.png", "beside.png" })), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	const QStringList said = textureProblems(*doc);
+	ASSERT_EQ(said.size(), 1) << said.join("\n").toStdString();
+	EXPECT_TRUE(said[0].startsWith("Texture 1 of 'M0': 'stone.png' is not found: the material stores its name only, and no file of that name is beside the model, and "
+	                               "there is no build workspace, whose texture folders its name is looked for in."))
+	    << said[0].toStdString();
 }
 
 TEST(CUTMtledDocSession, TheProjectChangesOnlyWithNoModelOpen)

@@ -1,9 +1,9 @@
 /**
  * \file session.h
  * \brief The project the NeL Material Editor works in and the model files open in it: the project
- * (CSessionProject: the root and graphics folder, the path rules with the texture folders of
- * graphics/nel.cfg, the folders of the build workspace), the open documents, and the probe that loads
- * a file in a child process before the editor loads it itself.
+ * (CSessionProject: the root and graphics folder, the path rules with the texture folders of the build
+ * workspace), the open documents, and the probe that loads a file in a child process before the editor
+ * loads it itself.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  *
@@ -73,12 +73,12 @@ enum TOpenMode
 };
 
 /**
- * A project as a session uses it, read once when the session takes it: the project root (the folder
- * that holds '.nel'; empty for a graphics folder given alone), the graphics folder, the path rules
- * (NLPIPELINE::CAssetPaths) with the texture folders of DatabaseTextureSearchPaths of graphics/nel.cfg
- * (that file only, not one of a parent folder), what that file cannot give, and the texture folders of
- * the build workspace (CWorkspaceFolders). Nothing of it is changed for another project: another
- * project is another object (CSession::useProject).
+ * A project as a session uses it, read when the session takes it: the project root (the folder that
+ * holds '.nel'; empty for a graphics folder given alone), the graphics folder, the build workspace
+ * (CWorkspaceFolders) and the path rules (NLPIPELINE::CAssetPaths), which look a texture up by its name
+ * in the texture folders of that workspace and in no other (graphics/nel.cfg is not read). The workspace
+ * is read again before every load and when it is asked for (reloadWorkspace). Nothing of it is changed
+ * for another project: another project is another object (CSession::useProject).
  */
 class CSessionProject
 {
@@ -88,8 +88,8 @@ public:
 
 	/// Reads the project of these folders: root may be empty, graphics is '<root>/graphics' or the one
 	/// given with --graphics. False, with the reason, when the folders cannot be used (valid() stays
-	/// false, the folders are kept for the messages); a texture folder that does not exist, a missing
-	/// nel.cfg and what the configuration cannot give are listed in textureFolderErrors() and do not fail.
+	/// false, the folders are kept for the messages); a build workspace that is not there, and what cannot be
+	/// taken of it, are listed in textureFolderErrors() and do not fail.
 	bool read(const QString &root, const QString &graphics, QString *error);
 
 	bool valid() const { return m_AssetPaths.valid(); }
@@ -97,18 +97,18 @@ public:
 	const QString &root() const { return m_Root; }
 	const QString &graphics() const { return m_Graphics; }
 	const NLPIPELINE::CAssetPaths &assetPaths() const { return m_AssetPaths; }
-	/// The texture folders in use (absolute, as CAssetPaths uses them).
+	/// The texture folders in use (absolute, as CAssetPaths uses them): those of the build workspace
+	/// (CWorkspaceFolders::lookupFolders).
 	QStringList textureFolders() const;
-	/// The folders of nel.cfg that are left out, and a nel.cfg that is missing or cannot be read.
+	/// Why there are none (CWorkspaceFolders::lookupProblem), or what of the workspace is not known
+	/// (lookupUnknown); a folder that is not on disk, which has no textures, is no error.
 	QStringList textureFolderErrors() const;
-	/// What nel.cfg cannot give, one line each (SLoadContext::ConfigMessages).
-	const QStringList &configurationMessages() const { return m_ConfigMessages; }
 	CWorkspaceFolders &workspaceFolders() { return m_WorkspaceFolders; }
-	/// The panoply of the build workspace (readPanoplySettings), read at the first call (with the workspace when the
-	/// Select Texture dialog has not read it yet), again after forgetListings() (before every load) and forgetPanoply()
-	/// (the workspace read again). Null when the session is in no project. Thread of the window.
+	/// The build workspace read again, its texture folders and its panoply with it. Thread of the window.
+	void reloadWorkspace();
+	/// The panoply of the build workspace (readPanoplySettings), read at the first call, again after forgetListings()
+	/// and reloadWorkspace() (before every load). Null when the session is in no project. Thread of the window.
 	std::shared_ptr<const SPanoplySettings> panoplySettings();
-	void forgetPanoply() { m_Panoply.reset(); }
 	/// The listings the path rules keep (CSession::forgetListings), and the panoply read from the files.
 	void forgetListings()
 	{
@@ -117,11 +117,13 @@ public:
 	}
 
 private:
+	/// The texture folders of the workspace to the path rules.
+	void takeTextureFolders();
+
 	QString m_Root;
 	QString m_Graphics;
 	NLPIPELINE::CAssetPaths m_AssetPaths;
-	QString m_ConfigError;
-	QStringList m_ConfigMessages;
+	QStringList m_TextureFolderErrors;
 	CWorkspaceFolders m_WorkspaceFolders;
 	std::shared_ptr<const SPanoplySettings> m_Panoply;
 };
@@ -150,25 +152,18 @@ public:
 	const QString &root() const { return m_Project->root(); }
 	const QString &graphics() const { return m_Project->graphics(); }
 	const NLPIPELINE::CAssetPaths &assetPaths() const { return m_Project->assetPaths(); }
-	/// The texture folders in use (absolute, as CAssetPaths uses them).
+	/// The texture folders in use (absolute, as CAssetPaths uses them): those of the build workspace of the project.
 	QStringList textureFolders() const { return m_Project->textureFolders(); }
-	/// The folders of nel.cfg that are left out, and a nel.cfg that is missing or cannot be read.
+	/// Why there are none, or what of the workspace is not known (CSessionProject::textureFolderErrors).
 	QStringList textureFolderErrors() const { return m_Project->textureFolderErrors(); }
-	/// What nel.cfg cannot give (a file without Identifier, one its reader refuses), one line each, as a
-	/// load tells it with the messages of a model (SLoadContext::ConfigMessages): the loads apply no
-	/// configuration of their own.
-	const QStringList &configurationMessages() const { return m_Project->configurationMessages(); }
 	/// The folders of the Select Texture dialog for a model (an absolute path, empty for none): the texture
-	/// folders the build workspace of the project names (<root>/leveldesign/workspace), the texture search
-	/// paths of nel.cfg, the folder of the model; and what the dialog says about them (CWorkspaceFolders).
-	/// The workspace is read at the first call, again after reloadTextureFolders().
+	/// folders the build workspace of the project names (<root>/leveldesign/workspace), in which textures are
+	/// looked up by their names, and the folder of the model; and what the dialog says about them
+	/// (CWorkspaceFolders).
 	STextureFolderList textureFolderList(const QString &modelPath) { return m_Project->workspaceFolders().list(modelPath); }
-	/// The workspace is read again (the Select Texture dialog's Refresh), and the panoply settings with it.
-	void reloadTextureFolders()
-	{
-		m_Project->workspaceFolders().reload();
-		m_Project->forgetPanoply();
-	}
+	/// The workspace is read again (the Select Texture dialog's Refresh, a directories.py that changed on disk), and with
+	/// it the folders textures are looked up in and the panoply settings. The caller has what was looked up looked up again.
+	void reloadTextureFolders() { m_Project->reloadWorkspace(); }
 	CWorkspaceFolders &workspaceFolders() { return m_Project->workspaceFolders(); }
 	/// The panoply of the build workspace of the project in use (CSessionProject::panoplySettings).
 	std::shared_ptr<const SPanoplySettings> panoplySettings() { return m_Project->panoplySettings(); }

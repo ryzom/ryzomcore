@@ -113,11 +113,6 @@ struct SLoadContext
 	/// build that runs the export plugin from a script exports it, PIPELINE::MAX::CScene::setGivenFrame); a file saved at
 	/// frame 0 is read there either way
 	bool ReadAtFrame0;
-	/// What the project configuration (graphics/nel.cfg, CSession::configurationMessages) cannot give,
-	/// one line each: a load tells it with the model's messages instead of applying the configuration
-	/// itself (which is process-wide state; loads run in threads of their own).
-	QStringList ConfigMessages;
-
 	SLoadContext()
 	    : AssetPaths(nullptr)
 	    , PreferStorageInFile(false)

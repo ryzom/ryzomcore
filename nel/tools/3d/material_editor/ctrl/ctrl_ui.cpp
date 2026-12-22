@@ -1773,8 +1773,8 @@ void registerUiMethods(CEditorCtrl &ctrl)
 	    CSchema().str("title", "The title of the rollout (NeL Textures...).", true, 128).boolean("open", "Open (true, the default) or closed.", false).choice("panel", "material|node|lights", "The Material page (the default), the Node page or the Lights tab."), 0,
 	    [c](CCtrlCall &call) { methodRollout(*c, call); });
 	addMethod(ctrl, "ui.texture_dialog",
-	    "The Select Texture dialog that is open: its groups (the projects of the build workspace, the one that exports the model first; the texture search paths "
-	    "of nel.cfg), its folders by row with their group, their marks (map, uncompressed, panoply, water, missing) and whether the filter of the folders hides "
+	    "The Select Texture dialog that is open: its groups (the projects of the build workspace, the one that exports the model first), "
+	    "its folders by row with their group, their marks (map, uncompressed, panoply, water, missing) and whether the filter of the folders hides "
 	    "them (the row of the free browse entry marked), what it says about the folders (notes; the number of workspace entries not understood), the folder "
 	    "shown, the filters, whether Split RGB and Alpha is on (split_channels), the files of the grid (broken ones marked; once a thumbnail is made, whether "
 	    "the file has an alpha channel and color channels: a grey picture is read as an alpha texture without color), the selected file, and whether Select is "

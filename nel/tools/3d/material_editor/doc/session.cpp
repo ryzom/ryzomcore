@@ -33,7 +33,6 @@
 #include <nel/misc/common.h>
 #include <nel/misc/path.h>
 #include <nel/3d/register_3d.h>
-#include <nel/pipeline/project_config.h>
 
 #include <algorithm>
 
@@ -78,8 +77,8 @@ bool CSessionProject::read(const QString &root, const QString &graphics, QString
 	m_Root = cleanPath(root);
 	m_Graphics = graphics.isEmpty() ? CSession::graphicsOfRoot(m_Root) : cleanPath(graphics);
 	m_AssetPaths = NLPIPELINE::CAssetPaths();
-	m_ConfigError.clear();
-	m_ConfigMessages.clear();
+	m_TextureFolderErrors.clear();
+	m_Panoply.reset();
 	std::string err;
 	bool ok;
 	if (!m_Root.isEmpty() && samePath(m_Graphics, CSession::graphicsOfRoot(m_Root)))
@@ -90,47 +89,31 @@ bool CSessionProject::read(const QString &root, const QString &graphics, QString
 	{
 		if (error)
 			*error = fromUtf8(err);
-		m_WorkspaceFolders.setProject(m_Root, QString(), QStringList());
+		m_WorkspaceFolders.setProject(m_Root, QString());
 		return false;
 	}
-
-	// The texture folders of graphics/nel.cfg; the configuration is released at once, so that nothing
-	// of it stays in the process-wide search paths
-	std::vector<std::string> folders;
-	const QString configPath = QDir(m_Graphics).filePath("nel.cfg");
-	const std::string config = toUtf8(configPath);
-	try
-	{
-		// Exactly this file: the configuration reader looks in the parent folders for one when the file is
-		// not there, and a folder above the graphics folder may belong to another project
-		std::vector<std::string> problems;
-		if (QFileInfo(configPath).isFile() && NLPIPELINE::CProjectConfig::init(config, (NLPIPELINE::CProjectConfig::Flags)0, true))
-		{
-			NLPIPELINE::CProjectConfig::getDatabaseTextureSearchPaths(folders);
-			NLPIPELINE::CProjectConfig::getProblems(problems);
-		}
-		else
-		{
-			m_ConfigError = QString("'%1' does not exist: textures are found by their paths only, not by their names in the texture folders.")
-			                    .arg(fromUtf8(config));
-		}
-		for (size_t i = 0; i < problems.size(); ++i)
-		{
-			m_ConfigError += (m_ConfigError.isEmpty() ? QString() : QString(" ")) + fromUtf8(problems[i]) + ".";
-			m_ConfigMessages << fromUtf8(problems[i]);
-		}
-	}
-	catch (const NLMISC::Exception &e)
-	{
-		m_ConfigError = QString("'%1' cannot be read (%2): textures are found by their paths only. Repair the file.")
-		                    .arg(fromUtf8(config), QString::fromUtf8(e.what()));
-		m_ConfigMessages << QString("graphics/nel.cfg cannot be read (%1): textures are found by their paths only; repair the file")
-		                        .arg(QString::fromUtf8(e.what()));
-	}
-	NLPIPELINE::CProjectConfig::release();
-	m_AssetPaths.setTextureFolders(folders);
-	m_WorkspaceFolders.setProject(m_Root, m_Graphics, textureFolders());
+	m_WorkspaceFolders.setProject(m_Root, m_Graphics);
+	takeTextureFolders();
 	return true;
+}
+
+void CSessionProject::takeTextureFolders()
+{
+	std::vector<std::string> folders;
+	for (const QString &folder : m_WorkspaceFolders.lookupFolders())
+		folders.push_back(toUtf8(folder));
+	m_AssetPaths.setTextureFolders(folders);
+	const QString problem = m_WorkspaceFolders.lookupProblem();
+	m_TextureFolderErrors = problem.isEmpty() ? m_WorkspaceFolders.lookupUnknown() : QStringList(problem);
+}
+
+void CSessionProject::reloadWorkspace()
+{
+	forgetListings();
+	if (!valid())
+		return;
+	m_WorkspaceFolders.reload();
+	takeTextureFolders();
 }
 
 std::shared_ptr<const SPanoplySettings> CSessionProject::panoplySettings()
@@ -158,9 +141,7 @@ QStringList CSessionProject::textureFolders() const
 
 QStringList CSessionProject::textureFolderErrors() const
 {
-	QStringList list;
-	if (!m_ConfigError.isEmpty())
-		list << m_ConfigError;
+	QStringList list = m_TextureFolderErrors;
 	const std::vector<std::string> &errors = m_AssetPaths.textureFolderErrors();
 	for (size_t i = 0; i < errors.size(); ++i)
 		list << fromUtf8(errors[i]);
@@ -220,8 +201,8 @@ bool CSession::useProject(const QString &root, const QString &graphics, QString 
 			*error = QString("The project changes only when no model is open: '%1' is open; close it first.").arg(m_Documents.front()->path());
 		return false;
 	}
-	// the project as a whole: its path rules, the listings they keep, nel.cfg, the workspace; a load that runs
-	// for a closed document keeps the one it started with
+	// the project as a whole: its path rules, the listings they keep, the workspace; a load that runs for a
+	// closed document keeps the one it started with
 	std::shared_ptr<CSessionProject> project(new CSessionProject());
 	const bool ok = project->read(root, graphics, error);
 	m_Project = project;
@@ -375,7 +356,9 @@ void CSession::takeProbeResult(const QString &file, const SProbeResult &result, 
 
 void CSession::loadDocument(CDocument *doc, bool blocking)
 {
-	forgetListings();
+	// the folders listed again and the workspace read again (some 50 ms): what was added to the project since
+	// is found. No load that runs reads the texture folders or the listings in its thread
+	reloadTextureFolders();
 	// a load of any kind reads and builds in a thread of its own: the backends change no state the
 	// window's thread uses (the shared shape build of .max files takes turns, an assimp import applies no
 	// project configuration of its own), and they reset the shared exporter state they use themselves

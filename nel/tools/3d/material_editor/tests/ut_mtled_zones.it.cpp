@@ -567,14 +567,11 @@ TEST(CUTMtledZones, theLightmapPreviewLightsTheLandscapeWithTheShadowsOfTheMeshe
 	EXPECT_EQ(preview->status().Done, 1u);
 	EXPECT_GT(preview->status().Casters, 0u);
 	// the textures the shadows of the leaves are cut with are found as the view finds them (without them NeL's
-	// stand-in pattern casts the shadows); the twigs' lie in a folder the graphics folder's nel.cfg does not list, so
-	// the view does not find them either, and the status says so
+	// stand-in pattern casts the shadows), the twigs' (g_brindille.png) among them, by their names in the texture folders of
+	// the build workspace
 	const QString missing = preview->status().MissingTextures.join(", ");
-	for (const char *found : { "ma-b-feuilles", "ma-bourgeons", "ma-b-ecorce1" })
-		EXPECT_FALSE(missing.contains(found)) << missing.toStdString();
-	EXPECT_EQ(preview->status().MissingTextures.size(), 1) << missing.toStdString();
-	EXPECT_TRUE(missing.contains("g_brindille.png")) << missing.toStdString();
-	EXPECT_TRUE(preview->status().Text.contains("shadow texture(s) not found")) << preview->status().Text.toStdString();
+	EXPECT_TRUE(preview->status().MissingTextures.isEmpty()) << missing.toStdString();
+	EXPECT_FALSE(preview->status().Text.contains("shadow texture(s) not found")) << preview->status().Text.toStdString();
 	EXPECT_TRUE(preview->status().Text.contains("This scene alone")) << preview->status().Text.toStdString();
 	EXPECT_TRUE(preview->status().Text.contains("material edits made since the scene was opened do not change the shadows")) << preview->status().Text.toStdString();
 	printf("landscape lit in %.1f s\n", preview->status().Seconds);

@@ -1479,8 +1479,16 @@ TEST(CUTMtledDocSceneFlare, AFlareTextureNotFoundIsSaid)
 		}
 	}
 	ASSERT_EQ(1, said.size()) << said.join("\n").toStdString();
-	EXPECT_TRUE(said[0].startsWith("Texture 2 of the flare 'Glow': 'glow_missing.tga' is not found: the flare stores its name only")) << said[0].toStdString();
-	EXPECT_TRUE(said[0].endsWith("Add the file to a texture folder of graphics/nel.cfg.")) << said[0].toStdString();
+	EXPECT_TRUE(said[0].startsWith("Texture 2 of the flare 'Glow': 'glow_missing.tga' is not found: the flare stores its name only, and no file of that name "
+	                               "is in the texture folder of the build workspace."))
+	    << said[0].toStdString();
+	EXPECT_TRUE(said[0].endsWith("Put the file into a texture folder, or list its folder in MapSourceDirectories of a project's directories.py in the build workspace.")) << said[0].toStdString();
+	// and it is gone from the messages once its file is there and the folders are read again
+	project.write("textures/glow_missing.tga", "a texture");
+	session.reloadTextureFolders();
+	doc->refreshTextureProblems();
+	for (const SProblem &problem : doc->messages())
+		EXPECT_NE(ProblemTexture, problem.Source) << problem.Text.toStdString();
 	session.close(doc);
 }
 

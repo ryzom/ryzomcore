@@ -902,12 +902,9 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 		context.ToolLogger.initError(settings.ToolErrorLog);
 	context.ToolLogger.writeDepend(NLPIPELINE::BUILD, "*", NLMISC::CPath::standardizePath(context.Settings.SourceFilePath, false).c_str()); // Base input file
 
-	// The project configuration: applied here (process-wide), or read by the caller, who tells what it
-	// cannot use
+	// The project configuration, applied process-wide, unless the caller looks the textures up itself
 	if (settings.ProjectConfiguration)
 		applyProjectConfiguration(context, impl.Messages);
-	else
-		impl.Messages.insert(impl.Messages.end(), settings.ConfigurationMessages.begin(), settings.ConfigurationMessages.end());
 
 	// a glTF nested deep would hold the importer for hours
 	if (!gltfAssimpCanRead(settings.SourceFilePath, impl.Error))

@@ -114,14 +114,10 @@ CIntegrationProject::CIntegrationProject()
 
 void CIntegrationProject::writeConfig()
 {
-	QString text = "Identifier = \"NL_MTLED_INTEGRATION\";\n\nRemapExtensions = {\n\t\"tga\", \"png\",\n\t\"png\", \"tga\",\n};\n\n"
-	               "DatabaseTextureSearchPaths = {\n";
+	QString text = "MapSourceDirectories = [ ]\n";
 	for (const QString &folder : m_TextureFolders)
-		text += "\t\"" + folder + "\",\n";
-	text += "};\n";
-	QFile out(file("nel.cfg"));
-	if (out.open(QIODevice::WriteOnly | QIODevice::Truncate))
-		out.write(text.toUtf8());
+		text += "MapSourceDirectories += [ \"" + folder + "\" ]\n";
+	writeWorkspaceProject(TextureWorkspaceProject, text);
 	// the particle folders of the copied particle systems
 	if (!m_ParticleFolders.isEmpty())
 	{

@@ -663,7 +663,7 @@ TEST(CUTMtledDependencies, filesNotFoundAtTheOpeningAreTakenWhenTheyAppear)
 	QString error;
 	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
 	// a texture of the table in a texture folder of the project, and the .ps file, gone before the opening
-	QFile config(f.Project.file("nel.cfg"));
+	QFile config(f.Project.workspace() + "/" + CIntegrationProject::TextureWorkspaceProject + "/directories.py");
 	ASSERT_TRUE(config.open(QIODevice::ReadOnly));
 	const QString configText = QString::fromUtf8(config.readAll());
 	config.close();
@@ -713,6 +713,55 @@ TEST(CUTMtledDependencies, filesNotFoundAtTheOpeningAreTakenWhenTheyAppear)
 
 	ASSERT_TRUE(writeInPlace(texture, textureBytes));
 	ASSERT_TRUE(waitUntil([&]() { return !notFound(); }, 5000)) << "the texture that appeared was not taken";
+}
+
+// The texture folders of the build workspace while a scene is open: a directories.py that comes to list the folder of a texture the
+// view did not find is taken when it has settled (the view shows the texture, its material no longer says it, the watch goes on in
+// the new folder), and one that no longer lists it takes it away again
+TEST(CUTMtledDependencies, aChangeOfTheTextureFoldersOfTheWorkspaceIsTaken)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("models/crate.obj");
+	const QString moved = f.Project.file("stuff/maps/wood.png");
+	QDir().mkpath(QFileInfo(moved).absolutePath());
+	ASSERT_TRUE(QFile::rename(f.Project.file("models/wood.png"), moved));
+	const QString lists = "common/props";
+	const QString file = f.Project.workspace() + "/" + lists + "/directories.py";
+	f.Project.writeWorkspaceProject(lists, "ShapeSourceDirectories = [ \"models\" ]\nMapSourceDirectories = [ ]\n");
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open("models/crate.obj", error)) << error.toStdString();
+	CDependencyWatcher *watcher = f.controller()->dependencies();
+	ASSERT_TRUE(waitUntil([&]() { return watcher->files().contains(QDir::cleanPath(file), Qt::CaseInsensitive); }, 5000)) << "the directories.py is not watched";
+	const auto notFound = [&]() {
+		for (const SLoadMessage &message : f.active()->loadMessages())
+			if (message.Text.contains("'wood.png' is not found"))
+				return true;
+		return false;
+	};
+	EXPECT_TRUE(notFound());
+	const QImage without = f.frame();
+	const QString said = f.window()->errorText();
+	SChanges spy(watcher);
+	SLogLines log;
+
+	f.Project.writeWorkspaceProject(lists, "ShapeSourceDirectories = [ \"models\" ]\nMapSourceDirectories = [ \"stuff/maps\" ]\n");
+	ASSERT_TRUE(waitUntil([&]() { return !notFound(); }, 5000)) << "the folder the workspace lists now was not taken";
+	ASSERT_EQ(1, spy.count());
+	EXPECT_EQ(QStringList() << QDir::cleanPath(file), spy.Calls[0].first);
+	EXPECT_TRUE(log.Lines.join("\n").contains("the texture folders of the build workspace are read again")) << log.Lines.join("\n").toStdString();
+	EXPECT_EQ(said.toStdString(), f.window()->errorText().toStdString()) << "a file of the workspace is no texture that changed";
+	f.settle(200);
+	const QImage with = f.frame();
+	EXPECT_NE(without, with) << "the view shows the placeholder still";
+	EXPECT_TRUE(waitUntil([&]() { return watcher->files().contains(QDir::cleanPath(moved), Qt::CaseInsensitive); }, 5000)) << "the texture found is not watched";
+
+	f.Project.writeWorkspaceProject(lists, "ShapeSourceDirectories = [ \"models\" ]\nMapSourceDirectories = [ ] # none\n");
+	ASSERT_TRUE(waitUntil([&]() { return notFound(); }, 5000)) << "the folder the workspace no longer lists is looked in still";
+	f.settle(200);
+	EXPECT_EQ(without, f.frame());
 }
 
 // The particle system of a candle's flame whose .ps file is broken when the model is opened, then saved whole (written to another

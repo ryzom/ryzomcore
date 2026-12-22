@@ -53,7 +53,7 @@ class CSession;
  * The project follows the file that is opened (IProjectResolver of the window's controller): the
  * project root of a file is the nearest folder above it that holds '.nel'; when it is another one than
  * the project in use, the session takes it as a whole once the scene before is closed (its path rules,
- * nel.cfg, the build workspace, the key of the probe's results), the window shows it (the title bar, the
+ * the build workspace with its texture folders, the key of the probe's results), the window shows it (the title bar, the
  * status line), and the thumbnails of the Select Texture dialog are the new project's. A project the
  * command line states (--root, --graphics; useStatedProject) holds for every file of the run instead,
  * and a file outside it is refused.

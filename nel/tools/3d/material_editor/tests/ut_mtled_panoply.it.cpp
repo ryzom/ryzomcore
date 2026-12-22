@@ -122,6 +122,8 @@ bool copyPanoply(CIntegrationProject &project, QString &error)
 		ASSERT_TRUE((f).Project.copyCorpusFile(file, setupError)) << setupError.toStdString(); \
 		if (panoply && !copyPanoply((f).Project, setupError))                                  \
 			GTEST_SKIP() << setupError.toStdString();                                          \
+		if (!panoply)                                                                          \
+			ASSERT_TRUE(QDir((f).Project.workspace()).removeRecursively());                    \
 		ASSERT_TRUE((f).start(setupError)) << setupError.toStdString();                        \
 		if (!(f).viewReady())                                                                  \
 			GTEST_SKIP() << (f).window()->viewport()->problem().toStdString();                 \

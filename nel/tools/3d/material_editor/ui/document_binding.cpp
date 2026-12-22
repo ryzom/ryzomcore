@@ -2441,10 +2441,55 @@ IEditorDocument::SDependencies CDocumentBindingDocument::viewDependencies() cons
 		for (const QString &file : particleView(system).TextureFiles)
 			use(QDir::cleanPath(file), QString("a texture of the particle system '%1'").arg(QFileInfo(system.Found.File).fileName()));
 	}
+	// the files of the build workspace, whose texture folders the names are looked up in
+	if (m_Session && m_Session->initialised())
+		for (const NLMTLDOC::SWorkspaceProject &project : m_Session->workspaceFolders().workspace().Projects)
+			use(project.File, "the texture folders of a project of the build workspace");
 	return dependencies;
 }
 
 std::vector<NLMTLDOC::SParticleFileNote> CDocumentBindingDocument::dependenciesChanged(const QStringList &changed, const QStringList &vanished)
+{
+	// a file of the build workspace: the texture folders are read again, and everything is looked up in them again
+	bool folders = false;
+	for (const QString &file : changed + vanished)
+		folders = folders || NLMTLDOC::isDirectoriesFile(file);
+	// the path rules list the folders again: a file gone, or there again
+	if (m_Session && folders)
+		m_Session->reloadTextureFolders();
+	else if (m_Session)
+		m_Session->forgetListings();
+	return texturesLookedUpAgain(changed, vanished, folders);
+}
+
+IEditorDocument::STextureFolderNotice CDocumentBindingDocument::textureFolderNotice() const
+{
+	STextureFolderNotice notice;
+	if (!m_Document || !m_Document->isLoaded() || !m_Session || !m_Session->initialised())
+		return notice;
+	NLMTLDOC::CWorkspaceFolders &folders = m_Session->workspaceFolders();
+	const QString problem = folders.lookupProblem();
+	const QStringList unknown = folders.lookupUnknown();
+	if (problem.isEmpty() && unknown.isEmpty())
+		return notice;
+	const auto missing = [](const std::vector<NLMTLDOC::SProblem> &problems) {
+		for (const NLMTLDOC::SProblem &p : problems)
+			if (p.Source == NLMTLDOC::ProblemTexture && p.Severity == NLMTLDOC::SeverityError)
+				return true;
+		return false;
+	};
+	bool some = missing(m_Document->messages());
+	for (NLMTLDOC::TNodeId id : m_Document->nodeIds())
+		some = some || missing(m_Document->node(id)->problems());
+	if (!some)
+		return notice;
+	notice.Text = problem.isEmpty() ? QString("Not all of the build workspace is understood: the folder of a texture that is not found may be missing.")
+	                                : QString("No build workspace: textures are found by their paths only, not by their names.");
+	notice.Detail = problem.isEmpty() ? unknown.join("\n") : problem;
+	return notice;
+}
+
+std::vector<NLMTLDOC::SParticleFileNote> CDocumentBindingDocument::texturesLookedUpAgain(const QStringList &changed, const QStringList &vanished, bool folders)
 {
 	std::vector<NLMTLDOC::SParticleFileNote> said;
 	if (!m_Document)
@@ -2458,15 +2503,12 @@ std::vector<NLMTLDOC::SParticleFileNote> CDocumentBindingDocument::dependenciesC
 				return true;
 		return false;
 	};
-	// the path rules list the folders again: a file gone, or there again
-	if (m_Session)
-		m_Session->forgetListings();
 	// the particle systems: a file read again; a system whose textures changed made again for the view (a system whose file is
 	// gone or does not load stays as it was read)
 	bool particles = m_Document->rereadParticleSystems(changed + vanished, said);
 	for (std::map<QString, SParticleView>::iterator it = m_ParticleViews.begin(); it != m_ParticleViews.end();)
 	{
-		if (reads(it->second.TextureFiles))
+		if (folders || reads(it->second.TextureFiles))
 		{
 			it = m_ParticleViews.erase(it);
 			particles = true;
@@ -2483,7 +2525,7 @@ std::vector<NLMTLDOC::SParticleFileNote> CDocumentBindingDocument::dependenciesC
 	for (NLMTLDOC::TNodeId id : m_Document->nodeIds())
 	{
 		const QStringList now = materialTextureFiles(id);
-		if (reads(m_MaterialFiles.value(id).Files) || reads(now))
+		if (reads(m_MaterialFiles.value(id).Files) || reads(now) || (folders && m_MaterialFiles.value(id).Files != now))
 			materials.insert(id);
 		m_MaterialFiles[id].Revision = m_Document->node(id)->revision();
 		m_MaterialFiles[id].Files = now;
@@ -2504,7 +2546,7 @@ std::vector<NLMTLDOC::SParticleFileNote> CDocumentBindingDocument::dependenciesC
 	}
 	for (std::map<int, SFlareView>::iterator it = m_Flares.begin(); it != m_Flares.end();)
 	{
-		if (reads(flareTextureFiles(it->first)))
+		if (folders || reads(flareTextureFiles(it->first)))
 		{
 			rebuilt << (quint32)it->first + 1;
 			it = m_Flares.erase(it);
@@ -2807,8 +2849,7 @@ void CDocumentSessionBinding::close(const QString &path)
 
 QList<NLMTLUI::STextureFolder> CDocumentSessionBinding::textureFolders(const QString &modelPath) const
 {
-	// the workspace projects that export the model first, the others by name, the texture search paths of
-	// nel.cfg no project names, the folder of the model (doc/workspace.h)
+	// the workspace projects that export the model first, the others by name, the folder of the model (doc/workspace.h)
 	QList<NLMTLUI::STextureFolder> folders;
 	const NLMTLDOC::STextureFolderList list = m_Session->textureFolderList(modelPath);
 	for (const NLMTLDOC::STextureFolderEntry &entry : list.Entries)
@@ -2842,6 +2883,13 @@ IDocumentSession::STextureFolderNotes CDocumentSessionBinding::textureFolderNote
 void CDocumentSessionBinding::refreshTextureFolders()
 {
 	m_Session->reloadTextureFolders();
+	for (CDocumentBindingDocument *document : m_Documents)
+		document->texturesLookedUpAgain(QStringList(), QStringList(), true);
+}
+
+int CDocumentSessionBinding::textureLookupFolderCount() const
+{
+	return (int)m_Session->textureFolders().size();
 }
 
 QString CDocumentSessionBinding::textureBrowseBase() const

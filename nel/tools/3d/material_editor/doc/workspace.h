@@ -1,8 +1,8 @@
 /**
  * \file workspace.h
  * \brief The build workspace of a project (<root>/leveldesign/workspace): the source folders each
- * project's directories.py names, read without running Python, and the texture folders the Select
- * Texture dialog offers from them.
+ * project's directories.py names, read without running Python, and the texture folders from them, which
+ * textures are looked up in by their names and the Select Texture dialog offers.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  *
@@ -95,7 +95,8 @@ const char *workspaceListName(TWorkspaceList list);
 /// The mark the dialog shows for a texture list ("map", "uncompressed", "panoply", "water"); the name of the
 /// process for the others.
 const char *workspaceListMark(TWorkspaceList list);
-/// A list of texture folders (map, uncompressed, panoply, water).
+/// A list of texture folders (map, uncompressed, panoply, water): the one definition of what a texture folder of the
+/// workspace is, for the lookup of a texture by its name and for the Select Texture dialog.
 bool isTextureList(TWorkspaceList list);
 
 /// A folder a project names.
@@ -251,12 +252,13 @@ SWorkspace readWorkspace(const QString &workspaceFolder);
 
 /// The workspace folder of a project root: '<root>/leveldesign/workspace'.
 QString workspaceFolderOfRoot(const QString &root);
+/// A path names a directories.py, by its file name.
+bool isDirectoriesFile(const QString &path);
 
 /// A folder the Select Texture dialog offers.
 struct STextureFolderEntry
 {
-	/// The group: a workspace project, the texture search paths of nel.cfg (TextureSearchPathsGroup), or empty
-	/// for a folder of its own (every folder without a workspace, the folder of the model).
+	/// The group: a workspace project, or empty for the folder of the model.
 	QString Group;
 	/// The workspace project lists the folder of the model in one of its lists of .max files.
 	bool ModelProject = false;
@@ -288,29 +290,53 @@ struct STextureFolderList
 	QStringList Details;
 };
 
-/// The group of the texture search paths of nel.cfg that no workspace project names.
-extern const char *TextureSearchPathsGroup;
-
 /**
- * The texture folders of a project for the Select Texture dialog: the workspace projects that name the
- * folder of the model in a list of .max files first, the other projects with texture folders by name, then
- * the texture search paths of nel.cfg no project names, then the folder of the model when no entry is it.
- * Without a workspace: the texture search paths and the folder of the model, and the message that says why.
- * The letter case of a folder is resolved by the path rules of the project (CAssetPaths::resolveFolder);
- * a folder that does not resolve is marked missing with the reason.
+ * The texture folders of a project, those the texture lists (isTextureList) of the projects of its build workspace
+ * name.
+ *
+ * A texture is looked up by its name in all of them (lookupFolders), whatever the model: the build copies the maps of
+ * each project into the game's data, where a file is found by its name alone, so a shape gets a texture any project
+ * exports. No project ranks before another, the one that exports the model neither: the build has no such rank.
+ * Files of one name that differ are written to one name of the game's data, and which of them it holds depends on the
+ * times of the files (the map process copies a file over an older copy), on the order of the lists and, for two
+ * projects, on the names of the archives (the client keeps the first): a fault of the files, which
+ * CAssetPaths::findTexture gives as an ambiguity and picks none of.
+ *
+ * The Select Texture dialog offers the same folders (list), the workspace projects that name the folder of the model
+ * in a list of .max files first, the other projects with texture folders by name, then the folder of the model when no
+ * entry is it.
+ *
+ * Without a workspace there is no texture folder (lookupProblem says why): nothing is looked up by its name, and the
+ * dialog offers the folder of the model. The letter case of a folder is resolved by the path rules of the project
+ * (CAssetPaths::resolveFolder); a folder that does not resolve is marked missing with the reason.
  */
 class CWorkspaceFolders
 {
 public:
 	CWorkspaceFolders();
 
-	/// The project: root may be empty (a graphics folder given alone); textureSearchPaths are the folders of
-	/// nel.cfg in use (absolute). The workspace is read at the first list(), again after reload().
-	void setProject(const QString &root, const QString &graphics, const QStringList &textureSearchPaths);
-	/// Reads the workspace again and lists the folders again at the next list().
+	/// The project: root may be empty (a graphics folder given alone). The workspace is read when it is first asked
+	/// for something, again after reload().
+	void setProject(const QString &root, const QString &graphics);
+	/// Reads the workspace again and resolves the folders again when it is next asked for something.
 	void reload();
 
-	/// The folders for a model (absolute path; empty for none).
+	/// The folders a texture is looked up in by its name: every folder of a texture list that is on disk, once, absolute
+	/// in the case of the disk, in the order of the projects (by name) and of their lines.
+	const QStringList &lookupFolders();
+	/// Why there is no workspace to take texture folders from: its path, the rule and the remedy; empty when there is one.
+	QString lookupProblem();
+	/// What of the workspace may name a texture folder the editor does not know: the entries of its texture lists that are
+	/// not understood and the directories.py it cannot read, one line each; empty when everything is taken.
+	QStringList lookupUnknown();
+	/// The folders in a sentence: "the 71 texture folders of the build workspace".
+	QString lookupText();
+	/// Where a texture folder is added for a model (absolute path): "MapSourceDirectories of
+	/// common/objects/directories.py", the project that exports the folder of the model, or of a project in general
+	/// when none or several do.
+	QString lookupAdvice(const QString &modelPath);
+
+	/// The folders the Select Texture dialog offers for a model (absolute path; empty for none).
 	STextureFolderList list(const QString &modelPath);
 	/// The workspace as read (reads it now when it was not).
 	const SWorkspace &workspace();
@@ -326,16 +352,23 @@ private:
 		QString Error;
 	};
 	void ensureRead();
+	/// The workspace is there and has a project.
+	bool usable();
 	const SResolved &resolve(const QString &folder);
+	/// The project lists the folder in one of its lists of .max files.
+	bool exportsFolder(const SWorkspaceProject &project, const QString &folder);
 
 	QString m_Root;
 	QString m_Graphics;
-	QStringList m_SearchPaths;
 	bool m_Read = false;
 	SWorkspace m_Workspace;
 	std::unique_ptr<NLPIPELINE::CAssetPaths> m_Paths;
 	QString m_PathsError;
 	std::map<QString, SResolved> m_Resolved;
+	/// What the lookup was asked before, once per reading: the folders, and the advice by the folder of the model.
+	bool m_LookupListed = false;
+	QStringList m_LookupFolders;
+	std::map<QString, QString> m_LookupAdvice;
 	qint64 m_ResolveMs = 0;
 };
 

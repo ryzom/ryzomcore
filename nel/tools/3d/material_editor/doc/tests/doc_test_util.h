@@ -62,16 +62,19 @@ using NLUTPIPELINE::CScratchDir;
 /// NEL_GRAPHICS_DIR with a final slash, empty when not set.
 std::string graphicsDir();
 
-/// A scratch project: '<scratch>/root/.nel' and '<scratch>/root/graphics' (with an empty nel.cfg).
+/// A scratch project: '<scratch>/root/.nel' and '<scratch>/root/graphics', and unless withWorkspace is false a build workspace
+/// whose project common/textures lists the folder 'textures' in MapSourceDirectories.
 class CScratchProject
 {
 public:
-	explicit CScratchProject(const std::string &name);
+	explicit CScratchProject(const std::string &name, bool withWorkspace = true);
 	const CScratchDir &scratch() const { return m_Scratch; }
 	std::string root() const { return m_Scratch.dir() + "root"; }
 	std::string graphics() const { return m_Scratch.dir() + "root/graphics"; }
 	/// Writes a file under the graphics folder; returns its path.
 	std::string write(const std::string &rel, const std::string &content) const;
+	/// Writes the directories.py of a project of the build workspace; returns its path.
+	std::string writeWorkspaceProject(const std::string &project, const std::string &content) const;
 	/// A session on the project (probing off unless asked).
 	bool initSession(NLMTLDOC::CSession &session, bool probing = false) const;
 

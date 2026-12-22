@@ -121,10 +121,9 @@ struct CMeshUtilsSettings
 	// configuration, the alternative NLMISC::CPath search paths, the environment variables of the
 	// configurations' Identifier), tells what it cannot use in the messages, and warns of the textures it
 	// does not find in those paths. Off, the import changes no process-wide state, so that imports can run
-	// in threads of their own: the caller has read its configuration itself (the material editor's
-	// session) and gives its messages with ConfigurationMessages, and no texture is looked up.
+	// in threads of their own, and no texture is looked up: the caller does it (the material editor's
+	// session, in the texture folders of the build workspace).
 	bool ProjectConfiguration;
-	std::vector<std::string> ConfigurationMessages;
 
 	// Per mesh of the assimp scene (CMeshUtilsNode::Meshes), the material index the build gives it instead of its
 	// own; -1, or a mesh past the end, keeps its own. For a tool that changes the materials of a model before it

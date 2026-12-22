@@ -242,7 +242,7 @@ TEST(CUTMtledIntegration, opensCorpusFilesOfEveryKind)
 
 namespace {
 
-/// A quad facing -Y whose material takes a texture by its bare name (found in a texture folder of nel.cfg)
+/// A quad facing -Y whose material takes a texture by its bare name (found in a texture folder of the build workspace)
 void writeTexturedQuad(const QString &path, const QString &texture)
 {
 	QDir().mkpath(QFileInfo(path).absolutePath());
@@ -291,7 +291,9 @@ TEST(CUTMtledIntegration, theProjectFollowsTheOpenedFile)
 	QDir().mkpath(other + "/.nel");
 	QDir().mkpath(other + "/graphics/textures");
 	writeTexturedQuad(other + "/graphics/props/panel.obj", "paint.png");
-	ASSERT_TRUE(QFile::copy(f.Project.file("nel.cfg"), other + "/graphics/nel.cfg"));
+	const QString lists = QString("/") + CIntegrationProject::TextureWorkspaceProject;
+	QDir().mkpath(other + "/leveldesign/workspace" + lists);
+	ASSERT_TRUE(QFile::copy(f.Project.workspace() + lists + "/directories.py", other + "/leveldesign/workspace" + lists + "/directories.py"));
 	QImage blue(32, 32, QImage::Format_RGB32);
 	blue.fill(QColor(30, 50, 220));
 	ASSERT_TRUE(blue.save(other + "/graphics/textures/paint.png"));

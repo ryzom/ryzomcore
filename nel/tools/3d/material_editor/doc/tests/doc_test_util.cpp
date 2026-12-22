@@ -67,11 +67,18 @@ std::string graphicsDir()
 	return NLMISC::CPath::standardizePath(v, true);
 }
 
-CScratchProject::CScratchProject(const std::string &name)
+CScratchProject::CScratchProject(const std::string &name, bool withWorkspace)
     : m_Scratch(name)
 {
 	m_Scratch.mkdir("root/.nel");
-	m_Scratch.write("root/graphics/nel.cfg", "Identifier = \"NL_MTLED_DOC_TEST\";\nDatabaseTextureSearchPaths = { \"textures\" };\n");
+	m_Scratch.mkdir("root/graphics");
+	if (withWorkspace)
+		writeWorkspaceProject("common/textures", "MapSourceDirectories = [ \"textures\" ]\n");
+}
+
+std::string CScratchProject::writeWorkspaceProject(const std::string &project, const std::string &content) const
+{
+	return m_Scratch.write("root/leveldesign/workspace/" + project + "/directories.py", content);
 }
 
 std::string CScratchProject::write(const std::string &rel, const std::string &content) const

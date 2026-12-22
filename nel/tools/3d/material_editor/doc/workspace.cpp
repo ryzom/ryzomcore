@@ -41,8 +41,6 @@
 
 namespace NLMTLDOC {
 
-const char *TextureSearchPathsGroup = "Texture search paths of nel.cfg";
-
 namespace {
 
 // clang-format off
@@ -1982,6 +1980,11 @@ QString workspaceFolderOfRoot(const QString &root)
 	return root.isEmpty() ? QString() : QDir::cleanPath(QDir(root).filePath("leveldesign/workspace"));
 }
 
+bool isDirectoriesFile(const QString &path)
+{
+	return QFileInfo(path).fileName().compare("directories.py", Qt::CaseInsensitive) == 0;
+}
+
 SWorkspace readWorkspace(const QString &workspaceFolder)
 {
 	QElapsedTimer timer;
@@ -2064,11 +2067,10 @@ CWorkspaceFolders::CWorkspaceFolders()
 {
 }
 
-void CWorkspaceFolders::setProject(const QString &root, const QString &graphics, const QStringList &textureSearchPaths)
+void CWorkspaceFolders::setProject(const QString &root, const QString &graphics)
 {
 	m_Root = root;
 	m_Graphics = QDir::cleanPath(graphics);
-	m_SearchPaths = textureSearchPaths;
 	reload();
 }
 
@@ -2079,6 +2081,9 @@ void CWorkspaceFolders::reload()
 	m_Paths.reset();
 	m_PathsError.clear();
 	m_Resolved.clear();
+	m_LookupListed = false;
+	m_LookupFolders.clear();
+	m_LookupAdvice.clear();
 }
 
 void CWorkspaceFolders::ensureRead()
@@ -2134,6 +2139,102 @@ const CWorkspaceFolders::SResolved &CWorkspaceFolders::resolve(const QString &fo
 	return r;
 }
 
+bool CWorkspaceFolders::usable()
+{
+	ensureRead();
+	return m_Workspace.Exists && !m_Workspace.Projects.empty();
+}
+
+bool CWorkspaceFolders::exportsFolder(const SWorkspaceProject &project, const QString &folder)
+{
+	const QString key = folderKey(folder);
+	for (const SWorkspaceEntry &entry : project.Entries)
+	{
+		if (!isMaxFileList(entry.List))
+			continue;
+		const SResolved &r = resolve(entry.Folder);
+		if (r.Ok && folderKey(r.Absolute) == key)
+			return true;
+	}
+	return false;
+}
+
+const QStringList &CWorkspaceFolders::lookupFolders()
+{
+	ensureRead();
+	if (m_LookupListed)
+		return m_LookupFolders;
+	m_LookupListed = true;
+	std::set<QString> named;
+	for (const SWorkspaceProject &project : m_Workspace.Projects)
+	{
+		for (const SWorkspaceEntry &entry : project.Entries)
+		{
+			if (!isTextureList(entry.List))
+				continue;
+			// (one that is not on disk has no textures: the dialog marks it missing)
+			const SResolved &r = resolve(entry.Folder);
+			if (r.Ok && named.insert(folderKey(r.Absolute)).second)
+				m_LookupFolders << r.Absolute;
+		}
+	}
+	return m_LookupFolders;
+}
+
+QString CWorkspaceFolders::lookupProblem()
+{
+	if (usable())
+		return QString();
+	const QString rule("Textures are looked for by their names in the texture folders the projects of the build workspace list "
+	                   "(MapSourceDirectories and the like of each directories.py)");
+	if (m_Root.isEmpty())
+		return QString("%1, and there is no build workspace: the editor was started on a graphics folder alone (--graphics). Start it with "
+		               "--root instead, or without either: the build workspace of a project is <root>/leveldesign/workspace.")
+		    .arg(rule);
+	if (!m_Workspace.Exists)
+		return QString("%1, and there is no build workspace: '%2' does not exist. Check out the leveldesign folder of the project there.").arg(rule, pathInText(m_Workspace.Folder));
+	return QString("%1, and the build workspace '%2' holds no directories.py. Check out the leveldesign folder of the project there.").arg(rule, pathInText(m_Workspace.Folder));
+}
+
+QStringList CWorkspaceFolders::lookupUnknown()
+{
+	ensureRead();
+	QStringList unknown;
+	const QDir base(m_Workspace.Folder);
+	for (const SWorkspaceSkip &skip : m_Workspace.Skipped)
+	{
+		// (an entry without a list is one of the bounds of the reader, whichever list it cut)
+		bool textures = skip.List.isEmpty();
+		for (int i = 0; i < WorkspaceListCount; ++i)
+			textures = textures || (isTextureList((TWorkspaceList)i) && skip.List == QLatin1String(workspaceListName((TWorkspaceList)i)));
+		if (textures)
+			unknown << QString("%1:%2: %3: %4").arg(base.relativeFilePath(skip.File), QString::number(skip.Line), skip.Text.isEmpty() ? skip.List : skip.Text, skip.Reason);
+	}
+	return unknown + m_Workspace.Errors;
+}
+
+QString CWorkspaceFolders::lookupText()
+{
+	const int count = (int)lookupFolders().size();
+	return count == 1 ? QString("the texture folder of the build workspace") : QString("the %1 texture folders of the build workspace").arg(count);
+}
+
+QString CWorkspaceFolders::lookupAdvice(const QString &modelPath)
+{
+	ensureRead();
+	const QString folder = modelPath.isEmpty() ? QString() : cleanFolder(QFileInfo(modelPath).absolutePath());
+	QString &advice = m_LookupAdvice[folder];
+	if (!advice.isEmpty())
+		return advice;
+	QStringList projects;
+	for (const SWorkspaceProject &project : m_Workspace.Projects)
+		if (!folder.isEmpty() && exportsFolder(project, folder))
+			projects << project.Name;
+	const QString list = QString::fromLatin1(workspaceListName(WorkspaceMap));
+	advice = projects.size() == 1 ? QString("%1 of %2/directories.py").arg(list, projects[0]) : QString("%1 of a project's directories.py in the build workspace").arg(list);
+	return advice;
+}
+
 STextureFolderList CWorkspaceFolders::list(const QString &modelPath)
 {
 	ensureRead();
@@ -2144,17 +2245,14 @@ STextureFolderList CWorkspaceFolders::list(const QString &modelPath)
 	const QDir graphics(m_Graphics);
 
 	// what the dialog says once
-	const bool usable = m_Workspace.Exists && !m_Workspace.Projects.empty();
 	if (m_Root.isEmpty())
-		result.Messages << "No build workspace: the editor was started on a graphics folder alone (--graphics), so the folders are the texture "
-		                   "search paths of graphics/nel.cfg. Start it with --root instead, or without either, to list the folders of the "
-		                   "build workspace (<root>/leveldesign/workspace).";
+		result.Messages << "No build workspace, whose texture folders this list shows: the editor was started on a graphics folder alone "
+		                   "(--graphics). Start it with --root instead, or without either, to list the folders of the build workspace "
+		                   "(<root>/leveldesign/workspace).";
 	else if (!m_Workspace.Exists)
-		result.Messages << QString("No build workspace: '%1' does not exist, so the folders are the texture search paths of graphics/nel.cfg.")
-		                       .arg(pathInText(m_Workspace.Folder));
+		result.Messages << QString("No build workspace, whose texture folders this list shows: '%1' does not exist.").arg(pathInText(m_Workspace.Folder));
 	else if (m_Workspace.Projects.empty())
-		result.Messages << QString("The build workspace '%1' holds no directories.py, so the folders are the texture search paths of graphics/nel.cfg.")
-		                       .arg(pathInText(m_Workspace.Folder));
+		result.Messages << QString("The build workspace, whose texture folders this list shows, holds no directories.py: '%1'.").arg(pathInText(m_Workspace.Folder));
 	for (const QString &error : m_Workspace.Errors)
 		result.Messages << error;
 	if (!m_Workspace.Skipped.empty())
@@ -2172,7 +2270,7 @@ STextureFolderList CWorkspaceFolders::list(const QString &modelPath)
 		result.Messages << QString("The letter case of the folders cannot be checked: %1").arg(m_PathsError);
 
 	std::set<QString> named;
-	if (usable)
+	if (usable())
 	{
 		// the projects that export the model: they list its folder among their .max files
 		std::vector<const SWorkspaceProject *> ordered;
@@ -2182,20 +2280,9 @@ STextureFolderList CWorkspaceFolders::list(const QString &modelPath)
 			for (const SWorkspaceProject &project : m_Workspace.Projects)
 			{
 				bool textures = false;
-				bool model = false;
 				for (const SWorkspaceEntry &entry : project.Entries)
-				{
-					if (isTextureList(entry.List))
-					{
-						textures = true;
-						continue;
-					}
-					if (modelFolder.isEmpty() || !isMaxFileList(entry.List))
-						continue;
-					const SResolved &r = resolve(entry.Folder);
-					if (r.Ok && folderKey(r.Absolute) == folderKey(modelFolder))
-						model = true;
-				}
+					textures = textures || isTextureList(entry.List);
+				const bool model = !modelFolder.isEmpty() && exportsFolder(project, modelFolder);
 				if (textures && model == (pass == 0))
 				{
 					ordered.push_back(&project);
@@ -2240,22 +2327,6 @@ STextureFolderList CWorkspaceFolders::list(const QString &modelPath)
 				named.insert(key);
 			}
 		}
-	}
-
-	// the texture search paths of nel.cfg, with which texture names resolve when a model loads
-	for (const QString &folder : m_SearchPaths)
-	{
-		const QString absolute = cleanFolder(QDir::cleanPath(folder));
-		const QString key = folderKey(absolute);
-		if (named.count(key))
-			continue;
-		named.insert(key);
-		STextureFolderEntry e;
-		e.Group = usable ? QString::fromLatin1(TextureSearchPathsGroup) : QString();
-		e.Display = graphics.relativeFilePath(absolute) + "/";
-		e.Absolute = absolute;
-		e.Sources << "DatabaseTextureSearchPaths of graphics/nel.cfg";
-		result.Entries.push_back(e);
 	}
 
 	// the folder of the model

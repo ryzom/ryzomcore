@@ -1073,12 +1073,10 @@ bool CAssimpBackend::importModel(CMeshUtilsScene &scene, QString &error)
 	// properties decide which nodes give shapes); what is damaged is left out (load() said why)
 	settings.ModelSidecar = m_UseModelSidecar;
 	settings.ModelExtras = m_UseModelExtras;
-	// The session read the project configuration (graphics/nel.cfg): the import applies none of its own,
-	// which would change process-wide state from the thread of the load, and tells what the session's
-	// cannot give (scene.messages()); the textures are found by the session's path rules
+	// The import applies no project configuration of its own (graphics/nel.cfg), which would change
+	// process-wide state from the thread of the load: the textures are found by the session's path rules, in
+	// the texture folders of the build workspace
 	settings.ProjectConfiguration = false;
-	for (int i = 0; i < m_Context.ConfigMessages.size(); ++i)
-		settings.ConfigurationMessages.push_back(toUtf8(m_Context.ConfigMessages[i]));
 	// the files the model names itself (a glTF's buffers, an OBJ's material library): the folder of the model and the
 	// project's graphics folder only; what is refused is named in the messages
 	const CModelFileAccess access(fromUtf8(m_Path), m_Context.Graphics);

@@ -610,20 +610,58 @@ NL3D::CAnimation *CDocument::buildDefaultAnimation(int shape) const
 
 namespace {
 
+/// Where the textures of a model are looked for by their names, for what is said of one that is not found
+class CTextureLookup
+{
+public:
+	/// besideModel: the folder of the model is looked in too (a generic model)
+	CTextureLookup(CSession &session, const QString &model, bool besideModel)
+	    : m_Folders(session.workspaceFolders())
+	    , m_Graphics(session.graphics())
+	    , m_Model(model)
+	    , m_BesideModel(besideModel)
+	{
+	}
+	/// "no file of that name is in the 71 texture folders of the build workspace", or why there is no folder to look in
+	QString notFound() const
+	{
+		const QString beside = m_BesideModel ? QString("no file of that name is beside the model, and ") : QString();
+		if (!m_Folders.lookupProblem().isEmpty())
+			return beside + "there is no build workspace, whose texture folders its name is looked for in";
+		const int unknown = (int)m_Folders.lookupUnknown().size();
+		const QString besides = unknown == 0 ? QString()
+		                                     : QString(" (%1 of the workspace not understood: a texture folder may be missing)")
+		                                           .arg(unknown == 1 ? QString("an entry") : QString("%1 entries").arg(unknown));
+		if (m_Folders.lookupFolders().isEmpty())
+			return beside + "no project of the build workspace lists a texture folder to look for its name in" + besides;
+		return QString("no file of that name is in %1%2%3").arg(m_Folders.lookupText(), m_BesideModel ? QString(" or beside the model") : QString(), besides);
+	}
+	/// "MapSourceDirectories of common/objects/directories.py": where a texture folder is added
+	QString advice() const { return m_Folders.lookupAdvice(m_Model); }
+	/// The files of an ambiguity, from the graphics folder
+	QString files(const NLPIPELINE::CAssetPathResult &r) const
+	{
+		QStringList list;
+		for (const std::string &file : r.Candidates)
+			list << QString("'%1'").arg(pathInGraphics(fromUtf8(file), m_Graphics));
+		return list.join(", ");
+	}
+
+private:
+	CWorkspaceFolders &m_Folders;
+	QString m_Graphics;
+	QString m_Model;
+	bool m_BesideModel;
+};
+
 /// A texture that the path rules do not find (or find by another rule than its path), in the words of an artist:
 /// the file, where it was looked for, what to do; and in a few words for a line of a panel (empty where the rules' own message
 /// is the text). What the rules said in full is the detail.
-void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &authored, int textureFolders, bool besideModel, QString &text, QString &remedy,
-    QString &label)
+void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &authored, const CTextureLookup &lookup, QString &text, QString &remedy, QString &label)
 {
 	const QString name = QFileInfo(QString(authored).replace('\\', '/')).fileName();
 	const bool path = authored.contains('/') || authored.contains('\\');
 	label.clear();
-	const QString inFolders = textureFolders == 0 ? QString("no texture folder is given in graphics/nel.cfg to look for its name in")
-	                                              : QString("no file of that name is in the %1 texture %2 of graphics/nel.cfg%3")
-	                                                    .arg(textureFolders)
-	                                                    .arg(textureFolders == 1 ? QString("folder") : QString("folders"))
-	                                                    .arg(besideModel ? QString(" or beside the model") : QString());
 	if (r.ok())
 	{
 		const QString found = pathInText(fromUtf8(r.Relative.empty() ? r.Path : r.Relative));
@@ -641,7 +679,7 @@ void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &a
 	switch (r.Failure)
 	{
 	case NLPIPELINE::CAssetPathResult::FailureAmbiguous:
-		text = QString("'%1' is found as different files in several texture folders of graphics/nel.cfg.").arg(name);
+		text = QString("'%1' is in several texture folders of the build workspace as files that differ, of which the build keeps one: %2.").arg(name, lookup.files(r));
 		label = QString("'%1' is in several folders").arg(name);
 		remedy = "Remove or rename the duplicates, or choose the texture by its path.";
 		break;
@@ -668,13 +706,13 @@ void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &a
 	case NLPIPELINE::CAssetPathResult::FailureNotFound:
 	case NLPIPELINE::CAssetPathResult::FailureUnknownPrefix:
 		if (r.PathFailure == NLPIPELINE::CAssetPathResult::FailureUnknownPrefix)
-			text = QString("'%1' is not found: the material stores a path the editor cannot place in the graphics folder (%2), and %3.").arg(name, pathInText(authored), inFolders);
+			text = QString("'%1' is not found: the material stores a path the editor cannot place in the graphics folder (%2), and %3.").arg(name, pathInText(authored), lookup.notFound());
 		else if (path)
-			text = QString("'%1' is not found: it is not at the path the material stores (%2), and %3.").arg(name, pathInText(authored), inFolders);
+			text = QString("'%1' is not found: it is not at the path the material stores (%2), and %3.").arg(name, pathInText(authored), lookup.notFound());
 		else
-			text = QString("'%1' is not found: the material stores its name only, and %2.").arg(name, inFolders);
+			text = QString("'%1' is not found: the material stores its name only, and %2.").arg(name, lookup.notFound());
 		label = QString("'%1' is not found").arg(name);
-		remedy = "Choose the texture again, or add the file to a texture folder.";
+		remedy = QString("Choose the texture again, put the file into a texture folder, or list its folder in %1.").arg(lookup.advice());
 		break;
 	default:
 		text = fromUtf8(r.Message);
@@ -684,13 +722,13 @@ void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &a
 }
 
 /// plainTextureProblem for a texture a flare names: the flare stores it, and the editor does not choose it
-void plainFlareTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &authored, int textureFolders, QString &text, QString &remedy)
+void plainFlareTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &authored, const CTextureLookup &lookup, QString &text, QString &remedy)
 {
 	QString label;
-	plainTextureProblem(r, authored, textureFolders, false, text, remedy, label);
+	plainTextureProblem(r, authored, lookup, text, remedy, label);
 	text.replace("the material stores", "the flare stores");
 	if (r.Failure == NLPIPELINE::CAssetPathResult::FailureNotFound || r.Failure == NLPIPELINE::CAssetPathResult::FailureUnknownPrefix)
-		remedy = "Add the file to a texture folder of graphics/nel.cfg.";
+		remedy = QString("Put the file into a texture folder, or list its folder in %1.").arg(lookup.advice());
 }
 
 } // namespace
@@ -934,7 +972,47 @@ std::vector<TNodeId> CDocument::refreshTextureProblems()
 		if (it->second.problems() != before)
 			changed.push_back(it->first);
 	}
+	const std::vector<SProblem> said = m_Messages;
+	refreshFlareTextureProblems();
+	if (m_Messages != said)
+		emit messagesChanged();
 	return changed;
+}
+
+void CDocument::refreshFlareTextureProblems()
+{
+	// the textures of the flares, which no material holds: a file not found is said as for a material
+	m_Messages.erase(std::remove_if(m_Messages.begin(), m_Messages.end(), [](const SProblem &problem) { return problem.Source == ProblemTexture; }), m_Messages.end());
+	if (!m_Session || !m_Session->initialised())
+		return;
+	CAssetTextureResolver resolver(m_Session->assetPaths(), std::vector<std::string>());
+	const CTextureLookup lookup(*m_Session, m_Path, false);
+	for (const SDocShape &shape : m_Shapes)
+	{
+		// (a flare the export does not write is no problem of the file)
+		if (shape.Role != ShapeExported)
+			continue;
+		const NL3D::CFlareShape *flare = dynamic_cast<const NL3D::CFlareShape *>((NL3D::IShape *)shape.Shape);
+		for (uint k = 0; flare && k < NL3D::MaxFlareNum; ++k)
+		{
+			const NL3D::CTextureFile *file = dynamic_cast<const NL3D::CTextureFile *>(flare->getTexture(k));
+			if (!file || file->getFileName().empty())
+				continue;
+			const NLPIPELINE::CAssetPathResult &r = resolver.resolve(file->getFileName());
+			if (r.ok())
+				continue;
+			SProblem problem;
+			problem.Severity = SeverityError;
+			problem.Source = ProblemTexture;
+			problem.File = fromUtf8(file->getFileName());
+			QString text, remedy;
+			plainFlareTextureProblem(r, problem.File, lookup, text, remedy);
+			problem.Text = QString("Texture %1 of the flare '%2': %3").arg(k + 1).arg(shape.Name, text);
+			problem.Remedy = remedy;
+			problem.Detail = QString("Flare '%1', texture %2, '%3': %4").arg(shape.Name, QString::number(k + 1), problem.File, fromUtf8(r.Message));
+			m_Messages.push_back(problem);
+		}
+	}
 }
 
 void CDocument::refreshTextureProblems(CMaterialNode &n)
@@ -942,6 +1020,7 @@ void CDocument::refreshTextureProblems(CMaterialNode &n)
 	std::vector<SProblem> problems;
 	if (m_Session && m_Session->initialised() && (n.kind() == NodeNel || n.kind() == NodeStandard))
 	{
+		const CTextureLookup lookup(*m_Session, m_Path, m_Kind == DocumentAssimp);
 		std::vector<std::string> extra;
 		if (m_Kind == DocumentAssimp)
 			extra.push_back(NLMISC::CPath::standardizePath(NLMISC::CFile::getPath(toUtf8(m_Path)), true));
@@ -1003,7 +1082,7 @@ void CDocument::refreshTextureProblems(CMaterialNode &n)
 				problem.File = fromUtf8(files[f].second);
 				// in plain words for the panel and the status bar; the rules' own message for the tooltip and the log
 				QString text, remedy, label;
-				plainTextureProblem(r, problem.File, (int)m_Session->assetPaths().textureFolders().size(), m_Kind == DocumentAssimp, text, remedy, label);
+				plainTextureProblem(r, problem.File, lookup, text, remedy, label);
 				problem.Text = QString("Texture %1%2 of '%3': %4").arg(s + 1).arg(where[f], n.name(), text);
 				if (!label.isEmpty())
 					problem.Label = QString("Texture %1%2: %3").arg(s + 1).arg(where[f], label);
@@ -4334,37 +4413,7 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	m_ReadStamps.clear();
 	for (std::map<TNodeId, CMaterialNode>::iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 		refreshTextureProblems(it->second);
-	// the textures of the flares, which no material holds: a file not found is said as for a material
-	if (m_Session && m_Session->initialised())
-	{
-		CAssetTextureResolver resolver(m_Session->assetPaths(), std::vector<std::string>());
-		for (const SDocShape &shape : m_Shapes)
-		{
-			// (a flare the export does not write is no problem of the file)
-			if (shape.Role != ShapeExported)
-				continue;
-			const NL3D::CFlareShape *flare = dynamic_cast<const NL3D::CFlareShape *>((NL3D::IShape *)shape.Shape);
-			for (uint k = 0; flare && k < NL3D::MaxFlareNum; ++k)
-			{
-				const NL3D::CTextureFile *file = dynamic_cast<const NL3D::CTextureFile *>(flare->getTexture(k));
-				if (!file || file->getFileName().empty())
-					continue;
-				const NLPIPELINE::CAssetPathResult &r = resolver.resolve(file->getFileName());
-				if (r.ok())
-					continue;
-				SProblem problem;
-				problem.Severity = SeverityError;
-				problem.Source = ProblemTexture;
-				problem.File = fromUtf8(file->getFileName());
-				QString text, remedy;
-				plainFlareTextureProblem(r, problem.File, (int)m_Session->assetPaths().textureFolders().size(), text, remedy);
-				problem.Text = QString("Texture %1 of the flare '%2': %3").arg(k + 1).arg(shape.Name, text);
-				problem.Remedy = remedy;
-				problem.Detail = QString("Flare '%1', texture %2, '%3': %4").arg(shape.Name, QString::number(k + 1), problem.File, fromUtf8(r.Message));
-				m_Messages.push_back(problem);
-			}
-		}
-	}
+	refreshFlareTextureProblems();
 	// the systems of the particle systems, which load on this thread only: one that does not is said on its node and by the load
 	if (checkParticleSystems(nullptr))
 		describeParticleSystems(false);
@@ -4383,7 +4432,6 @@ SLoadContext CDocument::loadContext() const
 		context.Graphics = context.Project->graphics();
 		context.AssetPaths = &context.Project->assetPaths();
 		context.Options = m_Session->options();
-		context.ConfigMessages = context.Project->configurationMessages();
 		// the particle folders of the build workspace, which the session reads on this thread (the load runs in a thread of its own)
 		context.ParticleFolders = std::make_shared<SParticleFolders>(particleFolders());
 	}

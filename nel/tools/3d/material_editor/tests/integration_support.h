@@ -74,8 +74,8 @@ extern const char *Character;
 QString corpusGraphics();
 
 /**
- * A project in a scratch folder of the build tree: '.nel', 'graphics/nel.cfg' (Identifier and the
- * texture folders) and what the tests put in. Removed with the object.
+ * A project in a scratch folder of the build tree: '.nel', a build workspace with the texture folders and
+ * what the tests put in. Removed with the object.
  */
 class CIntegrationProject
 {
@@ -102,17 +102,23 @@ public:
 
 	/// Copies a file of the graphics checkout (NEL_GRAPHICS_DIR) to the same place in this project,
 	/// with every texture its materials name that resolves there, and the .ps file of each particle
-	/// system its nodes place with the textures of its particles; the folders of the textures become
-	/// texture folders of nel.cfg, those of the .ps files particle folders (PsSourceDirectories of the
+	/// system its nodes place with the textures of its particles; the texture folders of the checkout that
+	/// hold one become texture folders here (MapSourceDirectories of the workspace project
+	/// TextureWorkspaceProject), those of the .ps files particle folders (PsSourceDirectories of the
 	/// workspace project ParticleWorkspaceProject). False with the reason without the checkout or the file.
 	bool copyCorpusFile(const QString &relative, QString &error);
+	/// The workspace project that lists the texture folders.
+	static constexpr const char *TextureWorkspaceProject = "integration/textures";
 	/// The workspace project that lists the particle folders of the copied files.
 	static constexpr const char *ParticleWorkspaceProject = "integration/particles";
 	/// The files copied by copyCorpusFile (relative to the graphics folder).
 	const QStringList &copiedFiles() const { return m_Copied; }
 
-	/// nel.cfg with Identifier and the texture folders ("textures" and the folders of copied textures).
+	/// The projects of the build workspace that list the texture folders ("textures" and the folders of copied textures) and the
+	/// particle folders.
 	void writeConfig();
+	/// The folder of the build workspace.
+	QString workspace() const { return root() + "/leveldesign/workspace"; }
 	/// A project of the build workspace: '<root>/leveldesign/workspace/<project>/directories.py' with the text.
 	void writeWorkspaceProject(const QString &project, const QString &text);
 	/// Its '<root>/leveldesign/workspace/<project>/process.py' with the text.

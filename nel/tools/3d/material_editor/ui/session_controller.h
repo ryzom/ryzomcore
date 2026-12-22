@@ -355,6 +355,11 @@ private:
 	/// The notice that the file a save writes is read-only on disk (IEditorDocument::readOnlyFile): information, a warning while
 	/// there are edits that cannot be saved. It gives way to the notice of a save that failed for it.
 	void updateReadOnlyNotice();
+	/// The notice that the texture folders are not known, while a texture of the scene is not found
+	/// (IEditorDocument::textureFolderNotice).
+	void updateTextureFolderNotice();
+	/// After the textures of the scene shown were looked up again: its messages, the notice, the files the view reads.
+	void texturesLookedUp(IEditorDocument *document);
 	void clearSaveNotice();
 	/// A save as File > Save: one that fails is said above the view, with Save Again.
 	void saveOrSay();

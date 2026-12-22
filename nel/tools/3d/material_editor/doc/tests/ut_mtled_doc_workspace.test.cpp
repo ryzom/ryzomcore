@@ -718,14 +718,15 @@ TEST(CUTMtledDocWorkspace, triplesAndCarriageReturns)
 
 TEST(CUTMtledDocWorkspace, foldersGroupedByProjectWithTheModelsFirst)
 {
-	MTLEDTEST::CScratchProject project("workspace_groups");
+	MTLEDTEST::CScratchProject project("workspace_groups", false);
 	const QString root = QString::fromStdString(project.root());
 	const QString graphics = QString::fromStdString(project.graphics());
 	QDir().mkpath(graphics + "/stuff/Alpha/Textures");
 	QDir().mkpath(graphics + "/stuff/Alpha/Shapes");
 	QDir().mkpath(graphics + "/stuff/beta/maps");
 	QDir().mkpath(graphics + "/shared/maps");
-	QDir().mkpath(graphics + "/cfg_only");
+	QDir().mkpath(graphics + "/unlisted");
+	writeText(graphics + "/nel.cfg", "Identifier = \"NL_MTLED_WORKSPACE\";\nDatabaseTextureSearchPaths = { \"unlisted\" };\n");
 	writeText(root + "/leveldesign/workspace/common/alpha/directories.py",
 	    "ShapeSourceDirectories = [ \"stuff/alpha/shapes\" ]\n"
 	    "MapSourceDirectories = [ \"STUFF/alpha/textures\", \"shared/maps\" ]\n"
@@ -736,16 +737,16 @@ TEST(CUTMtledDocWorkspace, foldersGroupedByProjectWithTheModelsFirst)
 	writeText(root + "/leveldesign/workspace/common/nothing/directories.py", "ShapeSourceDirectories = [ \"stuff/beta/maps\" ]\n");
 
 	CWorkspaceFolders folders;
-	folders.setProject(root, graphics, QStringList() << graphics + "/shared/maps" << graphics + "/cfg_only");
+	folders.setProject(root, graphics);
 	const SWorkspace &workspace = folders.workspace();
 	ASSERT_TRUE(workspace.Exists);
 	ASSERT_EQ(workspace.Projects.size(), 3u);
 	EXPECT_EQ(workspace.Projects[0].Name, QString("common/alpha"));
 
-	// without a model: the projects by name, then the folder of nel.cfg no project names
+	// without a model: the projects by name, and no folder of nel.cfg, which the build does not read
 	{
 		const STextureFolderList list = folders.list(QString());
-		ASSERT_EQ(list.Entries.size(), 6u);
+		ASSERT_EQ(list.Entries.size(), 5u);
 		EXPECT_EQ(list.Entries[0].Group, QString("common/alpha"));
 		// the case of the disk, both kinds on one entry
 		EXPECT_EQ(list.Entries[0].Display, QString("stuff/Alpha/Textures/"));
@@ -764,8 +765,6 @@ TEST(CUTMtledDocWorkspace, foldersGroupedByProjectWithTheModelsFirst)
 		EXPECT_EQ(list.Entries[4].Display, QString("stuff/beta/gone/"));
 		EXPECT_TRUE(list.Entries[4].Missing);
 		EXPECT_TRUE(list.Entries[4].Reason.contains("not found")) << list.Entries[4].Reason.toStdString();
-		EXPECT_EQ(list.Entries[5].Group, QString::fromLatin1(TextureSearchPathsGroup));
-		EXPECT_EQ(list.Entries[5].Display, QString("cfg_only/"));
 		// a project without texture folders has no group; the entry not understood is said
 		EXPECT_EQ(list.Details.size(), 1);
 		EXPECT_TRUE(list.Details[0].startsWith("common/beta/directories.py:2: MapUncompressedSourceDirectories")) << list.Details[0].toStdString();
@@ -775,13 +774,13 @@ TEST(CUTMtledDocWorkspace, foldersGroupedByProjectWithTheModelsFirst)
 	// a model of alpha's shapes: alpha first and marked, the folder of the model last
 	{
 		const STextureFolderList list = folders.list(graphics + "/stuff/Alpha/Shapes/house.max");
-		ASSERT_EQ(list.Entries.size(), 7u);
+		ASSERT_EQ(list.Entries.size(), 6u);
 		EXPECT_EQ(list.Entries[0].Group, QString("common/alpha"));
 		EXPECT_TRUE(list.Entries[0].ModelProject);
 		EXPECT_FALSE(list.Entries[2].ModelProject);
-		EXPECT_TRUE(list.Entries[6].ModelFolder);
-		EXPECT_EQ(list.Entries[6].Display, QString("stuff/Alpha/Shapes/"));
-		EXPECT_EQ(list.Entries[6].Marks, QStringList() << "folder of the model");
+		EXPECT_TRUE(list.Entries[5].ModelFolder);
+		EXPECT_EQ(list.Entries[5].Display, QString("stuff/Alpha/Shapes/"));
+		EXPECT_EQ(list.Entries[5].Marks, QStringList() << "folder of the model");
 	}
 	// a model of a folder the projects list for nothing: as without one, and its folder
 	{
@@ -789,35 +788,51 @@ TEST(CUTMtledDocWorkspace, foldersGroupedByProjectWithTheModelsFirst)
 		EXPECT_EQ(list.Entries[0].Group, QString("common/alpha"));
 		EXPECT_FALSE(list.Entries[0].ModelProject);
 		// the folder of the model is a texture folder already: no entry of its own
-		EXPECT_EQ(list.Entries.size(), 6u);
+		EXPECT_EQ(list.Entries.size(), 5u);
 	}
+	// a texture is looked up by its name in the same folders: each once, those that are on disk, whatever the model
+	EXPECT_EQ(folders.lookupFolders(), QStringList() << graphics + "/stuff/Alpha/Textures" << graphics + "/shared/maps" << graphics + "/stuff/beta/maps");
+	EXPECT_TRUE(folders.lookupProblem().isEmpty()) << folders.lookupProblem().toStdString();
+	EXPECT_EQ(folders.lookupText(), QString("the 3 texture folders of the build workspace"));
+	// the entry of a texture list that is not understood may name one more
+	ASSERT_EQ(folders.lookupUnknown().size(), 1);
+	EXPECT_TRUE(folders.lookupUnknown()[0].startsWith("common/beta/directories.py:2: ")) << folders.lookupUnknown()[0].toStdString();
+	// where a texture folder is added: to the one project that exports the folder of the model
+	EXPECT_EQ(folders.lookupAdvice(graphics + "/stuff/Alpha/Shapes/house.max"), QString("MapSourceDirectories of common/alpha/directories.py"));
+	EXPECT_EQ(folders.lookupAdvice(graphics + "/unlisted/thing.max"), QString("MapSourceDirectories of a project's directories.py in the build workspace"));
 }
 
-TEST(CUTMtledDocWorkspace, withoutAWorkspaceTheSearchPathsAndOneMessage)
+TEST(CUTMtledDocWorkspace, withoutAWorkspaceTheFolderOfTheModelAndOneMessage)
 {
-	MTLEDTEST::CScratchProject project("workspace_none");
+	MTLEDTEST::CScratchProject project("workspace_none", false);
 	const QString root = QString::fromStdString(project.root());
 	const QString graphics = QString::fromStdString(project.graphics());
 	QDir().mkpath(graphics + "/textures");
+	writeText(graphics + "/nel.cfg", "Identifier = \"NL_MTLED_WORKSPACE\";\nDatabaseTextureSearchPaths = { \"textures\" };\n");
 	CWorkspaceFolders folders;
-	folders.setProject(root, graphics, QStringList() << graphics + "/textures");
+	folders.setProject(root, graphics);
 	const STextureFolderList list = folders.list(graphics + "/props/crate.obj");
 	ASSERT_EQ(list.Messages.size(), 1);
 	EXPECT_TRUE(list.Messages[0].contains(QDir::toNativeSeparators(root + "/leveldesign/workspace"))) << list.Messages[0].toStdString();
 	EXPECT_TRUE(list.Messages[0].contains("does not exist")) << list.Messages[0].toStdString();
-	ASSERT_EQ(list.Entries.size(), 2u);
-	// as the dialog listed them before: no group
+	// no folder of nel.cfg in its place
+	ASSERT_EQ(list.Entries.size(), 1u);
 	EXPECT_TRUE(list.Entries[0].Group.isEmpty());
-	EXPECT_EQ(list.Entries[0].Display, QString("textures/"));
-	EXPECT_TRUE(list.Entries[1].ModelFolder);
+	EXPECT_TRUE(list.Entries[0].ModelFolder);
+	// nothing is looked up by its name: the path, the rule and the remedy
+	EXPECT_TRUE(folders.lookupFolders().isEmpty());
+	EXPECT_TRUE(folders.lookupProblem().contains(QDir::toNativeSeparators(root + "/leveldesign/workspace"))) << folders.lookupProblem().toStdString();
+	EXPECT_TRUE(folders.lookupProblem().contains("MapSourceDirectories")) << folders.lookupProblem().toStdString();
+	EXPECT_TRUE(folders.lookupProblem().contains("Check out the leveldesign folder")) << folders.lookupProblem().toStdString();
 
 	// a graphics folder without a project root
 	CWorkspaceFolders bare;
-	bare.setProject(QString(), graphics, QStringList() << graphics + "/textures");
+	bare.setProject(QString(), graphics);
 	const STextureFolderList none = bare.list(QString());
 	ASSERT_EQ(none.Messages.size(), 1);
 	EXPECT_TRUE(none.Messages[0].contains("--graphics")) << none.Messages[0].toStdString();
-	ASSERT_EQ(none.Entries.size(), 1u);
+	EXPECT_TRUE(none.Entries.empty());
+	EXPECT_TRUE(bare.lookupProblem().contains("Start it with --root instead")) << bare.lookupProblem().toStdString();
 
 	// a workspace that appears is read at a reload
 	writeText(root + "/leveldesign/workspace/p/directories.py", "MapSourceDirectories = [ \"textures\" ]\n");
@@ -827,18 +842,20 @@ TEST(CUTMtledDocWorkspace, withoutAWorkspaceTheSearchPathsAndOneMessage)
 	EXPECT_TRUE(again.Messages.isEmpty()) << again.Messages.join("\n").toStdString();
 	ASSERT_EQ(again.Entries.size(), 1u);
 	EXPECT_EQ(again.Entries[0].Group, QString("p"));
+	EXPECT_EQ(folders.lookupFolders(), QStringList() << graphics + "/textures");
+	EXPECT_TRUE(folders.lookupProblem().isEmpty()) << folders.lookupProblem().toStdString();
 }
 
 TEST(CUTMtledDocWorkspace, aGraphicsFolderWithOtherLettersThanAscii)
 {
-	MTLEDTEST::CScratchProject project("workspace_letters");
+	MTLEDTEST::CScratchProject project("workspace_letters", false);
 	const QString root = QString::fromStdString(project.root());
 	// a folder name with accented letters (U+00E1, U+00E9, U+00E0)
 	const QString graphics = root + QString("/gr") + QChar(0xe1) + QString("ficos d") + QChar(0xe9) + QString("j") + QChar(0xe0);
 	QDir().mkpath(graphics + "/stuff/Maps");
 	writeText(root + "/leveldesign/workspace/p/directories.py", "MapSourceDirectories = [ \"stuff/maps\" ]\n");
 	CWorkspaceFolders folders;
-	folders.setProject(root, graphics, QStringList());
+	folders.setProject(root, graphics);
 	const STextureFolderList list = folders.list(QString());
 	ASSERT_EQ(list.Entries.size(), 1u);
 	EXPECT_FALSE(list.Entries[0].Missing) << list.Entries[0].Reason.toStdString();
@@ -848,7 +865,7 @@ TEST(CUTMtledDocWorkspace, aGraphicsFolderWithOtherLettersThanAscii)
 
 TEST(CUTMtledDocWorkspace, theSessionReadsTheWorkspaceOfItsRoot)
 {
-	MTLEDTEST::CScratchProject project("workspace_session");
+	MTLEDTEST::CScratchProject project("workspace_session", false);
 	const QString root = QString::fromStdString(project.root());
 	writeText(root + "/leveldesign/workspace/common/x/directories.py", "MapSourceDirectories = [ \"textures\" ]\n");
 	QDir().mkpath(QString::fromStdString(project.graphics()) + "/textures");
@@ -910,7 +927,7 @@ TEST(CUTMtledDocWorkspace, theRealWorkspace)
 
 	// the folders of the dialog, in the case of the disk, and the time it takes
 	CWorkspaceFolders folders;
-	folders.setProject(root, graphics, QStringList());
+	folders.setProject(root, graphics);
 	QElapsedTimer timer;
 	timer.start();
 	const STextureFolderList list = folders.list(graphics + "/stuff/generique/decors/constructions/gen_bt_atelier.max");
@@ -937,6 +954,20 @@ TEST(CUTMtledDocWorkspace, theRealWorkspace)
 	EXPECT_EQ(list.Entries.front().Display.toLower(), QString("stuff/generique/decors/_textures/batiments/"));
 	EXPECT_FALSE(list.Entries.front().Missing) << list.Entries.front().Reason.toStdString();
 	EXPECT_TRUE(list.Details.isEmpty()) << list.Details.join(" | ").toStdString();
+
+	// a texture is looked up by its name in the folders the dialog shows under the projects, each once, but for those that are
+	// not on disk
+	QStringList offered;
+	for (const STextureFolderEntry &entry : list.Entries)
+		if (!entry.Group.isEmpty() && !entry.Missing && !offered.contains(entry.Absolute, Qt::CaseInsensitive))
+			offered << entry.Absolute;
+	QStringList looked = folders.lookupFolders();
+	offered.sort();
+	looked.sort();
+	EXPECT_EQ(looked, offered);
+	EXPECT_EQ(looked.size(), 71);
+	EXPECT_TRUE(folders.lookupProblem().isEmpty() && folders.lookupUnknown().isEmpty()) << folders.lookupProblem().toStdString();
+	EXPECT_EQ(folders.lookupAdvice(graphics + "/stuff/generique/agents/accessories/ge_wea_fusil.max"), QString("MapSourceDirectories of common/objects/directories.py"));
 
 	// a building of a continent: the continent's project lists its folder of constructions with the name of the
 	// continent ("stuff/" + ContinentName + "/decors/constructions"), and comes first with its textures

@@ -28,6 +28,8 @@
 #include <QDir>
 #include <QFileInfo>
 
+#include <nel/misc/debug.h>
+
 #include "editor_app.h"
 #include "editor_settings.h"
 #include "ui/document_binding.h"
@@ -152,9 +154,8 @@ bool CEditorApp::useProject(const CProject &project, QString *error)
 			*error = message;
 		return false;
 	}
-	// what nel.cfg lacks is said once per project; the models still open, their textures found by path only
-	const QStringList problems = m_Documents->textureFolderErrors();
-	if (!problems.isEmpty())
-		m_Window->showError(problems.join("\n"));
+	// what the build workspace lacks is said above the view when a texture of the scene is not found (textureFolderNotice)
+	for (const QString &problem : m_Documents->textureFolderErrors())
+		nlinfo("Material editor: %s", problem.toUtf8().constData());
 	return true;
 }

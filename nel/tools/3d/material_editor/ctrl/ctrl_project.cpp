@@ -328,7 +328,8 @@ void registerProjectMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "project.info",
 	    "The project in use: its root (the folder with .nel) and graphics folder, null before a file is opened. It follows the file opened (follows_opened_file; "
 	    "found_from names the file it was found from), unless the command line states it for the whole run (stated: --root or --graphics; problem when it cannot "
-	    "be used). The texture folders of graphics/nel.cfg in use and the ones left out with the reason.",
+	    "be used). The texture folders in which textures are looked up by their names, those the projects of the build workspace list, and why there are none, or "
+	    "what of the workspace is not understood (texture_folder_errors).",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodInfo(*c, call); });
 	addMethod(ctrl, "project.list",
 	    "A folder of the graphics folder of the project in use: its folders, and its model files with their state (closed, or the scene: loading, open, dirty, "
@@ -344,8 +345,8 @@ void registerProjectMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "project.texture_folders",
 	    "The folders the Select Texture dialog offers for a model (the shown one by default), in its groups: the texture folders of the projects of the build "
 	    "workspace (<root>/leveldesign/workspace, the lists of each directories.py; the projects that export the model first, model_project), each with the marks of "
-	    "its lists (map, uncompressed, panoply, water) and missing when it is not on disk; the texture search paths of nel.cfg no project names; the folder of the "
-	    "model. Also the folder its free browse entry starts in, the workspace read, and what the dialog says about it (messages; not_understood: each entry of "
+	    "its lists (map, uncompressed, panoply, water) and missing when it is not on disk; the folder of the model. Textures are looked up by their names in the "
+	    "same folders of the workspace, in all of them for every model. Also the folder its free browse entry starts in, the workspace read, and what the dialog says about it (messages; not_understood: each entry of "
 	    "the workspace the reader does not understand, with its file, line and reason).",
 	    documentArgs(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodTextureFolders(*c, call); });
 }

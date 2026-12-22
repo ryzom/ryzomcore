@@ -23,9 +23,8 @@
  * move writes it to the new place and takes it out of the old one. A write into the model file replaces
  * only the extras of the materials it writes (NLGLTF::CGltfExtrasPatch): every other byte stays.
  *
- * The import changes no process-wide state (CMeshUtilsSettings::ProjectConfiguration off: the session
- * read graphics/nel.cfg, and what it cannot give comes with SLoadContext::ConfigMessages), so that a load
- * runs in a thread of its own as a .max load does.
+ * The import changes no process-wide state (CMeshUtilsSettings::ProjectConfiguration off: the textures are
+ * found by the path rules of the session), so that a load runs in a thread of its own as a .max load does.
  *
  * A glTF written by the .max converter (asset.extras.nel_source) keeps its data in the file: the shape
  * process builds it through its exact route, which reads the file's own materials and no sidecar. Its

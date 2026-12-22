@@ -49,6 +49,7 @@
 #include "doc/path_text.h"
 #include "doc/commands.h"
 #include "doc/user_folders.h"
+#include "doc/workspace.h"
 #include "editor_settings.h"
 #include "ui/lighting_controller.h"
 #include "ui/main_window.h"
@@ -87,6 +88,7 @@ const char *const s_DiskNotice = "diskNotice";
 const char *const s_ReloadAction = "reloadButton";
 const char *const s_OverwriteAction = "overwriteButton";
 const char *const s_ReadOnlyNotice = "readOnlyNotice";
+const char *const s_TextureFolderNotice = "textureFolderNotice";
 const char *const s_SaveNotice = "saveNotice";
 const char *const s_SaveAgainAction = "saveAgainButton";
 const char *const s_DismissSaveAction = "dismissSaveButton";
@@ -1791,6 +1793,23 @@ void CSessionController::updateDiskNotice()
 	else
 		m_Window->fileNotices()->setNotice(notice);
 	updateReadOnlyNotice();
+	updateTextureFolderNotice();
+}
+
+void CSessionController::updateTextureFolderNotice()
+{
+	const IEditorDocument::STextureFolderNotice folders = m_Active ? m_Active->textureFolderNotice() : IEditorDocument::STextureFolderNotice();
+	if (folders.Text.isEmpty())
+	{
+		m_Window->fileNotices()->clearNotice(s_TextureFolderNotice);
+		return;
+	}
+	SFileNotice notice;
+	notice.Id = s_TextureFolderNotice;
+	notice.Level = ProblemWarning;
+	notice.Text = folders.Text;
+	notice.ToolTip = folders.Detail;
+	m_Window->fileNotices()->setNotice(notice);
 }
 
 void CSessionController::updateReadOnlyNotice()
@@ -1934,10 +1953,14 @@ void CSessionController::onDependenciesChanged(const QStringList &changed, const
 	// of the files that are there again, and the panoply colors make their variants of them again (a variant is named after the
 	// stamps of its files). A file that is a particle system to the model is no texture, whether the view draws its system or not
 	const std::vector<NLMTLDOC::SParticleFileNote> notes = document->dependenciesChanged(changed, vanished);
-	QStringList textures;
+	QStringList textures, workspace;
 	for (const QString &file : changed)
-		if (!m_DependencyParticleSystems.contains(CDependencyWatcher::keyOf(file)))
+	{
+		if (NLMTLDOC::isDirectoriesFile(file))
+			workspace << file;
+		else if (!m_DependencyParticleSystems.contains(CDependencyWatcher::keyOf(file)))
 			textures << file;
+	}
 	m_Scene->reloadTextures(textures);
 	for (const QString &file : vanished)
 	{
@@ -1966,9 +1989,15 @@ void CSessionController::onDependenciesChanged(const QStringList &changed, const
 	QStringList shown, notLoaded, reasons;
 	for (const QString &file : changed)
 	{
-		if (!noteOf(file))
+		if (!noteOf(file) && !workspace.contains(file))
 			shown << file;
 	}
+	for (const QString &file : vanished)
+		if (NLMTLDOC::isDirectoriesFile(file))
+			workspace << file;
+	for (const QString &file : workspace)
+		nlinfo("Material editor: '%s' changed on disk: the texture folders of the build workspace are read again, %d of them", NLMTLDOC::pathInText(file).toUtf8().constData(),
+		    m_Session->textureLookupFolderCount());
 	for (const QString &file : shown)
 		nlinfo("Material editor: '%s' changed on disk: the view shows it as it is now%s", NLMTLDOC::pathInText(file).toUtf8().constData(), uses(file).toUtf8().constData());
 	// (the status bar gives the files as the window shows paths, its tooltip and the log whole)
@@ -1979,6 +2008,8 @@ void CSessionController::onDependenciesChanged(const QStringList &changed, const
 	};
 	for (const QString &file : vanished)
 	{
+		if (workspace.contains(file))
+			continue;
 		// what the view shows meanwhile: what the note of a particle system file says, a texture is what the path rules find now
 		const NLMTLDOC::SParticleFileNote *note = noteOf(file);
 		const QString meanwhile = note ? note->Meanwhile
@@ -2011,15 +2042,25 @@ void CSessionController::onDependenciesChanged(const QStringList &changed, const
 		m_Window->showHint(shown.size() == 1 ? QString("%1 changed on disk: the view shows it as it is now").arg(fileNameOf(shown[0]))
 		                                     : QString("%1 files changed on disk: the view shows them as they are now").arg(shown.size()),
 		    8000);
+	else if (!workspace.isEmpty())
+		m_Window->showHint("The build workspace changed on disk: its texture folders are read again", 8000);
 	// (each in the log too, as every error of the status bar)
 	for (int i = 0; i < gone.size(); ++i)
 		m_Window->showError(gone[i], goneShown[i]);
-	// the Messages tab: the problems of the textures as they are now
+	// the Messages tab: the problems of the textures as they are now; the panoply of the workspace as it is now
+	texturesLookedUp(document);
+	if (!workspace.isEmpty())
+		m_PanoplyTimer->start();
+	emit dependenciesTaken(changed, vanished, notLoaded, reasons);
+}
+
+void CSessionController::texturesLookedUp(IEditorDocument *document)
+{
 	if (sameFile(document->path(), m_ScenePath))
 		m_Window->messagesPanel()->setMessages(fileNameOf(document->path()), document->loadMessages());
+	updateTextureFolderNotice();
 	// what the view reads now
 	m_DependencyTimer->start();
-	emit dependenciesTaken(changed, vanished, notLoaded, reasons);
 }
 
 void CSessionController::onWindowActivated()
@@ -2326,6 +2367,8 @@ bool CSessionController::chooseTexture(QWidget *parent, const QString &title, co
 	connect(&dialog, &NLMTLUI::CTextureSelectDialog::refreshRequested, &dialog, [this, &dialog, model]() {
 		// the workspace and the folders read again, the folder shown listed again; the panoply settings with them
 		m_Session->refreshTextureFolders();
+		if (IEditorDocument *shown = m_Scene->document())
+			texturesLookedUp(shown);
 		m_PanoplyTimer->start();
 		dialog.replaceFolders(m_Session->textureFolders(model));
 		const IDocumentSession::STextureFolderNotes again = m_Session->textureFolderNotes();

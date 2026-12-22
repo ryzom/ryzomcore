@@ -188,7 +188,7 @@ bool copyWorkspace(CEditorFixture &f, QString &error)
 		}
 	}
 	NLMTLDOC::CWorkspaceFolders real;
-	real.setProject(root, graphics, QStringList());
+	real.setProject(root, graphics);
 	for (const NLMTLDOC::STextureFolderEntry &entry : real.list(QString()).Entries)
 	{
 		if (!entry.Missing)

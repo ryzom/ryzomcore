@@ -485,7 +485,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 	const QString stem = info.completeBaseName();
 	const QString lowerStem = QString::fromUtf8(NLMISC::toLowerAscii(std::string(stem.toUtf8().constData())).c_str());
 	const QString textures = "The shapes name their textures by file name and the export does not copy them: to look at the shapes in a NeL viewer, "
-	                         "give it the project's texture folders (DatabaseTextureSearchPaths of graphics/nel.cfg)";
+	                         "give it the texture folders of the build workspace, which Select Texture lists";
 	// the names the tools would name files after: one that cannot name its file is never handed to them
 	if (!content.UnusableNames.isEmpty())
 	{

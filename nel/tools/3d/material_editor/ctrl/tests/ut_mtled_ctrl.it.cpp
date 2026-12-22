@@ -1348,7 +1348,7 @@ TEST(MtledCtrlText, TheRuleStaysCheapWithAFullRegistry)
 		noted.noteForm(QString::fromUtf8("C:\\bench\\project\\\xE2\x80\xA6\\folder_%1").arg(i), QString("C:/bench/project/graphics/textures/folder_%1").arg(i));
 	ASSERT_EQ(NLMTLDOC::MaxNotedPaths, noted.pathCount());
 	ASSERT_EQ(NLMTLDOC::MaxNotedForms, noted.formCount());
-	const QString typical = "'C:\\bench\\project\\graphics\\textures\\folder_3\\texture_200.dds' is not found in the texture folders of nel.cfg";
+	const QString typical = "'C:\\bench\\project\\graphics\\textures\\folder_3\\texture_200.dds' is not found in the texture folders of the build workspace";
 	QString large;
 	for (int i = 0; i < 2000; ++i)
 		large += QString("  shape: C:\\bench\\project\\graphics\\textures\\folder_%1\\texture_%2.dds written, read from D:\\other place\\maps\\m_%2.max\n").arg(i / 64).arg(i);

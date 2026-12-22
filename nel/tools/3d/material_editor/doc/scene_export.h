@@ -66,7 +66,7 @@ struct SExportContent
 	/// A .max file shown at frame 0 instead of the time it was saved at (CDocument::shownAtFrame0): the tools that read
 	/// the scene at a time read it there too (--frame 0)
 	bool AtFrame0 = false;
-	/// The project: its root (may be empty) and graphics folder, and the texture folders of its nel.cfg.
+	/// The project: its root (may be empty) and graphics folder, and the texture folders of its build workspace.
 	QString Root;
 	QString Graphics;
 	QStringList TextureFolders;

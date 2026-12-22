@@ -121,10 +121,9 @@ public:
 	/// else as it is (native separators).
 	QString displayPath(const QString &path) const;
 
-	// The project configuration, graphics/nel.cfg, is not read here: NLMTLDOC::CSession::useProject reads
-	// its DatabaseTextureSearchPaths through NLPIPELINE::CProjectConfig (and releases it at once), the
-	// texture dialog and the loaders take the folders from the session, and what the file lacks is a
-	// message of every load (CSession::configurationMessages).
+	// The configuration of the project is not read here: NLMTLDOC::CSession::useProject reads the build
+	// workspace, <root>/leveldesign/workspace, and the texture dialog and the loaders take the texture
+	// folders from the session. graphics/nel.cfg is not read by the editor.
 
 private:
 	QString m_Root;

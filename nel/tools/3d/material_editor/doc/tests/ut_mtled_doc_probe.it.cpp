@@ -112,11 +112,11 @@ TEST_F(CUTMtledDocProbe, GoodBadAndMissingFiles)
 	EXPECT_EQ(SProbeResult::NotStarted, none.Outcome);
 }
 
-TEST_F(CUTMtledDocProbe, AProjectFileWithWindowsLineEnds)
+TEST_F(CUTMtledDocProbe, TheConfigurationOfTheGraphicsFolderIsNotRead)
 {
-	// the project's configuration is read in the child before the probe's lines, and what reads it writes a carriage
-	// return for each line end of Windows: the probe's line comes after them
-	m_Project.write("nel.cfg", "Identifier = \"NL_UT_CRLF\";\r\nDatabaseTextureSearchPaths = { \"props\" };\r\n");
+	// a nel.cfg the reader of NeL's configuration files refuses, with the line ends of Windows, for each of which that reader
+	// writes a carriage return: the child does not read the file, and the probe's line is as without it
+	m_Project.write("nel.cfg", "Identifier = \"NL_UT_CRLF\"\r\nDatabaseTextureSearchPaths = { \"props\" ;\r\n");
 	CProbe probe;
 	configure(probe, m_Project.graphics(), m_Project.root());
 	SProbeResult good = probe.run(QString::fromStdString(m_Good));

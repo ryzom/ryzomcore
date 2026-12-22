@@ -1032,11 +1032,11 @@ QList<STextureFolder> groupedFolders(const QString &a, const QString &b, const Q
 	f.Missing = true;
 	f.ToolTip = QStringLiteral("This folder cannot be used: 'stuff/gone': folder 'gone' not found");
 	folders << f;
-	STextureFolder searchPath;
-	searchPath.DisplayPath = QStringLiteral("cfg/");
-	searchPath.AbsolutePath = c;
-	searchPath.Group = QStringLiteral("Texture search paths of nel.cfg");
-	folders << searchPath;
+	STextureFolder another;
+	another.DisplayPath = QStringLiteral("maps/");
+	another.AbsolutePath = c;
+	another.Group = QStringLiteral("ecosystems/gamma");
+	folders << another;
 	return folders;
 }
 
@@ -1055,7 +1055,7 @@ TEST(CUTMtlTextureSelectDialog, theFoldersOfTheWorkspaceInTheirGroups)
 	QCoreApplication::processEvents();
 
 	// the groups in the order given, the model's project first and marked
-	EXPECT_EQ(dialog.groups(), QStringList() << QStringLiteral("common/alpha") << QStringLiteral("continents/beta") << QStringLiteral("Texture search paths of nel.cfg"));
+	EXPECT_EQ(dialog.groups(), QStringList() << QStringLiteral("common/alpha") << QStringLiteral("continents/beta") << QStringLiteral("ecosystems/gamma"));
 	QTreeWidget *list = dialog.folderList();
 	ASSERT_EQ(list->topLevelItemCount(), 3);
 	EXPECT_EQ(list->topLevelItem(0)->text(1), QStringLiteral("exports this scene"));

@@ -837,6 +837,14 @@ public:
 	/// them, and they are in the window alone until the file can be written. Empty when it can be. A change is told by
 	/// diskStateChanged.
 	virtual QString readOnlyFile() const { return QString(); }
+	/// Why the texture folders are not known, in a few words and in full, while a texture of the model is not found: there is no
+	/// build workspace, or not all of it is understood. Text is empty when there is nothing to say.
+	struct STextureFolderNotice
+	{
+		QString Text;
+		QString Detail;
+	};
+	virtual STextureFolderNotice textureFolderNotice() const { return STextureFolderNotice(); }
 	/// Why the model takes no further edit and no save until it is loaded again: the editor's own copies of the file no longer
 	/// agree (with the remedy); empty when they do. The window offers the reload, as for a change on disk (diskStateChanged).
 	virtual QString structureError() const { return QString(); }
@@ -887,12 +895,13 @@ public:
 		QMap<QString, NLMTLDOC::SFileStamp> Read;
 		/// The files that are particle systems to the model, as Files has them: the file each system read, and the file of its
 		/// name in each particle folder for a system none of them has. Never a texture, whether the view draws the system or not;
-		/// every other file is one.
+		/// every other file is one, but for the files of the build workspace (NLMTLDOC::isDirectoriesFile).
 		QStringList ParticleSystems;
 	};
 	/// The files the view reads besides the model: the texture files of every material as the path rules find them (every
 	/// texture set of a multi bitmap, the faces of a cube), of the flares, the .ps files of the particle systems and the
-	/// texture files of their particles. None by default.
+	/// texture files of their particles; and the directories.py files, which name the folders textures are looked up in. None
+	/// by default.
 	virtual SDependencies viewDependencies() const { return SDependencies(); }
 	/// Files of viewDependencies changed on disk (changed: written, replaced or there again; vanished: gone): what reads them
 	/// reads them again, so that the view, the samples, the panels and the Messages tab follow (a material whose textures
@@ -1054,9 +1063,8 @@ public:
 	virtual void close(const QString &path) = 0;
 
 	/// The folders of the Select Texture dialog for a model: the texture folders of the projects of
-	/// the build workspace, grouped by project (those that export the model first), the texture search
-	/// paths of the project (DatabaseTextureSearchPaths of graphics/nel.cfg) no project names, then
-	/// the folder of the model.
+	/// the build workspace, in which textures are looked up by their names, grouped by project (those
+	/// that export the model first), then the folder of the model.
 	virtual QList<NLMTLUI::STextureFolder> textureFolders(const QString &modelPath) const = 0;
 	/// What the dialog says about its folders once: why there is no workspace, how many entries of it
 	/// were not understood (Details: each of them, with its file and line).
@@ -1066,8 +1074,11 @@ public:
 		QStringList Details;
 	};
 	virtual STextureFolderNotes textureFolderNotes() const { return STextureFolderNotes(); }
-	/// Reads the folders again (the Refresh of the dialog).
+	/// Reads the folders again (the Refresh of the dialog); the textures of the open models are looked up in them again, and
+	/// what shows one that is found otherwise now is told as changed, as by IEditorDocument::dependenciesChanged.
 	virtual void refreshTextureFolders() { }
+	/// The number of the folders textures are looked up in by their names.
+	virtual int textureLookupFolderCount() const { return 0; }
 	/// The folder the free browse entry of the dialog starts in: the graphics folder.
 	virtual QString textureBrowseBase() const = 0;
 	/// Where a glTF model that holds NeL data in neither place keeps it, for the models opened after the
