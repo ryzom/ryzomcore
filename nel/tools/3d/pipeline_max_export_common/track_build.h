@@ -89,8 +89,7 @@ NL3D::ITrack *buildATrack(PIPELINE::MAX::BUILTIN::CReferenceMaker *ctrl, TNelVal
 /// program's operations.
 NLMISC::CVector scaleKeyValue(const float s[3], const float q[4]);
 
-/// First-wins add (delete track if the name is already present). TAnimation: NL3D::CAnimation, or a holder of tracks with
-/// its getTrackByName and addTrack.
+/// First-wins add (delete track if the name is already present). TAnimation: NL3D::CAnimation, which is only declared here.
 template <class TAnimation>
 void addTrackChecked(TAnimation &animation, const std::string &name, NL3D::ITrack *track)
 {

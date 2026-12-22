@@ -366,8 +366,8 @@ struct SLoadedMax
 	    , HaveClassId(false) { }
 };
 
-// The scene through the loader of the tools (PMAXLOAD::loadMaxFile: every class the library types, the time the file was
-// saved at); with keepRaw, the streams and the class id of the file as well, for the file written back
+// The scene through the loader of the tools (PMAXLOAD::loadMaxFile: every class the library types); with keepRaw, the
+// streams and the class id of the file as well, for the file written back
 static bool loadMax(const char *path, SLoadedMax &out, bool keepRaw)
 {
 	if (keepRaw)
@@ -455,14 +455,16 @@ static bool buildRigCtx(CScene *scene, const char *path, SRigCtx &ctx)
 	}
 	if (!bip01) { std::cerr << "ERROR: no Bip01 node\n"; return false; }
 
-	// the bones in their world matrices, as the skeleton export walks them: a Bip01 under other nodes is walked from the
-	// matrix of its parent (taken first: its own walk clears the rig state)
-	const NLMISC::CMatrix parentWorld = skeletonParentWorld(bip01, ctx.Ssc, true);
+	// the parts of the biped in their world matrices, as the animation export walks them (SWalkScope): a Bip01 under other
+	// nodes is walked from the matrix of its parent (taken first: its own walk clears the rig state)
+	const NLMISC::CMatrix parentWorld = bipedParentWorld(bip01, ctx.Ssc);
 	g_bipedRigs.clear();
 	g_rig = nullptr;
 	g_msBones.clear();
 	std::set<std::string> nameSet;
-	walkNode(bip01, -1, parentWorld, ctx.Ssc, ctx.Bones, nameSet);
+	SWalkScope scope;
+	bipedWalkScope(bip01, ctx.Ssc, scope);
+	walkNode(bip01, -1, parentWorld, ctx.Ssc, ctx.Bones, nameSet, &scope);
 	patchFootstepsGround(ctx.Bones);
 
 	std::map<CSceneClass *, SBipedRig>::iterator rit = g_bipedRigs.find(ctx.Sys);

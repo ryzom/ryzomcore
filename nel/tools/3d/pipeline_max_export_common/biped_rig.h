@@ -424,11 +424,18 @@ MAXMATH::ScaleValueM plainStretch(const NLMISC::CVector &scale);
 // At node needs the places of the node and its target, which this form does not have: it gives the identity, said as a gap.
 void getLocalTransform(PIPELINE::MAX::BUILTIN::INode *node, NLMISC::CVector &pos, NLMISC::CQuat &rot, MAXMATH::ScaleValueM &scale,
     std::vector<MAXSCENE::STransformGap> *gaps);
-// What a walk has placed when it reads a node: the world matrix of the node's father and the bones walked so far
+// What a walk has placed when it reads a node: the world matrix of the node's father and the bones walked so far, and which
+// value of the key controllers the walk takes
 struct SWalkPlaces
 {
 	NLMISC::CMatrix ParentWorld;
 	const std::vector<Bone> *Bones;
+	MAXSCENE::TKeyValue KeyValue;
+	SWalkPlaces()
+	    : Bones(nullptr)
+	    , KeyValue(MAXSCENE::KeyValueStored)
+	{
+	}
 };
 // The same, in a walk: the rotation of a Look At node is evaluated (MAXSCENE::lookAtMatrix) from the place of the node (its
 // position in its father's world) and the place of its target (where the walk placed it, else its position in the world of
@@ -482,10 +489,24 @@ void getBipedLocal(PIPELINE::MAX::BUILTIN::INode *node, const NLMISC::CMatrix &p
                    NLMISC::CVector &pos, NLMISC::CQuat &rot, NLMISC::CVector &scale,
                    NLMISC::CQuat &worldRotOut);
 
-// Skeleton walk
+// The nodes a walk places for the animation, which needs the figure of the bipeds and nothing else: the parts of the bipeds
+// under a root, and the nodes they hang under up to that root. The controllers of any other node are not read: a value of
+// theirs at one time is no part of an animation, whose tracks hold their keys. The figure does not depend on the time; the
+// nodes above a part are read at tick 0, whatever time the scene is read at. The export plugin takes a part against its father
+// at each sample (CExportNel::overSampleBipedAnimation: the matrix of the node by the inverse of its father's), where such
+// a node cancels: a biped linked under a node rides it, and the file stores the link (SBipedRig::LinkParentInvTM).
+struct SWalkScope
+{
+	std::set<PIPELINE::MAX::BUILTIN::INode *> Nodes;
+};
+// The scope of the walk from root: the parts of the bipeds under it (root itself included) and the nodes between, with the
+// target of a Look At node among those, which its rotation is made from, and the nodes above the target
+void bipedWalkScope(PIPELINE::MAX::BUILTIN::INode *root, PIPELINE::MAX::CSceneClassContainer *ssc, SWalkScope &scope);
+
+// Skeleton walk. scope: the nodes to walk (NULL: root and every node under it)
 void walkNode(PIPELINE::MAX::BUILTIN::INode *node, sint32 fatherId, const NLMISC::CMatrix &parentWorld,
               PIPELINE::MAX::CSceneClassContainer *ssc,
-              std::vector<Bone> &bones, std::set<std::string> &nameSet);
+              std::vector<Bone> &bones, std::set<std::string> &nameSet, const SWalkScope *scope = nullptr);
 void walkNodeD(PIPELINE::MAX::BUILTIN::INode *node, sint32 fatherId, const Mat4D &parentWorld,
                PIPELINE::MAX::CSceneClassContainer *ssc,
                std::vector<Bone> &bones, std::set<std::string> &nameSet);
@@ -503,6 +524,9 @@ void walkNodeMax(PIPELINE::MAX::BUILTIN::INode *node, sint32 fatherId, const NLM
 // scene that holds it, walkNode and the ground of the footsteps for a biped file, walkNodeMax for another, as the
 // skeleton export walks. The rig state that walk fills is cleared.
 NLMISC::CMatrix skeletonParentWorld(PIPELINE::MAX::BUILTIN::INode *root, PIPELINE::MAX::CSceneClassContainer *ssc, bool biped);
+// The same for the animation of a biped file (SWalkScope): the walk places the nodes the parent hangs under and the parts of
+// the bipeds, and no other node
+NLMISC::CMatrix bipedParentWorld(PIPELINE::MAX::BUILTIN::INode *root, PIPELINE::MAX::CSceneClassContainer *ssc);
 
 // Biped file detection (ClassDirectory3 scan)
 bool looksLikeBipedFile(PIPELINE::MAX::CClassDirectory3 &cd);

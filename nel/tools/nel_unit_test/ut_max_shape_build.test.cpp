@@ -4559,6 +4559,58 @@ TEST_F(CUTMaxShapeCorpus, TheBonesOfABipedUnderAnotherNodeAreBoundAtTheirFigure)
 	freeScene(lm);
 }
 
+// The walk of the animation (PMAX_RIG::SWalkScope) places the parts of the biped where the walk of the skeleton places them,
+// and no node that holds none: the clothes and the props of the character are not read
+TEST_F(CUTMaxShapeCorpus, TheWalkOfTheAnimationPlacesThePartsOfTheBipedOnly)
+{
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + CORPUS_SKINNED, lm));
+	PIPELINE::MAX::CSceneClassContainer *ssc = lm.Scene->container();
+	PIPELINE::MAX::BUILTIN::INode *bip01 = nullptr;
+	std::string why;
+	ASSERT_EQ(PMAX_RIG::SkeletonRootFound, PMAX_RIG::findSkeletonRoot(ssc, bip01, why)) << why;
+	const std::vector<PMAX_RIG::Bone> all = walkedSkeleton(bip01, ssc, true);
+
+	PMAX_RIG::SWalkScope scope;
+	PMAX_RIG::bipedWalkScope(bip01, ssc, scope);
+	PMAX_RIG::clearRigState();
+	std::vector<PMAX_RIG::Bone> parts;
+	std::set<std::string> nameSet;
+	PMAX_RIG::walkNode(bip01, -1, PMAX_RIG::bipedParentWorld(bip01, ssc), ssc, parts, nameSet, &scope);
+	PMAX_RIG::clearRigState();
+
+	size_t at = 0;
+	for (size_t i = 0; i < all.size(); ++i)
+	{
+		const bool part = PMAX_RIG::isBipedComNode(all[i].Node) || PMAX_RIG::isBipedBoneNode(all[i].Node);
+		if (!part)
+			continue;
+		SCOPED_TRACE(all[i].Name);
+		ASSERT_LT(at, parts.size());
+		EXPECT_TRUE(all[i].Node == parts[at].Node) << parts[at].Name;
+		EXPECT_EQ(0.f, matrixDistance(all[i].WorldTM, parts[at].WorldTM));
+		++at;
+	}
+	EXPECT_EQ(at, parts.size());
+	EXPECT_LT(parts.size(), all.size()) << "the file has a node under the biped that is no part of it";
+
+	// from another node at the top of the scene: no part of the biped is under it, and the walk places nothing
+	const std::vector<NLMISC::CRefPtr<PIPELINE::MAX::BUILTIN::INode>> &top = ssc->scene()->rootNode()->children();
+	size_t others = 0;
+	for (size_t i = 0; i < top.size(); ++i)
+	{
+		PIPELINE::MAX::BUILTIN::INode *other = top[i];
+		if (!other || other == bip01)
+			continue;
+		PMAX_RIG::SWalkScope none;
+		PMAX_RIG::bipedWalkScope(other, ssc, none);
+		EXPECT_TRUE(none.Nodes.empty()) << ucstring(other->userName()).toUtf8();
+		++others;
+	}
+	EXPECT_LT(0u, others);
+	freeScene(lm);
+}
+
 // The skeleton of a file of the level of detail of a character, whose Bip01 is under another node: bound at the world
 // matrices of the same bones in the skeleton file of that character, where the bone the file names Bip01 is Box18
 TEST_F(CUTMaxShapeCorpus, ASkeletonUnderAnotherNodeIsBoundAsInItsSkeletonFile)

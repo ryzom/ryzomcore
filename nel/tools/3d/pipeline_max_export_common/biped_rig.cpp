@@ -45,6 +45,7 @@
 
 #include "../pipeline_max/builtin/storage/app_data.h"
 #include "../pipeline_max/builtin/control_keyframer.h"
+#include "../pipeline_max/builtin/control_transform.h"
 #include "../pipeline_max/builtin/node_impl.h"
 #include "../pipeline_max/builtin/scene_impl.h"
 #include "../pipeline_max/biped/biped_driven.h"
@@ -153,7 +154,7 @@ static MAXMATH::Matrix3M walkAxes(const NLMISC::CMatrix &world)
 	return m;
 }
 
-// The place of the target of a Look At node in a walk: where the walk placed the target, else its position (stored value)
+// The place of the target of a Look At node in a walk: where the walk placed the target, else its position (in the value of the walk)
 // in the world of its father where the walk placed the father, or in the world of the scene for a target at the top of the
 // scene; and whether the target is neither turned nor scaled in the world (MAXSCENE::lookAtUpNodeUnturned; false where its
 // rotation is not read). False when the walk has not placed the target and cannot place it from its father, with why in
@@ -190,7 +191,7 @@ static bool walkTargetPlace(INode *target, const SWalkPlaces &places, NLMISC::CV
 		return false;
 	}
 	MAXSCENE::SLocalPRS prs;
-	MAXSCENE::localPRS(target, MAXSCENE::KeyValueStored, prs, gaps);
+	MAXSCENE::localPRS(target, places.KeyValue, prs, gaps);
 	const NLMISC::CVector local(prs.Pos.x, prs.Pos.y, prs.Pos.z);
 	at = top ? local : bones[fatherBone].WorldTM * local;
 	if (prs.RotRead)
@@ -216,7 +217,7 @@ static bool readLocalTransform(INode *node, NLMISC::CVector &pos, NLMISC::CQuat 
 
 	MAXSCENE::SLocalPRS prs;
 	std::vector<MAXSCENE::STransformGap> found;
-	MAXSCENE::localPRS(node, MAXSCENE::KeyValueStored, prs, found);
+	MAXSCENE::localPRS(node, places ? places->KeyValue : MAXSCENE::KeyValueStored, prs, found);
 	pos.set(prs.Pos.x, prs.Pos.y, prs.Pos.z);
 	bool lookAt = false;
 	if (prs.RotRead)
@@ -1589,13 +1590,51 @@ static bool isIdentityMatrix(const NLMISC::CMatrix &m)
 	return m.getI() == NLMISC::CVector::I && m.getJ() == NLMISC::CVector::J && m.getK() == NLMISC::CVector::K && m.getPos() == NLMISC::CVector::Null;
 }
 
+// A node and the nodes above it up to top, when top is above it (or is the node), with the target of each Look At node among
+// them the same way
+static void addToScope(INode *node, INode *top, SWalkScope &scope)
+{
+	std::vector<INode *> chain;
+	INode *n = node;
+	while (n != top)
+	{
+		// (the root of the scene is no CNodeImpl and has no parent: the node is not under top)
+		CNodeImpl *placed = dynamic_cast<CNodeImpl *>(n);
+		if (!placed)
+			return;
+		chain.push_back(n);
+		n = placed->parent();
+	}
+	chain.push_back(top);
+	for (size_t i = 0; i < chain.size(); ++i)
+	{
+		if (!scope.Nodes.insert(chain[i]).second)
+			continue;
+		CControlLookAt *lookAt = dynamic_cast<CControlLookAt *>(chain[i]->getReference(0));
+		if (lookAt)
+			addToScope(dynamic_cast<INode *>(lookAt->targetNode()), top, scope);
+	}
+}
+
+void bipedWalkScope(INode *root, CSceneClassContainer *ssc, SWalkScope &scope)
+{
+	for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
+	{
+		INode *node = dynamic_cast<INode *>(it->second);
+		if (node && bipedSystemOfCtrl(node->getReference(0)))
+			addToScope(node, root, scope);
+	}
+}
+
 // walkNode has two overloads for the two accumulation modes. They're structurally identical
 // apart from the parent-world matrix type and the InvBindPos build step, so they're kept
 // side-by-side rather than templated for readability.
 void walkNode(INode *node, sint32 fatherId, const NLMISC::CMatrix &parentWorld,
                      CSceneClassContainer *ssc,
-                     std::vector<Bone> &bones, std::set<std::string> &nameSet)
+                     std::vector<Bone> &bones, std::set<std::string> &nameSet, const SWalkScope *scope)
 {
+	if (scope && !scope->Nodes.count(node))
+		return;
 	Bone b;
 	std::string name = ucstring(node->userName()).toUtf8();
 	if (!nameSet.insert(name).second) name += "_Second";
@@ -1645,6 +1684,8 @@ void walkNode(INode *node, sint32 fatherId, const NLMISC::CMatrix &parentWorld,
 			SWalkPlaces places;
 			places.ParentWorld = parentWorld;
 			places.Bones = &bones;
+			if (scope)
+				places.KeyValue = MAXSCENE::KeyValueAtTick0;
 			getLocalTransform(node, realPos, realRot, realStretch, &b.Gaps, places);
 			realScale = boneScale(realStretch);
 		}
@@ -1654,6 +1695,8 @@ void walkNode(INode *node, sint32 fatherId, const NLMISC::CMatrix &parentWorld,
 		SWalkPlaces places;
 		places.ParentWorld = parentWorld;
 		places.Bones = &bones;
+		if (scope)
+			places.KeyValue = MAXSCENE::KeyValueAtTick0;
 		const bool lookAt = getLocalTransform(node, realPos, realRot, realStretch, &b.Gaps, places);
 		realScale = boneScale(realStretch);
 		// PRS children of a biped COM node don't inherit the COM's rotation: their stored
@@ -1786,7 +1829,7 @@ void walkNode(INode *node, sint32 fatherId, const NLMISC::CMatrix &parentWorld,
 	}
 
 	std::vector<INode *> kids = orderedChildrenOf(node, ssc);
-	for (std::vector<INode *>::iterator ci = kids.begin(); ci != kids.end(); ++ci) walkNode(*ci, myId, worldTM, ssc, bones, nameSet);
+	for (std::vector<INode *>::iterator ci = kids.begin(); ci != kids.end(); ++ci) walkNode(*ci, myId, worldTM, ssc, bones, nameSet, scope);
 }
 
 // The Footsteps marker sits at ground level: its world height equals the (left) toe attach height
@@ -2025,7 +2068,9 @@ void walkNodeMax(INode *node, sint32 fatherId, const NLMISC::CMatrix &parentWorl
 	walkNodeMaxRec(node, fatherId, cache, parentWorld, ssc, bones, nameSet);
 }
 
-NLMISC::CMatrix skeletonParentWorld(INode *root, CSceneClassContainer *ssc, bool biped)
+// The world matrix of the parent of a root in a walk from the node at the top of the scene that holds it (skeletonParentWorld);
+// scoped: the walk of the animation (bipedParentWorld)
+static NLMISC::CMatrix walkedParentWorld(INode *root, CSceneClassContainer *ssc, bool biped, bool scoped)
 {
 	NLMISC::CMatrix world;
 	world.identity();
@@ -2042,7 +2087,13 @@ NLMISC::CMatrix skeletonParentWorld(INode *root, CSceneClassContainer *ssc, bool
 	std::set<std::string> nameSet;
 	if (biped)
 	{
-		walkNode(top, -1, world, ssc, bones, nameSet);
+		SWalkScope scope;
+		if (scoped)
+		{
+			bipedWalkScope(top, ssc, scope);
+			addToScope(parent, top, scope);
+		}
+		walkNode(top, -1, world, ssc, bones, nameSet, scoped ? &scope : nullptr);
 		patchFootstepsGround(bones);
 	}
 	else
@@ -2056,6 +2107,16 @@ NLMISC::CMatrix skeletonParentWorld(INode *root, CSceneClassContainer *ssc, bool
 			return bones[i].WorldTM;
 	nlerror("skeletonParentWorld: the walk from '%s' does not reach '%s'", ucstring(top->userName()).toUtf8().c_str(), ucstring(parent->userName()).toUtf8().c_str());
 	return world;
+}
+
+NLMISC::CMatrix skeletonParentWorld(INode *root, CSceneClassContainer *ssc, bool biped)
+{
+	return walkedParentWorld(root, ssc, biped, false);
+}
+
+NLMISC::CMatrix bipedParentWorld(INode *root, CSceneClassContainer *ssc)
+{
+	return walkedParentWorld(root, ssc, true, true);
 }
 
 // Biped ClassIds are confirmed from the character-studio script reference:

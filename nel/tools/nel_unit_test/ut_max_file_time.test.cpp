@@ -532,51 +532,33 @@ std::vector<uint8> fileBytesOf(const std::string &path)
 
 } /* anonymous namespace */
 
-// The animation export reads the file at the time it was saved at, and at the frame of --frame (it read every file at
-// frame 0): the animation of the test scene saved at frame 50, the box with two keys and the box without keys flagged to
-// export their animation, is the same at the time of the file, at frame 50 and at frame 0, where the tools read every
-// controller; at frame 25 the box with keys gives no track, its error names it, the controller and the given frame, and
-// the run fails with the animation of the other box written; a frame that is no whole number of frames is a usage error
-TEST(CUTMaxFileTime, TheAnimationExportReadsAtTheTimeOfTheFileOrAtTheFrameGiven)
+// The animation export writes the keys of the controllers, and samples the bipeds over the range of their keys: the time the
+// file was saved at is no part of it. The box with two keys and the box without keys of the test scene, flagged to export
+// their animation, give the same animation from the file saved at frame 50 and from copies that say they were saved between
+// the keys (frame 25), where the file gives no value of the box with keys, before them and past them
+TEST(CUTMaxFileTime, TheAnimationExportDoesNotDependOnTheTimeOfTheFile)
 {
 	CScratchDir scratch("max_file_time_anim");
-	const std::string copy = scratch.dir() + "keyed_animated.max";
 	std::vector<NLUTPIPELINE::SPropEdit> edits;
 	edits.push_back(NLUTPIPELINE::SPropEdit("K2_twokeys", "animation.export_node", NLSCENEPROPS::CPropValue::fromBool(true)));
 	edits.push_back(NLUTPIPELINE::SPropEdit("K5_nokeys", "animation.export_node", NLSCENEPROPS::CPropValue::fromBool(true)));
-	std::string why;
-	ASSERT_TRUE(NLUTPIPELINE::editCopy(PIPELINE_MAX_TEST_KEYED_50, copy, edits, why)) << why;
-	const char *frames[] = { "", "--frame 50 ", "--frame 0 " };
-	std::vector<uint8> atFileTime;
+	const sint32 frames[] = { 50, 25, 0, 130 };
+	std::vector<uint8> atFrame50;
 	for (size_t f = 0; f < sizeof(frames) / sizeof(frames[0]); ++f)
 	{
 		SCOPED_TRACE(frames[f]);
-		const std::string out = scratch.dir() + NLMISC::toString("at_%u.anim", (uint)f);
+		const std::string name = scratch.dir() + NLMISC::toString("at_%d", (int)frames[f]);
+		std::string why;
+		ASSERT_TRUE(copyAtTime(name + "_time.max", frames[f] * 160, why)) << why;
+		ASSERT_TRUE(NLUTPIPELINE::editCopy(name + "_time.max", name + ".max", edits, why)) << why;
 		std::string output;
-		EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_ANIM_EXPORTER, std::string(frames[f]) + "\"" + copy + "\" \"" + out + "\"", output)) << output;
-		const std::vector<uint8> bytes = fileBytesOf(out);
+		EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_ANIM_EXPORTER, "\"" + name + ".max\" \"" + name + ".anim\"", output)) << output;
+		const std::vector<uint8> bytes = fileBytesOf(name + ".anim");
 		EXPECT_FALSE(bytes.empty()) << output;
 		if (f == 0)
-			atFileTime = bytes;
+			atFrame50 = bytes;
 		else
-			EXPECT_TRUE(bytes == atFileTime) << output;
-	}
-	{
-		const std::string out = scratch.dir() + "at_25.anim";
-		std::string output;
-		EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_ANIM_EXPORTER, "--frame 25 \"" + copy + "\" \"" + out + "\"", output));
-		EXPECT_NE(std::string::npos, output.find("ERROR: node 'K2_twokeys': a value it is made of is not read at the given frame (its Bezier Position "
-		                                         "controller (0x00002008, 0x00000000) has no value at frame 25, the given frame, that the tools read"))
-		    << output;
-		EXPECT_NE(std::string::npos, output.find("; its tracks are not written\n")) << output;
-		const std::vector<uint8> bytes = fileBytesOf(out);
-		EXPECT_FALSE(bytes.empty()) << output;
-		EXPECT_FALSE(bytes == atFileTime) << output;
-	}
-	{
-		std::string output;
-		EXPECT_EQ(2, NLUTPIPELINE::runProgram(PMB_ANIM_EXPORTER, "--frame -1 \"" + copy + "\" \"" + scratch.dir() + "bad.anim\"", output));
-		EXPECT_NE(std::string::npos, output.find("--frame takes a whole number of frames, 0 or more, not '-1'")) << output;
+			EXPECT_TRUE(bytes == atFrame50) << output;
 	}
 }
 #endif

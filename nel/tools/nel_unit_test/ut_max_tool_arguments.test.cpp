@@ -236,9 +236,6 @@ TEST(CUTMaxToolArguments, TheAnimationExportRefusesWhatItDoesNotTake)
 	tool.expectCommonCases(argsOf("{in}", "{out}/x.anim"));
 	tool.expectUsageError(argsOf("{in}", "{out}/x.anim", "--bip", "x.bip"), tool.afterInput("--bip"));
 	tool.expectUsageError(argsOf("--bip"), tool.withoutValue("--bip"));
-	tool.expectUsageError(argsOf("--frame"), tool.withoutValue("--frame"));
-	tool.expectUsageError(argsOf("--frame", "x", "{in}", "{out}/x.anim"), "--frame takes a whole number of frames, 0 or more, not 'x'");
-	tool.expectUsageError(argsOf("{in}", "{out}/x.anim", "--frame", "0"), tool.afterInput("--frame"));
 	tool.expectUsageError(argsOf("{in}", "{in2}", "{out}/x.anim"), tool.unexpected(tool.outPath("/x.anim")));
 	tool.expectUsageError(argsOf("--diff-rig", "{in}", "{in2}"),
 	    "ERROR: the option '--diff-rig' is given without the arguments it takes (pipeline_max_export_anim --help lists what it takes)\n");

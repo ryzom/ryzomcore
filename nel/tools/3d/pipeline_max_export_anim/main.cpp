@@ -177,50 +177,6 @@ static bool getNoteKeys(INode &node, std::vector<SNoteKey> &out)
 }
 
 // ---------------------------------------------------------------------------------------------
-// The tracks of one selected node, held until the node is read whole (buildSceneAnimation): then given to the animation in
-// their order; a node whose value is not read gives none. A track of a name the animation or the node already has is
-// refused by the caller, as it is by the animation (addTrackChecked: the first track of a name wins).
-class CTrackSink
-{
-public:
-	explicit CTrackSink(NL3D::CAnimation &animation)
-	    : m_Animation(animation)
-	{
-	}
-	~CTrackSink()
-	{
-		for (size_t i = 0; i < m_Tracks.size(); ++i)
-			delete m_Tracks[i].second;
-	}
-	/// Whether the animation or the node has a track of the name (a pointer, NULL for none)
-	const void *getTrackByName(const char *name)
-	{
-		if (m_Animation.getTrackByName(name))
-			return this;
-		for (size_t i = 0; i < m_Tracks.size(); ++i)
-			if (m_Tracks[i].first == name)
-				return this;
-		return NULL;
-	}
-	void addTrack(const std::string &name, NL3D::ITrack *track) { m_Tracks.push_back(std::make_pair(name, track)); }
-	void addSSSShape(const std::string &shape) { m_SSSShapes.push_back(shape); }
-	/// Gives the tracks and the shapes to the animation
-	void give()
-	{
-		for (size_t i = 0; i < m_Tracks.size(); ++i)
-			m_Animation.addTrack(m_Tracks[i].first, m_Tracks[i].second);
-		m_Tracks.clear();
-		for (size_t i = 0; i < m_SSSShapes.size(); ++i)
-			m_Animation.addSSSShape(m_SSSShapes[i]);
-		m_SSSShapes.clear();
-	}
-
-private:
-	NL3D::CAnimation &m_Animation;
-	std::vector<std::pair<std::string, NL3D::ITrack *> > m_Tracks;
-	std::vector<std::string> m_SSSShapes;
-};
-
 // SkeletonSpawnScript builder — port of CSSSBuild (plugin_max/nel_mesh_lib/export_anim.cpp).
 // Bones flagged NEL3D_APPDATA_EXPORT_SSS_TRACK contribute their note-track scripts; compile()
 // turns the per-bone spawn/kill commands into one state-script ConstString track plus the
@@ -240,7 +196,7 @@ struct CSSSBuild
 	};
 	std::vector<CBoneScript> Bones;
 
-	void compile(CTrackSink &dest, const std::string &baseName);
+	void compile(NL3D::CAnimation &dest, const std::string &baseName);
 };
 
 struct CSpawnCmd
@@ -282,7 +238,7 @@ static void commitSSSKey(float keyTime, std::map<CSpawnCmd, CSpawnObject> &objec
 	if (keyTime == 0) insertedAt0 = true;
 }
 
-void CSSSBuild::compile(CTrackSink &dest, const std::string &baseName)
+void CSSSBuild::compile(NL3D::CAnimation &dest, const std::string &baseName)
 {
 	if (Bones.empty()) return;
 
@@ -408,7 +364,7 @@ static void addSSSTrack(CSSSBuild &ssBuilder, INode &node)
 
 // NoteTrack export (NEL3D_APPDATA_EXPORT_NOTE_TRACK): the raw note strings as a ConstString
 // track named "NoteTrack" (no base-name prefix, like the reference).
-static void addNoteTrack(CTrackSink &animation, INode &node)
+static void addNoteTrack(NL3D::CAnimation &animation, INode &node)
 {
 	std::vector<SNoteKey> notes;
 	if (!getNoteKeys(node, notes)) return;
@@ -538,12 +494,12 @@ static CReferenceMaker *objectOfNode(INode &node)
 }
 
 // The sink of the walks of a node's tracks (TRACKBUILD::addNodeTracks, addMorphTracks) in this tool: the tracks into the
-// holder of the node, the animated controllers that give no track listed (noteUnsampled), the Euler XYZ and Position XYZ
+// animation, the animated controllers that give no track listed (noteUnsampled), the Euler XYZ and Position XYZ
 // controllers said (warnUnsampledXYZ), an animated transform controller of another class listed
 class CAnimWalkSink : public TRACKBUILD::ITrackWalkSink
 {
 public:
-	explicit CAnimWalkSink(CTrackSink &animation)
+	explicit CAnimWalkSink(NL3D::CAnimation &animation)
 	    : m_Animation(animation)
 	{
 	}
@@ -565,11 +521,11 @@ public:
 	}
 
 private:
-	CTrackSink &m_Animation;
+	NL3D::CAnimation &m_Animation;
 };
 
 // The tracks of the transform of a node (TRACKBUILD::addNodeTracks), and its SkeletonSpawnScript contribution
-static void addNodeTracks(CTrackSink &animation, INode &node, const std::string &parentName,
+static void addNodeTracks(NL3D::CAnimation &animation, INode &node, const std::string &parentName,
                           CSSSBuild *ssBuilder)
 {
 	CAnimWalkSink sink(animation);
@@ -585,7 +541,7 @@ static void addNodeTracks(CTrackSink &animation, INode &node, const std::string 
 
 // ---------------------------------------------------------------------------------------------
 // Morph tracks: the factors of the Morpher of the node (TRACKBUILD::addMorphTracks), replicating CExportNel::addMorphTracks
-static void addMorphTracks(CTrackSink &animation, INode &node, const std::string &parentName)
+static void addMorphTracks(NL3D::CAnimation &animation, INode &node, const std::string &parentName)
 {
 	CAnimWalkSink sink(animation);
 	TRACKBUILD::addMorphTracks(node, parentName, sink);
@@ -638,7 +594,7 @@ static NL3D::ITrack *buildOnOffTrack(const COnOffController &onOff, INode &node,
 	return track;
 }
 
-static void addParticleSystemTracks(CTrackSink &animation, INode &node, const std::string &parentName)
+static void addParticleSystemTracks(NL3D::CAnimation &animation, INode &node, const std::string &parentName)
 {
 	CReferenceMaker *obj = objectOfNode(node);
 	if (!MAXSCENE::isParticleSystemObject(obj)) return;
@@ -690,11 +646,11 @@ static std::vector<INode *> orderedChildrenOf(INode *parent, CSceneClassContaine
 }
 
 struct SBipedSampled;
-static void addBipedNodeTracks(CTrackSink &animation, INode &node, const std::string &parentName,
+static void addBipedNodeTracks(NL3D::CAnimation &animation, INode &node, const std::string &parentName,
                                bool root, CSceneClassContainer *ssc, const SBipedSampled &sampled,
                                CSSSBuild &ssBuilder);
 
-static void addBoneTracks(CTrackSink &animation, INode &node, const std::string &parentName, CSceneClassContainer *ssc, CSSSBuild &ssBuilder, const SBipedSampled *sampled)
+static void addBoneTracks(NL3D::CAnimation &animation, INode &node, const std::string &parentName, CSceneClassContainer *ssc, CSSSBuild &ssBuilder, const SBipedSampled *sampled)
 {
 	// A nested biped COM under a non-biped node re-enters the biped path with the selection's
 	// shared sample context — CExportNel::addBoneTracks does exactly this on BIPBODY children
@@ -754,16 +710,19 @@ static bool sampleBipedSubtree(INode &root, CSceneClassContainer *ssc, SBipedSam
 	NLMISC::CMatrix rootParentWorld;
 	rootParentWorld.identity();
 	if (isBipedComNode(&root) && root.parent() && root.parent() != sceneRoot)
-		rootParentWorld = skeletonParentWorld(&root, ssc, true);
+		rootParentWorld = bipedParentWorld(&root, ssc);
 
-	// figure-time walk (fills g_bipedRigs and per-bone figure world transforms)
+	// figure-time walk of the parts of the bipeds and the nodes above them (fills g_bipedRigs and per-bone figure world
+	// transforms); the other nodes give their keys (addBoneTracks), not a value at one time
 	g_bipedRigs.clear();
 	g_rig = nullptr;
 	g_msBones.clear();
 	std::vector<Bone> bones;
 	std::set<std::string> nameSet;
 	NLMISC::CMatrix rootMat; rootMat.identity();
-	walkNode(&root, -1, rootMat, ssc, bones, nameSet);
+	SWalkScope scope;
+	bipedWalkScope(&root, ssc, scope);
+	walkNode(&root, -1, rootMat, ssc, bones, nameSet, &scope);
 	patchFootstepsGround(bones);
 	sayBoneGaps(bones);
 
@@ -841,7 +800,7 @@ static bool sampleBipedSubtree(INode &root, CSceneClassContainer *ssc, SBipedSam
 			// world TM of its figure record whatever matrix it starts from, so its walked TM is a
 			// world TM, and so is that of a parent in the walk; the parent of the COM the walk
 			// starts from is outside it, and its world TM is the one a walk from the node at the
-			// top of the scene that holds it gives it (rootParentWorld, skeletonParentWorld).
+			// top of the scene that holds it gives it (rootParentWorld, bipedParentWorld).
 			const bool walkRoot = node == &root;
 			if (PMAX_RIG::isBipedComNode(node) && parent && parent != sceneRoot)
 			{
@@ -958,7 +917,7 @@ static bool g_comNodePrefix = false;
 // when the caller passed no prefix (the Ryzom per-node exports; all 2004 refs). The
 // Snowballs 2003 shape (COM "Bip01.pos", bones bare) is opt-in via --com-node-prefix.
 // Non-biped children go through addBoneTracks.
-static void addBipedNodeTracks(CTrackSink &animation, INode &node, const std::string &parentName,
+static void addBipedNodeTracks(NL3D::CAnimation &animation, INode &node, const std::string &parentName,
                                bool root, CSceneClassContainer *ssc, const SBipedSampled &sampled,
                                CSSSBuild &ssBuilder)
 {
@@ -1004,7 +963,7 @@ static void addBipedNodeTracks(CTrackSink &animation, INode &node, const std::st
 // Optional BIP override keys for the current export (set from main via --bip).
 static const BIPANIM::SBipAnimKeys *g_bipOverrideKeys = nullptr;
 
-static void addAnimation(CTrackSink &animation, INode &node, const std::string &baseName, bool root, CSceneClassContainer *ssc)
+static void addAnimation(NL3D::CAnimation &animation, INode &node, const std::string &baseName, bool root, CSceneClassContainer *ssc)
 {
 	// One SkeletonSpawnScript builder per exported selection node, like the reference.
 	CSSSBuild ssBuilder;
@@ -1069,7 +1028,9 @@ static int dumpBipedSamples(INode &root, CSceneClassContainer *ssc, const char *
 	std::vector<Bone> bones;
 	std::set<std::string> nameSet;
 	NLMISC::CMatrix rootMat; rootMat.identity();
-	walkNode(&root, -1, rootMat, ssc, bones, nameSet);
+	SWalkScope scope;
+	bipedWalkScope(&root, ssc, scope);
+	walkNode(&root, -1, rootMat, ssc, bones, nameSet, &scope);
 	patchFootstepsGround(bones);
 	sayBoneGaps(bones);
 	std::map<INode *, size_t> boneOf;
@@ -1346,20 +1307,7 @@ static int buildSceneAnimation(const std::string &maxPath, CSceneClassContainer 
 			        (int)root, APPDATA::getScriptAppDataStr(node, NEL3D_APPDATA_EXPORT_ANIMATION_PREFIXE_NAME, "").c_str());
 		if (bareNodesOut && nodeName.empty())
 			bareNodesOut->push_back(ucstring(node->userName()).toUtf8());
-		// a value of the node (or of a node it takes with it) that the file does not give at the time it is read at: the node
-		// gives no track, the error names it, the controller and the time, and the run fails once the animation is written
-		CTrackSink sink(animFile);
-		try
-		{
-			addAnimation(sink, *node, nodeName, root, ssc);
-			sink.give();
-		}
-		catch (const EValueAtTime &e)
-		{
-			const std::string name = ucstring(node->userName()).toUtf8();
-			std::cerr << "ERROR: node '" << name << "': " << MAXSCENE::valueNotReadText(e, name) << "; its tracks are not written\n";
-			++s_ValuesNotRead;
-		}
+		addAnimation(animFile, *node, nodeName, root, ssc);
 	}
 	sayUnsampledAnimations();
 	notRead = s_ValuesNotRead;
@@ -1402,12 +1350,11 @@ int pmbExportAnimForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 #ifndef PMB_ANIM_NO_MAIN
 static const char *const s_Tool = "pipeline_max_export_anim";
 // The options of the tool that take a value (an option given without it is a usage error that names it)
-static const char *const s_ValueOptions[] = { "--frame", "--dump-samples", "--dump-max-frame", "--bip", "--diff-rig", "--dump-rig", "--author-jump", NULL };
+static const char *const s_ValueOptions[] = { "--dump-samples", "--dump-max-frame", "--bip", "--diff-rig", "--dump-rig", "--author-jump", NULL };
 
 static void usage(FILE *f)
 {
-	fprintf(f, "usage: pipeline_max_export_anim [--frame <n>] [--bip <take.bip>] [--com-node-prefix] [--dump-samples <out.txt> [--dump-max-frame <f>]]\n");
-	fprintf(f, "                                <input.max> <output.anim>\n");
+	fprintf(f, "usage: pipeline_max_export_anim [--bip <take.bip>] [--com-node-prefix] [--dump-samples <out.txt> [--dump-max-frame <f>]] <input.max> <output.anim>\n");
 	fprintf(f, "       pipeline_max_export_anim --diff-rig <A.max> <B.max> <out.txt>\n");
 	fprintf(f, "       pipeline_max_export_anim --dump-rig <input.max> [<out.txt>]\n");
 	fprintf(f, "       pipeline_max_export_anim --author-jump <skel.max> <idle_source.max> <out.max>\n");
@@ -1417,7 +1364,6 @@ static void usage(FILE *f)
 	fprintf(f, "  --com-node-prefix names a bare-based COM's tracks '<nodeName>.pos/.rotquat'\n");
 	fprintf(f, "        (Snowballs 2003 anim shape; Ryzom per-node refs are bare 'pos'/'rotquat').\n");
 	fprintf(f, "  --dump-samples writes the biped samples of Bip01 up to --dump-max-frame (60) instead of the animation.\n");
-	fprintf(f, "%s", PMAXLOAD::FrameOptionHelp);
 	fprintf(f, "  --diff-rig, --dump-rig: the rig of the bipeds of the files, compared or written; --author-jump: a file of the\n");
 	fprintf(f, "        jump of a skeleton made from an idle animation.\n");
 	fprintf(f, "%s", TOOLARGS::exitCodesHelp(true));
@@ -1451,8 +1397,6 @@ static int exportMain(int argc, char **argv)
 	const char *dumpSamples = nullptr;
 	double dumpMaxFrame = 60.0;
 	const char *bipFile = nullptr;
-	bool frameGiven = false;
-	uint32 givenFrame = 0;
 	int argi = 1;
 	while (argi < argc && TOOLARGS::isOption(argv[argi]))
 	{
@@ -1461,18 +1405,7 @@ static int exportMain(int argc, char **argv)
 			usage(stdout);
 			return TOOLARGS::ExitOk;
 		}
-		if (std::string(argv[argi]) == "--frame" && argi + 1 < argc)
-		{
-			std::string why;
-			if (!PMAXLOAD::parseFrameOption(argv[argi + 1], givenFrame, why))
-			{
-				std::cerr << why << "\n";
-				return TOOLARGS::ExitUsage;
-			}
-			frameGiven = true;
-			argi += 2;
-		}
-		else if (std::string(argv[argi]) == "--dump-samples" && argi + 1 < argc) { dumpSamples = argv[argi + 1]; argi += 2; }
+		if (std::string(argv[argi]) == "--dump-samples" && argi + 1 < argc) { dumpSamples = argv[argi + 1]; argi += 2; }
 		else if (std::string(argv[argi]) == "--dump-max-frame" && argi + 1 < argc) { dumpMaxFrame = atof(argv[argi + 1]); argi += 2; }
 		else if (std::string(argv[argi]) == "--bip" && argi + 1 < argc) { bipFile = argv[argi + 1]; argi += 2; }
 		else if (std::string(argv[argi]) == "--com-node-prefix") { g_comNodePrefix = true; ++argi; }
@@ -1508,12 +1441,11 @@ static int exportMain(int argc, char **argv)
 
 	NL3D::registerSerial3d();
 
-	// the scene through the loader of the tools (every class the library types, the time the file was saved at, which the
-	// animation is read at, a warning for a scene version the library does not know), at the frame of --frame when given
+	// the scene through the loader of the tools (every class the library types, a warning for a scene version the library
+	// does not know). The time the file was saved at is no part of the animation: its tracks hold the keys of the
+	// controllers and the samples of the bipeds over their range, as the export plugin makes them
 	PMAXLOAD::SLoadedMax lm;
 	if (!PMAXLOAD::loadMaxFile(maxFile, lm))
-		return 1;
-	if (frameGiven && !PMAXLOAD::giveFrame(*lm.Scene, givenFrame, maxFile))
 		return 1;
 
 	CSceneClassContainer *ssc = lm.Scene->container();
@@ -1568,9 +1500,8 @@ static int exportMain(int argc, char **argv)
 	// a value not read (its error line says which) fails the run once the animation is written
 	return notRead ? TOOLARGS::ExitError : TOOLARGS::ExitOk;
 }
-// A value of the scene that the file does not give at the time it is read at, outside the tracks of a node (those leave
-// their node out, buildSceneAnimation), fails the run with its error, which names the controller and the time, and the
-// node where the reader knows it (PIPELINE::MAX::BUILTIN::EValueAtTime)
+// A value of a node above a biped that is not read at tick 0 (PMAX_RIG::SWalkScope) fails the run with its error, which names
+// the controller, the time and the node (PIPELINE::MAX::BUILTIN::EValueAtTime)
 int main(int argc, char **argv)
 {
 	try

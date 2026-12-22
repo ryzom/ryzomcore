@@ -29,7 +29,7 @@ happen fails the run, so the list stays true.
 Tools: shape, gltf, mesh_export, ig, anim, zone, swt, pacs_prim, veget, clod, cmb, skel.
 
 The frame and the outputs this check covers: every file of the processes' corpus sets, each tool at frame 0 (--frame 0;
-the animation and skeleton weight tools take no frame and read the file as their loader does); with --file-time each
+the animation and skeleton weight tools take no frame: what they write does not depend on one); with --file-time each
 tool that takes --frame runs without it, at the time the file was saved at, as the export plugin reads it. Compared
 by their bytes and their names as written: the shapes, the shapes with a coarse mesh, the lightmap scenes, the
 instance groups, the animations, the zones, the skeleton weights, the PACS primitives, the skeletons, the
@@ -372,8 +372,7 @@ def main():
 
         via_anims = anims_in(va_dir)
         if path in anim_paths or via_anims:
-            # at the frame of the gate, as the other tools (the animation tool reads at the time of the file without it)
-            r = subprocess.run([anim_bin] + frame + [path, os.path.join(da_dir, stem + ".anim")],
+            r = subprocess.run([anim_bin, path, os.path.join(da_dir, stem + ".anim")],
                                capture_output=True, text=True, timeout=300)
             # exit 3 = nothing to export (not an error)
             res["anim_rc"] = 0 if r.returncode in (0, 3) else r.returncode
