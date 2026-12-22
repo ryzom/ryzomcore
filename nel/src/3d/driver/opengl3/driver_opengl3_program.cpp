@@ -734,11 +734,9 @@ bool CDriverGL3::compileInsertVertexProgram(CVertexProgram *program)
 	drvInfo->isInsertProgram = true;
 	drvInfo->InsertSource.assign(insertSrc->SourcePtr, insertSrc->SourceLen);
 
-	// Build info from insert source (for features, UBO formats)
-	program->buildInfo(insertSrc);
-
 	// Compile mega VP variants with this insert spliced in
 	// Always all-UBO for insert programs
+	uint tried = 0, built = 0;
 	for (int linked = 0; linked < 2; ++linked)
 	{
 		if (!linked && !m_SupportSSO) continue;
@@ -778,6 +776,7 @@ bool CDriverGL3::compileInsertVertexProgram(CVertexProgram *program)
 				innerVP->addSource(src);
 
 				nldebug("GL3: Compile '%s'", src->DisplayName.c_str());
+				++tried;
 
 				if (!compileProgram(innerVP, GL_VERTEX_SHADER,
 					IProgram::glsl300esv, IProgram::glsl330v, "VP"))
@@ -789,9 +788,24 @@ bool CDriverGL3::compileInsertVertexProgram(CVertexProgram *program)
 				}
 
 				drvInfo->InsertMegaVP[linked][fogOrPpl][hwClip] = innerVP;
+				++built;
 			}
 		}
 	}
+
+	// Without a variant there is nothing to draw with: refused as a program whose source does not compile
+	if (!built)
+	{
+		nlwarning("GL3: the vertex program insert '%s' is not built: %s", insertSrc->DisplayName.c_str(),
+		    tried ? "none of the combined vertex programs with it compiles" : "this display makes no combined vertex programs with inserts");
+		delete drvInfo;
+		program->m_DrvInfo = nullptr;
+		setCompileFailed(program);
+		return false;
+	}
+
+	// Build info from insert source (for features, UBO formats)
+	program->buildInfo(insertSrc);
 
 	return true;
 }

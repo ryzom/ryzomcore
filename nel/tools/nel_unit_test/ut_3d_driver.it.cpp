@@ -2772,6 +2772,89 @@ void testRefusedProgramObjects(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// A vertex program insert of which no variant compiles is refused as any program whose source does not: compiled and
+// activated it says no, once with a line that names it, it leaves no driver info and no object of the context behind,
+// and a draw after the refusal is drawn as without a program. On the display of the suite, on one without separable
+// programs and on one with the programs of each material.
+
+/// The insert drawn as an engine caller would, on the display of a driver object of the OpenGL 3 driver
+void checkInsertRefused(CTestDriver &d)
+{
+	IDriver *drv = d.driver();
+	ASSERT_TRUE(drv->supportVertexProgram(IProgram::glsl3vi));
+	CSmartPtr<CVertexProgram> insert = new CVertexProgram();
+	{
+		// a name it does not declare
+		IProgram::CSource *source = new IProgram::CSource();
+		source->Profile = IProgram::glsl3vi;
+		source->DisplayName = "test/refused insert";
+		source->setSource("void nlPreTransform(inout vec4 pos, inout vec3 norm, inout vec4 tc0, inout vec4 tangent)\n{\n\tpos.x += offset;\n}\n");
+		insert->addSource(source);
+	}
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildRect(vb, ib, -0.8f, -0.8f, 0.8f, 0.8f, 0.f, 1, 0);
+	CMaterial mat;
+	mat.initUnlit();
+	mat.setColor(CRGBA(220, 40, 30));
+	mat.setDoubleSided(true);
+	for (uint attempt = 0; attempt < 2; ++attempt)
+	{
+		SCOPED_TRACE(attempt ? "again" : "at first");
+		const size_t logStart = d.log().size();
+		EXPECT_FALSE(drv->compileVertexProgram(insert)) << "the insert is built";
+		EXPECT_TRUE((IProgramDrvInfos *)insert->m_DrvInfo == nullptr) << "the insert has a driver info";
+		uint named = 0;
+		const std::vector<CLogCapture::CLine> refusal = d.log().lines(logStart);
+		for (size_t i = 0; i < refusal.size(); ++i)
+			named += refusal[i].Text.find("'test/refused insert' is not built") != std::string::npos ? 1 : 0;
+		EXPECT_EQ(named, attempt ? 0u : 1u) << "lines that say the insert is not built: " << formatLog(refusal);
+		if (attempt)
+			EXPECT_TRUE(refusal.empty()) << "the insert is tried again: " << formatLog(refusal);
+		// drawn without looking at the refusal: as without a program, without a word
+		const size_t drawStart = d.log().size();
+		CBitmap picture;
+		beginFrame(drv);
+		setupFrontView(drv, s_Size, s_Size);
+		EXPECT_FALSE(drv->activeVertexProgram(insert)) << "the insert is active";
+		drawMesh(drv, vb, ib, mat);
+		drv->activeVertexProgram(nullptr);
+		endFrame(drv, picture);
+		const CRGBA middle = pixelAt(picture, s_Size / 2, s_Size / 2);
+		EXPECT_TRUE(nearColor(middle, CRGBA(220, 40, 30), 3)) << "drawn " << middle.toString();
+		const std::vector<std::string> problems = problemLines(d.log().lines(drawStart));
+		for (size_t i = 0; i < problems.size(); ++i)
+			ADD_FAILURE() << "log of the draw: " << problems[i];
+	}
+}
+
+template <TTestDriver D>
+void testInsertRefused(CDriverIT<D> &)
+{
+	CTestDriver &d = *CDriverIT<D>::s_Driver;
+	if (!d.driver()->supportVertexProgram(IProgram::glsl3vi))
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no vertex program inserts";
+	const uint32 displays[] = { 0, IDriver::DiagnosticNoSeparablePrograms, IDriver::DiagnosticPerMaterialPrograms };
+	for (const uint32 display : displays)
+	{
+		SCOPED_TRACE(toString("diagnostics 0x%x", display));
+		CTestDriver own;
+		std::string skip, error;
+		if (!own.open(D, s_Size, s_Size, skip, error, -1, IDriver::DiagnosticDebugOutput | display))
+		{
+			ADD_FAILURE() << (skip.empty() ? error : skip);
+			continue;
+		}
+		if ((own.diagnostics() & display) != display)
+		{
+			std::cout << "  not checked, the driver has not the diagnostic 0x" << std::hex << display << std::dec << std::endl;
+			continue;
+		}
+		checkInsertRefused(own);
+	}
+}
+
+// ***************************************************************************
 // Two driver objects of an OpenGL driver, each with objects of every kind the driver makes in its context. What goes
 // while the other driver is current goes in the context of its own driver: every object of it, and none of the other's,
 // which have the same names; and the other driver is current as before.
@@ -7641,6 +7724,7 @@ NL_DRIVER_TEST(programOfAReleasedDriver, testProgramOfAReleasedDriver)
 NL_DRIVER_TEST(programRefusedByAReleasedDriver, testProgramRefusedByAReleasedDriver)
 NL_DRIVER_TEST(programRefusedByTheDisplayBefore, testProgramRefusedByTheDisplayBefore)
 NL_DRIVER_TEST(nelvpRefusedAgain, testNelVPRefusedAgain)
+NL_DRIVER_TEST(insertRefused, testInsertRefused)
 NL_DRIVER_TEST(nelvpBuiltOnce, testNelVPBuiltOnce)
 NL_DRIVER_TEST(nelvpBesideUntakenSource, testNelVPBesideUntakenSource)
 NL_DRIVER_TEST(uniformsOfARefusedProgram, testUniformsOfARefusedProgram)
