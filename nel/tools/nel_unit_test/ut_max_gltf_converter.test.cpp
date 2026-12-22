@@ -263,6 +263,17 @@ protected:
 		return path;
 	}
 
+	/// The copy edited makes, in which the node shows its Boolean object (booleanCopy)
+	std::string editedWithBoolean(const CScratchDir &scratch, const std::string &file, const std::string &name, const std::string &node,
+	    const std::vector<SPropEdit> &edits)
+	{
+		const std::string whole = edited(scratch, file, "whole_" + name, edits);
+		const std::string path = scratch.dir() + name;
+		std::string why;
+		EXPECT_TRUE(NLUTPIPELINE::booleanCopy(whole, path, node, why)) << why;
+		return path;
+	}
+
 	/// A copy of a file of the graphics folder as edited makes it, whose NeL Materials do not hold the block 'slot6' of the
 	/// definition the file stores (materialsWithoutBlockCopy): their stored data does not match it, and they are not read
 	std::string editedWithoutSlot6(const CScratchDir &scratch, const std::string &file, const std::string &name, const std::vector<SPropEdit> &edits)
@@ -678,10 +689,10 @@ TEST_F(CUTMaxGltfConverterCorpus, ANodeNameThatCannotNameItsAnimationFileFailsTh
 	EXPECT_EQ(std::vector<std::string>(1, "Dum\\y01"), names);
 }
 
-// ma_annexe_debris1 of ma_mairie_annexe.max listing the Boolean object ma_annexe_col_int and then ma_annexe_Omni08, with
-// ma_annexe_Omni09 renamed ma_annexe_Omni08: a LOD list that names a name several nodes have; the shape exporter builds no
-// shape of the node and fails its run, and so does the converter, which carries the node; the LOD node before that name
-// whose mesh is not read keeps its SKIP line
+// ma_annexe_debris1 of ma_mairie_annexe.max listing ma_annexe_col_int, with the Boolean object it was made with, and then
+// ma_annexe_Omni08, with ma_annexe_Omni09 renamed ma_annexe_Omni08: a LOD list that names a name several nodes have; the
+// shape exporter builds no shape of the node and fails its run, and so does the converter, which carries the node; the LOD
+// node before that name whose mesh is not read keeps its SKIP line
 TEST_F(CUTMaxGltfConverterCorpus, ALodListThatNamesANameSeveralNodesHaveFailsTheRun)
 {
 	CScratchDir scratch("max_gltf_converter_ambiguous_lod");
@@ -691,7 +702,7 @@ TEST_F(CUTMaxGltfConverterCorpus, ALodListThatNamesANameSeveralNodesHaveFailsThe
 	std::vector<SPropEdit> edits;
 	edits.push_back(SPropEdit("ma_annexe_col_int", "collision.mesh", CPropValue::fromBool(false)));
 	edits.push_back(SPropEdit("ma_annexe_debris1", "lod.names", CPropValue::fromStringList(lods)));
-	const std::string copy = edited(scratch, "stuff/matis/decors/constructions/ma_mairie_annexe.max", "ma_mairie_annexe.max", edits);
+	const std::string copy = editedWithBoolean(scratch, "stuff/matis/decors/constructions/ma_mairie_annexe.max", "ma_mairie_annexe.max", "ma_annexe_col_int", edits);
 	std::string why;
 	ASSERT_TRUE(renameNode(copy, "ma_annexe_Omni09", "ma_annexe_Omni08", why)) << why;
 	SConversion c;
@@ -706,9 +717,10 @@ TEST_F(CUTMaxGltfConverterCorpus, ALodListThatNamesANameSeveralNodesHaveFailsThe
 	EXPECT_TRUE(c.hasMesh("ma_annexe_debris1"));
 }
 
-// ma_annexe_col_int of ma_mairie_annexe.max, a Boolean object, as a mesh of its own (not a collision mesh, not flagged not
-// to export) with the light ma_annexe_Omni03 in its LOD list: the shape exporter reads neither as a mesh, builds no shape of
-// the node and fails its run; the converter carries no level of it, and fails as well, with each level and why
+// ma_annexe_col_int of ma_mairie_annexe.max with the Boolean object it was made with, as a mesh of its own (not a collision
+// mesh, not flagged not to export) with the light ma_annexe_Omni03 in its LOD list: the shape exporter reads neither as a
+// mesh, builds no shape of the node and fails its run; the converter carries no level of it, and fails as well, with each
+// level and why
 TEST_F(CUTMaxGltfConverterCorpus, AMultiLodShapeWithNoLevelCarriedFailsTheRun)
 {
 	CScratchDir scratch("max_gltf_converter_no_level");
@@ -716,7 +728,7 @@ TEST_F(CUTMaxGltfConverterCorpus, AMultiLodShapeWithNoLevelCarriedFailsTheRun)
 	edits.push_back(SPropEdit("ma_annexe_col_int", "collision.mesh", CPropValue::fromBool(false)));
 	edits.push_back(SPropEdit("ma_annexe_col_int", "instance.dont_export", CPropValue::fromBool(false)));
 	edits.push_back(SPropEdit("ma_annexe_col_int", "lod.names", CPropValue::fromStringList(std::vector<std::string>(1, "ma_annexe_Omni03"))));
-	const std::string copy = edited(scratch, "stuff/matis/decors/constructions/ma_mairie_annexe.max", "ma_mairie_annexe.max", edits);
+	const std::string copy = editedWithBoolean(scratch, "stuff/matis/decors/constructions/ma_mairie_annexe.max", "ma_mairie_annexe.max", "ma_annexe_col_int", edits);
 	SConversion c;
 	convert(m_Graphics, copy, scratch, "out", c);
 	EXPECT_EQ(1, c.ExitCode) << c.Output;

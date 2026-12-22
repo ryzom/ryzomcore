@@ -1,9 +1,10 @@
 /**
  * \file ut_max_edit_copy.h
- * \brief A copy of a .max file with NeL properties of its nodes set, as pipeline_max_node_props set makes it, for the
- * tests of the .max tools.
+ * \brief Copies of .max files for the tests of the .max tools: one with NeL properties of its nodes set, as
+ * pipeline_max_node_props set makes it, and one whose node shows the Boolean object again that a mesh is in place of.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
+ * \author Claude Opus 5.6
  */
 
 /*
@@ -39,6 +40,8 @@
 #include "../3d/nel_scene_props/scene_props.h"
 #include "../3d/pipeline_max/max_document.h"
 #include "../3d/pipeline_max/scene.h"
+#include "../3d/pipeline_max/scene_referrers.h"
+#include "../3d/pipeline_max/builtin/derived_object.h"
 #include "../3d/pipeline_max/builtin/node_impl.h"
 
 namespace NLUTPIPELINE {
@@ -94,6 +97,55 @@ inline bool editCopy(const std::string &source, const std::string &target, const
 		}
 		NODEPROPS::CMaxNodeProps props(node);
 		if (!props.set(prop, edits[e].Value, why))
+			return false;
+	}
+	CMaxDocument::SSaveOptions options;
+	options.KeepBackup = false;
+	return document.saveCopy(target, why, options);
+}
+
+/// Writes a copy of a .max file in which the node shows a Boolean object under its modifiers, which the export reads no
+/// mesh of: the file as it is when the node shows one, else with the one pipeline_max_node_mesh put a mesh in place of,
+/// which stays in the file, used by nothing (pipeline_max/node_mesh.h). The two files of the matis town hall annexe of
+/// the graphics folder are such files: the tests of what the tools say of a Boolean read them so before the mesh was put
+/// in place and after. False with the reason.
+inline bool booleanCopy(const std::string &source, const std::string &target, const std::string &nodeName, std::string &why)
+{
+	using namespace PIPELINE::MAX;
+	using namespace PIPELINE::MAX::BUILTIN;
+	const NLMISC::CClassId booleanClass(0x51db4f2f, 0x1c596b1a);
+	CMaxDocument document;
+	if (!document.load(source, why, true))
+		return false;
+	CSceneClassContainer *container = document.scene()->container();
+	CNodeImpl *node = NULL;
+	CDerivedObject *unused = NULL;
+	{
+		const CReferrerIndex uses(container);
+		for (CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+		{
+			CNodeImpl *n = dynamic_cast<CNodeImpl *>(it->second);
+			if (n && ucstring(n->userName()).toUtf8() == nodeName)
+				node = n;
+			CDerivedObject *derived = dynamic_cast<CDerivedObject *>(it->second);
+			if (derived && derived->baseObject() && derived->baseObject()->classDesc()->classId() == booleanClass && uses.referrers(derived).empty())
+				unused = derived;
+		}
+	}
+	if (!node)
+	{
+		why = "no node is named '" + nodeName + "'";
+		return false;
+	}
+	const CDerivedObject *shown = dynamic_cast<const CDerivedObject *>(node->getReference(1));
+	if (!shown || !shown->baseObject() || shown->baseObject()->classDesc()->classId() != booleanClass)
+	{
+		if (!unused)
+		{
+			why = "the node '" + nodeName + "' shows no Boolean object, and the file holds none that nothing uses";
+			return false;
+		}
+		if (!node->replaceReference(1, unused, why))
 			return false;
 	}
 	CMaxDocument::SSaveOptions options;

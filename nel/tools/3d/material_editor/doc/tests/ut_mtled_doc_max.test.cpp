@@ -2327,9 +2327,27 @@ TEST_F(CUTMtledDocMaxCorpus, WhatTheEvaluationLeavesOutIsSaid)
 
 // A node whose object is a Boolean, whose mesh the file does not store: the view does not draw it, and the load, with the
 // geometry the export writes no shape of as the window loads, says it once with the remedy: an error of a node of the
-// shape export, and of a collision mesh why the view does not draw it
+// shape export, and of a collision mesh (the node flagged so in a copy of the file) why the view does not draw it
 TEST_F(CUTMtledDocMaxCorpus, ABooleanObjectIsAnErrorOfItsNodeWithTheRemedy)
 {
+	const std::string flag = m_Graphics + "interfaces/r2_wk/road_flag.max";
+	QTemporaryDir dir;
+	ASSERT_TRUE(dir.isValid());
+	const std::string collision = dir.filePath("road_flag_collision.max").toStdString();
+	{
+		using PIPELINE::MAX::BUILTIN::CNodeImpl;
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		ASSERT_TRUE(file.load(flag, err)) << err;
+		CNodeImpl *box = nullptr;
+		PIPELINE::MAX::CSceneClassContainer *container = file.scene()->container();
+		for (uint32 i = 0; i < container->storageObjectCount() && !box; ++i)
+			box = dynamic_cast<CNodeImpl *>(container->getByStorageIndex(i));
+		ASSERT_TRUE(box);
+		NODEPROPS::CMaxNodeProps props(box);
+		ASSERT_TRUE(props.set(NLSCENEPROPS::Collision, NLSCENEPROPS::CPropValue::fromBool(true), err)) << err;
+		ASSERT_TRUE(file.saveCopy(collision, err)) << err;
+	}
 	CSession session;
 	ASSERT_TRUE(init(session));
 	SDocumentOptions options;
@@ -2337,21 +2355,20 @@ TEST_F(CUTMtledDocMaxCorpus, ABooleanObjectIsAnErrorOfItsNodeWithTheRemedy)
 	session.setOptions(options);
 	const struct
 	{
-		const char *File;
+		std::string File;
 		const char *Node;
 		TSeverity Severity;
 		const char *Head;
 		const char *Counts;
 		const char *Tail;
-	} cases[] = { { "interfaces/r2_wk/road_flag.max", "Box01", SeverityError, "Node 'Box01' gives no shape", "24 vertices and 44 faces", "The export fails on it." },
-		{ "stuff/matis/decors/constructions/ma_mairie_annexe.max", "ma_annexe_col_int", SeverityInfo,
-		    "Node 'ma_annexe_col_int', which the export writes no shape of, is not drawn when View > Show shows its kind", "161 vertices and 260 faces",
-		    "The collision export fails on it." } };
+	} cases[] = { { flag, "Box01", SeverityError, "Node 'Box01' gives no shape", "24 vertices and 44 faces", "The export fails on it." },
+		{ collision, "Box01", SeverityInfo, "Node 'Box01', which the export writes no shape of, is not drawn when View > Show shows its kind",
+		    "24 vertices and 44 faces", "The collision export fails on it." } };
 	for (const auto &c : cases)
 	{
 		SCOPED_TRACE(c.File);
-		CDocument *doc = open(session, c.File);
-		ASSERT_TRUE(doc);
+		CDocument *doc = session.open(QString::fromStdString(c.File), OpenBlocking);
+		ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
 		for (const SDocShape &shape : doc->shapes())
 			EXPECT_NE(QString(c.Node), shape.Name);
 		std::vector<SProblem> said;

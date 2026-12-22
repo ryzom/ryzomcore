@@ -47,6 +47,7 @@
 #include <string>
 #include <vector>
 
+#include "ut_max_edit_copy.h"
 #include "ut_pipeline_scratch.h"
 #include "../3d/pipeline_max/scene.h"
 #include "../3d/pipeline_max/builtin/node_impl.h"
@@ -320,11 +321,11 @@ const SModuleFace s_ModuleFaces[] = {
 };
 // clang-format on
 
-/// Exports the collision meshes of a ligo brick (relative to the graphics folder) into the scratch folder; false with
-/// the output of the tool
-bool exportBrick(const NLUTPIPELINE::CScratchDir &scratch, const std::string &brick, std::string &output)
+/// Exports the collision meshes of a ligo brick (relative to the graphics folder) into the scratch folder, with more
+/// options of the tool when given; false with the output of the tool
+bool exportBrick(const NLUTPIPELINE::CScratchDir &scratch, const std::string &brick, std::string &output, const std::string &options = std::string())
 {
-	const int rc = NLUTPIPELINE::runProgram(PMB_CMB_EXPORTER, "--ligo \"" + graphicsFolder() + brick + "\" \"" + scratch.dir() + "\"", output);
+	const int rc = NLUTPIPELINE::runProgram(PMB_CMB_EXPORTER, "--ligo " + options + "\"" + graphicsFolder() + brick + "\" \"" + scratch.dir() + "\"", output);
 	return rc == 0 || rc == 3;
 }
 
@@ -332,15 +333,18 @@ bool exportBrick(const NLUTPIPELINE::CScratchDir &scratch, const std::string &br
 
 // A collision node of a brick that shows a Boolean object of another file under an Edit Mesh: the asset error names that
 // file and its node, where the object is to be collapsed, and the counts the Edit Mesh recorded of the object, which the
-// object of today may not have. The collision meshes of the other nodes are written, and the run fails
+// object of today may not have. The collision meshes of the other nodes are written, and the run fails. The brick shows
+// mairie-annexe-all06.max here as it was made (booleanCopy), from a folder of the test
 TEST(CUTMaxCollisionMesh, ABooleanObjectOfAnotherFileIsAnAssetErrorOfThatFile)
 {
 	if (graphicsFolder().empty())
 		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
 	NLUTPIPELINE::CScratchDir scratch("max_collision_mesh_boolean");
 	const std::string brick = "landscape/ligo/jungle/max/zonematerial-foret-18_village_a.max";
-	std::string output;
-	EXPECT_FALSE(exportBrick(scratch, brick, output)) << output;
+	std::string output, why;
+	const std::string stored = "stuff/matis/decors/constructions/annexe", folder = scratch.mkdir("annexe");
+	ASSERT_TRUE(NLUTPIPELINE::booleanCopy(graphicsFolder() + stored + "/mairie-annexe-all06.max", folder + "mairie-annexe-all06.max", "ma_annexe_col_int", why)) << why;
+	EXPECT_FALSE(exportBrick(scratch, brick, output, "--path-alias \"R:/graphics/" + stored + "=" + folder.substr(0, folder.size() - 1) + "\" ")) << output;
 	const std::string head = "ASSET ERROR: node 'ma_annexe_col_int' in " + graphicsFolder() + brick
 	    + ": its object, which is the object of the node 'ma_annexe_col_int' of ";
 	const size_t at = output.find(head);

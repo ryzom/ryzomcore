@@ -107,9 +107,10 @@ enum TSkinModifiers
 // their transforms (2 and 3), a parameter block whose parameter 0 is the operation (4: 0 the union, 2 the first operand
 // less the second) and the names of the operands; a Loft its path and its shapes. The mesh of a Boolean is not made here:
 // the program's triangles are its own, and what it makes is not always what the scene was made on. The collision node
-// ma_annexe_col_int of stuff/matis/decors/constructions/annexe/mairie-annexe-all06.max is a Boolean under an Edit Mesh
-// that recorded 161 vertices and 260 faces of it (its first operand has 150 and 255), and the reference export holds
-// those edits laid by their number over 53 vertices and 53 faces.
+// ma_annexe_col_int of stuff/matis/decors/constructions/annexe/mairie-annexe-all06.max was made as a Boolean under an Edit
+// Mesh that recorded 161 vertices and 260 faces of it (its first operand has 150 and 255), and the reference export holds
+// those edits laid by their number over 53 vertices and 53 faces. (A mesh known from elsewhere is given to such a node by
+// pipeline_max_node_mesh.)
 // Whether an object is one the evaluation refuses for that (a Boolean or a Loft)
 bool isCompoundObject(CSceneClass *base);
 // What the tools say of a node whose object, or the object of its XRef source, is one: what the object is, what the file
