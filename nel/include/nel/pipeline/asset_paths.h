@@ -171,7 +171,7 @@ public:
 	const std::string &graphicsFolder() const { return m_Graphics; }
 
 	/// The folders the bare-name search looks in, in order: absolute, or relative to the graphics
-	/// folder (as DatabaseTextureSearchPaths of nel.cfg lists them). A folder that does not exist or
+	/// folder (as the projects of a build workspace list them). A folder that does not exist or
 	/// is not inside the graphics folder is left out and listed in textureFolderErrors.
 	void setTextureFolders(const std::vector<std::string> &folders);
 	/// The folders in use, absolute, with the case of the file system and a final slash.
@@ -214,6 +214,9 @@ private:
 		bool Exists;
 		std::vector<std::string> Dirs;
 		std::vector<std::string> Files;
+		/// The places of the entries in Dirs and in Files, by their names in ASCII lower case.
+		std::multimap<std::string, uint> DirsByName;
+		std::multimap<std::string, uint> FilesByName;
 	};
 	const CListing &listing(const std::string &dir) const;
 

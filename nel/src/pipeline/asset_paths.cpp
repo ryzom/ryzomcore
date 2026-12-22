@@ -255,6 +255,10 @@ const CAssetPaths::CListing &CAssetPaths::listing(const std::string &dir) const
 		}
 		for (uint i = 0; i < files.size(); ++i)
 			l.Files.push_back(CFile::getFilename(files[i]));
+		for (uint i = 0; i < l.Dirs.size(); ++i)
+			l.DirsByName.insert(std::make_pair(toLowerAscii(l.Dirs[i]), i));
+		for (uint i = 0; i < l.Files.size(); ++i)
+			l.FilesByName.insert(std::make_pair(toLowerAscii(l.Files[i]), i));
 	}
 	return l;
 }
@@ -264,19 +268,19 @@ int CAssetPaths::matchEntry(const std::string &dir, const std::string &name, TEn
 {
 	const CListing &l = listing(dir);
 	const std::vector<std::string> &entries = kind == EntryDir ? l.Dirs : l.Files;
-	for (uint i = 0; i < entries.size(); ++i)
+	const std::multimap<std::string, uint> &byName = kind == EntryDir ? l.DirsByName : l.FilesByName;
+	typedef std::multimap<std::string, uint>::const_iterator TPlace;
+	const std::pair<TPlace, TPlace> range = byName.equal_range(toLowerAscii(name));
+	std::vector<std::string> matches;
+	for (TPlace it = range.first; it != range.second; ++it)
 	{
-		if (entries[i] == name)
+		if (entries[it->second] == name)
 		{
-			out = entries[i];
+			out = name;
 			return 0;
 		}
+		matches.push_back(entries[it->second]);
 	}
-	std::string lower = toLowerAscii(name);
-	std::vector<std::string> matches;
-	for (uint i = 0; i < entries.size(); ++i)
-		if (toLowerAscii(entries[i]) == lower)
-			matches.push_back(entries[i]);
 	if (matches.size() == 1)
 	{
 		out = matches[0];
@@ -698,7 +702,7 @@ CAssetPathResult CAssetPaths::findTexture(const std::string &bareName, const std
 		fail(result, CAssetPathResult::FailureNotFound,
 		    toString("bare name '%s' (or its stem with png, tga, dds, jpg) is in none of the %u texture folders%s",
 		        name.c_str(), (uint)folders.size(), notes.c_str()),
-		    "add the texture to a texture folder (DatabaseTextureSearchPaths of graphics/nel.cfg), or pick it again");
+		    "add the texture to a texture folder, or pick it again");
 		return result;
 	}
 
