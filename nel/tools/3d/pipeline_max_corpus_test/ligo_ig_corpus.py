@@ -31,9 +31,9 @@ buildInstanceGroup — legitimate additional work, not a regression); the per-fi
 below has no built-in timeout so a full sweep still completes, just unevenly.
 
 Against the reference of 2026-12-14 every group is byte-identical or differs only in the bytes the
-reference leaves uninitialised (--gate-t3 fails on any other difference, see DIFF_BUDGET), but for the
-groups of EXPECTED_DIFFERENCES, each with its reason: --gate-t3 fails where a listed group differs in
-another way, or no longer differs.
+reference leaves uninitialised (--gate-t3 fails on any other difference, see DIFF_BUDGET). A group the
+reference holds otherwise for a reason of the machine it was made on is listed in EXPECTED_DIFFERENCES
+(none today): --gate-t3 fails where a listed group differs in another way, or no longer differs.
 
 The export is given no particle folder: the clusterize link test reads the particle system of an FX
 instance where the instance stores it, in the graphics folder (--db), as the export plugin opens it.
@@ -73,21 +73,10 @@ DEF_BIN = os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin")
 DIFF_BUDGET = 0
 
 # The groups the reference holds otherwise for a reason of the machine it was made on, by (ecosystem, name): the lines of
-# --compare that say the difference (the export against the reference).
-#
-# desert/fy_warschool.ig: 36 braziers store their file on the historical network share of the database
-# (\\Amiga\3D\Database\SFX\buildings\BrazierA.ps and the like). The export finds the file in the graphics folder,
-# where it is, and tests the box of the flame against the clusters. The machine the reference was made on does not reach the
-# share: the export plugin logged "Failed to open file" and "Can't get bbox of a particle system from its shape, using helper
-# bbox instead" for each, and tested the mesh of the helper, a cube of 0.15 m. The flames of two of them, at the walls between
-# the hall and the side rooms, reach into rooms the helper does not. The entry goes when the reference is exported again with
-# the share there, or with the systems storing the path of the file in the graphics folder.
-EXPECTED_DIFFERENCES = {
-    ("desert", "fy_warschool.ig"): (
-        "DIFF instance 48 'Nel particle system37_warschool': Clusters(3 vs 2 entries)",
-        "DIFF instance 49 'Nel particle system38_warschool': Clusters(3 vs 1 entries)",
-    ),
-}
+# --compare that say the difference (the export against the reference), a tuple of them, with the reason in a comment and
+# when the entry goes. None since the particle systems of the bricks store the path of their file in the graphics folder,
+# where the export plugin opens it as the export does.
+EXPECTED_DIFFERENCES = {}
 
 
 def export_command(export_bin, graphics, path, outdir):
