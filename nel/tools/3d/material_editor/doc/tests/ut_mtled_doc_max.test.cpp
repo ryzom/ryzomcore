@@ -2324,6 +2324,52 @@ TEST_F(CUTMtledDocMaxCorpus, WhatTheEvaluationLeavesOutIsSaid)
 	}
 }
 
+// A node whose object is a Boolean, whose mesh the file does not store: the view does not draw it, and the load, with the
+// geometry the export writes no shape of as the window loads, says it once with the remedy: an error of a node of the
+// shape export, and of a collision mesh why the view does not draw it
+TEST_F(CUTMtledDocMaxCorpus, ABooleanObjectIsAnErrorOfItsNodeWithTheRemedy)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	SDocumentOptions options;
+	options.AllGeometryNodes = true;
+	session.setOptions(options);
+	const struct
+	{
+		const char *File;
+		const char *Node;
+		TSeverity Severity;
+		const char *Head;
+		const char *Counts;
+		const char *Tail;
+	} cases[] = { { "interfaces/r2_wk/road_flag.max", "Box01", SeverityError, "Node 'Box01' gives no shape", "24 vertices and 44 faces", "The export fails on it." },
+		{ "stuff/matis/decors/constructions/ma_mairie_annexe.max", "ma_annexe_col_int", SeverityInfo,
+		    "Node 'ma_annexe_col_int', which the export writes no shape of, is not drawn when View > Show shows its kind", "161 vertices and 260 faces",
+		    "The collision export fails on it." } };
+	for (const auto &c : cases)
+	{
+		SCOPED_TRACE(c.File);
+		CDocument *doc = open(session, c.File);
+		ASSERT_TRUE(doc);
+		for (const SDocShape &shape : doc->shapes())
+			EXPECT_NE(QString(c.Node), shape.Name);
+		std::vector<SProblem> said;
+		for (const SProblem &message : doc->messages())
+			if (message.Node == c.Node && message.Text.contains("Boolean"))
+				said.push_back(message);
+		ASSERT_EQ(1u, said.size());
+		EXPECT_EQ(c.Severity, said[0].Severity);
+		EXPECT_EQ(QString("%1: its object is a Boolean compound object (0x51db4f2f, 0x1c596b1a): the file stores its operands and its "
+		                  "operation, not the mesh they give, and the export does not make that mesh. Collapse the object to an Editable Mesh; the Edit "
+		                  "Mesh modifier on it was made when the object had %2, and its edits land on other vertices and faces when the object has other "
+		                  "counts: check the mesh before collapsing it. %3")
+		              .arg(c.Head, c.Counts, c.Tail)
+		              .toStdString(),
+		    said[0].Text.toStdString());
+		session.close(doc);
+	}
+}
+
 // A node whose shape has no vertex (an open spline converts to an empty mesh) says so in what the export makes of
 // it, which the Scene panel shows; a spline that gives a surface does not
 TEST_F(CUTMtledDocMaxCorpus, AShapeWithoutAVertexIsSaid)
