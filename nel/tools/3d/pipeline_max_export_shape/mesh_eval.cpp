@@ -67,6 +67,7 @@
 #include "../pipeline_max_export_common/map_extender_mod.h"
 #include "../pipeline_max_export_common/old_param_block.h"
 #include "../pipeline_max_export_common/parametric_mesh.h"
+#include "../pipeline_max_export_common/max_noise.h"
 #include "../pipeline_max_export_common/spline_mesh.h"
 #include "../pipeline_max_export_common/spline_shape.h"
 #include "../pipeline_max_export_common/uvw_map_mod.h"
@@ -920,8 +921,8 @@ static Matrix3M translateM(const Matrix3M &m, float x, float y, float z)
 // The deformer space: object space -> mod context (the 0x2510 TM) -> gizmo -> center,
 // Tm = context * Inverse(Translate(center) * gizmo), then the deformer's axis matrix, which turns its
 // axis onto Z (Tm = Tm * axis, InvTm = Inverse(axis) * Inverse(Tm)).
-// The order of a moved gizmo against the center is not validated yet: the reference files have the gizmo
-// at its default.
+// A moved gizmo and a moved center are each validated on their own (the program's Noise under both); their
+// order, where both are moved, is not.
 struct SGizmoModSpace
 {
 	Matrix3M Tm, InvTm;
@@ -1003,6 +1004,78 @@ static void deformSelected(SEvalMesh &mesh, const TDeformer &deformer, const cha
 	for (uint i = 0; i < mesh.Verts.size(); ++i)
 		if (all || sel[i])
 			mesh.Verts[i] = deformer.map(mesh.Verts[i]);
+}
+
+struct SNoiseDeformer
+{
+	Matrix3M Tm, InvTm;
+	MAXNOISE::SSettings Settings;
+
+	Point3M map(Point3M p) const { return transformPoint(MAXNOISE::displaced(transformPoint(p, Tm), Settings), InvTm); }
+};
+
+// Noise: the references of the gizmo deformers, the parameters in an old ParamBlock: 0 seed, 1 scale, 2 fractal,
+// 3 roughness, 4 iterations, 5 animate, 6 frequency, 7 phase (ticks), 8 strength. The displacement is the program's to the
+// bit (MAXNOISE), under a moved gizmo or centre to a few float steps. The settings 3 and 4 are read only with fractal, 6 and
+// 7 only with animate; the phase may have a controller (the program gives it keys that follow the time), taken at the time
+// of the file, the other settings are constants.
+static void applyNoise(CSceneClass *mod, CStorageContainer *app, SEvalMesh &mesh, const std::string &name, std::vector<std::string> *warnings)
+{
+	typedef PIPELINE::MAX::BUILTIN::CParamBlock CParamBlock;
+	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(mod);
+	CParamBlock *block = rm && rm->nbReferences() > 2 ? dynamic_cast<CParamBlock *>(rm->getReference(2)) : nullptr;
+	std::map<sint32, OLDPBLOCK::SParam> params;
+	if (block)
+	{
+		OLDPBLOCK::readOldParamBlock(block, params);
+		const CParamBlock::SParam *phase = block->findParam(7);
+		if (phase && phase->Animated && phase->RefSlot >= 0 && (uint)phase->RefSlot < block->nbReferences())
+		{
+			OLDPBLOCK::SParam &value = params[7];
+			value.IsPoint3 = value.IsInt = false;
+			value.V[0] = floatValueAtFileTime(dynamic_cast<CSceneClass *>(block->getReference(phase->RefSlot)), 0.0f);
+			value.V[1] = value.V[2] = 0.0f;
+			value.I = 0;
+		}
+	}
+	SNoiseDeformer d;
+	d.Settings.Fractal = OLDPBLOCK::paramOn(params, 2);
+	d.Settings.Animate = OLDPBLOCK::paramOn(params, 5);
+	static const struct
+	{
+		sint32 Index;
+		sint32 With; // the switch it is needed with, -1 always
+		const char *Name;
+	} s_Needed[] = { { 0, -1, "seed" }, { 1, -1, "scale" }, { 2, -1, "fractal" }, { 3, 2, "roughness" }, { 4, 2, "iterations" }, { 5, -1, "animate" },
+		{ 6, 5, "frequency" }, { 7, 5, "phase" }, { 8, -1, "strength" } };
+	std::string why;
+	for (uint i = 0; i < sizeof(s_Needed) / sizeof(s_Needed[0]); ++i)
+		if (params.find(s_Needed[i].Index) == params.end() && (s_Needed[i].With < 0 || OLDPBLOCK::paramOn(params, s_Needed[i].With)))
+			why += (why.empty() ? "no constant value is read of its " : ", ") + std::string(s_Needed[i].Name);
+	d.Settings.Seed = (uint)OLDPBLOCK::paramInt(params, 0);
+	d.Settings.Scale = OLDPBLOCK::paramFloat(params, 1);
+	if (why.empty() && !(d.Settings.Scale > 0.0f))
+		why = NLMISC::toString("its scale is %g", d.Settings.Scale);
+	if (!why.empty())
+	{
+		fprintf(stderr, "WARNING: mesh '%s' is evaluated without its Noise modifier: %s. To export the mesh as the modelling program "
+		                "shows it, collapse the modifier stack\n",
+		    name.c_str(), why.c_str());
+		if (warnings) warnings->push_back("modifier:noise");
+		return;
+	}
+	d.Settings.Roughness = OLDPBLOCK::paramFloat(params, 3);
+	d.Settings.Iterations = params[4].IsInt ? (float)params[4].I : params[4].V[0];
+	d.Settings.Frequency = OLDPBLOCK::paramFloat(params, 6);
+	d.Settings.Phase = params[7].IsInt ? (float)params[7].I : params[7].V[0];
+	d.Settings.Strength.x = params[8].V[0];
+	d.Settings.Strength.y = params[8].V[1];
+	d.Settings.Strength.z = params[8].V[2];
+	SGizmoModSpace space;
+	gizmoModSpace(mod, app, Matrix3M::identity(), space); // (the mod-context box, which it may not find, is not used)
+	d.Tm = space.Tm;
+	d.InvTm = space.InvTm;
+	deformSelected(mesh, d, "Noise", name, warnings);
 }
 
 struct SBendDeformer
@@ -3322,6 +3395,10 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 		         && mod->classDesc()->superClassId() == 0x810) // Taper
 		{
 			applyTaper(mod, app, out, name, warnings);
+		}
+		else if (mcid == NLMISC::CClassId(0xf997b124, 0x00000000) && mod->classDesc()->superClassId() == 0x810)
+		{
+			applyNoise(mod, app, out, name, warnings);
 		}
 		else if (mcid == PMAX_EXPORT_IDS::CLASSID_MORPHER)
 		{

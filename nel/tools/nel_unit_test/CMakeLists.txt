@@ -324,6 +324,7 @@ if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_glt
             ut_max_decomposition.test.cpp
             ut_max_uvw_map.test.cpp
             ut_max_primitive_mesh.test.cpp
+            ut_max_noise.test.cpp
             ut_max_transform_reader.test.cpp
             ut_max_collision_mesh.test.cpp
             ut_max_spline_extrude.test.cpp
