@@ -29,7 +29,9 @@
 #include <nel/misc/common.h>
 #include <nel/misc/debug.h>
 #include <nel/misc/displayer.h>
+#include <nel/misc/file.h>
 #include <nel/misc/mem_stream.h>
+#include <nel/misc/path.h>
 #include <nel/misc/plane.h>
 #include <nel/misc/time_nl.h>
 
@@ -65,6 +67,7 @@
 #include <nel/3d/skeleton_shape.h>
 #include <nel/3d/texture_blank.h>
 #include <nel/3d/texture_cube.h>
+#include <nel/3d/texture_file.h>
 #include <nel/3d/texture_mem.h>
 #include <nel/3d/texture_offscreen.h>
 #include <nel/3d/transform_shape.h>
@@ -8029,11 +8032,9 @@ void testGPUGeomorph(CDriverIT<D> &)
 // without vertex programs, with nothing left of a program that is not active, and without a word of the driver.
 
 #ifdef NL_OS_WINDOWS
-/// A sphere for the per-pixel lighting of meshes, textured, with a tangent space along x. (An MRM mesh: CMeshGeom::render
-/// asserts the vertex format of the wind tree for each mesh with a program)
-CMeshMRM *buildPerPixelLitMesh()
+/// A sphere of a diameter of 1 around the origin, with a texture and a tangent space along x in its second coordinates
+void buildSphereMesh(CMesh::CMeshBuild &build)
 {
-	CMesh::CMeshBuild build;
 	build.VertexFlags = CVertexBuffer::PositionFlag | CVertexBuffer::NormalFlag | CVertexBuffer::TexCoord0Flag | CVertexBuffer::TexCoord1Flag;
 	for (uint stage = 0; stage < CVertexBuffer::MaxStage; ++stage)
 		build.UVRouting[stage] = (uint8)stage;
@@ -8071,6 +8072,14 @@ CMeshMRM *buildPerPixelLitMesh()
 			}
 		}
 	}
+}
+
+/// The sphere lit per pixel. (An MRM mesh: CMeshGeom::render asserts the vertex format of the wind tree for each mesh with
+/// a program)
+CMeshMRM *buildPerPixelLitMesh()
+{
+	CMesh::CMeshBuild build;
+	buildSphereMesh(build);
 	CMaterial mat;
 	mat.setShader(CMaterial::PerPixelLighting);
 	mat.setLighting(true, CRGBA::Black, CRGBA(255, 255, 255), CRGBA(200, 200, 200), CRGBA(255, 255, 255), 20.f);
@@ -8365,6 +8374,116 @@ void checkRefusedVertexPrograms(uint32 diagnostics, const char *displayName, std
 }
 #endif
 
+// ***************************************************************************
+// A shape loaded without waiting for it (UScene::createInstanceAsync), whose textures the shape bank gives to the driver
+// a part in a frame (CShapeBank::processWaitingShapes): a sphere with a plain texture, and one that reflects a cube of six
+// textures, are drawn as when they are loaded at once.
+
+#ifdef NL_OS_WINDOWS
+/// Writes the shape and its textures, of files of their own by name, and gives the name of the shape file
+std::string writeStreamedShape(const char *name, bool cube)
+{
+	const std::string folder = testOutputDir() + "streamed_shapes/";
+	CFile::createDirectoryTree(folder);
+	const auto writeFace = [&](uint f) -> ITexture * {
+		// four quarters of four colours, of which one is the face's
+		CBitmap face;
+		face.resize(32, 32, CBitmap::RGBA);
+		const CRGBA quarters[4] = { s_CubeFaceColors[f], CRGBA(255, 255, 255), CRGBA(128, 128, 128), CRGBA(30, 60, 90) };
+		for (uint y = 0; y < 32; ++y)
+			for (uint x = 0; x < 32; ++x)
+				face.setPixelColor(x, y, quarters[(y / 16) * 2 + x / 16]);
+		const std::string file = toString("nl_3d_driver_it_%s_%u.tga", name, f);
+		COFile out;
+		EXPECT_TRUE(out.open(folder + file) && face.writeTGA(out, 32)) << file;
+		CTextureFile *texture = new CTextureFile(file);
+		texture->setFilterMode(ITexture::Nearest, ITexture::NearestMipMapNearest);
+		return texture;
+	};
+	CMaterial mat;
+	mat.initUnlit();
+	mat.setDoubleSided(true);
+	if (cube)
+	{
+		CTextureCube *texture = new CTextureCube();
+		for (uint f = 0; f < 6; ++f)
+			texture->setTexture((CTextureCube::TFace)f, writeFace(f));
+		texture->setFilterMode(ITexture::Nearest, ITexture::NearestMipMapNearest);
+		mat.setTexture(0, texture);
+		mat.setTexCoordGen(0, true);
+		mat.setTexCoordGenMode(0, CMaterial::TexCoordGenReflect);
+	}
+	else
+		mat.setTexture(0, writeFace(0));
+	CMeshBase::CMeshBaseBuild base;
+	base.Materials.push_back(mat);
+	CMesh::CMeshBuild build;
+	buildSphereMesh(build);
+	CSmartPtr<CMesh> mesh = new CMesh();
+	mesh->build(base, build);
+	const std::string shape = toString("nl_3d_driver_it_%s.shape", name);
+	COFile out;
+	EXPECT_TRUE(out.open(folder + shape)) << shape;
+	CShapeStream stream(mesh);
+	stream.serial(out);
+	CPath::addSearchPath(folder, false, false);
+	return shape;
+}
+#endif
+
+template <TTestDriver D>
+void testStreamedShapes(CDriverIT<D> &)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden window of the driver tests is made on Windows only";
+#else
+	CSceneDisplay display;
+	if (!display.open(D, 0, false))
+	{
+		if (!display.Skip.empty())
+			GTEST_SKIP() << display.Skip;
+		FAIL() << display.Error;
+	}
+	UScene *scene = display.Scope.Scene;
+	double time = 0.0;
+	for (uint cube = 0; cube < 2; ++cube)
+	{
+		SCOPED_TRACE(cube ? "cube" : "texture");
+		CBitmap atOnce, streamed;
+		{
+			UInstance instance = scene->createInstance(writeStreamedShape(toString("at_once_%u", cube).c_str(), cube != 0));
+			ASSERT_FALSE(instance.empty());
+			for (uint frame = 0; frame < 2; ++frame)
+				display.draw(time += 0.1, false, false, atOnce);
+			scene->deleteInstance(instance);
+		}
+		{
+			UInstance instance;
+			scene->createInstanceAsync(writeStreamedShape(toString("streamed_%u", cube).c_str(), cube != 0), &instance, CVector::Null, 0);
+			uint frames = 0;
+			for (; frames < 500 && instance.empty(); ++frames)
+			{
+				display.draw(time += 0.1, false, false, streamed);
+				nlSleep(5);
+			}
+			ASSERT_FALSE(instance.empty()) << "the shape is not loaded after " << frames << " frames";
+			for (uint frame = 0; frame < 2; ++frame)
+				display.draw(time += 0.1, false, false, streamed);
+			scene->deleteInstance(instance);
+			std::cout << "  " << testDriverName(D) << (cube ? ", cube" : ", texture") << ": loaded after " << frames << " frames" << std::endl;
+		}
+		savePicture(atOnce, toString("%s_at_once_%u.tga", testDriverName(D), cube));
+		savePicture(streamed, toString("%s_streamed_%u.tga", testDriverName(D), cube));
+		uint drawn = 0;
+		for (uint y = 0; y < s_Size; ++y)
+			for (uint x = 0; x < s_Size; ++x)
+				drawn += nearColor(pixelAt(atOnce, x, y), s_Background, 3) ? 0 : 1;
+		EXPECT_GT(drawn, 500u) << "the sphere is not drawn";
+		EXPECT_EQ(countDiffering(streamed, atOnce, 3), 0u) << "drawn otherwise than when it is loaded at once";
+	}
+#endif
+}
+
 template <TTestDriver D>
 void testRefusedVertexPrograms(CDriverIT<D> &)
 {
@@ -8510,6 +8629,7 @@ NL_DRIVER_TEST(noSourceTakenProfiles, testNoSourceTakenProfiles)
 NL_DRIVER_TEST(pixelProgramRefused, testPixelProgramRefused)
 NL_DRIVER_TEST(vertexProgramRefused, testVertexProgramRefused)
 NL_DRIVER_TEST(refusedVertexPrograms, testRefusedVertexPrograms)
+NL_DRIVER_TEST(streamedShapes, testStreamedShapes)
 NL_DRIVER_TEST(drawCost, testDrawCost)
 NL_DRIVER_TEST(multiLodKeptPasses, testMultiLodKeptPasses)
 NL_DRIVER_TEST(multiLodFadedCoarseLevel, testMultiLodFadedCoarseLevel)

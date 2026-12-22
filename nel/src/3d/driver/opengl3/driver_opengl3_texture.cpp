@@ -919,6 +919,8 @@ bool CDriverGL3::setupTextureEx (ITexture& tex, bool bUpload, bool &bAllUploaded
 
 			if (tex.isTextureCube())
 			{
+				// the faces go to the device whole: there is no upload of a piece of one (uploadTextureCube)
+				bUpload = true;
 				CTextureCube *pTC = NLMISC::safe_cast<CTextureCube *>(&tex);
 
 				// Regenerate all the texture.
@@ -1621,15 +1623,10 @@ bool CDriverGL3::uploadTexture (ITexture& tex, CRect& rect, uint8 nNumMipMap)
 }
 
 // ***************************************************************************
-bool CDriverGL3::uploadTextureCube (ITexture& tex, CRect& /* rect */, uint8 /* nNumMipMap */, uint8 /* nNumFace */)
+bool CDriverGL3::uploadTextureCube(ITexture & /* tex */, CRect & /* rect */, uint8 /* nNumMipMap */, uint8 /* nNumFace */)
 {
-	H_AUTO_OGL(uploadTextureCube)
-	if (tex.TextureDrvShare == nullptr)
-		return false; // Texture not created
-	if (!tex.isTextureCube())
-		return false;
-
-	return true;
+	// a cube is uploaded whole (setupTextureEx)
+	return false;
 }
 
 // ***************************************************************************

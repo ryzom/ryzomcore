@@ -728,6 +728,9 @@ bool CDriverD3D::setupTextureEx (ITexture& tex, bool bUpload, bool &bAllUploaded
 						// No, force upload
 						bUpload = true; // Force all upload
 					}
+					// Nor a cube: there is no upload of a piece of a face (uploadTextureCube)
+					if (cube)
+						bUpload = true;
 
 					// Must upload the texture ?
 					if (bUpload && !tex.getRenderTarget())

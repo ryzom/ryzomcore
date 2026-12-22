@@ -482,8 +482,8 @@ public:
 	/** setup a texture in the driver.
 	 *	\param bUpload if true the texture is created and uploaded to VRAM, if false the texture is only created
 	 *  it is useful for the async upload texture to only create the texture and then make invalidate to upload
-	 *  small piece each frame. There is ONE case where bUpload is forced to be true inside the method: if the texture
-	 *	must be converted to RGBA. \see bAllUploaded
+	 *  small piece each frame. There are two cases where bUpload is forced to be true inside the method: if the texture
+	 *	must be converted to RGBA, and if it is a cube, whose faces no driver takes in pieces. \see bAllUploaded
 	 *	\param bAllUploaded true if any upload arise (texture invalid, must convert texture etc...).
 	 *	\param bMustRecreateSharedTexture if true and if the texture supportSharing, then the texture is recreated
 	 *	(and uploaded if bUpload==true) into the shared DrvInfo (if found). Default setup (false) imply that the DrvInfo
@@ -496,6 +496,8 @@ public:
 	/** The texture must be created or uploadTexture do nothing.
 	 *  These function can be used to upload piece by piece a texture. Use it in conjunction with setupTextureEx(..., false);
 	 *  For compressed textures, the rect must aligned on pixel block. (a block of pixel size is 4x4 pixels).
+	 *  uploadTextureCube: no driver uploads a piece of a face, and each returns false. A cube is uploaded whole by
+	 *  setupTextureEx, whatever bUpload says.
 	 */
 	virtual bool			uploadTexture(ITexture &tex, NLMISC::CRect &rect, uint8 nNumMipMap) = 0;
 	virtual bool			uploadTextureCube(ITexture &tex, NLMISC::CRect &rect, uint8 nNumMipMap, uint8 nNumFace) = 0;

@@ -339,7 +339,7 @@ void CShapeBank::setMaxBytesToUpload (uint32 MaxUploadPerFrame)
 bool CShapeBank::processWSUploadTexture (CWaitingShape &rWS, uint32 &nTotalUploaded, ITexture *pText)
 {
 	CRect zeRect;
-	uint32 nFace, nWeight = 0, nMipMap;
+	uint32 nWeight = 0, nMipMap;
 
 	if ((rWS.UpTextMipMap == 0) && (rWS.UpTextLine == 0))
 	{
@@ -349,8 +349,13 @@ bool CShapeBank::processWSUploadTexture (CWaitingShape &rWS, uint32 &nTotalUploa
 		bool isAllUploaded = false;
 		_pDriver->setupTextureEx (*pText, false, isAllUploaded);
 		pText->setReleasable (isRel);
-		if (isAllUploaded)
+		// (a cube is uploaded whole, see IDriver::setupTextureEx; one without faces has nothing to upload)
+		if (isAllUploaded || pText->isTextureCube())
+		{
+			if (pText->getReleasable())
+				pText->release();
 			return true;
+		}
 	}
 
 	if (pText->mipMapOn())
@@ -365,9 +370,7 @@ bool CShapeBank::processWSUploadTexture (CWaitingShape &rWS, uint32 &nTotalUploa
 		// What is left to upload ?
 		nWeight = pText->getSize (nMM) - rWS.UpTextLine*pText->getWidth(nMM);
 		// Yoyo: important: in case of DXTC1, must mul before div
-		nWeight= (nWeight*CBitmap::bitPerPixels[pText->getPixelFormat()]) / 8;
-		if (pText->isTextureCube())
-			nWeight *= 6;
+		nWeight = (nWeight * CBitmap::bitPerPixels[pText->getPixelFormat()]) / 8;
 
 		// NB: nWeight can be 0 in case of 1x1 in DXTC1. Estimate 1 byte
 		if(nWeight==0)
@@ -381,9 +384,7 @@ bool CShapeBank::processWSUploadTexture (CWaitingShape &rWS, uint32 &nTotalUploa
 			uint32 nLineWeight = (pText->getWidth(nMM)*CBitmap::bitPerPixels[pText->getPixelFormat()]) / 8;
 			// NB: nLineWeight can be 0 in case of 1x1 in DXTC1. Estimate 1 byte (avoid divide by zero)
 			if(nLineWeight==0)
-				nLineWeight= 1;
-			if (pText->isTextureCube())
-				nLineWeight *= 6;
+				nLineWeight = 1;
 			// compute the number of lines we'll upload
 			uint32 nNbLineToUpload = nSizeToUpload / nLineWeight;
 			nNbLineToUpload = nNbLineToUpload / 4;
@@ -411,15 +412,7 @@ bool CShapeBank::processWSUploadTexture (CWaitingShape &rWS, uint32 &nTotalUploa
 		}
 
 		// Upload !
-		if (pText->isTextureCube())
-		{
-			for (nFace = 0; nFace < 6; ++nFace)
-				_pDriver->uploadTextureCube (*pText, zeRect, (uint8)nMM, (uint8)nFace);
-		}
-		else
-		{
-			_pDriver->uploadTexture (*pText, zeRect, (uint8)nMM);
-		}
+		_pDriver->uploadTexture(*pText, zeRect, (uint8)nMM);
 
 		nTotalUploaded += nWeight;
 		if (nTotalUploaded > _MaxUploadPerFrame)
