@@ -144,12 +144,10 @@ public:
 	inline uint32 parentFlags() const { return m_ParentFlags; }
 	/// Rendering-control flags (chunk 0x099c, first dword; e.g. bit 0x200 = cast shadows).
 	bool renderFlags(uint32 &flags) const;
-	/// Whether the node is renderable (the Renderable property), from the bits 0x8000 and 0x4000 of the rendering-control
-	/// flags. Both are set on each of the 19 nodes the modelling program was asked of and called renderable, and both are
-	/// clear on each of the 5 it called not renderable (seven files of the graphics folder). Which of the two is the property
-	/// is not established: false, with renderable untouched, when one of them alone is set (0x4000 on 67068 of the 512627
-	/// nodes of the graphics folder, 0x8000 on 15), and when the flags are absent.
-	bool isRenderable(bool &renderable) const;
+	/// Whether the node is renderable (the Renderable property): bit 0x8000 of the rendering-control flags, on each of the
+	/// 26 nodes of the graphics folder the modelling program was asked of (set on the 20 it calls renderable, clear on the
+	/// 6 it does not). True without the flags, which every node of the graphics folder has.
+	bool isRenderable() const;
 	/// Object-offset PRS (chunks 0x096a pos CVector / 0x096b rot Quat x,y,z,w as stored /
 	/// 0x096c ScaleValue: CVector scale + Quat axis system) — the GetObjOffset{Pos,Rot,Scale}
 	/// the reference exporter composes into objectTM = offsetTM * nodeTM. Each returns false

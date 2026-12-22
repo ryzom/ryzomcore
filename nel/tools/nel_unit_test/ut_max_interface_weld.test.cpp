@@ -419,9 +419,7 @@ TEST(CUTMaxWeldFromTheScene, AHelperThatIsNotRenderableIsLeftOut)
 	{
 		CSeamInTheTestScene seam;
 		ASSERT_TRUE(seam.Ready);
-		bool renderable = false;
-		EXPECT_TRUE(seam.Beside->isRenderable(renderable));
-		EXPECT_TRUE(renderable);
+		EXPECT_TRUE(seam.Beside->isRenderable());
 		seam.giveObject(PMAX_EXPORT_IDS::SCLASS_HELPER, helper);
 		EXPECT_EQ(IFACEBUILD::SweepTaken, IFACEBUILD::sweepRule(*seam.Beside));
 		EXPECT_NORMAL(NormalBefore, seam.weldedNormal(messages));
@@ -434,15 +432,13 @@ TEST(CUTMaxWeldFromTheScene, AHelperThatIsNotRenderableIsLeftOut)
 	}
 
 	NLUTPIPELINE::CScratchDir scratch("weld_renderable");
-	const std::string off = scratch.dir() + "off.max", one = scratch.dir() + "one.max";
-	ASSERT_TRUE(saveWithoutRenderFlags(off, "box_plain", 0x0000c600, why)) << why;
-	ASSERT_TRUE(saveWithoutRenderFlags(one, "box_plain", 0x00008000, why)) << why;
+	const std::string off = scratch.dir() + "off.max", others = scratch.dir() + "others.max";
+	ASSERT_TRUE(saveWithoutRenderFlags(off, "box_plain", 0x00008000, why)) << why;
+	ASSERT_TRUE(saveWithoutRenderFlags(others, "box_plain", 0x00004600, why)) << why;
 	{
 		CSeamInTheTestScene seam(off);
 		ASSERT_TRUE(seam.Ready);
-		bool renderable = true;
-		EXPECT_TRUE(seam.Beside->isRenderable(renderable));
-		EXPECT_FALSE(renderable);
+		EXPECT_FALSE(seam.Beside->isRenderable());
 		EXPECT_EQ(IFACEBUILD::SweepTaken, IFACEBUILD::sweepRule(*seam.Beside));
 		EXPECT_NORMAL(seam.SideNormal, seam.weldedNormal(messages));
 		seam.giveObject(PMAX_EXPORT_IDS::SCLASS_HELPER, helper);
@@ -451,11 +447,10 @@ TEST(CUTMaxWeldFromTheScene, AHelperThatIsNotRenderableIsLeftOut)
 		EXPECT_EQ(std::string::npos, messages.find("'box_plain'")) << messages;
 	}
 	{
-		// one of the two flags alone: which of them is the property is not established, and the helper is named
-		CSeamInTheTestScene seam(one);
+		// the other flags (the shadows, and the one most nodes that are not renderable have clear with it) do not decide it
+		CSeamInTheTestScene seam(others);
 		ASSERT_TRUE(seam.Ready);
-		bool renderable = true;
-		EXPECT_FALSE(seam.Beside->isRenderable(renderable));
+		EXPECT_TRUE(seam.Beside->isRenderable());
 		seam.giveObject(PMAX_EXPORT_IDS::SCLASS_HELPER, helper);
 		EXPECT_EQ(IFACEBUILD::SweepTaken, IFACEBUILD::sweepRule(*seam.Beside));
 		EXPECT_NORMAL(NormalBefore, seam.weldedNormal(messages));

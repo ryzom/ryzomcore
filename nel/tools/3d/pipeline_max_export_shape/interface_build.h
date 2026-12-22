@@ -119,8 +119,8 @@ enum TSweepRule
 /// is that of a biped but whose object is another one. The object is the one at the bottom of the stack (XREFRESOLVE::baseObjectOf).
 ///
 /// The rule says nothing of what the tools can evaluate: a node it takes whose faces they do not have is named in a warning of
-/// the weld (applyUsingSceneNormals). A helper of a class the program does not have is such a node, unless it is known not to
-/// be renderable, as the file does not say whether it converts to a mesh.
+/// the weld (applyUsingSceneNormals). A renderable helper of a class the program does not have is such a node, as the file does
+/// not say whether it converts to a mesh.
 TSweepRule sweepRule(PIPELINE::MAX::BUILTIN::INode &node);
 
 /// The normals of a weld from the scene (ApplyMeshInterfacesUsingSceneNormals): each corner of the mesh of `node` whose vertex

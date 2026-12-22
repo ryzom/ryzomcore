@@ -439,8 +439,7 @@ TSweepRule sweepRule(INode &node)
 		return SweepBipedObject;
 	if (scid == SCLASS_HELPER)
 	{
-		bool renderable = true;
-		if (n->isRenderable(renderable) && !renderable)
+		if (!n->isRenderable())
 			return SweepHelperNotRenderable;
 		return isHelperOfTheProgram(cid) ? SweepNoMesh : SweepTaken;
 	}
