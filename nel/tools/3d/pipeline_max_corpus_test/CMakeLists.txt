@@ -191,13 +191,19 @@ IF (Python3_Interpreter_FOUND)
 	# exportInstanceGroupFromZone), as opposed to ig_corpus.py's standalone processes/ig path —
 	# zonematerial/zonespecial/zonetransition .max under landscape/ligo/<eco>/max, compared
 	# against <reference>/ecosystems/<eco>/ligo_es/igs, the export reading the particle system of an
-	# FX instance where the system stores it. --gate-t3 budgets the known selection-order and cluster-membership
-	# diff classes (DIFF_BUDGET; see the script docstring).
+	# FX instance where the system stores it. --gate-t3 fails on every difference but those the script lists, each
+	# with its reason (EXPECTED_DIFFERENCES; see the script docstring).
 	ADD_TEST(NAME pipeline_max_ligo_ig_corpus
 		COMMAND ${Python3_EXECUTABLE} ligo_ig_corpus.py --all --gate-t3 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_ig>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_ligo_ig_corpus PROPERTIES SKIP_RETURN_CODE 77)
+
+	# ligo_ig_corpus_test.py: what ligo_ig_corpus.py takes as a difference it lists (needs neither binaries nor an asset
+	# checkout).
+	ADD_TEST(NAME pipeline_max_ligo_ig_corpus_expected
+		COMMAND ${Python3_EXECUTABLE} ligo_ig_corpus_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 	SET(CORPUS_ZONE_REFS --graphics ${NEL_CORPUS_GRAPHICS} --ref ${NEL_CORPUS_REFERENCE} --smallbanks ${NEL_CORPUS_SMALLBANKS})
 	ADD_TEST(NAME pipeline_max_zone_corpus
