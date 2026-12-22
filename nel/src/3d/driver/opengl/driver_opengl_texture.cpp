@@ -952,6 +952,8 @@ bool CDriverGL::setupTextureEx (ITexture& tex, bool bUpload, bool &bAllUploaded,
 			_AllocatedTextureMemory-= gltext->TextureMemory;
 			gltext->TextureMemory= 0;
 
+			// the levels the texture gets below
+			sint levels = 1;
 
 			if(tex.isTextureCube())
 			{
@@ -1003,6 +1005,7 @@ bool CDriverGL::setupTextureEx (ITexture& tex, bool bUpload, bool &bAllUploaded,
 
 					// MipMap upload?
 					gltext->MipMap= nMipMaps>1;
+					levels = nMipMaps;
 
 					// Fill mipmaps.
 					for(sint i=0;i<nMipMaps;i++)
@@ -1059,6 +1062,7 @@ bool CDriverGL::setupTextureEx (ITexture& tex, bool bUpload, bool &bAllUploaded,
 						{
 							decalMipMapResize= min(_ForceTextureResizePower, (uint)(nMipMaps-1));
 						}
+						levels = nMipMaps - (sint)decalMipMapResize;
 
 						// Fill mipmaps.
 						for(sint i=decalMipMapResize;i<nMipMaps;i++)
@@ -1120,6 +1124,7 @@ bool CDriverGL::setupTextureEx (ITexture& tex, bool bUpload, bool &bAllUploaded,
 
 						// MipMap upload?
 						gltext->MipMap= nMipMaps>1;
+						levels = nMipMaps;
 
 						// Fill mipmaps.
 						for(sint i=0;i<nMipMaps;i++)
@@ -1148,6 +1153,13 @@ bool CDriverGL::setupTextureEx (ITexture& tex, bool bUpload, bool &bAllUploaded,
 				}
 			}
 			//printf("%d,%d,%d\n", tex.getMipMapCount(), tex.getWidth(0), tex.getHeight(0));
+
+#ifndef USE_OPENGLES
+			// A texture can have fewer levels than its size takes (a file with some of its mipmaps, which is drawn with
+			// those by Direct3D): told so, OpenGL does not take it for incomplete
+			if (tex.isTextureCube() || gltext->TextureMode == GL_TEXTURE_2D)
+				glTexParameteri(tex.isTextureCube() ? GL_TEXTURE_CUBE_MAP_ARB : GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, levels - 1);
+#endif
 
 			// profiling. add new TextureMemory usage.
 			_AllocatedTextureMemory+= gltext->TextureMemory;

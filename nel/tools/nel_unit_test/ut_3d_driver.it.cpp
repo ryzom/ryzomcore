@@ -3091,6 +3091,7 @@ public:
 	}
 	bool supportSharing() const NL_OVERRIDE { return true; }
 	std::string getShareName() const NL_OVERRIDE { return m_ShareName; }
+	bool allowDegradation() const NL_OVERRIDE { return true; }
 	std::string getClassName() NL_OVERRIDE { return "CTestMipMapTexture"; }
 	void serial(NLMISC::IStream &f) NL_OVERRIDE { ITexture::serial(f); }
 
@@ -3131,12 +3132,54 @@ const CMipMapCase s_MipMapCases[] = {
 	{ "rgba_none", CBitmap::RGBA, { 1, 1, 1, 1, 1, 1 }, 0 },
 	{ "rgba_first_none", CBitmap::RGBA, { 1, 5, 5, 5, 5, 5 }, 0 }, // (the driver makes them, as for every face without)
 	{ "rgba_one_fewer", CBitmap::RGBA, { 5, 5, 3, 5, 5, 5 }, 1 },
+	{ "rgba_some", CBitmap::RGBA, { 3, 3, 3, 3, 3, 3 }, 0 },
 	{ "dxtc1_all", CBitmap::DXTC1, { 5, 5, 5, 5, 5, 5 }, 0 },
 	{ "dxtc1_none", CBitmap::DXTC1, { 1, 1, 1, 1, 1, 1 }, 0 },
 	{ "dxtc1_first_none", CBitmap::DXTC1, { 1, 5, 5, 5, 5, 5 }, 5 },
 	{ "dxtc1_last_none", CBitmap::DXTC1, { 5, 5, 5, 5, 5, 1 }, 1 },
 	{ "dxtc1_one_fewer", CBitmap::DXTC1, { 5, 5, 3, 5, 5, 5 }, 1 },
+	{ "dxtc1_some", CBitmap::DXTC1, { 3, 3, 3, 3, 3, 3 }, 0 },
 };
+
+// A texture with some of the mipmaps its size takes, as a file can have: it is drawn with those it has by every driver, also
+// under a forced resize of the textures, which starts a compressed one at a later level
+
+template <TTestDriver D>
+void testTextureMipMaps(CDriverIT<D> &)
+{
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	const CRGBA color(255, 0, 255);
+	// a rectangle of 4 x 4 pixels, on which the texture of 16 x 16 is drawn at its third level or at a later one
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildRect(vb, ib, -2.f / 64.f, -2.f / 64.f, 2.f / 64.f, 2.f / 64.f, 0.f, 1, TestVertexUV0);
+	const CBitmap::TType types[2] = { CBitmap::RGBA, CBitmap::DXTC1 };
+	for (uint t = 0; t < 2; ++t)
+	{
+		for (uint levels = 1; levels <= 5; ++levels)
+		{
+			for (uint resize = 1; resize <= 8; resize *= 2)
+			{
+				SCOPED_TRACE(toString("%s, %u levels, resize %u", t ? "DXTC1" : "RGBA", levels, resize));
+				CSmartPtr<ITexture> texture = new CTestMipMapTexture(types[t], levels, color, toString("nl_3d_driver_it_texture_mipmaps_%u_%u_%u", t, levels, resize));
+				texture->setFilterMode(ITexture::Nearest, ITexture::NearestMipMapNearest);
+				CMaterial mat;
+				mat.initUnlit();
+				mat.setDoubleSided(true);
+				mat.setTexture(0, texture);
+				drv->forceTextureResize(resize);
+				CBitmap picture;
+				beginFrame(drv);
+				setupFrontView(drv, s_Size, s_Size);
+				drawMesh(drv, vb, ib, mat);
+				endFrame(drv, picture);
+				drv->forceTextureResize(1);
+				const CRGBA middle = pixelAt(picture, s_Size / 2, s_Size / 2);
+				EXPECT_TRUE(nearColor(middle, color, 8)) << "drawn " << middle.toString();
+			}
+		}
+	}
+}
 
 template <TTestDriver D>
 void testCubeMipMaps(CDriverIT<D> &)
@@ -8602,6 +8645,7 @@ NL_DRIVER_TEST(cubeFaces, testCubeFaces)
 NL_DRIVER_TEST(drawOnDisplayAgain, testDrawOnDisplayAgain)
 NL_DRIVER_TEST(cubeFaceInPlaces, testCubeFaceInPlaces)
 NL_DRIVER_TEST(cubeMipMaps, testCubeMipMaps)
+NL_DRIVER_TEST(textureMipMaps, testTextureMipMaps)
 NL_DRIVER_TEST(states, testStates)
 NL_DRIVER_TEST(streamedVertices, testStreamedVertices)
 NL_DRIVER_TEST(rawStart, testRawStart)
