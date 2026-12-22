@@ -111,7 +111,7 @@ void tessellateSpline(const SPLINESHAPE::SSpline &spline, sint steps, bool optim
 // ---------------------------------------------------------------------------------------------
 // The corpus-proven Max morph-cap rule (see spline_mesh.h): XY projection, min-interior-angle
 // valid ear, last-min tie-break, reversed ring for negative-area polygons, (prev, ear, next)
-// emission, stuck → fail (empty mesh).
+// emission, stuck → fail.
 
 static inline double cr2(const double *o, const double *a, const double *b)
 {
@@ -224,7 +224,7 @@ bool capPolygon(const std::vector<CVector> &ptsIn, std::vector<SCapTri> &outTris
 		}
 		if (best < 0)
 		{
-			// Stuck (self-intersecting projection): the modelling program's cap fails → empty mesh.
+			// Stuck: no ear left in XY (a projection that crosses itself, or lies on a line)
 			outTris.clear();
 			return false;
 		}
@@ -261,6 +261,7 @@ void layCurves(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool
 	out.Smooth.assign(nc, std::vector<TPointSmoothness>());
 	out.Closed.assign(nc, false);
 	out.Nested.assign(nc, false);
+	out.Reversed.assign(nc, false);
 	for (uint c = 0; c < nc; ++c)
 	{
 		tessellateSpline(shape.Curves[c], steps, optimize, adaptive, out.Points[c], out.Smooth[c]);
@@ -289,55 +290,14 @@ void layCurves(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool
 		{
 			std::reverse(p.begin(), p.end());
 			std::reverse(out.Smooth[c].begin(), out.Smooth[c].end());
+			out.Reversed[c] = true;
 		}
 	}
 }
 
-bool buildSplineMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool adaptive,
-                     SSplineMesh &out)
-{
-	out.Verts.clear();
-	out.Faces.clear();
-	out.NestedCurves = 0;
-	// The points of every curve, and which are capped (closed, three points or more)
-	SLaidCurves laid;
-	layCurves(shape, steps, optimize, adaptive, laid);
-	const uint nc = (uint)laid.Points.size();
-	bool anyCap = false;
-	for (uint c = 0; c < nc; ++c)
-		anyCap = anyCap || laid.Closed[c];
-	if (!anyCap)
-		return true; // no closed curve → empty mesh
-	for (uint c = 0; c < nc; ++c)
-	{
-		const std::vector<CVector> &p = laid.Points[c];
-		const uint32 base = (uint32)out.Verts.size();
-		if (laid.Closed[c])
-		{
-			if (laid.Nested[c])
-				++out.NestedCurves;
-			std::vector<SCapTri> tris;
-			if (!capPolygon(p, tris))
-			{
-				out.Verts.clear();
-				out.Faces.clear();
-				return true; // cap failed → empty mesh (shape02/03 class)
-			}
-			for (uint i = 0; i < tris.size(); ++i)
-			{
-				for (uint k = 0; k < 3; ++k)
-					tris[i].V[k] += base;
-				out.Faces.push_back(tris[i]);
-			}
-		}
-		out.Verts.insert(out.Verts.end(), p.begin(), p.end());
-	}
-	return true;
-}
-
-// How the points of a closed curve lie projected on the XY plane of the shape, which decides the direction the modifier
-// lays the curve in. The reference's cases: a pentagon that turns clockwise in the ground plane, or in a plane 1 % off the
-// vertical, is reversed; one that turns counter-clockwise keeps its order, and so does a pentagon in a vertical plane
+// How the points of a closed curve lie projected on the XY plane of the shape, which decides whether the program caps the
+// curve and the direction it lays the curve in. The reference's cases of the direction, under an Extrude: a pentagon that
+// turns clockwise in the ground plane, or in a plane 1 % off the vertical, is reversed; one that turns counter-clockwise keeps its order, and so does a pentagon in a vertical plane
 // (on a line in XY) whichever way it turns, and a figure eight in the ground plane (crossing itself, turning as much one
 // way as the other); so do the two shoulder rings of the male body interface file, mirror images whose projections are
 // such figure eights, one of a negative area (the reference shapes welded to them show both as stored)
@@ -366,9 +326,11 @@ static bool withinXY(const CVector &a, const CVector &b, const CVector &c)
 	return std::min(a.x, b.x) <= c.x && c.x <= std::max(a.x, b.x) && std::min(a.y, b.y) <= c.y && c.y <= std::max(a.y, b.y);
 }
 
-// The projection of the closed curve of the points, and where it is not known why (what the projection does)
-static TXYProjection projectionXY(const std::vector<CVector> &p, std::string &unknown)
+// The projection of the closed curve of the points, and where it is not known why (what the projection does). crosses: two
+// of its pieces cross, whichever way it turns.
+static TXYProjection projectionXY(const std::vector<CVector> &p, bool &crosses, std::string &unknown)
 {
+	crosses = false;
 	const uint n = (uint)p.size();
 	// On a line: the distance of every point from the line through the first point and the one farthest from it
 	uint farthest = 0;
@@ -405,7 +367,7 @@ static TXYProjection projectionXY(const std::vector<CVector> &p, std::string &un
 		}
 	}
 	// Pieces that cross, or touch, other than the pieces next to each other at the point they share
-	bool crossing = false, touching = false;
+	bool touching = false;
 	for (uint i = 0; i < n; ++i)
 	{
 		const CVector &a = p[i], &b = p[(i + 1) % n];
@@ -416,13 +378,13 @@ static TXYProjection projectionXY(const std::vector<CVector> &p, std::string &un
 			const CVector &c = p[j], &d = p[(j + 1) % n];
 			const double ta = turnXY(c, d, a), tb = turnXY(c, d, b), tc = turnXY(a, b, c), td = turnXY(a, b, d);
 			if (((ta > 0.0 && tb < 0.0) || (ta < 0.0 && tb > 0.0)) && ((tc > 0.0 && td < 0.0) || (tc < 0.0 && td > 0.0)))
-				crossing = true;
+				crosses = true;
 			else if ((ta == 0.0 && withinXY(c, d, a)) || (tb == 0.0 && withinXY(c, d, b)) || (tc == 0.0 && withinXY(a, b, c))
 			    || (td == 0.0 && withinXY(a, b, d)))
 				touching = true;
 		}
 	}
-	if (crossing)
+	if (crosses)
 	{
 		// The turn of the curve: the angles between each piece and the next, which a piece turning back leaves undecided
 		double turn = 0.0;
@@ -464,6 +426,93 @@ static TXYProjection projectionXY(const std::vector<CVector> &p, std::string &un
 	return XYSimple;
 }
 
+bool buildSplineMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool adaptive,
+                     SSplineMesh &out)
+{
+	out.Verts.clear();
+	out.Faces.clear();
+	out.NestedCurves = 0;
+	out.NotKnown.clear();
+	// The points of every curve, and which are capped (closed, three points or more)
+	SLaidCurves laid;
+	layCurves(shape, steps, optimize, adaptive, laid);
+	const uint nc = (uint)laid.Points.size();
+	bool anyCap = false;
+	for (uint c = 0; c < nc; ++c)
+		anyCap = anyCap || laid.Closed[c];
+	if (!anyCap)
+		return true; // no closed curve → empty mesh
+
+	// The program's cap of the shape fails where the projection of a closed curve on XY crosses itself, also where the ear
+	// cutting here would find triangles: the points of the curves stay, without a face
+	bool capped = true, anyPlain = false;
+	for (uint c = 0; c < nc; ++c)
+	{
+		if (!laid.Closed[c])
+			continue;
+		bool crosses;
+		std::string unknown;
+		const TXYProjection projection = projectionXY(laid.Points[c], crosses, unknown);
+		if (!crosses)
+		{
+			anyPlain = true;
+			if (projection == XYUnknown)
+				out.NotKnown.push_back(NLMISC::toString("closed curve %u %s in the XY plane of the shape: whether the modelling program caps it, and the "
+				                                        "order it has its points in, is not known here (it is capped)",
+				    c, unknown.c_str()));
+			continue;
+		}
+		capped = false;
+		if (projection == XYCrossing)
+		{
+			// It turns as much one way as the other: laid as stored
+			tessellateSpline(shape.Curves[c], steps, optimize, adaptive, laid.Points[c], laid.Smooth[c]);
+		}
+		else if (laid.Reversed[c])
+		{
+			out.NotKnown.push_back(NLMISC::toString("closed curve %u crosses itself in the XY plane of the shape and runs clockwise: the order the "
+			                                        "modelling program has its points in is not known here (they are reversed, as those of a "
+			                                        "curve that does not cross itself)",
+			    c));
+		}
+	}
+	if (!capped && anyPlain)
+		out.NotKnown.push_back("one of its closed curves crosses itself in the XY plane of the shape, on which the cap of the modelling program "
+		                       "fails: whether it caps the others is not known here, and none is capped");
+	for (uint c = 0; c < nc; ++c)
+	{
+		const std::vector<CVector> &p = laid.Points[c];
+		const uint32 base = (uint32)out.Verts.size();
+		if (laid.Closed[c] && capped)
+		{
+			if (laid.Nested[c])
+				++out.NestedCurves;
+			std::vector<SCapTri> tris;
+			if (!capPolygon(p, tris))
+			{
+				// The ears are cut in XY: a curve that lies on a line there has none, and the program caps it in its own plane
+				out.NotKnown.push_back(NLMISC::toString("the cap of closed curve %u, which does not cross itself in the XY plane of the shape, is "
+				                                        "not built here (a curve in a vertical plane): the mesh of the shape has no faces",
+				    c));
+				capped = false;
+			}
+			for (uint i = 0; i < tris.size(); ++i)
+			{
+				for (uint k = 0; k < 3; ++k)
+					tris[i].V[k] += base;
+				out.Faces.push_back(tris[i]);
+			}
+		}
+		out.Verts.insert(out.Verts.end(), p.begin(), p.end());
+	}
+	if (!capped)
+	{
+		out.Faces.clear();
+		out.NestedCurves = 0;
+	}
+	return true;
+}
+
 // The length of the piece of a curve between two of its points, in double precision
 static double pieceLength(const CVector &a, const CVector &b)
 {
@@ -497,7 +546,8 @@ bool buildExtrudedMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimi
 		++closedCurves;
 		nested = nested || laid.Nested[c];
 		std::string unknown;
-		const TXYProjection projection = projectionXY(laid.Points[c], unknown);
+		bool crosses;
+		const TXYProjection projection = projectionXY(laid.Points[c], crosses, unknown);
 		crossing = crossing || projection == XYCrossing;
 		if (projection == XYUnknown)
 		{

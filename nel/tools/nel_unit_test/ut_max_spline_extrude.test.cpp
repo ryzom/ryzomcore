@@ -5,8 +5,11 @@
  * made-up curves (always run). And the two shoulder rings of the male body interface file of the graphics folder, curves
  * the modelling program extrudes and an Edit Mesh above caps by hand, evaluated through their stacks
  * (MESHEVAL::evalNodeMesh): the graphics folder (NEL_GRAPHICS_DIR), skipped without it.
+ * And the mesh of a shape itself (SPLINEMESH::buildSplineMesh): the curves whose cap fails, and the counts the Edit Mesh
+ * modifiers of the graphics folder recorded of the shapes under them.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
+ * \author Claude Opus 5.6
  */
 
 /*
@@ -36,14 +39,18 @@
 #include <nel/misc/ucstring.h>
 #include <nel/misc/vector.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../3d/pipeline_max/scene.h"
 #include "../3d/pipeline_max/builtin/node_impl.h"
 #include "../3d/pipeline_max/builtin/derived_object.h"
+#include "../3d/pipeline_max_export_common/edit_mesh_mod.h"
 #include "../3d/pipeline_max_export_common/max_load.h"
 #include "../3d/pipeline_max_export_common/spline_shape.h"
 #include "../3d/pipeline_max_export_common/spline_mesh.h"
@@ -535,6 +542,215 @@ TEST(CUTMaxSplineExtrude, TheShoulderRingsOfTheMaleBodyInterfaceFileAreDiscsOfTh
 			for (uint c = 0; c < 3; ++c)
 				EXPECT_EQ(faces[s][f][c], mesh.Faces[f].V[c]) << names[s] << " face " << f << " corner " << c;
 	}
+}
+
+namespace {
+
+/// A ring that turns counter-clockwise with a small loop in its side, where its projection on XY crosses itself, as the head
+/// ring of the Tryker men does at two places
+const float s_LoopedRing[8][2] = { { 0.f, 0.f }, { 4.f, 0.f }, { 4.f, 2.f }, { 3.9f, 3.f }, { 3.8f, 2.5f }, { 4.2f, 3.5f }, { 4.f, 5.f }, { 0.f, 5.f } };
+
+/// The mesh the export converts a shape to
+SPLINEMESH::SSplineMesh meshOf(const SPLINESHAPE::SShape &shape)
+{
+	SPLINEMESH::SSplineMesh mesh;
+	EXPECT_TRUE(SPLINEMESH::buildSplineMesh(shape, shape.HaveSteps ? shape.Steps : 0, true, false, mesh));
+	return mesh;
+}
+
+/// The Edit Mesh right above the shape of a node: what it recorded of the mesh it was made on. False when there is none.
+bool editMeshRecord(CNodeImpl *node, EDITMESH::SEdits &edits)
+{
+	CSceneClass *obj = dynamic_cast<CSceneClass *>(node->getReference(1));
+	CStorageContainer *lowest = nullptr;
+	bool isEditMesh = false;
+	while (CDerivedObject *derived = dynamic_cast<CDerivedObject *>(obj))
+	{
+		for (uint m = 0; m < derived->modifierCount(); ++m)
+		{
+			lowest = derived->modApp(m);
+			isEditMesh = derived->modifier(m)->classDesc()->classId() == NLMISC::CClassId(0x00000050, 0x00000000);
+		}
+		obj = derived->baseObject();
+	}
+	return isEditMesh && lowest && EDITMESH::readModApp(lowest, edits) && edits.HasInputCounts;
+}
+
+} // namespace
+
+// The mesh of a closed curve whose projection on XY crosses itself has the points of the curve and no face: the cap of the
+// modelling program fails on it, whether or not the ears of the polygon can be cut here. The points of the other curves of the
+// shape stay too; no curve is capped, which is said. The same ring without its loop is capped.
+TEST(CUTMaxSplineMesh, ACurveThatCrossesItselfInXYHasNoCap)
+{
+	const SPLINESHAPE::SShape looped = curve(s_LoopedRing, 8, true, 1);
+	{
+		std::vector<CVector> points;
+		SPLINEMESH::tessellateSpline(looped.Curves[0], 0, true, false, points);
+		std::vector<SPLINEMESH::SCapTri> ears;
+		ASSERT_TRUE(SPLINEMESH::capPolygon(points, ears)) << "the ears of the ring are to be cut";
+	}
+	SPLINEMESH::SSplineMesh mesh = meshOf(looped);
+	ASSERT_EQ(8u, mesh.Verts.size());
+	for (uint v = 0; v < 8; ++v)
+		EXPECT_EQ(looped.Curves[0].Knots[v].Knot, mesh.Verts[v]) << "vertex " << v;
+	EXPECT_EQ(0u, mesh.Faces.size());
+	EXPECT_TRUE(mesh.NotKnown.empty());
+
+	// a figure eight keeps the order it is stored in, though its area is negative
+	mesh = meshOf(curve(s_FigureEight, 6, true, 1));
+	ASSERT_EQ(6u, mesh.Verts.size());
+	for (uint v = 0; v < 6; ++v)
+		EXPECT_EQ(CVector(s_FigureEight[v][0], s_FigureEight[v][1], 0.f), mesh.Verts[v]) << "vertex " << v;
+	EXPECT_EQ(0u, mesh.Faces.size());
+	EXPECT_TRUE(mesh.NotKnown.empty());
+
+	// a square beside the ring: the points of both, and no face
+	SPLINESHAPE::SShape two = curve(s_Square, 4, true, 1);
+	for (uint k = 0; k < 4; ++k)
+	{
+		two.Curves[0].Knots[k].Knot.x += 10.f;
+		two.Curves[0].Knots[k].InVec.x += 10.f;
+		two.Curves[0].Knots[k].OutVec.x += 10.f;
+	}
+	EXPECT_EQ(2u, meshOf(two).Faces.size());
+	two.Curves.push_back(looped.Curves[0]);
+	mesh = meshOf(two);
+	EXPECT_EQ(12u, mesh.Verts.size());
+	EXPECT_EQ(0u, mesh.Faces.size());
+	ASSERT_EQ(1u, mesh.NotKnown.size());
+	EXPECT_NE(std::string::npos, mesh.NotKnown[0].find("whether it caps the others is not known here")) << mesh.NotKnown[0];
+
+	// without its loop
+	const float plain[6][2] = { { 0.f, 0.f }, { 4.f, 0.f }, { 4.f, 2.f }, { 4.2f, 3.5f }, { 4.f, 5.f }, { 0.f, 5.f } };
+	mesh = meshOf(curve(plain, 6, true, 1));
+	EXPECT_EQ(6u, mesh.Verts.size());
+	EXPECT_EQ(4u, mesh.Faces.size());
+	EXPECT_TRUE(mesh.NotKnown.empty());
+}
+
+// What is not known of the mesh the program makes is said: the order of the points of a ring with a loop that runs clockwise,
+// the cap of a curve in a vertical plane, which the program makes in that plane and the export does not, and whether a curve
+// that touches itself is capped
+TEST(CUTMaxSplineMesh, WhatIsNotKnownOfAMeshIsSaid)
+{
+	SPLINESHAPE::SShape clockwise = curve(s_LoopedRing, 8, true, 1);
+	std::reverse(clockwise.Curves[0].Knots.begin(), clockwise.Curves[0].Knots.end());
+	SPLINEMESH::SSplineMesh mesh = meshOf(clockwise);
+	EXPECT_EQ(8u, mesh.Verts.size());
+	EXPECT_EQ(0u, mesh.Faces.size());
+	ASSERT_EQ(1u, mesh.NotKnown.size());
+	EXPECT_NE(std::string::npos, mesh.NotKnown[0].find("closed curve 0 crosses itself")) << mesh.NotKnown[0];
+
+	SPLINESHAPE::SShape vertical = curve(s_Square, 4, true, 1);
+	for (uint k = 0; k < 4; ++k)
+	{
+		SPLINESHAPE::SKnot &knot = vertical.Curves[0].Knots[k];
+		std::swap(knot.Knot.y, knot.Knot.z);
+		knot.InVec = knot.OutVec = knot.Knot;
+	}
+	mesh = meshOf(vertical);
+	EXPECT_EQ(4u, mesh.Verts.size());
+	EXPECT_EQ(0u, mesh.Faces.size());
+	ASSERT_EQ(1u, mesh.NotKnown.size());
+	EXPECT_NE(std::string::npos, mesh.NotKnown[0].find("the cap of closed curve 0")) << mesh.NotKnown[0];
+
+	// two squares joined at a corner: the curve touches itself there without crossing
+	const float touching[8][2] = { { 0.f, 0.f }, { 1.f, 0.f }, { 1.f, 1.f }, { 2.f, 1.f }, { 2.f, 2.f }, { 1.f, 2.f }, { 1.f, 1.f }, { 0.f, 1.f } };
+	mesh = meshOf(curve(touching, 8, true, 1));
+	ASSERT_FALSE(mesh.NotKnown.empty());
+	EXPECT_NE(std::string::npos, mesh.NotKnown[0].find("closed curve 0 touches itself without crossing")) << mesh.NotKnown[0];
+}
+
+// The mesh of a shape has the vertex and face counts the Edit Mesh right above it recorded of the mesh it was made on, for
+// every such shape of the graphics folder but those of the two exceptions below (a shape that several files hold once): 11
+// shapes, each capped, and the ring of the head interface file of the Tryker men, which crosses itself and was recorded on its
+// 32 points without a face. The exceptions, not here: a curve inside another one (its cap has a hole: ACurveInsideAnotherIsSaid of CUTMaxCollisionMesh), and
+// 15 nodes whose Edit Mesh recorded the knots alone of curves that have steps now.
+TEST(CUTMaxSplineMesh, AShapeHasTheCountsTheEditMeshAboveItRecorded)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	struct SCase
+	{
+		const char *File;
+		const char *Node;
+		uint32 Verts, Faces;
+	};
+	const SCase cases[] = {
+		{ "landscape/ligo/jungle/max/zonematerial-foret-ruines_newbieland.max", "Ruine_Matis_COL01", 81, 62 },
+		{ "stuff/fyros/city/collisions/col_appart_id's.max", "col_niche", 4, 2 },
+		{ "stuff/fyros/city/collisions/col_appart_id's.max", "col_niche01", 4, 2 },
+		{ "stuff/fyros/city/collisions/col_appart_id's.max", "col_niche02", 4, 2 },
+		{ "stuff/fyros/city/collisions/col_appart_id's.max", "col_niche03", 4, 2 },
+		{ "stuff/fyros/city/collisions/col_appart_id's.max", "col_niche04", 4, 2 },
+		{ "stuff/fyros/city/collisions/col_taverne_id's.max", "col_zinc", 4, 2 },
+		{ "stuff/fyros/decors/constructions/bordel_de_la_mairie/fy_cn_mairie.max", "mesh col salle c\xc3\xa9r\xc3\xa9monie", 36, 34 },
+		{ "stuff/fyros/decors/constructions/village_nb/fy_cn_module.max", "Shape01", 37, 35 },
+		{ "stuff/generique/agents/actors/gabarit+interface/tr_hom_visage_interface.max", "Shape01", 32, 0 },
+		{ "stuff/matis/decors/constructions/bourgeon_atelier/ma_bourgeon_atelier06.max", "ma_bourgeon_col_ext", 43, 37 },
+		{ "stuff/matis/decors/constructions/ma_module_commerce.max", "ma_com_col_ext", 43, 37 },
+	};
+	for (const SCase &c : cases)
+	{
+		SCOPED_TRACE(std::string(c.File) + ": " + c.Node);
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(PMAXLOAD::loadMaxFile(graphicsFolder() + c.File, lm));
+		CNodeImpl *node = nodeNamed(&lm, c.Node);
+		ASSERT_TRUE(node != nullptr);
+		SPLINESHAPE::SShape shape;
+		EDITMESH::SEdits edits;
+		ASSERT_TRUE(shapeOf(node, shape));
+		ASSERT_TRUE(editMeshRecord(node, edits));
+		EXPECT_EQ(c.Verts, edits.InputVertCount);
+		EXPECT_EQ(c.Faces, edits.InputFaceCount);
+		const SPLINEMESH::SSplineMesh mesh = meshOf(shape);
+		EXPECT_EQ(edits.InputVertCount, mesh.Verts.size());
+		EXPECT_EQ(edits.InputFaceCount, mesh.Faces.size());
+		EXPECT_TRUE(mesh.NotKnown.empty());
+		PMAXLOAD::freeLoadedMax(lm);
+	}
+}
+
+// The head ring of the Tryker men, a curve that crosses itself under an Edit Mesh whose 30 created faces are all the faces of
+// the ring: 32 vertices and 30 faces, as the modelling program evaluates it, with one border around them, the polygon the hair
+// and the face weld to. The faces of a cap under those would leave no border.
+TEST(CUTMaxSplineMesh, TheHeadRingOfTheTrykerMenHasOneBorder)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	PMAXLOAD::SLoadedMax *lm = PMAXLOAD::loadMaxFileCached(graphicsFolder() + "stuff/generique/agents/actors/gabarit+interface/tr_hom_visage_interface.max");
+	ASSERT_TRUE(lm && lm->Scene);
+	CNodeImpl *node = nodeNamed(lm, "Shape01");
+	ASSERT_TRUE(node != nullptr);
+	MESHEVAL::SEvalMesh mesh;
+	testing::internal::CaptureStderr();
+	const bool evaluated = MESHEVAL::evalNodeMesh(*node, mesh);
+	const std::string messages = testing::internal::GetCapturedStderr();
+	ASSERT_TRUE(evaluated) << messages;
+	EXPECT_EQ("", messages);
+	ASSERT_EQ(32u, mesh.Verts.size());
+	ASSERT_EQ(30u, mesh.Faces.size());
+	std::map<std::pair<uint32, uint32>, uint> edges;
+	for (size_t f = 0; f < mesh.Faces.size(); ++f)
+	{
+		for (uint c = 0; c < 3; ++c)
+		{
+			const uint32 a = mesh.Faces[f].V[c], b = mesh.Faces[f].V[(c + 1) % 3];
+			++edges[std::make_pair(std::min(a, b), std::max(a, b))];
+		}
+	}
+	uint border = 0;
+	for (std::map<std::pair<uint32, uint32>, uint>::const_iterator it = edges.begin(); it != edges.end(); ++it)
+	{
+		if (it->second != 1)
+			continue;
+		++border;
+		// a border edge is a piece of the curve
+		EXPECT_TRUE(it->first.second == it->first.first + 1 || (it->first.first == 0 && it->first.second == 31))
+		    << it->first.first << " " << it->first.second;
+	}
+	EXPECT_EQ(32u, border);
 }
 
 /* end of file */

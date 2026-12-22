@@ -2976,6 +2976,8 @@ static bool extractSplineMesh(CSceneClass *base, SEvalMesh &out, const std::stri
 		fprintf(stderr, "WARNING: shape-class '%s' has %u closed curves inside others, which the modelling program caps as "
 		                "holes; each is capped by itself\n",
 		    name.c_str(), sm.NestedCurves);
+	for (size_t i = 0; i < sm.NotKnown.size(); ++i)
+		fprintf(stderr, "WARNING: shape-class '%s': %s\n", name.c_str(), sm.NotKnown[i].c_str());
 	out.Verts.resize(sm.Verts.size());
 	if (!sm.Verts.empty()) memcpy(&out.Verts[0], &sm.Verts[0], sm.Verts.size() * 12);
 	out.Faces.resize(sm.Faces.size());

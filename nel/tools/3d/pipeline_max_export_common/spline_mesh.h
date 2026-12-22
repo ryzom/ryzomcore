@@ -62,8 +62,8 @@ struct SCapTri
 	uint32 EdgeVis;
 };
 
-/// Result of the shape→mesh conversion. Empty (0 verts / 0 faces) is a VALID result — open
-/// splines and failed caps both produce it, matching Max.
+/// Result of the shape→mesh conversion. A mesh without faces is a valid result, the one of the modelling program for a
+/// shape without a closed curve and for one whose cap fails (see buildSplineMesh).
 struct SSplineMesh
 {
 	std::vector<NLMISC::CVector> Verts;
@@ -71,6 +71,8 @@ struct SSplineMesh
 	/// The closed curves that lie inside another: the modelling program makes holes of them in the cap around them,
 	/// which is not known here; they are capped by themselves (the caller says so)
 	uint32 NestedCurves;
+	/// What of the mesh is not known to be the modelling program's, for the caller to say; empty for most shapes
+	std::vector<std::string> NotKnown;
 	SSplineMesh()
 	    : NestedCurves(0)
 	{
@@ -105,8 +107,8 @@ void tessellateSpline(const SPLINESHAPE::SSpline &spline, sint steps, bool optim
     std::vector<NLMISC::CVector> &outPts, std::vector<TPointSmoothness> &outSmooth);
 
 /// Cap one closed polygon with the corpus-proven morph-cap rule of the modelling program. Returns false when the
-/// capper gets stuck (self-intersecting XY projection — the modelling program produces an empty mesh then).
-/// Emitted triangles index into `pts`.
+/// capper gets stuck. It does not decide whether the program caps the polygon: the ears of some polygons that cross
+/// themselves in XY can all be cut, on which the program's cap fails (buildSplineMesh). Emitted triangles index into `pts`.
 bool capPolygon(const std::vector<NLMISC::CVector> &pts, std::vector<SCapTri> &outTris);
 
 /// The curves of a shape as the modelling program lays them out for the meshes it makes of them (a cap, an extrusion):
@@ -122,15 +124,27 @@ struct SLaidCurves
 	std::vector<bool> Closed;
 	/// Closed and inside another closed curve (see SSplineMesh::NestedCurves)
 	std::vector<bool> Nested;
+	/// Its points are in the reverse of the order they are stored in
+	std::vector<bool> Reversed;
 };
 void layCurves(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool adaptive, SLaidCurves &out);
 
-/// Full conversion: decoded shape (+ interpolation params) → mesh. No closed curve, or a failed cap → empty mesh.
+/// Full conversion: decoded shape (+ interpolation params) → mesh. No closed curve → empty mesh (whether the program
+/// keeps the points of its open curves is not known: no file of the graphics folder shows it).
 /// Otherwise, as the counts the Edit Mesh modifiers of the graphics folder record and the reference collision meshes
 /// show: the points of every curve, open ones included, are vertices in curve order; each closed curve is capped,
 /// its faces in curve order (a curve inside another one by itself, see SSplineMesh::NestedCurves); a closed curve is
 /// laid counter-clockwise in XY, its points reversed when it runs clockwise, and a hole clockwise; the edges along a
 /// curve are visible, those inside a cap not.
+///
+/// The cap fails where the projection of a closed curve on XY crosses itself, and the mesh has the vertices and no face
+/// then (whether other closed curves of the shape are capped is not known: none is, and SSplineMesh::NotKnown says it).
+/// An Edit Mesh records the counts of the mesh it was made on: over the ring Shape01 of the head interface file of
+/// the Tryker men, a curve of 32 points that crosses itself at two small loops, it recorded 32 vertices and no face, and
+/// its created faces are all the faces of the ring. The cap of an Extrude fails on such curves as well (buildExtrudedMesh).
+/// Over every curve of the graphics folder that does not cross itself, an Edit Mesh recorded the faces of the cap. The
+/// record says what the mesh was when the Edit Mesh was made, not what it is: it is a witness of this rule, and no input
+/// (15 nodes hold the count of the knots alone of curves that have steps now).
 bool buildSplineMesh(const SPLINESHAPE::SShape &shape, sint steps, bool optimize, bool adaptive,
                      SSplineMesh &out);
 
