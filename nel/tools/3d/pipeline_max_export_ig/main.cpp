@@ -593,13 +593,14 @@ static bool psShapeBBoxVerts(INode &node, CSceneClass *obj, SNodeTMCache &tmCach
 }
 
 // Whether the shared evaluation (MESHEVAL) reads the base object of a node: an editable mesh or poly, a primitive, a
-// shape, and an XRef object whose source is not found (which it says)
+// shape, and an XRef object whose source is not found and a compound object (a Boolean), which it refuses and says (an
+// operand of a compound object is not its mesh, as the delegate of a scripted object is: extractObjectMesh)
 static bool sharedEvaluationReads(CSceneClass *base)
 {
 	const NLMISC::CClassId cid = base->classDesc()->classId();
 	return cid == SCENELIB::CLASSID_EDITABLE_MESH || cid == SCENELIB::CLASSID_EDITABLE_POLY || cid == PRIMMESH::CLASSID_BOX
 	    || cid == PRIMMESH::CLASSID_CYLINDER || cid == PRIMMESH::CLASSID_SPHERE || cid == PRIMMESH::CLASSID_PLANE
-	    || base->classDesc()->superClassId() == SCLASS_SHAPE || XREFRESOLVE::isXRefObject(base);
+	    || base->classDesc()->superClassId() == SCLASS_SHAPE || XREFRESOLVE::isXRefObject(base) || MESHEVAL::isCompoundObject(base);
 }
 
 // The mesh of a node in object space for the bases the shared evaluation does not read: a helper (dummy), whose mesh is

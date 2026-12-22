@@ -39,6 +39,7 @@
 #include <string>
 #include <vector>
 
+#include "ut_max_edit_copy.h"
 #include "ut_pipeline_scratch.h"
 #include "../3d/pipeline_max_export_common/parametric_mesh.h"
 
@@ -78,6 +79,26 @@ sint instanceNamed(const NL3D::CInstanceGroup &ig, const std::string &name)
 }
 
 } // namespace
+
+// An instance whose object is a Boolean is tested against no cluster with the mesh of the Boolean's first operand, which
+// is not its mesh: the tool says the object as the asset error the other exports say it as. Box01 of a scene of the
+// graphics folder, a Boolean of Booleans, given an instance group in a copy
+TEST(CUTMaxLigoInstanceGroup, ABooleanObjectIsNotTestedWithTheMeshOfItsOperand)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	NLUTPIPELINE::CScratchDir scratch("max_ig_boolean");
+	const std::string copy = scratch.dir() + "boolean.max";
+	std::vector<NLUTPIPELINE::SPropEdit> edits;
+	edits.push_back(NLUTPIPELINE::SPropEdit("Box01", "instance.group", NLSCENEPROPS::CPropValue::fromString("boolean_group")));
+	std::string why;
+	ASSERT_TRUE(NLUTPIPELINE::editCopy(graphicsFolder() + "interfaces/r2_wk/road_flag.max", copy, edits, why)) << why;
+	std::string output;
+	NLUTPIPELINE::runProgram(PMB_IG_EXPORTER, "\"" + copy + "\" \"" + scratch.dir() + "\"", output);
+	EXPECT_TRUE(NLMISC::CFile::fileExists(scratch.dir() + "boolean_group.ig")) << output;
+	EXPECT_NE(std::string::npos, output.find("ASSET ERROR: node 'Box01' in " + copy + ": its object is a Boolean compound object (0x51db4f2f, 0x1c596b1a): "))
+	    << output;
+}
 
 // The XForm modifier of an instance's node moves the mesh the clusters are tested with: the interior parts of the
 // fortress of the brandon brick (editable meshes under an XForm) are linked to the clusters of the reference
