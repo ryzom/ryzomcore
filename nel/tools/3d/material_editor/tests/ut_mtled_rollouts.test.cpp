@@ -220,7 +220,7 @@ TEST(CUTMtledRollouts, everyParameterOfTheScriptHasOneControl)
 	// the script's rollouts in its order, the multi bitmap one under the textures
 	NLMTLUI::CRolloutStack *stack = f.Panel.rolloutStack();
 	ASSERT_EQ(stack->count(), 9);
-	const char *titles[] = { "NeL Basic Parameters", "NeL Material", "NeL Textures", "Additionnal bitmaps", "NeL Slot 1", "NeL Slot 2", "NeL Slot 3",
+	const char *titles[] = { "NeL Basic Parameters", "NeL Material", "NeL Textures", "Additional bitmaps", "NeL Slot 1", "NeL Slot 2", "NeL Slot 3",
 		"NeL Slot 4" };
 	for (int i = 0; i < 8; ++i)
 		EXPECT_EQ(stack->rolloutAt(i)->title(), QString(titles[i]));

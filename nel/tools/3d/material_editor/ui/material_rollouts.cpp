@@ -62,7 +62,7 @@
 
 using namespace NLMTLUI;
 
-const char *CMaterialRollouts::MultiBitmapTitle = "Additionnal bitmaps";
+const char *CMaterialRollouts::MultiBitmapTitle = "Additional bitmaps";
 
 namespace {
 

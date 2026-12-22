@@ -106,7 +106,7 @@ void reviewRollouts(double scale)
 	processEvents(6);
 	NLMTLUI::CRollout *multi = panel.rollouts()->rollout(CMaterialRollouts::RolloutMultiBitmap);
 	EXPECT_FALSE(multi->isHidden());
-	saveReview(multi->grab().toImage(), QString("generated_rollout_Additionnal_bitmaps_%1.png").arg(percent));
+	saveReview(multi->grab().toImage(), QString("generated_rollout_Additional_bitmaps_%1.png").arg(percent));
 	saveReview(panel.rollouts()->rollout(CMaterialRollouts::RolloutTextures)->grab().toImage(), QString("generated_rollout_NeL_Textures_multi_%1.png").arg(percent));
 
 	// read-only and Standard presentations

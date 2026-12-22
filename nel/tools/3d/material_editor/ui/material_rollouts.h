@@ -65,7 +65,7 @@ public:
 
 /**
  * The rollouts of the NeL Material script for one material, in the script's order: "NeL Basic
- * Parameters", "NeL Material", "NeL Textures", "Additionnal bitmaps" (shown for the texture slot
+ * Parameters", "NeL Material", "NeL Textures", "Additional bitmaps" (shown for the texture slot
  * being edited when it holds a Multi Bitmap), "NeL Slot 1" to "NeL Slot 4".
  *
  * Every control of a parameter is made from the catalogue (NLMTL::paramCatalogue: its kind from

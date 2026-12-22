@@ -1,6 +1,6 @@
 
 ----------------------------------------------------------------------------------------------------------------
--- Nel BitmapTexture properties : this provide additionnal slots to create textures sets
+-- Nel BitmapTexture properties : this provide additional slots to create textures sets
 plugin textureMap NelBitmapTexture
 	name:"Nel Multi Bitmap"
 	classID:#(0x5a8003f9, 0x43e0955)
@@ -20,7 +20,8 @@ plugin textureMap NelBitmapTexture
 			bitmap7FileName type:#String default:"" ui:cBitmap7FileName
 			bitmap8FileName type:#String default:"" ui:cBitmap8FileName
 	)
-    rollout AdditionnalBitmaps "Additionnal bitmaps" rolledUp:false
+	-- (the files store the name of the rollout, not its caption: the name stays as it is spelt)
+    rollout AdditionnalBitmaps "Additional bitmaps" rolledUp:false
     (
 		edittext 	  cBitmap1FileName "ID 1:" width:230 across:3
 		button 		  browse1 "Get" align:#left across:2 offset:[100, 0]
