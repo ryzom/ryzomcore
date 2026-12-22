@@ -50,19 +50,17 @@ EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs 
 # Direct tier (16 files, 16 igs): every file byte-identical to the reference of 2026-12-14.
 DIRECT_DIFF_BUDGET = 0
 
-# Ligo tier (1201 bricks, 221 collision meshes compared with the reference of 2026-12-14), the files that differ and the
-# bricks that fail: the collision meshes FY_CN_caravanserail_A_brandon and zo_mairie_village_a, whose spline has a closed
-# curve inside another (the modelling program caps it as a hole of the curve around it, which is not built), and the
-# bricks zonematerial-foret-18_village_a and zonematerial-foret-mz_ilot_butte_new, whose collision nodes that are Boolean
-# compound objects are not built, as the file (stuff/matis/decors/constructions/annexe/mairie-annexe-all06.max, whose node
-# they show) stores no mesh of them, an asset error: in 18_village_a four nodes named ma_annexe_col_int, in
-# mz_ilot_butte_new four of that name and ma_annexe_col_int01 to ma_annexe_col_int04. The Edit Mesh on the object was made
-# when the object had 161 vertices and 260 faces, and the reference holds its edits over 53 and 53. The other collision
-# meshes those two bricks write are compared;
-# those that differ are the groups of those nodes, written without them: of 18_village_a the four ma_annexe_ext*, of
-# mz_ilot_butte_new the eight ma_annexe_centre_village_* (2026-12-19: 207 byte-identical, 14 differ, 2 bricks that fail).
+# Ligo tier (1201 bricks, 221 collision meshes compared with the reference of 2026-12-14), the files that differ: the
+# collision meshes FY_CN_caravanserail_A_brandon and zo_mairie_village_a, whose spline has a closed curve inside another
+# (the modelling program caps it as a hole of the curve around it, which is not built); and, on purpose, the twelve of the
+# matis town hall annexe, of zonematerial-foret-18_village_a the four ma_annexe_ext* and of
+# zonematerial-foret-mz_ilot_butte_new the eight ma_annexe_centre_village_*. The bricks show the node ma_annexe_col_int of
+# stuff/matis/decors/constructions/annexe/mairie-annexe-all06.max, which was a Boolean object under an Edit Mesh made when
+# the object had 161 vertices and 260 faces: the reference holds those edits over 53 and 53 (113 vertices and 109 faces with
+# the exterior). The file holds the mesh itself since 2026-12-22 (221 and 316), and the reference is to be exported again
+# (207 byte-identical, 14 differ, no brick that fails).
 # Regressions past this fail --gate-t3 the same way ligo_ig_corpus.py's DIFF_BUDGET does.
-LIGO_DIFF_BUDGET = 16
+LIGO_DIFF_BUDGET = 14
 
 # float32 position tolerance for the direct tier's "close" classification (x87-vs-SSE /
 # operation-order noise — same POS_EPS-style tier already established for ig/zone/shape).

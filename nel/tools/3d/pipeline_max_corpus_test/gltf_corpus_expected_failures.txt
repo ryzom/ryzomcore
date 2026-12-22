@@ -115,16 +115,6 @@ shape:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_p_idle_attente.ma
 shape:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_p_tir.max
 shape:stuff/tryker/agents/monsters/aquatique/animation/anims/tr_mo_clapclap_occupation.max
 
-# cmb: the collision meshes of these files are objects the reference plugin builds as meshes and the
-# collision export does not read yet; these are object kinds not built yet, and a file leaves this
-# list when its objects are built
-# - a Boolean object: the file stores its operands and not its mesh, an asset error the tool says with its remedy (collapse
-#   the object to an Editable Mesh; for the two bricks in annexe/mairie-annexe-all06.max, whose node they show); a file
-#   leaves this list when its asset is corrected
-cmb:stuff/matis/decors/constructions/ma_mairie_annexe.max
-cmb:landscape/ligo/jungle/max/zonematerial-foret-18_village_a.max
-cmb:landscape/ligo/jungle/max/zonematerial-foret-mz_ilot_butte_new.max
-
 # gltf: the converter fails its run where an export tool fails its own on the file (a node the tool is asked
 # to write and does not build), once the glTF is written with what was built;
 # these are the files above, for the reasons given there
@@ -226,7 +216,3 @@ gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_p_engarde.max
 gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_p_idle_attente.max
 gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_p_tir.max
 gltf:stuff/tryker/agents/monsters/aquatique/animation/anims/tr_mo_clapclap_occupation.max
-# - cmb: a collision mesh of an object kind not built yet
-gltf:stuff/matis/decors/constructions/ma_mairie_annexe.max
-gltf:landscape/ligo/jungle/max/zonematerial-foret-18_village_a.max
-gltf:landscape/ligo/jungle/max/zonematerial-foret-mz_ilot_butte_new.max

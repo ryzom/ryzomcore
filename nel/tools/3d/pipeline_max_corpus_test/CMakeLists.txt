@@ -505,8 +505,8 @@ IF (Python3_Interpreter_FOUND)
 	SET_TESTS_PROPERTIES(pipeline_max_workspace PROPERTIES SKIP_RETURN_CODE 77)
 
 	# cmb_corpus.py: T1/T2/T3 over the 16 direct RBankCmbSourceDirectories construction files
-	# (gated, DIRECT_DIFF_BUDGET 0) and T3 over the ligo bricks (--ligo, gated, LIGO_DIFF_BUDGET 16: on 2026-12-19
-	# 207 byte-identical, 14 differ, 2 bricks whose export fails). See the script docstring for the known open diff
+	# (gated, DIRECT_DIFF_BUDGET 0) and T3 over the ligo bricks (--ligo, gated, LIGO_DIFF_BUDGET 14: on 2026-12-22
+	# 207 byte-identical, 14 differ, no brick whose export fails). See the script docstring for the known open diff
 	# classes. The collision meshes of one name several bricks write are held against same_name_outputs.txt.
 	ADD_TEST(NAME pipeline_max_cmb_corpus
 		COMMAND ${Python3_EXECUTABLE} cmb_corpus.py --t1 --t2 --t3 --ligo --gate-t3 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
