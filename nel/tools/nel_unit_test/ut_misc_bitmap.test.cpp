@@ -875,6 +875,103 @@ TEST(CUTMiscBitmap, resampleGrayFormats)
 
 namespace {
 
+/// A bitmap of a type with its mipmaps, every byte of its own value where the format lets it
+void makePicture(CBitmap &bitmap, uint32 width, uint32 height, uint levels, CBitmap::TType type)
+{
+	bitmap.reset(type);
+	bitmap.resize(width, height, type);
+	bitmap.setMipMapCount(levels);
+	uint32 seed = 1;
+	uint32 w = width, h = height;
+	for (uint m = 0; m < levels; ++m)
+	{
+		bitmap.resizeMipMap(m, w, h);
+		NLMISC::CObjectVector<uint8> &data = bitmap.getPixels(m);
+		for (uint32 i = 0; i < data.size(); ++i)
+		{
+			seed = seed * 1103515245 + 12345;
+			data[i] = (uint8)(seed >> 16);
+		}
+		w = std::max(w / 2, (uint32)1);
+		h = std::max(h / 2, (uint32)1);
+	}
+}
+
+/// The bytes of a pixel, or its colour for the compressed formats
+uint32 pixelOf(CBitmap &bitmap, uint32 x, uint32 y, uint m, uint pixelSize)
+{
+	if (pixelSize == 0)
+	{
+		const NLMISC::CRGBA c = bitmap.getPixelColor(x, y, m);
+		return ((uint32)c.R << 24) | ((uint32)c.G << 16) | ((uint32)c.B << 8) | c.A;
+	}
+	uint32 value = 0;
+	memcpy(&value, &bitmap.getPixels(m)[(y * bitmap.getWidth(m) + x) * pixelSize], pixelSize);
+	return value;
+}
+
+} // namespace
+
+TEST(CUTMiscBitmap, flipOfEveryFormat)
+{
+	// a flip turns the picture of each level round, whatever the format, and keeps the levels there are; the formats of one
+	// and two channels were left as they were, and the mipmaps of RGBA were made anew
+	const struct
+	{
+		CBitmap::TType Type;
+		uint PixelSize; // 0 for the compressed ones
+		uint32 Width, Height;
+		uint Levels;
+	} cases[] = {
+		{ CBitmap::RGBA, 4, 8, 4, 4 },
+		{ CBitmap::RGBA, 4, 8, 8, 2 },
+		{ CBitmap::RGBA, 4, 5, 3, 1 },
+		{ CBitmap::RGBA, 4, 6, 10, 2 },
+		{ CBitmap::Luminance, 1, 8, 4, 4 },
+		{ CBitmap::Luminance, 1, 5, 3, 1 },
+		{ CBitmap::Alpha, 1, 8, 4, 4 },
+		{ CBitmap::Alpha, 1, 5, 3, 1 },
+		{ CBitmap::AlphaLuminance, 2, 8, 4, 4 },
+		{ CBitmap::AlphaLuminance, 2, 5, 3, 1 },
+		{ CBitmap::DsDt, 2, 8, 4, 4 },
+		{ CBitmap::DXTC1, 0, 16, 8, 5 },
+		{ CBitmap::DXTC1Alpha, 0, 16, 8, 5 },
+		{ CBitmap::DXTC3, 0, 16, 8, 5 },
+		{ CBitmap::DXTC5, 0, 16, 8, 5 },
+	};
+	for (uint c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
+	{
+		SCOPED_TRACE(NLMISC::toString("type %u, %u x %u, %u levels", (uint)cases[c].Type, cases[c].Width, cases[c].Height, cases[c].Levels));
+		CBitmap before;
+		makePicture(before, cases[c].Width, cases[c].Height, cases[c].Levels, cases[c].Type);
+		for (uint vertical = 0; vertical < 2; ++vertical)
+		{
+			CBitmap after;
+			after = before;
+			if (vertical)
+				after.flipV();
+			else
+				after.flipH();
+			ASSERT_EQ(cases[c].Type, after.getPixelFormat());
+			ASSERT_EQ(cases[c].Levels, after.getMipMapCount());
+			for (uint m = 0; m < cases[c].Levels; ++m)
+			{
+				const uint32 w = before.getWidth(m), h = before.getHeight(m);
+				ASSERT_EQ(w, after.getWidth(m));
+				ASSERT_EQ(h, after.getHeight(m));
+				uint others = 0;
+				for (uint32 y = 0; y < h; ++y)
+					for (uint32 x = 0; x < w; ++x)
+						others += pixelOf(after, x, y, m, cases[c].PixelSize)
+						    != pixelOf(before, vertical ? x : w - 1 - x, vertical ? h - 1 - y : y, m, cases[c].PixelSize);
+				EXPECT_EQ(0u, others) << (vertical ? "vertical" : "horizontal") << ", level " << m;
+			}
+		}
+	}
+}
+
+namespace {
+
 bool loadUntrusted(CBitmap &bitmap, const TBytes &bytes, uint32 maxSize)
 {
 	CMemStream stream(true);

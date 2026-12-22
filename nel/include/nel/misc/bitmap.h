@@ -305,6 +305,9 @@ private :
 	// Make a dummy from a bitfield
 	void	makeDummyFromBitField(const uint8	bitmap[1024]);
 
+	// Flip in any format
+	void flip(bool vertical);
+
 	// Flip DXTC
 	void	flipHDXTCBlockColor(uint8 *bitColor, uint32 w);
 	void	flipVDXTCBlockColor(uint8 *bitColor, uint32 h);
@@ -686,14 +689,13 @@ public:
 
 	/**
 	 * Horizontal flip (all the columns are flipped)
-	 * Works only with RGBA, and DXTC formats (only if w/h is a power of 2)
+	 * Works with every format, the DXTC ones only if w/h is a power of 2. Each mipmap is flipped as it is.
 	 */
 	void flipH();
 
-
 	/**
 	 * Vertical flip (all the rows are flipped)
-	 * Works only with RGBA, and DXTC formats (only if w/h is a power of 2)
+	 * Works with every format, the DXTC ones only if w/h is a power of 2. Each mipmap is flipped as it is.
 	 */
 	void flipV();
 

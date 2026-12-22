@@ -4375,82 +4375,59 @@ void	CBitmap::flipDXTC(bool vertical)
 	}
 }
 
-
 // ***************************************************************************
-void	CBitmap::flipH()
+void CBitmap::flip(bool vertical)
 {
-	if (PixelFormat != RGBA)
+	switch (PixelFormat)
 	{
-		// try for DXTC
-		flipDXTC(false);
-
-		// then quit (whether it worked or not)
+	case RGBA:
+	case Luminance:
+	case Alpha:
+	case AlphaLuminance:
+	case DsDt:
+		break;
+	default:
+		flipDXTC(vertical);
 		return;
 	}
 
-	sint32 nWidth = getWidth(0);
-	sint32 nHeight = getHeight(0);
-	sint32 i, j;
-	NLMISC::CRGBA *pBitmap = (NLMISC::CRGBA*)&_Data[0][0];
-	bool needRebuild = false;
-	CRGBA temp;
-
-	if(_MipMapCount>1)
-		needRebuild = true;
-	releaseMipMaps();
-
-	for( i = 0; i < nHeight; ++i )
-		for( j = 0; j < nWidth/2; ++j )
-		{
-			temp = pBitmap[i*nWidth+j];
-			pBitmap[i*nWidth+j] = pBitmap[i*nWidth+nWidth-j-1];
-			pBitmap[i*nWidth+nWidth-j-1] = temp;
-		}
-
-	// Rebuilding mipmaps
-	if(needRebuild)
+	// each level is flipped where it is: the mipmaps can have pictures of their own, and only those of RGBA could be rebuilt
+	const uint pixelSize = bitPerPixels[PixelFormat] / 8;
+	for (uint mm = 0; mm < _MipMapCount; ++mm)
 	{
-		buildMipMaps();
+		const uint32 width = getWidth(mm);
+		const uint32 height = getHeight(mm);
+		if (width == 0 || height == 0)
+			continue;
+		uint8 *const pixels = &_Data[mm][0];
+		const uint32 rowSize = width * pixelSize;
+		if (vertical)
+		{
+			for (uint32 y = 0; y < height / 2; ++y)
+				std::swap_ranges(pixels + y * rowSize, pixels + (y + 1) * rowSize, pixels + (height - 1 - y) * rowSize);
+		}
+		else
+		{
+			for (uint32 y = 0; y < height; ++y)
+			{
+				uint8 *const row = pixels + y * rowSize;
+				for (uint32 x = 0; x < width / 2; ++x)
+					std::swap_ranges(row + x * pixelSize, row + (x + 1) * pixelSize, row + (width - 1 - x) * pixelSize);
+			}
+		}
 	}
 }
 
+// ***************************************************************************
+void CBitmap::flipH()
+{
+	flip(false);
+}
 
 // ***************************************************************************
 void	CBitmap::flipV()
 {
-	if (PixelFormat != RGBA)
-	{
-		// try for DXTC
-		flipDXTC(true);
-
-		// then quit (whether it worked or not)
-		return;
-	}
-
-	sint32 nWidth = getWidth(0);
-	sint32 nHeight = getHeight(0);
-	sint32 i, j;
-	NLMISC::CRGBA *pBitmap = (NLMISC::CRGBA*)&_Data[0][0];
-	bool needRebuild = false;
-	CRGBA temp;
-
-	if(_MipMapCount>1)
-		needRebuild = true;
-	releaseMipMaps();
-
-	for( j = 0; j < nHeight/2; ++j )
-		for( i = 0; i < nWidth; ++i )
-		{
-			temp = pBitmap[j*nWidth+i];
-			pBitmap[j*nWidth+i] = pBitmap[(nHeight-j-1)*nWidth+i];
-			pBitmap[(nHeight-j-1)*nWidth+i] = temp;
-		}
-
-	// Rebuilding mipmaps
-	if(needRebuild)
-	{
-		buildMipMaps();
-	}
+	flip(true);
 }
 
 
