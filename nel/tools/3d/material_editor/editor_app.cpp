@@ -63,7 +63,8 @@ CEditorApp::CEditorApp(CEditorSettings *settings, TViewportDriver driver, QObjec
 	for (int i = 0; i < settingProblems.size(); ++i)
 	{
 		qWarning("%s", qPrintable(settingProblems[i]));
-		m_Window->showError(settingProblems[i]);
+		// (the setting it had by default is used in its place)
+		m_Window->showMessage(ProblemWarning, QString(), settingProblems[i], settingProblems[i]);
 	}
 }
 

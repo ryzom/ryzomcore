@@ -25,9 +25,11 @@
  */
 
 #include <QAtomicInteger>
+#include <QRegularExpression>
 #include <QUndoStack>
 
 #include "ui/edit_interfaces.h"
+#include "ui/note_list.h"
 
 #include "doc/param_diff.h"
 
@@ -212,6 +214,22 @@ QString SLoadMessage::subject() const
 	if (!Node.isEmpty())
 		return QString("Node '%1'").arg(Node);
 	return QStringLiteral("Scene");
+}
+
+QString SLoadMessage::words() const
+{
+	QString text = Label;
+	if (text.isEmpty())
+	{
+		// (what it is about stands before a colon in many of them, and what is wrong after it)
+		text = Text;
+		static const QRegularExpression about("^(?:Node|The node|Material) '[^']*': ");
+		text.remove(about);
+		text = shortReason(text);
+	}
+	if ((Material == 0 && Node.isEmpty()) || text.contains("'" + (Material != 0 ? MaterialName : Node) + "'"))
+		return text.left(1).toUpper() + text.mid(1);
+	return subject() + ": " + text;
 }
 
 bool IEditorDocument::isDirty() const

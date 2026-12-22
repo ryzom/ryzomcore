@@ -275,6 +275,20 @@ QString CLightingController::lightmapStatusLabel() const
 	return labels.join(". ");
 }
 
+bool CLightingController::lightmapsRunning() const
+{
+	const TLightmapState state = m_Preview && m_Preview->enabled() ? m_Preview->status().State : LightmapOff;
+	const QString zones = m_ZonePreview ? m_ZonePreview->status().State : QString();
+	return (state >= LightmapWaiting && state <= LightmapCalculating) || zones == "waiting" || zones == "calculating";
+}
+
+bool CLightingController::lightmapsCalculated() const
+{
+	const TLightmapState state = m_Preview && m_Preview->enabled() ? m_Preview->status().State : LightmapOff;
+	const QString zones = m_ZonePreview ? m_ZonePreview->status().State : QString();
+	return !lightmapsRunning() && (state == LightmapDone || state == LightmapFailed || zones == "done" || zones == "failed");
+}
+
 QVector<SNote> CLightingController::lightmapNotes() const
 {
 	QVector<SNote> notes;

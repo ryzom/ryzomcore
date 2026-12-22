@@ -118,6 +118,9 @@ public:
 	QStringList lightmapStatusLines() const;
 	/// The same in a few words, on one line for the status bar ("Lightmaps: 4 of 4 receivers lit in 0.8 s").
 	QString lightmapStatusLabel() const;
+	/// A calculation of the lightmaps or of the landscape runs, or waits to start; and one has ended (not: there is none to make).
+	bool lightmapsRunning() const;
+	bool lightmapsCalculated() const;
 	/// What the Lighting panel says under the switch, a line each with the text behind it: the state of each calculation, that
 	/// the project's settings are not known, what is wrong with the scene, the receivers and the zones that failed with their
 	/// reasons, the shadow textures that are not found. None while the switch is off.

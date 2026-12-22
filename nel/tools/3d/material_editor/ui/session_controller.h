@@ -360,9 +360,12 @@ private:
 	void updateViewLightmaps();
 	/// The line of the Lighting panel: the state of the shapes' lightmaps and of the landscape's lumels.
 	void updateLightmapStatus();
-	/// What the last save of a document said besides its result (IEditorDocument::saveNotes), in the
-	/// status line; the Material panel follows saveNotesChanged.
-	void showSaveNotes(IEditorDocument *document);
+	/// The status bar's one line after a load: said ("a.max open"), with the errors and warnings counted and the first of them.
+	void sayLoaded(IEditorDocument *document, const QString &said);
+	/// Takes away what the status bar says of the scene: another one opens, or it was closed.
+	void forgetSceneMessages();
+	/// And after a save: said ("a.max saved") with what became of the files, or with what needs attention, which waits.
+	void saySaved(IEditorDocument *document, const QString &said);
 	/// Before a save: the view as the source of the thumbnail when it shows the document, none otherwise.
 	void prepareThumbnail(IEditorDocument *document);
 	/// After a save: a thumbnail kept as it was is said once in the Messages of the scene (as information) and in the log.
@@ -414,6 +417,11 @@ private:
 	void onDependenciesChanged(const QStringList &changed, const QStringList &vanished);
 
 	QString m_ScenePath;
+	/// The end of the last calculation of lightmaps the status bar said; the Lightmaps switch as it was then, and whether it was
+	/// switched on since (a scene without lightmaps answers it once).
+	QString m_LightmapsSaid;
+	bool m_LightmapsOn = false;
+	bool m_LightmapsSwitched = false;
 	TSceneState m_SceneState = SceneNone;
 	QString m_SceneDetail;
 

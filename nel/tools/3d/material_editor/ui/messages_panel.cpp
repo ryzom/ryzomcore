@@ -123,7 +123,7 @@ int CMessagesPanel::count(TProblemLevel level) const
 	return n;
 }
 
-QString CMessagesPanel::countText() const
+QString CMessagesPanel::countText(bool withNotes) const
 {
 	QStringList parts;
 	const int errors = count(ProblemError);
@@ -133,7 +133,7 @@ QString CMessagesPanel::countText() const
 		parts << QString("%1 %2").arg(errors).arg(errors == 1 ? "error" : "errors");
 	if (warnings)
 		parts << QString("%1 %2").arg(warnings).arg(warnings == 1 ? "warning" : "warnings");
-	if (notes)
+	if (notes && withNotes)
 		parts << QString("%1 %2").arg(notes).arg(notes == 1 ? "note" : "notes");
 	return parts.join(", ");
 }

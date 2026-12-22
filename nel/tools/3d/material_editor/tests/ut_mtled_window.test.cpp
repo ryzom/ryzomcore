@@ -667,11 +667,12 @@ TEST(CUTMtledWindow, theMessagesOfALoadShowInTheMessagesTabAndTheLog)
 	EXPECT_FALSE(panel->headerInfo()->pixmap(Qt::ReturnByValue).isNull());
 	EXPECT_TRUE(panel->headerInfo()->toolTip().contains("The messages of opening the file, as they were then.")) << panel->headerInfo()->toolTip().toStdString();
 
-	// the status bar: the error line as before, and one line about the load that leads to the tab
-	EXPECT_FALSE(window.errorText().contains("stone_wall")) << "the memory document gives no summary of its own";
+	// the status bar: one line about the load, with a button that leads to the tab
+	EXPECT_EQ(window.errorText().section('\n', 0, 0).toStdString(), "fy_hof_armor.max open: 1 error, 1 warning. Material 'stone_wall': Texture 'stone_wall.tga' is not found in the texture folders of the project.");
+	EXPECT_TRUE(window.statusBar()->currentMessage().isEmpty()) << window.statusBar()->currentMessage().toStdString();
 	QToolButton *line = window.loadMessagesButton();
 	EXPECT_TRUE(line->isVisible());
-	EXPECT_EQ(line->text(), QString("fy_hof_armor.max opened with 1 error, 1 warning, 1 note"));
+	EXPECT_EQ(line->text(), QString("Show"));
 
 	// the log: each at its level (an error of a load is a warning of NeL's log that says error)
 	NLQT::CCommandLogDisplayer *log = window.logPanel();
@@ -680,7 +681,7 @@ TEST(CUTMtledWindow, theMessagesOfALoadShowInTheMessagesTabAndTheLog)
 	EXPECT_EQ(logType(log, "Load of fy_hof_armor.max, note (Node 'stone_ball'): " + note.Text), (int)NLMISC::CLog::NL_LOG_INFO);
 	EXPECT_TRUE(log->output()->toPlainText().contains("note (Node 'stone_ball')"));
 
-	// the line of the status bar opens the tab
+	// the button of the status bar opens the tab
 	line->click();
 	processEvents();
 	EXPECT_TRUE(window.isBottomPanelShown());
@@ -716,7 +717,9 @@ TEST(CUTMtledWindow, theMessagesOfALoadShowInTheMessagesTabAndTheLog)
 	ASSERT_EQ(panel->messages().size(), 1);
 	EXPECT_EQ(panel->scene(), QString("canopy.max"));
 	EXPECT_EQ(tabs->tabText(CMainWindow::BottomMessages), QString("Messages (1)"));
-	EXPECT_EQ(line->text(), QString("canopy.max opened with 1 warning"));
+	EXPECT_EQ(window.messageText().section('\n', 0, 0).toStdString(), "canopy.max open: 1 warning. The micro-vegetation of the tiles is not shown.");
+	EXPECT_TRUE(window.errorText().isEmpty()) << window.errorText().toStdString();
+	EXPECT_TRUE(line->isVisible());
 	EXPECT_EQ(tree->topLevelItemCount(), 1);
 	EXPECT_EQ(logType(log, "Load of canopy.max, warning (Scene): The micro-vegetation of the tiles is not shown."), (int)NLMISC::CLog::NL_LOG_WARNING);
 
@@ -728,6 +731,7 @@ TEST(CUTMtledWindow, theMessagesOfALoadShowInTheMessagesTabAndTheLog)
 	EXPECT_EQ(tabs->tabText(CMainWindow::BottomMessages), QString("Messages"));
 	EXPECT_EQ(window.bottomTabsPanel()->tabIcon(CMainWindow::BottomMessages).cacheKey(), Icons::tabMessages().cacheKey());
 	EXPECT_FALSE(line->isVisible());
+	EXPECT_TRUE(window.messageText().isEmpty()) << window.messageText().toStdString();
 	EXPECT_EQ(panel->header()->text(), QString("No scene is open."));
 	EXPECT_TRUE(panel->headerInfo()->isHidden());
 	window.setSession(nullptr);
@@ -975,7 +979,6 @@ TEST(CUTMtledWindow, theEditorsSeveritiesTakeTheirOwnColoursInBothThemes)
 		EXPECT_LT(colourDistance(markColour(tree->topLevelItem(1)->icon(0)), amber), 40) << markColour(tree->topLevelItem(1)->icon(0)).name().toStdString();
 		EXPECT_LT(colourDistance(markColour(tree->topLevelItem(2)->icon(0)), blue), 10) << markColour(tree->topLevelItem(2)->icon(0)).name().toStdString();
 		EXPECT_LT(colourDistance(markColour(window.bottomTabs()->tabIcon(CMainWindow::BottomMessages)), red), 40) << "the tab marks the worst";
-		EXPECT_LT(colourDistance(markColour(window.loadMessagesButton()->icon()), red), 40);
 		EXPECT_LT(colourDistance(markColour(QIcon(errorIcon->pixmap(Qt::ReturnByValue))), red), 40);
 		// the Material panel's error and warning in their colours, each line with the same mark
 		EXPECT_EQ(notes->lineLabel(0)->palette().color(QPalette::WindowText).name().toStdString(), red.name().toStdString());

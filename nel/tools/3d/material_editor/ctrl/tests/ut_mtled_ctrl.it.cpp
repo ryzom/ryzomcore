@@ -1427,8 +1427,9 @@ TEST(MtledCtrl, AnEndpointWithUntrustedContentGivesTheTextsOfTheWindowWithoutPla
 	// the status line, its error, the title, a label and its tooltip
 	uint64 from = 0;
 	f.run([&](CCtrlTestClient &client) { from = nextEvent(client); });
-	window->showHint(text, 120000);
+	// (the passing one after the error: it stands over what waits, and an error that comes would take it away)
 	window->showError(text);
+	window->showHint(text, 120000);
 	const QString title = window->windowTitle();
 	window->setWindowTitle(text);
 	QLabel *label = new QLabel(text, window->statusBar());
@@ -1444,6 +1445,9 @@ TEST(MtledCtrl, AnEndpointWithUntrustedContentGivesTheTextsOfTheWindowWithoutPla
 		    << state.get("status").getString();
 		// a path in the graphics folder stays
 		EXPECT_NE(std::string::npos, state.get("error").getString().find(inside.toStdString())) << state.get("error").getString();
+		// the message that waits under it, with its level
+		EXPECT_EQ(state.get("message").get("level").getString(), "error") << state.toString();
+		EXPECT_EQ(state.get("message").get("text").getString(), state.get("error").getString());
 		expectNoPlace(forms, ok(client, "ctrl.state"), "ctrl.state");
 		const CJsonValue shown = events(client, { "status", "error_shown" }, from, 5000);
 		EXPECT_TRUE(hasEvent(shown, "status")) << shown.toString();

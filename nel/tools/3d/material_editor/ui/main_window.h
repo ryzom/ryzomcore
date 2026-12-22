@@ -30,6 +30,7 @@
 #define NL_MATERIAL_EDITOR_MAIN_WINDOW_H
 
 #include "project.h"
+#include "ui/edit_interfaces.h"
 #include "viewport/lighting.h"
 #include "viewport/viewport_options.h"
 
@@ -72,11 +73,13 @@ class QPushButton;
 class QSplitter;
 class QStackedWidget;
 class QTabBar;
+class QTimer;
 class QToolButton;
 class QUndoGroup;
 class QVBoxLayout;
 
 namespace NLMTLUI {
+class CElidedLabel;
 class CSettingsRolloutStateStore;
 class CSplitToolButton;
 class CTabbedPanel;
@@ -317,13 +320,15 @@ public:
 	bool isLightingPanelShown() const;
 
 	// --- status bar
-	void showHint(const QString &text, int timeout = 0);
-	/// The line of the lightmap preview in the status bar (its state and progress), and the text of its tooltip; an empty line
-	/// hides it.
+	// one message at a time, at the left: a passing one (showHint, a status tip) stands over the one that waits (showError,
+	// showMessage), which is there again after it. What runs has its progress at the right end
+	/// A message that passes, after timeout milliseconds (0: with the next one).
+	void showHint(const QString &text, int timeout = 8000);
+	/// The progress of the lightmap preview at the right end of the status bar while it runs, and the text of its tooltip; an empty
+	/// line hides it.
 	void setLightmapStatus(const QString &label, const QString &text);
 	QLabel *lightmapStatusLabel() const { return m_LightmapStatus; }
-	/// The status bar's line of a load that left warnings or notes: the scene and the counts; a click opens the Messages tab.
-	/// Hidden when the last load left none (its errors are the error line's).
+	/// "Show", beside the message of a load that left errors or warnings: opens the Messages tab. Hidden for every other message.
 	QToolButton *loadMessagesButton() const { return m_LoadMessages; }
 	/// View > Lighting > Lightmaps, the switch of the Lighting panel for the keyboard.
 	QAction *lightmapsAction() const { return m_LightmapsAction; }
@@ -331,18 +336,32 @@ public:
 	/// of the settings (SLighting::LightmapSettings), the one in force checked.
 	QMenu *lightmapSettingsMenu() const { return m_LightmapSettingsMenu; }
 	QAction *lightmapSettingsAction(TLightmapSettings settings) const;
-	/// Stays until dismissed; also written to the log, whole. shown, when given, is the text the status line shows (its paths
-	/// as the window shows them, shownPath); the tooltip has the whole text. An error shown over one not dismissed yet does
-	/// not replace it: the messages not dismissed are kept, the newest shown, "+n" beside it with the others in its tooltip
-	/// (the same text again moves to the top; the oldest go past MaxPendingErrors, the log has them).
+	/// A message that waits until it is dismissed, with the mark of its level. shown is the line of the status bar (its paths as
+	/// the window shows them, shownPath; its first line when it has several), text the whole of it, its tooltip. One shown over
+	/// another does not replace it: they are kept, the newest of the most serious level shown, "+n" beside it with the others in
+	/// its tooltip (the same text again moves to the top; the oldest go past MaxPendingErrors, the log has them). topic: what it
+	/// is about, when a later one on the same takes its place and clearMessages can take it away (s_LoadTopic and the others);
+	/// timeout: it goes by itself after so many milliseconds.
+	void showMessage(TProblemLevel level, const QString &topic, const QString &shown, const QString &text, int timeout = 0);
+	/// An error that waits until it is dismissed (showMessage without a topic), also written to the log, whole.
 	void showError(const QString &text, const QString &shown = QString());
+	/// Takes the message of a topic away.
+	void clearMessages(const QString &topic);
+	/// The topics of messages: what the opening of the scene left, what its last save did, how the calculation of its lightmaps ended.
+	static const char *const LoadTopic;
+	static const char *const SaveTopic;
+	static const char *const LightmapTopic;
+	/// How long the warnings of a load are in the status bar; the Messages tab keeps their number and their mark.
+	static constexpr int LoadWarningTime = 15000;
+	/// The message that waits and is shown, whatever its level; its text is empty when there is none.
+	QString messageText(TProblemLevel *level = nullptr) const;
 	/// The Dismiss button: the message shown goes, the one it was shown over comes back.
 	void dismissError();
 	/// Every message goes.
 	void clearError();
-	/// The message shown; empty when none.
+	/// The newest error not dismissed yet (the message shown, as the errors stand over the warnings); empty when none.
 	QString errorText() const;
-	/// The messages not dismissed yet, the newest (the one shown) first.
+	/// The errors not dismissed yet, the newest first.
 	QStringList pendingErrors() const;
 	static constexpr int MaxPendingErrors = 32;
 
@@ -547,23 +566,32 @@ private:
 
 	// status bar
 	QLabel *m_ErrorIcon = nullptr;
-	QLabel *m_ErrorLabel = nullptr;
+	NLMTLUI::CElidedLabel *m_ErrorLabel = nullptr;
 	QLabel *m_LightmapStatus = nullptr;
 	QToolButton *m_LoadMessages = nullptr;
+	/// The message that waits, with its mark and buttons: what the status bar hides under a passing message.
+	QWidget *m_MessageLine = nullptr;
 	QAction *m_LightmapsAction = nullptr;
 	QMenu *m_LightmapSettingsMenu = nullptr;
 	QActionGroup *m_LightmapSettingsGroup = nullptr;
 	QToolButton *m_DismissError = nullptr;
 	QLabel *m_ErrorMore = nullptr;
-	/// The messages not dismissed: what the line shows and the whole text (its tooltip), the newest last.
-	struct SPendingError
+	/// The messages that wait: what the line shows and the whole text (its tooltip), the newest last.
+	struct SStandingMessage
 	{
 		QString Shown;
 		QString Text;
+		TProblemLevel Level;
+		QString Topic;
 	};
-	QList<SPendingError> m_Errors;
-	/// The status bar's part after a change of m_Errors.
-	void showPendingErrors();
+	QList<SStandingMessage> m_Messages;
+	/// Ends the message whose time is limited, of the topic beside it.
+	QTimer *m_MessageTimer = nullptr;
+	QString m_TimedTopic;
+	/// The index of the message shown: the newest of the most serious level; -1 without one.
+	int topMessage() const;
+	/// The status bar's part after a change of m_Messages.
+	void showStandingMessage();
 
 	CSessionController *m_Controller = nullptr;
 	CSceneFileCommands *m_FileCommands = nullptr;

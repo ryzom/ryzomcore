@@ -54,7 +54,7 @@ public:
 	const QVector<SLoadMessage> &messages() const { return m_Messages; }
 	int count(TProblemLevel level) const;
 	/// The counts in words ("1 error, 3 warnings, 2 notes"); empty for none.
-	QString countText() const;
+	QString countText(bool notes = true) const;
 	/// The most serious level of the messages; ProblemInformation also when there is none.
 	TProblemLevel worstLevel() const;
 	/// The mark of a level on a palette, the same wherever the window shows a level: a light in the colour of the editor's severity

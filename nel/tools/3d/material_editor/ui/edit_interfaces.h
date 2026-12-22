@@ -322,8 +322,13 @@ struct SLoadMessage
 	TMaterialId Material = 0;
 	QString MaterialName;
 
+	/// The message in a few words, for the status bar (may be empty: words() makes them of the text).
+	QString Label;
+
 	/// What it is about, in words: "Material 'Rock'", "Node 'Patch01'", else "Scene".
 	QString subject() const;
+	/// What is wrong in one short line, with what it is about.
+	QString words() const;
 	bool operator==(const SLoadMessage &o) const
 	{
 		return Level == o.Level && Text == o.Text && Detail == o.Detail && Node == o.Node && Material == o.Material && MaterialName == o.MaterialName;
@@ -894,10 +899,9 @@ public:
 	/// The default animation of a node (texture matrix tracks included); the caller owns it. Null
 	/// when the node has none.
 	virtual NL3D::CAnimation *buildNodeAnimation(quint32 node) const;
-	/// One line about what is wrong with the model as a whole after it opened (the textures that
-	/// are not found, counted, the first one in plain words); empty when nothing is. Lines after it hold
-	/// the details (what the path rules said), for the tooltip of the status bar and the log. The window
-	/// shows it once, the materials say the rest.
+	/// One line about what is wrong with the model as a whole after it opened (its first error, the textures that are not found,
+	/// counted), without the file and without the number of its errors, which the window says before it; empty when nothing is.
+	/// Lines after it hold the details (what the path rules said), for the tooltip of the status bar.
 	virtual QString loadSummary() const { return QString(); }
 	/// The time the scene is shown at where the file was saved at another time than its first frame ("frame 50", or
 	/// "frame 50, shown at frame 0" where it is shown at frame 0), which the status bar says once it is open; empty

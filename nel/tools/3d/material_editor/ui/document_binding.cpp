@@ -2002,19 +2002,22 @@ QString CDocumentBindingDocument::loadSummary() const
 {
 	if (!m_Document)
 		return QString();
-	// what is wrong in a line for the status bar, and what there is to know of it on the lines under it
+	// what is wrong in a line for the status bar, and what there is to know of it on the lines under it. (Neither the file nor how
+	// many errors there are: the window says both once, before it.)
 	QStringList parts, more;
-	// the first error about the model as a whole (a damaged sidecar), the count of the others
-	int errors = 0;
+	// the first error about the model as a whole (a damaged sidecar)
 	for (const NLMTLDOC::SProblem &problem : m_Document->messages())
 	{
 		if (problem.Severity != NLMTLDOC::SeverityError)
 			continue;
-		if (errors++ == 0)
-			parts << problemText(problem);
+		SLoadMessage message;
+		message.Text = problemText(problem);
+		message.Label = problem.Label;
+		message.Node = problem.Node;
+		parts << message.words() + ".";
+		more << message.Text;
+		break;
 	}
-	if (errors > 1)
-		parts << QString("(%1 more errors in the Messages tab)").arg(errors - 1);
 	// files, each counted once however many fields and materials name it; the first in plain words, the rules'
 	// own messages of all of them under the line (the tooltip of the status bar and the log)
 	QSet<QString> files;
@@ -2047,17 +2050,17 @@ QString CDocumentBindingDocument::loadSummary() const
 	const int textures = files.size();
 	if (textures == 1)
 	{
-		parts << QString("the texture '%1' is not found").arg(firstFile);
+		parts << QString("The texture '%1' is not found.").arg(firstFile);
 		more << QString("%1 The view shows magenta checks in its place.").arg(first);
 	}
 	else if (textures > 1)
 	{
-		parts << QString("%1 textures of %2 %3 not found").arg(textures).arg(materials).arg(materials == 1 ? QString("material are") : QString("materials are"));
+		parts << QString("%1 textures of %2 %3 not found.").arg(textures).arg(materials).arg(materials == 1 ? QString("material are") : QString("materials are"));
 		more << QString("The view shows magenta checks in their place, the Material panel lists them. The first: %1").arg(first);
 	}
 	if (parts.isEmpty())
 		return QString();
-	return (QStringList(QString("%1: %2").arg(QFileInfo(path()).fileName(), parts.join(' '))) + more + details).join("\n");
+	return (QStringList(parts.join(' ')) + more + details).join("\n");
 }
 
 QVector<SLoadMessage> CDocumentBindingDocument::loadMessages() const
@@ -2074,6 +2077,7 @@ QVector<SLoadMessage> CDocumentBindingDocument::loadMessages() const
 		message.Text = problemText(problem);
 		message.Detail = problem.Detail;
 		message.Node = problem.Node;
+		message.Label = problem.Label;
 		return message;
 	};
 	// what the view does not show of its particle systems as the game does, once for each file (a system it draws none of, and a

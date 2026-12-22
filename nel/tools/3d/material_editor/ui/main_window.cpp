@@ -76,6 +76,7 @@
 #include "ui/model_formats.h"
 #include "ui/info_split.h"
 #include "ui/node_page.h"
+#include "ui/note_list.h"
 #include "ui/notice_bar.h"
 #include "ui/panel_frame.h"
 #include "ui/panoply_selector.h"
@@ -86,6 +87,7 @@
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/derived_palette.h"
+#include "widgets/elided_label.h"
 #include "widgets/rollout.h"
 #include "widgets/severity_colours.h"
 #include "widgets/split_tool_button.h"
@@ -245,6 +247,10 @@ QList<int> percentages(int total, const QList<int> &parts)
 }
 
 } // namespace
+
+const char *const CMainWindow::LoadTopic = "load";
+const char *const CMainWindow::SaveTopic = "save";
+const char *const CMainWindow::LightmapTopic = "lightmaps";
 
 CMainWindow::CMainWindow(CEditorSettings *settings, TViewportDriver driver, QWidget *parent)
     : QMainWindow(parent)
@@ -985,15 +991,6 @@ void CMainWindow::updateBottomTabs()
 	m_BottomPanel->setTabText(BottomMessages, total ? QString("Messages (%1)").arg(total) : QString("Messages"));
 	m_BottomPanel->setTabIcon(BottomMessages, total ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel(), palette()) : Icons::tabMessages());
 	m_BottomPanel->setTabToolTip(BottomMessages, total ? QString("What opening %1 said: %2.").arg(scene, counts) : QString("What opening the scene said: its errors, warnings and notes."));
-	if (!m_LoadMessages)
-		return;
-	// the status bar's line: a load that left warnings or notes says so, and leads to them
-	const bool said = m_MessagesPanel->count(ProblemWarning) + m_MessagesPanel->count(ProblemInformation) > 0;
-	const QString name = m_LoadMessages->fontMetrics().elidedText(scene, Qt::ElideMiddle, 260);
-	m_LoadMessages->setText(said ? QString("%1 opened with %2").arg(name, counts) : QString());
-	m_LoadMessages->setIcon(said ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel(), palette()) : QIcon());
-	m_LoadMessages->setToolTip(said ? QString("Opening %1 said %2: a click shows them in the Messages tab at the bottom.").arg(scene, counts) : QString());
-	m_LoadMessages->setVisible(said);
 }
 
 void CMainWindow::createStartPage()
@@ -1299,34 +1296,47 @@ void CMainWindow::createToolBar()
 
 void CMainWindow::createStatusBar()
 {
-	m_ErrorIcon = new QLabel();
+	// the message that waits: its mark, one line of it, how many others wait, and what can be done with it. The status bar hides
+	// it while a passing message is shown, so there is one message at a time
+	m_MessageLine = new QWidget();
+	m_MessageLine->setObjectName("statusMessage");
+	QHBoxLayout *line = new QHBoxLayout(m_MessageLine);
+	line->setContentsMargins(2, 0, 0, 0);
+	line->setSpacing(6);
+	m_ErrorIcon = new QLabel(m_MessageLine);
 	m_ErrorIcon->setObjectName("errorIcon");
-	m_ErrorIcon->setPixmap(Icons::light(NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Error), 12));
-	m_ErrorLabel = new QLabel();
+	m_ErrorLabel = new NLMTLUI::CElidedLabel(QString(), m_MessageLine);
 	m_ErrorLabel->setObjectName("errorLabel");
-	m_ErrorLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	m_ErrorMore = new QLabel();
+	m_ErrorMore = new QLabel(m_MessageLine);
 	m_ErrorMore->setObjectName("errorMore");
-	m_DismissError = new QToolButton();
+	m_LoadMessages = new QToolButton(m_MessageLine);
+	m_LoadMessages->setObjectName("loadMessagesButton");
+	m_LoadMessages->setText("Show");
+	m_LoadMessages->setToolTip("Show what the opening of the file said, in the Messages tab at the bottom");
+	m_LoadMessages->setAutoRaise(true);
+	m_LoadMessages->setFocusPolicy(Qt::NoFocus);
+	connect(m_LoadMessages, &QToolButton::clicked, this, [this]() { showBottomTab(BottomMessages); });
+	m_DismissError = new QToolButton(m_MessageLine);
 	m_DismissError->setObjectName("dismissError");
 	m_DismissError->setText("Dismiss");
 	m_DismissError->setAutoRaise(true);
 	connect(m_DismissError, &QToolButton::clicked, this, &CMainWindow::dismissError);
+	line->addWidget(m_ErrorIcon);
+	line->addWidget(m_ErrorLabel);
+	line->addWidget(m_ErrorMore);
+	line->addWidget(m_LoadMessages);
+	line->addWidget(m_DismissError);
+	line->addStretch(1);
+	statusBar()->addWidget(m_MessageLine, 1);
+	m_MessageTimer = new QTimer(this);
+	m_MessageTimer->setObjectName("statusMessageTimer");
+	m_MessageTimer->setSingleShot(true);
+	connect(m_MessageTimer, &QTimer::timeout, this, [this]() { clearMessages(m_TimedTopic); });
+	// what runs, at the right end
 	m_LightmapStatus = new QLabel();
 	m_LightmapStatus->setObjectName("lightmapStatus");
 	m_LightmapStatus->hide();
-	m_LoadMessages = new QToolButton();
-	m_LoadMessages->setObjectName("loadMessagesButton");
-	m_LoadMessages->setAutoRaise(true);
-	m_LoadMessages->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-	m_LoadMessages->setFocusPolicy(Qt::NoFocus);
-	connect(m_LoadMessages, &QToolButton::clicked, this, [this]() { showBottomTab(BottomMessages); });
-	statusBar()->addPermanentWidget(m_LoadMessages);
 	statusBar()->addPermanentWidget(m_LightmapStatus);
-	statusBar()->addPermanentWidget(m_ErrorIcon);
-	statusBar()->addPermanentWidget(m_ErrorLabel);
-	statusBar()->addPermanentWidget(m_ErrorMore);
-	statusBar()->addPermanentWidget(m_DismissError);
 	clearError();
 	updateBottomTabs();
 }
@@ -1455,13 +1465,13 @@ void CMainWindow::changeEvent(QEvent *event)
 	QMainWindow::changeEvent(event);
 	if (event->type() == QEvent::ActivationChange && isActiveWindow())
 		emit windowActivated();
-	// a theme change: the marks of the tabs, of the status bar's line and of its error line in the colours of the new palette
+	// a theme change: the marks of the tabs and of the message of the status bar in the colours of the new palette
 	if (event->type() == QEvent::PaletteChange && m_MessagesPanel)
 		updateBottomTabs();
 	if (event->type() == QEvent::PaletteChange && m_EditTabs)
 		updateEditTabs();
-	if (event->type() == QEvent::PaletteChange && m_ErrorIcon)
-		m_ErrorIcon->setPixmap(Icons::light(NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Error), 12));
+	if (event->type() == QEvent::PaletteChange && m_MessageLine)
+		showStandingMessage();
 }
 
 bool CMainWindow::eventFilter(QObject *watched, QEvent *event)
@@ -1703,7 +1713,7 @@ bool CMainWindow::openFile(const QString &path, QString &error)
 		}
 		return false;
 	}
-	showHint(QString("Opening %1...").arg(shownPath(absolute)));
+	showHint(QString("Opening %1...").arg(shownPath(absolute)), 0);
 	return true;
 }
 
@@ -2357,81 +2367,116 @@ void CMainWindow::showHint(const QString &text, int timeout)
 void CMainWindow::showError(const QString &text, const QString &shown)
 {
 	nlwarning("Material editor: %s", text.toUtf8().constData());
-	const SPendingError error = { shown.isEmpty() ? text : shown, text };
-	// said again: the same message, on top
-	for (int i = m_Errors.size() - 1; i >= 0; --i)
+	showMessage(ProblemError, QString(), shown.isEmpty() ? text : shown, text);
+}
+
+void CMainWindow::showMessage(TProblemLevel level, const QString &topic, const QString &shown, const QString &text, int timeout)
+{
+	// said again, or a later word on the same matter: one message, on top
+	for (int i = m_Messages.size() - 1; i >= 0; --i)
 	{
-		if (m_Errors[i].Shown == error.Shown)
-			m_Errors.removeAt(i);
+		if (m_Messages[i].Shown == shown || (!topic.isEmpty() && m_Messages[i].Topic == topic))
+			m_Messages.removeAt(i);
 	}
-	m_Errors.append(error);
-	while (m_Errors.size() > MaxPendingErrors)
-		m_Errors.removeFirst();
-	showPendingErrors();
+	const SStandingMessage message = { shown, text, level, topic };
+	m_Messages.append(message);
+	while (m_Messages.size() > MaxPendingErrors)
+		m_Messages.removeFirst();
+	if (timeout > 0)
+	{
+		m_TimedTopic = topic;
+		m_MessageTimer->start(timeout);
+	}
+	else if (m_TimedTopic == topic)
+	{
+		m_MessageTimer->stop();
+	}
+	// what waits for the user is not put behind what passes
+	statusBar()->clearMessage();
+	showStandingMessage();
+}
+
+int CMainWindow::topMessage() const
+{
+	int top = -1;
+	for (int i = 0; i < m_Messages.size(); ++i)
+	{
+		if (top < 0 || m_Messages[i].Level >= m_Messages[top].Level)
+			top = i;
+	}
+	return top;
+}
+
+void CMainWindow::clearMessages(const QString &topic)
+{
+	for (int i = m_Messages.size() - 1; i >= 0; --i)
+	{
+		if (m_Messages[i].Topic == topic)
+			m_Messages.removeAt(i);
+	}
+	showStandingMessage();
 }
 
 void CMainWindow::dismissError()
 {
-	if (!m_Errors.isEmpty())
-		m_Errors.removeLast();
-	showPendingErrors();
+	const int top = topMessage();
+	if (top >= 0)
+		m_Messages.removeAt(top);
+	showStandingMessage();
 }
 
 void CMainWindow::clearError()
 {
-	m_Errors.clear();
-	showPendingErrors();
+	m_Messages.clear();
+	showStandingMessage();
 }
 
-void CMainWindow::showPendingErrors()
+void CMainWindow::showStandingMessage()
 {
-	if (m_Errors.isEmpty())
+	const int top = topMessage();
+	const bool any = top >= 0;
+	// the messages it stands over, the newest first: each comes back as the one above it is dismissed
+	QStringList others;
+	for (int i = m_Messages.size() - 1; i >= 0; --i)
 	{
-		m_ErrorLabel->clear();
-		m_ErrorLabel->setToolTip(QString());
-		m_ErrorMore->clear();
-		m_ErrorMore->setToolTip(QString());
-		m_ErrorIcon->hide();
-		m_ErrorLabel->hide();
-		m_ErrorMore->hide();
-		m_DismissError->hide();
-		return;
+		if (i != top)
+			others << m_Messages[i].Shown.section('\n', 0, 0);
 	}
-	const SPendingError &top = m_Errors.last();
-	m_ErrorLabel->setText(m_ErrorLabel->fontMetrics().elidedText(top.Shown.section('\n', 0, 0), Qt::ElideRight, 600));
-	m_ErrorLabel->setToolTip(top.Text);
-	const int earlier = m_Errors.size() - 1;
-	if (earlier > 0)
-	{
-		// the messages it was shown over, the newest first: each comes back as the one above it is dismissed
-		QStringList lines;
-		for (int i = earlier - 1; i >= 0; --i)
-			lines << m_Errors[i].Shown.section('\n', 0, 0);
-		m_ErrorMore->setText(QString("+%1").arg(earlier));
-		m_ErrorMore->setToolTip(QString("Earlier messages, not dismissed yet (Dismiss shows the one before):\n%1").arg(lines.join("\n")));
-		m_DismissError->setToolTip("Dismiss this message: the one before it is shown again");
-	}
-	else
-	{
-		m_ErrorMore->clear();
-		m_ErrorMore->setToolTip(QString());
-		m_DismissError->setToolTip("Dismiss this message (the log of the editor keeps it)");
-	}
-	m_ErrorIcon->show();
-	m_ErrorLabel->show();
-	m_ErrorMore->setVisible(earlier > 0);
-	m_DismissError->show();
+	m_ErrorLabel->setText(any ? m_Messages[top].Shown.section('\n', 0, 0) : QString());
+	m_ErrorLabel->setToolTip(any ? m_Messages[top].Text : QString());
+	if (any)
+		m_ErrorIcon->setPixmap(CNoteList::mark(m_Messages[top].Level, palette()));
+	m_ErrorMore->setText(others.isEmpty() ? QString() : QString("+%1").arg(others.size()));
+	m_ErrorMore->setToolTip(others.isEmpty() ? QString() : QString("Other messages, not dismissed yet (Dismiss shows the next one):\n%1").arg(others.join("\n")));
+	m_DismissError->setToolTip(others.isEmpty() ? QString("Dismiss this message (the log of the editor keeps it)") : QString("Dismiss this message: the next one is shown"));
+	m_ErrorIcon->setVisible(any);
+	m_ErrorLabel->setVisible(any);
+	m_ErrorMore->setVisible(!others.isEmpty());
+	m_LoadMessages->setVisible(any && m_Messages[top].Topic == QLatin1String(LoadTopic));
+	m_DismissError->setVisible(any);
+}
+
+QString CMainWindow::messageText(TProblemLevel *level) const
+{
+	const int top = topMessage();
+	if (level)
+		*level = top >= 0 ? m_Messages[top].Level : ProblemInformation;
+	return top >= 0 ? m_Messages[top].Shown : QString();
 }
 
 QString CMainWindow::errorText() const
 {
-	return m_Errors.isEmpty() ? QString() : m_Errors.last().Shown;
+	const QStringList errors = pendingErrors();
+	return errors.isEmpty() ? QString() : errors.first();
 }
 
 QStringList CMainWindow::pendingErrors() const
 {
 	QStringList list;
-	for (int i = m_Errors.size() - 1; i >= 0; --i)
-		list << m_Errors[i].Shown;
+	for (int i = m_Messages.size() - 1; i >= 0; --i)
+	{
+		if (m_Messages[i].Level == ProblemError)
+			list << m_Messages[i].Shown;
+	}
 	return list;
 }

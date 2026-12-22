@@ -1754,6 +1754,10 @@ TEST(CUTMtledLightmaps, theFailedReceiversShowInTheWindow)
 	std::vector<SLightmapReceiverState> receivers = preview->receivers();
 	ASSERT_FALSE(receivers.empty());
 	ASSERT_EQ(receivers[0].Status, QString("failed"));
+	// the status bar: an error that waits, and no progress of something that runs
+	EXPECT_TRUE(f.window()->errorText().startsWith("Lightmaps: 1 receiver failed.")) << f.window()->errorText().toStdString();
+	EXPECT_TRUE(f.window()->errorText().contains("the test failure of the receiver")) << f.window()->errorText().toStdString();
+	EXPECT_FALSE(f.window()->lightmapStatusLabel()->isVisible());
 	// the Lighting panel
 	f.window()->showLightingPanel();
 	CLightingPanel *panel = f.window()->lightingPanel();

@@ -399,7 +399,7 @@ TEST(CUTMtledZones, withoutATileBankTheZonesShowInChecks)
 		logged = logged || (line.Type == NLMISC::CLog::NL_LOG_WARNING && line.Plain.contains("Load of testzone.max, warning (Scene): The zones are shown in a check pattern"));
 	EXPECT_TRUE(logged);
 	EXPECT_TRUE(f.window()->loadMessagesButton()->isVisible());
-	EXPECT_TRUE(f.window()->loadMessagesButton()->text().startsWith("testzone.max opened with ")) << f.window()->loadMessagesButton()->text().toStdString();
+	EXPECT_TRUE(f.window()->messageText().startsWith("testzone.max open: ")) << f.window()->messageText().toStdString();
 	EXPECT_FALSE(f.window()->errorText().contains("check pattern")) << f.window()->errorText().toStdString();
 	// (a load that leaves messages does not change the tab shown: the Messages tab says them with its count)
 	EXPECT_EQ(f.window()->bottomTabs()->currentIndex(), (int)CMainWindow::BottomMaterials);
@@ -701,15 +701,16 @@ TEST(CUTMtledZones, theLightmapsSwitchLightsTheZonesOfASceneWithoutLightmapRecei
 	EXPECT_GT(darkLumels(core, 1, 255), 0u) << "the lumels of the zone are not those of a lighting";
 	f.settle(100);
 	// the status bar and the panel: the landscape's line, without the shapes' "none for this scene"
-	const QString bar = f.window()->lightmapStatusLabel()->toolTip();
+	const QString bar = f.window()->statusBar()->currentMessage();
 	EXPECT_TRUE(bar.startsWith("Landscape: ")) << bar.toStdString();
+	EXPECT_FALSE(f.window()->lightmapStatusLabel()->isVisible()) << "nothing runs";
 	EXPECT_FALSE(bar.contains("none for this scene")) << bar.toStdString();
 	ASSERT_EQ(panel->lightmapStatus()->lines().size(), 1) << panel->lightmapStatus()->fullText().toStdString();
 	const QString line = panel->lightmapStatus()->lines()[0];
 	EXPECT_EQ(line, preview->status().Label);
 	EXPECT_TRUE(line.startsWith("Landscape: ")) << line.toStdString();
-	// (the label of the status bar is that line, its tooltip the whole)
-	EXPECT_EQ(f.window()->lightmapStatusLabel()->text(), line);
+	// (what the status bar said at the end is that line)
+	EXPECT_EQ(bar.toStdString(), line.toStdString());
 	EXPECT_EQ(panel->lightmapStatus()->lineToolTip(0), preview->status().Text);
 	f.window()->lightingPanel()->grab().save(reviewZonesDir() + "/lightmaps_zones_alone_panel.png");
 

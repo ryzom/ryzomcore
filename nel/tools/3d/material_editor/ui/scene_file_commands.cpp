@@ -143,7 +143,10 @@ CSceneFileCommands::CSceneFileCommands(CMainWindow *window, CEditorSettings *set
 	m_CancelButton = new QPushButton("Cancel", m_Progress);
 	m_CancelButton->setObjectName("exportCancel");
 	m_CancelButton->setToolTip("Stop the export: nothing of it is written");
+	// (at the size of its word, whatever room the bar has)
+	m_CancelButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 	connect(m_CancelButton, &QPushButton::clicked, this, &CSceneFileCommands::cancel);
+	row->addStretch(1);
 	row->addWidget(m_ProgressText);
 	row->addWidget(m_ProgressBar);
 	row->addWidget(m_CancelButton);
@@ -637,9 +640,9 @@ bool CSceneFileCommands::openSaved(const QString &target, const QString &source,
 	if (!ours)
 	{
 		m_SaveAsNotOpened = "The scene shown is another file now: the glTF was written and not opened.";
-		m_Window->showHint(QString("Saved as %1 (%2 files written); the scene shown now stays: open the glTF with File > Open.").arg(nameOf(target), QString::number(written.size())) + files, 10000);
 		if (!said.isEmpty())
-			m_Window->showError(said);
+			sayOfSaved(said);
+		m_Window->showHint(QString("Saved as %1 (%2 files written); the scene shown now stays: open the glTF with File > Open.").arg(nameOf(target), QString::number(written.size())) + files, 10000);
 		emit savedAs(target);
 		return true;
 	}
@@ -661,9 +664,9 @@ bool CSceneFileCommands::openSaved(const QString &target, const QString &source,
 			m_SaveAsNotOpened = QString("%1 got unsaved edits while it was saved as glTF: the glTF was written without them and not opened (open it once "
 			                            "they are saved or dropped).")
 			                        .arg(nameOf(before));
-		m_Window->showHint(QString("Saved as %1 (%2 files written).").arg(nameOf(target), QString::number(written.size())) + files, 10000);
 		if (!said.isEmpty())
-			m_Window->showError(said);
+			sayOfSaved(said);
+		m_Window->showHint(QString("Saved as %1 (%2 files written).").arg(nameOf(target), QString::number(written.size())) + files, 10000);
 		emit savedAs(target);
 		return true;
 	}
@@ -691,12 +694,12 @@ bool CSceneFileCommands::openSaved(const QString &target, const QString &source,
 				m_SaveAsNotOpened = QString("%1 stays open: %2 was written from it as it was before it %3, and not opened (Save As glTF again to have the "
 				                            "changes in the glTF).")
 				                        .arg(nameOf(before), nameOf(target), how);
+			if (!said.isEmpty())
+				sayOfSaved(said);
 			m_Window->showHint(QString("Saved as %1 (%2 files written); %3 stays open, with changes the glTF does not have.")
 			                       .arg(nameOf(target), QString::number(written.size()), nameOf(before))
 			        + files,
 			    10000);
-			if (!said.isEmpty())
-				m_Window->showError(said);
 			emit savedAs(target);
 			return true;
 		}
@@ -711,9 +714,9 @@ bool CSceneFileCommands::openSaved(const QString &target, const QString &source,
 	{
 		if (error.isEmpty())
 			error = QString("Saved as %1, which was not opened: the scene keeps its edits. Open the glTF with File > Open.").arg(nameOf(target));
-		m_Window->showHint(QString("Saved as %1 (%2 files written).").arg(nameOf(target), QString::number(written.size())) + files, 10000);
 		if (!said.isEmpty())
-			m_Window->showError(said);
+			sayOfSaved(said);
+		m_Window->showHint(QString("Saved as %1 (%2 files written).").arg(nameOf(target), QString::number(written.size())) + files, 10000);
 		emit savedAs(target);
 		return false;
 	}
@@ -727,6 +730,13 @@ bool CSceneFileCommands::openSaved(const QString &target, const QString &source,
 	nlinfo("Material editor: saved %s as %s (%s)", before.toUtf8().constData(), target.toUtf8().constData(), written.join(", ").toUtf8().constData());
 	emit savedAs(target);
 	return true;
+}
+
+void CSceneFileCommands::sayOfSaved(const QString &said)
+{
+	// the glTF was written: what the conversion said of the file is to look at, no error of the save
+	nlwarning("Material editor: %s", said.toUtf8().constData());
+	m_Window->showMessage(ProblemWarning, CMainWindow::SaveTopic, said, said);
 }
 
 void CSceneFileCommands::onSceneChanged()
@@ -745,9 +755,10 @@ void CSceneFileCommands::onSceneChanged()
 	const QString notes = m_OpenedNotes;
 	m_OpenedHintPath.clear();
 	QTimer::singleShot(0, this, [this, hint, notes]() {
-		m_Window->showHint(hint, 15000);
+		// (what waits first: the hint passes over it)
 		if (!notes.isEmpty())
-			m_Window->showError(notes);
+			sayOfSaved(notes);
+		m_Window->showHint(hint, 15000);
 	});
 }
 
@@ -968,7 +979,8 @@ void CSceneFileCommands::onJobFinished()
 		}
 		const SToolJobResult &result = m_Job->result();
 		const QString first = text.section('\n', 0, 0);
-		if (result.Cancelled || result.failedCount() > 0 || !result.Error.isEmpty() || !result.NotMoved.isEmpty())
+		// (cancelled by the user: nothing went wrong)
+		if (result.failedCount() > 0 || !result.Error.isEmpty() || !result.NotMoved.isEmpty())
 			m_Window->showError(first);
 		else
 			m_Window->showHint(first, 10000);

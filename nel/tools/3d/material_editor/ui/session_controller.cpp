@@ -38,6 +38,7 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QStatusBar>
 #include <QTimer>
 #include <QUndoGroup>
 #include <QUndoStack>
@@ -397,8 +398,40 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 
 void CSessionController::updateLightmapStatus()
 {
-	// the shapes' lightmaps, then the landscape's lumels
-	m_Window->setLightmapStatus(m_Window->lighting()->lightmapStatusLabel(), m_Window->lighting()->lightmapStatusLines().join(QChar('\n')));
+	// while a calculation runs, its progress at the right end of the status bar (the shapes' lightmaps, then the landscape's lumels)
+	const CLightingController *lighting = m_Window->lighting();
+	const QString label = lighting->lightmapStatusLabel(), text = lighting->lightmapStatusLines().join(QChar('\n'));
+	const bool running = lighting->lightmapsRunning(), on = lighting->lighting().Lightmaps;
+	m_LightmapsSwitched = on && (m_LightmapsSwitched || !m_LightmapsOn);
+	m_LightmapsOn = on;
+	m_Window->setLightmapStatus(running ? label : QString(), text);
+	if (running || label.isEmpty())
+	{
+		m_LightmapsSaid.clear();
+		m_Window->clearMessages(CMainWindow::LightmapTopic);
+		return;
+	}
+	// how it ended is said once, as every message: what failed waits for the user, the rest passes (the Lights tab keeps the line).
+	// (A scene without lightmaps says so where the switch is, and here when it was switched on.)
+	if (text == m_LightmapsSaid || (!lighting->lightmapsCalculated() && !m_LightmapsSwitched))
+		return;
+	m_LightmapsSaid = text;
+	m_LightmapsSwitched = false;
+	for (const SNote &note : lighting->lightmapNotes())
+	{
+		if (note.Level != ProblemError)
+			continue;
+		// (what the lines say of themselves, "Lightmaps: " or "Landscape: ", once)
+		const QString what = note.Label.startsWith("Landscape: ") ? QString("Landscape: ") : QString("Lightmaps: ");
+		QString failed = note.Label.startsWith(what) ? note.Label : what + note.Label;
+		if (label.startsWith(what))
+			failed += ". " + label.mid(what.size());
+		failed += "\n" + note.Text + "\n" + text;
+		nlwarning("Material editor: %s", failed.toUtf8().constData());
+		m_Window->showMessage(ProblemError, CMainWindow::LightmapTopic, failed, failed);
+		return;
+	}
+	m_Window->showHint(label, 5000);
 }
 
 CSessionController::~CSessionController()
@@ -601,6 +634,7 @@ bool CSessionController::closeScene(TUnsavedEdits unsaved, QString *error)
 	// a load that runs goes on in its thread, unseen (NLMTLDOC::CSession::close)
 	m_Session->close(path);
 	setSceneState(SceneNone, QString());
+	forgetSceneMessages();
 	updateActions();
 	return true;
 }
@@ -610,7 +644,8 @@ void CSessionController::onLoadStarted(const QString &path)
 	if (!sameFile(path, m_ScenePath))
 		return;
 	setSceneState(SceneLoading, "Opening");
-	m_Window->showHint(QString("Opening %1...").arg(fileNameOf(path)));
+	forgetSceneMessages();
+	m_Window->showHint(QString("Opening %1...").arg(fileNameOf(path)), 0);
 }
 
 void CSessionController::onLoadProgress(const QString &path, const QString &message)
@@ -619,7 +654,7 @@ void CSessionController::onLoadProgress(const QString &path, const QString &mess
 		return;
 	if (m_SceneState != SceneOpen)
 		setSceneState(SceneLoading, message);
-	m_Window->showHint(QString("%1: %2").arg(fileNameOf(path), message));
+	m_Window->showHint(QString("%1: %2").arg(fileNameOf(path), message), 0);
 	// a revert loads: the scene takes no assignment until it is done
 	forgetAssignChecks();
 	updateActions();
@@ -640,15 +675,48 @@ void CSessionController::onLoadFinished(const QString &path)
 	// the panels on the model first: the window shows the view for an open scene with its document
 	activate(document);
 	setSceneState(SceneOpen, QString());
-	// what is wrong with the model as a whole, in one line (no dialog per texture)
-	const QString summary = document->loadSummary();
 	// (a file saved at another time than its first frame: the time it is shown at, which the Messages tab explains)
 	const QString shownAt = document->shownAtText();
-	m_Window->showHint(shownAt.isEmpty() ? QString("%1 open").arg(fileNameOf(path)) : QString("%1 open at %2").arg(fileNameOf(path), shownAt), 5000);
-	if (!summary.isEmpty())
-		m_Window->showError(summary);
-	// every message, the warnings and notes too: the Messages tab, a line of the status bar that leads there, the log
+	// every message, the warnings and notes too: the Messages tab and the log; then the one line of the status bar
 	showLoadMessages(path, document->loadMessages());
+	sayLoaded(document, shownAt.isEmpty() ? QString("%1 open").arg(fileNameOf(path)) : QString("%1 open at %2").arg(fileNameOf(path), shownAt));
+}
+
+void CSessionController::forgetSceneMessages()
+{
+	for (const char *topic : { CMainWindow::LoadTopic, CMainWindow::SaveTopic, CMainWindow::LightmapTopic })
+		m_Window->clearMessages(topic);
+}
+
+void CSessionController::sayLoaded(IEditorDocument *document, const QString &said)
+{
+	// one line: the file once, how many errors and warnings, the first of them as far as there is room. Notes need no attention:
+	// the Messages tab has their number
+	const CMessagesPanel *messages = m_Window->messagesPanel();
+	const TProblemLevel worst = messages->worstLevel();
+	if (worst == ProblemInformation)
+	{
+		m_Window->clearMessages(CMainWindow::LoadTopic);
+		m_Window->showHint(said, 5000);
+		return;
+	}
+	QStringList first = document->loadSummary().split('\n');
+	if (first[0].isEmpty())
+	{
+		// (the messages are in the order of their levels)
+		first.clear();
+		for (const SLoadMessage &message : messages->messages())
+		{
+			if (message.Level != worst)
+				continue;
+			first << message.words() + "." << message.Text;
+			break;
+		}
+	}
+	const QString line = QString("%1: %2. %3").arg(said, messages->countText(false), first.takeFirst());
+	first.prepend(line);
+	// (the warnings go by themselves: the Messages tab keeps their number and their mark)
+	m_Window->showMessage(worst, CMainWindow::LoadTopic, first.join('\n'), first.join('\n'), worst == ProblemWarning ? CMainWindow::LoadWarningTime : 0);
 }
 
 void CSessionController::showLoadMessages(const QString &path, const QVector<SLoadMessage> &messages)
@@ -705,7 +773,13 @@ void CSessionController::onLoadFailed(const QString &path, const QString &reason
 {
 	if (!sameFile(path, m_ScenePath))
 		return;
-	m_Window->showError(QString("%1 cannot be opened: %2").arg(fileNameOf(path), reason));
+	const QString said = QString("%1 cannot be opened: %2").arg(fileNameOf(path), reason);
+	nlwarning("Material editor: %s", said.toUtf8().constData());
+	// (the file is named once: its reason names it by its whole path)
+	QString shown = said;
+	for (const QString &name : { path, QDir::toNativeSeparators(path) })
+		shown.replace(QString("'%1'").arg(name), "it");
+	m_Window->showMessage(ProblemError, CMainWindow::LoadTopic, shown, said);
 	// the Messages tab: what the failed load said, at least why it failed
 	IEditorDocument *failed = m_Session->document(path);
 	QVector<SLoadMessage> messages = failed ? failed->loadMessages() : QVector<SLoadMessage>();
@@ -731,6 +805,7 @@ void CSessionController::onDocumentClosed(const QString &path)
 		activate(nullptr);
 		m_ScenePath.clear();
 		setSceneState(SceneNone, QString());
+		forgetSceneMessages();
 	}
 	// the stacks of the models that left the session leave the undo group (one whose load still runs in its
 	// thread is deleted later)
@@ -786,12 +861,13 @@ void CSessionController::adopt(IEditorDocument *document)
 		// a revert or a reload is done: the model's mark, and the panels on its new content
 		updateDirty(guarded);
 		const QString shownAt = guarded->shownAtText();
-		m_Window->showHint(shownAt.isEmpty() ? QString("%1 loaded again from disk").arg(fileNameOf(guarded->path()))
-		                                     : QString("%1 loaded again from disk, open at %2").arg(fileNameOf(guarded->path()), shownAt),
-		    5000);
 		// what that load said, in place of what the one before said
 		if (sameFile(guarded->path(), m_ScenePath))
+		{
 			showLoadMessages(guarded->path(), guarded->loadMessages());
+			const QString said = QString("%1 loaded again from disk").arg(fileNameOf(guarded->path()));
+			sayLoaded(guarded, shownAt.isEmpty() ? said : QString("%1, open at %2").arg(said, shownAt));
+		}
 		if (guarded == m_Active)
 			activate(guarded);
 	});
@@ -1747,18 +1823,30 @@ void CSessionController::saveOrSay()
 	dismiss.Text = "Dismiss";
 	dismiss.ToolTip = "Take this notice away; the edits stay unsaved, as the title of the window says";
 	notice.Actions << retry << dismiss;
+	// (the save before may still be said to have gone well)
+	m_Window->statusBar()->clearMessage();
 	m_Window->fileNotices()->setNotice(notice);
 }
 
-void CSessionController::showSaveNotes(IEditorDocument *document)
+void CSessionController::saySaved(IEditorDocument *document, const QString &said)
 {
-	// What a save of the window said besides its result reaches the status line too; the Material
-	// panel lists the notes of the shown model whoever saved (saveNotesChanged)
-	if (!document)
+	for (const QString &line : document->saveNotes())
+		nlinfo("Material editor: %s: %s", said.toUtf8().constData(), line.toUtf8().constData());
+	const QStringList warnings = document->saveWarnings();
+	if (warnings.isEmpty())
+	{
+		// it went well: that, and what became of the files, in one passing line
+		m_Window->clearMessages(CMainWindow::SaveTopic);
+		m_Window->showHint((QStringList(said + ".") + document->saveFileNotes()).join(" "), 8000);
 		return;
-	const QStringList lines = document->saveWarnings();
-	if (!lines.isEmpty())
-		m_Window->showError(QString("%1: %2").arg(fileNameOf(document->path()), lines.join(" ")));
+	}
+	// what needs attention waits for the user; the Material page lists it too, whoever saved (saveNotesChanged)
+	QString first = shortReason(warnings[0]);
+	if (first.size() > 1 && first[1].isLower())
+		first[0] = first[0].toLower();
+	const QString line = warnings.size() == 1 ? QString("%1, but %2.").arg(said, first) : QString("%1, with %2 things to look at: %3.").arg(said, QString::number(warnings.size()), first);
+	const QString text = (QStringList(line) + warnings).join("\n");
+	m_Window->showMessage(ProblemWarning, CMainWindow::SaveTopic, text, text);
 }
 
 void CSessionController::updateDependencies()
@@ -1923,9 +2011,8 @@ bool CSessionController::saveDocument(IEditorDocument *document, QString &error)
 		error = QString("%1 was not saved: %2").arg(fileNameOf(document->path()), error);
 		return false;
 	}
-	m_Window->showHint(QString("%1 saved").arg(fileNameOf(document->path())), 5000);
 	updateDirty(document);
-	showSaveNotes(document);
+	saySaved(document, QString("%1 saved").arg(fileNameOf(document->path())));
 	reportThumbnail(document);
 	return true;
 }
@@ -2057,10 +2144,9 @@ bool CSessionController::overwriteActive(QString &error)
 		error = QString("%1 was not saved: %2").arg(fileNameOf(m_Active->path()), error);
 		return false;
 	}
-	m_Window->showHint(QString("%1 saved over the file on disk").arg(fileNameOf(m_Active->path())), 5000);
 	updateDirty(m_Active);
 	updateDiskNotice();
-	showSaveNotes(m_Active);
+	saySaved(m_Active, QString("%1 saved over the file on disk").arg(fileNameOf(m_Active->path())));
 	reportThumbnail(m_Active);
 	return true;
 }

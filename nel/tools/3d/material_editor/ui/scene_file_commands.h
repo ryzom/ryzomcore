@@ -204,6 +204,8 @@ private:
 	bool eventFilter(QObject *watched, QEvent *event) override;
 	/// The message of a Save As once its glTF is shown.
 	void onSceneChanged();
+	/// What the conversion of a Save As said of the file, in the status bar.
+	void sayOfSaved(const QString &said);
 	/// Follows the disk state and the reloads of the scene shown (the commands refuse a scene changed on disk).
 	void watchDocument();
 	QString projectKey() const;
