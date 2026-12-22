@@ -996,7 +996,9 @@ TEST(CUTMtledIntegration, theOverwriteSaysWhatBecomesOfTheVersionOnDisk)
 		emit f.window()->windowActivated();
 		ASSERT_TRUE(panel->isDiskBarVisible());
 		EXPECT_TRUE(panel->overwriteButton()->toolTip().contains(c.Said)) << panel->overwriteButton()->toolTip().toStdString();
-		EXPECT_EQ(panel->diskText()->text().contains(c.Said), c.OnTheBar) << panel->diskText()->text().toStdString();
+		// (the bar says in a few words that no copy is kept, the whole behind it)
+		EXPECT_EQ(panel->diskText()->text().contains("Overwrite keeps no copy of the version on disk."), c.OnTheBar) << panel->diskText()->text().toStdString();
+		EXPECT_EQ(panel->diskText()->toolTip().contains(c.Said), c.OnTheBar) << panel->diskText()->toolTip().toStdString();
 	}
 }
 

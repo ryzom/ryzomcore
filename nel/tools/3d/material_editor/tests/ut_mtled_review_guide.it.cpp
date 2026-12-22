@@ -28,6 +28,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QComboBox>
 #include <QDialog>
 #include <QDir>
 #include <QDirIterator>
@@ -457,7 +458,7 @@ TEST(CUTMtledReviewGuide, generatedModels)
 	QString storageError;
 	ASSERT_TRUE(f.active()->setStorageInFile(true, storageError)) << storageError.toStdString();
 	f.settle(100);
-	EXPECT_TRUE(f.window()->materialPanel()->storageNote()->isVisible());
+	EXPECT_EQ(f.window()->materialPanel()->storageSelector()->currentIndex(), 0);
 	save(materialFrame(f)->grab().toImage(), "nel_data_selector_gltf.png");
 
 	// a model changed on disk with edits made here: Reload and Overwrite

@@ -27,10 +27,12 @@
 #include "ui/material_panel.h"
 #include "ui/edit_interfaces.h"
 #include "ui/material_rollouts.h"
+#include "ui/note_list.h"
 #include "widgets/derived_palette.h"
+#include "widgets/elided_label.h"
 #include "widgets/rollout.h"
-#include "widgets/severity_colours.h"
 #include "widgets/rollout_layout.h"
+#include "widgets/wrapping_label.h"
 
 #include <QAction>
 #include <QComboBox>
@@ -88,13 +90,9 @@ CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *pare
 	storage->addStretch(1);
 	layout->addWidget(m_StorageRow);
 	connect(m_StorageSelector, QOverload<int>::of(&QComboBox::activated), this, [this](int index) { emit storageRequested(index == 0); });
-	m_StorageNote = new QLabel(this);
-	m_StorageNote->setObjectName("storageNote");
-	m_StorageNote->setWordWrap(true);
-	m_StorageNote->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	m_StorageNote = new CNoteList("storageNote", this);
 	layout->addWidget(m_StorageNote);
 	m_StorageRow->hide();
-	m_StorageNote->hide();
 
 	// the name of the material, which renames it where the document allows it, and where a sub-material is
 	QHBoxLayout *titleRow = new QHBoxLayout();
@@ -105,29 +103,25 @@ CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *pare
 	font.setBold(true);
 	m_NameEdit->setFont(font);
 	m_NameEdit->installEventFilter(this);
-	m_TitleContext = new QLabel(this);
+	// (names of any length: neither this nor the line under it widens the panel)
+	m_TitleContext = new NLMTLUI::CElidedLabel(QString(), this);
 	m_TitleContext->setObjectName("materialTitleContext");
-	m_TitleContext->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	m_TitleContext->setElideMode(Qt::ElideMiddle);
 	titleRow->addWidget(m_NameEdit, 1);
 	titleRow->addWidget(m_TitleContext);
 	layout->addLayout(titleRow);
 	connect(m_NameEdit, &QLineEdit::editingFinished, this, &CMaterialPanel::commitName);
 	// where the material is used: on which nodes, in which Multi/Sub-Object, or held by something else
-	m_Use = new QLabel(this);
+	m_Use = new NLMTLUI::CWrappingLabel(QString(), this);
 	m_Use->setObjectName("materialUse");
-	m_Use->setWordWrap(true);
 	m_Use->setTextInteractionFlags(Qt::TextSelectableByMouse);
 	m_Use->setForegroundRole(QPalette::PlaceholderText);
 	m_Use->hide();
 	layout->addWidget(m_Use);
 
-	m_Message = new QLabel(this);
-	m_Message->setObjectName("materialMessage");
-	m_Message->setWordWrap(true);
-	m_Message->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	m_Message->setTextFormat(Qt::RichText);
-	m_Message->hide();
-	layout->addWidget(m_Message);
+	// a line for each thing to say of it: the rollouts keep their place whatever that is
+	m_NoteList = new CNoteList("materialMessage", this);
+	layout->addWidget(m_NoteList);
 
 	// the file changed on disk: inline, not a dialog
 	m_DiskBar = new QFrame(this);
@@ -168,12 +162,7 @@ CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *pare
 			m_Target->requestConvertToNel();
 	});
 	// a Standard material edited in place: what the export makes of it
-	m_StandardInfo = new QLabel(this);
-	m_StandardInfo->setObjectName("standardInfo");
-	m_StandardInfo->setWordWrap(true);
-	m_StandardInfo->setContentsMargins(6, 2, 6, 2);
-	m_StandardInfo->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	m_StandardInfo->hide();
+	m_StandardInfo = new CNoteList("standardInfo", this);
 	layout->addWidget(m_StandardInfo);
 
 	m_Placeholder = new QLabel("Select a material in the Materials panel or in the view.", this);
@@ -261,31 +250,20 @@ void CMaterialPanel::setSaveNotes(const QStringList &lines)
 
 void CMaterialPanel::updateState()
 {
-	// the reason and the warnings in amber, the errors in red, information in the text colour (the editor's severities)
-	const QString amber = NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Warning).name();
-	const QString red = NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Error).name();
 	QStringList lines;
-	QStringList html;
-	QStringList tips;
+	QVector<SNote> notes;
 	if (m_Target)
 	{
 		const QString reason = m_Target->readOnlyReason();
 		const QStringList problems = m_Target->problems();
 		const QVector<int> levels = m_Target->problemLevels();
-		// the full messages of the path rules go to the tooltip
-		for (const QString &detail : m_Target->problemDetails())
-		{
-			if (!detail.isEmpty())
-				tips << detail;
-		}
+		const QStringList labels = m_Target->problemLabels();
+		// (the full messages of the path rules)
+		const QStringList details = m_Target->problemDetails();
 		if (!reason.isEmpty())
 		{
-			// a long path inside the project shown relative to it; the tooltip has it whole
-			const QString shortened = shortenPaths(reason);
-			lines << shortened;
-			html << QString("<span style=\"color:%1\">%2</span>").arg(amber, shortened.toHtmlEscaped());
-			if (shortened != reason)
-				tips.prepend(reason);
+			lines << shortenPaths(reason);
+			notes << readOnlyNote(reason);
 		}
 		// a material of another class that cannot become a NeL Material here: what to do instead, beside the disabled
 		// button (once: a read-only document gives its own reason for both)
@@ -293,43 +271,40 @@ void CMaterialPanel::updateState()
 		if (m_Target->params().Kind != NLMTL::MaterialNel && !m_Target->canConvertToNel(why) && !why.isEmpty() && why != reason)
 		{
 			lines << why;
-			html << why.toHtmlEscaped();
+			notes << SNote(ProblemInformation, "It cannot be made a NeL Material here", why);
 		}
 		for (int i = 0; i < problems.size(); ++i)
 		{
-			const int level = i < levels.size() ? levels[i] : (int)ProblemError;
+			const TProblemLevel level = i < levels.size() ? (TProblemLevel)levels[i] : ProblemError;
 			lines << problems[i];
-			if (level == ProblemInformation)
-				html << problems[i].toHtmlEscaped();
-			else
-				html << QString("<span style=\"color:%1\">%2</span>").arg(level == ProblemWarning ? amber : red, problems[i].toHtmlEscaped());
+			notes << SNote(level, i < labels.size() ? labels[i] : QString(), problems[i], i < details.size() ? details[i] : QString());
 		}
 	}
 	// what the last save of the model said, whichever material is shown
 	for (const QString &line : m_SaveNotes)
 	{
 		lines << "Last save: " + line;
-		html << QString("<span style=\"color:%1\"><b>Last save:</b> %2</span>").arg(amber, line.toHtmlEscaped());
+		notes << SNote(ProblemWarning, "Last save: " + line);
 	}
 	m_MessageText = lines.join("\n");
-	m_Message->setText(html.join("<br>"));
-	m_Message->setToolTip(tips.join("\n"));
-	m_Message->setVisible(!lines.isEmpty());
+	m_NoteList->setNotes(notes);
 	if (!m_Target)
 	{
 		setTitle(QString());
 		m_Placeholder->show();
 		m_Convert->hide();
-		m_StandardInfo->hide();
+		m_StandardInfo->setNotes(QVector<SNote>());
 		m_Use->hide();
 		m_Rollouts->setRolloutsVisible(false);
 		return;
 	}
 	m_Placeholder->hide();
 	setTitle(m_Target->title());
-	const QString uses = m_Target->useText();
-	m_Use->setText(uses.isEmpty() ? QString() : uses.left(1).toUpper() + uses.mid(1));
-	m_Use->setToolTip(uses.isEmpty() ? QString() : QString("Where the material is used. An edit of it is an edit at every place it is used."));
+	const QString useText = m_Target->useText();
+	const QString uses = useText.left(1).toUpper() + useText.mid(1);
+	const QString shown = NLMTLUI::shortWords(uses);
+	m_Use->setText(shown);
+	m_Use->setToolTip(uses.isEmpty() ? QString() : (shown == uses ? QString() : uses + "\n") + "Where the material is used. An edit of it is an edit at every place it is used.");
 	m_Use->setVisible(!uses.isEmpty());
 	QString renameReason;
 	const bool renamable = m_Target->canRename(renameReason);
@@ -337,14 +312,18 @@ void CMaterialPanel::updateState()
 	// a material of another class has no NeL parameters to show; a Standard material that is edited in place shows the
 	// values the export reads of it, and what the export makes of them
 	const bool nel = m_Target->params().Kind == NLMTL::MaterialNel;
-	QString exportText;
-	const bool standard = !nel && m_Target->isStandardInPlace(&exportText);
+	QString exportText, exportLabel;
+	const bool standard = !nel && m_Target->isStandardInPlace(&exportText, &exportLabel);
 	m_Rollouts->setStandardOnly(standard);
 	m_Rollouts->setRolloutsVisible(nel || standard);
-	m_StandardInfo->setText(QString("A Standard material. The export reads the values below, its Diffuse map, and whether it has an Opacity and a "
-	                                "Specular map that are switched on. %1")
-	        .arg(exportText));
-	m_StandardInfo->setVisible(standard);
+	QVector<SNote> info;
+	if (standard)
+		info << SNote(ProblemInformation, exportLabel.isEmpty() ? QString("A Standard material") : "Export: " + exportLabel,
+		    QString("A Standard material. The export reads the values below, its Diffuse map, and whether it has an Opacity and a Specular map that "
+		            "are switched on. %1")
+		        .arg(exportText)
+		        .trimmed());
+	m_StandardInfo->setNotes(info);
 	// the conversion of a material of another class: disabled with its reason where it cannot be made, as every command of the
 	// window that cannot run
 	QString why;
@@ -437,7 +416,7 @@ bool CMaterialPanel::eventFilter(QObject *watched, QEvent *event)
 
 QString CMaterialPanel::messageText() const
 {
-	return m_Message->isHidden() ? QString() : m_MessageText;
+	return m_MessageText;
 }
 
 void CMaterialPanel::setDiskChanged(bool changed, const QString &fileName, bool hasEdits, bool writableAgain, const QString &consequence,
@@ -447,7 +426,8 @@ void CMaterialPanel::setDiskChanged(bool changed, const QString &fileName, bool 
 	if (writableAgain)
 	{
 		// the read-only file was made writable (checked out): a reload opens it for editing
-		m_DiskText->setText(QString("%1 can be written now: it was read-only on disk when it was loaded. Reload it to edit its materials.").arg(name));
+		m_DiskText->setText(QString("%1 can be written now: reload it to edit it.").arg(name));
+		m_DiskText->setToolTip("The file was read-only on disk when it was loaded");
 		m_Reload->setToolTip("Load the file again from disk: it opens for editing");
 		m_Overwrite->hide();
 		m_DiskBar->setVisible(changed);
@@ -455,12 +435,13 @@ void CMaterialPanel::setDiskChanged(bool changed, const QString &fileName, bool 
 	}
 	m_Reload->setToolTip("Load the file again from disk; the edits made here are dropped");
 	m_Overwrite->show();
-	QString text = hasEdits ? QString("%1 changed on disk since it was loaded.").arg(name)
-	                        : QString("%1 changed on disk since it was loaded; it has no edits here.").arg(name);
-	// a version Overwrite would replace without a copy: said where the user decides, not only on hovering
-	if (hasEdits && withoutCopy && !consequence.isEmpty())
-		text += "\n" + consequence;
+	QString text = hasEdits ? QString("%1 changed on disk.").arg(name) : QString("%1 changed on disk; it has no edits here.").arg(name);
+	// a version Overwrite would replace without a copy: said where the user decides, not only on hovering (the tooltips have why)
+	const bool lost = hasEdits && withoutCopy && !consequence.isEmpty();
+	if (lost)
+		text += "\nOverwrite keeps no copy of the version on disk.";
 	m_DiskText->setText(text);
+	m_DiskText->setToolTip(lost ? consequence : QString());
 	// without edits there is nothing to write over the file: Reload takes it as it is now
 	m_Overwrite->setEnabled(hasEdits);
 	m_Overwrite->setToolTip(hasEdits ? (consequence.isEmpty() ? QString("Save the edits made here over the file on disk")
@@ -471,7 +452,8 @@ void CMaterialPanel::setDiskChanged(bool changed, const QString &fileName, bool 
 
 void CMaterialPanel::setReloadNeeded(const QString &text)
 {
-	m_DiskText->setText(text);
+	m_DiskText->setText("Reload the file to go on: the edits made since the last save are lost.");
+	m_DiskText->setToolTip(text);
 	m_Reload->setToolTip("Load the file again from disk; the edits made here since it was last saved are dropped");
 	m_Overwrite->hide();
 	m_DiskBar->show();
@@ -492,8 +474,7 @@ void CMaterialPanel::setStorage(const IEditorDocument::SStorageState &state)
 	m_StorageSelector->setEnabled(state.Shown && state.Enabled);
 	m_StorageSelector->setToolTip(state.Enabled ? QString("Where saving writes the NeL data of the model's materials: into the "
 	                                                      "glTF file itself, or into its sidecar '<model>.nel.gltf' beside it. Switching moves the data "
-	                                                      "on the next save.")
+	                                                      "on the next save. The materials assigned to its nodes are always written into the model file.")
 	                                            : state.Reason);
-	m_StorageNote->setText(state.Note);
-	m_StorageNote->setVisible(state.Shown && !state.Note.isEmpty());
+	m_StorageNote->setNotes(state.Shown ? state.Notes : QVector<SNote>());
 }

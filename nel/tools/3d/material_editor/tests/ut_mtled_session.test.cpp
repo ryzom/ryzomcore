@@ -57,6 +57,7 @@
 #include "memory_document.h"
 #include "ui/multi_sub_panel.h"
 #include "ui/node_page.h"
+#include "ui/note_list.h"
 #include "ui/sample_cache.h"
 #include "ui/scene_panel.h"
 #include "ui/session_controller.h"
@@ -263,9 +264,12 @@ TEST(CUTMtledSession, aReadOnlyReasonShowsItsPathsInTheProject)
 	EXPECT_TRUE(text.contains(QString("'%1' is read-only on disk").arg(QDir::toNativeSeparators("characters/fyros/fy_hof_armor.max")))) << text.toStdString();
 	EXPECT_TRUE(text.contains(QString("'%1'").arg(QDir::toNativeSeparators("leveldesign/notes.txt")))) << text.toStdString();
 	EXPECT_FALSE(text.contains(QDir::toNativeSeparators(f.scratch().path()))) << text.toStdString();
-	QLabel *message = f.Window.materialPanel()->findChild<QLabel *>("materialMessage");
-	ASSERT_TRUE(message);
-	EXPECT_TRUE(message->toolTip().contains(file)) << message->toolTip().toStdString();
+	// the line of the panel names the file alone
+	const CNoteList *message = f.Window.materialPanel()->noteList();
+	ASSERT_EQ(message->lines().size(), 1);
+	EXPECT_EQ(message->lines()[0], QString("'fy_hof_armor.max' is read-only on disk"));
+	EXPECT_EQ(message->lineLevel(0), ProblemWarning);
+	EXPECT_TRUE(message->lineToolTip(0).contains(file)) << message->lineToolTip(0).toStdString();
 	// the header says where the material is used
 	QLabel *use = f.Window.materialPanel()->findChild<QLabel *>("materialUse");
 	ASSERT_TRUE(use);

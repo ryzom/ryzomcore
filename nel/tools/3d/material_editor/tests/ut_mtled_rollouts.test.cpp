@@ -42,6 +42,7 @@
 #include <QUndoStack>
 
 #include "test_events.h"
+#include "widgets/elided_label.h"
 #include "test_rollouts.h"
 #include "test_tree.h"
 #include "ui/material_panel.h"
@@ -722,6 +723,34 @@ TEST(CUTMtledRollouts, theTitleSaysWhereASubMaterialWithoutANameIs)
 	f.select(f.Stone);
 	EXPECT_EQ(f.Panel.nameEdit()->text(), QString("stone"));
 	EXPECT_TRUE(f.Panel.titleContext()->isHidden());
+}
+
+// Names of any length leave the panel its width: where a sub-material is and where it is used are cut or wrapped, whole in their
+// tooltips
+TEST(CUTMtledRollouts, longNamesDoNotWidenThePanel)
+{
+	CPanelFixture f;
+	const TMaterialId plain = f.Document.addMultiSub("multi", QVector<CMaterialParams>() << newMaterialParams("part"));
+	const std::string name = "a_multi_sub_object_whose_name_goes_on_and_on_without_a_single_space_in_it_to_wrap_at";
+	const TMaterialId multi = f.Document.addMultiSub(name.c_str(), QVector<CMaterialParams>() << newMaterialParams("part"));
+	// (in the use line: what holds a material no node uses)
+	const QString holder = "sub-material 1 of '" + QString::fromStdString(name) + "'";
+	const TMaterialId held = f.Document.addHeldMaterial(newMaterialParams("held"), holder);
+	f.select(f.Document.subMaterialIds(plain)[0]);
+	processEvents();
+	const int width = f.Panel.minimumSizeHint().width();
+	f.select(f.Document.subMaterialIds(multi)[0]);
+	processEvents();
+	EXPECT_EQ(width, f.Panel.minimumSizeHint().width());
+	EXPECT_EQ(QString("(%1, ID 1)").arg(QString::fromStdString(name)), f.Panel.titleContext()->text());
+	EXPECT_TRUE(f.Panel.titleContext()->isElided());
+	EXPECT_TRUE(f.Panel.titleContext()->displayedText().endsWith("ID 1)")) << f.Panel.titleContext()->displayedText().toStdString();
+	f.select(held);
+	processEvents();
+	EXPECT_EQ(width, f.Panel.minimumSizeHint().width());
+	EXPECT_TRUE(f.Panel.useLabel()->text().contains("held by sub-material 1 of 'a_multi_sub_obj")) << f.Panel.useLabel()->text().toStdString();
+	EXPECT_FALSE(f.Panel.useLabel()->text().contains(holder)) << f.Panel.useLabel()->text().toStdString();
+	EXPECT_TRUE(f.Panel.useLabel()->toolTip().contains(holder)) << f.Panel.useLabel()->toolTip().toStdString();
 }
 
 TEST(CUTMtledRollouts, widerPanelsShowTheLongerTexts)

@@ -211,9 +211,12 @@ private:
 	/// What to know about the place (both places hold data and the sidecar wins, the data is moving);
 	/// empty when there is nothing to say.
 	QString storageNote() const;
-	/// What the note says of the place of the NeL data alone (a move, both places): storageNote adds the
-	/// assignments.
-	QString storagePlaceNote() const;
+	/// What the next save does with the place of the data or the entries of the sidecar, each with its few words
+	/// (SMetadataStorage::Notes): what the note says but for the assignments, which every save writes the same way.
+	std::vector<SProblem> storageNotes() const;
+	/// What the note says of the place of the NeL data alone (a move, both places), with a few words for it in \a label:
+	/// storageNote adds the assignments.
+	QString storagePlaceNote(QString *label = nullptr) const;
 	/// SMetadataStorage::Targets: the two files of a glTF whose NeL data is in the sidecar.
 	QString saveTargets() const;
 	/// Why a key is part of the mesh for parameters like these (canEditParam), with what the UVs of the file carry of

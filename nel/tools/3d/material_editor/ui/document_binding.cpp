@@ -183,20 +183,19 @@ QString CDocumentEditTarget::readOnlyReason() const
 	return reason.isEmpty() ? QString("The material cannot be edited.") : reason;
 }
 
-void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &levels, QStringList *details) const
+void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &levels, QStringList *details, QStringList *labels) const
 {
 	NLMTLDOC::CDocument *doc = document();
 	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
 	if (!node)
 		return;
-	// the full message behind a line (the rules of a texture path), one entry per line
-	const auto detail = [details, &lines](const QString &text) {
-		if (details)
-		{
-			while (details->size() < lines.size() - 1)
-				details->append(QString());
-			details->append(text);
-		}
+	// the full message behind the last line (the rules of a texture path), or its few words
+	const auto put = [&lines](QStringList *entries, const QString &text) {
+		if (!entries)
+			return;
+		while (entries->size() < lines.size())
+			entries->append(QString());
+		entries->last() = text;
 	};
 	// what keeps a read-only model from being edited (a damaged sidecar) is told with each material
 	if (doc->readOnly())
@@ -207,7 +206,8 @@ void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &leve
 			{
 				lines << problemText(problem);
 				levels.append(ProblemError);
-				detail(problem.Detail);
+				put(details, problem.Detail);
+				put(labels, problem.Label);
 			}
 		}
 	}
@@ -216,29 +216,40 @@ void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &leve
 	{
 		lines << problemText(problem);
 		levels.append(problem.Severity == NLMTLDOC::SeverityError ? ProblemError : (problem.Severity == NLMTLDOC::SeverityWarning ? ProblemWarning : ProblemInformation));
-		detail(problem.Detail);
+		put(details, problem.Detail);
+		put(labels, problem.Label);
 	}
 	// what the view shows of a LightMap material now: with the Lightmaps switch off (or unavailable for the
 	// model) its Normal stand-in (doc/: lightmaps built with the normal shader), lit by the lights of the view;
 	// on, the lightmaps of the preview
 	if (node->kind() == NLMTLDOC::NodeNel && node->params().iShaderType == NLMTL::ShaderLightMap)
 	{
-		QString line;
+		QString line, label;
 		if (!m_Owner->m_ViewLightmapsUnavailable.isEmpty())
+		{
 			line = QString("The view shows this material without its lightmaps, as a Normal material lit by the lights of the view: Lightmaps cannot "
 			               "be shown for this scene (%1).")
 			           .arg(m_Owner->m_ViewLightmapsUnavailable);
+			label = "Shown without lightmaps: none for this scene";
+		}
 		else if (m_Owner->m_ViewLightmaps)
+		{
 			line = "Lightmaps is on: the view shows this material with the lightmaps calculated in the background, and the one dynamic light the "
 			       "game lets reach them (the camera light, marked LM in the Lights tab).";
+			label = "Shown with its lightmaps";
+		}
 		else
+		{
 			line = "Lightmaps is off: the view shows this material without its lightmaps, as a Normal material lit by the lights of the view. Switch "
 			       "Lightmaps on in the Lights tab to see the lightmaps, calculated in the background.";
+			label = "Shown without lightmaps: Lightmaps is off";
+		}
 		if (!node->params().Slots[0].Enabled || node->params().Slots[0].Kind == NLMTL::TexMapNone)
 			line += " It has no texture in texture slot 1: with Lightmaps on, the view draws it with a white "
 			        "texture in its place.";
 		lines << line;
 		levels.append(ProblemInformation);
+		put(labels, label);
 	}
 	// a water shape the parameters give none for
 	for (std::map<int, CDocumentBindingDocument::SWaterView>::const_iterator it = m_Owner->m_Water.begin(); it != m_Owner->m_Water.end(); ++it)
@@ -247,13 +258,12 @@ void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &leve
 		{
 			lines << QString("The view cannot show the water of node '%1': %2").arg(doc->shapes()[it->first].Name, it->second.Error);
 			levels.append(ProblemError);
+			put(labels, "The view cannot show its water");
 		}
 	}
-	if (details)
-	{
-		while (details->size() < lines.size())
-			details->append(QString());
-	}
+	for (QStringList *entries : { details, labels })
+		while (entries && entries->size() < lines.size())
+			entries->append(QString());
 }
 
 QStringList CDocumentEditTarget::problems() const
@@ -279,6 +289,15 @@ QStringList CDocumentEditTarget::problemDetails() const
 	QStringList details;
 	collectProblems(lines, levels, &details);
 	return details;
+}
+
+QStringList CDocumentEditTarget::problemLabels() const
+{
+	QStringList lines;
+	QVector<int> levels;
+	QStringList labels;
+	collectProblems(lines, levels, nullptr, &labels);
+	return labels;
 }
 
 STextureResolution CDocumentEditTarget::resolveTexture(const std::string &authored) const
@@ -586,16 +605,19 @@ bool CDocumentEditTarget::paramRange(const NLMTL::CParamKey &key, float &minimum
 	return node && node->kind() == NLMTLDOC::NodeStandard && doc->paramRange(m_Node, key, minimum, maximum);
 }
 
-bool CDocumentEditTarget::isStandardInPlace(QString *exportText) const
+bool CDocumentEditTarget::isStandardInPlace(QString *exportText, QString *exportLabel) const
 {
 	NLMTLDOC::CDocument *doc = document();
 	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
 	if (!node || node->kind() != NLMTLDOC::NodeStandard || !doc->capabilities().CanEditStandard || !node->readOnlyReason().isEmpty())
 		return false;
-	if (exportText)
+	if (exportText || exportLabel)
 	{
 		// what the export's own path builds of the material as it is now
-		exportText->clear();
+		if (exportText)
+			exportText->clear();
+		if (exportLabel)
+			exportLabel->clear();
 		NL3D::CMaterial built;
 		if (doc->buildMaterial(m_Node, NLMTLDOC::TexturesAsExported, built))
 		{
@@ -625,15 +647,19 @@ bool CDocumentEditTarget::isStandardInPlace(QString *exportText) const
 				else if (diffuse.Kind == NLMTL::TexMapBitmap || diffuse.Kind == NLMTL::TexMapMultiBitmap)
 					why = "its Diffuse map has no file";
 				else
-					why = QString("its Diffuse map is a %1, of which the export takes no texture: only of a Bitmap or a NeL Multi Bitmap")
-					          .arg(QString::fromUtf8(diffuse.ClassName.c_str()));
+					why = "its Diffuse map is no Bitmap and no NeL Multi Bitmap, the two kinds the export takes a texture of";
 				parts << QString("no texture (%1)").arg(why);
 			}
 			else
 			{
 				parts << QString("the texture '%1' from its Diffuse map").arg(texture);
 			}
-			*exportText = QString("The export makes of it: %1.").arg(parts.join(", "));
+			if (exportText)
+				*exportText = QString("The export makes of it: %1.").arg(parts.join(", "));
+			if (exportLabel)
+				*exportLabel = QString("%1 shader, %2, %3")
+				                   .arg(built.getShader() == NL3D::CMaterial::Specular ? "Specular" : "Normal", built.getAlphaTest() ? "alpha tested" : "no alpha test",
+				                       texture.isEmpty() ? QString("no texture") : QString("'%1'").arg(texture));
 		}
 	}
 	return true;
@@ -1556,6 +1582,8 @@ IEditorDocument::SStorageState CDocumentBindingDocument::storageState() const
 	state.Enabled = s.CanChoose;
 	state.Reason = s.Reason;
 	state.Note = s.Note;
+	for (const NLMTLDOC::SProblem &note : s.Notes)
+		state.Notes << SNote(note.Severity == NLMTLDOC::SeverityWarning ? ProblemWarning : ProblemInformation, note.Label, note.Text);
 	state.Targets = s.Targets;
 	return state;
 }
@@ -2138,7 +2166,6 @@ const CDocumentBindingDocument::SParticleView &CDocumentBindingDocument::particl
 	if (!system.Found.Shape)
 		return view;
 	// its textures exactly as the path rules find them, the placeholder for a miss
-	const QString file = NLMTLDOC::pathInText(system.Found.File);
 	const SParticlePreview preview = buildParticlePreview(*system.Found.Shape, [this](const std::string &name, std::string &path, QString &message) {
 		const NLPIPELINE::CAssetPathResult found = m_Document->resolveTexture(name);
 		if (!found.ok())
@@ -2154,7 +2181,9 @@ const CDocumentBindingDocument::SParticleView &CDocumentBindingDocument::particl
 	// (and the files a texture not found would be: the view is made again when one appears)
 	for (const QString &missing : preview.MissingTextures)
 		view.TextureFiles << missingTextureFiles(missing.toUtf8().constData());
-	// what the view does not show of it as the game does, once for the file however many nodes place it
+	// what the view does not show of it as the game does, once for the file however many nodes place it, the file from the graphics
+	// folder as the other messages give theirs
+	const QString file = NLMTLDOC::pathInGraphics(system.Found.File, m_Session ? m_Session->graphics() : QString());
 	const auto say = [&view, &file](TProblemLevel level, const QString &sentence) {
 		view.Notes << sentence;
 		SLoadMessage message;

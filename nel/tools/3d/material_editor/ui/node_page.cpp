@@ -26,6 +26,7 @@
  */
 
 #include "ui/node_page.h"
+#include "ui/note_list.h"
 
 #include "widgets/color_swatch.h"
 #include "widgets/derived_palette.h"
@@ -34,6 +35,7 @@
 #include "widgets/rollout_layout.h"
 #include "widgets/severity_colours.h"
 #include "widgets/spinner.h"
+#include "widgets/wrapping_label.h"
 
 #include <QAction>
 #include <QCheckBox>
@@ -213,18 +215,25 @@ CNodePage::CNodePage(NLMTLUI::IRolloutStateStore *store, QWidget *parent, double
 	m_Kind->setTextInteractionFlags(Qt::TextSelectableByMouse);
 	m_Kind->setForegroundRole(QPalette::PlaceholderText);
 	layout->addWidget(m_Kind);
-	m_Export = new QLabel(this);
+	// what the export makes of the node, with a mark where the tooltip says more; as wide as the panel, whatever the node is
+	m_ExportRow = new QWidget(this);
+	QHBoxLayout *exportRow = new QHBoxLayout(m_ExportRow);
+	exportRow->setContentsMargins(0, 0, 0, 0);
+	exportRow->setSpacing(4);
+	m_ExportMark = new QLabel(m_ExportRow);
+	m_ExportMark->setObjectName("nodeExportMark");
+	m_ExportMark->setFixedWidth(16);
+	m_ExportMark->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+	m_ExportMark->hide();
+	exportRow->addWidget(m_ExportMark, 0, Qt::AlignTop);
+	m_Export = new NLMTLUI::CWrappingLabel(QString(), m_ExportRow);
 	m_Export->setObjectName("nodeExport");
-	m_Export->setWordWrap(true);
+	m_Export->setTextFormat(Qt::PlainText);
 	m_Export->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	layout->addWidget(m_Export);
-	m_Message = new QLabel(this);
-	m_Message->setObjectName("nodeMessage");
-	m_Message->setWordWrap(true);
-	m_Message->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	m_Message->setTextFormat(Qt::RichText);
-	m_Message->hide();
-	layout->addWidget(m_Message);
+	exportRow->addWidget(m_Export, 1);
+	layout->addWidget(m_ExportRow);
+	m_NoteList = new CNoteList("nodeMessage", this);
+	layout->addWidget(m_NoteList);
 
 	m_Placeholder = new QLabel("Select nodes in the Scene panel or in the view to edit their NeL properties.", this);
 	m_Placeholder->setObjectName("nodePlaceholder");
@@ -1104,7 +1113,7 @@ void CNodePage::refresh()
 	m_Placeholder->setVisible(m_Nodes.empty());
 	m_Name->setVisible(!m_Nodes.empty());
 	m_Kind->setVisible(!m_Nodes.empty());
-	m_Export->setVisible(!m_Nodes.empty());
+	m_ExportRow->setVisible(!m_Nodes.empty());
 	m_Stack->setVisible(!m_Nodes.empty() && !m_Rows.isEmpty());
 	// a name typed for other nodes is not one of these
 	if (m_Nodes != before)
@@ -1126,20 +1135,26 @@ void CNodePage::refreshHeader()
 		m_Kind->clear();
 		m_Export->clear();
 		m_MessageText.clear();
-		m_Message->clear();
-		m_Message->hide();
+		m_NoteList->setNotes(QVector<SNote>());
 		return;
 	}
 	const SSceneNode *first = m_Scene->node(m_Nodes[0]);
-	QStringList names, classes, exports;
+	QStringList names, classes, exports, exportLabels;
+	bool exportProblem = false;
 	for (quint32 id : m_Nodes)
 	{
 		const SSceneNode *n = m_Scene->node(id);
 		names << n->Name;
-		if (!classes.contains(n->ClassName))
-			classes << n->ClassName;
+		// (an import gives the classes of its nodes as words: "mesh")
+		const QString className = n->ClassName.left(1).toUpper() + n->ClassName.mid(1);
+		if (!classes.contains(className))
+			classes << className;
 		if (!exports.contains(n->ExportText))
 			exports << n->ExportText;
+		const QString label = n->ExportLabel.isEmpty() ? n->ExportText : n->ExportLabel;
+		if (!exportLabels.contains(label))
+			exportLabels << label;
+		exportProblem = exportProblem || (n->Export & NLMTLDOC::ExportNoShape) != 0 || (n->HelperProblems & NLMTLDOC::SceneHelperParticles) != 0;
 	}
 	// the name of one node is a field when the node takes a new name; a name being typed stays until it is taken or dropped
 	QString renameReason;
@@ -1170,40 +1185,42 @@ void CNodePage::refreshHeader()
 		                             : renameReason);
 	m_Kind->setText(classes.size() == 1 ? classes[0] : QString("%1 kinds").arg(classes.size()));
 	m_Kind->setToolTip(classes.size() > 1 ? classes.join("\n") : QString());
-	// (with why the view draws nothing for a PACS primitive the export does not write: the words alone do not say the remedy)
-	QStringList helperProblems;
-	for (quint32 id : m_Nodes)
-	{
-		const SSceneNode *n = m_Scene->node(id);
-		if (!n->HelperProblem.isEmpty() && !helperProblems.contains(n->HelperProblem))
-			helperProblems << n->HelperProblem;
-	}
-	const QString exportText = exports.size() == 1 ? QString("Export: %1").arg(exports[0]) : QString("Export: differs between the %1 nodes").arg(m_Nodes.size());
-	m_Export->setText(helperProblems.isEmpty() ? exportText : exportText + "\n" + helperProblems.join("\n"));
-	m_Export->setToolTip(exports.size() > 1 ? exports.join("\n") : QString());
+	const QString exportLine = NLMTLUI::shortWords(exportLabels.size() == 1 ? QString("Export: %1").arg(exportLabels[0]) : QString("Export: differs between the %1 nodes").arg(m_Nodes.size()));
+	m_Export->setText(exportLine);
+	const bool more = exports.size() > 1 || exportLine != "Export: " + exports[0];
+	m_Export->setToolTip(more ? exports.join("\n") : QString());
+	m_ExportMark->setPixmap(CNoteList::mark(exportProblem ? ProblemWarning : ProblemInformation, palette()));
+	m_ExportMark->setToolTip(m_Export->toolTip());
+	m_ExportMark->setVisible(exportProblem || more);
 
 	// what is wrong with the properties, why the nodes take no edit, what to know about nodes of this kind
-	const QString amber = NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Warning).name();
-	const QString red = NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Error).name();
-	QStringList html, plain;
+	QStringList plain;
+	QVector<SNote> notes;
+	const auto say = [&plain, &notes](const SNote &note) {
+		if (plain.contains(note.full()))
+			return;
+		plain << note.full();
+		notes << note;
+	};
+	// why the view draws nothing for a node it draws a helper for (a PACS primitive the export does not write), with the remedy
+	for (quint32 id : m_Nodes)
+	{
+		const QString &problem = m_Scene->node(id)->HelperProblem;
+		if (!problem.isEmpty())
+			say(SNote(ProblemWarning, "Not drawn in the view", problem));
+	}
 	// what to know of the name of one node (an Instance shape that names the shape of the name it had)
 	if (m_Nodes.size() == 1)
 	{
 		for (const QString &note : m_Scene->nodeNameNotes(m_Nodes[0]))
-		{
-			plain << note;
-			html << QString("<span style=\"color:%1\">%2</span>").arg(amber, note.toHtmlEscaped());
-		}
+			say(SNote(ProblemWarning, note));
 	}
 	for (quint32 id : m_Nodes)
 	{
 		for (const NLMTLDOC::SNodePropProblem &problem : m_Scene->nodePropProblems(id))
 		{
-			const QString line = m_Nodes.size() > 1 ? QString("'%1': %2").arg(m_Scene->node(id)->Name, problem.Text) : problem.Text;
-			if (plain.contains(line))
-				continue;
-			plain << line;
-			html << QString("<span style=\"color:%1\">%2</span>").arg(problem.Severity == NLMTLDOC::SeverityError ? red : amber, line.toHtmlEscaped());
+			say(SNote(problem.Severity == NLMTLDOC::SeverityError ? ProblemError : ProblemWarning,
+			    m_Nodes.size() > 1 ? QString("'%1': %2").arg(m_Scene->node(id)->Name, problem.Text) : problem.Text));
 		}
 	}
 	QString why;
@@ -1212,13 +1229,11 @@ void CNodePage::refreshHeader()
 		// what the kind of file is to the properties of its nodes
 		if (m_Scene->canEditNodeProp(m_Nodes[0], InstanceName, why) || why.isEmpty())
 			why = "This model has no NeL properties on its nodes to edit.";
-		plain << why;
-		html << why.toHtmlEscaped();
+		say(SNote(ProblemInformation, "No NeL properties to edit", why));
 	}
 	else if (!m_Scene->canEditNodeProp(m_Nodes[0], InstanceName, why) && !why.isEmpty())
 	{
-		plain << why;
-		html << QString("<span style=\"color:%1\">%2</span>").arg(amber, why.toHtmlEscaped());
+		say(readOnlyNote(why));
 	}
 	// the rows the export of this file does not follow, or not wholly, and those whose value the export makes something of that
 	// the row does not show
@@ -1229,36 +1244,28 @@ void CNodePage::refreshHeader()
 		consequences += rowNote(row.Prop, true).isEmpty() ? 0 : 1;
 	}
 	if (noted)
-	{
-		const QString line = noted == 1 ? QString("One property shown here has its caption in this color: the export of this file does not follow a change "
-		                                          "of it, or not wholly. Its tooltip says what the export leaves out.")
-		                                : QString("%1 of the properties shown here have their caption in this color: the export of this file does not "
-		                                          "follow a change of them, or not wholly. The tooltip of each says what the export leaves out.")
-		                                      .arg(noted);
-		plain << line;
-		html << QString("<span style=\"color:%1\">%2</span>").arg(amber, line.toHtmlEscaped());
-	}
+		say(SNote(ProblemWarning, noted == 1 ? QString("The export does not follow 1 property wholly") : QString("The export does not follow %1 properties wholly").arg(noted),
+		    noted == 1 ? QString("One property shown here has its caption in the color of a warning: the export of this file does not follow a change "
+		                         "of it, or not wholly. Its tooltip says what the export leaves out.")
+		               : QString("%1 of the properties shown here have their caption in the color of a warning: the export of this file does not "
+		                         "follow a change of them, or not wholly. The tooltip of each says what the export leaves out.")
+		                     .arg(noted)));
 	if (consequences)
-	{
-		const QString line = consequences == 1 ? QString("One property shown here has its caption underlined: the export follows a change of it, and its "
-		                                                 "tooltip says what the export makes of its value.")
-		                                       : QString("%1 of the properties shown here have their caption underlined: the export follows a change of "
-		                                                 "them, and the tooltip of each says what the export makes of its value.")
-		                                             .arg(consequences);
-		plain << line;
-		html << line.toHtmlEscaped();
-	}
+		say(SNote(ProblemInformation, consequences == 1 ? QString("1 property has a note (caption underlined)") : QString("%1 properties have a note (caption underlined)").arg(consequences),
+		    consequences == 1 ? QString("One property shown here has its caption underlined: the export follows a change of it, and its "
+		                                "tooltip says what the export makes of its value.")
+		                      : QString("%1 of the properties shown here have their caption underlined: the export follows a change of "
+		                                "them, and the tooltip of each says what the export makes of its value.")
+		                            .arg(consequences)));
 	for (quint32 id : m_Nodes)
 	{
 		if (m_Scene->node(id)->Kind != NLMTLDOC::SceneNodePatch)
 			continue;
-		plain << "A landscape patch: edit it in the Zone Painter.";
-		html << plain.last().toHtmlEscaped();
+		say(SNote(ProblemInformation, "A landscape patch: edit it in the Zone Painter"));
 		break;
 	}
 	m_MessageText = plain.join("\n");
-	m_Message->setText(html.join("<br>"));
-	m_Message->setVisible(!html.isEmpty());
+	m_NoteList->setNotes(notes);
 }
 
 void CNodePage::refreshRows()

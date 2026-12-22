@@ -377,7 +377,7 @@ SParticleFileLookup lookUpParticleFile(const CParticleFiles &files, const std::s
 		else
 			lookup.Problem = QString("in none of %1: '%2' is in a folder no list names, which the ps process does not copy into the game data, so "
 			                         "the game has no shape of that name and the view draws none")
-			                     .arg(files.foldersText(), pathInText(lookup.Uncopied.first()));
+			                     .arg(files.foldersText(), pathInGraphics(lookup.Uncopied.first(), files.folders().Graphics));
 		return lookup;
 	}
 	lookup.File = found.first();
@@ -387,9 +387,37 @@ SParticleFileLookup lookUpParticleFile(const CParticleFiles &files, const std::s
 	if (!readParticleShape(lookup.File, lookup.Shape, error))
 	{
 		lookup.ReadError = error.endsWith('.') ? error.left(error.size() - 1) : error;
+		// (the path in either form: what the reading of the stream says has the one it opened)
+		const QString shown = pathInGraphics(lookup.File, files.folders().Graphics);
+		lookup.ReadError.replace(pathInText(lookup.File), shown).replace(lookup.File, shown);
 		lookup.Problem = QString("which does not load (%1), so the view draws none").arg(lookup.ReadError);
 	}
 	return lookup;
+}
+
+void particleExportWords(const SDocParticleSystem &system, const QString &shapeName, const QString &graphics, QString &text, QString &label)
+{
+	const SParticleFileLookup &found = system.Found;
+	const SParticleSystemState state = particleSystemState(system);
+	const QString authored = QString::fromUtf8(system.Authored.c_str());
+	text = QString("a particle system of '%1', which an instance group places as an instance of the shape '%2'").arg(authored, shapeName);
+	label = QString("the particle system '%1'").arg(shapeName);
+	if (found.File.isEmpty())
+	{
+		text += QString(": that file is %1").arg(state.Problem);
+		label += ", whose file is not found";
+	}
+	else if (!state.Problem.isEmpty())
+	{
+		text += QString(": that file is '%1', %2").arg(pathInGraphics(found.File, graphics), state.Problem);
+		label += state.Drawn ? ", whose file no longer loads" : ", whose file does not load";
+	}
+	else
+	{
+		text += QString(": the view shows '%1'%2")
+		            .arg(pathInGraphics(found.File, graphics),
+		                found.Others.isEmpty() ? QString() : QString(" (the first of %1 files of that name in the particle folders)").arg(found.Others.size() + 1));
+	}
 }
 
 SParticleSystemState particleSystemState(const SDocParticleSystem &system)
@@ -420,7 +448,7 @@ QString particleCopiesText(const CParticleFiles &files, const SParticleFileLooku
 	if (oneProject)
 		return QString("The ps process of the project '%1' copies them into one folder of the game data: it keeps the file of the folder it lists "
 		               "first, '%2', until another of them changes after that copy, which then replaces it at the next export.")
-		    .arg(first->Project, pathInText(lookup.File));
+		    .arg(first->Project, pathInGraphics(lookup.File, files.folders().Graphics));
 	return QString("The ps processes of several projects copy them into folders of the game data of their own, and the game finds the shape by "
 	               "its name in one of them.");
 }

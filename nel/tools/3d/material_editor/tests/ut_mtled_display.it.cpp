@@ -56,6 +56,7 @@
 #include "ui/material_panel.h"
 #include "ui/material_rollouts.h"
 #include "ui/messages_panel.h"
+#include "ui/note_list.h"
 #include "ui/scene_panel.h"
 #include "ui/scene_tree_model.h"
 #include "ui/session_controller.h"
@@ -2240,9 +2241,11 @@ TEST(CUTMtledReviewDisplay, standardMaterialPage)
 	IMaterialEditTarget *target = f.controller()->activeDocument()->materials()->editTarget((TMaterialId)material);
 	ASSERT_TRUE(target);
 	EXPECT_TRUE(target->readOnlyReason().isEmpty()) << target->readOnlyReason().toStdString();
-	QString exportText;
-	EXPECT_TRUE(target->isStandardInPlace(&exportText));
+	QString exportText, exportLabel;
+	EXPECT_TRUE(target->isStandardInPlace(&exportText, &exportLabel));
 	EXPECT_TRUE(exportText.startsWith("The export makes of it: the ")) << exportText.toStdString();
+	EXPECT_FALSE(exportLabel.isEmpty());
+	EXPECT_FALSE(exportLabel.contains('(')) << exportLabel.toStdString();
 
 	// the short page
 	EXPECT_TRUE(rollouts->standardOnly());
@@ -2254,7 +2257,11 @@ TEST(CUTMtledReviewDisplay, standardMaterialPage)
 	for (int id = CMaterialRollouts::RolloutMaterial; id < CMaterialRollouts::RolloutCount; ++id)
 		EXPECT_FALSE(rollouts->rollout((CMaterialRollouts::TRolloutId)id)->isVisibleTo(panel)) << id;
 	EXPECT_TRUE(panel->standardInfo()->isVisibleTo(panel));
-	EXPECT_TRUE(panel->standardInfo()->text().contains(exportText));
+	// what the export makes of it: a line in a few words, the reasons in its tooltip
+	ASSERT_EQ(1, panel->standardInfo()->lines().size());
+	EXPECT_EQ("Export: " + exportLabel, panel->standardInfo()->lines()[0]);
+	EXPECT_EQ(ProblemInformation, panel->standardInfo()->lineLevel(0));
+	EXPECT_TRUE(panel->standardInfo()->lineToolTip(0).contains(exportText)) << panel->standardInfo()->lineToolTip(0).toStdString();
 	// the conversion: shown for a Standard material, enabled where the file takes it of this material, with what it changes in
 	// the tooltip of the button; where it does not, disabled with the reason as its tooltip, which names the way to a NeL
 	// Material in the modelling program
@@ -2381,7 +2388,9 @@ TEST(CUTMtledReviewDisplay, standardMaterialPage)
 		f.settle(300);
 		EXPECT_FALSE(doc->structureError().isEmpty());
 		EXPECT_TRUE(panel->isDiskBarVisible());
-		EXPECT_EQ(doc->structureError(), panel->diskText()->text());
+		// (what to do and what it costs; the reason behind it)
+		EXPECT_EQ(QString("Reload the file to go on: the edits made since the last save are lost."), panel->diskText()->text());
+		EXPECT_EQ(doc->structureError(), panel->diskText()->toolTip());
 		EXPECT_TRUE(panel->reloadButton()->isVisibleTo(panel));
 		EXPECT_FALSE(panel->overwriteButton()->isVisibleTo(panel));
 	}

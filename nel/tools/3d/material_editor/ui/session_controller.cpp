@@ -1749,21 +1749,26 @@ void CSessionController::onDependenciesChanged(const QStringList &changed, const
 	}
 	for (const QString &file : shown)
 		nlinfo("Material editor: '%s' changed on disk: the view shows it as it is now%s", NLMTLDOC::pathInText(file).toUtf8().constData(), uses(file).toUtf8().constData());
-	QStringList gone;
+	// (the status bar gives the files as the window shows paths, its tooltip and the log whole)
+	QStringList gone, goneShown;
+	const auto tell = [this, &gone, &goneShown](const QString &file, const QString &what) {
+		gone << QString("'%1' %2").arg(NLMTLDOC::pathInText(file), what);
+		goneShown << QString("'%1' %2").arg(m_Window->shownPath(file), what);
+	};
 	for (const QString &file : vanished)
 	{
 		// what the view shows meanwhile: what the note of a particle system file says, a texture is what the path rules find now
 		const NLMTLDOC::SParticleFileNote *note = noteOf(file);
 		const QString meanwhile = note ? note->Meanwhile
 		                               : QString("the view shows magenta checks in its place until it is back, or the file the texture folders give for its name");
-		gone << QString("'%1' is no longer on disk%2: %3.").arg(NLMTLDOC::pathInText(file), uses(file), meanwhile);
+		tell(file, QString("is no longer on disk%1: %2.").arg(uses(file), meanwhile));
 	}
 	// the files there that do not load: those that changed or appeared, and another file read in place of one gone
 	for (const NLMTLDOC::SParticleFileNote &note : notes)
 	{
 		if (!note.Gone)
 		{
-			gone << QString("'%1' %2: %3.").arg(NLMTLDOC::pathInText(note.File), note.Why, note.Meanwhile);
+			tell(note.File, QString("%1: %2.").arg(note.Why, note.Meanwhile));
 			notLoaded << note.File;
 			reasons << note.Why;
 			continue;
@@ -1773,7 +1778,7 @@ void CSessionController::onDependenciesChanged(const QStringList &changed, const
 			told = told || noteOf(file) == &note;
 		// (a file gone by the time the model read it again)
 		if (!told)
-			gone << QString("'%1' %2: %3.").arg(NLMTLDOC::pathInText(note.File), note.Why, note.Meanwhile);
+			tell(note.File, QString("%1: %2.").arg(note.Why, note.Meanwhile));
 		if (!note.Other.isEmpty())
 		{
 			notLoaded << note.Other;
@@ -1785,8 +1790,8 @@ void CSessionController::onDependenciesChanged(const QStringList &changed, const
 		                                     : QString("%1 files changed on disk: the view shows them as they are now").arg(shown.size()),
 		    8000);
 	// (each in the log too, as every error of the status bar)
-	for (const QString &line : gone)
-		m_Window->showError(line);
+	for (int i = 0; i < gone.size(); ++i)
+		m_Window->showError(gone[i], goneShown[i]);
 	// the Messages tab: the problems of the textures as they are now
 	if (sameFile(document->path(), m_ScenePath))
 		m_Window->messagesPanel()->setMessages(fileNameOf(document->path()), document->loadMessages());

@@ -30,6 +30,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QSet>
 #include <QTimer>
 #include <QUndoStack>
@@ -520,6 +521,7 @@ bool CDocument::flushRebuild(QString *error)
 		SSceneNode &n = it->second;
 		n.Export = now.Export;
 		n.ExportText = now.ExportText;
+		n.ExportLabel = now.ExportLabel;
 		n.LodOf = now.LodOf;
 		n.Lod = now.Lod;
 		n.InstanceGroup = now.InstanceGroup;
@@ -609,11 +611,14 @@ NL3D::CAnimation *CDocument::buildDefaultAnimation(int shape) const
 namespace {
 
 /// A texture that the path rules do not find (or find by another rule than its path), in the words of an artist:
-/// the file, where it was looked for, what to do. What the rules said in full is the detail.
-void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &authored, int textureFolders, bool besideModel, QString &text, QString &remedy)
+/// the file, where it was looked for, what to do; and in a few words for a line of a panel (empty where the rules' own message
+/// is the text). What the rules said in full is the detail.
+void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &authored, int textureFolders, bool besideModel, QString &text, QString &remedy,
+    QString &label)
 {
 	const QString name = QFileInfo(QString(authored).replace('\\', '/')).fileName();
 	const bool path = authored.contains('/') || authored.contains('\\');
+	label.clear();
 	const QString inFolders = textureFolders == 0 ? QString("no texture folder is given in graphics/nel.cfg to look for its name in")
 	                                              : QString("no file of that name is in the %1 texture %2 of graphics/nel.cfg%3")
 	                                                    .arg(textureFolders)
@@ -628,6 +633,8 @@ void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &a
 			text = QString("'%1' is not at the path the material stores; it is found by its name: '%2'.").arg(name, found);
 		else
 			text = QString("'%1' (the material stores its name only) is found as '%2'.").arg(name, found);
+		label = r.Rule == NLPIPELINE::CAssetPathResult::RuleOtherExtension ? QString("'%1' is used").arg(fromUtf8(NLMISC::CFile::getFilename(r.Path)))
+		                                                                   : QString("'%1' is found by its name").arg(name);
 		remedy.clear();
 		return;
 	}
@@ -635,22 +642,27 @@ void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &a
 	{
 	case NLPIPELINE::CAssetPathResult::FailureAmbiguous:
 		text = QString("'%1' is found as different files in several texture folders of graphics/nel.cfg.").arg(name);
+		label = QString("'%1' is in several folders").arg(name);
 		remedy = "Remove or rename the duplicates, or choose the texture by its path.";
 		break;
 	case NLPIPELINE::CAssetPathResult::FailureAmbiguousCase:
 		text = QString("'%1': the graphics folder holds several entries on its path whose names differ only in letter case.").arg(name);
+		label = QString("'%1' is there in several spellings").arg(name);
 		remedy = "Rename them so that their names differ by more than case.";
 		break;
 	case NLPIPELINE::CAssetPathResult::FailureOutsideGraphics:
 		text = QString("'%1' is not looked for: the material stores a path outside the graphics folder (%2).").arg(name, pathInText(authored));
+		label = QString("'%1' is outside the graphics folder").arg(name);
 		remedy = "Copy the file into the graphics folder and choose it again.";
 		break;
 	case NLPIPELINE::CAssetPathResult::FailureParentComponent:
 		text = QString("'%1' is not looked for: the path the material stores goes up a folder ('..').").arg(name);
+		label = QString("'%1' is not looked for").arg(name);
 		remedy = "Choose the texture again.";
 		break;
 	case NLPIPELINE::CAssetPathResult::FailureEmpty:
 		text = "The material stores no file name for it.";
+		label = "no file name";
 		remedy = "Choose its texture.";
 		break;
 	case NLPIPELINE::CAssetPathResult::FailureNotFound:
@@ -661,6 +673,7 @@ void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &a
 			text = QString("'%1' is not found: it is not at the path the material stores (%2), and %3.").arg(name, pathInText(authored), inFolders);
 		else
 			text = QString("'%1' is not found: the material stores its name only, and %2.").arg(name, inFolders);
+		label = QString("'%1' is not found").arg(name);
 		remedy = "Choose the texture again, or add the file to a texture folder.";
 		break;
 	default:
@@ -673,7 +686,8 @@ void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &a
 /// plainTextureProblem for a texture a flare names: the flare stores it, and the editor does not choose it
 void plainFlareTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &authored, int textureFolders, QString &text, QString &remedy)
 {
-	plainTextureProblem(r, authored, textureFolders, false, text, remedy);
+	QString label;
+	plainTextureProblem(r, authored, textureFolders, false, text, remedy, label);
 	text.replace("the material stores", "the flare stores");
 	if (r.Failure == NLPIPELINE::CAssetPathResult::FailureNotFound || r.Failure == NLPIPELINE::CAssetPathResult::FailureUnknownPrefix)
 		remedy = "Add the file to a texture folder of graphics/nel.cfg.";
@@ -713,6 +727,7 @@ bool CDocument::rereadParticleSystems(const QStringList &files, std::vector<SPar
 	bool read = false;
 	bool changed = false;
 	const QString goneWhy("is no longer on disk");
+	const QString graphics = m_Session ? m_Session->graphics() : QString();
 	// (once for a file however many nodes place it)
 	QSet<QString> said;
 	const auto note = [&notes, &said, &goneWhy](const QString &file, const QString &why, const QString &meanwhile, const QString &other, const QString &otherWhy) {
@@ -811,9 +826,9 @@ bool CDocument::rereadParticleSystems(const QStringList &files, std::vector<SPar
 				read = true;
 				const QString why = foundFileWhy(system);
 				if (why.isEmpty())
-					note(before, goneWhy, QString("the view shows '%1', the file of its name in another particle folder").arg(pathInText(found.File)), QString(), QString());
+					note(before, goneWhy, QString("the view shows '%1', the file of its name in another particle folder").arg(pathInGraphics(found.File, graphics)), QString(), QString());
 				else
-					note(before, goneWhy, QString("'%1', the file of its name in another particle folder, %2, so the view draws none").arg(pathInText(found.File), why),
+					note(before, goneWhy, QString("'%1', the file of its name in another particle folder, %2, so the view draws none").arg(pathInGraphics(found.File, graphics), why),
 					    found.File, why);
 				continue;
 			}
@@ -883,6 +898,7 @@ void CDocument::describeParticleSystems(bool signal)
 			if (it == nodes->end())
 				continue;
 			it->second.ExportText = now.ExportText;
+			it->second.ExportLabel = now.ExportLabel;
 			it->second.Helpers = now.Helpers;
 			it->second.HelperProblems = now.HelperProblems;
 		}
@@ -975,6 +991,7 @@ void CDocument::refreshTextureProblems(CMaterialNode &n)
 					problem.Severity = slot.Enabled ? SeverityWarning : SeverityInfo;
 					problem.Text = QString("Texture %1 of '%2' has a bitmap without a file.").arg(s + 1).arg(n.name());
 					problem.Remedy = "Choose its texture.";
+					problem.Label = QString("Texture %1 has a bitmap without a file").arg(s + 1);
 					problems.push_back(problem);
 					continue;
 				}
@@ -984,9 +1001,11 @@ void CDocument::refreshTextureProblems(CMaterialNode &n)
 				problem.Severity = !r.ok() ? (slot.Enabled ? SeverityError : SeverityWarning) : SeverityInfo;
 				problem.File = fromUtf8(files[f].second);
 				// in plain words for the panel and the status bar; the rules' own message for the tooltip and the log
-				QString text, remedy;
-				plainTextureProblem(r, problem.File, (int)m_Session->assetPaths().textureFolders().size(), m_Kind == DocumentAssimp, text, remedy);
+				QString text, remedy, label;
+				plainTextureProblem(r, problem.File, (int)m_Session->assetPaths().textureFolders().size(), m_Kind == DocumentAssimp, text, remedy, label);
 				problem.Text = QString("Texture %1%2 of '%3': %4").arg(s + 1).arg(where[f], n.name(), text);
+				if (!label.isEmpty())
+					problem.Label = QString("Texture %1%2: %3").arg(s + 1).arg(where[f], label);
 				problem.Remedy = remedy;
 				problem.Detail = QString("Texture slot %1%2, '%3': %4").arg(s + 1).arg(where[f], problem.File, fromUtf8(r.Message));
 				if (!r.Remedy.empty())
@@ -1143,6 +1162,24 @@ std::unique_ptr<ILightmapSceneSource> CDocument::lightmapSceneSource(QString &re
 	return m_Backend->lightmapSceneSource(*this, m_Backend, reason);
 }
 
+namespace {
+
+/// What the build says of the placement of a map, in a few words: "Texture 1: part of its placement is not exported" (the text
+/// names the slot, the map and its file first: placementFactsOfSlot of nel_material); empty for another text
+QString placementLabel(const QString &text)
+{
+	static const QRegularExpression placement("^(?:texture slot (\\d+)|the Diffuse map) '.*?'(?: \\(.*?\\))?: (?:its placement stores |.* is (animated in the file|driven by a controller))");
+	const QRegularExpressionMatch match = placement.match(text);
+	if (!match.hasMatch())
+		return QString();
+	const QString what = match.captured(2).startsWith("animated") ? QString("its animation is not exported")
+	    : match.captured(2).isEmpty()                             ? QString("part of its placement is not exported")
+	                                                              : QString("a controller of its placement is not read");
+	return QString("%1: %2").arg(match.captured(1).isEmpty() ? QString("Diffuse map") : "Texture " + match.captured(1), what);
+}
+
+} // namespace
+
 bool CDocument::buildMaterialFor(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error, bool exportLighting)
 {
 	CMaterialNode *n = mutableNode(id);
@@ -1197,10 +1234,16 @@ bool CDocument::buildMaterialFor(TNodeId id, TTextureNames names, NL3D::CMateria
 	for (size_t i = 0; i < report.Errors.size(); ++i)
 		problems.push_back(SProblem(SeverityError, ProblemBuild, fromUtf8(report.Errors[i])));
 	for (size_t i = 0; i < report.Warnings.size(); ++i)
-		problems.push_back(SProblem(SeverityWarning, ProblemBuild, fromUtf8(report.Warnings[i])));
+	{
+		// (a texmap the build has no texture for: the load of a .max file says it of the slot, with the name of its class where the
+		// build has its id)
+		if (m_Kind == DocumentMax && report.Warnings[i].compare(0, 13, "texmap class ") == 0)
+			continue;
+		problems.push_back(SProblem(SeverityWarning, ProblemBuild, fromUtf8(report.Warnings[i])).labelled(placementLabel(fromUtf8(report.Warnings[i]))));
+	}
 	// (a note of the build is information: it gives the material no mark)
 	for (size_t i = 0; i < report.Notes.size(); ++i)
-		problems.push_back(SProblem(SeverityInfo, ProblemBuild, fromUtf8(report.Notes[i])));
+		problems.push_back(SProblem(SeverityInfo, ProblemBuild, fromUtf8(report.Notes[i])).labelled(placementLabel(fromUtf8(report.Notes[i]))));
 	// the problems of the node are those of the build the panels and the samples show
 	if (!exportLighting)
 		n->setProblems(ProblemBuild, problems);

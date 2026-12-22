@@ -124,6 +124,10 @@ QString pathInText(const QString &path);
 /// with the path it stands for (notedPaths). Returns the form.
 QString shownPathForm(const QString &form, const QString &path);
 
+/// The path of a file as pathInText shows it, from the graphics folder where the file lies in that ("sfx\buildings\fire.ps"), as the
+/// messages about the textures of a material give theirs.
+QString pathInGraphics(const QString &path, const QString &graphics);
+
 /// Forgets the noted paths and forms (the project changed).
 void forgetNotedPaths();
 

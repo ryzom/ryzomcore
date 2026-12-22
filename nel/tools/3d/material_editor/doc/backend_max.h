@@ -62,6 +62,7 @@
 #include <nel/3d/material.h>
 #include <nel/3d/point_light_named.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -94,6 +95,11 @@ struct SSceneNodes;
 namespace NLMTLDOC {
 
 class CMaxMaterialWriter;
+
+/// In words, what a warning of the mesh evaluation says is left out (MAXSHAPE::SBuiltShape::EvalWarnings: "modifier:<class id>",
+/// "modifier:bend", "shape-class:<class id>", "primitive:<class id>", "morpher:autoload", ...): "a setting of its Box object".
+/// className gives the name of a class by its id. Empty for a warning that is about no part of the object.
+QString evalWarningText(const std::string &warning, const std::function<QString(const std::string &)> &className);
 
 class CMaxBackend : public IBackend, public MATBUILD::IMaterialParamsSource
 {
@@ -565,11 +571,12 @@ private:
 	std::vector<PIPELINE::MAX::BUILTIN::INode *> m_SceneNodeObjects;
 	std::vector<uint32> m_SceneNodeIndex;
 	std::vector<TNodeId> m_LoadedAssignment;
-	/// What the zone export makes of a patch node (readZones): the words of the Scene panel, whether it writes a
-	/// zone of it, the node's zone in SLoadResult::Zones.
+	/// What the zone export makes of a patch node (readZones): the words of its Export line in full and in short, whether it
+	/// writes a zone of it, the node's zone in SLoadResult::Zones.
 	struct SZoneExport
 	{
 		QString Text;
+		QString Label;
 		bool Exports = false;
 		size_t Zone = 0;
 		/// The view draws cells of the ligo grid for it (SDocLigoCell).

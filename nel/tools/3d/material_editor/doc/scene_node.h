@@ -33,7 +33,9 @@
 #include <nel/misc/types_nl.h>
 
 #include <QString>
+#include <QStringList>
 
+#include <string>
 #include <vector>
 
 #include <nel/misc/vector.h>
@@ -246,6 +248,8 @@ struct SSceneNode
 	/// material (a water or remanence material), so after an assignment the saved file opened again can say
 	/// otherwise.
 	QString ExportText;
+	/// The same in a few words, for a line of a panel that has ExportText behind it; empty where ExportText is that short.
+	QString ExportLabel;
 	/// ExportLod: the node whose multi-LOD shape it is a LOD of, and which LOD (from 1).
 	TSceneNodeId LodOf;
 	uint Lod;
@@ -309,6 +313,40 @@ struct SSceneNode
 	std::vector<TNodeId> materials() const;
 	/// Everything but Shapes compared; difference receives the first field that differs.
 	bool sameContent(const SSceneNode &o, QString *difference = nullptr) const;
+};
+
+/// Why the shape process gives a node no shape, in words: the reason the shape build and the export tools count it by
+/// (MAXSHAPE::SSkippedNode::Reason, "mesh-eval").
+QString skippedNodeWords(const std::string &reason);
+
+/// What the export makes of a node, one thing after another, each in full and in a few words: ExportText and ExportLabel of the
+/// node.
+class CExportWords
+{
+public:
+	/// label: the few words; empty where the text is short.
+	void add(const QString &text, const QString &label = QString())
+	{
+		m_Texts << text;
+		m_Labels << (label.isEmpty() ? text : label);
+	}
+	/// A text that is as short as its label
+	CExportWords &operator<<(const QString &text)
+	{
+		add(text);
+		return *this;
+	}
+	bool isEmpty() const { return m_Texts.isEmpty(); }
+	/// Gives the node its words ("not exported" for none).
+	void describe(SSceneNode &node) const
+	{
+		node.ExportText = m_Texts.isEmpty() ? QString("not exported") : m_Texts.join(", ");
+		node.ExportLabel = m_Labels == m_Texts ? QString() : m_Labels.join(", ");
+	}
+
+private:
+	QStringList m_Texts;
+	QStringList m_Labels;
 };
 
 /// One use of a material (CDocument::materialUses).

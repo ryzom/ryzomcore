@@ -46,6 +46,7 @@
 #include "ui/document_binding.h"
 #include "ui/main_window.h"
 #include "ui/material_panel.h"
+#include "ui/note_list.h"
 #include "ui/session_controller.h"
 #include "viewport/preview_material.h"
 #include "viewport/scene_binding.h"
@@ -179,9 +180,13 @@ TEST(CUTMtledRobustness, aModelWhoseTexturesAreAllMissing)
 	EXPECT_TRUE(f.rollouts()->mapButton(0)->hasError());
 	EXPECT_TRUE(f.window()->materialPanel()->messageText().contains("bark_lost.png")) << f.window()->materialPanel()->messageText().toStdString();
 	EXPECT_FALSE(f.window()->materialPanel()->messageText().contains("[rule")) << f.window()->materialPanel()->messageText().toStdString();
-	QLabel *message = f.window()->materialPanel()->findChild<QLabel *>("materialMessage");
-	ASSERT_TRUE(message);
-	EXPECT_TRUE(message->toolTip().contains("[rule")) << message->toolTip().toStdString();
+	// the panel says it in a line of its own, with the mark of an error, and has the whole of it behind the line
+	const CNoteList *message = f.window()->materialPanel()->noteList();
+	ASSERT_FALSE(message->lines().isEmpty());
+	EXPECT_EQ(ProblemError, message->lineLevel(0));
+	EXPECT_EQ(QString("Texture 1: 'bark_lost.png' is not found"), message->lines()[0]);
+	EXPECT_TRUE(message->lineToolTip(0).contains("[rule")) << message->lineToolTip(0).toStdString();
+	EXPECT_TRUE(message->hasDetails());
 	const QVector<QPair<uint32, uint>> places = f.controller()->scene()->placesOf(bark);
 	ASSERT_FALSE(places.isEmpty());
 	NL3D::UInstance handle = f.window()->viewport()->core().instance(places.first().first);

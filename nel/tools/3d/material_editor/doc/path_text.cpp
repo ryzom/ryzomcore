@@ -289,6 +289,22 @@ QString shownPathForm(const QString &form, const QString &path)
 	return form;
 }
 
+QString pathInGraphics(const QString &path, const QString &graphics)
+{
+#ifdef Q_OS_WIN
+	const Qt::CaseSensitivity spelling = Qt::CaseInsensitive;
+#else
+	const Qt::CaseSensitivity spelling = Qt::CaseSensitive;
+#endif
+	const QString file = QDir::fromNativeSeparators(path);
+	QString folder = QDir::fromNativeSeparators(graphics);
+	if (!folder.isEmpty() && !folder.endsWith('/'))
+		folder += '/';
+	if (folder.isEmpty() || file.size() <= folder.size() || !file.startsWith(folder, spelling))
+		return pathInText(path);
+	return QDir::toNativeSeparators(file.mid(folder.size()));
+}
+
 void forgetNotedPaths()
 {
 	notedPaths().forget();

@@ -54,6 +54,7 @@
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
 #include "ui/multi_sub_panel.h"
+#include "ui/note_list.h"
 #include "ui/scene_panel.h"
 #include "ui/sample_cache.h"
 #include "ui/session_controller.h"
@@ -1155,8 +1156,7 @@ TEST(CUTMtledIntegration, theNelDataSelectorOfTheMaterialPanel)
 	EXPECT_TRUE(f.document()->metadataStorage().InFile);
 	EXPECT_TRUE(f.document()->isDirty());
 	EXPECT_TRUE(f.settings().nelDataInFile());
-	EXPECT_TRUE(panel->storageNote()->isVisibleTo(panel));
-	EXPECT_TRUE(panel->storageNote()->text().contains("into the model file")) << panel->storageNote()->text().toStdString();
+	EXPECT_TRUE(selector->toolTip().contains("The materials assigned to its nodes are always written into the model file.")) << selector->toolTip().toStdString();
 	// undone: the selector follows the model, the default goes back with the choice; redone: chosen again
 	f.window()->undoAction()->trigger();
 	EXPECT_EQ(1, selector->currentIndex());
@@ -1203,8 +1203,8 @@ TEST(CUTMtledIntegration, theNelDataSelectorOfTheMaterialPanel)
 	EXPECT_TRUE(file.readAll().contains("nel_material_script"));
 	file.close();
 	EXPECT_FALSE(QFileInfo::exists(f.Project.file("props/quads.nel.gltf")));
-	// the move is done: the note says only where an assignment goes, the save writes one file
-	EXPECT_EQ(panel->storageNote()->text(), QString("Material assignments are always written into the model file 'quads.gltf'."));
+	// the move is done: nothing is left to say of it, the save writes one file
+	EXPECT_FALSE(panel->storageNote()->isVisibleTo(panel));
 	EXPECT_FALSE(f.window()->saveAction()->toolTip().contains("sidecar")) << f.window()->saveAction()->toolTip().toStdString();
 	// back to the sidecar: Save names both files
 	selector->setCurrentIndex(1);

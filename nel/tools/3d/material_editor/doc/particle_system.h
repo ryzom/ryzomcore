@@ -202,6 +202,11 @@ struct SParticleSystemState
 /// helpers that start hidden, the systems the view makes (previewParticles) and particles.problem of the endpoint.
 SParticleSystemState particleSystemState(const SDocParticleSystem &system);
 
+/// What the export makes of the node of a particle system, for its Export line: the file its object names, the shape \a shapeName
+/// an instance group places for it, the file the view shows (from the graphics folder) or why it draws none; and in a few words
+/// the shape, and that its file is not found or does not load.
+void particleExportWords(const SDocParticleSystem &system, const QString &shapeName, const QString &graphics, QString &text, QString &label);
+
 /// What a reading of particle system files again (CDocument::rereadParticleSystems) says of a file the watch gave whose system
 /// the view does not draw as the file is now: a file that changed or appeared and does not load, a file gone. The status bar,
 /// the log and files_changed of the endpoint say it, as the node says particleSystemState after the same reading.

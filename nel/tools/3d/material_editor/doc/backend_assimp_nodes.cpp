@@ -474,7 +474,7 @@ std::vector<SProblem> CAssimpBackend::particleMessages() const
 			    QString("Node '%1': its particle system '%2' is %3.").arg(name, fromUtf8(system.Authored), state.Problem),
 			    QString("Put %1 into one of the particle folders, or list its folder '%2' in PsSourceDirectories of a project's directories.py in the "
 			            "build workspace.")
-			        .arg(file, pathInText(QFileInfo(system.Found.Uncopied.first()).absolutePath()))));
+			        .arg(file, pathInGraphics(QFileInfo(system.Found.Uncopied.first()).absolutePath(), m_Context.Graphics))));
 		else if (system.Found.File.isEmpty())
 			messages.push_back(SProblem(SeverityWarning, ProblemLoad,
 			    QString("Node '%1': its particle system '%2' is %3.").arg(name, fromUtf8(system.Authored), state.Problem),
@@ -483,7 +483,7 @@ std::vector<SProblem> CAssimpBackend::particleMessages() const
 			        .arg(file)));
 		else if (!state.Problem.isEmpty())
 			messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-			    QString("Node '%1': its particle system is '%2', %3.").arg(name, pathInText(system.Found.File), state.Problem),
+			    QString("Node '%1': its particle system is '%2', %3.").arg(name, pathInGraphics(system.Found.File, m_Context.Graphics), state.Problem),
 			    QFileInfo(system.Found.File).isFile()
 			        ? QString("Save it again from the particle editor (Object Viewer).")
 			        : QString("Put the file back, or give the node another .ps file in its .max file and save that as glTF again.")));
@@ -491,11 +491,11 @@ std::vector<SProblem> CAssimpBackend::particleMessages() const
 		{
 			QStringList others;
 			for (const QString &other : system.Found.Others)
-				others << QString("'%1'").arg(pathInText(other));
+				others << QString("'%1'").arg(pathInGraphics(other, m_Context.Graphics));
 			messages.push_back(SProblem(SeverityWarning, ProblemLoad,
 			    QString("Node '%1': several files of the particle folders are named %2: '%3' and %4. %5 The view shows '%3', of the folder listed "
 			            "first.")
-			        .arg(name, file, pathInText(system.Found.File), others.join(", "), particleCopiesText(*m_ParticleFolders, system.Found)),
+			        .arg(name, file, pathInGraphics(system.Found.File, m_Context.Graphics), others.join(", "), particleCopiesText(*m_ParticleFolders, system.Found)),
 			    QString("Keep one file named %1 in the particle folders.").arg(file)));
 		}
 	}
@@ -547,7 +547,10 @@ void CAssimpBackend::describeKeptData(SSceneNode &s, const std::string &objectKi
 		{
 			s.Export |= ExportInstanceGroup;
 			s.InstanceGroup = fromUtf8(group);
-			s.ExportText += QString(", in the instance group '%1'").arg(s.InstanceGroup);
+			const QString inGroup = QString(", in the instance group '%1'").arg(s.InstanceGroup);
+			s.ExportText += inGroup;
+			if (!s.ExportLabel.isEmpty())
+				s.ExportLabel += inGroup;
 			s.PropKinds = nodePropKinds(s.Kind, s.Export);
 		}
 		return;
@@ -556,7 +559,7 @@ void CAssimpBackend::describeKeptData(SSceneNode &s, const std::string &objectKi
 	// file, and for each the outputs of the conversion a change of it leaves out, of those the file holds (the table of
 	// the notes of the rows)
 	const auto changedBy = [this](TNodeProp prop) { return (uint)prop < m_KeptOutputsChangedBy.size() ? m_KeptOutputsChangedBy[prop] : 0u; };
-	QStringList what;
+	CExportWords what;
 	uint32 kept = 0;
 	if (s.Kind == SceneNodeLight)
 	{
@@ -594,13 +597,15 @@ void CAssimpBackend::describeKeptData(SSceneNode &s, const std::string &objectKi
 		if (m_ConverterLayout < NLGLTF::NodeStateLayout)
 		{
 			// (a file of before does not say which file a particle system names)
-			what << QString("a particle system (this glTF has the layout %1 of the NeL data, which does not say the file it names: convert the .max "
-			                "file again for the view to show it)")
-			            .arg(m_ConverterLayout);
+			what.add(QString("a particle system (this glTF has the layout %1 of the NeL data, which does not say the file it names: convert the .max "
+			                 "file again for the view to show it)")
+			             .arg(m_ConverterLayout),
+			    "a particle system, whose file this glTF does not name");
 		}
 		else if (particleFile.empty())
 		{
-			what << "a particle system that names no .ps file (the instance group export names its instance after the node)";
+			what.add("a particle system that names no .ps file (the instance group export names its instance after the node)",
+			    "a particle system that names no .ps file");
 			s.Helpers |= SceneHelperParticles;
 			s.HelperProblems |= SceneHelperParticles;
 		}
@@ -609,21 +614,11 @@ void CAssimpBackend::describeKeptData(SSceneNode &s, const std::string &objectKi
 			// what an instance group writes of it, the shape the game finds by its name (the file without its folders,
 			// MAXSCENE::instanceShapeName), and the file the view shows, as the state of the system decides, as of the .max file
 			const SDocParticleSystem system = particleSystemNow(particleFile);
-			const SParticleFileLookup &found = system.Found;
-			const SParticleSystemState state = particleSystemState(system);
-			QString words = QString("a particle system of '%1', which an instance group places as an instance of the shape '%2'")
-			                    .arg(fromUtf8(particleFile), fromUtf8(NLMISC::CFile::getFilename(particleFile)));
-			if (found.File.isEmpty())
-				words += QString(": that file is %1").arg(state.Problem);
-			else if (!state.Problem.isEmpty())
-				words += QString(": that file is '%1', %2").arg(pathInText(found.File), state.Problem);
-			else
-				words += QString(": the view shows '%1'%2")
-				             .arg(pathInText(found.File),
-				                 found.Others.isEmpty() ? QString() : QString(" (the first of %1 files of that name in the particle folders)").arg(found.Others.size() + 1));
-			what << words;
+			QString words, label;
+			particleExportWords(system, fromUtf8(NLMISC::CFile::getFilename(particleFile)), m_Context.Graphics, words, label);
+			what.add(words, label);
 			s.Helpers |= SceneHelperParticles;
-			if (!state.Drawn)
+			if (!particleSystemState(system).Drawn)
 				s.HelperProblems |= SceneHelperParticles;
 		}
 	}
@@ -638,11 +633,13 @@ void CAssimpBackend::describeKeptData(SSceneNode &s, const std::string &objectKi
 	if (what.isEmpty())
 		return;
 	s.PropKinds = nodePropKinds(s.Kind, s.Export);
-	s.ExportText = what.join(", ");
+	what.describe(s);
 	std::vector<std::string> words;
 	nelGltfKeptOutputWords(kept, words);
 	if (words.empty())
 		return;
+	if (s.ExportLabel.isEmpty())
+		s.ExportLabel = s.ExportText;
 	QStringList outputs;
 	for (const std::string &word : words)
 		outputs << fromUtf8(word);

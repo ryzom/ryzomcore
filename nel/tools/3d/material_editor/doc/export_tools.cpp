@@ -26,6 +26,7 @@
 
 #include "export_tools.h"
 #include "doc/path_text.h"
+#include "doc/scene_node.h"
 
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
@@ -148,6 +149,8 @@ void classifyToolOutput(const QString &output, QStringList &errors, QStringList 
 	static const QRegularExpression logLine("^(ERR|AST|WRN)\\s+[0-9a-fA-F]+\\s.*? : (.*)$");
 	// a line of a tool's error log: its kind, the file, the time and the message, between tabs
 	static const QRegularExpression errorLogLine("^(ERROR|WARNING)\\t[^\\t]*\\t[^\\t]*\\t(.*)$");
+	// how many nodes of the file gave no shape for a reason the tools know by a word
+	static const QRegularExpression skipCount("^SKIPCLASS (\\S+) (\\d+)$");
 	static const QRegularExpression lineEnd("[\r\n]");
 	const QStringList lines = output.split(lineEnd);
 	QStringList found[3];
@@ -163,6 +166,18 @@ void classifyToolOutput(const QString &output, QStringList &errors, QStringList 
 			const bool warning = log.hasMatch() ? log.captured(1) == "WRN" : errorLog.captured(1) == "WARNING";
 			const QString message = (log.hasMatch() ? log.captured(2) : errorLog.captured(2)).trimmed();
 			found[warning ? 1 : 0] << (warning ? "WARNING: " : "ERROR: ") + message;
+			continue;
+		}
+		const QRegularExpressionMatch skipped = skipCount.match(line);
+		if (skipped.hasMatch())
+		{
+			// in words, and nothing where it is none
+			const int nodes = skipped.captured(2).toInt();
+			QString why = skippedNodeWords(skipped.captured(1).toStdString());
+			if (nodes > 1 && why.startsWith("its "))
+				why.replace(0, 3, "their");
+			if (nodes > 0)
+				found[1] << QString("%1 no shape: %2").arg(nodes == 1 ? QString("1 node gives") : QString("%1 nodes give").arg(nodes), why);
 			continue;
 		}
 		const QString upper = line.left(12).toUpper();

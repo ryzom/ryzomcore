@@ -163,9 +163,10 @@ QStringList IMaterialEditTarget::convertConsequences() const
 	return QStringList();
 }
 
-bool IMaterialEditTarget::isStandardInPlace(QString *exportText) const
+bool IMaterialEditTarget::isStandardInPlace(QString *exportText, QString *exportLabel) const
 {
 	Q_UNUSED(exportText);
+	Q_UNUSED(exportLabel);
 	return false;
 }
 

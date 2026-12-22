@@ -70,9 +70,11 @@
 #include "ui/main_window.h"
 #include "ui/messages_panel.h"
 #include "ui/node_page.h"
+#include "ui/note_list.h"
 #include "ui/scene_panel.h"
 #include "ui/session_controller.h"
 #include "theme.h"
+#include "widgets/elided_label.h"
 #include "widgets/severity_colours.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/rollout.h"
@@ -940,8 +942,12 @@ TEST(CUTMtledWindow, theEditorsSeveritiesTakeTheirOwnColoursInBothThemes)
 	ASSERT_EQ(tree->topLevelItemCount(), 3);
 	QLabel *errorIcon = window.findChild<QLabel *>("errorIcon");
 	ASSERT_TRUE(errorIcon);
-	QLabel *materialMessage = window.findChild<QLabel *>("materialMessage");
-	ASSERT_TRUE(materialMessage);
+	const CNoteList *notes = window.materialPanel()->noteList();
+	// (the errors first, the warning last)
+	const int last = notes->lines().size() - 1;
+	ASSERT_GE(last, 1);
+	ASSERT_EQ(notes->lineLevel(0), ProblemError);
+	ASSERT_EQ(notes->lineLevel(last), ProblemWarning);
 
 	const struct STheme
 	{
@@ -963,10 +969,11 @@ TEST(CUTMtledWindow, theEditorsSeveritiesTakeTheirOwnColoursInBothThemes)
 		EXPECT_LT(colourDistance(markColour(window.bottomTabs()->tabIcon(CMainWindow::BottomMessages)), red), 40) << "the tab marks the worst";
 		EXPECT_LT(colourDistance(markColour(window.loadMessagesButton()->icon()), red), 40);
 		EXPECT_LT(colourDistance(markColour(QIcon(errorIcon->pixmap(Qt::ReturnByValue))), red), 40);
-		// the Material panel's error and warning in their colours
-		const QString html = materialMessage->text();
-		EXPECT_NE(html.indexOf(QString("color:%1").arg(red.name())), -1) << html.toStdString();
-		EXPECT_NE(html.indexOf(QString("color:%1").arg(amber.name())), -1) << html.toStdString();
+		// the Material panel's error and warning in their colours, each line with the same mark
+		EXPECT_EQ(notes->lineLabel(0)->palette().color(QPalette::WindowText).name().toStdString(), red.name().toStdString());
+		EXPECT_EQ(notes->lineLabel(last)->palette().color(QPalette::WindowText).name().toStdString(), amber.name().toStdString());
+		EXPECT_LT(colourDistance(markColour(QIcon(notes->lineMark(0)->pixmap(Qt::ReturnByValue))), red), 40);
+		EXPECT_LT(colourDistance(markColour(QIcon(notes->lineMark(last)->pixmap(Qt::ReturnByValue))), amber), 40);
 		bottomArea(window).save(QString("%1/severities_messages_%2.png").arg(testOutputDir(), theme.Name));
 		window.statusBar()->grab().save(QString("%1/severities_status_bar_%2.png").arg(testOutputDir(), theme.Name));
 		window.materialPanel()->grab(QRect(0, 0, window.materialPanel()->width(), 200)).save(QString("%1/severities_material_panel_%2.png").arg(testOutputDir(), theme.Name));

@@ -40,6 +40,7 @@
 #include <functional>
 #include <vector>
 
+class CNoteList;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -107,11 +108,17 @@ public:
 	static QString renameQuestionText(const QString &from, const QString &to, const QStringList &consequences);
 	/// The class of the node, or how many kinds the selected nodes are.
 	QLabel *kindLabel() const { return m_Kind; }
-	/// What the export makes of the node.
+	/// What the export makes of the node, in a few words (SSceneNode::ExportLabel): the tooltip has the whole of it, which a mark
+	/// before the line tells, a warning's for a node that gives no shape or a particle system the view draws none of. It asks
+	/// for no width: the panel is as wide whatever the node is.
 	QLabel *exportLabel() const { return m_Export; }
-	/// The text under the header without its colors: the problems of the properties, why the nodes take no edit,
-	/// what to know about nodes of this kind; empty when none.
+	QLabel *exportMark() const { return m_ExportMark; }
+	/// What there is to say of the nodes, in full, a line each: why the view draws nothing for one, the problems of the
+	/// properties, why the nodes take no edit, what to know about nodes of this kind; empty when none. The page shows each in a
+	/// few words (noteList).
 	QString messageText() const { return m_MessageText; }
+	/// The lines under the header.
+	CNoteList *noteList() const { return m_NoteList; }
 	QLabel *placeholder() const { return m_Placeholder; }
 	NLMTLUI::CRolloutStack *rolloutStack() const { return m_Stack; }
 	/// The titles of the rollouts shown, in order.
@@ -220,8 +227,10 @@ private:
 	uint32 m_BuiltKinds = 0xffffffffu;
 	QLineEdit *m_Name;
 	QLabel *m_Kind;
+	QWidget *m_ExportRow;
+	QLabel *m_ExportMark;
 	QLabel *m_Export;
-	QLabel *m_Message;
+	CNoteList *m_NoteList;
 	QString m_MessageText;
 	QLabel *m_Placeholder;
 	NLMTLUI::CRolloutStack *m_Stack;

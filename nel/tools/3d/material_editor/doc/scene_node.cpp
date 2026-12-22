@@ -143,6 +143,35 @@ bool SSceneNode::sameContent(const SSceneNode &o, QString *difference) const
 	return false;
 }
 
+QString skippedNodeWords(const std::string &reason)
+{
+	if (reason == "mesh-eval")
+		return "its mesh is not evaluated";
+	if (reason == "skinned-physique")
+		return "its skin cannot be read";
+	if (reason == "water")
+		return "its water material does not make a water shape";
+	if (reason == "no-shape-builder")
+		return "no shape is built for a node of its kind";
+	if (reason == "ambiguous-lod-name")
+		return "its LOD list names a node by a name several nodes have";
+	if (reason == "mrm-numbers")
+		return "the MRM distances, steps count or divisor of the node or of one of its LODs are not ones an MRM can be built with (the finest "
+		       "distance is 0 or more, the middle one above it, the coarsest above the middle; steps and divisor are 1 or more)";
+	if (reason == "remanence-trail")
+		return "its remanence has more points in its trail than can be drawn: give it fewer slices or fewer corners (the corners times the slices plus one "
+		       "are at most 65536)";
+	if (reason == "xref-source")
+		return "the object of another file its XRef object shows is not found, and the file holds no copy of it";
+	if (reason == "value-at-time")
+		return "a value it is made of is not read at the time the file was saved at";
+	if (reason == "unusable-name")
+		return "its name cannot name a file";
+	if (reason == "unread-material")
+		return "a material of it is not read";
+	return QString::fromUtf8(reason.c_str()).replace('-', ' ');
+}
+
 } /* namespace NLMTLDOC */
 
 /* end of file */

@@ -838,7 +838,7 @@ TEST(CUTMtledZones, theZonesOfTheViewFollowTheRenameOfAPatch)
 	f.window()->setEditPage(CMainWindow::PageNode);
 	f.controller()->selectNodes(std::vector<quint32>(1, patch));
 	f.settle(200);
-	EXPECT_TRUE(page->exportLabel()->text().contains("the zone brick 'jungle-1' the export writes")) << page->exportLabel()->text().toStdString();
+	EXPECT_TRUE(page->exportLabel()->text().endsWith("the zone brick 'jungle-1'")) << page->exportLabel()->text().toStdString();
 
 	// (the fixture answers the question of the page with yes)
 	ASSERT_TRUE(page->requestRename("[NELLIGO] marker"));
@@ -853,7 +853,7 @@ TEST(CUTMtledZones, theZonesOfTheViewFollowTheRenameOfAPatch)
 	f.settle(300);
 	ASSERT_EQ(1u, doc->zones().size());
 	EXPECT_NE(0u, view->instanceOfNode(zone)) << "the view does not show the zone the undo gave back";
-	EXPECT_TRUE(page->exportLabel()->text().contains("the zone brick 'jungle-1' the export writes")) << page->exportLabel()->text().toStdString();
+	EXPECT_TRUE(page->exportLabel()->text().endsWith("the zone brick 'jungle-1'")) << page->exportLabel()->text().toStdString();
 	EXPECT_FALSE(doc->isDirty());
 }
 

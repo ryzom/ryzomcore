@@ -205,6 +205,9 @@ public:
 	/// The full message behind each line of problems() (what the path rules said of a texture: the rule,
 	/// the graphics folder), in the same order, for the tooltip; an empty entry when the line says it all.
 	virtual QStringList problemDetails() const { return QStringList(); }
+	/// Each line of problems() in a few words, in the same order, for the line of the panel whose tooltip and details have the
+	/// text; an empty entry (the default: every one) where the line is the text itself, cut where the panel ends.
+	virtual QStringList problemLabels() const { return QStringList(); }
 	/// The controls that take edits. The default is NLMTL::enableState of the parameters, and
 	/// nothing for a material that cannot be edited.
 	virtual NLMTL::CEnableState enableState() const;
@@ -241,9 +244,9 @@ public:
 	virtual QStringList convertConsequences() const;
 	/// The material is a Standard material that is edited in place: its page is the short one, with the values the
 	/// export reads of it, which are the NeL Basic Parameters of a NeL Material (canEditParam takes those and refuses
-	/// the others). exportText, when given, receives what the export makes of the material as it is, in a sentence
-	/// for the page. The default: it is none.
-	virtual bool isStandardInPlace(QString *exportText = nullptr) const;
+	/// the others). exportText, when given, receives what the export makes of the material as it is, in a sentence with its
+	/// reasons, exportLabel the same in a few words, for a line of the page. The default: it is none.
+	virtual bool isStandardInPlace(QString *exportText = nullptr, QString *exportLabel = nullptr) const;
 	/// The range of a number of this material where it is another than the catalogue's (a Standard material has the
 	/// ranges of the modelling program, not those of the NeL Material's controls); false keeps the catalogue's. The default: false.
 	virtual bool paramRange(const NLMTL::CParamKey &key, float &minimum, float &maximum) const;
@@ -949,6 +952,8 @@ public:
 		/// What to know about the place (both hold data, the data moves on the next save, an assignment goes
 		/// into the model file, the values of sidecar entries nobody edited that the next save replaces).
 		QString Note;
+		/// What of the note the panel has a line for: what the next save moves or replaces, that both places hold data.
+		QVector<SNote> Notes;
 		/// The files a save writes and what goes into each, and that it replaces values of the sidecar; empty
 		/// when it is one file and replaces nothing.
 		QString Targets;

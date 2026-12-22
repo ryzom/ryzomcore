@@ -708,10 +708,13 @@ TEST(CUTMtledDocExport, whatTheToolsReportIsKeptWithoutThePlaceInTheSources)
 	                   "\r\rDEFERRED multi-lod receiver 'tower' (3 geoms) - not lightmapped yet\n"
 	                   "ERROR\tC:/x/model.gltf\t1700000000\tThe node 'a:b' gives no shape\n"
 	                   "WRN  1a2b mesh_utils.cpp 186 buildNodeShape mesh_export.exe : The node 'a:b' gives no shape\n"
-	                   "SKIPCLASS mesh-eval 1\nEXPORTED 1 shapes\n",
+	                   "SKIPCLASS mesh-eval 1\nSKIPCLASS ambiguous-lod-name 0\nSKIPCLASS water 3\nEXPORTED 1 shapes\n",
 	    errors, warnings, undone);
 	EXPECT_EQ(QStringList({ "ERROR: cannot open the file", "ERROR: an assertion", "ERROR: The node 'a:b' gives no shape" }), errors);
-	EXPECT_EQ(QStringList({ "WARNING: Failed to delete file C:/x/m_door_3.tga", "SKIPCLASS mesh-eval 1" }), warnings)
+	// (the nodes without a shape are counted in words, and nothing is said of a reason no node has)
+	EXPECT_EQ(QStringList({ "WARNING: Failed to delete file C:/x/m_door_3.tga", "1 node gives no shape: its mesh is not evaluated",
+	              "3 nodes give no shape: their water material does not make a water shape" }),
+	    warnings)
 	    << "a message both logged and written as an error is the error once";
 	EXPECT_EQ(QStringList({ "DEFERRED multi-lod receiver 'tower' (3 geoms) - not lightmapped yet" }), undone);
 }

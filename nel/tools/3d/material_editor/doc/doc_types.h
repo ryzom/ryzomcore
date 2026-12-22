@@ -130,6 +130,9 @@ struct SProblem
 	/// The node of the scene a message of the model is about, by its name in the file, when it is about one (a node
 	/// that gives no shape, a patch): the Messages tab of the window selects it.
 	QString Node;
+	/// The text in a few words, for a line of a panel that has the whole of it behind it; empty where the line is the text.
+	/// Another wording of Text: two problems are the same without it.
+	QString Label;
 
 	SProblem()
 	    : Severity(SeverityInfo)
@@ -144,6 +147,13 @@ struct SProblem
 	    , Remedy(remedy)
 	    , HasKey(false)
 	{
+	}
+	/// The problem with its Label.
+	SProblem labelled(const QString &label) const
+	{
+		SProblem problem(*this);
+		problem.Label = label;
+		return problem;
 	}
 	bool operator==(const SProblem &o) const
 	{
@@ -487,6 +497,9 @@ struct SMetadataStorage
 	/// next save, a material assignment is written into the model file whatever the place, the values of
 	/// sidecar entries nobody edited that the next save replaces. Empty when there is nothing to say.
 	QString Note;
+	/// What of the note is about the next save or the place of the data, each with its Label; the assignments, which go
+	/// into the model file at every save, are not among them.
+	std::vector<SProblem> Notes;
 	/// The files a save writes and what goes into each, and that it replaces values of the sidecar (the Save
 	/// action's tooltip); empty when it is one file and replaces nothing.
 	QString Targets;

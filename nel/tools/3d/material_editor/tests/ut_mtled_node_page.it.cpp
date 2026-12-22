@@ -32,6 +32,7 @@
 #include <gtest/gtest.h>
 
 #include <QAction>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
@@ -51,6 +52,7 @@
 #include "test_events.h"
 #include "ui/lighting_controller.h"
 #include "ui/main_window.h"
+#include "ui/messages_panel.h"
 #include "ui/node_page.h"
 #include "ui/scene_panel.h"
 #include "ui/scene_tree_model.h"
@@ -1168,6 +1170,79 @@ TEST(CUTMtledNodePage, theNoteOfALevelFollowsAnAssignmentToTheNodeWithTheLodList
 	f.settle(300);
 	EXPECT_TRUE(told.contains(second)) << "the notes of the level are not told after the undo of the assignment";
 	EXPECT_TRUE(page->rowState(AnimatedMaterials).Note.isEmpty()) << page->rowState(AnimatedMaterials).Note.toStdString();
+}
+
+// What the Export line says of a node, however long the names in it are, leaves the panel at the right its width: the line wraps, a
+// long name is cut in it, and the whole of it, with the paths, is the tooltip of the line and of the mark beside it
+TEST(CUTMtledNodePage, theExportLineDoesNotWidenThePanel)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const char *files[] = { "stuff/fyros/decors/constructions/fy_cn_sheriff.max", "landscape/ligo/jungle/max/zonematerial-jungle-2_waterfall.max" };
+	for (const char *file : files)
+	{
+		SCOPED_TRACE(file);
+		CEditorFixture f;
+		QString error;
+		ASSERT_TRUE(f.start(error, false)) << error.toStdString();
+		if (!f.viewReady())
+			GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+		ASSERT_TRUE(f.openFile(corpusGraphics() + "/" + file, error)) << error.toStdString();
+		CMainWindow *window = f.window();
+		NLMTLDOC::CDocument *doc = f.document();
+		CNodePage *page = window->nodePage();
+		window->setEditPage(CMainWindow::PageNode);
+		int width = 0;
+		uint particles = 0;
+		for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+		{
+			const NLMTLDOC::SSceneNode *node = doc->sceneNode(id);
+			SCOPED_TRACE(node->Name.toStdString());
+			f.controller()->selectNodes(std::vector<quint32>(1, (quint32)id));
+			QApplication::processEvents();
+			const int least = page->minimumSizeHint().width();
+			width = width == 0 ? least : width;
+			EXPECT_EQ(width, least) << page->exportLabel()->text().toStdString();
+			if (node->Kind != NLMTLDOC::SceneNodeParticles)
+				continue;
+			// a particle system: its file by its name in the line, the path it was given and the file shown behind it
+			++particles;
+			const QString line = page->exportLabel()->text();
+			EXPECT_TRUE(line.startsWith("Export: ")) << line.toStdString();
+			EXPECT_FALSE(line.contains('\\') || line.contains('/')) << line.toStdString();
+			EXPECT_TRUE(page->exportMark()->isVisible());
+			EXPECT_FALSE(page->exportMark()->pixmap(Qt::ReturnByValue).isNull());
+			EXPECT_EQ(node->ExportText, page->exportLabel()->toolTip());
+			EXPECT_EQ(node->ExportText, page->exportMark()->toolTip());
+			// (the file the view shows, from the graphics folder)
+			EXPECT_FALSE(node->ExportText.contains(QDir::toNativeSeparators(corpusGraphics()), Qt::CaseInsensitive)) << node->ExportText.toStdString();
+		}
+		EXPECT_GT(particles, 0u);
+	}
+}
+
+// The messages of a load name a particle system by its file in the graphics folder, as the messages of the textures do
+TEST(CUTMtledNodePage, theMessagesNameAParticleSystemInTheGraphicsFolder)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.start(error, false)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.openFile(corpusGraphics() + "/stuff/fyros/decors/constructions/fy_cn_sheriff.max", error)) << error.toStdString();
+	const QString graphics = QDir::toNativeSeparators(corpusGraphics());
+	uint said = 0;
+	for (const SLoadMessage &message : f.window()->messagesPanel()->messages())
+	{
+		if (!message.Text.startsWith("Particle system '"))
+			continue;
+		++said;
+		EXPECT_TRUE(message.Text.startsWith(QString("Particle system '%1").arg(QDir::toNativeSeparators("sfx/")), Qt::CaseInsensitive)) << message.Text.toStdString();
+		EXPECT_FALSE(message.Text.contains(graphics, Qt::CaseInsensitive)) << message.Text.toStdString();
+	}
+	EXPECT_GT(said, 0u) << "no particle system of the file has a message";
 }
 
 /* end of file */

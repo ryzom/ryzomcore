@@ -34,6 +34,7 @@
 #include "ui/edit_interfaces.h"
 
 class CMaterialRollouts;
+class CNoteList;
 class QAction;
 class QComboBox;
 class QFrame;
@@ -42,6 +43,7 @@ class QLineEdit;
 class QPushButton;
 
 namespace NLMTLUI {
+class CElidedLabel;
 class CRolloutStack;
 class IRolloutStateStore;
 }
@@ -50,7 +52,8 @@ class IRolloutStateStore;
  * The container of the rollouts: the name of the selected (sub-)material, a field that renames it
  * where the document allows it (one undo step; read-only with the reason as tooltip otherwise), with
  * the Multi/Sub-Object and slot of a sub-material beside it, and where the material is used ("on 3
- * nodes"); under it the reason why the material cannot be edited and what is wrong with it, an inline
+ * nodes"); under it, a short line each with its mark (CNoteList), that the material cannot be edited and what is
+ * wrong with it, the reasons and the remedies in the tooltips and behind Details; an inline
  * bar when the file changed on disk (Reload, Overwrite), and the rollouts of the NeL Material script in
  * a scroll area. Edits apply at once and Edit > Undo steps back; saving the file and reading it again
  * are actions of the file (the File menu and the toolbar).
@@ -78,10 +81,12 @@ public:
 	/// The name of the shown material, which renames it when the target can be renamed.
 	QLineEdit *nameEdit() const { return m_NameEdit; }
 	/// Where a sub-material is, after its name ("(Multi, ID 2)"); hidden for a top-level material.
-	QLabel *titleContext() const { return m_TitleContext; }
-	/// The text under the title: the read-only reason, the problems and the notes of the last save;
-	/// empty when none.
+	NLMTLUI::CElidedLabel *titleContext() const { return m_TitleContext; }
+	/// What there is to say of the material, in full: the read-only reason, the problems and the notes of the last save, a
+	/// line each; empty when none. The panel shows each in a few words (noteList).
 	QString messageText() const;
+	/// The lines under the title.
+	CNoteList *noteList() const { return m_NoteList; }
 	/// What the last save of the shown model reported (IEditorDocument::saveNotes): listed under the
 	/// material's own messages until the next save, a revert or another model.
 	void setSaveNotes(const QStringList &lines);
@@ -90,11 +95,11 @@ public:
 	/// The bar of a file that changed on disk since it was loaded; Overwrite needs edits to write. writableAgain: the
 	/// file did not change but was made writable since it was loaded read-only: the bar offers Reload alone.
 	/// consequence: what Overwrite does to the version on disk now (its tooltip); withoutCopy: it would be replaced
-	/// without a copy, which the bar says too, visible without hovering.
+	/// without a copy, which the bar says too in a few words, visible without hovering.
 	void setDiskChanged(bool changed, const QString &fileName = QString(), bool hasEdits = true, bool writableAgain = false,
 	    const QString &consequence = QString(), bool withoutCopy = false);
 	/// The bar of a model that is loaded again before it takes edits (the editor's own copies of the file no longer agree):
-	/// the text and Reload alone.
+	/// Reload alone, with what it costs; the text is the tooltip of the bar.
 	void setReloadNeeded(const QString &text);
 	bool isDiskBarVisible() const;
 	QPushButton *reloadButton() const { return m_Reload; }
@@ -102,8 +107,9 @@ public:
 	QLabel *diskText() const { return m_DiskText; }
 	/// "Convert to NeL Material", shown for a Standard material.
 	QPushButton *convertButton() const { return m_Convert; }
-	/// What the export makes of a Standard material that is edited in place (hidden for any other material).
-	QLabel *standardInfo() const { return m_StandardInfo; }
+	/// What the export makes of a Standard material that is edited in place, in a line whose tooltip has the reasons (hidden for
+	/// any other material).
+	CNoteList *standardInfo() const { return m_StandardInfo; }
 
 	CMaterialRollouts *rollouts() const { return m_Rollouts; }
 	NLMTLUI::CRolloutStack *rolloutStack() const { return m_Stack; }
@@ -117,11 +123,12 @@ public:
 	QString shortenPaths(const QString &text) const;
 
 	/// Where the shown model keeps its NeL data: the small selector of the header ("NeL data: in file /
-	/// sidecar"), disabled with the reason as its tooltip when the model has no choice, and the note under
-	/// it; hidden for a model without the choice (a .max file) and without a model.
+	/// sidecar"), disabled with the reason as its tooltip when the model has no choice, and under it what the next save
+	/// moves or replaces, a line each; hidden for a model without the choice (a .max file) and without a model. What holds of
+	/// every save is in the tooltip of the selector.
 	void setStorage(const IEditorDocument::SStorageState &state);
 	QComboBox *storageSelector() const { return m_StorageSelector; }
-	QLabel *storageNote() const { return m_StorageNote; }
+	CNoteList *storageNote() const { return m_StorageNote; }
 
 protected:
 	bool eventFilter(QObject *watched, QEvent *event) override;
@@ -143,13 +150,13 @@ private:
 	QPointer<IMaterialEditTarget> m_Target;
 	QWidget *m_StorageRow;
 	QComboBox *m_StorageSelector;
-	QLabel *m_StorageNote;
+	CNoteList *m_StorageNote;
 	QLineEdit *m_NameEdit;
-	QLabel *m_TitleContext;
+	NLMTLUI::CElidedLabel *m_TitleContext;
 	QString m_TitleText;
 	bool m_Renaming = false;
-	QLabel *m_Message;
-	/// The text of m_Message without its colours.
+	CNoteList *m_NoteList;
+	/// The texts of the notes in full.
 	QString m_MessageText;
 	QStringList m_SaveNotes;
 	QFrame *m_DiskBar;
@@ -161,7 +168,7 @@ private:
 	CMaterialRollouts *m_Rollouts;
 	QLabel *m_Placeholder;
 	QLabel *m_Use;
-	QLabel *m_StandardInfo;
+	CNoteList *m_StandardInfo;
 	QString m_Root;
 	QString m_Graphics;
 };

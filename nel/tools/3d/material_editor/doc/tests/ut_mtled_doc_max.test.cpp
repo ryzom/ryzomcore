@@ -193,6 +193,15 @@ protected:
 	std::string m_Root;
 };
 
+/// A file of a project's graphics folder as the texts give it: from that folder, "sfx\\aaa\\inner.ps"
+QString shownInGraphics(const QString &file)
+{
+	const QString folder("/graphics/");
+	const int at = file.lastIndexOf(folder, -1, Qt::CaseInsensitive);
+	EXPECT_GT(at, 0) << toUtf8(file);
+	return QDir::toNativeSeparators(file.mid(at + folder.size()));
+}
+
 // Representative files of the public graphics repository (the list of ut_max_shape_build.test.cpp)
 #define CORPUS_STATIC_MESH "landscape/water/datasreusable/chute/chutea.max"
 #define CORPUS_MULTI_SUB "stuff/fyros/decors/constructions/ambassadekalab/fy_cn_ambassykalab_a_nocluster.max"
@@ -205,6 +214,32 @@ protected:
 #define CORPUS_COLLISION "stuff/fyros/decors/constructions/fy_cn_smokehouse.max"
 
 } // namespace
+
+// Every warning of the mesh evaluation has words of its own: no name of a warning and no id of a class is shown for one
+TEST(CUTMtledDocMax, TheWarningsOfTheEvaluationAreSaidInWords)
+{
+	const auto className = [](const std::string &id) { return id == "(0x00000010, 0x00000000)" ? QString("Box") : QString("Other"); };
+	const struct
+	{
+		const char *Warning;
+		const char *Words;
+	} cases[] = {
+		{ "primitive:(0x00000010, 0x00000000)", "a setting of its Box object" },
+		{ "object:(0x00000010, 0x00000000)", "its Box object" },
+		{ "modifier:(0x00000001, 0x00000000)", "its Other modifier" },
+		{ "shape-class:(0x00000001, 0x00000000)", "its Other spline" },
+		{ "modifier:skin", "a setting of its Skin modifier" },
+		{ "selection:editpoly", "the selection of its Edit Poly modifier" },
+		{ "polymap:0", "the vertex colors of its map channel 0 (not readable)" },
+		// the reason of the node says it
+		{ "xref-source", "" },
+		{ "time:the node 'a' at frame 3", "" },
+		// one the editor does not know yet
+		{ "new-kind:raw-word", "a part of its object" },
+	};
+	for (const auto &c : cases)
+		EXPECT_EQ(c.Words, toUtf8(evalWarningText(c.Warning, className))) << c.Warning;
+}
 
 TEST(CUTMtledDocMax, StreetSample)
 {
@@ -1385,7 +1420,10 @@ TEST_F(CUTMtledDocMaxCorpus, TheParticleSystemsOfAWaterfallAreFoundInTheParticle
 		EXPECT_TRUE(n->ExportText.contains(QString("a particle system of '%1', which an instance group places as an instance of the shape '%2'")
 		        .arg(QString::fromStdString(system.Authored), shapeName)))
 		    << toUtf8(n->ExportText);
-		EXPECT_TRUE(n->ExportText.contains(QString("the view shows '%1'").arg(pathInText(system.Found.File)))) << toUtf8(n->ExportText);
+		EXPECT_TRUE(n->ExportText.contains(QString("the view shows '%1'").arg(shownInGraphics(system.Found.File)))) << toUtf8(n->ExportText);
+		// in a few words, by its name alone
+		EXPECT_TRUE(n->ExportLabel.startsWith(QString("the particle system '%1'").arg(shapeName))) << toUtf8(n->ExportLabel);
+		EXPECT_FALSE(n->ExportLabel.contains('\\') || n->ExportLabel.contains('/')) << toUtf8(n->ExportLabel);
 		// where the export places it: the place of its marker
 		bool placed = false;
 		for (const SSceneHelper &helper : backend->sceneHelpers())
@@ -1473,7 +1511,9 @@ TEST_F(CUTMtledDocMaxCorpus, AParticleSystemNotFoundOrNotLoadedIsAProblemOfItsNo
 			EXPECT_TRUE(!system.Found.Shape);
 			EXPECT_TRUE(system.Found.Problem.startsWith("which does not load (")) << toUtf8(system.Found.Problem);
 			EXPECT_NE(0u, n->HelperProblems & SceneHelperParticles) << "the problem mark";
-			EXPECT_TRUE(n->ExportText.contains(QString("that file is '%1', which does not load (").arg(pathInText(system.Found.File)))) << toUtf8(n->ExportText);
+			EXPECT_TRUE(n->ExportText.contains(QString("that file is '%1', which does not load (").arg(shownInGraphics(system.Found.File)))) << toUtf8(n->ExportText);
+			EXPECT_FALSE(n->ExportText.contains(QString::fromStdString(project.root()), Qt::CaseInsensitive)) << toUtf8(n->ExportText);
+			EXPECT_TRUE(n->ExportLabel.contains("the particle system 'broken.ps', whose file does not load")) << toUtf8(n->ExportLabel);
 			ASSERT_EQ(1, said.size()) << toUtf8(said.join("\n"));
 			EXPECT_TRUE(said[0].contains("Save it again from the particle editor")) << toUtf8(said[0]);
 		}
@@ -1492,7 +1532,7 @@ TEST_F(CUTMtledDocMaxCorpus, AParticleSystemNotFoundOrNotLoadedIsAProblemOfItsNo
 			EXPECT_TRUE(said[0].contains("The ps process of the project 'common/sfx' copies them into one folder of the game data: it keeps the file of "
 			                             "the folder it lists first"))
 			    << toUtf8(said[0]);
-			EXPECT_TRUE(said[0].contains(QString("The view shows '%1', of the folder listed first.").arg(pathInText(system.Found.File)))) << toUtf8(said[0]);
+			EXPECT_TRUE(said[0].contains(QString("The view shows '%1', of the folder listed first.").arg(shownInGraphics(system.Found.File)))) << toUtf8(said[0]);
 		}
 		session.close(doc);
 	}
@@ -1607,7 +1647,7 @@ TEST_F(CUTMtledDocMaxCorpus, WhatANodeSaysOfItsParticleSystemFollowsTheSystem)
 		EXPECT_FALSE(state.Drawn);
 		EXPECT_TRUE(state.Problem.startsWith("whose system does not load (")) << toUtf8(state.Problem);
 		EXPECT_NE(0u, node()->HelperProblems & SceneHelperParticles) << "the problem mark";
-		EXPECT_TRUE(node()->ExportText.contains(QString("that file is '%1', whose system does not load (").arg(pathInText(system.Found.File))))
+		EXPECT_TRUE(node()->ExportText.contains(QString("that file is '%1', whose system does not load (").arg(shownInGraphics(system.Found.File))))
 		    << toUtf8(node()->ExportText);
 		ASSERT_EQ(1, said().size()) << toUtf8(said().join("\n"));
 		EXPECT_TRUE(said()[0].contains("whose system does not load (")) << toUtf8(said()[0]);
@@ -1625,7 +1665,7 @@ TEST_F(CUTMtledDocMaxCorpus, WhatANodeSaysOfItsParticleSystemFollowsTheSystem)
 		EXPECT_TRUE(state.Drawn);
 		EXPECT_TRUE(state.Problem.isEmpty()) << toUtf8(state.Problem);
 		EXPECT_EQ(0u, node()->HelperProblems & SceneHelperParticles);
-		EXPECT_TRUE(node()->ExportText.contains(QString("the view shows '%1'").arg(pathInText(system.Found.File)))) << toUtf8(node()->ExportText);
+		EXPECT_TRUE(node()->ExportText.contains(QString("the view shows '%1'").arg(shownInGraphics(system.Found.File)))) << toUtf8(node()->ExportText);
 		EXPECT_TRUE(said().isEmpty()) << toUtf8(said().join("\n"));
 	}
 
@@ -1720,11 +1760,11 @@ TEST_F(CUTMtledDocMaxCorpus, AParticleSystemWhoseFileIsGoneTakesAnotherFileOfIts
 	ASSERT_EQ(1u, notes.size());
 	EXPECT_EQ(first, notes[0].File);
 	EXPECT_TRUE(notes[0].Gone);
-	EXPECT_EQ(QString("the view shows '%1', the file of its name in another particle folder").arg(pathInText(system.Found.File)), notes[0].Meanwhile);
+	EXPECT_EQ(QString("the view shows '%1', the file of its name in another particle folder").arg(shownInGraphics(system.Found.File)), notes[0].Meanwhile);
 	EXPECT_TRUE(notes[0].Other.isEmpty()) << toUtf8(notes[0].Other);
 	const SSceneNode *n = doc->sceneNode((TSceneNodeId)system.SceneNode);
 	ASSERT_TRUE(n);
-	EXPECT_TRUE(n->ExportText.contains(QString("the view shows '%1'").arg(pathInText(system.Found.File)))) << toUtf8(n->ExportText);
+	EXPECT_TRUE(n->ExportText.contains(QString("the view shows '%1'").arg(shownInGraphics(system.Found.File)))) << toUtf8(n->ExportText);
 	EXPECT_FALSE(n->ExportText.contains("the first of")) << toUtf8(n->ExportText);
 	EXPECT_EQ(0, duplicates()) << "one file of the name now";
 	session.close(doc);
@@ -1789,7 +1829,7 @@ TEST_F(CUTMtledDocMaxCorpus, TheParticleFoldersAreThoseThePsProcessCopies)
 	ASSERT_EQ(1, tempsol.Uncopied.size());
 	EXPECT_TRUE(tempsol.Uncopied[0].endsWith("sfx/monsters/pws/tempsol.ps", Qt::CaseInsensitive)) << toUtf8(tempsol.Uncopied[0]);
 	EXPECT_TRUE(tempsol.Problem.contains("in a folder no list names, which the ps process does not copy")) << toUtf8(tempsol.Problem);
-	EXPECT_TRUE(tempsol.Problem.contains(pathInText(tempsol.Uncopied[0]))) << toUtf8(tempsol.Problem);
+	EXPECT_TRUE(tempsol.Problem.contains(shownInGraphics(tempsol.Uncopied[0]))) << toUtf8(tempsol.Problem);
 	EXPECT_FALSE(lookUpParticleFile(files, "sfx_interface_selectioncadre.ps").Uncopied.isEmpty());
 	// the telepods: the one of sfx/magic, which the folders of sfx/telepod do not duplicate
 	for (const char *telepod : { "fy_land_telepod.ps", "ma_land_telepod.ps", "tr_land_telepod.ps" })
@@ -1834,7 +1874,7 @@ TEST(CUTMtledDocParticles, TheCopiesOfFilesOfOneNameAreThoseOfThePsProcesses)
 	EXPECT_TRUE(kept.contains("The ps process of the project 'common/sfx' copies them into one folder of the game data: it keeps the file of the "
 	                          "folder it lists first"))
 	    << toUtf8(kept);
-	EXPECT_TRUE(kept.contains(pathInText(twice.File))) << toUtf8(kept);
+	EXPECT_TRUE(kept.contains(QString("'%1'").arg(pathInGraphics(twice.File, graphics)))) << toUtf8(kept);
 	const QString across = particleCopiesText(files, lookUpParticleFile(files, "across.ps"));
 	EXPECT_TRUE(across.contains("The ps processes of several projects copy them into folders of the game data of their own")) << toUtf8(across);
 	const SParticleFileLookup below = lookUpParticleFile(files, "below.ps");
@@ -2161,7 +2201,11 @@ TEST_F(CUTMtledDocMaxCorpus, TheFlagsThatFollowTheShaderTypeAreNoRemark)
 		{
 			for (TParamId flag : { P_bLightMap, P_bNormalShader, P_bSpecular, P_bUserColor, P_bWater, P_bPerPixelLightingShader })
 				EXPECT_FALSE(p.Text.startsWith(QString::fromStdString(paramInfo(flag).Name + ":"))) << p.Text.toStdString();
-			read += p.Text.startsWith("iShader:") ? 1 : 0;
+			if (!p.Text.startsWith("iShader:"))
+				continue;
+			++read;
+			// (in a few words without the name of the parameter: no control of the panel has it)
+			EXPECT_EQ("A value without a field is animated in the file", toUtf8(p.Label));
 		}
 	}
 	EXPECT_GT(driven, 0u) << "no NeL material of the file has a controller on bLightMap";
@@ -2181,8 +2225,15 @@ TEST_F(CUTMtledDocMaxCorpus, ATexmapTheEditorDoesNotReadIsSaid)
 	const std::vector<TNodeId> ids = doc->nodeIds();
 	for (size_t i = 0; i < ids.size(); ++i)
 		for (const SProblem &p : doc->node(ids[i])->problems())
+		{
 			if (p.Text.contains("holds a Mix texmap, from which no texture is built: the view shows none for this slot") && !p.Remedy.isEmpty())
+			{
 				++marks;
+				EXPECT_EQ("Texture 1: a Mix texmap gives no texture", toUtf8(p.Label));
+			}
+			// (said once, by its name and not by the id of its class)
+			EXPECT_FALSE(p.Text.contains("texmap class")) << toUtf8(p.Text);
+		}
 	EXPECT_EQ(1u, marks);
 	session.close(doc);
 }
@@ -2315,11 +2366,16 @@ TEST_F(CUTMtledDocMaxCorpus, WhatTheEvaluationLeavesOutIsSaid)
 			const SSceneNode *node = doc->sceneNode(ids[i]);
 			if (node->ExportText.contains(c.Words) && (!c.Node || node->Name == c.Node))
 				++nodes;
+			// (never by the id of a class)
+			EXPECT_FALSE(node->ExportText.contains("(0x")) << toUtf8(node->ExportText);
 		}
 		EXPECT_GT(nodes, 0u);
 		uint messages = 0;
 		for (const SProblem &p : doc->messages())
+		{
 			messages += p.Text.contains(c.Words) ? 1 : 0;
+			EXPECT_FALSE(p.Text.contains("(0x")) << toUtf8(p.Text);
+		}
 		EXPECT_GT(messages, 0u);
 		session.close(doc);
 	}

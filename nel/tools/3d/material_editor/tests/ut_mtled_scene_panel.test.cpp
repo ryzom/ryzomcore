@@ -49,6 +49,7 @@
 #include "ui/material_list_model.h"
 #include "ui/materials_panel.h"
 #include "ui/node_page.h"
+#include "ui/note_list.h"
 #include "ui/scene_panel.h"
 #include "ui/scene_tree_model.h"
 #include "ui/session_controller.h"
@@ -160,7 +161,7 @@ public:
 } // namespace
 
 // A PACS primitive the export does not write is not drawn in the view: its row has no eye, and the place of its eye and
-// the Export line of the Node page say why, with the remedy
+// a warning on the Node page say why, with the remedy
 TEST(CUTMtledScenePanel, aPacsPrimitiveThatIsNotDrawnSaysWhy)
 {
 	const QString why("The PACS primitive of this node is under a modifier. The PACS primitive export takes a node whose object is the primitive itself, "
@@ -176,7 +177,13 @@ TEST(CUTMtledScenePanel, aPacsPrimitiveThatIsNotDrawnSaysWhy)
 	f.controller()->selectNodes(std::vector<quint32>(1, f.Unplaced));
 	f.Window.setEditPage(CMainWindow::PageNode);
 	processEvents(4);
-	EXPECT_TRUE(f.Window.nodePage()->exportLabel()->text().contains(why)) << f.Window.nodePage()->exportLabel()->text().toStdString();
+	// a warning on the Node page, with why behind it
+	const CNoteList *notes = f.Window.nodePage()->noteList();
+	ASSERT_FALSE(notes->lines().isEmpty());
+	EXPECT_EQ(notes->lines()[0], QString("Not drawn in the view"));
+	EXPECT_EQ(notes->lineLevel(0), ProblemWarning);
+	EXPECT_EQ(notes->lineToolTip(0), why);
+	EXPECT_TRUE(notes->hasDetails());
 }
 
 TEST(CUTMtledScenePanel, theTreeOfTheScene)

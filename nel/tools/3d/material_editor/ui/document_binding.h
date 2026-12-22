@@ -74,6 +74,7 @@ public:
 	QStringList problems() const override;
 	QVector<int> problemLevels() const override;
 	QStringList problemDetails() const override;
+	QStringList problemLabels() const override;
 	STextureResolution resolveTexture(const std::string &authored) const override;
 	bool canChangeTexture(uint slot, STextureChange::TKind kind, QString &reason) const override;
 	bool canEditParam(const NLMTL::CParamKey &key, QString &reason) const override;
@@ -85,7 +86,7 @@ public:
 	void requestConvertToNel() override;
 	bool isStandardMaterial() const override;
 	QStringList convertConsequences() const override;
-	bool isStandardInPlace(QString *exportText = nullptr) const override;
+	bool isStandardInPlace(QString *exportText = nullptr, QString *exportLabel = nullptr) const override;
 	bool paramRange(const NLMTL::CParamKey &key, float &minimum, float &maximum) const override;
 	QString name() const override;
 	bool canRename(QString &reason) const override;
@@ -95,8 +96,8 @@ public:
 private:
 	friend class CDocumentBindingDocument;
 	NLMTLDOC::CDocument *document() const;
-	/// The lines of problems() with their TProblemLevel.
-	void collectProblems(QStringList &lines, QVector<int> &levels, QStringList *details = nullptr) const;
+	/// The lines of problems() with their TProblemLevel; details and labels: one entry per line, empty where there is none.
+	void collectProblems(QStringList &lines, QVector<int> &levels, QStringList *details = nullptr, QStringList *labels = nullptr) const;
 	/// The string a chosen file is stored as.
 	bool authoredOf(const QString &absolutePath, std::string &authored, QString &error) const;
 	void refused(const QString &error);

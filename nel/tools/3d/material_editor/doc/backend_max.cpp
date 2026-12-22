@@ -408,7 +408,8 @@ struct CNodeMaker
 			node.setReadOnlyReason(QString("The material is not read at the time the file was saved at: %1.").arg(QString::fromUtf8(e.what())));
 			node.addProblem(SProblem(SeverityError, ProblemLoad,
 			    QString("The material is not read at the time the file was saved at, and the view shows the default material in its place: %1.")
-			        .arg(QString::fromUtf8(e.what()))));
+			        .arg(QString::fromUtf8(e.what())))
+			        .labelled("Its values are not read: the default material is shown"));
 			return false;
 		}
 	}
@@ -512,11 +513,21 @@ struct CNodeMaker
 							if (params.Notes[i].Param == NLMTL::P_bWater && params.iShaderType == NLMTL::ShaderWater)
 								node.addProblem(SProblem(SeverityWarning, ProblemLoad,
 								    "The shader type is Water, but its water switch (bWater) is driven by a controller, which the export does not read: a node "
-								    "with this material exports as an ordinary mesh, not as water, and the view shows it so."));
+								    "with this material exports as an ordinary mesh, not as water, and the view shows it so.")
+								        .labelled("Exports as an ordinary mesh, not as water"));
 							continue;
 						}
-						node.addProblem(SProblem(SeverityInfo, ProblemLoad,
-						    QString("%1: %2").arg(fromUtf8(paramLabel(NLMTL::CParamKey(params.Notes[i].Param))), fromUtf8(params.Notes[i].Text))));
+						// (in a few words by the caption of its control; a value without one has only the name of its parameter)
+						const QString label = fromUtf8(paramLabel(NLMTL::CParamKey(params.Notes[i].Param)));
+						const QString field = NLMTL::paramInfo(params.Notes[i].Param).Label.empty() ? QString("A value without a field") : label;
+						QString words;
+						if (params.Notes[i].Kind == NLMTL::NoteControllerRead)
+							words = QString("%1 is animated in the file").arg(field);
+						else if (params.Notes[i].Kind == NLMTL::NoteControllerNotRead)
+							words = QString("%1 has a controller that is not read").arg(field);
+						else if (params.Notes[i].Kind == NLMTL::NoteNotStored)
+							words = QString("%1 is not stored in the file").arg(field);
+						node.addProblem(SProblem(SeverityInfo, ProblemLoad, QString("%1: %2").arg(label, fromUtf8(params.Notes[i].Text))).labelled(words));
 					}
 					// a texture slot that holds a texmap the editor does not read: the view shows no texture for it
 					for (uint s = 0; s < NLMTL::NumTextureSlots; ++s)
@@ -527,17 +538,20 @@ struct CNodeMaker
 								    QString("Texture slot %1 holds a Mix texmap, from which no texture is built: the view shows none for this slot, and the "
 								            "game neither.")
 								        .arg(s + 1),
-								    "Put a Bitmap or a NeL Multi Bitmap in the slot in 3ds Max."));
+								    "Put a Bitmap or a NeL Multi Bitmap in the slot in 3ds Max.")
+								        .labelled(QString("Texture %1: a Mix texmap gives no texture").arg(s + 1)));
 							else
 								node.addProblem(SProblem(SeverityWarning, ProblemLoad,
 								    QString("Texture slot %1 holds %2, which the editor does not read: the view shows no texture for this slot.")
 								        .arg(s + 1)
-								        .arg(texmapWords(mtl, params.Slots[s].ClassName))));
+								        .arg(texmapWords(mtl, params.Slots[s].ClassName)))
+								        .labelled(QString("Texture %1: its texmap is not read").arg(s + 1)));
 						}
 					// a texture slot that holds a cube map: its bitmaps, and that it is shown and not changed
 					for (uint s = 0; s < NLMTL::NumTextureSlots; ++s)
 						if (params.Slots[s].Kind == NLMTL::TexMapCube)
-							node.addProblem(SProblem(SeverityInfo, ProblemLoad, cubeMapText(s, params.Slots[s]), "Change it in 3ds Max."));
+							node.addProblem(SProblem(SeverityInfo, ProblemLoad, cubeMapText(s, params.Slots[s]), "Change it in 3ds Max.")
+							        .labelled(QString("Texture %1: a cube map, changed in 3ds Max only").arg(s + 1)));
 					// values NeL stops on: the shapes show the default material for it until one is chosen
 					NLMTL::CBuildOptions check;
 					check.ExportLighting = false;
@@ -570,7 +584,8 @@ struct CNodeMaker
 						    QString("The stored data of this NeL Material does not match the NeL Material definition stored in the file (%1): its "
 						            "values are not read, and the view shows the default material in its place.")
 						        .arg(fromUtf8(mismatch)),
-						    "Open the file in 3ds Max and save it, which rewrites the material."));
+						    "Open the file in 3ds Max and save it, which rewrites the material.")
+						        .labelled("Its values are not read: the default material is shown"));
 					}
 					else
 					{
@@ -912,6 +927,68 @@ void CMaxBackend::mapNodes(PIPELINE::MAX::CSceneClassContainer *container)
 		m_SceneNodeObjects[i] = m_SceneNodeIndex[i] < container->storageObjectCount() ? dynamic_cast<INode *>(container->getByStorageIndex(m_SceneNodeIndex[i])) : nullptr;
 }
 
+QString evalWarningText(const std::string &warning, const std::function<QString(const std::string &)> &className)
+{
+	static const char *const named[][2] = { { "bend", "Bend" }, { "twist", "Twist" }, { "taper", "Taper" }, { "stretch", "Stretch" },
+		{ "morpher", "Morpher" }, { "mirror", "Mirror" }, { "ffdbinding", "FFD binding" }, { "copymap", "Copy Map" }, { "skin", "Skin" } };
+	// (a value not read at the time of the file is no part the editor leaves out: the message of the shape says it, timeError)
+	if (warning.compare(0, 5, "time:") == 0)
+		return QString();
+	const size_t colon = warning.find(':');
+	const std::string kind = warning.substr(0, colon), what = colon == std::string::npos ? std::string() : warning.substr(colon + 1);
+	QString text;
+	if (kind == "modifier" && !what.empty() && what[0] == '(')
+		text = QString("its %1 modifier").arg(className(what));
+	else if (kind == "modifier" && what == "uvwmap-face")
+		text = "the face mapping of its UVW Map modifier";
+	else if (kind == "modifier" && what == "editpoly-hide")
+		text = "the hidden faces of its Edit Poly modifier";
+	else if (kind == "modifier")
+	{
+		text = QString("a setting of its %1 modifier").arg(fromUtf8(what));
+		for (const auto &n : named)
+			if (what == n[0])
+				text = QString("a setting of its %1 modifier").arg(n[1]);
+	}
+	else if (kind == "selection" || kind == "softselection")
+	{
+		static const char *const modifiers[][2] = { { "editpoly", "Edit Poly" }, { "meshselect", "Mesh Select" }, { "unwrap", "Unwrap UVW" },
+			{ "uvwmap", "UVW Map" }, { "Mirror", "Mirror" } };
+		QString modifier = fromUtf8(what);
+		for (const auto &n : modifiers)
+			if (what == n[0])
+				modifier = n[1];
+		text = QString("the %1 of its %2 modifier").arg(kind == "selection" ? "selection" : "soft selection", modifier);
+	}
+	else if (kind == "morpher")
+	{
+		static const char *const parts[][2] = { { "autoload", "the targets of its Morpher (they load from files)" },
+			{ "options", "the options of its Morpher" }, { "channel", "a channel of its Morpher" },
+			{ "progressive", "the progressive morphs of its Morpher" }, { "points", "the point targets of its Morpher" },
+			{ "percent", "the percentage limits of its Morpher" } };
+		text = QString("a setting of its Morpher");
+		for (const auto &n : parts)
+			if (what == n[0])
+				text = n[1];
+	}
+	else if (kind == "shape-class")
+		text = QString("its %1 spline").arg(className(what));
+	else if (kind == "object")
+		text = QString("its %1 object").arg(className(what));
+	else if (kind == "primitive")
+		text = QString("a setting of its %1 object").arg(className(what));
+	else if (kind == "xref-source")
+		// (no part of an object the editor evaluates: the reason of the node says that the object is not found, skippedNodeWords)
+		return QString();
+	else if (kind == "polymap" && what.empty())
+		text = "a map channel stored without a readable index";
+	else if (kind == "polymap")
+		text = QString("the %1 of its map channel %2 (not readable)").arg(what == "0" ? "vertex colors" : "texture coordinates", fromUtf8(what));
+	else
+		text = "a part of its object";
+	return text;
+}
+
 namespace {
 
 /// A part of a biped.
@@ -927,8 +1004,7 @@ QString classNameOf(PIPELINE::MAX::CClassDirectory3 *cd, const CSceneClass *sc)
 	return fromUtf8(ucstring(sc->classDesc()->displayName()).toUtf8());
 }
 
-/// In words, what the mesh evaluation left out of a node's shape (MAXSHAPE::SBuiltShape::EvalWarnings: "modifier:<class
-/// id>", "modifier:bend", "shape-class:<class id>", "morpher:autoload", ...), each once
+/// In words, what the mesh evaluation left out of a node's shape (MAXSHAPE::SBuiltShape::EvalWarnings), each once
 QStringList evalWarningWords(const PMAXLOAD::SLoadedMax &scene, const std::vector<std::string> &warnings)
 {
 	// the name of a class by its id, from the objects of the file
@@ -942,62 +1018,11 @@ QStringList evalWarningWords(const PMAXLOAD::SLoadedMax &scene, const std::vecto
 		}
 		return QString("of class %1").arg(fromUtf8(id));
 	};
-	static const char *const named[][2] = { { "bend", "Bend" }, { "twist", "Twist" }, { "taper", "Taper" }, { "stretch", "Stretch" },
-		{ "morpher", "Morpher" }, { "mirror", "Mirror" }, { "ffdbinding", "FFD binding" }, { "copymap", "Copy Map" } };
 	QStringList words;
 	for (const std::string &w : warnings)
 	{
-		// (a value not read at the time of the file is no part the editor leaves out: the message of the shape says it, timeError)
-		if (w.compare(0, 5, "time:") == 0)
-			continue;
-		const size_t colon = w.find(':');
-		const std::string kind = w.substr(0, colon), what = colon == std::string::npos ? std::string() : w.substr(colon + 1);
-		QString text;
-		if (kind == "modifier" && !what.empty() && what[0] == '(')
-			text = QString("its %1 modifier").arg(className(what));
-		else if (kind == "modifier" && what == "uvwmap-face")
-			text = "the face mapping of its UVW Map modifier";
-		else if (kind == "modifier" && what == "editpoly-hide")
-			text = "the hidden faces of its Edit Poly modifier";
-		else if (kind == "modifier")
-		{
-			text = QString("a setting of its %1 modifier").arg(fromUtf8(what));
-			for (const auto &n : named)
-				if (what == n[0])
-					text = QString("a setting of its %1 modifier").arg(n[1]);
-		}
-		else if (kind == "selection" || kind == "softselection")
-		{
-			static const char *const modifiers[][2] = { { "editpoly", "Edit Poly" }, { "meshselect", "Mesh Select" }, { "unwrap", "Unwrap UVW" },
-				{ "uvwmap", "UVW Map" }, { "Mirror", "Mirror" } };
-			QString modifier = fromUtf8(what);
-			for (const auto &n : modifiers)
-				if (what == n[0])
-					modifier = n[1];
-			text = QString("the %1 of its %2 modifier").arg(kind == "selection" ? "selection" : "soft selection", modifier);
-		}
-		else if (kind == "morpher")
-		{
-			static const char *const parts[][2] = { { "autoload", "the targets of its Morpher (they load from files)" },
-				{ "options", "the options of its Morpher" }, { "channel", "a channel of its Morpher" },
-				{ "progressive", "the progressive morphs of its Morpher" }, { "points", "the point targets of its Morpher" },
-				{ "percent", "the percentage limits of its Morpher" } };
-			text = QString("a setting of its Morpher");
-			for (const auto &n : parts)
-				if (what == n[0])
-					text = n[1];
-		}
-		else if (kind == "shape-class")
-			text = QString("its %1 spline").arg(className(what));
-		else if (kind == "object")
-			text = QString("its %1 object").arg(className(what));
-		else if (kind == "polymap" && what.empty())
-			text = "a map channel stored without a readable index";
-		else if (kind == "polymap")
-			text = QString("the %1 of its map channel %2 (not readable)").arg(what == "0" ? "vertex colors" : "texture coordinates", fromUtf8(what));
-		else
-			text = fromUtf8(w);
-		if (!words.contains(text))
+		const QString text = evalWarningText(w, className);
+		if (!text.isEmpty() && !words.contains(text))
 			words << text;
 	}
 	return words;
@@ -1011,37 +1036,27 @@ QString wordList(const QStringList &items)
 	return QStringList(items.mid(0, items.size() - 1)).join(", ") + " and " + items.last();
 }
 
-/// Why the shape process gives a node no shape, in words (MAXSHAPE::SSkippedNode::Reason)
-QString skipWords(const std::string &reason)
+/// skippedNodeWords in a few words
+QString skipLabel(const std::string &reason)
 {
-	if (reason == "mesh-eval")
-		return "its mesh is not evaluated";
-	if (reason == "skinned-physique")
-		return "its skin cannot be read";
-	if (reason == "water")
-		return "its water material does not make a water shape";
-	if (reason == "no-shape-builder")
-		return "no shape is built for a node of its kind";
 	if (reason == "ambiguous-lod-name")
-		return "its LOD list names a node by a name several nodes have";
+		return "its LOD list names several nodes";
 	if (reason == "mrm-numbers")
-		return "the MRM distances, steps count or divisor of the node or of one of its LODs are not ones an MRM can be built with (the finest "
-		       "distance is 0 or more, the middle one above it, the coarsest above the middle; steps and divisor are 1 or more)";
+		return "its MRM numbers are out of range";
 	if (reason == "remanence-trail")
-		return "its remanence has more points in its trail than can be drawn: give it fewer slices or fewer corners (the corners times the slices plus one "
-		       "are at most 65536)";
+		return "its remanence trail is too long";
 	if (reason == "xref-source")
-		return "the object of another file its XRef object shows is not found, and the file holds no copy of it";
+		return "its XRef object is not found";
 	if (reason == "value-at-time")
-		return "a value it is made of is not read at the time the file was saved at";
-	return fromUtf8(reason);
+		return "a value of it is not read";
+	return skippedNodeWords(reason);
 }
 
 /// The error of a node that gives no shape for a value the file does not give at its time (error: the error of the value, which
 /// names another node only)
 QString noShapeAtTimeText(const QString &name, const QString &error)
 {
-	return QString("Node '%1' gives no shape: %2 (%3). The export fails on it.").arg(name, skipWords("value-at-time"), error);
+	return QString("Node '%1' gives no shape: %2 (%3). The export fails on it.").arg(name, skippedNodeWords("value-at-time"), error);
 }
 
 /// The same, where the value is also the one the editor's reads place the node by (the gap of the place said with it,
@@ -1485,19 +1500,25 @@ void CMaxBackend::describeZones(const SZoneRun &run, std::vector<SDocZone> &zone
 			{
 				doc.Name = fromUtf8(base);
 				what.Text = QString("the zone the export writes (zone number %1, from the patch's name)").arg(zone->ZoneId);
+				what.Label = QString("a zone (number %1)").arg(zone->ZoneId);
 			}
 			else
 			{
 				doc.Name = fromUtf8(zone->Name);
 				what.Text = QString("the zone brick '%1' the export writes (zones/%1.zone, zoneligos/%1.ligozone)").arg(doc.Name);
+				what.Label = QString("the zone brick '%1'").arg(doc.Name);
 			}
 			if (zone->Transformed)
+			{
 				what.Text += protocol == MAXZONE::LigoTransition ? QString(", which the export mirrors, rotates and moves onto the transition scheme; shown as authored")
 				                                                 : QString(", which the export mirrors or rotates as its zone properties say; shown as authored");
+				what.Label += ", turned by the export";
+			}
 		}
 		else if (patch.Frozen && protocol != MAXZONE::LigoNone)
 		{
 			what.Text = QString("a frozen neighbour brick: the export does not write it; shown dimmed");
+			what.Label = "a frozen neighbour brick, not exported";
 		}
 		else if (rc != 0 && protocol != MAXZONE::LigoNone)
 		{
@@ -1510,21 +1531,27 @@ void CMaxBackend::describeZones(const SZoneRun &run, std::vector<SDocZone> &zone
 				what.Text = QString("no zone: the export makes no brick of it (see the load messages); shown dimmed");
 			else
 				what.Text = QString("no zone: the export fails on this brick (see the load messages); shown dimmed");
+			what.Label = turned && run.Bank.isEmpty() ? QString("no zone: its tile bank is not found")
+			    : protocol == MAXZONE::LigoTransition ? QString("no zone: the export makes no brick of it")
+			                                          : QString("no zone: the export fails on this brick");
 		}
 		else if (protocol == MAXZONE::LigoNone && unnumbered.count(fromUtf8(ucstring(patch.Node->userName()).toUtf8())))
 		{
 			// (the direct zone process leaves it out, as it says, and goes on to the next patch)
 			what.Text = QString("no zone: the name of the patch gives no zone number (a zone is named like 193_EE), so the export leaves it out; shown dimmed");
+			what.Label = "no zone: its name gives no zone number";
 		}
 		else if (protocol == MAXZONE::LigoNone && !exported.empty())
 		{
 			what.Text = QString("no zone: the export writes the first patch of the scene only ('%1'); shown dimmed")
 			                .arg(fromUtf8(ucstring(exported.front().Node->userName()).toUtf8()));
+			what.Label = "no zone: only the first patch is exported";
 		}
 		else
 		{
 			what.Text = protocol == MAXZONE::LigoTransition ? QString("no zone: another patch takes its place on the transition scheme; shown dimmed")
 			                                                : QString("no zone: the export takes no zone of it (see the load messages); shown dimmed");
+			what.Label = protocol == MAXZONE::LigoTransition ? QString("no zone: another patch takes its place") : QString("no zone of it is exported");
 		}
 		// what NeL's landscape would stop the editor on is never given to the view
 		QString broken;
@@ -1536,7 +1563,10 @@ void CMaxBackend::describeZones(const SZoneRun &run, std::vector<SDocZone> &zone
 			doc.Patches.clear();
 		}
 		if (doc.Patches.empty())
+		{
 			what.Text += QString(", not shown");
+			what.Label += ", not shown";
+		}
 		what.Zone = zones.size();
 		// the cells the view draws of a brick of the ligo export: the cells of its mask, the cell it stands on of the transition scheme
 		// with its number. The mask is in the cells of the scene where the patch is shown, also for a brick its zone properties mirror
@@ -1939,8 +1969,8 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out, const std::ve
 		if (own != shapesOf.end())
 			s.Shapes = own->second;
 
-		// what the export makes of it
-		QStringList what;
+		// what the export makes of it, and in a few words where that is a sentence
+		CExportWords what;
 		const bool exports = MAXSHAPE::shapeProcessExportsNode(*node, nodes);
 		// a node the shape process does not write, built for the view alone (a load of every geometry node), is none of
 		// the shape process: what it is to the export is said by its flags below
@@ -1958,10 +1988,11 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out, const std::ve
 			{
 				// an open spline gives no surface, unless a modifier the editor does not evaluate (an Extrude) gives one
 				if (!leftOut.isEmpty())
-					what << QString("without a vertex: the view draws nothing of it");
+					what.add("without a vertex: the view draws nothing of it", "without a vertex");
 				else
-					what << (s.Kind == SceneNodeShape ? QString("without a vertex: an open spline gives no surface, the view draws nothing of it")
-					                                  : QString("without a vertex: the mesh has no surface, the view draws nothing of it"));
+					what.add(s.Kind == SceneNodeShape ? QString("without a vertex: an open spline gives no surface, the view draws nothing of it")
+					                                  : QString("without a vertex: the mesh has no surface, the view draws nothing of it"),
+					    "without a vertex");
 			}
 		}
 		std::map<const INode *, std::pair<const INode *, uint>>::const_iterator lod = lodOf.find(node);
@@ -1975,13 +2006,20 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out, const std::ve
 			// a shape of its own, and in no shape
 			INode *lister = (INode *)lod->second.first;
 			const QString listerName = fromUtf8(SCENELIB::nodeName(*lister));
-			QString lodWords;
+			QString lodWords, lodLabel;
 			if (lodListRead(*lister, nodes))
-				lodWords = QString("LOD %1 of '%2'").arg(s.Lod).arg(listerName);
+				lodWords = lodLabel = QString("LOD %1 of '%2'").arg(s.Lod).arg(listerName);
 			else if (lister == node)
+			{
 				lodWords = QString("named by its own LOD list, which no build reads: in no shape");
+				lodLabel = "in no shape: named by its own LOD list";
+			}
 			else
+			{
 				lodWords = QString("named by the LOD list of '%1', which no build reads ('%1' %2): in no shape").arg(listerName, lodListUnread(*lister, nodes));
+				lodLabel = QString("in no shape: the LOD list of '%1' is not read").arg(listerName);
+			}
+			const int lead = lodWords.size();
 			// its slot has the materials of the node itself when the shape was built with it; they are other ones
 			// than the lister's unless the two nodes have one material
 			if (lodNodesInShapes.count(node))
@@ -1996,7 +2034,7 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out, const std::ve
 			const std::vector<const INode *> &listers = lodListers[node];
 			if (listers.size() > 1)
 				lodWords += QString(" (%1 nodes list it)").arg(listers.size());
-			what << lodWords;
+			what.add(lodWords, lodLabel + lodWords.mid(lead));
 			// the shapes of every node that lists it: an edit of its material rebuilds each
 			for (size_t p = 0; p < listers.size(); ++p)
 			{
@@ -2011,14 +2049,14 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out, const std::ve
 		if (triedByExport)
 		{
 			s.Export |= ExportNoShape;
-			what << QString("no shape: %1").arg(skipWords(build.SkipReason));
+			what.add(QString("no shape: %1").arg(skippedNodeWords(build.SkipReason)), QString("no shape: %1").arg(skipLabel(build.SkipReason)));
 		}
 		// what the evaluation of its mesh left out: the shape shown is not the one the modelling program gives
-		if (!leftOut.isEmpty())
-			what << (build.Built ? QString("built without %1, which the editor does not evaluate (the export leaves it out too; 3ds Max does "
-			                               "not)")
-			                     : QString("the editor does not evaluate %1"))
-			            .arg(wordList(leftOut));
+		if (!leftOut.isEmpty() && build.Built)
+			what.add(QString("built without %1, which the editor does not evaluate (the export leaves it out too; 3ds Max does not)").arg(wordList(leftOut)),
+			    QString("built without %1").arg(wordList(leftOut)));
+		else if (!leftOut.isEmpty())
+			what << QString("the editor does not evaluate %1").arg(wordList(leftOut));
 		s.ShapeProcess = shape || triedByExport || lodNodesInShapes.count(node) != 0;
 		if (s.Kind == SceneNodeLight)
 		{
@@ -2053,10 +2091,11 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out, const std::ve
 			if (const sint32 accelerator = NODEPROPS::nodePropInt(n, NLSCENEPROPS::AccelType))
 			{
 				s.Export |= ExportAccelerator;
-				what << (accelerator == 1 ? QString("a portal")
-				                          : (accelerator == 2 ? QString("a cluster")
-				                                              : QString("neither a portal nor a cluster by its Accelerator, which the instance group export "
-				                                                        "takes for nothing")));
+				if (accelerator == 1 || accelerator == 2)
+					what << (accelerator == 1 ? QString("a portal") : QString("a cluster"));
+				else
+					what.add("neither a portal nor a cluster by its Accelerator, which the instance group export takes for nothing",
+					    "neither a portal nor a cluster by its Accelerator");
 			}
 			if (SCENELIB::startsWithBip(SCENELIB::nodeName(*node)) || SCENELIB::startsWithBip(SCENELIB::nodeName(*SCENELIB::rootOf(node))))
 			{
@@ -2064,15 +2103,17 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out, const std::ve
 				if (boneOf[i] >= 0)
 					what << "a part of a skeleton";
 				else if (!m_SkeletonRoot && !m_SkeletonTimeError.isEmpty())
-					what << QString("a part of a skeleton, which the skeleton export fails on: a value of it is not read at the time the file "
-					                "was saved at (see the load messages)");
+					what.add("a part of a skeleton, which the skeleton export fails on: a value of it is not read at the time the file "
+					         "was saved at (see the load messages)",
+					    "a part of a skeleton the export fails on");
+				else if (!m_SkeletonRoot && m_SkeletonSeveral.isEmpty())
+					what.add("a part of a skeleton by its name, but the file has no node named Bip01: the skeleton export writes nothing of it",
+					    "no bone: the file has no node named Bip01");
 				else if (!m_SkeletonRoot)
-					what << (m_SkeletonSeveral.isEmpty()
-					        ? QString("a part of a skeleton by its name, but the file has no node named Bip01: the skeleton export writes nothing of it")
-					        : QString("a part of a skeleton by its name, but several nodes of the file are named Bip01: the skeleton export writes nothing "
-					                  "of it"));
+					what.add("a part of a skeleton by its name, but several nodes of the file are named Bip01: the skeleton export writes nothing of it",
+					    "no bone: several nodes are named Bip01");
 				else
-					what << "a part of a skeleton by its name, but not under Bip01: no bone of the skeleton the export writes";
+					what.add("a part of a skeleton by its name, but not under Bip01: no bone of the skeleton the export writes", "no bone: it is not under Bip01");
 			}
 			if (s.Kind == SceneNodePatch)
 			{
@@ -2083,7 +2124,7 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out, const std::ve
 						s.Export |= ExportZone;
 					if (zone->second.LigoCells)
 						s.Helpers |= SceneHelperLigo;
-					what << zone->second.Text;
+					what.add(zone->second.Text, zone->second.Label);
 				}
 				else
 				{
@@ -2095,26 +2136,16 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out, const std::ve
 				s.Export |= ExportParticles;
 				if (m_ParticleFiles[i].empty())
 				{
-					what << "a particle system that names no .ps file (the instance group export names its instance after the node)";
+					what.add("a particle system that names no .ps file (the instance group export names its instance after the node)",
+					    "a particle system that names no .ps file");
 				}
 				else
 				{
 					// what an instance group writes of it, the shape the game finds by its name, and the file the view shows, as the
 					// state of the system decides
-					const SDocParticleSystem system = particleSystemNow(m_ParticleFiles[i]);
-					const SParticleFileLookup &found = system.Found;
-					const SParticleSystemState state = particleSystemState(system);
-					QString words = QString("a particle system of '%1', which an instance group places as an instance of the shape '%2'")
-					                    .arg(fromUtf8(m_ParticleFiles[i]), fromUtf8(MAXSCENE::instanceShapeName(*node)));
-					if (found.File.isEmpty())
-						words += QString(": that file is %1").arg(state.Problem);
-					else if (!state.Problem.isEmpty())
-						words += QString(": that file is '%1', %2").arg(pathInText(found.File), state.Problem);
-					else
-						words += QString(": the view shows '%1'%2")
-						             .arg(pathInText(found.File),
-						                 found.Others.isEmpty() ? QString() : QString(" (the first of %1 files of that name in the particle folders)").arg(found.Others.size() + 1));
-					what << words;
+					QString words, label;
+					particleExportWords(particleSystemNow(m_ParticleFiles[i]), fromUtf8(MAXSCENE::instanceShapeName(*node)), m_Context.Graphics, words, label);
+					what.add(words, label);
 				}
 			}
 			if (object && (object->classDesc()->classId() == PMAX_EXPORT_IDS::CLASSID_PACS_BOX || object->classDesc()->classId() == PMAX_EXPORT_IDS::CLASSID_PACS_CYL))
@@ -2133,7 +2164,7 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out, const std::ve
 			s.InstanceGroup = fromUtf8(ig);
 			what << QString("in the instance group '%1'").arg(s.InstanceGroup);
 		}
-		s.ExportText = what.isEmpty() ? QString("not exported") : what.join(", ");
+		what.describe(s);
 		s.PropKinds = nodePropKinds(s.Kind, s.Export);
 		// the bone of the skeleton the export writes, the root ringed
 		if (boneOf[i] >= 0)
@@ -2624,25 +2655,25 @@ std::vector<SProblem> CMaxBackend::particleMessages()
 			    QString("Node '%1': its particle system '%2' is %3.").arg(name, fromUtf8(system.Authored), state.Problem),
 			    QString("Put %1 into one of the particle folders, or list its folder '%2' in PsSourceDirectories of a project's directories.py in the "
 			            "build workspace.")
-			        .arg(file, pathInText(QFileInfo(system.Found.Uncopied.first()).absolutePath()))));
+			        .arg(file, pathInGraphics(QFileInfo(system.Found.Uncopied.first()).absolutePath(), m_Context.Graphics))));
 		else if (system.Found.File.isEmpty())
 			messages.push_back(SProblem(SeverityWarning, ProblemLoad,
 			    QString("Node '%1': its particle system '%2' is %3.").arg(name, fromUtf8(system.Authored), state.Problem),
 			    QString("Put %1 into one of those folders, or give the node a .ps file of this project in 3ds Max.").arg(file)));
 		else if (!state.Problem.isEmpty())
 			messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-			    QString("Node '%1': its particle system is '%2', %3.").arg(name, pathInText(system.Found.File), state.Problem),
+			    QString("Node '%1': its particle system is '%2', %3.").arg(name, pathInGraphics(system.Found.File, m_Context.Graphics), state.Problem),
 			    QFileInfo(system.Found.File).isFile() ? QString("Save it again from the particle editor (Object Viewer).")
 			                                          : QString("Put the file back, or give the node another .ps file in 3ds Max.")));
 		if (!system.Found.Others.isEmpty())
 		{
 			QStringList others;
 			for (const QString &other : system.Found.Others)
-				others << QString("'%1'").arg(pathInText(other));
+				others << QString("'%1'").arg(pathInGraphics(other, m_Context.Graphics));
 			messages.push_back(SProblem(SeverityWarning, ProblemLoad,
 			    QString("Node '%1': several files of the particle folders are named %2: '%3' and %4. %5 The view shows '%3', of the folder listed "
 			            "first.")
-			        .arg(name, file, pathInText(system.Found.File), others.join(", "), particleCopiesText(*m_ParticleFolders, system.Found)),
+			        .arg(name, file, pathInGraphics(system.Found.File, m_Context.Graphics), others.join(", "), particleCopiesText(*m_ParticleFolders, system.Found)),
 			    QString("Keep one file named %1 in the particle folders.").arg(file)));
 		}
 	}
@@ -3272,7 +3303,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		if (shapes.Skipped[i].Reason == "xref-source" && shapes.Skipped[i].Node && XREFRESOLVE::unresolvedXRefOf(*shapes.Skipped[i].Node, xrefError))
 		{
 			// the exports fail on such a node, whatever its object would be: what the record names and the rule that looks for it
-			result.Messages.push_back(SProblem(SeverityError, ProblemLoad, QString("Node '%1' gives no shape: %2: %3. The export fails on it.").arg(name, skipWords(shapes.Skipped[i].Reason), fromUtf8(xrefError))));
+			result.Messages.push_back(SProblem(SeverityError, ProblemLoad, QString("Node '%1' gives no shape: %2: %3. The export fails on it.").arg(name, skippedNodeWords(shapes.Skipped[i].Reason), fromUtf8(xrefError))));
 		}
 		else if (shapes.Skipped[i].Reason == "value-at-time")
 		{
@@ -3296,7 +3327,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		}
 		else if (!skippedUnexported[i])
 		{
-			result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad, QString("Node '%1' gives no shape: %2.").arg(name, skipWords(shapes.Skipped[i].Reason))));
+			result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad, QString("Node '%1' gives no shape: %2.").arg(name, skippedNodeWords(shapes.Skipped[i].Reason))));
 		}
 		else
 		{
@@ -3306,7 +3337,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 				continue;
 			result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
 			    QString("Node '%1', which the export writes no shape of, is not drawn when View > Show shows its kind: %2.")
-			        .arg(name, skipWords(shapes.Skipped[i].Reason))));
+			        .arg(name, skippedNodeWords(shapes.Skipped[i].Reason))));
 		}
 		result.Messages.back().Node = name;
 	}
