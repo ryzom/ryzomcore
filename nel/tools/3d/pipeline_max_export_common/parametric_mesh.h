@@ -5,7 +5,7 @@
  * and pipeline_max_export_shape (a node whose base object is a parametric primitive exports as a
  * plain CMesh — the ~50 direct-shape-primitive references in the workspace corpus, §10i handoff).
  * Vertex order, face order and windings are pinned to the ground-truth dataset a script of the
- * modelling program dumped (`gen_prim_mesh_dataset.ms`, ~/prim_mesh_dataset, 2026-07-06) — see the
+ * modelling program dumped (`gen_prim_mesh_dataset.ms`, `prim_mesh_dataset/manifest.txt` of the corpus tests) — see the
  * design doc §10g primitive dataset round for the derivation.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 4.7 (1M context)
@@ -62,9 +62,8 @@ struct SPrimTri
 	uint32 MatId;   ///< 0-based; the program's script counts from 1 (MatId + 1)
 	uint32 SmGroup; ///< smoothing-group bitmask, one bit per group
 	// clang-format on
-	/// The hidden edges (1: V0-V1, 2: V1-V2, 4: V2-V0): the box and the plane hide the diagonals of their quads, the
-	/// cylinder those of its side quads and the spokes of its caps; 0 (every edge visible) for the sphere, whose edges
-	/// are not known
+	/// The hidden edges (1: V0-V1, 2: V1-V2, 4: V2-V0): the diagonals of the quads of every primitive, and the spokes of
+	/// the caps of one segment of a cylinder; those of the poles of a sphere are visible
 	uint32 HiddenEdges;
 };
 
@@ -88,37 +87,27 @@ extern const NLMISC::CClassId CLASSID_PLANE;    ///< {0x081f1dfc, 0x77566f65}
 ///    winding; negative length/width only flip coordinates.
 ///  - Cylinder: bottom center, rings bottom-up at k·2π/sides from +x CCW, top center. Caps:
 ///    bottom (c, r[k+1], r[k]), top (tc, t[k], t[k+1]). Sides (lo[k], up[k+1], up[k])+
-///    (lo[k], lo[k+1], up[k+1]).
+///    (lo[k], lo[k+1], up[k+1]). Cap segments are rings inside the caps; a slice leaves an arc of
+///    rings, each after a vertex on the axis, and two walls.
 ///  - Sphere: top pole, rings top-down with meridians starting at +Y CCW, bottom pole. Fans +
-///    quad rows (u[k], lo[k], lo[k+1])+(u[k], lo[k+1], u[k+1]).
+///    quad rows (u[k], lo[k], lo[k+1])+(u[k], lo[k+1], u[k+1]). A slice leaves an arc of rings, each
+///    before a vertex on the axis, and two walls.
 ///  - Plane: grid at z=0 (ix fastest); per cell (d, a, c)+(b, c, a).
 ///
-/// When `uvVerts` is non-NULL, the "generate mapping coords" UVs are also emitted (the Cylinder's
-/// sides from 0 to 1 around it with the seam towards +Y, the quad across it with u - 1 at its earlier
-/// ring vertex; the seam handling of its caps and of the Sphere is per primitive). `uvVerts`
-/// receives exactly `3 x tris.size()` entries, one UV per triangle corner in tri order (corner c
-/// of tri t is `(*uvVerts)[t*3 + c]`); the caller builds a map channel whose face t maps its 3
-/// corners to `t*3 + {0,1,2}`. No dedup here: the consuming mesh build dedups the final vertex
-/// buffer on (pos, normal, UV), so the per-corner VALUE is what matters. Box UVs come from the
-/// primitive's three grids, the side picked by the face normal (-X, +Y and -Z run u the other way;
-/// box01.shape byte-identical with it); Plane UVs are `(0.5+x/w, 0.5+y/l)`.
-///
-/// When `uvFaces` is also non-NULL, a generator that knows the primitive's own map vert numbering
-/// (the Box: three shared grids; the hemisphere Sphere: one grid) fills `uvVerts` with those map
-/// verts and `uvFaces` with three indices per triangle; the others leave `uvFaces` empty and keep
-/// the per-corner layout. Edit Mesh map channel records index the primitive's numbering, so they
-/// need the shared form.
+/// When `uvVerts` is non-NULL and the primitive generates mapping coordinates, its map channel is made
+/// too: a Cylinder's by a cylindrical projection with the seam towards +Y (cylinderMapping), a Sphere's
+/// a grid of rows by the altitude and columns around it, a Box's three grids, the side picked by the
+/// face normal (-X, +Y and -Z run u the other way; box01.shape byte-identical with it), a Plane's the
+/// third of these. With `uvFaces`, `uvVerts` receives the primitive's own map verts and `uvFaces` three
+/// indices per triangle: the records of an Edit Mesh index that numbering. Without it `uvVerts`
+/// receives one UV per triangle corner in tri order (corner c of tri t is `(*uvVerts)[t*3 + c]`). A
+/// primitive without mapping coordinates leaves both empty.
 bool buildParametricMesh(const NLMISC::CClassId &cid,
                          const std::map<sint32, OLDPBLOCK::SParam> &params,
                          std::vector<NLMISC::CVector> &verts,
                          std::vector<SPrimTri> &tris,
                          std::vector<NLMISC::CVector> *uvVerts = nullptr,
                          std::vector<uint32> *uvFaces = nullptr);
-
-/// The settings of a primitive that buildParametricMesh leaves out, for a warning to name them, empty when there are
-/// none: a cylinder's cap segments other than one (parameter 3), whose caps are built of one ring, and its slice
-/// (parameter 6, from and to 7 and 8), whose whole circle is built. No file of the graphics folder has either.
-std::string settingsNotBuilt(const NLMISC::CClassId &cid, const std::map<sint32, OLDPBLOCK::SParam> &params);
 
 /// The parameters a primitive's generator builds from that `params` does not give (a parameter that is animated, which
 /// the readers of the blocks leave out, or one the block does not store), named with their index for a message

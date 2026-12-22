@@ -32,6 +32,9 @@
 
 #include <nel/misc/common.h>
 
+#include "max_math.h"
+#include "uvw_map_mod.h"
+
 namespace PRIMMESH {
 
 const NLMISC::CClassId CLASSID_BOX(0x00000010, 0x00000000);
@@ -39,22 +42,43 @@ const NLMISC::CClassId CLASSID_CYLINDER(0x00000012, 0x00000000);
 const NLMISC::CClassId CLASSID_SPHERE(0x00000011, 0x00000000);
 const NLMISC::CClassId CLASSID_PLANE(0x081f1dfc, 0x77566f65);
 
-// The Box map verts as the primitive numbers them: three grids, one per axis pair, (lsegs + 1) x
+// The vertices of a grid of ws by ls cells from (x0, y0), row by row, each coordinate the sum of its steps in single
+// precision
+static void gridVertices(std::vector<NLMISC::CVector> &verts, float x0, float y0, float z, float dx, float dy, sint ws, sint ls)
+{
+	float y = y0;
+	for (sint iy = 0; iy <= ls; ++iy, y += dy)
+	{
+		float x = x0;
+		for (sint ix = 0; ix <= ws; ++ix, x += dx)
+			verts.push_back(NLMISC::CVector(x, y, z));
+	}
+}
+
+// The mapping of a primitive into the caller's form: its own map verts with three indices per triangle where the caller
+// takes the indices, else a map vert per corner (corner c of triangle t is uvVerts[t * 3 + c])
+static void storeMapping(std::vector<NLMISC::CVector> &mapVerts, std::vector<uint32> &mapFaces,
+    std::vector<NLMISC::CVector> &uvVerts, std::vector<uint32> *uvFaces)
+{
+	if (uvFaces)
+	{
+		uvVerts.swap(mapVerts);
+		uvFaces->swap(mapFaces);
+		return;
+	}
+	uvVerts.resize(mapFaces.size());
+	for (size_t i = 0; i < mapFaces.size(); ++i)
+		uvVerts[i] = mapVerts[mapFaces[i]];
+}
+
+// The map verts of a Box as the primitive numbers them: three grids, one per axis pair, (lsegs + 1) x
 // (hsegs + 1) for the X sides, (wsegs + 1) x (hsegs + 1) for the Y sides and (wsegs + 1) x (lsegs + 1)
-// for the Z sides, each running from 0 to 1, opposite sides sharing their grid. A face picks its grid
-// by the main axis of its normal and each corner its grid point by rounding its position; the -X, +Y
-// and -Z sides run u the other way.
-static void boxSharedUVs(const std::vector<NLMISC::CVector> &verts, const std::vector<SPrimTri> &tris,
-                         float l, float w, float h, sint ws, sint ls, sint hs,
-                         std::vector<NLMISC::CVector> &uvVerts, std::vector<uint32> &uvFaces)
+// for the Z sides, each running from 0 to 1, opposite sides sharing their grid. A Plane has the same
+// three grids, those of a height of no segments, and uses the third.
+static void boxMapGrids(sint ws, sint ls, sint hs, std::vector<NLMISC::CVector> &uvVerts)
 {
 	const sint lp = ls + 1, wp = ws + 1, hp = hs + 1;
-	const sint xbase = 0, ybase = lp * hp, zbase = lp * hp + hp * wp;
-	const NLMISC::CVector va(-w * 0.5f, -l * 0.5f, 0.0f); // the corner the vertices were built from
-	if (w == 0.0f) w = 0.0001f;
-	if (l == 0.0f) l = 0.0001f;
-	if (h == 0.0f) h = 0.0001f;
-	const float dw = 1.0f / (float)ws, dl = 1.0f / (float)ls, dh = 1.0f / (float)hs;
+	const float dw = 1.0f / (float)ws, dl = 1.0f / (float)ls, dh = hs ? 1.0f / (float)hs : 0.0f;
 	uvVerts.clear();
 	float v = 0.0f;
 	for (sint iz = 0; iz < hp; ++iz, v += dh)
@@ -77,6 +101,21 @@ static void boxSharedUVs(const std::vector<NLMISC::CVector> &verts, const std::v
 		for (sint ix = 0; ix < wp; ++ix, u += dw)
 			uvVerts.push_back(NLMISC::CVector(u, v, 0.0f));
 	}
+}
+
+// The mapping of a Box (boxMapGrids): a face picks its grid by the main axis of its normal and each corner its grid point by
+// rounding its position; the -X, +Y and -Z sides run u the other way.
+static void boxSharedUVs(const std::vector<NLMISC::CVector> &verts, const std::vector<SPrimTri> &tris,
+    float l, float w, float h, sint ws, sint ls, sint hs,
+    std::vector<NLMISC::CVector> &uvVerts, std::vector<uint32> &uvFaces)
+{
+	const sint lp = ls + 1, wp = ws + 1, hp = hs + 1;
+	const sint xbase = 0, ybase = lp * hp, zbase = lp * hp + hp * wp;
+	const NLMISC::CVector va(-w * 0.5f, -l * 0.5f, 0.0f); // the corner the vertices were built from
+	if (w == 0.0f) w = 0.0001f;
+	if (l == 0.0f) l = 0.0001f;
+	if (h == 0.0f) h = 0.0001f;
+	boxMapGrids(ws, ls, hs, uvVerts);
 	uvFaces.resize(tris.size() * 3);
 	for (uint t = 0; t < tris.size(); ++t)
 	{
@@ -115,6 +154,92 @@ static void boxSharedUVs(const std::vector<NLMISC::CVector> &verts, const std::v
 	}
 }
 
+static void addTri(std::vector<SPrimTri> &tris, uint32 a, uint32 b, uint32 c, uint32 matId, uint32 smGroup, uint32 hiddenEdges)
+{
+	const SPrimTri tri = { { a, b, c }, matId, smGroup, hiddenEdges };
+	tris.push_back(tri);
+}
+
+// The arc a sliced primitive keeps, in radians: the slice cuts from `from` to `to` counterclockwise, the arc runs from `to` on
+// to `from`. A slice between equal angles cuts nothing. In the program's arithmetic, as its sliced cylinders and spheres have
+// it to the bit.
+static float slicedArc(float from, float to)
+{
+	const float turn = 2.0f * (float)NLMISC::Pi;
+	if (from > to)
+		return from - to;
+	const float past = turn + from;
+	float arc = past - to;
+	while (arc <= 0.0f) // (angles more than a turn apart: not seen)
+		arc += turn;
+	return arc;
+}
+
+static void addMapFace(std::vector<uint32> &mapFaces, sint a, sint b, sint c)
+{
+	mapFaces.push_back((uint32)a);
+	mapFaces.push_back((uint32)b);
+	mapFaces.push_back((uint32)c);
+}
+
+// A ring of a sphere of radius r at an altitude (0 at the top pole): `count` vertices from the angle `start` on,
+// counterclockwise from above, and with `axis` one on the axis after them. In the program's arithmetic: the angle the sum of
+// its steps in single precision, the radius of the ring kept in double precision, each coordinate rounded once. To the bit for
+// the spheres the program printed.
+static void sphereRing(std::vector<NLMISC::CVector> &verts, float r, float altitude, float start, float step, sint count, bool axis)
+{
+	const double ringRadius = sin((double)altitude) * r;
+	const float z = (float)(cos((double)altitude) * r);
+	float angle = start;
+	for (sint k = 0; k < count; ++k)
+	{
+		verts.push_back(NLMISC::CVector((float)(cos((double)angle) * ringRadius), (float)(sin((double)angle) * ringRadius), z));
+		angle += step;
+	}
+	if (axis)
+		verts.push_back(NLMISC::CVector(0.0f, 0.0f, z));
+}
+
+// The mapping coordinates of a Cylinder are those a cylindrical UVW Map gives its mesh (UVWMAP::projectMap), its size the
+// radius and the height, turned by a quarter so that the seam lies towards +Y: u runs from 0.75 at +X, v from 0 at the
+// bottom to 1 at the top. The caps are mapped like the sides, their centres at u 1/2, and share the map verts of the rings;
+// a face across the seam takes map verts of its own at u - 1. To the bit, the map verts and their numbering, for the
+// Cylinders the program printed.
+static void cylinderMapping(const std::vector<NLMISC::CVector> &verts, const std::vector<SPrimTri> &tris, float radius, float height,
+    std::vector<NLMISC::CVector> &mapVerts, std::vector<uint32> &mapFaces)
+{
+	using namespace MAXMATH;
+	std::vector<Point3M> points(verts.size());
+	for (size_t i = 0; i < verts.size(); ++i)
+	{
+		points[i].x = verts[i].x;
+		points[i].y = verts[i].y;
+		points[i].z = verts[i].z;
+	}
+	std::vector<sint32> faceVerts(tris.size() * 3);
+	for (size_t t = 0; t < tris.size(); ++t)
+		for (uint c = 0; c < 3; ++c)
+			faceVerts[t * 3 + c] = (sint32)tris[t].V[c];
+	Matrix3M size = Matrix3M::identity();
+	size.m[0][0] = size.m[1][1] = radius;
+	size.m[2][2] = height;
+	Matrix3M centre = Matrix3M::identity();
+	centre.m[3][2] = height * 0.5f;
+	UVWMAP::SProjection projection;
+	projection.Type = UVWMAP::MAP_CYLINDRICAL;
+	projection.ObjectToMap = inverseM3(size * rotateAxisM3(Matrix3M::identity(), 2, -(double)((float)NLMISC::Pi * 0.5f)) * centre);
+	std::map<int, UVWMAP::SMeshView::SChannel> maps;
+	UVWMAP::SMeshView mesh;
+	mesh.Verts = &points;
+	mesh.FaceVerts = &faceVerts;
+	mesh.FaceFlags = NULL;
+	mesh.FaceSel = NULL;
+	mesh.Maps = &maps;
+	UVWMAP::projectMap(projection, mesh, 1);
+	mapVerts.swap(maps[1].UVs);
+	mapFaces.assign(maps[1].FaceUVs.begin(), maps[1].FaceUVs.end());
+}
+
 bool buildParametricMesh(const NLMISC::CClassId &cid,
                          const std::map<sint32, OLDPBLOCK::SParam> &params,
                          std::vector<NLMISC::CVector> &verts,
@@ -125,15 +250,15 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 	if (uvFaces) uvFaces->clear();
 	using OLDPBLOCK::paramFloat;
 	using OLDPBLOCK::paramInt;
+	using OLDPBLOCK::paramOn;
 	// a size or a count the file does not give is not taken as zero
 	if (!parametersNotGiven(cid, params).empty())
 		return false;
 
-	// A Box, Sphere or Cylinder makes its map channel only when its "generate mapping coordinates" is on (parameter 6, 6
-	// and 9 of their blocks): without it the mesh has no map channel, and the export plugin leaves the UVs of its corners
+	// A primitive makes its map channel only when its "generate mapping coordinates" is on (parameter 9 of a Cylinder's
+	// block, 6 of the others'): without it the mesh has no map channel, and the export plugin leaves the UVs of its corners
 	// at zero (the coarse meshes of pr_s1_rotaflore_a and its kin, boxes whose single triangle an Edit Mesh keeps)
-	const sint genUVsParam = cid == CLASSID_BOX || cid == CLASSID_SPHERE ? 6 : (cid == CLASSID_CYLINDER ? 9 : -1);
-	if (genUVsParam >= 0 && !paramInt(params, genUVsParam))
+	if (!paramOn(params, cid == CLASSID_CYLINDER ? 9 : 6))
 	{
 		if (uvVerts) uvVerts->clear();
 		uvVerts = nullptr;
@@ -151,13 +276,11 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 		float x0 = -w / 2.0f, y0 = -l / 2.0f;
 		sint row = ws + 1;
 		sint gridN = (ws + 1) * (ls + 1);
+		// The coordinates of a grid add up its steps in single precision; the sides of a ring start each at its corner and add
+		// the steps up or take them off, so that a ring's vertices are not always those of the grids
 		verts.clear();
-		for (sint iy = 0; iy <= ls; ++iy)
-			for (sint ix = 0; ix <= ws; ++ix)
-				verts.push_back(NLMISC::CVector(x0 + dx * ix, y0 + dy * iy, 0.0f));
-		for (sint iy = 0; iy <= ls; ++iy)
-			for (sint ix = 0; ix <= ws; ++ix)
-				verts.push_back(NLMISC::CVector(x0 + dx * ix, y0 + dy * iy, h));
+		gridVertices(verts, x0, y0, 0.0f, dx, dy, ws, ls);
+		gridVertices(verts, x0, y0, h, dx, dy, ws, ls);
 		std::vector<sint> perIx, perIy;
 		for (sint ix = 0; ix < ws; ++ix) { perIx.push_back(ix); perIy.push_back(0); }
 		for (sint iy = 0; iy < ls; ++iy) { perIx.push_back(ws); perIy.push_back(iy); }
@@ -165,9 +288,22 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 		for (sint iy = ls; iy > 0; --iy) { perIx.push_back(0); perIy.push_back(iy); }
 		sint perN = (sint)perIx.size();
 		for (sint r = 1; r < hs; ++r)
-			for (sint k = 0; k < perN; ++k)
-				verts.push_back(NLMISC::CVector(x0 + dx * perIx[k], y0 + dy * perIy[k], dz * r));
-		#define BOX_RING(v, k) ((v) == 0 ? perIy[(k) % perN] * row + perIx[(k) % perN] \
+		{
+			const float z = dz * r;
+			float x = x0, y = y0;
+			for (sint ix = 0; ix < ws; ++ix, x += dx)
+				verts.push_back(NLMISC::CVector(x, y, z));
+			x = -x0;
+			for (sint iy = 0; iy < ls; ++iy, y += dy)
+				verts.push_back(NLMISC::CVector(x, y, z));
+			y = -y0;
+			for (sint ix = 0; ix < ws; ++ix, x -= dx)
+				verts.push_back(NLMISC::CVector(x, y, z));
+			x = x0;
+			for (sint iy = 0; iy < ls; ++iy, y -= dy)
+				verts.push_back(NLMISC::CVector(x, y, z));
+		}
+#define BOX_RING(v, k) ((v) == 0 ? perIy[(k) % perN] * row + perIx[(k) % perN] \
 			: ((v) == hs ? gridN + perIy[(k) % perN] * row + perIx[(k) % perN] \
 			: 2 * gridN + ((v) - 1) * perN + ((k) % perN)))
 		tris.clear();
@@ -183,8 +319,8 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 		//   +Y side:       matId 5, sg 0x20  (mid=6)
 		//   -X side:       matId 2, sg 0x40  (mid=3)
 		// Perimeter side order in the generator is (-y, +x, +y, -x) — same order as the sideStart
-		// table below — so side-index k (0..3) → (matId, sg) = sideAttr[k].
-		static const uint32 sideMat[4] = { 4, 3, 5, 2 };
+		// table below — so side-index k (0..3) → (matId, sg) = sideAttr[k]; a negative size, see below.
+		const uint32 sideMat[4] = { w < 0.0f ? 5u : 4u, l < 0.0f ? 2u : 3u, w < 0.0f ? 4u : 5u, l < 0.0f ? 3u : 2u };
 		static const uint32 sideSg[4]  = { 0x08, 0x10, 0x20, 0x40 };
 		uint32 curMat = 0;
 		uint32 curSg = 0;
@@ -198,13 +334,15 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 			SPrimTri _t = { { (uint32)_o0, (uint32)_o1, (uint32)_c }, curMat, curSg, flip ? 2u : 4u }; \
 			tris.push_back(_t); \
 		} while (0)
-		// Negative height inverts the cap roles: the z=0 grid is now functionally the TOP face
-		// (facing +Z after the winding flip) and the z=h grid is the BOTTOM, so the matId/sg pairs
-		// swap (box01.max, h < 0). The UVs need no swap: they go by the face normal.
-		uint32 matLow = flip ? 0 : 1;
-		uint32 sgLow = flip ? 0x04 : 0x02;
-		uint32 matHigh = flip ? 1 : 0;
-		uint32 sgHigh = flip ? 0x02 : 0x04;
+		// The smoothing group of a face goes by the grid it was made of, its material id by the way it faces, as its UVs do
+		// (up 0, down 1, -X 2, +X 3, -Y 4, +Y 5). The two part in a box of a negative size: a negative height turns the
+		// winding, so that the grid at z = 0 faces up (box01.max), and a negative length or width leaves the winding and
+		// mirrors the box, whose faces then look inwards.
+		const bool lowFacesUp = flip != ((l < 0.0f) != (w < 0.0f));
+		uint32 matLow = lowFacesUp ? 0 : 1;
+		uint32 sgLow = 0x02;
+		uint32 matHigh = lowFacesUp ? 1 : 0;
+		uint32 sgHigh = 0x04;
 		curMat = matLow; curSg = sgLow;
 		for (sint iy = 0; iy < ls; ++iy)
 			for (sint ix = 0; ix < ws; ++ix)
@@ -245,376 +383,260 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 			std::vector<NLMISC::CVector> grid;
 			std::vector<uint32> gridFaces;
 			boxSharedUVs(verts, tris, l, w, h, ws, ls, hs, grid, gridFaces);
-			if (uvFaces)
-			{
-				uvVerts->swap(grid);
-				uvFaces->swap(gridFaces);
-			}
-			else
-			{
-				// per corner: corner c of tri t is (*uvVerts)[t*3 + c]
-				uvVerts->resize(gridFaces.size());
-				for (uint i = 0; i < gridFaces.size(); ++i)
-					(*uvVerts)[i] = grid[gridFaces[i]];
-			}
+			storeMapping(grid, gridFaces, *uvVerts, uvFaces);
 		}
 		return true;
 	}
 
-	// Cylinder (0x12, 0): params 0/1 = radius/height, 2/3 = height/cap segments, 4 = sides.
+	// Cylinder (0x12, 0): params 0/1 = radius/height, 2/3 = height/cap segments, 4 = sides, 5 = smooth, 6 = slice on,
+	// 7/8 = slice from/to (radians), 9 = generate mapping coordinates.
 	if (cid == CLASSID_CYLINDER)
 	{
-		float r = paramFloat(params, 0), h = paramFloat(params, 1);
-		sint hs = std::max(1, paramInt(params, 2));
-		sint sides = std::max(3, paramInt(params, 4));
-		float dz = h / hs;
-		// a cylinder of negative height runs its rings the other way round (clockwise), which keeps its faces turned
-		// outwards: the collision mesh of col_exterieur (zonematerial-bassin-new_village_c, height -30.73) has the
-		// vertices its Edit Mesh kept and cloned there. A ring vertex in the program's arithmetic: the step 2 pi / sides
-		// in single precision, the angle the sum of the steps in single precision, each coordinate the cosine (the
-		// sine) of the angle times the radius, rounded once, as the reference collision meshes of the lacustre villages
-		// have them to the bit
-		float delta = 2.0f * (float)NLMISC::Pi / (float)sides;
+		const float r = paramFloat(params, 0), h = paramFloat(params, 1);
+		const sint hs = std::max(1, paramInt(params, 2));
+		const sint cs = std::max(1, paramInt(params, 3));
+		const sint sides = std::max(3, paramInt(params, 4));
+		const bool smooth = params.find(5) == params.end() || paramOn(params, 5);
+		const bool sliced = paramOn(params, 6);
+		// The rings from the bottom up: those inside the bottom cap from its centre outwards, those of the side, those inside
+		// the top cap inwards. A whole cylinder has one more vertex at each end, the centres of its caps; a sliced one has one
+		// on its axis before each ring, those evenly spaced over its height, and its rings have a vertex at both ends of the arc.
+		const sint inner = cs - 1, rings = 2 * inner + hs + 1;
+		// A ring vertex in the program's arithmetic: the angle the sum of the steps in single precision, each coordinate the
+		// cosine (the sine) of the angle times the radius of the ring, rounded once, as the reference collision meshes of the
+		// lacustre villages have them to the bit. A cylinder of negative height runs its rings the other way round (clockwise,
+		// a sliced one from the other end of its arc), which keeps its faces turned outwards: the collision mesh of
+		// col_exterieur (zonematerial-bassin-new_village_c, height -30.73) has the vertices its Edit Mesh kept and cloned there.
+		float start = 0.0f, arc = 2.0f * (float)NLMISC::Pi;
+		if (sliced)
+		{
+			start = paramFloat(params, 8);
+			arc = slicedArc(paramFloat(params, 7), start);
+			if (h < 0.0f)
+				start += arc;
+		}
+		float step = arc / (float)sides;
 		if (h < 0.0f)
-			delta = -delta;
+			step = -step;
+		const sint ringSize = sliced ? sides + 1 : sides, stride = sliced ? ringSize + 1 : ringSize;
 		verts.clear();
-		verts.push_back(NLMISC::CVector(0.0f, 0.0f, 0.0f));
-		for (sint v = 0; v <= hs; ++v)
+		if (!sliced)
+			verts.push_back(NLMISC::CVector(0.0f, 0.0f, 0.0f));
+		for (sint i = 0; i < rings; ++i)
 		{
-			float a = 0.0f;
-			for (sint k = 0; k < sides; ++k)
+			double radius = r; // (kept in double precision)
+			float z;
+			if (i < inner)
 			{
-				verts.push_back(NLMISC::CVector((float)(cos((double)a) * r), (float)(sin((double)a) * r), dz * v));
-				a += delta;
+				const float share = (float)(i + 1) / (float)cs;
+				radius = (double)r * share;
+				z = 0.0f;
+			}
+			else if (i <= inner + hs)
+			{
+				const float share = (float)(i - inner) / (float)hs;
+				z = h * share;
+			}
+			else
+			{
+				const float share = (float)(i - inner - hs) / (float)cs;
+				radius = (double)r * (1.0f - share);
+				z = h;
+			}
+			if (sliced)
+			{
+				const float share = (float)i / (float)(rings - 1);
+				verts.push_back(NLMISC::CVector(0.0f, 0.0f, h * share));
+			}
+			float a = start;
+			for (sint k = 0; k < ringSize; ++k)
+			{
+				verts.push_back(NLMISC::CVector((float)(cos((double)a) * radius), (float)(sin((double)a) * radius), z));
+				a += step;
 			}
 		}
-		uint32 tc = (uint32)verts.size();
-		verts.push_back(NLMISC::CVector(0.0f, 0.0f, h));
-		#define CYL_RING(v, k) (1 + (v) * sides + ((k) % sides))
+		if (!sliced)
+			verts.push_back(NLMISC::CVector(0.0f, 0.0f, h));
+#define CYL_RING(i, k) (uint32)(1 + (i) * stride + (k) % ringSize)
+		const uint32 bottom = 0, top = sliced ? (uint32)((rings - 1) * stride) : (uint32)verts.size() - 1;
+		// Material ids and smoothing groups: the bottom cap 1 and group 1, the sides 2 and group 8 (one group: the side is
+		// smooth all around; none without smooth), the top cap 0 and group 1, the walls of a slice 3 and 4 and groups 2 and 4.
+		// Of the caps the faces around the centre have these ids, and the bands around those the id of the other cap.
+		// The hidden edges (1: V0-V1, 2: V1-V2, 4: V2-V0): the diagonals of the quads, and the spokes of a cap of one segment,
+		// except at the ends of an arc. A cap of more segments shows its spokes, but for one a slice hides.
 		tris.clear();
-		if (uvVerts) uvVerts->clear();
-		// Cylinder matId/sg tables (~/shape_export_dataset primuv_cyl):
-		//   bottom cap: matId 1, sg 0x01 (mid=2)
-		//   sides:      matId 2, sg 0x08 (mid=3, all sides share one smoothing group so a cylinder
-		//                                  renders smooth around its perimeter)
-		//   top cap:    matId 0, sg 0x01 (mid=1)
-		uint32 curMat = 0;
-		uint32 curSg = 0;
-		// The hidden edges: the spokes of the caps, as the reference collision meshes of the lacustre villages have them
-		// on the bottom caps, and the diagonals of the side quads (1: V0-V1, 4: V2-V0)
-		uint32 curHidden = 0;
-		// clang-format off
-		// The program's "Generate Mapping Coords" for Cylinder unwraps the whole cylinder onto a strip:
-		//   u = fract(0.75 + k/N) — offset places the seam at k = N/4 (Y+ direction), the
-		//     program's conventional cylinder UV origin. Corpus-validated against primuv_cyl (sides=8):
-		//     u_ring[0..7] = 0.75, 0.875, 0.0, 0.125, 0.25, 0.375, 0.5, 0.625.
-		//   v = z / h  (bottom cap collapses to v=0, side varies with z, top cap collapses to v=1)
-		//   Bottom cap center: (0.5, 0). Top cap center: (0.5, 1).
-		//
-		// Seam handling — some cap-fan tris cross the k = N/4 boundary (u_A of one corner is on
-		// one side of the seam, u_B on the other). In the manifest this shows up as an extra UV
-		// vert with u < 0 (e.g. U27 = -0.125): the "later" corner keeps continuity by shifting
-		// its u by -1. Rule: for each tri, keep adjacent corners' u values within 0.5 of the
-		// previous corner by adding ±1 as needed.
-		#define CYL_U_BASE(k) (0.75f + (float)((k) % sides) / (float)sides)
-		#define CYL_V_SIDE(v) ((float)(v) / (float)hs)
-		float cylTriUV[3] = { 0.f, 0.f, 0.f };
-		#define CYL_TRI(a, b, c) do { \
-			SPrimTri _t = { { (uint32)(a), (uint32)(b), (uint32)(c) }, curMat, curSg, curHidden }; \
-			tris.push_back(_t); \
-			if (uvVerts) { \
-				uvVerts->push_back(NLMISC::CVector(cylTriUV[0], 0.f, 0.f)); \
-				uvVerts->push_back(NLMISC::CVector(cylTriUV[1], 0.f, 0.f)); \
-				uvVerts->push_back(NLMISC::CVector(cylTriUV[2], 0.f, 0.f)); \
-			} \
-		} while (0)
-		// Fill (u, v) into the two-buffer output. If uvVerts is null, the tri push doesn't read.
-		#define CYL_TRI_UV(a, b, c, ua, va, ub, vb, uc, vc) do { \
-			SPrimTri _t = { { (uint32)(a), (uint32)(b), (uint32)(c) }, curMat, curSg, curHidden }; \
-			tris.push_back(_t); \
-			if (uvVerts) { \
-				float _uA = (ua), _uB = (ub), _uC = (uc); \
-				/* seam fix: keep consecutive |Δu| <= 0.5 within the tri */ \
-				while (_uB - _uA > 0.5f) _uB -= 1.0f; \
-				while (_uA - _uB > 0.5f) _uB += 1.0f; \
-				while (_uC - _uB > 0.5f) _uC -= 1.0f; \
-				while (_uB - _uC > 0.5f) _uC += 1.0f; \
-				uvVerts->push_back(NLMISC::CVector(_uA, (va), 0.f)); \
-				uvVerts->push_back(NLMISC::CVector(_uB, (vb), 0.f)); \
-				uvVerts->push_back(NLMISC::CVector(_uC, (vc), 0.f)); \
-			} \
-		} while (0)
-		(void)cylTriUV; // silence unused
-		curMat = 1; curSg = 0x01;
-		curHidden = 1 | 4;
+		const uint32 spokes = cs == 1 ? 1 | 4 : 0;
 		for (sint k = 0; k < sides; ++k)
 		{
-			// Bottom cap fan tri (center, ring[k+1], ring[k]) — v=0 for cap corners.
-			CYL_TRI_UV(0, CYL_RING(0, k + 1), CYL_RING(0, k),
-			           0.5f, 0.0f,
-			           CYL_U_BASE(k + 1), 0.0f,
-			           CYL_U_BASE(k), 0.0f);
+			uint32 hidden = spokes;
+			if (sliced && k == 0)
+				hidden &= ~4u;
+			if (sliced && k == sides - 1)
+				hidden = 4;
+			addTri(tris, bottom, CYL_RING(0, k + 1), CYL_RING(0, k), 1, 0x01, hidden);
 		}
-		curMat = 2; curSg = 0x08;
-		for (sint v = 0; v < hs; ++v)
+		for (sint i = 0; i + 1 < rings; ++i)
+		{
+			const bool side = i >= inner && i < inner + hs;
+			const uint32 matId = side ? 2 : (i < inner ? 0 : 1), smGroup = side ? (smooth ? 0x08 : 0) : 0x01;
+			const uint32 axis = (uint32)(i * stride), axisUp = axis + (uint32)stride;
+			if (sliced)
+			{
+				addTri(tris, axis, CYL_RING(i + 1, 0), axisUp, 3, 0x02, 1 | 2);
+				addTri(tris, axis, CYL_RING(i, 0), CYL_RING(i + 1, 0), 3, 0x02, 1 | 4);
+			}
 			for (sint k = 0; k < sides; ++k)
 			{
-				// The sides run u from 0 to 1 around the cylinder, the seam where u passes 1 (towards +Y): u is
-				// fract(0.75 + k/N), and the quad across the seam takes the u of its corners on ring vertex k minus 1,
-				// as the reference export of an 18-sided cylinder has its sides (the quad of k = 4 and 5)
-				float uk = CYL_U_BASE(k), uk1 = CYL_U_BASE(k + 1);
-				if (uk >= 1.0f) uk -= 1.0f;
-				if (uk1 >= 1.0f) uk1 -= 1.0f;
-				if (uk1 < uk) uk -= 1.0f;
-				curHidden = 1;
-				CYL_TRI_UV(CYL_RING(v, k), CYL_RING(v + 1, k + 1), CYL_RING(v + 1, k),
-				           uk, CYL_V_SIDE(v),
-				           uk1, CYL_V_SIDE(v + 1),
-				           uk, CYL_V_SIDE(v + 1));
-				curHidden = 4;
-				CYL_TRI_UV(CYL_RING(v, k), CYL_RING(v, k + 1), CYL_RING(v + 1, k + 1),
-				           uk, CYL_V_SIDE(v),
-				           uk1, CYL_V_SIDE(v),
-				           uk1, CYL_V_SIDE(v + 1));
+				addTri(tris, CYL_RING(i, k), CYL_RING(i + 1, k + 1), CYL_RING(i + 1, k), matId, smGroup, 1);
+				addTri(tris, CYL_RING(i, k), CYL_RING(i, k + 1), CYL_RING(i + 1, k + 1), matId, smGroup, 4);
 			}
-		curMat = 0; curSg = 0x01;
-		curHidden = 1 | 4;
+			if (sliced)
+			{
+				addTri(tris, CYL_RING(i, sides), axisUp, CYL_RING(i + 1, sides), 4, 0x04, 1 | 2);
+				addTri(tris, CYL_RING(i, sides), axis, axisUp, 4, 0x04, 1 | 4);
+			}
+		}
 		for (sint k = 0; k < sides; ++k)
 		{
-			// Top cap fan tri (topCenter, ring[k], ring[k+1]) — v=1 for cap corners.
-			CYL_TRI_UV(tc, CYL_RING(hs, k), CYL_RING(hs, k + 1),
-			           0.5f, 1.0f,
-			           CYL_U_BASE(k), 1.0f,
-			           CYL_U_BASE(k + 1), 1.0f);
+			uint32 hidden = spokes;
+			if (sliced && k == sides - 1)
+				hidden &= ~4u;
+			if (sliced && k == 0)
+				hidden = 4;
+			addTri(tris, top, CYL_RING(rings - 1, k), CYL_RING(rings - 1, k + 1), 0, 0x01, hidden);
 		}
-		#undef CYL_TRI
-		#undef CYL_TRI_UV
-		#undef CYL_U_BASE
-		#undef CYL_V_SIDE
-		#undef CYL_RING
-		// clang-format on
+#undef CYL_RING
+		if (uvVerts)
+		{
+			std::vector<NLMISC::CVector> mapVerts;
+			std::vector<uint32> mapFaces;
+			cylinderMapping(verts, tris, r, h, mapVerts, mapFaces);
+			storeMapping(mapVerts, mapFaces, *uvVerts, uvFaces);
+		}
 		return true;
 	}
 
 	// Sphere (0x11, 0): params 0/1 = radius/segments, 2 = smooth, 3 = hemisphere (0..1),
-	// 4 = squash (chop keeps segment density, squash redistributes), 5 = recenter (base-to-pivot).
+	// 4 = squash (chop keeps segment density, squash redistributes), 5 = recenter (base-to-pivot),
+	// 6 = generate mapping coordinates, 7 = slice on, 8/9 = slice from/to (radians).
 	if (cid == CLASSID_SPHERE)
 	{
-		float r = paramFloat(params, 0);
-		sint segs = std::max(4, paramInt(params, 1));
+		const float r = paramFloat(params, 0);
+		const sint segs = std::max(4, paramInt(params, 1));
+		const uint32 smooth = params.find(2) == params.end() || paramOn(params, 2) ? 0x01 : 0;
 		float hemiParam = paramFloat(params, 3);
-		sint squash = paramInt(params, 4);
-		sint recenter = paramInt(params, 5);
-		// Hemisphere path — the sphere primitive's own build (SphereObject::BuildMesh), non-pie form,
-		// float accumulation kept as in the source (alt/secang step, last ring altitude forced to
-		// hemi). Discovered via the 4 primes_racines sky domes (base sphere must build rows=9
-		// rings, hemi=0.5, so the Map Extender cache face count lines up — §10z-quatorze skies).
-		if (hemiParam >= 0.00001f)
+		const bool hemisphere = hemiParam >= 0.00001f;
+		if (hemiParam >= 1.0f)
+			hemiParam = 0.9999f;
+		const bool sliced = paramOn(params, 7);
+		// The rings from the top pole down, `step` radians of altitude apart, and below the last one the pole, or for a
+		// hemisphere the centre of the disc it is cut at (altitude `cut`, which its last ring has). The steps of the altitude
+		// add up in single precision, as those around a ring do (sphereRing).
+		const float overSegments = 1.0f / (float)segs;
+		const float turnStep = 2.0f * (float)NLMISC::Pi * overSegments;
+		const float cut = hemisphere ? (1.0f - hemiParam) * (float)NLMISC::Pi : (float)NLMISC::Pi;
+		const bool squash = hemisphere && paramOn(params, 4);
+		const float step = squash ? 2.0f * cut / (float)(segs - 2) : turnStep;
+		const sint rings = !hemisphere || squash ? segs / 2 - 1 : (sint)(cut / step) + 1;
+		// Around, a whole sphere has segs vertices; a sliced one the two ends of its arc and, after them, one on the axis
+		float start = (float)NLMISC::Pi / 2.0f, aroundStep = turnStep;
+		if (sliced)
 		{
-			if (hemiParam >= 1.0f) hemiParam = 0.9999f;
-			float hemi = (1.0f - hemiParam) * (float)NLMISC::Pi;
-			float basedelta = 2.0f * (float)NLMISC::Pi / (float)segs;
-			float delta2 = basedelta;
-			float delta = squash ? 2.0f * hemi / (float)(segs - 2) : basedelta;
-			sint rows = squash ? (segs / 2 - 1) : (sint)(hemi / delta) + 1;
-			// Legacy A_PLUGIN1 start angle (+Y) — same convention the full-sphere path below uses,
-			// corpus-validated (§10g primitive dataset).
-			float startAng = (float)NLMISC::Pi / 2.0f;
-			verts.clear();
-			verts.push_back(NLMISC::CVector(0.0f, 0.0f, r));
-			float alt = delta;
-			for (sint ix = 1; ix <= rows; ++ix)
-			{
-				if (ix == rows) alt = hemi;
-				float za = (float)cos(alt) * r;
-				float secrad = (float)sin(alt) * r;
-				float secang = startAng;
-				for (sint jx = 0; jx < segs; ++jx)
-				{
-					verts.push_back(NLMISC::CVector((float)cos(secang) * secrad, (float)sin(secang) * secrad, za));
-					secang += delta2;
-				}
-				alt += delta;
-			}
-			uint32 bp = (uint32)verts.size();
-			verts.push_back(NLMISC::CVector(0.0f, 0.0f, (float)cos(hemi) * r));
-			if (recenter)
-			{
-				// "Base To Pivot" — put the flat part of the hemisphere at z=0.
-				float shift = (float)cos(hemi) * r;
-				for (uint i = 0; i < verts.size(); ++i)
-					verts[i].z -= shift;
-			}
-			#define SPHH_RING(i, k) (1 + ((i) - 1) * segs + ((k) % segs))
-			// clang-format off
-			// Texture v advances by basedelta per ROW INDEX (the primitive's genUVs loop does NOT clamp
-			// the last row's alt to hemi — texture squashes uniformly); u = k/segs like the full
-			// sphere. Per-tri seam shift shared with the full-sphere macro below.
-			#define SPHH_V(i) (1.0f - (float)(i) * basedelta / (float)NLMISC::Pi)
-			// clang-format on
-			tris.clear();
-			if (uvVerts) uvVerts->clear();
-			uint32 curMat = 1, curSg = 0x01;
-			#define SPHH_TRI_UV(a, b, c, ua, va, ub, vb, uc, vc) do { \
-				SPrimTri _t = { { (uint32)(a), (uint32)(b), (uint32)(c) }, curMat, curSg }; \
-				tris.push_back(_t); \
-				if (uvVerts) { \
-					float _uA = (ua), _uB = (ub), _uC = (uc); \
-					while (_uB - _uA > 0.5f) _uB -= 1.0f; \
-					while (_uA - _uB > 0.5f) _uB += 1.0f; \
-					while (_uC - _uB > 0.5f) _uC -= 1.0f; \
-					while (_uB - _uC > 0.5f) _uC += 1.0f; \
-					uvVerts->push_back(NLMISC::CVector(_uA, (va), 0.f)); \
-					uvVerts->push_back(NLMISC::CVector(_uB, (vb), 0.f)); \
-					uvVerts->push_back(NLMISC::CVector(_uC, (vc), 0.f)); \
-				} \
-			} while (0)
-			#define SPHH_U(k) ((float)((k) % segs) / (float)segs)
-			// Top pole fan — smG 1, matID 1 (surface).
-			for (sint k = 0; k < segs; ++k)
-				SPHH_TRI_UV(0, SPHH_RING(1, k), SPHH_RING(1, k + 1),
-				            SPHH_U(k), 1.0f,
-				            SPHH_U(k), SPHH_V(1),
-				            SPHH_U(k + 1), SPHH_V(1));
-			// Middle quad rows — smG 1, matID 1.
-			for (sint i = 1; i < rows; ++i)
-				for (sint k = 0; k < segs; ++k)
-				{
-					SPHH_TRI_UV(SPHH_RING(i, k), SPHH_RING(i + 1, k), SPHH_RING(i + 1, k + 1),
-					            SPHH_U(k), SPHH_V(i),
-					            SPHH_U(k), SPHH_V(i + 1),
-					            SPHH_U(k + 1), SPHH_V(i + 1));
-					SPHH_TRI_UV(SPHH_RING(i, k), SPHH_RING(i + 1, k + 1), SPHH_RING(i, k + 1),
-					            SPHH_U(k), SPHH_V(i),
-					            SPHH_U(k + 1), SPHH_V(i + 1),
-					            SPHH_U(k + 1), SPHH_V(i));
-				}
-			// Bottom conic cap — the hemisphere cut disc: smG 2, matID 0 (the primitive's !noHemi cap
-			// attributes, distinct from the full sphere's smG 1 / matID 1 cap).
-			curMat = 0; curSg = 0x02;
-			for (sint k = 0; k < segs; ++k)
-				SPHH_TRI_UV(bp, SPHH_RING(rows, k + 1), SPHH_RING(rows, k),
-				            SPHH_U(k), SPHH_V(rows + 1),
-				            SPHH_U(k + 1), SPHH_V(rows),
-				            SPHH_U(k), SPHH_V(rows));
-			if (uvVerts && uvFaces)
-			{
-				// The primitive's own map verts: a (rows + 2) x (segs + 1) grid, row i at v(i), column j at
-				// u = j / segs (column segs is the seam copy at u = 1), faces in the order above.
-				const sint t1 = segs + 1;
-				uvVerts->clear();
-				for (sint i = 0; i < rows + 2; ++i)
-					for (sint j = 0; j <= segs; ++j)
-						uvVerts->push_back(NLMISC::CVector((float)j / (float)segs, SPHH_V(i), 0.0f));
-				uvFaces->clear();
-				for (sint k = 0; k < segs; ++k)
-				{
-					uvFaces->push_back(k);
-					uvFaces->push_back(t1 + k);
-					uvFaces->push_back(t1 + k + 1);
-				}
-				for (sint i = 1; i < rows; ++i)
-					for (sint k = 0; k < segs; ++k)
-					{
-						const uint32 na = i * t1 + k, nb = na + t1, nc = nb + 1, nd = na + 1;
-						uvFaces->push_back(na); uvFaces->push_back(nb); uvFaces->push_back(nc);
-						uvFaces->push_back(na); uvFaces->push_back(nc); uvFaces->push_back(nd);
-					}
-				for (sint k = 0; k < segs; ++k)
-				{
-					uvFaces->push_back((rows + 1) * t1 + k);
-					uvFaces->push_back(rows * t1 + k + 1);
-					uvFaces->push_back(rows * t1 + k);
-				}
-			}
-			#undef SPHH_U
-			#undef SPHH_TRI_UV
-			#undef SPHH_V
-			#undef SPHH_RING
-			return true;
+			// (the arc of a sphere cut from the larger angle to the smaller is measured between the two taken from a whole turn)
+			const float turn = 2.0f * (float)NLMISC::Pi, from = paramFloat(params, 8), to = paramFloat(params, 9);
+			aroundStep = (from > to ? slicedArc(turn - to, turn - from) : slicedArc(from, to)) * overSegments;
+			start += to;
 		}
-		sint rows = segs / 2;
+		const sint ringSize = sliced ? segs + 2 : segs;
 		verts.clear();
 		verts.push_back(NLMISC::CVector(0.0f, 0.0f, r));
-		for (sint i = 1; i < rows; ++i)
+		float altitude = step;
+		for (sint i = 1; i <= rings; ++i)
 		{
-			double phi = NLMISC::Pi * i / rows;
-			float z = r * (float)cos(phi);
-			float rr = r * (float)sin(phi);
-			for (sint k = 0; k < segs; ++k)
-			{
-				double a = NLMISC::Pi / 2.0 + 2.0 * NLMISC::Pi * k / segs;
-				verts.push_back(NLMISC::CVector(rr * (float)cos(a), rr * (float)sin(a), z));
-			}
+			sphereRing(verts, r, hemisphere && i == rings ? cut : altitude, start, aroundStep, sliced ? segs + 1 : segs, sliced);
+			altitude += step;
 		}
-		uint32 bp = (uint32)verts.size();
-		verts.push_back(NLMISC::CVector(0.0f, 0.0f, -r));
-		if (recenter)
+		// (the disc of a sliced hemisphere has the axis vertex of the last ring for its centre)
+		const bool ownBottom = !hemisphere || !sliced;
+		const uint32 bottom = ownBottom ? (uint32)verts.size() : (uint32)verts.size() - 1;
+		const float bottomCos = (float)cos((double)cut);
+		if (ownBottom)
+			verts.push_back(NLMISC::CVector(0.0f, 0.0f, bottomCos * r));
+		if (paramOn(params, 5))
 		{
-			// The primitive applies the base-to-pivot shift for the full sphere too: hemi = π, shift = −r.
-			for (uint i = 0; i < verts.size(); ++i)
-				verts[i].z += r;
+			// "Base To Pivot": the flat part of a hemisphere, or the bottom of a sphere, at z = 0
+			const float base = (float)(cos((double)cut) * r);
+			for (size_t i = 0; i < verts.size(); ++i)
+				verts[i].z -= base;
 		}
-		#define SPH_RING(i, k) (1 + ((i) - 1) * segs + ((k) % segs))
+// Material id 1 and smoothing group 1 (none without smooth), the disc of a hemisphere id 0 and group 2, the walls of a
+// slice ids 2 and 3 and groups 4 and 8 (without smooth the disc and the walls are assumed to keep theirs, as the caps
+// and walls of a cylinder do). Hidden are the diagonals of the quads; every spoke is visible.
+#define SPH_RING(i, k) (uint32)(1 + (i) * ringSize + (k) % ringSize)
 		tris.clear();
-		if (uvVerts) uvVerts->clear();
-		// clang-format off
-		// Sphere: matId 1, sg 0x01 uniformly across the surface (~/shape_export_dataset primuv_sphere).
-		// The program's "Generate Mapping Coords" for Sphere: rectangular strip UV, corpus-validated against
-		// primuv_sphere (segs=16, rows=8):
-		//   u_wrap(k) = k / segs                 (seam at k=0/segs = +Y direction, NO offset unlike
-		//                                         Cylinder — corpus-validated)
-		//   Ring i (i=1..rows-1) v = 1 - i/rows  (NOT z/r — the program maps by index, not latitude angle)
-		//   Top pole v=1, bottom pole v=0.
-		//   Pole-fan tri k: pole corner gets u = k/segs (the LOWER-k side of the tri).
-		//   Seam-crossing rule: within a tri, keep consecutive |Δu| <= 0.5 by shifting by ±1
-		//   (the wrap corner gets u=1.0 instead of 0.0 in the last-side fan tri).
-		#define SPH_U_BASE(k) ((float)((k) % segs) / (float)segs)
-		#define SPH_V_ROW(i)  (1.0f - (float)(i) / (float)rows)
-		#define SPH_TRI_UV(a, b, c, ua, va, ub, vb, uc, vc) do { \
-			SPrimTri _t = { { (uint32)(a), (uint32)(b), (uint32)(c) }, 1, 0x01 }; \
-			tris.push_back(_t); \
-			if (uvVerts) { \
-				float _uA = (ua), _uB = (ub), _uC = (uc); \
-				while (_uB - _uA > 0.5f) _uB -= 1.0f; \
-				while (_uA - _uB > 0.5f) _uB += 1.0f; \
-				while (_uC - _uB > 0.5f) _uC -= 1.0f; \
-				while (_uB - _uC > 0.5f) _uC += 1.0f; \
-				uvVerts->push_back(NLMISC::CVector(_uA, (va), 0.f)); \
-				uvVerts->push_back(NLMISC::CVector(_uB, (vb), 0.f)); \
-				uvVerts->push_back(NLMISC::CVector(_uC, (vc), 0.f)); \
-			} \
-		} while (0)
-		// clang-format on
-		// Top pole fan
-		for (sint k = 0; k < segs; ++k)
-			SPH_TRI_UV(0, SPH_RING(1, k), SPH_RING(1, k + 1),
-			           SPH_U_BASE(k), 1.0f,
-			           SPH_U_BASE(k), SPH_V_ROW(1),
-			           SPH_U_BASE(k + 1), SPH_V_ROW(1));
-		// Middle quad rows
-		for (sint i = 1; i < rows - 1; ++i)
-			for (sint k = 0; k < segs; ++k)
+		for (sint k = 0; k < ringSize; ++k)
+			addTri(tris, 0, SPH_RING(0, k), SPH_RING(0, k + 1), k < segs ? 1 : 2 + k - segs, k < segs ? smooth : 4u << (k - segs), 0);
+		for (sint i = 0; i + 1 < rings; ++i)
+		{
+			for (sint k = 0; k < ringSize; ++k)
 			{
-				SPH_TRI_UV(SPH_RING(i, k), SPH_RING(i + 1, k), SPH_RING(i + 1, k + 1),
-				           SPH_U_BASE(k), SPH_V_ROW(i),
-				           SPH_U_BASE(k), SPH_V_ROW(i + 1),
-				           SPH_U_BASE(k + 1), SPH_V_ROW(i + 1));
-				SPH_TRI_UV(SPH_RING(i, k), SPH_RING(i + 1, k + 1), SPH_RING(i, k + 1),
-				           SPH_U_BASE(k), SPH_V_ROW(i),
-				           SPH_U_BASE(k + 1), SPH_V_ROW(i + 1),
-				           SPH_U_BASE(k + 1), SPH_V_ROW(i));
+				const uint32 matId = k < segs ? 1 : 2 + k - segs, smGroup = k < segs ? smooth : 4u << (k - segs);
+				addTri(tris, SPH_RING(i, k), SPH_RING(i + 1, k), SPH_RING(i + 1, k + 1), matId, smGroup, 4);
+				addTri(tris, SPH_RING(i, k), SPH_RING(i + 1, k + 1), SPH_RING(i, k + 1), matId, smGroup, 1);
 			}
-		// Bottom pole fan
-		for (sint k = 0; k < segs; ++k)
-			SPH_TRI_UV(bp, SPH_RING(rows - 1, k + 1), SPH_RING(rows - 1, k),
-			           SPH_U_BASE(k), 0.0f,
-			           SPH_U_BASE(k + 1), SPH_V_ROW(rows - 1),
-			           SPH_U_BASE(k), SPH_V_ROW(rows - 1));
-		#undef SPH_TRI_UV
-		#undef SPH_U_BASE
-		#undef SPH_V_ROW
-		#undef SPH_RING
+		}
+		const sint bottomFaces = ownBottom ? ringSize : segs;
+		for (sint k = 0; k < bottomFaces; ++k)
+			addTri(tris, bottom, SPH_RING(rings - 1, k + 1), SPH_RING(rings - 1, k), k < segs ? (hemisphere ? 0 : 1) : 2 + k - segs,
+			    k < segs ? (hemisphere ? 0x02 : smooth) : 4u << (k - segs), 0);
+#undef SPH_RING
+		if (uvVerts)
+		{
+			// Its map verts: a grid of rings + 2 rows (the poles, or the centre of the disc, one each) by segs + 1 columns (the
+			// last the seam's copy at u = 1). u is the angle around from the first vertex over 2 pi, v 1 at the top less the
+			// altitude over pi, the altitude of the row in steps of a whole sphere, also in a hemisphere, whatever its last ring.
+			// Both angles add up in single precision and are multiplied with the single precision reciprocals: the reference
+			// export has all 21 columns and 11 rows of a sphere of 20 segments so to the bit, the last column at 1.00000024. A
+			// sliced sphere has three columns more, at u 1, 0 and 1: its first wall runs between the first two of them, its second
+			// between the last two. A face of a pole takes the column of its first ring vertex there, one of a wall the middle one.
+			const sint columns = sliced ? segs + 4 : segs + 1;
+			const float overTurn = 1.0f / (2.0f * (float)NLMISC::Pi), overPi = 1.0f / (float)NLMISC::Pi;
+			std::vector<NLMISC::CVector> mapVerts;
+			std::vector<uint32> mapFaces;
+			float down = 0.0f;
+			for (sint i = 0; i < rings + 2; ++i)
+			{
+				const float fromTop = down * overPi;
+				float turn = 0.0f;
+				for (sint j = 0; j <= segs; ++j)
+				{
+					mapVerts.push_back(NLMISC::CVector(turn * overTurn, 1.0f - fromTop, 0.0f));
+					turn += aroundStep;
+				}
+				for (sint j = segs + 1; j < columns; ++j)
+					mapVerts.push_back(NLMISC::CVector(j == segs + 2 ? 0.0f : 1.0f, 1.0f - fromTop, 0.0f));
+				down += turnStep;
+			}
+// (the column of ring vertex k, and the one a pole's face takes)
+#define SPH_COLUMN(k) ((k) < segs ? (k) : (k) + 1)
+#define SPH_POLE_COLUMN(k) ((k) < segs ? (k) : segs + 2)
+			for (sint k = 0; k < ringSize; ++k)
+				addMapFace(mapFaces, SPH_POLE_COLUMN(k), columns + SPH_COLUMN(k), columns + SPH_COLUMN(k) + 1);
+			for (sint i = 1; i < rings; ++i)
+			{
+				for (sint k = 0; k < ringSize; ++k)
+				{
+					const sint upper = i * columns + SPH_COLUMN(k), lower = upper + columns;
+					addMapFace(mapFaces, upper, lower, lower + 1);
+					addMapFace(mapFaces, upper, lower + 1, upper + 1);
+				}
+			}
+			for (sint k = 0; k < bottomFaces; ++k)
+				addMapFace(mapFaces, (rings + 1) * columns + SPH_POLE_COLUMN(k), rings * columns + SPH_COLUMN(k) + 1, rings * columns + SPH_COLUMN(k));
+#undef SPH_POLE_COLUMN
+#undef SPH_COLUMN
+			storeMapping(mapVerts, mapFaces, *uvVerts, uvFaces);
+		}
 		return true;
 	}
 
@@ -628,16 +650,12 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 		float x0 = -w / 2.0f, y0 = -l / 2.0f;
 		sint row = ws + 1;
 		verts.clear();
-		for (sint iy = 0; iy <= ls; ++iy)
-			for (sint ix = 0; ix <= ws; ++ix)
-				verts.push_back(NLMISC::CVector(x0 + dx * ix, y0 + dy * iy, 0.0f));
+		gridVertices(verts, x0, y0, 0.0f, dx, dy, ws, ls);
+		const uint32 matId = (l < 0.0f) != (w < 0.0f) ? 1 : 0;
 		tris.clear();
-		if (uvVerts) uvVerts->clear();
-		// Plane: matId 0, sg 0x01 uniformly (~/shape_export_dataset primuv_plane). UV per corner =
-		// (0.5+x/w, 0.5+y/l) — planar mapping over the plane's own XY extent. Both triangles of a cell hide the diagonal
+		// Plane: sg 0x01, matId 0, or 1 where a negative size makes it face down (as a Box, whose generator it shares). Both triangles of a cell hide the diagonal
 		// (a, c), their second edge (2), as the meshes the program makes of a plane have it (the editable meshes of the test
-		// scene converted from planes of one and of two segments each way)
-		#define PLANE_UV(IDX) (uvVerts ? uvVerts->push_back(NLMISC::CVector(0.5f + verts[IDX].x / w, 0.5f + verts[IDX].y / l, 0.0f)) : ((void)0))
+		// scene converted from planes of one and of two segments each way). Its map verts are those of a Box (boxSharedUVs)
 		for (sint iy = 0; iy < ls; ++iy)
 			for (sint ix = 0; ix < ws; ++ix)
 			{
@@ -645,14 +663,16 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 				uint32 b = a + 1;
 				uint32 c = a + row + 1;
 				uint32 d = a + row;
-				SPrimTri t1 = { { d, a, c }, 0, 0x01, 2 };
-				tris.push_back(t1);
-				PLANE_UV(d); PLANE_UV(a); PLANE_UV(c);
-				SPrimTri t2 = { { b, c, a }, 0, 0x01, 2 };
-				tris.push_back(t2);
-				PLANE_UV(b); PLANE_UV(c); PLANE_UV(a);
+				addTri(tris, d, a, c, matId, 0x01, 2);
+				addTri(tris, b, c, a, matId, 0x01, 2);
 			}
-		#undef PLANE_UV
+		if (uvVerts)
+		{
+			std::vector<NLMISC::CVector> grid;
+			std::vector<uint32> gridFaces;
+			boxSharedUVs(verts, tris, l, w, 0.0f, ws, ls, 0, grid, gridFaces);
+			storeMapping(grid, gridFaces, *uvVerts, uvFaces);
+		}
 		return true;
 	}
 
@@ -661,7 +681,7 @@ bool buildParametricMesh(const NLMISC::CClassId &cid,
 
 std::string parametersNotGiven(const NLMISC::CClassId &cid, const std::map<sint32, OLDPBLOCK::SParam> &params)
 {
-	// the parameters each generator reads, by index (a cylinder's slice angles only when its slice is on)
+	// the parameters each generator reads, by index (the angles of a slice only when it is on)
 	struct SParamName
 	{
 		sint32 Index;
@@ -671,22 +691,27 @@ std::string parametersNotGiven(const NLMISC::CClassId &cid, const std::map<sint3
 		{ 4, "length segments" }, { 5, "height segments" }, { 6, "generate mapping coordinates" }, { -1, nullptr } };
 	static const SParamName s_Cylinder[] = { { 0, "radius" }, { 1, "height" }, { 2, "height segments" },
 		{ 3, "cap segments" }, { 4, "sides" }, { 6, "slice on" }, { 9, "generate mapping coordinates" }, { -1, nullptr } };
-	static const SParamName s_Slice[] = { { 7, "slice from" }, { 8, "slice to" }, { -1, nullptr } };
+	static const SParamName s_CylinderSlice[] = { { 7, "slice from" }, { 8, "slice to" }, { -1, nullptr } };
+	static const SParamName s_SphereSlice[] = { { 8, "slice from" }, { 9, "slice to" }, { -1, nullptr } };
 	static const SParamName s_Sphere[] = { { 0, "radius" }, { 1, "segments" }, { 3, "hemisphere" }, { 4, "squash" },
 		{ 5, "base to pivot" }, { 6, "generate mapping coordinates" }, { -1, nullptr } };
 	static const SParamName s_Plane[] = { { 0, "length" }, { 1, "width" }, { 2, "length segments" },
-		{ 3, "width segments" }, { -1, nullptr } };
+		{ 3, "width segments" }, { 6, "generate mapping coordinates" }, { -1, nullptr } };
 	const SParamName *lists[2] = { nullptr, nullptr };
 	if (cid == CLASSID_BOX)
 		lists[0] = s_Box;
 	else if (cid == CLASSID_CYLINDER)
 	{
 		lists[0] = s_Cylinder;
-		if (OLDPBLOCK::paramInt(params, 6) != 0)
-			lists[1] = s_Slice;
+		if (OLDPBLOCK::paramOn(params, 6))
+			lists[1] = s_CylinderSlice;
 	}
 	else if (cid == CLASSID_SPHERE)
+	{
 		lists[0] = s_Sphere;
+		if (OLDPBLOCK::paramOn(params, 7))
+			lists[1] = s_SphereSlice;
+	}
 	else if (cid == CLASSID_PLANE)
 		lists[0] = s_Plane;
 	std::string out;
@@ -694,21 +719,6 @@ std::string parametersNotGiven(const NLMISC::CClassId &cid, const std::map<sint3
 		for (const SParamName *p = lists[l]; p && p->Name; ++p)
 			if (params.find(p->Index) == params.end())
 				out += NLMISC::toString("%s%s (%d)", out.empty() ? "" : ", ", p->Name, p->Index);
-	return out;
-}
-
-std::string settingsNotBuilt(const NLMISC::CClassId &cid, const std::map<sint32, OLDPBLOCK::SParam> &params)
-{
-	std::string out;
-	if (cid == CLASSID_CYLINDER)
-	{
-		const sint32 capSegments = OLDPBLOCK::paramInt(params, 3);
-		if (capSegments > 1)
-			out += NLMISC::toString("cap segments %d (its caps are built of one ring)", capSegments);
-		if (OLDPBLOCK::paramInt(params, 6) != 0)
-			out += NLMISC::toString("%sslice from %g to %g as stored (its whole circle is built)", out.empty() ? "" : ", ",
-			    OLDPBLOCK::paramFloat(params, 7), OLDPBLOCK::paramFloat(params, 8));
-	}
 	return out;
 }
 

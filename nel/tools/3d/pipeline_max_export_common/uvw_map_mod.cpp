@@ -115,7 +115,9 @@ static float distanceFromAxis(const Point3M &p)
 static float cylinderU(const Point3M &p)
 {
 	const float distance = distanceFromAxis(p);
-	const float x = distance > 0.f ? p.x / distance : p.x, y = distance > 0.f ? p.y / distance : p.y;
+	if (!(distance > 0.f))
+		return 0.5f; // on the axis (the centres of the caps of a Cylinder, of a positive or a negative height)
+	const float x = p.x / distance, y = p.y / distance;
 	const float angle = (float)atan2((double)y, (double)x);
 	return (float)(0.5 + (double)angle / (2.0 * s_HalfTurn));
 }

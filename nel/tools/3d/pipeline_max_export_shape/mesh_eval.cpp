@@ -2656,10 +2656,9 @@ static void applyFFDBinding(CSceneClass *mod, INode &node, SEvalMesh &mesh, cons
 // ---------------------------------------------------------------------------------------------
 
 // Extract a parametric primitive's mesh into SEvalMesh: use the shared PRIMMESH library for
-// GT-exact topology + per-face matId/smGroup (§10z-cinq). Map channel 1 is filled for Box and
-// Plane "generate mapping coords" UVs (Cylinder/Sphere seam handling still open — §10z-cinq
-// follow-up); when UVs aren't produced, buildMeshInterface's empty-channel path supplies
-// (0,0,0), correct for untextured/collision prims.
+// GT-exact topology + per-face matId/smGroup (§10z-cinq). Map channel 1 is filled where the
+// primitive generates its mapping coordinates; without it, buildMeshInterface's empty-channel
+// path supplies (0,0,0), as the export plugin does.
 static bool extractParametricPrimitive(CSceneClass *base, SEvalMesh &out, const std::string &name,
     std::vector<std::string> *warnings)
 {
@@ -2735,8 +2734,7 @@ static bool extractParametricPrimitive(CSceneClass *base, SEvalMesh &out, const 
 
 	std::vector<NLMISC::CVector> pverts;
 	std::vector<PRIMMESH::SPrimTri> ptris;
-	// UV generation for Box + Plane (Cylinder/Sphere seam handling still open — §10z-cinq).
-	// Per-corner UVs (3 × nFaces); the mesh-build path dedups the final VB on (pos,n,uv).
+	// the map verts of the primitive, in its own numbering, and three indices per face
 	std::vector<NLMISC::CVector> puvs;
 	std::vector<uint32> puvFaces;
 	const std::string notGiven = PRIMMESH::parametersNotGiven(base->classDesc()->classId(), params);
@@ -2752,14 +2750,6 @@ static bool extractParametricPrimitive(CSceneClass *base, SEvalMesh &out, const 
 	}
 	if (!PRIMMESH::buildParametricMesh(base->classDesc()->classId(), params, pverts, ptris, &puvs, &puvFaces))
 		return false;
-	const std::string notBuilt = PRIMMESH::settingsNotBuilt(base->classDesc()->classId(), params);
-	if (!notBuilt.empty())
-	{
-		fprintf(stderr, "WARNING: mesh '%s': settings of its primitive the export does not build, the mesh is built without "
-		                "them: %s\n",
-		    name.c_str(), notBuilt.c_str());
-		if (warnings) warnings->push_back("primitive:" + base->classDesc()->classId().toString());
-	}
 
 	out.Verts.resize(pverts.size());
 	if (!pverts.empty()) memcpy(&out.Verts[0], &pverts[0], pverts.size() * 12);
@@ -2780,8 +2770,7 @@ static bool extractParametricPrimitive(CSceneClass *base, SEvalMesh &out, const 
 		// the spokes of a cylinder's caps), which a UVW Map of face mapping reads
 		out.Faces[i].Flags |= ~ptris[i].HiddenEdges & 0x7u;
 	}
-	// Map channel 1: the primitive's own shared map verts when the generator numbers them (Box, hemisphere), else
-	// per-corner UVs: face t's three corners map to indices t*3+{0,1,2} into the UV vert list.
+	// Map channel 1, which a primitive without generated mapping coordinates does not have
 	if (!puvs.empty() && puvFaces.size() == ptris.size() * 3)
 	{
 		SMapChannel &mc = out.Maps[1];
@@ -2791,19 +2780,6 @@ static bool extractParametricPrimitive(CSceneClass *base, SEvalMesh &out, const 
 		for (uint i = 0; i < ptris.size(); ++i)
 			for (uint c = 0; c < 3; ++c)
 				mc.Faces[i].T[c] = puvFaces[i * 3 + c];
-	}
-	else if (!puvs.empty() && puvs.size() == ptris.size() * 3)
-	{
-		SMapChannel &mc = out.Maps[1];
-		mc.Verts.resize(puvs.size());
-		if (!puvs.empty()) memcpy(&mc.Verts[0], &puvs[0], puvs.size() * 12);
-		mc.Faces.resize(ptris.size());
-		for (uint i = 0; i < ptris.size(); ++i)
-		{
-			mc.Faces[i].T[0] = i * 3 + 0;
-			mc.Faces[i].T[1] = i * 3 + 1;
-			mc.Faces[i].T[2] = i * 3 + 2;
-		}
 	}
 	return true;
 }

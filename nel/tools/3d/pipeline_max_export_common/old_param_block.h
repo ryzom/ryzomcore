@@ -72,6 +72,15 @@ inline sint paramInt(const std::map<sint32, SParam> &params, sint32 index)
 	return it->second.IsInt ? (sint)it->second.I : (sint)it->second.V[0];
 }
 
+/// Convenience switch read: on for any value but zero (off when the index is absent). A switch is stored as an integer or,
+/// by the primitives' smooth for one, as a value of the block's bool kind, whose bits paramInt would take as those of a
+/// float: always zero.
+inline bool paramOn(const std::map<sint32, SParam> &params, sint32 index)
+{
+	std::map<sint32, SParam>::const_iterator it = params.find(index);
+	return it != params.end() && (it->second.IsInt ? it->second.I != 0 : it->second.V[0] != 0.0f);
+}
+
 } /* namespace OLDPBLOCK */
 
 #endif /* PIPELINE_MAX_EXPORT_COMMON_OLD_PARAM_BLOCK_H */

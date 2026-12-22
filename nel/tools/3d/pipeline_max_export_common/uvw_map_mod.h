@@ -120,8 +120,8 @@ MAXMATH::Matrix3M objectToMap(int type, float width, float length, float height,
     const MAXMATH::Matrix3M &gizmo, const MAXMATH::Matrix3M &ctx);
 
 /// Map the faces of \a mesh into its map channel \a channel by a projection, the map verts numbered as the modelling
-/// program numbers them: what a UVW Map does once its parameters are read. Returns the count of faces face mapping could
-/// not map (not exactly one hidden edge; (0, 0) used).
+/// program numbers them: what a UVW Map does once its parameters are read, and what a Cylinder does for its own mapping
+/// coordinates. Returns the count of faces face mapping could not map (not exactly one hidden edge; (0, 0) used).
 uint projectMap(const SProjection &projection, SMeshView &mesh, int channel);
 
 /// Apply UVW Map to \a mesh. Reads the ParamBlock and gizmo from \a mod and 0x2510 from \a modApp.

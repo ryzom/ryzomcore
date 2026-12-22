@@ -842,15 +842,12 @@ TEST(CUTMaxCollisionMesh, ABoxAndAPlaneHideTheEdgesOfTheMeshesTheProgramMakesOfT
 			param.V[0] = (float)prim.Segments[k];
 			param.V[1] = param.V[2] = 0.0f;
 		}
-		if (box)
-		{
-			// generate mapping coordinates, off (no map channel)
-			OLDPBLOCK::SParam &param = params[6];
-			param.IsPoint3 = false;
-			param.IsInt = true;
-			param.I = 0;
-			param.V[0] = param.V[1] = param.V[2] = 0.0f;
-		}
+		// generate mapping coordinates, off (no map channel)
+		OLDPBLOCK::SParam &mapping = params[6];
+		mapping.IsPoint3 = false;
+		mapping.IsInt = true;
+		mapping.I = 0;
+		mapping.V[0] = mapping.V[1] = mapping.V[2] = 0.0f;
 		std::vector<NLMISC::CVector> verts;
 		std::vector<PRIMMESH::SPrimTri> tris;
 		ASSERT_TRUE(PRIMMESH::buildParametricMesh(prim.ClassId, params, verts, tris)) << prim.Node;
@@ -1142,11 +1139,11 @@ TEST(CUTMaxCollisionMesh, TheCollisionExportEvaluatesANodeAsTheShapeExportDoes)
 }
 #endif
 
-// The cap segments and the slice of a cylinder are not built, and the evaluation of a node says so: the cylinder
-// cluster_module_commerce of the brick landscape/ligo/jungle/max/zonematerial-foret-18_village_a.max (one cap segment, no
-// slice, as every cylinder of the graphics folder), given three cap segments and a slice in memory, evaluates to the mesh
-// it has without them, with a warning that names both and the warning class of the primitive
-TEST(CUTMaxCollisionMesh, TheCapSegmentsAndTheSliceOfACylinderAreSaid)
+// The evaluation of a node reads the cap segments and the slice of its cylinder: cluster_module_commerce of the brick
+// landscape/ligo/jungle/max/zonematerial-foret-18_village_a.max (one cap segment, no slice, as every cylinder of the
+// graphics folder), given three cap segments and a slice between equal angles in memory (which cuts nothing, but gives the
+// mesh its walls), evaluates to the rings, the axis and the walls these add
+TEST(CUTMaxCollisionMesh, TheCapSegmentsAndTheSliceOfACylinderAreEvaluated)
 {
 	if (graphicsFolder().empty())
 		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
@@ -1178,8 +1175,10 @@ TEST(CUTMaxCollisionMesh, TheCapSegmentsAndTheSliceOfACylinderAreSaid)
 	const bool evaluatedBefore = MESHEVAL::evalNodeMesh(*cylinderNode, before, &warningsBefore);
 	const std::string outputBefore = testing::internal::GetCapturedStderr();
 	ASSERT_TRUE(evaluatedBefore) << outputBefore;
-	EXPECT_EQ(std::string::npos, outputBefore.find("does not build")) << outputBefore;
+	EXPECT_TRUE(warningsBefore.empty()) << outputBefore;
 
+	sint32 heightSegments = 0, sides = 0;
+	ASSERT_TRUE(block->getInt(2, heightSegments) && block->getInt(4, sides));
 	ASSERT_TRUE(block->setInt(3, 3));
 	ASSERT_TRUE(block->setInt(6, 1));
 	MESHEVAL::SEvalMesh after;
@@ -1189,18 +1188,13 @@ TEST(CUTMaxCollisionMesh, TheCapSegmentsAndTheSliceOfACylinderAreSaid)
 	const std::string output = testing::internal::GetCapturedStderr();
 	PMAXLOAD::freeLoadedMax(lm);
 	ASSERT_TRUE(evaluated) << output;
-	EXPECT_NE(std::string::npos, output.find("settings of its primitive the export does not build")) << output;
-	EXPECT_NE(std::string::npos, output.find("cap segments 3")) << output;
-	EXPECT_NE(std::string::npos, output.find("slice from")) << output;
-	EXPECT_NE(warnings.end(), std::find(warnings.begin(), warnings.end(), "primitive:" + PRIMMESH::CLASSID_CYLINDER.toString()));
-	ASSERT_EQ(before.Verts.size(), after.Verts.size());
-	ASSERT_EQ(before.Faces.size(), after.Faces.size());
-	for (size_t v = 0; v < before.Verts.size(); ++v)
-	{
-		EXPECT_EQ(before.Verts[v].x, after.Verts[v].x) << "vertex " << v;
-		EXPECT_EQ(before.Verts[v].y, after.Verts[v].y) << "vertex " << v;
-		EXPECT_EQ(before.Verts[v].z, after.Verts[v].z) << "vertex " << v;
-	}
+	EXPECT_TRUE(warnings.empty()) << output;
+	// a ring at each height segment, two inside each cap; a ring has a vertex at both ends of its arc and one on the axis
+	const size_t rings = (size_t)heightSegments + 1 + 2 * 2;
+	EXPECT_EQ((size_t)sides * (heightSegments + 1) + 2, before.Verts.size());
+	EXPECT_EQ((size_t)sides * 2 * (heightSegments + 1), before.Faces.size());
+	EXPECT_EQ(rings * (sides + 2), after.Verts.size());
+	EXPECT_EQ((size_t)sides * 2 + (rings - 1) * (sides * 2 + 4), after.Faces.size());
 }
 
 // A primitive whose block does not give a parameter its generator builds from is not built: no value stands in for it. The
@@ -1254,6 +1248,7 @@ TEST(CUTMaxCollisionMesh, TheGeneratorNamesTheParametersItIsNotGiven)
 	plane[0] = param(2.0f, false);
 	plane[1] = param(2.0f, false);
 	plane[2] = param(1.0f, true);
+	plane[6] = param(1.0f, true);
 	std::map<sint32, OLDPBLOCK::SParam> cylinder;
 	cylinder[0] = param(1.0f, false);
 	cylinder[1] = param(2.0f, false);

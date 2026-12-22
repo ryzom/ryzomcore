@@ -394,7 +394,7 @@ struct SMeshData
 
 // Parametric primitive mesh: the generator the shape and the collision exports share (PRIMMESH, pinned to the program's
 // meshes: vertex order, face order, windings, multi-segment grids, negative sizes, the cylinder's ring arithmetic, the
-// hemisphere), its vertices and triangles only; the settings of the primitive the generator leaves out are said
+// hemisphere), its vertices and triangles only
 static bool buildParametricMesh(const NLMISC::CClassId &cid, const std::map<sint32, SPBlockParam> &params, std::vector<NLMISC::CVector> &verts,
     std::vector<SMeshTri> &tris, const std::string &nodeName)
 {
@@ -422,11 +422,6 @@ static bool buildParametricMesh(const NLMISC::CClassId &cid, const std::map<sint
 	}
 	if (!PRIMMESH::buildParametricMesh(cid, primParams, verts, primTris))
 		return false;
-	const std::string notBuilt = PRIMMESH::settingsNotBuilt(cid, primParams);
-	if (!notBuilt.empty())
-		fprintf(stderr, "WARNING: mesh '%s': settings of its primitive the export does not build, the mesh is built "
-		                "without them: %s\n",
-		    nodeName.c_str(), notBuilt.c_str());
 	tris.resize(primTris.size());
 	for (size_t i = 0; i < primTris.size(); ++i)
 	{
