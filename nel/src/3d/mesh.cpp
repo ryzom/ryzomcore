@@ -612,8 +612,6 @@ void	CMeshGeom::render(IDriver *drv, CTransformShape *trans, float polygonCount,
 	bool	useMeshVP= _MeshVertexProgram != nullptr;
 	if( useMeshVP )
 	{
-		nlassert(_VBuffer.getVertexFormat() == (CVertexBuffer::PositionFlag | CVertexBuffer::NormalFlag | CVertexBuffer::TexCoord0Flag | CVertexBuffer::PrimaryColorFlag));
-		
 		CMatrix		invertedObjectMatrix;
 		invertedObjectMatrix = trans->getWorldMatrix().inverted();
 		// really ok if success to begin VP
@@ -636,8 +634,6 @@ void	CMeshGeom::render(IDriver *drv, CTransformShape *trans, float polygonCount,
 			mi->_VPWindTreeFixed = true;
 		}
 	}
-
-
 
 	// Render the mesh.
 	//===========

@@ -8208,7 +8208,9 @@ void buildSphereMesh(CMesh::CMeshBuild &build)
 					face.Corner[k].Vertex = (sint32)vertex;
 					face.Corner[k].Normal = build.Vertices[vertex].normed();
 					face.Corner[k].Uvws[0] = CUVW((float)(vertex % (slices + 1)) / (float)slices, (float)(vertex / (slices + 1)) / (float)stacks, 0.f);
-					face.Corner[k].Uvws[1] = CUVW(1.f, 0.f, 0.f);
+					// (the tangent, along the parallels)
+					const float u = 2.f * (float)Pi * (float)(vertex % (slices + 1)) / (float)slices;
+					face.Corner[k].Uvws[1] = CUVW(-sinf(u), cosf(u), 0.f);
 				}
 				build.Faces.push_back(face);
 			}
@@ -8216,9 +8218,19 @@ void buildSphereMesh(CMesh::CMeshBuild &build)
 	}
 }
 
-/// The sphere lit per pixel. (An MRM mesh: CMeshGeom::render asserts the vertex format of the wind tree for each mesh with
-/// a program)
-CMeshMRM *buildPerPixelLitMesh()
+void buildLitMesh(CMesh *mesh, CMeshBase::CMeshBaseBuild &base, CMesh::CMeshBuild &build, std::vector<CMesh::CMeshBuild *> &)
+{
+	mesh->build(base, build);
+}
+
+void buildLitMesh(CMeshMRM *mesh, CMeshBase::CMeshBaseBuild &base, CMesh::CMeshBuild &build, std::vector<CMesh::CMeshBuild *> &blendShapes)
+{
+	mesh->build(base, build, blendShapes);
+}
+
+/// The sphere lit per pixel, a CMesh or a CMeshMRM
+template <class TMesh>
+TMesh *buildPerPixelLitMesh()
 {
 	CMesh::CMeshBuild build;
 	buildSphereMesh(build);
@@ -8232,8 +8244,8 @@ CMeshMRM *buildPerPixelLitMesh()
 	base.Materials.push_back(mat);
 	build.MeshVertexProgram = new CMeshVPPerPixelLight();
 	std::vector<CMesh::CMeshBuild *> blendShapes;
-	CMeshMRM *mesh = new CMeshMRM();
-	mesh->build(base, build, blendShapes);
+	TMesh *mesh = new TMesh();
+	buildLitMesh(mesh, base, build, blendShapes);
 	return mesh;
 }
 
@@ -8386,7 +8398,7 @@ void drawScenesOfPrograms(CSceneDisplay &display, const std::string &driverName,
 	}
 	{
 		// lit per pixel on the left, the same mesh without a light in the middle, and a mesh without a program after them
-		UInstance lit = display.add(buildPerPixelLitMesh(), "per_pixel_lit");
+		UInstance lit = display.add(buildPerPixelLitMesh<CMeshMRM>(), "per_pixel_lit");
 		UInstance unlit = scene->createInstance("nl_3d_driver_it_refused_per_pixel_lit.shape");
 		ASSERT_FALSE(lit.empty() || unlit.empty());
 		lit.setTransformMode(UTransformable::RotQuat);
@@ -8515,6 +8527,40 @@ void checkRefusedVertexPrograms(uint32 diagnostics, const char *displayName, std
 		EXPECT_EQ(stats.FailedDraws, 0u) << formatProgramStats(stats);
 }
 #endif
+
+// ***************************************************************************
+// A mesh lit per pixel, whose vertex program takes the tangent space of the mesh from its vertices, is drawn as the same
+// mesh with progressive levels, whose render had no say in the vertices of the program
+
+template <TTestDriver D>
+void testPerPixelLitMesh(CDriverIT<D> &)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden window of the driver tests is made on Windows only";
+#else
+	CSceneDisplay display;
+	if (!display.open(D, 0, false))
+	{
+		if (!display.Skip.empty())
+			GTEST_SKIP() << display.Skip;
+		FAIL() << display.Error;
+	}
+	CBitmap pictures[2];
+	for (uint k = 0; k < 2; ++k)
+	{
+		UInstance sphere = k ? display.add(buildPerPixelLitMesh<CMeshMRM>(), "lit_mrm") : display.add(buildPerPixelLitMesh<CMesh>(), "lit_mesh");
+		ASSERT_FALSE(sphere.empty());
+		sphere.setTransformMode(UTransformable::RotQuat);
+		sphere.setPos(CVector(0.f, 0.f, 0.6f));
+		for (uint frame = 0; frame < 3; ++frame)
+			display.draw(0.1 * (3 * k + frame + 1), false, false, pictures[k]);
+		savePicture(pictures[k], toString("%s_per_pixel_lit_%s.tga", testDriverName(D), k ? "mrm" : "mesh"));
+		display.Scope.Scene->deleteInstance(sphere);
+	}
+	EXPECT_FALSE(nearColor(pixelAt(pictures[1], s_Size / 2, s_Size / 2), s_Background, 24)) << "nothing is drawn";
+	EXPECT_LE(countDiffering(pictures[0], pictures[1], 3), 0u) << "the mesh is drawn otherwise than the one with progressive levels";
+#endif
+}
 
 // ***************************************************************************
 // A shape loaded without waiting for it (UScene::createInstanceAsync), whose textures the shape bank gives to the driver
@@ -8772,6 +8818,7 @@ NL_DRIVER_TEST(profilesTaken, testProfilesTaken)
 NL_DRIVER_TEST(noSourceTakenProfiles, testNoSourceTakenProfiles)
 NL_DRIVER_TEST(pixelProgramRefused, testPixelProgramRefused)
 NL_DRIVER_TEST(vertexProgramRefused, testVertexProgramRefused)
+NL_DRIVER_TEST(perPixelLitMesh, testPerPixelLitMesh)
 NL_DRIVER_TEST(refusedVertexPrograms, testRefusedVertexPrograms)
 NL_DRIVER_TEST(streamedShapes, testStreamedShapes)
 NL_DRIVER_TEST(drawCost, testDrawCost)
