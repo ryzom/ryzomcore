@@ -141,7 +141,8 @@ CNoteList::CNoteList(const QString &name, QWidget *parent)
 
 QPixmap CNoteList::mark(TProblemLevel level, const QPalette &palette)
 {
-	return level == ProblemInformation ? Icons::information().pixmap(14, 14) : CMessagesPanel::levelIcon(level, palette).pixmap(12, 12);
+	const int size = level == ProblemInformation ? 14 : 12;
+	return CMessagesPanel::levelIcon(level, palette).pixmap(size, size);
 }
 
 void CNoteList::setNotes(const QVector<SNote> &notes)

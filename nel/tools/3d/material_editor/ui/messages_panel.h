@@ -57,8 +57,8 @@ public:
 	QString countText() const;
 	/// The most serious level of the messages; ProblemInformation also when there is none.
 	TProblemLevel worstLevel() const;
-	/// The mark of a level on a palette: a light in the colour of the editor's severity (NLMTLUI::severityColour), red, amber or
-	/// the text colour.
+	/// The mark of a level on a palette, the same wherever the window shows a level: a light in the colour of the editor's severity
+	/// (NLMTLUI::severityColour), red or amber, and the blue "i" for a note.
 	static QIcon levelIcon(TProblemLevel level, const QPalette &palette);
 
 	/// The file and the counts, and the mark beside them whose tooltip says what the lines stand for (without a scene: none).

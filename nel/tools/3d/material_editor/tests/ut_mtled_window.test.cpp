@@ -968,10 +968,12 @@ TEST(CUTMtledWindow, theEditorsSeveritiesTakeTheirOwnColoursInBothThemes)
 		const QPalette palette = tree->palette();
 		const QColor red = NLMTLUI::severityColour(palette, NLMTLUI::TSeverity::Error);
 		const QColor amber = NLMTLUI::severityColour(palette, NLMTLUI::TSeverity::Warning);
-		const QColor text = palette.color(QPalette::Text);
+		// a note: the "i" of information, the same as in the lines of the panels
+		const QColor blue = markColour(Icons::information());
+		EXPECT_GT(blue.blue(), blue.red() + 40) << blue.name().toStdString();
 		EXPECT_LT(colourDistance(markColour(tree->topLevelItem(0)->icon(0)), red), 40) << markColour(tree->topLevelItem(0)->icon(0)).name().toStdString();
 		EXPECT_LT(colourDistance(markColour(tree->topLevelItem(1)->icon(0)), amber), 40) << markColour(tree->topLevelItem(1)->icon(0)).name().toStdString();
-		EXPECT_LT(colourDistance(markColour(tree->topLevelItem(2)->icon(0)), text), 40) << markColour(tree->topLevelItem(2)->icon(0)).name().toStdString();
+		EXPECT_LT(colourDistance(markColour(tree->topLevelItem(2)->icon(0)), blue), 10) << markColour(tree->topLevelItem(2)->icon(0)).name().toStdString();
 		EXPECT_LT(colourDistance(markColour(window.bottomTabs()->tabIcon(CMainWindow::BottomMessages)), red), 40) << "the tab marks the worst";
 		EXPECT_LT(colourDistance(markColour(window.loadMessagesButton()->icon()), red), 40);
 		EXPECT_LT(colourDistance(markColour(QIcon(errorIcon->pixmap(Qt::ReturnByValue))), red), 40);

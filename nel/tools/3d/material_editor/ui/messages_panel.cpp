@@ -148,9 +148,10 @@ TProblemLevel CMessagesPanel::worstLevel() const
 
 QIcon CMessagesPanel::levelIcon(TProblemLevel level, const QPalette &palette)
 {
-	// the editor's severities, apart from the colours of NeL's log levels
-	const NLMTLUI::TSeverity severity = level == ProblemError ? NLMTLUI::TSeverity::Error : (level == ProblemWarning ? NLMTLUI::TSeverity::Warning : NLMTLUI::TSeverity::Note);
-	return QIcon(Icons::light(NLMTLUI::severityColour(palette, severity), 12));
+	// the editor's severities, apart from the colours of NeL's log levels; a note has the "i" of information
+	if (level == ProblemInformation)
+		return Icons::information();
+	return QIcon(Icons::light(NLMTLUI::severityColour(palette, level == ProblemError ? NLMTLUI::TSeverity::Error : NLMTLUI::TSeverity::Warning), 12));
 }
 
 void CMessagesPanel::changeEvent(QEvent *event)
