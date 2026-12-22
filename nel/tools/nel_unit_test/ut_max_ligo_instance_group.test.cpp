@@ -122,9 +122,9 @@ TEST(CUTMaxLigoInstanceGroup, TheXFormOfANodeMovesTheMeshItsClustersAreTestedWit
 
 // The file of a particle system is read where the system stores it, as the export plugin opens it: a path of the
 // graphics folder (R:/graphics/SFX/buildings/BrazierA.ps) gives the shape, whose box is tested against the clusters; a
-// file of another machine (//Amiga/3D/Database/SFX/BrazierB.ps), a path of the graphics folder without the file
-// (R:/graphics/SFX/Lucioles.ps) and a bare file name (BrazierE.ps) give none, and the helper's mesh is tested. The
-// instances are linked to the clusters of the reference (the city brick's sheriff and street)
+// path of the graphics folder without the file, by the drive (R:/graphics/SFX/Lucioles.ps) or by the historical network
+// share of the database (//Amiga/3D/Database/SFX/BrazierB.ps), and a bare file name (BrazierE.ps) give none, and the
+// helper's mesh is tested. The instances are linked to the clusters of the reference (the city brick's sheriff and street)
 TEST(CUTMaxLigoInstanceGroup, AParticleSystemFileIsReadWhereTheSystemStoresIt)
 {
 	if (graphicsFolder().empty())
@@ -138,18 +138,41 @@ TEST(CUTMaxLigoInstanceGroup, AParticleSystemFileIsReadWhereTheSystemStoresIt)
 	ASSERT_TRUE(f.open(scratch.dir() + "street.ig"));
 	f.serial(street);
 	const sint shape = instanceNamed(sheriff, "Nel particle system17_fy_sheriff02");
-	const sint otherMachine = instanceNamed(sheriff, "Nel particle system16_fy_sheriff");
+	const sint notThereByTheShare = instanceNamed(sheriff, "Nel particle system16_fy_sheriff");
 	const sint notThere = instanceNamed(street, "Nel particle Lucioles41");
 	const sint bareName = instanceNamed(street, "Nel particle system13");
 	ASSERT_GE(shape, 0);
-	ASSERT_GE(otherMachine, 0);
+	ASSERT_GE(notThereByTheShare, 0);
 	ASSERT_GE(notThere, 0);
 	ASSERT_GE(bareName, 0);
 	const uint32 shapeClusters[] = { 1, 4 };
 	EXPECT_EQ(std::vector<uint32>(shapeClusters, shapeClusters + 2), sheriff.getInstance(shape).Clusters);
-	EXPECT_EQ(std::vector<uint32>(1, 3), sheriff.getInstance(otherMachine).Clusters);
+	EXPECT_EQ(std::vector<uint32>(1, 3), sheriff.getInstance(notThereByTheShare).Clusters);
 	EXPECT_EQ(std::vector<uint32>(1, 121), street.getInstance(notThere).Clusters);
 	EXPECT_EQ(std::vector<uint32>(1, 95), street.getInstance(bareName).Clusters);
+}
+
+// A particle system whose file is stored on the historical network share of the database
+// (//Amiga/3D/Database/SFX/buildings/BrazierA.ps) has its shape read in the graphics folder, as one stored by the drive has:
+// two braziers of the war school of the city brick stand where the hall meets the side rooms, and their flames, 0.4 m wide
+// and 1.6 m high, reach into the rooms. The mesh of the helper, a cube of 0.15 m at the foot of the flame, is in the
+// clusters 0 and 2 of the one and in the cluster 0 of the other
+TEST(CUTMaxLigoInstanceGroup, AParticleSystemFileOfTheNetworkShareIsReadInTheGraphicsFolder)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	NLUTPIPELINE::CScratchDir scratch("max_ligo_ig_share");
+	NL3D::CInstanceGroup school;
+	std::string output;
+	ASSERT_TRUE(exportBrickGroup(scratch, "landscape/ligo/desert/max/zonematerial-converted-1_mz_city.max", "fy_warschool", school, output)) << output;
+	const sint brazier37 = instanceNamed(school, "Nel particle system37_warschool");
+	const sint brazier38 = instanceNamed(school, "Nel particle system38_warschool");
+	ASSERT_GE(brazier37, 0);
+	ASSERT_GE(brazier38, 0);
+	const uint32 clusters37[] = { 0, 2, 3 };
+	const uint32 clusters38[] = { 0, 1, 2 };
+	EXPECT_EQ(std::vector<uint32>(clusters37, clusters37 + 3), school.getInstance(brazier37).Clusters);
+	EXPECT_EQ(std::vector<uint32>(clusters38, clusters38 + 3), school.getInstance(brazier38).Clusters);
 }
 
 // The instance group export evaluates the mesh of a node as the shape export does, every modifier of its stack: the palm

@@ -520,11 +520,13 @@ static bool extractObjectMesh(CSceneClass *obj, std::vector<NLMISC::CVector> &ve
 // FX instances: the clusterize test uses the .ps shape's AABBox corners transformed to world, the
 // CParticleSystemShape::getAABBox of the file the object's ps_file_name names (its ParamBlock2). The export plugin
 // opens that path as it is stored: a path of the graphics folder (R:\graphics\... where the reference was made) opens,
-// and is found here in the graphics folder by the rule of the XRef objects (DBPATH); a bare file name, a path of another
-// machine or a file the folder does not have at that place does not open, and the plugin tests the helper's mesh
-// instead, as the reference instance groups show (the city bricks' braziers and fireflies). Without a ps_file_name the
-// plugin looks the object's name up in its search paths, of which the export sets none: the helper's mesh too.
-// Returns false when the shape is not read, why then says why, and the caller tests the helper's mesh.
+// and is found here in the graphics folder by the rule of the XRef objects (DBPATH); a bare file name or a file the
+// folder does not have at that place does not open, and the plugin tests the helper's mesh instead, as the reference
+// instance groups show (the city bricks' braziers and fireflies). A path of the historical network share of the database
+// (\\Amiga\3D\Database\...) is a path of the graphics folder too (DBPATH), and its shape is read here on every machine:
+// the plugin reads it where the share is there, and where it is not says an error and tests the helper's mesh. Without a
+// ps_file_name the plugin looks the object's name up in its search paths, of which the export sets none: the helper's
+// mesh too. Returns false when the shape is not read, why then says why, and the caller tests the helper's mesh.
 static bool psShapeBBoxVerts(INode &node, CSceneClass *obj, SNodeTMCache &tmCache, std::vector<NLMISC::CVector> &out, std::string &why)
 {
 	std::string stored;
