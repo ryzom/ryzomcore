@@ -148,7 +148,7 @@ const char *nodeObjectKind(CSceneClass *base)
 	{
 	case SCLASS_GEOMOBJECT:
 		// (the object of a part of a biped)
-		if (cid == NLMISC::CClassId(0x00009125, 0x00000000))
+		if (cid == PMAX_EXPORT_IDS::CLASSID_BIPED_OBJECT)
 			return "bone";
 		if (cid == CLASSID_RPO)
 			return "patch";

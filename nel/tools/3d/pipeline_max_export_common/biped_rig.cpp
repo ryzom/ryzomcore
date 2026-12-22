@@ -29,6 +29,7 @@
 #include "biped_rig.h"
 #include "biped_frames.h"
 #include "node_props.h"
+#include "export_ids.h"
 
 #include <nel/misc/common.h>
 
@@ -2124,12 +2125,11 @@ NLMISC::CMatrix bipedParentWorld(INode *root, CSceneClassContainer *ssc)
 //   Vertical_Horizontal_Turn       {9156,0}  — COM/body controller (superclass 0x9008/ControlTransform)
 //   BipDriven_Control              {9154,0}  — per-body-part controller (was BipSlave_Control pre-2022)
 //   Biped_SubAnim                  {0x6b147369, 0x078c6b2a}  — sub-anim (superclass 0x9003/ControlFloat)
-//   biped_object                   {9125,0}  — per-body-part geometry (superclass 0x10/GeomObject)
+//   biped_object                   {9125,0}  — per-body-part geometry (superclass 0x10/GeomObject), PMAX_EXPORT_IDS
 const NLMISC::CClassId CLASSID_BIPED_SYSTEM (0x00009155, 0x00000000);
 const NLMISC::CClassId CLASSID_BIPED_VHT    (0x00009156, 0x00000000);
 const NLMISC::CClassId CLASSID_BIPED_DRIVEN (0x00009154, 0x00000000);
 const NLMISC::CClassId CLASSID_BIPED_SUBANIM(0x6b147369, 0x078c6b2a);
-const NLMISC::CClassId CLASSID_BIPED_OBJECT (0x00009125, 0x00000000);
 
 // Detect a biped file by scanning the ClassDirectory3 for any of the four Biped ClassIds. The
 // DllDirectory-based check would false-positive because biped.dlc is loaded even when no biped
@@ -2143,8 +2143,7 @@ bool looksLikeBipedFile(CClassDirectory3 &cd)
 		const CClassEntry *entry = dynamic_cast<const CClassEntry *>(it->second);
 		if (!entry) continue;
 		NLMISC::CClassId cid = entry->classId();
-		if (cid == CLASSID_BIPED_SYSTEM || cid == CLASSID_BIPED_VHT ||
-		    cid == CLASSID_BIPED_DRIVEN || cid == CLASSID_BIPED_OBJECT)
+		if (cid == CLASSID_BIPED_SYSTEM || cid == CLASSID_BIPED_VHT || cid == CLASSID_BIPED_DRIVEN || cid == PMAX_EXPORT_IDS::CLASSID_BIPED_OBJECT)
 			return true;
 	}
 	return false;

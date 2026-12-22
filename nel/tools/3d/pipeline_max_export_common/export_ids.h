@@ -172,6 +172,9 @@ const uint32 SCLASS_HELPER = 0x00000050;
 const NLMISC::CClassId CLASSID_PACS_BOX(0x7f374277, 0x5d3971df);
 const NLMISC::CClassId CLASSID_PACS_CYL(0x62a56810, 0x4b3d601c);
 
+// The Biped Object: what a biped shows of its parts, of its center of mass and of its footsteps (a geometry object)
+const NLMISC::CClassId CLASSID_BIPED_OBJECT(0x00009125, 0x00000000);
+
 // The custom UVW-mapping plugin ("Map Extender", mapext198m3.dlm — design §9 / §10z-seize)
 const NLMISC::CClassId CLASSID_MAP_EXTENDER(0x2ec82081, 0x045a6271);
 

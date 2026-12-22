@@ -40,9 +40,9 @@
 #include <nel/3d/quad_grid.h>
 
 #include "mesh_eval.h"
-#include "../pipeline_max_export_common/parametric_mesh.h"
 #include "../pipeline_max_export_common/biped_rig.h"
 #include "../pipeline_max_export_common/export_ids.h"
+#include "../pipeline_max_export_common/xref_resolve.h"
 #include "../pipeline_max/builtin/node_impl.h"
 #include "../pipeline_max/builtin/scene_impl.h"
 #include "../pipeline_max/scene.h"
@@ -394,75 +394,128 @@ struct SNodeFace
 
 typedef NL3D::CQuadGrid<SNodeFace> TNodeFaceQG;
 
-// The world-space faces intersecting the delimiter put into the quad grid in tree order (the reference's AddNodeToQuadGrid:
-// node bbox test, per-face bbox test, recurse into children). The corners as the modelling program transforms a point.
-static void addNodeFaces(const CAABBox &delimiter, TNodeFaceQG &dest, INode *node,
-    CSceneClassContainer *ssc, SNodeTMCache &tmCache)
+// The helpers of the program, none of which converts to a mesh: the dummy, the bone of its first versions (a helper), the tape
+// measure, the grid, the point and the protractor
+static bool isHelperOfTheProgram(const NLMISC::CClassId &cid)
+{
+	static const uint32 s_Helpers[] = { 0x00876234, 0x008a63c0, 0x00002011, 0x00002010, 0x00002013, 0x00002014 };
+	for (uint i = 0; i < sizeof(s_Helpers) / sizeof(s_Helpers[0]); ++i)
+		if (cid == NLMISC::CClassId(s_Helpers[i], 0x00000000))
+			return true;
+	return false;
+}
+
+TSweepRule sweepRule(INode &node)
+{
+	const CNodeImpl *n = dynamic_cast<const CNodeImpl *>(&node);
+	CSceneClass *object = n ? XREFRESOLVE::baseObjectOf(node) : nullptr;
+	if (!object)
+		return SweepNoMesh;
+	const NLMISC::CClassId cid = object->classDesc()->classId();
+	const TSClassId scid = object->classDesc()->superClassId();
+	if (cid == PMAX_EXPORT_IDS::CLASSID_BIPED_OBJECT)
+		return SweepBipedObject;
+	if (scid == SCLASS_HELPER)
+	{
+		bool renderable = true;
+		if (n->isRenderable(renderable) && !renderable)
+			return SweepHelperNotRenderable;
+		return isHelperOfTheProgram(cid) ? SweepNoMesh : SweepTaken;
+	}
+	// A geometry and a shape convert to a mesh, but for the target of a light or a camera (MAXSCENE::isMesh); the object of an
+	// XRef object whose source is not found may
+	if ((scid == SCLASS_GEOMOBJECT && cid != CLASSID_TARGET) || scid == SCLASS_SHAPE || XREFRESOLVE::isXRefObject(object))
+		return SweepTaken;
+	return SweepNoMesh;
+}
+
+// What keeps the place of a node from being read: its own transform or that of a node it is linked under (SNodeTMCache::Gaps,
+// which getNodeTM fills). Empty for a node whose place is read.
+static std::string placeNotRead(INode &node, const SNodeTMCache &tmCache)
+{
+	for (INode *p = &node; p && dynamic_cast<CNodeImpl *>(p); p = p->parent())
+		if (tmCache.Gaps.find(p) != tmCache.Gaps.end())
+			return p == &node ? std::string("its transform is not read") : "its parent '" + nodeName(*p) + "' has a transform that is not read";
+	return std::string();
+}
+
+// The faces of the scene in world space, in tree order (the reference's AddNodeToQuadGrid, whose tests against the bounding box
+// of the interface are made when the faces go into the quad grid): of every node the rule takes (sweepRule). The corners as the
+// modelling program transforms a point. A node the rule takes whose mesh or place is not evaluated, or not at the time of the
+// file, is left out and added to notEvaluated, by its name and why; the welded node itself is taken where its corners are, whatever was read of its place.
+static void collectSceneFaces(INode *node, const INode &welded, CSceneClassContainer *ssc, SNodeTMCache &tmCache,
+    std::vector<SNodeFace> &faces, std::vector<std::string> &notEvaluated)
 {
 	CNodeImpl *n = dynamic_cast<CNodeImpl *>(node);
-	if (n)
+	if (n && sweepRule(*n) == SweepTaken)
 	{
-		CSceneClass *base = baseObjectOf(*n, nullptr, nullptr);
-		// Evaluable classes only (EditableMesh/EditablePoly/parametric prims/splines): the
-		// reference sweeps everything tri-convertible, which additionally includes Biped
-		// Objects (0x9125, the Classic body-part boxes) — those have no headless mesh decode
-		// (MGF Part J: derived from link length + cross-section), so scene sweeps that had
-		// biped faces as weld candidates can differ in the area-weighted normal sum. Filter
-		// silently rather than spam eval warnings for every bone box.
-		bool evaluable = false;
-		if (base)
+		Matrix3M nodeTM;
+		SEvalMesh mesh;
+		std::string problem;
+		try
 		{
-			NLMISC::CClassId cid = base->classDesc()->classId();
-			TSClassId scid = base->classDesc()->superClassId();
-			evaluable = cid == CLASSID_EDITABLE_MESH || cid == CLASSID_EDITABLE_POLY
-				|| cid == PRIMMESH::CLASSID_BOX || cid == PRIMMESH::CLASSID_CYLINDER
-				|| cid == PRIMMESH::CLASSID_SPHERE || cid == PRIMMESH::CLASSID_PLANE
-				|| scid == 0x40 /* SHAPE */;
+			nodeTM = getNodeTM(n, tmCache);
+			if (n != &welded)
+				problem = placeNotRead(*n, tmCache);
+			if (problem.empty() && !evalNodeMesh(*n, mesh, nullptr))
+				problem = "its mesh is not evaluated";
 		}
-		if (evaluable)
+		catch (const EValueAtTime &e)
 		{
-			SEvalMesh mesh;
-			if (evalNodeMesh(*n, mesh, nullptr) && !mesh.Faces.empty())
+			problem = MAXSCENE::valueNotReadText(e, nodeName(*n));
+		}
+		if (!problem.empty())
+		{
+			notEvaluated.push_back("'" + nodeName(*n) + "' (" + problem + ")");
+		}
+		else
+		{
+			MAXMATH::Point3M opos;
+			MAXMATH::QuatM orot;
+			MAXMATH::ScaleValueM oscale;
+			readObjectOffset(n, opos, orot, oscale);
+			const Matrix3M objectTM = objectMatrix(nodeTM, opos, orot, oscale);
+			faces.reserve(faces.size() + mesh.Faces.size());
+			for (uint k = 0; k < mesh.Faces.size(); ++k)
 			{
-				Matrix3M nodeTM = getNodeTM(n, tmCache);
-				MAXMATH::Point3M opos;
-				MAXMATH::QuatM orot;
-				MAXMATH::ScaleValueM oscale;
-				readObjectOffset(n, opos, orot, oscale);
-				Matrix3M objectTM = objectMatrix(nodeTM, opos, orot, oscale);
-				// node bbox test (reference buildMeshAABBox gate) folded into per-face tests:
-				// per-face bbox intersect delimiter decides insertion either way, and skipping
-				// the coarse node gate only costs time, not correctness.
 				SNodeFace f;
-				CAABBox faceBBox;
-				for (uint k = 0; k < mesh.Faces.size(); ++k)
+				for (uint m = 0; m < 3; ++m)
 				{
-					for (uint m = 0; m < 3; ++m)
-					{
-						// `Point3 pos = nodeMat * mesh.getVert(...)` (export_mesh_interface.cpp:354)
-						const Point3M p = transformPoint(mesh.Verts[mesh.Faces[k].V[m]], objectTM);
-						f.P[m].set(p.x, p.y, p.z);
-					}
-					f.buildBBox(faceBBox);
-					if (faceBBox.intersect(delimiter))
-					{
-						f.SmoothGroup = mesh.Faces[k].SmGroup;
-						dest.insert(faceBBox.getMin(), faceBBox.getMax(), f);
-					}
+					// `Point3 pos = nodeMat * mesh.getVert(...)` (AddNodeToQuadGrid)
+					const Point3M p = transformPoint(mesh.Verts[mesh.Faces[k].V[m]], objectTM);
+					f.P[m].set(p.x, p.y, p.z);
 				}
+				f.SmoothGroup = mesh.Faces[k].SmGroup;
+				faces.push_back(f);
 			}
 		}
 	}
 	std::vector<INode *> kids = PMAX_RIG::orderedChildrenOf(node, ssc);
 	for (uint i = 0; i < kids.size(); ++i)
-		addNodeFaces(delimiter, dest, kids[i], ssc, tmCache);
+		collectSceneFaces(kids[i], welded, ssc, tmCache, faces, notEvaluated);
 }
 
-static void applyUsingSceneNormals(const std::vector<SMeshInterface> &interfaces,
-    NL3D::CMesh::CMeshBuild &mbuild, const MAXSCENE::SPluginMatrix &toWorldMat,
-    float threshold, INode *sceneRoot,
-    CSceneClassContainer *ssc, SNodeTMCache &tmCache)
+void applyUsingSceneNormals(INode &node, const std::vector<SMeshInterface> &interfaces, NL3D::CMesh::CMeshBuild &mbuild,
+    const MAXSCENE::SPluginMatrix &toWorldMat, float threshold, SNodeTMCache &tmCache)
 {
+	CSceneClassContainer *ssc = node.container();
+	INode *root = ssc ? (INode *)ssc->scene()->rootNode() : nullptr;
+	if (!root)
+		return;
+	std::vector<SNodeFace> sceneFaces;
+	std::vector<std::string> notEvaluated;
+	collectSceneFaces(root, node, ssc, tmCache, sceneFaces, notEvaluated);
+	if (!notEvaluated.empty())
+	{
+		std::string names;
+		for (uint i = 0; i < notEvaluated.size(); ++i)
+			names += (i ? ", " : "") + notEvaluated[i];
+		fprintf(stderr, "WARNING: node '%s': the normals of its interface weld are taken without the faces of nodes of the scene the "
+		                "export does not evaluate: %s; one of them that is part of the seam has to be an editable mesh, without keys "
+		                "and not linked under a biped\n",
+		    nodeName(node).c_str(), names.c_str());
+	}
+
 	const MAXSCENE::SPluginMatrix toWorldMatInv = MAXSCENE::pluginInverted(toWorldMat);
 	std::vector<const SNodeFace *> candidateFaces;
 	TNodeFaceQG sceneQG;
@@ -488,7 +541,13 @@ static void applyUsingSceneNormals(const std::vector<SMeshInterface> &interfaces
 			width = 0.1f;
 		const uint numQuads = 16;
 		sceneQG.create(numQuads, width / numQuads);
-		addNodeFaces(iBBox, sceneQG, sceneRoot, ssc, tmCache);
+		for (uint i = 0; i < sceneFaces.size(); ++i)
+		{
+			CAABBox faceBBox;
+			sceneFaces[i].buildBBox(faceBBox);
+			if (faceBBox.intersect(iBBox))
+				sceneQG.insert(faceBBox.getMin(), faceBBox.getMax(), sceneFaces[i]);
+		}
 
 		for (uint l = 0; l < mbuild.Faces.size(); ++l)
 		{
@@ -568,10 +627,7 @@ void applyInterfaceToMeshBuild(INode &node, NL3D::CMesh::CMeshBuild &buildMesh,
 	}
 	else
 	{
-		CSceneClassContainer *ssc = node.container();
-		INode *root = ssc ? (INode *)ssc->scene()->rootNode() : nullptr;
-		if (root)
-			applyUsingSceneNormals(*interfaces, buildMesh, toWorldMat, threshold, root, ssc, tmCache);
+		applyUsingSceneNormals(node, *interfaces, buildMesh, toWorldMat, threshold, tmCache);
 	}
 }
 

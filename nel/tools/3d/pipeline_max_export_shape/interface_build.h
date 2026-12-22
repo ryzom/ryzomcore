@@ -18,10 +18,11 @@
  *    instances — the SCENE variant is dominant):
  *      0 → interface normals: welding corners snap POSITION to the interface vertex and take
  *          its polygon-edge normal (prev/next edge × polygon avg normal, normalized sum).
- *      1 → scene normals: for each welding corner, collect ALL scene faces (tree order from
- *          the scene root, evaluated world-space) sharing a smoothing group with the corner's
- *          face and having any vertex within threshold of the corner; the corner normal
- *          becomes the area-weighted sum of those face normals (positions do NOT snap).
+ *      1 → scene normals: for each welding corner, collect the faces of the scene (tree order from
+ *          the scene root, evaluated world-space, of the nodes the sweep takes: sweepRule) sharing a
+ *          smoothing group with the corner's face and having any vertex within threshold of the
+ *          corner; the corner normal becomes the area-weighted sum of those face normals (positions
+ *          do NOT snap).
  *
  * The interface .max resolves through DBPATH (authored "R:\graphics\..." form, ".max" appended
  * when the extension is missing); loaded scenes and their border polys are cached per path.
@@ -96,6 +97,39 @@ void applyForMRM(const std::vector<SMeshInterface> &interfaces, NL3D::CMesh::CMe
 /// back in object space.
 void applyUsingInterfaceNormals(const std::vector<SMeshInterface> &interfaces, NL3D::CMesh::CMeshBuild &mbuild,
     const MAXSCENE::SPluginMatrix &toWorldMat, float threshold);
+
+/// What the scene-normals sweep does with a node
+enum TSweepRule
+{
+	/// Its faces are taken
+	SweepTaken,
+	/// Its object converts to no triangle mesh: a light, a camera, the target of one, a space warp, a helper of the program
+	SweepNoMesh,
+	/// Left out: a Biped Object
+	SweepBipedObject,
+	/// Left out: a helper that is not renderable
+	SweepHelperNotRenderable
+};
+
+/// The rule of the scene-normals sweep, the one of the export plugin (IsLeftOutOfSceneNormals, export_mesh_interface.cpp):
+/// the sweep takes the faces of every node whose object converts to a triangle mesh, except a Biped Object
+/// (PMAX_EXPORT_IDS::CLASSID_BIPED_OBJECT: a part of a biped, its center of mass, its footsteps) and a helper (by its
+/// superclass) that is not renderable (CNodeImpl::isRenderable). Everything else is taken: a mesh flagged not to export, as a
+/// file keeps the other side of a seam in it for its normals, a mesh that is not renderable, and a geometry whose transform
+/// is that of a biped but whose object is another one. The object is the one at the bottom of the stack (XREFRESOLVE::baseObjectOf).
+///
+/// The rule says nothing of what the tools can evaluate: a node it takes whose faces they do not have is named in a warning of
+/// the weld (applyUsingSceneNormals). A helper of a class the program does not have is such a node, unless it is known not to
+/// be renderable, as the file does not say whether it converts to a mesh.
+TSweepRule sweepRule(PIPELINE::MAX::BUILTIN::INode &node);
+
+/// The normals of a weld from the scene (ApplyMeshInterfacesUsingSceneNormals): each corner of the mesh of `node` whose vertex
+/// welds (findWeld) takes the area-weighted normal of the faces of its scene, of the nodes sweepRule takes, that share a
+/// smoothing group with its face and have a vertex within `threshold` of it; one without such a face keeps its normal. The nodes
+/// the rule takes whose mesh or place is not evaluated (an object the tools do not build, a node under a bone of a biped) are
+/// left out, and named in one warning.
+void applyUsingSceneNormals(PIPELINE::MAX::BUILTIN::INode &node, const std::vector<SMeshInterface> &interfaces,
+    NL3D::CMesh::CMeshBuild &mbuild, const MAXSCENE::SPluginMatrix &toWorldMat, float threshold, SCENELIB::SNodeTMCache &tmCache);
 
 /// Whether the node carries a (non-empty) interface file appdata.
 bool useInterfaceMesh(PIPELINE::MAX::BUILTIN::INode &node);

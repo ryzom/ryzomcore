@@ -4,9 +4,11 @@
  * vertex within the threshold, of all the polygons of the file, and to the first of equal distances. A vertex on each of
  * two interface vertices closer to each other than the threshold welds to its own, position, normal and MRM link; a
  * vertex within the threshold of two takes the nearer whatever their order. Made-up polygons and meshes; no file is read.
- * Always run.
+ * And the nodes of the scene a weld takes its normals from (sweepRule, applyUsingSceneNormals), in the test scene, a node of
+ * it beside a made-up seam given another object, another place or other properties. Always run.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
+ * \author Claude Opus 5.6
  */
 
 /*
@@ -31,16 +33,33 @@
 #include <gtest/gtest.h>
 
 #include <nel/misc/types_nl.h>
+#include <nel/misc/class_id.h>
+#include <nel/misc/file.h>
+#include <nel/misc/ucstring.h>
 #include <nel/misc/vector.h>
 
 #include <nel/3d/mesh.h>
 
+#include <memory>
+#include <string>
 #include <vector>
 
+#include "ut_max_edit_copy.h"
+#include "ut_pipeline_scratch.h"
 #include "../3d/pipeline_max_export_shape/interface_build.h"
+#include "../3d/pipeline_max_export_shape/max_shape_build.h"
+#include "../3d/pipeline_max_export_shape/mesh_eval.h"
+#include "../3d/pipeline_max_export_common/db_path.h"
+#include "../3d/pipeline_max_export_common/export_ids.h"
+#include "../3d/pipeline_max_export_common/max_load.h"
 #include "../3d/pipeline_max_export_common/max_scene.h"
+#include "../3d/pipeline_max_export_common/node_props.h"
+#include "../3d/pipeline_max/scene_class_registry.h"
+#include "../3d/pipeline_max/builtin/derived_object.h"
 
 using NLMISC::CVector;
+using namespace PIPELINE::MAX;
+using namespace PIPELINE::MAX::BUILTIN;
 
 namespace {
 
@@ -195,6 +214,314 @@ TEST(CUTMaxInterfaceWeld, TheNearestOfAllThePolygonsAndTheFirstOfEqualDistances)
 	std::vector<IFACEBUILD::SMeshInterface> at(1);
 	at[0].Verts.push_back(ringVert(CVector(Threshold, 0.f, 0.f), CVector(1.f, 0.f, 0.f)));
 	EXPECT_FALSE(IFACEBUILD::findWeld(at, part, Threshold, interfaceId, vertexId));
+}
+
+// ---------------------------------------------------------------------------------------------
+// The nodes of the scene a weld takes its normals from
+
+namespace {
+
+/// The normal of the corner of the welded mesh before the weld, which no face of the test scene has
+const CVector NormalBefore(0.6f, 0.f, 0.8f);
+
+/// The node of a name, null when no node or several have it
+CNodeImpl *findNode(CScene &scene, const std::string &name)
+{
+	CNodeImpl *node = nullptr;
+	uint found = 0;
+	CSceneClassContainer *ssc = scene.container();
+	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
+	{
+		CNodeImpl *n = dynamic_cast<CNodeImpl *>(it->second);
+		if (n && ucstring(n->userName()).toUtf8() == name)
+		{
+			node = n;
+			++found;
+		}
+	}
+	return found == 1 ? node : nullptr;
+}
+
+/// Saves the test scene to another file with the rendering-control flags of a node changed: the bits of clear cleared. False
+/// with the reason.
+bool saveWithoutRenderFlags(const std::string &target, const std::string &nodeName, uint32 clear, std::string &why)
+{
+	CMaxDocument document;
+	if (!document.load(PIPELINE_MAX_TEST_SCENE, why, true))
+		return false;
+	CNodeImpl *node = findNode(*document.scene(), nodeName);
+	why = "no rendering-control flags";
+	for (CStorageContainer::TStorageObjectConstIt it = node->orphanedChunks().begin(); it != node->orphanedChunks().end(); ++it)
+	{
+		CStorageRaw *raw = it->first == 0x099c ? dynamic_cast<CStorageRaw *>(it->second) : nullptr;
+		if (!raw || raw->Value.size() != 4)
+			continue;
+		for (uint i = 0; i < 4; ++i)
+			raw->Value[i] &= (uint8) ~(clear >> (i * 8));
+		CMaxDocument::SSaveOptions options;
+		options.KeepBackup = false;
+		return document.saveCopy(target, why, options);
+	}
+	return false;
+}
+
+/// The test scene with a made-up seam at a corner of its box box_plain: the triangle of the mesh of another node, box_hidden,
+/// has a vertex on the corner and shares the smoothing group of one side of the box, whose normal the weld gives that vertex
+/// when the sweep takes the box
+class CSeamInTheTestScene
+{
+public:
+	explicit CSeamInTheTestScene(const std::string &file = PIPELINE_MAX_TEST_SCENE)
+	{
+		if (!PMAXLOAD::loadMaxFile(file, m_Scene))
+			return;
+		Welded = findNode(*m_Scene.Scene, "box_hidden");
+		Beside = findNode(*m_Scene.Scene, "box_plain");
+		if (!Welded || !Beside)
+			return;
+		SCENELIB::SNodeTMCache tmCache;
+		MESHEVAL::SEvalMesh mesh;
+		if (!MESHEVAL::evalNodeMesh(*Beside, mesh) || mesh.Faces.empty())
+			return;
+		MAXMATH::Point3M pos;
+		MAXMATH::QuatM rot;
+		MAXMATH::ScaleValueM scale;
+		MAXSCENE::readObjectOffset(Beside, pos, rot, scale);
+		const MAXMATH::Matrix3M toWorld = MAXMATH::objectMatrix(MAXSCENE::getNodeTM(Beside, tmCache), pos, rot, scale);
+		const MESHEVAL::SEvalFace &first = mesh.Faces[0];
+		m_Group = first.SmGroup;
+		CVector p[3];
+		for (uint c = 0; c < 3; ++c)
+		{
+			const MAXMATH::Point3M corner = MAXMATH::transformPoint(mesh.Verts[first.V[c]], toWorld);
+			p[c].set(corner.x, corner.y, corner.z);
+		}
+		m_Corner = p[0];
+		SideNormal = ((p[1] - p[0]) ^ (p[2] - p[1])).normed();
+		// a side of a box is flat, in a smoothing group of its own
+		Ready = m_Group != 0 && (SideNormal - NormalBefore).norm() > 0.1f;
+	}
+
+	~CSeamInTheTestScene()
+	{
+		m_Object.reset();
+		PMAXLOAD::freeLoadedMax(m_Scene);
+	}
+
+	/// Gives the node beside the seam a new object of a class the library does not type
+	void giveObject(TSClassId superClass, const NLMISC::CClassId &cid)
+	{
+		m_Object.reset(PMAXLOAD::sceneRegistry()->createUnknown(m_Scene.Scene, superClass, cid, ucstring("made"), ucstring("made.dlo"), ucstring("made")));
+		Beside->setReference(1, dynamic_cast<CReferenceMaker *>(m_Object.get()));
+	}
+
+	/// Welds the vertex at the corner and gives its normal; messages gets what the weld says
+	CVector weldedNormal(std::string &messages)
+	{
+		std::vector<IFACEBUILD::SMeshInterface> interfaces(1);
+		interfaces[0].Verts.push_back(ringVert(m_Corner, CVector::I));
+		interfaces[0].Verts.push_back(ringVert(m_Corner + CVector(0.1f, 0.f, 0.f), CVector::I));
+		interfaces[0].Verts.push_back(ringVert(m_Corner + CVector(0.f, 0.1f, 0.f), CVector::I));
+		NL3D::CMesh::CMeshBuild mbuild;
+		triangleBuild(mbuild, m_Corner, m_Corner + CVector(0.f, 0.f, 5.f), m_Corner + CVector(0.f, 5.f, 5.f));
+		mbuild.Faces[0].SmoothGroup = m_Group;
+		mbuild.Faces[0].Corner[0].Normal = NormalBefore;
+		SCENELIB::SNodeTMCache tmCache;
+		testing::internal::CaptureStderr();
+		IFACEBUILD::applyUsingSceneNormals(*Welded, interfaces, mbuild, MAXSCENE::SPluginMatrix(), Threshold, tmCache);
+		messages = testing::internal::GetCapturedStderr();
+		return mbuild.Faces[0].Corner[0].Normal;
+	}
+
+	CNodeImpl *node(const std::string &name) { return findNode(*m_Scene.Scene, name); }
+	CScene &scene() { return *m_Scene.Scene; }
+
+	CNodeImpl *Welded = nullptr;
+	CNodeImpl *Beside = nullptr;
+	/// The normal of the side of the box that shares the smoothing group
+	CVector SideNormal;
+	/// The scene is loaded and has the two boxes
+	bool Ready = false;
+
+private:
+	CSeamInTheTestScene(const CSeamInTheTestScene &) = delete;
+	CSeamInTheTestScene &operator=(const CSeamInTheTestScene &) = delete;
+
+	PMAXLOAD::SLoadedMax m_Scene;
+	std::unique_ptr<CSceneClass> m_Object;
+	CVector m_Corner;
+	uint32 m_Group = 0;
+};
+
+#define EXPECT_NORMAL(expected, normal) EXPECT_LT(((normal) - (expected)).norm(), 1e-5f) << (normal).toString()
+
+} /* anonymous namespace */
+
+// A mesh gives a seam its faces whether it is exported or not: a mesh flagged not to export is kept in a file as the other side
+// of a seam
+TEST(CUTMaxWeldFromTheScene, AMeshFlaggedNotToExportGivesItsFaces)
+{
+	CSeamInTheTestScene seam;
+	ASSERT_TRUE(seam.Ready);
+	std::string messages;
+	EXPECT_NORMAL(seam.SideNormal, seam.weldedNormal(messages));
+
+	std::string why;
+	NODEPROPS::CMaxNodeProps props(seam.Beside);
+	ASSERT_TRUE(props.set(NLSCENEPROPS::DontExport, NLSCENEPROPS::CPropValue::fromBool(true), why)) << why;
+	EXPECT_EQ(IFACEBUILD::SweepTaken, IFACEBUILD::sweepRule(*seam.Beside));
+	EXPECT_NORMAL(seam.SideNormal, seam.weldedNormal(messages));
+	EXPECT_EQ(std::string::npos, messages.find("'box_plain'")) << messages;
+}
+
+// A Biped Object beside a seam does not change its normals and is no part of it a warning names, on its own or under a
+// modifier; an object of another class the export does not build is named
+TEST(CUTMaxWeldFromTheScene, ABipedObjectIsLeftOut)
+{
+	CSeamInTheTestScene seam;
+	ASSERT_TRUE(seam.Ready);
+	std::string messages;
+	seam.giveObject(PMAX_EXPORT_IDS::SCLASS_GEOMOBJECT, PMAX_EXPORT_IDS::CLASSID_BIPED_OBJECT);
+	EXPECT_EQ(IFACEBUILD::SweepBipedObject, IFACEBUILD::sweepRule(*seam.Beside));
+	EXPECT_NORMAL(NormalBefore, seam.weldedNormal(messages));
+	EXPECT_EQ(std::string::npos, messages.find("'box_plain'")) << messages;
+
+	CNodeImpl *unwrapped = seam.node("unwrap_box");
+	ASSERT_TRUE(unwrapped != nullptr);
+	CDerivedObject *stack = dynamic_cast<CDerivedObject *>(unwrapped->getReference(1));
+	ASSERT_TRUE(stack != nullptr);
+	EXPECT_EQ(IFACEBUILD::SweepTaken, IFACEBUILD::sweepRule(*unwrapped));
+	bool replaced = false;
+	for (uint r = 0; r < stack->nbReferences(); ++r)
+	{
+		if (stack->getReference(r) && stack->getReference(r) == dynamic_cast<CReferenceMaker *>(stack->baseObject()))
+		{
+			stack->setReference(r, seam.Beside->getReference(1));
+			replaced = true;
+			break;
+		}
+	}
+	ASSERT_TRUE(replaced);
+	EXPECT_EQ(IFACEBUILD::SweepBipedObject, IFACEBUILD::sweepRule(*unwrapped));
+
+	seam.giveObject(PMAX_EXPORT_IDS::SCLASS_GEOMOBJECT, NLMISC::CClassId(0x00009126, 0x00000000));
+	EXPECT_EQ(IFACEBUILD::SweepTaken, IFACEBUILD::sweepRule(*seam.Beside));
+	EXPECT_NORMAL(NormalBefore, seam.weldedNormal(messages));
+	EXPECT_NE(std::string::npos, messages.find("'box_plain' (its mesh is not evaluated)")) << messages;
+}
+
+// A helper that is not renderable is left out and not named; a renderable one may be a mesh of the scene, and is named when the
+// export cannot tell. A mesh that is not renderable gives its faces.
+TEST(CUTMaxWeldFromTheScene, AHelperThatIsNotRenderableIsLeftOut)
+{
+	const NLMISC::CClassId helper(0x5e3a1f20, 0x1b7c4d11);
+	std::string messages, why;
+	{
+		CSeamInTheTestScene seam;
+		ASSERT_TRUE(seam.Ready);
+		bool renderable = false;
+		EXPECT_TRUE(seam.Beside->isRenderable(renderable));
+		EXPECT_TRUE(renderable);
+		seam.giveObject(PMAX_EXPORT_IDS::SCLASS_HELPER, helper);
+		EXPECT_EQ(IFACEBUILD::SweepTaken, IFACEBUILD::sweepRule(*seam.Beside));
+		EXPECT_NORMAL(NormalBefore, seam.weldedNormal(messages));
+		EXPECT_NE(std::string::npos, messages.find("'box_plain' (its mesh is not evaluated)")) << messages;
+		// the helpers of the program convert to no mesh, renderable or not
+		CNodeImpl *dummy = seam.node("Dummy01");
+		ASSERT_TRUE(dummy != nullptr);
+		EXPECT_EQ(IFACEBUILD::SweepNoMesh, IFACEBUILD::sweepRule(*dummy));
+		EXPECT_EQ(std::string::npos, messages.find("'Dummy01'")) << messages;
+	}
+
+	NLUTPIPELINE::CScratchDir scratch("weld_renderable");
+	const std::string off = scratch.dir() + "off.max", one = scratch.dir() + "one.max";
+	ASSERT_TRUE(saveWithoutRenderFlags(off, "box_plain", 0x0000c600, why)) << why;
+	ASSERT_TRUE(saveWithoutRenderFlags(one, "box_plain", 0x00008000, why)) << why;
+	{
+		CSeamInTheTestScene seam(off);
+		ASSERT_TRUE(seam.Ready);
+		bool renderable = true;
+		EXPECT_TRUE(seam.Beside->isRenderable(renderable));
+		EXPECT_FALSE(renderable);
+		EXPECT_EQ(IFACEBUILD::SweepTaken, IFACEBUILD::sweepRule(*seam.Beside));
+		EXPECT_NORMAL(seam.SideNormal, seam.weldedNormal(messages));
+		seam.giveObject(PMAX_EXPORT_IDS::SCLASS_HELPER, helper);
+		EXPECT_EQ(IFACEBUILD::SweepHelperNotRenderable, IFACEBUILD::sweepRule(*seam.Beside));
+		EXPECT_NORMAL(NormalBefore, seam.weldedNormal(messages));
+		EXPECT_EQ(std::string::npos, messages.find("'box_plain'")) << messages;
+	}
+	{
+		// one of the two flags alone: which of them is the property is not established, and the helper is named
+		CSeamInTheTestScene seam(one);
+		ASSERT_TRUE(seam.Ready);
+		bool renderable = true;
+		EXPECT_FALSE(seam.Beside->isRenderable(renderable));
+		seam.giveObject(PMAX_EXPORT_IDS::SCLASS_HELPER, helper);
+		EXPECT_EQ(IFACEBUILD::SweepTaken, IFACEBUILD::sweepRule(*seam.Beside));
+		EXPECT_NORMAL(NormalBefore, seam.weldedNormal(messages));
+		EXPECT_NE(std::string::npos, messages.find("'box_plain' (its mesh is not evaluated)")) << messages;
+	}
+}
+
+// The faces of a mesh linked under a node whose transform is not read are not where they are in the scene: they are left out,
+// and the mesh is named with that node. So is one whose place the file does not give at the time it is read at, which does not
+// keep the welded mesh from being built.
+TEST(CUTMaxWeldFromTheScene, AMeshWhosePlaceIsNotReadIsNamed)
+{
+	CSeamInTheTestScene seam;
+	ASSERT_TRUE(seam.Ready);
+	CNodeImpl *linked = seam.node("dummy_link"); // its transform controller is a Link Constraint
+	ASSERT_TRUE(linked != nullptr);
+	seam.Beside->setParent(linked);
+	std::string messages;
+	EXPECT_NORMAL(NormalBefore, seam.weldedNormal(messages));
+	EXPECT_NE(std::string::npos, messages.find("'box_plain' (its parent 'dummy_link' has a transform that is not read)")) << messages;
+
+	CNodeImpl *keyed = seam.node("anim_box"); // its position has keys, whose values the file gives at frame 0
+	ASSERT_TRUE(keyed != nullptr);
+	seam.Beside->setParent(keyed);
+	std::string why;
+	ASSERT_TRUE(seam.scene().setGivenFrame(25, why)) << why;
+	EXPECT_NORMAL(NormalBefore, seam.weldedNormal(messages));
+	EXPECT_NE(std::string::npos, messages.find("'box_plain' (a value it is made of is not read at the given frame (node 'anim_box': ")) << messages;
+}
+
+// The shape export of a mesh that takes the normals of its weld from the scene names the nodes of the scene whose faces it does
+// not have (a Circle, which is not built), and none that converts to no mesh (a dummy, a light, a target) or whose faces it has
+TEST(CUTMaxWeldFromTheScene, TheShapeExportNamesTheNodesItDoesNotEvaluate)
+{
+	NLUTPIPELINE::CScratchDir scratch("weld_not_evaluated");
+	std::vector<NLUTPIPELINE::SPropEdit> edits;
+	edits.push_back(NLUTPIPELINE::SPropEdit("uv_offset", "interface.file", NLSCENEPROPS::CPropValue::fromString("R:\\graphics\\seam.max")));
+	edits.push_back(NLUTPIPELINE::SPropEdit("uv_offset", "interface.threshold", NLSCENEPROPS::CPropValue::fromFloat(Threshold)));
+	edits.push_back(NLUTPIPELINE::SPropEdit("uv_offset", "interface.normals_from_scene", NLSCENEPROPS::CPropValue::fromBool(true)));
+	std::string why;
+	ASSERT_TRUE(NLUTPIPELINE::editCopy(PIPELINE_MAX_TEST_SCENE, scratch.dir() + "part.max", edits, why)) << why;
+	// the planes of the scene are the polygons of the interface, that of the part itself among them
+	ASSERT_TRUE(NLMISC::CFile::copyFile(scratch.dir() + "seam.max", PIPELINE_MAX_TEST_SCENE));
+	MAXSHAPE::setDatabaseRoot(scratch.dir());
+	PMAXLOAD::SLoadedMax scene;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(scratch.dir() + "part.max", scene));
+	MAXSHAPE::SSceneBuildOptions options;
+	options.OnlyNodes.push_back(findNode(*scene.Scene, "uv_offset"));
+	MAXSHAPE::SSceneShapes shapes;
+	testing::internal::CaptureStderr();
+	MAXSHAPE::buildSceneShapes(scene, options, shapes);
+	const std::string messages = testing::internal::GetCapturedStderr();
+	EXPECT_EQ(1u, shapes.Shapes.size());
+	PMAXLOAD::freeLoadedMax(scene);
+	IFACEBUILD::clearInterfaceCache();
+	PMAXLOAD::dropCachedFile(scratch.dir() + "seam.max");
+	DBPATH::reset();
+
+	const size_t start = messages.find("WARNING: node 'uv_offset': the normals of its interface weld are taken without the faces of nodes of the scene");
+	ASSERT_NE(std::string::npos, start) << messages;
+	const std::string line = messages.substr(start, messages.find('\n', start) - start);
+	EXPECT_NE(std::string::npos, line.find("'Circle01' (its mesh is not evaluated)")) << line;
+	EXPECT_EQ(std::string::npos, line.find("'Dummy01'")) << line;
+	EXPECT_EQ(std::string::npos, line.find("'light_")) << line;
+	EXPECT_EQ(std::string::npos, line.find("'box_plain'")) << line;
+	EXPECT_EQ(std::string::npos, messages.find("WARNING: node 'uv_offset': the normals of its interface weld", start + 1)) << "said once";
 }
 
 /* end of file */

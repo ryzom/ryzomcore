@@ -192,6 +192,14 @@ bool CNodeImpl::renderFlags(uint32 &flags) const
 	return true;
 }
 
+bool CNodeImpl::isRenderable(bool &renderable) const
+{
+	const uint32 bits = m_RenderFlags & 0x0000c000;
+	if (!m_HasRenderFlags || (bits != 0 && bits != 0x0000c000)) return false;
+	renderable = bits != 0;
+	return true;
+}
+
 bool CNodeImpl::objectOffsetPos(float pos[3]) const
 {
 	if (!m_HasObjOffsetPos) return false;
