@@ -3194,7 +3194,8 @@ TEST(MtledCtrl, TheViewsOfTheNavigationCube)
 			// the home button in the top right corner of the box, the box of the axes at the bottom left of the view, as far from
 			// its left edge as the box is from the top one
 			const CJsonValue cube = start.get("navigation_cube");
-			const CJsonValue box = cube.get("box"), home = cube.get("home"), axes = cube.get("axes");
+			const CJsonValue box = cube.get("box"), home = cube.get("home"), axes = start.get("axes").get("box");
+			EXPECT_TRUE(start.get("axes").get("shown").getBool() && start.get("axes").get("drawn").getBool()) << start.toString();
 			ASSERT_EQ(home.size(), 3u) << start.toString();
 			ASSERT_EQ(axes.size(), 3u) << start.toString();
 			const double left = box.at(0).getNumber(), top = box.at(1).getNumber(), side = box.at(2).getNumber();
@@ -3246,8 +3247,19 @@ TEST(MtledCtrl, TheViewsOfTheNavigationCube)
 		EXPECT_FALSE(hidden.get("navigation_cube").get("shown").getBool());
 		EXPECT_FALSE(hidden.get("navigation_cube").get("drawn").getBool());
 		EXPECT_EQ(hidden.get("view").getString(), "back");
+		// the axes stay: they have a switch of their own (View > Axes)
+		EXPECT_TRUE(hidden.get("axes").get("shown").getBool()) << hidden.toString();
+		EXPECT_TRUE(hidden.get("axes").get("drawn").getBool()) << hidden.toString();
+		EXPECT_EQ(hidden.get("axes").get("box").toString(), start.get("axes").get("box").toString());
+		ok(client, "ui.action", json("{\"action\": \"View/Axes\", \"checked\": false}"));
 		ok(client, "ui.action", json("{\"action\": \"View/Navigation Cube\", \"checked\": true}"));
-		EXPECT_TRUE(ok(client, "view.orientation").get("navigation_cube").get("shown").getBool());
+		const CJsonValue cubeAlone = ok(client, "view.orientation");
+		EXPECT_TRUE(cubeAlone.get("navigation_cube").get("drawn").getBool()) << cubeAlone.toString();
+		EXPECT_FALSE(cubeAlone.get("axes").get("shown").getBool()) << cubeAlone.toString();
+		EXPECT_FALSE(cubeAlone.get("axes").get("drawn").getBool()) << cubeAlone.toString();
+		EXPECT_FALSE(cubeAlone.get("axes").has("box")) << cubeAlone.toString();
+		ok(client, "ui.action", json("{\"action\": \"View/Axes\", \"checked\": true}"));
+		EXPECT_TRUE(ok(client, "view.orientation").get("axes").get("drawn").getBool());
 	});
 }
 

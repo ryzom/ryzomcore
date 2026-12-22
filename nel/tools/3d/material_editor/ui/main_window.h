@@ -540,8 +540,9 @@ private:
 	TSurfaceMode m_LastShaded = SurfaceShaded;
 	QAction *m_ViewUndoAction = nullptr;
 	QAction *m_ViewRedoAction = nullptr;
-	/// View > Navigation Cube, and View > Orientation: the home view, then the six straight views.
+	/// View > Navigation Cube, View > Axes, and View > Orientation: the home view, then the six straight views.
 	QAction *m_NavCubeAction = nullptr;
+	QAction *m_AxesAction = nullptr;
 	QAction *m_Frame0Action = nullptr;
 	QList<QAction *> m_OrientationActions;
 	QAction *m_BackgroundAction = nullptr;

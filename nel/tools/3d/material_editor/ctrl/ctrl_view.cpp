@@ -1226,11 +1226,11 @@ CJsonValue orientationJson(CEditorCtrl &ctrl)
 	cube.updateLayout();
 	CJsonValue c = CJsonValue::object();
 	c.set("shown", cube.shown());
-	// the view is large enough for it: its box, the home button in it and the box of the axes, in device pixels of the view
-	c.set("drawn", cube.shown() && cube.layout().shown());
-	if (cube.shown() && cube.layout().shown())
+	// the view is large enough for it: its box and the home button in it, in device pixels of the view
+	const CNavCubeLayout &layout = cube.layout();
+	c.set("drawn", cube.shown() && layout.shown());
+	if (cube.shown() && layout.shown())
 	{
-		const CNavCubeLayout &layout = cube.layout();
 		CJsonValue box = CJsonValue::array();
 		box.push(CJsonValue((sint32)layout.left()));
 		box.push(CJsonValue((sint32)layout.top()));
@@ -1241,14 +1241,22 @@ CJsonValue orientationJson(CEditorCtrl &ctrl)
 		home.push(CJsonValue(rounded(layout.homeCentre().y)));
 		home.push(CJsonValue(rounded(layout.homeRadius())));
 		c.set("home", home);
-		CJsonValue axes = CJsonValue::array();
-		axes.push(CJsonValue((sint32)layout.axesLeft()));
-		axes.push(CJsonValue((sint32)layout.axesTop()));
-		axes.push(CJsonValue((sint32)layout.axesSize()));
-		c.set("axes", axes);
 	}
 	c.set("turning", cube.turning());
 	r.set("navigation_cube", c);
+	// the axes have a switch and a least view of their own
+	CJsonValue a = CJsonValue::object();
+	a.set("shown", cube.axesShown());
+	a.set("drawn", cube.axesShown() && layout.axesShown());
+	if (cube.axesShown() && layout.axesShown())
+	{
+		CJsonValue box = CJsonValue::array();
+		box.push(CJsonValue((sint32)layout.axesLeft()));
+		box.push(CJsonValue((sint32)layout.axesTop()));
+		box.push(CJsonValue((sint32)layout.axesSize()));
+		a.set("box", box);
+	}
+	r.set("axes", a);
 	return r;
 }
 
@@ -1331,8 +1339,9 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	    "How the camera is turned, as the navigation cube shows it: the view of the cube it is turned as (null between views; the top view has +Y up on "
 	    "the screen, the bottom view -Y), the nearest view and the angle to it, the heading of the line of sight (degrees counterclockwise from +X), "
 	    "its pitch (negative looking down) and roll, direction, up, the target and its distance; navigation_cube: shown (View > Navigation Cube), drawn "
-	    "(the view is large enough for it) with its box [left, top, size] at the top right of the view, the home button in it [centre x, centre y, "
-	    "radius] and the box of the axes [left, top, size] at the bottom left, in device pixels of the view, and whether a turn is under way.",
+	    "(the view is large enough for it) with its box [left, top, size] at the top right of the view and the home button in it [centre x, centre y, "
+	    "radius], in device pixels of the view, and whether a turn is under way; axes: shown (View > Axes), drawn (the view is large enough for them) with "
+	    "their box [left, top, size] at the bottom left. Neither is in the pictures of view.screenshot.",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { call.reply(orientationJson(*c)); });
 	addMethod(ctrl, "view.orbit",
 	    "Orbits the camera as Alt and a drag of the middle button in the view do, by a drag of dx, dy pixels from its centre; answers with the camera after.",

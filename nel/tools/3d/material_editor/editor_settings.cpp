@@ -523,6 +523,16 @@ void CEditorSettings::setNavigationCube(bool shown)
 	m_Store->setValue("view/navigationCube", shown);
 }
 
+bool CEditorSettings::axes() const
+{
+	return switchValue(m_Store, "view/axes", true, m_Problems);
+}
+
+void CEditorSettings::setAxes(bool shown)
+{
+	m_Store->setValue("view/axes", shown);
+}
+
 bool CEditorSettings::whilePlaying(const QString &kind) const
 {
 	return switchValue(m_Store, "view/whilePlaying/" + kind, true, m_Problems);

@@ -389,11 +389,20 @@ void CMainWindow::createActions()
 	m_NavCubeAction->setObjectName("navigationCubeAction");
 	m_NavCubeAction->setCheckable(true);
 	m_NavCubeAction->setChecked(m_Settings->navigationCube());
-	m_NavCubeAction->setToolTip("Show the cube at the top right of the view and the axes at its bottom left: both turn with the view, a click on a "
-	                            "face, an edge or a corner of the cube turns the view to look from there, and a drag on it orbits");
+	m_NavCubeAction->setToolTip("Show the cube at the top right of the view, with its home button: it turns with the view, a click on a face, an edge "
+	                            "or a corner of it turns the view to look from there, and a drag on it orbits");
 	connect(m_NavCubeAction, &QAction::toggled, this, [this](bool on) {
 		m_Viewport->navigationCube().setShown(on);
 		m_Settings->setNavigationCube(on);
+	});
+	m_AxesAction = new QAction("&Axes", this);
+	m_AxesAction->setObjectName("axesAction");
+	m_AxesAction->setCheckable(true);
+	m_AxesAction->setChecked(m_Settings->axes());
+	m_AxesAction->setToolTip("Show the axes at the bottom left of the view, turned as the scene is: X red, Y green, Z (up) blue");
+	connect(m_AxesAction, &QAction::toggled, this, [this](bool on) {
+		m_Viewport->navigationCube().setAxesShown(on);
+		m_Settings->setAxes(on);
 	});
 	QAction *home = new QAction("&Home View", this);
 	home->setObjectName("homeViewAction");
@@ -686,6 +695,7 @@ void CMainWindow::createPanels()
 		m_Viewport->addAction(action);
 	}
 	m_Viewport->navigationCube().setShown(m_NavCubeAction->isChecked());
+	m_Viewport->navigationCube().setAxesShown(m_AxesAction->isChecked());
 	m_ViewportMessage = new QLabel();
 	m_ViewportMessage->setObjectName("viewportMessage");
 	m_ViewportMessage->setWordWrap(true);
@@ -1156,6 +1166,7 @@ void CMainWindow::createMenus()
 	view->addAction(m_HighlightAction);
 	view->addAction(m_OutlineAction);
 	view->addAction(m_NavCubeAction);
+	view->addAction(m_AxesAction);
 	view->addMenu(m_ShowMenu);
 	view->addMenu(m_LodMenu);
 	view->addAction(m_Frame0Action);

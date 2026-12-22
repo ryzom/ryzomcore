@@ -155,8 +155,9 @@ struct SCubeHit
  * the view of that corner; the bands are EdgeBand of the side wide. The home button is a round button in the top right
  * corner of the box, which the cube never reaches however it is turned. The axes of the world, turned as the cube, are
  * in a square box of their own at the bottom left corner of the view, as far from its edges as the cube's box is from
- * the top right one: red for X, green for Y and blue for Z (the colours of the Zone Painter's gizmo). They are shown
- * with the cube. Only the cube and the home button take the pointer.
+ * the top right one: red for X, green for Y and blue for Z (the colours of the Zone Painter's gizmo). Whether each of the
+ * two is shown is a rule of its own size: the cube is made smaller in a small view, the axes, whose letters would no
+ * longer read, keep their size. Only the cube and the home button take the pointer.
  */
 class CNavCubeLayout
 {
@@ -175,6 +176,9 @@ public:
 	/// an axis, in pixels at 100 %.
 	static const float AxesCorner;
 	static const float AxisLength;
+	/// The narrower side of the smallest view the axes are shown in, in pixels at 100 %: twice their box with its margin, so
+	/// that they never reach the middle of the view.
+	static const float AxesLeastView;
 	/// The cube is made smaller in a view smaller than ShrinkBelow boxes on its narrower side, down to MinimumFactor of
 	/// its size, and it is not shown in a view smaller than that.
 	static const float ShrinkBelow;
@@ -234,8 +238,12 @@ public:
 
 	/// What a point of the screen is on.
 	SCubeHit hit(const NLMISC::CVector2f &point) const;
+	/// Whether the axes are shown: the view is large enough for them, whether or not it is for the cube.
+	bool axesShown() const { return m_AxesSize > 0.f; }
+	/// Device pixels per pixel of the design of the axes: the display scale.
+	float axesUnit() const { return m_Scale; }
 	/// The box of the axes at the bottom left of the view: its top left corner and its side, device pixels (a side of 0
-	/// while the cube is not shown).
+	/// while they are not shown).
 	float axesLeft() const { return m_AxesLeft; }
 	float axesTop() const { return m_AxesTop; }
 	float axesSize() const { return m_AxesSize; }

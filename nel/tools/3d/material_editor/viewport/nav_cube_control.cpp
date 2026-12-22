@@ -170,7 +170,7 @@ void paintFace(QPainter &painter, const CNavCubeLayout &layout, uint index, cons
 /// away dimmed, a letter past the end of each (beside the origin for an axis seen end on).
 void drawAxes(QPainter &painter, const CNavCubeLayout &layout)
 {
-	const float unit = layout.unit();
+	const float unit = layout.axesUnit();
 	QFont font;
 	font.setBold(true);
 	font.setPixelSize(std::max(4, (int)std::floor(10.5f * unit + 0.5f)));
@@ -286,9 +286,18 @@ void CNavCubeControl::setShown(bool shown)
 		cancel();
 		leave();
 		m_Core.clearOverlay(CViewportCore::OverlayCube);
-		m_Core.clearOverlay(CViewportCore::OverlayAxes);
-		m_OverlaySet = false;
 		m_PictureValid = false;
+	}
+}
+
+void CNavCubeControl::setAxesShown(bool shown)
+{
+	if (shown == m_AxesShown)
+		return;
+	m_AxesShown = shown;
+	if (!shown)
+	{
+		m_Core.clearOverlay(CViewportCore::OverlayAxes);
 		m_AxesValid = false;
 	}
 }
@@ -537,33 +546,43 @@ QImage CNavCubeControl::axesPicture(const QPalette &palette, QPoint &place)
 void CNavCubeControl::refresh(const QPalette &palette)
 {
 	updateLayout();
-	if (!m_Shown || !m_Layout.shown())
+	refreshCube(palette);
+	refreshAxes();
+}
+
+void CNavCubeControl::refreshAxes()
+{
+	if (!m_AxesShown || !m_Layout.axesShown())
 	{
-		m_PictureValid = false;
-		m_AxesValid = false;
-		if (m_OverlaySet)
-		{
-			m_Core.clearOverlay(CViewportCore::OverlayCube);
+		if (m_AxesValid)
 			m_Core.clearOverlay(CViewportCore::OverlayAxes);
-			m_OverlaySet = false;
-		}
+		m_AxesValid = false;
 		return;
 	}
-	m_OverlaySet = true;
-	// the axes, turned as the camera in their corner of the view
-	const bool sameAxes = m_AxesValid && sameMatrix(m_AxesRotation, m_Layout.rotation()) && m_AxesLeft == m_Layout.axesLeft() && m_AxesTop == m_Layout.axesTop()
+	// turned as the camera in their corner of the view
+	const bool same = m_AxesValid && sameMatrix(m_AxesRotation, m_Layout.rotation()) && m_AxesLeft == m_Layout.axesLeft() && m_AxesTop == m_Layout.axesTop()
 	    && m_AxesSize == m_Layout.axesSize();
-	if (!sameAxes)
+	if (same)
+		return;
+	m_AxesPicture = paintAxes(m_Layout);
+	m_AxesValid = true;
+	m_AxesRotation = m_Layout.rotation();
+	m_AxesLeft = m_Layout.axesLeft();
+	m_AxesTop = m_Layout.axesTop();
+	m_AxesSize = m_Layout.axesSize();
+	const QImage rgba = m_AxesPicture.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+	m_Core.setOverlay(CViewportCore::OverlayAxes, rgba.constBits(), (uint32)rgba.width(), (uint32)rgba.height(), (uint32)rgba.bytesPerLine(), (sint32)m_AxesLeft,
+	    (sint32)m_AxesTop);
+}
+
+void CNavCubeControl::refreshCube(const QPalette &palette)
+{
+	if (!m_Shown || !m_Layout.shown())
 	{
-		m_AxesPicture = paintAxes(m_Layout);
-		m_AxesValid = true;
-		m_AxesRotation = m_Layout.rotation();
-		m_AxesLeft = m_Layout.axesLeft();
-		m_AxesTop = m_Layout.axesTop();
-		m_AxesSize = m_Layout.axesSize();
-		const QImage rgba = m_AxesPicture.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
-		m_Core.setOverlay(CViewportCore::OverlayAxes, rgba.constBits(), (uint32)rgba.width(), (uint32)rgba.height(), (uint32)rgba.bytesPerLine(), (sint32)m_AxesLeft,
-		    (sint32)m_AxesTop);
+		if (m_PictureValid)
+			m_Core.clearOverlay(CViewportCore::OverlayCube);
+		m_PictureValid = false;
+		return;
 	}
 	updateHover();
 	// what is shown lit: the part pressed while the press is a click, else the part under the pointer; nothing while the

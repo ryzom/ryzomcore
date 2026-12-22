@@ -292,7 +292,8 @@ float angleToView(const NLMISC::CMatrix &camera, const SCubeView &view)
 // a cube of 64 pixels in a box of 156 (at most 55.4 from the middle of the box whichever way it is turned), the home
 // button in the top right corner of the box, 4 pixels in from its two edges: 89 pixels from the middle of the box, its rim
 // 22 clear of the cube at the least (33 in the straight views). The axes in a box of 54 at the bottom left of the view,
-// their origin in its middle: the axes with their letters stay in it however they are turned
+// their origin in its middle: the axes with their letters stay in it however they are turned. With its margin the box takes
+// 60 from two edges of the view, half of the least view it is shown in
 const float CNavCubeLayout::BoxSize = 156.f;
 const float CNavCubeLayout::Margin = 6.f;
 const float CNavCubeLayout::HalfSide = 32.f;
@@ -301,6 +302,7 @@ const float CNavCubeLayout::HomeCorner = 15.f;
 const float CNavCubeLayout::EdgeBand = 0.25f;
 const float CNavCubeLayout::AxesCorner = 27.f;
 const float CNavCubeLayout::AxisLength = 15.f;
+const float CNavCubeLayout::AxesLeastView = 120.f;
 const float CNavCubeLayout::ShrinkBelow = 2.5f;
 const float CNavCubeLayout::MinimumFactor = 0.6f;
 
@@ -337,8 +339,6 @@ void CNavCubeLayout::update()
 		m_Size = 0.f;
 		m_Unit = m_Scale;
 		m_Left = m_Top = 0.f;
-		m_AxesSize = 0.f;
-		m_AxesLeft = m_AxesTop = 0.f;
 	}
 	else
 	{
@@ -348,8 +348,13 @@ void CNavCubeLayout::update()
 		const float margin = floorf(Margin * m_Unit + 0.5f);
 		m_Left = m_ViewWidth - margin - m_Size;
 		m_Top = margin;
-		// the axes in the opposite corner, as far from its edges
-		m_AxesSize = floorf(2.f * AxesCorner * m_Unit + 0.5f);
+	}
+	// the axes in the opposite corner, at one size in every view that has the room for them
+	m_AxesSize = m_AxesLeft = m_AxesTop = 0.f;
+	if (narrower >= AxesLeastView)
+	{
+		const float margin = floorf(Margin * m_Scale + 0.5f);
+		m_AxesSize = floorf(2.f * AxesCorner * m_Scale + 0.5f);
 		m_AxesLeft = margin;
 		m_AxesTop = m_ViewHeight - margin - m_AxesSize;
 	}
@@ -457,7 +462,7 @@ NLMISC::CVector2f CNavCubeLayout::axesOrigin() const
 NLMISC::CVector2f CNavCubeLayout::axisTip(uint axis) const
 {
 	const NLMISC::CVector direction(axis == 0 ? 1.f : 0.f, axis == 1 ? 1.f : 0.f, axis == 2 ? 1.f : 0.f);
-	const float length = AxisLength * m_Unit;
+	const float length = AxisLength * axesUnit();
 	return axesOrigin() + NLMISC::CVector2f(direction * m_Rotation.getI(), -(direction * m_Rotation.getK())) * length;
 }
 

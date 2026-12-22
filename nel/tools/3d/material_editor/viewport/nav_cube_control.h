@@ -45,9 +45,10 @@ class QPalette;
  * The navigation cube of a view (nav_cube.h). It is painted from code with QPainter into a picture of its box, and the
  * axes into a picture of theirs, which the core draws over the frames that go to the screen (CViewportCore::setOverlay):
  * they are part of the view the user looks at, never of a picture of the scene (CViewportCore::render without the
- * overlays, view.screenshot), and they work the same with every driver. A picture is painted again only when the camera
- * turns, the view changes size, the pointer moves onto another part of the cube, the palette or the display scale
- * changes.
+ * overlays, view.screenshot), and they work the same with every driver. The cube with its home button and the axes are
+ * switched on and off apart, and each is shown where the view is large enough for it (CNavCubeLayout). A picture is painted
+ * again only when the camera turns, the view changes size, the pointer moves onto another part of the cube, the palette or
+ * the display scale changes.
  *
  * The pointer: a press of the left button on a face, an edge, a corner or the home button belongs to the cube (it neither
  * selects nor pans, and it does not take the keyboard focus); a press anywhere else, every other button and the wheel go
@@ -75,10 +76,13 @@ public:
 
 	explicit CNavCubeControl(CViewportCore &core);
 
-	/// Shown or not (View > Navigation Cube): the cube with its home button and the axes; hidden, it takes no pointer and
-	/// draws nothing, and the turns still work.
+	/// Shown or not (View > Navigation Cube): the cube with its home button; hidden, it takes no pointer and draws nothing,
+	/// and the turns still work.
 	void setShown(bool shown);
 	bool shown() const { return m_Shown; }
+	/// The axes at the bottom left of the view, shown or not (View > Axes), whether or not the cube is.
+	void setAxesShown(bool shown);
+	bool axesShown() const { return m_AxesShown; }
 	void setTurnMilliseconds(int milliseconds) { m_TurnMilliseconds = milliseconds > 0 ? milliseconds : 0; }
 	int turnMilliseconds() const { return m_TurnMilliseconds; }
 
@@ -111,13 +115,13 @@ public:
 	/// Ends a turn where it is.
 	void stopTurn() { m_Turning = false; }
 
-	/// Before a frame that goes to the screen: the turn moves on, the cube follows the camera, and its pictures are handed to
-	/// the core when they changed (none while it is hidden or the view is too small for it).
+	/// Before a frame that goes to the screen: the turn moves on, the cube and the axes follow the camera, and their pictures
+	/// are handed to the core when they changed (none of what is hidden or the view is too small for).
 	void beforeFrame(const QPalette &palette);
 	/// The picture of the cube's box (the cube and the home button) as the view shows it now, and the place of its top left
 	/// corner in device pixels of the view; a null image while it is not shown. Both pictures are brought up to date.
 	QImage picture(const QPalette &palette, QPoint &place);
-	/// The picture of the box of the axes at the bottom left of the view, and its place; a null image while the cube is not
+	/// The picture of the box of the axes at the bottom left of the view, and its place; a null image while they are not
 	/// shown. Both pictures are brought up to date.
 	QImage axesPicture(const QPalette &palette, QPoint &place);
 	/// The cube in the corner of the view as it is now, turned as its camera (each frame does it).
@@ -130,8 +134,8 @@ public:
 	/// palette, darker faces with light labels on a dark one.
 	static QImage paint(const CNavCubeLayout &layout, const SCubeHit &hover, bool pressed, const QPalette &palette);
 	/// Paints the axes of a layout, turned as the cube, into a picture of their box (premultiplied ARGB, transparent
-	/// around them), with border more pixels on each side (for a check that nothing of them is cut off); a null image while
-	/// the cube is not shown.
+	/// around them), with border more pixels on each side (for a check that nothing of them is cut off); a null image where
+	/// the view is too small for them.
 	static QImage paintAxes(const CNavCubeLayout &layout, int border = 0);
 	/// What a click does on a part of the cube, for its tooltip; empty for nothing.
 	static QString toolTip(const SCubeHit &hit);
@@ -142,8 +146,10 @@ public:
 private:
 	void updateHover();
 	/// The layout as the view is now, the pictures painted again where they changed and handed to the core, or taken from
-	/// it while the cube is not shown.
+	/// it while the cube, or the axes, are not shown.
 	void refresh(const QPalette &palette);
+	void refreshCube(const QPalette &palette);
+	void refreshAxes();
 	void step();
 	void startTurn(const NLMISC::CMatrix &rotation, const NLMISC::CVector &pivot, float distance, bool animated);
 	void applyTurn(float t);
@@ -154,6 +160,7 @@ private:
 	CViewportCore &m_Core;
 	CNavCubeLayout m_Layout;
 	bool m_Shown = true;
+	bool m_AxesShown = true;
 	int m_TurnMilliseconds = TurnMilliseconds;
 
 	bool m_HasPointer = false;
@@ -195,7 +202,6 @@ private:
 	float m_AxesLeft = 0.f;
 	float m_AxesTop = 0.f;
 	float m_AxesSize = 0.f;
-	bool m_OverlaySet = false;
 };
 
 #endif // NL_MATERIAL_EDITOR_NAV_CUBE_CONTROL_H

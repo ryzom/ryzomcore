@@ -118,10 +118,12 @@ public:
 	bool highlightSelection() const;
 	void setHighlightSelection(bool highlight);
 
-	/// The navigation cube at the top right of the view and the axes at its bottom left (View > Navigation Cube), on when
-	/// never set.
+	/// The navigation cube at the top right of the view (View > Navigation Cube), on when never set.
 	bool navigationCube() const;
 	void setNavigationCube(bool shown);
+	/// The axes at the bottom left of the view (View > Axes), on when never set.
+	bool axes() const;
+	void setAxes(bool shown);
 
 	/// The panel of the tabs at the bottom of the window (Materials, Messages, Console): shown (the default), or its tab bar
 	/// alone. Its height when shown is a size of the layout (Reset Layout forgets it); 0 when never set.

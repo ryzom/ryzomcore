@@ -436,14 +436,16 @@ bool CViewportWidget::thumbnailPicture(uint width, uint height, std::vector<uint
 QImage CViewportWidget::grabShownFrame(QString *error)
 {
 	const QImage frame = grabFrame(error);
-	QPoint place, axesPlace;
-	const QImage cube = frame.isNull() ? QImage() : m_Cube.picture(palette(), place);
-	if (cube.isNull())
+	if (frame.isNull())
 		return frame;
-	const QImage axes = m_Cube.axesPicture(palette(), axesPlace);
+	QPoint place, axesPlace;
+	const QImage cube = m_Cube.picture(palette(), place), axes = m_Cube.axesPicture(palette(), axesPlace);
+	if (cube.isNull() && axes.isNull())
+		return frame;
 	QImage shown = frame.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 	QPainter painter(&shown);
-	painter.drawImage(place, cube);
+	if (!cube.isNull())
+		painter.drawImage(place, cube);
 	if (!axes.isNull())
 		painter.drawImage(axesPlace, axes);
 	painter.end();

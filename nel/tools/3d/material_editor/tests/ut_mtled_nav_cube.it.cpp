@@ -654,16 +654,13 @@ TEST(CUTMtledNavCube, theMenuTheKeysTheHomeViewAndTheSetting)
 	EXPECT_TRUE(f.settings().navigationCube());
 	const CVector2f front = facePoint(view, NavCube::Front);
 	ASSERT_TRUE(view->core().hasOverlay(CViewportCore::OverlayCube));
-	ASSERT_TRUE(view->core().hasOverlay(CViewportCore::OverlayAxes));
 	shown->setChecked(false);
 	EXPECT_FALSE(cube.shown());
 	EXPECT_FALSE(f.settings().navigationCube());
 	waitFor(60);
-	// the axes go with the cube
-	EXPECT_FALSE(view->core().hasOverlay());
+	EXPECT_FALSE(view->core().hasOverlay(CViewportCore::OverlayCube));
 	QPoint place;
 	EXPECT_TRUE(cube.picture(view->palette(), place).isNull());
-	EXPECT_TRUE(cube.axesPicture(view->palette(), place).isNull());
 	EXPECT_EQ(cube.hitAt(QPointF(front.x, front.y)).Kind, SCubeHit::None);
 	// a click where the cube was is the view's: a click on empty space
 	clickAt(view, front);
@@ -676,7 +673,101 @@ TEST(CUTMtledNavCube, theMenuTheKeysTheHomeViewAndTheSetting)
 	EXPECT_TRUE(f.settings().navigationCube());
 	waitFor(60);
 	EXPECT_TRUE(view->core().hasOverlay(CViewportCore::OverlayCube));
-	EXPECT_TRUE(view->core().hasOverlay(CViewportCore::OverlayAxes));
+}
+
+// View > Navigation Cube and View > Axes, each a switch of its own: the four settings of the two, in the frames for the screen, in
+// the picture of the window and in the settings, which the next window starts with. The axes turn with the view whether the cube
+// is there or not, and they never take the pointer
+TEST(CUTMtledNavCube, theCubeAndTheAxesAreSwitchedApart)
+{
+	const bool combinations[4][2] = { { true, true }, { false, true }, { true, false }, { false, false } };
+	CEditorFixture f;
+	f.Project.writeGltfModel("props/quads.gltf");
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/quads.gltf");
+	f.settle();
+	CViewportWidget *view = f.window()->viewport();
+	CNavCubeControl &cube = view->navigationCube();
+	ASSERT_TRUE(placed(view).shown());
+	QAction *cubeAction = action(f, "navigationCubeAction"), *axesAction = action(f, "axesAction");
+	ASSERT_NE(axesAction, nullptr);
+	EXPECT_TRUE(axesAction->isCheckable());
+	EXPECT_TRUE(cubeAction->isChecked() && axesAction->isChecked()) << "both are there with settings never used";
+	EXPECT_TRUE(f.settings().axes());
+	action(f, "viewAction_front")->trigger();
+	const QRect box = boxOf(placed(view)), axesBox = axesBoxOf(placed(view));
+	const CVector2f onTheCube = facePoint(view, NavCube::Front);
+	const QImage scene = view->grabFrame();
+	QPoint place;
+	const QImage straight = cube.axesPicture(view->palette(), place);
+	ASSERT_FALSE(straight.isNull());
+	for (const bool *shown : combinations)
+	{
+		SCOPED_TRACE(QString("cube %1, axes %2").arg(shown[0]).arg(shown[1]).toStdString());
+		cubeAction->setChecked(shown[0]);
+		axesAction->setChecked(shown[1]);
+		EXPECT_EQ(cube.shown(), shown[0]);
+		EXPECT_EQ(cube.axesShown(), shown[1]);
+		EXPECT_EQ(f.settings().navigationCube(), shown[0]);
+		EXPECT_EQ(f.settings().axes(), shown[1]);
+		waitFor(60);
+		EXPECT_EQ(view->core().hasOverlay(CViewportCore::OverlayCube), shown[0]);
+		EXPECT_EQ(view->core().hasOverlay(CViewportCore::OverlayAxes), shown[1]);
+		EXPECT_EQ(cube.picture(view->palette(), place).isNull(), !shown[0]);
+		EXPECT_EQ(cube.axesPicture(view->palette(), place).isNull(), !shown[1]);
+		// the picture of the window has what the view shows, and that alone
+		int inside = 0, outside = 0;
+		const QImage picture = view->grabShownFrame();
+		differences(scene, picture, box, inside, outside);
+		EXPECT_EQ(inside > box.width() * box.height() / 8, shown[0]) << inside;
+		differences(scene, picture, axesBox, inside, outside);
+		EXPECT_EQ(inside > 40, shown[1]) << inside;
+		differences(scene, picture, QRegion(box) + QRegion(axesBox), inside, outside);
+		EXPECT_EQ(outside, 0);
+		// the frame for the screen is that picture
+		cube.beforeFrame(view->palette());
+		NLMISC::CBitmap frame;
+		ASSERT_TRUE(view->core().render(false));
+		view->core().readBack(frame);
+		differences(CSampleRenderer::toImage(frame), picture, QRegion(box) + QRegion(axesBox), inside, outside);
+		EXPECT_EQ(inside + outside, 0);
+		// the pointer is the cube's alone
+		EXPECT_EQ(cube.hitAt(QPointF(onTheCube.x, onTheCube.y)).Kind, shown[0] ? SCubeHit::View : SCubeHit::None);
+		const CVector2f axes = cube.layout().axesOrigin();
+		EXPECT_EQ(cube.hitAt(QPointF(axes.x, axes.y)).Kind, SCubeHit::None);
+		// the axes turn with the view, also without the cube
+		action(f, "viewAction_top")->trigger();
+		waitFor(60);
+		const QImage turned = cube.axesPicture(view->palette(), place);
+		EXPECT_EQ(turned.isNull(), !shown[1]);
+		if (shown[1])
+		{
+			EXPECT_EQ(place, axesBox.topLeft());
+			EXPECT_NE(turned, straight);
+			EXPECT_TRUE(view->core().hasOverlay(CViewportCore::OverlayAxes));
+		}
+		action(f, "viewAction_front")->trigger();
+	}
+
+	// kept for the next start, each by itself
+	for (const bool *shown : combinations)
+	{
+		SCOPED_TRACE(QString("next start: cube %1, axes %2").arg(shown[0]).arg(shown[1]).toStdString());
+		CScratchDir scratch;
+		QSettings store(scratch.filePath("window.ini"), QSettings::IniFormat);
+		{
+			CEditorSettings settings(&store);
+			CMainWindow window(&settings, ViewportOpenGl);
+			window.findChild<QAction *>("navigationCubeAction")->setChecked(shown[0]);
+			window.findChild<QAction *>("axesAction")->setChecked(shown[1]);
+		}
+		CEditorSettings settings(&store);
+		CMainWindow window(&settings, ViewportOpenGl);
+		EXPECT_EQ(window.findChild<QAction *>("navigationCubeAction")->isChecked(), shown[0]);
+		EXPECT_EQ(window.findChild<QAction *>("axesAction")->isChecked(), shown[1]);
+		EXPECT_EQ(window.viewport()->navigationCube().shown(), shown[0]);
+		EXPECT_EQ(window.viewport()->navigationCube().axesShown(), shown[1]);
+	}
 }
 
 TEST(CUTMtledNavCube, aTurnTakesItsTimeAndAnotherNavigationEndsIt)
@@ -789,14 +880,16 @@ TEST(CUTMtledNavCube, theSceneFrameLeavesTheCubeOutAndTheWindowShowsIt)
 	EXPECT_GT(inside, 40) << "the axes are in the picture of the view as shown";
 	differences(scene, shown, both, inside, outside);
 	EXPECT_EQ(outside, 0);
-	// the frame of the scene is the same with the cube hidden
+	// the frame of the scene is the same with the two hidden
 	action(f, "navigationCubeAction")->setChecked(false);
+	action(f, "axesAction")->setChecked(false);
 	differences(scene, view->grabFrame(), both, inside, outside);
 	EXPECT_EQ(inside, 0);
 	EXPECT_EQ(outside, 0);
 	differences(scene, view->grabShownFrame(), both, inside, outside);
-	EXPECT_EQ(inside, 0) << "nothing over the view without the cube";
+	EXPECT_EQ(inside, 0) << "nothing over the view without the cube and the axes";
 	action(f, "navigationCubeAction")->setChecked(true);
+	action(f, "axesAction")->setChecked(true);
 	// the frame the driver draws for the screen holds the same cube and axes as the picture of the window
 	view->navigationCube().beforeFrame(view->palette());
 	NLMISC::CBitmap frame;
@@ -1000,7 +1093,7 @@ void setViewHeight(CEditorFixture &f, int height)
 
 // The whole window with the test scene open, the layout of settings never used, at 1280 x 720 and 1600 x 900; then at
 // 1280 x 720 with the view made as low as the window lets it be, and as low as it can be with the cube still shown (234
-// pixels): the cube at the top right, the axes at the bottom left, apart, both inside the view, and neither in the lowest
+// pixels): the cube at the top right, the axes at the bottom left, apart, both inside the view, and the axes alone in the lowest
 TEST(CUTMtledNavCube, picturesOfTheWindowWithTheCubeAndTheAxes)
 {
 	const QSize sizes[] = { QSize(1280, 720), QSize(1600, 900) };
@@ -1037,7 +1130,8 @@ TEST(CUTMtledNavCube, picturesOfTheWindowWithTheCubeAndTheAxes)
 		std::cout << "[ VIEW     ] the lowest view the window takes at " << tag.toStdString() << ": " << view->width() << " x " << view->height() << std::endl;
 		EXPECT_FALSE(placed(view).shown()) << "the view of " << view->width() << " x " << view->height();
 		QPoint place;
-		EXPECT_TRUE(view->navigationCube().axesPicture(view->palette(), place).isNull());
+		EXPECT_FALSE(view->navigationCube().axesPicture(view->palette(), place).isNull());
+		EXPECT_TRUE(QRect(0, 0, view->width(), view->height()).contains(axesBoxOf(placed(view))));
 		EXPECT_TRUE(f.window()->grabWindow().save(QString("%1/window_view_lowest_%2.png").arg(navCubeReviewDir(), tag)));
 	}
 }

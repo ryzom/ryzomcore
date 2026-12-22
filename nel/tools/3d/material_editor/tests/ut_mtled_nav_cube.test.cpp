@@ -679,16 +679,16 @@ TEST(CUTMtledNavCube, theAxesAreInTheBottomLeftCornerOfTheView)
 	}
 }
 
-// The box of the axes and the cube's box apart and inside the view in every view the cube is shown in, down to the least size
-// of the view (64 by 64, CViewportWidget), at every display scale. The axes are shown with the cube: in a view whose narrower
-// side is less than 234 pixels of the design, neither is
+// The box of the axes and the cube's box apart and inside the view in every view, down to the least size of the view (64 by 64,
+// CViewportWidget), at every display scale. Each has a least view of its own: the cube is made smaller in a view narrower than 390
+// pixels of the design and is not shown below 234, the axes keep their 54 pixels and are shown down to 120
 TEST(CUTMtledNavCube, theAxesAndTheCubeNeverMeetDownToTheLeastView)
 {
 	const float scales[] = { 1.f, 1.25f, 1.5f, 2.f, 3.f };
 	for (float scale : scales)
 	{
 		SCOPED_TRACE(scale);
-		int shown = 0, hidden = 0;
+		int both = 0, axesAlone = 0, neither = 0;
 		CNavCubeLayout layout;
 		for (int h = 64; h <= 900; h += 6)
 		{
@@ -696,32 +696,49 @@ TEST(CUTMtledNavCube, theAxesAndTheCubeNeverMeetDownToTheLeastView)
 			{
 				const float width = floorf((float)w * scale), height = floorf((float)h * scale);
 				layout.place(width, height, scale);
-				if (!layout.shown())
+				ASSERT_EQ(layout.axesShown(), layout.axesSize() > 0.f);
+				if (!layout.axesShown())
 				{
-					++hidden;
-					ASSERT_EQ(layout.axesSize(), 0.f) << w << " x " << h;
+					++neither;
+					ASSERT_FALSE(layout.shown()) << w << " x " << h;
+					ASSERT_TRUE(CNavCubeControl::paintAxes(layout).isNull());
 					continue;
 				}
-				++shown;
-				const QRectF view(0.f, 0.f, width, height), cube = boxOf(layout), axes = axesBoxOf(layout);
-				ASSERT_TRUE(view.contains(cube)) << w << " x " << h;
+				const QRectF view(0.f, 0.f, width, height), axes = axesBoxOf(layout);
+				ASSERT_EQ(axes.width(), floorf(54.f * scale + 0.5f)) << "the axes are smaller in a view of " << w << " x " << h;
 				ASSERT_TRUE(view.contains(axes)) << w << " x " << h;
+				// (in their own quarter of the view, a pixel of rounding aside)
+				ASSERT_LE(axes.right(), 0.5f * width + 1.f) << w << " x " << h;
+				ASSERT_GE(axes.top(), 0.5f * height - 1.f) << w << " x " << h;
+				if (!layout.shown())
+				{
+					++axesAlone;
+					continue;
+				}
+				++both;
+				const QRectF cube = boxOf(layout);
+				ASSERT_TRUE(view.contains(cube)) << w << " x " << h;
 				ASSERT_FALSE(cube.intersects(axes)) << "the axes and the cube meet in a view of " << w << " x " << h;
 			}
 		}
-		EXPECT_GT(shown, 0);
-		EXPECT_GT(hidden, 0);
+		EXPECT_GT(both, 0);
+		EXPECT_GT(axesAlone, 0);
+		EXPECT_GT(neither, 0);
 	}
-	// at 100 %: the least view shows neither, 234 pixels on the narrower side both, one pixel less neither
+	// at 100 %: the least view shows neither, 120 pixels on the narrower side the axes, 234 both, one pixel less not
 	CNavCubeLayout layout;
-	layout.place(64.f, 64.f, 1.f);
-	EXPECT_FALSE(layout.shown());
-	EXPECT_EQ(layout.axesSize(), 0.f);
-	layout.place(234.f, 234.f, 1.f);
-	ASSERT_TRUE(layout.shown());
-	EXPECT_GT(layout.axesSize(), 0.f);
-	EXPECT_GE(boxOf(layout).left() - axesBoxOf(layout).right(), 100.f) << "the axes and the cube in the smallest view that shows them";
-	EXPECT_GE(axesBoxOf(layout).top() - boxOf(layout).bottom(), 100.f);
-	layout.place(233.f, 600.f, 1.f);
-	EXPECT_FALSE(layout.shown());
+	const struct
+	{
+		float Width, Height;
+		bool Axes, Cube;
+	} views[] = { { 64.f, 64.f, false, false }, { 119.f, 600.f, false, false }, { 600.f, 119.f, false, false }, { 120.f, 120.f, true, false }, { 233.f, 600.f, true, false },
+		{ 234.f, 234.f, true, true } };
+	for (const auto &view : views)
+	{
+		layout.place(view.Width, view.Height, 1.f);
+		EXPECT_EQ(layout.axesShown(), view.Axes) << view.Width << " x " << view.Height;
+		EXPECT_EQ(layout.shown(), view.Cube) << view.Width << " x " << view.Height;
+	}
+	EXPECT_GE(boxOf(layout).left() - axesBoxOf(layout).right(), 70.f) << "the axes and the cube in the smallest view that shows both";
+	EXPECT_GE(axesBoxOf(layout).top() - boxOf(layout).bottom(), 70.f);
 }
