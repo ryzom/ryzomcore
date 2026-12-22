@@ -2656,6 +2656,8 @@ void CDriverGL3::deleteOcclusionQuery(IOcclusionQuery *oq)
 	nlassert((CDriverGL3 *) oqgl->Driver == this); // should come from the same driver
 	oqgl->Driver = nullptr;
 	nlassert(oqgl->ID != 0);
+	// (a flare lets go of its queries where it goes, not where the driver draws)
+	CContextScope scope(*this);
 	GLuint id = oqgl->ID;
 	nglDeleteQueries(1, &id);
 	_OcclusionQueryList.erase(oqgl->Iterator);

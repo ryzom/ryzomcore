@@ -77,6 +77,7 @@ CVBDrvInfosGL::CVBDrvInfosGL(CDriverGL *drv, ItVBDrvInfoPtrList it, CVertexBuffe
 CVBDrvInfosGL::~CVBDrvInfosGL()
 {
 	H_AUTO_OGL(CVBDrvInfosGL_CVBDrvInfosGLDtor)
+	CDriverGL::CContextScope scope(*_DriverGL);
 	// Restore non resident memory
 	if (VertexBufferPtr)
 	{

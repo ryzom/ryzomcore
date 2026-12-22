@@ -218,8 +218,10 @@ CUBDrvInfosGL3::CUBDrvInfosGL3(IDriver *drv, ItUBDrvInfoPtrList it, CUniformBuff
 
 CUBDrvInfosGL3::~CUBDrvInfosGL3()
 {
+	CDriverGL3 *drv = static_cast<CDriverGL3 *>(m_Driver);
+	CDriverGL3::CContextScope scope(*drv);
 	// In per-buffer mode the data has a GL buffer
-	static_cast<CDriverGL3 *>(m_Driver)->releaseUniformBlock(Block);
+	drv->releaseUniformBlock(Block);
 }
 
 // ***************************************************************************

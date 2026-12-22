@@ -68,6 +68,7 @@ CVBDrvInfosGL3::CVBDrvInfosGL3(CDriverGL3 *drv, ItVBDrvInfoPtrList it, CVertexBu
 CVBDrvInfosGL3::~CVBDrvInfosGL3()
 {
 	H_AUTO_OGL(CVBDrvInfosGL_CVBDrvInfosGLDtor)
+	CDriverGL3::CContextScope scope(*_DriverGL);
 	// Restaure non resident memory
 	if (VertexBufferPtr)
 	{
@@ -310,6 +311,7 @@ CIBDrvInfosGL3::CIBDrvInfosGL3(CDriverGL3 *drv, ItIBDrvInfoPtrList it, CIndexBuf
 CIBDrvInfosGL3::~CIBDrvInfosGL3()
 {
 	H_AUTO_OGL(CIBDrvInfosGL3_CIBDrvInfosGL3Dtor);
+	CDriverGL3::CContextScope scope(*m_Driver);
 
 	// The engine takes its indices back, through a lock of this object
 	if (IndexBufferPtr)

@@ -3054,8 +3054,11 @@ bool CDriverGL3::activate()
 
 	HGLRC hglrc = wglGetCurrentContext();
 
-	if (hglrc != _hRC)
-		wglMakeCurrent(_hDC, _hRC);
+	if (hglrc != _hRC && !wglMakeCurrent(_hDC, _hRC))
+	{
+		nlwarning("3D: the context of the driver cannot be made current (wglMakeCurrent %u)", (uint)GetLastError());
+		return false;
+	}
 
 #elif defined(NL_OS_MAC)
 
@@ -3065,8 +3068,11 @@ bool CDriverGL3::activate()
 #elif defined (NL_OS_UNIX) && !defined(__EMSCRIPTEN__)
 
 	// also when no context is current: the release of the display deletes its objects in it
-	if (glXGetCurrentContext() != _ctx)
-		glXMakeCurrent(_dpy, _win, _ctx);
+	if (glXGetCurrentContext() != _ctx && !glXMakeCurrent(_dpy, _win, _ctx))
+	{
+		nlwarning("3D: the context of the driver cannot be made current (glXMakeCurrent)");
+		return false;
+	}
 
 #endif
 
@@ -3102,25 +3108,54 @@ void CDriverGL3::getCurrentContext(CCurrentContext &context) const
 // --------------------------------------------------
 void CDriverGL3::makeCurrentAgain(const CCurrentContext &context) const
 {
-	// The context of this driver is gone with its display; when none was current, none is
+	// The context of this driver is gone with its display, or was current all the time; when none was current, none is
 	if (context.Own)
 		return;
 #if NL3D_GL3_EGL
-	if (context.Context != EGL_NO_CONTEXT && !eglMakeCurrent(context.Display, context.Draw, context.Read, context.Context))
-		nlwarning("3D: the context that was current before the release of the display cannot be made current again (eglMakeCurrent 0x%x)",
-		    (uint)eglGetError());
+	if (context.Context != EGL_NO_CONTEXT)
+	{
+		if (!eglMakeCurrent(context.Display, context.Draw, context.Read, context.Context))
+			nlwarning("3D: the context that was current before cannot be made current again (eglMakeCurrent 0x%x)", (uint)eglGetError());
+	}
+	else if (eglGetCurrentContext() != EGL_NO_CONTEXT)
+		eglMakeCurrent(eglGetCurrentDisplay(), EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 #elif defined(USE_OPENGLES3)
 #elif defined(NL_OS_WINDOWS)
-	if (context.Context && !wglMakeCurrent(context.DC, context.Context))
-		nlwarning("3D: the context that was current before the release of the display cannot be made current again (wglMakeCurrent %u)",
-		    (uint)GetLastError());
+	if (context.Context)
+	{
+		if (!wglMakeCurrent(context.DC, context.Context))
+			nlwarning("3D: the context that was current before cannot be made current again (wglMakeCurrent %u)", (uint)GetLastError());
+	}
+	else if (wglGetCurrentContext())
+		wglMakeCurrent(nullptr, nullptr);
 #elif defined(NL_OS_MAC)
 	if (context.Context)
 		[context.Context makeCurrentContext];
+	else
+		[NSOpenGLContext clearCurrentContext];
 #elif defined(NL_OS_UNIX)
-	if (context.Context && !glXMakeCurrent(context.XDisplay, context.Draw, context.Context))
-		nlwarning("3D: the context that was current before the release of the display cannot be made current again (glXMakeCurrent)");
+	if (context.Context)
+	{
+		if (!glXMakeCurrent(context.XDisplay, context.Draw, context.Context))
+			nlwarning("3D: the context that was current before cannot be made current again (glXMakeCurrent)");
+	}
+	else if (glXGetCurrentContext())
+		glXMakeCurrent(glXGetCurrentDisplay(), None, nullptr);
 #endif
+}
+
+// --------------------------------------------------
+CDriverGL3::CContextScope::CContextScope(CDriverGL3 &driver)
+    : m_Driver(driver)
+{
+	m_Driver.getCurrentContext(m_Previous);
+	m_Driver.activate();
+}
+
+// --------------------------------------------------
+CDriverGL3::CContextScope::~CContextScope()
+{
+	m_Driver.makeCurrentAgain(m_Previous);
 }
 
 // --------------------------------------------------

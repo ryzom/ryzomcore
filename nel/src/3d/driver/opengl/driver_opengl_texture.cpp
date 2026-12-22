@@ -88,6 +88,7 @@ CTextureDrvInfosGL::CTextureDrvInfosGL(IDriver *drv, ItTexDrvInfoPtrMap it, CDri
 CTextureDrvInfosGL::~CTextureDrvInfosGL()
 {
 	H_AUTO_OGL(CTextureDrvInfosGL_CTextureDrvInfosGLDtor)
+	CDriverGL::CContextScope scope(*_Driver);
 	// The frame buffer object of a render target goes with it: left, it would stay, and keep the texture and the
 	// depth and stencil render buffers attached to it alive after they are deleted. (It is not bound: the render
 	// target of the driver holds its texture, so the texture of the target that is bound does not go.)
@@ -146,6 +147,7 @@ CDepthStencilFBO::CDepthStencilFBO(CDriverGL *driver, uint width, uint height)
 
 CDepthStencilFBO::~CDepthStencilFBO()
 {
+	CDriverGL::CContextScope scope(*m_Driver);
 	// driver remove
 	m_Driver->_DepthStencilFBOs.erase(std::find(m_Driver->_DepthStencilFBOs.begin(), m_Driver->_DepthStencilFBOs.end(), this));
 

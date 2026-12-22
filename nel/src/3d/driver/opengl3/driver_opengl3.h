@@ -1339,9 +1339,9 @@ private:
 	// clang-format on
 
 	// The driver has something to draw into: its window, or an off-screen surface of EGL
-	/** The context that is current on the thread when the driver releases its display (getCurrentContext), made
-	 *  current again once the display is released (makeCurrentAgain): the one of another driver or of the application.
-	 *  Own: it is the context of this driver, which goes with the display. */
+	/** The context that is current on the thread when the driver releases its display or an object of its context
+	 *  (getCurrentContext), made current again after it (makeCurrentAgain): the one of another driver or of the
+	 *  application. Own: it is the context of this driver, which goes with the display. */
 	struct CCurrentContext
 	{
 		bool Own;
@@ -1366,6 +1366,26 @@ private:
 	void getCurrentContext(CCurrentContext &context) const;
 	void makeCurrentAgain(const CCurrentContext &context) const;
 
+public:
+	/** The context of a driver is current while the object lives, and the one that was current before is again after it.
+	 *  What releases an object of the context outside of a call of the driver has one: a driver info goes where the last
+	 *  reference to its texture, buffer, material or program goes, wherever that is, and the context that is current
+	 *  there can be another driver's, whose object of the same name would go instead. */
+	class CContextScope
+	{
+	public:
+		CContextScope(CDriverGL3 &driver);
+		~CContextScope();
+
+	private:
+		CContextScope(const CContextScope &);
+		CContextScope &operator=(const CContextScope &);
+
+		CDriverGL3 &m_Driver;
+		CCurrentContext m_Previous;
+	};
+
+private:
 	bool hasDrawable() const
 	{
 #if NL3D_GL3_EGL

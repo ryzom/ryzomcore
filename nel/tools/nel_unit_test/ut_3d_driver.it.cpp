@@ -71,6 +71,7 @@
 #include <nel/3d/u_instance.h>
 #include <nel/3d/u_scene.h>
 #include <nel/3d/u_skeleton.h>
+#include <nel/3d/uniform_buffer.h>
 #include <nel/3d/vertex_program.h>
 
 #include <gtest/gtest.h>
@@ -85,7 +86,9 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
 
@@ -2739,6 +2742,233 @@ void testRefusedProgramObjects(CDriverIT<D> &)
 		EXPECT_FALSE(drv->compilePixelProgram(program)) << "the program is built";
 		EXPECT_EQ(countGlNames(isProgram), programs) << "program objects of the refused program stay";
 		EXPECT_EQ(countGlNames(isShader), shaders) << "shader objects of the refused program stay";
+	}
+#endif
+}
+
+// ***************************************************************************
+// Two driver objects of an OpenGL driver, each with objects of every kind the driver makes in its context. What goes
+// while the other driver is current goes in the context of its own driver: every object of it, and none of the other's,
+// which have the same names; and the other driver is current as before.
+
+#ifdef NL_OS_WINDOWS
+/// The kinds of objects of a context whose names can be asked for
+struct CGlKind
+{
+	const char *Name;
+	const char *Query; // the function that says whether a name is an object of the kind
+	const char *AlsoQuery; // the name of the function before it was in the core
+	TGlIsName Is;
+};
+
+/// The objects of the current context by kind
+std::vector<uint> countGlObjects(const std::vector<CGlKind> &kinds)
+{
+	std::vector<uint> counts;
+	for (const CGlKind &kind : kinds)
+		counts.push_back(countGlNames(kind.Is));
+	return counts;
+}
+
+/// The objects of the engine a driver makes objects of its context for, made and given to it: what each gives lets go of
+/// what it made
+typedef std::function<void()> TRelease;
+
+TRelease makeTextureObjects(IDriver *drv)
+{
+	CSmartPtr<ITexture> texture = makeSolid(CRGBA(40, 200, 90));
+	EXPECT_TRUE(drv->setupTexture(*texture));
+	return [texture]() mutable { texture = nullptr; };
+}
+
+TRelease makeRenderTargetObjects(IDriver *drv)
+{
+	CSmartPtr<CTextureOffscreen> target = new CTextureOffscreen();
+	target->setRenderTarget(true);
+	target->setReleasable(false);
+	target->resize(48, 48);
+	target->setFilterMode(ITexture::Nearest, ITexture::NearestMipMapOff);
+	EXPECT_TRUE(drv->setupTexture(*target));
+	EXPECT_TRUE(drv->setRenderTarget(target, 0, 0, 48, 48));
+	drv->clear2D(CRGBA(200, 30, 160));
+	drv->clearZBuffer();
+	drv->setRenderTarget(nullptr);
+	return [target]() mutable { target = nullptr; };
+}
+
+/// Vertices of two usages: each driver keeps those of one at least in a buffer of the context
+TRelease makeMeshObjects(IDriver *drv)
+{
+	struct CMeshObjects
+	{
+		CVertexBuffer Vertices, RewrittenVertices;
+		CIndexBuffer Indices, RewrittenIndices;
+		CMaterial Material;
+		CSmartPtr<CUniformBuffer> Uniforms;
+	};
+	std::shared_ptr<CMeshObjects> mesh = std::make_shared<CMeshObjects>();
+	buildRect(mesh->Vertices, mesh->Indices, -1.f, -1.f, 1.f, 1.f, 0.f, 4, 0);
+	buildRect(mesh->RewrittenVertices, mesh->RewrittenIndices, -1.f, -1.f, 1.f, 1.f, 0.f, 4, 0, CRGBA::White, CRGBA::White, CVertexBuffer::FullRewrite);
+	mesh->Material.initUnlit();
+	mesh->Material.setDoubleSided(true);
+	mesh->Uniforms = new CUniformBuffer();
+	mesh->Uniforms->Format.Name = "NlTestObjects";
+	mesh->Uniforms->Format.push("c", CUniformBufferFormat::FloatVec4, 4);
+	memset(mesh->Uniforms->lock(), 0, 4 * 16);
+	mesh->Uniforms->unlock();
+	drv->bindUniformBuffer(UBBindingVertexProgram, mesh->Uniforms);
+	setupFrontView(drv, s_Size, s_Size);
+	drawMesh(drv, mesh->Vertices, mesh->Indices, mesh->Material);
+	drawMesh(drv, mesh->RewrittenVertices, mesh->RewrittenIndices, mesh->Material);
+	drv->bindUniformBuffer(UBBindingVertexProgram, nullptr);
+	return [mesh]() mutable { mesh.reset(); };
+}
+
+TRelease makeQueryObjects(IDriver *drv)
+{
+	IOcclusionQuery *query = drv->supportOcclusionQuery() ? drv->createOcclusionQuery() : nullptr;
+	EXPECT_TRUE(query != nullptr);
+	if (!query)
+		return []() { };
+	// (a name is an object once a query was made with it)
+	query->begin();
+	query->end();
+	return [drv, query]() { drv->deleteOcclusionQuery(query); };
+}
+
+template <TTestDriver D>
+TRelease makeProgramObjects(IDriver *drv)
+{
+	CSmartPtr<CVertexProgram> vp;
+	CSmartPtr<CPixelProgram> pp;
+	makeOwnPrograms(D, vp, pp);
+	EXPECT_TRUE(drv->compileVertexProgram(vp));
+	EXPECT_TRUE(drv->compilePixelProgram(pp));
+	return [vp, pp]() mutable {
+		vp = nullptr;
+		pp = nullptr;
+	};
+}
+#endif
+
+template <TTestDriver D>
+void testObjectsReleasedInTheirContext(CDriverIT<D> &)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the names of the GL objects are asked through the functions of opengl32 (Windows only)";
+#else
+	if (D == TestDriverDirect3d || D == TestDriverOpenGlEs3)
+		GTEST_SKIP() << "the objects counted are those of the contexts of opengl32";
+	CTestDriver own[2];
+	for (CTestDriver &d : own)
+	{
+		std::string skip, error;
+		if (!d.open(D, s_Size, s_Size, skip, error))
+		{
+			if (!skip.empty())
+				GTEST_SKIP() << skip;
+			FAIL() << error;
+		}
+	}
+	HMODULE gl = GetModuleHandleA("opengl32.dll");
+	ASSERT_TRUE(gl != nullptr);
+	typedef PROC(WINAPI * TWglGetProcAddress)(LPCSTR name);
+	typedef HGLRC(WINAPI * TWglGetCurrentContext)();
+	TWglGetProcAddress getProc = (TWglGetProcAddress)GetProcAddress(gl, "wglGetProcAddress");
+	TWglGetCurrentContext getCurrent = (TWglGetCurrentContext)GetProcAddress(gl, "wglGetCurrentContext");
+	ASSERT_TRUE(getProc && getCurrent);
+	std::vector<CGlKind> kinds = {
+		{ "textures", "glIsTexture", nullptr, nullptr },
+		{ "buffers", "glIsBuffer", "glIsBufferARB", nullptr },
+		{ "frame buffers", "glIsFramebuffer", "glIsFramebufferEXT", nullptr },
+		{ "render buffers", "glIsRenderbuffer", "glIsRenderbufferEXT", nullptr },
+		{ "queries", "glIsQuery", "glIsQueryARB", nullptr },
+		{ "programs", "glIsProgram", nullptr, nullptr },
+		{ "shaders", "glIsShader", nullptr, nullptr },
+	};
+	for (CGlKind &kind : kinds)
+	{
+		kind.Is = (TGlIsName)getProc(kind.Query);
+		if (!kind.Is && kind.AlsoQuery)
+			kind.Is = (TGlIsName)getProc(kind.AlsoQuery);
+		if (!kind.Is)
+			kind.Is = (TGlIsName)GetProcAddress(gl, kind.Query);
+		ASSERT_TRUE(kind.Is != nullptr) << "the context has no " << kind.Query;
+	}
+
+	struct CObjectCase
+	{
+		const char *Name;
+		TRelease (*Make)(IDriver *);
+	};
+	std::vector<CObjectCase> cases = {
+		{ "texture", makeTextureObjects },
+		{ "render target", makeRenderTargetObjects },
+		{ "mesh with its material and a uniform buffer", makeMeshObjects },
+		{ "occlusion query", makeQueryObjects },
+	};
+	if (D == TestDriverOpenGl3)
+		cases.push_back({ "programs", makeProgramObjects<D> });
+	const size_t logStart[2] = { own[0].log().size(), own[1].log().size() };
+	for (const CObjectCase &c : cases)
+	{
+		SCOPED_TRACE(c.Name);
+		std::vector<uint> before[2], made[2];
+		TRelease release[2];
+		for (uint i = 0; i < 2; ++i)
+		{
+			IDriver *drv = own[i].driver();
+			drv->activate();
+			// (once before, for what the driver makes at the first of a kind and keeps)
+			c.Make(drv)();
+			before[i] = countGlObjects(kinds);
+			release[i] = c.Make(drv);
+			made[i] = countGlObjects(kinds);
+			EXPECT_NE(before[i], made[i]) << "the driver made no object of its context for it";
+		}
+		// each goes with the other driver current: first that of the first driver, then that of the second
+		for (uint i = 0; i < 2; ++i)
+		{
+			const uint other = 1 - i;
+			own[other].driver()->activate();
+			const HGLRC current = getCurrent();
+			release[i]();
+			EXPECT_TRUE(getCurrent() == current) << "another context is current after the object went";
+			own[other].driver()->activate();
+			const std::vector<uint> ofOther = countGlObjects(kinds);
+			own[i].driver()->activate();
+			const std::vector<uint> ofOwn = countGlObjects(kinds);
+			const std::vector<uint> &otherHad = i == 0 ? made[other] : before[other];
+			for (size_t k = 0; k < kinds.size(); ++k)
+			{
+				EXPECT_EQ(ofOther[k], otherHad[k]) << kinds[k].Name << " of the other driver went with it";
+				EXPECT_EQ(ofOwn[k], before[i][k]) << kinds[k].Name << " of it stay in the context of its driver";
+			}
+		}
+		std::cout << "  " << c.Name << ":";
+		for (size_t k = 0; k < kinds.size(); ++k)
+		{
+			if (made[0][k] != before[0][k])
+				std::cout << " " << made[0][k] - before[0][k] << " " << kinds[k].Name;
+		}
+		std::cout << std::endl;
+	}
+	// where no context was current, none is after an object went
+	own[0].driver()->activate();
+	const std::vector<uint> before = countGlObjects(kinds);
+	const TRelease release = cases[0].Make(own[0].driver());
+	typedef BOOL(WINAPI * TWglMakeCurrent)(HDC dc, HGLRC context);
+	TWglMakeCurrent makeCurrent = (TWglMakeCurrent)GetProcAddress(gl, "wglMakeCurrent");
+	ASSERT_TRUE(makeCurrent && makeCurrent(nullptr, nullptr));
+	release();
+	EXPECT_TRUE(getCurrent() == nullptr) << "a context is current after a texture went where none was";
+	own[0].driver()->activate();
+	EXPECT_EQ(countGlObjects(kinds), before) << "a texture that went where no context was current stays";
+	for (uint i = 0; i < 2; ++i)
+	{
+		const std::vector<std::string> problems = problemLines(own[i].log().lines(logStart[i]));
+		for (size_t l = 0; l < problems.size(); ++l)
+			ADD_FAILURE() << "log: " << problems[l];
 	}
 #endif
 }
@@ -7365,6 +7595,7 @@ NL_DRIVER_TEST(renderTarget, testRenderTarget)
 NL_DRIVER_TEST(renderTargetsReleased, testRenderTargetsReleased)
 NL_DRIVER_TEST(refusedProgramObjects, testRefusedProgramObjects)
 NL_DRIVER_TEST(programObjectsReleased, testProgramObjectsReleased)
+NL_DRIVER_TEST(objectsReleasedInTheirContext, testObjectsReleasedInTheirContext)
 NL_DRIVER_TEST(compressedTextures, testCompressedTextures)
 NL_DRIVER_TEST(cubeFaces, testCubeFaces)
 NL_DRIVER_TEST(states, testStates)

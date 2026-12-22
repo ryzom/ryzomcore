@@ -3776,15 +3776,11 @@ CProgramDrvInfosGL3::~CProgramDrvInfosGL3()
 	// them has the driver forget it, and the driver walks its infos then, this one too until the base class
 	// takes it out of the list. From here on the driver passes this one by.
 	m_Destroying = true;
+	CDriverGL3::CContextScope scope(*m_Owner);
 	releaseHeldPrograms();
-	if (m_Owner)
-	{
-		m_Owner->forgetProgram(this);
-		// The objects of the program go with the info, in the context that is current, as those of the textures and
-		// the vertex buffers: the driver deletes the infos of a display in its context when it releases it
-		// (CDriverGL3::release, IDriver::release)
-		m_Owner->deleteProgramObjects(programId, m_StageShader);
-	}
+	m_Owner->forgetProgram(this);
+	// The objects of the program go with the info
+	m_Owner->deleteProgramObjects(programId, m_StageShader);
 	programId = 0;
 	m_StageShader = 0;
 }

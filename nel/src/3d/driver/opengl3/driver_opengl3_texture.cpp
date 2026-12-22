@@ -75,6 +75,7 @@ CTextureDrvInfosGL3::CTextureDrvInfosGL3(IDriver *drv, ItTexDrvInfoPtrMap it, CD
 CTextureDrvInfosGL3::~CTextureDrvInfosGL3()
 {
 	H_AUTO_OGL(CTextureDrvInfosGL3_CTextureDrvInfosGLDtor)
+	CDriverGL3::CContextScope scope(*_Driver);
 	// The id is auto deleted here. GL takes the texture out of the units it is bound to, the state cache follows.
 	_Driver->_DriverGLStates.textureDeleted(ID);
 	glDeleteTextures(1,&ID);
@@ -115,6 +116,7 @@ CDepthStencilFBO::CDepthStencilFBO(CDriverGL3 *driver, uint width, uint height)
 
 CDepthStencilFBO::~CDepthStencilFBO()
 {
+	CDriverGL3::CContextScope scope(*m_Driver);
 	// driver remove
 	m_Driver->_DepthStencilFBOs.erase(std::find(m_Driver->_DepthStencilFBOs.begin(), m_Driver->_DepthStencilFBOs.end(), this));
 

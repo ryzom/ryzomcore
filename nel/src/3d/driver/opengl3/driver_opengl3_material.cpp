@@ -32,8 +32,9 @@ namespace NLDRIVERGL3 {
 
 CMaterialDrvInfosGL3::~CMaterialDrvInfosGL3()
 {
-	// In per-buffer mode every slot that was drawn with has a GL buffer
 	CDriverGL3 *drv = static_cast<CDriverGL3 *>(getDriver());
+	CDriverGL3::CContextScope scope(*drv);
+	// In per-buffer mode every slot that was drawn with has a GL buffer
 	for (size_t i = 0; i < MaterialUBOBlock.size(); ++i)
 		drv->releaseUniformBlock(MaterialUBOBlock[i]);
 }
