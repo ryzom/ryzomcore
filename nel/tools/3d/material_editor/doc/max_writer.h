@@ -97,6 +97,15 @@ class CBitmapTex;
 
 namespace NLMTLDOC {
 
+/// What a write says besides its problems, a line each: in Warnings what the edit changed or left that has to be looked at (a
+/// controller that drives the value, a path the file also keeps in a shorter form), in Information how the parts the export does
+/// not read were kept (the Standard material under a NeL Material, the material library)
+struct SWriteNotes
+{
+	std::vector<std::string> Warnings;
+	std::vector<std::string> Information;
+};
+
 /// Field by field through the catalogue (every parameter and texmap field, the tracks, the name,
 /// the kind, the script version and the notes): one line per difference between the parameters
 /// read from a file and the ones of a document, empty when they are equal.
@@ -147,7 +156,7 @@ public:
 	/// problem then). notes receives what was not kept in step on the Standard delegate. A failed
 	/// apply may leave part of the edit in the scene: the document is not to be saved then.
 	bool writeMaterial(uint32 index, const NLMTL::CMaterialParams &after, bool apply, std::vector<std::string> &problems,
-	    std::vector<std::string> &notes);
+	    SWriteNotes &notes);
 	// -----------------------------------------------------------------------------------------
 	// A Standard material edited in place: the values the export reads of it, which are the values
 	// the NeL Material script copies into the Standard material under a NeL Material
@@ -210,7 +219,7 @@ public:
 	/// there is one and its enable: its name and class are not written). The Ambient map, which the
 	/// export does not read, is not written. notes receives what the save note says of a write.
 	bool writeStandard(uint32 index, const NLMTL::CMaterialParams &after, bool apply, std::vector<std::string> &problems,
-	    std::vector<std::string> &notes);
+	    SWriteNotes &notes);
 
 	/// Starts a check or a write of a whole document: forgets which texmaps the previous one edited
 	/// in place or pointed slots at (a check and the write after it must see the same conflicts).
@@ -272,8 +281,8 @@ private:
 	void forgetReads();
 	SScalar scalar(uint32 index, NLMTL::TParamId id) const;
 	bool scalarWritable(uint32 index, NLMTL::TParamId id, std::string &reason) const;
-	bool writeScalar(uint32 index, NLMTL::TParamId id, const NLMTL::CParamValue &value, bool apply, std::string &problem, std::vector<std::string> &notes);
-	bool writeDerivedFlags(uint32 index, const NLMTL::CMaterialParams &after, bool apply, std::vector<std::string> &problems, std::vector<std::string> &notes);
+	bool writeScalar(uint32 index, NLMTL::TParamId id, const NLMTL::CParamValue &value, bool apply, std::string &problem, SWriteNotes &notes);
+	bool writeDerivedFlags(uint32 index, const NLMTL::CMaterialParams &after, bool apply, std::vector<std::string> &problems, SWriteNotes &notes);
 	/// The note for a write at tick 0 into a controller that animates the value at other times too,
 	/// empty when it has no keys
 	std::string controllerNote(uint32 index, NLMTL::TParamId id, const SScalar &s, bool derived) const;
@@ -293,7 +302,7 @@ private:
 	/// The content of the slot's texmap as the file stores it
 	bool slotContent(uint32 index, uint slot, NLMTL::CTextureSlot &content, std::string &reason) const;
 	bool writeStandardMaps(uint32 index, const NLMTL::CMaterialParams &before, const NLMTL::CMaterialParams &after, bool apply,
-	    std::vector<std::string> &problems, std::vector<std::string> &notes);
+	    std::vector<std::string> &problems, SWriteNotes &notes);
 	/// The Standard material at a storage index, NULL for an object of another class
 	PIPELINE::MAX::BUILTIN::CStdMat2 *standardMaterial(uint32 index) const;
 	/// Whether only that slot (and the maps of the material's own Standard delegate) uses the slot's texmap; of
@@ -308,22 +317,22 @@ private:
 	    std::string &reason) const;
 	bool fieldWritable(uint32 index, uint slot, NLMTL::TTexField field, std::string &reason) const;
 	bool writeSlot(uint32 index, uint slot, const NLMTL::CTextureSlot &before, const NLMTL::CTextureSlot &after, bool apply,
-	    std::vector<std::string> &problems, std::vector<std::string> &notes);
+	    std::vector<std::string> &problems, SWriteNotes &notes);
 	/// track: record the texmap as edited (the writes of a save and their check, not the probes of
 	/// the capability queries); notes (may be NULL) receives what the save note says of the write
 	bool writeSlotInPlace(uint32 index, uint slot, const NLMTL::CTextureSlot &before, const NLMTL::CTextureSlot &after, bool apply,
-	    std::vector<std::string> &problems, bool track, std::vector<std::string> *notes = nullptr);
+	    std::vector<std::string> &problems, bool track, SWriteNotes *notes = nullptr);
 	PIPELINE::MAX::CSceneClass *findTexmapWith(const NLMTL::CTextureSlot &content) const;
 	const NLMTL::CTextureSlot &texmapContent(PIPELINE::MAX::CSceneClass *texmap) const;
 	bool pointSlot(uint32 index, uint slot, PIPELINE::MAX::CSceneClass *texmap, bool apply, std::vector<std::string> &problems,
-	    std::vector<std::string> &notes);
+	    SWriteNotes &notes);
 	void writeDelegateValues(uint32 index, const NLMTL::CMaterialParams &before, const NLMTL::CMaterialParams &after, bool apply,
-	    std::vector<std::string> &notes);
+	    SWriteNotes &notes);
 	/// The maps of the Standard delegate the script mirrors from the texture slots: texture slot 1 into
 	/// the diffuse and the ambient map, texture slot 2 into the specular map, each enable from the
 	/// slot's bEnableSlot, for an edit that changes the slot's texmap or its enable
 	void writeDelegateMaps(uint32 index, const NLMTL::CMaterialParams &before, const NLMTL::CMaterialParams &after, bool apply,
-	    std::vector<std::string> &problems, std::vector<std::string> &notes);
+	    std::vector<std::string> &problems, SWriteNotes &notes);
 
 	PIPELINE::MAX::CMaxDocument &m_Document;
 	PIPELINE::MAX::CSceneClassContainer *m_Container;

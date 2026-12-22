@@ -93,7 +93,7 @@ public:
 	CInfoSplit *infoSplit() const { return m_Split; }
 	/// The most serious level of what is wrong with the material (information for nothing), for a mark on the tab of the panel.
 	TProblemLevel noticeLevel() const { return m_NoticeLevel; }
-	/// What the last save of the shown model reported (IEditorDocument::saveNotes): listed under the
+	/// What of the last save of the shown model needs attention (IEditorDocument::saveWarnings): listed under the
 	/// material's own messages until the next save, a revert or another model.
 	void setSaveNotes(const QStringList &lines);
 	const QStringList &saveNotes() const { return m_SaveNotes; }

@@ -1839,7 +1839,8 @@ TEST(CUTMtledDocExport, aGltfCopiesWithItsNelDataInsideAndItsBufferNamedAfterIt)
 	const std::string modelBefore = fileText(model);
 	const QString target = QString::fromStdString(project.graphics()) + "/other/copy.gltf";
 	QDir().mkpath(QFileInfo(target).absolutePath());
-	QStringList written, notes;
+	QStringList written;
+	SSaveNotes notes;
 	ASSERT_TRUE(doc->backend()->writeGltfCopy(*doc, target, written, notes, error)) << error.toStdString();
 	ASSERT_EQ(2, written.size());
 	EXPECT_EQ(target.toStdString(), written[0].toStdString());
@@ -1899,7 +1900,8 @@ TEST(CUTMtledDocExport, aSidecarWithNodePropertiesIsNotCopiedIntoTheGltf)
 	ASSERT_TRUE(project.initSession(session));
 	CDocument *doc = session.open(QString::fromStdString(model), OpenBlocking);
 	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
-	QStringList written, notes;
+	QStringList written;
+	SSaveNotes notes;
 	QString error;
 	const QString target = QString::fromStdString(project.graphics()) + "/stuff/copy.gltf";
 	EXPECT_FALSE(doc->backend()->writeGltfCopy(*doc, target, written, notes, error));
@@ -1917,7 +1919,8 @@ TEST(CUTMtledDocExport, aSidecarEntryWithDataOfAnotherToolIsNotCopiedIntoTheGltf
 	ASSERT_TRUE(project.initSession(session));
 	CDocument *doc = session.open(QString::fromStdString(model), OpenBlocking);
 	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
-	QStringList written, notes;
+	QStringList written;
+	SSaveNotes notes;
 	QString error;
 	const QString target = QString::fromStdString(project.graphics()) + "/stuff/copy.gltf";
 	EXPECT_FALSE(doc->backend()->writeGltfCopy(*doc, target, written, notes, error));
@@ -1951,7 +1954,8 @@ TEST(CUTMtledDocExport, aBufferThatAnotherModelOfTheFolderNamesIsNotReplaced)
 	ASSERT_TRUE(project.initSession(session));
 	CDocument *doc = session.open(QString::fromStdString(model), OpenBlocking);
 	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
-	QStringList written, notes;
+	QStringList written;
+	SSaveNotes notes;
 	QString error;
 	const QString target = QString::fromStdString(project.graphics()) + "/stuff/rock.gltf";
 	EXPECT_FALSE(doc->backend()->writeGltfCopy(*doc, target, written, notes, error));

@@ -964,7 +964,8 @@ TEST_F(CUTMtledDocAssimp, AnEntryThatDoesNotBuildIsKeptAndTheOthersAreSaved)
 	std::string expectedText;
 	expected.write(expectedText);
 	EXPECT_EQ(expectedText, content.find("Stone")->Json) << "the entry is as it was";
-	EXPECT_TRUE(doc->saveNotes() == doc->backend()->saveNotes());
+	EXPECT_TRUE(doc->saveNotes() == doc->backend()->saveNotes().all());
+	EXPECT_TRUE(doc->saveWarnings().join(" ").contains("'Stone' was not written")) << doc->saveWarnings().join("\n").toStdString();
 	bool stone = false;
 	for (int i = 0; i < doc->saveNotes().size(); ++i)
 		stone = stone || doc->saveNotes()[i].contains("'Stone' was not written");

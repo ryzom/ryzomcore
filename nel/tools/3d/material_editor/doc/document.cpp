@@ -998,7 +998,8 @@ void CDocument::refreshTextureProblems(CMaterialNode &n)
 				const NLPIPELINE::CAssetPathResult &r = resolver.resolve(files[f].second);
 				if (r.ok() && r.Message.empty())
 					continue;
-				problem.Severity = !r.ok() ? (slot.Enabled ? SeverityError : SeverityWarning) : SeverityInfo;
+				// (nothing reads the texture of a slot that is off)
+				problem.Severity = !r.ok() && slot.Enabled ? SeverityError : SeverityInfo;
 				problem.File = fromUtf8(files[f].second);
 				// in plain words for the panel and the status bar; the rules' own message for the tooltip and the log
 				QString text, remedy, label;
@@ -4612,7 +4613,9 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 	QString failure;
 	const bool done = m_Backend->save(*this, mode == SaveOverwrite, failure);
 	// what the save said besides its result, whether it wrote or not, and the texts the file's form changed
-	setSaveNotes(m_Backend->saveNotes() + replacedNotes() + replacedNodeTextNotes());
+	SSaveNotes said = m_Backend->saveNotes();
+	said.Warnings += replacedNotes() + replacedNodeTextNotes();
+	setSaveNotes(said);
 	m_ThumbnailNote = done ? m_Backend->thumbnailNote() : QString();
 	refreshStructureError();
 	if (done)
@@ -4680,10 +4683,10 @@ bool CDocument::overwriteWithoutCopy() const
 	return m_Backend && m_Backend->overwriteWithoutCopy();
 }
 
-void CDocument::setSaveNotes(const QStringList &notes)
+void CDocument::setSaveNotes(const SSaveNotes &notes)
 {
 	m_SaveNotes = notes;
-	emit saveNotesChanged(m_SaveNotes);
+	emit saveNotesChanged(m_SaveNotes.all());
 }
 
 bool CDocument::startRevert(QString *error)
@@ -4705,7 +4708,7 @@ bool CDocument::startRevert(QString *error)
 	// and what was noted of them for the next save
 	m_Replaced.clear();
 	if (!m_SaveNotes.isEmpty())
-		setSaveNotes(QStringList());
+		setSaveNotes(SSaveNotes());
 	m_ReplacedNodeTexts.clear();
 	m_Reloading = true;
 	m_ReloadBackend = std::move(fresh);
@@ -4751,7 +4754,7 @@ bool CDocument::revert(QString *error)
 	m_ReplacedNodeTexts.clear();
 	m_Messages.clear();
 	if (!m_SaveNotes.isEmpty())
-		setSaveNotes(QStringList());
+		setSaveNotes(SSaveNotes());
 	if (!loadNow(error))
 	{
 		emit structureChanged();

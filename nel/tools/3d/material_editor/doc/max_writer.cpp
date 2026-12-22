@@ -153,7 +153,7 @@ struct SMultiDefinition
 /// the bitmaps of the Standard material under a NeL Material that take the file and the crop with it). No use
 /// by another object is checked here. notes may be NULL.
 bool writeTexmapContent(const STexmapParts &parts, const std::vector<CBitmapTex *> &copies, const std::string &label, const SMultiDefinition &multiDef,
-    const CTextureSlot &before, const CTextureSlot &after, bool apply, std::vector<std::string> &problems, std::vector<std::string> *notes);
+    const CTextureSlot &before, const CTextureSlot &after, bool apply, std::vector<std::string> &problems, SWriteNotes *notes);
 
 /// The maps of the Standard delegate the script mirrors from the texture slots, each with the slot's
 /// enable (nel_material.ms, the rollout update and the texture handlers)
@@ -997,7 +997,7 @@ bool CMaxMaterialWriter::setStandardMaps(CStdMat2 *material, const CMaterialPara
 }
 
 bool CMaxMaterialWriter::writeStandardMaps(uint32 index, const CMaterialParams &before, const CMaterialParams &after, bool apply,
-    std::vector<std::string> &problems, std::vector<std::string> &notes)
+    std::vector<std::string> &problems, SWriteNotes &notes)
 {
 	const std::string label = materialLabel(index);
 	const size_t problemsBefore = problems.size();
@@ -1024,7 +1024,7 @@ bool CMaxMaterialWriter::writeStandardMaps(uint32 index, const CMaterialParams &
 }
 
 bool CMaxMaterialWriter::writeStandard(uint32 index, const CMaterialParams &after, bool apply, std::vector<std::string> &problems,
-    std::vector<std::string> &notes)
+    SWriteNotes &notes)
 {
 	const std::string label = materialLabel(index);
 	std::string reason;
@@ -1258,7 +1258,7 @@ std::string CMaxMaterialWriter::controllerNote(uint32 index, TParamId id, const 
 	return std::string();
 }
 
-bool CMaxMaterialWriter::writeScalar(uint32 index, TParamId id, const CParamValue &value, bool apply, std::string &problem, std::vector<std::string> &notes)
+bool CMaxMaterialWriter::writeScalar(uint32 index, TParamId id, const CParamValue &value, bool apply, std::string &problem, SWriteNotes &notes)
 {
 	const CParamInfo &info = paramInfo(id);
 	SScalar s = scalar(index, id);
@@ -1285,7 +1285,7 @@ bool CMaxMaterialWriter::writeScalar(uint32 index, TParamId id, const CParamValu
 			problem = quotedLabel(id) + ": " + err;
 			return false;
 		}
-		if (!note.empty()) notes.push_back(note);
+		if (!note.empty()) notes.Warnings.push_back(note);
 		return true;
 	}
 	// A Linear or Bezier Float controller
@@ -1301,7 +1301,7 @@ bool CMaxMaterialWriter::writeScalar(uint32 index, TParamId id, const CParamValu
 		problem = quotedLabel(id) + ": " + err;
 		return false;
 	}
-	if (!note.empty()) notes.push_back(note);
+	if (!note.empty()) notes.Warnings.push_back(note);
 	return true;
 }
 
@@ -1321,7 +1321,7 @@ bool CMaxMaterialWriter::scalarWritable(uint32 index, TParamId id, std::string &
 	return true;
 }
 
-bool CMaxMaterialWriter::writeDerivedFlags(uint32 index, const CMaterialParams &after, bool apply, std::vector<std::string> &problems, std::vector<std::string> &notes)
+bool CMaxMaterialWriter::writeDerivedFlags(uint32 index, const CMaterialParams &after, bool apply, std::vector<std::string> &problems, SWriteNotes &notes)
 {
 	const std::string label = materialLabel(index);
 	const CDerivedFlags flags = derivedFlags(after.iShaderType);
@@ -1367,7 +1367,7 @@ bool CMaxMaterialWriter::writeDerivedFlags(uint32 index, const CMaterialParams &
 			else if (changes)
 			{
 				const std::string note = controllerNote(index, id, s, true);
-				if (!note.empty()) notes.push_back(note);
+				if (!note.empty()) notes.Warnings.push_back(note);
 			}
 		}
 	}
@@ -1560,7 +1560,7 @@ bool CMaxMaterialWriter::partsExclusive(uint32 index, uint slot, bool placementP
 }
 
 bool CMaxMaterialWriter::writeSlotInPlace(uint32 index, uint slot, const CTextureSlot &before, const CTextureSlot &after, bool apply,
-    std::vector<std::string> &problems, bool track, std::vector<std::string> *notes)
+    std::vector<std::string> &problems, bool track, SWriteNotes *notes)
 {
 	const std::string label = slotLabel(index, slot);
 	const size_t problemsBefore = problems.size();
@@ -1624,7 +1624,7 @@ bool CMaxMaterialWriter::writeSlotInPlace(uint32 index, uint slot, const CTextur
 namespace {
 
 bool writeTexmapContent(const STexmapParts &parts, const std::vector<CBitmapTex *> &copies, const std::string &label, const SMultiDefinition &multiDef,
-    const CTextureSlot &before, const CTextureSlot &after, bool apply, std::vector<std::string> &problems, std::vector<std::string> *notes)
+    const CTextureSlot &before, const CTextureSlot &after, bool apply, std::vector<std::string> &problems, SWriteNotes *notes)
 {
 	const size_t problemsBefore = problems.size();
 	CSceneClass *texmap = parts.Texmap;
@@ -1650,7 +1650,7 @@ bool writeTexmapContent(const STexmapParts &parts, const std::vector<CBitmapTex 
 			if (!parts.Bitmap->setPath(after.File, err, &replaced)) problems.push_back(label + ": the path " + quoted(after.File) + " cannot be written: " + err);
 			// the path itself holds every character; the 8-bit file name beside it does not
 			else if (replaced && notes)
-				notes->push_back(label + ": the path " + quoted(after.File)
+				notes->Warnings.push_back(label + ": the path " + quoted(after.File)
 				    + " is stored in full. The file also keeps an older copy of it as 8-bit text, which cannot hold every character of this "
 				      "path: there '_' stands for each of them. Should 3ds Max not find the texture, give it a path of Western European "
 				      "characters");
@@ -1665,14 +1665,14 @@ bool writeTexmapContent(const STexmapParts &parts, const std::vector<CBitmapTex 
 			if (!copies[c]->canSetPath(after.File, reason)) problems.push_back(what + " cannot be written: " + reason);
 			else if (apply && !copies[c]->setPath(after.File, err)) problems.push_back(what + " cannot be written: " + err);
 			else if (apply && stale && notes)
-				notes->push_back(label + ": the Standard material under the NeL Material showed " + quoted(shown) + " for this slot, not the slot's file; it now shows "
+				notes->Information.push_back(label + ": the Standard material under the NeL Material showed " + quoted(shown) + " for this slot, not the slot's file; it now shows "
 				    + quoted(after.File) + " too");
 		}
 	}
 	// the modelling program shows the preview of a NeL Multi Bitmap from its bitmap, which only Get and the texture sets set from ID 1
 	if (apply && notes && parts.Multi && before.MultiFiles[0] != after.MultiFiles[0] && before.File == after.File)
-		notes->push_back(label + ": 3ds Max shows the previous image of ID 1 of the NeL Multi Bitmap until Get or a texture set is used there; the export "
-		                         "takes the new file");
+		notes->Information.push_back(label + ": 3ds Max shows the previous image of ID 1 of the NeL Multi Bitmap until Get or a texture set is used there; the export "
+		                                     "takes the new file");
 
 	// The eight file names of a NeL Multi Bitmap
 	for (uint k = 0; k < NumMultiBitmapFiles; ++k)
@@ -1762,8 +1762,8 @@ bool writeTexmapContent(const STexmapParts &parts, const std::vector<CBitmapTex 
 			else if (apply && !copies[k]->setCropApply(after.CropApply, err)) problems.push_back(what + ": " + err);
 		}
 		if (apply && stale && notes)
-			notes->push_back(label + ": the Standard material under the NeL Material showed another crop for this slot than the slot's; it now shows the "
-			                         "slot's crop too");
+			notes->Information.push_back(label + ": the Standard material under the NeL Material showed another crop for this slot than the slot's; it now shows the "
+			                                     "slot's crop too");
 	}
 
 	// Keys of the animated coordinates
@@ -1832,7 +1832,7 @@ CSceneClass *CMaxMaterialWriter::findTexmapWith(const CTextureSlot &content) con
 }
 
 bool CMaxMaterialWriter::pointSlot(uint32 index, uint slot, CSceneClass *texmap, bool apply, std::vector<std::string> &problems,
-    std::vector<std::string> &notes)
+    SWriteNotes &notes)
 {
 	const std::string label = materialLabel(index) + ", texture slot " + NLMISC::toString(slot + 1);
 	CNelMaterial *mtl = nelMaterial(index);
@@ -1863,7 +1863,7 @@ bool CMaxMaterialWriter::pointSlot(uint32 index, uint slot, CSceneClass *texmap,
 }
 
 void CMaxMaterialWriter::writeDelegateMaps(uint32 index, const CMaterialParams &before, const CMaterialParams &after, bool apply,
-    std::vector<std::string> &problems, std::vector<std::string> &notes)
+    std::vector<std::string> &problems, SWriteNotes &notes)
 {
 	const std::string label = materialLabel(index);
 	CStdMat2 *del = delegateOf(index);
@@ -1933,15 +1933,15 @@ void CMaxMaterialWriter::writeDelegateMaps(uint32 index, const CMaterialParams &
 		return which;
 	};
 	if (!inStep.empty())
-		notes.push_back(label + ": the Standard material under the NeL Material now shows " + whichMaps(inStep)
+		notes.Information.push_back(label + ": the Standard material under the NeL Material now shows " + whichMaps(inStep)
 		    + ", as 3ds Max does when the material's rollout is opened; the maps it showed before stay in the file");
 	if (!outOfStep.empty())
-		notes.push_back(label + ": the Standard material under the NeL Material no longer matches " + whichMaps(outOfStep)
+		notes.Information.push_back(label + ": the Standard material under the NeL Material no longer matches " + whichMaps(outOfStep)
 		    + "; 3ds Max brings it in line when the material's rollout is opened");
 }
 
 bool CMaxMaterialWriter::writeSlot(uint32 index, uint slot, const CTextureSlot &before, const CTextureSlot &after, bool apply,
-    std::vector<std::string> &problems, std::vector<std::string> &notes)
+    std::vector<std::string> &problems, SWriteNotes &notes)
 {
 	if (sameTexmap(before, after)) return true;
 	const std::string label = materialLabel(index) + ", texture slot " + NLMISC::toString(slot + 1);
@@ -2121,7 +2121,7 @@ bool CMaxMaterialWriter::trackWritable(uint32 index, uint slot, TTexMatCoord coo
 // Standard delegate values
 
 void CMaxMaterialWriter::writeDelegateValues(uint32 index, const CMaterialParams &before, const CMaterialParams &after, bool apply,
-    std::vector<std::string> &notes)
+    SWriteNotes &notes)
 {
 	const std::string label = materialLabel(index);
 	CStdMat2 *del = delegateOf(index);
@@ -2155,7 +2155,7 @@ void CMaxMaterialWriter::writeDelegateValues(uint32 index, const CMaterialParams
 			}
 		}
 		if (!why.empty())
-			notes.push_back(label + ": the " + CStdMat2::valueName(m.Value) + " of the Standard material under the NeL Material is not kept in step (" + why
+			notes.Information.push_back(label + ": the " + CStdMat2::valueName(m.Value) + " of the Standard material under the NeL Material is not kept in step (" + why
 			    + "); 3ds Max shows its old value until the material's rollout is opened");
 	}
 }
@@ -2163,7 +2163,7 @@ void CMaxMaterialWriter::writeDelegateValues(uint32 index, const CMaterialParams
 // ---------------------------------------------------------------------------------------------
 
 bool CMaxMaterialWriter::writeMaterial(uint32 index, const CMaterialParams &after, bool apply, std::vector<std::string> &problems,
-    std::vector<std::string> &notes)
+    SWriteNotes &notes)
 {
 	const std::string label = materialLabel(index);
 	const size_t problemsBefore = problems.size();

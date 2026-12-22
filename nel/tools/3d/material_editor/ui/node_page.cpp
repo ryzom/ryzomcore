@@ -1254,8 +1254,12 @@ void CNodePage::refreshHeader()
 		noted += rowNote(row.Prop, false).isEmpty() ? 0 : 1;
 		consequences += rowNote(row.Prop, true).isEmpty() ? 0 : 1;
 	}
+	// (it matters once one of the nodes has an edit: until then the export writes what the file holds)
+	bool edited = false;
+	for (quint32 id : m_Nodes)
+		edited = edited || m_Scene->nodePropsEdited(id);
 	if (noted)
-		say(SNote(ProblemWarning, noted == 1 ? QString("The export does not follow 1 property wholly") : QString("The export does not follow %1 properties wholly").arg(noted),
+		say(SNote(edited ? ProblemWarning : ProblemInformation, noted == 1 ? QString("The export does not follow 1 property wholly") : QString("The export does not follow %1 properties wholly").arg(noted),
 		    noted == 1 ? QString("One property shown here has its caption in the color of a warning: the export of this file does not follow a change "
 		                         "of it, or not wholly. Its tooltip says what the export leaves out.")
 		               : QString("%1 of the properties shown here have their caption in the color of a warning: the export of this file does not "

@@ -192,7 +192,7 @@ public:
 	std::unique_ptr<ILightmapSceneSource> lightmapSceneSource(const CDocument &document, const std::shared_ptr<IBackend> &self,
 	    QString &reason) const override;
 	QStringList writtenFiles() const override { return m_Written; }
-	QStringList saveNotes() const override { return m_SaveNotes; }
+	SSaveNotes saveNotes() const override { return m_SaveNotes; }
 	QString thumbnailNote() const override { return m_ThumbnailNote; }
 	bool canEditMaterial(const CDocument &document, TNodeId id, QString *reason) const override;
 	bool canEditParam(const CDocument &document, TNodeId id, const NLMTL::CParamKey &key, QString *reason) const override;
@@ -373,7 +373,7 @@ private:
 	/// The structural changes and the values the writer cannot write; with apply the values are
 	/// written into the writer's document. With overrideId, that material is taken with
 	/// overrideParams instead of its parameters in the document.
-	void collectChanges(const CDocument &document, CMaxMaterialWriter &writer, bool apply, QStringList &problems, QStringList &notes,
+	void collectChanges(const CDocument &document, CMaxMaterialWriter &writer, bool apply, QStringList &problems, SSaveNotes &notes,
 	    TNodeId overrideId = NoNode, const NLMTL::CMaterialParams *overrideParams = nullptr) const;
 	bool saveLocked(const CDocument &document, bool overwriteChanged, QString &error);
 	/// rebuildShapes, tryRebuildShapes and tryRebuild: wait for the shared build, or Busy when it is held.
@@ -556,7 +556,7 @@ private:
 	std::vector<uint32> m_ShapeNodeIndex;
 	std::map<TNodeId, SLoadedNode> m_LoadedNodes;
 	QStringList m_Written;
-	QStringList m_SaveNotes;
+	SSaveNotes m_SaveNotes;
 	QString m_ThumbnailNote;
 	SLoadContext m_Context;
 	std::map<PIPELINE::MAX::CSceneClass *, TNodeId> m_NodeOf;

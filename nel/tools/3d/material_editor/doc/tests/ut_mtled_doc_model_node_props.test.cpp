@@ -952,7 +952,8 @@ TEST_F(CUTMtledDocModelNodeProps, ACopyWithItsDataInsideHasThePropertiesOfTheNod
 	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, a), DontExport, CPropValue::fromBool(true), 0, &error)) << error.toStdString();
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
 	const QString target = QString::fromStdString(m_Project.graphics()) + "/props/copy.gltf";
-	QStringList written, notes;
+	QStringList written;
+	SSaveNotes notes;
 	ASSERT_TRUE(doc->backend()->writeGltfCopy(*doc, target, written, notes, error)) << error.toStdString();
 	const std::map<std::string, CNodePropValues> copied = libraryRead(target.toStdString());
 	ASSERT_TRUE(copied.count("A") && copied.count("B"));

@@ -609,19 +609,21 @@ CSceneFileCommands::TStart CSceneFileCommands::saveAsGltf(const QString &given, 
 		emit jobStarted();
 		return StartRunning;
 	}
-	QStringList written, notes;
+	QStringList written;
+	SSaveNotes notes;
 	if (!d->backend() || !d->backend()->writeGltfCopy(*d, target, written, notes, error))
 	{
 		error = QString("%1 was not saved as '%2': %3").arg(nameOf(d->path()), nameOf(target), error);
 		return StartRefused;
 	}
 	// the edits are in the copy: the scene in place of it is dropped without a question
+	m_SaveAsNotes = notes.all();
 	if (!openSaved(target, d->path(), written, notes, false, false, byEndpoint, error))
 		return StartRefused;
 	return StartDone;
 }
 
-bool CSceneFileCommands::openSaved(const QString &target, const QString &source, const QStringList &written, const QStringList &notes, bool askAboutEdits,
+bool CSceneFileCommands::openSaved(const QString &target, const QString &source, const QStringList &written, const SSaveNotes &notes, bool askAboutEdits,
     bool sourceChanged, bool byEndpoint, QString &error)
 {
 	IEditorDocument *a = active();
@@ -629,11 +631,13 @@ bool CSceneFileCommands::openSaved(const QString &target, const QString &source,
 	// a scene with edits made while the converter ran is asked about; one opened meanwhile in its place stays
 	const bool ours = !before.isEmpty() && CProject::samePath(before, source);
 	// what the save said of the file is shown whether or not the glTF opens
-	const QString said = notes.isEmpty() ? QString() : QString("%1: %2").arg(nameOf(target), notes.join(" "));
+	const QString said = notes.Warnings.isEmpty() ? QString() : QString("%1: %2").arg(nameOf(target), notes.Warnings.join(" "));
+	// what became of the files goes with what the status bar says of the save
+	const QString files = notes.Files.isEmpty() ? QString() : " " + notes.Files.join(" ");
 	if (!ours)
 	{
 		m_SaveAsNotOpened = "The scene shown is another file now: the glTF was written and not opened.";
-		m_Window->showHint(QString("Saved as %1 (%2 files written); the scene shown now stays: open the glTF with File > Open.").arg(nameOf(target), QString::number(written.size())), 10000);
+		m_Window->showHint(QString("Saved as %1 (%2 files written); the scene shown now stays: open the glTF with File > Open.").arg(nameOf(target), QString::number(written.size())) + files, 10000);
 		if (!said.isEmpty())
 			m_Window->showError(said);
 		emit savedAs(target);
@@ -657,7 +661,7 @@ bool CSceneFileCommands::openSaved(const QString &target, const QString &source,
 			m_SaveAsNotOpened = QString("%1 got unsaved edits while it was saved as glTF: the glTF was written without them and not opened (open it once "
 			                            "they are saved or dropped).")
 			                        .arg(nameOf(before));
-		m_Window->showHint(QString("Saved as %1 (%2 files written)").arg(nameOf(target), QString::number(written.size())), 10000);
+		m_Window->showHint(QString("Saved as %1 (%2 files written).").arg(nameOf(target), QString::number(written.size())) + files, 10000);
 		if (!said.isEmpty())
 			m_Window->showError(said);
 		emit savedAs(target);
@@ -688,7 +692,8 @@ bool CSceneFileCommands::openSaved(const QString &target, const QString &source,
 				                            "changes in the glTF).")
 				                        .arg(nameOf(before), nameOf(target), how);
 			m_Window->showHint(QString("Saved as %1 (%2 files written); %3 stays open, with changes the glTF does not have.")
-			                       .arg(nameOf(target), QString::number(written.size()), nameOf(before)),
+			                       .arg(nameOf(target), QString::number(written.size()), nameOf(before))
+			        + files,
 			    10000);
 			if (!said.isEmpty())
 				m_Window->showError(said);
@@ -706,7 +711,7 @@ bool CSceneFileCommands::openSaved(const QString &target, const QString &source,
 	{
 		if (error.isEmpty())
 			error = QString("Saved as %1, which was not opened: the scene keeps its edits. Open the glTF with File > Open.").arg(nameOf(target));
-		m_Window->showHint(QString("Saved as %1 (%2 files written)").arg(nameOf(target), QString::number(written.size())), 10000);
+		m_Window->showHint(QString("Saved as %1 (%2 files written).").arg(nameOf(target), QString::number(written.size())) + files, 10000);
 		if (!said.isEmpty())
 			m_Window->showError(said);
 		emit savedAs(target);
@@ -714,7 +719,8 @@ bool CSceneFileCommands::openSaved(const QString &target, const QString &source,
 	}
 	// said once the new scene is shown (the load says its own stages meanwhile)
 	m_OpenedHint = QString("Saved as %1 (%2 files written): the editor continues on it with an undo history of its own; %3 on disk is as it was last saved.")
-	                   .arg(nameOf(target), QString::number(written.size()), nameOf(before));
+	                   .arg(nameOf(target), QString::number(written.size()), nameOf(before))
+	    + files;
 	m_OpenedHintPath = target;
 	m_OpenedNotes = said;
 	onSceneChanged();
@@ -812,7 +818,7 @@ void CSceneFileCommands::finishSaveAs()
 		return;
 	}
 	// what the conversion said of the file (a part it left out, a zone it could not make): shown with the new scene
-	QStringList notes;
+	SSaveNotes notes;
 	if (!result.Steps.empty())
 	{
 		const SStepResult &step = result.Steps[0];
@@ -820,13 +826,13 @@ void CSceneFileCommands::finishSaveAs()
 		if (!said.isEmpty())
 		{
 			const int shown = 8;
-			notes << QString("Save As glTF of %1 said: %2%3")
-			             .arg(nameOf(m_Source), said.mid(0, shown).join(" "),
-			                 said.size() > shown ? QString(" ... and %1 more (the log of the editor has them all).").arg(said.size() - shown) : QString());
+			notes.Warnings << QString("Save As glTF of %1 said: %2%3")
+			                      .arg(nameOf(m_Source), said.mid(0, shown).join(" "),
+			                          said.size() > shown ? QString(" ... and %1 more (the log of the editor has them all).").arg(said.size() - shown) : QString());
 			nlinfo("Material editor: the conversion of %s said:\n%s", m_Source.toUtf8().constData(), said.join("\n").toUtf8().constData());
 		}
 	}
-	m_SaveAsNotes = notes;
+	m_SaveAsNotes = notes.all();
 	QString openError;
 	const bool changed = fileStamp(m_Source) != m_SourceStamp;
 	if (!openSaved(m_SaveAsTarget, m_Source, written, notes, true, changed, m_SaveAsByEndpoint, openError) && !openError.isEmpty())

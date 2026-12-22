@@ -810,7 +810,7 @@ void CSessionController::adopt(IEditorDocument *document)
 	// what a save said, whoever saved (Save, the control endpoint), and its end at a revert
 	connect(document, &IEditorDocument::saveNotesChanged, this, [this, guarded]() {
 		if (guarded && guarded == m_Active)
-			m_Window->materialPanel()->setSaveNotes(guarded->saveNotes());
+			m_Window->materialPanel()->setSaveNotes(guarded->saveWarnings());
 	});
 	if (IEditorScene *scene = document->scene())
 	{
@@ -872,7 +872,7 @@ void CSessionController::activate(IEditorDocument *document)
 		m_Window->undoGroup()->setActiveStack(nullptr);
 	}
 	m_Window->setDocumentTitle(document ? document->path() : QString(), document && document->isDirty());
-	m_Window->materialPanel()->setSaveNotes(document ? document->saveNotes() : QStringList());
+	m_Window->materialPanel()->setSaveNotes(document ? document->saveWarnings() : QStringList());
 	updateStorage();
 	updateDiskNotice();
 	m_Window->fileNotices()->clearNotice(s_SaveNotice);
@@ -1756,7 +1756,7 @@ void CSessionController::showSaveNotes(IEditorDocument *document)
 	// panel lists the notes of the shown model whoever saved (saveNotesChanged)
 	if (!document)
 		return;
-	const QStringList lines = document->saveNotes();
+	const QStringList lines = document->saveWarnings();
 	if (!lines.isEmpty())
 		m_Window->showError(QString("%1: %2").arg(fileNameOf(document->path()), lines.join(" ")));
 }

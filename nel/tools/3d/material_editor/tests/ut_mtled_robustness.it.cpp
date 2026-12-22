@@ -194,6 +194,13 @@ TEST(CUTMtledRobustness, aModelWhoseTexturesAreAllMissing)
 	NL3D::CMeshBaseInstance *instance = dynamic_cast<NL3D::CMeshBaseInstance *>(handle.getObjectPtr());
 	ASSERT_TRUE(instance);
 	EXPECT_TRUE(dynamic_cast<CPlaceholderTexture *>(instance->Materials[places.first().second].getTexture(0)));
+	EXPECT_EQ(ProblemError, f.window()->materialPanel()->noticeLevel());
+	// the slot switched off: nothing reads its texture, and that it is not found needs no attention
+	f.target()->requestEdit(CParamKey(P_bEnableSlot_1), CParamValue::fromBool(false), SInteraction::single());
+	f.settle(200);
+	EXPECT_EQ(ProblemInformation, f.window()->materialPanel()->noticeLevel()) << f.window()->materialPanel()->messageText().toStdString();
+	EXPECT_TRUE(f.window()->materialPanel()->messageText().contains("bark_lost.png")) << f.window()->materialPanel()->messageText().toStdString();
+	f.window()->undoAction()->trigger();
 }
 
 TEST(CUTMtledRobustness, aSidecarThatCannotBeWritten)

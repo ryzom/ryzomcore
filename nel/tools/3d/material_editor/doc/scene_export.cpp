@@ -893,7 +893,7 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 	const int failed = result.failedCount();
 	const double seconds = (double)result.Milliseconds / 1000.0;
 	if (result.Cancelled)
-		add(QString("The export of %1 was cancelled: nothing was written into '%2'.").arg(name, native(folder)), SeverityWarning);
+		add(QString("The export of %1 was cancelled: nothing was written into '%2'.").arg(name, native(folder)), SeverityInfo);
 	else if (!result.Error.isEmpty())
 		add(QString("%1 was not exported: %2").arg(name, result.Error), SeverityError);
 	else

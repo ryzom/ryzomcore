@@ -52,6 +52,7 @@ class QWidget;
 namespace NLMTLDOC {
 class CDocument;
 class CToolJob;
+struct SSaveNotes;
 }
 
 /**
@@ -195,7 +196,7 @@ private:
 	/// The new glTF in place of the scene (askAboutEdits: edits made meanwhile are asked about, else dropped: they are in
 	/// the copy; sourceChanged: the file is no longer the version that was converted, which is asked about the same way);
 	/// the status bar says what to know.
-	bool openSaved(const QString &target, const QString &source, const QStringList &written, const QStringList &notes, bool askAboutEdits, bool sourceChanged,
+	bool openSaved(const QString &target, const QString &source, const QStringList &written, const NLMTLDOC::SSaveNotes &notes, bool askAboutEdits, bool sourceChanged,
 	    bool byEndpoint, QString &error);
 	void showResult();
 	/// The result in the window, its errors red and its warnings amber (NLMTLUI::severityColour), again when the theme changes.

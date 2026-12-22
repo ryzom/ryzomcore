@@ -589,10 +589,13 @@ public:
 	/// The parameters or the name of a node differ from the load or the last save (undoing every edit
 	/// makes it unedited again); a node that was not loaded is edited.
 	bool isEditedSinceLoad(TNodeId id) const;
-	/// What the last save said besides its result, one line each, whether it wrote or failed: the
-	/// backend's IBackend::saveNotes (a material kept as it was and why, what was not kept in step, a
-	/// sidecar removed). Empty before a save and after a revert; saveNotesChanged tells a change.
-	const QStringList &saveNotes() const { return m_SaveNotes; }
+	/// What the last save said besides its result, one line each, whether it wrote or failed: the backend's
+	/// IBackend::saveNotes and the texts the form of the file changed, the lines that need attention first. Empty before a save
+	/// and after a revert; saveNotesChanged tells a change.
+	QStringList saveNotes() const { return m_SaveNotes.all(); }
+	/// Of these the lines that need attention, and what became of the files (SSaveNotes).
+	const QStringList &saveWarnings() const { return m_SaveNotes.Warnings; }
+	const QStringList &saveFileNotes() const { return m_SaveNotes.Files; }
 	/// Where a save of a .max file takes the picture of its thumbnail from (IBackend::thumbnailNote): set by the window
 	/// for the document its view shows, none otherwise (a save then keeps the file's thumbnail).
 	void setThumbnailSource(const TThumbnailSource &source) { m_ThumbnailSource = source; }
@@ -777,7 +780,7 @@ private:
 	void refreshTextureProblems(CMaterialNode &node);
 	void scheduleRebuild(TNodeId id);
 	void runScheduledRebuild();
-	void setSaveNotes(const QStringList &notes);
+	void setSaveNotes(const SSaveNotes &notes);
 	/// The lines of m_Replaced whose text the material still has.
 	QStringList replacedNotes() const;
 
@@ -790,7 +793,7 @@ private:
 	SBackendCapabilities m_Capabilities;
 	TLoadState m_LoadState;
 	std::vector<SProblem> m_Messages;
-	QStringList m_SaveNotes;
+	SSaveNotes m_SaveNotes;
 	TThumbnailSource m_ThumbnailSource;
 	QString m_ThumbnailNote;
 	/// The texts of this session in which the file's form replaced a character (IBackend::storedParams): the

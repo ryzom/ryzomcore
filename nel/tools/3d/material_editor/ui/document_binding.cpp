@@ -1560,6 +1560,16 @@ QStringList CDocumentBindingDocument::saveNotes() const
 	return m_Document ? m_Document->saveNotes() : QStringList();
 }
 
+QStringList CDocumentBindingDocument::saveWarnings() const
+{
+	return m_Document ? m_Document->saveWarnings() : QStringList();
+}
+
+QStringList CDocumentBindingDocument::saveFileNotes() const
+{
+	return m_Document ? m_Document->saveFileNotes() : QStringList();
+}
+
 void CDocumentBindingDocument::setThumbnailSource(const std::function<bool(uint width, uint height, std::vector<uint8> &rgb, QString &why)> &source)
 {
 	if (m_Document)

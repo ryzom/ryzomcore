@@ -75,6 +75,22 @@ namespace NLMTLDOC {
 class CDocument;
 class CSessionProject;
 
+/// What a save says besides its result, a line each, whether it wrote or failed
+struct SSaveNotes
+{
+	/// What needs attention: what was not written and why, what the edit changed besides its value, a version that has no copy, a
+	/// view that could not be loaded again.
+	QStringList Warnings;
+	/// What became of the files: the backup written, the file the data went into, a sidecar removed.
+	QStringList Files;
+	/// How the parts the export does not read were kept (the Standard material under a NeL Material, the material library).
+	QStringList Information;
+
+	QStringList all() const { return Warnings + Files + Information; }
+	bool isEmpty() const { return Warnings.isEmpty() && Files.isEmpty() && Information.isEmpty(); }
+	void clear() { *this = SSaveNotes(); }
+};
+
 /// What a backend is given to load a file.
 struct SLoadContext
 {
@@ -488,12 +504,10 @@ public:
 
 	/// After a successful save: the files that were written (the document records their new stamps).
 	virtual QStringList writtenFiles() const { return QStringList(); }
-	/// After a save, whether it wrote or failed: what the user should know about it besides its result,
-	/// one line each (a material kept as it was and why, what was not kept in step, animations a value
-	/// at tick 0 changed, a sidecar removed or left with other content, a view that could not be
-	/// reloaded). Every backend tells it here only; the document reads it after each save
+	/// After a save, whether it wrote or failed: what the user should know about it besides its result, one line each, by its
+	/// kind (SSaveNotes). Every backend tells it here only; the document reads it after each save
 	/// (CDocument::saveNotes).
-	virtual QStringList saveNotes() const { return QStringList(); }
+	virtual SSaveNotes saveNotes() const { return SSaveNotes(); }
 	/// After a save of a file that has a thumbnail: why the backend kept it as it was in place of a picture of the scene
 	/// (CDocument::thumbnailSource gave none, and why); empty when it wrote one, or for a file without a thumbnail. Information,
 	/// not a problem of the save (CDocument::thumbnailNote).
@@ -767,7 +781,7 @@ public:
 	/// and the materials of the primitives as the document assigns them. The model file, its sidecar and the backend stay
 	/// as they are. written receives the files written (target first), notes what to know about the copy. False, with the
 	/// reason, when nothing was written. The default refuses.
-	virtual bool writeGltfCopy(const CDocument &document, const QString &target, QStringList &written, QStringList &notes, QString &error)
+	virtual bool writeGltfCopy(const CDocument &document, const QString &target, QStringList &written, SSaveNotes &notes, QString &error)
 	{
 		(void)document;
 		(void)target;

@@ -54,6 +54,7 @@
 #include "ui/main_window.h"
 #include "ui/messages_panel.h"
 #include "ui/node_page.h"
+#include "ui/note_list.h"
 #include "ui/scene_panel.h"
 #include "ui/scene_tree_model.h"
 #include "ui/session_controller.h"
@@ -778,6 +779,9 @@ TEST(CUTMtledNodePage, aNodeOfAGltfModel)
 	EXPECT_TRUE(distance.ToolTip.contains("reads this property for neither")) << distance.ToolTip.toStdString();
 	EXPECT_TRUE(page->rowState(Collision).Note.contains("writes no collision mesh")) << page->rowState(Collision).Note.toStdString();
 	EXPECT_TRUE(page->messageText().contains("the export of this file does not follow a change of them")) << page->messageText().toStdString();
+	// nothing was changed yet: good to know, and no mark on the tab of the page
+	EXPECT_EQ(ProblemInformation, page->noticeLevel());
+	EXPECT_EQ(ProblemInformation, page->noteList()->lineLevel(0)) << page->noteList()->lines().join("; ").toStdString();
 
 	// the click on Don't export: one undo step, the words of the node follow, and the save writes it
 	QCheckBox *dontExport = qobject_cast<QCheckBox *>(page->control(DontExport));
@@ -792,6 +796,7 @@ TEST(CUTMtledNodePage, aNodeOfAGltfModel)
 	EXPECT_TRUE(dontExport->isChecked());
 	EXPECT_TRUE(page->exportLabel()->text().contains("flagged not to export")) << page->exportLabel()->text().toStdString();
 	EXPECT_FALSE(f.controller()->activeDocument()->scene()->nodeDraws(node, ShowExportedOnly));
+	EXPECT_EQ(ProblemWarning, page->noticeLevel()) << "the node has an edit";
 	// the Scene panel marks the node whose properties have unsaved edits, and no other
 	CSceneTreeModel *tree = window->scenePanel()->model();
 	const quint32 other = nodeNamed(doc, "Right");

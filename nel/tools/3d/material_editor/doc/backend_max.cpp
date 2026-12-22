@@ -4536,7 +4536,7 @@ bool CMaxBackend::zoneExportWithName(const CDocument &document, TSceneNodeId nod
 	return true;
 }
 
-void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &writer, bool apply, QStringList &problems, QStringList &notes,
+void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &writer, bool apply, QStringList &problems, SSaveNotes &notes,
     TNodeId overrideId, const NLMTL::CMaterialParams *overrideParams) const
 {
 	writer.beginPass();
@@ -4564,7 +4564,8 @@ void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &
 			problems << QString("'%1' was removed: removing materials from a .max file is not available.").arg(it->second.Name);
 
 	// Values
-	std::vector<std::string> wp, wn;
+	std::vector<std::string> wp;
+	SWriteNotes wn;
 	for (size_t i = 0; i < ids.size(); ++i)
 	{
 		const CMaterialNode *n = document.node(ids[i]);
@@ -4635,16 +4636,18 @@ void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &
 	// The scene's material library is not edited: what the file holds after the save, in words
 	for (std::set<uint32>::const_iterator it = assigned.begin(); it != assigned.end(); ++it)
 		if (!writer.libraryHolds(*it))
-			wn.push_back("material '" + writer.materialName(*it) + "': the material is on the node; the scene's material library was not changed (it does not "
-			                                                       "list this material)");
+			wn.Information.push_back("material '" + writer.materialName(*it) + "': the material is on the node; the scene's material library was not changed (it does not "
+			                                                                   "list this material)");
 	for (std::set<uint32>::const_iterator it = takenOff.begin(); it != takenOff.end(); ++it)
 		if (!onNodes.count(*it) && writer.libraryHolds(*it))
-			wn.push_back("material '" + writer.materialName(*it) + "': it is on no node now; the scene's material library was not changed and still lists it, "
-			                                                       "so the file keeps it");
+			wn.Information.push_back("material '" + writer.materialName(*it) + "': it is on no node now; the scene's material library was not changed and still lists it, "
+			                                                                   "so the file keeps it");
 	for (size_t i = 0; i < wp.size(); ++i)
 		problems << fromUtf8(wp[i]);
-	for (size_t i = 0; i < wn.size(); ++i)
-		notes << fromUtf8(wn[i]);
+	for (const std::string &line : wn.Warnings)
+		notes.Warnings << fromUtf8(line);
+	for (const std::string &line : wn.Information)
+		notes.Information << fromUtf8(line);
 }
 
 namespace {
@@ -4756,7 +4759,8 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 		                    .arg(n ? n->name() : QString::number(m_Conversions[i].Material), why)));
 		return false;
 	}
-	QStringList problems, notes;
+	QStringList problems;
+	SSaveNotes notes;
 	{
 		readAtFrame0Where(m_Context, fresh.scene());
 		CMaxMaterialWriter writer(fresh);
@@ -5047,30 +5051,27 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 			const CMaterialNode *n = document.node(c.Material);
 			const QString name = n ? n->name() : QString::number(c.Material);
 			if (c.Record.SampleSlots)
-				m_SaveNotes << QString("'%1' is still shown as a Standard material in %2 of the 3ds Max Material Editor: edits made there do not reach the "
-				                       "NeL Material's values. To edit the NeL Material in 3ds Max, get it from the scene into the slot there.")
-				                   .arg(name, c.Record.SampleSlots == 1 ? QString("a sample slot") : QString("%1 sample slots").arg(c.Record.SampleSlots));
+				m_SaveNotes.Warnings << QString("'%1' is still shown as a Standard material in %2 of the 3ds Max Material Editor: edits made there do not reach the "
+				                                "NeL Material's values. To edit the NeL Material in 3ds Max, get it from the scene into the slot there.")
+				                            .arg(name, c.Record.SampleSlots == 1 ? QString("a sample slot") : QString("%1 sample slots").arg(c.Record.SampleSlots));
 			if (c.AlphaTested && n && n->params().bAlphaBlend)
-				m_SaveNotes << QString("'%1' was alpha tested as a Standard material and is alpha blended as a NeL Material, as the NeL Material script "
-				                       "converts it: check it in the view.")
-				                   .arg(name);
+				m_SaveNotes.Warnings << QString("'%1' was alpha tested as a Standard material and is alpha blended as a NeL Material, as the NeL Material script "
+				                                "converts it: check it in the view.")
+				                            .arg(name);
 			if (!c.Record.Unverified.empty())
-				m_SaveNotes << QString("'%1': %2").arg(name, libraryWords(c.Record.Unverified));
+				m_SaveNotes.Warnings << QString("'%1': %2").arg(name, libraryWords(c.Record.Unverified));
 		}
 	}
 	const PIPELINE::MAX::CMaxDocument::SSaveReport &report = fresh.lastSaveReport();
 	const QString bak = QFileInfo(fromUtf8(report.BackupPath)).fileName();
 	if (report.Backup == PIPELINE::MAX::CMaxDocument::SSaveReport::BackupReplaced)
-		m_SaveNotes << QString("The backup '%1' was not a complete file: it holds the file as it was before this save now.").arg(fromUtf8(report.BackupPath));
+		m_SaveNotes.Files << QString("The backup '%1' was not a complete file: it holds the file as it was before this save now.").arg(fromUtf8(report.BackupPath));
 	else if (report.Backup == PIPELINE::MAX::CMaxDocument::SSaveReport::BackupWritten)
-		m_SaveNotes << QString("The backup '%1' holds the file as it was before this save.").arg(bak);
+		m_SaveNotes.Files << QString("The backup '%1' holds the file as it was before this save.").arg(bak);
 	else if (report.Backup == PIPELINE::MAX::CMaxDocument::SSaveReport::BackupKept && replacedOther)
-		m_SaveNotes << QString("The backup '%1' (%2) was kept as it was: it holds an older version of the file. The version another program had written, "
-		                       "which this save replaced, has no copy.")
-		                   .arg(bak, backupTime(fromUtf8(report.BackupPath)));
-	else if (report.Backup == PIPELINE::MAX::CMaxDocument::SSaveReport::BackupKept)
-		m_SaveNotes << QString("The backup '%1' (%2) was kept as it was: it holds the file as it was before an earlier save.")
-		                   .arg(bak, backupTime(fromUtf8(report.BackupPath)));
+		m_SaveNotes.Warnings << QString("The backup '%1' (%2) was kept as it was: it holds an older version of the file. The version another program had written, "
+		                                "which this save replaced, has no copy.")
+		                            .arg(bak, backupTime(fromUtf8(report.BackupPath)));
 	// The file other scenes reference is the one written now: its cached scene goes whatever its size and
 	// time say (a save within the same second, of the same size, would keep the old one)
 	MAXSHAPE::dropCachedScene(path);
@@ -5095,7 +5096,7 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 	}
 	else
 	{
-		m_SaveNotes << QString("The saved file was written and verified, but the view could not load it again; revert to view it.");
+		m_SaveNotes.Warnings << QString("The saved file was written and verified, but the view could not load it again; revert to view it.");
 	}
 	return true;
 }
@@ -5610,7 +5611,8 @@ bool CMaxBackend::nameWritable(TNodeId id, QString *reason) const
 
 QStringList CMaxBackend::unwritableChanges(const CDocument &document) const
 {
-	QStringList problems, notes;
+	QStringList problems;
+	SSaveNotes notes;
 	if (!m_SaveUnavailable.isEmpty() || !m_LoadedWriter)
 	{
 		problems << (m_SaveUnavailable.isEmpty() ? QString("The file is not loaded.") : m_SaveUnavailable);
@@ -5721,7 +5723,8 @@ bool CMaxBackend::canWriteParams(const CDocument &document, TNodeId id, const NL
 		return false;
 	}
 	// Refused only for what the edit brings in: problems the document has without it are its own
-	QStringList problems, notes, before;
+	QStringList problems, before;
+	SSaveNotes notes;
 	collectChanges(document, *m_LoadedWriter, false, problems, notes, id, &after);
 	if (problems.isEmpty())
 		return true;

@@ -796,7 +796,8 @@ TEST_F(CUTMtledDocMaxSave, AValueNeLStopsOnIsChosenAgainAndWritten)
 		ASSERT_TRUE(d.load(copy, err)) << err;
 		CMaxMaterialWriter writer(d);
 		broken.iBlendSrcFunc = 255;
-		std::vector<std::string> problems, notes;
+		std::vector<std::string> problems;
+		SWriteNotes notes;
 		ASSERT_TRUE(writer.writeMaterial(index, broken, true, problems, notes)) << (problems.empty() ? std::string() : problems[0]);
 		ASSERT_TRUE(d.save(err)) << err;
 	}
@@ -902,8 +903,8 @@ TEST_F(CUTMtledDocMaxSave, EveryParameterOfTheCatalogue)
 		std::set<uint32> edits;
 		edits.insert(index);
 		expectLocal(originalCopy, copy, edits);
-		for (int i = 0; i < backend->saveNotes().size(); ++i)
-			std::cout << "  note: " << toUtf8(backend->saveNotes()[i]) << std::endl;
+		for (const QString &note : backend->saveNotes().all())
+			std::cout << "  note: " << toUtf8(note) << std::endl;
 
 		// Every shader type, then every texture slot preset and alpha preset, each saved
 		QString why;
@@ -3040,7 +3041,7 @@ TEST_F(CUTMtledDocMaxSave, DerivedFlagsDrivenByOnOffControllers)
 	}
 	// What the save had to tell reaches the document: in this file the On/Off controller of
 	// bLightMap has a toggle, which the new value at tick 0 inverted
-	EXPECT_TRUE(doc->saveNotes() == backend->saveNotes());
+	EXPECT_TRUE(doc->saveNotes() == backend->saveNotes().all());
 	EXPECT_TRUE(doc->saveNotes().join("\n").contains("'bLightMap' is driven by an On/Off controller")) << toUtf8(doc->saveNotes().join("\n"));
 	for (int i = 0; i < doc->saveNotes().size(); ++i)
 		std::cout << "  note: " << toUtf8(doc->saveNotes()[i]) << std::endl;
@@ -3112,7 +3113,8 @@ TEST_F(CUTMtledDocMaxSave, ExportTextureMatrixDrivenByOnOff)
 		CMaxMaterialWriter w(d);
 		uint32 index;
 		ASSERT_TRUE(backend->storageIndex(id, index));
-		std::vector<std::string> problems, notes;
+		std::vector<std::string> problems;
+		SWriteNotes notes;
 		ASSERT_TRUE(w.writeMaterial(index, p, true, problems, notes)) << (problems.empty() ? std::string() : problems[0]);
 		NLMTL::CMaterialParams read;
 		ASSERT_TRUE(w.fileParams(index, read, err));
@@ -3394,13 +3396,16 @@ TEST_F(CUTMtledDocMaxSave, AFollowingDelegateMapLeftOutOfStepIsSaid)
 	ASSERT_TRUE(writer.fileParams(index, params, err)) << err;
 	params.Slots[0].Enabled = !params.Slots[0].Enabled;
 	writer.beginPass();
-	std::vector<std::string> problems, notes;
+	std::vector<std::string> problems;
+	SWriteNotes notes;
 	writer.writeMaterial(index, params, false, problems, notes);
 	EXPECT_TRUE(problems.empty()) << (problems.empty() ? std::string() : problems[0]);
 	std::vector<std::string> said;
-	for (size_t i = 0; i < notes.size(); ++i)
-		if (notes[i].find("Standard") != std::string::npos)
-			said.push_back(notes[i]);
+	// (the export reads nothing of it, and it comes right by itself: information)
+	EXPECT_TRUE(notes.Warnings.empty()) << notes.Warnings[0];
+	for (const std::string &note : notes.Information)
+		if (note.find("Standard") != std::string::npos)
+			said.push_back(note);
 	ASSERT_EQ(1u, said.size()) << (said.empty() ? std::string() : said[0]);
 	EXPECT_NE(std::string::npos, said[0].find("the Standard material under the NeL Material no longer matches texture slot 1 in its ambient map; 3ds Max "
 	                                          "brings it in line when the material's rollout is opened"))
@@ -3675,7 +3680,9 @@ TEST_F(CUTMtledDocMaxSave, SaveRefusedWhenTheFileChangedOnDisk)
 	EXPECT_FALSE(doc->isDirty());
 	EXPECT_FALSE(bytesOf(copy) == other);
 	EXPECT_TRUE(bytesOf(copy + ".bak") == other) << "the backup holds the version the save replaced";
-	EXPECT_TRUE(doc->saveNotes().contains(QString("The backup '%1' holds the file as it was before this save.").arg(bakName))) << toUtf8(doc->saveNotes().join(" | "));
+	// (a backup written needs no attention: it is what became of the files)
+	EXPECT_EQ(doc->saveFileNotes(), QStringList(QString("The backup '%1' holds the file as it was before this save.").arg(bakName))) << toUtf8(doc->saveNotes().join(" | "));
+	EXPECT_TRUE(doc->saveWarnings().isEmpty()) << toUtf8(doc->saveWarnings().join(" | "));
 	expectReloadEquals(doc);
 	QString what;
 	EXPECT_FALSE(doc->changedOnDisk(&what)) << what.toStdString();
@@ -3690,8 +3697,15 @@ TEST_F(CUTMtledDocMaxSave, SaveRefusedWhenTheFileChangedOnDisk)
 	EXPECT_TRUE(consequence.contains("Copy the file first to keep the version on disk now.")) << toUtf8(consequence);
 	EXPECT_EQ(SaveOk, doc->save(SaveOverwrite, &error)) << error.toStdString();
 	EXPECT_TRUE(bytesOf(copy + ".bak") == other) << "the backup is kept";
-	const QString notes = doc->saveNotes().join(" | ");
+	const QString notes = doc->saveWarnings().join(" | ");
 	EXPECT_TRUE(notes.contains("The version another program had written, which this save replaced, has no copy.")) << toUtf8(notes);
+
+	// The next save, of the version this editor wrote: the backup stays as every save after the first leaves it, which is not said
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!doc->node(id)->params().bTwoSided)));
+	EXPECT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	EXPECT_TRUE(bytesOf(copy + ".bak") == other) << "the backup is kept";
+	EXPECT_FALSE(doc->saveNotes().join(" | ").contains("backup")) << toUtf8(doc->saveNotes().join(" | "));
+	EXPECT_TRUE(doc->saveWarnings().isEmpty()) << toUtf8(doc->saveWarnings().join(" | "));
 }
 
 namespace {

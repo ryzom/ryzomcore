@@ -406,6 +406,38 @@ TEST(CUTMtledInfoSplit, theTabHasTheMarkOfWhatIsWrong)
 	w.Window.close();
 }
 
+// A save that went well leaves nothing on the page: the backup it wrote is no matter of the material. What it did not write is a
+// warning there
+TEST(CUTMtledInfoSplit, aSaveThatWentWellLeavesNoNote)
+{
+	NEED_CORPUS();
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(NLMTLCORPUS::Building, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	ASSERT_TRUE(f.open(NLMTLCORPUS::Building, error)) << error.toStdString();
+	NLMTLDOC::CDocument *doc = f.document();
+	TMaterialId nel = 0;
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+		nel = nel == 0 && doc->node(id)->kind() == NLMTLDOC::NodeNel ? (TMaterialId)id : nel;
+	ASSERT_TRUE(nel);
+	f.controller()->selectMaterial(nel);
+	CMaterialPanel *panel = f.window()->materialPanel();
+	const QStringList before = panel->noteList()->lines();
+	f.target()->requestEdit(NLMTL::CParamKey(NLMTL::P_bTwoSided), NLMTL::CParamValue::fromBool(!f.target()->params().bTwoSided), SInteraction::single());
+	f.window()->saveAction()->trigger();
+	EXPECT_FALSE(doc->isDirty()) << f.window()->errorText().toStdString();
+	EXPECT_EQ(1, doc->saveFileNotes().size()) << doc->saveNotes().join("; ").toStdString();
+	EXPECT_TRUE(QFileInfo::exists(f.Project.file(NLMTLCORPUS::Building) + ".bak"));
+	EXPECT_EQ(before, panel->noteList()->lines()) << panel->messageText().toStdString();
+	EXPECT_FALSE(panel->messageText().contains("Last save")) << panel->messageText().toStdString();
+	EXPECT_TRUE(f.window()->errorText().isEmpty()) << f.window()->errorText().toStdString();
+	// a line that needs attention
+	panel->setSaveNotes(QStringList("The material 'x' was not written."));
+	EXPECT_EQ(QString("Last save: The material 'x' was not written."), panel->noteList()->lines()[0]);
+	EXPECT_EQ(ProblemWarning, panel->noteList()->lineLevel(0));
+}
+
 // The Node page in the same way: the property rows right under the name; what the export makes of the nodes, their class, the notes
 // and the stored properties without an effect at the foot; a rollout that is read on a part of the nodes says so in its title bar and
 // not in a row that moves the others

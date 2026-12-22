@@ -930,6 +930,10 @@ public:
 	/// kept as it was and why, what it could not keep in step); empty before a save, after one with
 	/// nothing to say and after a revert. saveNotesChanged() tells a change.
 	virtual QStringList saveNotes() const { return QStringList(); }
+	/// Of saveNotes() the lines that need attention: what a save did not write or keep, or changed besides the edit.
+	virtual QStringList saveWarnings() const { return saveNotes(); }
+	/// And what became of the files (a backup written, where the data went), which the status bar says with the save.
+	virtual QStringList saveFileNotes() const { return QStringList(); }
 	/// Where a save takes the picture of the file's thumbnail from: the view of the scene, set by the window before a save
 	/// of the model it shows (an empty function: none). The models without a thumbnail ignore it.
 	virtual void setThumbnailSource(const std::function<bool(uint width, uint height, std::vector<uint8> &rgb, QString &why)> &source)

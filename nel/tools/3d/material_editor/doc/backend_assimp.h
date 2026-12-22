@@ -106,7 +106,7 @@ public:
 	TRebuildOutcome tryRebuild(const CDocument &document, const SRebuildRequest &request, SRebuildResult &result, QString &error) override;
 	bool save(const CDocument &document, QString &error) override;
 	QStringList writtenFiles() const override;
-	QStringList saveNotes() const override { return m_SaveNotes; }
+	SSaveNotes saveNotes() const override { return m_SaveNotes; }
 	std::unique_ptr<IBackend> newInstance() const override { return std::unique_ptr<IBackend>(new CAssimpBackend()); }
 	NL3D::CAnimation *buildAnimation(const CDocument &document, int shape) const override;
 	/// A glTF of the .max converter: the lightmap scene it carries (asset.extras.nel_lmscene, what the
@@ -125,7 +125,7 @@ public:
 	/// images keep the names the file gives (the textures are found through the project's texture folders). Refused: a
 	/// target that is read-only, a sidecar beside the target (it would override the data inside), a buffer outside the
 	/// folders the import reads.
-	bool writeGltfCopy(const CDocument &document, const QString &target, QStringList &written, QStringList &notes, QString &error) override;
+	bool writeGltfCopy(const CDocument &document, const QString &target, QStringList &written, SSaveNotes &notes, QString &error) override;
 	/// What the mesh build consumes is part of the meshes, which are built from the model file and not
 	/// from the parameters (mesh_utils; a glTF of the .max converter carries the meshes the converter
 	/// built): the map channel and the crop of a texture slot, its placement while the texture matrix is
@@ -381,7 +381,7 @@ private:
 	/// of each node of them, by id.
 	std::map<TNodeId, uint> m_FileOnlyMaterials;
 	/// What the last save kept as it was and why, the sidecar it removed (saveNotes).
-	QStringList m_SaveNotes;
+	SSaveNotes m_SaveNotes;
 
 	/// Where the NeL properties of one node of the scene are, as the load or the last save found them.
 	struct SNodeStore
