@@ -8630,6 +8630,83 @@ void testPerPixelLitInstances(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// A lit mesh that its user made not lightable (UInstance::setUserLightable) has no light: it is drawn in its emissive
+// colour and the ambient one of the scene, whether a lit mesh is drawn with it or was in the frame before
+
+template <TTestDriver D>
+void testUnlightableMesh(CDriverIT<D> &)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden window of the driver tests is made on Windows only";
+#else
+	for (uint variant = 0; variant < (D == TestDriverOpenGl3 ? 4u : 2u); ++variant)
+	{
+		const bool perPixel = (variant & 1) != 0, perMaterial = (variant & 2) != 0;
+		SCOPED_TRACE(toString("%s%s", perPixel ? "a material lit per pixel" : "a material", perMaterial ? ", per material" : ""));
+		CSceneDisplay display;
+		if (!display.open(D, perMaterial ? IDriver::DiagnosticPerMaterialPrograms : 0, false))
+		{
+			if (!display.Skip.empty())
+				GTEST_SKIP() << display.Skip;
+			FAIL() << display.Error;
+		}
+		UScene *scene = display.Scope.Scene;
+		scene->setAmbientGlobal(CRGBA(40, 40, 40));
+		CMesh::CMeshBuild build;
+		buildSphereMesh(build);
+		CMaterial mat;
+		mat.initLighted();
+		if (perPixel)
+			mat.setShader(CMaterial::PerPixelLighting);
+		mat.setLighting(true, CRGBA(20, 60, 100), CRGBA(255, 255, 255), CRGBA(200, 120, 60), CRGBA(255, 255, 255), 20.f);
+		CMeshBase::CMeshBaseBuild base;
+		base.Materials.push_back(mat);
+		// (with progressive levels: a CMesh is drawn with the mesh blocks, in an order of theirs)
+		std::vector<CMesh::CMeshBuild *> blendShapes;
+		CMeshMRM *mesh = new CMeshMRM();
+		mesh->build(base, build, blendShapes);
+		UInstance lit = display.add(mesh, "unlightable");
+		UInstance unlit = scene->createInstance("nl_3d_driver_it_refused_unlightable.shape");
+		ASSERT_FALSE(lit.empty() || unlit.empty());
+		lit.setTransformMode(UTransformable::RotQuat);
+		unlit.setTransformMode(UTransformable::RotQuat);
+		// (the near one is drawn first: the lit one is the last of each frame)
+		lit.setPos(CVector(-1.3f, 0.f, 0.6f));
+		unlit.setPos(CVector(0.f, 0.f, 0.6f));
+		unlit.setUserLightable(false);
+		const CRGBA color(60, 100, 140);
+		double time = 0.0;
+		for (uint alone = 0; alone < 2; ++alone)
+		{
+			if (alone)
+				lit.hide();
+			for (uint frame = 0; frame < 3; ++frame)
+			{
+				CBitmap picture;
+				display.draw(time += 0.1, false, false, picture);
+				savePicture(picture, toString("%s_unlightable_%u_%u_%u.tga", testDriverName(D), variant, alone, frame));
+				uint drawn = 0, others = 0;
+				for (uint y = 0; y < s_Size; ++y)
+				{
+					for (uint x = s_Size * 3 / 8; x < s_Size; ++x)
+					{
+						const CRGBA c = pixelAt(picture, x, y);
+						if (nearColor(c, s_Background, 3))
+							continue;
+						++drawn;
+						others += nearColor(c, color, 3) ? 0 : 1;
+					}
+				}
+				EXPECT_GT(drawn, 400u);
+				EXPECT_EQ(others, 0u) << "pixels lit, " << (alone ? "alone" : "with a lit mesh") << ", frame " << frame << ", the middle "
+				                      << pixelAt(picture, s_Size / 2, s_Size / 2).toString();
+			}
+		}
+	}
+#endif
+}
+
+// ***************************************************************************
 // A shape loaded without waiting for it (UScene::createInstanceAsync), whose textures the shape bank gives to the driver
 // a part in a frame (CShapeBank::processWaitingShapes): a sphere with a plain texture, and one that reflects a cube of six
 // textures, are drawn as when they are loaded at once.
@@ -8887,6 +8964,7 @@ NL_DRIVER_TEST(pixelProgramRefused, testPixelProgramRefused)
 NL_DRIVER_TEST(vertexProgramRefused, testVertexProgramRefused)
 NL_DRIVER_TEST(perPixelLitMesh, testPerPixelLitMesh)
 NL_DRIVER_TEST(perPixelLitInstances, testPerPixelLitInstances)
+NL_DRIVER_TEST(unlightableMesh, testUnlightableMesh)
 NL_DRIVER_TEST(refusedVertexPrograms, testRefusedVertexPrograms)
 NL_DRIVER_TEST(streamedShapes, testStreamedShapes)
 NL_DRIVER_TEST(drawCost, testDrawCost)

@@ -473,9 +473,10 @@ void CDriverGL3::getDrawLight(uint slot, sint32 &index, float &factor) const
 	}
 	else if (_LightTableMode)
 	{
-		// The table mode: the lights of the object, as setLights() gave them
-		index = (sint32)_LightTableObjIndices[slot];
-		factor = _LightTableObjFactors[slot];
+		// The table mode: the lights of the object, as setLights() gave them, those that enableLight() did not disable
+		// since (the engine disables all at the start of a traversal, for the models without lights)
+		index = _LightEnable[slot] ? (sint32)_LightTableObjIndices[slot] : -1;
+		factor = index < 0 ? 0.0f : _LightTableObjFactors[slot];
 	}
 	else
 	{
