@@ -55,7 +55,6 @@
 #include "../pipeline_max/dll_directory.h"
 #include "../pipeline_max/class_directory_3.h"
 #include "../pipeline_max/scene.h"
-#include "../pipeline_max/builtin/control_keyframer.h"
 #include "../pipeline_max/scene_class_registry.h"
 #include "../pipeline_max/builtin/builtin.h"
 #include "../pipeline_max/update1/update1.h"
@@ -150,100 +149,64 @@ static const char *const s_Tool = "pipeline_max_export_swt";
 
 static void usage(FILE *f)
 {
-	fprintf(f, "usage: pipeline_max_export_swt [--frame <n>] <input.max> <output.swt>\n");
+	fprintf(f, "usage: pipeline_max_export_swt <input.max> <output.swt>\n");
 	fprintf(f, "       pipeline_max_export_swt --help\n");
-	fprintf(f, "%s", PMAXLOAD::FrameOptionHelp);
 	fprintf(f, "%s", TOOLARGS::exitCodesHelp(true));
 }
 
-static int exportMain(int argc, char **argv)
+int main(int argc, char **argv)
 {
 	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
 	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
-	// the options, its input and its output
-	static const char *const valueOptions[] = { "--frame", NULL };
-	bool frameGiven = false;
-	uint32 givenFrame = 0;
-	std::vector<std::string> args;
+	// the tool takes no option: its input and its output
 	for (int i = 1; i < argc; ++i)
 	{
-		const std::string a = argv[i];
-		if (TOOLARGS::isHelp(a))
+		if (TOOLARGS::isHelp(argv[i]))
 		{
 			usage(stdout);
 			return TOOLARGS::ExitOk;
 		}
-		if (a == "--frame" && i + 1 < argc)
-		{
-			std::string why;
-			if (!PMAXLOAD::parseFrameOption(argv[++i], givenFrame, why))
-			{
-				std::cerr << why << "\n";
-				return TOOLARGS::ExitUsage;
-			}
-			frameGiven = true;
-		}
-		else if (TOOLARGS::refused(s_Tool, a, valueOptions))
+		if (TOOLARGS::refused(s_Tool, argv[i], NULL))
 			return TOOLARGS::ExitUsage;
-		else if (args.size() == 2)
-		{
-			TOOLARGS::sayUnexpected(s_Tool, a);
-			return TOOLARGS::ExitUsage;
-		}
-		else
-			args.push_back(a);
 	}
-	if (args.size() < 2)
+	if (argc < 3)
 	{
 		usage(stderr);
 		return TOOLARGS::ExitUsage;
 	}
-	const std::string input = args[0];
+	if (argc > 3)
+	{
+		TOOLARGS::sayUnexpected(s_Tool, argv[3]);
+		return TOOLARGS::ExitUsage;
+	}
 	std::vector<uint8> bytes;
 	PMAXLOAD::SLoadedMax lm;
-	if (!PMAXLOAD::loadMaxFile(input, lm))
-		return 1;
-	if (frameGiven && !PMAXLOAD::giveFrame(*lm.Scene, givenFrame, input))
+	if (!PMAXLOAD::loadMaxFile(argv[1], lm))
 		return 1;
 	int rc = pmbExportSwtForGltf(lm, bytes);
 	if (rc == 3)
 	{
-		std::cerr << "WARNING: " << TOOLCONTRACTS::SwtNothing.Text << " in " << input << "\n";
+		std::cerr << "WARNING: " << TOOLCONTRACTS::SwtNothing.Text << " in " << argv[1] << "\n";
 		return TOOLCONTRACTS::SwtNothing.Code;
 	}
 	if (rc != 1) return 1;
 	NLMISC::COFile file;
-	if (!file.open(args[1])) { std::cerr << "ERROR: cannot open output " << args[1] << "\n"; return 1; }
+	if (!file.open(argv[2])) { std::cerr << "ERROR: cannot open output " << argv[2] << "\n"; return 1; }
 	try
 	{
 		file.serialBuffer(&bytes[0], (uint)bytes.size());
 		if (!file.close())
 		{
-			std::cerr << "ERROR: " << args[1] << " is not written completely\n";
+			std::cerr << "ERROR: " << argv[2] << " is not written completely\n";
 			return 1;
 		}
 	}
 	catch (const NLMISC::Exception &e)
 	{
-		std::cerr << "ERROR: write failed for " << args[1] << ": " << e.what() << "\n";
+		std::cerr << "ERROR: write failed for " << argv[2] << ": " << e.what() << "\n";
 		return 1;
 	}
 	return 0;
-}
-// A value of the scene that the file does not give at the time it was saved at fails the run with its error, which names the
-// controller and the time, and the node where the reader knows it (PIPELINE::MAX::BUILTIN::EValueAtTime), rather than an
-// output made of a value of another time
-int main(int argc, char **argv)
-{
-	try
-	{
-		return exportMain(argc, argv);
-	}
-	catch (const PIPELINE::MAX::BUILTIN::EValueAtTime &e)
-	{
-		fprintf(stderr, "ERROR: %s; nothing more of the file is written\n", e.what());
-		return 1;
-	}
 }
 
 #endif /* PMB_SWT_NO_MAIN */

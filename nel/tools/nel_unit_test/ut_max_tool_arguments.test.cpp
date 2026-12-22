@@ -217,14 +217,12 @@ TEST(CUTMaxToolArguments, ThePacsPrimitiveExportRefusesWhatItDoesNotTake)
 }
 
 #ifdef PMB_SWT_EXPORTER
-// The skeleton weight template export, which takes --frame: a second input is not taken for the output (it was: the
+// The skeleton weight template export, which takes no option: a second input is not taken for the output (it was: the
 // template written over it)
 TEST(CUTMaxToolArguments, TheSkeletonWeightExportRefusesWhatItDoesNotTake)
 {
 	CToolCases tool(PMB_SWT_EXPORTER, "pipeline_max_export_swt", "max_tool_args_swt");
 	tool.expectCommonCases(argsOf("{in}", "{out}/x.swt"));
-	tool.expectUsageError(argsOf("{in}", "{out}/x.swt", "--frame"), tool.withoutValue("--frame"));
-	tool.expectUsageError(argsOf("--frame", "x", "{in}", "{out}/x.swt"), "--frame takes a whole number of frames, 0 or more, not 'x'");
 	tool.expectUsageError(argsOf("{in}", "{in2}", "{out}/x.swt"), tool.unexpected(tool.outPath("/x.swt")));
 }
 #endif
