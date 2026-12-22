@@ -82,7 +82,25 @@ static const uint64 SamplerCube = 1;
 /// are read by uploadMaterialUBO() to pack the NlMaterial UBO.
 struct CPPBuiltin
 {
-	CPPBuiltin() : Touched(true), FogMode(0), SpecularSeparate(false), WorldSpacePosition(false), LightMapScale(false), PPL(false), PPLVertexColor(false), PPClipPlane(false) { }
+	// (what the shader of a material has no use for is never set, and still tells its programs apart)
+	CPPBuiltin()
+	    : VertexFormat(0)
+	    , Fog(false)
+	    , FogMode(0)
+	    , SpecularSeparate(false)
+	    , WorldSpacePosition(false)
+	    , PPL(false)
+	    , PPLVertexColor(false)
+	    , PPClipPlane(false)
+	    , Shader(CMaterial::Normal)
+	    , Flags(0)
+	    , TextureActive(0)
+	    , TexSamplerMode(0)
+	    , LightMapScale(false)
+	    , Touched(true)
+	{
+		memset(TexEnvMode, 0, sizeof(TexEnvMode));
+	}
 
 	// Driver state (per-draw-call, pulled in by checkDriverStateTouched)
 	uint16 VertexFormat;

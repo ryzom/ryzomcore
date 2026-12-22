@@ -1317,6 +1317,81 @@ void testNelVPBuiltOnce(CDriverIT<D> &)
 	checkNelVPRect(own, program, "built once");
 }
 
+/** The combined pixel programs of the OpenGL 3 driver sample one cube texture, and the driver warns of a material they
+ * cannot draw. It does not warn of a draw with another pixel program: a material of the water, whose program is one of
+ * the driver, also after the material had another shader, and a material with a pixel program of its user. */
+template <TTestDriver D>
+void testCubesOfOtherPrograms(CDriverIT<D> &)
+{
+	if (D != TestDriverOpenGl3)
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no combined programs";
+	// (the driver warns once)
+	CTestDriver own;
+	std::string skip, error;
+	ASSERT_TRUE(own.open(D, s_Size, s_Size, skip, error)) << skip << error;
+	IDriver *drv = own.driver();
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildSphere(vb, ib, 0.8f, 32, 16, TestVertexNormal);
+	const auto draw = [&](CMaterial &mat) {
+		beginFrame(drv);
+		setupFrontView(drv, s_Size, s_Size);
+		drawMesh(drv, vb, ib, mat);
+		CBitmap picture;
+		endFrame(drv, picture);
+		return pixelAt(picture, s_Size / 2, s_Size / 2);
+	};
+	const auto makeCube = [&](CRGBA color) -> CTextureCube * {
+		CTextureCube *cube = new CTextureCube();
+		for (uint f = 0; f < 6; ++f)
+		{
+			// (a cube texture shares its driver side by the names of its faces)
+			CSmartPtr<ITexture> face = makeSolid(color);
+			static_cast<CTextureMem *>((ITexture *)face)->setShareName("nl_3d_driver_it_other_programs_" + color.toString());
+			cube->setTexture((CTextureCube::TFace)f, face);
+		}
+		return cube;
+	};
+	const size_t logStart = own.log().size();
+	{
+		// (a user colour material holds its texture on two stages, which its program samples once)
+		CMaterial mat;
+		mat.initUnlit();
+		mat.setShader(CMaterial::UserColor);
+		mat.setUserColor(CRGBA(60, 160, 255));
+		mat.setTexture(0, makeCube(CRGBA(255, 255, 255)));
+		draw(mat);
+		mat.setShader(CMaterial::Water);
+		for (uint stage = 0; stage < 4; ++stage)
+			mat.setTexture((uint8)stage, makeSolid(CRGBA(128, 128, 128)));
+		draw(mat);
+	}
+	{
+		CSmartPtr<CPixelProgram> program = new CPixelProgram();
+		IProgram::CSource *source = new IProgram::CSource();
+		source->Profile = IProgram::glsl300esf;
+		source->DisplayName = "test/two cubes";
+		source->setSource("#version 300 es\n"
+		                  "precision highp float;\n"
+		                  "uniform samplerCube sampler0;\n"
+		                  "uniform samplerCube sampler1;\n"
+		                  "out vec4 nlCol;\n"
+		                  "void main() { nlCol = texture(sampler0, vec3(0.0, 0.0, 1.0)) + texture(sampler1, vec3(0.0, 0.0, 1.0)); }\n");
+		program->addSource(source);
+		CMaterial mat;
+		mat.initUnlit();
+		mat.setTexture(0, makeCube(CRGBA(200, 0, 0)));
+		mat.setTexture(1, makeCube(CRGBA(0, 100, 0)));
+		ASSERT_TRUE(drv->activePixelProgram(program));
+		const CRGBA drawn = draw(mat);
+		drv->activePixelProgram(nullptr);
+		EXPECT_TRUE(nearColor(drawn, CRGBA(200, 100, 0), 3)) << drawn.toString();
+	}
+	const std::vector<CLogCapture::CLine> lines = own.log().lines(logStart);
+	for (size_t i = 0; i < lines.size(); ++i)
+		EXPECT_EQ(lines[i].Text.find("mega shaders cannot sample"), std::string::npos) << lines[i].Text;
+}
+
 /// A NeL vertex program that also has a GLSL source of a profile the display does not take is built from its NeL source
 /// (OpenGL 3, on a display without separable programs, which takes no glsl330v source)
 template <TTestDriver D>
@@ -8842,6 +8917,9 @@ void testRefusedVertexPrograms(CDriverIT<D> &)
 			FAIL() << display.Error;
 		}
 		drawScenesOfPrograms(display, testDriverName(D), "with", with);
+		const std::vector<std::string> problems = problemLines(log.lines());
+		for (size_t i = 0; i < problems.size(); ++i)
+			ADD_FAILURE() << "log of the display with the programs: " << problems[i];
 	}
 	// the reference: a display whose vertex programs are disabled (OpenGL 3 has none such)
 	const bool hasReference = D == TestDriverOpenGl || D == TestDriverDirect3d;
@@ -8935,6 +9013,7 @@ NL_DRIVER_TEST(drawOnDisplayAgain, testDrawOnDisplayAgain)
 NL_DRIVER_TEST(cubeFaceInPlaces, testCubeFaceInPlaces)
 NL_DRIVER_TEST(grayTextures, testGrayTextures)
 NL_DRIVER_TEST(cubeMipMaps, testCubeMipMaps)
+NL_DRIVER_TEST(cubesOfOtherPrograms, testCubesOfOtherPrograms)
 NL_DRIVER_TEST(textureMipMaps, testTextureMipMaps)
 NL_DRIVER_TEST(states, testStates)
 NL_DRIVER_TEST(streamedVertices, testStreamedVertices)

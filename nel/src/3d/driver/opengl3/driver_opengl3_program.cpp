@@ -3171,7 +3171,8 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 	int ppClip = m_VPBuiltinCurrent.PPClipPlane ? 1 : 0;
 	int fogOrPpl = (m_VPBuiltinCurrent.Fog || pplActive || ppClip) ? 1 : 0;
 	int hwClip = (m_VPBuiltinCurrent.ClipPlaneMask != 0) ? 1 : 0;
-	int cube = getMegaCubeVariant(matDrv->PPBuiltin.Shader, matDrv->PPBuiltin.TexSamplerMode);
+	// (the cube texture that the combined pixel program samples: a pixel program of the user has the samplers it declares)
+	int cube = ppProg ? 0 : getMegaCubeVariant(matDrv->PPBuiltin.Shader, matDrv->PPBuiltin.TexSamplerMode);
 	int specular = m_VPSpecularOutput ? 1 : 0;
 
 	// hwClip (native gl_ClipDistance, desktop) and ppClip (PP discard,
