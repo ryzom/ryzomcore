@@ -775,6 +775,34 @@ TEST(ZonePainterValueAtTime, TheNeighbourHintsOfAnEmbeddedCopyWithoutAPlaceAreNo
 	EXPECT_TRUE(logHas(dir + "hints0.log", "neighbor-hints dump 'copy_at_0': source=embedded count=2")) << tail(dir + "hints0.log", 6);
 }
 
+// The seasons of the bank are those of the tiles in the graphics folder: that of the project the input is in, and the one
+// given with --db instead, which the painter takes before it opens the bank
+TEST(ZonePainterSave, TheSeasonsOfTheBankAreThoseOfTheGraphicsFolder)
+{
+	const std::string graphics = graphicsDir();
+	const std::string source = graphics + "landscape/ligo/lacustre/max/zonematerial-bassin-ilot_croix.max";
+	const std::string bank = graphics + "landscape/_texture_tiles/lacustre/lacustre.bank";
+	if (graphics.empty() || !NLMISC::CFile::fileExists(source) || !NLMISC::CFile::fileExists(bank))
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not hold the lacustre fixture and its bank";
+	const std::string dir = scratchDir("db_root");
+	const std::string project = dir + "project/graphics/", given = dir + "given/";
+	NLMISC::CFile::createDirectoryTree(dir + "project/.nel");
+	NLMISC::CFile::createDirectoryTree(project + "landscape/_texture_tiles/lacustre_sp");
+	NLMISC::CFile::createDirectoryTree(given + "landscape/_texture_tiles/lacustre_wi");
+	NLMISC::CFile::createDirectoryTree(project + "sfx");
+	const std::string src = project + "sfx/src.max";
+	ASSERT_TRUE(NLMISC::CFile::copyFile(src, source));
+	{
+		std::ofstream f((dir + "none.script").c_str());
+		f << "\n";
+	}
+
+	ASSERT_EQ(0, runPainter({ src, "--bank", bank, "--paint-script", dir + "none.script" }, dir + "project.log")) << tail(dir + "project.log", 6);
+	EXPECT_TRUE(logHas(dir + "project.log", "season: available sp (")) << tail(dir + "project.log", 12);
+	ASSERT_EQ(0, runPainter({ src, "--db", given, "--bank", bank, "--paint-script", dir + "none.script" }, dir + "given.log")) << tail(dir + "given.log", 6);
+	EXPECT_TRUE(logHas(dir + "given.log", "season: available wi (")) << tail(dir + "given.log", 12);
+}
+
 // The objects the view shows around the zones, built without a view (--dump-context): the meshes of the test scene at their
 // places (box_plain at (40, 0, 0), anim_box at (40, 80, 0), its keys' value at frame 0), its lights, no zone
 TEST(ZonePainterSave, TheContextObjectsAreBuiltAsTheViewBuildsThem)

@@ -1171,6 +1171,9 @@ args.addArg("", "instances", "NxM",
 		return dumpZoneProps(args.getLongArg("dump-zone-props")[0]);
 	}
 
+	// The database root given, before a step takes that of the input (ZPCTX::ensureDbRootFrom)
+	if (args.haveLongArg("db")) DBPATH::setDefaultRoot(args.getLongArg("db")[0]);
+
 	// Headless: the context objects of the view
 	if (args.haveLongArg("dump-context"))
 	{
@@ -2404,7 +2407,6 @@ args.addArg("", "instances", "NxM",
 	if (args.haveLongArg("displace-index")) NLMISC::fromString(args.getLongArg("displace-index")[0], g_ViewerDisplaceIndex);
 	// Stored-flag defaults (RPO_INCLUDE_MESHES 0x4003 / RPO_PRELOAD_TILES 0x4010 from the
 	// first paint-bearing painter modifier); explicit CLI flags override either way.
-	if (args.haveLongArg("db")) DBPATH::setDefaultRoot(args.getLongArg("db")[0]);
 	if (args.haveLongArg("preload-tiles") && args.haveLongArg("no-preload-tiles"))
 	{
 		fprintf(stderr, "ERROR: --preload-tiles and --no-preload-tiles are mutually exclusive\n");
