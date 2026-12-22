@@ -176,9 +176,9 @@ IF (Python3_Interpreter_FOUND)
 	# system stores it, in the graphics folder. The processed tier (--ref, client data) is not
 	# run by the gate. --gate-t3 fails on T1/T2 mismatches, export failures, and direct-tier
 	# field-compare failures beyond --max-direct-diff (0).
-	# prim_check.py: parametric primitive topology (--dump-prim) vs the version 9 ground-truth
-	# dump in ~/prim_mesh_dataset (gen_prim_mesh_dataset.ms) — exact face indices, vertex
-	# positions to manifest precision. Self-skips without the dataset.
+	# prim_check.py: the parametric primitives of the export tools (--dump-prim) against the meshes the
+	# modelling program made of the same settings, prim_mesh_dataset/manifest.txt (gen_prim_mesh_dataset.ms):
+	# faces with material ids, smoothing groups and visible edges exactly, vertices to manifest precision.
 	ADD_TEST(NAME pipeline_max_prim_mesh
 		COMMAND ${Python3_EXECUTABLE} prim_check.py
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_ig>

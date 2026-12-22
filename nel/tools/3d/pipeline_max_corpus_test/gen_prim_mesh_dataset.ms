@@ -10,7 +10,8 @@
 -- accelerators are Box/Plane primitives; the reference cluster planes and
 -- portal polys are derived from these meshes' face order and winding).
 --
--- EDIT OUT_DIR, run, copy the folder back to ~/prim_mesh_dataset/.
+-- EDIT OUT_DIR, run, copy manifest.txt over prim_mesh_dataset/manifest.txt beside
+-- this script (prim_check.py reads it there).
 -- ============================================================================
 
 global OUT_DIR = "C:\\prim_mesh_dataset\\"   -- EDIT ME

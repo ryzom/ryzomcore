@@ -1,0 +1,890 @@
+MESH	box_l2_w2.2_h3_s111	verts	8	faces	12
+  V	1	-1.1	-1.0	0.0
+  V	2	1.1	-1.0	0.0
+  V	3	-1.1	1.0	0.0
+  V	4	1.1	1.0	0.0
+  V	5	-1.1	-1.0	3.0
+  V	6	1.1	-1.0	3.0
+  V	7	-1.1	1.0	3.0
+  V	8	1.1	1.0	3.0
+  F	1	1	3	4	mid	2	sg	2	ev	true,true,false
+  F	2	4	2	1	mid	2	sg	2	ev	true,true,false
+  F	3	5	6	8	mid	1	sg	4	ev	true,true,false
+  F	4	8	7	5	mid	1	sg	4	ev	true,true,false
+  F	5	1	2	6	mid	5	sg	8	ev	true,true,false
+  F	6	6	5	1	mid	5	sg	8	ev	true,true,false
+  F	7	2	4	8	mid	4	sg	16	ev	true,true,false
+  F	8	8	6	2	mid	4	sg	16	ev	true,true,false
+  F	9	4	3	7	mid	6	sg	32	ev	true,true,false
+  F	10	7	8	4	mid	6	sg	32	ev	true,true,false
+  F	11	3	1	5	mid	3	sg	64	ev	true,true,false
+  F	12	5	7	3	mid	3	sg	64	ev	true,true,false
+MESH	box_l0.4_w2_h2.8_s111	verts	8	faces	12
+  V	1	-1.0	-0.2	0.0
+  V	2	1.0	-0.2	0.0
+  V	3	-1.0	0.2	0.0
+  V	4	1.0	0.2	0.0
+  V	5	-1.0	-0.2	2.8
+  V	6	1.0	-0.2	2.8
+  V	7	-1.0	0.2	2.8
+  V	8	1.0	0.2	2.8
+  F	1	1	3	4	mid	2	sg	2	ev	true,true,false
+  F	2	4	2	1	mid	2	sg	2	ev	true,true,false
+  F	3	5	6	8	mid	1	sg	4	ev	true,true,false
+  F	4	8	7	5	mid	1	sg	4	ev	true,true,false
+  F	5	1	2	6	mid	5	sg	8	ev	true,true,false
+  F	6	6	5	1	mid	5	sg	8	ev	true,true,false
+  F	7	2	4	8	mid	4	sg	16	ev	true,true,false
+  F	8	8	6	2	mid	4	sg	16	ev	true,true,false
+  F	9	4	3	7	mid	6	sg	32	ev	true,true,false
+  F	10	7	8	4	mid	6	sg	32	ev	true,true,false
+  F	11	3	1	5	mid	3	sg	64	ev	true,true,false
+  F	12	5	7	3	mid	3	sg	64	ev	true,true,false
+MESH	box_l2_w3_h1_s232	verts	34	faces	64
+  V	1	-1.5	-1.0	0.0
+  V	2	-0.5	-1.0	0.0
+  V	3	0.5	-1.0	0.0
+  V	4	1.5	-1.0	0.0
+  V	5	-1.5	0.0	0.0
+  V	6	-0.5	0.0	0.0
+  V	7	0.5	0.0	0.0
+  V	8	1.5	0.0	0.0
+  V	9	-1.5	1.0	0.0
+  V	10	-0.5	1.0	0.0
+  V	11	0.5	1.0	0.0
+  V	12	1.5	1.0	0.0
+  V	13	-1.5	-1.0	1.0
+  V	14	-0.5	-1.0	1.0
+  V	15	0.5	-1.0	1.0
+  V	16	1.5	-1.0	1.0
+  V	17	-1.5	0.0	1.0
+  V	18	-0.5	0.0	1.0
+  V	19	0.5	0.0	1.0
+  V	20	1.5	0.0	1.0
+  V	21	-1.5	1.0	1.0
+  V	22	-0.5	1.0	1.0
+  V	23	0.5	1.0	1.0
+  V	24	1.5	1.0	1.0
+  V	25	-1.5	-1.0	0.5
+  V	26	-0.5	-1.0	0.5
+  V	27	0.5	-1.0	0.5
+  V	28	1.5	-1.0	0.5
+  V	29	1.5	0.0	0.5
+  V	30	1.5	1.0	0.5
+  V	31	0.5	1.0	0.5
+  V	32	-0.5	1.0	0.5
+  V	33	-1.5	1.0	0.5
+  V	34	-1.5	0.0	0.5
+  F	1	1	5	6	mid	2	sg	2	ev	true,true,false
+  F	2	6	2	1	mid	2	sg	2	ev	true,true,false
+  F	3	2	6	7	mid	2	sg	2	ev	true,true,false
+  F	4	7	3	2	mid	2	sg	2	ev	true,true,false
+  F	5	3	7	8	mid	2	sg	2	ev	true,true,false
+  F	6	8	4	3	mid	2	sg	2	ev	true,true,false
+  F	7	5	9	10	mid	2	sg	2	ev	true,true,false
+  F	8	10	6	5	mid	2	sg	2	ev	true,true,false
+  F	9	6	10	11	mid	2	sg	2	ev	true,true,false
+  F	10	11	7	6	mid	2	sg	2	ev	true,true,false
+  F	11	7	11	12	mid	2	sg	2	ev	true,true,false
+  F	12	12	8	7	mid	2	sg	2	ev	true,true,false
+  F	13	13	14	18	mid	1	sg	4	ev	true,true,false
+  F	14	18	17	13	mid	1	sg	4	ev	true,true,false
+  F	15	14	15	19	mid	1	sg	4	ev	true,true,false
+  F	16	19	18	14	mid	1	sg	4	ev	true,true,false
+  F	17	15	16	20	mid	1	sg	4	ev	true,true,false
+  F	18	20	19	15	mid	1	sg	4	ev	true,true,false
+  F	19	17	18	22	mid	1	sg	4	ev	true,true,false
+  F	20	22	21	17	mid	1	sg	4	ev	true,true,false
+  F	21	18	19	23	mid	1	sg	4	ev	true,true,false
+  F	22	23	22	18	mid	1	sg	4	ev	true,true,false
+  F	23	19	20	24	mid	1	sg	4	ev	true,true,false
+  F	24	24	23	19	mid	1	sg	4	ev	true,true,false
+  F	25	1	2	26	mid	5	sg	8	ev	true,true,false
+  F	26	26	25	1	mid	5	sg	8	ev	true,true,false
+  F	27	2	3	27	mid	5	sg	8	ev	true,true,false
+  F	28	27	26	2	mid	5	sg	8	ev	true,true,false
+  F	29	3	4	28	mid	5	sg	8	ev	true,true,false
+  F	30	28	27	3	mid	5	sg	8	ev	true,true,false
+  F	31	25	26	14	mid	5	sg	8	ev	true,true,false
+  F	32	14	13	25	mid	5	sg	8	ev	true,true,false
+  F	33	26	27	15	mid	5	sg	8	ev	true,true,false
+  F	34	15	14	26	mid	5	sg	8	ev	true,true,false
+  F	35	27	28	16	mid	5	sg	8	ev	true,true,false
+  F	36	16	15	27	mid	5	sg	8	ev	true,true,false
+  F	37	4	8	29	mid	4	sg	16	ev	true,true,false
+  F	38	29	28	4	mid	4	sg	16	ev	true,true,false
+  F	39	8	12	30	mid	4	sg	16	ev	true,true,false
+  F	40	30	29	8	mid	4	sg	16	ev	true,true,false
+  F	41	28	29	20	mid	4	sg	16	ev	true,true,false
+  F	42	20	16	28	mid	4	sg	16	ev	true,true,false
+  F	43	29	30	24	mid	4	sg	16	ev	true,true,false
+  F	44	24	20	29	mid	4	sg	16	ev	true,true,false
+  F	45	12	11	31	mid	6	sg	32	ev	true,true,false
+  F	46	31	30	12	mid	6	sg	32	ev	true,true,false
+  F	47	11	10	32	mid	6	sg	32	ev	true,true,false
+  F	48	32	31	11	mid	6	sg	32	ev	true,true,false
+  F	49	10	9	33	mid	6	sg	32	ev	true,true,false
+  F	50	33	32	10	mid	6	sg	32	ev	true,true,false
+  F	51	30	31	23	mid	6	sg	32	ev	true,true,false
+  F	52	23	24	30	mid	6	sg	32	ev	true,true,false
+  F	53	31	32	22	mid	6	sg	32	ev	true,true,false
+  F	54	22	23	31	mid	6	sg	32	ev	true,true,false
+  F	55	32	33	21	mid	6	sg	32	ev	true,true,false
+  F	56	21	22	32	mid	6	sg	32	ev	true,true,false
+  F	57	9	5	34	mid	3	sg	64	ev	true,true,false
+  F	58	34	33	9	mid	3	sg	64	ev	true,true,false
+  F	59	5	1	25	mid	3	sg	64	ev	true,true,false
+  F	60	25	34	5	mid	3	sg	64	ev	true,true,false
+  F	61	33	34	17	mid	3	sg	64	ev	true,true,false
+  F	62	17	21	33	mid	3	sg	64	ev	true,true,false
+  F	63	34	25	13	mid	3	sg	64	ev	true,true,false
+  F	64	13	17	34	mid	3	sg	64	ev	true,true,false
+MESH	box_negheight	verts	8	faces	12
+  V	1	-0.5	-0.5	0.0
+  V	2	0.5	-0.5	0.0
+  V	3	-0.5	0.5	0.0
+  V	4	0.5	0.5	0.0
+  V	5	-0.5	-0.5	-1.0
+  V	6	0.5	-0.5	-1.0
+  V	7	-0.5	0.5	-1.0
+  V	8	0.5	0.5	-1.0
+  F	1	3	1	4	mid	1	sg	2	ev	true,false,true
+  F	2	2	4	1	mid	1	sg	2	ev	true,false,true
+  F	3	6	5	8	mid	2	sg	4	ev	true,false,true
+  F	4	7	8	5	mid	2	sg	4	ev	true,false,true
+  F	5	2	1	6	mid	5	sg	8	ev	true,false,true
+  F	6	5	6	1	mid	5	sg	8	ev	true,false,true
+  F	7	4	2	8	mid	4	sg	16	ev	true,false,true
+  F	8	6	8	2	mid	4	sg	16	ev	true,false,true
+  F	9	3	4	7	mid	6	sg	32	ev	true,false,true
+  F	10	8	7	4	mid	6	sg	32	ev	true,false,true
+  F	11	1	3	5	mid	3	sg	64	ev	true,false,true
+  F	12	7	5	3	mid	3	sg	64	ev	true,false,true
+MESH	box_neglength	verts	8	faces	12
+  V	1	-1.0	0.2	0.0
+  V	2	1.0	0.2	0.0
+  V	3	-1.0	-0.2	0.0
+  V	4	1.0	-0.2	0.0
+  V	5	-1.0	0.2	2.8
+  V	6	1.0	0.2	2.8
+  V	7	-1.0	-0.2	2.8
+  V	8	1.0	-0.2	2.8
+  F	1	1	3	4	mid	1	sg	2	ev	true,true,false
+  F	2	4	2	1	mid	1	sg	2	ev	true,true,false
+  F	3	5	6	8	mid	2	sg	4	ev	true,true,false
+  F	4	8	7	5	mid	2	sg	4	ev	true,true,false
+  F	5	1	2	6	mid	5	sg	8	ev	true,true,false
+  F	6	6	5	1	mid	5	sg	8	ev	true,true,false
+  F	7	2	4	8	mid	3	sg	16	ev	true,true,false
+  F	8	8	6	2	mid	3	sg	16	ev	true,true,false
+  F	9	4	3	7	mid	6	sg	32	ev	true,true,false
+  F	10	7	8	4	mid	6	sg	32	ev	true,true,false
+  F	11	3	1	5	mid	4	sg	64	ev	true,true,false
+  F	12	5	7	3	mid	4	sg	64	ev	true,true,false
+MESH	box_negwidth	verts	8	faces	12
+  V	1	1.0	-0.2	0.0
+  V	2	-1.0	-0.2	0.0
+  V	3	1.0	0.2	0.0
+  V	4	-1.0	0.2	0.0
+  V	5	1.0	-0.2	2.8
+  V	6	-1.0	-0.2	2.8
+  V	7	1.0	0.2	2.8
+  V	8	-1.0	0.2	2.8
+  F	1	1	3	4	mid	1	sg	2	ev	true,true,false
+  F	2	4	2	1	mid	1	sg	2	ev	true,true,false
+  F	3	5	6	8	mid	2	sg	4	ev	true,true,false
+  F	4	8	7	5	mid	2	sg	4	ev	true,true,false
+  F	5	1	2	6	mid	6	sg	8	ev	true,true,false
+  F	6	6	5	1	mid	6	sg	8	ev	true,true,false
+  F	7	2	4	8	mid	4	sg	16	ev	true,true,false
+  F	8	8	6	2	mid	4	sg	16	ev	true,true,false
+  F	9	4	3	7	mid	5	sg	32	ev	true,true,false
+  F	10	7	8	4	mid	5	sg	32	ev	true,true,false
+  F	11	3	1	5	mid	3	sg	64	ev	true,true,false
+  F	12	5	7	3	mid	3	sg	64	ev	true,true,false
+MESH	cyl_r7.8_h7.34_s16	verts	34	faces	64
+  V	1	0.0	0.0	0.0
+  V	2	7.8	0.0	0.0
+  V	3	7.20626	2.98493	0.0
+  V	4	5.51543	5.51543	0.0
+  V	5	2.98493	7.20626	0.0
+  V	6	-3.40949e-007	7.8	0.0
+  V	7	-2.98493	7.20626	0.0
+  V	8	-5.51543	5.51543	0.0
+  V	9	-7.20626	2.98493	0.0
+  V	10	-7.8	1.17777e-006	0.0
+  V	11	-7.20626	-2.98493	0.0
+  V	12	-5.51543	-5.51543	0.0
+  V	13	-2.98493	-7.20626	0.0
+  V	14	0.0	-7.8	0.0
+  V	15	2.98493	-7.20626	0.0
+  V	16	5.51543	-5.51543	0.0
+  V	17	7.20626	-2.98493	0.0
+  V	18	7.8	0.0	7.34
+  V	19	7.20626	2.98493	7.34
+  V	20	5.51543	5.51543	7.34
+  V	21	2.98493	7.20626	7.34
+  V	22	-3.40949e-007	7.8	7.34
+  V	23	-2.98493	7.20626	7.34
+  V	24	-5.51543	5.51543	7.34
+  V	25	-7.20626	2.98493	7.34
+  V	26	-7.8	1.17777e-006	7.34
+  V	27	-7.20626	-2.98493	7.34
+  V	28	-5.51543	-5.51543	7.34
+  V	29	-2.98493	-7.20626	7.34
+  V	30	0.0	-7.8	7.34
+  V	31	2.98493	-7.20626	7.34
+  V	32	5.51543	-5.51543	7.34
+  V	33	7.20626	-2.98493	7.34
+  V	34	0.0	0.0	7.34
+  F	1	1	3	2	mid	2	sg	1	ev	false,true,false
+  F	2	1	4	3	mid	2	sg	1	ev	false,true,false
+  F	3	1	5	4	mid	2	sg	1	ev	false,true,false
+  F	4	1	6	5	mid	2	sg	1	ev	false,true,false
+  F	5	1	7	6	mid	2	sg	1	ev	false,true,false
+  F	6	1	8	7	mid	2	sg	1	ev	false,true,false
+  F	7	1	9	8	mid	2	sg	1	ev	false,true,false
+  F	8	1	10	9	mid	2	sg	1	ev	false,true,false
+  F	9	1	11	10	mid	2	sg	1	ev	false,true,false
+  F	10	1	12	11	mid	2	sg	1	ev	false,true,false
+  F	11	1	13	12	mid	2	sg	1	ev	false,true,false
+  F	12	1	14	13	mid	2	sg	1	ev	false,true,false
+  F	13	1	15	14	mid	2	sg	1	ev	false,true,false
+  F	14	1	16	15	mid	2	sg	1	ev	false,true,false
+  F	15	1	17	16	mid	2	sg	1	ev	false,true,false
+  F	16	1	2	17	mid	2	sg	1	ev	false,true,false
+  F	17	2	19	18	mid	3	sg	8	ev	false,true,true
+  F	18	2	3	19	mid	3	sg	8	ev	true,true,false
+  F	19	3	20	19	mid	3	sg	8	ev	false,true,true
+  F	20	3	4	20	mid	3	sg	8	ev	true,true,false
+  F	21	4	21	20	mid	3	sg	8	ev	false,true,true
+  F	22	4	5	21	mid	3	sg	8	ev	true,true,false
+  F	23	5	22	21	mid	3	sg	8	ev	false,true,true
+  F	24	5	6	22	mid	3	sg	8	ev	true,true,false
+  F	25	6	23	22	mid	3	sg	8	ev	false,true,true
+  F	26	6	7	23	mid	3	sg	8	ev	true,true,false
+  F	27	7	24	23	mid	3	sg	8	ev	false,true,true
+  F	28	7	8	24	mid	3	sg	8	ev	true,true,false
+  F	29	8	25	24	mid	3	sg	8	ev	false,true,true
+  F	30	8	9	25	mid	3	sg	8	ev	true,true,false
+  F	31	9	26	25	mid	3	sg	8	ev	false,true,true
+  F	32	9	10	26	mid	3	sg	8	ev	true,true,false
+  F	33	10	27	26	mid	3	sg	8	ev	false,true,true
+  F	34	10	11	27	mid	3	sg	8	ev	true,true,false
+  F	35	11	28	27	mid	3	sg	8	ev	false,true,true
+  F	36	11	12	28	mid	3	sg	8	ev	true,true,false
+  F	37	12	29	28	mid	3	sg	8	ev	false,true,true
+  F	38	12	13	29	mid	3	sg	8	ev	true,true,false
+  F	39	13	30	29	mid	3	sg	8	ev	false,true,true
+  F	40	13	14	30	mid	3	sg	8	ev	true,true,false
+  F	41	14	31	30	mid	3	sg	8	ev	false,true,true
+  F	42	14	15	31	mid	3	sg	8	ev	true,true,false
+  F	43	15	32	31	mid	3	sg	8	ev	false,true,true
+  F	44	15	16	32	mid	3	sg	8	ev	true,true,false
+  F	45	16	33	32	mid	3	sg	8	ev	false,true,true
+  F	46	16	17	33	mid	3	sg	8	ev	true,true,false
+  F	47	17	18	33	mid	3	sg	8	ev	false,true,true
+  F	48	17	2	18	mid	3	sg	8	ev	true,true,false
+  F	49	34	18	19	mid	1	sg	1	ev	false,true,false
+  F	50	34	19	20	mid	1	sg	1	ev	false,true,false
+  F	51	34	20	21	mid	1	sg	1	ev	false,true,false
+  F	52	34	21	22	mid	1	sg	1	ev	false,true,false
+  F	53	34	22	23	mid	1	sg	1	ev	false,true,false
+  F	54	34	23	24	mid	1	sg	1	ev	false,true,false
+  F	55	34	24	25	mid	1	sg	1	ev	false,true,false
+  F	56	34	25	26	mid	1	sg	1	ev	false,true,false
+  F	57	34	26	27	mid	1	sg	1	ev	false,true,false
+  F	58	34	27	28	mid	1	sg	1	ev	false,true,false
+  F	59	34	28	29	mid	1	sg	1	ev	false,true,false
+  F	60	34	29	30	mid	1	sg	1	ev	false,true,false
+  F	61	34	30	31	mid	1	sg	1	ev	false,true,false
+  F	62	34	31	32	mid	1	sg	1	ev	false,true,false
+  F	63	34	32	33	mid	1	sg	1	ev	false,true,false
+  F	64	34	33	18	mid	1	sg	1	ev	false,true,false
+MESH	cyl_r2_h3_hs2_s8	verts	26	faces	48
+  V	1	0.0	0.0	0.0
+  V	2	2.0	0.0	0.0
+  V	3	1.41421	1.41421	0.0
+  V	4	0.0	2.0	0.0
+  V	5	-1.41421	1.41421	0.0
+  V	6	-2.0	-1.74846e-007	0.0
+  V	7	-1.41421	-1.41421	0.0
+  V	8	0.0	-2.0	0.0
+  V	9	1.41421	-1.41421	0.0
+  V	10	2.0	0.0	1.5
+  V	11	1.41421	1.41421	1.5
+  V	12	0.0	2.0	1.5
+  V	13	-1.41421	1.41421	1.5
+  V	14	-2.0	-1.74846e-007	1.5
+  V	15	-1.41421	-1.41421	1.5
+  V	16	0.0	-2.0	1.5
+  V	17	1.41421	-1.41421	1.5
+  V	18	2.0	0.0	3.0
+  V	19	1.41421	1.41421	3.0
+  V	20	0.0	2.0	3.0
+  V	21	-1.41421	1.41421	3.0
+  V	22	-2.0	-1.74846e-007	3.0
+  V	23	-1.41421	-1.41421	3.0
+  V	24	0.0	-2.0	3.0
+  V	25	1.41421	-1.41421	3.0
+  V	26	0.0	0.0	3.0
+  F	1	1	3	2	mid	2	sg	1	ev	false,true,false
+  F	2	1	4	3	mid	2	sg	1	ev	false,true,false
+  F	3	1	5	4	mid	2	sg	1	ev	false,true,false
+  F	4	1	6	5	mid	2	sg	1	ev	false,true,false
+  F	5	1	7	6	mid	2	sg	1	ev	false,true,false
+  F	6	1	8	7	mid	2	sg	1	ev	false,true,false
+  F	7	1	9	8	mid	2	sg	1	ev	false,true,false
+  F	8	1	2	9	mid	2	sg	1	ev	false,true,false
+  F	9	2	11	10	mid	3	sg	8	ev	false,true,true
+  F	10	2	3	11	mid	3	sg	8	ev	true,true,false
+  F	11	3	12	11	mid	3	sg	8	ev	false,true,true
+  F	12	3	4	12	mid	3	sg	8	ev	true,true,false
+  F	13	4	13	12	mid	3	sg	8	ev	false,true,true
+  F	14	4	5	13	mid	3	sg	8	ev	true,true,false
+  F	15	5	14	13	mid	3	sg	8	ev	false,true,true
+  F	16	5	6	14	mid	3	sg	8	ev	true,true,false
+  F	17	6	15	14	mid	3	sg	8	ev	false,true,true
+  F	18	6	7	15	mid	3	sg	8	ev	true,true,false
+  F	19	7	16	15	mid	3	sg	8	ev	false,true,true
+  F	20	7	8	16	mid	3	sg	8	ev	true,true,false
+  F	21	8	17	16	mid	3	sg	8	ev	false,true,true
+  F	22	8	9	17	mid	3	sg	8	ev	true,true,false
+  F	23	9	10	17	mid	3	sg	8	ev	false,true,true
+  F	24	9	2	10	mid	3	sg	8	ev	true,true,false
+  F	25	10	19	18	mid	3	sg	8	ev	false,true,true
+  F	26	10	11	19	mid	3	sg	8	ev	true,true,false
+  F	27	11	20	19	mid	3	sg	8	ev	false,true,true
+  F	28	11	12	20	mid	3	sg	8	ev	true,true,false
+  F	29	12	21	20	mid	3	sg	8	ev	false,true,true
+  F	30	12	13	21	mid	3	sg	8	ev	true,true,false
+  F	31	13	22	21	mid	3	sg	8	ev	false,true,true
+  F	32	13	14	22	mid	3	sg	8	ev	true,true,false
+  F	33	14	23	22	mid	3	sg	8	ev	false,true,true
+  F	34	14	15	23	mid	3	sg	8	ev	true,true,false
+  F	35	15	24	23	mid	3	sg	8	ev	false,true,true
+  F	36	15	16	24	mid	3	sg	8	ev	true,true,false
+  F	37	16	25	24	mid	3	sg	8	ev	false,true,true
+  F	38	16	17	25	mid	3	sg	8	ev	true,true,false
+  F	39	17	18	25	mid	3	sg	8	ev	false,true,true
+  F	40	17	10	18	mid	3	sg	8	ev	true,true,false
+  F	41	26	18	19	mid	1	sg	1	ev	false,true,false
+  F	42	26	19	20	mid	1	sg	1	ev	false,true,false
+  F	43	26	20	21	mid	1	sg	1	ev	false,true,false
+  F	44	26	21	22	mid	1	sg	1	ev	false,true,false
+  F	45	26	22	23	mid	1	sg	1	ev	false,true,false
+  F	46	26	23	24	mid	1	sg	1	ev	false,true,false
+  F	47	26	24	25	mid	1	sg	1	ev	false,true,false
+  F	48	26	25	18	mid	1	sg	1	ev	false,true,false
+MESH	sphere_r1.5_s16	verts	114	faces	224
+  V	1	0.0	0.0	1.5
+  V	2	0.0	0.574025	1.38582
+  V	3	-0.21967	0.53033	1.38582
+  V	4	-0.405897	0.405897	1.38582
+  V	5	-0.53033	0.21967	1.38582
+  V	6	-0.574025	0.0	1.38582
+  V	7	-0.53033	-0.21967	1.38582
+  V	8	-0.405897	-0.405897	1.38582
+  V	9	-0.21967	-0.53033	1.38582
+  V	10	0.0	-0.574025	1.38582
+  V	11	0.21967	-0.53033	1.38582
+  V	12	0.405897	-0.405897	1.38582
+  V	13	0.53033	-0.21967	1.38582
+  V	14	0.574025	3.74082e-007	1.38582
+  V	15	0.53033	0.21967	1.38582
+  V	16	0.405897	0.405897	1.38582
+  V	17	0.219669	0.53033	1.38582
+  V	18	0.0	1.06066	1.06066
+  V	19	-0.405897	0.979922	1.06066
+  V	20	-0.75	0.75	1.06066
+  V	21	-0.979922	0.405897	1.06066
+  V	22	-1.06066	1.60155e-007	1.06066
+  V	23	-0.979922	-0.405897	1.06066
+  V	24	-0.75	-0.75	1.06066
+  V	25	-0.405897	-0.979922	1.06066
+  V	26	0.0	-1.06066	1.06066
+  V	27	0.405897	-0.979922	1.06066
+  V	28	0.75	-0.75	1.06066
+  V	29	0.979922	-0.405897	1.06066
+  V	30	1.06066	6.91214e-007	1.06066
+  V	31	0.979922	0.405898	1.06066
+  V	32	0.749999	0.750001	1.06066
+  V	33	0.405896	0.979923	1.06066
+  V	34	0.0	1.38582	0.574025
+  V	35	-0.53033	1.28033	0.574025
+  V	36	-0.979922	0.979922	0.574025
+  V	37	-1.28033	0.53033	0.574025
+  V	38	-1.38582	2.09253e-007	0.574025
+  V	39	-1.28033	-0.53033	0.574025
+  V	40	-0.979923	-0.979922	0.574025
+  V	41	-0.53033	-1.28033	0.574025
+  V	42	0.0	-1.38582	0.574025
+  V	43	0.53033	-1.28033	0.574025
+  V	44	0.979923	-0.979922	0.574025
+  V	45	1.28033	-0.530329	0.574025
+  V	46	1.38582	9.03114e-007	0.574025
+  V	47	1.28033	0.530331	0.574025
+  V	48	0.979921	0.979923	0.574025
+  V	49	0.530329	1.28033	0.574025
+  V	50	0.0	1.5	0.0
+  V	51	-0.574025	1.38582	0.0
+  V	52	-1.06066	1.06066	0.0
+  V	53	-1.38582	0.574025	0.0
+  V	54	-1.5	2.26494e-007	0.0
+  V	55	-1.38582	-0.574025	0.0
+  V	56	-1.06066	-1.06066	0.0
+  V	57	-0.574025	-1.38582	0.0
+  V	58	0.0	-1.5	0.0
+  V	59	0.574025	-1.38582	0.0
+  V	60	1.06066	-1.06066	0.0
+  V	61	1.38582	-0.574024	0.0
+  V	62	1.5	9.77524e-007	0.0
+  V	63	1.38582	0.574026	0.0
+  V	64	1.06066	1.06066	0.0
+  V	65	0.574024	1.38582	0.0
+  V	66	0.0	1.38582	-0.574025
+  V	67	-0.53033	1.28033	-0.574025
+  V	68	-0.979922	0.979922	-0.574025
+  V	69	-1.28033	0.53033	-0.574025
+  V	70	-1.38582	2.09253e-007	-0.574025
+  V	71	-1.28033	-0.53033	-0.574025
+  V	72	-0.979922	-0.979922	-0.574025
+  V	73	-0.53033	-1.28033	-0.574025
+  V	74	0.0	-1.38582	-0.574025
+  V	75	0.53033	-1.28033	-0.574025
+  V	76	0.979923	-0.979922	-0.574025
+  V	77	1.28033	-0.530329	-0.574025
+  V	78	1.38582	9.03114e-007	-0.574025
+  V	79	1.28033	0.530331	-0.574025
+  V	80	0.979921	0.979923	-0.574025
+  V	81	0.530329	1.28033	-0.574025
+  V	82	0.0	1.06066	-1.06066
+  V	83	-0.405897	0.979922	-1.06066
+  V	84	-0.75	0.75	-1.06066
+  V	85	-0.979922	0.405897	-1.06066
+  V	86	-1.06066	1.60155e-007	-1.06066
+  V	87	-0.979922	-0.405897	-1.06066
+  V	88	-0.75	-0.75	-1.06066
+  V	89	-0.405897	-0.979922	-1.06066
+  V	90	0.0	-1.06066	-1.06066
+  V	91	0.405897	-0.979922	-1.06066
+  V	92	0.75	-0.75	-1.06066
+  V	93	0.979922	-0.405897	-1.06066
+  V	94	1.06066	6.91214e-007	-1.06066
+  V	95	0.979922	0.405898	-1.06066
+  V	96	0.749999	0.750001	-1.06066
+  V	97	0.405896	0.979923	-1.06066
+  V	98	0.0	0.574025	-1.38582
+  V	99	-0.21967	0.53033	-1.38582
+  V	100	-0.405897	0.405897	-1.38582
+  V	101	-0.53033	0.21967	-1.38582
+  V	102	-0.574025	0.0	-1.38582
+  V	103	-0.53033	-0.21967	-1.38582
+  V	104	-0.405897	-0.405897	-1.38582
+  V	105	-0.21967	-0.53033	-1.38582
+  V	106	0.0	-0.574025	-1.38582
+  V	107	0.21967	-0.53033	-1.38582
+  V	108	0.405897	-0.405897	-1.38582
+  V	109	0.53033	-0.21967	-1.38582
+  V	110	0.574025	3.74082e-007	-1.38582
+  V	111	0.53033	0.21967	-1.38582
+  V	112	0.405897	0.405898	-1.38582
+  V	113	0.219669	0.53033	-1.38582
+  V	114	0.0	0.0	-1.5
+  F	1	1	2	3	mid	2	sg	1	ev	true,true,true
+  F	2	1	3	4	mid	2	sg	1	ev	true,true,true
+  F	3	1	4	5	mid	2	sg	1	ev	true,true,true
+  F	4	1	5	6	mid	2	sg	1	ev	true,true,true
+  F	5	1	6	7	mid	2	sg	1	ev	true,true,true
+  F	6	1	7	8	mid	2	sg	1	ev	true,true,true
+  F	7	1	8	9	mid	2	sg	1	ev	true,true,true
+  F	8	1	9	10	mid	2	sg	1	ev	true,true,true
+  F	9	1	10	11	mid	2	sg	1	ev	true,true,true
+  F	10	1	11	12	mid	2	sg	1	ev	true,true,true
+  F	11	1	12	13	mid	2	sg	1	ev	true,true,true
+  F	12	1	13	14	mid	2	sg	1	ev	true,true,true
+  F	13	1	14	15	mid	2	sg	1	ev	true,true,true
+  F	14	1	15	16	mid	2	sg	1	ev	true,true,true
+  F	15	1	16	17	mid	2	sg	1	ev	true,true,true
+  F	16	1	17	2	mid	2	sg	1	ev	true,true,true
+  F	17	2	18	19	mid	2	sg	1	ev	true,true,false
+  F	18	2	19	3	mid	2	sg	1	ev	false,true,true
+  F	19	3	19	20	mid	2	sg	1	ev	true,true,false
+  F	20	3	20	4	mid	2	sg	1	ev	false,true,true
+  F	21	4	20	21	mid	2	sg	1	ev	true,true,false
+  F	22	4	21	5	mid	2	sg	1	ev	false,true,true
+  F	23	5	21	22	mid	2	sg	1	ev	true,true,false
+  F	24	5	22	6	mid	2	sg	1	ev	false,true,true
+  F	25	6	22	23	mid	2	sg	1	ev	true,true,false
+  F	26	6	23	7	mid	2	sg	1	ev	false,true,true
+  F	27	7	23	24	mid	2	sg	1	ev	true,true,false
+  F	28	7	24	8	mid	2	sg	1	ev	false,true,true
+  F	29	8	24	25	mid	2	sg	1	ev	true,true,false
+  F	30	8	25	9	mid	2	sg	1	ev	false,true,true
+  F	31	9	25	26	mid	2	sg	1	ev	true,true,false
+  F	32	9	26	10	mid	2	sg	1	ev	false,true,true
+  F	33	10	26	27	mid	2	sg	1	ev	true,true,false
+  F	34	10	27	11	mid	2	sg	1	ev	false,true,true
+  F	35	11	27	28	mid	2	sg	1	ev	true,true,false
+  F	36	11	28	12	mid	2	sg	1	ev	false,true,true
+  F	37	12	28	29	mid	2	sg	1	ev	true,true,false
+  F	38	12	29	13	mid	2	sg	1	ev	false,true,true
+  F	39	13	29	30	mid	2	sg	1	ev	true,true,false
+  F	40	13	30	14	mid	2	sg	1	ev	false,true,true
+  F	41	14	30	31	mid	2	sg	1	ev	true,true,false
+  F	42	14	31	15	mid	2	sg	1	ev	false,true,true
+  F	43	15	31	32	mid	2	sg	1	ev	true,true,false
+  F	44	15	32	16	mid	2	sg	1	ev	false,true,true
+  F	45	16	32	33	mid	2	sg	1	ev	true,true,false
+  F	46	16	33	17	mid	2	sg	1	ev	false,true,true
+  F	47	17	33	18	mid	2	sg	1	ev	true,true,false
+  F	48	17	18	2	mid	2	sg	1	ev	false,true,true
+  F	49	18	34	35	mid	2	sg	1	ev	true,true,false
+  F	50	18	35	19	mid	2	sg	1	ev	false,true,true
+  F	51	19	35	36	mid	2	sg	1	ev	true,true,false
+  F	52	19	36	20	mid	2	sg	1	ev	false,true,true
+  F	53	20	36	37	mid	2	sg	1	ev	true,true,false
+  F	54	20	37	21	mid	2	sg	1	ev	false,true,true
+  F	55	21	37	38	mid	2	sg	1	ev	true,true,false
+  F	56	21	38	22	mid	2	sg	1	ev	false,true,true
+  F	57	22	38	39	mid	2	sg	1	ev	true,true,false
+  F	58	22	39	23	mid	2	sg	1	ev	false,true,true
+  F	59	23	39	40	mid	2	sg	1	ev	true,true,false
+  F	60	23	40	24	mid	2	sg	1	ev	false,true,true
+  F	61	24	40	41	mid	2	sg	1	ev	true,true,false
+  F	62	24	41	25	mid	2	sg	1	ev	false,true,true
+  F	63	25	41	42	mid	2	sg	1	ev	true,true,false
+  F	64	25	42	26	mid	2	sg	1	ev	false,true,true
+  F	65	26	42	43	mid	2	sg	1	ev	true,true,false
+  F	66	26	43	27	mid	2	sg	1	ev	false,true,true
+  F	67	27	43	44	mid	2	sg	1	ev	true,true,false
+  F	68	27	44	28	mid	2	sg	1	ev	false,true,true
+  F	69	28	44	45	mid	2	sg	1	ev	true,true,false
+  F	70	28	45	29	mid	2	sg	1	ev	false,true,true
+  F	71	29	45	46	mid	2	sg	1	ev	true,true,false
+  F	72	29	46	30	mid	2	sg	1	ev	false,true,true
+  F	73	30	46	47	mid	2	sg	1	ev	true,true,false
+  F	74	30	47	31	mid	2	sg	1	ev	false,true,true
+  F	75	31	47	48	mid	2	sg	1	ev	true,true,false
+  F	76	31	48	32	mid	2	sg	1	ev	false,true,true
+  F	77	32	48	49	mid	2	sg	1	ev	true,true,false
+  F	78	32	49	33	mid	2	sg	1	ev	false,true,true
+  F	79	33	49	34	mid	2	sg	1	ev	true,true,false
+  F	80	33	34	18	mid	2	sg	1	ev	false,true,true
+  F	81	34	50	51	mid	2	sg	1	ev	true,true,false
+  F	82	34	51	35	mid	2	sg	1	ev	false,true,true
+  F	83	35	51	52	mid	2	sg	1	ev	true,true,false
+  F	84	35	52	36	mid	2	sg	1	ev	false,true,true
+  F	85	36	52	53	mid	2	sg	1	ev	true,true,false
+  F	86	36	53	37	mid	2	sg	1	ev	false,true,true
+  F	87	37	53	54	mid	2	sg	1	ev	true,true,false
+  F	88	37	54	38	mid	2	sg	1	ev	false,true,true
+  F	89	38	54	55	mid	2	sg	1	ev	true,true,false
+  F	90	38	55	39	mid	2	sg	1	ev	false,true,true
+  F	91	39	55	56	mid	2	sg	1	ev	true,true,false
+  F	92	39	56	40	mid	2	sg	1	ev	false,true,true
+  F	93	40	56	57	mid	2	sg	1	ev	true,true,false
+  F	94	40	57	41	mid	2	sg	1	ev	false,true,true
+  F	95	41	57	58	mid	2	sg	1	ev	true,true,false
+  F	96	41	58	42	mid	2	sg	1	ev	false,true,true
+  F	97	42	58	59	mid	2	sg	1	ev	true,true,false
+  F	98	42	59	43	mid	2	sg	1	ev	false,true,true
+  F	99	43	59	60	mid	2	sg	1	ev	true,true,false
+  F	100	43	60	44	mid	2	sg	1	ev	false,true,true
+  F	101	44	60	61	mid	2	sg	1	ev	true,true,false
+  F	102	44	61	45	mid	2	sg	1	ev	false,true,true
+  F	103	45	61	62	mid	2	sg	1	ev	true,true,false
+  F	104	45	62	46	mid	2	sg	1	ev	false,true,true
+  F	105	46	62	63	mid	2	sg	1	ev	true,true,false
+  F	106	46	63	47	mid	2	sg	1	ev	false,true,true
+  F	107	47	63	64	mid	2	sg	1	ev	true,true,false
+  F	108	47	64	48	mid	2	sg	1	ev	false,true,true
+  F	109	48	64	65	mid	2	sg	1	ev	true,true,false
+  F	110	48	65	49	mid	2	sg	1	ev	false,true,true
+  F	111	49	65	50	mid	2	sg	1	ev	true,true,false
+  F	112	49	50	34	mid	2	sg	1	ev	false,true,true
+  F	113	50	66	67	mid	2	sg	1	ev	true,true,false
+  F	114	50	67	51	mid	2	sg	1	ev	false,true,true
+  F	115	51	67	68	mid	2	sg	1	ev	true,true,false
+  F	116	51	68	52	mid	2	sg	1	ev	false,true,true
+  F	117	52	68	69	mid	2	sg	1	ev	true,true,false
+  F	118	52	69	53	mid	2	sg	1	ev	false,true,true
+  F	119	53	69	70	mid	2	sg	1	ev	true,true,false
+  F	120	53	70	54	mid	2	sg	1	ev	false,true,true
+  F	121	54	70	71	mid	2	sg	1	ev	true,true,false
+  F	122	54	71	55	mid	2	sg	1	ev	false,true,true
+  F	123	55	71	72	mid	2	sg	1	ev	true,true,false
+  F	124	55	72	56	mid	2	sg	1	ev	false,true,true
+  F	125	56	72	73	mid	2	sg	1	ev	true,true,false
+  F	126	56	73	57	mid	2	sg	1	ev	false,true,true
+  F	127	57	73	74	mid	2	sg	1	ev	true,true,false
+  F	128	57	74	58	mid	2	sg	1	ev	false,true,true
+  F	129	58	74	75	mid	2	sg	1	ev	true,true,false
+  F	130	58	75	59	mid	2	sg	1	ev	false,true,true
+  F	131	59	75	76	mid	2	sg	1	ev	true,true,false
+  F	132	59	76	60	mid	2	sg	1	ev	false,true,true
+  F	133	60	76	77	mid	2	sg	1	ev	true,true,false
+  F	134	60	77	61	mid	2	sg	1	ev	false,true,true
+  F	135	61	77	78	mid	2	sg	1	ev	true,true,false
+  F	136	61	78	62	mid	2	sg	1	ev	false,true,true
+  F	137	62	78	79	mid	2	sg	1	ev	true,true,false
+  F	138	62	79	63	mid	2	sg	1	ev	false,true,true
+  F	139	63	79	80	mid	2	sg	1	ev	true,true,false
+  F	140	63	80	64	mid	2	sg	1	ev	false,true,true
+  F	141	64	80	81	mid	2	sg	1	ev	true,true,false
+  F	142	64	81	65	mid	2	sg	1	ev	false,true,true
+  F	143	65	81	66	mid	2	sg	1	ev	true,true,false
+  F	144	65	66	50	mid	2	sg	1	ev	false,true,true
+  F	145	66	82	83	mid	2	sg	1	ev	true,true,false
+  F	146	66	83	67	mid	2	sg	1	ev	false,true,true
+  F	147	67	83	84	mid	2	sg	1	ev	true,true,false
+  F	148	67	84	68	mid	2	sg	1	ev	false,true,true
+  F	149	68	84	85	mid	2	sg	1	ev	true,true,false
+  F	150	68	85	69	mid	2	sg	1	ev	false,true,true
+  F	151	69	85	86	mid	2	sg	1	ev	true,true,false
+  F	152	69	86	70	mid	2	sg	1	ev	false,true,true
+  F	153	70	86	87	mid	2	sg	1	ev	true,true,false
+  F	154	70	87	71	mid	2	sg	1	ev	false,true,true
+  F	155	71	87	88	mid	2	sg	1	ev	true,true,false
+  F	156	71	88	72	mid	2	sg	1	ev	false,true,true
+  F	157	72	88	89	mid	2	sg	1	ev	true,true,false
+  F	158	72	89	73	mid	2	sg	1	ev	false,true,true
+  F	159	73	89	90	mid	2	sg	1	ev	true,true,false
+  F	160	73	90	74	mid	2	sg	1	ev	false,true,true
+  F	161	74	90	91	mid	2	sg	1	ev	true,true,false
+  F	162	74	91	75	mid	2	sg	1	ev	false,true,true
+  F	163	75	91	92	mid	2	sg	1	ev	true,true,false
+  F	164	75	92	76	mid	2	sg	1	ev	false,true,true
+  F	165	76	92	93	mid	2	sg	1	ev	true,true,false
+  F	166	76	93	77	mid	2	sg	1	ev	false,true,true
+  F	167	77	93	94	mid	2	sg	1	ev	true,true,false
+  F	168	77	94	78	mid	2	sg	1	ev	false,true,true
+  F	169	78	94	95	mid	2	sg	1	ev	true,true,false
+  F	170	78	95	79	mid	2	sg	1	ev	false,true,true
+  F	171	79	95	96	mid	2	sg	1	ev	true,true,false
+  F	172	79	96	80	mid	2	sg	1	ev	false,true,true
+  F	173	80	96	97	mid	2	sg	1	ev	true,true,false
+  F	174	80	97	81	mid	2	sg	1	ev	false,true,true
+  F	175	81	97	82	mid	2	sg	1	ev	true,true,false
+  F	176	81	82	66	mid	2	sg	1	ev	false,true,true
+  F	177	82	98	99	mid	2	sg	1	ev	true,true,false
+  F	178	82	99	83	mid	2	sg	1	ev	false,true,true
+  F	179	83	99	100	mid	2	sg	1	ev	true,true,false
+  F	180	83	100	84	mid	2	sg	1	ev	false,true,true
+  F	181	84	100	101	mid	2	sg	1	ev	true,true,false
+  F	182	84	101	85	mid	2	sg	1	ev	false,true,true
+  F	183	85	101	102	mid	2	sg	1	ev	true,true,false
+  F	184	85	102	86	mid	2	sg	1	ev	false,true,true
+  F	185	86	102	103	mid	2	sg	1	ev	true,true,false
+  F	186	86	103	87	mid	2	sg	1	ev	false,true,true
+  F	187	87	103	104	mid	2	sg	1	ev	true,true,false
+  F	188	87	104	88	mid	2	sg	1	ev	false,true,true
+  F	189	88	104	105	mid	2	sg	1	ev	true,true,false
+  F	190	88	105	89	mid	2	sg	1	ev	false,true,true
+  F	191	89	105	106	mid	2	sg	1	ev	true,true,false
+  F	192	89	106	90	mid	2	sg	1	ev	false,true,true
+  F	193	90	106	107	mid	2	sg	1	ev	true,true,false
+  F	194	90	107	91	mid	2	sg	1	ev	false,true,true
+  F	195	91	107	108	mid	2	sg	1	ev	true,true,false
+  F	196	91	108	92	mid	2	sg	1	ev	false,true,true
+  F	197	92	108	109	mid	2	sg	1	ev	true,true,false
+  F	198	92	109	93	mid	2	sg	1	ev	false,true,true
+  F	199	93	109	110	mid	2	sg	1	ev	true,true,false
+  F	200	93	110	94	mid	2	sg	1	ev	false,true,true
+  F	201	94	110	111	mid	2	sg	1	ev	true,true,false
+  F	202	94	111	95	mid	2	sg	1	ev	false,true,true
+  F	203	95	111	112	mid	2	sg	1	ev	true,true,false
+  F	204	95	112	96	mid	2	sg	1	ev	false,true,true
+  F	205	96	112	113	mid	2	sg	1	ev	true,true,false
+  F	206	96	113	97	mid	2	sg	1	ev	false,true,true
+  F	207	97	113	98	mid	2	sg	1	ev	true,true,false
+  F	208	97	98	82	mid	2	sg	1	ev	false,true,true
+  F	209	114	99	98	mid	2	sg	1	ev	true,true,true
+  F	210	114	100	99	mid	2	sg	1	ev	true,true,true
+  F	211	114	101	100	mid	2	sg	1	ev	true,true,true
+  F	212	114	102	101	mid	2	sg	1	ev	true,true,true
+  F	213	114	103	102	mid	2	sg	1	ev	true,true,true
+  F	214	114	104	103	mid	2	sg	1	ev	true,true,true
+  F	215	114	105	104	mid	2	sg	1	ev	true,true,true
+  F	216	114	106	105	mid	2	sg	1	ev	true,true,true
+  F	217	114	107	106	mid	2	sg	1	ev	true,true,true
+  F	218	114	108	107	mid	2	sg	1	ev	true,true,true
+  F	219	114	109	108	mid	2	sg	1	ev	true,true,true
+  F	220	114	110	109	mid	2	sg	1	ev	true,true,true
+  F	221	114	111	110	mid	2	sg	1	ev	true,true,true
+  F	222	114	112	111	mid	2	sg	1	ev	true,true,true
+  F	223	114	113	112	mid	2	sg	1	ev	true,true,true
+  F	224	114	98	113	mid	2	sg	1	ev	true,true,true
+MESH	box_mirror_z_copy_default	verts	16	faces	24
+  V	1	-1.5	-1.0	0.0
+  V	2	1.5	-1.0	0.0
+  V	3	-1.5	1.0	0.0
+  V	4	1.5	1.0	0.0
+  V	5	-1.5	-1.0	1.5
+  V	6	1.5	-1.0	1.5
+  V	7	-1.5	1.0	1.5
+  V	8	1.5	1.0	1.5
+  V	9	-1.5	-1.0	0.0
+  V	10	-1.5	1.0	0.0
+  V	11	1.5	1.0	0.0
+  V	12	1.5	-1.0	0.0
+  V	13	-1.5	-1.0	-1.5
+  V	14	1.5	-1.0	-1.5
+  V	15	1.5	1.0	-1.5
+  V	16	-1.5	1.0	-1.5
+  F	1	1	3	4	mid	2	sg	2	ev	true,true,false
+  F	2	4	2	1	mid	2	sg	2	ev	true,true,false
+  F	3	5	6	8	mid	1	sg	4	ev	true,true,false
+  F	4	8	7	5	mid	1	sg	4	ev	true,true,false
+  F	5	1	2	6	mid	5	sg	8	ev	true,true,false
+  F	6	6	5	1	mid	5	sg	8	ev	true,true,false
+  F	7	2	4	8	mid	4	sg	16	ev	true,true,false
+  F	8	8	6	2	mid	4	sg	16	ev	true,true,false
+  F	9	4	3	7	mid	6	sg	32	ev	true,true,false
+  F	10	7	8	4	mid	6	sg	32	ev	true,true,false
+  F	11	3	1	5	mid	3	sg	64	ev	true,true,false
+  F	12	5	7	3	mid	3	sg	64	ev	true,true,false
+  F	13	10	9	11	mid	2	sg	2	ev	true,false,true
+  F	14	12	11	9	mid	2	sg	2	ev	true,false,true
+  F	15	14	13	15	mid	1	sg	4	ev	true,false,true
+  F	16	16	15	13	mid	1	sg	4	ev	true,false,true
+  F	17	12	9	14	mid	5	sg	8	ev	true,false,true
+  F	18	13	14	9	mid	5	sg	8	ev	true,false,true
+  F	19	11	12	15	mid	4	sg	16	ev	true,false,true
+  F	20	14	15	12	mid	4	sg	16	ev	true,false,true
+  F	21	10	11	16	mid	6	sg	32	ev	true,false,true
+  F	22	15	16	11	mid	6	sg	32	ev	true,false,true
+  F	23	9	10	13	mid	3	sg	64	ev	true,false,true
+  F	24	16	13	10	mid	3	sg	64	ev	true,false,true
+MESH	box_mirror_z_copy_offset2	verts	16	faces	24
+  V	1	-1.5	-1.0	0.0
+  V	2	1.5	-1.0	0.0
+  V	3	-1.5	1.0	0.0
+  V	4	1.5	1.0	0.0
+  V	5	-1.5	-1.0	1.5
+  V	6	1.5	-1.0	1.5
+  V	7	-1.5	1.0	1.5
+  V	8	1.5	1.0	1.5
+  V	9	-1.5	-1.0	2.0
+  V	10	-1.5	1.0	2.0
+  V	11	1.5	1.0	2.0
+  V	12	1.5	-1.0	2.0
+  V	13	-1.5	-1.0	0.5
+  V	14	1.5	-1.0	0.5
+  V	15	1.5	1.0	0.5
+  V	16	-1.5	1.0	0.5
+  F	1	1	3	4	mid	2	sg	2	ev	true,true,false
+  F	2	4	2	1	mid	2	sg	2	ev	true,true,false
+  F	3	5	6	8	mid	1	sg	4	ev	true,true,false
+  F	4	8	7	5	mid	1	sg	4	ev	true,true,false
+  F	5	1	2	6	mid	5	sg	8	ev	true,true,false
+  F	6	6	5	1	mid	5	sg	8	ev	true,true,false
+  F	7	2	4	8	mid	4	sg	16	ev	true,true,false
+  F	8	8	6	2	mid	4	sg	16	ev	true,true,false
+  F	9	4	3	7	mid	6	sg	32	ev	true,true,false
+  F	10	7	8	4	mid	6	sg	32	ev	true,true,false
+  F	11	3	1	5	mid	3	sg	64	ev	true,true,false
+  F	12	5	7	3	mid	3	sg	64	ev	true,true,false
+  F	13	10	9	11	mid	2	sg	2	ev	true,false,true
+  F	14	12	11	9	mid	2	sg	2	ev	true,false,true
+  F	15	14	13	15	mid	1	sg	4	ev	true,false,true
+  F	16	16	15	13	mid	1	sg	4	ev	true,false,true
+  F	17	12	9	14	mid	5	sg	8	ev	true,false,true
+  F	18	13	14	9	mid	5	sg	8	ev	true,false,true
+  F	19	11	12	15	mid	4	sg	16	ev	true,false,true
+  F	20	14	15	12	mid	4	sg	16	ev	true,false,true
+  F	21	10	11	16	mid	6	sg	32	ev	true,false,true
+  F	22	15	16	11	mid	6	sg	32	ev	true,false,true
+  F	23	9	10	13	mid	3	sg	64	ev	true,false,true
+  F	24	16	13	10	mid	3	sg	64	ev	true,false,true
+MESH	plane_l3.5_w2.3_s11	verts	4	faces	2
+  V	1	-1.15	-1.75	0.0
+  V	2	1.15	-1.75	0.0
+  V	3	-1.15	1.75	0.0
+  V	4	1.15	1.75	0.0
+  F	1	3	1	4	mid	1	sg	1	ev	true,false,true
+  F	2	2	4	1	mid	1	sg	1	ev	true,false,true
+MESH	plane_l2_w4_s23	verts	12	faces	12
+  V	1	-2.0	-1.0	0.0
+  V	2	-0.666667	-1.0	0.0
+  V	3	0.666667	-1.0	0.0
+  V	4	2.0	-1.0	0.0
+  V	5	-2.0	0.0	0.0
+  V	6	-0.666667	0.0	0.0
+  V	7	0.666667	0.0	0.0
+  V	8	2.0	0.0	0.0
+  V	9	-2.0	1.0	0.0
+  V	10	-0.666667	1.0	0.0
+  V	11	0.666667	1.0	0.0
+  V	12	2.0	1.0	0.0
+  F	1	5	1	6	mid	1	sg	1	ev	true,false,true
+  F	2	2	6	1	mid	1	sg	1	ev	true,false,true
+  F	3	6	2	7	mid	1	sg	1	ev	true,false,true
+  F	4	3	7	2	mid	1	sg	1	ev	true,false,true
+  F	5	7	3	8	mid	1	sg	1	ev	true,false,true
+  F	6	4	8	3	mid	1	sg	1	ev	true,false,true
+  F	7	9	5	10	mid	1	sg	1	ev	true,false,true
+  F	8	6	10	5	mid	1	sg	1	ev	true,false,true
+  F	9	10	6	11	mid	1	sg	1	ev	true,false,true
+  F	10	7	11	6	mid	1	sg	1	ev	true,false,true
+  F	11	11	7	12	mid	1	sg	1	ev	true,false,true
+  F	12	8	12	7	mid	1	sg	1	ev	true,false,true
+MESH	plane_l4_w4_s44	verts	25	faces	32
+  V	1	-2.0	-2.0	0.0
+  V	2	-1.0	-2.0	0.0
+  V	3	0.0	-2.0	0.0
+  V	4	1.0	-2.0	0.0
+  V	5	2.0	-2.0	0.0
+  V	6	-2.0	-1.0	0.0
+  V	7	-1.0	-1.0	0.0
+  V	8	0.0	-1.0	0.0
+  V	9	1.0	-1.0	0.0
+  V	10	2.0	-1.0	0.0
+  V	11	-2.0	0.0	0.0
+  V	12	-1.0	0.0	0.0
+  V	13	0.0	0.0	0.0
+  V	14	1.0	0.0	0.0
+  V	15	2.0	0.0	0.0
+  V	16	-2.0	1.0	0.0
+  V	17	-1.0	1.0	0.0
+  V	18	0.0	1.0	0.0
+  V	19	1.0	1.0	0.0
+  V	20	2.0	1.0	0.0
+  V	21	-2.0	2.0	0.0
+  V	22	-1.0	2.0	0.0
+  V	23	0.0	2.0	0.0
+  V	24	1.0	2.0	0.0
+  V	25	2.0	2.0	0.0
+  F	1	6	1	7	mid	1	sg	1	ev	true,false,true
+  F	2	2	7	1	mid	1	sg	1	ev	true,false,true
+  F	3	7	2	8	mid	1	sg	1	ev	true,false,true
+  F	4	3	8	2	mid	1	sg	1	ev	true,false,true
+  F	5	8	3	9	mid	1	sg	1	ev	true,false,true
+  F	6	4	9	3	mid	1	sg	1	ev	true,false,true
+  F	7	9	4	10	mid	1	sg	1	ev	true,false,true
+  F	8	5	10	4	mid	1	sg	1	ev	true,false,true
+  F	9	11	6	12	mid	1	sg	1	ev	true,false,true
+  F	10	7	12	6	mid	1	sg	1	ev	true,false,true
+  F	11	12	7	13	mid	1	sg	1	ev	true,false,true
+  F	12	8	13	7	mid	1	sg	1	ev	true,false,true
+  F	13	13	8	14	mid	1	sg	1	ev	true,false,true
+  F	14	9	14	8	mid	1	sg	1	ev	true,false,true
+  F	15	14	9	15	mid	1	sg	1	ev	true,false,true
+  F	16	10	15	9	mid	1	sg	1	ev	true,false,true
+  F	17	16	11	17	mid	1	sg	1	ev	true,false,true
+  F	18	12	17	11	mid	1	sg	1	ev	true,false,true
+  F	19	17	12	18	mid	1	sg	1	ev	true,false,true
+  F	20	13	18	12	mid	1	sg	1	ev	true,false,true
+  F	21	18	13	19	mid	1	sg	1	ev	true,false,true
+  F	22	14	19	13	mid	1	sg	1	ev	true,false,true
+  F	23	19	14	20	mid	1	sg	1	ev	true,false,true
+  F	24	15	20	14	mid	1	sg	1	ev	true,false,true
+  F	25	21	16	22	mid	1	sg	1	ev	true,false,true
+  F	26	17	22	16	mid	1	sg	1	ev	true,false,true
+  F	27	22	17	23	mid	1	sg	1	ev	true,false,true
+  F	28	18	23	17	mid	1	sg	1	ev	true,false,true
+  F	29	23	18	24	mid	1	sg	1	ev	true,false,true
+  F	30	19	24	18	mid	1	sg	1	ev	true,false,true
+  F	31	24	19	25	mid	1	sg	1	ev	true,false,true
+  F	32	20	25	19	mid	1	sg	1	ev	true,false,true
+BYE

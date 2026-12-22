@@ -2083,7 +2083,8 @@ static void usage(FILE *f)
 	fprintf(f, "--path-alias: a folder of other paths of the files (an XRef source authored under P:\\old_graphics: P:\\old_graphics=<root>)\n");
 	fprintf(f, "--dump, --dump-obj, --dump-light: print how the nodes are taken (of one node, of one light, of every light with *),\n");
 	fprintf(f, "        nothing exported\n");
-	fprintf(f, "--dump-prim: the vertices and faces of a parametric primitive of the parameters given, nothing read\n");
+	fprintf(f, "--dump-prim: the mesh of a parametric primitive of the parameters given (vertices, faces, material ids, smoothing\n");
+	fprintf(f, "        groups, visible edges), nothing read\n");
 	fprintf(f, "--info: what an instance group holds; --compare: compare two instance groups (exit code 0 when they match)\n");
 	fprintf(f, "--verbose: a line for each file written\n");
 	fprintf(f, "%s", TOOLARGS::exitCodesHelp(true));
@@ -2142,13 +2143,14 @@ static int exportMain(int argc, char **argv)
 		else if (arg == "--cellsize" && argi + 1 < argc) { NLMISC::fromString(argv[argi + 1], cellSize); argi += 2; }
 		else if (arg == "--dump-prim" && argi + 2 < argc)
 		{
-			// --dump-prim <box|plane|cylinder|sphere> <p0> [p1 ...] — prints manifest-format
-			// V/F lines (1-based) for prim_check.py validation against ~/prim_mesh_dataset.
+			// --dump-prim <box|plane|cylinder|sphere> <p0> [p1 ...]: the mesh of the shared generator (PRIMMESH) as the
+			// lines of the manifest of gen_prim_mesh_dataset.ms (vertices and faces from 1, the material id from 1, the
+			// smoothing groups and the visible edges of each face), which prim_check.py compares it with
 			std::string kind = argv[argi + 1];
-			std::map<sint32, SPBlockParam> params;
+			std::map<sint32, OLDPBLOCK::SParam> params;
 			for (int k = argi + 2; k < argc; ++k)
 			{
-				SPBlockParam prm;
+				OLDPBLOCK::SParam prm;
 				prm.IsPoint3 = false;
 				std::string v = argv[k];
 				prm.IsInt = v.find('.') == std::string::npos;
@@ -2163,14 +2165,29 @@ static int exportMain(int argc, char **argv)
 			else if (kind == "sphere") cid = NLMISC::CClassId(0x00000011, 0x00000000);
 			else if (kind == "plane") cid = NLMISC::CClassId(0x081f1dfc, 0x77566f65);
 			else { fprintf(stderr, "unknown primitive kind\n"); return 1; }
-			std::vector<NLMISC::CVector> verts;
-			std::vector<SMeshTri> tris;
-			if (!buildParametricMesh(cid, params, verts, tris, kind)) return 1;
+			std::vector<NLMISC::CVector> verts, mapVerts;
+			std::vector<PRIMMESH::SPrimTri> tris;
+			std::vector<uint32> mapFaces;
+			const std::string notGiven = PRIMMESH::parametersNotGiven(cid, params);
+			if (!notGiven.empty())
+			{
+				fprintf(stderr, "no value given of %s\n", notGiven.c_str());
+				return 1;
+			}
+			if (!PRIMMESH::buildParametricMesh(cid, params, verts, tris, &mapVerts, &mapFaces))
+				return 1;
 			printf("MESH\t%s\tverts\t%u\tfaces\t%u\n", kind.c_str(), (uint)verts.size(), (uint)tris.size());
 			for (uint i = 0; i < verts.size(); ++i)
 				printf("  V\t%u\t%.9g\t%.9g\t%.9g\n", i + 1, verts[i].x, verts[i].y, verts[i].z);
 			for (uint i = 0; i < tris.size(); ++i)
-				printf("  F\t%u\t%u\t%u\t%u\n", i + 1, tris[i].A + 1, tris[i].B + 1, tris[i].C + 1);
+				printf("  F\t%u\t%u\t%u\t%u\tmid\t%u\tsg\t%u\tev\t%s,%s,%s\n", i + 1, tris[i].V[0] + 1, tris[i].V[1] + 1,
+				    tris[i].V[2] + 1, tris[i].MatId + 1, tris[i].SmGroup, tris[i].HiddenEdges & 1 ? "false" : "true",
+				    tris[i].HiddenEdges & 2 ? "false" : "true", tris[i].HiddenEdges & 4 ? "false" : "true");
+			// (the generated mapping, which the manifest does not have)
+			for (uint i = 0; i < mapVerts.size(); ++i)
+				printf("  MV\t%u\t%.9g\t%.9g\t%.9g\n", i + 1, mapVerts[i].x, mapVerts[i].y, mapVerts[i].z);
+			for (uint i = 0; i + 2 < mapFaces.size(); i += 3)
+				printf("  MF\t%u\t%u\t%u\t%u\n", i / 3 + 1, mapFaces[i] + 1, mapFaces[i + 1] + 1, mapFaces[i + 2] + 1);
 			return 0;
 		}
 		else if (arg == "--info" && argi + 1 < argc)
