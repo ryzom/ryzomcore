@@ -3001,6 +3001,145 @@ void testCubeFaceInPlaces(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// Faces with other counts of mipmaps: a cube has one count of levels, and CTextureCube::doGenerate gives a face the ones
+// it does not have, from its picture, with a warning that names the face and the first one. Without mipmaps drawn the
+// counts do not matter. The filters of the faces are not those the cube is drawn with. Every driver draws the picture of
+// each face, small enough for the last levels to be drawn.
+
+/// A texture of one colour of 16 x 16 pixels, RGBA or DXTC1, with a count of mipmaps, its picture among them
+class CTestMipMapTexture : public ITexture
+{
+public:
+	CTestMipMapTexture(CBitmap::TType type, uint levels, CRGBA color, const std::string &shareName)
+	    : m_Type(type)
+	    , m_Levels(levels)
+	    , m_Color(color)
+	    , m_ShareName(shareName)
+	{
+	}
+	bool supportSharing() const NL_OVERRIDE { return true; }
+	std::string getShareName() const NL_OVERRIDE { return m_ShareName; }
+	std::string getClassName() NL_OVERRIDE { return "CTestMipMapTexture"; }
+	void serial(NLMISC::IStream &f) NL_OVERRIDE { ITexture::serial(f); }
+
+protected:
+	void doGenerate(bool /* async */) NL_OVERRIDE
+	{
+		resize(16, 16, m_Type);
+		for (uint level = 0; level < m_Levels; ++level)
+		{
+			resizeMipMap(level, 16 >> level, 16 >> level);
+			CObjectVector<uint8> &pixels = getPixels(level);
+			const uint16 c565 = (uint16)(((m_Color.R >> 3) << 11) | ((m_Color.G >> 2) << 5) | (m_Color.B >> 3));
+			const uint8 block[8] = { (uint8)(c565 & 0xff), (uint8)(c565 >> 8), (uint8)(c565 & 0xff), (uint8)(c565 >> 8), 0, 0, 0, 0 };
+			const uint8 rgba[4] = { m_Color.R, m_Color.G, m_Color.B, 255 };
+			for (uint i = 0; i < pixels.size(); ++i)
+				pixels[i] = m_Type == CBitmap::DXTC1 ? block[i % 8] : rgba[i % 4];
+		}
+		setMipMapCount(m_Levels);
+	}
+
+private:
+	CBitmap::TType m_Type;
+	uint m_Levels;
+	CRGBA m_Color;
+	std::string m_ShareName;
+};
+
+struct CMipMapCase
+{
+	const char *Name;
+	CBitmap::TType Type;
+	uint Levels[6];
+	uint Warnings; // the lines that name a face, with mipmaps drawn
+};
+
+const CMipMapCase s_MipMapCases[] = {
+	{ "rgba_all", CBitmap::RGBA, { 5, 5, 5, 5, 5, 5 }, 0 },
+	{ "rgba_none", CBitmap::RGBA, { 1, 1, 1, 1, 1, 1 }, 0 },
+	{ "rgba_first_none", CBitmap::RGBA, { 1, 5, 5, 5, 5, 5 }, 0 }, // (the driver makes them, as for every face without)
+	{ "rgba_one_fewer", CBitmap::RGBA, { 5, 5, 3, 5, 5, 5 }, 1 },
+	{ "dxtc1_all", CBitmap::DXTC1, { 5, 5, 5, 5, 5, 5 }, 0 },
+	{ "dxtc1_none", CBitmap::DXTC1, { 1, 1, 1, 1, 1, 1 }, 0 },
+	{ "dxtc1_first_none", CBitmap::DXTC1, { 1, 5, 5, 5, 5, 5 }, 5 },
+	{ "dxtc1_last_none", CBitmap::DXTC1, { 5, 5, 5, 5, 5, 1 }, 1 },
+	{ "dxtc1_one_fewer", CBitmap::DXTC1, { 5, 5, 3, 5, 5, 5 }, 1 },
+};
+
+template <TTestDriver D>
+void testCubeMipMaps(CDriverIT<D> &)
+{
+#ifdef NL_OS_WINDOWS
+	const TOwnProcess own = runInOwnProcess(testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(), "cubeMipMaps");
+	if (own == SkippedElsewhere)
+		GTEST_SKIP() << "skipped in its own process";
+	if (own == RanElsewhere)
+		return;
+	// a fault ends this process, and fails the test, without a dialog
+	SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#endif
+	CTestDriver &d = *CDriverIT<D>::s_Driver;
+	IDriver *drv = d.driver();
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildSphere(vb, ib, 0.2f, 32, 16, TestVertexNormal);
+	CBitmap reference;
+	for (uint mipMaps = 0; mipMaps < 2; ++mipMaps)
+	{
+		// the filters of the faces: without mipmaps, with, and one then the other
+		for (uint faceFilters = 0; faceFilters < 3; ++faceFilters)
+		{
+			for (const CMipMapCase &c : s_MipMapCases)
+			{
+				SCOPED_TRACE(toString("%s, mipmaps %s, filters of the faces %u", c.Name, mipMaps ? "on" : "off", faceFilters));
+				CSmartPtr<CTextureCube> cube = new CTextureCube();
+				for (uint p = 0; p < 6; ++p)
+				{
+					CSmartPtr<ITexture> face = new CTestMipMapTexture(c.Type, c.Levels[p], s_CubeFaceColors[p],
+					    toString("nl_3d_driver_it_mipmaps_%s_%u_%u_face_%u", c.Name, mipMaps, faceFilters, p));
+					const bool filtered = faceFilters == 1 || (faceFilters == 2 && p % 2);
+					face->setFilterMode(ITexture::Nearest, filtered ? ITexture::NearestMipMapNearest : ITexture::NearestMipMapOff);
+					cube->setTexture((CTextureCube::TFace)p, face);
+				}
+				cube->setFilterMode(ITexture::Nearest, mipMaps ? ITexture::NearestMipMapNearest : ITexture::NearestMipMapOff);
+				CMaterial mat;
+				mat.initUnlit();
+				mat.setTexture(0, cube);
+				mat.setTexCoordGen(0, true);
+				mat.setTexCoordGenMode(0, CMaterial::TexCoordGenReflect);
+				const size_t logStart = d.log().size();
+				CBitmap picture;
+				beginFrame(drv);
+				setupFrontView(drv, s_Size, s_Size);
+				drawMesh(drv, vb, ib, mat);
+				endFrame(drv, picture);
+				if (reference.getWidth() == 0)
+					reference = picture;
+				EXPECT_EQ(countDiffering(picture, reference, 8), 0u) << "drawn otherwise than with every mipmap in each face";
+				uint warned = 0;
+				const std::vector<CLogCapture::CLine> lines = d.log().lines(logStart);
+				for (size_t i = 0; i < lines.size(); ++i)
+					warned += lines[i].Text.find("Bad TextureCube: different mipmap count: nl_3d_driver_it_mipmaps_") != std::string::npos ? 1 : 0;
+				EXPECT_EQ(warned, mipMaps ? c.Warnings : 0u) << formatLog(lines);
+			}
+		}
+	}
+	// the faces are there at that size
+	uint drawn = 0;
+	for (uint f = 0; f < 6; ++f)
+	{
+		uint pixels = 0;
+		for (uint y = 0; y < s_Size; ++y)
+		{
+			for (uint x = 0; x < s_Size; ++x)
+				pixels += nearColor(pixelAt(reference, x, y), s_CubeFaceColors[f], 8) ? 1 : 0;
+		}
+		drawn += pixels ? 1 : 0;
+	}
+	EXPECT_GE(drawn, 5u) << "faces seen on the sphere";
+}
+
+// ***************************************************************************
 // Two driver objects of an OpenGL driver, each with objects of every kind the driver makes in its context. What goes
 // while the other driver is current goes in the context of its own driver: every object of it, and none of the other's,
 // which have the same names; and the other driver is current as before.
@@ -7854,6 +7993,7 @@ NL_DRIVER_TEST(objectsReleasedInTheirContext, testObjectsReleasedInTheirContext)
 NL_DRIVER_TEST(compressedTextures, testCompressedTextures)
 NL_DRIVER_TEST(cubeFaces, testCubeFaces)
 NL_DRIVER_TEST(cubeFaceInPlaces, testCubeFaceInPlaces)
+NL_DRIVER_TEST(cubeMipMaps, testCubeMipMaps)
 NL_DRIVER_TEST(states, testStates)
 NL_DRIVER_TEST(streamedVertices, testStreamedVertices)
 NL_DRIVER_TEST(rawStart, testRawStart)

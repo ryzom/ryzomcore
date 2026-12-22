@@ -57,6 +57,14 @@ string CTextureCube::getShareName() const
 }
 
 // ***************************************************************************
+/// The mipmaps a driver gets of a face: it makes all of them for a face of RGBA pixels that has none
+static uint32 givenMipMapCount(const ITexture &face)
+{
+	const uint32 count = face.getMipMapCount();
+	return (count == 1 && face.getPixelFormat() == CBitmap::RGBA) ? face.computeNeededMipMapCount() : count;
+}
+
+// ***************************************************************************
 void CTextureCube::doGenerate(bool /* async */)
 {
 	uint i;
@@ -137,6 +145,36 @@ void CTextureCube::doGenerate(bool /* async */)
 				// Ok, can resample the bitmap.
 				_Textures[i]->resample( pRefTex->getWidth(), pRefTex->getHeight() );
 			}
+		}
+	}
+
+	// The textures must have the same mipmaps: the cube of a device has one count of levels for its faces. Where they
+	// differ, a face that has fewer than its size takes gets them from its picture. That takes pixels in RGBA, and as the
+	// faces must have one pixel format, all of them are made RGBA. Drawn without mipmaps, the pictures alone are kept.
+	const uint32 refMipMapCount = givenMipMapCount(*pRefTex);
+	bool sameMipMaps = true;
+	for (i = 0; i < 6; ++i)
+	{
+		const uint32 count = givenMipMapCount(*_Textures[i]);
+		if (count == refMipMapCount)
+			continue;
+		sameMipMaps = false;
+		if (mipMapOn())
+			nlwarning("Bad TextureCube: different mipmap count: %s (%u) and %s (%u), the missing ones are made from the picture of the face",
+			    _Textures[i]->getShareName().c_str(), count, pRefTex->getShareName().c_str(), refMipMapCount);
+	}
+	for (i = 0; i < 6 && !sameMipMaps; ++i)
+	{
+		if (!mipMapOn())
+		{
+			_Textures[i]->releaseMipMaps();
+			continue;
+		}
+		_Textures[i]->convertToType(CBitmap::RGBA);
+		if (_Textures[i]->getMipMapCount() != _Textures[i]->computeNeededMipMapCount())
+		{
+			_Textures[i]->releaseMipMaps();
+			_Textures[i]->buildMipMaps();
 		}
 	}
 }

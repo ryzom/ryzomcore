@@ -457,10 +457,10 @@ bool CDriverD3D::generateD3DTexture (ITexture& tex, bool textureDegradation, D3D
 			}
 		}
 
-		// Generate mipmap
+		// Generate mipmap. A cube is drawn with its own filter, not with those of its faces, which can differ
 		if (!srcFormatCompressed)
 		{
-			if (texture->mipMapOn() && levels > 1)
+			if (tex.mipMapOn() && levels > 1)
 			{
 				texture->buildMipMaps();
 				levels= texture->getMipMapCount();
