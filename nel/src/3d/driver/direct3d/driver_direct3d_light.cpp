@@ -201,7 +201,7 @@ void CDriverD3D::enableLightInternal (uint8 index, bool enable)
 // ***************************************************************************
 uint32 CDriverD3D::setDiagnostics(uint32 options)
 {
-	const uint32 supported = DiagnosticFewerLights | DiagnosticNoPixelShaders | DiagnosticLateOcclusionQueries;
+	const uint32 supported = DiagnosticFewerLights | DiagnosticNoPixelShaders | DiagnosticLateOcclusionQueries | DiagnosticRefuseVertexPrograms;
 	m_Diagnostics = options & supported;
 	return supported;
 }

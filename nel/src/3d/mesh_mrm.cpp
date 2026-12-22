@@ -945,12 +945,12 @@ void	CMeshMRMGeom::render(IDriver *drv, CTransformShape *trans, float polygonCou
 
 
 	// GPU geomorph path: use GPU for MRM geomorph when available
-	bool gpuGeomorphEnabled = trans->getOwnerScene()->isGPUSkinningEnabled();
-	if (!_GPUSkinBuilt && !_MeshVertexProgram
-		&& gpuGeomorphEnabled && drv->supportVertexProgram(IProgram::glsl3vi)
-		&& drv->supportLargeUBOArrays())
+	bool gpuGeomorphEnabled = trans->getOwnerScene()->isGPUSkinningEnabled() && !_MeshVertexProgram
+	    && drv->supportVertexProgram(IProgram::glsl3vi) && drv->supportLargeUBOArrays()
+	    && drv->compileVertexProgram(getGPUSkinInsertVP());
+	if (!_GPUSkinBuilt && gpuGeomorphEnabled)
 		buildGPUSkinVB();
-	if (_GPUSkinBuilt && !_MeshVertexProgram && gpuGeomorphEnabled)
+	if (_GPUSkinBuilt && gpuGeomorphEnabled)
 	{
 		drv->setupModelMatrix(trans->getWorldMatrix());
 		bool bkupNorm= drv->isForceNormalize();

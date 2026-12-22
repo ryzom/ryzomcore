@@ -678,7 +678,7 @@ void CDriverGL3::generateBuiltinVertexProgram()
 
 	nldebug("GL3: Generate '%s'", src->DisplayName.c_str());
 
-	if (!compileVertexProgram(vertexProgram))
+	if (!compileVertexProgram(vertexProgram, true))
 	{
 		nlwarning("GL3: Builtin VP compilation failed (fmt=0x%x, lit=%d, fog=%d, vcl=%d)",
 			m_VPBuiltinCurrent.VertexFormat, (int)m_VPBuiltinCurrent.Lighting,

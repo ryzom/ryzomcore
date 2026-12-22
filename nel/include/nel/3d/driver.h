@@ -1686,7 +1686,10 @@ public:
 		/// For tests of the paths of a slower device: the result of an occlusion query is not available before the
 		/// DiagnosticLateOcclusionFrames-th swapBuffers() after the query ended, as on a device that draws frames behind
 		/// the program (Direct3D, OpenGL 3)
-		DiagnosticLateOcclusionQueries = 0x400
+		DiagnosticLateOcclusionQueries = 0x400,
+		/// For tests of what draws with vertex programs: the driver takes their profiles and refuses each program the
+		/// application gives it, as when none of its sources builds (its own programs are built)
+		DiagnosticRefuseVertexPrograms = 0x800
 	};
 	/// The frames a result of an occlusion query comes after its query with DiagnosticLateOcclusionQueries
 	enum { DiagnosticLateOcclusionFrames = 4 };

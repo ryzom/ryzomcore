@@ -66,6 +66,7 @@ CLandscapeVBAllocator::CLandscapeVBAllocator(TType type, const std::string &vbNa
 
 	for(uint i=0;i<MaxVertexProgram;i++)
 		_VertexProgram[i] = nullptr;
+	m_VertexProgramRefused = false;
 }
 
 // ***************************************************************************
@@ -99,6 +100,17 @@ void			CLandscapeVBAllocator::updateDriver(IDriver *driver)
 		if( _NumVerticesAllocated>0 )
 			allocateVertexBuffer(_NumVerticesAllocated);
 	}
+}
+
+// ***************************************************************************
+void CLandscapeVBAllocator::dropVertexProgram()
+{
+	nlassert(_Driver);
+	deleteVertexBuffer();
+	deleteVertexProgram();
+	setupVBFormatAndVertexProgram(false);
+	if (_NumVerticesAllocated > 0)
+		allocateVertexBuffer(_NumVerticesAllocated);
 }
 
 
@@ -329,6 +341,7 @@ void			CLandscapeVBAllocator::activateVP(uint vpId)
 	if (_VertexProgram[vpId])
 	{
 		//nlinfo("\nSTARTVP\n%s\nENDVP\n", _VertexProgram[vpId]->getProgram().c_str());
+		// (built by setupVBFormatAndVertexProgram: the landscape drops the programs when one of them is refused)
 		nlverify(_Driver->activeVertexProgram(_VertexProgram[vpId]));
 	}
 }
@@ -606,6 +619,7 @@ const char* NL3D_LandscapeTileLightMapEndProgram=
 // ***************************************************************************
 void			CLandscapeVBAllocator::deleteVertexProgram()
 {
+	m_VertexProgramRefused = false;
 	for (uint i = 0; i < MaxVertexProgram; ++i)
 	{
 		if (_VertexProgram[i])
@@ -650,7 +664,7 @@ void			CLandscapeVBAllocator::setupVBFormatAndVertexProgram(bool withVertexProgr
 
 			// Init the Vertex Program.
 			_VertexProgram[0] = new CVertexProgramLandscape(Far0);
-			nlverify(_Driver->compileVertexProgram(_VertexProgram[0]));
+			m_VertexProgramRefused = !_Driver->compileVertexProgram(_VertexProgram[0]);
 		}
 		else if(_Type==Far1)
 		{
@@ -666,7 +680,7 @@ void			CLandscapeVBAllocator::setupVBFormatAndVertexProgram(bool withVertexProgr
 
 			// Init the Vertex Program.
 			_VertexProgram[0] = new CVertexProgramLandscape(Far1);
-			nlverify(_Driver->compileVertexProgram(_VertexProgram[0]));
+			m_VertexProgramRefused = !_Driver->compileVertexProgram(_VertexProgram[0]);
 		}
 		else
 		{
@@ -682,11 +696,12 @@ void			CLandscapeVBAllocator::setupVBFormatAndVertexProgram(bool withVertexProgr
 
 			// Init the Vertex Program.
 			_VertexProgram[0] = new CVertexProgramLandscape(Tile, false);
-			nlverify(_Driver->compileVertexProgram(_VertexProgram[0]));
+			m_VertexProgramRefused = !_Driver->compileVertexProgram(_VertexProgram[0]);
 
 			// Init the Vertex Program for lightmap pass
 			_VertexProgram[1] = new CVertexProgramLandscape(Tile, true);
-			nlverify(_Driver->compileVertexProgram(_VertexProgram[1]));
+			if (!_Driver->compileVertexProgram(_VertexProgram[1]))
+				m_VertexProgramRefused = true;
 		}
 	}
 }

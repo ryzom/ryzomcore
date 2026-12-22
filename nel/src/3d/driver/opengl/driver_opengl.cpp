@@ -356,6 +356,7 @@ CDriverGL::CDriverGL()
 	_SpecularBatchOn= false;
 
 	_PolygonSmooth= false;
+	m_Diagnostics = 0;
 
 	_VBHardProfiling= false;
 	_CurVBHardLockCount= 0;
@@ -1958,6 +1959,14 @@ bool CDriverGL::supportTextureShaders() const
 }
 
 // ***************************************************************************
+uint32 CDriverGL::setDiagnostics(uint32 options)
+{
+	const uint32 supported = DiagnosticRefuseVertexPrograms;
+	m_Diagnostics = options & supported;
+	return supported;
+}
+
+// --------------------------------------------------
 bool CDriverGL::supportWaterShader() const
 {
 	H_AUTO_OGL(CDriverGL_supportWaterShader);

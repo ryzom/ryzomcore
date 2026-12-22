@@ -75,6 +75,12 @@ public:
 	 */
 	void			updateDriver(IDriver *driver);
 
+	/// The driver has vertex programs, and refused one of this allocator (updateDriver)
+	bool			vertexProgramRefused() const { return m_VertexProgramRefused; }
+	/** Sets the VB up as for a driver without vertex programs: the vertices are lost, as with a change of the driver
+	 *	(see updateDriver), and reallocationOccurs() returns true. */
+	void			dropVertexProgram();
+
 
 	// delete all VB, and free driver ressources (if RefPtr driver not deleted). clear list too.
 	void			clear();
@@ -183,6 +189,7 @@ public:
 	// Vertex Program , NULL if not enabled.
 private:
 	NLMISC::CSmartPtr<CVertexProgramLandscape> _VertexProgram[MaxVertexProgram];
+	bool				m_VertexProgramRefused;
 	void				deleteVertexProgram();
 	void				setupVBFormatAndVertexProgram(bool withVertexProgram);
 	// @}

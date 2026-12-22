@@ -516,6 +516,7 @@ bool	CMeshVPPerPixelLight::begin(IDriver *drv,
 	if (!program)
 	{
 		// failed to compile vertex program
+		enable(false, drv);
 		return false;
 	}
 	//
@@ -525,7 +526,12 @@ bool	CMeshVPPerPixelLight::begin(IDriver *drv,
 	renderTrav->beginVPLightSetup(program, invertedModelMat);
 	//
 	sint strongestLightIndex = renderTrav->getStrongestLightIndex();
-	if (strongestLightIndex == -1) return false; // if no strongest light, disable this vertex program
+	if (strongestLightIndex == -1)
+	{
+		// if no strongest light, disable this vertex program
+		enable(false, drv);
+		return false;
+	}
 	// setup the strongest light
 	///\todo disabling of specular lighting with this shader
 	const CLight &strongestLight  = renderTrav->getDriverLight(strongestLightIndex);
@@ -549,6 +555,7 @@ bool	CMeshVPPerPixelLight::begin(IDriver *drv,
 		}
 		break;
 		default:
+			enable(false, drv);
 			return false;
 		break;
 	}

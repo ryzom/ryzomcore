@@ -661,6 +661,21 @@ void CWaterShape::initVertexProgram()
 }
 
 //============================================
+bool CWaterShape::vertexProgramRefused()
+{
+	const CVertexProgram *const programs[] = {
+		_VertexProgramNoWave, _VertexProgramNoWaveDiffuse, _VertexProgramNoWavePlanar, _VertexProgramNoWavePlanarDiffuse,
+		_VertexProgramNoWaveEnvCalc, _VertexProgramNoWaveEnvCalcDiffuse
+	};
+	for (uint i = 0; i < sizeof(programs) / sizeof(programs[0]); ++i)
+	{
+		if (programs[i] && programs[i]->m_CompileFailed)
+			return true;
+	}
+	return false;
+}
+
+//============================================
 CTransformShape		*CWaterShape::createInstance(CScene &scene)
 {
 	CWaterModel *wm = NLMISC::safe_cast<CWaterModel *>(scene.createModel(WaterModelClassId) );

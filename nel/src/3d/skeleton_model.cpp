@@ -1536,9 +1536,10 @@ void			CSkeletonModel::renderSkinList(NLMISC::CObjectVector<CTransform*, false> 
 		static std::vector<CTransform*> gpuSkins;
 		gpuSkins.clear();
 
+		// (a skin whose program the display refuses is skinned by the CPU, as with a driver without GPU skinning)
 		for (uint i = 0; i < skinList.size(); i++)
 		{
-			if (skinList[i]->supportGPUSkinning())
+			if (skinList[i]->supportGPUSkinning() && drv->compileVertexProgram(skinList[i]->getGPUSkinVP()))
 				gpuSkins.push_back(skinList[i]);
 			else
 				cpuSkins.push_back(skinList[i]);

@@ -964,6 +964,18 @@ inline	void		CMeshVPWindTree::setupPerInstanceConstants(IDriver *driver, CScene 
 }
 
 // ***************************************************************************
+CVertexProgramWindTreeUBO *CMeshVPWindTree::programUBO(IDriver *driver)
+{
+	if (!driver->supportBuiltinUBO())
+		return nullptr;
+	// Clip axis is an engine-side variant selection like the light
+	// count/specular variants; needVertexProgramClipVariant() is true only
+	// while user clip planes are enabled on a driver that clips through
+	// vertex-stage clip distances (desktop GL3 during reflection passes)
+	return (_VertexProgramUBOClip && driver->needVertexProgramClipVariant()) ? _VertexProgramUBOClip : _VertexProgramUBO;
+}
+
+// ***************************************************************************
 bool	CMeshVPWindTree::begin(IDriver *driver, CScene *scene, CMeshBaseInstance *mbi, const NLMISC::CMatrix &invertedModelMat, const NLMISC::CVector & /*viewerPos*/)
 {
 	if (driver->isVertexProgramEmulated()) return false;
@@ -973,15 +985,8 @@ bool	CMeshVPWindTree::begin(IDriver *driver, CScene *scene, CMeshBaseInstance *m
 	//===============
 
 	// Try UBO program first (single program for all variants)
-	// Clip axis is an engine-side variant selection like the light
-	// count/specular variants; needVertexProgramClipVariant() is true only
-	// while user clip planes are enabled on a driver that clips through
-	// vertex-stage clip distances (desktop GL3 during reflection passes)
-	CVertexProgramWindTreeUBO *progUBO =
-		(_VertexProgramUBOClip && driver->needVertexProgramClipVariant())
-		? _VertexProgramUBOClip : _VertexProgramUBO;
-	if (progUBO && driver->supportBuiltinUBO()
-		&& driver->activeVertexProgram(progUBO))
+	CVertexProgramWindTreeUBO *progUBO = programUBO(driver);
+	if (progUBO && driver->activeVertexProgram(progUBO))
 	{
 		_ActiveVertexProgramUBO = progUBO;
 		_ActiveVertexProgram = nullptr;
@@ -1106,13 +1111,14 @@ bool	CMeshVPWindTree::isMBRVpOk(IDriver *driver) const
 		return false;
 	}
 	bool res = false;
-	// Try to compile UBO program, on a driver that has the builtin uniform blocks it reads (as begin() checks)
-	if (_VertexProgramUBO && driver->supportBuiltinUBO())
+	// Try to compile the UBO program beginMBRMesh takes now
+	CVertexProgramWindTreeUBO *progUBO = programUBO(driver);
+	if (progUBO)
 	{
 		// only log on the first real compile attempt; afterwards
 		// compileVertexProgram returns the cached failure
-		bool firstAttempt = !_VertexProgramUBO->m_CompileFailed;
-		if (driver->compileVertexProgram(_VertexProgramUBO))
+		bool firstAttempt = !progUBO->m_CompileFailed;
+		if (driver->compileVertexProgram(progUBO))
 		{
 			res = true;
 		}
@@ -1123,11 +1129,13 @@ bool	CMeshVPWindTree::isMBRVpOk(IDriver *driver) const
 	}
 	for (uint i = 0; i < NumVp; ++i)
 	{
+		const bool firstAttempt = !_VertexProgram[i]->m_CompileFailed;
 		if (!driver->compileVertexProgram(_VertexProgram[i]))
 		{
 			if (!res)
 			{
-				nlwarning("GL3 WindTree: compileVertexProgram failed for variant %u", i);
+				if (firstAttempt)
+					nlwarning("GL3 WindTree: compileVertexProgram failed for variant %u", i);
 				return false;
 			}
 		}
@@ -1138,16 +1146,10 @@ bool	CMeshVPWindTree::isMBRVpOk(IDriver *driver) const
 // ***************************************************************************
 void	CMeshVPWindTree::beginMBRMesh(IDriver *driver, CScene *scene)
 {
-	// Try UBO program first (single program for all variants, skip variant switching entirely)
-	// Clip axis is an engine-side variant selection like the light
-	// count/specular variants; needVertexProgramClipVariant() is true only
-	// while user clip planes are enabled on a driver that clips through
-	// vertex-stage clip distances (desktop GL3 during reflection passes)
-	CVertexProgramWindTreeUBO *progUBO =
-		(_VertexProgramUBOClip && driver->needVertexProgramClipVariant())
-		? _VertexProgramUBOClip : _VertexProgramUBO;
-	if (progUBO && driver->supportBuiltinUBO()
-		&& driver->activeVertexProgram(progUBO))
+	// Try UBO program first (single program for all variants, skip variant switching entirely). The programs activated
+	// here and in beginMBRInstance are built: isMBRVpOk said so for this mesh
+	CVertexProgramWindTreeUBO *progUBO = programUBO(driver);
+	if (progUBO && driver->activeVertexProgram(progUBO))
 	{
 		_ActiveVertexProgramUBO = progUBO;
 		_ActiveVertexProgram = nullptr;

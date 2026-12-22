@@ -2440,7 +2440,8 @@ void CDriverGL3::displayBench (class NLMISC::CLog *log)
 uint32 CDriverGL3::setDiagnostics(uint32 options)
 {
 	uint32 supported = DiagnosticDebugOutput | DiagnosticAllPrograms | DiagnosticProgramSources | DiagnosticNoSeparablePrograms
-	    | DiagnosticFailCombinedVertexProgram | DiagnosticFailLinkedProgram | DiagnosticUniqueProgramSources | DiagnosticLateOcclusionQueries;
+	    | DiagnosticFailCombinedVertexProgram | DiagnosticFailLinkedProgram | DiagnosticUniqueProgramSources | DiagnosticLateOcclusionQueries
+	    | DiagnosticRefuseVertexPrograms;
 #ifndef USE_OPENGLES3
 	// the programs generated for each material are separable GLSL 3.30 programs, which OpenGL ES has not
 	supported |= DiagnosticPerMaterialPrograms;

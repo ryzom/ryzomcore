@@ -651,6 +651,8 @@ public:
 
 	virtual bool			supportWaterShader() const;
 
+	virtual uint32			setDiagnostics(uint32 options);
+
 	virtual bool			cubemapZPositiveForward() const { return false; }
 
 	virtual bool			supportTextureAddrMode(CMaterial::TTexAddressingMode mode) const;
@@ -1799,6 +1801,9 @@ private:
 
 
 	bool				_PolygonSmooth;
+
+	// Diagnostics (IDriver::TDiagnostic bits, see setDiagnostics)
+	uint32				m_Diagnostics;
 
 	// driver version for ATI hardware (0 if unknown)
 	uint				_ATIDriverVersion;

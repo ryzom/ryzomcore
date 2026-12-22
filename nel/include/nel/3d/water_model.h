@@ -101,6 +101,10 @@ public:
 	// fill vertex buffer with this shape datas, and returns pointer to next free location
 	uint fillVB(void *dataStart, uint startTri, IDriver &drv);
 
+	/** Whether the water is drawn with the water shader of the driver and the vertex programs of the shape. Where the
+	 * display refused one of the programs it is drawn as by a driver without the shader. */
+	static bool usesWaterShader(IDriver &drv);
+
 	// setup vertex buffer before render; planarUVs adds a TexCoord0 channel
 	// for realtime planar reflection UVs on the water-shader path
 	static void setupVertexBuffer(CVertexBuffer &vb, uint numWantedVertices, IDriver *drv, bool baseChannelUVs);
@@ -125,7 +129,8 @@ public:
 
 protected:
 	friend class CWaterShape;
-	void setupMaterialNVertexShader(IDriver *drv, CWaterShape *shape, const NLMISC::CVector &obsPos, bool above, float zHeight);
+	/// Returns false, with nothing set up, when the driver refuses the vertex program
+	bool setupMaterialNVertexShader(IDriver *drv, CWaterShape *shape, const NLMISC::CVector &obsPos, bool above, float zHeight);
 	//
 	void setupSimpleRender(CWaterShape *shape, const NLMISC::CVector &obsPos, bool above);
 	// compute the clipped poly for cards that have vertex shaders

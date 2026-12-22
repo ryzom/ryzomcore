@@ -1974,6 +1974,11 @@ bool CDriverGL::compileVertexProgram(NL3D::CVertexProgram *program)
 	{
 		if (program->m_CompileFailed)
 			return false;
+		if (m_Diagnostics & DiagnosticRefuseVertexPrograms)
+		{
+			setCompileFailed(program);
+			return false;
+		}
 
 		// a source of a profile this display takes: arbvp1 with ARB_vertex_program, nelvp with any of the extensions
 		bool sourceTaken = false;

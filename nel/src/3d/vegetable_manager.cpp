@@ -2140,8 +2140,11 @@ void			CVegetableManager::render(const CVector &viewCenter, const CVector &front
 				// activate Vertex program first.
 				//nlinfo("\nSTARTVP\n%s\nENDVP\n", _VertexProgram[rdrPass]->getProgram().c_str());
 
+				// (the vertices are those of the program: vegetables whose program is refused are not drawn, as with a
+				// driver without vertex programs)
 				_ActiveVertexProgram = _VertexProgram[rdrPass][fogged ? 1 : 0];
-				nlverify(driver->activeVertexProgram(_ActiveVertexProgram));
+				if (!driver->activeVertexProgram(_ActiveVertexProgram))
+					continue;
 
 				// Set VP constants
 				if (!progstateset[uprogst ? rdrPass : 0])
@@ -2396,7 +2399,7 @@ void			CVegetableManager::render(const CVector &viewCenter, const CVector &front
 
 
 // ***************************************************************************
-void		CVegetableManager::setupRenderStateForBlendLayerModel(IDriver *driver)
+bool CVegetableManager::setupRenderStateForBlendLayerModel(IDriver *driver)
 {
 	// Setup Global.
 	//=============
@@ -2417,7 +2420,8 @@ void		CVegetableManager::setupRenderStateForBlendLayerModel(IDriver *driver)
 	// activate Vertex program first.
 	//nlinfo("\nSTARTVP\n%s\nENDVP\n", _VertexProgram[rdrPass]->getProgram().c_str());
 	_ActiveVertexProgram = _VertexProgram[rdrPass][fogged ? 1 : 0];
-	nlverify(driver->activeVertexProgram(_ActiveVertexProgram));
+	if (!driver->activeVertexProgram(_ActiveVertexProgram))
+		return false;
 
 	// setup VP constants.
 	setupVertexProgramConstants(driver, fogged);
@@ -2429,6 +2433,7 @@ void		CVegetableManager::setupRenderStateForBlendLayerModel(IDriver *driver)
 
 	// Activate the unique material (correclty setuped for AlphaBlend in render()).
 	driver->setupMaterial(_VegetableMaterial);
+	return true;
 }
 
 

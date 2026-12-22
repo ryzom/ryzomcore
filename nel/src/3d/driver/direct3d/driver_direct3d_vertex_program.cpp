@@ -375,6 +375,11 @@ bool CDriverD3D::compileVertexProgram(NL3D::CVertexProgram *program)
 	{
 		if (program->m_CompileFailed)
 			return false;
+		if (m_Diagnostics & DiagnosticRefuseVertexPrograms)
+		{
+			setCompileFailed(program);
+			return false;
+		}
 
 		// Try vs_2_0 source first (native D3D VS from Cg)
 		IProgram::CSource *vs20Source = NULL;

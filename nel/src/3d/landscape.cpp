@@ -905,6 +905,21 @@ void			CLandscape::lockBuffers ()
 			_Far1VB.updateDriver(_Driver);
 			_TileVB.updateDriver(_Driver);
 
+			// A landscape whose vertex programs the driver refuses is set up as with a driver that has none: its vertices
+			// are those of the programs, or not, in every buffer (VertexProgramEnabled below)
+			if (_Far0VB.vertexProgramRefused() || _Far1VB.vertexProgramRefused() || _TileVB.vertexProgramRefused())
+			{
+				_VertexShaderOk = false;
+				_DriverOkForVegetable = false;
+				CLandscapeVBAllocator *const allocators[] = { &_Far0VB, &_Far1VB, &_TileVB };
+				for (uint i = 0; i < 3; ++i)
+				{
+					allocators[i]->setUnsynchronizedMode(false);
+					allocators[i]->dropVertexProgram();
+				}
+				_VegetableManager->setUnsynchronizedMode(false);
+			}
+
 			// must do the same for _VegetableManager.
 			if(_DriverOkForVegetable)
 				_VegetableManager->updateDriver(_Driver);

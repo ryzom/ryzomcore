@@ -60,9 +60,16 @@ NLMISC::CRefPtr<IDriver> CWaterModel::_CurrDrv;
 volatile bool forceWaterSimpleRender = false;
 
 //=======================================================================
+bool CWaterModel::usesWaterShader(IDriver &drv)
+{
+	return drv.supportWaterShader() && !CWaterShape::vertexProgramRefused();
+}
+
+//=======================================================================
 void CWaterModel::setupVertexBuffer(CVertexBuffer &vb, uint numWantedVertices, IDriver *drv, bool baseChannelUVs)
 {
 	if (!numWantedVertices) return;
+	const bool waterShader = usesWaterShader(*drv);
 	// Wanted format: the water-shader path needs positions only, unless
 	// some surface needs the per-vertex channel this frame (planar
 	// reflection UV + reflectivity base in TexCoord0, Float3 — see
@@ -70,7 +77,7 @@ void CWaterModel::setupVertexBuffer(CVertexBuffer &vb, uint numWantedVertices, I
 	// plain Float2 UVs.
 	uint16 wantedFormat;
 	CVertexBuffer::TType wantedUVType = CVertexBuffer::Float2;
-	if (drv->supportWaterShader() && !baseChannelUVs)
+	if (waterShader && !baseChannelUVs)
 	{
 		wantedFormat = CVertexBuffer::PositionFlag;
 	}
@@ -79,7 +86,7 @@ void CWaterModel::setupVertexBuffer(CVertexBuffer &vb, uint numWantedVertices, I
 		wantedFormat = CVertexBuffer::PositionFlag | CVertexBuffer::TexCoord0Flag;
 		// only the water-shader path carries the base in TexCoord0.z; the
 		// non-shader path uses plain Float2 texture coordinates
-		if (baseChannelUVs && drv->supportWaterShader())
+		if (baseChannelUVs && waterShader)
 			wantedUVType = CVertexBuffer::Float3;
 	}
 	bool uvTypeChanged = (wantedFormat & CVertexBuffer::TexCoord0Flag) != 0
@@ -972,7 +979,7 @@ void CWaterModel::setupMaterialNVertexShader(IDriver *drv, CWaterShape *shape, c
 
 
 
-void CWaterModel::setupMaterialNVertexShader(IDriver *drv, CWaterShape *shape, const NLMISC::CVector &obsPos, bool above, float zHeight)
+bool CWaterModel::setupMaterialNVertexShader(IDriver *drv, CWaterShape *shape, const NLMISC::CVector &obsPos, bool above, float zHeight)
 {
 	static bool matSetupped = false;
 	if (!matSetupped)
@@ -1011,7 +1018,8 @@ void CWaterModel::setupMaterialNVertexShader(IDriver *drv, CWaterShape *shape, c
 			: (envCalc ? CWaterShape::_VertexProgramNoWaveEnvCalcDiffuse : CWaterShape::_VertexProgramNoWaveDiffuse))
 		: (planar ? CWaterShape::_VertexProgramNoWavePlanar
 			: (envCalc ? CWaterShape::_VertexProgramNoWaveEnvCalc : CWaterShape::_VertexProgramNoWave));
-	drv->activeVertexProgram(program);
+	if (!drv->activeVertexProgram(program))
+		return false;
 	CWaterModel::_WaterMat.setTexture(0, shape->_BumpMap[0]);
 	CWaterModel::_WaterMat.setTexture(1, shape->_BumpMap[1]);
 	CWaterModel::_WaterMat.setTexture(3, shape->_ColorMap);
@@ -1127,6 +1135,7 @@ void CWaterModel::setupMaterialNVertexShader(IDriver *drv, CWaterShape *shape, c
 		drv->setUniform4f(IDriver::VertexProgram, program->idx().ObserverHeight, 0, 0, obsPos.z - zHeight, 1.f);
 		drv->setUniform4f(IDriver::VertexProgram, program->idx().ScaleReflectedRay, 0.5f, 0.5f, 0.f, 1.f); // used to scale reflected ray into the envmap
 	}
+	return true;
 }
 
 //================================================
@@ -1577,7 +1586,7 @@ uint CWaterModel::getNumWantedVertices()
 uint CWaterModel::fillVB(void *datas, uint startTri, IDriver &drv)
 {
 	H_AUTO( NL3D_Water_Render );
-	if (drv.supportWaterShader())
+	if (usesWaterShader(drv))
 	{
 		return fillVBHard(datas, startTri);
 	}
@@ -1969,13 +1978,20 @@ void	CWaterModel::traverseRender()
 		drv->setupModelMatrix(modelMat);
 		bool isAbove = obsPos.z > getWorldMatrix().getPos().z;
 		CVertexBuffer &vb = renderTrav.Scene->getWaterVB();
-		if (drv->supportWaterShader())
+		// The vertices are those the frame was filled with (setupVertexBuffer), which are not those of the simple render
+		// where the driver refuses a program in this frame: that water is left out, and is drawn simple from the next
+		// frame on
+		const bool simpleVertices = (vb.getVertexFormat() & CVertexBuffer::TexCoord0Flag) != 0
+		    && vb.getValueType(CVertexBuffer::TexCoord0) == CVertexBuffer::Float2;
+		if (drv->supportWaterShader() && !simpleVertices)
 		{
-			setupMaterialNVertexShader(drv, shape, obsPos, isAbove, zHeight);
-			nlassert(vb.getNumVertices() > 0);
-			drv->activeVertexBuffer(vb);
-			// (the draw starts at a vertex: the first of the triangles of this model in the vertex buffer of the scene)
-			drv->renderRawTriangles(CWaterModel::_WaterMat, _StartTri * 3, _NumTris);
+			if (setupMaterialNVertexShader(drv, shape, obsPos, isAbove, zHeight))
+			{
+				nlassert(vb.getNumVertices() > 0);
+				drv->activeVertexBuffer(vb);
+				// (the draw starts at a vertex: the first of the triangles of this model in the vertex buffer of the scene)
+				drv->renderRawTriangles(CWaterModel::_WaterMat, _StartTri * 3, _NumTris);
+			}
 			drv->activeVertexProgram(nullptr);
 			drv->bindUniformBuffer(UBBindingVertexProgram, nullptr);
 		}

@@ -1918,6 +1918,7 @@ private:
 	bool			supportVertexProgram(CVertexProgram::TProfile profile) const NL_OVERRIDE;
 
 	bool			compileVertexProgram(CVertexProgram *program) NL_OVERRIDE;
+	bool			compileVertexProgram(CVertexProgram *program, bool driver);
 	bool			compileInsertVertexProgram(CVertexProgram *program);
 	/// The GLSL of the nelvp source of a program: a source of the driver, not added to the program (see
 	/// compileVertexProgram); null when it cannot be made

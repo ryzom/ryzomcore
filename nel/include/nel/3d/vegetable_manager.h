@@ -409,7 +409,8 @@ private:
 
 
 	/// called by CVegetableBlendLayerModel.
-	void					setupRenderStateForBlendLayerModel(IDriver *driver);
+	/// Returns false when the driver refuses the vertex program: nothing is drawn then (exitRenderState... is due)
+	bool					setupRenderStateForBlendLayerModel(IDriver *driver);
 	void					exitRenderStateForBlendLayerModel(IDriver *driver);
 
 	// @}

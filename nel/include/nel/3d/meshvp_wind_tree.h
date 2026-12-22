@@ -170,6 +170,8 @@ private:
 	static float	speedCos(float angle);
 
 
+	/// The one program for all variants on a driver with the builtin uniform blocks it reads, null on another
+	static CVertexProgramWindTreeUBO *programUBO(IDriver *driver);
 	void		setupPerMesh(IDriver *driver, CScene *scene);
 	void		setupPerInstanceConstants(IDriver *driver, CScene *scene, CMeshBaseInstance *mbi, const NLMISC::CMatrix &invertedModelMat);
 

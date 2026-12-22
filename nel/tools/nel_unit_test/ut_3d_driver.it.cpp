@@ -40,6 +40,8 @@
 #include <nel/3d/flare_shape.h>
 #include <nel/3d/frustum.h>
 #include <nel/3d/gpu_skin_vp.h>
+#include <nel/3d/landscape.h>
+#include <nel/3d/landscape_def.h>
 #include <nel/3d/landscapevb_allocator.h>
 #include <nel/3d/vegetable_def.h>
 #include <nel/3d/light.h>
@@ -49,6 +51,7 @@
 #include <nel/3d/mesh_mrm_skinned.h>
 #include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/mesh_multi_lod_instance.h>
+#include <nel/3d/meshvp_per_pixel_light.h>
 #include <nel/3d/meshvp_wind_tree.h>
 #include <nel/3d/occlusion_query.h>
 #include <nel/3d/primitive_profile.h>
@@ -73,6 +76,7 @@
 #include <nel/3d/u_skeleton.h>
 #include <nel/3d/uniform_buffer.h>
 #include <nel/3d/vertex_program.h>
+#include <nel/3d/water_shape.h>
 
 #include <gtest/gtest.h>
 
@@ -7954,6 +7958,425 @@ void testGPUGeomorph(CDriverIT<D> &)
 #endif
 }
 
+// ***************************************************************************
+// The engine on a display that takes the profiles of its vertex programs and refuses each program
+// (IDriver::DiagnosticRefuseVertexPrograms), as a compiler that builds none of them does: it draws as on a display
+// without vertex programs, with nothing left of a program that is not active, and without a word of the driver.
+
+#ifdef NL_OS_WINDOWS
+/// A sphere for the per-pixel lighting of meshes, textured, with a tangent space along x. (An MRM mesh: CMeshGeom::render
+/// asserts the vertex format of the wind tree for each mesh with a program)
+CMeshMRM *buildPerPixelLitMesh()
+{
+	CMesh::CMeshBuild build;
+	build.VertexFlags = CVertexBuffer::PositionFlag | CVertexBuffer::NormalFlag | CVertexBuffer::TexCoord0Flag | CVertexBuffer::TexCoord1Flag;
+	for (uint stage = 0; stage < CVertexBuffer::MaxStage; ++stage)
+		build.UVRouting[stage] = (uint8)stage;
+	build.NumCoords[1] = 3;
+	const uint slices = 16, stacks = 8;
+	for (uint j = 0; j <= stacks; ++j)
+	{
+		const float v = (float)Pi * ((float)j / (float)stacks - 0.5f);
+		for (uint i = 0; i <= slices; ++i)
+		{
+			const float u = 2.f * (float)Pi * (float)i / (float)slices;
+			build.Vertices.push_back(CVector(cosf(v) * cosf(u), cosf(v) * sinf(u), sinf(v)) * 0.5f);
+		}
+	}
+	for (uint j = 0; j < stacks; ++j)
+	{
+		for (uint i = 0; i < slices; ++i)
+		{
+			const uint32 a = j * (slices + 1) + i, b = a + slices + 1;
+			const uint32 corners[2][3] = { { a, a + 1, b + 1 }, { a, b + 1, b } };
+			for (uint t = 0; t < 2; ++t)
+			{
+				CMesh::CFace face;
+				face.MaterialId = 0;
+				face.SmoothGroup = 0;
+				for (uint k = 0; k < 3; ++k)
+				{
+					const uint32 vertex = corners[t][k];
+					face.Corner[k].Vertex = (sint32)vertex;
+					face.Corner[k].Normal = build.Vertices[vertex].normed();
+					face.Corner[k].Uvws[0] = CUVW((float)(vertex % (slices + 1)) / (float)slices, (float)(vertex / (slices + 1)) / (float)stacks, 0.f);
+					face.Corner[k].Uvws[1] = CUVW(1.f, 0.f, 0.f);
+				}
+				build.Faces.push_back(face);
+			}
+		}
+	}
+	CMaterial mat;
+	mat.setShader(CMaterial::PerPixelLighting);
+	mat.setLighting(true, CRGBA::Black, CRGBA(255, 255, 255), CRGBA(200, 200, 200), CRGBA(255, 255, 255), 20.f);
+	mat.setTexture(0, makeSolid(CRGBA(128, 128, 255)));
+	mat.setTexture(1, makeSolid(CRGBA(220, 160, 60)));
+	mat.setDoubleSided(true);
+	CMeshBase::CMeshBaseBuild base;
+	base.Materials.push_back(mat);
+	build.MeshVertexProgram = new CMeshVPPerPixelLight();
+	std::vector<CMesh::CMeshBuild *> blendShapes;
+	CMeshMRM *mesh = new CMeshMRM();
+	mesh->build(base, build, blendShapes);
+	return mesh;
+}
+
+/// A water surface of 40 m around the origin that reflects four quarters of four colours (makeQuarteredFace)
+CWaterShape *buildWaterShape()
+{
+	CWaterShape *shape = new CWaterShape();
+	CPolygon2D poly;
+	poly.Vertices.push_back(CVector2f(-20.f, -20.f));
+	poly.Vertices.push_back(CVector2f(20.f, -20.f));
+	poly.Vertices.push_back(CVector2f(20.f, 20.f));
+	poly.Vertices.push_back(CVector2f(-20.f, 20.f));
+	shape->setShape(poly);
+	// (the bump map made of a height map is shared by the name of the height map)
+	CSmartPtr<ITexture> height = makeSolid(CRGBA(128, 128, 128));
+	static_cast<CTextureMem *>((ITexture *)height)->setShareName("nl_3d_driver_it_water_height");
+	for (uint k = 0; k < 2; ++k)
+	{
+		shape->setEnvMap(k, makeQuarteredFace(CBitmap::RGBA, "nl_3d_driver_it_water_env"));
+		shape->setHeightMap(k, height);
+		shape->setHeightMapScale(k, CVector2f(0.1f, 0.1f));
+	}
+	shape->setColorMap(makeSolid(CRGBA::White));
+	return shape;
+}
+
+/// A display of the user driver in a hidden window
+struct CSceneDisplay
+{
+	CHiddenWindow Window;
+	CUserDriverScope Scope;
+	IDriver *Internal = nullptr;
+	std::string Skip, Error;
+
+	CSceneDisplay()
+	    : Window((int)s_Size, (int)s_Size)
+	{
+	}
+
+	bool open(TTestDriver d, uint32 diagnostics, bool noVertexPrograms)
+	{
+		if (!Window.isValid())
+		{
+			Error = Window.error();
+			return false;
+		}
+		try
+		{
+			Scope.Driver = UDriver::createDriver(0, userDriverType(d));
+		}
+		catch (const Exception &e)
+		{
+			Skip = toString("the %s driver cannot be loaded: %s", testDriverName(d), e.what());
+			return false;
+		}
+		if (!Scope.Driver)
+		{
+			Skip = toString("this build has no %s driver", testDriverName(d));
+			return false;
+		}
+		Internal = static_cast<CDriverUser *>(Scope.Driver)->getDriver();
+		if ((Internal->setDiagnostics(diagnostics) & diagnostics) != diagnostics)
+		{
+			Error = toString("the %s driver has not the diagnostics 0x%x", testDriverName(d), diagnostics);
+			return false;
+		}
+		if (noVertexPrograms)
+			Internal->disableHardwareVertexProgram();
+		if (!Scope.Driver->setDisplay(Window.child(), UDriver::CMode((uint16)s_Size, (uint16)s_Size, 32, true), false, false))
+		{
+			Error = toString("the %s driver has no display in the hidden window", testDriverName(d));
+			return false;
+		}
+		typedef void (*TWindowProc)(IDriver *, HWND, UINT, WPARAM, LPARAM);
+		TWindowProc proc = (TWindowProc)Internal->getWindowProc();
+		if (proc)
+			proc(Internal, (HWND)Window.child(), WM_SIZE, SIZE_RESTORED, MAKELPARAM(s_Size, s_Size));
+		Scope.Scene = Scope.Driver->createScene(false);
+		UScene *scene = Scope.Scene;
+		scene->enableLightingSystem(true);
+		scene->setAmbientGlobal(CRGBA::Black);
+		scene->setSunAmbient(CRGBA(70, 70, 70));
+		scene->setSunDiffuse(CRGBA(255, 255, 255));
+		scene->setSunDirection(CVector(-0.4f, 1.f, -0.6f).normed());
+		scene->getCam().setTransformMode(UTransformable::DirectMatrix);
+		scene->getCam().setPerspective(float(Pi / 3.0), 1.f, 0.1f, 50.f);
+		scene->getCam().lookAt(CVector(0.f, -4.f, 1.f), CVector(0.f, 0.f, 0.6f));
+		return true;
+	}
+
+	/// A frame at a time, bloomed or not, into picture
+	void draw(double time, bool target, bool bloom, CBitmap &picture)
+	{
+		UDriver *drv = Scope.Driver;
+		if (target)
+			ASSERT_TRUE(drv->beginDefaultRenderTarget());
+		drv->clearBuffers(s_Background);
+		Scope.Scene->animate(time);
+		Scope.Scene->render();
+		if (bloom)
+			CBloomEffect::getInstance().applyBloom();
+		if (target)
+			drv->endDefaultRenderTarget(Scope.Scene);
+		drv->getBuffer(picture);
+		drv->swapBuffers();
+	}
+
+	UInstance add(IShape *shape, const char *name)
+	{
+		const std::string file = toString("nl_3d_driver_it_refused_%s.shape", name);
+		static_cast<CSceneUser *>(Scope.Scene)->getScene().getShapeBank()->add(file, shape);
+		return Scope.Scene->createInstance(file);
+	}
+};
+
+/** The scenes drawn on a display, by name: the third frame of each, and the second, the first in which the scene draws
+ * water. Their times are the same on each display. */
+void drawScenesOfPrograms(CSceneDisplay &display, const std::string &driverName, const char *displayName, std::map<std::string, CBitmap> &pictures)
+{
+	UScene *scene = display.Scope.Scene;
+	double time = 0.0;
+	const auto frames = [&](const char *name) {
+		for (uint frame = 0; frame < 3; ++frame)
+		{
+			time += 0.1;
+			CBitmap &picture = pictures[frame == 1 ? toString("%s, second frame", name) : std::string(name)];
+			display.draw(time, false, false, picture);
+			savePicture(picture, toString("%s_refused_%s_%s_%u.tga", driverName.c_str(), displayName, name, frame));
+		}
+	};
+	{
+		UInstance water = display.add(buildWaterShape(), "water");
+		ASSERT_FALSE(water.empty());
+		frames("water");
+		scene->deleteInstance(water);
+	}
+	{
+		UInstance tree = display.add(buildWindTreeMesh(), "wind_tree");
+		ASSERT_FALSE(tree.empty());
+		frames("wind_tree");
+		// blended: drawn by itself, not with the mesh blocks of the scene
+		UInstanceMaterial material = tree.getMaterial(0);
+		material.setBlend(true);
+		material.setBlendFunc(UInstanceMaterial::srcalpha, UInstanceMaterial::invsrcalpha);
+		material.setOpacity(128);
+		tree.setOpacity(false);
+		tree.setTransparency(true);
+		frames("wind_tree_blended");
+		scene->deleteInstance(tree);
+	}
+	{
+		// lit per pixel on the left, the same mesh without a light in the middle, and a mesh without a program after them
+		UInstance lit = display.add(buildPerPixelLitMesh(), "per_pixel_lit");
+		UInstance unlit = scene->createInstance("nl_3d_driver_it_refused_per_pixel_lit.shape");
+		ASSERT_FALSE(lit.empty() || unlit.empty());
+		lit.setTransformMode(UTransformable::RotQuat);
+		unlit.setTransformMode(UTransformable::RotQuat);
+		lit.setPos(CVector(-1.1f, 0.f, 0.6f));
+		unlit.setPos(CVector(0.f, 0.f, 0.6f));
+		unlit.setUserLightable(false);
+		frames("per_pixel_lit");
+		scene->deleteInstance(lit);
+		scene->deleteInstance(unlit);
+	}
+}
+
+/// The scenes and the rest of what the engine draws with vertex programs, on a display that refuses each
+template <TTestDriver D>
+void checkRefusedVertexPrograms(uint32 diagnostics, const char *displayName, std::map<std::string, CBitmap> &refused)
+{
+	SCOPED_TRACE(displayName);
+	CSceneDisplay display;
+	ASSERT_TRUE(display.open(D, IDriver::DiagnosticRefuseVertexPrograms | diagnostics, false)) << display.Skip << display.Error;
+	UScene *scene = display.Scope.Scene;
+	drawScenesOfPrograms(display, testDriverName(D), displayName, refused);
+
+	// the water: left out of the frame in which its program is refused, then drawn by the simple render, which
+	// reflects the environment: the blue quarter on one side of the view, the white one on the other
+	{
+		uint refusedFrame = 0, drawn = 0, blue = 0, white = 0;
+		for (uint y = 0; y < s_Size; ++y)
+		{
+			for (uint x = 0; x < s_Size; ++x)
+			{
+				refusedFrame += nearColor(pixelAt(refused["water, second frame"], x, y), s_Background, 3) ? 0 : 1;
+				const CRGBA c = pixelAt(refused["water"], x, y);
+				drawn += nearColor(c, s_Background, 3) ? 0 : 1;
+				blue += nearColor(c, CRGBA(0, 0, 255), 6) ? 1 : 0;
+				white += nearColor(c, CRGBA::White, 6) ? 1 : 0;
+			}
+		}
+		std::cout << "  " << testDriverName(D) << ", water: " << drawn << " pixels, " << blue << " blue, " << white << " white" << std::endl;
+		EXPECT_EQ(refusedFrame, 0u) << "pixels of the water drawn with the program that was refused";
+		EXPECT_GT(drawn, s_Size * s_Size / 4) << "the water is not drawn";
+		EXPECT_GT(blue, 2000u) << "the water does not reflect its environment";
+		EXPECT_GT(white, 2000u) << "the water does not reflect its environment";
+	}
+
+	// the bloom: none, the scene is as drawn into the render target (its materials are those of the first display that
+	// draws it in the process)
+	if (!diagnostics && display.Internal->supportBloomEffect())
+	{
+		UInstance tree = display.add(buildWindTreeMesh(), "bloom_tree");
+		CBloomEffect::getInstance().setDriver(display.Scope.Driver);
+		CBloomEffect::getInstance().setScene(scene);
+		CBloomEffect::getInstance().init();
+		CBitmap plain, bloomed;
+		for (uint frame = 0; frame < 2; ++frame)
+		{
+			display.draw(10.0, true, false, plain);
+			display.draw(10.0, true, true, bloomed);
+		}
+		savePicture(bloomed, toString("%s_refused_bloom.tga", testDriverName(D)));
+		EXPECT_EQ(countDiffering(plain, bloomed, 0), 0u) << "the bloom draws without its program";
+		scene->deleteInstance(tree);
+	}
+
+	// the skins and the geomorphs of the GPU: as those of the CPU
+	if (display.Scope.Driver->supportGPUSkinning())
+	{
+		const NLUT3D::CMRMTestLevels levels = NLUT3D::gpuGeomorphLevels(true, true);
+		CShapeBank *bank = static_cast<CSceneUser *>(scene)->getScene().getShapeBank();
+		for (uint c = 0; c < 4; ++c)
+		{
+			const bool skinnedClass = (c & 1) != 0, bound = (c & 2) != 0;
+			SCOPED_TRACE(toString("%s class, %s", skinnedClass ? "skinned" : "general", bound ? "on the skeleton" : "alone"));
+			const std::string skeletonName = toString("nl_3d_driver_it_refused_%u.skel", c);
+			bank->add(skeletonName, geomorphSkeleton());
+			UInstance instance = display.add(geomorphShape(levels, skinnedClass), toString("skin_%u", c).c_str());
+			USkeleton skeleton = scene->createSkeleton(skeletonName);
+			ASSERT_FALSE(instance.empty() || skeleton.empty());
+			ASSERT_TRUE(skeleton.bindSkin(instance));
+			skeleton.getBone(1).setRotQuat(CQuat(CAngleAxis(CVector::J, 0.4f)));
+			CBitmap cpu, gpu;
+			for (uint frame = 0; frame < 2; ++frame)
+			{
+				if (frame == 1 && !bound)
+					skeleton.detachSkeletonSon(instance);
+				scene->enableGPUSkinning(false);
+				display.draw(11.0 + c, false, false, cpu);
+				scene->enableGPUSkinning(true);
+				display.draw(11.0 + c, false, false, gpu);
+			}
+			savePicture(gpu, toString("%s_refused_%s_skin_%u.tga", testDriverName(D), displayName, c));
+			uint drawn = 0;
+			for (uint y = 0; y < s_Size; ++y)
+				for (uint x = 0; x < s_Size; ++x)
+					drawn += nearColor(pixelAt(cpu, x, y), s_Background, 3) ? 0 : 1;
+			EXPECT_GT(drawn, 100u) << "the skin is not in the picture";
+			EXPECT_EQ(countDiffering(cpu, gpu, 0), 0u) << "drawn otherwise than by the CPU";
+			if (bound)
+				skeleton.detachSkeletonSon(instance);
+			scene->deleteSkeleton(skeleton);
+			scene->deleteInstance(instance);
+		}
+	}
+
+	// the landscape: its vertices are those of a driver without vertex programs
+	if (display.Internal->supportVertexProgram(IProgram::nelvp))
+	{
+		CLandscapeVBAllocator allocator(CLandscapeVBAllocator::Tile, "refused");
+		allocator.updateDriver(display.Internal);
+		EXPECT_TRUE(allocator.vertexProgramRefused());
+		allocator.dropVertexProgram();
+		EXPECT_TRUE(allocator.getVP(0) == nullptr && allocator.getVP(1) == nullptr);
+		EXPECT_EQ(allocator.getVertexBuffer().getVertexFormat(),
+		    CVertexBuffer::PositionFlag | CVertexBuffer::TexCoord0Flag | CVertexBuffer::TexCoord1Flag | CVertexBuffer::TexCoord2Flag);
+		CLandscape landscape;
+		landscape.init();
+		landscape.setDriver(display.Internal);
+		landscape.lockBuffers();
+		EXPECT_FALSE(CLandscapeGlobals::VertexProgramEnabled) << "the vertices of the landscape are made for programs the driver refused";
+		EXPECT_FALSE(landscape.isVegetableActive());
+		landscape.unlockBuffers();
+	}
+
+	IDriver::CProgramStats stats;
+	if (display.Internal->getProgramStats(stats))
+		EXPECT_EQ(stats.FailedDraws, 0u) << formatProgramStats(stats);
+}
+#endif
+
+template <TTestDriver D>
+void testRefusedVertexPrograms(CDriverIT<D> &)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden window of the driver tests is made on Windows only";
+#else
+	// the programs are static objects of the engine (see runInOwnProcess)
+	const TOwnProcess own = runInOwnProcess(testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(), "refusedVertexPrograms");
+	if (own == SkippedElsewhere)
+		GTEST_SKIP() << "skipped in its own process";
+	if (own == RanElsewhere)
+		return;
+	CLogCapture log;
+	log.attach();
+	std::map<std::string, CBitmap> with, without, refused;
+	// with the programs: the mesh that no light reaches, whose program is not begun (CMeshVPPerPixelLight::begin), is
+	// drawn as without vertex programs, not with what the mesh before it set
+	{
+		CSceneDisplay display;
+		if (!display.open(D, 0, false))
+		{
+			if (!display.Skip.empty())
+				GTEST_SKIP() << display.Skip;
+			FAIL() << display.Error;
+		}
+		drawScenesOfPrograms(display, testDriverName(D), "with", with);
+	}
+	// the reference: a display whose vertex programs are disabled (OpenGL 3 has none such)
+	const bool hasReference = D == TestDriverOpenGl || D == TestDriverDirect3d;
+	if (hasReference)
+	{
+		CSceneDisplay display;
+		if (!display.open(D, 0, true))
+		{
+			if (!display.Skip.empty())
+				GTEST_SKIP() << display.Skip;
+			FAIL() << display.Error;
+		}
+		drawScenesOfPrograms(display, testDriverName(D), "without", without);
+	}
+	const size_t logStart = log.size();
+	checkRefusedVertexPrograms<D>(0, "refused", refused);
+	if (D == TestDriverOpenGl3)
+	{
+		std::map<std::string, CBitmap> perMaterial;
+		checkRefusedVertexPrograms<D>(IDriver::DiagnosticPerMaterialPrograms, "refused_per_material", perMaterial);
+	}
+	// (the wind tree says once that it draws its mesh blocks without a program)
+	const std::vector<std::string> problems = problemLines(log.lines(logStart));
+	uint windTree = 0;
+	for (size_t i = 0; i < problems.size(); ++i)
+	{
+		if (problems[i].find("WindTree: compileVertexProgram failed") != std::string::npos)
+			++windTree;
+		else
+			ADD_FAILURE() << "log: " << problems[i];
+	}
+	EXPECT_LE(windTree, D == TestDriverOpenGl3 ? 2u : 1u) << "lines of the wind tree, one for each display";
+	if (hasReference)
+	{
+		uint differing = 0;
+		for (uint y = 0; y < s_Size; ++y)
+			for (uint x = s_Size * 7 / 16; x < s_Size; ++x)
+				differing += nearColor(pixelAt(with["per_pixel_lit"], x, y), pixelAt(without["per_pixel_lit"], x, y), 3) ? 0 : 1;
+		EXPECT_EQ(differing, 0u) << "the mesh that no light reaches is drawn otherwise than without vertex programs";
+	}
+	for (const std::pair<const std::string, CBitmap> &picture : without)
+	{
+		// (left out of the second frame above; Direct3D learns of its disabled programs there)
+		if (picture.first == "water, second frame")
+			continue;
+		EXPECT_EQ(countDiffering(picture.second, refused[picture.first], 3), 0u) << picture.first << ": drawn otherwise than without vertex programs";
+	}
+	log.detach();
+#endif
+}
+
 } // namespace
 
 // ***************************************************************************
@@ -8020,6 +8443,7 @@ NL_DRIVER_TEST(profilesTaken, testProfilesTaken)
 NL_DRIVER_TEST(noSourceTakenProfiles, testNoSourceTakenProfiles)
 NL_DRIVER_TEST(pixelProgramRefused, testPixelProgramRefused)
 NL_DRIVER_TEST(vertexProgramRefused, testVertexProgramRefused)
+NL_DRIVER_TEST(refusedVertexPrograms, testRefusedVertexPrograms)
 NL_DRIVER_TEST(drawCost, testDrawCost)
 NL_DRIVER_TEST(multiLodKeptPasses, testMultiLodKeptPasses)
 NL_DRIVER_TEST(multiLodFadedCoarseLevel, testMultiLodFadedCoarseLevel)

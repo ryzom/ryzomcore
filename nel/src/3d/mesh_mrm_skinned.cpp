@@ -632,7 +632,7 @@ void	CMeshMRMSkinnedGeom::render(IDriver *drv, CTransformShape *trans, float pol
 
 	// GPU geomorph path: replaces slow debug VB unpacking (its buffers made at the first draw that takes it)
 	if (trans->getOwnerScene()->isGPUSkinningEnabled() && drv->supportVertexProgram(IProgram::glsl3vi) && drv->supportLargeUBOArrays()
-	    && prepareGPUSkinning())
+	    && drv->compileVertexProgram(getGPUSkinInsertVP()) && prepareGPUSkinning())
 	{
 		drv->setupModelMatrix(trans->getWorldMatrix());
 		bool bkupNorm= drv->isForceNormalize();

@@ -264,6 +264,8 @@ private:
 	void								envMapUpdate();
 	void								updateHeightMapNormalizationFactors();
 	static void							initVertexProgram();
+	// the display refused one of the vertex programs it was given (IProgram::m_CompileFailed)
+	static bool							vertexProgramRefused();
 private:
 	NLMISC::CAABBox						_BBox;	// computed from the poly
 	NLMISC::CPolygon2D					_Poly;

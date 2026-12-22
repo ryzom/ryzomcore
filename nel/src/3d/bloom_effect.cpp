@@ -395,6 +395,10 @@ void CBloomEffect::applyBloom()
 	CDriverUser *dru = static_cast<CDriverUser *>(_Driver);
 	IDriver *drv = dru->getDriver();
 
+	// where the display refuses the program of the passes there is no bloom, as with a driver that has none
+	if (!drv->compileVertexProgram(TextureOffsetVertexProgram))
+		return;
+
 	// backup
 	bool fogEnabled = _Driver->fogEnabled();
 	_Driver->enableFog(false);

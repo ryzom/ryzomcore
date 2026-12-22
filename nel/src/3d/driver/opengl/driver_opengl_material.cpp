@@ -411,6 +411,11 @@ bool CDriverGL::setupMaterial(CMaterial& mat)
 	{
 		// Now we can get the supported shader from the cache.
 		matShader = pShader->SupportedShader;
+		// The per-pixel lighting shaders take the light of each vertex from the vertex program of the mesh. Without one (a
+		// mesh that no light reaches, a program that the display refuses) the material is drawn as by a device without
+		// the shader
+		if ((matShader == CMaterial::PerPixelLighting || matShader == CMaterial::PerPixelLightingNoSpec) && !_VertexProgramEnabled)
+			matShader = CMaterial::Normal;
 	}
 
 	// 2b. Update more shader state

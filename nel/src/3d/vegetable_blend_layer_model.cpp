@@ -93,7 +93,12 @@ void	CVegetableBlendLayerModel::render(IDriver *driver)
 
 	// Setup VegetableManager renderState (like pre-setuped material)
 	//==================
-	VegetableManager->setupRenderStateForBlendLayerModel(driver);
+	if (!VegetableManager->setupRenderStateForBlendLayerModel(driver))
+	{
+		SortBlocks.clear();
+		VegetableManager->exitRenderStateForBlendLayerModel(driver);
+		return;
+	}
 
 	// profile
 	CPrimitiveProfile	ppIn, ppOut;
