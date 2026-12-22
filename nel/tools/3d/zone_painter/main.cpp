@@ -893,7 +893,9 @@ int main(int argc, char **argv)
 	args.addArg("", "vars-cfg", "file", "Light/zoom variables config (see the description; default zone_painter_vars.cfg in cwd when present)");
 	args.addArg("", "displace-index", "0-15",
 	            "Viewer displace paint index (default 0; keys [ ] and panel Displace ±)");
-	args.addArg("", "db", "root", "Database root for authored-path texture resolution (default: derived from the input path)");
+	args.addArg("", "db", "root",
+	    "Database root (the graphics folder) for authored-path texture resolution "
+	    "(default: the folder 'graphics' beside the '.nel' folder above the input)");
 	args.addArg("", "preload-tiles", "", "Viewer: flush every tile set's tiles at startup (overrides the stored 0x4010 flag on)");
 	args.addArg("", "no-preload-tiles", "", "Viewer: force the preload flush off (overrides the stored flag)");
 	args.addArg("", "include-meshes", "", "Viewer: display the scene's non-zone meshes + ambient + lights (overrides the stored 0x4003 flag on)");

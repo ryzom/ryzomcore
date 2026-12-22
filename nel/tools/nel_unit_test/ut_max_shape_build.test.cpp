@@ -603,46 +603,95 @@ TEST(CUTMaxShapeBuild, DatabaseRootIsReset)
 	EXPECT_TRUE(DBPATH::defaultRoot().empty());
 }
 
-// The database root of an input, one rule for every tool (DBPATH::deduceRoot): the folder that holds the leftmost folder of
-// the absolute path named stuff, landscape or sky_v2, the letter case ignored; none for a path without one, said with the
-// input, the rule and the remedy at the first resolve that needs the root, once, after which the tool fails its run; a
-// root given with --db is kept whatever the path
-TEST(CUTMaxShapeBuild, TheDatabaseRootOfAnInputIsTheFolderOfItsFirstStuffLandscapeOrSkyFolder)
+// The line that says why an input gives no database root: the input, the rule and the remedy
+static std::string noDatabaseRoot(const std::string &input)
+{
+	return input + ": the graphics folder is not found: it is the folder 'graphics' of the project of the input, the nearest folder above it that "
+	               "holds a '.nel' folder, and no folder above it holds one; give the graphics folder with --db <graphics folder>";
+}
+
+// The database root of an input, one rule for every tool (DBPATH::deduceRoot): the graphics folder of the project the input
+// is in (CAssetPaths, the nearest folder above it that holds '.nel'), whatever the folders of its path are named; a root
+// given with --db is kept whatever the project
+TEST(CUTMaxShapeBuild, TheDatabaseRootOfAnInputIsTheGraphicsFolderOfItsProject)
 {
 	CScratchDir scratch("max_shape_build_dbroot_rule");
-	const std::string base = scratch.dir();
+	// a project, and another below folders of the names a graphics folder has inside
+	scratch.mkdir("project/.nel");
+	scratch.mkdir("stuff/landscape/project/.nel");
+	const std::string outer = scratch.dir() + "project/graphics", inner = scratch.dir() + "stuff/landscape/project/graphics";
+	const std::string inputs[] = { "/sfx/meshes/b.max", "/interfaces/b.max", "/sky_v2/max/b.max", "/stuff/a/landscape/b.max", "/landscape/ligo/b.max", "/b.max" };
 	std::string root, why;
-	// the leftmost: a folder landscape below stuff does not move the root
-	EXPECT_TRUE(DBPATH::deduceRoot(base + "graphics/stuff/a/landscape/b.max", root, why)) << why;
-	EXPECT_EQ(base + "graphics", root);
-	// the letter case
-	EXPECT_TRUE(DBPATH::deduceRoot(base + "Graphics/STUFF/b.max", root, why)) << why;
-	EXPECT_EQ(base + "Graphics", root);
-	EXPECT_TRUE(DBPATH::deduceRoot(base + "graphics/Landscape/ligo/b.max", root, why)) << why;
-	EXPECT_EQ(base + "graphics", root);
-	EXPECT_TRUE(DBPATH::deduceRoot(base + "graphics/sky_v2/max/b.max", root, why)) << why;
-	EXPECT_EQ(base + "graphics", root);
-	// none: a file named stuff is no folder, a folder named graphics is not looked for
-	const std::string none = base + "graphics/sfx/stuff.max";
+	for (size_t i = 0; i < sizeof(inputs) / sizeof(inputs[0]); ++i)
+	{
+		SCOPED_TRACE(inputs[i]);
+		scratch.write("project/graphics" + inputs[i], "x");
+		scratch.write("stuff/landscape/project/graphics" + inputs[i], "x");
+		root.clear();
+		EXPECT_TRUE(DBPATH::deduceRoot(outer + inputs[i], root, why)) << why;
+		EXPECT_EQ(outer, root);
+		root.clear();
+		EXPECT_TRUE(DBPATH::deduceRoot(inner + inputs[i], root, why)) << why;
+		EXPECT_EQ(inner, root);
+	}
+	// the input in another folder of the project, and by a path that goes up and down again
+	EXPECT_TRUE(DBPATH::deduceRoot(scratch.write("project/work/stuff/b.max", "x"), root, why)) << why;
+	EXPECT_EQ(outer, root);
+	EXPECT_TRUE(DBPATH::deduceRoot(scratch.dir() + "project/work/../graphics/sfx/meshes/b.max", root, why)) << why;
+	EXPECT_EQ(outer, root);
+	// the tools: the files are looked up there
+	DBPATH::reset();
+	EXPECT_TRUE(DBPATH::setRootFromInput(outer + "/sfx/meshes/b.max"));
+	std::string out;
+	EXPECT_TRUE(DBPATH::resolve("R:\\graphics\\stuff\\a\\landscape\\b.max", out));
+	EXPECT_EQ(outer + "/stuff/a/landscape/b.max", out);
+	EXPECT_FALSE(DBPATH::missingRootNeeded());
+	// --db wins
+	DBPATH::reset();
+	DBPATH::setDefaultRoot(inner);
+	EXPECT_TRUE(DBPATH::setRootFromInput(outer + "/stuff/a/landscape/b.max"));
+	EXPECT_EQ(inner, DBPATH::defaultRoot());
+	DBPATH::reset();
+}
+
+// An input that gives no database root, outside every project or in one without a graphics folder: the tool goes on, and the
+// first lookup that needs the root says why, once, after which the tool fails its run (missingRootNeeded)
+TEST(CUTMaxShapeBuild, AnInputWithoutADatabaseRootIsSaidAtTheFirstLookupThatNeedsIt)
+{
+	CScratchDir scratch("max_shape_build_dbroot_none");
+	scratch.mkdir("project/.nel");
+	std::string root, why;
+	const std::string bare = scratch.write("project/stuff/b.max", "x");
+	EXPECT_FALSE(DBPATH::deduceRoot(bare, root, why));
+	EXPECT_EQ(0u, why.find(bare + ": the graphics folder is not found. The project root '" + scratch.dir() + "project/' has no 'graphics' folder.")) << why;
+	EXPECT_NE(std::string::npos, why.find(" Or give the graphics folder with --db <graphics folder>")) << why;
+
+	const std::string enclosing = NLUTPIPELINE::enclosingProject(scratch.dir());
+	if (!enclosing.empty())
+		GTEST_SKIP() << "the scratch folder lies in the project " << enclosing << ", so a file outside every project cannot be tried";
+	// the names of the folders give no root, and neither does a project the path only passes through
+	const std::string none = scratch.write("outside/graphics/stuff/b.max", "x");
 	EXPECT_FALSE(DBPATH::deduceRoot(none, root, why));
-	EXPECT_EQ(none + ": the database root is not found: it is the folder that holds the first folder of the path of the input named stuff, "
-	                 "landscape or sky_v2, and the path has none; give the root with --db <root>",
-	    why);
-	// said at the first resolve that needs the root
+	EXPECT_EQ(noDatabaseRoot(none), why);
+	const std::string through = scratch.dir() + "project/stuff/../../outside/graphics/stuff/b.max";
+	EXPECT_FALSE(DBPATH::deduceRoot(through, root, why));
+	EXPECT_EQ(noDatabaseRoot(through), why);
+
 	DBPATH::reset();
 	EXPECT_FALSE(DBPATH::setRootFromInput(none));
 	EXPECT_FALSE(DBPATH::missingRootNeeded());
 	std::string out;
+	testing::internal::CaptureStderr();
 	EXPECT_FALSE(DBPATH::resolve("R:\\graphics\\stuff\\b.max", out));
+	EXPECT_FALSE(DBPATH::resolve("R:\\graphics\\stuff\\c.max", out));
+	EXPECT_EQ("ERROR: " + noDatabaseRoot(none) + "\n", testing::internal::GetCapturedStderr());
 	EXPECT_TRUE(DBPATH::missingRootNeeded());
-	// --db wins
+	// a root given with --db is all the lookup needs
 	DBPATH::reset();
-	DBPATH::setDefaultRoot(base + "given");
-	const std::string given = DBPATH::defaultRoot();
-	EXPECT_TRUE(DBPATH::setRootFromInput(base + "graphics/stuff/b.max"));
-	EXPECT_EQ(given, DBPATH::defaultRoot());
+	DBPATH::setDefaultRoot(scratch.dir() + "outside/graphics");
 	EXPECT_TRUE(DBPATH::setRootFromInput(none));
-	EXPECT_EQ(given, DBPATH::defaultRoot());
+	EXPECT_TRUE(DBPATH::resolve("R:\\graphics\\stuff\\b.max", out));
+	EXPECT_FALSE(DBPATH::missingRootNeeded());
 	DBPATH::reset();
 }
 
@@ -5030,18 +5079,30 @@ TEST_F(CUTMaxShapeCorpus, TheObjectOfAnXRefIsTheObjectOfItsSourceNodeThroughItsO
 	freeScene(lm);
 }
 
-// A brick with XRef objects in a folder of no database root, exported without --db: the export says that the root is not
-// found, with the input, the rule and --db, at the XRef it resolves first, and fails its run
-TEST_F(CUTMaxShapeCorpus, AnExportWithoutARootThatNeedsOneSaysWhyAndFails)
+// A brick with XRef objects, exported without --db. In a project, the files its objects show are looked up in the graphics
+// folder of the project. Outside every project the export says that the graphics folder is not found, with the input, the
+// rule and --db, at the XRef it resolves first, and fails its run
+TEST_F(CUTMaxShapeCorpus, AnExportWithoutADatabaseRootTakesThatOfTheProjectOrSaysWhyAndFails)
 {
 	CScratchDir scratch("max_shape_build_xref_noroot");
-	const std::string copy = scratch.dir() + "zonematerial-foret-village_nb_01.max";
-	ASSERT_TRUE(NLMISC::CFile::copyFile(copy, m_Graphics + CORPUS_XREF_VILLAGE));
 	const std::string outDir = scratch.mkdir("out");
 	std::string output;
+	// (the graphics folder of the project holds the brick alone: the lookup names the folder)
+	scratch.mkdir("project/.nel");
+	const std::string graphics = scratch.dir() + "project/graphics";
+	const std::string inside = scratch.mkdir("project/graphics/sfx") + "zonematerial-foret-village_nb_01.max";
+	ASSERT_TRUE(NLMISC::CFile::copyFile(inside, m_Graphics + CORPUS_XREF_VILLAGE));
+	EXPECT_EQ(1, runExporter(inside, outDir, std::string(), output));
+	EXPECT_NE(std::string::npos, output.find("is looked up without case in the graphics folder '" + graphics + "'")) << output;
+	EXPECT_EQ(std::string::npos, output.find("the graphics folder is not found")) << output;
+
+	const std::string enclosing = NLUTPIPELINE::enclosingProject(scratch.dir());
+	if (!enclosing.empty())
+		GTEST_SKIP() << "the scratch folder lies in the project " << enclosing << ", so a file outside every project cannot be tried";
+	const std::string copy = scratch.dir() + "zonematerial-foret-village_nb_01.max";
+	ASSERT_TRUE(NLMISC::CFile::copyFile(copy, m_Graphics + CORPUS_XREF_VILLAGE));
 	EXPECT_EQ(1, runExporter(copy, outDir, std::string(), output));
-	const std::string said = "ERROR: " + copy + ": the database root is not found: it is the folder that holds the first folder of the path of the "
-	                                            "input named stuff, landscape or sky_v2, and the path has none; give the root with --db <root>\n";
+	const std::string said = "ERROR: " + noDatabaseRoot(copy) + "\n";
 	EXPECT_NE(std::string::npos, output.find(said)) << output;
 	EXPECT_EQ(output.find(said), output.rfind(said)) << "said once: " << output;
 }

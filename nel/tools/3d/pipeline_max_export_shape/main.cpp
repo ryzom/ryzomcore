@@ -743,7 +743,8 @@ static void usage(FILE *f)
 	fprintf(f, "       pipeline_max_export_shape --compare | --compare-mapext-mask | --compare-lightmap-mask <a.shape> <b.shape>\n");
 	fprintf(f, "       pipeline_max_export_shape --dump-skin <a.shape> | --dump-mesh <a.shape>\n");
 	fprintf(f, "       pipeline_max_export_shape --help\n");
-	fprintf(f, "--db: the graphics folder the XRef objects and the textures are found in (default: derived from the input path)\n");
+	fprintf(f, "--db: the graphics folder the XRef objects and the textures are found in (default: the folder 'graphics' beside the\n");
+	fprintf(f, "        '.nel' folder above the input)\n");
 	fprintf(f, "--path-alias: a folder of other paths of the files (an XRef source authored under P:\\old_graphics: P:\\old_graphics=<root>)\n");
 	fprintf(f, "--coarse-out: the folder of the shapes with a coarse mesh (default: outdir); --anim-out: the default animations of\n");
 	fprintf(f, "        the nodes (none written without it); --lm-scene: the folder of the light map scene of the file\n");

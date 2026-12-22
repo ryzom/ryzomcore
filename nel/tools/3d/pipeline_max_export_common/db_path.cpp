@@ -31,6 +31,7 @@
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
 #include <nel/misc/path.h>
+#include <nel/pipeline/asset_paths.h>
 
 #include <cstdio>
 #include <vector>
@@ -106,6 +107,16 @@ bool resolvePathCI(const std::string &root, const std::string &relative, std::st
 	return false;
 }
 
+// The absolute path of a file without "." and ".." components: the search of the project goes up by the names of the folders,
+// and a folder the path goes into and out of again is not above the file
+std::string absolutePath(const std::string &path)
+{
+	const std::string full = normalizeSlashes(NLMISC::CPath::getFullPath(path, false));
+	// (makePathAbsolute ends what it returns with a slash, and keeps one of the two slashes a network path starts with)
+	const std::string clean = rstripSlash(NLMISC::CPath::makePathAbsolute(full, NLMISC::CPath::getCurrentPath(), true));
+	return full.compare(0, 2, "//") == 0 ? "/" + clean : clean;
+}
+
 } /* anonymous namespace */
 
 void setDefaultRoot(const std::string &root)
@@ -136,25 +147,23 @@ void reset()
 
 bool deduceRoot(const std::string &inputPath, std::string &root, std::string &why)
 {
-	const std::string abs = normalizeSlashes(NLMISC::CPath::getFullPath(inputPath, false));
-	// the folders of the path, left to right (the last component is the file)
-	std::string::size_type start = 0;
-	for (;;)
+	const std::string notFound = inputPath + ": the graphics folder is not found";
+	const std::string project = NLPIPELINE::CAssetPaths::findProjectRoot(absolutePath(inputPath));
+	if (project.empty())
 	{
-		const std::string::size_type slash = abs.find('/', start);
-		if (slash == std::string::npos)
-			break;
-		const std::string folder = NLMISC::toLowerAscii(abs.substr(start, slash - start));
-		if (start > 0 && (folder == "stuff" || folder == "landscape" || folder == "sky_v2"))
-		{
-			root = abs.substr(0, start - 1);
-			return true;
-		}
-		start = slash + 1;
+		why = notFound + ": it is the folder 'graphics' of the project of the input, the nearest folder above it that holds a '.nel' folder, "
+		                 "and no folder above it holds one; give the graphics folder with --db <graphics folder>";
+		return false;
 	}
-	why = inputPath + ": the database root is not found: it is the folder that holds the first folder of the path of the input "
-	                  "named stuff, landscape or sky_v2, and the path has none; give the root with --db <root>";
-	return false;
+	NLPIPELINE::CAssetPaths paths;
+	std::string error;
+	if (!paths.initFromRoot(project, error))
+	{
+		why = notFound + ". " + error + " Or give the graphics folder with --db <graphics folder>";
+		return false;
+	}
+	root = normalizeRoot(paths.graphicsFolder());
+	return true;
 }
 
 bool setRootFromInput(const std::string &inputPath)

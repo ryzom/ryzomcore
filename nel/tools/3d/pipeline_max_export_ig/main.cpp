@@ -2079,7 +2079,8 @@ static void usage(FILE *f)
 	fprintf(f, "        zonespecial: every distinct ig name, lowercased; zonetransition: one\n");
 	fprintf(f, "        ig per grid slot 0..8, repositioned) - see the ligo export script's\n");
 	fprintf(f, "        exportInstanceGroupFromZone.\n");
-	fprintf(f, "--db: the graphics folder the XRef objects and the particle systems are found in (default: derived from the input path)\n");
+	fprintf(f, "--db: the graphics folder the XRef objects and the particle systems are found in (default: the folder 'graphics' beside the\n");
+	fprintf(f, "        '.nel' folder above the input)\n");
 	fprintf(f, "--path-alias: a folder of other paths of the files (an XRef source authored under P:\\old_graphics: P:\\old_graphics=<root>)\n");
 	fprintf(f, "--dump, --dump-obj, --dump-light: print how the nodes are taken (of one node, of one light, of every light with *),\n");
 	fprintf(f, "        nothing exported\n");

@@ -87,7 +87,7 @@ struct SContextStats
  *	AUTHORED absolute paths (the "R:\\graphics\\..." class) in the PBBitmap trailing 0x0003
  *	containers (UTF-16 path child) and in filename string params. Every authored path is
  *	resolved through DBPATH (the same mapping the xref/ig machinery uses; the database root is
- *	derived from the input path with the ig/cmb convention when unset) and each resolved
+ *	the graphics folder of the project of the input when unset, DBPATH::deduceRoot) and each resolved
  *	file's DIRECTORY is registered on CPath (deduplicated, non-recursive). --search-path stays
  *	as an additional override. Returns the number of directories registered.
  */
@@ -157,8 +157,8 @@ void reloadLandscapeSeasonTextures(NL3D::CTileBank &bank, const std::string &ban
                                    NL3D::CLandscape *landscape, NL3D::IDriver *driver,
                                    bool preload);
 
-/// Derive the DBPATH default root from a workspace file path when unset (the ig/cmb
-/// convention). Called by the texture registration; call early when the bank resolution needs
+/// The DBPATH default root from the path of the input when unset: the graphics folder of its project
+/// (DBPATH::deduceRoot). Called by the texture registration; call early when the bank resolution needs
 /// the workspace source fallbacks before any context pass runs.
 void ensureDbRootFrom(const std::string &inputPath);
 

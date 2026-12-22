@@ -54,10 +54,10 @@ const std::string &defaultRoot();
 /// --path-alias on the command line of the tools that call this.
 void addAlias(const std::string &windowsPrefix, const std::string &replacementRoot);
 
-/// The database root of an input file, one rule for every tool: the folder that holds the leftmost folder of the absolute
-/// path of the input named "stuff", "landscape" or "sky_v2" (ASCII case ignored; a folder of that name further down does
-/// not move the root). Nothing on disk is probed, no folder named "graphics" or "database" is looked for. False with why
-/// when the path has no such folder: the input, the rule and the remedy (--db <root>).
+/// The database root of an input file, one rule for every tool: the graphics folder of the project the input is in, as
+/// NLPIPELINE::CAssetPaths gives it (findProjectRoot, initFromRoot: the folder "graphics" of the nearest folder above the input
+/// that holds a ".nel" folder). The names of the folders the input lies in play no part. False with why when no folder above
+/// the input holds ".nel", or the project has no graphics folder: the input, the rule and the remedy (--db <graphics folder>).
 bool deduceRoot(const std::string &inputPath, std::string &root, std::string &why);
 
 /// The default root from the input of a tool when none is set (--db always wins, and is not checked against the rule):

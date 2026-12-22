@@ -11,6 +11,7 @@ TARGET_LINK_LIBRARIES(pipeline_max_export_common
 	nel_scene_props
 	NeL::misc
 	NeL::3d
+	NeL::pipeline
 )
 
 SET_TARGET_PROPERTIES(pipeline_max_export_common PROPERTIES LINK_INTERFACE_LIBRARIES "")
