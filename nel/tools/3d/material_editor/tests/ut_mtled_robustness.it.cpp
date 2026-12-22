@@ -169,10 +169,8 @@ TEST(CUTMtledRobustness, aModelWhoseTexturesAreAllMissing)
 	OPEN_OR_FAIL(f, "props/lost.obj");
 	// one line in plain words, no dialog per texture; the rules' own messages under it, for the tooltip and the log
 	const QString firstLine = f.window()->errorText().section('\n', 0, 0);
-	EXPECT_TRUE(firstLine.contains("2 textures of 2 materials are not found")) << firstLine.toStdString();
-	EXPECT_TRUE(firstLine.contains("Texture 1 of 'Bark': 'bark_lost.png' is not found")) << firstLine.toStdString();
-	EXPECT_FALSE(firstLine.contains("[rule")) << firstLine.toStdString();
-	EXPECT_EQ(f.window()->errorText().count('\n'), 2) << f.window()->errorText().toStdString();
+	EXPECT_EQ(QString("lost.obj: 2 textures of 2 materials are not found"), firstLine);
+	EXPECT_TRUE(f.window()->errorText().section('\n', 1).contains("Texture 1 of 'Bark': 'bark_lost.png' is not found")) << f.window()->errorText().toStdString();
 	EXPECT_TRUE(f.window()->errorText().section('\n', 1).contains("[rule")) << f.window()->errorText().toStdString();
 	const TMaterialId bark = f.material("Bark");
 	ASSERT_TRUE(f.controller()->selectMaterial(bark));

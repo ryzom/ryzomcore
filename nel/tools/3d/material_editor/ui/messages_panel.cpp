@@ -29,6 +29,7 @@
 #include "widgets/severity_colours.h"
 
 #include <QEvent>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QStyle>
@@ -50,11 +51,24 @@ const int MaxSubjectWidth = 260;
 CMessagesPanel::CMessagesPanel(QWidget *parent)
     : QWidget(parent)
 {
+	// what was opened and how much it said; what the lines stand for is behind the mark beside it
+	QWidget *head = new QWidget();
+	QHBoxLayout *headRow = new QHBoxLayout(head);
+	headRow->setContentsMargins(6, 4, 6, 2);
+	headRow->setSpacing(6);
 	m_Header = new QLabel();
 	m_Header->setObjectName("messagesHeader");
-	m_Header->setWordWrap(true);
+	m_Header->setMinimumWidth(40);
 	m_Header->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	m_Header->setContentsMargins(6, 4, 6, 2);
+	headRow->addWidget(m_Header);
+	m_HeaderInfo = new QLabel();
+	m_HeaderInfo->setObjectName("messagesInfo");
+	m_HeaderInfo->setPixmap(Icons::information().pixmap(14, 14));
+	m_HeaderInfo->setToolTip("The messages of opening the file, as they were then. Only those about the skeleton follow a rename of the node Bip01, and "
+	                         "those about textures and particle systems follow a change of their files on disk.\n\nThe Material panel shows the messages "
+	                         "of a material as they are now, the Node page the problems of the NeL properties of the selected nodes.");
+	headRow->addWidget(m_HeaderInfo);
+	headRow->addStretch(1);
 
 	m_Tree = new QTreeWidget();
 	m_Tree->setObjectName("messagesTree");
@@ -77,7 +91,8 @@ CMessagesPanel::CMessagesPanel(QWidget *parent)
 	QVBoxLayout *layout = new QVBoxLayout(this);
 	layout->setContentsMargins(0, 0, 0, 0);
 	layout->setSpacing(0);
-	layout->addWidget(m_Header);
+	// (at the top, also while there is no list under it)
+	layout->addWidget(head, 0, Qt::AlignTop);
 	layout->addWidget(m_Tree, 1);
 	rebuild();
 }
@@ -157,17 +172,10 @@ void CMessagesPanel::rebuild()
 	// what the opening said, which edits since do not change but for what it said of the skeleton (a rename of Bip01) and of the files
 	// the view reads from disk (a change of them): the panels at the right show what is wrong now
 	if (m_Scene.isEmpty())
-		m_Header->setText("No scene is open. What opening a scene says shows here: its errors, warnings and notes.");
-	else if (m_Messages.isEmpty())
-		m_Header->setText(QString("Opening %1 said nothing: no error, warning or note. The Node page shows the problems of the NeL properties of the "
-		                          "selected nodes as they are now.")
-		        .arg(m_Scene));
+		m_Header->setText("No scene is open.");
 	else
-		m_Header->setText(QString("Opening %1 said %2. These lines stay as it said them, but for those about the skeleton, which follow a rename of the "
-		                          "node named Bip01, and those about the textures and particle systems the view reads, which follow a change of their "
-		                          "files on disk: the Material panel shows the messages of a material as they are now, the Node page the problems of "
-		                          "the NeL properties of the selected nodes.")
-		        .arg(m_Scene, countText()));
+		m_Header->setText(QString("%1: %2").arg(m_Scene, m_Messages.isEmpty() ? QString("no errors, warnings or notes") : countText()));
+	m_HeaderInfo->setVisible(!m_Scene.isEmpty());
 	m_Tree->setVisible(!m_Messages.isEmpty());
 	struct SGroup
 	{

@@ -41,6 +41,7 @@
 #include <QWidget>
 
 class CEditorSettings;
+class CNoteList;
 class CSampleCache;
 class QAction;
 class QLabel;
@@ -241,6 +242,8 @@ private:
 	QWidget *m_Content;
 	QVBoxLayout *m_ContentLayout;
 	QLabel *m_Empty;
+	/// In its place where the scene says why it lists nothing (IMaterialList::emptyNote).
+	CNoteList *m_EmptyNote;
 	QToolButton *m_AssignButton;
 	QToolButton *m_RemoveButton;
 	QLabel *m_Count;

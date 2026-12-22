@@ -769,14 +769,14 @@ QString CDocumentMaterialList::useText(TMaterialId id) const
 	return doc && doc->node((NLMTLDOC::TNodeId)id) ? doc->materialUseText((NLMTLDOC::TNodeId)id) : QString();
 }
 
-QString CDocumentMaterialList::emptyText() const
+SNote CDocumentMaterialList::emptyNote() const
 {
 	NLMTLDOC::CDocument *doc = m_Owner->document();
 	if (!doc || doc->zones().empty())
-		return QString();
+		return SNote();
 	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
 		if (doc->sceneNode(id)->TakesMaterial)
-			return QString();
+			return SNote();
 	const size_t held = doc->materialList().size();
 	QString text = QString("No node of this scene takes a material: its patches are landscape zones, which take their look from the tiles and colors "
 	                       "painted on them.");
@@ -784,7 +784,7 @@ QString CDocumentMaterialList::emptyText() const
 		text += QString(" The %1 %2 the scene holds elsewhere (3ds Max's Material Editor slots, the scene material library) %3 not listed.")
 		            .arg(held)
 		            .arg(held == 1 ? "material" : "materials", held == 1 ? "is" : "are");
-	return text;
+	return SNote(ProblemInformation, "Landscape zones take no materials", text);
 }
 
 bool CDocumentMaterialList::entry(TMaterialId id, SMaterialEntry &out) const
@@ -1992,7 +1992,8 @@ QString CDocumentBindingDocument::loadSummary() const
 {
 	if (!m_Document)
 		return QString();
-	QStringList parts;
+	// what is wrong in a line for the status bar, and what there is to know of it on the lines under it
+	QStringList parts, more;
 	// the first error about the model as a whole (a damaged sidecar), the count of the others
 	int errors = 0;
 	for (const NLMTLDOC::SProblem &problem : m_Document->messages())
@@ -2008,7 +2009,7 @@ QString CDocumentBindingDocument::loadSummary() const
 	// own messages of all of them under the line (the tooltip of the status bar and the log)
 	QSet<QString> files;
 	int materials = 0;
-	QString first;
+	QString first, firstFile;
 	QStringList details;
 	for (NLMTLDOC::TNodeId id : m_Document->nodeIds())
 	{
@@ -2020,7 +2021,10 @@ QString CDocumentBindingDocument::loadSummary() const
 				if (!files.contains(problem.File.toLower()))
 				{
 					if (first.isEmpty())
+					{
 						first = problemText(problem);
+						firstFile = QFileInfo(QString(problem.File).replace('\\', '/')).fileName();
+					}
 					if (!problem.Detail.isEmpty())
 						details << problem.Detail;
 				}
@@ -2032,17 +2036,18 @@ QString CDocumentBindingDocument::loadSummary() const
 	}
 	const int textures = files.size();
 	if (textures == 1)
-		parts << QString("%1 The view shows magenta checks in its place.").arg(first);
+	{
+		parts << QString("the texture '%1' is not found").arg(firstFile);
+		more << QString("%1 The view shows magenta checks in its place.").arg(first);
+	}
 	else if (textures > 1)
-		parts << QString("%1 textures of %2 %3 not found: the view shows magenta checks in their place, the Material panel lists them. The first: %4")
-		             .arg(textures)
-		             .arg(materials)
-		             .arg(materials == 1 ? QString("material are") : QString("materials are"))
-		             .arg(first);
+	{
+		parts << QString("%1 textures of %2 %3 not found").arg(textures).arg(materials).arg(materials == 1 ? QString("material are") : QString("materials are"));
+		more << QString("The view shows magenta checks in their place, the Material panel lists them. The first: %1").arg(first);
+	}
 	if (parts.isEmpty())
 		return QString();
-	const QString line = QString("%1: %2").arg(QFileInfo(path()).fileName(), parts.join(' '));
-	return details.isEmpty() ? line : line + "\n" + details.join("\n");
+	return (QStringList(QString("%1: %2").arg(QFileInfo(path()).fileName(), parts.join(' '))) + more + details).join("\n");
 }
 
 QVector<SLoadMessage> CDocumentBindingDocument::loadMessages() const

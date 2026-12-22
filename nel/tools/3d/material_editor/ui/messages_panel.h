@@ -61,7 +61,9 @@ public:
 	/// the text colour.
 	static QIcon levelIcon(TProblemLevel level, const QPalette &palette);
 
+	/// The file and the counts, and the mark beside them whose tooltip says what the lines stand for (without a scene: none).
 	QLabel *header() const { return m_Header; }
+	QLabel *headerInfo() const { return m_HeaderInfo; }
 	QTreeWidget *tree() const { return m_Tree; }
 
 protected:
@@ -82,6 +84,7 @@ private:
 	void fitRows();
 
 	QLabel *m_Header;
+	QLabel *m_HeaderInfo;
 	QTreeWidget *m_Tree;
 	QString m_Scene;
 	QVector<SLoadMessage> m_Messages;

@@ -135,11 +135,16 @@ TEST(CUTMtledZones, aSceneOfZonesOnlySaysWhyItListsNoMaterial)
 {
 	CEditorFixture f;
 	ZONES_SETUP(f, PlainZone);
-	QLabel *empty = f.window()->findChild<QLabel *>("materialsEmpty");
+	const CNoteList *empty = f.window()->findChild<CNoteList *>("materialsEmptyNote");
 	ASSERT_TRUE(empty);
 	EXPECT_TRUE(empty->isVisible());
-	EXPECT_TRUE(empty->text().contains("No node of this scene takes a material")) << empty->text().toStdString();
-	EXPECT_TRUE(empty->text().contains("holds elsewhere (3ds Max's Material Editor slots")) << empty->text().toStdString();
+	ASSERT_EQ(empty->lines().size(), 1);
+	EXPECT_EQ(empty->lines()[0], QString("Landscape zones take no materials"));
+	EXPECT_EQ(empty->lineLevel(0), ProblemInformation);
+	EXPECT_TRUE(empty->lineToolTip(0).contains("No node of this scene takes a material")) << empty->lineToolTip(0).toStdString();
+	EXPECT_TRUE(empty->lineToolTip(0).contains("holds elsewhere (3ds Max's Material Editor slots")) << empty->lineToolTip(0).toStdString();
+	// the empty text of a scene without a material is not shown beside it
+	EXPECT_FALSE(f.window()->findChild<QLabel *>("materialsEmpty")->isVisible());
 }
 
 TEST(CUTMtledZones, theLandscapeIsDrawnPickedAndHiddenWithEachDriver)

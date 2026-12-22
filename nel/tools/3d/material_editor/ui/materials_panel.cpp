@@ -29,6 +29,7 @@
 #include "editor_settings.h"
 #include "icons.h"
 #include "ui/material_list_model.h"
+#include "ui/note_list.h"
 #include "ui/sample_cache.h"
 #include "widgets/derived_palette.h"
 
@@ -417,6 +418,9 @@ CMaterialsPanel::CMaterialsPanel(CEditorSettings *settings, QWidget *parent)
 	m_Empty->setMargin(6);
 	m_Empty->setForegroundRole(QPalette::PlaceholderText);
 	m_ContentLayout->addWidget(m_Empty);
+	m_EmptyNote = new CNoteList("materialsEmptyNote", m_Content);
+	m_EmptyNote->layout()->setContentsMargins(6, 6, 6, 6);
+	m_ContentLayout->addWidget(m_EmptyNote);
 	const char *titles[SectionCount] = { "On Nodes", "Not on a Node" };
 	const char *tips[SectionCount] = { "The materials the nodes of the scene use, each Multi/Sub-Object with its sub-materials in a group of its own",
 		"The materials the file holds that no node uses: in a .max file those of the sample slots of the 3ds Max Material Editor, the scene material library or "
@@ -729,17 +733,14 @@ void CMaterialsPanel::rebuild()
 	m_Prefetched.clear();
 	m_Layout = computeLayout();
 	// a scene whose nodes take no material (landscape zones only) lists nothing, and says why
-	const QString reason = m_List ? m_List->emptyText() : QString();
-	if (!reason.isEmpty())
+	const SNote reason = m_List ? m_List->emptyNote() : SNote();
+	const bool explained = !reason.line().isEmpty();
+	if (explained)
 		m_Layout = SLayout();
 	const bool empty = m_Layout.PlainOn.isEmpty() && m_Layout.MultisOn.isEmpty() && m_Layout.PlainOthers.isEmpty() && m_Layout.MultisOthers.isEmpty();
-	QString emptyText = QString("The scene has no material.");
-	if (!m_List)
-		emptyText = QString("No scene is open.");
-	else if (!reason.isEmpty())
-		emptyText = reason;
-	m_Empty->setText(emptyText);
-	m_Empty->setVisible(empty);
+	m_Empty->setText(m_List ? QString("The scene has no material.") : QString("No scene is open."));
+	m_Empty->setVisible(empty && !explained);
+	m_EmptyNote->setNotes(explained ? QVector<SNote>(1, reason) : QVector<SNote>());
 	if (!empty)
 	{
 		// the slots of all the groups: a file with many folds every group at first

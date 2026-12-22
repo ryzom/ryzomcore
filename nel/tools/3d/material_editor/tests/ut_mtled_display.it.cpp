@@ -3116,7 +3116,7 @@ TEST(CUTMtledReviewDisplay, theViewFilterDrawsTheBoneScaleReferencesAndThePivots
 		std::cout << "[ INFO     ] " << withReference << " bones with a bone scale reference, " << problems << " of them naming no node or several" << std::endl;
 		EXPECT_TRUE(window->showAction(ShowBoneScale)->text().contains(QString("(%1").arg(withReference))) << window->showAction(ShowBoneScale)->text().toStdString();
 		EXPECT_TRUE(window->showAction(ShowBoneScale)->text().contains(QString("%1 name%2 no node").arg(problems).arg(problems == 1 ? "s" : ""))) << window->showAction(ShowBoneScale)->text().toStdString();
-		EXPECT_TRUE(window->showAction(ShowBoneScale)->toolTip().contains("do not read these")) << window->showAction(ShowBoneScale)->toolTip().toStdString();
+		EXPECT_TRUE(window->showAction(ShowBoneScale)->toolTip().contains("The export does not use them")) << window->showAction(ShowBoneScale)->toolTip().toStdString();
 		uint markers = 0, marked = 0, linked = 0;
 		for (const SViewHelper &h : core.helpers().helpers())
 		{
@@ -3986,8 +3986,8 @@ TEST(CUTMtledReviewDisplay, theMessagesTabFollowsARenameOfTheRootOfTheSkeleton)
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
 	f.settle(100);
 	EXPECT_EQ(1u, said()) << "the Messages tab does not say that the file has no node named Bip01 any more";
-	EXPECT_TRUE(f.window()->messagesPanel()->header()->text().contains("but for those about the skeleton, which follow a rename of the node named Bip01"))
-	    << f.window()->messagesPanel()->header()->text().toStdString();
+	EXPECT_TRUE(f.window()->messagesPanel()->headerInfo()->toolTip().contains("Only those about the skeleton follow a rename of the node Bip01"))
+	    << f.window()->messagesPanel()->headerInfo()->toolTip().toStdString();
 	ASSERT_TRUE(doc->renameSceneNode(root, "Bip01", &error)) << error.toStdString();
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
 	f.settle(100);

@@ -299,7 +299,8 @@ void CMainWindow::createActions()
 	m_OpenAction = new QAction(Icons::open(), "&Open...", this);
 	m_OpenAction->setObjectName("openAction");
 	m_OpenAction->setShortcut(QKeySequence::Open);
-	m_OpenAction->setToolTip("Open a .max file or a model (glTF, FBX, OBJ...) in place of the scene that is open");
+	m_OpenAction->setToolTip("Open a .max file or a model (glTF, FBX, OBJ...) in place of the scene that is open. Its project is the nearest folder "
+	                         "above it that holds '.nel'.");
 	connect(m_OpenAction, &QAction::triggered, this, &CMainWindow::showOpenDialog);
 
 	m_CloseSceneAction = new QAction(Icons::closeScene(), "&Close Scene", this);
@@ -549,7 +550,7 @@ void CMainWindow::createActions()
 	});
 	m_ShowExportedOnlyAction = m_ShowMenu->addAction("Show Exported Shapes O&nly");
 	m_ShowExportedOnlyAction->setObjectName("showExportedOnlyAction");
-	m_ShowExportedOnlyAction->setToolTip("Show what the game draws and nothing else");
+	m_ShowExportedOnlyAction->setToolTip("Show what the game draws and nothing else: the exported shapes, the particle systems and the landscape");
 	connect(m_ShowExportedOnlyAction, &QAction::triggered, this, [this]() {
 		SViewportOptions options = m_ViewportOptions;
 		options.Shown = ShowExportedOnly;
@@ -844,9 +845,7 @@ void CMainWindow::createBottomTabs()
 	m_BottomPanel->setTabToolTip(BottomMaterials,
 	    "Every material of the scene as a sample, those on nodes first; beside them the slots of a Multi/Sub-Object while one is concerned.");
 	m_BottomPanel->setTabToolTip(BottomConsole,
-	    "The log of the editor since the window opened, each line with its time and in the colour of its level (the log file has every line), and a "
-	    "command line: a command of the editor typed there runs at Enter, its output in the log ('help' lists the commands, Tab completes a name, Up and "
-	    "Down go through those entered). The menu of the console copies, clears, and switches wrapping, times and where each line was logged.");
+	    "The log of the editor since the window opened, with a command line. Its menu copies and clears it, and switches wrapping and times.");
 	m_BottomPanel->pages()->setMinimumHeight(90);
 	// a click on a tab opens the panel there; on the tab that is open, it closes the panel
 	m_BottomPanel->setFoldable(true);
@@ -1799,11 +1798,8 @@ void CMainWindow::updateSceneView()
 		else if (state == CSessionController::SceneFailed)
 			setStartPage(QString("%1 did not open").arg(name), scene, m_Controller->sceneDetail());
 		else
-			setStartPage("No scene is open", QString(),
-			    "Open a .max file or a model (glTF, GLB, FBX, OBJ, ...) with File > Open (Ctrl+O) or File > Open Recent, or drop it on the "
-			    "window. Its project is the nearest folder above it that holds '.nel'.");
-		m_ScenePanel->setEmptyText(state == CSessionController::SceneLoading ? QString("Opening %1...").arg(name)
-		                                                                     : QString("No scene is open. File > Open opens a .max file or a model; its nodes are listed here."));
+			setStartPage("No scene is open", QString(), "Open a .max file or a model (glTF, FBX, OBJ, ...), or drop it on the window.");
+		m_ScenePanel->setEmptyText(state == CSessionController::SceneLoading ? QString("Opening %1...").arg(name) : QString("No scene is open."));
 	}
 	m_StartOpen->setEnabled(state != CSessionController::SceneLoading);
 	updateTitle();
@@ -2301,13 +2297,8 @@ void CMainWindow::updateLightingMenu()
 void CMainWindow::showAbout()
 {
 	QMessageBox::about(this, "About NeL Material Editor",
-	    QString("<b>NeL Material Editor</b><p>Edits the NeL materials of a scene of a Ryzom Core project, one scene at a time: open a .max file "
-	            "or a model with File &gt; Open, and its project is found from it (the folder above it that holds <i>.nel</i>). The Scene "
-	            "panel lists its nodes, the Materials panel every material of the file, and materials are assigned to the selected nodes.</p>"
-	            "<p>A .max file keeps its materials in itself: a save writes the edited NeL Materials and the assignments into the .max "
-	            "file. A glTF model keeps them in its own file or in the model's sidecar <i>&lt;model&gt;.nel.gltf</i> beside it, and a model "
-	            "of another format in its sidecar. Edits apply at once; Edit &gt; Undo steps back, File &gt; Save writes the file and File "
-	            "&gt; Revert to Saved reads it again.</p>"
+	    QString("<b>NeL Material Editor</b><p>Edits the NeL materials and the NeL properties of the nodes in the .max files and the models of a "
+	            "Ryzom Core project.</p>"
 	            "<p>View: %1</p>")
 	        .arg(viewportDriverLabel(m_ActiveDriver)));
 }

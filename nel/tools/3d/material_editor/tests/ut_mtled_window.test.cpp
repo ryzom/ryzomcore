@@ -263,8 +263,8 @@ TEST(CUTMtledWindow, anEmptyWindowSaysHowToOpenAFile)
 	EXPECT_FALSE(window.project().isValid());
 	EXPECT_EQ(window.viewportArea()->currentWidget(), window.startPage());
 	EXPECT_EQ(window.startTitle()->text(), QString("No scene is open"));
-	EXPECT_TRUE(window.startMessage().contains("File > Open")) << window.startMessage().toStdString();
-	EXPECT_TRUE(window.startMessage().contains(".nel")) << window.startMessage().toStdString();
+	EXPECT_EQ(window.startMessage(), QString("Open a .max file or a model (glTF, FBX, OBJ, ...), or drop it on the window."));
+	EXPECT_TRUE(window.openAction()->toolTip().contains(".nel")) << window.openAction()->toolTip().toStdString();
 	EXPECT_TRUE(window.scenePanel()->emptyLabel()->isVisible());
 	EXPECT_EQ(window.windowTitle(), QString("NeL Material Editor"));
 	EXPECT_FALSE(window.closeSceneAction()->isEnabled());
@@ -632,7 +632,8 @@ TEST(CUTMtledWindow, theMessagesOfALoadShowInTheMessagesTabAndTheLog)
 	EXPECT_EQ(tabs->tabText(CMainWindow::BottomConsole), QString("Console"));
 	EXPECT_EQ(window.bottomTabsPanel()->tabIcon(CMainWindow::BottomMessages).cacheKey(), Icons::tabMessages().cacheKey());
 	EXPECT_FALSE(window.loadMessagesButton()->isVisible());
-	EXPECT_TRUE(panel->header()->text().startsWith("No scene is open.")) << panel->header()->text().toStdString();
+	EXPECT_EQ(panel->header()->text(), QString("No scene is open."));
+	EXPECT_TRUE(panel->headerInfo()->isHidden());
 	const int viewHeight = window.viewportArea()->height();
 
 	QString openError;
@@ -660,7 +661,11 @@ TEST(CUTMtledWindow, theMessagesOfALoadShowInTheMessagesTabAndTheLog)
 	EXPECT_EQ(tree->topLevelItem(1)->child(0)->text(0), QString("Scene"));
 	EXPECT_TRUE(tree->topLevelItem(1)->child(0)->toolTip(1).contains(warning.Detail));
 	EXPECT_EQ(tree->topLevelItem(2)->child(0)->text(0), QString("Node 'stone_ball'"));
-	EXPECT_TRUE(panel->header()->text().startsWith("Opening fy_hof_armor.max said 1 error, 1 warning, 1 note.")) << panel->header()->text().toStdString();
+	// the head counts them; what the list holds, and that a line leads to its node, is behind the "i" beside it
+	EXPECT_EQ(panel->header()->text(), QString("fy_hof_armor.max: 1 error, 1 warning, 1 note"));
+	EXPECT_FALSE(panel->headerInfo()->isHidden());
+	EXPECT_FALSE(panel->headerInfo()->pixmap(Qt::ReturnByValue).isNull());
+	EXPECT_TRUE(panel->headerInfo()->toolTip().contains("The messages of opening the file, as they were then.")) << panel->headerInfo()->toolTip().toStdString();
 
 	// the status bar: the error line as before, and one line about the load that leads to the tab
 	EXPECT_FALSE(window.errorText().contains("stone_wall")) << "the memory document gives no summary of its own";
@@ -723,7 +728,8 @@ TEST(CUTMtledWindow, theMessagesOfALoadShowInTheMessagesTabAndTheLog)
 	EXPECT_EQ(tabs->tabText(CMainWindow::BottomMessages), QString("Messages"));
 	EXPECT_EQ(window.bottomTabsPanel()->tabIcon(CMainWindow::BottomMessages).cacheKey(), Icons::tabMessages().cacheKey());
 	EXPECT_FALSE(line->isVisible());
-	EXPECT_TRUE(panel->header()->text().startsWith("No scene is open.")) << panel->header()->text().toStdString();
+	EXPECT_EQ(panel->header()->text(), QString("No scene is open."));
+	EXPECT_TRUE(panel->headerInfo()->isHidden());
 	window.setSession(nullptr);
 	window.close();
 }
