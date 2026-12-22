@@ -715,16 +715,26 @@ void CDriverGL3::setupTextureBasicParameters(ITexture &tex)
 	}
 	// The swizzle gives GL_R8 and GL_RG8 textures their legacy luminance and alpha
 	// semantics. A file texture uploads as Auto, so use the format resolved at upload.
-	if (!tex.isTextureCube())
+#ifndef USE_OPENGLES3
+	const GLenum swizzleTarget = tex.isTextureCube() ? GL_TEXTURE_CUBE_MAP : gltext->TextureMode;
+#endif
 	switch (gltext->SwizzleFormat != ITexture::Auto ? gltext->SwizzleFormat : tex.getUploadFormat())
 	{
 		case ITexture::Luminance:
+		{
+#ifndef USE_OPENGLES3
+			// GL_LUMINANCE semantics on a GL_R8 texture: luminance to RGB, opaque
+			static const GLint swizzleMask[] = { GL_RED, GL_RED, GL_RED, GL_ONE };
+			glTexParameteriv(swizzleTarget, GL_TEXTURE_SWIZZLE_RGBA, swizzleMask);
+#endif
+			break;
+		}
 		case ITexture::Alpha:
 		{
 #ifndef USE_OPENGLES3
 			// Desktop GL3.3: Use texture swizzle to replicate R channel to all RGBA
 			static const GLint swizzleMask[] = { GL_RED, GL_RED, GL_RED, GL_RED };
-			glTexParameteriv(gltext->TextureMode, GL_TEXTURE_SWIZZLE_RGBA, swizzleMask);
+			glTexParameteriv(swizzleTarget, GL_TEXTURE_SWIZZLE_RGBA, swizzleMask);
 #endif
 			break;
 		}
@@ -733,7 +743,7 @@ void CDriverGL3::setupTextureBasicParameters(ITexture &tex)
 #ifndef USE_OPENGLES3
 			// GL_LUMINANCE_ALPHA semantics on a GL_RG8 texture: luminance to RGB, alpha to A
 			static const GLint swizzleMask[] = { GL_RED, GL_RED, GL_RED, GL_GREEN };
-			glTexParameteriv(gltext->TextureMode, GL_TEXTURE_SWIZZLE_RGBA, swizzleMask);
+			glTexParameteriv(swizzleTarget, GL_TEXTURE_SWIZZLE_RGBA, swizzleMask);
 #endif
 			break;
 		}
@@ -741,7 +751,7 @@ void CDriverGL3::setupTextureBasicParameters(ITexture &tex)
 		{
 #ifndef USE_OPENGLES3
 			static const GLint swizzleMask[] = { GL_RED, GL_GREEN, GL_RED, GL_GREEN };
-			glTexParameteriv(gltext->TextureMode, GL_TEXTURE_SWIZZLE_RGBA, swizzleMask);
+			glTexParameteriv(swizzleTarget, GL_TEXTURE_SWIZZLE_RGBA, swizzleMask);
 #endif
 			break;
 		}
@@ -750,7 +760,7 @@ void CDriverGL3::setupTextureBasicParameters(ITexture &tex)
 #ifndef USE_OPENGLES3
 			// Reset in case the texture object was reused with another format
 			static const GLint swizzleMask[] = { GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA };
-			glTexParameteriv(gltext->TextureMode, GL_TEXTURE_SWIZZLE_RGBA, swizzleMask);
+			glTexParameteriv(swizzleTarget, GL_TEXTURE_SWIZZLE_RGBA, swizzleMask);
 #endif
 			break;
 		}

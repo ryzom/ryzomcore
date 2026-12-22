@@ -3073,6 +3073,105 @@ void testCubeFaceInPlaces(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// Textures of one or two channels are drawn as the same picture in RGBA, plain ones and cubes, whose faces the OpenGL
+// drivers turn round for their place in the cube. The luminance and the alpha are drawn, with a material that blends: a
+// texture without alpha is opaque.
+
+/// Four quarters of four values, as they are or as RGBA
+CSmartPtr<ITexture> makeGrayTexture(CBitmap::TType type, bool rgba, const std::string &shareName)
+{
+	const uint size = 8;
+	std::vector<uint8> data;
+	for (uint y = 0; y < size; ++y)
+	{
+		for (uint x = 0; x < size; ++x)
+		{
+			const uint quarter = (y / 4) * 2 + x / 4;
+			const uint8 luminance = type == CBitmap::Alpha ? 255 : (uint8)(255 - 70 * quarter);
+			const uint8 alpha = type == CBitmap::Luminance ? 255 : (uint8)(75 + 60 * quarter);
+			if (rgba)
+				data.insert(data.end(), 3, luminance);
+			else if (type != CBitmap::Alpha)
+				data.push_back(luminance);
+			if (rgba || type != CBitmap::Luminance)
+				data.push_back(alpha);
+		}
+	}
+	uint8 *pixels = new uint8[data.size()];
+	memcpy(pixels, &data[0], data.size());
+	CTextureMem *texture = new CTextureMem(pixels, (uint32)data.size(), true, false, size, size, rgba ? CBitmap::RGBA : type);
+	texture->setFilterMode(ITexture::Nearest, ITexture::NearestMipMapOff);
+	texture->setShareName(shareName);
+	return texture;
+}
+
+template <TTestDriver D>
+void testGrayTextures(CDriverIT<D> &)
+{
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	CVertexBuffer sphereVb, rectVb;
+	CIndexBuffer sphereIb, rectIb;
+	buildSphere(sphereVb, sphereIb, 0.8f, 32, 16, TestVertexNormal);
+	buildRect(rectVb, rectIb, -0.8f, -0.8f, 0.8f, 0.8f, 0.f, 1, TestVertexUV0);
+	const CBitmap::TType types[3] = { CBitmap::Luminance, CBitmap::Alpha, CBitmap::AlphaLuminance };
+	const char *const names[3] = { "luminance", "alpha", "alpha_luminance" };
+	for (uint t = 0; t < 3; ++t)
+	{
+		for (uint cube = 0; cube < 2; ++cube)
+		{
+			SCOPED_TRACE(toString("%s, %s", names[t], cube ? "cube" : "plain"));
+			CBitmap pictures[2];
+			for (uint k = 0; k < 2; ++k)
+			{
+				const auto makeFace = [&](uint p) {
+					return makeGrayTexture(types[t], k == 1, toString("nl_3d_driver_it_gray_%s_%s_%u_%u_%u", testDriverName(D), names[t], cube, k, p));
+				};
+				CSmartPtr<ITexture> texture;
+				if (cube)
+				{
+					CTextureCube *textureCube = new CTextureCube();
+					texture = textureCube;
+					for (uint p = 0; p < 6; ++p)
+						textureCube->setTexture((CTextureCube::TFace)p, makeFace(p));
+					textureCube->setFilterMode(ITexture::Nearest, ITexture::NearestMipMapOff);
+				}
+				else
+				{
+					texture = makeFace(0);
+				}
+				CMaterial mat;
+				mat.initUnlit();
+				mat.setDoubleSided(true);
+				mat.setBlend(true);
+				mat.setBlendFunc(CMaterial::srcalpha, CMaterial::invsrcalpha);
+				mat.setTexture(0, texture);
+				if (cube)
+				{
+					mat.setTexCoordGen(0, true);
+					mat.setTexCoordGenMode(0, CMaterial::TexCoordGenReflect);
+				}
+				if (types[t] == CBitmap::Alpha)
+				{
+					// (as the fonts are drawn: the colour of a texture that has none is another matter)
+					mat.texEnvOpRGB(0, CMaterial::Replace);
+					mat.texEnvArg0RGB(0, CMaterial::Diffuse, CMaterial::SrcColor);
+				}
+				beginFrame(drv);
+				setupFrontView(drv, s_Size, s_Size);
+				if (cube)
+					drawMesh(drv, sphereVb, sphereIb, mat);
+				else
+					drawMesh(drv, rectVb, rectIb, mat);
+				endFrame(drv, pictures[k]);
+				savePicture(pictures[k], toString("%s_gray_%s_%s_%s.tga", testDriverName(D), names[t], cube ? "cube" : "plain", k ? "rgba" : "own"));
+			}
+			EXPECT_FALSE(nearColor(pixelAt(pictures[1], s_Size / 2, s_Size / 2), pixelAt(pictures[1], 1, 1), 24)) << "nothing is drawn";
+			EXPECT_LE(countDiffering(pictures[0], pictures[1], 3), 0u) << "drawn otherwise than the same picture in RGBA";
+		}
+	}
+}
+
+// ***************************************************************************
 // Faces with other counts of mipmaps: a cube has one count of levels, and CTextureCube::doGenerate gives a face the ones
 // it does not have, from its picture, with a warning that names the face and the first one. Without mipmaps drawn the
 // counts do not matter. The filters of the faces are not those the cube is drawn with. Every driver draws the picture of
@@ -8644,6 +8743,7 @@ NL_DRIVER_TEST(compressedTextures, testCompressedTextures)
 NL_DRIVER_TEST(cubeFaces, testCubeFaces)
 NL_DRIVER_TEST(drawOnDisplayAgain, testDrawOnDisplayAgain)
 NL_DRIVER_TEST(cubeFaceInPlaces, testCubeFaceInPlaces)
+NL_DRIVER_TEST(grayTextures, testGrayTextures)
 NL_DRIVER_TEST(cubeMipMaps, testCubeMipMaps)
 NL_DRIVER_TEST(textureMipMaps, testTextureMipMaps)
 NL_DRIVER_TEST(states, testStates)
