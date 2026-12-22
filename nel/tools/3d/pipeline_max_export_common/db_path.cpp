@@ -33,6 +33,8 @@
 #include <nel/misc/path.h>
 #include <nel/pipeline/asset_paths.h>
 
+#include "../pipeline_max/stored_paths.h"
+
 #include <cstdio>
 #include <vector>
 
@@ -240,6 +242,22 @@ bool resolve(const std::string &authoredPath, std::string &out)
 		return false;
 	}
 	return resolvePathCI(g_defaultRoot, rel, out);
+}
+
+std::string notResolved(const std::string &authoredPath)
+{
+	const std::string folder = "the graphics folder" + (g_defaultRoot.empty() ? std::string(" (none is given: --db)") : " '" + g_defaultRoot + "'");
+	std::string rest, found;
+	if (PIPELINE::MAX::isDatabaseSharePath(authoredPath, rest) && normalizeSlashes(authoredPath).compare(0, 2, "//") != 0)
+	{
+		const std::string form = "is a path of the network share of the database without the two backslashes before its name, which opens no file";
+		const std::string stored = PIPELINE::MAX::graphicsFolderPath(rest);
+		if (resolve(stored, found))
+			return form + "; " + folder + " has the file: store its path there, '" + stored + "' (pipeline_max_rewrite_assets share does it)";
+		return form + ", and " + folder + " has no such file: store the path of a file that is there, " + PIPELINE::MAX::graphicsFolderPath("...");
+	}
+	return "is no file of " + folder + " (the drive and the first folder 'graphics' or 'database' of the path dropped): store the path of a file that is there, "
+	    + PIPELINE::MAX::graphicsFolderPath("...");
 }
 
 } /* namespace DBPATH */

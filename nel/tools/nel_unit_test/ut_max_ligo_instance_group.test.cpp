@@ -196,6 +196,27 @@ TEST(CUTMaxLigoInstanceGroup, AParticleSystemFileOfTheNetworkShareIsReadInTheGra
 	EXPECT_EQ(std::vector<uint32>(clusters38, clusters38 + 3), school.getInstance(brazier38).Clusters);
 }
 
+// A particle system that stores the share without the two backslashes before its name, which opens nowhere: the warning says
+// the form and the path to store. The system ps_a of the test scene, linked to clusters in a copy
+TEST(CUTMaxLigoInstanceGroup, AShareWithoutItsBackslashesIsSaidWithThePathToStore)
+{
+	NLUTPIPELINE::CScratchDir scratch("max_ig_share_form");
+	const std::string grouped = scratch.dir() + "grouped.max", copy = scratch.dir() + "share.max";
+	std::vector<NLUTPIPELINE::SPropEdit> edits;
+	edits.push_back(NLUTPIPELINE::SPropEdit("ps_a", "instance.group", NLSCENEPROPS::CPropValue::fromString("ps_group")));
+	edits.push_back(NLUTPIPELINE::SPropEdit("ps_a", "accel.clusterize", NLSCENEPROPS::CPropValue::fromBool(true)));
+	std::string why, output;
+	ASSERT_TRUE(NLUTPIPELINE::editCopy(PIPELINE_MAX_TEST_SCENE, grouped, edits, why)) << why;
+	const std::vector<std::pair<std::string, std::string> > paths(1, std::make_pair("ps_a", "amiga\\3d\\database\\sfx\\a.ps"));
+	ASSERT_TRUE(NLUTPIPELINE::pathCopy(grouped, copy, paths, why)) << why;
+	const std::string db = scratch.mkdir("graphics");
+	scratch.write("graphics/sfx/a.ps", "x");
+	NLUTPIPELINE::runProgram(PMB_IG_EXPORTER, "--db \"" + db + "\" \"" + copy + "\" \"" + scratch.dir() + "\"", output);
+	EXPECT_NE(std::string::npos, output.find("WARNING: particle system 'ps_a': its helper's mesh is tested against the clusters")) << output;
+	EXPECT_NE(std::string::npos, output.find("its file 'amiga\\3d\\database\\sfx\\a.ps' is a path of the network share of the database without the two backslashes before its name")) << output;
+	EXPECT_NE(std::string::npos, output.find("store its path there, 'R:\\graphics\\sfx\\a.ps' (pipeline_max_rewrite_assets share does it)")) << output;
+}
+
 // The instance group export evaluates the mesh of a node as the shape export does, every modifier of its stack: the palm
 // trees, coconuts and baobabs of the brandon brick (clusterized instances under a NeL VertexTreePaint, some under a
 // Map Extender), whose modifiers the tool's own evaluation left out with a warning each, are evaluated without one, and the

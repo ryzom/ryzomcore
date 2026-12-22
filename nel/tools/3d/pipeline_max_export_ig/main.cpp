@@ -533,10 +533,7 @@ static bool psShapeBBoxVerts(INode &node, CSceneClass *obj, SNodeTMCache &tmCach
 	std::string found;
 	if (!DBPATH::resolve(stored, found))
 	{
-		why = "its file '" + stored + "' is not in the graphics folder"
-		    + (DBPATH::defaultRoot().empty() ? std::string(" (none is given: --db)") : " '" + DBPATH::defaultRoot() + "'")
-		    + " (the drive and the first folder 'graphics' or 'database' of the path dropped), and the export plugin opens "
-		      "the path as it is stored; give the system the path of its file in the graphics folder to have its shape read";
+		why = "its file '" + stored + "' " + DBPATH::notResolved(stored);
 		return false;
 	}
 

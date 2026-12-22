@@ -42,6 +42,7 @@
 #include "mesh_eval.h"
 #include "../pipeline_max_export_common/biped_anim.h"
 #include "../pipeline_max_export_common/biped_rig.h"
+#include "../pipeline_max_export_common/db_path.h"
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/xref_resolve.h"
 #include "../pipeline_max/builtin/node_impl.h"
@@ -219,8 +220,8 @@ static const std::vector<SMeshInterface> *loadInterfaces(const std::string &auth
 	std::string resolved;
 	if (!resolveDbPath(path, resolved))
 	{
-		fprintf(stderr, "WARNING: interface file '%s' does not resolve under the database root\n",
-		        path.c_str());
+		fprintf(stderr, "WARNING: node '%s' is not welded: its interface file '%s' %s\n", ucstring(user.userName()).toUtf8().c_str(),
+		    path.c_str(), DBPATH::notResolved(path).c_str());
 		return nullptr;
 	}
 	uint32 frame = 0;

@@ -79,6 +79,12 @@ void reset();
 /// stripped-relative path doesn't exist on disk).
 bool resolve(const std::string &authoredPath, std::string &out);
 
+/// Why resolve finds no file by a stored path and what to store in its place, for the message of a tool, after the path:
+/// "is a path of the network share of the database without the two backslashes before its name, ...", a form some files hold,
+/// which opens nowhere and which resolve does not take for the share, with the path to store when the graphics folder has the
+/// file; else "is no file of the graphics folder ...", with the form of a path to store.
+std::string notResolved(const std::string &authoredPath);
+
 } /* namespace DBPATH */
 
 #endif /* PIPELINE_MAX_EXPORT_COMMON_DB_PATH_H */

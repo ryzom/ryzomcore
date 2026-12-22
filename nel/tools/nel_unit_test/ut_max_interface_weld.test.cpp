@@ -490,11 +490,11 @@ TEST(CUTMaxWeldFromTheScene, AMeshWhosePlaceIsNotReadIsNamed)
 namespace {
 
 /// Builds the shape of a part of the test scene whose interface file is the test scene itself (the borders of its planes are the
-/// polygons), with the normals of the scene; messages gets what the export says
-void buildPartWeldedToTheTestScene(const NLUTPIPELINE::CScratchDir &scratch, std::string &messages)
+/// polygons), with the normals of the scene; messages gets what the export says. interfaceFile is the path the part stores
+void buildPartWeldedToTheTestScene(const NLUTPIPELINE::CScratchDir &scratch, std::string &messages, const std::string &interfaceFile = "R:\\graphics\\seam.max")
 {
 	std::vector<NLUTPIPELINE::SPropEdit> edits;
-	edits.push_back(NLUTPIPELINE::SPropEdit("uv_offset", "interface.file", NLSCENEPROPS::CPropValue::fromString("R:\\graphics\\seam.max")));
+	edits.push_back(NLUTPIPELINE::SPropEdit("uv_offset", "interface.file", NLSCENEPROPS::CPropValue::fromString(interfaceFile)));
 	edits.push_back(NLUTPIPELINE::SPropEdit("uv_offset", "interface.threshold", NLSCENEPROPS::CPropValue::fromFloat(Threshold)));
 	edits.push_back(NLUTPIPELINE::SPropEdit("uv_offset", "interface.normals_from_scene", NLSCENEPROPS::CPropValue::fromBool(true)));
 	std::string why;
@@ -543,6 +543,30 @@ TEST(CUTMaxWeldFromTheScene, TheShapeExportNamesTheNodesItDoesNotEvaluate)
 	EXPECT_EQ(std::string::npos, line.find("'light_")) << line;
 	EXPECT_EQ(std::string::npos, line.find("'box_plain'")) << line;
 	EXPECT_EQ(messages.find(said), messages.rfind(said)) << "said once";
+}
+
+// A part whose interface file is not found is said with the path to store: for a path of the network share without the
+// backslashes before its name, which some files hold, the path of the same file in the graphics folder; for another one that
+// the graphics folder has no such file
+TEST(CUTMaxInterfaceWeld, AnInterfaceFileThatIsNotFoundIsSaidWithThePathToStore)
+{
+	NLUTPIPELINE::CScratchDir scratch("weld_not_found");
+	const char *forms[] = { "amiga\\3d\\database\\seam.max", "\\amiga\\3d\\database\\seam.max" };
+	for (size_t i = 0; i < 2; ++i)
+	{
+		std::string messages;
+		ASSERT_NO_FATAL_FAILURE(buildPartWeldedToTheTestScene(scratch, messages, forms[i]));
+		const std::string line = lineWith(messages, "WARNING: node 'uv_offset' is not welded: its interface file '" + std::string(forms[i]) + "' ");
+		EXPECT_NE(std::string::npos, line.find("is a path of the network share of the database without the two backslashes before its name, which opens no file; ")) << messages;
+		EXPECT_NE(std::string::npos, line.find(" has the file: store its path there, 'R:\\graphics\\seam.max' (pipeline_max_rewrite_assets share does it)")) << messages;
+	}
+	std::string messages;
+	ASSERT_NO_FATAL_FAILURE(buildPartWeldedToTheTestScene(scratch, messages, "R:\\graphics\\none.max"));
+	const std::string line = lineWith(messages, "WARNING: node 'uv_offset' is not welded: its interface file 'R:\\graphics\\none.max' is no file of the graphics folder '");
+	EXPECT_NE(std::string::npos, line.find(": store the path of a file that is there, R:\\graphics\\...")) << messages;
+	// the share as it was written is found
+	ASSERT_NO_FATAL_FAILURE(buildPartWeldedToTheTestScene(scratch, messages, "\\\\Amiga\\3D\\Database\\seam.max"));
+	EXPECT_EQ(std::string::npos, messages.find("is not welded")) << messages;
 }
 
 // A node of an interface file that gives no polygon is a mistake of the file and is named with the file, once: a closed mesh (a
