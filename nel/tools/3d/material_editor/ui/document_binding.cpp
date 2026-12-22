@@ -323,6 +323,10 @@ bool CDocumentEditTarget::canChangeTexture(uint slot, STextureChange::TKind kind
 	}
 	NLMTLDOC::CDocument *doc = document();
 	const NLMTL::CTextureSlot &texture = params().Slots[slot];
+	const bool otherKind = texture.Kind == NLMTL::TexMapCube || texture.Kind == NLMTL::TexMapUnsupported;
+	// a .max file's texmap of another kind is not cleared or replaced: the editor does not change it there
+	const QString otherKindOfMax = texture.Kind == NLMTL::TexMapCube ? QString("The editor does not change a cube map of a .max file: change it in 3ds Max.")
+	                                                                 : QString("The editor does not change a texmap of this kind in a .max file: change it in 3ds Max.");
 	switch (kind)
 	{
 	case STextureChange::SetKind:
@@ -346,16 +350,16 @@ bool CDocumentEditTarget::canChangeTexture(uint slot, STextureChange::TKind kind
 			reason = "The slot is empty.";
 			return false;
 		}
+		if (otherKind && doc->kind() == NLMTLDOC::DocumentMax)
+		{
+			reason = otherKindOfMax;
+			return false;
+		}
 		return doc->canEditParam(m_Node, NLMTL::CParamKey(NLMTL::textureParam(slot), NLMTL::TexFieldKind), &reason);
 	default:
-		if (texture.Kind == NLMTL::TexMapCube || texture.Kind == NLMTL::TexMapUnsupported)
+		if (otherKind)
 		{
-			// a .max file's texmap of that kind is not cleared or replaced either: the editor does not change it there
-			if (doc->kind() == NLMTLDOC::DocumentMax)
-				reason = texture.Kind == NLMTL::TexMapCube ? "The editor does not change a cube map of a .max file: change it in 3ds Max."
-				                                           : "The editor does not change a texmap of this kind in a .max file: change it in 3ds Max.";
-			else
-				reason = "The slot holds a texmap of another kind; clear it first.";
+			reason = doc->kind() == NLMTLDOC::DocumentMax ? otherKindOfMax : QString("The slot holds a texmap of another kind; clear it first.");
 			return false;
 		}
 		if (!doc->canEditParam(m_Node, NLMTL::CParamKey(NLMTL::textureParam(slot), NLMTL::TexFieldFile), &reason))

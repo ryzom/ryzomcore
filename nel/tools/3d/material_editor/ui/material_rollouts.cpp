@@ -1430,6 +1430,9 @@ void CMaterialRollouts::refreshMapButtonWidget(CMapButton *button, uint slot)
 	QString error;
 	QString kindReason;
 	const bool kindChangeable = m_Target->canChangeTexture(slot, STextureChange::SetKind, kindReason);
+	QString clearReason;
+	const bool clearable = m_Target->canChangeTexture(slot, STextureChange::Clear, clearReason);
+	button->setClearable(clearable, clearReason);
 	switch (texture.Kind)
 	{
 	case NLMTL::TexMapBitmap: {
@@ -1471,7 +1474,7 @@ void CMaterialRollouts::refreshMapButtonWidget(CMapButton *button, uint slot)
 			                                              : QString("The view shows ID 1 for this set, as the game does.");
 			errors << QString("ID %1: %2 %3").arg(k + 1).arg(fileError, instead);
 		}
-		button->setMap(fromStd(texture.Name), QStringLiteral("Nel Multi Bitmap"), first.isEmpty() ? QString() : NLMTLDOC::pathInText(first));
+		button->setMap(fromStd(texture.Name), QStringLiteral("NeL Multi Bitmap"), first.isEmpty() ? QString() : NLMTLDOC::pathInText(first));
 		button->setError(errors.join("\n"));
 		button->setKind(CMapButton::KindMultiBitmap, kindChangeable, kindReason);
 		break;
@@ -1498,11 +1501,16 @@ void CMaterialRollouts::refreshMapButtonWidget(CMapButton *button, uint slot)
 		button->setKind(CMapButton::KindOther, false);
 		break;
 	}
-	case NLMTL::TexMapUnsupported:
-		button->setMap(fromStd(texture.Name), fromStd(texture.ClassName));
-		button->setError(QString("%1 is a %2, which the export does not support: the slot draws nothing in the game.").arg(slotWords, fromStd(texture.ClassName)));
+	case NLMTL::TexMapUnsupported: {
+		// (a .max file gives the id of the class, "(0x230, 0x0)": the messages of the material have its name)
+		const QString className = fromStd(texture.ClassName);
+		const bool named = !className.isEmpty() && !className.startsWith('(');
+		button->setMap(fromStd(texture.Name), named ? className : QString("not supported"));
+		button->setError(QString("%1 is %2, which the export does not support: the slot draws nothing in the game.")
+		        .arg(slotWords, named ? "a " + className : QString("a texmap of another kind")));
 		button->setKind(CMapButton::KindOther, false);
 		break;
+	}
 	default:
 		// the user colour mask of slot 2 is not a texmap: NeL takes it from beside the texture of slot 1
 		if (slot == 1 && params.iShaderType == NLMTL::ShaderUserColor && params.Slots[0].Kind == NLMTL::TexMapBitmap && !params.Slots[0].File.empty())

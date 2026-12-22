@@ -259,7 +259,12 @@ QMenu *CMapButton::createMenu()
 {
 	QMenu *menu = new QMenu(this);
 	QAction *clear = menu->addAction(tr("Clear"));
-	clear->setEnabled(!m_None);
+	clear->setEnabled(!m_None && m_Clearable);
+	if (!m_None && !m_Clearable)
+	{
+		clear->setToolTip(m_ClearReason);
+		menu->setToolTipsVisible(true);
+	}
 	connect(clear, &QAction::triggered, this, &CMapButton::clearRequested);
 
 	QAction *copy = menu->addAction(tr("Copy"));
@@ -296,6 +301,12 @@ QMenu *CMapButton::createMenu()
 		connect(multi, &QAction::triggered, this, [this]() { emit kindRequested(true); });
 	}
 	return menu;
+}
+
+void CMapButton::setClearable(bool clearable, const QString &reason)
+{
+	m_Clearable = clearable;
+	m_ClearReason = reason;
 }
 
 void CMapButton::setKind(TKind kind, bool changeable, const QString &reason)

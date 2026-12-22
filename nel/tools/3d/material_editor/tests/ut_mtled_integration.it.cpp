@@ -39,6 +39,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
+#include <QMenu>
 #include <QProcess>
 #include <QPushButton>
 #include <QScrollArea>
@@ -76,6 +77,7 @@
 
 #include <gtest/gtest.h>
 #include <iostream>
+#include <memory>
 #include <nel/misc/file.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/mesh_base_instance.h>
@@ -1248,6 +1250,15 @@ TEST(CUTMtledIntegration, aCubeMapOfAMaxFileIsChangedInTheModellingProgram)
 	emit f.rollouts()->mapButton(cube)->selectRequested();
 	f.settle();
 	EXPECT_EQ(f.window()->statusBar()->currentMessage(), reason);
+	// nor is it cleared: the menu of the button offers it disabled, with the same reason
+	QString clearReason;
+	EXPECT_FALSE(f.target()->canChangeTexture(cube, STextureChange::Clear, clearReason));
+	EXPECT_EQ(clearReason, reason);
+	std::unique_ptr<QMenu> menu(f.rollouts()->mapButton(cube)->createMenu());
+	ASSERT_FALSE(menu->actions().isEmpty());
+	EXPECT_EQ(menu->actions()[0]->text(), QString("Clear"));
+	EXPECT_FALSE(menu->actions()[0]->isEnabled());
+	EXPECT_EQ(menu->actions()[0]->toolTip(), reason);
 }
 
 TEST(CUTMtledIntegration, theNameFieldSaysWhyAMaterialOfAModelFileIsNotRenamed)

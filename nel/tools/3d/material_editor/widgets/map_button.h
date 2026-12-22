@@ -87,6 +87,9 @@ public:
 	};
 	void setKind(TKind kind, bool changeable, const QString &reason = QString());
 	TKind kind() const { return m_Kind; }
+	/// Whether Clear of the menu can take the map out of the slot (the default for a button with a map); disabled with the
+	/// reason as its tooltip where not.
+	void setClearable(bool clearable, const QString &reason = QString());
 
 	/// A small triangle at the left edge of the button that opens and closes a panel under the button's row (the
 	/// placement of the texture). A click on the triangle toggles it and does not select a texture.
@@ -145,6 +148,8 @@ private:
 	TKind m_Kind = KindOther;
 	bool m_KindChangeable = false;
 	QString m_KindReason;
+	bool m_Clearable = true;
+	QString m_ClearReason;
 	bool m_Expandable = false;
 	bool m_Expanded = false;
 	bool m_ExpanderPressed = false;

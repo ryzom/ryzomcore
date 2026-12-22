@@ -89,8 +89,8 @@ TEST(CUTMtlMapButton, showsTheMapAndItsFile)
 	EXPECT_EQ(QStringLiteral("C:/graphics/stone/wall_stone.png"), button.toolTip());
 
 	// a map that is not a bitmap shows its class in the brackets
-	button.setMap(QStringLiteral("Map #2"), QStringLiteral("Nel Multi Bitmap"));
-	EXPECT_EQ(QStringLiteral("Map #2 (Nel Multi Bitmap)"), button.displayText());
+	button.setMap(QStringLiteral("Map #2"), QStringLiteral("NeL Multi Bitmap"));
+	EXPECT_EQ(QStringLiteral("Map #2 (NeL Multi Bitmap)"), button.displayText());
 
 	// no detail, no brackets
 	button.setMap(QStringLiteral("Map #3"), QString());
@@ -165,6 +165,26 @@ TEST(CUTMtlMapButton, menuOffersClearCopyPasteShowInFolder)
 	EXPECT_FALSE(actionNamed(empty.get(), QStringLiteral("Copy"))->isEnabled());
 	EXPECT_TRUE(actionNamed(empty.get(), QStringLiteral("Paste"))->isEnabled());
 	EXPECT_FALSE(actionNamed(empty.get(), QStringLiteral("Show in Folder"))->isEnabled());
+}
+
+// Clear is offered only where the map can be taken out of its slot; its tooltip says why it is not
+TEST(CUTMtlMapButton, clearIsOfferedWhereTheMapCanBeTakenOut)
+{
+	CMapButton button;
+	button.setMap(QStringLiteral("Map #27"), QStringLiteral("Cube Map"));
+	button.setClearable(false, QStringLiteral("The cube map is changed elsewhere."));
+	std::unique_ptr<QMenu> menu(button.createMenu());
+	QAction *clear = actionNamed(menu.get(), QStringLiteral("Clear"));
+	EXPECT_FALSE(clear->isEnabled());
+	EXPECT_EQ("The cube map is changed elsewhere.", clear->toolTip().toStdString());
+	EXPECT_TRUE(menu->toolTipsVisible());
+	button.setClearable(true);
+	menu.reset(button.createMenu());
+	EXPECT_TRUE(actionNamed(menu.get(), QStringLiteral("Clear"))->isEnabled());
+	// an empty slot has nothing to clear
+	button.setNone();
+	menu.reset(button.createMenu());
+	EXPECT_FALSE(actionNamed(menu.get(), QStringLiteral("Clear"))->isEnabled());
 }
 
 TEST(CUTMtlMapButton, menuActionsReportWhatWasAsked)
@@ -256,7 +276,7 @@ TEST(CUTMtlMapButton, reviewImage)
 	CMapButton *map = new CMapButton(&panel);
 	map->setMap(QStringLiteral("Map #1"), QStringLiteral("wall_stone.png"), QStringLiteral("/g/wall_stone.png"));
 	CMapButton *multi = new CMapButton(&panel);
-	multi->setMap(QStringLiteral("Map #2"), QStringLiteral("Nel Multi Bitmap"));
+	multi->setMap(QStringLiteral("Map #2"), QStringLiteral("NeL Multi Bitmap"));
 	CMapButton *error = new CMapButton(&panel);
 	error->setMap(QStringLiteral("Map #3"), QStringLiteral("missing_texture_with_a_long_name_that_is_cut.png"), QStringLiteral("/g/missing.png"));
 	error->setError(QStringLiteral("not found"));
