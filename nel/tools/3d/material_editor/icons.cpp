@@ -1250,6 +1250,14 @@ QIcon marked(const QIcon &icon, const QColor &colour)
 		QPixmap pixmap = icon.pixmap(QSize(size, size), 1.0);
 		QPainter painter(&pixmap);
 		const int side = qMax(6, size * 9 / 16);
+		// (a gap around the light parts it from the picture under it, which may be of nearly its colour: amber on a yellow bulb)
+		painter.setRenderHint(QPainter::Antialiasing);
+		painter.setCompositionMode(QPainter::CompositionMode_Clear);
+		painter.setPen(Qt::NoPen);
+		painter.setBrush(Qt::black);
+		const qreal gap = size / 16.0;
+		painter.drawEllipse(QRectF(size - side - gap, size - side - gap, side + 2 * gap, side + 2 * gap));
+		painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
 		painter.drawPixmap(size - side, size - side, Icons::light(colour, side));
 		painter.end();
 		marked.addPixmap(pixmap);

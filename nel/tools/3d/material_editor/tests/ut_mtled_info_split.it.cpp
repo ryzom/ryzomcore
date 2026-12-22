@@ -396,6 +396,9 @@ TEST(CUTMtledInfoSplit, theTabHasTheMarkOfWhatIsWrong)
 			// (the light is in the lower right corner)
 			const QColor light = picture().pixelColor(12, 12);
 			EXPECT_GT(light.red(), light.blue() + 40) << light.name().toStdString();
+			// parted from the picture under it, which may be of its colour
+			EXPECT_GT(qAlpha(plain.pixel(6, 11)), 200);
+			EXPECT_LT(qAlpha(picture().pixel(6, 11)), 60);
 		}
 		// the other page shown: the mark stays on the tab
 		w.Window.setEditPage(CMainWindow::PageNode);

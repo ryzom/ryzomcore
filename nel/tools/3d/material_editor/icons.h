@@ -66,7 +66,8 @@ QIcon closeScene();
 QIcon sceneKind(int kind);
 /// The same with the red mark of a problem (a node that gives no shape).
 QIcon sceneKindProblem(int kind);
-/// An icon with a light of a colour at its lower right corner: the mark of an error or a warning of what it stands for.
+/// An icon with a light of a colour at its lower right corner, a gap around it: the mark of an error or a warning of what it stands
+/// for.
 QIcon marked(const QIcon &icon, const QColor &colour);
 /// A primitive of a node of an import.
 QIcon primitive();
