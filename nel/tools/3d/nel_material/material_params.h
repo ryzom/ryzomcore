@@ -229,9 +229,9 @@ struct CParamTrack
 	sint32 RangeBegin, RangeEnd;
 	/// Class of the controller when Interpolation is Other.
 	std::string ControllerClass;
-	/// The keys do not give the value of the coordinate at the time of its file, which the slot holds: the file was
-	/// saved at another time than tick 0, and its value there is read from what the file stores
-	/// (trackValueAtFileTime gives none then)
+	/// The keys kept here do not give the value of the coordinate at the time of its file, which the slot holds: the file
+	/// was saved at another time than tick 0, or the value at tick 0 is on the curve between two keys or on a repeat
+	/// of them (trackValueAtFileTime gives none then)
 	bool AtTime;
 
 	CParamTrack()

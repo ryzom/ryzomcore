@@ -163,8 +163,9 @@ bool trackValueAtFileTime(const CParamTrack &track, float &out)
 		}
 	}
 	out = keys[index].Value;
+	// (with the roundings of the library, which are those of the modelling program)
 	if (towardsNext != 0.f && track.Interpolation == CParamTrack::Linear)
-		out += towardsNext * (keys[index + 1].Value - keys[index].Value);
+		out = (1.f - towardsNext) * keys[index].Value + towardsNext * keys[index + 1].Value;
 	return true;
 }
 

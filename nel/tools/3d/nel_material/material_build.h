@@ -80,8 +80,9 @@ CUVMatrix placementMatrix(const CTextureSlot &slot);
 /// The value of the track of an animated coordinate at the time of its file, where its keys give it: in a track of a
 /// file saved at tick 0, the value at frame 0 as the .max library reads a Linear Float or a Bezier Float controller
 /// there (CControlKeyFramerBase::floatValueAt at tick 0): the key at frame 0, the nearest key when all are before or
-/// after it, and between two keys the interpolation of a Linear track, the earlier key of a Bezier one. False for a
-/// track without keys or of another kind, and for one whose value at the time of its file the slot holds
+/// after it, and between two keys the interpolation of a Linear track. Of a Bezier track the earlier key is given there,
+/// which is not on its curve: the reader of a .max file, which has the tangents, puts the value into the slot then.
+/// False for a track without keys or of another kind, and for one whose value at the time of its file the slot holds
 /// (CParamTrack::AtTime): the coordinate has the value the slot stores.
 bool trackValueAtFileTime(const CParamTrack &track, float &out);
 /// The slot with each coordinate of its placement that has such a track at its value there: the placement the

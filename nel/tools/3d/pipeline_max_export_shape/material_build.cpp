@@ -311,7 +311,8 @@ static void addToList(std::string &list, const std::string &text)
 // matrix at run time from that start). Where the slot has a track for the coordinate and the controller has keys,
 // in a file saved at tick 0 the slot keeps its stored value and the build takes the value at frame 0 from the keys of
 // the track; in a file saved at another time the value there is read into the slot and the track says so
-// (CParamTrack::AtTime: the keys do not give it); else it is read into the slot here. A coordinate another controller
+// (CParamTrack::AtTime: the keys do not give it), as at tick 0 where that is not the value of a key or of a line between
+// two (a curve, or keys that repeat out of their range); else it is read into the slot here. A coordinate another controller
 // drives keeps its default (0 for an offset or an angle, 1 for a tiling). slot.Facts names both kinds, and the settings
 // beside the coordinates that are not exported; the build says them per map. W Offset is not read: no corpus asset
 // exercises it.
@@ -453,8 +454,18 @@ static void readUVGen(CStdUVGen *uvgen, NLMTL::CTextureSlot &slot)
 				// which the keys do not give
 				sint32 ticks = 0;
 				std::string noTime;
-				t.AtTime = !t.Keys.empty() && (t.Interpolation == NLMTL::CParamTrack::Linear || t.Interpolation == NLMTL::CParamTrack::Bezier)
-				    && !(kf->readTime(ticks, noTime) && ticks == 0);
+				const bool atTick0 = kf->readTime(ticks, noTime) && ticks == 0;
+				const bool keyed = !t.Keys.empty() && (t.Interpolation == NLMTL::CParamTrack::Linear || t.Interpolation == NLMTL::CParamTrack::Bezier);
+				t.AtTime = keyed && !atTick0;
+				float v, ofKeys;
+				if (keyed && atTick0 && kf->floatValue(v) && NLMTL::trackValueAtFileTime(t, ofKeys) && v != ofKeys)
+				{
+					const CStdUVGen::TCoord coord = CStdUVGen::animatableCoord(c);
+					*values[coord] = v;
+					t.AtTime = true;
+					addToList(slot.Facts.AnimatedRead,
+					    std::string(coordNames[coord]) + " (" + ucstring(kf->classDesc()->displayName()).toUtf8() + NLMISC::toString(", %g at ", v) + kf->timeText(ticks) + ")");
+				}
 			}
 		}
 	}

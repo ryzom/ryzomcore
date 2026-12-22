@@ -46,10 +46,13 @@
 #include "../3d/pipeline_max_export_common/max_load.h"
 #include "../3d/pipeline_max_export_common/max_math.h"
 #include "../3d/pipeline_max_export_common/max_scene.h"
+#include "../3d/pipeline_max_export_shape/material_build.h"
+#include "../3d/nel_material/material_build.h"
 #include "../3d/pipeline_max/max_document.h"
 #include "../3d/pipeline_max/scene.h"
 #include "../3d/pipeline_max/scene_class.h"
 #include "../3d/pipeline_max/builtin/control_keyframer.h"
+#include "../3d/pipeline_max/builtin/nel_mtl.h"
 #include "../3d/pipeline_max/builtin/node_impl.h"
 #include "../3d/pipeline_max/test_scene/unordered_keys.h"
 
@@ -333,6 +336,52 @@ TEST(CUTMaxFileTime, AValueOfAMaterialNotReadAtTheTimeOfTheFileNamesTheMaterialA
 	                                         "the file (the parameter 'iShader' of the material 'nel_keyed': its Bezier Float controller"))
 	    << output;
 	EXPECT_FALSE(NLMISC::CFile::fileExists(outDir + "nel_keyed_node.shape"));
+}
+
+// The placement of a map at frame 0 where that lies between two keys of a Bezier Float controller: the value on the curve, which
+// the slot holds, as its track has the keys and not their tangents. The maps of the test scene whose U offset has keys at
+// frames 0 and 10 (0 and 0.5), with the keys moved to 2.5 frames earlier
+TEST(CUTMaxFileTime, APlacementBetweenTwoKeysAtFrame0IsOnTheirCurve)
+{
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(PIPELINE_MAX_TEST_SCENE, lm));
+	CSceneClassContainer *container = lm.Scene->container();
+	float onCurve = 0.f;
+	uint moved = 0;
+	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+	{
+		CControlFloatBezier *offset = dynamic_cast<CControlFloatBezier *>(container->getByStorageIndex(i));
+		if (!offset || offset->keyCount() != 2 || offset->keys()[0].Time != 0 || offset->keys()[1].Time != 1600 || offset->keys()[0].Val != 0.f || offset->keys()[1].Val != 0.5f)
+			continue;
+		std::string why;
+		ASSERT_TRUE(offset->setKeyTime(0, -400, why)) << why;
+		ASSERT_TRUE(offset->setKeyTime(1, 1200, why)) << why;
+		ASSERT_TRUE(offset->keysValueAt(0, &onCurve, why)) << why;
+		EXPECT_GT(onCurve, 0.f);
+		EXPECT_LT(onCurve, 0.5f);
+		++moved;
+	}
+	ASSERT_GT(moved, 0u) << "no such U offset in the test scene: the test lost its point";
+	uint read = 0;
+	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+	{
+		CNelMaterial *material = dynamic_cast<CNelMaterial *>(container->getByStorageIndex(i));
+		NLMTL::CMaterialParams params;
+		if (!material || !MATBUILD::nelMaterialParamsAtFileTime(material, params))
+			continue;
+		for (uint slot = 0; slot < sizeof(params.Slots) / sizeof(params.Slots[0]); ++slot)
+		{
+			const NLMTL::CParamTrack &track = params.Slots[slot].Tracks[NLMTL::TexMatUOffset];
+			if (track.Keys.size() != 2 || track.Keys[0].Time != -400 || track.Keys[1].Time != 1200)
+				continue;
+			EXPECT_TRUE(track.AtTime);
+			EXPECT_EQ(onCurve, NLMTL::placementAtFileTime(params.Slots[slot]).UOffset);
+			EXPECT_EQ("U offset (Bezier Float, " + NLMISC::toString("%g", onCurve) + " at frame 0)", NLMTL::animatedPlacementText(params.Slots[slot]));
+			++read;
+		}
+	}
+	EXPECT_GT(read, 0u);
+	PMAXLOAD::freeLoadedMax(lm);
 }
 
 #ifdef PMB_CMB_EXPORTER
