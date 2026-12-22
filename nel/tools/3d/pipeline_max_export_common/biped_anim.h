@@ -90,8 +90,8 @@
  * <http://www.gnu.org/licenses/>.
  */
 
-#ifndef PIPELINE_MAX_EXPORT_ANIM_BIPED_ANIM_H
-#define PIPELINE_MAX_EXPORT_ANIM_BIPED_ANIM_H
+#ifndef PIPELINE_MAX_EXPORT_COMMON_BIPED_ANIM_H
+#define PIPELINE_MAX_EXPORT_COMMON_BIPED_ANIM_H
 
 #include <nel/misc/types_nl.h>
 #include <nel/misc/vector.h>
@@ -102,8 +102,8 @@
 #include <string>
 #include <vector>
 
-#include "../pipeline_max_export_common/biped_rig.h"
-#include "../pipeline_max_export_common/biped_frames.h"
+#include "biped_rig.h"
+#include "biped_frames.h"
 
 namespace BIPANIM {
 
@@ -380,6 +380,6 @@ private:
 
 } /* namespace BIPANIM */
 
-#endif /* PIPELINE_MAX_EXPORT_ANIM_BIPED_ANIM_H */
+#endif /* PIPELINE_MAX_EXPORT_COMMON_BIPED_ANIM_H */
 
 /* end of file */

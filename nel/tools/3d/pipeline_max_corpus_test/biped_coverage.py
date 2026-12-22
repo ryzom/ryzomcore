@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Biped (0x9155) system-object chunk coverage: how much of the biped rig format do the headless
-decoders (pipeline_max_export_common/biped_rig.cpp + pipeline_max_export_anim/biped_anim.cpp)
+decoders (pipeline_max_export_common/biped_rig.cpp + pipeline_max_export_common/biped_anim.cpp)
 actually read, vs. what still rides through as raw pass-through?
 
 Runs `pipeline_max_export_anim --dump-rig` over the biped anim-source corpus, collects every

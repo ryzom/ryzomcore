@@ -76,7 +76,7 @@
 
 #include "../pipeline_max_export_common/biped_rig.h"
 #include "../pipeline_max_export_common/max_load.h"
-#include "biped_anim.h"
+#include "../pipeline_max_export_common/biped_anim.h"
 
 using namespace std;
 using namespace PIPELINE::MAX;

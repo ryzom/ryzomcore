@@ -91,7 +91,7 @@
 #include "../pipeline_max_export_common/tool_contracts.h"
 #include "../pipeline_max_export_common/track_build.h"
 #include "../pipeline_max/biped/biped_driven.h"
-#include "biped_anim.h"
+#include "../pipeline_max_export_common/biped_anim.h"
 #include "bip_file.h"
 #include "biped_author.h"
 

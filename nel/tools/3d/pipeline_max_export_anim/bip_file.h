@@ -16,7 +16,7 @@
 #ifndef PIPELINE_MAX_EXPORT_ANIM_BIP_FILE_H
 #define PIPELINE_MAX_EXPORT_ANIM_BIP_FILE_H
 
-#include "biped_anim.h"
+#include "../pipeline_max_export_common/biped_anim.h"
 
 #include <string>
 
