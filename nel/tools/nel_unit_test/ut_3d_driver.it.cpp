@@ -4595,6 +4595,54 @@ void testBufferWrittenInItsContext(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// The vertices of a mesh that does not change are in a buffer object of the driver, as those of a buffer that is written
+// again are: they are not sent again for each draw
+
+template <TTestDriver D>
+void testStaticVerticesInBuffer(CDriverIT<D> &)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the names of the GL objects are asked through the functions of opengl32 (Windows only)";
+#else
+	if (D != TestDriverOpenGl && D != TestDriverOpenGl3)
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no objects of a context of opengl32";
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	if (!drv->supportVertexBufferHard())
+		GTEST_SKIP() << "the display has no vertex buffer objects";
+	typedef PROC(WINAPI * TWglGetProcAddress)(LPCSTR name);
+	HMODULE gl = GetModuleHandleA("opengl32.dll");
+	TWglGetProcAddress getProc = gl ? (TWglGetProcAddress)GetProcAddress(gl, "wglGetProcAddress") : nullptr;
+	TGlIsName isBuffer = getProc ? (TGlIsName)getProc("glIsBuffer") : nullptr;
+	if (!isBuffer && getProc)
+		isBuffer = (TGlIsName)getProc("glIsBufferARB");
+	ASSERT_TRUE(isBuffer != nullptr) << "the context has no glIsBuffer";
+	CMaterial mat;
+	mat.initUnlit();
+	mat.setColor(CRGBA(60, 180, 240));
+	mat.setDoubleSided(true);
+	const CVertexBuffer::TBufferUsage usages[2] = { CVertexBuffer::FullRewrite, CVertexBuffer::Immutable };
+	const char *const names[2] = { "FullRewrite", "Immutable" };
+	for (uint u = 0; u < 2; ++u)
+	{
+		SCOPED_TRACE(names[u]);
+		CVertexBuffer vb;
+		CIndexBuffer ib;
+		buildRect(vb, ib, -0.8f, -0.8f, 0.8f, 0.8f, 0.f, 1, 0);
+		vb.setBufferUsage(usages[u], false);
+		const uint before = countGlNames(isBuffer);
+		drv->activeVertexBuffer(vb);
+		EXPECT_EQ(countGlNames(isBuffer), before + 1) << "buffer objects of the context with the vertices in it";
+		CBitmap picture;
+		beginFrame(drv);
+		setupFrontView(drv, s_Size, s_Size);
+		drawMesh(drv, vb, ib, mat);
+		endFrame(drv, picture);
+		EXPECT_TRUE(nearColor(pixelAt(picture, s_Size / 2, s_Size / 2), CRGBA(60, 180, 240), 3)) << pixelAt(picture, s_Size / 2, s_Size / 2).toString();
+	}
+#endif
+}
+
+// ***************************************************************************
 // The raw draws from a start that is not 0: the start is the first vertex the call draws from
 
 /// Eight cells side by side, each with the primitives of one kind in a colour of its own; two of them are drawn, from
@@ -9170,6 +9218,7 @@ NL_DRIVER_TEST(refusedOverActive, testRefusedOverActive)
 NL_DRIVER_TEST(programObjectsReleased, testProgramObjectsReleased)
 NL_DRIVER_TEST(objectsReleasedInTheirContext, testObjectsReleasedInTheirContext)
 NL_DRIVER_TEST(bufferWrittenInItsContext, testBufferWrittenInItsContext)
+NL_DRIVER_TEST(staticVerticesInBuffer, testStaticVerticesInBuffer)
 NL_DRIVER_TEST(compressedTextures, testCompressedTextures)
 NL_DRIVER_TEST(cubeFaces, testCubeFaces)
 NL_DRIVER_TEST(drawOnDisplayAgain, testDrawOnDisplayAgain)

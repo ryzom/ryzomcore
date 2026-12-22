@@ -699,7 +699,7 @@ public:
 	/// \name Vertex Buffer Hard: Settings
 	// @{
 	/* Returns true if static vertex and index buffers must by allocated in VRAM, false in AGP.
-	 * Default is false.
+	 * Default is true.
 	 */
 	bool					getStaticMemoryToVRAM() const { return _StaticMemoryToVRAM; }
 

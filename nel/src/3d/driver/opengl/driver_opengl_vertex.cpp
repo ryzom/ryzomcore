@@ -806,7 +806,9 @@ IVertexBufferHardGL	*CDriverGL::createVertexBufferHard(uint size, uint numVertic
 		vertexArrayRange= _AGPVertexArrayRange;
 		break;
 	case CVertexBuffer::Immutable:
-		if (getStaticMemoryToVRAM())
+		// The range of video memory is for who allocates one (initVertexBufferHard), which setDisplay does not: without it
+		// the vertices go where the others are, and a buffer object is told that they are static (createVBHardGL)
+		if (getStaticMemoryToVRAM() && _VRAMVertexArrayRange && _VRAMVertexArrayRange->sizeAllocated() != 0)
 			vertexArrayRange= _VRAMVertexArrayRange;
 		else
 			vertexArrayRange= _AGPVertexArrayRange;
