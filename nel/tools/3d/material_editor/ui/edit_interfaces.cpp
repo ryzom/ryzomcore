@@ -37,6 +37,18 @@ quint64 SInteraction::newId()
 	return ++s_Next;
 }
 
+QString SNote::line() const
+{
+	QString line = Label.isEmpty() ? Text : Label;
+	return line.replace('\n', ' ');
+}
+
+QString SNote::full() const
+{
+	const QString &text = Text.isEmpty() ? Label : Text;
+	return Detail.isEmpty() ? text : text + "\n" + Detail;
+}
+
 NLMTL::CEnableState IMaterialEditTarget::enableState() const
 {
 	if (!readOnlyReason().isEmpty())

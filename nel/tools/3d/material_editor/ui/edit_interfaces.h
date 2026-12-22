@@ -278,6 +278,33 @@ enum TProblemLevel
 	ProblemError
 };
 
+/// One thing a panel says about what it shows (CNoteList): a line of a few words, the text behind it.
+struct SNote
+{
+	TProblemLevel Level = ProblemInformation;
+	/// The line of the panel, a few words; empty: Text, cut where the panel ends.
+	QString Label;
+	/// What there is to say in full: the tooltip of the line, and its paragraph of the details. Empty: Label says it all.
+	QString Text;
+	/// What is behind the text (what the path rules said), for the tooltip and the details; may be empty.
+	QString Detail;
+
+	SNote() { }
+	SNote(TProblemLevel level, const QString &label, const QString &text = QString(), const QString &detail = QString())
+	    : Level(level)
+	    , Label(label)
+	    , Text(text)
+	    , Detail(detail)
+	{
+	}
+	/// The line, before it is cut to the width of the panel.
+	QString line() const;
+	/// The text and what is behind it.
+	QString full() const;
+	bool operator==(const SNote &o) const { return Level == o.Level && Label == o.Label && Text == o.Text && Detail == o.Detail; }
+	bool operator!=(const SNote &o) const { return !(*this == o); }
+};
+
 /// One message of the load of a model (IEditorDocument::loadMessages), for the Messages tab and the log.
 struct SLoadMessage
 {

@@ -1013,14 +1013,15 @@ TEST(CUTMtledWindow, theDiskOfSaveIsTheSamePictureAtEverySize)
 	}
 }
 
-/// The icons of the tabs of the panels are painted at every size of the tool's icons, each a picture of its own with enough of
+/// The icons of the tabs of the panels, and the "i" of information, are painted at every size of the tool's icons, each a picture of its own with enough of
 /// it drawn to be seen at 16 pixels; the Lights tab has the icon of the lighting. A sheet of them is written for a look: each at
 /// 16, 24 and 32 pixels and at 16 pixels enlarged, on a light and on a dark ground.
 TEST(CUTMtledWindow, theIconsOfTheTabsArePaintedAtEverySize)
 {
 	CWindowFixture fixture;
 	const std::pair<const char *, QIcon> icons[] = { { "Scene", Icons::tabScene() }, { "Lights", Icons::lighting() }, { "Material", Icons::tabMaterial() },
-		{ "Node", Icons::tabNode() }, { "Materials", Icons::tabMaterials() }, { "Messages", Icons::tabMessages() }, { "Console", Icons::tabConsole() } };
+		{ "Node", Icons::tabNode() }, { "Materials", Icons::tabMaterials() }, { "Messages", Icons::tabMessages() }, { "Console", Icons::tabConsole() },
+		{ "Information", Icons::information() } };
 	const int count = (int)(sizeof(icons) / sizeof(icons[0]));
 	QList<QImage> small;
 	for (const auto &entry : icons)

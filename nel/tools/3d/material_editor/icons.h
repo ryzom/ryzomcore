@@ -99,6 +99,9 @@ QIcon tabMaterials();
 QIcon tabMessages();
 QIcon tabConsole();
 
+/// Information: a blue ball with a white "i", which stands where a text is behind it (its tooltip).
+QIcon information();
+
 /// A round state light.
 QPixmap light(const QColor &color, int size);
 

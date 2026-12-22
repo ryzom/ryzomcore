@@ -1061,6 +1061,24 @@ QPixmap paintTabConsole(int size)
 	return pixmap;
 }
 
+QPixmap paintInformation(int size)
+{
+	// a ball with an "i" on it: its dot and its stem, with the shade of their edge so that they stand on the bright lower half
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath ball;
+	ball.addEllipse(QRectF(1 * unit, 1 * unit, 14 * unit, 14 * unit));
+	paintGlossy(painter, ball, s_ControlBlue, unit);
+	QPainterPath letter;
+	letter.addEllipse(QRectF(6.7 * unit, 3.4 * unit, 2.6 * unit, 2.6 * unit));
+	letter.addRoundedRect(QRectF(6.9 * unit, 6.8 * unit, 2.2 * unit, 5.8 * unit), 0.6 * unit, 0.6 * unit);
+	painter.setPen(QPen(shade(s_ControlBlue, -20), 0.6 * unit));
+	painter.setBrush(Qt::white);
+	painter.drawPath(letter);
+	return pixmap;
+}
+
 } // namespace
 
 namespace Icons {
@@ -1361,6 +1379,12 @@ QIcon tabMessages()
 QIcon tabConsole()
 {
 	static const QIcon s_Icon = iconOf(paintTabConsole);
+	return s_Icon;
+}
+
+QIcon information()
+{
+	static const QIcon s_Icon = iconOf(paintInformation);
 	return s_Icon;
 }
 

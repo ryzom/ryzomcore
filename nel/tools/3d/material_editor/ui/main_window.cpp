@@ -80,6 +80,7 @@
 #include "ui/scene_file_commands.h"
 #include "ui/scene_panel.h"
 #include "ui/session_controller.h"
+#include "ui/tool_tips.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/derived_palette.h"
@@ -253,6 +254,7 @@ CMainWindow::CMainWindow(CEditorSettings *settings, TViewportDriver driver, QWid
 
 	m_UndoGroup = new QUndoGroup(this);
 	qApp->installEventFilter(this);
+	CToolTipWrapper::install();
 	createActions();
 	createPanels();
 	createMenus();

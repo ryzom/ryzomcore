@@ -33,6 +33,7 @@ add_test_executable(nl_material_editor_shell_test
   ut_mtled_nav_cube.test.cpp
   ut_mtled_navigation.test.cpp
   ut_mtled_node_page.it.cpp
+  ut_mtled_notes.test.cpp
   ut_mtled_panoply.it.cpp
   ut_mtled_console.test.cpp
   ut_mtled_project.test.cpp

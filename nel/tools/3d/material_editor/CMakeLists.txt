@@ -44,6 +44,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/multi_sub_panel.h
   ui/node_page.cpp
   ui/node_page.h
+  ui/note_list.cpp
+  ui/note_list.h
   ui/panel_frame.cpp
   ui/panel_frame.h
   ui/panoply_selector.cpp
@@ -58,6 +60,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/scene_tree_model.h
   ui/session_controller.cpp
   ui/session_controller.h
+  ui/tool_tips.cpp
+  ui/tool_tips.h
   viewport/display_modes.cpp
   viewport/display_modes.h
   viewport/file_lights.cpp
