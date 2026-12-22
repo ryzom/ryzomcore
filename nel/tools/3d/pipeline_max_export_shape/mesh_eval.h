@@ -114,8 +114,9 @@ enum TSkinModifiers
 // Whether an object is one the evaluation refuses for that (a Boolean or a Loft)
 bool isCompoundObject(CSceneClass *base);
 // What the tools say of a node whose object, or the object of its XRef source, is one: what the object is, what the file
-// stores of it and the remedy, without the node's name. Empty for any other node.
-std::string compoundObjectText(INode &node);
+// stores of it and the remedy, without the node's name. Empty for any other node. withClassId: the id of the class after its
+// name, as the lines of the tools have it.
+std::string compoundObjectText(INode &node, bool withClassId = true);
 
 // Evaluate a node's object into a Mesh (modifier stack applied, object space).
 // Unsupported modifiers warn to stderr and append their class id to warnings. A compound object is not evaluated: it is

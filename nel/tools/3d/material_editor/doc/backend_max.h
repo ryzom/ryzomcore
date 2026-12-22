@@ -612,6 +612,8 @@ private:
 		std::string SkipReason;
 		/// What the evaluation of its mesh left out, in words.
 		QStringList LeftOut;
+		/// Of a node that was tried and whose object is a compound object (a Boolean): what it is, and the remedy.
+		QString Compound;
 		/// The LOD nodes (id - 1) whose slots are in its shape, when the shape process writes it.
 		std::vector<uint32> LodNodes;
 		/// The nodes (id - 1) of every slot of its multi-LOD shape of two slots or more, the node itself first.

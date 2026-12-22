@@ -1036,6 +1036,18 @@ QString wordList(const QStringList &items)
 	return QStringList(items.mid(0, items.size() - 1)).join(", ") + " and " + items.last();
 }
 
+/// What the exports say of a node whose object is a compound object (a Boolean), with the remedy, as the window says it: the
+/// class by its name alone, the file of an XRef object from the graphics folder; empty for another node
+QString compoundWords(INode &node, const QString &graphics)
+{
+	QString text = fromUtf8(MESHEVAL::compoundObjectText(node, false));
+	std::vector<XREFRESOLVE::SSource> sources;
+	std::string error;
+	if (!text.isEmpty() && XREFRESOLVE::xrefSourcesOf(node, sources, error) && !sources.empty())
+		text.replace(fromUtf8(sources.back().Path), "'" + pathInGraphics(fromUtf8(sources.back().Path), graphics) + "'");
+	return text;
+}
+
 /// skippedNodeWords in a few words
 QString skipLabel(const std::string &reason)
 {
@@ -1794,6 +1806,8 @@ void CMaxBackend::recordBuilds(const MAXSHAPE::SSceneShapes &shapes)
 		b.Skipped = true;
 		b.SkipReason = shapes.Skipped[i].Reason;
 		b.LeftOut = evalWarningWords(m_Scene, shapes.Skipped[i].EvalWarnings);
+		if (b.SkipReason == "mesh-eval" && shapes.Skipped[i].Node)
+			b.Compound = compoundWords(*shapes.Skipped[i].Node, m_Context.Graphics);
 		m_NodeBuilds[place->second] = b;
 	}
 	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
@@ -2049,13 +2063,17 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out, const std::ve
 		if (triedByExport)
 		{
 			s.Export |= ExportNoShape;
-			what.add(QString("no shape: %1").arg(skippedNodeWords(build.SkipReason)), QString("no shape: %1").arg(skipLabel(build.SkipReason)));
+			// (a Boolean: the object by its name, "its Boolean object is not evaluated"; what the file stores of it and the remedy behind it)
+			if (!build.Compound.isEmpty() && !leftOut.isEmpty())
+				what.add(QString("no shape: %1").arg(build.Compound), QString("no shape: %1 is not evaluated").arg(wordList(leftOut)));
+			else
+				what.add(QString("no shape: %1").arg(skippedNodeWords(build.SkipReason)), QString("no shape: %1").arg(skipLabel(build.SkipReason)));
 		}
 		// what the evaluation of its mesh left out: the shape shown is not the one the modelling program gives
 		if (!leftOut.isEmpty() && build.Built)
 			what.add(QString("built without %1, which the editor does not evaluate (the export leaves it out too; 3ds Max does not)").arg(wordList(leftOut)),
 			    QString("built without %1").arg(wordList(leftOut)));
-		else if (!leftOut.isEmpty())
+		else if (!leftOut.isEmpty() && build.Compound.isEmpty())
 			what << QString("the editor does not evaluate %1").arg(wordList(leftOut));
 		s.ShapeProcess = shape || triedByExport || lodNodesInShapes.count(node) != 0;
 		if (s.Kind == SceneNodeLight)
@@ -3298,8 +3316,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	{
 		const QString name = fromUtf8(shapes.Skipped[i].NodeName);
 		std::string xrefError;
-		const std::string compound = shapes.Skipped[i].Reason == "mesh-eval" && shapes.Skipped[i].Node ? MESHEVAL::compoundObjectText(*shapes.Skipped[i].Node)
-		                                                                                               : std::string();
+		const QString compound = shapes.Skipped[i].Reason == "mesh-eval" && shapes.Skipped[i].Node ? compoundWords(*shapes.Skipped[i].Node, context.Graphics) : QString();
 		if (shapes.Skipped[i].Reason == "xref-source" && shapes.Skipped[i].Node && XREFRESOLVE::unresolvedXRefOf(*shapes.Skipped[i].Node, xrefError))
 		{
 			// the exports fail on such a node, whatever its object would be: what the record names and the rule that looks for it
@@ -3314,15 +3331,15 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 					error = fromUtf8(w.substr(5));
 			result.Messages.push_back(SProblem(SeverityError, ProblemLoad, noShapeAtTimeText(name, error)));
 		}
-		else if (!compound.empty())
+		else if (!compound.isEmpty())
 		{
 			compoundSaid[i] = true;
 			if (!skippedUnexported[i])
-				result.Messages.push_back(SProblem(SeverityError, ProblemLoad, QString("Node '%1' gives no shape: %2. The export fails on it.").arg(name, fromUtf8(compound))));
+				result.Messages.push_back(SProblem(SeverityError, ProblemLoad, QString("Node '%1' gives no shape: %2. The export fails on it.").arg(name, compound)));
 			else
 				result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
 				    QString("Node '%1', which the export writes no shape of, is not drawn when View > Show shows its kind: %2.%3")
-				        .arg(name, fromUtf8(compound),
+				        .arg(name, compound,
 				            APPDATA::getScriptAppDataInt(shapes.Skipped[i].Node, NEL3D_APPDATA_COLLISION, 0) == 1 ? " The collision export fails on it." : "")));
 		}
 		else if (!skippedUnexported[i])

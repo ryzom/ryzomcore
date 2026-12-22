@@ -2433,13 +2433,28 @@ TEST_F(CUTMtledDocMaxCorpus, ABooleanObjectIsAnErrorOfItsNodeWithTheRemedy)
 				said.push_back(message);
 		ASSERT_EQ(1u, said.size());
 		EXPECT_EQ(c.Severity, said[0].Severity);
-		EXPECT_EQ(QString("%1: its object is a Boolean compound object (0x51db4f2f, 0x1c596b1a): the file stores its operands and its "
+		// (the class by its name, without the id the tools' own lines have)
+		EXPECT_EQ(QString("%1: its object is a Boolean compound object: the file stores its operands and its "
 		                  "operation, not the mesh they give, and the export does not make that mesh. Collapse the object to an Editable Mesh; the Edit "
 		                  "Mesh modifier on it was made when the object had %2, and its edits land on other vertices and faces when the object has other "
 		                  "counts: check the mesh before collapsing it. %3")
 		              .arg(c.Head, c.Counts, c.Tail)
 		              .toStdString(),
 		    said[0].Text.toStdString());
+		// the Export line of a node of the shape export: the object by its name in a few words, the remedy behind it
+		const SSceneNode *node = nullptr;
+		for (TSceneNodeId id : doc->sceneNodeIds())
+			node = doc->sceneNode(id)->Name == c.Node ? doc->sceneNode(id) : node;
+		ASSERT_TRUE(node);
+		if (c.Severity == SeverityError)
+		{
+			EXPECT_NE(0u, node->Export & ExportNoShape);
+			EXPECT_TRUE(node->ExportLabel.startsWith("no shape: its Boolean object is not evaluated")) << toUtf8(node->ExportLabel);
+			EXPECT_TRUE(node->ExportText.startsWith("no shape: its object is a Boolean compound object: the file stores its operands")) << toUtf8(node->ExportText);
+			EXPECT_TRUE(node->ExportText.contains("Collapse the object to an Editable Mesh")) << toUtf8(node->ExportText);
+			EXPECT_FALSE(node->ExportText.contains("the editor does not evaluate")) << toUtf8(node->ExportText);
+		}
+		EXPECT_FALSE(node->ExportText.contains("(0x")) << toUtf8(node->ExportText);
 		session.close(doc);
 	}
 }

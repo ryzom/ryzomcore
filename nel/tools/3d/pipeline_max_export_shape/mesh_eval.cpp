@@ -3166,7 +3166,7 @@ bool isCompoundObject(CSceneClass *base)
 	return compoundObject(base) != nullptr;
 }
 
-std::string compoundObjectText(INode &node)
+std::string compoundObjectText(INode &node, bool withClassId)
 {
 	std::vector<CSceneClass *> mods;
 	std::vector<CStorageContainer *> modApps;
@@ -3181,7 +3181,8 @@ std::string compoundObjectText(INode &node)
 	const bool shown = XREFRESOLVE::xrefSourcesOf(node, sources, error) && !sources.empty();
 	if (shown)
 		text += ", which is the object of the node '" + sources.back().ObjectName + "' of " + sources.back().Path + ",";
-	text += std::string(" is a ") + object->Name + " compound object " + object->ClassId.toString() + ": the file stores " + object->Stored
+	text += std::string(" is a ") + object->Name + " compound object" + (withClassId ? " " + object->ClassId.toString() : std::string())
+	    + ": the file stores " + object->Stored
 	    + ", not the mesh they give, and the export does not make that mesh. Collapse the object to an Editable Mesh";
 	if (shown)
 		text += " in that file";
