@@ -3,8 +3,9 @@
  * \brief Headless replication of the modelling program's float matrix/quat math the reference ig/zone/shape
  * exporters run through: Matrix3 (row-vector, 4x3), the PRS transform composition, and the
  * Graphics Gems IV polar/affine matrix decomposition (Shoemake) that CExportNel::decompMatrix
- * wraps. All arithmetic in float, mimicking the SDK operation order — see pipeline_max_design.md
- * for the bit-exactness contract (T3-epsilon class where x87 intermediates differ). Shared by
+ * wraps. Each operation in the precision and the order the program's build computes it in (single
+ * precision per operation, or double precision rounded where a value is stored: see max_math.cpp),
+ * so the values are the program's to the bit — see pipeline_max_design.md. Shared by
  * pipeline_max_export_ig/_zone/_shape (previously one copy per tool; consolidated here to stop
  * the copies drifting — see pipeline_max_design.md's note on the consolidation).
  * \author Jan Boon (Kaetemi)
@@ -144,7 +145,9 @@ Point3M transformPoint(const Point3M &v, const Matrix3M &m);
 // Graphics Gems IV affine matrix decomposition (Ken Shoemake, "Polar Matrix Decomposition"), with the input adapter
 // of the modelling program's decomposition: the 3x3 transposed into the gems matrix, the translation in its column W,
 // q and u conjugated back into the convention of quatToMatrix3. It belongs together with the order of composePRS (see
-// max_math.cpp): never change one of the two alone.
+// max_math.cpp): never change one of the two alone. The parts are the program's to the bit, the signs of their zeros
+// included, for every matrix the program printed the parts of (max_math.cpp says what decides each statement); the
+// rank-deficient cases, which none of those matrices reaches, are the published statements in single precision.
 
 struct AffinePartsM
 {

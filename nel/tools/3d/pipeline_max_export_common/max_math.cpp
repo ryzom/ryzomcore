@@ -360,8 +360,32 @@ Point3M transformPoint(const Point3M &v, const Matrix3M &m)
 }
 
 // ---------------------------------------------------------------------------------------------
-// Graphics Gems IV decomp_affine port. HMatrix is the gems 4x4 float, column-vector convention
-// (translation in column W); decompAffine transposes the row-vector matrix into it (see there).
+// The decomposition of an affine matrix by Shoemake and Duff ("Matrix animation and polar decomposition", Graphics
+// Gems IV: decomp_affine, polar_decomp, spect_decomp, snuggle, Qt_FromMatrix), in the arithmetic of the modelling
+// program's build of it, to the bit. HMatrix is the published 4x4 float in the column-vector convention (the
+// translation in column W); decompAffine transposes the row-vector matrix into it (see there).
+//
+// The program's code computes what the published source types as float in single precision, one rounding per
+// operation, and what it types as double, or mixes with a double constant, a double variable or a library function,
+// in double precision throughout, the float operands widened and nothing rounded before the result is stored; a
+// float result that the next statements use at once is not rounded between them (gamma), and a float sum that two
+// expressions share is rounded where it is kept (the sum of two diagonal entries in Qt_FromMatrix). The sums of
+// three and four float products are not all added in the order of the published source; each order here is the one
+// that gives the program's parts.
+//
+// Decided by the parts the program printed (each float as its 32 bits) of 650 matrices made for the purpose (a
+// stretch with off-diagonal entries of 2^-30 to 2^-20 beside equal, two equal and three different factors: the
+// spectral step, the snuggle and the quaternion products alone), of 366 node matrices and of 719 matrices of the
+// earlier listings (rotations, scales with turned axis systems, reflections, sheared matrices): all 1735, and every
+// statement named below changes parts of them when its precision or its order is changed. Not decided by any of them,
+// and left as the published source has it: the order of the three absolute values in a norm, the comparison that ends
+// the polar iteration (in double), the order of the ties between the three magnitudes of the snuggle, and the two
+// rank-deficient cases (doRank1, doRank2), which no printed matrix reaches.
+//
+// The single precision operations are written as the double operation rounded by a cast (the sum, difference or
+// product of two floats rounded to double and then to float is the float operation), and no product of two doubles is
+// left where a compiler may fuse it into a sum, so the result does not depend on how the build evaluates float
+// expressions.
 
 typedef float HMatrix[4][4];
 
@@ -371,6 +395,29 @@ struct QuatG
 };
 
 enum { QX = 0, QY = 1, QZ = 2, QW = 3 };
+
+// a + b, a - b and a * b in single precision
+static float fAdd(float a, float b)
+{
+	return (float)((double)a + (double)b);
+}
+
+static float fSub(float a, float b)
+{
+	return (float)((double)a - (double)b);
+}
+
+static float fMul(float a, float b)
+{
+	return (float)((double)a * (double)b);
+}
+
+// a * b in double precision, rounded before it is used (a compiler must not fuse it into the sum it is added to)
+static double dMul(double a, double b)
+{
+	volatile double r = a * b;
+	return r;
+}
 
 static QuatG qtMake(float x, float y, float z, float w)
 {
@@ -384,28 +431,31 @@ static QuatG qtConj(const QuatG &q)
 	return qtMake(-q.x, -q.y, -q.z, q.w);
 }
 
+// The product of two quaternions, in single precision. w subtracts its three products from the first in turn; each of
+// the other components adds the product with the right w, the first product of the cross term, the product with the
+// left w, and subtracts the second product of the cross term, in this order. (The 807 printed matrices with three
+// different factors show the product alone: of the fifteen orders of four terms, this one gives x and z of all of
+// them, and the product of a quaternion with its own conjugate, which the snuggle makes for three equal factors, is
+// then not exactly the identity, as printed for 104 matrices.)
 static QuatG qtMul(const QuatG &qL, const QuatG &qR)
 {
 	QuatG qq;
-	qq.w = qL.w * qR.w - qL.x * qR.x - qL.y * qR.y - qL.z * qR.z;
-	qq.x = qL.w * qR.x + qL.x * qR.w + qL.y * qR.z - qL.z * qR.y;
-	qq.y = qL.w * qR.y + qL.y * qR.w + qL.z * qR.x - qL.x * qR.z;
-	qq.z = qL.w * qR.z + qL.z * qR.w + qL.x * qR.y - qL.y * qR.x;
+	qq.w = fSub(fSub(fSub(fMul(qL.w, qR.w), fMul(qL.x, qR.x)), fMul(qL.y, qR.y)), fMul(qL.z, qR.z));
+	qq.x = fSub(fAdd(fAdd(fMul(qL.x, qR.w), fMul(qL.y, qR.z)), fMul(qL.w, qR.x)), fMul(qL.z, qR.y));
+	qq.y = fSub(fAdd(fAdd(fMul(qL.y, qR.w), fMul(qL.z, qR.x)), fMul(qL.w, qR.y)), fMul(qL.x, qR.z));
+	qq.z = fSub(fAdd(fAdd(fMul(qL.z, qR.w), fMul(qL.x, qR.y)), fMul(qL.w, qR.z)), fMul(qL.y, qR.x));
 	return qq;
 }
 
-static QuatG qtScale(const QuatG &q, float w)
-{
-	return qtMake(q.x * w, q.y * w, q.z * w, q.w * w);
-}
-
+// The largest sum of the absolute values of a column (tpose) or a row: the three added in double, the sum rounded to
+// single where it is stored
 static float matNorm(const HMatrix M, int tpose)
 {
 	float sum, max = 0.0f;
 	for (int i = 0; i < 3; ++i)
 	{
-		if (tpose) sum = (float)(fabs(M[0][i]) + fabs(M[1][i]) + fabs(M[2][i]));
-		else sum = (float)(fabs(M[i][0]) + fabs(M[i][1]) + fabs(M[i][2]));
+		if (tpose) sum = (float)((fabs((double)M[0][i]) + fabs((double)M[1][i])) + fabs((double)M[2][i]));
+		else sum = (float)((fabs((double)M[i][0]) + fabs((double)M[i][1])) + fabs((double)M[i][2]));
 		if (max < sum) max = sum;
 	}
 	return max;
@@ -460,16 +510,18 @@ static void reflectRows(HMatrix M, const float *u)
 	}
 }
 
+// The cross product in single precision: each component the difference of two rounded products
 static void vcross(const float *va, const float *vb, float *v)
 {
-	v[0] = va[1] * vb[2] - va[2] * vb[1];
-	v[1] = va[2] * vb[0] - va[0] * vb[2];
-	v[2] = va[0] * vb[1] - va[1] * vb[0];
+	v[0] = fSub(fMul(va[1], vb[2]), fMul(va[2], vb[1]));
+	v[1] = fSub(fMul(va[2], vb[0]), fMul(va[0], vb[2]));
+	v[2] = fSub(fMul(va[0], vb[1]), fMul(va[1], vb[0]));
 }
 
+// The dot product in single precision, its last two products added first
 static float vdot(const float *va, const float *vb)
 {
-	return va[0] * vb[0] + va[1] * vb[1] + va[2] * vb[2];
+	return fAdd(fMul(va[0], vb[0]), fAdd(fMul(va[1], vb[1]), fMul(va[2], vb[2])));
 }
 
 static void adjointTranspose(const HMatrix M, HMatrix MadjT)
@@ -499,14 +551,22 @@ static void matPad(HMatrix A)
 	A[QW][QW] = 1.0f;
 }
 
+// The product of two 3x3 matrices in single precision. An entry of the first two columns adds its last two products
+// first, an entry of the third column its first and third.
 static void matMultEq(const HMatrix A, const HMatrix B, HMatrix AB)
 {
 	for (int i = 0; i < 3; ++i)
+	{
 		for (int j = 0; j < 3; ++j)
-			AB[i][j] = A[i][0] * B[0][j] + A[i][1] * B[1][j] + A[i][2] * B[2][j];
+		{
+			const float t0 = fMul(A[i][0], B[0][j]), t1 = fMul(A[i][1], B[1][j]), t2 = fMul(A[i][2], B[2][j]);
+			AB[i][j] = (j == 2) ? fAdd(fAdd(t0, t2), t1) : fAdd(t0, fAdd(t1, t2));
+		}
+	}
 }
 
-// Rank-deficient special cases of the polar decomposition.
+// The rank-deficient special cases of the polar decomposition. No matrix the program printed reaches them: they are
+// the published statements in single precision.
 static void doRank1(HMatrix M, HMatrix Q)
 {
 	float v1[3], v2[3], s;
@@ -554,12 +614,17 @@ static void doRank2(HMatrix M, const HMatrix MadjT, HMatrix Q)
 	reflectCols(Q, v1); reflectRows(Q, v2);
 }
 
-// Polar decomposition of M into Q*S, returning det(Q's pre-normalized form).
+// The polar decomposition of M into Q * S; returns the determinant of M.
+//
+// The adjoint transpose, the determinant (vdot), the update of Mk and its difference with the matrix before are single
+// precision operations. The norms add in double. gamma is double from its first product on, the two products of norms
+// included, and is not rounded before g1 and g2 are made of it: g1 = gamma * 0.5 and g2 = 0.5 / (gamma * det), the
+// product in double, each rounded where it is stored. With gamma rounded first, the rotation part of 483 of the 1735
+// printed matrices changes.
 static float polarDecomp(const HMatrix M, HMatrix Q, HMatrix S)
 {
-	const float TOL = 1.0e-6f;
 	HMatrix Mk, MadjTk, Ek;
-	float det, M_one, M_inf, MadjT_one, MadjT_inf, E_one, gamma, g1, g2;
+	float det, M_one, M_inf, MadjT_one, MadjT_inf, E_one, g1, g2;
 	matTpose(Mk, M);
 	M_one = normOne(Mk);
 	M_inf = normInf(Mk);
@@ -570,42 +635,50 @@ static float polarDecomp(const HMatrix M, HMatrix Q, HMatrix S)
 		if (det == 0.0f) { doRank2(Mk, MadjTk, Mk); break; }
 		MadjT_one = normOne(MadjTk);
 		MadjT_inf = normInf(MadjTk);
-		gamma = (float)sqrt(sqrt((MadjT_one * MadjT_inf) / (M_one * M_inf)) / fabs(det));
-		g1 = gamma * 0.5f;
-		g2 = 0.5f / (gamma * det);
+		const double ratio = ((double)MadjT_one * (double)MadjT_inf) / ((double)M_one * (double)M_inf);
+		const double gamma = sqrt(sqrt(ratio) / fabs((double)det));
+		g1 = (float)(gamma * 0.5);
+		g2 = (float)(0.5 / dMul(gamma, (double)det));
 		matCopyEq(Ek, Mk);
 		for (int i = 0; i < 3; ++i)
 			for (int j = 0; j < 3; ++j)
-				Mk[i][j] = g1 * Mk[i][j] + g2 * MadjTk[i][j];
+				Mk[i][j] = fAdd(fMul(g1, Mk[i][j]), fMul(g2, MadjTk[i][j]));
 		for (int i = 0; i < 3; ++i)
 			for (int j = 0; j < 3; ++j)
-				Ek[i][j] = Ek[i][j] - Mk[i][j];
+				Ek[i][j] = fSub(Ek[i][j], Mk[i][j]);
 		E_one = normOne(Ek);
 		M_one = normOne(Mk);
 		M_inf = normInf(Mk);
-	} while (E_one > (M_one * TOL));
+	} while ((double)E_one > dMul((double)M_one, 1.0e-6));
 	matTpose(Q, Mk); matPad(Q);
 	matMultEq(Mk, M, S); matPad(S);
 	for (int i = 0; i < 3; ++i)
 		for (int j = i; j < 3; ++j)
-			S[i][j] = S[j][i] = 0.5f * (S[i][j] + S[j][i]);
+			S[i][j] = S[j][i] = (float)(0.5 * ((double)S[i][j] + (double)S[j][i]));
 	return det;
 }
 
-// Quaternion from rotation matrix (gems Qt_FromMatrix, column-vector convention).
+// The quaternion of a rotation matrix (Qt_FromMatrix, column-vector convention; the matrix's W entry is one), in
+// double, each component rounded once. The sum of the diagonal entries Y and Z is one float, which the trace and the
+// radicand of the case X share: it is rounded to single, and the entry X is added to it, or it is subtracted from the
+// entry X, in double. (The turns about one axis whose matrix the polar step leaves as it is show the conversion alone:
+// with the trace summed in double their rotation part is wrong for some, with every sum in single for others; the
+// case X was then wrong by one unit in the last place for the 16 printed matrices that reach it, and right with the
+// shared sum.)
 static QuatG qtFromMatrix(const HMatrix mat)
 {
 	QuatG qu;
-	double tr, s;
-	tr = mat[QX][QX] + mat[QY][QY] + mat[QZ][QZ];
+	const float sumYZ = fAdd(mat[QY][QY], mat[QZ][QZ]);
+	const double tr = (double)mat[QX][QX] + (double)sumYZ;
+	double s;
 	if (tr >= 0.0)
 	{
-		s = sqrt(tr + mat[QW][QW]);
+		s = sqrt(tr + 1.0);
 		qu.w = (float)(s * 0.5);
 		s = 0.5 / s;
-		qu.x = (float)((mat[QZ][QY] - mat[QY][QZ]) * s);
-		qu.y = (float)((mat[QX][QZ] - mat[QZ][QX]) * s);
-		qu.z = (float)((mat[QY][QX] - mat[QX][QY]) * s);
+		qu.x = (float)dMul((double)mat[QZ][QY] - (double)mat[QY][QZ], s);
+		qu.y = (float)dMul((double)mat[QX][QZ] - (double)mat[QZ][QX], s);
+		qu.z = (float)dMul((double)mat[QY][QX] - (double)mat[QX][QY], s);
 	}
 	else
 	{
@@ -615,37 +688,38 @@ static QuatG qtFromMatrix(const HMatrix mat)
 		switch (h)
 		{
 		case QX:
-			s = sqrt((mat[QX][QX] - (mat[QY][QY] + mat[QZ][QZ])) + mat[QW][QW]);
+			s = sqrt(((double)mat[QX][QX] - (double)sumYZ) + 1.0);
 			qu.x = (float)(s * 0.5);
 			s = 0.5 / s;
-			qu.y = (float)((mat[QX][QY] + mat[QY][QX]) * s);
-			qu.z = (float)((mat[QZ][QX] + mat[QX][QZ]) * s);
-			qu.w = (float)((mat[QZ][QY] - mat[QY][QZ]) * s);
+			qu.y = (float)dMul((double)mat[QX][QY] + (double)mat[QY][QX], s);
+			qu.z = (float)dMul((double)mat[QZ][QX] + (double)mat[QX][QZ], s);
+			qu.w = (float)dMul((double)mat[QZ][QY] - (double)mat[QY][QZ], s);
 			break;
 		case QY:
-			s = sqrt((mat[QY][QY] - (mat[QZ][QZ] + mat[QX][QX])) + mat[QW][QW]);
+			s = sqrt(((double)mat[QY][QY] - ((double)mat[QZ][QZ] + (double)mat[QX][QX])) + 1.0);
 			qu.y = (float)(s * 0.5);
 			s = 0.5 / s;
-			qu.z = (float)((mat[QY][QZ] + mat[QZ][QY]) * s);
-			qu.x = (float)((mat[QX][QY] + mat[QY][QX]) * s);
-			qu.w = (float)((mat[QX][QZ] - mat[QZ][QX]) * s);
+			qu.z = (float)dMul((double)mat[QY][QZ] + (double)mat[QZ][QY], s);
+			qu.x = (float)dMul((double)mat[QX][QY] + (double)mat[QY][QX], s);
+			qu.w = (float)dMul((double)mat[QX][QZ] - (double)mat[QZ][QX], s);
 			break;
-		case QZ:
-			s = sqrt((mat[QZ][QZ] - (mat[QX][QX] + mat[QY][QY])) + mat[QW][QW]);
+		default:
+			s = sqrt(((double)mat[QZ][QZ] - ((double)mat[QX][QX] + (double)mat[QY][QY])) + 1.0);
 			qu.z = (float)(s * 0.5);
 			s = 0.5 / s;
-			qu.x = (float)((mat[QZ][QX] + mat[QX][QZ]) * s);
-			qu.y = (float)((mat[QY][QZ] + mat[QZ][QY]) * s);
-			qu.w = (float)((mat[QY][QX] - mat[QX][QY]) * s);
+			qu.x = (float)dMul((double)mat[QZ][QX] + (double)mat[QX][QZ], s);
+			qu.y = (float)dMul((double)mat[QY][QZ] + (double)mat[QZ][QY], s);
+			qu.w = (float)dMul((double)mat[QY][QX] - (double)mat[QX][QY], s);
 			break;
 		}
 	}
-	if (mat[QW][QW] != 1.0f) qu = qtScale(qu, (float)(1.0 / sqrt(mat[QW][QW])));
 	return qu;
 }
 
-// Spectral decomposition of symmetric S: eigenvalues in the returned vector, eigenvectors as
-// the rotation accumulated in U (jacobi sweeps, double accumulators like the gems code).
+// The spectral decomposition of the symmetric S: the factors in kOut, the rotation of the eigenvectors accumulated in
+// U (Jacobi sweeps). Everything in double, the sum that ends the sweeps not rounded to single before it is compared
+// with zero, and an entry of U rounded once, where it is stored: the old entry less (or plus) the whole product, in
+// double.
 static void spectDecomp(const HMatrix S, HMatrix U, float kOut[3])
 {
 	double Diag[3], OffD[3];
@@ -659,14 +733,14 @@ static void spectDecomp(const HMatrix S, HMatrix U, float kOut[3])
 	OffD[QX] = S[QY][QZ]; OffD[QY] = S[QZ][QX]; OffD[QZ] = S[QX][QY];
 	for (int sweep = 20; sweep > 0; --sweep)
 	{
-		float sm = (float)(fabs(OffD[QX]) + fabs(OffD[QY]) + fabs(OffD[QZ]));
-		if (sm == 0.0f) break;
+		const double sm = (fabs(OffD[QX]) + fabs(OffD[QY])) + fabs(OffD[QZ]);
+		if (sm == 0.0) break;
 		for (int i = QZ; i >= QX; --i)
 		{
 			int p = nxt[i];
 			int q = nxt[p];
 			fabsOffDi = fabs(OffD[i]);
-			g = 100.0 * fabsOffDi;
+			g = dMul(100.0, fabsOffDi);
 			if (fabsOffDi > 0.0)
 			{
 				h = Diag[q] - Diag[p];
@@ -677,26 +751,26 @@ static void spectDecomp(const HMatrix S, HMatrix U, float kOut[3])
 				}
 				else
 				{
-					theta = 0.5 * h / OffD[i];
-					t = 1.0 / (fabs(theta) + sqrt(theta * theta + 1.0));
+					theta = (0.5 * h) / OffD[i];
+					t = 1.0 / (fabs(theta) + sqrt(dMul(theta, theta) + 1.0));
 					if (theta < 0.0) t = -t;
 				}
-				c = 1.0 / sqrt(t * t + 1.0);
-				s = t * c;
+				c = 1.0 / sqrt(dMul(t, t) + 1.0);
+				s = dMul(t, c);
 				tau = s / (c + 1.0);
-				ta = t * OffD[i];
+				ta = dMul(t, OffD[i]);
 				OffD[i] = 0.0;
 				Diag[p] -= ta;
 				Diag[q] += ta;
 				OffDq = OffD[q];
-				OffD[q] -= s * (OffD[p] + tau * OffD[q]);
-				OffD[p] += s * (OffDq - tau * OffD[p]);
+				OffD[q] -= dMul(s, OffD[p] + dMul(tau, OffD[q]));
+				OffD[p] += dMul(s, OffDq - dMul(tau, OffD[p]));
 				for (int j = QZ; j >= QX; --j)
 				{
 					a = U[j][p];
 					b = U[j][q];
-					U[j][p] -= (float)(s * (b + tau * a));
-					U[j][q] += (float)(s * (a - tau * b));
+					U[j][p] = (float)(a - dMul(s, b + dMul(tau, a)));
+					U[j][q] = (float)(b + dMul(s, a - dMul(tau, b)));
 				}
 			}
 		}
@@ -706,8 +780,14 @@ static void spectDecomp(const HMatrix S, HMatrix U, float kOut[3])
 	kOut[2] = (float)Diag[QZ];
 }
 
-// snuggle: given the stretch rotation q and stretch factors k, compute a permutation/reflection
-// rotation p so U*p is as close to an axis permutation as possible and k is permuted to match.
+// snuggle: given the stretch rotation q and the factors k, the rotation p that permutes the axes so that q * p is as
+// close to the identity as the equal factors allow, the factors permuted to match. The quaternion products are
+// qtMul's, in single precision, but for one: with two equal factors, the product q * p whose z and w give the turn
+// about the axis that is left is made in double and is not rounded before the two quotients, each of which is rounded
+// once. The magnitudes that choose the axes are in double; so are the sums that choose among the 24 axis rotations
+// for three different factors, where the square root of one half is the float constant widened, not the double
+// constant (with the double constant, the stretch rotation of 48 of the printed matrices changes: their three sums
+// are equal but for it).
 static QuatG snuggle(QuatG q, float k[3])
 {
 #define SQRTHALF 0.7071067811865475244f
@@ -733,7 +813,7 @@ static QuatG snuggle(QuatG q, float k[3])
 	}
 	if (turn >= 0)
 	{
-		QuatG qtoz, qp;
+		QuatG qtoz;
 		unsigned neg[3], win;
 		double mag[3], t;
 		static const QuatG qxtoz = { 0.0f, SQRTHALF, 0.0f, SQRTHALF };
@@ -763,7 +843,8 @@ static QuatG snuggle(QuatG q, float k[3])
 			break;
 		}
 		q = qtConj(q);
-		mag[0] = (double)q.z * q.z + (double)q.w * q.w - 0.5;
+		// the products of two floats are exact in double
+		mag[0] = ((double)q.z * q.z + (double)q.w * q.w) - 0.5;
 		mag[1] = (double)q.x * q.z - (double)q.y * q.w;
 		mag[2] = (double)q.y * q.z + (double)q.x * q.w;
 		for (int i = 0; i < 3; ++i)
@@ -771,15 +852,15 @@ static QuatG snuggle(QuatG q, float k[3])
 			neg[i] = (mag[i] < 0.0);
 			if (neg[i]) mag[i] = -mag[i];
 		}
-		if (mag[1] > mag[0])
+		if (mag[0] > mag[1])
 		{
-			if (mag[2] > mag[1]) win = 2;
-			else win = 1;
+			if (mag[0] > mag[2]) win = 0;
+			else win = 2;
 		}
 		else
 		{
-			if (mag[2] > mag[0]) win = 2;
-			else win = 0;
+			if (mag[1] > mag[2]) win = 1;
+			else win = 2;
 		}
 		switch (win)
 		{
@@ -790,14 +871,16 @@ static QuatG snuggle(QuatG q, float k[3])
 			if (neg[1]) p = qppmm; else p = qpppp;
 			cyclef(ka, 0)
 			break;
-		case 2:
+		default:
 			if (neg[2]) p = qmpmm; else p = qpppm;
 			cyclef(ka, 1)
 			break;
 		}
-		qp = qtMul(q, p);
+		// z and w of q * p in double (a component of p is zero, one half or one: the products are exact)
+		const double qpz = (((double)q.w * p.z + (double)q.z * p.w) + (double)q.x * p.y) - (double)q.y * p.x;
+		const double qpw = (((double)q.w * p.w - (double)q.x * p.x) - (double)q.y * p.y) - (double)q.z * p.z;
 		t = sqrt(mag[win] + 0.5);
-		p = qtMul(p, qtMake(0.0f, 0.0f, (float)(-qp.z / t), (float)(qp.w / t)));
+		p = qtMul(p, qtMake(0.0f, 0.0f, (float)(-qpz / t), (float)(qpw / t)));
 		p = qtMul(qtoz, qtConj(p));
 	}
 	else
@@ -827,8 +910,8 @@ static QuatG snuggle(QuatG q, float k[3])
 		{
 			if (qa[hi ^ 1] > qa[lo]) lo = hi ^ 1;
 		}
-		all = (qa[0] + qa[1] + qa[2] + qa[3]) * 0.5;
-		two = (qa[hi] + qa[lo]) * SQRTHALF;
+		all = dMul((((double)qa[0] + (double)qa[1]) + (double)qa[2]) + (double)qa[3], 0.5);
+		two = dMul((double)qa[hi] + (double)qa[lo], (double)SQRTHALF);
 		big = qa[hi];
 		if (all > two)
 		{
@@ -925,17 +1008,12 @@ void decompAffine(const Matrix3M &a, AffinePartsM &parts)
 	p = snuggle(u, k);
 	u = qtMul(u, p);
 
-	// Back from the gems convention (column vectors) into that of quatToMatrix3.
+	// Back from the gems convention (column vectors) into that of quatToMatrix3. The signs of the zeros are the
+	// arithmetic's: a matrix without rotation gives (-0, -0, -0, 1) for both quaternions, as the program prints and
+	// the reference shapes hold ((-0, -0, -0, -1) as a NeL default rotation), a reflection whose rotation is a half
+	// turn about X (+0, +0) for y and z.
 	q = qtConj(q);
 	u = qtConj(u);
-
-	// A vector component of the rotation that is exactly zero is minus zero, as the reference shapes hold it on nodes
-	// without a rotation ((-0, -0, -0, -1) as a NeL default rotation). The conjugation gives that for every zero the gems
-	// code computes as plus zero; this also gives it for one computed as minus zero. Consumers that compare numerically
-	// (ig, skel) see no difference (-0 == +0); w keeps its own sign.
-	if (q.x == 0.0f) q.x = -0.0f;
-	if (q.y == 0.0f) q.y = -0.0f;
-	if (q.z == 0.0f) q.z = -0.0f;
 
 	parts.q.x = q.x; parts.q.y = q.y; parts.q.z = q.z; parts.q.w = q.w;
 	parts.u.x = u.x; parts.u.y = u.y; parts.u.z = u.z; parts.u.w = u.w;
