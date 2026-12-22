@@ -2859,6 +2859,148 @@ void testInsertRefused(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// One face texture in several places: the cube shows the same picture there as with a texture of its own in each place,
+// for the pixel formats that OpenGL uploads from the pixels of the face and from ones made of them. In every place of a
+// cube, in the places the cube fills with it because they are not set, in the places of two cubes, in a cube that is
+// given to the driver a second time, and drawn by itself after it.
+
+/// A face of four quarters of four colours: which way round it is shows
+CSmartPtr<ITexture> makeQuarteredFace(CBitmap::TType type, const std::string &shareName)
+{
+	const CRGBA quarters[4] = { CRGBA(255, 0, 0), CRGBA(0, 255, 0), CRGBA(0, 0, 255), CRGBA(255, 255, 255) };
+	const uint size = 8;
+	std::vector<uint8> data;
+	if (type == CBitmap::RGBA)
+	{
+		for (uint y = 0; y < size; ++y)
+		{
+			for (uint x = 0; x < size; ++x)
+			{
+				const CRGBA &c = quarters[(y / 4) * 2 + x / 4];
+				const uint8 rgba[4] = { c.R, c.G, c.B, 255 };
+				data.insert(data.end(), rgba, rgba + 4);
+			}
+		}
+	}
+	else
+	{
+		// a block for each quarter, both ends the colour, every index 0
+		for (uint b = 0; b < 4; ++b)
+		{
+			const uint16 c565 = (uint16)(((quarters[b].R >> 3) << 11) | ((quarters[b].G >> 2) << 5) | (quarters[b].B >> 3));
+			const uint8 block[8] = { (uint8)(c565 & 0xff), (uint8)(c565 >> 8), (uint8)(c565 & 0xff), (uint8)(c565 >> 8), 0, 0, 0, 0 };
+			data.insert(data.end(), block, block + 8);
+		}
+	}
+	uint8 *pixels = new uint8[data.size()];
+	memcpy(pixels, &data[0], data.size());
+	CTextureMem *texture = new CTextureMem(pixels, (uint32)data.size(), true, false, size, size, type);
+	texture->setFilterMode(ITexture::Nearest, ITexture::NearestMipMapOff);
+	texture->setShareName(shareName);
+	return texture;
+}
+
+CBitmap s_QuarteredCubes[2]; // the picture of a cube with a texture in each place, by the first driver that draws it
+
+template <TTestDriver D>
+void testCubeFaceInPlaces(CDriverIT<D> &)
+{
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	CVertexBuffer sphereVb, rectVb;
+	CIndexBuffer sphereIb, rectIb;
+	buildSphere(sphereVb, sphereIb, 0.8f, 32, 16, TestVertexNormal);
+	buildRect(rectVb, rectIb, -1.f, -1.f, 1.f, 1.f, 0.f, 1, TestVertexUV0);
+	const auto drawCube = [&](CTextureCube *cube, const char *format, const char *name, CBitmap &picture) {
+		cube->setFilterMode(ITexture::Nearest, ITexture::NearestMipMapOff);
+		CMaterial mat;
+		mat.initUnlit();
+		mat.setTexture(0, cube);
+		mat.setTexCoordGen(0, true);
+		mat.setTexCoordGenMode(0, CMaterial::TexCoordGenReflect);
+		beginFrame(drv);
+		setupFrontView(drv, s_Size, s_Size);
+		drawMesh(drv, sphereVb, sphereIb, mat);
+		endFrame(drv, picture);
+		savePicture(picture, toString("%s_cube_places_%s_%s.tga", testDriverName(D), format, name));
+	};
+	const auto drawFace = [&](ITexture *face, CBitmap &picture) {
+		CMaterial mat;
+		mat.initUnlit();
+		mat.setDoubleSided(true);
+		mat.setTexture(0, face);
+		beginFrame(drv);
+		setupFrontView(drv, s_Size, s_Size);
+		drawMesh(drv, rectVb, rectIb, mat);
+		endFrame(drv, picture);
+	};
+	const CBitmap::TType formats[2] = { CBitmap::RGBA, CBitmap::DXTC1 };
+	const char *const formatNames[2] = { "rgba", "dxtc1" };
+	for (uint f = 0; f < 2; ++f)
+	{
+		SCOPED_TRACE(formatNames[f]);
+		const auto makeFace = [&](const char *name) {
+			return makeQuarteredFace(formats[f], toString("nl_3d_driver_it_quartered_%s_%s_%s", testDriverName(D), formatNames[f], name));
+		};
+		CBitmap reference, picture;
+		{
+			CSmartPtr<CTextureCube> cube = new CTextureCube();
+			for (uint p = 0; p < 6; ++p)
+				cube->setTexture((CTextureCube::TFace)p, makeFace(toString("own_%u", p).c_str()));
+			drawCube(cube, formatNames[f], "own", reference);
+		}
+		// which way round each place shows a face is the same on every driver
+		if (s_QuarteredCubes[f].getWidth() == 0)
+			s_QuarteredCubes[f] = reference;
+		else
+			EXPECT_LE(countDiffering(reference, s_QuarteredCubes[f], 24), 200u) << "a cube with a face in each place is drawn otherwise than by the driver before";
+		CSmartPtr<ITexture> alone = makeFace("alone");
+		CBitmap alonePicture;
+		drawFace(alone, alonePicture);
+		{
+			CSmartPtr<ITexture> face = makeFace("every");
+			CSmartPtr<CTextureCube> cube = new CTextureCube();
+			for (uint p = 0; p < 6; ++p)
+				cube->setTexture((CTextureCube::TFace)p, face);
+			drawCube(cube, formatNames[f], "every", picture);
+			EXPECT_EQ(countDiffering(picture, reference, 3), 0u) << "one texture in every place";
+		}
+		{
+			CSmartPtr<CTextureCube> cube = new CTextureCube();
+			cube->setTexture(CTextureCube::negative_x, makeFace("filled"));
+			drawCube(cube, formatNames[f], "filled", picture);
+			EXPECT_EQ(countDiffering(picture, reference, 3), 0u) << "one place set, the others filled with it";
+		}
+		{
+			// (kept after the upload, as its user asks, so that the next cube takes it as this one left it)
+			CSmartPtr<ITexture> face = makeFace("two_cubes");
+			for (uint k = 0; k < 2; ++k)
+			{
+				CSmartPtr<CTextureCube> cube = new CTextureCube();
+				cube->setReleasable(false);
+				for (uint p = 0; p < 6; ++p)
+					cube->setTexture((CTextureCube::TFace)p, p == 1 + k ? (ITexture *)face : (ITexture *)makeFace(toString("two_cubes_%u_%u", k, p).c_str()));
+				drawCube(cube, formatNames[f], k ? "second_cube" : "first_cube", picture);
+				EXPECT_EQ(countDiffering(picture, reference, 3), 0u) << "one texture in two cubes, the " << (k ? "second" : "first");
+			}
+			drawFace(face, picture);
+			EXPECT_EQ(countDiffering(picture, alonePicture, 3), 0u) << "the texture drawn by itself after the cubes";
+		}
+		{
+			CSmartPtr<CTextureCube> cube = new CTextureCube();
+			cube->setReleasable(false);
+			for (uint p = 0; p < 6; ++p)
+				cube->setTexture((CTextureCube::TFace)p, makeFace(toString("again_%u", p).c_str()));
+			drawCube(cube, formatNames[f], "at_first", picture);
+			// (without its driver side, the driver takes the pixels its faces kept anew)
+			cube->releaseDriverSetup();
+			cube->touch();
+			drawCube(cube, formatNames[f], "again", picture);
+			EXPECT_EQ(countDiffering(picture, reference, 3), 0u) << "a cube given to the driver a second time";
+		}
+	}
+}
+
+// ***************************************************************************
 // Two driver objects of an OpenGL driver, each with objects of every kind the driver makes in its context. What goes
 // while the other driver is current goes in the context of its own driver: every object of it, and none of the other's,
 // which have the same names; and the other driver is current as before.
@@ -7711,6 +7853,7 @@ NL_DRIVER_TEST(programObjectsReleased, testProgramObjectsReleased)
 NL_DRIVER_TEST(objectsReleasedInTheirContext, testObjectsReleasedInTheirContext)
 NL_DRIVER_TEST(compressedTextures, testCompressedTextures)
 NL_DRIVER_TEST(cubeFaces, testCubeFaces)
+NL_DRIVER_TEST(cubeFaceInPlaces, testCubeFaceInPlaces)
 NL_DRIVER_TEST(states, testStates)
 NL_DRIVER_TEST(streamedVertices, testStreamedVertices)
 NL_DRIVER_TEST(rawStart, testRawStart)

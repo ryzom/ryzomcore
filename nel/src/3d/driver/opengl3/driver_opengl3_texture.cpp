@@ -935,20 +935,6 @@ bool CDriverGL3::setupTextureEx (ITexture& tex, bool bUpload, bool &bAllUploaded
 				{
 					ITexture *pTInTC = pTC->getTexture((CTextureCube::TFace)nText);
 
-					// In open GL, we have to flip the faces of the cube map
-					if (((CTextureCube::TFace)nText) == CTextureCube::positive_x)
-						pTInTC->flipH();
-					if (((CTextureCube::TFace)nText) == CTextureCube::negative_x)
-						pTInTC->flipH();
-					if (((CTextureCube::TFace)nText) == CTextureCube::positive_y)
-						pTInTC->flipH();
-					if (((CTextureCube::TFace)nText) == CTextureCube::negative_y)
-						pTInTC->flipH();
-					if (((CTextureCube::TFace)nText) == CTextureCube::positive_z)
-						pTInTC->flipV();
-					if (((CTextureCube::TFace)nText) == CTextureCube::negative_z)
-						pTInTC->flipV();
-
 					// Get the correct texture format from texture...
 					gltext->SwizzleFormat = getEffectiveUploadFormat(*pTInTC);
 					if (!cubeFormat)
@@ -959,13 +945,21 @@ bool CDriverGL3::setupTextureEx (ITexture& tex, bool bUpload, bool &bAllUploaded
 					GLint	glSrcFmt= getGlSrcTextureFormat(*pTInTC, glfmt);
 					GLenum  glSrcType= getGlSrcTextureComponentType(*pTInTC,glSrcFmt);
 
+					// OpenGL has the pictures of a cube map mirrored: a copy of the face is, as the texture of the face
+					// can fill other places, of this cube or of another one, or be drawn by itself
+					CBitmap face(*pTInTC);
+					if (nText == CTextureCube::positive_z || nText == CTextureCube::negative_z)
+						face.flipV();
+					else
+						face.flipH();
+
 					sint	nMipMaps;
-					if (glSrcFmt==GL_RGBA && pTInTC->getPixelFormat()!=CBitmap::RGBA)
-						pTInTC->convertToType(CBitmap::RGBA);
+					if (glSrcFmt == GL_RGBA && face.getPixelFormat() != CBitmap::RGBA)
+						face.convertToType(CBitmap::RGBA);
 					if (tex.mipMapOn())
 					{
-						pTInTC->buildMipMaps();
-						nMipMaps= pTInTC->getMipMapCount();
+						face.buildMipMaps();
+						nMipMaps = face.getMipMapCount();
 					}
 					else
 						nMipMaps= 1;
@@ -976,9 +970,9 @@ bool CDriverGL3::setupTextureEx (ITexture& tex, bool bUpload, bool &bAllUploaded
 					// Fill mipmaps.
 					for (sint i=0;i<nMipMaps;i++)
 					{
-						void	*ptr= pTInTC->getPixels(i).getPtr();
-						uint	w= pTInTC->getWidth(i);
-						uint	h= pTInTC->getHeight(i);
+						void *ptr = face.getPixels(i).getPtr();
+						uint w = face.getWidth(i);
+						uint h = face.getHeight(i);
 						if (bUpload)
 						{
 							NEL_MEASURE_UPLOAD_TIME_START
@@ -986,7 +980,7 @@ bool CDriverGL3::setupTextureEx (ITexture& tex, bool bUpload, bool &bAllUploaded
 							bAllUploaded = true;
 							NEL_MEASURE_UPLOAD_TIME_END
 #if NL3D_GL3_STREAM_STATS
-							statBytes += pTInTC->getPixels(i).size();
+							statBytes += face.getPixels(i).size();
 #endif
 						}
 						else
