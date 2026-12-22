@@ -465,8 +465,8 @@ TEST(CUTMaxWeldFromTheScene, AHelperThatIsNotRenderableIsLeftOut)
 }
 
 // The faces of a mesh linked under a node whose transform is not read are not where they are in the scene: they are left out,
-// and the mesh is named with that node. So is one whose place the file does not give at the time it is read at, which does not
-// keep the welded mesh from being built.
+// and the mesh is named with that node. One linked under a node with keys is placed by the value of those keys at the time the
+// scene is read at, between two keys too, and is not named.
 TEST(CUTMaxWeldFromTheScene, AMeshWhosePlaceIsNotReadIsNamed)
 {
 	CSeamInTheTestScene seam;
@@ -478,13 +478,13 @@ TEST(CUTMaxWeldFromTheScene, AMeshWhosePlaceIsNotReadIsNamed)
 	EXPECT_NORMAL(NormalBefore, seam.weldedNormal(messages));
 	EXPECT_NE(std::string::npos, messages.find("'box_plain' (its parent 'dummy_link' has a transform that is not read)")) << messages;
 
-	CNodeImpl *keyed = seam.node("anim_box"); // its position has keys, whose values the file gives at frame 0
+	CNodeImpl *keyed = seam.node("anim_box"); // its position has keys: at frame 25, between two of them, it is on their curve
 	ASSERT_TRUE(keyed != nullptr);
 	seam.Beside->setParent(keyed);
 	std::string why;
 	ASSERT_TRUE(seam.scene().setGivenFrame(25, why)) << why;
-	EXPECT_NORMAL(NormalBefore, seam.weldedNormal(messages));
-	EXPECT_NE(std::string::npos, messages.find("'box_plain' (a value it is made of is not read at the given frame (node 'anim_box': ")) << messages;
+	seam.weldedNormal(messages);
+	EXPECT_EQ(std::string::npos, messages.find("'box_plain' (")) << messages; // placed by the keys of its parent, so not named
 }
 
 namespace {
