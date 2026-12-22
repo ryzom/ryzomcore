@@ -63,9 +63,9 @@ namespace MAXSCENE {
 //
 // A transform sub-controller's value at the time its file was saved at, the time slider the artist saved
 // with (CSceneClass::fileTime) (CControlKeyFramerBase::{pos,rot,scale,float}Value: in a file saved at tick
-// 0 the key table bracketed at tick 0, else the default-value chunk 0x2503 pos / 0x2504 rot /
-// 0x2505 scale / 0x2501 float; in a file saved at another time the value the file holds there, or
-// EValueAtTime thrown). A controller
+// 0 the value of the keys at tick 0, else the default-value chunk 0x2503 pos / 0x2504 rot /
+// 0x2505 scale / 0x2501 float; in a file saved at another time the value the file stores where it holds
+// there, else that of the keys, or EValueAtTime thrown for one that is not evaluated). A controller
 // that is not a typed keyframer yields the identity/zero default: the corpus-wide 0x9008
 // inventory (design doc §10j-dix) established that no non-keyframer sub-controller carries a
 // default-value chunk anywhere, so the historical raw-chunk fallback never fired and is gone.
@@ -92,8 +92,8 @@ bool readObjectOffset(PIPELINE::MAX::BUILTIN::INode *node,
 // Which value of a key controller the reader takes. KeyValueAtFileTime is the value at the time the file was saved at,
 // the time slider the artist saved with (CSceneClass::fileTime, which says how that differs from the export plugin's
 // scripted build) (CControlKeyFramerBase::posValue and the others: in a file saved at tick
-// 0 the key table bracketed at tick 0, a Linear Position interpolated between the two keys around it, else the stored
-// value; in a file saved at another time the value the file holds there, or EValueAtTime thrown). KeyValueAtTick0 is the
+// 0 the value of the keys at tick 0, else the stored value; in a file saved at another time the value the file stores
+// where it holds there, else that of the keys, or EValueAtTime thrown for one that is not evaluated). KeyValueAtTick0 is the
 // value at tick 0 whatever the time of the file, for what the export plugin evaluates at a literal 0 (the instances of an
 // instance group). KeyValueStored is the skeleton export's: in a file saved at tick 0 the value the controller stores of its
 // own, whatever its keys, which the reference skeletons hold (the stored value is the program's evaluation at the last time

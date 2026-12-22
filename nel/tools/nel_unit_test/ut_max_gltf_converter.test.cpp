@@ -426,7 +426,7 @@ TEST(CUTMaxGltfConverter, AFileIsConvertedAtTheTimeItWasSavedAt)
 
 // The time a file is converted at is the frame given, where one is: at frame 0 the file saved at frame 50 is written as a file
 // saved at frame 0 (the layout 6, no time), K2_twokeys at its key of frame 0; at frame 50 as without the option, the time
-// written; at frame 25, where its controllers with keys hold no value, its nodes with keys are not converted and the run fails
+// written; at frame 25 with K2_twokeys between its keys (5/32 of the way from x 1 to 3, by its level tangents), the time written
 TEST(CUTMaxGltfConverter, AFileIsConvertedAtTheFrameGiven)
 {
 	CScratchDir scratch("max_gltf_converter_frame");
@@ -463,8 +463,23 @@ TEST(CUTMaxGltfConverter, AFileIsConvertedAtTheFrameGiven)
 
 	SConversion at25;
 	convert("", PIPELINE_MAX_TEST_KEYED_50, scratch, "at25", at25, "--frame 25");
-	EXPECT_NE(0, at25.ExitCode) << at25.Output;
-	EXPECT_NE(std::string::npos, at25.Output.find("has no value at frame 25, the given frame, that the tools read")) << at25.Output;
+	EXPECT_EQ(0, at25.ExitCode) << at25.Output;
+	ASSERT_TRUE(at25.Written) << at25.Output;
+	extras = at25.Doc.get("asset") ? at25.Doc.get("asset")->get("extras") : nullptr;
+	ASSERT_TRUE(extras != nullptr);
+	EXPECT_EQ(4000, extras->getInt("nel_time", -1));
+	nodes = at25.Doc.get("nodes");
+	found = false;
+	for (size_t i = 0; nodes && i < nodes->size(); ++i)
+	{
+		if (nodes->at(i)->getString("name", "") != "K2_twokeys")
+			continue;
+		found = true;
+		const NLGLTF::CJsonValue *t = nodes->at(i)->get("translation");
+		ASSERT_TRUE(t && t->size() == 3) << "no translation";
+		EXPECT_EQ(1.3125, t->at(0)->asDouble());
+	}
+	EXPECT_TRUE(found);
 
 	// a frame that is no whole number of frames is a usage error
 	SConversion bad;

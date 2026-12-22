@@ -40,6 +40,7 @@ IF(COMMAND add_test_executable)
 		PIPELINE_MAX_TEST_SCENE="${CMAKE_CURRENT_SOURCE_DIR}/../pipeline_max/test_scene/test_scene.max"
 		PIPELINE_MAX_TEST_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/pipeline_max_write_test_scratch"
 		PIPELINE_MAX_TEST_KEYED_50="${CMAKE_CURRENT_SOURCE_DIR}/../pipeline_max/test_scene/keyed_default_50.max"
+		PIPELINE_MAX_TEST_KEY_VALUES="${CMAKE_CURRENT_SOURCE_DIR}/../pipeline_max/test_scene/key_values.txt"
 	)
 ENDIF()
 

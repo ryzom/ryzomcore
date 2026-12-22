@@ -198,3 +198,15 @@ controllers at frames 0, 50 and 100 here, and compare them with what the program
 
 The rotations are the controller's value, in the convention the file stores (the inverse of the turn of the node).
 `K3_key100` and `K4_editoff` have no key on their rotation: the identity at every frame.
+
+## Values of keys: `key_values.txt`
+
+The keys of 78 controllers as a `.max` file stores them, and the values the modelling program gives of them at some
+times, in numbers only: the test data of `KeysGiveTheValuesTheProgramGave` (`pipeline_max_corpus_test`), from the probe
+`P_key_eval` (2026-12-22, version 9 of the program). The first lines of the file say its format. The controllers named
+"graphics data" have the keys of files of the graphics folder on which nothing was fitted; those named "made up" have the
+tangent, interpolation and out-of-range types no file of it has. `within` is what the interpolation of the library
+(`builtin/key_interpolation.h`) reaches: 0 where it gives the value to the bit.
+
+`unordered_keys.h` puts the keys of a loaded scene out of the order of their times: the library evaluates every controller
+of the two scenes here at every time, and the tests of what the tools do with a value they do not read need one.

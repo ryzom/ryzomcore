@@ -51,6 +51,7 @@
 #include "../3d/pipeline_max/scene_class.h"
 #include "../3d/pipeline_max/builtin/control_keyframer.h"
 #include "../3d/pipeline_max/builtin/node_impl.h"
+#include "../3d/pipeline_max/test_scene/unordered_keys.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -93,12 +94,14 @@ struct SLeafEdit
 
 // A copy of a scene file whose Config stream says other values of its time configuration: each leaf given another value,
 // every other byte as the program saved it. A leaf is found once in the stream. The nodes named in linked are linked under
-// the node named under
+// the node named under. With unordered the keys of the scene are not in the order of their times, so that no tool reads a value
+// of them but the one the file stores
 bool copyWithLeaves(const std::string &source, const std::vector<SLeafEdit> &edits, const std::string &target, std::string &err,
-    const std::vector<std::string> &linked = std::vector<std::string>(), const std::string &under = std::string())
+    const std::vector<std::string> &linked = std::vector<std::string>(), const std::string &under = std::string(), bool unordered = false)
 {
 	CMaxDocument doc;
 	if (!doc.load(source, err, false)) return false;
+	if (unordered) PIPELINE_TEST::unorderKeys(doc.scene());
 	if (!linked.empty())
 	{
 		CNodeImpl *parent = nodeNamed(doc.scene(), under);
@@ -152,11 +155,11 @@ bool copyWithLeaves(const std::string &source, const std::vector<SLeafEdit> &edi
 
 // A copy of the file of the probe whose Config stream says it was saved at another time (in ticks): the leaf 0x0070 of
 // the time configuration given another value. Its key controllers hold the values of frame 50 (8000 ticks) over 8000 to
-// 8000, so that at the time the copy says they hold none
-bool copyAtTime(const std::string &target, sint32 ticks, std::string &err)
+// 8000, so that at the time the copy says their values are those of their keys; none where the keys are unordered
+bool copyAtTime(const std::string &target, sint32 ticks, std::string &err, bool unordered = false)
 {
 	SLeafEdit time = { 0x0070, 8000, ticks };
-	return copyWithLeaves(PIPELINE_MAX_TEST_KEYED_50, std::vector<SLeafEdit>(1, time), target, err);
+	return copyWithLeaves(PIPELINE_MAX_TEST_KEYED_50, std::vector<SLeafEdit>(1, time), target, err, std::vector<std::string>(), std::string(), unordered);
 }
 
 } /* anonymous namespace */
@@ -198,14 +201,42 @@ TEST(CUTMaxFileTime, NodeMatricesAtTheTimeOfTheFileAndAtTick0)
 	PMAXLOAD::freeLoadedMax(lm);
 }
 
-// Where the file holds no value of a controller at its time, the node that is made of it is not exported, and the error
-// says the node, the controller and the time; the nodes without keys are exported as at any time
-TEST(CUTMaxFileTime, AValueTheFileDoesNotGiveAtItsTimeFailsTheExportOfItsNode)
+// A file saved at a time between the keys of its controllers, whose stored values are of another time, is read and exported
+// with the values of the keys there: the box K2_twokeys at frame 25 is 5/32 of the way from its first key (x 1 to 3, scale 1
+// to 2), as the auto tangents of its keys, level at both, have it
+TEST(CUTMaxFileTime, AFileIsReadBetweenItsKeysAtItsTime)
+{
+	CScratchDir scratch("max_file_time_between");
+	const std::string copy = scratch.dir() + "keyed_default_25.max";
+	std::string err;
+	ASSERT_TRUE(copyAtTime(copy, 4000, err)) << err;
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(copy, lm));
+	CNodeImpl *k2 = nodeNamed(lm.Scene, "K2_twokeys");
+	ASSERT_TRUE(k2 != NULL);
+	MAXSCENE::SNodeTMCache cache;
+	const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(k2, cache);
+	EXPECT_EQ("3fa80000 0 0", bitsOf(&tm.m[3][0], 3));
+	for (int r = 0; r < 3; ++r)
+		EXPECT_NEAR(1.15625, sqrt((double)tm.m[r][0] * tm.m[r][0] + (double)tm.m[r][1] * tm.m[r][1] + (double)tm.m[r][2] * tm.m[r][2]), 1e-6) << r;
+	PMAXLOAD::freeLoadedMax(lm);
+
+	const std::string outDir = scratch.mkdir("out25");
+	std::string output;
+	EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, "\"" + copy + "\" \"" + outDir + "\"", output)) << output;
+	for (const char *name : { "k1_prekey", "k2_twokeys", "k3_key100", "k4_editoff", "k5_nokeys" })
+		EXPECT_TRUE(NLMISC::CFile::fileExists(outDir + name + ".shape")) << name << ": " << output;
+}
+
+// Where a value of a controller is not read at the time of the file (its keys are not evaluated, and the value the file stores
+// is of another time), the node that is made of it is not exported, and the error says the node, the controller and the time;
+// the nodes without keys are exported as at any time
+TEST(CUTMaxFileTime, AValueNotReadAtTheTimeOfTheFileFailsTheExportOfItsNode)
 {
 	CScratchDir scratch("max_file_time");
 	const std::string copy = scratch.dir() + "keyed_default_25.max";
 	std::string err;
-	ASSERT_TRUE(copyAtTime(copy, 4000, err)) << err;
+	ASSERT_TRUE(copyAtTime(copy, 4000, err, true)) << err;
 
 	// the reader of the scene: the node is named, with its controller and the time
 	{
@@ -241,7 +272,7 @@ TEST(CUTMaxFileTime, AValueTheFileDoesNotGiveAtItsTimeFailsTheExportOfItsNode)
 		EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, "\"" + copy + "\" \"" + outDir + "\"", output));
 		EXPECT_NE(std::string::npos, output.find("ERROR: node 'K2_twokeys': its shape is not built: a value it is made of is not read at the time of the "
 		                                         "file (its Bezier Position controller (0x00002008, 0x00000000) has no value at frame 25 that the "
-		                                         "tools read: it has 2 keys, from frame 0 to frame 100"))
+		                                         "tools read: it has 2 keys, from frame 100 to frame 0, and its keys are not in the order of their times"))
 		    << output;
 		for (const char *name : { "k2_twokeys", "k3_key100", "k4_editoff" })
 			EXPECT_FALSE(NLMISC::CFile::fileExists(outDir + name + ".shape")) << name << ": " << output;
@@ -259,49 +290,56 @@ TEST(CUTMaxFileTime, AValueTheFileDoesNotGiveAtItsTimeFailsTheExportOfItsNode)
 	}
 }
 
-// A value of a PACS primitive that the file does not give at its time names the node: the test scene, saved at tick 0, with
-// its stored time moved to frame 25, where the radius of the cylinder pacs_cyl_anim (a Bezier Float controller with keys at
-// frames 0 and 10, whose stored value holds at frame 0 only) holds none. The PACS primitive export fails with that error
+// A PACS primitive is exported at the time of its file, and one a value of which is not read there names the node: the test
+// scene, saved at tick 0, with its stored time moved to frame 25, past the keys of the radius of the cylinder pacs_cyl_anim (a
+// Bezier Float controller with keys at frames 0 and 10, whose stored value holds at frame 0 only), and the same with keys that
+// are not evaluated, on which the PACS primitive export fails with that error
 TEST(CUTMaxFileTime, APacsPrimitiveNotReadAtTheTimeOfTheFileNamesItsNode)
 {
 	CScratchDir scratch("max_file_time_pacs");
-	const std::string copy = scratch.dir() + "test_scene_25.max";
+	const std::string copy = scratch.dir() + "test_scene_25.max", ordered = scratch.dir() + "test_scene_25_ordered.max";
 	std::string err;
 	SLeafEdit time = { 0x0070, 0, 4000 };
-	ASSERT_TRUE(copyWithLeaves(PIPELINE_MAX_TEST_SCENE, std::vector<SLeafEdit>(1, time), copy, err)) << err;
+	ASSERT_TRUE(copyWithLeaves(PIPELINE_MAX_TEST_SCENE, std::vector<SLeafEdit>(1, time), copy, err, std::vector<std::string>(), std::string(), true)) << err;
+	ASSERT_TRUE(copyWithLeaves(PIPELINE_MAX_TEST_SCENE, std::vector<SLeafEdit>(1, time), ordered, err)) << err;
 	std::string output;
+	EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_PACS_EXPORTER, "\"" + ordered + "\" \"" + scratch.dir() + "ordered.pacs_prim\"", output)) << output;
+	EXPECT_NE(std::string::npos, output.find("WARNING: PACS primitive 'pacs_cyl_anim': its size is animated; the size at frame 25 is exported\n")) << output;
+	EXPECT_TRUE(NLMISC::CFile::fileExists(scratch.dir() + "ordered.pacs_prim"));
+	output.clear();
 	EXPECT_NE(0, NLUTPIPELINE::runProgram(PMB_PACS_EXPORTER, "\"" + copy + "\" \"" + scratch.dir() + "test_scene_25.pacs_prim\"", output));
 	EXPECT_NE(std::string::npos, output.find("ERROR: node 'pacs_cyl_anim': its Bezier Float controller (0x00002007, 0x00000000) has no value at "
-	                                         "frame 25 that the tools read: it has 2 keys, from frame 0 to frame 10"))
+	                                         "frame 25 that the tools read: it has 2 keys, from frame 10 to frame 0, and its keys are not in the "
+	                                         "order of their times"))
 	    << output;
 	EXPECT_FALSE(NLMISC::CFile::fileExists(scratch.dir() + "test_scene_25.pacs_prim"));
 }
 
-// A value of a material that the file does not give at its time is named as a value of the material and of its parameter,
-// not as one of the node that uses it: the test scene with its stored time moved to frame 25, where the Export texture matrix
-// switch of the NeL Material nel_onoff (an On/Off controller with a key at frame 10) is read at frame 0 only. The shape of its
-// node nel_onoff_node is not built, and the error names the node, the parameter and the material
+// A value of a material that is not read at the time of the file is named as a value of the material and of its parameter,
+// not as one of the node that uses it: the test scene with its stored time moved to frame 25 and keys that are not evaluated,
+// among them those of the shader type of the NeL Material nel_keyed (a Bezier Float controller). The shape of its node
+// nel_keyed_node is not built, and the error names the node, the parameter and the material
 TEST(CUTMaxFileTime, AValueOfAMaterialNotReadAtTheTimeOfTheFileNamesTheMaterialAndTheParameter)
 {
 	CScratchDir scratch("max_file_time_material");
 	const std::string copy = scratch.dir() + "test_scene_25.max";
 	std::string err;
 	SLeafEdit time = { 0x0070, 0, 4000 };
-	ASSERT_TRUE(copyWithLeaves(PIPELINE_MAX_TEST_SCENE, std::vector<SLeafEdit>(1, time), copy, err)) << err;
+	ASSERT_TRUE(copyWithLeaves(PIPELINE_MAX_TEST_SCENE, std::vector<SLeafEdit>(1, time), copy, err, std::vector<std::string>(), std::string(), true)) << err;
 	const std::string outDir = scratch.mkdir("out");
 	std::string output;
 	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, "\"" + copy + "\" \"" + outDir + "\"", output));
-	EXPECT_NE(std::string::npos, output.find("ERROR: node 'nel_onoff_node': its shape is not built: a value it is made of is not read at the time of "
-	                                         "the file (the parameter 'bExportTextureMatrix' of the material 'nel_onoff': its On/Off controller"))
+	EXPECT_NE(std::string::npos, output.find("ERROR: node 'nel_keyed_node': its shape is not built: a value it is made of is not read at the time of "
+	                                         "the file (the parameter 'iShader' of the material 'nel_keyed': its Bezier Float controller"))
 	    << output;
-	EXPECT_FALSE(NLMISC::CFile::fileExists(outDir + "nel_onoff_node.shape"));
+	EXPECT_FALSE(NLMISC::CFile::fileExists(outDir + "nel_keyed_node.shape"));
 }
 
 #ifdef PMB_CMB_EXPORTER
-// A collision node that the file does not give at its time is left out of the collision mesh of its group, as a node
+// A collision node that is not read at the time of the file is left out of the collision mesh of its group, as a node
 // whose mesh is not read: the error names it, the controller and the time, the other groups and nodes are written, exit
 // code 1 (the error ended the run, and nothing more of the file was written). The test scene with its stored time moved
-// to frame 25 and its collision node col_int, of the group TestScene, linked under the keyed box anim_box; at frame 0 the
+// to frame 25, its keys not evaluated, and its collision node col_int, of the group TestScene, linked under the keyed box anim_box; at frame 0 the
 // same file is written whole
 TEST(CUTMaxFileTime, ACollisionNodeNotReadAtTheTimeOfTheFileIsLeftOutOfItsGroup)
 {
@@ -310,14 +348,14 @@ TEST(CUTMaxFileTime, ACollisionNodeNotReadAtTheTimeOfTheFileIsLeftOutOfItsGroup)
 	const std::vector<std::string> linked(1, "col_int");
 	std::string err;
 	SLeafEdit time = { 0x0070, 0, 4000 }, same = { 0x0070, 0, 0 };
-	ASSERT_TRUE(copyWithLeaves(PIPELINE_MAX_TEST_SCENE, std::vector<SLeafEdit>(1, time), at25, err, linked, "anim_box")) << err;
+	ASSERT_TRUE(copyWithLeaves(PIPELINE_MAX_TEST_SCENE, std::vector<SLeafEdit>(1, time), at25, err, linked, "anim_box", true)) << err;
 	ASSERT_TRUE(copyWithLeaves(PIPELINE_MAX_TEST_SCENE, std::vector<SLeafEdit>(1, same), at0, err, linked, "anim_box")) << err;
 	const std::string out = scratch.mkdir("out25");
 	std::string output;
 	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_CMB_EXPORTER, "\"" + at25 + "\" \"" + out + "\"", output)) << output;
 	EXPECT_NE(std::string::npos, output.find("ERROR: collision node 'col_int': its mesh is not read: a value it is made of is not read at the time of the file "
 	                                         "(node 'anim_box': its Bezier Position controller (0x00002008, 0x00000000) has no value at frame 25 that the "
-	                                         "tools read: it has 3 keys, from frame 0 to frame 10"))
+	                                         "tools read: it has 3 keys, from frame 5 to frame 10, and its keys are not in the order of their times"))
 	    << output;
 	EXPECT_NE(std::string::npos, output.find("; the collision mesh of 'TestScene' is written without it\n")) << output;
 	EXPECT_EQ(std::string::npos, output.find("nothing more of the file is written")) << output;
@@ -366,13 +404,13 @@ TEST(CUTMaxFileTime, AnInstanceGroupNodeNotReadAtTheTimeOfTheFileIsLeftOutOfItsG
 	linked.push_back("light_omni");
 	std::string err;
 	SLeafEdit time = { 0x0070, 0, 4000 }, same = { 0x0070, 0, 0 };
-	ASSERT_TRUE(copyWithLeaves(PIPELINE_MAX_TEST_SCENE, std::vector<SLeafEdit>(1, time), at25, err, linked, "anim_box")) << err;
+	ASSERT_TRUE(copyWithLeaves(PIPELINE_MAX_TEST_SCENE, std::vector<SLeafEdit>(1, time), at25, err, linked, "anim_box", true)) << err;
 	ASSERT_TRUE(copyWithLeaves(PIPELINE_MAX_TEST_SCENE, std::vector<SLeafEdit>(1, same), at0, err, linked, "anim_box")) << err;
 	const std::string out = scratch.mkdir("out25");
 	std::string output;
 	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_IG_EXPORTER, "\"" + at25 + "\" \"" + out + "\"", output)) << output;
 	const std::string box = "(node 'anim_box': its Bezier Position controller (0x00002008, 0x00000000) has no value at frame 25 that the tools read: it has 3 "
-	                        "keys, from frame 0 to frame 10";
+	                        "keys, from frame 5 to frame 10, and its keys are not in the order of their times";
 	for (size_t i = 0; i < linked.size(); ++i)
 	{
 		const std::string said = "ERROR: node '" + linked[i] + "' of the instance group 'TestScene': a value it is made of is not read at the time of the file ";
@@ -475,8 +513,8 @@ TEST(CUTMaxFileTime, TheFrameOptionTakesAWholeNumberOfFrames)
 
 // The shape export of the probe's file at a frame it is given: at frame 0 every box is written, the boxes with keys at
 // their keys of frame 0, as a scripted build of the export plugin exports the file; also of the copy whose stored time
-// says frame 25, which is refused without the option; at frame 25 the boxes with keys are refused, the given frame named;
-// a frame that is no whole number of frames is a usage error
+// says frame 25; at frame 25 every box is written, those with keys between them, and where their keys are not evaluated they
+// are refused, the given frame named; a frame that is no whole number of frames is a usage error
 TEST(CUTMaxFileTime, TheShapeExportReadsTheFrameGiven)
 {
 	CScratchDir scratch("max_file_time_frame");
@@ -496,7 +534,15 @@ TEST(CUTMaxFileTime, TheShapeExportReadsTheFrameGiven)
 	{
 		const std::string outDir = scratch.mkdir("frame25");
 		std::string output;
-		EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, std::string("--frame 25 \"") + PIPELINE_MAX_TEST_KEYED_50 + "\" \"" + outDir + "\"", output));
+		EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, std::string("--frame 25 \"") + PIPELINE_MAX_TEST_KEYED_50 + "\" \"" + outDir + "\"", output)) << output;
+		for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); ++i)
+			EXPECT_TRUE(NLMISC::CFile::fileExists(outDir + all[i] + ".shape")) << all[i] << ": " << output;
+	}
+	{
+		const std::string unordered = scratch.dir() + "keyed_unordered_50.max", outDir = scratch.mkdir("frame25_unordered");
+		ASSERT_TRUE(copyAtTime(unordered, 8000, err, true)) << err;
+		std::string output;
+		EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, "--frame 25 \"" + unordered + "\" \"" + outDir + "\"", output));
 		EXPECT_NE(std::string::npos, output.find("ERROR: node 'K2_twokeys': its shape is not built: a value it is made of is not read at the given frame (its "
 		                                         "Bezier Position controller (0x00002008, 0x00000000) has no value at frame 25, the given frame, that the "
 		                                         "tools read"))
@@ -534,8 +580,8 @@ std::vector<uint8> fileBytesOf(const std::string &path)
 
 // The animation export writes the keys of the controllers, and samples the bipeds over the range of their keys: the time the
 // file was saved at is no part of it. The box with two keys and the box without keys of the test scene, flagged to export
-// their animation, give the same animation from the file saved at frame 50 and from copies that say they were saved between
-// the keys (frame 25), where the file gives no value of the box with keys, before them and past them
+// their animation, give the same animation from the file saved at frame 50 and from copies that say they were saved at
+// another time; the keys are put out of the order of their times, so that at those the tools read no value of the box with keys
 TEST(CUTMaxFileTime, TheAnimationExportDoesNotDependOnTheTimeOfTheFile)
 {
 	CScratchDir scratch("max_file_time_anim");
@@ -549,7 +595,7 @@ TEST(CUTMaxFileTime, TheAnimationExportDoesNotDependOnTheTimeOfTheFile)
 		SCOPED_TRACE(frames[f]);
 		const std::string name = scratch.dir() + NLMISC::toString("at_%d", (int)frames[f]);
 		std::string why;
-		ASSERT_TRUE(copyAtTime(name + "_time.max", frames[f] * 160, why)) << why;
+		ASSERT_TRUE(copyAtTime(name + "_time.max", frames[f] * 160, why, true)) << why;
 		ASSERT_TRUE(NLUTPIPELINE::editCopy(name + "_time.max", name + ".max", edits, why)) << why;
 		std::string output;
 		EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_ANIM_EXPORTER, "\"" + name + ".max\" \"" + name + ".anim\"", output)) << output;

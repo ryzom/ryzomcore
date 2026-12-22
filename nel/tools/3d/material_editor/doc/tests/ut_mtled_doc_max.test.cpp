@@ -84,6 +84,7 @@
 #include "../../../pipeline_max/builtin/nel_objects.h"
 #include "../../../pipeline_max/builtin/node_impl.h"
 #include "../../../pipeline_max/builtin/param_block_2.h"
+#include "../../../pipeline_max/test_scene/unordered_keys.h"
 #include "../../../pipeline_max_export_common/appdata_util.h"
 #include "../../../pipeline_max_export_common/biped_rig.h"
 #include "../../../pipeline_max_export_common/export_ids.h"
@@ -2772,12 +2773,16 @@ TEST(CUTMtledDocMax, ARevertLoadsInTheBackground)
 namespace {
 
 /// A copy of a scene file of the repository, under the project's graphics folder as rel, whose stored time says the given
-/// ticks instead of those it has (the leaf 0x0070 of the time configuration of the Config stream, which the file has once)
-void copyAtTime(const CScratchProject &project, const std::string &source, sint32 storedTicks, sint32 ticks, const std::string &rel, std::string &copy)
+/// ticks instead of those it has (the leaf 0x0070 of the time configuration of the Config stream, which the file has once).
+/// With unordered its keys are not in the order of their times, and no value of them is read but the one the file stores
+void copyAtTime(const CScratchProject &project, const std::string &source, sint32 storedTicks, sint32 ticks, const std::string &rel, std::string &copy,
+    bool unordered = false)
 {
 	PIPELINE::MAX::CMaxDocument file;
 	std::string err;
 	ASSERT_TRUE(file.load(std::string(NEL_REPO_SOURCE) + source, err, false)) << err;
+	if (unordered)
+		EXPECT_GT(PIPELINE_TEST::unorderKeys(file.scene()), 0u);
 	ASSERT_TRUE(file.stream("Config"));
 	std::vector<uint8> config = *file.stream("Config");
 	const uint8 leaf[] = { 0x70, 0x00, 0x0a, 0x00, 0x00, 0x00, (uint8)(storedTicks & 0xff), (uint8)((storedTicks >> 8) & 0xff),
@@ -2797,12 +2802,12 @@ void copyAtTime(const CScratchProject &project, const std::string &source, sint3
 
 } // namespace
 
-TEST(CUTMtledDocMax, AValueTheFileDoesNotGiveAtItsTimeLeavesItsNodeOut)
+TEST(CUTMtledDocMax, AValueNotReadAtTheTimeOfTheFileLeavesItsNodeOut)
 {
 	CScratchProject project("doc_max_file_time");
 	// frame 50 is 8000 ticks, frame 25 4000
 	std::string copy;
-	copyAtTime(project, "nel/tools/3d/pipeline_max/test_scene/keyed_default_50.max", 8000, 4000, "max/keyed_default_25.max", copy);
+	copyAtTime(project, "nel/tools/3d/pipeline_max/test_scene/keyed_default_50.max", 8000, 4000, "max/keyed_default_25.max", copy, true);
 	ASSERT_FALSE(copy.empty());
 
 	CSession session;
@@ -2836,43 +2841,42 @@ TEST(CUTMtledDocMax, AValueTheFileDoesNotGiveAtItsTimeLeavesItsNodeOut)
 	EXPECT_TRUE(note);
 }
 
-// A copy of the test scene whose stored time says frame 25: the NeL Material nel_onoff, whose Export texture matrix an On/Off
-// controller with a key at frame 10 drives, is read at frame 0 only: it is not read, takes no edit, and says why; and so is
-// the skeleton
-TEST(CUTMtledDocMax, AMaterialTheFileDoesNotGiveAtItsTimeIsNotRead)
+// A copy of the test scene whose stored time says frame 25 and whose keys are not evaluated: the NeL Material nel_keyed, whose
+// shader type a Bezier Float controller drives, is not read, takes no edit, and says why; and so is the skeleton
+TEST(CUTMtledDocMax, AMaterialNotReadAtTheTimeOfTheFileIsNotShown)
 {
 	CScratchProject project("doc_max_file_time_material");
 	std::string copy;
-	copyAtTime(project, "nel/tools/3d/pipeline_max/test_scene/test_scene.max", 0, 4000, "max/test_scene_25.max", copy);
+	copyAtTime(project, "nel/tools/3d/pipeline_max/test_scene/test_scene.max", 0, 4000, "max/test_scene_25.max", copy, true);
 	ASSERT_FALSE(copy.empty());
 	CSession session;
 	ASSERT_TRUE(project.initSession(session));
 	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
 	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
-	const CMaterialNode *onOff = nullptr;
+	const CMaterialNode *keyed = nullptr;
 	for (TNodeId id : doc->nodeIds())
-		if (doc->node(id)->name() == "nel_onoff")
-			onOff = doc->node(id);
-	ASSERT_TRUE(onOff);
-	EXPECT_EQ(NodeUnsupported, onOff->kind());
+		if (doc->node(id)->name() == "nel_keyed")
+			keyed = doc->node(id);
+	ASSERT_TRUE(keyed);
+	EXPECT_EQ(NodeUnsupported, keyed->kind());
 	// (the value is named as one of the parameter of the material, not of a node)
-	EXPECT_TRUE(onOff->readOnlyReason().startsWith("The material is not read at the time the file was saved at: the parameter 'bExportTextureMatrix' of "
-	                                               "the material 'nel_onoff': its On/Off controller"))
-	    << onOff->readOnlyReason().toStdString();
+	EXPECT_TRUE(keyed->readOnlyReason().startsWith("The material is not read at the time the file was saved at: the parameter 'iShader' of "
+	                                               "the material 'nel_keyed': its Bezier Float controller"))
+	    << keyed->readOnlyReason().toStdString();
 	bool said = false;
-	for (const SProblem &problem : onOff->problems())
+	for (const SProblem &problem : keyed->problems())
 		said = said || (problem.Severity == SeverityError && problem.Text.contains("has no value at frame 25 that the tools read"));
 	EXPECT_TRUE(said);
 	// its node gives no shape, which its error says of the parameter of the material
 	for (const SDocShape &shape : doc->shapes())
-		EXPECT_NE("nel_onoff_node", shape.Name.toStdString());
+		EXPECT_NE("nel_keyed_node", shape.Name.toStdString());
 	bool nodeSaid = false;
 	for (const SProblem &message : doc->messages())
 		nodeSaid = nodeSaid
-		    || (message.Node == "nel_onoff_node" && message.Text.startsWith("Node 'nel_onoff_node' gives no shape: ")
-		        && message.Text.contains("(the parameter 'bExportTextureMatrix' of the material 'nel_onoff': its On/Off controller"));
+		    || (message.Node == "nel_keyed_node" && message.Text.startsWith("Node 'nel_keyed_node' gives no shape: ")
+		        && message.Text.contains("(the parameter 'iShader' of the material 'nel_keyed': its Bezier Float controller"));
 	EXPECT_TRUE(nodeSaid);
-	// the skeleton (Bip01, whose spine and head have TCB Rotation keys that hold no value at frame 25) is not read, which
+	// the skeleton (Bip01, whose spine and head have TCB Rotation keys, which are not evaluated at frame 25) is not read, which
 	// is said as such, and not as a file without Bip01
 	uint skeleton = 0, noRoot = 0;
 	for (const SProblem &message : doc->messages())
@@ -2945,9 +2949,9 @@ TEST(CUTMtledDocMax, TheInstanceMarkerOfAFileSavedAwayFromTick0IsAtTick0)
 }
 
 // A file saved at another frame shown at frame 0 (CDocument::setReadAtFrame0): the copy of the probe's file whose stored time
-// says frame 25 shows every box, those with keys at their keys of frame 0, says so, and its export plan runs the tools that
-// read the scene at a time with --frame 0 (not the animation nor the skeleton weight template); shown at the frame it was
-// saved at again, the boxes with keys are left out again
+// says frame 25 shows the boxes with keys at their keys of frame 0, says so, and its export plan runs the tools that
+// read the scene at a time with --frame 0 (not the animation nor the skeleton weight template); at the frame it was saved
+// at, before and again after, they are where their keys have them there (K2_twokeys 5/32 of the way from x 1 to 3)
 TEST(CUTMtledDocMax, AFileSavedAtAnotherFrameIsShownAtFrame0)
 {
 	CScratchProject project("doc_max_frame0");
@@ -2964,8 +2968,14 @@ TEST(CUTMtledDocMax, AFileSavedAtAnotherFrameIsShownAtFrame0)
 			names.insert(shape.Name.toStdString());
 		return names;
 	};
+	const auto placeOfK2 = [doc]() {
+		for (const SDocShape &shape : doc->shapes())
+			if (shape.Name == "K2_twokeys")
+				return shape.WorldMatrix.getPos().x;
+		return -1.f;
+	};
 	static const char *const boxes[] = { "K1_prekey", "K2_twokeys", "K3_key100", "K4_editoff", "K5_nokeys" };
-	EXPECT_EQ(0u, shapesOf().count("K2_twokeys"));
+	EXPECT_EQ(1.3125f, placeOfK2());
 	EXPECT_FALSE(doc->shownAtFrame0());
 	EXPECT_FALSE(doc->readAtFrame0());
 	QString why;
@@ -2980,6 +2990,7 @@ TEST(CUTMtledDocMax, AFileSavedAtAnotherFrameIsShownAtFrame0)
 	EXPECT_EQ("frame 25", doc->timeText().toStdString());
 	for (const char *box : boxes)
 		EXPECT_EQ(1u, shapesOf().count(box)) << box;
+	EXPECT_EQ(1.f, placeOfK2());
 	bool note = false;
 	for (const SProblem &message : doc->messages())
 	{
@@ -3010,7 +3021,7 @@ TEST(CUTMtledDocMax, AFileSavedAtAnotherFrameIsShownAtFrame0)
 	ASSERT_TRUE(waitFor([doc]() { return !doc->isLoading(); }, 60000));
 	ASSERT_TRUE(doc->isLoaded());
 	EXPECT_FALSE(doc->shownAtFrame0());
-	EXPECT_EQ(0u, shapesOf().count("K2_twokeys"));
+	EXPECT_EQ(1.3125f, placeOfK2());
 	EXPECT_EQ(1u, shapesOf().count("K5_nokeys"));
 	ASSERT_TRUE(exportContentOf(*doc, content, exportError)) << exportError.toStdString();
 	EXPECT_FALSE(content.AtFrame0);

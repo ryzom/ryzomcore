@@ -166,9 +166,8 @@ public:
 	bool size(float out[3], std::string &why) const;
 	/// The size as an export reads it, at the time of the file, the time the export tools read the node's matrix at, as
 	/// the export plugin reads both at the time of the time slider: the stored value, or for a size a controller drives
-	/// its value there (CParamBlock::getFloatAtFileTime; in a file saved at tick 0, a Bezier track gives the value of
-	/// its key at or before tick 0, not the curve between two keys). \a animated, when given, receives whether a
-	/// controller drives a size
+	/// its value there (CParamBlock::getFloatAtFileTime). \a animated, when given, receives whether a controller drives
+	/// a size
 	bool sizeAtFileTime(float out[3], std::string &why, bool *animated = NULL) const;
 	bool canSetSize(std::string &why) const;
 	/// Writes the sizes that differ. False with why for a size that is not positive

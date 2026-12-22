@@ -47,8 +47,14 @@
 #include <nel/misc/ucstring.h>
 #include <nel/misc/utf_string_view.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <memory>
+#include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -76,6 +82,7 @@
 #include "../../pipeline_max/builtin/storage/geom_buffers.h"
 #include "../../pipeline_max/max_document.h"
 #include "../../pipeline_max/tool_stamp.h"
+#include "../../pipeline_max/test_scene/unordered_keys.h"
 #include "../../pipeline_max_export_common/max_scene.h"
 
 #ifdef NL_OS_WINDOWS
@@ -2549,10 +2556,263 @@ std::string bitsOf(const float *v, uint n)
 
 } /* anonymous namespace */
 
+namespace {
+
+// The keys of a controller as a file stores them, and the values the modelling program gave of it (key_values.txt)
+struct SKeyValues
+{
+	std::string Label;
+	uint32 KeyChunk, Width, Before, After, Within;
+	TBytes Table, AutoIn, AutoOut;
+	std::vector<std::pair<sint32, std::vector<uint32>>> Values;
+};
+
+void readKeyValues(std::vector<SKeyValues> &out)
+{
+	std::ifstream file(PIPELINE_MAX_TEST_KEY_VALUES);
+	ASSERT_TRUE(file.is_open()) << PIPELINE_MAX_TEST_KEY_VALUES;
+	std::string line;
+	while (std::getline(file, line))
+	{
+		if (!line.empty() && line[line.size() - 1] == '\r') line.resize(line.size() - 1);
+		if (line.empty() || line[0] == '#') continue;
+		std::istringstream in(line);
+		char kind = 0;
+		in >> kind;
+		if (kind == 'C')
+		{
+			SKeyValues c;
+			in >> std::hex >> c.KeyChunk >> std::dec >> c.Width >> c.Before >> c.After >> c.Within;
+			std::getline(in >> std::ws, c.Label);
+			out.push_back(c);
+			continue;
+		}
+		ASSERT_FALSE(out.empty()) << line;
+		SKeyValues &c = out.back();
+		std::pair<sint32, std::vector<uint32>> value;
+		if (kind == 'V') in >> std::dec >> value.first;
+		uint32 dword;
+		while (in >> std::hex >> dword)
+		{
+			if (kind == 'V')
+				value.second.push_back(dword);
+			else if (kind == 'K')
+				put32(c.Table, dword);
+			else
+				put32(kind == 'I' ? c.AutoIn : c.AutoOut, dword);
+		}
+		if (kind == 'V') c.Values.push_back(value);
+	}
+}
+
+CControlKeyFramerBase *newKeyFramer(uint32 keyChunk)
+{
+	switch (keyChunk)
+	{
+	case 0x2511: return new CControlFloatLinear(nullptr);
+	case 0x2513: return new CControlPosLinear(nullptr);
+	case 0x2514: return new CControlRotLinear(nullptr);
+	case 0x2515: return new CControlScaleLinear(nullptr);
+	case 0x2521: return new CControlPosTCB(nullptr);
+	case 0x2522: return new CControlRotTCB(nullptr);
+	case 0x2523: return new CControlScaleTCB(nullptr);
+	case 0x2525: return new CControlFloatBezier(nullptr);
+	case 0x2526: return new CControlPosBezier(nullptr);
+	case 0x2528: return new CControlScaleBezier(nullptr);
+	default: return nullptr;
+	}
+}
+
+// The controller made of its chunks, as a file holds them
+CControlKeyFramerBase *keyFramerOf(const SKeyValues &c)
+{
+	CControlKeyFramerBase *controller = newKeyFramer(c.KeyChunk);
+	if (!controller) return nullptr;
+	std::vector<TBytes> chunks;
+	if (c.Before != 1 || c.After != 1)
+	{
+		TBytes before, after;
+		put32(before, c.Before);
+		put32(after, c.After);
+		chunks.push_back(cont(0x8499, { leaf(0x3000, before), leaf(0x3001, after) }));
+	}
+	chunks.push_back(cont(0x2532, {}));
+	chunks.push_back(c.AutoIn.empty() ? cont(0x2533, {}) : cont(0x2533, { leaf(0x2700, c.AutoIn) }));
+	chunks.push_back(c.AutoOut.empty() ? cont(0x2534, {}) : cont(0x2534, { leaf(0x2700, c.AutoOut) }));
+	chunks.push_back(leaf((uint16)c.KeyChunk, c.Table));
+	readObject(*controller, concat(chunks));
+	return controller;
+}
+
+float floatOfBits(uint32 bits)
+{
+	float f;
+	memcpy(&f, &bits, 4);
+	return f;
+}
+
+} /* anonymous namespace */
+
+// The values of keys at the times of the probe P_key_eval: between the keys, at them and out of their range, of every class of
+// key controller and every tangent and out-of-range type the library evaluates. The values are those the modelling program
+// gave: to the bit where the file of the values says 0, else within that many units in the last place of the greatest value
+// of the keys (of 1 for a rotation and for the scales)
+TEST(PipelineMaxWrite, KeysGiveTheValuesTheProgramGave)
+{
+	std::vector<SKeyValues> controllers;
+	readKeyValues(controllers);
+	EXPECT_GE(controllers.size(), 70u);
+	std::set<uint32> classes;
+	for (size_t i = 0; i < controllers.size(); ++i)
+	{
+		const SKeyValues &c = controllers[i];
+		SCOPED_TRACE(c.Label);
+		std::unique_ptr<CControlKeyFramerBase> controller(keyFramerOf(c));
+		ASSERT_TRUE(controller.get() != nullptr);
+		ASSERT_GT(controller->keyCount(), 0u);
+		classes.insert(c.KeyChunk);
+		EXPECT_FALSE(c.Values.empty());
+		double greatest = c.Width == 4 || c.Width == 7 ? 1.0 : 0.0;
+		const size_t keySize = c.Table.size() / controller->keyCount();
+		for (size_t k = 0; c.Width != 4 && k < controller->keyCount(); ++k)
+		{
+			for (uint32 v = 0; v < std::min(c.Width, (uint32)3); ++v)
+			{
+				float f;
+				memcpy(&f, &c.Table[k * keySize + 8 + v * 4], 4);
+				greatest = std::max(greatest, fabs((double)f));
+			}
+		}
+		const double unit = ldexp(1.0, ilogb(greatest) - 23);
+		for (size_t v = 0; v < c.Values.size(); ++v)
+		{
+			SCOPED_TRACE(c.Values[v].first);
+			float out[7];
+			std::string why;
+			ASSERT_TRUE(controller->keysValueAt(c.Values[v].first, out, why)) << why;
+			// (the scales the program printed are their factors)
+			for (size_t n = 0; n < c.Values[v].second.size(); ++n)
+			{
+				const float wanted = floatOfBits(c.Values[v].second[n]);
+				if (c.Within)
+					EXPECT_LE(fabs((double)out[n] - wanted), c.Within * unit) << n << ": " << out[n] << " not " << wanted;
+				else
+					EXPECT_EQ(wanted, out[n]) << n;
+			}
+		}
+	}
+	EXPECT_EQ(10u, classes.size());
+}
+
+// What of keys is not evaluated has no value, and why is said: keys of other handles or speeds than the graphics data has,
+// keys that are not in the order of their times, the out-of-range types whose value is not known, more than a full turn
+TEST(PipelineMaxWrite, KeysThatAreNotEvaluatedSayWhy)
+{
+	std::vector<SKeyValues> controllers;
+	readKeyValues(controllers);
+	const SKeyValues *bezier = nullptr, *rotation = nullptr;
+	for (size_t i = 0; i < controllers.size(); ++i)
+	{
+		if (controllers[i].Label.find("fp_custom_custom") != std::string::npos) bezier = &controllers[i];
+		if (controllers[i].Label.find("full turn") != std::string::npos) rotation = &controllers[i];
+	}
+	ASSERT_TRUE(bezier && rotation);
+	const auto whyNot = [](const SKeyValues &c, sint32 ticks) {
+		std::unique_ptr<CControlKeyFramerBase> controller(keyFramerOf(c));
+		float out[7];
+		std::string why;
+		return controller->keysValueAt(ticks, out, why) ? std::string("a value") : why;
+	};
+	// (the span with a custom tangent on both sides is the second of its three)
+	sint32 first, second;
+	memcpy(&first, &bezier->Table[28], 4);
+	memcpy(&second, &bezier->Table[56], 4);
+	const sint32 between = (first + second) / 2;
+	EXPECT_EQ("a value", whyNot(*bezier, between));
+	SKeyValues c = *bezier;
+	c.Table[28 + 4 + 1] |= 0x80; // 0x00008000
+	EXPECT_EQ("a key beside it is passed at a constant speed", whyNot(c, between));
+	c = *bezier;
+	c.Table[28 + 4 + 2] |= 0x10; // 0x00100000
+	EXPECT_EQ("the handles of a key beside it are set free of their times", whyNot(c, between));
+	c = *bezier;
+	const float half = 0.5f;
+	memcpy(&c.Table[28 + 24], &half, 4);
+	EXPECT_EQ("a custom handle of a key beside it is 0.5 of the span long, not a third", whyNot(c, between));
+	c = *bezier;
+	c.Table[28 + 4] |= 0x80;
+	c.Table[28 + 4 + 1] |= 0x1f;
+	EXPECT_EQ("a key beside it has the tangent type 7, which the tools do not know", whyNot(c, between));
+	c = *bezier;
+	std::swap_ranges(c.Table.begin() + 28, c.Table.begin() + 32, c.Table.begin() + 56);
+	EXPECT_EQ("its keys are not in the order of their times", whyNot(c, between));
+	EXPECT_EQ("its keys are not in the order of their times", whyNot(c, first));
+	c = *bezier;
+	c.Before = c.After = 6;
+	memcpy(&first, &c.Table[0], 4);
+	EXPECT_EQ("it goes on before its first key with the out-of-range type 'identity', which the tools do not reproduce", whyNot(c, first - 1));
+	EXPECT_EQ("a value", whyNot(c, first));
+
+	memcpy(&first, &rotation->Table[0], 4);
+	memcpy(&second, &rotation->Table[92], 4);
+	EXPECT_EQ("a value", whyNot(*rotation, (first + second) / 2));
+	c = *rotation;
+	const float turns = 9.f;
+	memcpy(&c.Table[92 + 8 + 48], &turns, 4);
+	EXPECT_EQ("it turns by more than one full turn between the keys beside it", whyNot(c, (first + second) / 2));
+	EXPECT_EQ("a value", whyNot(c, second));
+	c = *rotation;
+	c.Before = c.After = 5;
+	EXPECT_EQ("it goes on after its last key with the out-of-range type 'linear', which the tools do not reproduce for a rotation", whyNot(c, second + 1));
+}
+
+// A TCB Rotation key that stores another rotation than its axis and angle give (the one key of ma_wea_epee1m.max has neither):
+// the value the file stores decides while it holds, as the export plugin exports it, and nothing is read elsewhere
+TEST(PipelineMaxWrite, AKeyWithoutItsAxisHasTheStoredRotationWhileItHolds)
+{
+	SKeyValues c;
+	c.KeyChunk = 0x2522;
+	c.Before = c.After = 1;
+	const float turned[4] = { -0.70710689f, 0.f, 0.f, -0.70710671f };
+	put32(c.Table, 0);
+	put32(c.Table, 0x10);
+	for (int i = 0; i < 4; ++i)
+		putF(c.Table, turned[i]);
+	for (int i = 0; i < 9; ++i) // the parameters, the axis and the angle
+		putF(c.Table, 0.f);
+	for (int i = 0; i < 8; ++i) // the inner rotations
+		putF(c.Table, i % 4 == 3 ? 1.f : 0.f);
+	ASSERT_EQ(92u, c.Table.size());
+	const sint32 from[2] = { (sint32)0x80000000, 160 };
+	for (int f = 0; f < 2; ++f)
+	{
+		SCOPED_TRACE(f);
+		TBytes value, interval;
+		for (int i = 0; i < 4; ++i)
+			putF(value, turned[i]);
+		put32(interval, (uint32)from[f]);
+		put32(interval, 0x7fffffff);
+		CControlRotTCB controller(nullptr);
+		readObject(controller, concat({ leaf(0x2504, value), leaf(0x2500, interval), leaf(0x2522, c.Table) }));
+		float q[4];
+		std::string why;
+		EXPECT_FALSE(controller.keysValueAt(0, q, why));
+		EXPECT_EQ("its first key stores another rotation than its axis and angle give", why);
+		if (f)
+		{
+			EXPECT_THROW(controller.rotValueAt(0, q), EValueAtTime);
+			continue;
+		}
+		ASSERT_TRUE(controller.rotValueAt(0, q));
+		EXPECT_EQ(turned[0], q[0]);
+		EXPECT_EQ(turned[3], q[3]);
+	}
+}
+
 // The values of key controllers at a time, read from the file of the probe P_keyed_default saved at frame 50 and
 // compared with what the program printed of them (the README of the test scene): the stored value where the interval
-// it holds over holds the time, the value of a key at its time for the Bezier Position, Bezier Scale and TCB Rotation
-// controllers, the stored value of a controller without keys at every time, and EValueAtTime anywhere else
+// it holds over holds the time, the stored value of a controller without keys at every time, and the value of the keys
+// anywhere else, which at frame 50 is the stored one
 TEST(PipelineMaxWrite, ValuesOfKeyControllersAtATime)
 {
 	CMaxDocument doc(fullSceneClassRegistry());
@@ -2587,30 +2847,32 @@ TEST(PipelineMaxWrite, ValuesOfKeyControllersAtATime)
 	EXPECT_EQ("3f800000 3f800000 3f800000 0 0 0 3f800000", bitsOf(s, 7));
 	ASSERT_TRUE(k2.Scale->scaleValueAt(16000, s));
 	EXPECT_EQ("40000000 40000000 40000000 0 0 0 3f800000", bitsOf(s, 7));
-	// between the keys and past them, where the file holds no value: refused, never a value of another time
-	try
-	{
-		k2.Pos->posValueAt(4000, p);
-		ADD_FAILURE() << "a value at frame 25";
-	}
-	catch (const EValueAtTime &e)
-	{
-		EXPECT_EQ("Bezier Position", e.Controller);
-		EXPECT_EQ(4000, e.Ticks);
-		EXPECT_EQ("frame 25", e.TimeText);
-		EXPECT_EQ("its Bezier Position controller (0x00002008, 0x00000000) has no value at frame 25 that the tools read: it has 2 keys, from "
-		          "frame 0 to frame 100, between or past which the value is interpolated by rules the tools do not reproduce, and the value "
-		          "the file stores of it holds from frame 50 to frame 50. Save the file with the time slider at frame 0, where the tools "
-		          "read every controller",
-		    e.text());
-		EValueAtTime named = e;
-		named.setNode("K2_twokeys");
-		EXPECT_EQ("node 'K2_twokeys': " + e.text(), std::string(named.what()));
-	}
-	EXPECT_THROW(k2.Rot->rotValueAt(4000, q), EValueAtTime);
-	EXPECT_THROW(k2.Scale->scaleValueAt(20000, s), EValueAtTime);
-	// the keys of a file saved at another time than tick 0 are not edited: the stored value of that time would stay
+	// the keys give at frame 50 what the program evaluated there
 	std::string why;
+	float v[7];
+	ASSERT_TRUE(k2.Pos->keysValueAt(8000, v, why)) << why;
+	EXPECT_EQ("40000000 0 0", bitsOf(v, 3));
+	ASSERT_TRUE(k2.Rot->keysValueAt(8000, v, why)) << why;
+	EXPECT_EQ("0 0 bed8616c 3f6803c9", bitsOf(v, 4));
+	ASSERT_TRUE(k2.Scale->keysValueAt(8000, v, why)) << why;
+	EXPECT_EQ("3fc00000 3fc00000 3fc00000 0 0 0 3f800000", bitsOf(v, 7));
+	// between the keys, at frame 25: the position and the scale have auto tangents, level at both keys, and are 5/32 of the way
+	// at a quarter of the time; the turn from 10 to 90 degrees goes evenly, and is at 30
+	ASSERT_TRUE(k2.Pos->posValueAt(4000, p));
+	EXPECT_EQ("3fa80000 0 0", bitsOf(p, 3));
+	ASSERT_TRUE(k2.Rot->rotValueAt(4000, q));
+	EXPECT_NEAR(-0.25881905, q[2], 1e-6);
+	EXPECT_NEAR(0.96592583, q[3], 1e-6);
+	ASSERT_TRUE(k2.Scale->scaleValueAt(4000, s));
+	EXPECT_EQ("3f940000 3f940000 3f940000 0 0 0 3f800000", bitsOf(s, 7));
+	// past them the value of the last key
+	ASSERT_TRUE(k2.Pos->posValueAt(20000, p));
+	EXPECT_EQ("40400000 0 0", bitsOf(p, 3));
+	ASSERT_TRUE(k2.Rot->rotValueAt(20000, q));
+	EXPECT_EQ("0 0 bf3504f4 3f3504f3", bitsOf(q, 4));
+	ASSERT_TRUE(k2.Scale->scaleValueAt(20000, s));
+	EXPECT_EQ("40000000 40000000 40000000 0 0 0 3f800000", bitsOf(s, 7));
+	// the keys of a file saved at another time than tick 0 are not edited: the stored value of that time would stay
 	EXPECT_FALSE(k2.Pos->keyTableWritable(why));
 	EXPECT_EQ("the file was saved at frame 50, and stores the value of the controller there, which an edit of its keys would leave as it was: its "
 	          "keys are edited in a file saved with the time slider at frame 0",
@@ -2650,10 +2912,65 @@ TEST(PipelineMaxWrite, ValuesOfKeyControllersAtATime)
 		EXPECT_EQ("3f666666 3f4ccccd 3f333333 0 0 0 3f800000", bitsOf(s, 7));
 	}
 }
+
+// The value of a controller whose keys are not evaluated is that the file stores of it over its interval, and refused
+// anywhere else, never a value of another time: the error says the controller, the time, the keys and why, and what to do
+TEST(PipelineMaxWrite, AValueThatIsNotEvaluatedIsRefused)
+{
+	CMaxDocument doc(fullSceneClassRegistry());
+	std::string err;
+	ASSERT_TRUE(doc.load(PIPELINE_MAX_TEST_KEYED_50, err, false)) << err;
+	SKeyedNode k2;
+	ASSERT_TRUE(keyedNode(doc, "K2_twokeys", k2));
+	EXPECT_GT(PIPELINE_TEST::unorderKeys(doc.scene()), 0u);
+	float p[3], q[4], s[7];
+	ASSERT_TRUE(k2.Pos->posValue(p));
+	EXPECT_EQ("40000000 0 0", bitsOf(p, 3));
+	try
+	{
+		k2.Pos->posValueAt(4000, p);
+		ADD_FAILURE() << "a value at frame 25";
+	}
+	catch (const EValueAtTime &e)
+	{
+		EXPECT_EQ("Bezier Position", e.Controller);
+		EXPECT_EQ(4000, e.Ticks);
+		EXPECT_TRUE(e.TimeKnown);
+		EXPECT_EQ("frame 25", e.TimeText);
+		EXPECT_FALSE(e.Given);
+		EXPECT_EQ("its Bezier Position controller (0x00002008, 0x00000000) has no value at frame 25 that the tools read: it has 2 keys, from "
+		          "frame 100 to frame 0, and its keys are not in the order of their times, and the value the file stores of it holds from frame "
+		          "50 to frame 50. Put a key there, or save the file with the time slider there, which stores its value",
+		    e.text());
+		EValueAtTime named = e;
+		named.setNode("K2_twokeys");
+		EXPECT_EQ("node 'K2_twokeys': " + e.text(), std::string(named.what()));
+	}
+	EXPECT_THROW(k2.Rot->rotValueAt(4000, q), EValueAtTime);
+	EXPECT_THROW(k2.Scale->scaleValueAt(20000, s), EValueAtTime);
+
+	// the same at a frame the scene is given, which the error says
+	std::string why;
+	ASSERT_TRUE(doc.scene()->setGivenFrame(25, why)) << why;
+	try
+	{
+		k2.Pos->posValue(p);
+		ADD_FAILURE() << "a value at frame 25";
+	}
+	catch (const EValueAtTime &e)
+	{
+		EXPECT_TRUE(e.Given);
+		EXPECT_EQ("its Bezier Position controller (0x00002008, 0x00000000) has no value at frame 25, the given frame, that the tools read: it has 2 "
+		          "keys, from frame 100 to frame 0, and its keys are not in the order of their times, and the value the file stores of it holds "
+		          "from frame 50 to frame 50. Put a key there, or save the file with the time slider there, which stores its value",
+		    e.text());
+	}
+}
+
 // The scene of the probe's file saved at frame 50 read at a frame it is given (CScene::setGivenFrame): at frame 0 as the tools
-// read every file before they took its time, the key table bracketed at tick 0 (the values printed at frame 0 for the keys
-// there), whatever the interval of the stored values; at frame 25, where the file holds no value of a controller with keys,
-// refused with the given frame named; the keys are not edited at either frame, as the file is read again at frame 50
+// read every file before they took its time, the value of the keys at tick 0 (the values printed at frame 0 for the keys
+// there), whatever the interval of the stored values; at frame 25 the value of the keys there; the keys are not edited at
+// either frame, as the file is read again at frame 50
 TEST(PipelineMaxWrite, ValuesAtAFrameTheSceneIsGiven)
 {
 	CMaxDocument doc(fullSceneClassRegistry());
@@ -2696,20 +3013,8 @@ TEST(PipelineMaxWrite, ValuesAtAFrameTheSceneIsGiven)
 	ASSERT_TRUE(scene->setGivenFrame(25, why)) << why;
 	ASSERT_TRUE(scene->readTime(ticks, why));
 	EXPECT_EQ(4000, ticks);
-	try
-	{
-		k2.Pos->posValue(p);
-		ADD_FAILURE() << "a value at frame 25";
-	}
-	catch (const EValueAtTime &e)
-	{
-		EXPECT_TRUE(e.Given);
-		EXPECT_EQ("its Bezier Position controller (0x00002008, 0x00000000) has no value at frame 25, the given frame, that the tools read: it has 2 "
-		          "keys, from frame 0 to frame 100, between or past which the value is interpolated by rules the tools do not reproduce, and the "
-		          "value the file stores of it holds from frame 50 to frame 50. Read the file at frame 0, or at the frame it was saved at, where "
-		          "the tools read every controller",
-		    e.text());
-	}
+	ASSERT_TRUE(k2.Pos->posValue(p));
+	EXPECT_EQ("3fa80000 0 0", bitsOf(p, 3));
 	ASSERT_TRUE(k5.Scale->scaleValue(s));
 	EXPECT_EQ("3f666666 3f4ccccd 3f333333 0 0 0 3f800000", bitsOf(s, 7));
 

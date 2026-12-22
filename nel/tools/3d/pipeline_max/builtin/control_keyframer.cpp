@@ -6,6 +6,7 @@
  * \author Claude Fable 5
  * \author Claude Opus 4.8
  * \author Claude Opus 5.5
+ * \author Claude Opus 5.6
  * Typed classes for the builtin keyframe animation controllers.
  */
 
@@ -32,6 +33,8 @@
 #include "control_keyframer.h"
 
 // STL includes
+#include <cmath>
+#include <cstddef>
 #include <cstring>
 
 // NeL includes
@@ -40,6 +43,7 @@
 #include <nel/misc/ucstring.h>
 
 // Project includes
+#include "key_interpolation.h"
 
 using namespace std;
 
@@ -65,18 +69,48 @@ nlctassert(sizeof(CStorageTCBScaleKey) == 112);
 #define PMB_CTRL_UNKNOWN3002_CHUNK_ID 0x3002
 #define PMB_CTRL_RANGE_CHUNK_ID 0x3003
 #define PMB_CTRL_UNKNOWN3005_CHUNK_ID 0x3005
-#define PMB_CTRL_UNKNOWN2532_CHUNK_ID 0x2532
-#define PMB_CTRL_UNKNOWN2533_CHUNK_ID 0x2533
-#define PMB_CTRL_UNKNOWN2534_CHUNK_ID 0x2534
-// Leading empty marker on Bezier Point3 / Color controllers (before the default value).
-// Must be known so the claim loop reaches the 0x2526 key table.
-#define PMB_CTRL_POINT3_MARKER_CHUNK_ID 0x8499
+// The custom tangents of a Bezier controller that are auto ones, a bit per key (chunk 0x2700: the count of keys, then the
+// bits): of keys with one on either side, on the arriving, and on the leaving side
+#define PMB_CTRL_AUTO_CHUNK_ID 0x2532
+#define PMB_CTRL_AUTO_IN_CHUNK_ID 0x2533
+#define PMB_CTRL_AUTO_OUT_CHUNK_ID 0x2534
+#define PMB_CTRL_AUTO_BITS_CHUNK_ID 0x2700
+// Key-table chunk ids
+#define PMB_CTRL_KEYS_LIN_FLOAT_CHUNK_ID 0x2511
+#define PMB_CTRL_KEYS_LIN_POS_CHUNK_ID 0x2513
+#define PMB_CTRL_KEYS_LIN_ROT_CHUNK_ID 0x2514
+#define PMB_CTRL_KEYS_LIN_SCALE_CHUNK_ID 0x2515
+#define PMB_CTRL_KEYS_BEZ_FLOAT_CHUNK_ID 0x2525
+#define PMB_CTRL_KEYS_BEZ_POS_CHUNK_ID 0x2526
+#define PMB_CTRL_KEYS_BEZ_SCALE_CHUNK_ID 0x2528
+#define PMB_CTRL_KEYS_TCB_POS_CHUNK_ID 0x2521
+#define PMB_CTRL_KEYS_TCB_ROT_CHUNK_ID 0x2522
+#define PMB_CTRL_KEYS_TCB_SCALE_CHUNK_ID 0x2523
+
+// What the controller does out of the range of its keys: a container of the types before (0x3000) and after it (0x3001),
+// before the default value; empty for the constant type. Must be known so the claim loop reaches the key table.
+#define PMB_CTRL_OUT_OF_RANGE_CHUNK_ID 0x8499
+#define PMB_CTRL_OUT_OF_RANGE_BEFORE_CHUNK_ID 0x3000
+#define PMB_CTRL_OUT_OF_RANGE_AFTER_CHUNK_ID 0x3001
+
+EValueAtTime::EValueAtTime(const std::string &controller, const NLMISC::CClassId &classId, const std::string &why)
+    : Controller(controller)
+    , ClassId(classId)
+    , Ticks(0)
+    , TimeKnown(false)
+    , TimeText("the time of its file")
+    , Why(why)
+    , Given(false)
+{
+	_Reason = text();
+}
 
 EValueAtTime::EValueAtTime(const std::string &controller, const NLMISC::CClassId &classId, sint32 ticks, const std::string &timeText, const std::string &why,
     bool given)
     : Controller(controller)
     , ClassId(classId)
     , Ticks(ticks)
+    , TimeKnown(true)
     , TimeText(timeText)
     , Why(why)
     , Given(given)
@@ -94,12 +128,11 @@ std::string EValueAtTime::text() const
 	else if (!Material.empty())
 		owner = "the material '" + Material + "': ";
 	const std::string what = owner
-	    + (Given ? NLMISC::toString("its %s controller (0x%08x, 0x%08x) has no value at %s, the given frame, that the tools read: %s. Read the "
-	                                "file at frame 0, or at the frame it was saved at, where the tools read every controller",
-	                   Controller.c_str(), ClassId.a(), ClassId.b(), TimeText.c_str(), Why.c_str())
-	             : NLMISC::toString("its %s controller (0x%08x, 0x%08x) has no value at %s that the tools read: %s. Save the file with the time "
-	                                "slider at frame 0, where the tools read every controller",
-	                   Controller.c_str(), ClassId.a(), ClassId.b(), TimeText.c_str(), Why.c_str()));
+	    + NLMISC::toString("its %s controller (0x%08x, 0x%08x) has no value at %s%s that the tools read: ", Controller.c_str(), ClassId.a(), ClassId.b(),
+	        TimeText.c_str(), Given ? ", the given frame," : "")
+	    + Why
+	    + (TimeKnown ? ". Put a key there, or save the file with the time slider there, which stores its value"
+	                 : ". Read the file at frame 0, or save it again, which stores its time");
 	return Node.empty() ? what : "node '" + Node + "': " + what;
 }
 
@@ -154,10 +187,10 @@ bool CControlKeyFramerBase::isKnownChunkId(uint16 id) const
 	case PMB_CTRL_UNKNOWN3002_CHUNK_ID:
 	case PMB_CTRL_RANGE_CHUNK_ID:
 	case PMB_CTRL_UNKNOWN3005_CHUNK_ID:
-	case PMB_CTRL_UNKNOWN2532_CHUNK_ID:
-	case PMB_CTRL_UNKNOWN2533_CHUNK_ID:
-	case PMB_CTRL_UNKNOWN2534_CHUNK_ID:
-	case PMB_CTRL_POINT3_MARKER_CHUNK_ID: // 0x8499 — Point3/Color leading marker
+	case PMB_CTRL_AUTO_CHUNK_ID:
+	case PMB_CTRL_AUTO_IN_CHUNK_ID:
+	case PMB_CTRL_AUTO_OUT_CHUNK_ID:
+	case PMB_CTRL_OUT_OF_RANGE_CHUNK_ID:
 		return true;
 	}
 	if (id == m_DefaultChunkId) return true;
@@ -356,55 +389,414 @@ bool CControlKeyFramerBase::storedInterval(sint32 &start, sint32 &end) const
 	return true;
 }
 
-CControlKeyFramerBase::TValueSource CControlKeyFramerBase::valueSourceAt(sint32 ticks, uint &key) const
+const CStorageContainer *CControlKeyFramerBase::claimedContainer(uint16 id) const
 {
-	key = 0;
-	// A scene read at tick 0, at tick 0: as the tools have always read it (CScene::readTime: a file saved at tick 0, or
-	// a file read at frame 0 it was given)
+	for (TStorageObjectConstIt it = m_Claimed.begin(), end = m_Claimed.end(); it != end; ++it)
+		if (it->first == id) return dynamic_cast<const CStorageContainer *>(it->second);
+	return nullptr;
+}
+
+sint32 CControlKeyFramerBase::keyTime(uint key) const
+{
+	sint32 time;
+	memcpy(&time, (const uint8 *)keyData() + (size_t)key * m_KeySize, 4);
+	return time;
+}
+
+namespace {
+
+// The dword at an index of the raw chunk of a container; false when it does not hold it
+bool dwordOf(const CStorageContainer *container, uint16 id, uint index, uint32 &out)
+{
+	const CStorageRaw *raw = container ? dynamic_cast<const CStorageRaw *>(container->findStorageObject(id)) : nullptr;
+	if (!raw || raw->Value.size() < ((size_t)index + 1) * 4) return false;
+	memcpy(&out, nlVectorData(raw->Value) + (size_t)index * 4, 4);
+	return true;
+}
+
+// Whether the bit of the key is set in a container of the auto tangents
+bool autoBit(const CStorageContainer *container, uint key)
+{
+	uint32 bits;
+	return dwordOf(container, PMB_CTRL_AUTO_BITS_CHUNK_ID, 1 + key / 32, bits) && ((bits >> (key % 32)) & 1) != 0;
+}
+
+// Where the fields of a key are in its record, for the controllers whose values are interpolated component by component
+struct SKeyLayout
+{
+	uint16 KeyChunkId;
+	enum TInterpolation
+	{
+		Linear,
+		Bezier,
+		TCB
+	} Interpolation;
+	uint Components;
+	size_t Val;
+	/// The axes of a scale (0: not a scale)
+	size_t ScaleAxes;
+	size_t InTan, OutTan;
+	/// The lengths of a Bezier key, or the easing of a TCB key
+	size_t InExtent, OutExtent;
+};
+
+const SKeyLayout s_KeyLayouts[] = {
+	{ PMB_CTRL_KEYS_LIN_FLOAT_CHUNK_ID, SKeyLayout::Linear, 1, offsetof(CStorageLinFloatKey, Val), 0, 0, 0, 0, 0 },
+	{ PMB_CTRL_KEYS_LIN_POS_CHUNK_ID, SKeyLayout::Linear, 3, offsetof(CStorageLinPoint3Key, Val), 0, 0, 0, 0, 0 },
+	{ PMB_CTRL_KEYS_LIN_SCALE_CHUNK_ID, SKeyLayout::Linear, 3, offsetof(CStorageLinScaleKey, S), offsetof(CStorageLinScaleKey, Q), 0, 0, 0, 0 },
+	{ PMB_CTRL_KEYS_BEZ_FLOAT_CHUNK_ID, SKeyLayout::Bezier, 1, offsetof(CStorageBezFloatKey, Val), 0, offsetof(CStorageBezFloatKey, InTan), offsetof(CStorageBezFloatKey, OutTan),
+	    offsetof(CStorageBezFloatKey, InLen), offsetof(CStorageBezFloatKey, OutLen) },
+	{ PMB_CTRL_KEYS_BEZ_POS_CHUNK_ID, SKeyLayout::Bezier, 3, offsetof(CStorageBezPoint3Key, Val), 0, offsetof(CStorageBezPoint3Key, InTan), offsetof(CStorageBezPoint3Key, OutTan),
+	    offsetof(CStorageBezPoint3Key, InLen), offsetof(CStorageBezPoint3Key, OutLen) },
+	{ PMB_CTRL_KEYS_BEZ_SCALE_CHUNK_ID, SKeyLayout::Bezier, 3, offsetof(CStorageBezScaleKey, S), offsetof(CStorageBezScaleKey, Q), offsetof(CStorageBezScaleKey, InTan),
+	    offsetof(CStorageBezScaleKey, OutTan), offsetof(CStorageBezScaleKey, InLen), offsetof(CStorageBezScaleKey, OutLen) },
+	{ PMB_CTRL_KEYS_TCB_POS_CHUNK_ID, SKeyLayout::TCB, 3, offsetof(CStorageTCBPoint3Key, Val), 0, offsetof(CStorageTCBPoint3Key, InTan), offsetof(CStorageTCBPoint3Key, OutTan),
+	    offsetof(CStorageTCBPoint3Key, EaseIn), offsetof(CStorageTCBPoint3Key, EaseOut) },
+	{ PMB_CTRL_KEYS_TCB_SCALE_CHUNK_ID, SKeyLayout::TCB, 3, offsetof(CStorageTCBScaleKey, S), offsetof(CStorageTCBScaleKey, Q), offsetof(CStorageTCBScaleKey, InTan),
+	    offsetof(CStorageTCBScaleKey, OutTan), offsetof(CStorageTCBScaleKey, EaseIn), offsetof(CStorageTCBScaleKey, EaseOut) }
+};
+
+const SKeyLayout *keyLayout(uint16 keyChunkId)
+{
+	for (size_t i = 0; i < sizeof(s_KeyLayouts) / sizeof(s_KeyLayouts[0]); ++i)
+		if (s_KeyLayouts[i].KeyChunkId == keyChunkId) return &s_KeyLayouts[i];
+	return nullptr;
+}
+
+// How far the components of two rotations are apart that are the same but for rounding
+const float s_SameRotation = 1e-5f;
+
+inline float floatAt(const uint8 *key, size_t offset, uint component = 0)
+{
+	float v;
+	memcpy(&v, key + offset + component * 4, 4);
+	return v;
+}
+
+inline uint32 flagsOf(const uint8 *key)
+{
+	uint32 v;
+	memcpy(&v, key + 4, 4);
+	return v;
+}
+
+// Whether a side of a Bezier key is one the interpolation reproduces; why otherwise
+bool bezierSideKnown(uint32 flags, const KEYINTERPOLATION::SSide &side, std::string &why)
+{
+	if (flags & KEYINTERPOLATION::KeyFlagConstantVelocity)
+		why = "a key beside it is passed at a constant speed";
+	else if (side.Type > KEYINTERPOLATION::TangentCustom)
+		why = NLMISC::toString("a key beside it has the tangent type %u, which the tools do not know", side.Type);
+	else if (side.Type == KEYINTERPOLATION::TangentCustom && (flags & KEYINTERPOLATION::KeyFlagFreeHandle))
+		why = "the handles of a key beside it are set free of their times";
+	else if (side.Type == KEYINTERPOLATION::TangentCustom && !side.Auto && !(fabsf(side.Length - 1.0f / 3.0f) < 1e-3f))
+		why = NLMISC::toString("a custom handle of a key beside it is %g of the span long, not a third", side.Length);
+	else
+		return true;
+	return false;
+}
+
+// The tangent of a side of a Bezier key: the one it stores, unless the type of the side has one the keys give and that is
+// another, which the program then takes (the keys were edited since it was saved)
+void currentTangent(const std::vector<KEYINTERPOLATION::SBezierKey> &keys, uint key, bool leaving, float &tangent)
+{
+	float own;
+	if (KEYINTERPOLATION::bezierTangent(keys, key, leaving, own) && !(fabsf(own - tangent) <= 1e-6f * (fabsf(own) + fabsf(tangent)))) tangent = own;
+}
+
+} /* anonymous namespace */
+
+uint32 CControlKeyFramerBase::outOfRangeType(bool before) const
+{
+	uint32 type;
+	if (dwordOf(claimedContainer(PMB_CTRL_OUT_OF_RANGE_CHUNK_ID), before ? PMB_CTRL_OUT_OF_RANGE_BEFORE_CHUNK_ID : PMB_CTRL_OUT_OF_RANGE_AFTER_CHUNK_ID, 0, type))
+		return type;
+	return KEYINTERPOLATION::OutConstant;
+}
+
+bool CControlKeyFramerBase::keysValueInRange(sint32 ticks, float *out, std::string &why) const
+{
+	const uint n = keyCount();
+	const uint8 *data = (const uint8 *)keyData();
+	// The span the time is in: at a key the one that starts there, at the last key none
+	uint i = 0;
+	while (i + 1 < n && keyTime(i + 1) <= ticks)
+		++i;
+	// (of keys at the same time as the first, the first)
+	if (ticks == keyTime(0)) i = 0;
+	const bool atKey = i + 1 == n || ticks == keyTime(i);
+	const uint8 *k0 = data + (size_t)i * m_KeySize;
+	const uint8 *k1 = atKey && i + 1 == n ? k0 : k0 + m_KeySize;
+	const float u = atKey ? 0.0f : (float)(((double)ticks - (double)keyTime(i)) / ((double)keyTime(i + 1) - (double)keyTime(i)));
+
+	if (const CControlRotLinear *c = dynamic_cast<const CControlRotLinear *>(this))
+	{
+		if (atKey)
+		{
+			memcpy(out, c->keys()[i].Quat, 16);
+			return true;
+		}
+		if (KEYINTERPOLATION::slerp(c->keys()[i].Quat, c->keys()[i + 1].Quat, u, out)) return true;
+		why = "the rotations of the keys beside it are nearly opposite";
+		return false;
+	}
+	if (const CControlRotTCB *c = dynamic_cast<const CControlRotTCB *>(this))
+	{
+		KEYINTERPOLATION::STCBRotations rotations;
+		KEYINTERPOLATION::tcbRotations(c->keys(), n, rotations);
+		for (int v = 0; v < 4; ++v)
+		{
+			if (!(fabsf(rotations.Keys[0].Rot[v] - c->keys()[0].AbsQuat[v]) <= s_SameRotation))
+			{
+				// (420 controllers of the graphics data with one key, most of them without an axis: the value the file stores
+				// of them is that of the key and holds at every time, but for one that holds at frame 0)
+				why = "its first key stores another rotation than its axis and angle give";
+				return false;
+			}
+		}
+		if (rotations.FarthestStored != 0.0f && (i == 0 || i + 2 >= n)
+		    && (outOfRangeType(true) == KEYINTERPOLATION::OutLoop || outOfRangeType(false) == KEYINTERPOLATION::OutLoop))
+		{
+			// The inner rotations of the end keys go on over the end of the loop
+			why = "it loops, its keys do not store the rotations of their axes and angles, and the tools do not make those of a loop";
+			return false;
+		}
+		// The program evaluates the span at a key too, which does not always give the rotation of the key to the bit
+		if (i + 1 < n && keyTime(i) < keyTime(i + 1) && KEYINTERPOLATION::tcbRotation(c->keys(), rotations, i, u, out)) return true;
+		if (atKey)
+		{
+			memcpy(out, rotations.Keys[i].Rot, 16);
+			return true;
+		}
+		why = fabsf(c->keys()[i + 1].Angle) > 6.3f ? "it turns by more than one full turn between the keys beside it"
+		                                           : "the rotations of the keys beside it are nearly opposite";
+		return false;
+	}
+
+	const SKeyLayout *layout = keyLayout(m_KeyChunkId);
+	if (!layout)
+	{
+		why = "the tools do not know its keys";
+		return false;
+	}
+	if (layout->ScaleAxes)
+	{
+		float q0[4], q1[4];
+		memcpy(q0, k0 + layout->ScaleAxes, 16);
+		memcpy(q1, k1 + layout->ScaleAxes, 16);
+		if (atKey)
+			memcpy(out + 3, q0, 16);
+		else if (!KEYINTERPOLATION::slerp(q0, q1, u, out + 3))
+		{
+			why = "the axes of the scales of the keys beside it are nearly opposite";
+			return false;
+		}
+	}
+	if (atKey)
+	{
+		memcpy(out, k0 + layout->Val, layout->Components * 4);
+		return true;
+	}
+	const float eased = layout->Interpolation == SKeyLayout::TCB ? KEYINTERPOLATION::ease(u, floatAt(k0, layout->OutExtent), floatAt(k1, layout->InExtent)) : u;
+	std::vector<KEYINTERPOLATION::SBezierKey> keys;
+	const CStorageContainer *autoIn = nullptr, *autoOut = nullptr;
+	double ticksPerFrame = 0.0;
+	if (layout->Interpolation == SKeyLayout::Bezier)
+	{
+		autoIn = claimedContainer(PMB_CTRL_AUTO_IN_CHUNK_ID);
+		autoOut = claimedContainer(PMB_CTRL_AUTO_OUT_CHUNK_ID);
+		ticksPerFrame = 4800.0 / (double)frameRate();
+		keys.resize(n);
+		for (uint k = 0; k < n; ++k)
+		{
+			keys[k].Time = keyTime(k);
+			keys[k].Flags = flagsOf(data + (size_t)k * m_KeySize);
+			keys[k].AutoIn = autoBit(autoIn, k);
+			keys[k].AutoOut = autoBit(autoOut, k);
+		}
+	}
+	for (uint c = 0; c < layout->Components; ++c)
+	{
+		const float v0 = floatAt(k0, layout->Val, c), v1 = floatAt(k1, layout->Val, c);
+		switch (layout->Interpolation)
+		{
+		case SKeyLayout::Linear:
+			out[c] = KEYINTERPOLATION::linear(v0, v1, u);
+			break;
+		case SKeyLayout::TCB:
+			out[c] = KEYINTERPOLATION::hermite(v0, v1, floatAt(k0, layout->OutTan, c), floatAt(k1, layout->InTan, c), eased);
+			break;
+		case SKeyLayout::Bezier: {
+			for (uint k = 0; k < n; ++k)
+				keys[k].Value = floatAt(data + (size_t)k * m_KeySize, layout->Val, c);
+			KEYINTERPOLATION::SSide leaving, arriving;
+			leaving.Type = KEYINTERPOLATION::keyOutType(keys[i].Flags);
+			leaving.Auto = keys[i].AutoOut;
+			leaving.Tangent = floatAt(k0, layout->OutTan, c);
+			leaving.Length = floatAt(k0, layout->OutExtent, c);
+			arriving.Type = KEYINTERPOLATION::keyInType(keys[i + 1].Flags);
+			arriving.Auto = keys[i + 1].AutoIn;
+			arriving.Tangent = floatAt(k1, layout->InTan, c);
+			arriving.Length = floatAt(k1, layout->InExtent, c);
+			if (!bezierSideKnown(keys[i].Flags, leaving, why) || !bezierSideKnown(keys[i + 1].Flags, arriving, why)) return false;
+			currentTangent(keys, i, true, leaving.Tangent);
+			currentTangent(keys, i + 1, false, arriving.Tangent);
+			out[c] = KEYINTERPOLATION::bezier(keys[i].Time, keys[i + 1].Time, ticks, v0, v1, leaving, arriving, ticksPerFrame);
+			break;
+		}
+		}
+	}
+	return true;
+}
+
+bool CControlKeyFramerBase::keysValueAt(sint32 ticks, float *out, std::string &why) const
+{
+	using namespace KEYINTERPOLATION;
+	const uint n = keyCount();
+	if (!n)
+	{
+		why = keyless() ? std::string("it has no keys")
+		                : NLMISC::toString("its key table is of %u bytes, whose keys the tools do not read", (uint32)m_KeyTable->Value.size());
+		return false;
+	}
+	for (uint k = 1; k < n; ++k)
+	{
+		if (keyTime(k) < keyTime(k - 1))
+		{
+			why = "its keys are not in the order of their times";
+			return false;
+		}
+	}
+	for (uint k = 0; k < nbReferences(); ++k)
+	{
+		if (getReference(k))
+		{
+			why = "an ease or a multiplier curve is on it";
+			return false;
+		}
+	}
+	const sint32 first = keyTime(0), last = keyTime(n - 1);
+	if (ticks >= first && ticks <= last) return keysValueInRange(ticks, out, why);
+	const bool before = ticks < first;
+	const uint32 type = first == last ? (uint32)OutConstant : outOfRangeType(before);
+	const SKeyLayout *layout = keyLayout(m_KeyChunkId);
+	switch (type)
+	{
+	case OutConstant:
+		return keysValueInRange(before ? first : last, out, why);
+	case OutCycle:
+	case OutLoop:
+		return keysValueInRange(cycleTime(first, last, ticks), out, why);
+	case OutPingPong: {
+		const sint32 t = cycleTime(first, last, ticks);
+		return keysValueInRange(cycles(first, last, ticks) % 2 ? first + (last - t) : t, out, why);
+	}
+	case OutLinear: {
+		// Along the first, or the last tick of the range
+		if (!layout) break;
+		float a[7], b[7];
+		if (!keysValueInRange(before ? first : last - 1, a, why) || !keysValueInRange(before ? first + 1 : last, b, why)) return false;
+		const float away = (float)((double)ticks - (double)(before ? first : last));
+		for (uint c = 0; c < layout->Components; ++c)
+		{
+			const float step = (float)((double)b[c] - (double)a[c]);
+			const float whole = (float)((double)step * (double)away);
+			out[c] = (float)((double)(before ? a[c] : b[c]) + (double)whole);
+		}
+		// (the axes of a scale stay those of the inner end of the first tick, and those of the last)
+		if (layout->ScaleAxes) memcpy(out + 3, b + 3, 16);
+		return true;
+	}
+	case OutRelativeRepeat: {
+		float a[7], b[7];
+		if (!keysValueInRange(cycleTime(first, last, ticks), out, why) || !keysValueInRange(first, a, why) || !keysValueInRange(last, b, why)) return false;
+		const sint32 count = cycles(first, last, ticks);
+		if (layout)
+		{
+			for (uint c = 0; c < layout->Components; ++c)
+			{
+				const float whole = (float)(before ? (double)a[c] - (double)b[c] : (double)b[c] - (double)a[c]);
+				const float offset = (float)((double)whole * (double)count);
+				out[c] = (float)((double)out[c] + (double)offset);
+			}
+			return true;
+		}
+		// A rotation is turned by the turn of the whole range once for each repeat
+		const float *from = before ? b : a, *to = before ? a : b;
+		const float back[4] = { -from[0], -from[1], -from[2], from[3] };
+		float whole[4];
+		multiply(back, to, whole);
+		for (sint32 k = 0; k < count; ++k)
+			multiply(out, whole, out);
+		return true;
+	}
+	default:
+		break;
+	}
+	std::string typeName = NLMISC::toString(type);
+	if (type == OutLinear) typeName = "linear";
+	if (type == OutIdentity) typeName = "identity";
+	why = NLMISC::toString("it goes on %s its %s key with the out-of-range type '%s', which the tools do not reproduce%s", before ? "before" : "after",
+	    before ? "first" : "last", typeName.c_str(), layout ? "" : " for a rotation");
+	return false;
+}
+
+bool CControlKeyFramerBase::storedRotationAtKey(sint32 ticks, float *rotation) const
+{
+	const CControlRotTCB *c = dynamic_cast<const CControlRotTCB *>(this);
+	if (!c) return true;
+	const uint n = keyCount();
+	uint key = 0;
+	if (ticks < keyTime(0) ? outOfRangeType(true) != KEYINTERPOLATION::OutConstant : ticks > keyTime(n - 1) && outOfRangeType(false) != KEYINTERPOLATION::OutConstant)
+		return true;
+	if (ticks >= keyTime(n - 1) && ticks != keyTime(0))
+		key = n - 1;
+	else if (ticks > keyTime(0))
+	{
+		while (keyTime(key) < ticks)
+			++key;
+		if (keyTime(key) != ticks) return true;
+	}
+	const float *stored = c->keys()[key].AbsQuat;
+	for (int i = 0; i < 4; ++i)
+		if (!(fabsf(stored[i] - rotation[i]) <= s_SameRotation)) return false;
+	memcpy(rotation, stored, 16);
+	return true;
+}
+
+CControlKeyFramerBase::TValueSource CControlKeyFramerBase::valueSourceAt(sint32 ticks, float *keysValue, uint count) const
+{
+	// A class of another count of values holds none of this one
+	const SKeyLayout *layout = keyLayout(m_KeyChunkId);
+	if (count != (layout ? (layout->ScaleAxes ? 7 : layout->Components) : 4)) return ValueStored;
+	// One value at every time
+	if (keyless()) return ValueStored;
+	// A scene read at tick 0, at tick 0: the keys first (CScene::readTime: a file saved at tick 0, or a file read at frame 0
+	// it was given)
 	sint32 readTicks = 0;
 	std::string why;
 	const bool readKnown = readTime(readTicks, why);
-	if (ticks == 0 && readKnown && readTicks == 0) return ValueBracketAt0;
-	// One value at every time
-	if (keyless()) return ValueStored;
-	// The program's own evaluation, where it holds
+	why.clear();
 	sint32 start, end;
 	const bool hasInterval = storedInterval(start, end);
-	if (hasInterval && start <= ticks && ticks <= end) return ValueStored;
-	// On a key of the classes whose keys hold the value the program evaluates there
-	const uint n = keyCount();
-	if (n && (dynamic_cast<const CControlPosBezier *>(this) || dynamic_cast<const CControlScaleBezier *>(this) || dynamic_cast<const CControlRotTCB *>(this)))
+	const bool holds = hasInterval && start <= ticks && ticks <= end && outOfRangeType(true) != KEYINTERPOLATION::OutRelativeRepeat
+	    && outOfRangeType(false) != KEYINTERPOLATION::OutRelativeRepeat;
+	if (ticks == 0 && readKnown && readTicks == 0)
 	{
-		const uint8 *data = (const uint8 *)keyData();
-		for (uint k = 0; k < n; ++k)
-		{
-			sint32 time;
-			memcpy(&time, data + (size_t)k * m_KeySize, 4);
-			if (time == ticks)
-			{
-				key = k;
-				return ValueKey;
-			}
-		}
+		// (at a key that stores another rotation than the axes and angles give, the value the file stores decides)
+		if (keysValueAt(ticks, keysValue, why) && (storedRotationAtKey(ticks, keysValue) || !holds)) return ValueKeys;
+		if (!keyCount()) return ValueStored;
 	}
+	// The program's own evaluation, where it holds
+	if (holds) return ValueStored;
+	if (why.empty() && keysValueAt(ticks, keysValue, why)) return ValueKeys;
 	// Nothing proven gives it
-	if (n)
-	{
-		sint32 first, last;
-		const uint8 *data = (const uint8 *)keyData();
-		memcpy(&first, data, 4);
-		memcpy(&last, data + (size_t)(n - 1) * m_KeySize, 4);
-		why = NLMISC::toString("it has %u keys, from %s to %s, between or past which the value is interpolated by rules the tools do not reproduce, ", n,
-		    timeText(first).c_str(), timeText(last).c_str());
-	}
-	else
-	{
-		why = NLMISC::toString("its key table is of %u bytes, whose keys the tools do not read, ", m_KeyTable ? (uint32)m_KeyTable->Value.size() : 0);
-	}
+	if (keyCount())
+		why = NLMISC::toString("it has %u keys, from %s to %s, and ", keyCount(), timeText(keyTime(0)).c_str(), timeText(keyTime(keyCount() - 1)).c_str()) + why;
 	if (hasInterval && start <= end)
-		why += "and the value the file stores of it holds from " + timeText(start) + " to " + timeText(end);
+		why += ", and the value the file stores of it holds from " + timeText(start) + " to " + timeText(end);
 	else
-		why += "and the file stores no value of it that holds at any time";
+		why += ", and the file stores no value of it that holds at any time";
 	uint32 frame = 0;
 	throw EValueAtTime(ucstring(classDesc()->displayName()).toUtf8(), classDesc()->classId(), ticks, timeText(ticks), why,
 	    givenFrame(frame) && readKnown && readTicks == ticks);
@@ -415,67 +807,27 @@ bool CControlKeyFramerBase::timeOfFile(sint32 &ticks) const
 	std::string why;
 	if (readTime(ticks, why)) return true;
 	if (keyless()) return false;
-	throw EValueAtTime(ucstring(classDesc()->displayName()).toUtf8(), classDesc()->classId(), 0, "the time of its file", why);
+	throw EValueAtTime(ucstring(classDesc()->displayName()).toUtf8(), classDesc()->classId(), why);
 }
 
 bool CControlKeyFramerBase::floatValueAt(sint32 ticks, float &out) const
 {
-	uint key;
-	switch (valueSourceAt(ticks, key))
-	{
-	case ValueBracketAt0: return floatBracketAt0(out);
-	case ValueStored: return floatStoredValue(out);
-	default: return false; // (no float controller is read at a key)
-	}
+	return valueSourceAt(ticks, &out, 1) == ValueKeys || floatStoredValue(out);
 }
 
 bool CControlKeyFramerBase::posValueAt(sint32 ticks, float out[3]) const
 {
-	uint key;
-	switch (valueSourceAt(ticks, key))
-	{
-	case ValueBracketAt0: return posBracketAt0(out);
-	case ValueStored: return posStoredValue(out);
-	default: {
-		const CControlPosBezier *c = dynamic_cast<const CControlPosBezier *>(this);
-		if (!c) return false;
-		memcpy(out, c->keys()[key].Val, 12);
-		return true;
-	}
-	}
+	return valueSourceAt(ticks, out, 3) == ValueKeys || posStoredValue(out);
 }
 
 bool CControlKeyFramerBase::rotValueAt(sint32 ticks, float out[4]) const
 {
-	uint key;
-	switch (valueSourceAt(ticks, key))
-	{
-	case ValueBracketAt0: return rotBracketAt0(out);
-	case ValueStored: return rotStoredValue(out);
-	default: {
-		const CControlRotTCB *c = dynamic_cast<const CControlRotTCB *>(this);
-		if (!c) return false;
-		memcpy(out, c->keys()[key].AbsQuat, 16);
-		return true;
-	}
-	}
+	return valueSourceAt(ticks, out, 4) == ValueKeys || rotStoredValue(out);
 }
 
 bool CControlKeyFramerBase::scaleValueAt(sint32 ticks, float out[7]) const
 {
-	uint key;
-	switch (valueSourceAt(ticks, key))
-	{
-	case ValueBracketAt0: return scaleBracketAt0(out);
-	case ValueStored: return scaleStoredValue(out);
-	default: {
-		const CControlScaleBezier *c = dynamic_cast<const CControlScaleBezier *>(this);
-		if (!c) return false;
-		memcpy(out, c->keys()[key].S, 12);
-		memcpy(out + 3, c->keys()[key].Q, 16);
-		return true;
-	}
-	}
+	return valueSourceAt(ticks, out, 7) == ValueKeys || scaleStoredValue(out);
 }
 
 bool CControlKeyFramerBase::floatValue(float &out) const
@@ -503,52 +855,7 @@ bool CControlKeyFramerBase::scaleValue(float out[7]) const
 }
 
 // ---------------------------------------------------------------------------------------------
-// The key table bracketed at tick 0
-
-// Index of the key bracketing tick 0; sets lerpNext + lerpFactor when 0 falls strictly between
-// two keys (used only by the Linear controllers, which interpolate).
-template <typename TKey>
-static uint kfKeyIndexAt0(const TKey *keys, uint numKeys, bool &lerpNext, float &lerpFactor)
-{
-	lerpNext = false;
-	lerpFactor = 0.0f;
-	if (keys[0].Time >= 0) return 0;
-	if (keys[numKeys - 1].Time <= 0) return numKeys - 1;
-	for (uint i = 0; i + 1 < numKeys; ++i)
-	{
-		if (keys[i].Time <= 0 && keys[i + 1].Time >= 0)
-		{
-			if (keys[i + 1].Time == 0) return i + 1;
-			if (keys[i].Time == 0) return i;
-			lerpNext = true;
-			lerpFactor = (0.0f - (float)keys[i].Time) / ((float)keys[i + 1].Time - (float)keys[i].Time);
-			return i;
-		}
-	}
-	return 0;
-}
-
-bool CControlKeyFramerBase::floatBracketAt0(float &out) const
-{
-	if (keyCount())
-	{
-		bool l; float f;
-		if (const CControlFloatLinear *c = dynamic_cast<const CControlFloatLinear *>(this))
-		{
-			uint i = kfKeyIndexAt0(c->keys(), keyCount(), l, f);
-			out = c->keys()[i].Val;
-			if (l) out += f * (c->keys()[i + 1].Val - c->keys()[i].Val);
-			return true;
-		}
-		if (const CControlFloatBezier *c = dynamic_cast<const CControlFloatBezier *>(this))
-		{
-			uint i = kfKeyIndexAt0(c->keys(), keyCount(), l, f);
-			out = c->keys()[i].Val;
-			return true;
-		}
-	}
-	return floatStoredValue(out);
-}
+// The stored value
 
 bool CControlKeyFramerBase::floatStoredValue(float &out) const
 {
@@ -556,40 +863,6 @@ bool CControlKeyFramerBase::floatStoredValue(float &out) const
 	const uint8 *d = defaultValue(sz);
 	if (d && sz >= 4) { memcpy(&out, d, 4); return true; }
 	return false;
-}
-
-bool CControlKeyFramerBase::posBracketAt0(float out[3]) const
-{
-	if (keyCount())
-	{
-		bool l; float f;
-		if (const CControlPosLinear *c = dynamic_cast<const CControlPosLinear *>(this))
-		{
-			uint i = kfKeyIndexAt0(c->keys(), keyCount(), l, f);
-			const CStorageLinPoint3Key *k = c->keys();
-			out[0] = k[i].Val[0]; out[1] = k[i].Val[1]; out[2] = k[i].Val[2];
-			if (l)
-			{
-				out[0] += f * (k[i + 1].Val[0] - k[i].Val[0]);
-				out[1] += f * (k[i + 1].Val[1] - k[i].Val[1]);
-				out[2] += f * (k[i + 1].Val[2] - k[i].Val[2]);
-			}
-			return true;
-		}
-		if (const CControlPosBezier *c = dynamic_cast<const CControlPosBezier *>(this))
-		{
-			uint i = kfKeyIndexAt0(c->keys(), keyCount(), l, f);
-			out[0] = c->keys()[i].Val[0]; out[1] = c->keys()[i].Val[1]; out[2] = c->keys()[i].Val[2];
-			return true;
-		}
-		if (const CControlPosTCB *c = dynamic_cast<const CControlPosTCB *>(this))
-		{
-			uint i = kfKeyIndexAt0(c->keys(), keyCount(), l, f);
-			out[0] = c->keys()[i].Val[0]; out[1] = c->keys()[i].Val[1]; out[2] = c->keys()[i].Val[2];
-			return true;
-		}
-	}
-	return posStoredValue(out);
 }
 
 bool CControlKeyFramerBase::posStoredValue(float out[3]) const
@@ -600,60 +873,12 @@ bool CControlKeyFramerBase::posStoredValue(float out[3]) const
 	return false;
 }
 
-bool CControlKeyFramerBase::rotBracketAt0(float out[4]) const
-{
-	if (keyCount())
-	{
-		bool l; float f;
-		if (const CControlRotLinear *c = dynamic_cast<const CControlRotLinear *>(this))
-		{
-			uint i = kfKeyIndexAt0(c->keys(), keyCount(), l, f);
-			memcpy(out, c->keys()[i].Quat, 16);
-			return true;
-		}
-		if (const CControlRotTCB *c = dynamic_cast<const CControlRotTCB *>(this))
-		{
-			uint i = kfKeyIndexAt0(c->keys(), keyCount(), l, f);
-			memcpy(out, c->keys()[i].AbsQuat, 16);
-			return true;
-		}
-	}
-	return rotStoredValue(out);
-}
-
 bool CControlKeyFramerBase::rotStoredValue(float out[4]) const
 {
 	uint sz = 0;
 	const uint8 *d = defaultValue(sz);
 	if (d && sz >= 16) { memcpy(out, d, 16); return true; }
 	return false;
-}
-
-bool CControlKeyFramerBase::scaleBracketAt0(float out[7]) const
-{
-	if (keyCount())
-	{
-		bool l; float f;
-		if (const CControlScaleLinear *c = dynamic_cast<const CControlScaleLinear *>(this))
-		{
-			uint i = kfKeyIndexAt0(c->keys(), keyCount(), l, f);
-			memcpy(out, c->keys()[i].S, 12); memcpy(out + 3, c->keys()[i].Q, 16);
-			return true;
-		}
-		if (const CControlScaleBezier *c = dynamic_cast<const CControlScaleBezier *>(this))
-		{
-			uint i = kfKeyIndexAt0(c->keys(), keyCount(), l, f);
-			memcpy(out, c->keys()[i].S, 12); memcpy(out + 3, c->keys()[i].Q, 16);
-			return true;
-		}
-		if (const CControlScaleTCB *c = dynamic_cast<const CControlScaleTCB *>(this))
-		{
-			uint i = kfKeyIndexAt0(c->keys(), keyCount(), l, f);
-			memcpy(out, c->keys()[i].S, 12); memcpy(out + 3, c->keys()[i].Q, 16);
-			return true;
-		}
-	}
-	return scaleStoredValue(out);
 }
 
 bool CControlKeyFramerBase::scaleStoredValue(float out[7]) const
@@ -682,18 +907,6 @@ bool CControlKeyFramerBase::scaleStoredValue(float out[7]) const
 #define PMB_CTRL_DEFAULT_POS_CHUNK_ID 0x2503
 #define PMB_CTRL_DEFAULT_ROT_CHUNK_ID 0x2504
 #define PMB_CTRL_DEFAULT_SCALE_CHUNK_ID 0x2505
-
-// Key-table chunk ids
-#define PMB_CTRL_KEYS_LIN_FLOAT_CHUNK_ID 0x2511
-#define PMB_CTRL_KEYS_LIN_POS_CHUNK_ID 0x2513
-#define PMB_CTRL_KEYS_LIN_ROT_CHUNK_ID 0x2514
-#define PMB_CTRL_KEYS_LIN_SCALE_CHUNK_ID 0x2515
-#define PMB_CTRL_KEYS_BEZ_FLOAT_CHUNK_ID 0x2525
-#define PMB_CTRL_KEYS_BEZ_POS_CHUNK_ID 0x2526
-#define PMB_CTRL_KEYS_BEZ_SCALE_CHUNK_ID 0x2528
-#define PMB_CTRL_KEYS_TCB_POS_CHUNK_ID 0x2521
-#define PMB_CTRL_KEYS_TCB_ROT_CHUNK_ID 0x2522
-#define PMB_CTRL_KEYS_TCB_SCALE_CHUNK_ID 0x2523
 
 // Superclass ids
 #define PMB_SCLASS_CONTROL_FLOAT 0x00009003

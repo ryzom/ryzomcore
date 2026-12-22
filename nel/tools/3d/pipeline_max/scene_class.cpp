@@ -116,6 +116,11 @@ std::string CSceneClass::timeText(sint32 ticks) const
 	return NLMISC::toString("tick %d", (int)ticks);
 }
 
+sint32 CSceneClass::frameRate() const
+{
+	return m_Scene ? m_Scene->frameRate() : 30;
+}
+
 CSceneClass::CSceneClass(CScene *scene) : m_Scene(scene), m_ReadAsLeaf(false)
 {
 

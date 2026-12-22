@@ -6,6 +6,7 @@
  * \author Claude Fable 5
  * \author Claude Opus 4.8
  * \author Claude Opus 5.5
+ * \author Claude Opus 5.6
  * Typed classes for the builtin keyframe animation controllers (Linear / Bezier / TCB
  * position, rotation, scale and float variants).
  */
@@ -48,23 +49,27 @@ namespace MAX {
 namespace BUILTIN {
 
 /**
- * The value of a controller at a time that the tools cannot read from its file: thrown by the readers of a value at a
- * time (CControlKeyFramerBase::floatValueAt and the others) where the file holds neither the value the modelling
- * program evaluated there nor keys whose value there is proven, so that no value of another time stands in for it. A
- * reader that knows the node the controller drives sets Node (setNode), and the export of that node fails with the
- * message.
+ * The value of a controller at a time that the tools do not read: thrown by the readers of a value at a time
+ * (CControlKeyFramerBase::floatValueAt and the others) where neither the value the file stores holds there nor the
+ * keys are evaluated there (CControlKeyFramerBase::keysValueAt says what is not), and where the time is that of a file
+ * that does not store it, so that no value of another time stands in for it. A reader that knows the node the
+ * controller drives sets Node (setNode), and the export of that node fails with the message.
  */
 struct EValueAtTime : public NLMISC::Exception
 {
 	EValueAtTime(const std::string &controller, const NLMISC::CClassId &classId, sint32 ticks, const std::string &timeText, const std::string &why,
 	    bool given = false);
+	/// At the time of a file that does not store it
+	EValueAtTime(const std::string &controller, const NLMISC::CClassId &classId, const std::string &why);
 	virtual ~EValueAtTime() NL_OVERRIDE { }
 
 	/// The display name of the class of the controller, and its class id
 	std::string Controller;
 	NLMISC::CClassId ClassId;
-	/// The time, in ticks, and as a message says it ("frame 50")
+	/// The time, in ticks, and as a message says it ("frame 50"); not known for a file that does not store its time (tick 0,
+	/// "the time of its file")
 	sint32 Ticks;
+	bool TimeKnown;
 	std::string TimeText;
 	/// Why its value there is not read
 	std::string Why;
@@ -295,22 +300,37 @@ public:
 	/// No range chunk, or one of 8 bytes (the start and end a key edit writes); why otherwise
 	bool rangeWritable(std::string &why) const;
 
+	//! \name Value of the keys at a time
+	//@{
+	/// The value the keys give at a time, in ticks, as the modelling program evaluates them (KEYINTERPOLATION): between
+	/// two keys, and before the first and after the last as the out-of-range types of the controller say. \a out takes as
+	/// many values as the class has: 1 for a float, 3 for a position, point3 or color, 4 for a rotation, 7 for a scale (s,
+	/// then q). False with why for what is not evaluated: keys that are missing, not whole or not in the order of their
+	/// times, an ease or a multiplier curve, a tangent type that is not known, the handles of a key set free of their
+	/// times or a custom one of a length other than a third of the span, a key passed at a constant speed, a rotation of
+	/// more than one full turn between two keys, or whose first key stores another rotation than its axis and angle give
+	/// (its stored value has it), the linear and the identity out-of-range type of a rotation, and the
+	/// identity type of all others.
+	bool keysValueAt(sint32 ticks, float *out, std::string &why) const;
+	//@}
+
 	//! \name Value at a time
 	//! The value this controller drives at a time, in ticks, as the modelling program evaluates it, read from what the
-	//! file holds (the probe P_keyed_default, whose file saved at frame 50 the tests read):
-	//! - in a file saved at tick 0, at tick 0: the key table bracketed at tick 0 (the key at tick 0, the first key
-	//!   before it, the last after it; between two keys the interpolation of a Linear Position or Linear Float, the
-	//!   earlier key of the others), else the stored value, as the tools have read every file of the graphics folder;
-	//! - a controller without keys has one value at every time, its stored value (K1 and K5 of the probe: the values
+	//! file holds (the probes P_keyed_default, whose file saved at frame 50 the tests read, and P_key_eval):
+	//! - in a scene read at tick 0, at tick 0: the value of the keys there, else the stored value. At a key of a TCB
+	//!   Rotation the rotation as the key stores it, as the tools have read every file of the graphics folder: the
+	//!   program's evaluation is the same but for the last bits. Where a key stores another rotation than its axis and
+	//!   angle give, the stored value while it holds;
+	//! - a controller without keys has one value at every time, its stored value (K1 and K5 of the first probe: the values
 	//!   the program printed at frames 0, 50 and 100 are the stored ones);
 	//! - the stored value is the program's own evaluation at the last time it evaluated the controller before the save,
 	//!   and holds over the interval chunk 0x2500 stores: a time in that interval takes it (the keyed controllers of
 	//!   the probe hold over 8000 to 8000 the values the program printed at frame 50, and over 0 to 0 in its file saved
-	//!   at frame 0 those of frame 0);
-	//! - at the time of a key of a Bezier Position, a Bezier Scale or a TCB Rotation controller, the value of the key
-	//!   (the probe's keys at frames 0 and 100 hold the values the program printed there);
-	//! - anywhere else the value is interpolated between the keys or follows them past the first and the last by rules
-	//!   that are not proven against the program: EValueAtTime is thrown, never a value of another time.
+	//!   at frame 0 those of frame 0). The program gives it too when it has loaded the file, until it evaluates the
+	//!   controller at a time out of the interval. Not where the controller repeats its keys with an offset out of their range: the
+	//!   interval is that of the time in the range which the value was evaluated from;
+	//! - anywhere else the value of the keys (keysValueAt). Where that is not evaluated EValueAtTime is thrown, never a
+	//!   value of another time.
 	//! Raw component form (no external math types). Returns false when the controller holds no value of the width (no
 	//! stored value of the size). `out` widths: float[1] / pos float[3] / rot quat float[4] / scale float[7] (per-axis
 	//! scale s[0..2] + axis-system quat q[3..6]); the rotation in the convention the file stores.
@@ -365,26 +385,33 @@ private:
 	/// Where the value at a time comes from
 	enum TValueSource
 	{
-		/// The key table bracketed at tick 0, in a file saved at tick 0
-		ValueBracketAt0,
 		/// The stored value
 		ValueStored,
-		/// The value of the key \a key
-		ValueKey
+		/// The keys, whose value is given
+		ValueKeys
 	};
-	/// Where the value at the time comes from; throws EValueAtTime where none gives it
-	TValueSource valueSourceAt(sint32 ticks, uint &key) const;
+	/// Where the value at the time comes from, with the value of the keys when it is they (\a count values, as the class
+	/// has; the stored value is taken for a class of another count, which holds none); throws EValueAtTime where none
+	/// gives it
+	TValueSource valueSourceAt(sint32 ticks, float *keysValue, uint count) const;
 	/// The time of the file, for the values at the time of the file; false for a file that does not store it, when the
 	/// controller has no keys (its stored value is its value then); throws EValueAtTime when it has keys
 	bool timeOfFile(sint32 &ticks) const;
 	/// The controller holds no key (no key table, or an empty one)
 	bool keyless() const;
 
-	/// The key table bracketed at tick 0, else the stored value (ValueBracketAt0)
-	bool floatBracketAt0(float &out) const;
-	bool posBracketAt0(float out[3]) const;
-	bool rotBracketAt0(float out[4]) const;
-	bool scaleBracketAt0(float out[7]) const;
+	/// The first chunk claimed off the head of the object with the id, as a container; NULL when there is none
+	const CStorageContainer *claimedContainer(uint16 id) const;
+	/// The time of a key
+	sint32 keyTime(uint key) const;
+	/// What the controller does before its first (KEYINTERPOLATION::TOutOfRange), or after its last key
+	uint32 outOfRangeType(bool before) const;
+	/// The value of the keys at a time from the first to the last key, both included
+	bool keysValueInRange(sint32 ticks, float *out, std::string &why) const;
+	/// The rotation of a TCB Rotation key as the key stores it, in place of the one its axis and angle give, where the time
+	/// is at a key or the controller holds the first or the last there. False where the two are not the same but for
+	/// rounding, the rotation left as it was
+	bool storedRotationAtKey(sint32 ticks, float *rotation) const;
 
 	uint16 m_DefaultChunkId;
 	uint16 m_KeyChunkId;

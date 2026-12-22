@@ -21,7 +21,7 @@
  *
  * And the values of a file the painter does not read at the time it was saved at: copies of the test scene
  * of the repository (pipeline_max/test_scene/test_scene.max), made here and never kept, whose stored time
- * says frame 25, where its controllers with keys at frames 0 to 10 hold no value the tools read, and in
+ * says frame 25, where its controllers with keys, put out of the order of their times, hold no value the tools read, and in
  * which a node of the case is linked under the keyed box anim_box.
  */
 
@@ -57,6 +57,7 @@
 #include "../../pipeline_max/tool_stamp.h"
 #include "../../pipeline_max/scene.h"
 #include "../../pipeline_max/builtin/node_impl.h"
+#include "../../pipeline_max/test_scene/unordered_keys.h"
 
 #include <gtest/gtest.h>
 
@@ -188,7 +189,8 @@ PIPELINE::MAX::BUILTIN::CNodeImpl *nodeNamed(PIPELINE::MAX::CScene *scene, const
 
 /// A copy of the test scene whose stored time says the given ticks (the leaf 0x0070 of the time configuration of its Config
 /// stream, 4 bytes, stored 0) and in which the nodes named are linked under the keyed box anim_box (its position has keys at
-/// frames 0, 5 and 10, the value the file stores of it holds at frame 0 only)
+/// frames 0, 5 and 10, the value the file stores of it holds at frame 0 only). At another time than 0 the keys of the scene are
+/// put out of the order of their times, which leaves its keyed controllers without a value the tools read there
 bool testSceneCopy(const std::string &target, sint32 ticks, const std::vector<std::string> &underKeyedBox, std::string &err)
 {
 	CMaxDocument doc;
@@ -213,6 +215,7 @@ bool testSceneCopy(const std::string &target, sint32 ticks, const std::vector<st
 	CMaxDocument::SSaveOptions options;
 	if (ticks != 0)
 	{
+		PIPELINE_TEST::unorderKeys(doc.scene());
 		const std::vector<uint8> *stored = doc.stream("Config");
 		if (!stored)
 		{
@@ -243,7 +246,7 @@ bool testSceneCopy(const std::string &target, sint32 ticks, const std::vector<st
 
 /// The error the readers give for the position of anim_box at frame 25, as the painter says it of a node linked under it
 const char *const s_BoxNotAt25 = "(node 'anim_box': its Bezier Position controller (0x00002008, 0x00000000) has no value at frame 25 that the tools read: "
-                                 "it has 3 keys, from frame 0 to frame 10";
+                                 "it has 3 keys, from frame 5 to frame 10, and its keys are not in the order of their times";
 
 /// The lines of a log that hold a text
 std::string linesWith(const std::string &log, const std::string &text)
@@ -704,7 +707,7 @@ TEST(ZonePainterValueAtTime, AZoneWithoutAPlaceAtTheTimeOfItsFileRefusesTheOpen)
 
 	EXPECT_EQ(1, runPainter({ at25, "--null-edit", "--out", dir + "null.max" }, dir + "null.log")) << tail(dir + "null.log", 6);
 	EXPECT_TRUE(logHas(dir + "null.log", said)) << tail(dir + "null.log", 6);
-	EXPECT_TRUE(logHas(dir + "null.log", "Save the file with the time slider at frame 0, where the tools read every controller)"))
+	EXPECT_TRUE(logHas(dir + "null.log", "Put a key there, or save the file with the time slider there, which stores its value)"))
 	    << linesWith(dir + "null.log", "ERROR");
 	EXPECT_FALSE(NLMISC::CFile::fileExists(dir + "null.max"));
 

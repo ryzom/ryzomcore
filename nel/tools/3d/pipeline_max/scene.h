@@ -111,10 +111,10 @@ public:
 	//! \name The time the scene is read at
 	//! The readers take every animated value at the time the scene is read at (readTime): the time of the file, or a
 	//! frame a reader was given instead (a tool's --frame, the editor's frame 0). Read at tick 0, the scene is read as
-	//! the tools read every file before they took the time of the file: the key table bracketed at tick 0, the value a
-	//! key controller stores of its own for the skeleton, the state at tick 0 of an On/Off controller, whatever time the
-	//! file stores and whatever the interval of its stored values. At any other time the value the file holds there, or
-	//! none (PIPELINE::MAX::BUILTIN::EValueAtTime).
+	//! the tools read every file before they took the time of the file: the value of the keys at tick 0, the value a key
+	//! controller stores of its own for the skeleton, whatever time the file stores and whatever the interval of its
+	//! stored values. At any other time the value the file stores where it holds there, else that of the keys. What is
+	//! not evaluated has no value (PIPELINE::MAX::BUILTIN::EValueAtTime).
 	//@{
 	/// Reads the scene at this frame, in the frames of the file, instead of the time the file stores. False with why,
 	/// the scene left as it was, when the frame is no whole number of ticks at the frame rate of the file, or when the

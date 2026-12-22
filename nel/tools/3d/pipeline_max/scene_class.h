@@ -164,6 +164,9 @@ public:
 	bool givenFrame(uint32 &frame) const;
 	/// A time as a message says it, in the frames of the file of this object (CScene::timeText)
 	std::string timeText(sint32 ticks) const;
+	/// The frame rate of the file of this object, in frames a second (CScene::frameRate); 30 for an object made without a
+	/// scene
+	sint32 frameRate() const;
 	//@}
 
 	//! \name Container-bit preservation

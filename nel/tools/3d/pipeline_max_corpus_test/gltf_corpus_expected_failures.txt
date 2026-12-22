@@ -10,12 +10,6 @@
 # the object kinds not built yet, each with its reason; a node a tool does not build for another
 # reason is a failure of the test.
 
-# gltf: the file is saved at frame 55. The Bezier Position controllers of some of its nodes have their last key at frame
-# 50, and their value past it follows rules the tools do not reproduce: the converter, which places the nodes at the time
-# of the file, says so, naming the node, the controller and the frame. The glTF gate runs its tools at frame 0, where
-# nothing fails, and at the time of the file with --file-time, where the converter fails: hence '?'.
-gltf?:stuff/fyros/agents/actors/female/animation/anims/fy_hof_co_p_mag_mix_init.max
-
 # clod: the one node of the file flagged as a character LOD, TR_MO_sagass_selle, has no skinning,
 # which the reference plugin's character LOD build requires
 clod:stuff/lod_actors/lod_fauna/tr_mo_sagass_lod.max

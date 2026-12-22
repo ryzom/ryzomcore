@@ -5,8 +5,8 @@
  * \author Claude Opus 5.5
  *
  * The readers of the library evaluate an animated value at the time the file was saved at, and throw
- * PIPELINE::MAX::BUILTIN::EValueAtTime where the file does not give it there (keys away from tick 0 whose
- * value between them the tools do not reproduce). Every read of the painter that can throw it goes through
+ * PIPELINE::MAX::BUILTIN::EValueAtTime where they do not (keys of a kind the library does not evaluate:
+ * CControlKeyFramerBase::keysValueAt; a file that does not store its time). Every read of the painter that can throw it goes through
  * read() below, which says the error with the file, what the painter does about it, what is not read, and
  * the error's own words (the node, the controller, the time, why, and the remedy). What the painter does
  * is decided per read:

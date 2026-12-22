@@ -126,12 +126,11 @@ bool decodePrimitive(INode &node, MAXSCENE::SNodeTMCache &tmCache, NLPACS::CPrim
 
 	if (placement.SizeAnimated)
 	{
-		// (in a file saved at tick 0, the key table is read there: of a Bezier track the key at or before it)
 		sint32 ticks = 0;
 		std::string noTime;
 		const bool atTick0 = node.readTime(ticks, noTime) && ticks == 0;
-		fprintf(stderr, "WARNING: PACS primitive '%s': its size is animated; the size at %s is exported%s\n", ucstring(node.userName()).toUtf8().c_str(),
-		    atTick0 ? "tick 0" : node.timeText(ticks).c_str(), atTick0 ? " (of a Bezier track the key at or before it)" : "");
+		fprintf(stderr, "WARNING: PACS primitive '%s': its size is animated; the size at %s is exported\n", ucstring(node.userName()).toUtf8().c_str(),
+		    atTick0 ? "tick 0" : node.timeText(ticks).c_str());
 	}
 	const float height = placement.Height, length0 = placement.Length[0], length1 = placement.Length[1], orientation = placement.Orientation;
 
