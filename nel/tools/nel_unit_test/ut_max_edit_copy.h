@@ -33,7 +33,9 @@
 #include <nel/misc/common.h>
 #include <nel/misc/ucstring.h>
 
+#include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../3d/pipeline_max_export_common/node_props.h"
@@ -41,6 +43,7 @@
 #include "../3d/pipeline_max/max_document.h"
 #include "../3d/pipeline_max/scene.h"
 #include "../3d/pipeline_max/scene_referrers.h"
+#include "../3d/pipeline_max/stored_paths.h"
 #include "../3d/pipeline_max/builtin/derived_object.h"
 #include "../3d/pipeline_max/builtin/node_impl.h"
 
@@ -98,6 +101,39 @@ inline bool editCopy(const std::string &source, const std::string &target, const
 		NODEPROPS::CMaxNodeProps props(node);
 		if (!props.set(prop, edits[e].Value, why))
 			return false;
+	}
+	CMaxDocument::SSaveOptions options;
+	options.KeepBackup = false;
+	return document.saveCopy(target, why, options);
+}
+
+/// Writes a copy of a .max file in which nodes store the file of their particle system or interface as the paths given, node
+/// and path each (every node of the name): what a test says of a form of a path does not rest on which form a file of the
+/// graphics folder stores. False with the reason, also for a node that stores none.
+inline bool pathCopy(const std::string &source, const std::string &target, const std::vector<std::pair<std::string, std::string> > &nodePaths, std::string &why)
+{
+	using namespace PIPELINE::MAX;
+	CMaxDocument document;
+	if (!document.load(source, why, true))
+		return false;
+	std::vector<SStoredPath> paths;
+	storedPaths(document.scene(), paths);
+	for (size_t n = 0; n < nodePaths.size(); ++n)
+	{
+		uint found = 0;
+		for (size_t i = 0; i < paths.size(); ++i)
+		{
+			if (std::find(paths[i].Nodes.begin(), paths[i].Nodes.end(), nodePaths[n].first) == paths[i].Nodes.end())
+				continue;
+			if (!setStoredPath(paths[i], nodePaths[n].second, why))
+				return false;
+			++found;
+		}
+		if (!found)
+		{
+			why = "no node '" + nodePaths[n].first + "' stores the path of a file";
+			return false;
+		}
 	}
 	CMaxDocument::SSaveOptions options;
 	options.KeepBackup = false;

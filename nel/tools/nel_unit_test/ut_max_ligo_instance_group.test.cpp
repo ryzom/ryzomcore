@@ -53,13 +53,12 @@ std::string graphicsFolder()
 	return graphics && *graphics ? NLMISC::CPath::standardizePath(graphics, true) : std::string();
 }
 
-/// Exports the instance groups of a ligo brick (relative to the graphics folder) into the scratch folder and reads the
-/// one named; false with the output of the tool
-bool exportBrickGroup(const NLUTPIPELINE::CScratchDir &scratch, const std::string &brick, const std::string &group,
+/// Exports the instance groups of the file of a ligo brick into the scratch folder and reads the one named; false with the
+/// output of the tool
+bool exportBrickFile(const NLUTPIPELINE::CScratchDir &scratch, const std::string &file, const std::string &group,
     NL3D::CInstanceGroup &ig, std::string &output)
 {
-	const std::string graphics = graphicsFolder();
-	const int rc = NLUTPIPELINE::runProgram(PMB_IG_EXPORTER, "--ligo \"" + scratch.dir() + "\" --db \"" + graphics + "\" \"" + graphics + brick + "\"", output);
+	const int rc = NLUTPIPELINE::runProgram(PMB_IG_EXPORTER, "--ligo \"" + scratch.dir() + "\" --db \"" + graphicsFolder() + "\" \"" + file + "\"", output);
 	if (rc != 0)
 		return false;
 	NLMISC::CIFile f;
@@ -67,6 +66,13 @@ bool exportBrickGroup(const NLUTPIPELINE::CScratchDir &scratch, const std::strin
 		return false;
 	f.serial(ig);
 	return true;
+}
+
+/// The same of a brick of the graphics folder (relative to it)
+bool exportBrickGroup(const NLUTPIPELINE::CScratchDir &scratch, const std::string &brick, const std::string &group,
+    NL3D::CInstanceGroup &ig, std::string &output)
+{
+	return exportBrickFile(scratch, graphicsFolder() + brick, group, ig, output);
 }
 
 /// The index of the instance of the name, or -1
@@ -124,15 +130,24 @@ TEST(CUTMaxLigoInstanceGroup, TheXFormOfANodeMovesTheMeshItsClustersAreTestedWit
 // graphics folder (R:/graphics/SFX/buildings/BrazierA.ps) gives the shape, whose box is tested against the clusters; a
 // path of the graphics folder without the file, by the drive (R:/graphics/SFX/Lucioles.ps) or by the historical network
 // share of the database (//Amiga/3D/Database/SFX/BrazierB.ps), and a bare file name (BrazierE.ps) give none, and the
-// helper's mesh is tested. The instances are linked to the clusters of the reference (the city brick's sheriff and street)
+// helper's mesh is tested. The instances are linked to the clusters of the reference (the city brick's sheriff and street,
+// each system given the path in a copy: the reference was made with these)
 TEST(CUTMaxLigoInstanceGroup, AParticleSystemFileIsReadWhereTheSystemStoresIt)
 {
 	if (graphicsFolder().empty())
 		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
 	NLUTPIPELINE::CScratchDir scratch("max_ligo_ig_city");
+	const std::string copy = scratch.dir() + "zonematerial-converted-1_mz_city.max";
+	std::vector<std::pair<std::string, std::string> > paths;
+	paths.push_back(std::make_pair("Nel particle system17_fy_sheriff02", "R:\\graphics\\SFX\\buildings\\BrazierA.ps"));
+	paths.push_back(std::make_pair("Nel particle system16_fy_sheriff", "\\\\Amiga\\3D\\Database\\SFX\\BrazierB.ps"));
+	paths.push_back(std::make_pair("Nel particle Lucioles41", "R:\\graphics\\SFX\\Lucioles.ps"));
+	paths.push_back(std::make_pair("Nel particle system13", "BrazierE.ps"));
+	std::string why;
+	ASSERT_TRUE(NLUTPIPELINE::pathCopy(graphicsFolder() + "landscape/ligo/desert/max/zonematerial-converted-1_mz_city.max", copy, paths, why)) << why;
 	NL3D::CInstanceGroup sheriff;
 	std::string output;
-	ASSERT_TRUE(exportBrickGroup(scratch, "landscape/ligo/desert/max/zonematerial-converted-1_mz_city.max", "fy_sheriff", sheriff, output)) << output;
+	ASSERT_TRUE(exportBrickFile(scratch, copy, "fy_sheriff", sheriff, output)) << output;
 	NL3D::CInstanceGroup street;
 	NLMISC::CIFile f;
 	ASSERT_TRUE(f.open(scratch.dir() + "street.ig"));
@@ -156,15 +171,21 @@ TEST(CUTMaxLigoInstanceGroup, AParticleSystemFileIsReadWhereTheSystemStoresIt)
 // (//Amiga/3D/Database/SFX/buildings/BrazierA.ps) has its shape read in the graphics folder, as one stored by the drive has:
 // two braziers of the war school of the city brick stand where the hall meets the side rooms, and their flames, 0.4 m wide
 // and 1.6 m high, reach into the rooms. The mesh of the helper, a cube of 0.15 m at the foot of the flame, is in the
-// clusters 0 and 2 of the one and in the cluster 0 of the other
+// clusters 0 and 2 of the one and in the cluster 0 of the other. The two are given the path of the share in a copy
 TEST(CUTMaxLigoInstanceGroup, AParticleSystemFileOfTheNetworkShareIsReadInTheGraphicsFolder)
 {
 	if (graphicsFolder().empty())
 		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
 	NLUTPIPELINE::CScratchDir scratch("max_ligo_ig_share");
+	const std::string copy = scratch.dir() + "zonematerial-converted-1_mz_city.max";
+	std::vector<std::pair<std::string, std::string> > paths;
+	paths.push_back(std::make_pair("Nel particle system37_warschool", "\\\\Amiga\\3D\\Database\\SFX\\buildings\\BrazierA.ps"));
+	paths.push_back(std::make_pair("Nel particle system38_warschool", "\\\\Amiga\\3D\\Database\\SFX\\buildings\\BrazierA.ps"));
+	std::string why;
+	ASSERT_TRUE(NLUTPIPELINE::pathCopy(graphicsFolder() + "landscape/ligo/desert/max/zonematerial-converted-1_mz_city.max", copy, paths, why)) << why;
 	NL3D::CInstanceGroup school;
 	std::string output;
-	ASSERT_TRUE(exportBrickGroup(scratch, "landscape/ligo/desert/max/zonematerial-converted-1_mz_city.max", "fy_warschool", school, output)) << output;
+	ASSERT_TRUE(exportBrickFile(scratch, copy, "fy_warschool", school, output)) << output;
 	const sint brazier37 = instanceNamed(school, "Nel particle system37_warschool");
 	const sint brazier38 = instanceNamed(school, "Nel particle system38_warschool");
 	ASSERT_GE(brazier37, 0);
