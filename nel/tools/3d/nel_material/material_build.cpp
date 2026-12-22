@@ -86,19 +86,10 @@ static CUVMatrix mul(const CUVMatrix &a, const CUVMatrix &b)
 	return r;
 }
 
-static CUVMatrix scaleMatrix(float sx, float sy, float sz)
-{
-	CUVMatrix r = CUVMatrix::identity();
-	r.m[0][0] = sx;
-	r.m[1][1] = sy;
-	r.m[2][2] = sz;
-	return r;
-}
-
 static CUVMatrix rotateXMatrix(float a)
 {
 	CUVMatrix r = CUVMatrix::identity();
-	float c = cosf(a), s = sinf(a);
+	const float c = (float)cos((double)a), s = (float)sin((double)a);
 	r.m[1][1] = c;
 	r.m[1][2] = s;
 	r.m[2][1] = -s;
@@ -109,7 +100,7 @@ static CUVMatrix rotateXMatrix(float a)
 static CUVMatrix rotateYMatrix(float a)
 {
 	CUVMatrix r = CUVMatrix::identity();
-	float c = cosf(a), s = sinf(a);
+	const float c = (float)cos((double)a), s = (float)sin((double)a);
 	r.m[0][0] = c;
 	r.m[0][2] = -s;
 	r.m[2][0] = s;
@@ -120,7 +111,7 @@ static CUVMatrix rotateYMatrix(float a)
 static CUVMatrix rotateZMatrix(float a)
 {
 	CUVMatrix r = CUVMatrix::identity();
-	float c = cosf(a), s = sinf(a);
+	const float c = (float)cos((double)a), s = (float)sin((double)a);
 	r.m[0][0] = c;
 	r.m[0][1] = s;
 	r.m[1][0] = -s;
@@ -128,13 +119,13 @@ static CUVMatrix rotateZMatrix(float a)
 	return r;
 }
 
-static CUVMatrix translateMatrix(float tx, float ty, float tz)
+// A component of a point through a matrix as the modelling program multiplies them: every product and every sum in single
+// precision, the products of the second and the third component added first, the translation last
+static float throughMatrix(const CUVMatrix &m, float u, float v, float w, uint component)
 {
-	CUVMatrix r = CUVMatrix::identity();
-	r.m[3][0] = tx;
-	r.m[3][1] = ty;
-	r.m[3][2] = tz;
-	return r;
+	const float pu = u * m.m[0][component], pv = v * m.m[1][component], pw = w * m.m[2][component];
+	const float turned = pu + (pv + pw);
+	return turned + m.m[3][component];
 }
 
 bool trackValueAtFileTime(const CParamTrack &track, float &out)
@@ -221,24 +212,53 @@ CUVMatrix placementMatrix(const CTextureSlot &stored)
 	// taken off first, then the map is turned about its middle (about U, V and W), then tiled about it. So an offset
 	// of 0.25 moves the map a quarter of its width along U, a turn turns it in place, and a tiling of 2 keeps its
 	// middle where it was. It is the transform NeL itself makes of the same five values of an animated texture matrix
-	// (CAnimatedMaterial::update, CMaterial::decompUserTexMat), and the shapes the reference exporter plugin wrote
-	// carry it in their UVs: held against them, the middle, the sense of the turn about W, the sign of the offset,
-	// the tiling after the turn and the offset before both are as written here.
-	// A turn about U or V goes through the third coordinate of the map channel, about its middle as well: measured
-	// on planes exported by the reference exporter plugin (w = 0, U tiling 2), a U angle a gives
-	// v' = cos a (v - 1/2) - sin a (w - 1/2) + 1/2, a V angle a gives u' = 2 (cos a (u - 1/2) + sin a (w - 1/2)) + 1/2.
-	// (For a half turn the middle of the third coordinate makes no difference; the corpus has no other turn about U
-	// or V.) Not measured: an offset or a V tiling together with such a turn, and two of the turns together, which
-	// follow the order written here.
+	// (CAnimatedMaterial::update, CMaterial::decompUserTexMat).
+	// A turn about U or V goes through the third coordinate of the map channel, about its middle as well: a U angle a
+	// gives v' = cos a (v - 1/2) - sin a (w - 1/2) + 1/2, a V angle a gives u' = 2 (cos a (u - 1/2) + sin a (w - 1/2)) +
+	// 1/2 (U tiling 2). Not measured: an offset or a V tiling together with such a turn, and a turn about U together
+	// with another, which follow the order written here.
 	// The W offset and W tiling of the placement are not read (0 and 1).
-	CUVMatrix tm = CUVMatrix::identity();
-	tm = mul(tm, translateMatrix(-0.5f - slot.UOffset, -0.5f - slot.VOffset, -0.5f));
-	tm = mul(tm, rotateXMatrix(slot.UAngle));
-	tm = mul(tm, rotateYMatrix(slot.VAngle));
-	tm = mul(tm, rotateZMatrix(slot.WAngle));
-	tm = mul(tm, scaleMatrix(slot.UTiling, slot.VTiling, 1.f));
-	tm = mul(tm, translateMatrix(0.5f, 0.5f, 0.5f));
+	//
+	// The modelling program does not compose the matrix of matrices: it takes points through the transform and makes the
+	// matrix of them, the translation what (0, 0, 0) gives, each row what the unit point of its axis gives less the
+	// translation. So the rows carry the rounding of the translation: a quarter turn about W has a second row of
+	// (-1, -2^-25), an offset of 0.05 a translation of -0.0500000119, a tiling of 1.1 a first row of 1.0999999. To the bit
+	// for the 15 placements whose matrices the export plugin wrote (angles of W and V, tilings, offsets, together).
+	const CUVMatrix turn = mul(mul(rotateXMatrix(slot.UAngle), rotateYMatrix(slot.VAngle)), rotateZMatrix(slot.WAngle));
+	const float offset[3] = { slot.UOffset, slot.VOffset, 0.f };
+	const float tiling[3] = { slot.UTiling, slot.VTiling, 1.f };
+	float placed[4][3]; // what the unit points of U, V and W and the origin give
+	for (uint i = 0; i < 4; ++i)
+	{
+		float p[3];
+		for (uint a = 0; a < 3; ++a)
+		{
+			p[a] = (a == i ? 1.f : 0.f) - offset[a];
+			p[a] = p[a] - 0.5f;
+		}
+		for (uint a = 0; a < 3; ++a)
+		{
+			const float tiled = throughMatrix(turn, p[0], p[1], p[2], a) * tiling[a];
+			placed[i][a] = tiled + 0.5f;
+		}
+	}
+	CUVMatrix tm;
+	for (uint a = 0; a < 3; ++a)
+	{
+		for (uint i = 0; i < 3; ++i)
+			tm.m[i][a] = placed[i][a] - placed[3][a];
+		tm.m[3][a] = placed[3][a];
+	}
 	return tm;
+}
+
+void bakeCoordinates(const CUVMatrix &m, float u, float v, float w, float cropU, float cropV, float cropW, float cropH, float &outU, float &outV)
+{
+	const float placedU = throughMatrix(m, u, v, w, 0);
+	const float placedV = throughMatrix(m, u, v, w, 1);
+	// each one expression of the plugin, in double precision, rounded once
+	outU = (float)((double)placedU * cropW + cropU);
+	outV = (float)((1.0 - placedV) * cropH + cropV);
 }
 
 CPlacementFate placementFate(const CMaterialParams &params, uint slot)

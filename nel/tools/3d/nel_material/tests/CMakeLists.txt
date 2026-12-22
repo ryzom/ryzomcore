@@ -1,6 +1,7 @@
 add_test_executable(nel_material_test
         ut_nel_material_catalogue.test.cpp
         ut_nel_material_logic.test.cpp
+        ut_nel_material_placement.test.cpp
         ut_nel_material_build.test.cpp
         ut_nel_material_json.test.cpp
         ut_nel_gltf_material.test.cpp

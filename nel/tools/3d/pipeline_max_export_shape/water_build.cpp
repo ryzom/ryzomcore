@@ -199,11 +199,8 @@ static bool colorMapMatrix(const SEvalMesh &mesh, const Matrix3M &objectToLocal,
 					uv = map.Verts[map.Faces[f].T[corner]];
 			}
 		}
-		// uv * placement (the modelling program's Point3 * Matrix3)
-		const float u = uv.x * placement.m[0][0] + uv.y * placement.m[1][0] + uv.z * placement.m[2][0] + placement.m[3][0];
-		const float w = uv.x * placement.m[0][1] + uv.y * placement.m[1][1] + uv.z * placement.m[2][1] + placement.m[3][1];
-		// (the crop, each coordinate one expression of the plugin, in double, rounded once)
-		c[k].set((float)((double)u * cropW + cropU), (float)((1.0 - w) * cropH + cropV), 1.f);
+		c[k].z = 1.f;
+		NLMTL::bakeCoordinates(placement, uv.x, uv.y, uv.z, cropU, cropV, cropW, cropH, c[k].x, c[k].y);
 	}
 	// B = C * A.inverted() in the plugin's arithmetic (MAXSCENE::SPluginMatrix: the inverse of A by its cofactors and the
 	// product, each entry rounded once)

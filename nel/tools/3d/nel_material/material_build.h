@@ -70,13 +70,13 @@ struct CUVMatrix
 /// The UV transform of a texmap's placement (uvw' = uvw * matrix): take the offset off, then, about the middle of
 /// the map, (0.5, 0.5, 0.5), rotate about U, V and W and scale by the tiling. The mesh build bakes it into the UVs
 /// of a material that does not export its texture matrix, and it is that matrix of a material that does
-/// (uvMatrixToNel). The composition is not taken from the modelling program: it is the one NeL makes of the same
-/// values of an animated texture matrix, and the one the shapes written by the reference exporter plugin carry in
-/// their UVs: for the placements the corpus has (quarter and half turns about W and one other angle, tilings,
-/// offsets, half turns about U and V), and for a turn about U, about V and about W of planes exported for the
-/// purpose. A turn about U or V goes through the third coordinate of the map channel. See the comment in
-/// material_build.cpp for what is measured and what is not.
+/// (uvMatrixToNel). It is the matrix the modelling program gives the export plugin, to the bit for the placements whose
+/// matrix the plugin wrote (angles, tilings, offsets). A turn about U or V goes through the third coordinate of the map
+/// channel. See the comment in material_build.cpp for how the matrix is made, what is measured and what is not.
 CUVMatrix placementMatrix(const CTextureSlot &slot);
+/// What the export plugin bakes into the UVs of a mesh for a coordinate (\a u, \a v, \a w) of a map channel: the
+/// coordinate through \a m, then the crop, with V turned to NeL's (from the top).
+void bakeCoordinates(const CUVMatrix &m, float u, float v, float w, float cropU, float cropV, float cropW, float cropH, float &outU, float &outV);
 /// The value of the track of an animated coordinate at the time of its file, where its keys give it: in a track of a
 /// file saved at tick 0, the value at frame 0 as the .max library reads a Linear Float or a Bezier Float controller
 /// there (CControlKeyFramerBase::floatValueAt at tick 0): the key at frame 0, the nearest key when all are before or

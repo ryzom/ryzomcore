@@ -698,19 +698,15 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 						if (nMapVert < mc.Verts.size())
 						{
 							const Point3M &mapVert = mc.Verts[nMapVert];
-							// uvTransformed = mapVert * uvMatrix, the identity where the material exports its texture
-							// matrix: every map vertex goes through the product, as the plugin computes it. The identity
-							// leaves a finite coordinate as it is stored (after the crop below, a zero of either sign too),
-							// and a coordinate that is not a number reaches the other two through its product with zero:
-							// a map vertex (0, 0, NaN) gives (NaN, NaN), whose vertex the build then merges with any of the
-							// same position and normal, as in the reference export.
+							// The map vertex through the placement and the crop (NLMTL::bakeCoordinates), the identity in
+							// place of the placement where the material exports its texture matrix: every map vertex goes
+							// through the product, as the plugin computes it. The identity leaves a finite coordinate as it
+							// is stored (after the crop, a zero of either sign too), and a coordinate that is not a number
+							// reaches the other two through its product with zero: a map vertex (0, 0, NaN) gives (NaN, NaN),
+							// whose vertex the build then merges with any of the same position and normal, as in the
+							// reference export.
 							const NLMTL::CUVMatrix &m = matInfo.TextureMatrixEnabled ? NLMTL::CUVMatrix::identity() : matInfo.RemapChannel[uv].UVMatrix;
-							float u = mapVert.x * m.m[0][0] + mapVert.y * m.m[1][0] + mapVert.z * m.m[2][0] + m.m[3][0];
-							float v = mapVert.x * m.m[0][1] + mapVert.y * m.m[1][1] + mapVert.z * m.m[2][1] + m.m[3][1];
-							u = u * fCropW + fCropU;
-							v = (1.f - v) * fCropH + fCropV;
-							pCorner.Uvws[uv].U = u;
-							pCorner.Uvws[uv].V = v;
+							NLMTL::bakeCoordinates(m, mapVert.x, mapVert.y, mapVert.z, fCropU, fCropV, fCropW, fCropH, pCorner.Uvws[uv].U, pCorner.Uvws[uv].V);
 							pCorner.Uvws[uv].W = 0;
 						}
 					}
