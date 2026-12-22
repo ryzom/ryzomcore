@@ -4,8 +4,8 @@
  * \date 2026-12-22
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.6
- * How the modelling program evaluates the keys of its Linear controllers between two keys, and past
- * the first and the last key.
+ * How the modelling program evaluates the keys of its Linear and TCB controllers between two keys, and
+ * past the first and the last key.
  */
 
 /*
@@ -32,6 +32,7 @@
 #include <nel/misc/types_nl.h>
 
 // STL includes
+#include <vector>
 
 // NeL includes
 
@@ -40,6 +41,8 @@
 namespace PIPELINE {
 namespace MAX {
 namespace BUILTIN {
+
+struct CStorageTCBRotKey;
 
 /**
  * The interpolation of keys as the modelling program does it, fitted on the values it printed (the probe P_key_eval) and
@@ -74,6 +77,11 @@ sint32 cycles(sint32 start, sint32 end, sint32 ticks);
 //@{
 /// Between two linear keys. Exact.
 float linear(float v0, float v1, float u);
+
+/// The place between two TCB keys with their easing: leaving the earlier key and arriving at the later. Exact.
+float ease(float u, float easeOut, float easeIn);
+/// Between two TCB keys, u eased, with the tangent leaving the earlier key and the one arriving at the later. Exact.
+float hermite(float v0, float v1, float outTangent, float inTangent, float u);
 //@}
 
 //! \name Rotations (x, y, z, w)
@@ -81,6 +89,30 @@ float linear(float v0, float v1, float u);
 /// From p to q as they are, never turned to the nearer of q and -q. Exact. False when they are nearly opposite, where
 /// the program does something that is not measured.
 bool slerp(const float p[4], const float q[4], float t, float out[4]);
+/// a after b, in the order of sums the program uses. Exact.
+void multiply(const float a[4], const float b[4], float out[4]);
+
+/// The rotations of TCB keys the program makes of the axis and angle of each key when it has loaded them, which are in the
+/// file only as they were when it was saved: the rotation at each key (exact), and the two inner ones of the
+/// spans arriving at and leaving it (within 2 units of the last place; where all stored rotations are those made of the
+/// axes and angles the stored inner ones are the program's too and are taken, exact).
+struct STCBRotations
+{
+	struct SKey
+	{
+		float Rot[4];
+		float In[4];
+		float Out[4];
+	};
+	std::vector<SKey> Keys;
+	/// The greatest difference of a component between a stored rotation and the one made of the axes and angles
+	float FarthestStored;
+};
+void tcbRotations(const CStorageTCBRotKey *keys, uint count, STCBRotations &out);
+
+/// Between the TCB rotation keys i and i + 1, u not eased. False when it is not measured what the program does: a turn of
+/// more than one full turn, or rotations that are nearly opposite otherwise.
+bool tcbRotation(const CStorageTCBRotKey *keys, const STCBRotations &rotations, uint i, float u, float out[4]);
 //@}
 
 } /* namespace KEYINTERPOLATION */

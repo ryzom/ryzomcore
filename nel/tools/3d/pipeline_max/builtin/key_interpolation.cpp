@@ -4,8 +4,8 @@
  * \date 2026-12-22
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.6
- * How the modelling program evaluates the keys of its Linear controllers between two keys, and past
- * the first and the last key.
+ * How the modelling program evaluates the keys of its Linear and TCB controllers between two keys, and
+ * past the first and the last key.
  */
 
 /*
@@ -32,10 +32,12 @@
 
 // STL includes
 #include <cmath>
+#include <cstring>
 
 // NeL includes
 
 // Project includes
+#include "control_keyframer.h"
 
 using namespace std;
 
@@ -59,9 +61,13 @@ inline float r(double v)
 inline float mul(float a, float b) { return r((double)a * (double)b); }
 inline float add(float a, float b) { return r((double)a + (double)b); }
 inline float sub(float a, float b) { return r((double)a - (double)b); }
+inline float quot(float a, float b) { return r((double)a / (double)b); }
 
 // Below it (measured: between 9.54e-7 and 1.01e-6) the angle between two rotations counts as none
 const double s_NearlySame = 1e-6;
+// How near a full turn the program takes an angle for one
+const double s_FullTurnMargin = 1e-5;
+const double s_Pi = 3.14159265358979323846;
 
 } /* anonymous namespace */
 
@@ -91,6 +97,36 @@ float linear(float v0, float v1, float u)
 	return add(mul(sub(1.0f, u), v0), mul(u, v1));
 }
 
+float ease(float u, float easeOut, float easeIn)
+{
+	if (u == 0.0f || u == 1.0f) return u;
+	float e0 = easeOut, e1 = easeIn;
+	float s = add(e0, e1);
+	if (s == 0.0f) return u;
+	if (s > 1.0f)
+	{
+		s = quot(1.0f, s);
+		e0 = mul(e0, s);
+		e1 = mul(e1, s);
+	}
+	const float k = quot(1.0f, sub(sub(2.0f, e0), e1));
+	if (u < e0) return mul(mul(quot(k, e0), u), u);
+	if (u < sub(1.0f, e1)) return mul(k, sub(mul(2.0f, u), e0));
+	const float d = sub(1.0f, u);
+	return sub(1.0f, mul(mul(quot(k, e1), d), d));
+}
+
+float hermite(float v0, float v1, float outTangent, float inTangent, float u)
+{
+	const float u2 = mul(u, u);
+	const float u3 = mul(u2, u);
+	const float h1 = sub(mul(3.0f, u2), mul(2.0f, u3));
+	const float h0 = sub(1.0f, h1);
+	const float h2 = sub(u3, sub(mul(2.0f, u2), u));
+	const float h3 = sub(u3, u2);
+	return add(add(add(mul(outTangent, h2), mul(inTangent, h3)), mul(v0, h0)), mul(v1, h1));
+}
+
 // ---------------------------------------------------------------------------------------------
 // Rotations
 
@@ -114,6 +150,191 @@ bool slerp(const float p[4], const float q[4], float t, float out[4])
 	for (int i = 0; i < 4; ++i)
 		out[i] = add(mul(a, p[i]), mul(b, q[i]));
 	return true;
+}
+
+void multiply(const float a[4], const float b[4], float out[4])
+{
+	const float x = sub(add(add(mul(a[3], b[0]), mul(a[1], b[2])), mul(a[0], b[3])), mul(a[2], b[1]));
+	const float y = sub(add(add(mul(a[3], b[1]), mul(a[2], b[0])), mul(a[1], b[3])), mul(a[0], b[2]));
+	const float z = sub(add(add(mul(a[3], b[2]), mul(a[0], b[1])), mul(a[2], b[3])), mul(a[1], b[0]));
+	const float w = sub(sub(sub(mul(a[3], b[3]), mul(a[0], b[0])), mul(a[1], b[1])), mul(a[2], b[2]));
+	out[0] = x;
+	out[1] = y;
+	out[2] = z;
+	out[3] = w;
+}
+
+namespace {
+
+// The rotation about an axis by an angle
+void fromAxisAngle(const float axis[3], float angle, float out[4])
+{
+	const double half = (double)angle / 2.0;
+	const double sine = sin(half);
+	for (int i = 0; i < 3; ++i)
+		out[i] = r(axis[i] * sine);
+	out[3] = r(cos(half));
+}
+
+// Between p and q along the inner rotations a and b
+bool squad(const float p[4], const float a[4], const float b[4], const float q[4], float t, float out[4])
+{
+	float outer[4], inner[4];
+	if (!slerp(p, q, t, outer) || !slerp(a, b, t, inner)) return false;
+	return slerp(outer, inner, r((double)r(2.0 * sub(1.0f, t)) * t), out);
+}
+
+// The rotations below are not those the program makes to the bit: they are made in double, so that no more than their own
+// rounding is between the two.
+
+// a after b, in double
+void multiplyDouble(const double a[4], const double b[4], double out[4])
+{
+	out[0] = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
+	out[1] = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
+	out[2] = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
+	out[3] = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+}
+
+// The logarithm of the turn from the rotation of a TCB key to that of the next, whose axis and angle are given: of the
+// shorter way (turned to the nearer of the other rotation and its opposite), and of a full turn half of it about its axis
+void logOfTurn(const float from[4], const float to[4], const CStorageTCBRotKey &next, double out[3])
+{
+	double turn[4];
+	if (fabs((double)next.Angle) > 2.0 * s_Pi - s_FullTurnMargin)
+	{
+		for (int i = 0; i < 3; ++i)
+			turn[i] = next.Angle < 0.0f ? -next.Axis[i] : next.Axis[i];
+		turn[3] = 0.0;
+	}
+	else
+	{
+		const bool opposite = (double)from[0] * to[0] + (double)from[1] * to[1] + (double)from[2] * to[2] + (double)from[3] * to[3] < 0.0;
+		const double sign = opposite ? -1.0 : 1.0;
+		const double back[4] = { -from[0] * sign, -from[1] * sign, -from[2] * sign, from[3] * sign };
+		const double end[4] = { to[0], to[1], to[2], to[3] };
+		multiplyDouble(back, end, turn);
+	}
+	const double sine = sqrt(turn[0] * turn[0] + turn[1] * turn[1] + turn[2] * turn[2]);
+	const double factor = sine < 1e-12 ? 1.0 : atan2(sine, turn[3]) / sine;
+	for (int i = 0; i < 3; ++i)
+		out[i] = turn[i] * factor;
+}
+
+// The rotation turned by the exponential of a vector
+void turnBy(const float rotation[4], const double v[3], float out[4])
+{
+	const double length = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+	const double factor = length < 1e-12 ? 1.0 : sin(length) / length;
+	const double from[4] = { rotation[0], rotation[1], rotation[2], rotation[3] };
+	const double turn[4] = { v[0] * factor, v[1] * factor, v[2] * factor, cos(length) };
+	double turned[4];
+	multiplyDouble(from, turn, turned);
+	for (int i = 0; i < 4; ++i)
+		out[i] = r(turned[i]);
+}
+
+} /* anonymous namespace */
+
+void tcbRotations(const CStorageTCBRotKey *keys, uint count, STCBRotations &out)
+{
+	out.Keys.resize(count);
+	out.FarthestStored = 0.0f;
+	bool stored = true;
+	for (uint i = 0; i < count; ++i)
+	{
+		// The axis and angle of a key are its turn from the key before it
+		float turn[4];
+		fromAxisAngle(keys[i].Axis, keys[i].Angle, turn);
+		if (i)
+			multiply(out.Keys[i - 1].Rot, turn, out.Keys[i].Rot);
+		else
+			memcpy(out.Keys[i].Rot, turn, sizeof(turn));
+		for (int c = 0; c < 4; ++c)
+		{
+			const float d = fabsf(out.Keys[i].Rot[c] - keys[i].AbsQuat[c]);
+			if (!(d <= out.FarthestStored)) out.FarthestStored = d;
+			if (out.Keys[i].Rot[c] != keys[i].AbsQuat[c]) stored = false;
+		}
+	}
+	for (uint i = 0; i < count; ++i)
+	{
+		STCBRotations::SKey &k = out.Keys[i];
+		if (stored)
+		{
+			memcpy(k.In, keys[i].InQuat, sizeof(k.In));
+			memcpy(k.Out, keys[i].OutQuat, sizeof(k.Out));
+			continue;
+		}
+		if (count == 1)
+		{
+			memcpy(k.In, k.Rot, sizeof(k.In));
+			memcpy(k.Out, k.Rot, sizeof(k.Out));
+			continue;
+		}
+		// The turns arriving at the key and leaving it; at an end the one there is
+		double before[3], after[3];
+		if (i > 0) logOfTurn(out.Keys[i - 1].Rot, k.Rot, keys[i], before);
+		if (i + 1 < count) logOfTurn(k.Rot, out.Keys[i + 1].Rot, keys[i + 1], after);
+		if (i == 0) memcpy(before, after, sizeof(before));
+		if (i + 1 == count) memcpy(after, before, sizeof(after));
+		// The times of the spans on both sides against their mean, which continuity evens out
+		float timeBefore = 1.0f, timeAfter = 1.0f;
+		if (i > 0 && i + 1 < count)
+		{
+			const float mean = r(0.5 * ((double)keys[i + 1].Time - (double)keys[i - 1].Time));
+			timeBefore = r(((double)keys[i].Time - (double)keys[i - 1].Time) / mean);
+			timeAfter = r(((double)keys[i + 1].Time - (double)keys[i].Time) / mean);
+			const float c = fabsf(keys[i].Cont);
+			timeBefore = sub(add(timeBefore, c), mul(c, timeBefore));
+			timeAfter = sub(add(timeAfter, c), mul(c, timeAfter));
+		}
+		const float cm = sub(1.0f, keys[i].Cont);
+		const float tm = mul(0.5f, sub(1.0f, keys[i].Tens));
+		const float cp = sub(2.0f, cm);
+		const float bm = sub(1.0f, keys[i].Bias);
+		const float bp = sub(2.0f, bm);
+		const float tmcm = mul(tm, cm);
+		const float tmcp = mul(tm, cp);
+		const float inBefore = mul(mul(tmcm, bp), timeBefore);
+		const float inAfter = mul(mul(tmcp, bm), timeBefore);
+		const float outBefore = mul(mul(tmcp, bp), timeAfter);
+		const float outAfter = mul(mul(tmcm, bm), timeAfter);
+		double vIn[3], vOut[3];
+		for (int c = 0; c < 3; ++c)
+		{
+			vIn[c] = 0.5 * (before[c] * (1.0 - inBefore) - after[c] * inAfter);
+			vOut[c] = 0.5 * (before[c] * outBefore + after[c] * (outAfter - 1.0));
+		}
+		turnBy(k.Rot, vIn, k.In);
+		turnBy(k.Rot, vOut, k.Out);
+	}
+}
+
+bool tcbRotation(const CStorageTCBRotKey *keys, const STCBRotations &rotations, uint i, float u, float out[4])
+{
+	const STCBRotations::SKey &k0 = rotations.Keys[i];
+	const STCBRotations::SKey &k1 = rotations.Keys[i + 1];
+	const float t = ease(u, keys[i].EaseOut, keys[i + 1].EaseIn);
+	const double angle = fabs((double)keys[i + 1].Angle);
+	if (angle < 2.0 * s_Pi - s_FullTurnMargin) return squad(k0.Rot, k0.Out, k1.In, k1.Rot, t, out);
+	// More than a full turn: what the program does in the middle of the span is not measured
+	if (angle > 2.0 * s_Pi + s_FullTurnMargin) return false;
+	// A full turn: to half a turn about the axis, and from there
+	const float turns = r(r(angle * 0.5) / (double)(float)s_Pi);
+	const float s = r(2.0 * mul(t, turns));
+	const float sign = keys[i + 1].Angle < 0.0f ? -1.0f : 1.0f;
+	const float half[4] = { sign * keys[i + 1].Axis[0], sign * keys[i + 1].Axis[1], sign * keys[i + 1].Axis[2], 0.0f };
+	float middle[4];
+	if (s < 1.0f)
+	{
+		multiply(k0.Rot, half, middle);
+		return squad(k0.Rot, k0.Out, middle, middle, s, out);
+	}
+	multiply(k1.Rot, half, middle);
+	for (int c = 0; c < 4; ++c)
+		middle[c] = -middle[c];
+	return squad(middle, middle, k1.In, k1.Rot, add(sub(s, mul(2.0f, turns)), 1.0f), out);
 }
 
 } /* namespace KEYINTERPOLATION */

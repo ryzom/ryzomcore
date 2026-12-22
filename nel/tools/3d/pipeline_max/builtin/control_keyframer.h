@@ -181,20 +181,23 @@ struct CStorageBezScaleKey
 	float OutLenPad[4]; // 3 zeros + 1.0 block tail
 };
 
-/// TCB Position / Point3 (0x442312, 0) — chunk 0x2521
+/// TCB Position / Point3 (0x442312, 0) — chunk 0x2521. InTan/OutTan are the tangents of the spans arriving at and leaving
+/// the key, in value units per span.
 struct CStorageTCBPoint3Key
 {
 	sint32 Time;
 	uint32 Flags;
 	float Val[3];
 	float Tens, Cont, Bias, EaseIn, EaseOut;
-	float Extra[6];
+	float InTan[3];
+	float OutTan[3];
 };
 
 /// TCB Rotation (0x442313, 0) — chunk 0x2522. AbsQuat is the cumulative absolute rotation at
 /// this key; Axis+Angle is the RELATIVE angle-axis from the previous key (axis in world space)
 /// — this is what the modelling program's GetKey returns in ITCBRotKey.val and what the reference exporter
-/// converts to NeL's CKeyTCBQuat (with the angle negated).
+/// converts to NeL's CKeyTCBQuat (with the angle negated). InQuat/OutQuat are the inner rotations of the spans arriving
+/// at and leaving the key.
 struct CStorageTCBRotKey
 {
 	sint32 Time;
@@ -203,7 +206,8 @@ struct CStorageTCBRotKey
 	float Tens, Cont, Bias, EaseIn, EaseOut;
 	float Axis[3];
 	float Angle;
-	float Extra[8];
+	float InQuat[4];
+	float OutQuat[4];
 };
 
 /// TCB Scale (0x442315, 0) — chunk 0x2523. Max ScaleValue (per-axis S + axis-system quat Q)
@@ -216,7 +220,10 @@ struct CStorageTCBScaleKey
 	float S[3];
 	float Q[4];
 	float Tens, Cont, Bias, EaseIn, EaseOut;
-	float Extra[14];
+	float InTan[3]; // of S, in value units per span
+	float InTanPad[4];
+	float OutTan[3];
+	float OutTanPad[4];
 };
 
 /**
