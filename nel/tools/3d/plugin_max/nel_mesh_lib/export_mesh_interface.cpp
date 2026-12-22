@@ -20,6 +20,7 @@
 
 #include "stdafx.h"
 #include "export_nel.h"
+#include <modstack.h> // class IDerivedObject
 
 #include <set>
 #include <vector>
@@ -283,14 +284,33 @@ struct CNodeFace
 
 typedef NL3D::CQuadGrid<CNodeFace> TNodeFaceQG;
 
-/** Append faces from a node tree to the given quadgrid
+/** private func : whether the sweep of the scene leaves a node out of the normals of a weld. The sweep takes the faces of
+ * every node whose object converts to a triangle mesh, except of:
+ * - a Biped Object: what a biped shows of its parts, its center of mass and its footsteps, no surface of the character;
+ * - a helper that is not renderable.
+ * Everything else is taken. A mesh flagged not to export is: a file keeps the other side of a seam in it for its normals.
+ * So is a mesh that is not renderable, and a geometry whose transform is that of a biped but whose object is another one.
+ * The object is the one at the bottom of the stack: under a modifier a Biped Object evaluates to an object of another class.
+ * The shape export makes the same choice (IFACEBUILD::sweepRule, pipeline_max_export_shape/interface_build.cpp).
+ */
+static bool IsLeftOutOfSceneNormals(INode &node)
+{
+	Object *obj = node.GetObjectRef();
+	while (obj && obj->SuperClassID() == GEN_DERIVOB_CLASS_ID)
+		obj = ((IDerivedObject *)obj)->GetObjRef();
+	if (!obj)
+		return false;
+	return obj->ClassID() == SKELOBJ_CLASS_ID || (obj->SuperClassID() == HELPER_CLASS_ID && !node.Renderable());
+}
+
+/** Append faces from a node tree to the given quadgrid, but those of the nodes the rule leaves out (IsLeftOutOfSceneNormals)
   * The faces are taken with the modifiers of each node as they are when this runs: with their skin, or in their bind
   * pose when the caller disabled the skins of the scene (applyInterfaceToMeshBuild)
   */ 
 static void AddNodeToQuadGrid(const NLMISC::CAABBox &delimiter, TNodeFaceQG &destQuadGrid, INode &node, TimeValue time)
 {	 
 	CAABBox nodeBBox;
-	if (CExportNel::buildMeshAABBox(node, nodeBBox, time))
+	if (!::IsLeftOutOfSceneNormals(node) && CExportNel::buildMeshAABBox(node, nodeBBox, time))
 	{
 		if (delimiter.intersect(nodeBBox))
 		{
