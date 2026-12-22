@@ -578,7 +578,12 @@ bool CDriverD3D::activeVertexProgram (CVertexProgram *program)
 	// Set the vertex program
 	if (program)
 	{
-		if (!CDriverD3D::compileVertexProgram(program)) return false;
+		// (a program that is refused leaves none active)
+		if (!CDriverD3D::compileVertexProgram(program))
+		{
+			CDriverD3D::activeVertexProgram(NULL);
+			return false;
+		}
 
 		CVertexProgamDrvInfosD3D *info = NLMISC::safe_cast<CVertexProgamDrvInfosD3D *>((IProgramDrvInfos*)program->m_DrvInfo);
 		_VertexProgramUser = program;

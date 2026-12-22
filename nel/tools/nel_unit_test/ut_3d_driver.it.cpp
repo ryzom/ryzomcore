@@ -1032,6 +1032,64 @@ void checkOwnProgramsRefused(CTestDriver &d, CVertexProgram *vp, CPixelProgram *
 	}
 }
 
+/// A program that the driver refuses to activate leaves none active: what is drawn after it is drawn as without a program,
+/// not with the one that was active before
+template <TTestDriver D>
+void testRefusedOverActive(CDriverIT<D> &)
+{
+	CTestDriver own;
+	std::string skip, error;
+	if (!own.open(D, s_Size, s_Size, skip, error))
+	{
+		if (!skip.empty())
+			GTEST_SKIP() << skip;
+		FAIL() << error;
+	}
+	IDriver *drv = own.driver();
+	CSmartPtr<CVertexProgram> vp, refusedVp;
+	CSmartPtr<CPixelProgram> pp, refusedPp;
+	makeOwnPrograms(D, vp, pp);
+	makeOwnPrograms(D == TestDriverDirect3d ? TestDriverOpenGl : TestDriverDirect3d, refusedVp, refusedPp);
+	if (!drv->supportVertexProgram(vp->getSource(0)->Profile) || !drv->supportPixelProgram(pp->getSource(0)->Profile))
+		GTEST_SKIP() << "the display does not take the programs";
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildRect(vb, ib, -0.8f, -0.8f, 0.8f, 0.8f, 0.f, 1, 0);
+	CMaterial mat;
+	mat.initUnlit();
+	mat.setColor(CRGBA(220, 40, 30));
+	mat.setDoubleSided(true);
+	// without a program; then with the vertex program and with the pixel program active when one is refused, twice:
+	// the first time the driver tries the program, the second it knows
+	CBitmap plain;
+	for (uint draw = 0; draw < 5; ++draw)
+	{
+		CBitmap picture;
+		beginFrame(drv);
+		setupFrontView(drv, s_Size, s_Size);
+		if (draw == 1 || draw == 2)
+		{
+			EXPECT_TRUE(drv->activeVertexProgram(vp));
+			EXPECT_FALSE(drv->activeVertexProgram(refusedVp));
+		}
+		else if (draw)
+		{
+			EXPECT_TRUE(drv->activePixelProgram(pp));
+			EXPECT_FALSE(drv->activePixelProgram(refusedPp));
+		}
+		drawMesh(drv, vb, ib, mat);
+		endFrame(drv, picture);
+		drv->activeVertexProgram(nullptr);
+		drv->activePixelProgram(nullptr);
+		if (draw == 0)
+			plain = picture;
+		else
+			EXPECT_EQ(countDiffering(picture, plain, 3), 0u) << (draw < 3 ? "vertex" : "pixel") << " program refused over an active one, time "
+			                                                 << (draw + 1) % 2 + 1 << ": drawn otherwise than without a program";
+	}
+	EXPECT_TRUE(nearColor(pixelAt(plain, s_Size / 2, s_Size / 2), CRGBA(220, 40, 30), 3)) << "nothing is drawn";
+}
+
 /// Programs of the profiles of the driver second alone, refused by a driver object of type first, which is released, then
 /// drawn by one of type second
 void checkProgramRefusedByAReleasedDriver(TTestDriver first, TTestDriver second)
@@ -9005,6 +9063,7 @@ NL_DRIVER_TEST(occlusionQuery, testOcclusionQuery)
 NL_DRIVER_TEST(renderTarget, testRenderTarget)
 NL_DRIVER_TEST(renderTargetsReleased, testRenderTargetsReleased)
 NL_DRIVER_TEST(refusedProgramObjects, testRefusedProgramObjects)
+NL_DRIVER_TEST(refusedOverActive, testRefusedOverActive)
 NL_DRIVER_TEST(programObjectsReleased, testProgramObjectsReleased)
 NL_DRIVER_TEST(objectsReleasedInTheirContext, testObjectsReleasedInTheirContext)
 NL_DRIVER_TEST(compressedTextures, testCompressedTextures)

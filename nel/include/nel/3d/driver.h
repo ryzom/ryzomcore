@@ -1322,9 +1322,10 @@ public:
 	virtual bool			compileVertexProgram(CVertexProgram *program) = 0;
 
 	/** Set the active vertex program. This will override vertex programs specified in CMaterial render calls.
-	  * Also used internally by setupMaterial(CMaterial) when getVertexProgram returns NULL.
-	  * The vertex program is activated immediately.
-	  */
+	 * Also used internally by setupMaterial(CMaterial) when getVertexProgram returns NULL.
+	 * The vertex program is activated immediately. False when the driver refuses it (compileVertexProgram): then no
+	 * vertex program is active, also not the one that was before.
+	 */
 	virtual bool			activeVertexProgram(CVertexProgram *program) = 0;
 	// @}
 
@@ -1349,9 +1350,10 @@ public:
 	virtual bool			compilePixelProgram(CPixelProgram *program) = 0;
 
 	/** Set the active pixel program. This will override pixel programs specified in CMaterial render calls.
-	  * Also used internally by setupMaterial(CMaterial) when getPixelProgram returns NULL.
-	  * The pixel program is activated immediately.
-	  */
+	 * Also used internally by setupMaterial(CMaterial) when getPixelProgram returns NULL.
+	 * The pixel program is activated immediately. False when the driver refuses it (compilePixelProgram): then no
+	 * pixel program is active, also not the one that was before.
+	 */
 	virtual bool			activePixelProgram(CPixelProgram *program) = 0;
 	// @}
 

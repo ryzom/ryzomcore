@@ -149,7 +149,12 @@ bool CDriverD3D::activePixelProgram(CPixelProgram *program)
 	// Set the pixel program
 	if (program)
 	{
-		if (!CDriverD3D::compilePixelProgram(program)) return false;
+		// (a program that is refused leaves none active)
+		if (!CDriverD3D::compilePixelProgram(program))
+		{
+			CDriverD3D::activePixelProgram(NULL);
+			return false;
+		}
 
 		CPixelProgramDrvInfosD3D *info = static_cast<CPixelProgramDrvInfosD3D *>((IProgramDrvInfos*)program->m_DrvInfo);
 		_PixelProgramUser = program;

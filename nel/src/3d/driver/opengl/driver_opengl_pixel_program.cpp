@@ -183,8 +183,12 @@ bool CDriverGL::activeARBPixelProgram(CPixelProgram *program)
 	// Setup or unsetup ?
 	if (program)
 	{
-		// Program setuped ?
-		if (!CDriverGL::compilePixelProgram(program)) return false;
+		// Program setuped ? One that is refused leaves none active
+		if (!CDriverGL::compilePixelProgram(program))
+		{
+			activeARBPixelProgram(nullptr);
+			return false;
+		}
 
 		// Cast the driver info pointer
 		CPixelProgamDrvInfosGL *drvInfo = safe_cast<CPixelProgamDrvInfosGL*>((IProgramDrvInfos*)program->m_DrvInfo);

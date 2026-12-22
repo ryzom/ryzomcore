@@ -2046,8 +2046,12 @@ bool CDriverGL::activeVertexProgram(CVertexProgram *program)
 {
 	H_AUTO_OGL(CDriverGL_activeVertexProgram)
 
-	// Compile if necessary
-	if (program && !CDriverGL::compileVertexProgram(program)) return false;
+	// Compile if necessary. A program that is refused leaves none active, as one that does not compile on the OpenGL 3 driver
+	if (program && !CDriverGL::compileVertexProgram(program))
+	{
+		CDriverGL::activeVertexProgram(nullptr);
+		return false;
+	}
 
 	if (program)
 	{
