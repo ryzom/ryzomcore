@@ -418,10 +418,9 @@ Point3M faceNormal(const Point3M &v0, const Point3M &v1, const Point3M &v2)
 // the polar iteration (in double), the order of the ties between the three magnitudes of the snuggle, and the two
 // rank-deficient cases (doRank1, doRank2), which no printed matrix reaches.
 //
-// The single precision operations are written as the double operation rounded by a cast (the sum, difference or
-// product of two floats rounded to double and then to float is the float operation), and no product of two doubles is
-// left where a compiler may fuse it into a sum, so the result does not depend on how the build evaluates float
-// expressions.
+// The single precision operations are floatAdd, floatSub and floatMul (max_math.h: the sum, difference or product of two
+// floats rounded to double and then to float is the float operation), and no product is left where a compiler may fuse it
+// into a sum, so the result does not depend on how the build evaluates float expressions.
 
 typedef float HMatrix[4][4];
 
@@ -431,22 +430,6 @@ struct QuatG
 };
 
 enum { QX = 0, QY = 1, QZ = 2, QW = 3 };
-
-// a + b, a - b and a * b in single precision
-static float fAdd(float a, float b)
-{
-	return (float)((double)a + (double)b);
-}
-
-static float fSub(float a, float b)
-{
-	return (float)((double)a - (double)b);
-}
-
-static float fMul(float a, float b)
-{
-	return (float)((double)a * (double)b);
-}
 
 // a * b in double precision, rounded before it is used (a compiler must not fuse it into the sum it is added to)
 static double dMul(double a, double b)
@@ -476,10 +459,10 @@ static QuatG qtConj(const QuatG &q)
 static QuatG qtMul(const QuatG &qL, const QuatG &qR)
 {
 	QuatG qq;
-	qq.w = fSub(fSub(fSub(fMul(qL.w, qR.w), fMul(qL.x, qR.x)), fMul(qL.y, qR.y)), fMul(qL.z, qR.z));
-	qq.x = fSub(fAdd(fAdd(fMul(qL.x, qR.w), fMul(qL.y, qR.z)), fMul(qL.w, qR.x)), fMul(qL.z, qR.y));
-	qq.y = fSub(fAdd(fAdd(fMul(qL.y, qR.w), fMul(qL.z, qR.x)), fMul(qL.w, qR.y)), fMul(qL.x, qR.z));
-	qq.z = fSub(fAdd(fAdd(fMul(qL.z, qR.w), fMul(qL.x, qR.y)), fMul(qL.w, qR.z)), fMul(qL.y, qR.x));
+	qq.w = floatSub(floatSub(floatSub(floatMul(qL.w, qR.w), floatMul(qL.x, qR.x)), floatMul(qL.y, qR.y)), floatMul(qL.z, qR.z));
+	qq.x = floatSub(floatAdd(floatAdd(floatMul(qL.x, qR.w), floatMul(qL.y, qR.z)), floatMul(qL.w, qR.x)), floatMul(qL.z, qR.y));
+	qq.y = floatSub(floatAdd(floatAdd(floatMul(qL.y, qR.w), floatMul(qL.z, qR.x)), floatMul(qL.w, qR.y)), floatMul(qL.x, qR.z));
+	qq.z = floatSub(floatAdd(floatAdd(floatMul(qL.z, qR.w), floatMul(qL.x, qR.y)), floatMul(qL.w, qR.z)), floatMul(qL.y, qR.x));
 	return qq;
 }
 
@@ -549,15 +532,15 @@ static void reflectRows(HMatrix M, const float *u)
 // The cross product in single precision: each component the difference of two rounded products
 static void vcross(const float *va, const float *vb, float *v)
 {
-	v[0] = fSub(fMul(va[1], vb[2]), fMul(va[2], vb[1]));
-	v[1] = fSub(fMul(va[2], vb[0]), fMul(va[0], vb[2]));
-	v[2] = fSub(fMul(va[0], vb[1]), fMul(va[1], vb[0]));
+	v[0] = floatSub(floatMul(va[1], vb[2]), floatMul(va[2], vb[1]));
+	v[1] = floatSub(floatMul(va[2], vb[0]), floatMul(va[0], vb[2]));
+	v[2] = floatSub(floatMul(va[0], vb[1]), floatMul(va[1], vb[0]));
 }
 
 // The dot product in single precision, its last two products added first
 static float vdot(const float *va, const float *vb)
 {
-	return fAdd(fMul(va[0], vb[0]), fAdd(fMul(va[1], vb[1]), fMul(va[2], vb[2])));
+	return floatAdd(floatMul(va[0], vb[0]), floatAdd(floatMul(va[1], vb[1]), floatMul(va[2], vb[2])));
 }
 
 static void adjointTranspose(const HMatrix M, HMatrix MadjT)
@@ -595,8 +578,8 @@ static void matMultEq(const HMatrix A, const HMatrix B, HMatrix AB)
 	{
 		for (int j = 0; j < 3; ++j)
 		{
-			const float t0 = fMul(A[i][0], B[0][j]), t1 = fMul(A[i][1], B[1][j]), t2 = fMul(A[i][2], B[2][j]);
-			AB[i][j] = (j == 2) ? fAdd(fAdd(t0, t2), t1) : fAdd(t0, fAdd(t1, t2));
+			const float t0 = floatMul(A[i][0], B[0][j]), t1 = floatMul(A[i][1], B[1][j]), t2 = floatMul(A[i][2], B[2][j]);
+			AB[i][j] = (j == 2) ? floatAdd(floatAdd(t0, t2), t1) : floatAdd(t0, floatAdd(t1, t2));
 		}
 	}
 }
@@ -678,10 +661,10 @@ static float polarDecomp(const HMatrix M, HMatrix Q, HMatrix S)
 		matCopyEq(Ek, Mk);
 		for (int i = 0; i < 3; ++i)
 			for (int j = 0; j < 3; ++j)
-				Mk[i][j] = fAdd(fMul(g1, Mk[i][j]), fMul(g2, MadjTk[i][j]));
+				Mk[i][j] = floatAdd(floatMul(g1, Mk[i][j]), floatMul(g2, MadjTk[i][j]));
 		for (int i = 0; i < 3; ++i)
 			for (int j = 0; j < 3; ++j)
-				Ek[i][j] = fSub(Ek[i][j], Mk[i][j]);
+				Ek[i][j] = floatSub(Ek[i][j], Mk[i][j]);
 		E_one = normOne(Ek);
 		M_one = normOne(Mk);
 		M_inf = normInf(Mk);
@@ -704,7 +687,7 @@ static float polarDecomp(const HMatrix M, HMatrix Q, HMatrix S)
 static QuatG qtFromMatrix(const HMatrix mat)
 {
 	QuatG qu;
-	const float sumYZ = fAdd(mat[QY][QY], mat[QZ][QZ]);
+	const float sumYZ = floatAdd(mat[QY][QY], mat[QZ][QZ]);
 	const double tr = (double)mat[QX][QX] + (double)sumYZ;
 	double s;
 	if (tr >= 0.0)

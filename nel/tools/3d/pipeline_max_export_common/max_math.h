@@ -141,10 +141,14 @@ Matrix3M composeWithTurnedScaleAxis(const Matrix3M &m, const ScaleValueM &scale)
 // Max Point3 * Matrix3 (row-vector convention).
 Point3M transformPoint(const Point3M &v, const Matrix3M &m);
 
-// Single precision operations, rounded once from their exact value in double precision
+// Single precision operations: the sum, the difference or the product of two floats, made in double precision and rounded
+// by a cast, is the float operation, however a build evaluates float expressions. The product is stored before it is used:
+// a compiler for a processor with a fused multiply and add else leaves its rounding out where a sum takes it (GCC does,
+// across the cast)
 inline float floatMul(float a, float b)
 {
-	return (float)((double)a * (double)b);
+	volatile float r = (float)((double)a * (double)b);
+	return r;
 }
 
 inline float floatSub(float a, float b)
