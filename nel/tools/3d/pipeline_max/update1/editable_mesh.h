@@ -30,8 +30,11 @@
 #include <nel/misc/types_nl.h>
 
 // STL includes
+#include <string>
+#include <vector>
 
 // NeL includes
+#include <nel/misc/vector.h>
 
 // Project includes
 #include "../builtin/tri_object.h"
@@ -44,6 +47,7 @@ namespace UPDATE1 {
  * \brief CEditableMesh
  * \date 2012-08-26 12:11GMT
  * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.6
  * CEditableMesh
  */
 class CEditableMesh : public PIPELINE::MAX::BUILTIN::CTriObject
@@ -71,6 +75,50 @@ public:
 	/// Soft selection on (chunk 0x4020 non-zero): the modifiers above act on weights that fall off around the
 	/// selected sub-objects, not on the selection alone. The falloff, pinch and bubble follow in 0x4024..0x4026.
 	bool softSelection() const;
+
+	//! \name The mesh, and a new object that holds one
+	//! A new object is stored as the modelling program of version 9 stores a mesh made in it: the chunks below in their
+	//! order, with the values of the Editable Meshes without map channels of the test scene, which were made there
+	//! (buildContent gives the bytes of those objects back from their mesh). Over 11211 Editable Meshes of 1500 files of the
+	//! graphics folder the chunks and their order are the same but for the chunks of animated vertices (0x3002 to 0x3004,
+	//! with the sparse reference chunk 0x2035) and of application data. Reference 0 is a Master Point Controller of the
+	//! object's own on every one of them, stored just before it: an object without any content where no vertex is animated.
+	//@{
+	/// A triangle
+	struct SFace
+	{
+		/// The vertices, counted from 0
+		uint32 V[3];
+		/// The smoothing groups: bit n is the group the modelling program shows as n + 1
+		uint32 SmoothingGroups;
+		/// The material id as the file stores it: the modelling program shows one more
+		uint16 MaterialId;
+		/// The visible edges: bit 0 the edge from V[0] to V[1], bit 1 from V[1] to V[2], bit 2 from V[2] to V[0]
+		uint8 VisibleEdges;
+		SFace();
+	};
+	struct SMesh
+	{
+		std::vector<NLMISC::CVector> Verts;
+		std::vector<SFace> Faces;
+	};
+	/// The controller of the vertices of every Editable Mesh
+	static const NLMISC::CClassId MasterPointControllerClassId;
+	static const TSClassId MasterPointControllerSuperClassId;
+	/// Whether the mesh is one an object can hold: it has vertices and faces, every coordinate is a finite number, every
+	/// face has three different vertices the mesh has and no other edge bits than the three. False with why, which names
+	/// the vertex or the face.
+	static bool checkMesh(const SMesh &mesh, std::string &why);
+	/// The content of an object that holds the mesh, for CSceneClassContainer::appendObject: the mesh without map
+	/// channels, selection or animated vertices. \a masterPointController is the storage index of its controller,
+	/// \a wideHeaders whether the chunks of the file have 64-bit headers. False with why for a mesh checkMesh refuses and
+	/// for a file of another scene version than 0x200e, whose Editable Meshes were not compared with what is written here.
+	static bool buildContent(uint16 sceneVersion, bool wideHeaders, sint32 masterPointController, const SMesh &mesh, std::vector<uint8> &content,
+	    std::string &why);
+	/// The mesh the object holds: its vertices and its faces, without the map channels (mapChannels of its geometry
+	/// buffers has them), the selection and the hidden state of a face. False with why when it stores none.
+	bool mesh(SMesh &out, std::string &why) const;
+	//@}
 
 protected:
 	// inherited

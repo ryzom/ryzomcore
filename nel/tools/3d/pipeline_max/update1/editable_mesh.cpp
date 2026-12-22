@@ -34,8 +34,11 @@
 
 // NeL includes
 // #include <nel/misc/debug.h>
+#include <nel/misc/common.h>
 
 // Project includes
+#include "../builtin/storage/geom_buffers.h"
+#include "../storage_bytes.h"
 #include "update1.h"
 
 using namespace std;
@@ -200,6 +203,194 @@ bool CEditableMesh::softSelection() const
 	}
 	return false;
 }
+
+////////////////////////////////////////////////////////////////////////
+
+const NLMISC::CClassId CEditableMesh::MasterPointControllerClassId = NLMISC::CClassId(0x0d9c20ff, 0x00000000);
+const TSClassId CEditableMesh::MasterPointControllerSuperClassId = 0x00009010;
+
+CEditableMesh::SFace::SFace()
+    : SmoothingGroups(0)
+    , MaterialId(0)
+    , VisibleEdges(0)
+{
+	V[0] = V[1] = V[2] = 0;
+}
+
+bool CEditableMesh::checkMesh(const SMesh &mesh, std::string &why)
+{
+	if (mesh.Verts.empty() || mesh.Faces.empty())
+	{
+		why = mesh.Verts.empty() ? "the mesh has no vertices" : "the mesh has no faces";
+		return false;
+	}
+	for (size_t i = 0; i < mesh.Verts.size(); ++i)
+	{
+		const NLMISC::CVector &v = mesh.Verts[i];
+		if (!NLMISC::isValidDouble(v.x) || !NLMISC::isValidDouble(v.y) || !NLMISC::isValidDouble(v.z))
+		{
+			why = NLMISC::toString("a coordinate of the vertex %u is no finite number", (uint32)i);
+			return false;
+		}
+	}
+	for (size_t i = 0; i < mesh.Faces.size(); ++i)
+	{
+		const SFace &f = mesh.Faces[i];
+		for (uint c = 0; c < 3; ++c)
+		{
+			if (f.V[c] >= mesh.Verts.size())
+			{
+				why = NLMISC::toString("the face %u has the vertex %u, the mesh has %u (0 to %u)", (uint32)i, f.V[c], (uint32)mesh.Verts.size(),
+				    (uint32)mesh.Verts.size() - 1);
+				return false;
+			}
+		}
+		if (f.V[0] == f.V[1] || f.V[1] == f.V[2] || f.V[2] == f.V[0])
+		{
+			why = NLMISC::toString("the face %u has a vertex twice (%u, %u, %u)", (uint32)i, f.V[0], f.V[1], f.V[2]);
+			return false;
+		}
+		if (f.VisibleEdges > 7)
+		{
+			why = NLMISC::toString("the visible edges of the face %u are 0x%x: a face has three", (uint32)i, (uint32)f.VisibleEdges);
+			return false;
+		}
+	}
+	return true;
+}
+
+bool CEditableMesh::buildContent(uint16 sceneVersion, bool wideHeaders, sint32 masterPointController, const SMesh &mesh, std::vector<uint8> &content,
+    std::string &why)
+{
+	const bool wide = wideHeaders;
+	content.clear();
+	if (sceneVersion != Version9)
+	{
+		why = NLMISC::toString("an Editable Mesh is made for files of the Scene version 0x%04x, this file is 0x%04x", (uint32)Version9, (uint32)sceneVersion);
+		return false;
+	}
+	if (!checkMesh(mesh, why)) return false;
+
+	bytesPutLeaf32(content, 0x2034, (uint32)masterPointController, wide);
+	bytesPutReferenceState(content, std::vector<bool>(1, masterPointController >= 0), wide);
+	// the soft selection (off, falloff 20, no pinch, no bubble), then values nothing here reads
+	bytesPutLeaf32(content, 0x4020, 0, wide);
+	{
+		std::vector<uint8> falloff;
+		bytesPutFloat(falloff, 20.0f);
+		bytesPutLeaf(content, 0x4024, falloff, wide);
+	}
+	bytesPutLeaf32(content, 0x4025, 0, wide);
+	bytesPutLeaf32(content, 0x4026, 0, wide);
+	bytesPutLeaf32(content, 0x402c, 0, wide);
+	bytesPutLeaf32(content, 0x402d, 0, wide);
+	bytesPutLeaf32(content, 0x4030, 0, wide);
+	bytesPutLeaf32(content, 0x4034, 0, wide);
+	bytesPutLeaf32(content, 0x4038, 0, wide);
+	bytesPutLeaf32(content, 0x403b, 1, wide);
+	{
+		// five intervals, each of every time, and a value of all bits
+		std::vector<uint8> validity;
+		for (uint i = 0; i < 5; ++i)
+		{
+			bytesPut32(validity, 0x80000000u);
+			bytesPut32(validity, 0x7fffffffu);
+		}
+		bytesPut32(validity, 0xffffffffu);
+		bytesPutLeaf(content, 0x0900, validity, wide);
+	}
+	{
+		std::vector<uint8> buffers;
+		bytesPutLeaf32(buffers, 0x0906, 0x00000202, wide);
+		{
+			std::vector<uint8> ten;
+			bytesPutFloat(ten, 10.0f);
+			bytesPutLeaf(buffers, 0x0908, ten, wide);
+		}
+		std::vector<uint8> verts;
+		bytesPut32(verts, (uint32)mesh.Verts.size());
+		for (size_t i = 0; i < mesh.Verts.size(); ++i)
+		{
+			bytesPutFloat(verts, mesh.Verts[i].x);
+			bytesPutFloat(verts, mesh.Verts[i].y);
+			bytesPutFloat(verts, mesh.Verts[i].z);
+		}
+		bytesPutLeaf(buffers, 0x0914, verts, wide);
+		std::vector<uint8> faces;
+		bytesPut32(faces, (uint32)mesh.Faces.size());
+		for (size_t i = 0; i < mesh.Faces.size(); ++i)
+		{
+			const SFace &f = mesh.Faces[i];
+			for (uint c = 0; c < 3; ++c)
+				bytesPut32(faces, f.V[c]);
+			bytesPut32(faces, f.SmoothingGroups);
+			// (the bits above the edges, among them that the face has map vertices, that it is hidden: none)
+			bytesPut32(faces, ((uint32)f.MaterialId << 16) | f.VisibleEdges);
+		}
+		bytesPutLeaf(buffers, 0x0912, faces, wide);
+		bytesPutLeaf32(buffers, 0x0924, 0, wide);
+		bytesPutLeaf32(buffers, 0x0928, 0, wide);
+		bytesPutLeaf32(buffers, 0x092a, 1, wide);
+		bytesPutContainer(content, 0x08fe, buffers, wide);
+	}
+	{
+		// (settings nothing here reads)
+		std::vector<uint8> settings;
+		bytesPutLeaf32(settings, 0x300d, 5, wide);
+		bytesPutLeaf32(settings, 0x300e, 2, wide);
+		bytesPutLeaf32(settings, 0x300f, 2, wide);
+		bytesPutLeaf32(settings, 0x3014, 2, wide);
+		bytesPutLeaf32(settings, 0x3015, 3, wide);
+		std::vector<uint8> ten, twenty;
+		bytesPutFloat(ten, 10.0f);
+		bytesPutFloat(twenty, 20.0f);
+		bytesPutLeaf(settings, 0x3010, ten, wide);
+		bytesPutLeaf(settings, 0x3017, twenty, wide);
+		bytesPutLeaf(settings, 0x3012, twenty, wide);
+		bytesPutLeaf32(settings, 0x3013, 0, wide);
+		bytesPutLeaf32(settings, 0x3016, 1, wide);
+		bytesPutLeaf32(settings, 0x301c, 0, wide);
+		bytesPutLeaf32(settings, 0x3019, 0, wide);
+		bytesPutLeaf32(settings, 0x301a, 2, wide);
+		bytesPutLeaf32(settings, 0x301d, 20000, wide);
+		bytesPutLeaf32(settings, 0x301b, 0, wide);
+		bytesPutLeaf32(settings, 0x301e, 1, wide);
+		bytesPutContainer(content, 0x0901, settings, wide);
+	}
+	bytesPutLeaf32(content, 0x0902, 0, wide);
+	bytesPutLeaf32(content, 0x0904, 1, wide);
+	bytesPutLeaf32(content, 0x0903, 0, wide);
+	return true;
+}
+
+bool CEditableMesh::mesh(SMesh &out, std::string &why) const
+{
+	out = SMesh();
+	const BUILTIN::STORAGE::CGeomBuffers *buffers = geomBuffers();
+	const std::vector<NLMISC::CVector> *verts = buffers ? buffers->triVertices() : nullptr;
+	const std::vector<BUILTIN::STORAGE::CGeomTriIndexInfo> *faces = buffers ? buffers->triFaces() : nullptr;
+	if (!verts || !faces)
+	{
+		why = "the object stores no triangle mesh";
+		return false;
+	}
+	out.Verts = *verts;
+	out.Faces.resize(faces->size());
+	for (size_t i = 0; i < faces->size(); ++i)
+	{
+		// (the names of the two last fields are not what they hold: geom_buffers.h)
+		const BUILTIN::STORAGE::CGeomTriIndexInfo &f = (*faces)[i];
+		out.Faces[i].V[0] = f.a;
+		out.Faces[i].V[1] = f.b;
+		out.Faces[i].V[2] = f.c;
+		out.Faces[i].SmoothingGroups = f.alwaysOne;
+		out.Faces[i].MaterialId = (uint16)(f.smoothingGroups >> 16);
+		out.Faces[i].VisibleEdges = (uint8)(f.smoothingGroups & 7);
+	}
+	return true;
+}
+
+////////////////////////////////////////////////////////////////////////
 
 IStorageObject *CEditableMesh::createChunkById(uint16 id, bool container)
 {
