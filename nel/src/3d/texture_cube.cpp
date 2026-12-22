@@ -182,6 +182,8 @@ void CTextureCube::doGenerate(bool /* async */)
 // ***************************************************************************
 void	CTextureCube::release()
 {
+	// (the cube is generated again with its faces)
+	ITexture::release();
 	uint i;
 	for( i = 0; i < 6; ++i )
 		if( _Textures[i] != nullptr)
