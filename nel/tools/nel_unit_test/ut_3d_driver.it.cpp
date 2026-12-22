@@ -75,6 +75,7 @@
 #include <nel/3d/u_camera.h>
 #include <nel/3d/u_driver.h>
 #include <nel/3d/u_instance.h>
+#include <nel/3d/u_point_light.h>
 #include <nel/3d/u_scene.h>
 #include <nel/3d/u_skeleton.h>
 #include <nel/3d/uniform_buffer.h>
@@ -8563,6 +8564,72 @@ void testPerPixelLitMesh(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// Two instances of a mesh lit per pixel, one by the sun and the other by a point light, are each drawn as when it is
+// alone: the vertex program of an instance is the one for its own light, not for the light of the one drawn before it
+
+template <TTestDriver D>
+void testPerPixelLitInstances(CDriverIT<D> &)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden window of the driver tests is made on Windows only";
+#else
+	CSceneDisplay display;
+	if (!display.open(D, 0, false))
+	{
+		if (!display.Skip.empty())
+			GTEST_SKIP() << display.Skip;
+		FAIL() << display.Error;
+	}
+	UScene *scene = display.Scope.Scene;
+	scene->setSunDiffuse(CRGBA(90, 90, 90));
+	scene->setSunSpecular(CRGBA(90, 90, 90));
+	UPointLight point = scene->createPointLight();
+	point.setAmbient(CRGBA::Black);
+	point.setColor(CRGBA(255, 255, 255));
+	point.setupAttenuation(1.6f, 1.7f);
+	point.setPos(CVector(1.1f, -1.f, 1.2f));
+	UInstance instances[2] = { display.add(buildPerPixelLitMesh<CMesh>(), "lit_instances"), UInstance() };
+	instances[1] = scene->createInstance("nl_3d_driver_it_refused_lit_instances.shape");
+	for (uint i = 0; i < 2; ++i)
+	{
+		ASSERT_FALSE(instances[i].empty());
+		instances[i].setTransformMode(UTransformable::RotQuat);
+		instances[i].setPos(CVector(i ? 1.1f : -1.1f, 0.f, 0.6f));
+	}
+	// each alone, and both
+	CBitmap pictures[3];
+	double time = 0.0;
+	for (uint k = 0; k < 3; ++k)
+	{
+		for (uint i = 0; i < 2; ++i)
+		{
+			if (k == 2 || k == i)
+				instances[i].show();
+			else
+				instances[i].hide();
+		}
+		for (uint frame = 0; frame < 3; ++frame)
+			display.draw(time += 0.1, false, false, pictures[k]);
+		savePicture(pictures[k], toString("%s_per_pixel_lit_instances_%u.tga", testDriverName(D), k));
+	}
+	uint others[2] = { 0, 0 }, drawn[2] = { 0, 0 };
+	for (uint y = 0; y < s_Size; ++y)
+	{
+		for (uint x = 0; x < s_Size; ++x)
+		{
+			const uint i = x < s_Size / 2 ? 0 : 1;
+			others[i] += nearColor(pixelAt(pictures[2], x, y), pixelAt(pictures[i], x, y), 3) ? 0 : 1;
+			drawn[i] += nearColor(pixelAt(pictures[i], x, y), s_Background, 3) ? 0 : 1;
+		}
+	}
+	EXPECT_GT(drawn[0], 400u) << "nothing is drawn";
+	EXPECT_GT(drawn[1], 400u) << "nothing is drawn";
+	EXPECT_EQ(others[0], 0u) << "pixels of the instance lit by the sun drawn otherwise than when it is alone";
+	EXPECT_EQ(others[1], 0u) << "pixels of the instance lit by the point light drawn otherwise than when it is alone";
+#endif
+}
+
+// ***************************************************************************
 // A shape loaded without waiting for it (UScene::createInstanceAsync), whose textures the shape bank gives to the driver
 // a part in a frame (CShapeBank::processWaitingShapes): a sphere with a plain texture, and one that reflects a cube of six
 // textures, are drawn as when they are loaded at once.
@@ -8819,6 +8886,7 @@ NL_DRIVER_TEST(noSourceTakenProfiles, testNoSourceTakenProfiles)
 NL_DRIVER_TEST(pixelProgramRefused, testPixelProgramRefused)
 NL_DRIVER_TEST(vertexProgramRefused, testVertexProgramRefused)
 NL_DRIVER_TEST(perPixelLitMesh, testPerPixelLitMesh)
+NL_DRIVER_TEST(perPixelLitInstances, testPerPixelLitInstances)
 NL_DRIVER_TEST(refusedVertexPrograms, testRefusedVertexPrograms)
 NL_DRIVER_TEST(streamedShapes, testStreamedShapes)
 NL_DRIVER_TEST(drawCost, testDrawCost)

@@ -58,7 +58,12 @@ public:
 	/// true if want Specular Lighting.
 	bool		SpecularLighting;
 public:
-	CMeshVPPerPixelLight() : SpecularLighting(true), _Enabled(false) {}
+	CMeshVPPerPixelLight()
+	    : SpecularLighting(true)
+	    , _Enabled(false)
+	    , _IsPointLight(false)
+	{
+	}
 	/// \name IMeshVertexProgram implementation
 	// @{
 		virtual	void	initInstance(CMeshBaseInstance *mbi) NL_OVERRIDE;
@@ -87,7 +92,7 @@ private:
 									 CScene *scene
 									);
 	bool	_Enabled;
-	bool	_IsPointLight;
+	bool _IsPointLight; // the light of the instance that is drawn, which chooses the vertex program
 	//
 	enum { NumVp = 8};
 	static	NLMISC::CSmartPtr<CVertexProgramPerPixelLight> _VertexProgram[NumVp]; // STATIC GPU RESOURCE: Blocks multiple driver instances

@@ -1312,11 +1312,16 @@ sint CRenderTrav::getStrongestLightIndex() const
 	if (vpNumLights == 0) return -1;
 	if (vpNumLights == 1) return 0;
 	// First point light is brightest ?
-	float lumDir = _VPLightDiffuse[0].R + _VPLightDiffuse[0].G + _VPLightDiffuse[0].B + _VPLightDiffuse[0].A
-				   + _VPLightSpecular[0].R + _VPLightSpecular[0].G + _VPLightSpecular[0].B + _VPLightSpecular[0].A;
-	float lumOmni = _VPLightDiffuse[1].R + _VPLightDiffuse[1].G + _VPLightDiffuse[1].B + _VPLightDiffuse[1].A
-				   + _VPLightSpecular[1].R + _VPLightSpecular[1].G + _VPLightSpecular[1].B + _VPLightSpecular[1].A;
-	return lumDir > lumOmni ? 0 : 1;
+	// (the lights themselves, not what beginVPLightSetup made of them: who asks can still have to choose the vertex program
+	// that it sets up)
+	buildPendingDriverLights();
+	float lum[2];
+	for (uint i = 0; i < 2; ++i)
+	{
+		const CRGBAF diffuse(_DriverLight[i].getDiffuse()), specular(_DriverLight[i].getSpecular());
+		lum[i] = diffuse.R + diffuse.G + diffuse.B + diffuse.A + specular.R + specular.G + specular.B + specular.A;
+	}
+	return lum[0] > lum[1] ? 0 : 1;
 }
 
 // ***************************************************************************

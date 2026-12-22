@@ -511,6 +511,22 @@ bool	CMeshVPPerPixelLight::begin(IDriver *drv,
 		return false;
 	}
 	//
+	CRenderTrav		*renderTrav= &scene->getRenderTrav();
+	/// Setup for gouraud lighting
+	renderTrav->prepareVPLightSetup();
+	// the strongest light, which the vertex program lights with, chooses it
+	sint strongestLightIndex = renderTrav->getStrongestLightIndex();
+	if (strongestLightIndex == -1)
+	{
+		// if no strongest light, no vertex program
+		return false;
+	}
+	///\todo disabling of specular lighting with this shader
+	const CLight &strongestLight  = renderTrav->getDriverLight(strongestLightIndex);
+	if (strongestLight.getMode() != CLight::DirectionalLight && strongestLight.getMode() != CLight::PointLight)
+		return false;
+	_IsPointLight = strongestLight.getMode() == CLight::PointLight;
+	//
 	enable(true, drv); // must enable the vertex program before the vb is activated
 	CVertexProgramPerPixelLight *program = _ActiveVertexProgram;
 	if (!program)
@@ -519,47 +535,15 @@ bool	CMeshVPPerPixelLight::begin(IDriver *drv,
 		enable(false, drv);
 		return false;
 	}
-	//
-	CRenderTrav		*renderTrav= &scene->getRenderTrav();
-	/// Setup for gouraud lighting
-	renderTrav->prepareVPLightSetup();
 	renderTrav->beginVPLightSetup(program, invertedModelMat);
-	//
-	sint strongestLightIndex = renderTrav->getStrongestLightIndex();
-	if (strongestLightIndex == -1)
-	{
-		// if no strongest light, disable this vertex program
-		enable(false, drv);
-		return false;
-	}
-	// setup the strongest light
-	///\todo disabling of specular lighting with this shader
-	const CLight &strongestLight  = renderTrav->getDriverLight(strongestLightIndex);
 
-	switch (strongestLight.getMode())
-	{
-		case CLight::DirectionalLight:
-		{
-			// put light direction in object space
-			NLMISC::CVector lPos = invertedModelMat.mulVector(strongestLight.getDirection());
-			drv->setUniform3f(IDriver::VertexProgram, program->idx().StrongestLight, lPos);
-			_IsPointLight = false;
-		}
-		break;
-		case CLight::PointLight:
-		{
-			// put light in object space
-			NLMISC::CVector lPos = invertedModelMat * strongestLight.getPosition();
-			drv->setUniform3f(IDriver::VertexProgram, program->idx().StrongestLight, lPos);
-			_IsPointLight = true;
-		}
-		break;
-		default:
-			enable(false, drv);
-			return false;
-		break;
-	}
-
+	// setup the strongest light: its position, or its direction, in object space
+	NLMISC::CVector lPos;
+	if (_IsPointLight)
+		lPos = invertedModelMat * strongestLight.getPosition();
+	else
+		lPos = invertedModelMat.mulVector(strongestLight.getDirection());
+	drv->setUniform3f(IDriver::VertexProgram, program->idx().StrongestLight, lPos);
 
 	if (SpecularLighting)
 	{
