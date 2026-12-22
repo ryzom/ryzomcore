@@ -145,6 +145,16 @@ class KindsTest(Folders):
             self.assertIn(path, args, name)
             self.assertTrue(any(a == folder or a.startswith(folder + os.sep) for a in args), name)
 
+    def test_the_kinds_whose_tool_looks_files_up_give_it_the_graphics_folder(self):
+        roots = argparse.Namespace(graphics=os.path.join(self.tmp, "graphics"), workspace=os.path.join(self.tmp, "ws"),
+                                   smallbanks=os.path.join(self.tmp, "banks"))
+        for name in ("shape", "lmscene", "ig", "ligo_ig", "cmb", "cmb_ligo", "clod", "veget", "gltf"):
+            folder = os.path.join(self.tmp, "out", name)
+            os.makedirs(folder)
+            args = delta_run.KINDS[name].command("program", os.path.join(roots.graphics, "x.max"), None, folder, roots)
+            self.assertIn("--db", args, name)
+            self.assertEqual(args[args.index("--db") + 1], roots.graphics, name)
+
     def test_each_kind_finds_no_input_in_empty_folders(self):
         roots = argparse.Namespace(graphics=self.tmp, workspace=self.tmp, smallbanks=self.tmp)
         for name, kind in sorted(delta_run.KINDS.items()):

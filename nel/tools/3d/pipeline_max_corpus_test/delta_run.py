@@ -81,7 +81,7 @@ def _shape_command(program, path, extra, folder, roots):
 
 def _lmscene_command(program, path, extra, folder, roots):
     scenes, shapes = _folders(folder, "scenes", "shapes")
-    return lightmap_corpus.export_command(program, path, scenes, shapes)
+    return lightmap_corpus.export_command(program, roots.graphics, path, scenes, shapes)
 
 
 def _zone_command(program, path, eco, folder, roots):
@@ -109,10 +109,10 @@ KINDS = {
                     lambda program, path, extra, folder, r: ligo_ig_corpus.export_command(program, r.graphics, path, folder)),
     "cmb": Kind("pipeline_max_export_cmb" + EXE,
                 lambda r: [(p, None) for project, p in cmb_corpus.direct_files(r.graphics, r.workspace)],
-                lambda program, path, extra, folder, r: cmb_corpus.export_command(program, path, folder, False)),
+                lambda program, path, extra, folder, r: cmb_corpus.export_command(program, r.graphics, path, folder, False)),
     "cmb_ligo": Kind("pipeline_max_export_cmb" + EXE,
                      lambda r: [(p, None) for eco, p in zone_corpus.ligo_bricks(r.graphics)],
-                     lambda program, path, extra, folder, r: cmb_corpus.export_command(program, path, folder, True)),
+                     lambda program, path, extra, folder, r: cmb_corpus.export_command(program, r.graphics, path, folder, True)),
     "anim": Kind("pipeline_max_export_anim" + EXE,
                  lambda r: [(p, None) for group, d, name, p in anim_corpus.enumerate_corpus(r.graphics, r.workspace)],
                  lambda program, path, extra, folder, r:
