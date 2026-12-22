@@ -250,6 +250,8 @@ static const std::vector<SMeshInterface> *loadInterfaces(const std::string &auth
 	CSceneClassContainer *ssc = lm->Scene->container();
 	SNodeTMCache tmCache;
 	tmCache.SceneRoot = nullptr;
+	// The meshes and shapes that give no polygon, by name and why: the authoring of the file, and what is not evaluated here
+	std::string noPolygon, notEvaluated;
 	for (CStorageContainer::TStorageObjectConstIt nit = ssc->chunks().begin();
 	     nit != ssc->chunks().end(); ++nit)
 	{
@@ -264,8 +266,16 @@ static const std::vector<SMeshInterface> *loadInterfaces(const std::string &auth
 		TSClassId scid = base->classDesc()->superClassId();
 		if (scid != SCLASS_GEOMOBJECT && scid != 0x40 /* SHAPE */) continue;
 		SEvalMesh mesh;
-		if (!evalNodeMesh(*node, mesh, nullptr)) continue;
-		if (mesh.Faces.empty()) continue;
+		if (!evalNodeMesh(*node, mesh, nullptr))
+		{
+			notEvaluated += (notEvaluated.empty() ? "'" : ", '") + nodeName(*node) + "'";
+			continue;
+		}
+		if (mesh.Faces.empty())
+		{
+			noPolygon += (noPolygon.empty() ? "'" : ", '") + nodeName(*node) + "' (it has no faces)";
+			continue;
+		}
 		// object → world of the INTERFACE scene: objectTM = offsetTM * nodeTM
 		Matrix3M nodeTM = getNodeTM(node, tmCache);
 		MAXMATH::Point3M opos;
@@ -278,7 +288,11 @@ static const std::vector<SMeshInterface> *loadInterfaces(const std::string &auth
 		std::vector<CVector> poly;
 		CVector polyNormal;
 		meshToOrderedPoly(mesh, toWorld, poly, polyNormal);
-		if (poly.empty()) continue;
+		if (poly.empty())
+		{
+			noPolygon += (noPolygon.empty() ? "'" : ", '") + nodeName(*node) + "' (its faces are closed, without an open border)";
+			continue;
+		}
 
 		SMeshInterface mi;
 		uint numVerts = (uint)poly.size();
@@ -293,6 +307,14 @@ static const std::vector<SMeshInterface> *loadInterfaces(const std::string &auth
 		}
 		out.push_back(mi);
 	}
+	if (!noPolygon.empty())
+		fprintf(stderr, "ASSET ERROR: the interface file '%s' has nodes that give no polygon: %s. No mesh is welded at them: the polygon of a "
+		                "node is the open border of its faces, so cap the ring, or take the node out of the file\n",
+		    resolved.c_str(), noPolygon.c_str());
+	if (!notEvaluated.empty())
+		fprintf(stderr, "WARNING: the interface file '%s' has nodes the export does not evaluate: %s. No mesh is welded at them: make them "
+		                "editable meshes\n",
+		    resolved.c_str(), notEvaluated.c_str());
 	if (out.empty())
 	{
 		fprintf(stderr, "WARNING: no interface polygons in '%s'\n", resolved.c_str());

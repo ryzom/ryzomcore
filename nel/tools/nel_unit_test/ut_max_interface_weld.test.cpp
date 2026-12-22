@@ -486,18 +486,18 @@ TEST(CUTMaxWeldFromTheScene, AMeshWhosePlaceIsNotReadIsNamed)
 	EXPECT_NE(std::string::npos, messages.find("'box_plain' (a value it is made of is not read at the given frame (node 'anim_box': ")) << messages;
 }
 
-// The shape export of a mesh that takes the normals of its weld from the scene names the nodes of the scene whose faces it does
-// not have (a Circle, which is not built), and none that converts to no mesh (a dummy, a light, a target) or whose faces it has
-TEST(CUTMaxWeldFromTheScene, TheShapeExportNamesTheNodesItDoesNotEvaluate)
+namespace {
+
+/// Builds the shape of a part of the test scene whose interface file is the test scene itself (the borders of its planes are the
+/// polygons), with the normals of the scene; messages gets what the export says
+void buildPartWeldedToTheTestScene(const NLUTPIPELINE::CScratchDir &scratch, std::string &messages)
 {
-	NLUTPIPELINE::CScratchDir scratch("weld_not_evaluated");
 	std::vector<NLUTPIPELINE::SPropEdit> edits;
 	edits.push_back(NLUTPIPELINE::SPropEdit("uv_offset", "interface.file", NLSCENEPROPS::CPropValue::fromString("R:\\graphics\\seam.max")));
 	edits.push_back(NLUTPIPELINE::SPropEdit("uv_offset", "interface.threshold", NLSCENEPROPS::CPropValue::fromFloat(Threshold)));
 	edits.push_back(NLUTPIPELINE::SPropEdit("uv_offset", "interface.normals_from_scene", NLSCENEPROPS::CPropValue::fromBool(true)));
 	std::string why;
 	ASSERT_TRUE(NLUTPIPELINE::editCopy(PIPELINE_MAX_TEST_SCENE, scratch.dir() + "part.max", edits, why)) << why;
-	// the planes of the scene are the polygons of the interface, that of the part itself among them
 	ASSERT_TRUE(NLMISC::CFile::copyFile(scratch.dir() + "seam.max", PIPELINE_MAX_TEST_SCENE));
 	MAXSHAPE::setDatabaseRoot(scratch.dir());
 	PMAXLOAD::SLoadedMax scene;
@@ -507,21 +507,62 @@ TEST(CUTMaxWeldFromTheScene, TheShapeExportNamesTheNodesItDoesNotEvaluate)
 	MAXSHAPE::SSceneShapes shapes;
 	testing::internal::CaptureStderr();
 	MAXSHAPE::buildSceneShapes(scene, options, shapes);
-	const std::string messages = testing::internal::GetCapturedStderr();
+	messages = testing::internal::GetCapturedStderr();
 	EXPECT_EQ(1u, shapes.Shapes.size());
 	PMAXLOAD::freeLoadedMax(scene);
 	IFACEBUILD::clearInterfaceCache();
 	PMAXLOAD::dropCachedFile(scratch.dir() + "seam.max");
 	DBPATH::reset();
+}
 
-	const size_t start = messages.find("WARNING: node 'uv_offset': the normals of its interface weld are taken without the faces of nodes of the scene");
-	ASSERT_NE(std::string::npos, start) << messages;
-	const std::string line = messages.substr(start, messages.find('\n', start) - start);
+/// The line of the messages that has the text, empty when none has
+std::string lineWith(const std::string &messages, const std::string &text)
+{
+	const size_t at = messages.find(text);
+	if (at == std::string::npos)
+		return std::string();
+	const size_t start = messages.rfind('\n', at) == std::string::npos ? 0 : messages.rfind('\n', at) + 1;
+	return messages.substr(start, messages.find('\n', at) - start);
+}
+
+} /* anonymous namespace */
+
+// The shape export of a mesh that takes the normals of its weld from the scene names the nodes of the scene whose faces it does
+// not have (a Circle, which is not built), and none that converts to no mesh (a dummy, a light, a target) or whose faces it has
+TEST(CUTMaxWeldFromTheScene, TheShapeExportNamesTheNodesItDoesNotEvaluate)
+{
+	NLUTPIPELINE::CScratchDir scratch("weld_not_evaluated");
+	std::string messages;
+	ASSERT_NO_FATAL_FAILURE(buildPartWeldedToTheTestScene(scratch, messages));
+	const std::string said = "WARNING: node 'uv_offset': the normals of its interface weld are taken without the faces of nodes of the scene";
+	const std::string line = lineWith(messages, said);
+	ASSERT_FALSE(line.empty()) << messages;
 	EXPECT_NE(std::string::npos, line.find("'Circle01' (its mesh is not evaluated)")) << line;
 	EXPECT_EQ(std::string::npos, line.find("'Dummy01'")) << line;
 	EXPECT_EQ(std::string::npos, line.find("'light_")) << line;
 	EXPECT_EQ(std::string::npos, line.find("'box_plain'")) << line;
-	EXPECT_EQ(std::string::npos, messages.find("WARNING: node 'uv_offset': the normals of its interface weld", start + 1)) << "said once";
+	EXPECT_EQ(messages.find(said), messages.rfind(said)) << "said once";
+}
+
+// A node of an interface file that gives no polygon is a mistake of the file and is named with the file, once: a closed mesh (a
+// box), which has no border, and a shape without a face (an open line). One the export does not evaluate (a Circle) is named
+// apart. A plane, which gives a polygon, is not named, nor is a dummy.
+TEST(CUTMaxInterfaceWeld, ANodeOfAnInterfaceFileWithoutAPolygonIsNamed)
+{
+	NLUTPIPELINE::CScratchDir scratch("weld_no_polygon");
+	std::string messages;
+	ASSERT_NO_FATAL_FAILURE(buildPartWeldedToTheTestScene(scratch, messages));
+	const std::string file = scratch.dir() + "seam.max";
+	const std::string said = "ASSET ERROR: the interface file '" + file + "' has nodes that give no polygon: ";
+	const std::string line = lineWith(messages, said);
+	ASSERT_FALSE(line.empty()) << messages;
+	EXPECT_NE(std::string::npos, line.find("'box_plain' (its faces are closed, without an open border)")) << line;
+	EXPECT_NE(std::string::npos, line.find("'Line01' (it has no faces)")) << line;
+	EXPECT_EQ(std::string::npos, line.find("'uv_offset'")) << line;
+	EXPECT_EQ(std::string::npos, line.find("'Dummy01'")) << line;
+	EXPECT_EQ(messages.find(said), messages.rfind(said)) << "said once";
+	const std::string notEvaluated = lineWith(messages, "WARNING: the interface file '" + file + "' has nodes the export does not evaluate: ");
+	EXPECT_NE(std::string::npos, notEvaluated.find("'Circle01'")) << messages;
 }
 
 /* end of file */
