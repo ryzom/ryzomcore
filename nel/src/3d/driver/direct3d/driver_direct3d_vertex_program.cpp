@@ -429,9 +429,10 @@ bool CDriverD3D::compileVertexProgram(NL3D::CVertexProgram *program)
 			program->m_DrvInfo = NULL;
 		}
 
-		// Fall back to nelvp
+		// Fall back to nelvp, where the display takes it: not on one whose vertex programs are disabled, which would
+		// build a program it never activates
 		IProgram::CSource *source = NULL;
-		for (uint i = 0; i < program->getSourceNb(); ++i)
+		for (uint i = 0; i < program->getSourceNb() && supportVertexProgram(CVertexProgram::nelvp); ++i)
 		{
 			if (program->getSource(i)->Profile == CVertexProgram::nelvp)
 			{
@@ -562,7 +563,12 @@ bool CDriverD3D::activeVertexProgram (CVertexProgram *program)
 {
 	H_AUTO_D3D(CDriverD3D_activeVertexProgram )
 	if (_DisableHardwareVertexProgram)
+	{
+		// (refused as a program without a source the display takes, which is said once and marked on the program)
+		if (program)
+			CDriverD3D::compileVertexProgram(program);
 		return false;
+	}
 
 	// Set the vertex program
 	if (program)

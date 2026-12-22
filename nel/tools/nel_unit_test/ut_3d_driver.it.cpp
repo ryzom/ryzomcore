@@ -1604,16 +1604,20 @@ void testProfilesTaken(CDriverIT<D> &)
 	{
 		const char *Name;
 		uint32 Diagnostics;
+		bool NoVertexPrograms;
 	};
 	std::vector<CDisplay> displays;
-	displays.push_back({ "the display", 0 });
+	displays.push_back({ "the display", 0, false });
 	if (D == TestDriverOpenGl3)
-		displays.push_back({ "a display without separable programs", IDriver::DiagnosticNoSeparablePrograms });
+		displays.push_back({ "a display without separable programs", IDriver::DiagnosticNoSeparablePrograms, false });
 	if (D == TestDriverDirect3d)
-		displays.push_back({ "a display without pixel shaders", IDriver::DiagnosticNoPixelShaders });
+		displays.push_back({ "a display without pixel shaders", IDriver::DiagnosticNoPixelShaders, false });
+	if (D == TestDriverOpenGl || D == TestDriverDirect3d)
+		displays.push_back({ "a display with its vertex programs disabled", 0, true });
 	for (const CDisplay &display : displays)
 	{
 		CTestDriver own;
+		own.DisableVertexPrograms = display.NoVertexPrograms;
 		std::string skip, error;
 		if (!own.open(D, s_Size, s_Size, skip, error, -1, IDriver::DiagnosticDebugOutput | display.Diagnostics))
 		{
