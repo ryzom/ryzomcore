@@ -116,21 +116,20 @@ static CStorageRaw *findChildRaw(CStorageContainer *parent, uint16 id)
 // that ends at the Spine, those of TR_MO_vampignon_Boss below a copy of the one that ends at the Pelvis, where their
 // nodes hang below the Pelvis and the Spine.
 //
-// A joint can have no copy that refers to a node. Of the files of the corpus that give a skinned shape, only those of the
-// Kitin queen weight vertices on links that start at such a joint, the root of her second biped, below 'Bip01 Spine2'. The
-// export plugin gives the link to 'Bip02 Pelvis' the next joint up, 'Bip01 Spine2', and the link to 'Bip02 Footsteps' no
-// bone (it warns on each of the 11 vertices and leaves the weight out). The copies these two links hang below differ in
-// their order and in bit 0 of the marks, which the one of 'Bip02 Pelvis' has. One case does not say what decides: here both
-// links deform by the next joint up, and a link below a copy without the mark is Loose, which the export says
-// (applyPhysiqueSkinning).
+// A joint can have no copy that refers to a node. A link that starts there has no bone, unless bit 0 of the marks of the
+// copy it hangs below is set: then it deforms by the next joint up, the one the parent link of the copies ends at. The
+// criterion is the one that fits the only rig of the corpus whose exported shapes weight vertices on such links,
+// TR_MO_Kitin_queen: her second biped hangs below 'Bip01 Spine2', and its root has two copies and no node. The export
+// plugin gives the link to 'Bip02 Pelvis', below the copy with the mark, 'Bip01 Spine2', and the link to 'Bip02
+// Footsteps', below the copy without it, no bone. The two copies differ in their order too, the one without the mark is the
+// first child of its parent link: that the order decides and not the mark is not excluded by this one rig.
 struct SPhysiqueLink
 {
 	sint32 Parent; // the link that ends at the joint this one starts at; a lower number, -1 for a top link
 	sint32 Marks;
 	INode *Joint; // the joint the link ends at, or the next one up when NodeStored is not set
 	bool NodeStored; // a copy of the link refers to the node of the joint
-	INode *Bone; // the joint the link deforms by; NULL when no joint up to the top has a node
-	bool Loose;
+	INode *Bone; // the joint the link deforms by; NULL for a link without a bone
 };
 
 static CStorageContainer *findModifierContainer(CSceneClass *mod, uint16 id)
@@ -168,7 +167,6 @@ static bool readLinkTree(CSceneClass *mod, uint slots, std::vector<SPhysiqueLink
 		link.Joint = nullptr;
 		link.NodeStored = false;
 		link.Bone = nullptr;
-		link.Loose = false;
 		links.push_back(link);
 	}
 	if (!slots)
@@ -219,8 +217,10 @@ static void resolveLinkBones(CReferenceMaker *modRm, std::vector<SPhysiqueLink> 
 		link.NodeStored = link.Joint != nullptr;
 		if (!link.Joint && parent)
 			link.Joint = parent->Joint;
-		link.Bone = parent ? parent->Joint : link.Joint;
-		link.Loose = parent ? !parent->NodeStored && !(parent->Marks & 1) : !link.NodeStored;
+		if (!parent)
+			link.Bone = link.Joint;
+		else if (parent->NodeStored || (parent->Marks & 1))
+			link.Bone = parent->Joint;
 	}
 }
 
@@ -233,7 +233,8 @@ static const SPhysiqueLink *linkOfRef(const std::vector<SPhysiqueLink> &links, s
 }
 
 // The weights of a vertex blended between several links as the program's Physique interface gives them to the export
-// plugin: each weight the record stores divided by the sum of the weights of the vertex, the sum taken in single
+// plugin: each weight the record stores divided by the sum of the weights of the vertex, those of links without a bone
+// among them (the plugin leaves these links out after it, on the vertices of the Kitin queen), the sum taken in single
 // precision in the order of the record, each quotient rounded to float. The export divides the highest four of them by
 // their sum once more (applyPhysiqueSkinning), as the plugin does; the stored weights divided only once come out an ulp
 // off, which turns a weight on a half step of the packing of a skinned shape (stored 1, 0.45 and 0.25: 67.5 and 37.5 of
@@ -255,14 +256,14 @@ bool decodePhysiqueWeights(CSceneClass *mod,
                            std::vector<std::vector<SBoneWeight> > &outVertWeights,
                            std::string *err,
                            std::vector<uint> *weightless,
-                           std::vector<SPhysiqueLooseLink> *looseLinks)
+                           std::vector<SPhysiqueBonelessLink> *bonelessLinks)
 // clang-format on
 {
 	outVertWeights.clear();
 	if (weightless)
 		weightless->clear();
-	if (looseLinks)
-		looseLinks->clear();
+	if (bonelessLinks)
+		bonelessLinks->clear();
 	if (!mod || !modApp)
 	{
 		if (err) *err = "null mod or modApp";
@@ -323,7 +324,8 @@ bool decodePhysiqueWeights(CSceneClass *mod,
 	resolveLinkBones(modRm, links);
 
 	outVertWeights.resize(vertRecs.size());
-	std::map<uint, uint> looseVertices; // the vertices weighted on each loose link
+	std::vector<uint> bonelessVertices(links.size(), 0); // the vertices weighted on each link without a bone
+	std::vector<uint> bonelessLast(links.size(), (uint)-1); // and the last of them, as a record can name a link twice
 	uint unresolvedBones = 0;
 	uint totalBones = 0;
 	std::map<sint32, uint> unresolvedVals;
@@ -361,8 +363,6 @@ bool decodePhysiqueWeights(CSceneClass *mod,
 			++totalBones;
 			const SPhysiqueLink *link = linkOfRef(links, boneRef);
 			INode *bone = link ? link->Bone : nullptr;
-			if (link && link->Loose && (numBones == 1 || weight > 0.f))
-				++looseVertices[(uint)(link - &links[0])];
 			if (getenv("PMB_SKIN_DUMP_REFS"))
 				fprintf(stderr, "SKINREF v%u ref=%d -> '%s'\n", v, (int)boneRef,
 				        bone ? ucstring(bone->userName()).toUtf8().c_str() : "(null)");
@@ -370,8 +370,9 @@ bool decodePhysiqueWeights(CSceneClass *mod,
 			{
 				++unresolvedBones;
 				++unresolvedVals[boneRef];
-				continue;
 			}
+			if (!link)
+				continue; // a number the link tree does not have
 			// A SINGLE-link record is a rigid vertex: it deforms 100% by its one bone and the
 			// stored float is Physique's rigidity/blend factor, not a skinning weight — the
 			// c03/monster family stores 0.0 there (620+ verts per mesh silently fell to the
@@ -385,8 +386,15 @@ bool decodePhysiqueWeights(CSceneClass *mod,
 				weighsZero = true;
 				continue;
 			}
+			if (!bone)
+			{
+				const size_t number = (size_t)(link - &links[0]);
+				if (bonelessLast[number] != v)
+					++bonelessVertices[number];
+				bonelessLast[number] = v;
+			}
 			SBoneWeight bw;
-			bw.Bone = bone;
+			bw.Bone = bone; // NULL for a link without a bone: its weight counts in the sum below
 			bw.Weight = weight;
 			outVertWeights[v].push_back(bw);
 		}
@@ -396,16 +404,17 @@ bool decodePhysiqueWeights(CSceneClass *mod,
 		if (weightless && weighsZero && outVertWeights[v].empty())
 			weightless->push_back(v);
 	}
-	if (looseLinks)
+	if (bonelessLinks)
 	{
-		for (std::map<uint, uint>::const_iterator it = looseVertices.begin(); it != looseVertices.end(); ++it)
+		for (uint i = 0; i < bonelessVertices.size(); ++i)
 		{
-			SPhysiqueLooseLink loose;
-			loose.Link = it->first;
-			loose.End = dynamic_cast<CNodeImpl *>(modRm->getReference(it->first));
-			loose.Bone = links[it->first].Bone;
-			loose.Vertices = it->second;
-			looseLinks->push_back(loose);
+			if (!bonelessVertices[i])
+				continue;
+			SPhysiqueBonelessLink boneless;
+			boneless.Link = i;
+			boneless.End = dynamic_cast<CNodeImpl *>(modRm->getReference(i));
+			boneless.Vertices = bonelessVertices[i];
+			bonelessLinks->push_back(boneless);
 		}
 	}
 	if (getenv("PMB_SKIN_STATS"))
@@ -624,6 +633,21 @@ static bool decodeSkinWeights(CSceneClass *mod, CStorageContainer *modApp, const
 // ---------------------------------------------------------------------------------------------
 // Apply into CMeshBuild
 
+// The vertices all of whose links have no bone. (A vertex without any link is none of them.)
+static std::vector<uint> verticesWithoutBone(const std::vector<std::vector<SBoneWeight> > &vertWeights)
+{
+	std::vector<uint> found;
+	for (uint v = 0; v < vertWeights.size(); ++v)
+	{
+		bool bone = false;
+		for (size_t i = 0; i < vertWeights[v].size(); ++i)
+			bone |= vertWeights[v][i].Bone != nullptr;
+		if (!bone && !vertWeights[v].empty())
+			found.push_back(v);
+	}
+	return found;
+}
+
 bool applyPhysiqueSkinning(NL3D::CMesh::CMeshBuild &buildMesh,
                            INode &node,
                            const std::vector<CSceneClass *> &mods,
@@ -663,20 +687,30 @@ bool applyPhysiqueSkinning(NL3D::CMesh::CMeshBuild &buildMesh,
 
 	std::vector<std::vector<SBoneWeight> > vertWeights;
 	std::vector<uint> weightless;
-	std::vector<SPhysiqueLooseLink> looseLinks;
+	std::vector<SPhysiqueBonelessLink> bonelessLinks;
 	if (isSkin ? !decodeSkinWeights(physMod, physApp, ucstring(node.userName()).toUtf8(), vertWeights, err)
-	           : !decodePhysiqueWeights(physMod, physApp, vertWeights, err, &weightless, &looseLinks))
+	           : !decodePhysiqueWeights(physMod, physApp, vertWeights, err, &weightless, &bonelessLinks))
 		return false;
-	for (size_t i = 0; i < looseLinks.size(); ++i)
+	for (size_t i = 0; i < bonelessLinks.size(); ++i)
 	{
-		const SPhysiqueLooseLink &loose = looseLinks[i];
-		const std::string end = loose.End ? " (which ends at '" + ucstring(loose.End->userName()).toUtf8() + "')" : std::string();
-		const std::string taken = loose.Bone ? "here they deform by '" + ucstring(loose.Bone->userName()).toUtf8() + "', the next joint up in the link tree"
-		                                     : std::string("here the link has no bone, as no joint above it has a node");
-		fprintf(stderr, "WARNING: the Physique of '%s' weights %u vertices on link %u%s, which starts at a joint the file stores "
-		                "no node for: %s; the export plugin can leave such a link out and give its weight to the other links of "
-		                "the vertex. Assign those vertices to another link in the Physique modifier\n",
-		    ucstring(node.userName()).toUtf8().c_str(), loose.Vertices, loose.Link, end.c_str(), taken.c_str());
+		const SPhysiqueBonelessLink &boneless = bonelessLinks[i];
+		const std::string end = boneless.End ? "ends at '" + ucstring(boneless.End->userName()).toUtf8() + "' and " : std::string();
+		fprintf(stderr, "WARNING: the Physique of '%s' weights %u vertices on link %u, which %sstarts at a joint the file stores no "
+		                "node for: the link has no bone, and those vertices are deformed by their other links only, as by the "
+		                "export plugin. Assign them to another link in the Physique modifier\n",
+		    ucstring(node.userName()).toUtf8().c_str(), boneless.Vertices, boneless.Link, end.c_str());
+	}
+	const std::vector<uint> withoutBone = verticesWithoutBone(vertWeights);
+	if (!withoutBone.empty())
+	{
+		// The export plugin adds no weight for such a vertex and writes four weights of 0 on bone 0, the root of the skeleton,
+		// without an error. The packing of a skinned MRM shape raises the first weight until the four add up to 1, so such a
+		// shape deforms the vertex by the root; here every shape does. (A vertex of a single link the plugin can
+		// be given as a rigid vertex, whose missing bone it asserts on and refuses the skin of the node for.)
+		fprintf(stderr, "ASSET ERROR: the Physique of '%s' has %u vertices without a bone (the first is vertex %u): each of their links "
+		                "starts at a joint the file stores no node for. The export plugin writes all their weights as 0; here they "
+		                "deform by the root of the skeleton. Assign those vertices to another link in the Physique modifier\n",
+		    ucstring(node.userName()).toUtf8().c_str(), (uint)withoutBone.size(), withoutBone[0]);
 	}
 	if (!weightless.empty())
 	{

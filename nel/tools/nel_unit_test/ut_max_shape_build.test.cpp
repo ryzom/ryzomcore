@@ -1704,11 +1704,12 @@ private:
 };
 
 // A Physique modifier of no file: its reference slots, its link tree and the vertex records of one node
-class CLinkTreeModifier : public CReferenceMaker
+class CLinkTreeModifier : public CSceneClassUnknown<CReferenceMaker>
 {
 public:
 	CLinkTreeModifier()
-	    : CReferenceMaker(nullptr)
+	    : CSceneClassUnknown<CReferenceMaker>(nullptr, PHYSIQUESKIN::CLASSID_PHYSIQUE, PHYSIQUESKIN::SCLASS_OSMODIFIER, ucstring("Physique"),
+	          "Physique", ucstring("physique.dlm"), ucstring("Physique"))
 	    , m_Links(container(*container(*this, 0x2703), 0x2704))
 	    , m_Vertices(container(*container(App, 0x2512), 0x2504))
 	    , m_Count(0)
@@ -1732,17 +1733,22 @@ public:
 		m_Slots.resize(++m_Count, nullptr);
 		m_Slots[m_Count - 1] = end;
 	}
-	// Adds a vertex on one link, by the number a record holds: negative for a rigid link, positive for a deformable one
-	void vertex(sint32 link)
+	// Adds a vertex on some links, each by the number a record holds, negative for a rigid link and positive for a
+	// deformable one, and its weight
+	void vertex(const std::vector<std::pair<sint32, float>> &links)
 	{
-		std::vector<uint8> raw(24, 0);
-		const uint32 one = 1;
-		const float weight = 1.f;
-		memcpy(&raw[0], &one, 4);
-		memcpy(&raw[4], &link, 4);
-		memcpy(&raw[20], &weight, 4);
+		std::vector<uint8> raw(4 + 20 * links.size(), 0);
+		const uint32 count = (uint32)links.size();
+		memcpy(&raw[0], &count, 4);
+		for (size_t i = 0; i < links.size(); ++i)
+		{
+			memcpy(&raw[4 + 20 * i], &links[i].first, 4);
+			memcpy(&raw[20 + 20 * i], &links[i].second, 4);
+		}
 		leaf(*container(*m_Vertices, 0x2506), 0x0989, raw);
 	}
+	// Adds a vertex on one link
+	void vertex(sint32 link) { vertex(std::vector<std::pair<sint32, float>>(1, std::make_pair(link, 1.f))); }
 
 	uint nbReferences() const override { return m_Count; }
 	CReferenceMaker *getReference(uint index) const override { return m_Slots[index]; }
@@ -1769,12 +1775,18 @@ private:
 	uint m_Count;
 };
 
+// The name of a bone, "none" for none
+std::string boneName(INode *bone)
+{
+	return bone ? ucstring(bone->userName()).toUtf8() : "none";
+}
+
 // The name of the one bone of a vertex, "none" for a vertex without a bone
 std::string boneOf(const std::vector<PHYSIQUESKIN::SBoneWeight> &weights)
 {
 	if (weights.size() != 1)
 		return weights.empty() ? "none" : "several";
-	return ucstring(weights[0].Bone->userName()).toUtf8();
+	return boneName(weights[0].Bone);
 }
 
 } // namespace
@@ -1822,10 +1834,10 @@ TEST(CUTMaxShapeBuild, APhysiqueLinkDeformsByTheJointItsParentLinkEndsAt)
 		EXPECT_EQ(expected[i].Bone, boneOf(weights[i])) << "link " << expected[i].Link;
 }
 
-// A joint none of whose copies refers to a node (the root of a second biped attached to the spine, here): the links that
-// start there deform by the next joint up in the link tree. The one below a copy without the mark is told to the caller,
-// with its vertices: the export plugin gives such a link no bone
-TEST(CUTMaxShapeBuild, APhysiqueLinkThatStartsAtAJointWithoutANodeIsTold)
+// A joint none of whose copies refers to a node (the root of a second biped attached to the spine, here): a link that starts
+// there has no bone, unless the copy it hangs below has the mark, bit 0 of the marks, and then deforms by the next joint up.
+// The weight of a link without a bone counts in the sum the weights of its vertex are divided by
+TEST(CUTMaxShapeBuild, APhysiqueLinkThatStartsAtAJointWithoutANodeHasNoBoneWithoutTheMark)
 {
 	CSkeletonNode root("Bip01", nullptr), pelvis("Pelvis", &root), spine("Spine", &pelvis);
 	CSkeletonNode second("Bip02", &spine), footsteps("Footsteps", &second), secondPelvis("Pelvis2", &second);
@@ -1838,28 +1850,103 @@ TEST(CUTMaxShapeBuild, APhysiqueLinkThatStartsAtAJointWithoutANodeIsTold)
 	physique.link(4, &secondPelvis); // 5
 	physique.vertex(-3);
 	physique.vertex(-5);
-	physique.vertex(-3);
 	physique.vertex(5);
 	physique.vertex(-1);
+	physique.vertex({ { -1, 1.f }, { -3, 1.f }, { -5, 2.f } });
+	physique.vertex({ { -1, 1.f }, { -3, 0.f } }); // not weighted on it
 	std::vector<std::vector<PHYSIQUESKIN::SBoneWeight>> weights;
-	std::vector<PHYSIQUESKIN::SPhysiqueLooseLink> loose;
+	std::vector<PHYSIQUESKIN::SPhysiqueBonelessLink> boneless;
 	std::string err;
-	ASSERT_TRUE(PHYSIQUESKIN::decodePhysiqueWeights(&physique, &physique.App, weights, &err, nullptr, &loose)) << err;
-	ASSERT_EQ(5u, weights.size());
+	ASSERT_TRUE(PHYSIQUESKIN::decodePhysiqueWeights(&physique, &physique.App, weights, &err, nullptr, &boneless)) << err;
+	ASSERT_EQ(6u, weights.size());
+	const char *bones[4] = { "none", "Spine", "Spine", "Pelvis" };
 	for (uint i = 0; i < 4; ++i)
-		EXPECT_EQ("Spine", boneOf(weights[i])) << i;
-	EXPECT_EQ("Pelvis", boneOf(weights[4]));
-	ASSERT_EQ(1u, loose.size());
-	EXPECT_EQ(3u, loose[0].Link);
-	EXPECT_EQ(&footsteps, loose[0].End);
-	EXPECT_EQ(&spine, loose[0].Bone);
-	EXPECT_EQ(2u, loose[0].Vertices);
+		EXPECT_EQ(bones[i], boneOf(weights[i])) << i;
+	const struct
+	{
+		const char *Bone;
+		float Weight;
+	} blended[3] = { { "Pelvis", 0.25f }, { "none", 0.25f }, { "Spine", 0.5f } };
+	ASSERT_EQ(3u, weights[4].size());
+	for (uint i = 0; i < 3; ++i)
+	{
+		EXPECT_EQ(blended[i].Bone, boneName(weights[4][i].Bone)) << i;
+		EXPECT_EQ(blended[i].Weight, weights[4][i].Weight) << i;
+	}
+	EXPECT_EQ("Pelvis", boneOf(weights[5]));
+	ASSERT_EQ(1u, boneless.size());
+	EXPECT_EQ(3u, boneless[0].Link);
+	EXPECT_EQ(&footsteps, boneless[0].End);
+	EXPECT_EQ(2u, boneless[0].Vertices);
+}
+
+// The export leaves a Physique link without a bone out: a vertex is deformed by its other links, the highest four of them
+// divided by their sum, with a warning that names the link. A vertex that has no other link has no bone: an asset error, and
+// the root of the skeleton
+TEST(CUTMaxShapeBuild, AVertexIsDeformedByItsPhysiqueLinksThatHaveABone)
+{
+	CSkeletonNode top("Scene Root", nullptr), root("Bip01", &top), pelvis("Pelvis", &root), spine("Spine", &pelvis);
+	CSkeletonNode second("Bip02", &spine), footsteps("Footsteps", &second), node("skinned", &top);
+	CLinkTreeModifier physique;
+	physique.link(-1, &pelvis); // 0
+	physique.link(0, &spine); // 1
+	physique.link(1, nullptr); // 2
+	physique.link(2, &footsteps); // 3
+	physique.vertex({ { -1, 1.f }, { -3, 2.f }, { -2, 1.f } });
+	physique.vertex(-1);
+	physique.vertex(-3);
+	physique.vertex({ { -3, 1.f }, { 3, 1.f } }); // one vertex on the link, which it names twice
+	CSceneClassContainer scene(nullptr, nullptr, nullptr, nullptr);
+	CSkeletonNode *nodes[] = { &top, &root, &pelvis, &spine, &second, &footsteps, &node };
+	for (uint i = 0; i < sizeof(nodes) / sizeof(nodes[0]); ++i)
+		scene.chunksMut().push_back(CStorageContainer::TStorageObjectWithId((uint16)i, nodes[i]));
+	NL3D::CMesh::CMeshBuild mesh;
+	mesh.Vertices.resize(4);
+	std::string err;
+	testing::internal::CaptureStderr();
+	const bool skinned = PHYSIQUESKIN::applyPhysiqueSkinning(mesh, node, std::vector<CSceneClass *>(1, &physique),
+	    std::vector<CStorageContainer *>(1, &physique.App), &scene, &err);
+	const std::string said = testing::internal::GetCapturedStderr();
+	scene.chunksMut().clear(); // (the nodes are not the scene's to delete)
+	ASSERT_TRUE(skinned) << err;
+	ASSERT_EQ(4u, mesh.SkinWeights.size());
+	const struct
+	{
+		uint Vertex;
+		const char *Bones[2];
+		float Weights[2];
+	} expected[] = {
+		{ 0, { "Spine", "Pelvis" }, { 0.5f, 0.5f } }, // (of equal weights the last link is the first)
+		{ 1, { "Pelvis", nullptr }, { 1.f, 0.f } },
+		{ 2, { "Bip01", nullptr }, { 1.f, 0.f } },
+		{ 3, { "Bip01", nullptr }, { 1.f, 0.f } },
+	};
+	for (uint i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i)
+	{
+		SCOPED_TRACE(expected[i].Vertex);
+		const NL3D::CMesh::CSkinWeight &weight = mesh.SkinWeights[expected[i].Vertex];
+		for (uint j = 0; j < 2; ++j)
+		{
+			EXPECT_EQ(expected[i].Weights[j], weight.Weights[j]) << j;
+			if (!expected[i].Bones[j])
+				continue;
+			ASSERT_LT(weight.MatrixId[j], (uint)mesh.BonesNames.size());
+			EXPECT_EQ(expected[i].Bones[j], mesh.BonesNames[weight.MatrixId[j]]) << j;
+		}
+		EXPECT_EQ(0.f, weight.Weights[2]);
+	}
+	EXPECT_NE(std::string::npos,
+	    said.find("WARNING: the Physique of 'skinned' weights 3 vertices on link 3, which ends at 'Footsteps' and starts at a joint the file "
+	              "stores no node for: the link has no bone, and those vertices are deformed by their other links only"))
+	    << said;
+	EXPECT_NE(std::string::npos, said.find("ASSET ERROR: the Physique of 'skinned' has 2 vertices without a bone (the first is vertex 2)")) << said;
 }
 
 // The bones the export plugin gives three monsters whose link trees differ from their node trees (read from its exports
 // with the MRM off, which keep the weights as floats): the thighs and the tail of the Capryni by the Spine, those of the
-// Vampignon boss by the Pelvis, the pelvis of the second biped of the Kitin queen by 'Bip01 Spine2'. The link of the queen
-// that starts at a joint without a node below a copy without the mark (link 23) is a warning
+// Vampignon boss by the Pelvis, the pelvis of the second biped of the Kitin queen by 'Bip01 Spine2'. The link to the
+// footsteps of that biped (link 23), one of the six links of vertex 440 and of the four of vertex 442, has no bone: the
+// weights are those of the other links, and a warning says so
 TEST_F(CUTMaxShapeCorpus, TheBonesOfAPhysiqueAreThoseOfItsLinkTree)
 {
 	struct SVertex
@@ -1873,7 +1960,7 @@ TEST_F(CUTMaxShapeCorpus, TheBonesOfAPhysiqueAreThoseOfItsLinkTree)
 		const char *File;
 		const char *Node;
 		SVertex Vertices[3];
-		const char *Loose;
+		const char *Warning;
 	} cases[] = {
 		{ "stuff/tryker/agents/monsters/coureur/capryni/tr_mo_capriny.max", "TR_MO_Capryni",
 		    { { 137, { 0x3f44ec4f, 0x3d9d89d9, 0x3d9d89d9, 0x3d9d89d9 }, { "Bip01 R Thigh", "Bip01 Spine", "Bip01 Spine", "Bip01 Spine" } },
@@ -1887,10 +1974,11 @@ TEST_F(CUTMaxShapeCorpus, TheBonesOfAPhysiqueAreThoseOfItsLinkTree)
 		    nullptr },
 		{ "stuff/tryker/agents/monsters/kitin/kitin_queen/tr_mo_kitin_queen.max", "TR_MO_Kitin_queen",
 		    { { 353, { 0x3f09827e, 0x3ee70f91, 0x3c3d6e85, 0 }, { "Bip01 R Clavicle", "Bip01 Spine2", "Bip01 R UpperArm", nullptr } },
-		        { 1009, { 0x3f576ab9, 0x3e00d9cb, 0x3d05dfbb, 0x37593f44 }, { "Bip01 Spine2", "Bip02 Spine", "Bip01 L Clavicle", "Bip01 L UpperArm" } },
-		        { 1015, { 0x3ebda12f, 0x3ebda12f, 0x3e84bda1, 0 }, { "Bip01 Spine2", "Bip01 Spine2", "Bip01 L Clavicle", nullptr } } },
-		    "WARNING: the Physique of 'TR_MO_Kitin_queen' weights 11 vertices on link 23 (which ends at 'Bip02 Footsteps'), which starts "
-		    "at a joint the file stores no node for: here they deform by 'Bip01 Spine2'" },
+		        { 440, { 0x3f0510f2, 0x3ef2eceb, 0x3bbc4b6d, 0x33fcb465 }, { "Bip01 Spine2", "Bip02 Spine", "Bip02 Spine", "Bip02 Pelvis" } },
+		        { 442, { 0x3f41a473, 0x3df971c3, 0x3df96aa4, 0 }, { "Bip01 Spine2", "Bip02 Spine", "Bip02 Spine", nullptr } } },
+		    "WARNING: the Physique of 'TR_MO_Kitin_queen' weights 11 vertices on link 23, which ends at 'Bip02 Footsteps' and starts at "
+		    "a joint the file stores no node for: the link has no bone, and those vertices are deformed by their other links only, as by "
+		    "the export plugin. Assign them to another link in the Physique modifier\n" },
 	};
 	MAXSHAPE::setDatabaseRoot(m_Graphics);
 	for (uint c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
@@ -1911,10 +1999,11 @@ TEST_F(CUTMaxShapeCorpus, TheBonesOfAPhysiqueAreThoseOfItsLinkTree)
 		const bool skinned = PHYSIQUESKIN::applyPhysiqueSkinning(mesh, *node, mods, modApps, lm.Scene->container(), &err);
 		const std::string said = testing::internal::GetCapturedStderr();
 		ASSERT_TRUE(skinned) << err;
-		if (cases[c].Loose)
-			EXPECT_NE(std::string::npos, said.find(cases[c].Loose)) << said;
+		if (cases[c].Warning)
+			EXPECT_NE(std::string::npos, said.find(cases[c].Warning)) << said;
 		else
 			EXPECT_EQ(std::string::npos, said.find("WARNING: the Physique")) << said;
+		EXPECT_EQ(std::string::npos, said.find("ASSET ERROR")) << said;
 		for (uint v = 0; v < 3; ++v)
 		{
 			const SVertex &expected = cases[c].Vertices[v];
