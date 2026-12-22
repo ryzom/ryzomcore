@@ -2368,10 +2368,10 @@ TEST_F(CUTMaxShapeCorpus, AReflectRefractTexmapIsTheCubeOfItsSixBitmaps)
 }
 
 // The Reflect/Refract texmap of the test scene's nel_reflect (texture slot 2, made with its default source, Automatic, and
-// six null bitmap names) is a cube texture as the reference exporter plugin builds it from the bitmap names alone: six
-// file textures without a file name, the cube clamped and filtered without mipmaps. The build says that the cube the
-// modelling program renders from the scene is not exported, and that the cube has no file names. Before, the slot had no
-// texture
+// six null bitmap names) is the cube texture the reference exporter plugin builds of six empty names: six file textures
+// without a file name, the cube clamped and filtered without mipmaps. (Of null names that plugin makes no shape.) The build
+// says that the cube the modelling program renders from the scene is not exported, and that the cube has no file names.
+// Before, the slot had no texture
 TEST(CUTMaxShapeBuild, AReflectRefractOnAutomaticIsTheCubeOfItsBitmapNamesAndAWarning)
 {
 	MAXSHAPE::setDatabaseRoot("");

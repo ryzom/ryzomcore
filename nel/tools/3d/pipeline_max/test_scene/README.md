@@ -95,8 +95,9 @@ The messages, by case:
   - `std_checker`: diffuse texmap class not supported;
   - `nel_reflect`: its Reflect/Refract map is read as a cube map, made with the default source Automatic and no
     bitmap names. Two WARNINGs: the cube that the program renders from the scene is not exported (the cube is built
-    from the bitmap names, as by the reference exporter plugin), and the cube texture has no file names. Texture slot
-    2 exports a cube texture whose six faces are file textures without a file name;
+    from the bitmap names), and the cube texture has no file names. Texture slot 2 exports a cube texture whose six
+    faces are file textures without a file name, which is what the reference exporter plugin makes of six empty names;
+    of the null names of a map as made, which this one has, it makes no shape;
   - `nel_mix`: texmap class not supported.
 - **Placements, one line per map.**
   - NOTEs, for what the reference exporter also leaves out: `uv_mirror`, `uv_environ`, `uv_environ_screen_wu`,

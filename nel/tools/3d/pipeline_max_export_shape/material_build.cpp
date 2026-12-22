@@ -481,8 +481,10 @@ static bool bitmapFileName(CBitmapTex *bitmap, std::string &out)
 // The texmap of a texture slot that is a Reflect/Refract: a cube of the bitmap names it stores (the reading half of
 // buildTextureCubeFromReflectRefract). The reference exporter plugin reads these names alone, whatever the source and the
 // other settings of the texmap: name i goes to face i of up, down, left, right, front, back (+z, -z, -x, +x, -y, +y), a
-// name past the sixth is not read, and a face without a name has no texture. The texmap has no placement: the map channel,
-// the UV transform and the tiles are those of any texmap (channel 1, the identity, both tiles on), which the slot keeps.
+// name past the sixth is not read, and an empty name is a file texture without one. The null names of a texmap as made stop
+// that plugin in a fatal exception, which it catches: it writes no shape of the node. Here a null name is an empty one. The
+// texmap has no placement: the map channel, the UV transform and the tiles are those of any texmap (channel 1, the
+// identity, both tiles on), which the slot keeps.
 static void extractReflectRefract(CReflectRefract *cube, NLMTL::CTextureSlot &slot, std::vector<std::string> &messages)
 {
 	std::vector<std::string> names;
@@ -503,7 +505,7 @@ static void extractReflectRefract(CReflectRefract *cube, NLMTL::CTextureSlot &sl
 	sint32 source;
 	if (cube->source(source) && source == CReflectRefract::SourceAutomatic)
 		messages.push_back("the Reflect/Refract of a texture slot takes its cube from the scene (source Automatic), which is not exported: the cube is "
-		                   "built from the bitmap names the texmap stores, as by the reference exporter plugin; set its source to From File with six bitmaps");
+		                   "built from the bitmap names the texmap stores; set its source to From File with six bitmaps");
 }
 
 // The texmap of a texture slot (the reading half of buildATexture).

@@ -62,8 +62,8 @@ class CParamBlock2;
  * - a name of the tab is 8-bit text of a code page the file does not record, taken to be Windows-1252
  *   (stored_text.h), or a null string where none was given (the six names of a texmap made with the source on
  *   Automatic are null).
- * The reference exporter plugin reads the bitmap names alone (buildTextureCubeFromReflectRefract); the other
- * parameters are not exposed here.
+ * The reference exporter plugin reads the bitmap names alone (buildTextureCubeFromReflectRefract), and does not
+ * finish the shape of a node with a texmap whose names are null; the other parameters are not exposed here.
  *
  * Raw chunks stay authoritative (overlay, as CMtlBase): nothing is claimed, and nothing is written.
  */
