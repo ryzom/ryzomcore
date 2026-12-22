@@ -20,7 +20,8 @@ INSTALL(TARGETS pipeline_max_corpus_test RUNTIME DESTINATION bin COMPONENT tools
 # Unit tests of the .max write foundations: synthetic chunk-level edits and the document save
 # helper on the in-repository sample (always on, no corpus needed), and the comparison of a tool's save
 # with its input (pipeline_max/tool_save_compare.h) the material write gate makes; and a mesh given to a node in place of
-# its object (pipeline_max/node_mesh.h), with the text form of the tool that does it.
+# its object (pipeline_max/node_mesh.h), with the text form of the tool that does it; and the paths the export opens a file
+# by, stored in place of another (pipeline_max/stored_paths.h).
 IF(COMMAND add_test_executable)
 	add_test_executable(pipeline_max_write_test
 		unit/pipeline_max_write.test.cpp
@@ -29,6 +30,7 @@ IF(COMMAND add_test_executable)
 		unit/pipeline_max_summary_thumbnail.test.cpp
 		unit/pipeline_max_tool_save_compare.test.cpp
 		unit/pipeline_max_node_mesh.test.cpp
+		unit/pipeline_max_stored_paths.test.cpp
 		../pipeline_max_node_mesh/mesh_text.cpp
 		../pipeline_max_node_mesh/mesh_text.h
 	)
