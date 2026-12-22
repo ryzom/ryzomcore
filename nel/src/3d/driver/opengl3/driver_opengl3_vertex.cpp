@@ -89,6 +89,8 @@ CVBDrvInfosGL3::~CVBDrvInfosGL3()
 uint8 *CVBDrvInfosGL3::lock(uint /* first */, uint /* last */, bool readOnly)
 {
 	H_AUTO_OGL(CVBDrvInfosGL_lock)
+	// (a buffer is locked whenever its owner writes it, also when another driver is the current one)
+	CDriverGL3::CContextScope scope(*_DriverGL);
 	// A lock for reading is told apart: a vertex buffer with a shadow copy then has nothing
 	// to upload after it. For the other classes it is a lock as any other.
 	_ReadOnlyLock = readOnly;
@@ -99,6 +101,7 @@ uint8 *CVBDrvInfosGL3::lock(uint /* first */, uint /* last */, bool readOnly)
 void CVBDrvInfosGL3::unlock (uint first, uint last)
 {
 	H_AUTO_OGL(CVBDrvInfosGL_unlock)
+	CDriverGL3::CContextScope scope(*_DriverGL);
 	if (_ReadOnlyLock)
 	{
 		_ReadOnlyLock = false;

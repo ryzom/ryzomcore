@@ -4492,6 +4492,109 @@ void testStreamedVertices(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// A vertex buffer that is written while another driver is the current one is written in its own driver, and the other
+// driver, which has buffers of its own of the same names, keeps them and stays the current one
+
+template <TTestDriver D>
+void testBufferWrittenInItsContext(CDriverIT<D> &)
+{
+	CTestDriver own[2];
+	for (CTestDriver &d : own)
+	{
+		std::string skip, error;
+		if (!d.open(D, s_Size, s_Size, skip, error))
+		{
+			if (!skip.empty())
+				GTEST_SKIP() << skip;
+			FAIL() << error;
+		}
+	}
+#ifdef NL_OS_WINDOWS
+	typedef HGLRC(WINAPI * TWglGetCurrentContext)();
+	HMODULE gl = D == TestDriverOpenGl || D == TestDriverOpenGl3 ? GetModuleHandleA("opengl32.dll") : nullptr;
+	TWglGetCurrentContext getCurrent = gl ? (TWglGetCurrentContext)GetProcAddress(gl, "wglGetCurrentContext") : nullptr;
+#endif
+	CMaterial mat[2];
+	for (CMaterial &m : mat)
+	{
+		m.initUnlit();
+		m.setDoubleSided(true);
+	}
+	const char *const usageNames[CVertexBuffer::UsageCount] = { "Immutable", "SmallStream", "FullStream", "FullRewrite", "PartialWrite", "CpuReadWrite", "UnsynchronizedWrite" };
+	const size_t logStart[2] = { own[0].log().size(), own[1].log().size() };
+	for (uint usage = 0; usage < CVertexBuffer::UsageCount; ++usage)
+	{
+		SCOPED_TRACE(usageNames[usage]);
+		CVertexBuffer vb[2];
+		CIndexBuffer ib[2];
+		// (the content of a buffer of the streams is that of its frame: it is written before each draw)
+		const bool stream = usage == CVertexBuffer::SmallStream || usage == CVertexBuffer::FullStream;
+		const auto write = [&](uint i, CRGBA color) {
+			CVertexBufferReadWrite vba;
+			vb[i].lock(vba);
+			const float edge = 0.8f;
+			vba.setVertexCoord(0, CVector(-edge, 0.f, -edge));
+			vba.setVertexCoord(1, CVector(edge, 0.f, -edge));
+			vba.setVertexCoord(2, CVector(edge, 0.f, edge));
+			vba.setVertexCoord(3, CVector(-edge, 0.f, edge));
+			for (uint v = 0; v < 4; ++v)
+				vba.setColor(v, color);
+		};
+		const auto drawn = [&](uint i) {
+			IDriver *drv = own[i].driver();
+			drv->activate();
+			CBitmap picture;
+			beginFrame(drv);
+			setupFrontView(drv, s_Size, s_Size);
+			drv->activeVertexBuffer(vb[i]);
+			drv->activeIndexBuffer(ib[i]);
+			drv->renderTriangles(mat[i], 0, 2);
+			endFrame(drv, picture);
+			return pixelAt(picture, s_Size / 2, s_Size / 2);
+		};
+		const CRGBA colors[2] = { CRGBA(200, 60, 20), CRGBA(30, 90, 220) };
+		for (uint i = 0; i < 2; ++i)
+		{
+			vb[i].setVertexFormat(CVertexBuffer::PositionFlag | CVertexBuffer::PrimaryColorFlag);
+			vb[i].setBufferUsage((CVertexBuffer::TBufferUsage)usage, false);
+			vb[i].setNumVertices(4);
+			ib[i].setNumIndexes(6);
+			CIndexBufferReadWrite iba;
+			ib[i].lock(iba);
+			iba.setTri(0, 0, 1, 2);
+			iba.setTri(3, 0, 2, 3);
+			iba.unlock();
+			write(i, colors[i]);
+			const CRGBA first = drawn(i);
+			EXPECT_TRUE(nearColor(first, colors[i], 3)) << "drawn " << first.toString() << " at first";
+		}
+		// the first driver's buffer, the second driver being the current one
+		const CRGBA again(40, 200, 90);
+		own[1].driver()->activate();
+#ifdef NL_OS_WINDOWS
+		const HGLRC current = getCurrent ? getCurrent() : nullptr;
+#endif
+		write(0, again);
+#ifdef NL_OS_WINDOWS
+		EXPECT_TRUE(!getCurrent || getCurrent() == current) << "another driver is current after the buffer was written";
+#endif
+		if (!stream)
+		{
+			const CRGBA other = drawn(1);
+			EXPECT_TRUE(nearColor(other, colors[1], 3)) << "the buffer of the other driver is drawn " << other.toString();
+		}
+		const CRGBA second = drawn(0);
+		EXPECT_TRUE(nearColor(second, again, 3)) << "the buffer is drawn " << second.toString() << " after it was written again";
+	}
+	for (uint i = 0; i < 2; ++i)
+	{
+		const std::vector<std::string> problems = problemLines(own[i].log().lines(logStart[i]));
+		for (size_t l = 0; l < problems.size(); ++l)
+			ADD_FAILURE() << "log: " << problems[l];
+	}
+}
+
+// ***************************************************************************
 // The raw draws from a start that is not 0: the start is the first vertex the call draws from
 
 /// Eight cells side by side, each with the primitives of one kind in a colour of its own; two of them are drawn, from
@@ -9066,6 +9169,7 @@ NL_DRIVER_TEST(refusedProgramObjects, testRefusedProgramObjects)
 NL_DRIVER_TEST(refusedOverActive, testRefusedOverActive)
 NL_DRIVER_TEST(programObjectsReleased, testProgramObjectsReleased)
 NL_DRIVER_TEST(objectsReleasedInTheirContext, testObjectsReleasedInTheirContext)
+NL_DRIVER_TEST(bufferWrittenInItsContext, testBufferWrittenInItsContext)
 NL_DRIVER_TEST(compressedTextures, testCompressedTextures)
 NL_DRIVER_TEST(cubeFaces, testCubeFaces)
 NL_DRIVER_TEST(drawOnDisplayAgain, testDrawOnDisplayAgain)

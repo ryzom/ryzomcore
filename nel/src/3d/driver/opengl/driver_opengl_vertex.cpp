@@ -104,6 +104,8 @@ uint8 *CVBDrvInfosGL::lock (uint /* first */, uint /* last */, bool /* readOnly 
 	H_AUTO_OGL(CVBDrvInfosGL_lock)
 	if (_VBHard)
 	{
+		// (a buffer is locked whenever its owner writes it, also when another driver is the current one)
+		CDriverGL::CContextScope scope(*_DriverGL);
 		return (uint8*)_VBHard->lock ();
 	}
 	else
@@ -120,6 +122,7 @@ void CVBDrvInfosGL::unlock (uint first, uint last)
 	H_AUTO_OGL(CVBDrvInfosGL_unlock)
 	if (_VBHard)
 	{
+		CDriverGL::CContextScope scope(*_DriverGL);
 		_VBHard->unlock(first, last);
 	}
 	else
