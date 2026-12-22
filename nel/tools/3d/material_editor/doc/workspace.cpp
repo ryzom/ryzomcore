@@ -2083,7 +2083,29 @@ void CWorkspaceFolders::reload()
 	m_Resolved.clear();
 	m_LookupListed = false;
 	m_LookupFolders.clear();
-	m_LookupAdvice.clear();
+	m_Exporting.clear();
+}
+
+bool CWorkspaceFolders::takeAppearedFolders()
+{
+	bool appeared = false;
+	for (std::map<QString, SResolved>::const_iterator it = m_Resolved.begin(); it != m_Resolved.end() && !appeared; ++it)
+		appeared = !it->second.Ok && QFileInfo(QDir(m_Graphics).filePath(it->first)).isDir();
+	if (!appeared)
+		return false;
+	for (std::map<QString, SResolved>::iterator it = m_Resolved.begin(); it != m_Resolved.end();)
+	{
+		if (it->second.Ok)
+			++it;
+		else
+			it = m_Resolved.erase(it);
+	}
+	if (m_Paths)
+		m_Paths->clearCache();
+	m_LookupListed = false;
+	m_LookupFolders.clear();
+	m_Exporting.clear();
+	return true;
 }
 
 void CWorkspaceFolders::ensureRead()
@@ -2219,20 +2241,25 @@ QString CWorkspaceFolders::lookupText()
 	return count == 1 ? QString("the texture folder of the build workspace") : QString("the %1 texture folders of the build workspace").arg(count);
 }
 
-QString CWorkspaceFolders::lookupAdvice(const QString &modelPath)
+const QStringList &CWorkspaceFolders::exportingProjects(const QString &modelPath)
 {
 	ensureRead();
 	const QString folder = modelPath.isEmpty() ? QString() : cleanFolder(QFileInfo(modelPath).absolutePath());
-	QString &advice = m_LookupAdvice[folder];
-	if (!advice.isEmpty())
-		return advice;
-	QStringList projects;
+	std::map<QString, QStringList>::const_iterator known = m_Exporting.find(folder);
+	if (known != m_Exporting.end())
+		return known->second;
+	QStringList &projects = m_Exporting[folder];
 	for (const SWorkspaceProject &project : m_Workspace.Projects)
 		if (!folder.isEmpty() && exportsFolder(project, folder))
 			projects << project.Name;
+	return projects;
+}
+
+QString CWorkspaceFolders::lookupAdvice(const QString &modelPath)
+{
+	const QStringList &projects = exportingProjects(modelPath);
 	const QString list = QString::fromLatin1(workspaceListName(WorkspaceMap));
-	advice = projects.size() == 1 ? QString("%1 of %2/directories.py").arg(list, projects[0]) : QString("%1 of a project's directories.py in the build workspace").arg(list);
-	return advice;
+	return projects.size() == 1 ? QString("%1 of %2/directories.py").arg(list, projects[0]) : QString("%1 of a project's directories.py in the build workspace").arg(list);
 }
 
 STextureFolderList CWorkspaceFolders::list(const QString &modelPath)

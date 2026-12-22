@@ -109,11 +109,14 @@ public:
 	/// The panoply of the build workspace (readPanoplySettings), read at the first call, again after forgetListings()
 	/// and reloadWorkspace() (before every load). Null when the session is in no project. Thread of the window.
 	std::shared_ptr<const SPanoplySettings> panoplySettings();
-	/// The listings the path rules keep (CSession::forgetListings), and the panoply read from the files.
+	/// The listings the path rules keep (CSession::forgetListings), and the panoply read from the files; a texture folder of the
+	/// workspace that was not on disk and is now is one from here on.
 	void forgetListings()
 	{
 		m_AssetPaths.clearCache();
 		m_Panoply.reset();
+		if (m_WorkspaceFolders.takeAppearedFolders())
+			takeTextureFolders();
 	}
 
 private:

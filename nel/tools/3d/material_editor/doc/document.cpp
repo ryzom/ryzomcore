@@ -628,22 +628,33 @@ public:
 		const QString beside = m_BesideModel ? QString("no file of that name is beside the model, and ") : QString();
 		if (!m_Folders.lookupProblem().isEmpty())
 			return beside + "there is no build workspace, whose texture folders its name is looked for in";
-		const int unknown = (int)m_Folders.lookupUnknown().size();
-		const QString besides = unknown == 0 ? QString()
-		                                     : QString(" (%1 of the workspace not understood: a texture folder may be missing)")
-		                                           .arg(unknown == 1 ? QString("an entry") : QString("%1 entries").arg(unknown));
+		const QString besides = unknownInText();
 		if (m_Folders.lookupFolders().isEmpty())
 			return beside + "no project of the build workspace lists a texture folder to look for its name in" + besides;
 		return QString("no file of that name is in %1%2%3").arg(m_Folders.lookupText(), m_BesideModel ? QString(" or beside the model") : QString(), besides);
 	}
+	/// What of the workspace the editor does not understand, which may name the folder; empty when it understands everything
+	QString unknownInText() const
+	{
+		const int unknown = (int)m_Folders.lookupUnknown().size();
+		return unknown == 0 ? QString()
+		                    : QString(" (%1 of the workspace not understood: a texture folder may be missing)")
+		                          .arg(unknown == 1 ? QString("an entry") : QString("%1 entries").arg(unknown));
+	}
+	/// There is a build workspace, by which it is known what the build finds
+	bool known() const { return m_Folders.lookupProblem().isEmpty(); }
+	/// A project of the workspace exports the folder of the model
+	bool exported() const { return !m_Folders.exportingProjects(m_Model).isEmpty(); }
 	/// "MapSourceDirectories of common/objects/directories.py": where a texture folder is added
 	QString advice() const { return m_Folders.lookupAdvice(m_Model); }
+	/// A file, from the graphics folder
+	QString file(const std::string &path) const { return QString("'%1'").arg(pathInGraphics(fromUtf8(path), m_Graphics)); }
 	/// The files of an ambiguity, from the graphics folder
 	QString files(const NLPIPELINE::CAssetPathResult &r) const
 	{
 		QStringList list;
-		for (const std::string &file : r.Candidates)
-			list << QString("'%1'").arg(pathInGraphics(fromUtf8(file), m_Graphics));
+		for (const std::string &candidate : r.Candidates)
+			list << file(candidate);
 		return list.join(", ");
 	}
 
@@ -719,6 +730,43 @@ void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &a
 		remedy = fromUtf8(r.Remedy);
 		break;
 	}
+}
+
+/// A texture the path rules find, shown from its file, of which the build has none or another one: the export writes the file
+/// name alone, and the game finds what the texture folders of the build workspace give for that name. False when that is the
+/// file shown, or one with the same content, and without a workspace, which would say. detail is what the rules say of the name.
+bool plainUnbuiltTexture(const NLPIPELINE::CAssetPaths &paths, const NLPIPELINE::CAssetPathResult &r, const CTextureLookup &lookup, QString &text, QString &remedy, QString &label,
+    QString &detail)
+{
+	if (!r.ok() || !lookup.known())
+		return false;
+	const std::string bare = NLPIPELINE::CAssetPaths::bareName(r.Authored);
+	const NLPIPELINE::CAssetPathResult built = paths.findTexture(bare, nullptr);
+	if (built.ok() && (built.Path == r.Path || NLMISC::CFile::thoroughFileCompare(built.Path, r.Path)))
+		return false;
+	const QString name = fromUtf8(bare);
+	detail = fromUtf8(built.Message);
+	if (built.ok())
+	{
+		text = QString("'%1' is shown from %2, but the game gets another file of that name: %3.").arg(name, lookup.file(r.Path), lookup.file(built.Path));
+		label = QString("'%1': the game gets another file").arg(name);
+		remedy = "Choose the file the game gets, or give one of the two another name.";
+	}
+	else if (built.Failure == NLPIPELINE::CAssetPathResult::FailureAmbiguous || built.Failure == NLPIPELINE::CAssetPathResult::FailureAmbiguousCase)
+	{
+		text = QString("'%1' is shown from %2, but several texture folders of the build workspace have files of that name that differ, of which the build keeps one: %3.")
+		           .arg(name, lookup.file(r.Path), lookup.files(built));
+		label = QString("'%1' is in several folders").arg(name);
+		remedy = "Remove or rename the duplicates.";
+	}
+	else
+	{
+		text = QString("'%1' is shown from %2, but no texture folder of the build workspace has a file of that name%3: the game does not find it.")
+		           .arg(name, lookup.file(r.Path), lookup.unknownInText());
+		label = QString("'%1' is in no texture folder").arg(name);
+		remedy = QString("Choose a texture of a texture folder, or list the folder of this one in %1.").arg(lookup.advice());
+	}
+	return true;
 }
 
 /// plainTextureProblem for a texture a flare names: the flare stores it, and the editor does not choose it
@@ -1075,14 +1123,21 @@ void CDocument::refreshTextureProblems(CMaterialNode &n)
 					continue;
 				}
 				const NLPIPELINE::CAssetPathResult &r = resolver.resolve(files[f].second);
-				if (r.ok() && r.Message.empty())
-					continue;
-				// (nothing reads the texture of a slot that is off)
-				problem.Severity = !r.ok() && slot.Enabled ? SeverityError : SeverityInfo;
 				problem.File = fromUtf8(files[f].second);
 				// in plain words for the panel and the status bar; the rules' own message for the tooltip and the log
-				QString text, remedy, label;
-				plainTextureProblem(r, problem.File, lookup, text, remedy, label);
+				QString text, remedy, label, built;
+				// (nothing reads the texture of a slot that is off, and the game gets nothing of a file no project exports)
+				if (slot.Enabled && plainUnbuiltTexture(m_Session->assetPaths(), r, lookup, text, remedy, label, built))
+				{
+					problem.Severity = lookup.exported() ? SeverityWarning : SeverityInfo;
+				}
+				else
+				{
+					if (r.ok() && r.Message.empty())
+						continue;
+					problem.Severity = !r.ok() && slot.Enabled ? SeverityError : SeverityInfo;
+					plainTextureProblem(r, problem.File, lookup, text, remedy, label);
+				}
 				problem.Text = QString("Texture %1%2 of '%3': %4").arg(s + 1).arg(where[f], n.name(), text);
 				if (!label.isEmpty())
 					problem.Label = QString("Texture %1%2: %3").arg(s + 1).arg(where[f], label);
@@ -1090,6 +1145,8 @@ void CDocument::refreshTextureProblems(CMaterialNode &n)
 				problem.Detail = QString("Texture slot %1%2, '%3': %4").arg(s + 1).arg(where[f], problem.File, fromUtf8(r.Message));
 				if (!r.Remedy.empty())
 					problem.Detail += " (" + fromUtf8(r.Remedy) + ")";
+				if (!built.isEmpty())
+					problem.Detail += (r.Message.empty() ? QString() : QString("; ")) + QString("the build: %1").arg(built);
 				problems.push_back(problem);
 			}
 		}

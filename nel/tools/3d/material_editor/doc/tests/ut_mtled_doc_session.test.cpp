@@ -37,6 +37,7 @@
 #include "doc/session.h"
 
 #include "doc_test_util.h"
+#include "fake_backend.h"
 
 using namespace NLMTLDOC;
 using namespace MTLEDTEST;
@@ -110,13 +111,13 @@ TEST(CUTMtledDocSession, AnotherProjectIsTakenAsAWhole)
 
 namespace {
 
-/// The problems of the textures of a document (of one material: only), text and remedy, one line each
-QStringList textureProblems(const CDocument &doc, TNodeId only = NoNode)
+/// The problems of the textures of a document (of one material: only) of a severity, text and remedy, one line each
+QStringList textureProblems(const CDocument &doc, TNodeId only = NoNode, TSeverity severity = SeverityError)
 {
 	QStringList said;
 	for (TNodeId id : doc.nodeIds())
 		for (const SProblem &problem : doc.node(id)->problems())
-			if ((only == NoNode || id == only) && problem.Source == ProblemTexture && problem.Severity == SeverityError)
+			if ((only == NoNode || id == only) && problem.Source == ProblemTexture && problem.Severity == severity)
 				said << problem.Text + " " + problem.Remedy;
 	return said;
 }
@@ -192,6 +193,100 @@ TEST(CUTMtledDocSession, ATextureNameIsLookedUpInTheFoldersOfEveryProjectOfTheWo
 	const QStringList after = textureProblems(*doc);
 	ASSERT_EQ(after.size(), 1) << after.join("\n").toStdString();
 	EXPECT_TRUE(after[0].contains("'theirs.tga' is not found")) << after[0].toStdString();
+}
+
+namespace {
+
+/// A document whose first material stores paths in its first texture slots
+class CStoredPathsBackend : public CFakeBackend
+{
+public:
+	explicit CStoredPathsBackend(const std::vector<std::string> &paths)
+	    : m_Paths(paths)
+	{
+	}
+	bool load(const SLoadContext &context, SLoadResult &result) override
+	{
+		if (!CFakeBackend::load(context, result))
+			return false;
+		CMaterialNode &node = result.Nodes.front();
+		NLMTL::CMaterialParams params = node.params();
+		for (size_t i = 0; i < m_Paths.size(); ++i)
+		{
+			params.Slots[i].Kind = NLMTL::TexMapBitmap;
+			params.Slots[i].File = m_Paths[i];
+			params.Slots[i].Enabled = true;
+		}
+		node.setParams(params);
+		return true;
+	}
+
+private:
+	std::vector<std::string> m_Paths;
+};
+
+CDocument *openStoredPaths(CSession &session, const CScratchProject &project, const std::string &relative, const std::vector<std::string> &paths)
+{
+	return session.openWithBackend(qs(project.graphics() + "/" + relative), std::unique_ptr<IBackend>(new CStoredPathsBackend(paths)));
+}
+
+} // namespace
+
+// A texture the view shows from the path stored, of which the build has no file of that name, or another one: said, as the game does
+// not show what the view shows. It needs attention in a file a project exports; of any other file it is information
+TEST(CUTMtledDocSession, ATextureTheBuildDoesNotFindIsSaidThoughItIsShown)
+{
+	CScratchProject project("doc_session_unbuilt", false);
+	project.writeWorkspaceProject("common/props", "ShapeSourceDirectories = [ \"stuff/props\" ]\nMapSourceDirectories = [ \"stuff/props/maps\" ]\n");
+	project.writeWorkspaceProject("common/other", "MapSourceDirectories = [ \"stuff/other/maps\" ]\n");
+	project.write("stuff/unlisted/lost.png", "lost");
+	project.write("stuff/unlisted/own.png", "an older one");
+	project.write("stuff/props/maps/own.png", "own");
+	project.write("stuff/unlisted/same.png", "same");
+	project.write("stuff/other/maps/same.png", "same");
+	project.write("stuff/props/maps/two.png", "a file");
+	project.write("stuff/other/maps/two.png", "another file");
+	project.write("stuff/props/maps/good.png", "good");
+	const std::vector<std::string> textures = { "R:\\graphics\\stuff\\unlisted\\lost.png", "R:\\graphics\\stuff\\unlisted\\own.png",
+		"R:\\graphics\\stuff\\unlisted\\same.png", "R:\\graphics\\stuff\\props\\maps\\two.png", "R:\\graphics\\stuff\\props\\maps\\good.png" };
+	const TNodeId wood = CFakeBackend::NodeWood;
+	const auto native = [](const char *path) { return QDir::toNativeSeparators(path); };
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = openStoredPaths(session, project, "stuff/props/crate.model", textures);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	EXPECT_EQ(QDir::fromNativeSeparators(qs(doc->resolveTexture(textures[0]).Path)), qs(project.graphics()) + "/stuff/unlisted/lost.png") << "shown from its path";
+	EXPECT_TRUE(textureProblems(*doc, wood).isEmpty()) << textureProblems(*doc, wood).join("\n").toStdString();
+	const QStringList said = textureProblems(*doc, wood, SeverityWarning);
+	ASSERT_EQ(said.size(), 3) << said.join("\n").toStdString();
+	EXPECT_EQ(said[0].toStdString(), QString("Texture 1 of 'Wood': 'lost.png' is shown from '%1', but no texture folder of the build workspace has a file of that name: the game does "
+	                                         "not find it. Choose a texture of a texture folder, or list the folder of this one in MapSourceDirectories of common/props/directories.py.")
+	                                     .arg(native("stuff/unlisted/lost.png"))
+	                                     .toStdString());
+	EXPECT_EQ(said[1].toStdString(), QString("Texture 2 of 'Wood': 'own.png' is shown from '%1', but the game gets another file of that name: '%2'. Choose the file the game gets, or "
+	                                         "give one of the two another name.")
+	                                     .arg(native("stuff/unlisted/own.png"), native("stuff/props/maps/own.png"))
+	                                     .toStdString());
+	EXPECT_EQ(said[2].toStdString(), QString("Texture 4 of 'Wood': 'two.png' is shown from '%1', but several texture folders of the build workspace have files of that name that "
+	                                         "differ, of which the build keeps one: '%2', '%1'. Remove or rename the duplicates.") // (the projects by name)
+	                                     .arg(native("stuff/props/maps/two.png"), native("stuff/other/maps/two.png"))
+	                                     .toStdString());
+	session.close(doc);
+	// the same in a folder no project exports
+	doc = openStoredPaths(session, project, "stuff/work/crate.model", textures);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	EXPECT_TRUE(textureProblems(*doc, wood, SeverityWarning).isEmpty());
+	EXPECT_EQ(textureProblems(*doc, wood, SeverityInfo).size(), 3);
+	session.close(doc);
+	// what the build finds is not known without a workspace
+	CScratchProject bare("doc_session_unbuilt_bare", false);
+	bare.write("stuff/unlisted/lost.png", "lost");
+	CSession none;
+	ASSERT_TRUE(bare.initSession(none));
+	doc = openStoredPaths(none, bare, "stuff/props/crate.model", { textures[0] });
+	ASSERT_TRUE(doc && doc->isLoaded());
+	for (TSeverity severity : { SeverityError, SeverityWarning, SeverityInfo })
+		EXPECT_TRUE(textureProblems(*doc, wood, severity).isEmpty()) << textureProblems(*doc, wood, severity).join("\n").toStdString();
 }
 
 // Without a build workspace nothing is looked up by its name, which is said with the path looked for, the rule and the remedy

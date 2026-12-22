@@ -320,6 +320,9 @@ public:
 	void setProject(const QString &root, const QString &graphics);
 	/// Reads the workspace again and resolves the folders again when it is next asked for something.
 	void reload();
+	/// A folder that was not on disk when it was resolved is there now: the folders that were not are resolved again when they are
+	/// next asked for. False when there is none, and nothing changes. The workspace is not read for it.
+	bool takeAppearedFolders();
 
 	/// The folders a texture is looked up in by its name: every folder of a texture list that is on disk, once, absolute
 	/// in the case of the disk, in the order of the projects (by name) and of their lines.
@@ -335,6 +338,8 @@ public:
 	/// common/objects/directories.py", the project that exports the folder of the model, or of a project in general
 	/// when none or several do.
 	QString lookupAdvice(const QString &modelPath);
+	/// The projects that export the folder of a model (absolute path), those that name it in a list of .max files.
+	const QStringList &exportingProjects(const QString &modelPath);
 
 	/// The folders the Select Texture dialog offers for a model (absolute path; empty for none).
 	STextureFolderList list(const QString &modelPath);
@@ -365,10 +370,10 @@ private:
 	std::unique_ptr<NLPIPELINE::CAssetPaths> m_Paths;
 	QString m_PathsError;
 	std::map<QString, SResolved> m_Resolved;
-	/// What the lookup was asked before, once per reading: the folders, and the advice by the folder of the model.
+	/// What the lookup was asked before, once per reading: the folders, and the projects that export a folder.
 	bool m_LookupListed = false;
 	QStringList m_LookupFolders;
-	std::map<QString, QString> m_LookupAdvice;
+	std::map<QString, QStringList> m_Exporting;
 	qint64 m_ResolveMs = 0;
 };
 

@@ -64,6 +64,13 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   the project and again before every load. `graphics/nel.cfg` is not read, and the import of a generic model applies no
   project configuration of its own (`CMeshUtilsSettings::ProjectConfiguration` off): it changes no process-wide state,
   so that it can run in a thread while the window draws.
+- A texture that is at the path its material stores is shown from it, wherever that is in the graphics folder. The build
+  does not go by that path: the export writes the file name alone, and the game finds what the texture folders give for
+  it. So the name is looked up too, and when that gives no file, another one (by its content) or files that differ, the
+  material says that the view shows what the game does not (`plainUnbuiltTexture` of `doc/document.cpp`): a warning
+  when a project of the workspace exports the folder of the model, else information, as the game gets nothing of such a
+  file. In the files of the graphics checkout that are exported it is 343 of 34,541 textures. Without a workspace it is
+  not known.
 - Without a build workspace (none at `<root>/leveldesign/workspace`, one without a `directories.py`, or `--graphics`
   without a project root) nothing is looked up by its name: textures are found by the paths stored, and those of a
   generic model beside it. A row above the view says so, with the path looked for and what to do in its tooltip, while
