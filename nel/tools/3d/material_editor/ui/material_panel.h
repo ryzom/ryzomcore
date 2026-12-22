@@ -37,7 +37,6 @@ class CMaterialRollouts;
 class CNoteList;
 class QAction;
 class QComboBox;
-class QFrame;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -92,19 +91,6 @@ public:
 	void setSaveNotes(const QStringList &lines);
 	const QStringList &saveNotes() const { return m_SaveNotes; }
 
-	/// The bar of a file that changed on disk since it was loaded; Overwrite needs edits to write. writableAgain: the
-	/// file did not change but was made writable since it was loaded read-only: the bar offers Reload alone.
-	/// consequence: what Overwrite does to the version on disk now (its tooltip); withoutCopy: it would be replaced
-	/// without a copy, which the bar says too in a few words, visible without hovering.
-	void setDiskChanged(bool changed, const QString &fileName = QString(), bool hasEdits = true, bool writableAgain = false,
-	    const QString &consequence = QString(), bool withoutCopy = false);
-	/// The bar of a model that is loaded again before it takes edits (the editor's own copies of the file no longer agree):
-	/// Reload alone, with what it costs; the text is the tooltip of the bar.
-	void setReloadNeeded(const QString &text);
-	bool isDiskBarVisible() const;
-	QPushButton *reloadButton() const { return m_Reload; }
-	QPushButton *overwriteButton() const { return m_Overwrite; }
-	QLabel *diskText() const { return m_DiskText; }
 	/// "Convert to NeL Material", shown for a Standard material.
 	QPushButton *convertButton() const { return m_Convert; }
 	/// What the export makes of a Standard material that is edited in place, in a line whose tooltip has the reasons (hidden for
@@ -135,8 +121,6 @@ protected:
 	void changeEvent(QEvent *event) override;
 
 signals:
-	void reloadRequested();
-	void overwriteRequested();
 	/// The user chose where the NeL data goes.
 	void storageRequested(bool inFile);
 
@@ -159,10 +143,6 @@ private:
 	/// The texts of the notes in full.
 	QString m_MessageText;
 	QStringList m_SaveNotes;
-	QFrame *m_DiskBar;
-	QLabel *m_DiskText;
-	QPushButton *m_Reload;
-	QPushButton *m_Overwrite;
 	QPushButton *m_Convert;
 	NLMTLUI::CRolloutStack *m_Stack;
 	CMaterialRollouts *m_Rollouts;

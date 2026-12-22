@@ -48,6 +48,8 @@ class CElidedLabel;
 /// The note of what cannot be edited: "Read-only: " and what the reason says first, its paths by the names of their files; the
 /// reason in full behind it.
 SNote readOnlyNote(const QString &reason);
+/// What a reason says first, up to the why and the remedy, its paths by the names of their files.
+QString shortReason(const QString &reason);
 
 /**
  * The notes of a panel above its controls: the errors, then the warnings, then the information, a line each, never wrapped,

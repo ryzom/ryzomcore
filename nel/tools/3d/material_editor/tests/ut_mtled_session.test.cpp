@@ -53,6 +53,7 @@
 #include "ui/main_window.h"
 #include "ui/material_list_model.h"
 #include "ui/material_panel.h"
+#include "ui/notice_bar.h"
 #include "ui/materials_panel.h"
 #include "memory_document.h"
 #include "ui/multi_sub_panel.h"
@@ -361,36 +362,36 @@ TEST(CUTMtledSession, aFileChangedOnDiskShowsTheBar)
 {
 	CSessionFixture f;
 	ASSERT_TRUE(f.open(f.PathA));
-	EXPECT_FALSE(f.Window.materialPanel()->isDiskBarVisible());
+	EXPECT_FALSE(f.Window.fileNotices()->hasNotice("diskNotice"));
 	editDiffuse(f.A, 0.3f);
 	f.A->simulateDiskChange(true);
 	emit f.Window.windowActivated();
-	EXPECT_TRUE(f.Window.materialPanel()->isDiskBarVisible());
+	EXPECT_TRUE(f.Window.fileNotices()->hasNotice("diskNotice"));
 	// a save does not write over it
 	f.Window.saveAction()->trigger();
 	EXPECT_EQ(f.A->saveCount(), 0);
 	EXPECT_TRUE(f.Window.errorText().contains("changed on disk"));
 	// Overwrite writes the edits
-	clickAt(f.Window.materialPanel()->overwriteButton());
+	clickAt(f.Window.fileNotices()->row("diskNotice")->button("overwriteButton"));
 	EXPECT_EQ(f.A->saveCount(), 1);
-	EXPECT_FALSE(f.Window.materialPanel()->isDiskBarVisible());
+	EXPECT_FALSE(f.Window.fileNotices()->hasNotice("diskNotice"));
 	// Reload drops them
 	editDiffuse(f.A, 0.6f);
 	f.A->simulateDiskChange(true);
 	emit f.Window.windowActivated();
-	ASSERT_TRUE(f.Window.materialPanel()->isDiskBarVisible());
+	ASSERT_TRUE(f.Window.fileNotices()->hasNotice("diskNotice"));
 	// the edits go only once the question is answered with yes
 	f.RevertAnswer = false;
-	clickAt(f.Window.materialPanel()->reloadButton());
+	clickAt(f.Window.fileNotices()->row("diskNotice")->button("reloadButton"));
 	EXPECT_EQ(f.RevertQuestions, 1);
 	EXPECT_EQ(f.A->revertCount(), 0);
 	EXPECT_TRUE(f.A->isDirty());
 	f.RevertAnswer = true;
-	clickAt(f.Window.materialPanel()->reloadButton());
+	clickAt(f.Window.fileNotices()->row("diskNotice")->button("reloadButton"));
 	EXPECT_EQ(f.RevertQuestions, 2);
 	EXPECT_EQ(f.A->revertCount(), 1);
 	EXPECT_FALSE(f.A->isDirty());
-	EXPECT_FALSE(f.Window.materialPanel()->isDiskBarVisible());
+	EXPECT_FALSE(f.Window.fileNotices()->hasNotice("diskNotice"));
 	f.Window.setSession(nullptr);
 }
 

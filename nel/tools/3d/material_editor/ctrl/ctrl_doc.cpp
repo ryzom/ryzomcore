@@ -501,7 +501,7 @@ void methodResolveDisk(CEditorCtrl &ctrl, CCtrlCall &call)
 	// what it does to the version on disk now, said before it is done
 	CJsonValue consequence = CJsonValue::object();
 	setOverwriteConsequence(ctrl, consequence, document);
-	// the scene, as Overwrite of the bar of the Material panel
+	// the scene, as Overwrite of the notice above the view
 	if (!ctrl.controller()->overwriteActive(error))
 	{
 		failCall(ctrl, call, error, consequence);
@@ -714,15 +714,15 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	                                    "with unsaved edits (save or revert them first: the load would drop them). app.state's scene.time says the frame shown. The scene exports run the "
 	                                    "tools with --frame 0 while it is shown at frame 0.",
 	    documentArgs().boolean("on", "Show frame 0 (true, the default) or the frame the file was saved at (false).").integer("timeout_ms", "How long to wait for the load, 0 to 600000 ms (50000 by default).", 0, 600000), 0, [c](CCtrlCall &call) { methodShowFrame0(*c, call); }, [c](CCtrlCall &call) { pollRevert(*c, call); });
-	addMethod(ctrl, "doc.resolve_disk_change", "The answer to a model whose file changed on disk since it was loaded, as the bar of the Material panel: reload (drop the edits, read the file again, as "
+	addMethod(ctrl, "doc.resolve_disk_change", "The answer to a model whose file changed on disk since it was loaded, as the notice above the view: reload (drop the edits, read the file again, as "
 	                                           "doc.revert; its unsaved edits only with discard, else refused) or overwrite (write the edited model over the file; the answer says what it did "
 	                                           "to the version on disk then, overwrite_consequence, as doc.check_disk said it before); never a dialog. Privileged: it "
 	                                           "writes the model files or drops unsaved work.",
 	    documentArgs().choice("action", "reload|overwrite", "What to do with the file that changed.", true).boolean("discard", "reload: drop the unsaved edits of the scene; without it a scene with unsaved edits is refused.").integer("timeout_ms", "reload: how long to wait for the load, 0 to 600000 ms (50000 by default).", 0, 600000), MethodPrivileged, [c](CCtrlCall &call) { methodResolveDisk(*c, call); }, [c](CCtrlCall &call) { pollRevert(*c, call); });
 	addMethod(ctrl, "doc.check_disk",
-	    "Looks again whether the file of a model changed on disk since it was loaded, as the window does when it gets the focus back; a change shows the bar of the Material "
-	    "panel, and overwrite_consequence says what an overwrite would do to the version on disk now (overwrite_without_copy: it would be replaced without a "
-	    "copy, which the bar shows). writable_again: the file did not change, but it was read-only on disk when it was loaded and can be written now; the bar offers Reload "
+	    "Looks again whether the file of a model changed on disk since it was loaded, as the window does when it gets the focus back; a change shows a notice above the "
+	    "view (notices of app.state), and overwrite_consequence says what an overwrite would do to the version on disk now (overwrite_without_copy: it would be replaced without a "
+	    "copy, which the notice says). writable_again: the file did not change, but it was read-only on disk when it was loaded and can be written now; the notice offers Reload "
 	    "(doc.resolve_disk_change reload), which opens it for editing.",
 	    documentArgs(), 0, [c](CCtrlCall &call) { methodCheckDisk(*c, call); });
 	addMethod(ctrl, "doc.undo",

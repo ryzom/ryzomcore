@@ -58,6 +58,7 @@
 #include "widgets/tabbed_panel.h"
 #include "ui/material_list_model.h"
 #include "ui/material_panel.h"
+#include "ui/notice_bar.h"
 #include "ui/materials_panel.h"
 #include "ui/sample_cache.h"
 #include "ui/scene_panel.h"
@@ -403,11 +404,11 @@ TEST(CUTMtledReviewGuide, readOnlyMaterial)
 	EXPECT_FALSE(f.target()->readOnlyReason().isEmpty());
 	save(materialFrame(f)->grab().toImage(), "read_only_material.png");
 
-	// checked out: the bar of the Material panel offers Reload
+	// checked out: the notice above the view offers Reload
 	ASSERT_TRUE(QFile::setPermissions(path, writable | QFile::WriteOwner | QFile::WriteUser));
 	emit f.window()->windowActivated();
 	f.settle(100);
-	EXPECT_TRUE(f.window()->materialPanel()->isDiskBarVisible());
+	EXPECT_TRUE(f.window()->fileNotices()->hasNotice("diskNotice"));
 	save(materialFrame(f)->grab().toImage(), "writable_again_bar.png");
 }
 
@@ -474,8 +475,8 @@ TEST(CUTMtledReviewGuide, generatedModels)
 	}
 	emit f.window()->windowActivated();
 	f.settle(100);
-	EXPECT_TRUE(f.window()->materialPanel()->isDiskBarVisible());
-	EXPECT_TRUE(f.window()->materialPanel()->overwriteButton()->isEnabled());
+	EXPECT_TRUE(f.window()->fileNotices()->hasNotice("diskNotice"));
+	EXPECT_TRUE(f.window()->fileNotices()->row("diskNotice")->button("overwriteButton")->isEnabled());
 	save(materialFrame(f)->grab().toImage(), "disk_changed_bar.png");
 }
 

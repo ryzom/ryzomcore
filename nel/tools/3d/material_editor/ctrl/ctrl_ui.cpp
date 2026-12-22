@@ -719,7 +719,7 @@ void methodPanelControls(CEditorCtrl &ctrl, CCtrlCall &call)
 	QList<QPushButton *> list;
 	for (int i = 0; i < 3; ++i)
 		list << rollouts->alphaPresetButton((NLMTL::TAlphaPreset)i);
-	list << rollouts->stagePresetButton() << panel->convertButton() << panel->reloadButton() << panel->overwriteButton();
+	list << rollouts->stagePresetButton() << panel->convertButton();
 	for (QPushButton *button : list)
 	{
 		if (button && (!shownOnly || button->isVisible()))
@@ -737,7 +737,6 @@ void methodPanelControls(CEditorCtrl &ctrl, CCtrlCall &call)
 	if (!panel->useLabel()->isHidden())
 		r.set("uses", windowJson(ctrl, panel->useLabel()->text()));
 	r.set("message", windowJson(ctrl, panel->messageText()));
-	r.set("disk_bar", panel->isDiskBarVisible());
 	r.set("rollouts", rolloutList);
 	r.set("controls", controls);
 	r.set("buttons", buttons);
@@ -1708,8 +1707,8 @@ void registerUiMethods(CEditorCtrl &ctrl)
 	    looking, [c](CCtrlCall &call) { methodTree(*c, call); });
 	addMethod(ctrl, "ui.panel_controls",
 	    "The controls of the Material panel, one per parameter: parameter, script control id, caption, rollout, value as the control shows it (spinners in shown "
-	    "units: percent, degrees), enabled, whether it is shown (its rollout open), tooltip (the reason when it is disabled) and id; the preset buttons, Convert, "
-	    "Reload and Overwrite; the rollouts with their state, the title of the panel, where the material is used and the text under it.",
+	    "units: percent, degrees), enabled, whether it is shown (its rollout open), tooltip (the reason when it is disabled) and id; the preset buttons and "
+	    "Convert; the rollouts with their state, the title of the panel, where the material is used and the text under it.",
 	    CSchema().boolean("shown_only", "Only the controls shown now."), looking, [c](CCtrlCall &call) { methodPanelControls(*c, call); });
 	addMethod(ctrl, "ui.grab",
 	    "A picture of the window as the user sees it, the frame of the 3D view drawn into its place (the default), or of one widget or dialog (a panel by name: "

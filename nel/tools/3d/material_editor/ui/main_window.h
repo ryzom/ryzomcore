@@ -42,6 +42,7 @@
 #include <memory>
 
 class CEditorSettings;
+class CFileNoticeBar;
 class CLightingController;
 namespace NLQT {
 class CCommandLogDisplayer;
@@ -161,6 +162,9 @@ public:
 	QSplitter *materialsSplitter() const { return m_MaterialsSplit; }
 	/// The view, the message shown in its place when there is no 3D view, and the start page.
 	QStackedWidget *viewportArea() const { return m_ViewportStack; }
+	/// The bar above the view, at its width, for what concerns the whole file and waits for the user, whatever is selected and
+	/// whichever page is shown: a file changed on disk, a save that failed. The view gives it the height it needs.
+	CFileNoticeBar *fileNotices() const { return m_FileNotices; }
 	QWidget *startPage() const { return m_StartPage; }
 	QLabel *startTitle() const { return m_StartTitle; }
 	/// The message of the start page (rich text, its paths elided to the width) and the message as plain text.
@@ -435,6 +439,7 @@ private:
 	CViewportWidget *m_Viewport = nullptr;
 	QLabel *m_ViewportMessage = nullptr;
 	QStackedWidget *m_ViewportStack = nullptr;
+	CFileNoticeBar *m_FileNotices = nullptr;
 	QWidget *m_StartPage = nullptr;
 	QLabel *m_StartTitle = nullptr;
 	QLabel *m_StartPath = nullptr;

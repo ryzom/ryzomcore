@@ -37,6 +37,7 @@
 #include <QMimeData>
 #include <QProcess>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QTimer>
 #include <QUndoGroup>
 #include <QUndoStack>
@@ -56,6 +57,8 @@
 #include "ui/model_formats.h"
 #include "ui/node_page.h"
 #include "ui/multi_sub_panel.h"
+#include "ui/note_list.h"
+#include "ui/notice_bar.h"
 #include "ui/panoply_selector.h"
 #include "ui/sample_cache.h"
 #include "ui/scene_panel.h"
@@ -77,6 +80,14 @@
 #include <set>
 
 namespace {
+
+// The notices above the view and what they offer: the object names of their rows and buttons
+const char *const s_DiskNotice = "diskNotice";
+const char *const s_ReloadAction = "reloadButton";
+const char *const s_OverwriteAction = "overwriteButton";
+const char *const s_SaveNotice = "saveNotice";
+const char *const s_SaveAgainAction = "saveAgainButton";
+const char *const s_DismissSaveAction = "dismissSaveButton";
 
 /// What the Select Texture dialog keeps between two uses, in the editor's settings.
 class CDialogSettings : public NLMTLUI::ITextureDialogSettings
@@ -287,11 +298,7 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 		return scene->canAssign(node, primitive, material, reason);
 	});
 
-	connect(m_Window, &CMainWindow::saveRequested, this, [this]() {
-		QString error;
-		if (!saveActive(error) && !error.isEmpty())
-			m_Window->showError(error);
-	});
+	connect(m_Window, &CMainWindow::saveRequested, this, &CSessionController::saveOrSay);
 	connect(m_Window, &CMainWindow::revertRequested, this, [this]() {
 		QString error;
 		if (revertActive(UnsavedAsk, error) == RevertFailed && !error.isEmpty())
@@ -320,14 +327,19 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 			m_Window->showHint(error, 5000);
 	});
 	connect(m_Window, &CMainWindow::windowActivated, this, &CSessionController::onWindowActivated);
-	connect(m_Window->materialPanel(), &CMaterialPanel::reloadRequested, this, [this]() {
+	// what the notices above the view offer
+	connect(m_Window->fileNotices(), &CFileNoticeBar::triggered, this, [this](const QString &, const QString &action) {
 		QString error;
-		if (revertActive(UnsavedAsk, error) == RevertFailed && !error.isEmpty())
-			m_Window->showError(error);
-	});
-	connect(m_Window->materialPanel(), &CMaterialPanel::overwriteRequested, this, [this]() {
-		QString error;
-		if (!overwriteActive(error) && !error.isEmpty())
+		bool failed = false;
+		if (action == QLatin1String(s_ReloadAction))
+			failed = revertActive(UnsavedAsk, error) == RevertFailed;
+		else if (action == QLatin1String(s_OverwriteAction))
+			failed = !overwriteActive(error);
+		else if (action == QLatin1String(s_SaveAgainAction))
+			saveOrSay();
+		else if (action == QLatin1String(s_DismissSaveAction))
+			m_Window->fileNotices()->clearNotice(s_SaveNotice);
+		if (failed && !error.isEmpty())
 			m_Window->showError(error);
 	});
 	connect(m_Window->materialPanel()->rollouts(), &CMaterialRollouts::hint, this, [this](const QString &text) { m_Window->showHint(text, 8000); });
@@ -756,7 +768,7 @@ void CSessionController::adopt(IEditorDocument *document)
 	});
 	connect(document, &IEditorDocument::diskStateChanged, this, [this, guarded]() {
 		if (guarded && guarded == m_Active)
-			updateDiskBar();
+			updateDiskNotice();
 		// read-only or writable again: the assignments may be taken or refused now
 		forgetAssignChecks();
 		updateActions();
@@ -862,7 +874,8 @@ void CSessionController::activate(IEditorDocument *document)
 	m_Window->setDocumentTitle(document ? document->path() : QString(), document && document->isDirty());
 	m_Window->materialPanel()->setSaveNotes(document ? document->saveNotes() : QStringList());
 	updateStorage();
-	updateDiskBar();
+	updateDiskNotice();
+	m_Window->fileNotices()->clearNotice(s_SaveNotice);
 	updateViewLightmaps();
 	// the selection the model keeps (a reload starts without one)
 	if (IEditorScene *scene = activeScene())
@@ -1521,7 +1534,10 @@ void CSessionController::updateDirty(IEditorDocument *document)
 	{
 		m_Window->setDocumentTitle(document->path(), dirty);
 		// Overwrite needs edits to write
-		updateDiskBar();
+		updateDiskNotice();
+		// saved, reverted or undone: nothing is left unsaved
+		if (!dirty)
+			m_Window->fileNotices()->clearNotice(s_SaveNotice);
 	}
 	updateActions();
 }
@@ -1648,18 +1664,90 @@ void CSessionController::updateActions()
 	updateAssignActions();
 }
 
-void CSessionController::updateDiskBar()
+void CSessionController::updateDiskNotice()
 {
-	// the editor's own copies of the file no longer agree: the way out is a reload, offered where a change on disk offers it
+	SFileNotice notice;
+	notice.Id = s_DiskNotice;
+	SFileNotice::SAction reload, overwrite;
+	reload.Id = s_ReloadAction;
+	reload.Text = "Reload";
+	overwrite.Id = s_OverwriteAction;
+	overwrite.Text = "Overwrite";
 	const QString broken = m_Active ? m_Active->structureError() : QString();
+	const QString name = m_Active ? fileNameOf(m_Active->path()) : QString();
 	if (!broken.isEmpty())
 	{
-		m_Window->materialPanel()->setReloadNeeded(broken);
+		// the editor's own copies of the file no longer agree: the way out is a reload, offered where a change on disk offers it
+		notice.Text = "Reload the file to go on: the edits made since the last save are lost.";
+		notice.ToolTip = broken;
+		reload.ToolTip = "Load the file again from disk; the edits made here since it was last saved are dropped";
+		notice.Actions << reload;
+	}
+	else if (m_Active && m_Active->isWritableAgain())
+	{
+		// the read-only file was made writable (checked out): a reload opens it for editing
+		notice.Text = QString("%1 can be written now: reload it to edit it.").arg(name);
+		notice.ToolTip = "The file was read-only on disk when it was loaded";
+		reload.ToolTip = "Load the file again from disk: it opens for editing";
+		notice.Actions << reload;
+	}
+	else if (m_Active && m_Active->isChangedOnDisk())
+	{
+		const bool edits = m_Active->isDirty();
+		const QString consequence = m_Active->overwriteConsequence();
+		notice.Text = edits ? QString("%1 changed on disk.").arg(name) : QString("%1 changed on disk; it has no edits here.").arg(name);
+		// a version Overwrite would replace without a copy: said where the user decides, not only on hovering (the tooltips have why)
+		if (edits && m_Active->overwriteWithoutCopy() && !consequence.isEmpty())
+		{
+			notice.Text += " Overwrite keeps no copy of the version on disk.";
+			notice.ToolTip = consequence;
+		}
+		reload.ToolTip = "Load the file again from disk; the edits made here are dropped";
+		// without edits there is nothing to write over the file: Reload takes it as it is now
+		overwrite.Enabled = edits;
+		overwrite.ToolTip = edits ? QString("Save the edits made here over the file on disk") + (consequence.isEmpty() ? QString() : ". " + consequence)
+		                          : QString("There are no edits to write over the file; Reload takes the file as it is now");
+		notice.Actions << reload << overwrite;
+	}
+	if (notice.Text.isEmpty())
+		m_Window->fileNotices()->clearNotice(s_DiskNotice);
+	else
+		m_Window->fileNotices()->setNotice(notice);
+}
+
+void CSessionController::saveOrSay()
+{
+	QString error;
+	if (saveActive(error) || error.isEmpty())
+		return;
+	// the edits are in the window alone, whatever is shown of it: said above the view until a save goes through. Of a file that
+	// changed on disk the notice above the view has what can be done, and a save that waits for a load is no failure
+	QString held;
+	if (!m_Active || !m_Active->isDirty() || m_Active->isChangedOnDisk() || saveHeld(m_Active->path(), held))
+	{
+		m_Window->showError(error);
 		return;
 	}
-	const bool changed = m_Active && m_Active->isChangedOnDisk();
-	m_Window->materialPanel()->setDiskChanged(changed, m_Active ? fileNameOf(m_Active->path()) : QString(), m_Active && m_Active->isDirty(),
-	    m_Active && m_Active->isWritableAgain(), changed ? m_Active->overwriteConsequence() : QString(), changed && m_Active->overwriteWithoutCopy());
+	nlwarning("Material editor: %s", error.toUtf8().constData());
+	SFileNotice notice;
+	notice.Id = s_SaveNotice;
+	notice.Level = ProblemError;
+	// (the reason follows the file it is about, which a writer may name once more)
+	const QString what = QString("%1 was not saved: ").arg(fileNameOf(m_Active->path()));
+	QString reason = error.startsWith(what) ? error.mid(what.size()) : error;
+	static const QRegularExpression again("^(?:'[^']*'|The sidecar) was not saved: ");
+	reason.remove(again);
+	notice.Text = what + shortReason(reason) + ".";
+	notice.ToolTip = error;
+	SFileNotice::SAction retry, dismiss;
+	retry.Id = s_SaveAgainAction;
+	retry.Text = "Save Again";
+	retry.ToolTip = "Save the edits of the file, once what stopped the save is put right";
+	dismiss.Id = s_DismissSaveAction;
+	dismiss.Text = "Dismiss";
+	dismiss.ToolTip = "Take this notice away; the edits stay unsaved, as the title of the window says";
+	notice.Actions << retry << dismiss;
+	m_Window->fileNotices()->setNotice(notice);
 }
 
 void CSessionController::showSaveNotes(IEditorDocument *document)
@@ -1808,7 +1896,7 @@ void CSessionController::onWindowActivated()
 	{
 		m_Active->checkDisk();
 		if (m_Active->isChangedOnDisk())
-			updateDiskBar();
+			updateDiskNotice();
 	}
 }
 
@@ -1831,7 +1919,7 @@ bool CSessionController::saveDocument(IEditorDocument *document, QString &error)
 	if (!document->save(error))
 	{
 		if (document->isChangedOnDisk() && document == m_Active)
-			updateDiskBar();
+			updateDiskNotice();
 		error = QString("%1 was not saved: %2").arg(fileNameOf(document->path()), error);
 		return false;
 	}
@@ -1932,7 +2020,7 @@ CSessionController::TRevertResult CSessionController::revertActive(TUnsavedEdits
 		error = QString("%1 was not loaded again: %2").arg(fileNameOf(document->path()), error);
 		return RevertFailed;
 	}
-	updateDiskBar();
+	updateDiskNotice();
 	updateActions();
 	return RevertLoading;
 }
@@ -1949,7 +2037,7 @@ bool CSessionController::showFrame0Active(bool on, QString &error)
 		error = QString("%1 is not shown at %2: %3").arg(fileNameOf(m_Active->path()), on ? QString("frame 0") : QString("the frame it was saved at"), error);
 		return false;
 	}
-	updateDiskBar();
+	updateDiskNotice();
 	updateActions();
 	return true;
 }
@@ -1971,7 +2059,7 @@ bool CSessionController::overwriteActive(QString &error)
 	}
 	m_Window->showHint(QString("%1 saved over the file on disk").arg(fileNameOf(m_Active->path())), 5000);
 	updateDirty(m_Active);
-	updateDiskBar();
+	updateDiskNotice();
 	showSaveNotes(m_Active);
 	reportThumbnail(m_Active);
 	return true;

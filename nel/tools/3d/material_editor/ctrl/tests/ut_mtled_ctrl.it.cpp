@@ -316,9 +316,37 @@ TEST(MtledCtrl, AppProjectAndDocuments)
 			ASSERT_TRUE(file.open(QIODevice::Append));
 			file.write("\n");
 		}
+		EXPECT_EQ(ok(client, "app.state").get("notices").size(), 0u);
 		EXPECT_TRUE(ok(client, "doc.check_disk").get("changed_on_disk").getBool());
+		// the notice above the view: in the state, and with its text and its buttons in the tree of the widgets
+		const CJsonValue notices = ok(client, "app.state").get("notices");
+		ASSERT_EQ(notices.size(), 1u) << notices.toString();
+		EXPECT_EQ(notices.at(0).get("name").getString(), "diskNotice");
+		EXPECT_EQ(notices.at(0).get("level").getString(), "warning");
+		EXPECT_EQ(notices.at(0).get("text").getString(), "crate.obj changed on disk; it has no edits here.");
+		ASSERT_EQ(notices.at(0).get("actions").size(), 2u) << notices.toString();
+		EXPECT_EQ(notices.at(0).get("actions").at(0).get("name").getString(), "reloadButton");
+		EXPECT_TRUE(notices.at(0).get("actions").at(0).get("enabled").getBool());
+		EXPECT_FALSE(notices.at(0).get("actions").at(1).get("enabled").getBool());
+		const std::string barTree = ok(client, "ui.tree", json("{\"root\": \"fileNotices\"}")).toString();
+		for (const char *part : { "diskNoticeText", "crate.obj changed on disk", "reloadButton", "overwriteButton", "Load the file again from disk" })
+			EXPECT_NE(barTree.find(part), std::string::npos) << part << ": " << barTree;
+		EXPECT_TRUE(refused(client, "ui.click", json("{\"name\": \"overwriteButton\"}")).find("disabled") != std::string::npos);
 		const CJsonValue reloaded = ok(client, "doc.resolve_disk_change", json("{\"action\": \"reload\"}"));
 		EXPECT_FALSE(reloaded.get("dropped_edits").getBool());
+		EXPECT_EQ(ok(client, "app.state").get("notices").size(), 0u);
+		// pressed as a user presses it
+		QThread::msleep(1100);
+		{
+			QFile file(sidecar);
+			ASSERT_TRUE(file.open(QIODevice::Append));
+			file.write("\n");
+		}
+		EXPECT_TRUE(ok(client, "doc.check_disk").get("changed_on_disk").getBool());
+		ok(client, "ui.click", json("{\"name\": \"reloadButton\"}"));
+		for (int i = 0; i < 100 && (ok(client, "app.state").get("busy").getBool() || ok(client, "app.state").get("notices").size() != 0); ++i)
+			QThread::msleep(100);
+		EXPECT_EQ(ok(client, "app.state").get("notices").size(), 0u);
 		EXPECT_FALSE(ok(client, "doc.check_disk").get("changed_on_disk").getBool());
 		EXPECT_TRUE(refused(client, "doc.resolve_disk_change", json("{\"action\": \"overwrite\"}")).find("did not change on disk") != std::string::npos);
 

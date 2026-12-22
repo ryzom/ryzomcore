@@ -46,6 +46,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/node_page.h
   ui/note_list.cpp
   ui/note_list.h
+  ui/notice_bar.cpp
+  ui/notice_bar.h
   ui/panel_frame.cpp
   ui/panel_frame.h
   ui/panoply_selector.cpp

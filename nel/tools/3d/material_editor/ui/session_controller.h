@@ -96,7 +96,7 @@ public:
  *   dropped on a node of the tree or on a surface of the view), one undo step each;
  * - Save and Revert act on the scene, disabled with the reason as tooltip when it cannot be saved;
  *   unsaved edits are marked in the title bar;
- * - a model file changed on disk shows a bar at the top of the Material panel (Reload, Overwrite).
+ * - a model file changed on disk shows a notice above the view (Reload, Overwrite), and so does a save that failed.
  */
 class CSessionController : public QObject, public ITextureChooser
 {
@@ -350,7 +350,10 @@ private:
 	/// Assign to Selection and Remove Material, enabled per the document's answers.
 	void updateAssignActions();
 	void forgetAssignChecks();
-	void updateDiskBar();
+	/// The notice above the view about the file on disk: changed, writable again, or to be loaded again.
+	void updateDiskNotice();
+	/// A save as File > Save: one that fails is said above the view, with Save Again.
+	void saveOrSay();
 	/// The NeL data selector of the Material panel, for the shown model.
 	void updateStorage();
 	/// The information line of the LightMap materials follows the Lightmaps switch.

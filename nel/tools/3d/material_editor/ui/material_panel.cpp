@@ -37,7 +37,6 @@
 #include <QAction>
 #include <QComboBox>
 #include <QDir>
-#include <QFrame>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -122,35 +121,6 @@ CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *pare
 	// a line for each thing to say of it: the rollouts keep their place whatever that is
 	m_NoteList = new CNoteList("materialMessage", this);
 	layout->addWidget(m_NoteList);
-
-	// the file changed on disk: inline, not a dialog
-	m_DiskBar = new QFrame(this);
-	m_DiskBar->setObjectName("diskBar");
-	m_DiskBar->setFrameShape(QFrame::StyledPanel);
-	m_DiskBar->setAutoFillBackground(true);
-	// (a pale amber on a light theme, a dark one on a dark theme: made again at a change of the palette)
-	NLMTLUI::setDerivedPalette(m_DiskBar, [](const QPalette &inherited, QPalette &own) {
-		const bool dark = inherited.color(QPalette::Window).lightness() < 128;
-		own.setColor(QPalette::Window, dark ? QColor(0x5A, 0x48, 0x20) : QColor(0xFF, 0xF1, 0xC4));
-	});
-	QHBoxLayout *bar = new QHBoxLayout(m_DiskBar);
-	bar->setContentsMargins(6, 4, 6, 4);
-	bar->setSpacing(6);
-	m_DiskText = new QLabel(m_DiskBar);
-	m_DiskText->setWordWrap(true);
-	m_Reload = new QPushButton("Reload", m_DiskBar);
-	m_Reload->setObjectName("reloadButton");
-	m_Reload->setToolTip("Load the file again from disk; the edits made here are dropped");
-	m_Overwrite = new QPushButton("Overwrite", m_DiskBar);
-	m_Overwrite->setObjectName("overwriteButton");
-	m_Overwrite->setToolTip("Save the edits made here over the file on disk");
-	bar->addWidget(m_DiskText, 1);
-	bar->addWidget(m_Reload);
-	bar->addWidget(m_Overwrite);
-	m_DiskBar->hide();
-	layout->addWidget(m_DiskBar);
-	connect(m_Reload, &QPushButton::clicked, this, &CMaterialPanel::reloadRequested);
-	connect(m_Overwrite, &QPushButton::clicked, this, &CMaterialPanel::overwriteRequested);
 
 	// a Standard material: the conversion, when the document can make it
 	m_Convert = new QPushButton("Convert to NeL Material", this);
@@ -417,51 +387,6 @@ bool CMaterialPanel::eventFilter(QObject *watched, QEvent *event)
 QString CMaterialPanel::messageText() const
 {
 	return m_MessageText;
-}
-
-void CMaterialPanel::setDiskChanged(bool changed, const QString &fileName, bool hasEdits, bool writableAgain, const QString &consequence,
-    bool withoutCopy)
-{
-	const QString name = fileName.isEmpty() ? QString("The file") : fileName;
-	if (writableAgain)
-	{
-		// the read-only file was made writable (checked out): a reload opens it for editing
-		m_DiskText->setText(QString("%1 can be written now: reload it to edit it.").arg(name));
-		m_DiskText->setToolTip("The file was read-only on disk when it was loaded");
-		m_Reload->setToolTip("Load the file again from disk: it opens for editing");
-		m_Overwrite->hide();
-		m_DiskBar->setVisible(changed);
-		return;
-	}
-	m_Reload->setToolTip("Load the file again from disk; the edits made here are dropped");
-	m_Overwrite->show();
-	QString text = hasEdits ? QString("%1 changed on disk.").arg(name) : QString("%1 changed on disk; it has no edits here.").arg(name);
-	// a version Overwrite would replace without a copy: said where the user decides, not only on hovering (the tooltips have why)
-	const bool lost = hasEdits && withoutCopy && !consequence.isEmpty();
-	if (lost)
-		text += "\nOverwrite keeps no copy of the version on disk.";
-	m_DiskText->setText(text);
-	m_DiskText->setToolTip(lost ? consequence : QString());
-	// without edits there is nothing to write over the file: Reload takes it as it is now
-	m_Overwrite->setEnabled(hasEdits);
-	m_Overwrite->setToolTip(hasEdits ? (consequence.isEmpty() ? QString("Save the edits made here over the file on disk")
-	                                                          : QString("Save the edits made here over the file on disk. %1").arg(consequence))
-	                                 : QString("There are no edits to write over the file; Reload takes the file as it is now"));
-	m_DiskBar->setVisible(changed);
-}
-
-void CMaterialPanel::setReloadNeeded(const QString &text)
-{
-	m_DiskText->setText("Reload the file to go on: the edits made since the last save are lost.");
-	m_DiskText->setToolTip(text);
-	m_Reload->setToolTip("Load the file again from disk; the edits made here since it was last saved are dropped");
-	m_Overwrite->hide();
-	m_DiskBar->show();
-}
-
-bool CMaterialPanel::isDiskBarVisible() const
-{
-	return !m_DiskBar->isHidden();
 }
 
 void CMaterialPanel::setStorage(const IEditorDocument::SStorageState &state)

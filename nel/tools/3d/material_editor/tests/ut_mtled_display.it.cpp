@@ -54,6 +54,7 @@
 #include "ui/main_window.h"
 #include "widgets/tabbed_panel.h"
 #include "ui/material_panel.h"
+#include "ui/notice_bar.h"
 #include "ui/material_rollouts.h"
 #include "ui/messages_panel.h"
 #include "ui/note_list.h"
@@ -2377,22 +2378,22 @@ TEST(CUTMtledReviewDisplay, standardMaterialPage)
 		}
 	}
 	// a conversion whose objects cannot be taken out of the editor's copy of the file again (a fault the library makes for
-	// the tests): the bar of the Material panel says so and offers Reload alone
+	// the tests): the notice above the view says so and offers Reload alone
 	if (convertible)
 	{
 		f.controller()->selectNodes(std::vector<quint32>(1, node));
 		f.settle(300);
-		EXPECT_FALSE(panel->isDiskBarVisible());
+		EXPECT_FALSE(f.window()->fileNotices()->hasNotice("diskNotice"));
 		PIPELINE::MAX::BUILTIN::CNelMaterial::failNextMakeOverForTests(true);
 		panel->convertButton()->click();
 		f.settle(300);
 		EXPECT_FALSE(doc->structureError().isEmpty());
-		EXPECT_TRUE(panel->isDiskBarVisible());
+		EXPECT_TRUE(f.window()->fileNotices()->hasNotice("diskNotice"));
 		// (what to do and what it costs; the reason behind it)
-		EXPECT_EQ(QString("Reload the file to go on: the edits made since the last save are lost."), panel->diskText()->text());
-		EXPECT_EQ(doc->structureError(), panel->diskText()->toolTip());
-		EXPECT_TRUE(panel->reloadButton()->isVisibleTo(panel));
-		EXPECT_FALSE(panel->overwriteButton()->isVisibleTo(panel));
+		EXPECT_EQ(QString("Reload the file to go on: the edits made since the last save are lost."), f.window()->fileNotices()->row("diskNotice")->text()->text());
+		EXPECT_EQ(doc->structureError(), f.window()->fileNotices()->row("diskNotice")->text()->toolTip());
+		EXPECT_TRUE(f.window()->fileNotices()->row("diskNotice")->button("reloadButton")->isVisible());
+		EXPECT_TRUE(f.window()->fileNotices()->row("diskNotice")->button("overwriteButton") == nullptr) << "nothing is there to overwrite";
 	}
 }
 

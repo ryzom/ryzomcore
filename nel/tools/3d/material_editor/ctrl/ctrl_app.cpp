@@ -44,6 +44,7 @@
 #include "theme.h"
 #include "ui/main_window.h"
 #include "ui/messages_panel.h"
+#include "ui/notice_bar.h"
 #include "ui/session_controller.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
@@ -201,6 +202,21 @@ void methodState(CEditorCtrl &ctrl, CCtrlCall &call)
 	r.set("error", windowJson(ctrl, window->errorText()));
 	// the errors it was shown over, not dismissed yet: each comes back as the one above it is dismissed
 	r.set("earlier_errors", windowJson(ctrl, window->pendingErrors().mid(1)));
+	// what stands above the view: what is the matter with the whole file, and the buttons that answer it (by their names in ui.tree)
+	CJsonValue notices = CJsonValue::array();
+	for (const SFileNotice &notice : window->fileNotices()->notices())
+	{
+		CJsonValue actions = CJsonValue::array();
+		for (const SFileNotice::SAction &action : notice.Actions)
+			actions.push(CJsonValue::object().set("name", toJson(action.Id)).set("text", toJson(action.Text)).set("enabled", action.Enabled));
+		notices.push(CJsonValue::object()
+		        .set("name", toJson(notice.Id))
+		        .set("level", notice.Level == ProblemError ? "error" : (notice.Level == ProblemWarning ? "warning" : "note"))
+		        .set("text", windowJson(ctrl, notice.Text))
+		        .set("detail", windowJson(ctrl, notice.ToolTip))
+		        .set("actions", actions));
+	}
+	r.set("notices", notices);
 	r.set("status", windowJson(ctrl, window->statusBar()->currentMessage()));
 	r.set("title", windowJson(ctrl, window->windowTitle()));
 	QWidget *modal = CEditorCtrl::modalDialog();
@@ -374,7 +390,8 @@ void registerAppMethods(CEditorCtrl &ctrl)
 	    "The state of the editor: the project in use (root, graphics folder; null before a file is opened; whether it follows the file opened or the command "
 	    "line states it), the scene (one at a time: its path, state loading with its stage, open, or failed with the reason, kind, unsaved edits, nodes and "
 	    "materials), the shown one, the material of the Material panel, the selected nodes and the current material, what loads (busy), the files with unsaved "
-	    "edits, the error of the status bar and its passing message, the counts of the Messages tab (app.messages), the title, a dialog that takes the input, the view, and whether the editor is quitting. Paths "
+	    "edits, the error of the status bar and its passing message, the notices above the view (a file changed on disk, a save that failed: name, level, text, the text in "
+	    "full, and the buttons by the names ui.click takes), the counts of the Messages tab (app.messages), the title, a dialog that takes the input, the view, and whether the editor is quitting. Paths "
 	    "are relative to the graphics folder.",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodState(*c, call); });
 	addMethod(ctrl, "app.settings",

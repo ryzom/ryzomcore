@@ -35,7 +35,9 @@
 #include <QFileInfo>
 #include <QLabel>
 #include <QListView>
+#include <QPushButton>
 #include <QSettings>
+#include <QStackedWidget>
 #include <QTimer>
 
 #include "editor_app.h"
@@ -47,6 +49,7 @@
 #include "ui/main_window.h"
 #include "ui/material_panel.h"
 #include "ui/note_list.h"
+#include "ui/notice_bar.h"
 #include "ui/session_controller.h"
 #include "viewport/preview_material.h"
 #include "viewport/scene_binding.h"
@@ -210,12 +213,40 @@ TEST(CUTMtledRobustness, aSidecarThatCannotBeWritten)
 	f.window()->clearError();
 	f.window()->saveAction()->trigger();
 	EXPECT_TRUE(f.active()->isDirty());
-	EXPECT_TRUE(f.window()->errorText().contains("read-only")) << f.window()->errorText().toStdString();
+	// above the view, whatever is selected, until a save goes through; the status bar does not say it twice
+	CFileNoticeBar *notices = f.window()->fileNotices();
+	ASSERT_TRUE(notices->hasNotice("saveNotice"));
+	CFileNoticeRow *row = notices->row("saveNotice");
+	EXPECT_EQ(ProblemError, row->notice().Level);
+	EXPECT_TRUE(row->text()->text().startsWith("crate.obj was not saved: ")) << row->text()->text().toStdString();
+	EXPECT_TRUE(row->text()->text().contains("read-only")) << row->text()->text().toStdString();
+	EXPECT_FALSE(row->text()->text().contains(QDir::toNativeSeparators(f.Project.graphics()))) << row->text()->text().toStdString();
+	EXPECT_TRUE(row->text()->toolTip().contains("crate.obj was not saved: ")) << row->text()->toolTip().toStdString();
+	EXPECT_TRUE(f.window()->errorText().isEmpty()) << f.window()->errorText().toStdString();
+	EXPECT_EQ(notices->height(), f.window()->viewportArea()->y());
 	EXPECT_TRUE(f.window()->isWindowModified());
-	// writable again: the save goes through
-	ASSERT_TRUE(QFile::setPermissions(sidecar, QFile::ReadOwner | QFile::WriteOwner));
+	// dismissed, it is said again by the next save that fails
+	clickAt(row->button("dismissSaveButton"));
+	EXPECT_FALSE(notices->hasNotice("saveNotice"));
+	EXPECT_TRUE(f.active()->isDirty());
 	f.window()->saveAction()->trigger();
+	ASSERT_TRUE(notices->hasNotice("saveNotice"));
+	// Save Again while nothing changed: it stays; writable again: the save goes through, and the notice goes
+	clickAt(notices->row("saveNotice")->button("saveAgainButton"));
+	EXPECT_TRUE(notices->hasNotice("saveNotice"));
+	ASSERT_TRUE(QFile::setPermissions(sidecar, QFile::ReadOwner | QFile::WriteOwner));
+	clickAt(notices->row("saveNotice")->button("saveAgainButton"));
 	EXPECT_FALSE(f.active()->isDirty());
+	EXPECT_FALSE(notices->hasNotice("saveNotice"));
+	// an edit undone leaves nothing unsaved, and nothing to say
+	ASSERT_TRUE(QFile::setPermissions(sidecar, QFile::ReadOwner | QFile::ReadUser | QFile::ReadGroup | QFile::ReadOther));
+	f.target()->requestEdit(CParamKey(P_bTwoSided), CParamValue::fromBool(true), SInteraction::single());
+	f.window()->saveAction()->trigger();
+	EXPECT_TRUE(notices->hasNotice("saveNotice"));
+	f.window()->undoAction()->trigger();
+	EXPECT_FALSE(f.active()->isDirty());
+	EXPECT_FALSE(notices->hasNotice("saveNotice"));
+	ASSERT_TRUE(QFile::setPermissions(sidecar, QFile::ReadOwner | QFile::WriteOwner));
 }
 
 TEST(CUTMtledRobustness, aSidecarThatIsNotJson)

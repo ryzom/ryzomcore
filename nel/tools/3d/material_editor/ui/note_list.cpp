@@ -65,7 +65,7 @@ QString toolTipOf(const QString &text, bool &cut)
 
 } // namespace
 
-SNote readOnlyNote(const QString &reason)
+QString shortReason(const QString &reason)
 {
 	QString first = reason;
 	// (a quote after a letter is an apostrophe)
@@ -88,6 +88,12 @@ SNote readOnlyNote(const QString &reason)
 	// (nor a remark in brackets at its end)
 	static const QRegularExpression remark("\\s*\\([^()]*\\)$");
 	first.remove(remark);
+	return first;
+}
+
+SNote readOnlyNote(const QString &reason)
+{
+	QString first = shortReason(reason);
 	if (!first.contains("read-only", Qt::CaseInsensitive))
 	{
 		if (first.size() > 1 && first[1].isLower())

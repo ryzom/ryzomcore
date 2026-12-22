@@ -75,6 +75,7 @@
 #include "ui/materials_panel.h"
 #include "ui/model_formats.h"
 #include "ui/node_page.h"
+#include "ui/notice_bar.h"
 #include "ui/panel_frame.h"
 #include "ui/panoply_selector.h"
 #include "ui/scene_file_commands.h"
@@ -688,7 +689,8 @@ void CMainWindow::createPanels()
 	m_ViewportStack->addWidget(m_Viewport);
 	m_ViewportStack->addWidget(m_ViewportMessage);
 	m_ViewportStack->addWidget(m_StartPage);
-	m_ViewportStack->setMinimumSize(200, 150);
+	// what concerns the whole file and waits for the user, above the view and at its width
+	m_FileNotices = new CFileNoticeBar();
 
 	m_TimelineFrame = new CPanelFrame("Timeline", nullptr);
 	m_TimelineFrame->setObjectName("timelineStrip");
@@ -697,7 +699,7 @@ void CMainWindow::createPanels()
 	m_Centre = new QSplitter(Qt::Vertical);
 	m_Centre->setObjectName("centreSplitter");
 	m_Centre->setChildrenCollapsible(false);
-	m_Centre->addWidget(m_ViewportStack);
+	m_Centre->addWidget(new CViewColumn(m_FileNotices, m_ViewportStack));
 	m_Centre->addWidget(m_TimelineFrame);
 	m_Centre->setStretchFactor(0, 1);
 	m_Centre->setStretchFactor(1, 0);

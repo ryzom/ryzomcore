@@ -56,6 +56,7 @@
 #include "ui/main_window.h"
 #include "ui/material_list_model.h"
 #include "ui/material_panel.h"
+#include "ui/notice_bar.h"
 #include "ui/materials_panel.h"
 #include "ui/multi_sub_panel.h"
 #include "ui/scene_panel.h"
@@ -905,22 +906,29 @@ TEST(CUTMtledIntegration, aFileChangedOnDiskShowsTheBar)
 	START_OR_FAIL(f);
 	OPEN_OR_FAIL(f, "props/crate.obj");
 	editSelfIllum(f, "Wood", 0.5f);
-	EXPECT_FALSE(f.window()->materialPanel()->isDiskBarVisible());
+	EXPECT_FALSE(f.window()->fileNotices()->hasNotice("diskNotice"));
 	auto touch = [&model]() {
 		QFile file(model);
 		if (file.open(QIODevice::Append))
 			file.write("# changed by another program\n");
 	};
 	touch();
+	const uint32 drawn = f.window()->viewport()->core().height(), wide = f.window()->viewport()->core().width();
 	emit f.window()->windowActivated();
-	EXPECT_TRUE(f.window()->materialPanel()->isDiskBarVisible());
+	EXPECT_TRUE(f.window()->fileNotices()->hasNotice("diskNotice"));
+	// the view is as much lower as the notice is high, and draws at that size at once
+	if (f.viewReady())
+	{
+		EXPECT_EQ(drawn - (uint32)qRound(f.window()->fileNotices()->height() * f.window()->viewport()->devicePixelRatioF()), f.window()->viewport()->core().height());
+		EXPECT_EQ(wide, f.window()->viewport()->core().width());
+	}
 	// a save does not write over it
 	f.window()->saveAction()->trigger();
 	EXPECT_TRUE(f.active()->isDirty());
 	EXPECT_TRUE(f.window()->errorText().contains("changed on disk")) << f.window()->errorText().toStdString();
 	EXPECT_FALSE(QFileInfo::exists(model + ".nel.gltf"));
 	// Reload drops the edits and takes the file as it is
-	clickAt(f.window()->materialPanel()->reloadButton());
+	clickAt(f.window()->fileNotices()->row("diskNotice")->button("reloadButton"));
 	f.settle();
 	EXPECT_FALSE(f.active()->isDirty()) << f.window()->errorText().toStdString();
 	{
@@ -928,20 +936,20 @@ TEST(CUTMtledIntegration, aFileChangedOnDiskShowsTheBar)
 		EXPECT_FALSE(f.document()->changedOnDisk(&what)) << what.toStdString();
 		EXPECT_FALSE(f.active()->isChangedOnDisk());
 	}
-	EXPECT_FALSE(f.window()->materialPanel()->isDiskBarVisible()) << f.window()->errorText().toStdString();
+	EXPECT_FALSE(f.window()->fileNotices()->hasNotice("diskNotice")) << f.window()->errorText().toStdString();
 	// Overwrite writes the edits over it
 	editSelfIllum(f, "Wood", 0.6f);
 	touch();
 	emit f.window()->windowActivated();
-	ASSERT_TRUE(f.window()->materialPanel()->isDiskBarVisible());
-	clickAt(f.window()->materialPanel()->overwriteButton());
+	ASSERT_TRUE(f.window()->fileNotices()->hasNotice("diskNotice"));
+	clickAt(f.window()->fileNotices()->row("diskNotice")->button("overwriteButton"));
 	EXPECT_FALSE(f.active()->isDirty());
-	EXPECT_FALSE(f.window()->materialPanel()->isDiskBarVisible());
+	EXPECT_FALSE(f.window()->fileNotices()->hasNotice("diskNotice"));
 	EXPECT_TRUE(QFileInfo::exists(model + ".nel.gltf"));
 }
 
 /// What Overwrite does to the version on disk now, by what the backup beside a .max file holds: the Overwrite button
-/// says it in its tooltip in every case, and the bar shows it too when the version would be replaced without a copy.
+/// says it in its tooltip in every case, and the notice says it too when the version would be replaced without a copy.
 TEST(CUTMtledIntegration, theOverwriteSaysWhatBecomesOfTheVersionOnDisk)
 {
 	CORPUS_OR_SKIP();
@@ -994,11 +1002,11 @@ TEST(CUTMtledIntegration, theOverwriteSaysWhatBecomesOfTheVersionOnDisk)
 			file.write(c.Backup);
 		}
 		emit f.window()->windowActivated();
-		ASSERT_TRUE(panel->isDiskBarVisible());
-		EXPECT_TRUE(panel->overwriteButton()->toolTip().contains(c.Said)) << panel->overwriteButton()->toolTip().toStdString();
+		ASSERT_TRUE(f.window()->fileNotices()->hasNotice("diskNotice"));
+		EXPECT_TRUE(f.window()->fileNotices()->row("diskNotice")->button("overwriteButton")->toolTip().contains(c.Said)) << f.window()->fileNotices()->row("diskNotice")->button("overwriteButton")->toolTip().toStdString();
 		// (the bar says in a few words that no copy is kept, the whole behind it)
-		EXPECT_EQ(panel->diskText()->text().contains("Overwrite keeps no copy of the version on disk."), c.OnTheBar) << panel->diskText()->text().toStdString();
-		EXPECT_EQ(panel->diskText()->toolTip().contains(c.Said), c.OnTheBar) << panel->diskText()->toolTip().toStdString();
+		EXPECT_EQ(f.window()->fileNotices()->row("diskNotice")->text()->text().contains("Overwrite keeps no copy of the version on disk."), c.OnTheBar) << f.window()->fileNotices()->row("diskNotice")->text()->text().toStdString();
+		EXPECT_EQ(f.window()->fileNotices()->row("diskNotice")->text()->toolTip().contains(c.Said), c.OnTheBar) << f.window()->fileNotices()->row("diskNotice")->text()->toolTip().toStdString();
 	}
 }
 
@@ -1033,26 +1041,26 @@ TEST(CUTMtledIntegration, aReadOnlyMaxFileMadeWritableIsReloadedForEditing)
 	f.settle();
 	// nothing changed yet: no bar
 	emit f.window()->windowActivated();
-	EXPECT_FALSE(f.window()->materialPanel()->isDiskBarVisible());
+	EXPECT_FALSE(f.window()->fileNotices()->hasNotice("diskNotice"));
 	EXPECT_FALSE(f.active()->isChangedOnDisk());
 
 	// checked out: the window that gets the focus back offers Reload, and nothing to overwrite
 	ASSERT_TRUE(QFile::setPermissions(path, writable | QFile::WriteOwner | QFile::WriteUser));
 	emit f.window()->windowActivated();
-	ASSERT_TRUE(f.window()->materialPanel()->isDiskBarVisible());
+	ASSERT_TRUE(f.window()->fileNotices()->hasNotice("diskNotice"));
 	EXPECT_TRUE(f.active()->isChangedOnDisk());
 	EXPECT_TRUE(f.active()->isWritableAgain());
-	EXPECT_FALSE(f.window()->materialPanel()->overwriteButton()->isVisibleTo(f.window()->materialPanel()));
+	EXPECT_TRUE(f.window()->fileNotices()->row("diskNotice")->button("overwriteButton") == nullptr) << "nothing is there to overwrite";
 	EXPECT_TRUE(f.window()->revertAction()->isEnabled());
 	QString what;
 	EXPECT_TRUE(doc->writableAgain(&what));
 	EXPECT_FALSE(doc->changedOnDisk()) << "the content is the same";
-	clickAt(f.window()->materialPanel()->reloadButton());
+	clickAt(f.window()->fileNotices()->row("diskNotice")->button("reloadButton"));
 	f.settle();
 	ASSERT_TRUE(waitUntil([&f]() { return f.document() && f.document()->isLoaded() && !f.document()->reloading(); }, 120000));
 	doc = f.document();
 	EXPECT_FALSE(doc->readOnly()) << doc->readOnlyReason().toStdString();
-	EXPECT_FALSE(f.window()->materialPanel()->isDiskBarVisible());
+	EXPECT_FALSE(f.window()->fileNotices()->hasNotice("diskNotice"));
 	EXPECT_FALSE(f.active()->isChangedOnDisk());
 	// the materials take edits now
 	TMaterialId again = 0;
