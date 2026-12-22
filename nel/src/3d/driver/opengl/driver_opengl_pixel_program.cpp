@@ -57,6 +57,9 @@ CPixelProgamDrvInfosGL::CPixelProgamDrvInfosGL (CDriverGL *drv, ItGPUPrgDrvInfoP
 {
 	H_AUTO_OGL(CPixelProgamDrvInfosGL_CPixelProgamDrvInfosGL)
 
+	m_Owner = drv;
+	ID = 0;
+
 #ifndef USE_OPENGLES
 	// Extension must exist
 	nlassert(drv->_Extensions.ARBFragmentProgram);
@@ -65,6 +68,18 @@ CPixelProgamDrvInfosGL::CPixelProgamDrvInfosGL (CDriverGL *drv, ItGPUPrgDrvInfoP
 	{
 		nglGenProgramsARB(1, &ID);
 	}
+#endif
+}
+
+// ***************************************************************************
+
+CPixelProgamDrvInfosGL::~CPixelProgamDrvInfosGL()
+{
+	H_AUTO_OGL(CPixelProgamDrvInfosGL_CPixelProgamDrvInfosGLDtor)
+	CDriverGL::CContextScope scope(*m_Owner);
+#ifndef USE_OPENGLES
+	if (ID)
+		nglDeleteProgramsARB(1, &ID);
 #endif
 }
 

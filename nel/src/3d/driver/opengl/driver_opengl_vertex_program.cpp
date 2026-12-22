@@ -59,6 +59,8 @@ CVertexProgamDrvInfosGL::CVertexProgamDrvInfosGL(CDriverGL *drv, ItGPUPrgDrvInfo
 			  || drv->_Extensions.ARBVertexProgram
 		     );
 
+	m_Owner = drv;
+	ID = 0;
 	ClipID = 0;
 
 #ifndef USE_OPENGLES
@@ -80,6 +82,26 @@ CVertexProgamDrvInfosGL::CVertexProgamDrvInfosGL(CDriverGL *drv, ItGPUPrgDrvInfo
 #endif
 }
 
+// ***************************************************************************
+CVertexProgamDrvInfosGL::~CVertexProgamDrvInfosGL()
+{
+	H_AUTO_OGL(CVertexProgamDrvInfosGL_CVertexProgamDrvInfosGLDtor);
+	CDriverGL::CContextScope scope(*m_Owner);
+#ifndef USE_OPENGLES
+	// (a program with a clip variant is one of ARB_vertex_program)
+	if (ClipID)
+		nglDeleteProgramsARB(1, &ClipID);
+	if (!ID)
+		return;
+	// the function of the extension that made it, see the constructor
+	if (m_Owner->_Extensions.NVVertexProgram && !m_Owner->preferARBVertexProgram())
+		nglDeleteProgramsNV(1, &ID);
+	else if (m_Owner->_Extensions.ARBVertexProgram)
+		nglDeleteProgramsARB(1, &ID);
+	else
+		nglDeleteVertexShaderEXT(ID);
+#endif
+}
 
 // ***************************************************************************
 bool CDriverGL::supportVertexProgram(CVertexProgram::TProfile profile) const

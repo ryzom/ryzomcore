@@ -2690,8 +2690,9 @@ void testRenderTargetsReleased(CDriverIT<D> &)
 }
 
 // ***************************************************************************
-// A program of the user that the OpenGL 3 driver refuses leaves no object of the context behind: the separable program
-// of a source that does not compile, and the shader of a source of a linked profile that has uniforms outside blocks
+// A program of the user that an OpenGL driver refuses leaves no object of the context behind: in the OpenGL 3 driver the
+// separable program of a source that does not compile, and the shader of a source of a linked profile that has uniforms
+// outside blocks; in the legacy driver the program of an assembly source with an error
 
 template <TTestDriver D>
 void testRefusedProgramObjects(CDriverIT<D> &)
@@ -2699,16 +2700,40 @@ void testRefusedProgramObjects(CDriverIT<D> &)
 #ifndef NL_OS_WINDOWS
 	GTEST_SKIP() << "the names of the GL objects are asked through the functions of opengl32 (Windows only)";
 #else
-	if (D != TestDriverOpenGl3)
-		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no exits of its program builds that make objects of the context";
+	if (D != TestDriverOpenGl && D != TestDriverOpenGl3)
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no objects of a context of opengl32";
 	IDriver *drv = CDriverIT<D>::s_Driver->driver();
 	drv->activate();
 	typedef PROC(WINAPI * TWglGetProcAddress)(LPCSTR name);
 	HMODULE gl = GetModuleHandleA("opengl32.dll");
 	TWglGetProcAddress getProc = gl ? (TWglGetProcAddress)GetProcAddress(gl, "wglGetProcAddress") : nullptr;
-	TGlIsName isProgram = getProc ? (TGlIsName)getProc("glIsProgram") : nullptr;
+	TGlIsName isProgram = getProc ? (TGlIsName)getProc(D == TestDriverOpenGl ? "glIsProgramARB" : "glIsProgram") : nullptr;
 	TGlIsName isShader = getProc ? (TGlIsName)getProc("glIsShader") : nullptr;
 	ASSERT_TRUE(isProgram && isShader) << "the context has no glIsProgram or no glIsShader";
+	if (D == TestDriverOpenGl)
+	{
+		// a name the source does not declare, in a vertex and in a pixel program
+		if (!drv->supportVertexProgram(IProgram::arbvp1) || !drv->supportPixelProgram(IProgram::arbfp1))
+			GTEST_SKIP() << "the display does not take arbvp1 and arbfp1";
+		const uint programs = countGlNames(isProgram);
+		CSmartPtr<CVertexProgram> vp = new CVertexProgram();
+		IProgram::CSource *vs = new IProgram::CSource();
+		vs->Profile = IProgram::arbvp1;
+		vs->DisplayName = "test/refused program objects/arbvp1";
+		vs->setSource("!!ARBvp1.0\nMOV result.position, place;\nEND\n");
+		vp->addSource(vs);
+		EXPECT_FALSE(drv->compileVertexProgram(vp)) << "the vertex program is built";
+		EXPECT_EQ(countGlNames(isProgram), programs) << "the program object of the refused vertex program stays";
+		CSmartPtr<CPixelProgram> pp = new CPixelProgram();
+		IProgram::CSource *ps = new IProgram::CSource();
+		ps->Profile = IProgram::arbfp1;
+		ps->DisplayName = "test/refused program objects/arbfp1";
+		ps->setSource("!!ARBfp1.0\nMOV result.color, colour;\nEND\n");
+		pp->addSource(ps);
+		EXPECT_FALSE(drv->compilePixelProgram(pp)) << "the pixel program is built";
+		EXPECT_EQ(countGlNames(isProgram), programs) << "the program object of the refused pixel program stays";
+		return;
+	}
 	IDriver::CProgramStats stats;
 	ASSERT_TRUE(drv->getProgramStats(stats));
 	if (!stats.LinkedPrograms)
@@ -2886,6 +2911,8 @@ void testObjectsReleasedInTheirContext(CDriverIT<D> &)
 		{ "programs", "glIsProgram", nullptr, nullptr },
 		{ "shaders", "glIsShader", nullptr, nullptr },
 	};
+	if (D == TestDriverOpenGl)
+		kinds.push_back({ "assembly programs", "glIsProgramARB", nullptr, nullptr });
 	for (CGlKind &kind : kinds)
 	{
 		kind.Is = (TGlIsName)getProc(kind.Query);
@@ -2906,9 +2933,8 @@ void testObjectsReleasedInTheirContext(CDriverIT<D> &)
 		{ "render target", makeRenderTargetObjects },
 		{ "mesh with its material and a uniform buffer", makeMeshObjects },
 		{ "occlusion query", makeQueryObjects },
+		{ "programs", makeProgramObjects<D> },
 	};
-	if (D == TestDriverOpenGl3)
-		cases.push_back({ "programs", makeProgramObjects<D> });
 	const size_t logStart[2] = { own[0].log().size(), own[1].log().size() };
 	for (const CObjectCase &c : cases)
 	{

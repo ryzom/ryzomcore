@@ -1894,6 +1894,8 @@ public:
 
 	// The gl id is auto created here.
 	CVertexProgamDrvInfosGL (CDriverGL *drv, ItGPUPrgDrvInfoPtrList it);
+	// The gl ids are auto deleted here.
+	virtual ~CVertexProgamDrvInfosGL();
 
 	virtual uint getUniformIndex(const char *name) const
 	{ 
@@ -1903,6 +1905,10 @@ public:
 	};
 
 	std::map<std::string, uint> ParamIndices;
+
+private:
+	// This is the owner driver.
+	CDriverGL *m_Owner;
 };
 
 // ***************************************************************************
@@ -1914,6 +1920,8 @@ public:
  
 	// The gl id is auto created here.
 	CPixelProgamDrvInfosGL (CDriverGL *drv, ItGPUPrgDrvInfoPtrList it);
+	// The gl id is auto deleted here.
+	virtual ~CPixelProgamDrvInfosGL();
 
 	virtual uint getUniformIndex(const char *name) const
 	{ 
@@ -1923,6 +1931,10 @@ public:
 	};
 
 	std::map<std::string, uint> ParamIndices;
+
+private:
+	// This is the owner driver.
+	CDriverGL *m_Owner;
 };
 
 #ifdef NL_STATIC
