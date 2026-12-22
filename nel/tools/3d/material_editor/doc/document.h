@@ -784,7 +784,8 @@ private:
 	bool buildMaterialFor(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error, bool exportLighting);
 	bool checkEditable(TNodeId id, QString *error) const;
 	bool validateNewParams(TNodeId id, const NLMTL::CMaterialParams &after, QString *error) const;
-	void refreshTextureProblems(CMaterialNode &node);
+	/// built: also of the maps the export reads that the parameters do not show (kept as they were otherwise)
+	void refreshTextureProblems(CMaterialNode &node, bool built = false);
 	/// The messages about the textures of the flares, found again (their place is the end of the messages)
 	void refreshFlareTextureProblems();
 	void scheduleRebuild(TNodeId id);

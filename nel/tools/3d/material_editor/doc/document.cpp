@@ -779,6 +779,68 @@ void plainFlareTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QStri
 		remedy = QString("Put the file into a texture folder, or list its folder in %1.").arg(lookup.advice());
 }
 
+/// The names of the files of a texture as the exporter's build gives them: a bitmap, the sets of a multi bitmap, the faces of
+/// a cube
+void textureNames(NL3D::ITexture *texture, std::vector<std::string> &names)
+{
+	if (const NL3D::CTextureFile *file = dynamic_cast<const NL3D::CTextureFile *>(texture))
+	{
+		names.push_back(file->getFileName());
+	}
+	else if (const NL3D::CTextureMultiFile *multi = dynamic_cast<const NL3D::CTextureMultiFile *>(texture))
+	{
+		for (uint i = 0; i < multi->getNumFileName(); ++i)
+			names.push_back(multi->getFileName(i));
+	}
+	else if (NL3D::CTextureCube *cube = dynamic_cast<NL3D::CTextureCube *>(texture))
+	{
+		for (uint f = 0; f < NumCubeFaces; ++f)
+			textureNames(cube->getTexture((NL3D::CTextureCube::TFace)f), names);
+	}
+}
+
+/// The string the parameters of a material hold for a file the exporter's build names, by its file name alone; empty when none
+/// has that name
+std::string storedTexture(const CMaterialParams &params, const std::string &name)
+{
+	const CBaseNameResolver exported;
+	for (uint s = 0; s < NumTextureSlots; ++s)
+	{
+		const CTextureSlot &slot = params.Slots[s];
+		if (slot.Kind == TexMapBitmap && !slot.File.empty() && exported.textureFileName(slot.File) == name)
+			return slot.File;
+		for (uint k = 0; slot.Kind == TexMapMultiBitmap && k < NumMultiBitmapFiles; ++k)
+			if (!slot.MultiFiles[k].empty() && exported.textureFileName(slot.MultiFiles[k]) == name)
+				return slot.MultiFiles[k];
+		for (uint k = 0; slot.Kind == TexMapCube && k < NumCubeFaces; ++k)
+			if (!slot.CubeFiles[k].empty() && exported.textureFileName(slot.CubeFiles[k]) == name)
+				return slot.CubeFiles[k];
+	}
+	return std::string();
+}
+
+/// The files of a material the exporter's path built (a Standard material), whose textures have their file names alone: found by
+/// the string the material stores, as its problems and its map buttons find them, and by the name for a map its parameters do
+/// not show
+class CStoredTextureResolver : public ITextureResolver
+{
+public:
+	CStoredTextureResolver(const CMaterialParams &params, const ITextureResolver &paths)
+	    : m_Params(params)
+	    , m_Paths(paths)
+	{
+	}
+	std::string textureFileName(const std::string &name) const NL_OVERRIDE
+	{
+		const std::string stored = storedTexture(m_Params, name);
+		return m_Paths.textureFileName(stored.empty() ? name : stored);
+	}
+
+private:
+	const CMaterialParams &m_Params;
+	const ITextureResolver &m_Paths;
+};
+
 } // namespace
 
 namespace {
@@ -1016,7 +1078,7 @@ std::vector<TNodeId> CDocument::refreshTextureProblems()
 	for (std::map<TNodeId, CMaterialNode>::iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 	{
 		const std::vector<SProblem> before = it->second.problems();
-		refreshTextureProblems(it->second);
+		refreshTextureProblems(it->second, true);
 		if (it->second.problems() != before)
 			changed.push_back(it->first);
 	}
@@ -1063,7 +1125,7 @@ void CDocument::refreshFlareTextureProblems()
 	}
 }
 
-void CDocument::refreshTextureProblems(CMaterialNode &n)
+void CDocument::refreshTextureProblems(CMaterialNode &n, bool built)
 {
 	std::vector<SProblem> problems;
 	if (m_Session && m_Session->initialised() && (n.kind() == NodeNel || n.kind() == NodeStandard))
@@ -1149,6 +1211,43 @@ void CDocument::refreshTextureProblems(CMaterialNode &n)
 					problem.Detail += (r.Message.empty() ? QString() : QString("; ")) + QString("the build: %1").arg(built);
 				problems.push_back(problem);
 			}
+		}
+		// the export also takes a map from a slot of a Standard material the editor does not show: the build has its file name, by
+		// which the view looks for it. An edit changes none of these
+		NL3D::CMaterial fixed;
+		std::vector<std::string> names;
+		if (!built)
+		{
+			for (const SProblem &problem : n.problems())
+				if (problem.Source == ProblemTexture && !problem.HasKey)
+					problems.push_back(problem);
+		}
+		else if (n.kind() == NodeStandard && m_Backend && m_Backend->fixedMaterial(n.id(), fixed))
+		{
+			for (uint s = 0; s < NL3D::IDRV_MAT_MAXTEXTURES; ++s)
+				textureNames(fixed.getTexture((uint8)s), names);
+		}
+		std::sort(names.begin(), names.end());
+		names.erase(std::unique(names.begin(), names.end()), names.end());
+		for (const std::string &name : names)
+		{
+			if (name.empty() || !storedTexture(p, name).empty())
+				continue;
+			const NLPIPELINE::CAssetPathResult &r = resolver.resolve(name);
+			if (r.ok())
+				continue;
+			SProblem problem;
+			problem.Severity = SeverityError;
+			problem.Source = ProblemTexture;
+			problem.File = fromUtf8(name);
+			QString text, remedy, label;
+			plainTextureProblem(r, problem.File, lookup, text, remedy, label);
+			problem.Text = QString("A map of '%1' the export reads: %2").arg(n.name(), text);
+			if (!label.isEmpty())
+				problem.Label = QString("A map: %1").arg(label);
+			problem.Remedy = remedy;
+			problem.Detail = QString("A map of the Standard material, '%1': %2").arg(problem.File, fromUtf8(r.Message));
+			problems.push_back(problem);
 		}
 	}
 	n.setProblems(ProblemTexture, problems);
@@ -1353,9 +1452,10 @@ bool CDocument::buildMaterialFor(TNodeId id, TTextureNames names, NL3D::CMateria
 		material = fixed;
 		if (preview)
 		{
+			const CStoredTextureResolver stored(n->params(), resolver);
 			for (uint s = 0; s < NL3D::IDRV_MAT_MAXTEXTURES; ++s)
 				if (NL3D::ITexture *t = material.getTexture((uint8)s))
-					material.setTexture((uint8)s, retargeted(t, resolver));
+					material.setTexture((uint8)s, retargeted(t, stored));
 		}
 		return true;
 	}
@@ -4469,7 +4569,7 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	}
 	m_ReadStamps.clear();
 	for (std::map<TNodeId, CMaterialNode>::iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
-		refreshTextureProblems(it->second);
+		refreshTextureProblems(it->second, true);
 	refreshFlareTextureProblems();
 	// the systems of the particle systems, which load on this thread only: one that does not is said on its node and by the load
 	if (checkParticleSystems(nullptr))

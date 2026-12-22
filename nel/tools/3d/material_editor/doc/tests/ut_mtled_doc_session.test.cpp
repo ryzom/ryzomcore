@@ -28,8 +28,12 @@
 #include <QDir>
 #include <QFileInfo>
 
+#include <algorithm>
+
 #include <nel/misc/common.h>
 #include <nel/misc/path.h>
+#include <nel/3d/material.h>
+#include <nel/3d/texture_file.h>
 
 #include <gtest/gtest.h>
 
@@ -314,6 +318,133 @@ TEST(CUTMtledDocSession, WithoutAWorkspaceTexturesAreFoundByTheirPathsOnly)
 	                               "there is no build workspace, whose texture folders its name is looked for in."))
 	    << said[0].toStdString();
 }
+
+namespace {
+
+/// A document whose Standard material the exporter's path built, with a texture of its own: the build names it by the file name
+/// alone, the parameters of the material hold the string the file stores, but for a map the editor does not show
+class CStandardTextureBackend : public CFakeBackend
+{
+public:
+	bool load(const SLoadContext &context, SLoadResult &result) override
+	{
+		if (!CFakeBackend::load(context, result))
+			return false;
+		for (CMaterialNode &node : result.Nodes)
+		{
+			if (node.id() != CFakeBackend::NodeStandard)
+				continue;
+			NLMTL::CMaterialParams params = node.params();
+			params.Slots[0].Kind = NLMTL::TexMapBitmap;
+			params.Slots[0].File = Stored;
+			params.Slots[0].Enabled = true;
+			node.setParams(params);
+		}
+		return true;
+	}
+	bool fixedMaterial(TNodeId id, NL3D::CMaterial &material) const override
+	{
+		if (id != CFakeBackend::NodeStandard)
+			return CFakeBackend::fixedMaterial(id, material);
+		material = NL3D::CMaterial();
+		material.initLighted();
+		material.setTexture(0, new NL3D::CTextureFile("wood.png"));
+		material.setTexture(1, new NL3D::CTextureFile("bump.png"));
+		return true;
+	}
+	std::string Stored;
+};
+
+/// The file a stage of a material names, from the graphics folder; empty for the placeholder
+QString stageFile(const NL3D::CMaterial &material, uint8 stage, const CScratchProject &project)
+{
+	const NL3D::CTextureFile *file = dynamic_cast<const NL3D::CTextureFile *>(material.getTexture(stage));
+	return file ? QDir::fromNativeSeparators(QString::fromUtf8(file->getFileName().c_str())).mid(file->getFileName().empty() ? 0 : (int)project.graphics().size() + 1) : QString("no texture");
+}
+
+} // namespace
+
+// The view draws a Standard material, which the exporter's path builds with the names of its files alone, with the files its
+// stored strings give, as its problems and its map buttons do; and a map of it that is not found is said
+TEST(CUTMtledDocSession, AStandardMaterialIsDrawnWithTheFileItsStoredPathGives)
+{
+	CScratchProject project("doc_session_standard");
+	project.write("stuff/unlisted/wood.png", "wood");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	std::unique_ptr<CStandardTextureBackend> backend(new CStandardTextureBackend());
+	backend->Stored = "R:\\graphics\\stuff\\unlisted\\wood.png";
+	CDocument *doc = session.openWithBackend(qs(project.graphics()) + "/standard.model", std::move(backend));
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	NL3D::CMaterial view;
+	QString error;
+	ASSERT_TRUE(doc->buildMaterial(CFakeBackend::NodeStandard, TexturesForPreview, view, &error)) << error.toStdString();
+	EXPECT_EQ(stageFile(view, 0, project), QString("stuff/unlisted/wood.png"));
+	// the other map is in no texture folder: the placeholder, and it is said, though the material page does not show the map
+	EXPECT_EQ(stageFile(view, 1, project), QString());
+	const QStringList said = textureProblems(*doc, CFakeBackend::NodeStandard);
+	ASSERT_EQ(said.size(), 1) << said.join("\n").toStdString();
+	EXPECT_TRUE(said[0].contains("the export reads: 'bump.png' is not found")) << said[0].toStdString();
+	// and that the build does not find the one the view shows is said of it too
+	const QStringList shown = textureProblems(*doc, CFakeBackend::NodeStandard, SeverityInfo);
+	ASSERT_EQ(shown.size(), 1) << shown.join("\n").toStdString();
+	EXPECT_TRUE(shown[0].contains("but no texture folder of the build workspace has a file of that name: the game does not find it")) << shown[0].toStdString();
+	// the export names the files as before
+	ASSERT_TRUE(doc->buildMaterial(CFakeBackend::NodeStandard, TexturesAsExported, view, &error)) << error.toStdString();
+	EXPECT_EQ(static_cast<NL3D::CTextureFile *>(view.getTexture(0))->getFileName(), std::string("wood.png"));
+	// it is found by its name once it is in a texture folder
+	project.write("textures/bump.png", "bump");
+	session.reloadTextureFolders();
+	doc->refreshTextureProblems();
+	EXPECT_TRUE(textureProblems(*doc, CFakeBackend::NodeStandard).isEmpty()) << textureProblems(*doc, CFakeBackend::NodeStandard).join("\n").toStdString();
+	ASSERT_TRUE(doc->buildMaterial(CFakeBackend::NodeStandard, TexturesForPreview, view, &error)) << error.toStdString();
+	EXPECT_EQ(stageFile(view, 1, project), QString("textures/bump.png"));
+}
+
+#ifdef NL_MTLED_WITH_MAX
+// A weapon whose Standard materials store the paths of their textures, in the project that exports it: every texture is found and
+// drawn (the ones of the accessories are those of the texture folder its project lists)
+TEST(CUTMtledDocSession, TheStandardMaterialsOfAWeaponAreDrawnWithTheirTextures)
+{
+	const std::string graphics = graphicsDir();
+	if (graphics.empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	const QString root = QFileInfo(QDir::cleanPath(qs(graphics))).absolutePath();
+	if (!QFileInfo(workspaceFolderOfRoot(root)).isDir())
+		GTEST_SKIP() << "the project of NEL_GRAPHICS_DIR has no build workspace: " << workspaceFolderOfRoot(root).toStdString();
+	CSession session;
+	session.setProbing(false);
+	QString error;
+	ASSERT_TRUE(session.useProject(root, QString(), &error)) << error.toStdString();
+	CDocument *doc = session.open(QDir::cleanPath(qs(graphics)) + "/stuff/generique/agents/accessories/ge_wea_fusil.max", OpenBlocking, &error);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage() : error).toStdString();
+	EXPECT_TRUE(textureProblems(*doc).isEmpty()) << textureProblems(*doc).join("\n").toStdString();
+	const QString accessories = "stuff/generique/agents/_textures/accessories/";
+	int drawn = 0;
+	QStringList ofAccessories;
+	for (TNodeId id : doc->nodeIds())
+	{
+		NL3D::CMaterial view, exported;
+		if (doc->node(id)->kind() != NodeStandard || !doc->buildMaterial(id, TexturesAsExported, exported) || !doc->buildMaterial(id, TexturesForPreview, view))
+			continue;
+		const NL3D::CTextureFile *named = dynamic_cast<const NL3D::CTextureFile *>(exported.getTexture(0));
+		const NL3D::CTextureFile *shown = dynamic_cast<const NL3D::CTextureFile *>(view.getTexture(0));
+		if (!named)
+			continue;
+		ASSERT_TRUE(shown);
+		EXPECT_FALSE(shown->getFileName().empty()) << "the placeholder for '" << named->getFileName() << "' of '" << doc->node(id)->name().toStdString() << "'";
+		EXPECT_EQ(NLMISC::toLowerAscii(NLMISC::CFile::getFilename(shown->getFileName())), NLMISC::toLowerAscii(named->getFileName()));
+		const QString file = QDir::fromNativeSeparators(qs(shown->getFileName()));
+		if (file.contains(accessories))
+			ofAccessories << file.mid(file.indexOf(accessories) + accessories.size());
+		++drawn;
+	}
+	EXPECT_EQ(drawn, 8);
+	ofAccessories.sort();
+	EXPECT_EQ(ofAccessories, QStringList() << "g_arme_fromage.png" << "g_arme_fromage_b.png" << "g_arme_manche_chargeur.png");
+	session.close(doc);
+}
+#endif
 
 TEST(CUTMtledDocSession, TheProjectChangesOnlyWithNoModelOpen)
 {

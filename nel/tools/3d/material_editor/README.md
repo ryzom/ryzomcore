@@ -76,6 +76,10 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   generic model beside it. A row above the view says so, with the path looked for and what to do in its tooltip, while
   a texture of the scene is not found (`textureFolderNotice`; also when entries of the texture lists are not understood
   or a `directories.py` cannot be read, with those).
+- A Standard material is built by the exporter's path, which names its textures by their file names alone. The view and
+  the samples find them by the strings the material stores, as those of a NeL Material, and as its map buttons and its
+  problems do, so that all agree; a map the export reads from a slot the Material panel does not show is found by its name, and is a problem of the
+  material when it is not found.
 - The Select Texture dialog lists the same texture folders of the build workspace
   (`doc/workspace.h`): every `<root>/leveldesign/workspace/**/directories.py` is a workspace project,
   named by its folder (`common/construction`). No Python runs: a reader follows the assignments of
