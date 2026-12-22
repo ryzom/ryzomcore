@@ -105,6 +105,7 @@
 #include "../pipeline_max_export_common/tool_args.h"
 #include "../pipeline_max_export_common/tool_contracts.h"
 #include "../pipeline_max_export_common/ligo_name.h"
+#include "../pipeline_max_export_shape/material_build.h"
 #include "../pipeline_max_export_shape/mesh_eval.h"
 
 
@@ -407,6 +408,8 @@ int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm,
 	// routinely XRefs into other .max files (§10v open), loaded through the shared cache of
 	// PMAXLOAD. Without --db, the root by the rule of the tools (DBPATH::deduceRoot).
 	DBPATH::setRootFromInput(inputPath);
+	// what the evaluation of a mesh says of a node names the file
+	MATBUILD::setMessageSource(inputPath);
 
 	// Select candidates: `geometry`-category nodes flagged COLLISION or COLLISION_EXTERIOR,
 	// in scene-container order (the export script's `for m in geometry` enumeration, same precedent

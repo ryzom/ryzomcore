@@ -327,6 +327,38 @@ bool exportBrick(const NLUTPIPELINE::CScratchDir &scratch, const std::string &br
 
 } // namespace
 
+// A collision node of a brick that shows a Boolean object of another file under an Edit Mesh: the asset error names that
+// file and its node, where the object is to be collapsed, and the counts the Edit Mesh recorded of the object, which the
+// object of today may not have. The collision meshes of the other nodes are written, and the run fails
+TEST(CUTMaxCollisionMesh, ABooleanObjectOfAnotherFileIsAnAssetErrorOfThatFile)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	NLUTPIPELINE::CScratchDir scratch("max_collision_mesh_boolean");
+	const std::string brick = "landscape/ligo/jungle/max/zonematerial-foret-18_village_a.max";
+	std::string output;
+	EXPECT_FALSE(exportBrick(scratch, brick, output)) << output;
+	const std::string head = "ASSET ERROR: node 'ma_annexe_col_int' in " + graphicsFolder() + brick
+	    + ": its object, which is the object of the node 'ma_annexe_col_int' of ";
+	const size_t at = output.find(head);
+	ASSERT_NE(std::string::npos, at) << output;
+	const std::string line = output.substr(at, output.find('\n', at) - at);
+	EXPECT_NE(std::string::npos, line.find("annexe/mairie-annexe-all06.max, is a Boolean compound object (0x51db4f2f, 0x1c596b1a): the file stores "
+	                                       "its operands and its operation, not the mesh they give, and the export does not make that mesh. Collapse "
+	                                       "the object to an Editable Mesh in that file; the Edit Mesh modifier on it was made when the object had 161 "
+	                                       "vertices and 260 faces, and its edits land on other vertices and faces when the object has other counts: "
+	                                       "check the mesh before collapsing it"))
+	    << line;
+	// four nodes of the brick of that name show it, each in a group of its own: one line of the fault, an error per group
+	EXPECT_EQ(std::string::npos, output.find("ASSET ERROR: ", at + 1)) << output;
+	const std::string error = "ERROR: collision node 'ma_annexe_col_int': its mesh is not read: ";
+	uint errors = 0;
+	for (size_t p = output.find(error); p != std::string::npos; p = output.find(error, p + 1))
+		++errors;
+	EXPECT_EQ(4u, errors) << output;
+	EXPECT_TRUE(NLMISC::CFile::fileExists(scratch.dir() + "ma_agora_village_a.cmb")) << output;
+}
+
 // The vertices of a spline running clockwise are laid in reverse, as the program lays them: the Edit Mesh over the
 // spline moves the vertices it numbered, and the collision mesh has the vertices of the reference, bit for bit
 TEST(CUTMaxCollisionMesh, AClockwiseCurveIsLaidInReverse)

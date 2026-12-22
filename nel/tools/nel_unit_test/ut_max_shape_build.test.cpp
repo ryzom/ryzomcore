@@ -447,6 +447,49 @@ TEST(CUTMaxShapeBuild, StreetSampleIsWhatTheExporterWrites)
 	expectSameAsExporter(s_Street, "", scratch, "out", 1, "ERROR: node 'Box02': its shape is not built: its object is not read as a mesh");
 }
 
+// A Boolean compound object, whose mesh the file does not store, gives no mesh: the evaluation says it once per file as
+// an asset error that names the node, the object, what the file stores and the remedy, and the run of the exporter ends
+// with the node's error. Box02 of the sample is a Boolean of Booleans
+TEST(CUTMaxShapeBuild, ABooleanObjectIsAnAssetErrorWithItsRemedy)
+{
+	const std::string what = "node 'Box02' in " + s_Street
+	    + ": its object is a Boolean compound object (0x51db4f2f, 0x1c596b1a): the file stores its operands and its operation, not the mesh "
+	      "they give, and the export does not make that mesh. Collapse the object to an Editable Mesh\n";
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(s_Street, lm));
+	INode *node = nullptr;
+	CSceneClassContainer *container = lm.Scene->container();
+	for (CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+	{
+		CNodeImpl *n = dynamic_cast<CNodeImpl *>(it->second);
+		if (n && ucstring(n->userName()).toUtf8() == "Box02")
+			node = n;
+	}
+	ASSERT_TRUE(node);
+	MATBUILD::setMessageSource(s_Street);
+	for (uint pass = 0; pass < 2; ++pass)
+	{
+		SCOPED_TRACE(pass);
+		MESHEVAL::SEvalMesh mesh;
+		std::vector<std::string> warnings;
+		testing::internal::CaptureStderr();
+		const bool evaluated = MESHEVAL::evalNodeMesh(*node, mesh, &warnings);
+		const std::string said = testing::internal::GetCapturedStderr();
+		EXPECT_FALSE(evaluated);
+		EXPECT_EQ(std::vector<std::string>(1, "object:(0x51db4f2f, 0x1c596b1a)"), warnings);
+		EXPECT_EQ(pass ? std::string() : "ASSET ERROR: " + what, said);
+	}
+	MATBUILD::setMessageSource(std::string());
+	freeScene(lm);
+
+	CScratchDir scratch("max_shape_build_boolean");
+	std::string output;
+	EXPECT_EQ(1, runExporter(s_Street, scratch.mkdir("out"), "", output));
+	const size_t at = output.find("ASSET ERROR: node 'Box02' in ");
+	ASSERT_NE(std::string::npos, at) << output;
+	EXPECT_EQ(std::string::npos, output.find("ASSET ERROR: ", at + 1)) << output;
+}
+
 TEST(CUTMaxShapeBuild, ACircleSplineIsNotBuiltAndItsWarningSaysWhy)
 {
 	// The Circles of the test scene: Circle01 (radius 0.5, 6 interpolation steps) and spline_edit (the same under an
@@ -1474,6 +1517,48 @@ TEST_F(CUTMaxShapeCorpus, TheNormalsOfARadialGroupPointAwayFromItsPivot)
 	const uint corners = expectNormalsAwayFrom(mesh, 30, from);
 	EXPECT_EQ(mesh.Faces.size() * 3, corners) << "every face of the vegetable is in the radial group";
 	EXPECT_GT(corners, 0u);
+	freeScene(lm);
+}
+
+// A Boolean object under an Edit Mesh: the asset error gives the counts the Edit Mesh recorded of the object. Of the same
+// node flagged not to export, which no export takes, it is a warning, and an asset error again as a collision mesh, which
+// the collision export takes whatever that flag says
+TEST_F(CUTMaxShapeCorpus, ABooleanObjectOfANodeNoExportTakesIsAWarning)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	const std::string file = m_Graphics + "interfaces/r2_wk/road_flag.max";
+	ASSERT_TRUE(load(file, lm));
+	MATBUILD::setMessageSource(file);
+	INode *node = nodeOfName(lm, "Box01");
+	ASSERT_TRUE(node);
+	const std::string what = ": node 'Box01' in " + file
+	    + ": its object is a Boolean compound object (0x51db4f2f, 0x1c596b1a): the file stores its operands and its operation, not the mesh they "
+	      "give, and the export does not make that mesh. Collapse the object to an Editable Mesh; the Edit Mesh modifier on it was made when the "
+	      "object had 24 vertices and 44 faces, and its edits land on other vertices and faces when the object has other counts: check the mesh "
+	      "before collapsing it\n";
+	const char *levels[] = { "ASSET ERROR", "WARNING", "ASSET ERROR" };
+	const char *keys[] = { "", "instance.dont_export", "collision.mesh" };
+	for (uint i = 0; i < 3; ++i)
+	{
+		SCOPED_TRACE(keys[i]);
+		if (*keys[i])
+		{
+			NODEPROPS::CMaxNodeProps props(node);
+			std::string why;
+			ASSERT_TRUE(props.set(NLSCENEPROPS::findNodeProp(keys[i]), NLSCENEPROPS::CPropValue::fromBool(true), why)) << why;
+		}
+		// (each as a tool that starts on the file says it)
+		MATBUILD::setMessageSource(std::string());
+		MATBUILD::setMessageSource(file);
+		MESHEVAL::SEvalMesh mesh;
+		testing::internal::CaptureStderr();
+		const bool evaluated = MESHEVAL::evalNodeMesh(*node, mesh, nullptr);
+		const std::string said = testing::internal::GetCapturedStderr();
+		EXPECT_FALSE(evaluated);
+		EXPECT_EQ(levels[i] + what, said);
+	}
+	MATBUILD::setMessageSource(std::string());
 	freeScene(lm);
 }
 

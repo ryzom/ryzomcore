@@ -54,8 +54,11 @@ DIRECT_DIFF_BUDGET = 0
 # bricks that fail: the collision meshes FY_CN_caravanserail_A_brandon and zo_mairie_village_a, whose spline has a closed
 # curve inside another (the modelling program caps it as a hole of the curve around it, which is not built), and the
 # bricks zonematerial-foret-18_village_a and zonematerial-foret-mz_ilot_butte_new, whose collision nodes that are Boolean
-# compound objects are not built: in 18_village_a four nodes named ma_annexe_col_int, in mz_ilot_butte_new four of that
-# name and ma_annexe_col_int01 to ma_annexe_col_int04. The other collision meshes those two bricks write are compared;
+# compound objects are not built, as the file (stuff/matis/decors/constructions/annexe/mairie-annexe-all06.max, whose node
+# they show) stores no mesh of them, an asset error: in 18_village_a four nodes named ma_annexe_col_int, in
+# mz_ilot_butte_new four of that name and ma_annexe_col_int01 to ma_annexe_col_int04. The Edit Mesh on the object was made
+# when the object had 161 vertices and 260 faces, and the reference holds its edits over 53 and 53. The other collision
+# meshes those two bricks write are compared;
 # those that differ are the groups of those nodes, written without them: of 18_village_a the four ma_annexe_ext*, of
 # mz_ilot_butte_new the eight ma_annexe_centre_village_* (2026-12-19: 207 byte-identical, 14 differ, 2 bricks that fail).
 # Regressions past this fail --gate-t3 the same way ligo_ig_corpus.py's DIFF_BUDGET does.

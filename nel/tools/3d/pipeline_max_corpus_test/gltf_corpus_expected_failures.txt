@@ -124,7 +124,9 @@ shape:stuff/tryker/agents/monsters/aquatique/animation/anims/tr_mo_clapclap_occu
 # cmb: the collision meshes of these files are objects the reference plugin builds as meshes and the
 # collision export does not read yet; these are object kinds not built yet, and a file leaves this
 # list when its objects are built
-# - a Boolean object
+# - a Boolean object: the file stores its operands and not its mesh, an asset error the tool says with its remedy (collapse
+#   the object to an Editable Mesh; for the two bricks in annexe/mairie-annexe-all06.max, whose node they show); a file
+#   leaves this list when its asset is corrected
 cmb:stuff/matis/decors/constructions/ma_mairie_annexe.max
 cmb:landscape/ligo/jungle/max/zonematerial-foret-18_village_a.max
 cmb:landscape/ligo/jungle/max/zonematerial-foret-mz_ilot_butte_new.max

@@ -379,8 +379,8 @@ def main():
                 m = re.search(r"unhandled modifier \(0x([0-9a-f]+), 0x([0-9a-f]+)\)", line)
                 if m:
                     warn_classes["mod:" + m.group(1)] += 1
-                elif "object class" in line and "not implemented" in line:
-                    m = re.search(r"class \(0x([0-9a-f]+), 0x([0-9a-f]+)\)", line)
+                elif ("object class" in line and "not implemented" in line) or "compound object (" in line:
+                    m = re.search(r"(?:class|compound object) \(0x([0-9a-f]+), 0x([0-9a-f]+)\)", line)
                     if m:
                         warn_classes["obj:" + m.group(1)] += 1
                 elif "shape-class base object" in line:

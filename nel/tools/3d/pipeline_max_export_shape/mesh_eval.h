@@ -102,8 +102,23 @@ enum TSkinModifiers
 	SkinsAsWorldState
 };
 
+// A compound object: the program makes its mesh of other objects (its operands) whenever it evaluates it, and the file
+// stores the operands and what is done with them, not the mesh. A Boolean stores its two operands (references 0 and 1),
+// their transforms (2 and 3), a parameter block whose parameter 0 is the operation (4: 0 the union, 2 the first operand
+// less the second) and the names of the operands; a Loft its path and its shapes. The mesh of a Boolean is not made here:
+// the program's triangles are its own, and what it makes is not always what the scene was made on. The collision node
+// ma_annexe_col_int of stuff/matis/decors/constructions/annexe/mairie-annexe-all06.max is a Boolean under an Edit Mesh
+// that recorded 161 vertices and 260 faces of it (its first operand has 150 and 255), and the reference export holds
+// those edits laid by their number over 53 vertices and 53 faces.
+// Whether an object is one the evaluation refuses for that (a Boolean or a Loft)
+bool isCompoundObject(CSceneClass *base);
+// What the tools say of a node whose object, or the object of its XRef source, is one: what the object is, what the file
+// stores of it and the remedy, without the node's name. Empty for any other node.
+std::string compoundObjectText(INode &node);
+
 // Evaluate a node's object into a Mesh (modifier stack applied, object space).
-// Unsupported modifiers warn to stderr and append their class id to warnings.
+// Unsupported modifiers warn to stderr and append their class id to warnings. A compound object is not evaluated: it is
+// said once per file as an asset error, or as a warning for a node flagged not to export that is no collision mesh.
 bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warnings = nullptr, TSkinModifiers skins = SkinsOff);
 
 } /* namespace MESHEVAL */

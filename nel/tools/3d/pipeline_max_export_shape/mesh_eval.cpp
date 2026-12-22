@@ -3135,6 +3135,80 @@ static bool extractExtrudedSpline(CSceneClass *base, CSceneClass *mod, SEvalMesh
 	return false;
 }
 
+// ---------------------------------------------------------------------------------------------
+// The compound objects
+
+struct SCompoundObject
+{
+	NLMISC::CClassId ClassId;
+	const char *Name;
+	// What the file stores of it
+	const char *Stored;
+};
+
+static const SCompoundObject *compoundObject(CSceneClass *base)
+{
+	static const SCompoundObject objects[] = {
+		{ NLMISC::CClassId(0x51db4f2f, 0x1c596b1a), "Boolean", "its operands and its operation" },
+		{ NLMISC::CClassId(0x000010b0, 0x00000000), "Loft", "its path and its shapes" },
+	};
+	if (!base || base->classDesc()->superClassId() != SCLASS_GEOMOBJECT)
+		return nullptr;
+	const NLMISC::CClassId cid = base->classDesc()->classId();
+	for (size_t i = 0; i < sizeof(objects) / sizeof(objects[0]); ++i)
+		if (objects[i].ClassId == cid)
+			return &objects[i];
+	return nullptr;
+}
+
+bool isCompoundObject(CSceneClass *base)
+{
+	return compoundObject(base) != nullptr;
+}
+
+std::string compoundObjectText(INode &node)
+{
+	std::vector<CSceneClass *> mods;
+	std::vector<CStorageContainer *> modApps;
+	CSceneClass *base = baseObjectOf(node, &mods, &modApps);
+	const SCompoundObject *object = compoundObject(base);
+	if (!object)
+		return std::string();
+	std::string text = "its object";
+	// the object of another file is collapsed in that file
+	std::vector<XREFRESOLVE::SSource> sources;
+	std::string error;
+	const bool shown = XREFRESOLVE::xrefSourcesOf(node, sources, error) && !sources.empty();
+	if (shown)
+		text += ", which is the object of the node '" + sources.back().ObjectName + "' of " + sources.back().Path + ",";
+	text += std::string(" is a ") + object->Name + " compound object " + object->ClassId.toString() + ": the file stores " + object->Stored
+	    + ", not the mesh they give, and the export does not make that mesh. Collapse the object to an Editable Mesh";
+	if (shown)
+		text += " in that file";
+	// An Edit Mesh right above the object recorded how many vertices and faces the object had; the program lays its edits by
+	// their number over whatever the object gives now
+	EDITMESH::SEdits edits;
+	if (!mods.empty() && mods.back()->classDesc()->classId() == NLMISC::CClassId(0x00000050, 0x00000000)
+	    && mods.back()->classDesc()->superClassId() == SCLASS_OSMODIFIER && mods.size() == modApps.size() && modApps.back()
+	    && EDITMESH::readModApp(modApps.back(), edits) && edits.HasInputCounts && edits.InputVertCount && edits.InputFaceCount)
+		text += NLMISC::toString("; the Edit Mesh modifier on it was made when the object had %u vertices and %u faces, and its edits land on "
+		                         "other vertices and faces when the object has other counts: check the mesh before collapsing it",
+		    edits.InputVertCount, edits.InputFaceCount);
+	return text;
+}
+
+// A compound object is a fault of the asset where an export takes the node; of a node flagged not to export, which only the
+// view of an editor and the converter evaluate, it is a warning
+static void sayCompoundObject(INode &node, const std::string &name)
+{
+	const bool taken = getScriptAppDataInt(&node, NEL3D_APPDATA_DONOTEXPORT, 0) != 1 || getScriptAppDataInt(&node, NEL3D_APPDATA_COLLISION, 0) == 1;
+	const std::string source = MATBUILD::messageSource();
+	const std::string line = std::string(taken ? "ASSET ERROR" : "WARNING") + ": node '" + name + "'" + (source.empty() ? "" : " in " + source)
+	    + ": " + compoundObjectText(node);
+	if (MATBUILD::firstSaid(line))
+		fprintf(stderr, "%s\n", line.c_str());
+}
+
 bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warnings, TSkinModifiers skins)
 {
 	std::string name = nodeName(node);
@@ -3206,8 +3280,11 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 		}
 		else
 		{
-			fprintf(stderr, "WARNING: mesh extraction for object class %s ('%s') not implemented\n",
-			        cid.toString().c_str(), name.c_str());
+			if (isCompoundObject(base))
+				sayCompoundObject(node, name);
+			else
+				fprintf(stderr, "WARNING: mesh extraction for object class %s ('%s') not implemented\n",
+				    cid.toString().c_str(), name.c_str());
 			if (warnings) warnings->push_back("object:" + cid.toString());
 			return false;
 		}

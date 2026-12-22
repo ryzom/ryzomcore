@@ -110,6 +110,7 @@
 #include "../pipeline_max_export_common/ligo_name.h"
 #include "../pipeline_max_export_common/xref_resolve.h"
 #include "../pipeline_max_export_shape/lm_scene_build.h"
+#include "../pipeline_max_export_shape/material_build.h"
 #include "../pipeline_max_export_shape/mesh_eval.h"
 #include "../pipeline_max_export_shape/scene_lib.h"
 
@@ -2240,6 +2241,8 @@ static int exportMain(int argc, char **argv)
 	// for a scene version the library does not know)
 	PMAXLOAD::SLoadedMax lm;
 	if (!PMAXLOAD::loadMaxFile(maxFile, lm)) return 1;
+	// what the evaluation of a mesh says of a node names the file
+	MATBUILD::setMessageSource(maxFile);
 	if (frameGiven && !PMAXLOAD::giveFrame(*lm.Scene, givenFrame, maxFile)) return 1;
 	CScene &scene = *lm.Scene;
 
