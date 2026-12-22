@@ -40,6 +40,7 @@
 #include <nel/3d/quad_grid.h>
 
 #include "mesh_eval.h"
+#include "../pipeline_max_export_common/biped_anim.h"
 #include "../pipeline_max_export_common/biped_rig.h"
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/xref_resolve.h"
@@ -450,6 +451,49 @@ TSweepRule sweepRule(INode &node)
 	return SweepNoMesh;
 }
 
+// Whether the node is linked under a part of a biped
+static bool isUnderBiped(INode &node)
+{
+	for (INode *p = node.parent(); p && dynamic_cast<CNodeImpl *>(p); p = p->parent())
+		if (PMAX_RIG::isBipedBoneNode(p) || PMAX_RIG::isBipedComNode(p))
+			return true;
+	return false;
+}
+
+// Where the nodes linked under the parts of the bipeds are: getNodeTM reads no controller of a biped, so these are placed by a
+// cache of their own, in which the parts stand as they do at the time the scene is read at (BIPANIM::bipedPoseAt). The pose is
+// not the program's to the bit, but within 0.31 mm and a turn of 0.0008 of the 33 matrices the program listed of the arm and
+// the spine of three animated bipeds. In the files of the graphics folder that weld from the scene, no mesh under a biped has a
+// vertex nearer than 16 mm to a welded corner, at a threshold of 5 mm: which faces a corner takes does not hang on it.
+class CBipedPlaces
+{
+public:
+	CBipedPlaces(CSceneClassContainer *ssc, const SNodeTMCache &tmCache)
+	    : m_Container(ssc)
+	    , m_Posed(false)
+	{
+		m_TMCache.SceneRoot = tmCache.SceneRoot;
+		m_TMCache.Sink = tmCache.Sink;
+		m_TMCache.KeyValue = tmCache.KeyValue;
+	}
+
+	/// The places, made when they are first asked for
+	SNodeTMCache &tmCache()
+	{
+		sint32 ticks = 0;
+		std::string why;
+		if (!m_Posed && (m_TMCache.KeyValue == MAXSCENE::KeyValueAtTick0 || m_Container->scene()->readTime(ticks, why)))
+			BIPANIM::bipedPoseAt(m_Container, ticks, m_TMCache.TM);
+		m_Posed = true;
+		return m_TMCache;
+	}
+
+private:
+	CSceneClassContainer *m_Container;
+	SNodeTMCache m_TMCache;
+	bool m_Posed;
+};
+
 // What keeps the place of a node from being read: its own transform or that of a node it is linked under (SNodeTMCache::Gaps,
 // which getNodeTM fills). Empty for a node whose place is read.
 static std::string placeNotRead(INode &node, const SNodeTMCache &tmCache)
@@ -464,7 +508,7 @@ static std::string placeNotRead(INode &node, const SNodeTMCache &tmCache)
 // of the interface are made when the faces go into the quad grid): of every node the rule takes (sweepRule). The corners as the
 // modelling program transforms a point. A node the rule takes whose mesh or place is not evaluated, or not at the time of the
 // file, is left out and added to notEvaluated, by its name and why; the welded node itself is taken where its corners are, whatever was read of its place.
-static void collectSceneFaces(INode *node, const INode &welded, CSceneClassContainer *ssc, SNodeTMCache &tmCache,
+static void collectSceneFaces(INode *node, const INode &welded, CSceneClassContainer *ssc, SNodeTMCache &tmCache, CBipedPlaces &underBipeds,
     std::vector<SNodeFace> &faces, std::vector<std::string> &notEvaluated)
 {
 	CNodeImpl *n = dynamic_cast<CNodeImpl *>(node);
@@ -475,9 +519,10 @@ static void collectSceneFaces(INode *node, const INode &welded, CSceneClassConta
 		std::string problem;
 		try
 		{
-			nodeTM = getNodeTM(n, tmCache);
+			SNodeTMCache &places = n != &welded && isUnderBiped(*n) ? underBipeds.tmCache() : tmCache;
+			nodeTM = getNodeTM(n, places);
 			if (n != &welded)
-				problem = placeNotRead(*n, tmCache);
+				problem = placeNotRead(*n, places);
 			if (problem.empty() && !evalNodeMesh(*n, mesh, nullptr))
 				problem = "its mesh is not evaluated";
 		}
@@ -513,7 +558,7 @@ static void collectSceneFaces(INode *node, const INode &welded, CSceneClassConta
 	}
 	std::vector<INode *> kids = PMAX_RIG::orderedChildrenOf(node, ssc);
 	for (uint i = 0; i < kids.size(); ++i)
-		collectSceneFaces(kids[i], welded, ssc, tmCache, faces, notEvaluated);
+		collectSceneFaces(kids[i], welded, ssc, tmCache, underBipeds, faces, notEvaluated);
 }
 
 void applyUsingSceneNormals(INode &node, const std::vector<SMeshInterface> &interfaces, NL3D::CMesh::CMeshBuild &mbuild,
@@ -525,7 +570,8 @@ void applyUsingSceneNormals(INode &node, const std::vector<SMeshInterface> &inte
 		return;
 	std::vector<SNodeFace> sceneFaces;
 	std::vector<std::string> notEvaluated;
-	collectSceneFaces(root, node, ssc, tmCache, sceneFaces, notEvaluated);
+	CBipedPlaces underBipeds(ssc, tmCache);
+	collectSceneFaces(root, node, ssc, tmCache, underBipeds, sceneFaces, notEvaluated);
 	if (!notEvaluated.empty())
 	{
 		std::string names;
@@ -533,7 +579,7 @@ void applyUsingSceneNormals(INode &node, const std::vector<SMeshInterface> &inte
 			names += (i ? ", " : "") + notEvaluated[i];
 		fprintf(stderr, "WARNING: node '%s': the normals of its interface weld are taken without the faces of nodes of the scene the "
 		                "export does not evaluate: %s; one of them that is part of the seam has to be an editable mesh, without keys "
-		                "and not linked under a biped\n",
+		                "and not linked under a node whose transform is not read\n",
 		    nodeName(node).c_str(), names.c_str());
 	}
 

@@ -1,6 +1,7 @@
 /**
  * \file biped_anim.h
- * \brief Biped animation-key decode + evaluation for the headless .anim exporter.
+ * \brief Biped animation-key decode + evaluation, for the animation export, and the pose of the bipeds of a scene at a time
+ * (bipedPoseAt), for what has to be placed under one.
  *
  * The biped stores its animation on the Biped (0x9155) system object as per-keytrack chunk
  * pairs (data chunk, time chunk). Decoded 2026-07-06 against direct-reference .anim exports;
@@ -377,6 +378,13 @@ private:
 	static void quatChannelFrom(const SBipKeyTrack &tr, int off, TCBQuatChannel &out);
 	static void scalarChannelFrom(const SBipKeyTrack &tr, int off, TCBScalarChannel &out);
 };
+
+/// The bipeds of a scene as they stand at a time (in ticks): the world matrix of every part, from the keys of the biped as the
+/// animation export evaluates them, or from its figure where it has none, as the modelling program's node matrices (rows, a
+/// scale of one). For a reader that has to place a node linked under a part. Not in world: a biped whose center of mass is
+/// linked under a node of the scene, which rides that node (sampleBipedSubtree of the animation export), and the footsteps.
+/// The rig state of PMAX_RIG is put aside for the walk it needs, and is as it was afterwards.
+void bipedPoseAt(PIPELINE::MAX::CSceneClassContainer *ssc, sint32 ticks, std::map<PIPELINE::MAX::BUILTIN::INode *, MAXMATH::Matrix3M> &world);
 
 } /* namespace BIPANIM */
 

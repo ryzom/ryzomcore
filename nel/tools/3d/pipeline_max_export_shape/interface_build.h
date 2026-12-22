@@ -126,8 +126,9 @@ TSweepRule sweepRule(PIPELINE::MAX::BUILTIN::INode &node);
 /// The normals of a weld from the scene (ApplyMeshInterfacesUsingSceneNormals): each corner of the mesh of `node` whose vertex
 /// welds (findWeld) takes the area-weighted normal of the faces of its scene, of the nodes sweepRule takes, that share a
 /// smoothing group with its face and have a vertex within `threshold` of it; one without such a face keeps its normal. The nodes
-/// the rule takes whose mesh or place is not evaluated (an object the tools do not build, a node under a bone of a biped) are
-/// left out, and named in one warning.
+/// the rule takes whose mesh or place is not evaluated (an object the tools do not build, a node linked under one whose
+/// transform is not read) are left out, and named in one warning. A node linked under a part of a biped is where the part
+/// stands at the time the scene is read at (BIPANIM::bipedPoseAt).
 void applyUsingSceneNormals(PIPELINE::MAX::BUILTIN::INode &node, const std::vector<SMeshInterface> &interfaces,
     NL3D::CMesh::CMeshBuild &mbuild, const MAXSCENE::SPluginMatrix &toWorldMat, float threshold, SCENELIB::SNodeTMCache &tmCache);
 

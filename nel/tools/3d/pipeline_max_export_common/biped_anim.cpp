@@ -2125,6 +2125,90 @@ void CBipedAnimEval::applyPivotIk(double t, std::map<INode *, SBipNodeState> &ou
 	}
 }
 
+// ---------------------------------------------------------------------------------------------
+// The pose of the bipeds of a scene
+
+namespace {
+
+/// The rig state of PMAX_RIG put aside while this lives: the rigs of another walk stay where they are, and valid
+class CRigStateAside
+{
+public:
+	CRigStateAside()
+	    : m_Rig(g_rig)
+	{
+		m_Rigs.swap(g_bipedRigs);
+		m_MsBones.swap(g_msBones);
+		g_rig = nullptr;
+	}
+	~CRigStateAside()
+	{
+		m_Rigs.swap(g_bipedRigs);
+		m_MsBones.swap(g_msBones);
+		g_rig = m_Rig;
+	}
+
+private:
+	CRigStateAside(const CRigStateAside &);
+	CRigStateAside &operator=(const CRigStateAside &);
+	std::map<CSceneClass *, SBipedRig> m_Rigs;
+	std::vector<SMsBone> m_MsBones;
+	SBipedRig *m_Rig;
+};
+
+} /* anonymous namespace */
+
+void bipedPoseAt(CSceneClassContainer *ssc, sint32 ticks, std::map<INode *, MAXMATH::Matrix3M> &world)
+{
+	world.clear();
+	CRigStateAside aside;
+	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
+	{
+		CNodeImpl *com = dynamic_cast<CNodeImpl *>(it->second);
+		if (!com || !isBipedComNode(com) || dynamic_cast<CNodeImpl *>(com->parent()))
+			continue;
+		CSceneClass *sys = bipedSystemOfCtrl(com->getReference(0));
+		if (!sys)
+			continue;
+		// The figure of the biped, and its evaluation at the time, as the animation export makes them (sampleBipedSubtree)
+		clearRigState();
+		std::vector<Bone> bones;
+		std::set<std::string> nameSet;
+		SWalkScope scope;
+		bipedWalkScope(com, ssc, scope);
+		NLMISC::CMatrix identity;
+		identity.identity();
+		walkNode(com, -1, identity, ssc, bones, nameSet, &scope);
+		patchFootstepsGround(bones);
+		std::map<INode *, size_t> boneOf;
+		for (size_t i = 0; i < bones.size(); ++i)
+			if (bones[i].Node)
+				boneOf[bones[i].Node] = i;
+		std::map<CSceneClass *, SBipedRig>::iterator rig = g_bipedRigs.find(sys);
+		if (rig == g_bipedRigs.end())
+			continue;
+		g_rig = &rig->second;
+		CBipedAnimEval evaluation(rig->first, rig->second, bones, boneOf);
+		std::map<INode *, SBipNodeState> state;
+		evaluation.evalAt((double)ticks, state);
+		for (std::map<INode *, SBipNodeState>::const_iterator s = state.begin(); s != state.end(); ++s)
+		{
+			// (a biped linked under a part of this one has a system of its own)
+			if (!s->second.HasPos || bipedSystemOfCtrl(s->first->getReference(0)) != sys)
+				continue;
+			const NLMISC::CVectorD rows[4] = { qRotate(s->second.WorldRot, NLMISC::CVectorD(1, 0, 0)),
+				qRotate(s->second.WorldRot, NLMISC::CVectorD(0, 1, 0)), qRotate(s->second.WorldRot, NLMISC::CVectorD(0, 0, 1)), s->second.WorldPos };
+			MAXMATH::Matrix3M &m = world[s->first];
+			for (uint r = 0; r < 4; ++r)
+			{
+				m.m[r][0] = (float)rows[r].x;
+				m.m[r][1] = (float)rows[r].y;
+				m.m[r][2] = (float)rows[r].z;
+			}
+		}
+	}
+}
+
 } /* namespace BIPANIM */
 
 /* end of file */

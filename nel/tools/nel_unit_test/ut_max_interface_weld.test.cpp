@@ -6,6 +6,8 @@
  * vertex within the threshold of two takes the nearer whatever their order. Made-up polygons and meshes; no file is read.
  * And the nodes of the scene a weld takes its normals from (sweepRule, applyUsingSceneNormals), in the test scene, a node of
  * it beside a made-up seam given another object, another place or other properties. Always run.
+ * And the place of the nodes linked under a biped (BIPANIM::bipedPoseAt), against the matrices the modelling program lists:
+ * the graphics folder (NEL_GRAPHICS_DIR), skipped without it.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  * \author Claude Opus 5.6
@@ -35,11 +37,13 @@
 #include <nel/misc/types_nl.h>
 #include <nel/misc/class_id.h>
 #include <nel/misc/file.h>
+#include <nel/misc/path.h>
 #include <nel/misc/ucstring.h>
 #include <nel/misc/vector.h>
 
 #include <nel/3d/mesh.h>
 
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
@@ -49,6 +53,8 @@
 #include "../3d/pipeline_max_export_shape/interface_build.h"
 #include "../3d/pipeline_max_export_shape/max_shape_build.h"
 #include "../3d/pipeline_max_export_shape/mesh_eval.h"
+#include "../3d/pipeline_max_export_common/biped_anim.h"
+#include "../3d/pipeline_max_export_common/biped_rig.h"
 #include "../3d/pipeline_max_export_common/db_path.h"
 #include "../3d/pipeline_max_export_common/export_ids.h"
 #include "../3d/pipeline_max_export_common/max_load.h"
@@ -558,6 +564,109 @@ TEST(CUTMaxInterfaceWeld, ANodeOfAnInterfaceFileWithoutAPolygonIsNamed)
 	EXPECT_EQ(messages.find(said), messages.rfind(said)) << "said once";
 	const std::string notEvaluated = lineWith(messages, "WARNING: the interface file '" + file + "' has nodes the export does not evaluate: ");
 	EXPECT_NE(std::string::npos, notEvaluated.find("'Circle01'")) << messages;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The nodes linked under the parts of a biped
+
+namespace {
+
+/// The graphics folder with a closing slash, empty when NEL_GRAPHICS_DIR is not set
+std::string graphicsFolder()
+{
+	const char *graphics = getenv("NEL_GRAPHICS_DIR");
+	return graphics && *graphics ? NLMISC::CPath::standardizePath(graphics, true) : std::string();
+}
+
+} /* anonymous namespace */
+
+// A mesh linked under the hand of an animated biped is where the modelling program has it at the time of the file, tick 0: the
+// matrices of the hand and of the mesh box_arme_gauche under it, as the program lists them for two animations. Within half a
+// millimeter and a turn of 0.001 (the pose is not the program's to the bit). The rigs of another walk are left as they are.
+TEST(CUTMaxBipedPose, ANodeUnderABipedIsWhereTheProgramHasIt)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	struct SCase
+	{
+		const char *File;
+		const char *Node;
+		float Rows[4][3];
+	};
+	const SCase cases[] = {
+		{ "fy_hof_train_constitution_end.max", "Bip01 L Hand", { { 0.188088998f, -0.0375812352f, -0.981432796f }, { -0.966951728f, -0.182210177f, -0.178336486f }, { -0.172124952f, 0.982541203f, -0.0706109628f }, { 0.124403216f, 0.0370525904f, 0.929893494f } } },
+		{ "fy_hof_train_constitution_end.max", "box_arme_gauche", { { -0.188089117f, 0.0375811867f, 0.981432796f }, { -0.966951668f, -0.182210237f, -0.178336591f }, { 0.172124997f, -0.982541025f, 0.070610933f }, { 0.118160024f, 0.0196213797f, 0.861929357f } } },
+		{ "fy_hof_train_constitution_init.max", "Bip01 L Hand", { { 0.0604931302f, -0.150435939f, -0.986767173f }, { -0.994969308f, 0.0699975789f, -0.071667321f }, { 0.0798526853f, 0.986138582f, -0.14544481f }, { 0.21097827f, 0.0327568091f, 0.908096611f } } },
+		{ "fy_hof_train_constitution_init.max", "box_arme_gauche", { { -0.0604932532f, 0.150435925f, 0.986767173f }, { -0.994969249f, 0.069997482f, -0.0716674253f }, { -0.0798525959f, -0.986138403f, 0.145444766f }, { 0.192857116f, 0.0131965224f, 0.842897177f } } },
+	};
+	for (const SCase &c : cases)
+	{
+		SCOPED_TRACE(std::string(c.File) + ": " + c.Node);
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(PMAXLOAD::loadMaxFile(graphicsFolder() + "stuff/fyros/agents/actors/female/animation/anims/" + c.File, lm));
+		sint32 ticks = -1;
+		std::string why;
+		ASSERT_TRUE(lm.Scene->readTime(ticks, why)) << why;
+		EXPECT_EQ(0, ticks);
+		CNodeImpl *node = findNode(*lm.Scene, c.Node);
+		ASSERT_TRUE(node != nullptr);
+
+		PMAX_RIG::clearRigState();
+		CSceneClass *marker = node;
+		PMAX_RIG::SBipedRig *held = &PMAX_RIG::g_bipedRigs[marker];
+		PMAX_RIG::g_rig = held;
+		SCENELIB::SNodeTMCache tmCache;
+		BIPANIM::bipedPoseAt(lm.Scene->container(), ticks, tmCache.TM);
+		EXPECT_EQ(1u, PMAX_RIG::g_bipedRigs.size());
+		EXPECT_EQ(held, &PMAX_RIG::g_bipedRigs[marker]);
+		EXPECT_EQ(held, PMAX_RIG::g_rig);
+		PMAX_RIG::clearRigState();
+
+		const MAXMATH::Matrix3M m = MAXSCENE::getNodeTM(node, tmCache);
+		EXPECT_TRUE(tmCache.Gaps.empty());
+		for (uint r = 0; r < 4; ++r)
+			for (uint k = 0; k < 3; ++k)
+				EXPECT_NEAR(c.Rows[r][k], m.m[r][k], r < 3 ? 0.001f : 0.0005f) << "row " << r << " column " << k;
+		PMAXLOAD::freeLoadedMax(lm);
+	}
+}
+
+// The parts of a character file that weld from the scene say nothing of the meshes under the hands and the head of its biped:
+// they are in the sweep, where the biped has them. Of a biped that is linked under another node, which rides that node and is
+// not placed, they are named.
+TEST(CUTMaxBipedPose, TheMeshesUnderABipedAreInTheSweep)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	MAXSHAPE::setDatabaseRoot(graphicsFolder());
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(graphicsFolder() + "stuff/caravan/agents/actors/male/ca_hom_ingeneer.max", lm));
+	CNodeImpl *box = findNode(*lm.Scene, "box_arme"), *com = findNode(*lm.Scene, "Bip01"), *part = findNode(*lm.Scene, "CA_HOM_ingeneer_armpad");
+	ASSERT_TRUE(box && com && part);
+	EXPECT_EQ(IFACEBUILD::SweepTaken, IFACEBUILD::sweepRule(*box));
+	MAXSHAPE::SSceneBuildOptions options;
+	options.OnlyNodes.push_back(part);
+	const std::string said = "WARNING: node 'CA_HOM_ingeneer_armpad': the normals of its interface weld are taken without the faces of nodes of the scene";
+	{
+		MAXSHAPE::SSceneShapes shapes;
+		testing::internal::CaptureStderr();
+		MAXSHAPE::buildSceneShapes(lm, options, shapes);
+		const std::string messages = testing::internal::GetCapturedStderr();
+		EXPECT_EQ(1u, shapes.Shapes.size());
+		EXPECT_EQ("", lineWith(messages, said));
+		EXPECT_EQ(std::string::npos, messages.find("BipDriven Control")) << messages;
+	}
+	com->setParent(part);
+	{
+		MAXSHAPE::SSceneShapes shapes;
+		testing::internal::CaptureStderr();
+		MAXSHAPE::buildSceneShapes(lm, options, shapes);
+		const std::string line = lineWith(testing::internal::GetCapturedStderr(), said);
+		EXPECT_NE(std::string::npos, line.find("'box_arme' (its parent 'Bip01 R Hand' has a transform that is not read)")) << line;
+	}
+	PMAXLOAD::freeLoadedMax(lm);
+	MAXSHAPE::resetSceneCaches();
+	DBPATH::reset();
 }
 
 /* end of file */
