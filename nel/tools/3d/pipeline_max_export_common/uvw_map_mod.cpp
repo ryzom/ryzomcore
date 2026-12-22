@@ -48,9 +48,12 @@ namespace UVWMAP {
 const CClassId CLASSID_UVW_MAP(0x000f72b1, 0x00000000);
 static const CClassId CLASSID_PRS_CTRL(0x00002005, 0x00000000);
 
-#ifndef M_PI
-#define M_PI 3.14159265358979323846
-#endif
+// The program's pi is a float: a quarter and half a turn are of that value, not of the nearest double. The half turn of the
+// newer gizmo convention and the turn of the default gizmo, whose quaternion the files hold as (0, 0, -1, -7.55e-8),
+// leave the map space turned by 2.4e-7 radians, which decides the side a box mapping gives a face of 45 degrees and the
+// last bit of the map verts.
+static const double s_HalfTurn = (double)(float)NLMISC::Pi;
+static const double s_QuarterTurn = (double)((float)NLMISC::Pi * 0.5f);
 
 bool isUvwMapModifier(CSceneClass *mod)
 {
@@ -68,14 +71,16 @@ bool isUvwMapModifier(CSceneClass *mod)
 // and S the gizmo size (width, length, height), halved on x and y for planar and cylindrical and on all axes
 // for spherical, ball and box. The face normal n goes through the linear part of tm. Corner values:
 //   planar: (1/2 + p.x/2, 1/2 + p.y/2, p.z)
-//   cylindrical: (1/2 + atan2(p.y, p.x) / 2pi, 1/2 + p.z, |p.xy|); on a face across the seam (corners more
-//     than 1/2 apart in u) the corners more than 1/2 above the lowest take u - 1, each on a map vert of its
-//     own; with the cap on, a face whose normal is mostly along z takes (1/2 + p.x/2, 1/2 + p.y/2) instead,
-//     without the seam fix
+//   cylindrical: (1/2 + atan2(p.y, p.x) / 2pi, 1/2 + p.z, |p.xy|), the arithmetic see cylinderU; on a face
+//     across the seam (corners more than 1/2 apart in u) the corners more than 1/2 above the lowest take
+//     u - 1, each on a map vert of its own; with the cap on, a face whose normal is mostly along z takes
+//     (1/2 + p.x/2, 1/2 + p.y/2) instead, without the seam fix
 //   spherical: u as cylindrical, v = 1/2 + asin(p.z / |p|) / pi (not validated: only water shapes use it)
-//   box: by the main axis of n (ties go x, then y, then z): +X (1/2 + p.y/2, 1/2 + p.z/2), -X (1/2 - p.y/2,
-//     1/2 + p.z/2), +Y (1/2 - p.x/2, 1/2 + p.z/2), -Y (1/2 + p.x/2, 1/2 + p.z/2), +Z (1/2 + p.x/2, 1/2 + p.y/2),
-//     -Z (1/2 - p.x/2, 1/2 + p.y/2); the side table is validated on lightmap UVs, the 1/2 offset is inferred
+//   box: by the main axis of n (see boxSide): +X (1/2 + p.y/2, 1/2 + p.z/2), -X (1/2 - p.y/2, 1/2 + p.z/2),
+//     +Y (1/2 - p.x/2, 1/2 + p.z/2), -Y (1/2 + p.x/2, 1/2 + p.z/2), +Z (1/2 + p.x/2, 1/2 + p.y/2),
+//     -Z (1/2 - p.x/2, 1/2 + p.y/2), w 1/2 + the coordinate along the main axis / 2. To the bit on the 84
+//     faces the program printed whose normals lean by up to 1e-6 radians to either side of 45 degrees
+//     between two axes (252 map verts)
 //   face: tm is not used; the face's hidden edge (corners i and i + 1) is the diagonal of a unit square, its
 //     end with the lower vertex index at (0, 0), the other at (1, 1), the third corner at (1, 0) or (0, 1)
 // then u, v and w times their tiles, and 1 - value where flipped (flips are not seen in the corpus).
@@ -98,22 +103,33 @@ static Point3M linearPart(const Point3M &n, const Matrix3M &tm)
 	return r;
 }
 
-static Point3M faceNormalOf(const Point3M &a, const Point3M &b, const Point3M &c)
+// The distance of a point from the z axis, the sum of the squares and its root in double precision, rounded once
+static float distanceFromAxis(const Point3M &p)
 {
-	Point3M e1, e2, n;
-	e1.x = b.x - a.x; e1.y = b.y - a.y; e1.z = b.z - a.z;
-	e2.x = c.x - a.x; e2.y = c.y - a.y; e2.z = c.z - a.z;
-	n.x = e1.y * e2.z - e1.z * e2.y;
-	n.y = e1.z * e2.x - e1.x * e2.z;
-	n.z = e1.x * e2.y - e1.y * e2.x;
-	const float len = sqrtf(n.x * n.x + n.y * n.y + n.z * n.z);
-	if (len > 0.f) { n.x /= len; n.y /= len; n.z /= len; }
-	return n;
+	return (float)sqrt((double)p.x * p.x + (double)p.y * p.y);
 }
 
+// u around the z axis, to the bit as the program printed it for its Cylinders of 18 and 7 sides: the angle of the point
+// brought to the unit circle, in single precision, divided by the single precision 2 pi and moved by a half in double
+// precision, rounded once
 static float cylinderU(const Point3M &p)
 {
-	return 0.5f + atan2f(p.y, p.x) / (2.f * (float)M_PI);
+	const float distance = distanceFromAxis(p);
+	const float x = distance > 0.f ? p.x / distance : p.x, y = distance > 0.f ? p.y / distance : p.y;
+	const float angle = (float)atan2((double)y, (double)x);
+	return (float)(0.5 + (double)angle / (2.0 * s_HalfTurn));
+}
+
+// The side a box mapping gives a face by the normal of the face in map space: 0, 1 and 2 for +X, +Y and +Z, 3, 4 and 5 for
+// -X, -Y and -Z. The axis the normal leans most along; between z and another axis a tie goes to z, as the program printed
+// it. Between x and y the program printed none: the turn of the default gizmo leaves a normal of exactly 45 degrees
+// leaning by 5 float steps (to x where the two components have one sign, to y otherwise). x is taken.
+static int boxSide(const Point3M &n)
+{
+	const float ax = fabsf(n.x), ay = fabsf(n.y), az = fabsf(n.z);
+	const int axis = (ax >= ay && ax > az) ? 0 : (ay > az ? 1 : 2);
+	const float along = axis == 0 ? n.x : (axis == 1 ? n.y : n.z);
+	return along < 0.f ? axis + 3 : axis;
 }
 
 // A face across the seam (its corners more than half a turn apart in u): the corners more than half a turn
@@ -133,8 +149,8 @@ static void seamFix(Point3M uvw[3], bool own[3])
 
 // The corner values of one face, before tiling. False when the face cannot be mapped (face mapping without
 // one hidden edge). own[c] is set for a corner that takes a map vert of its own (across the seam).
-static bool mapFace(int type, int cap, const Point3M p[3], const Point3M &n, const uint32 v[3], uint32 flags,
-                    Point3M uvw[3], bool own[3])
+static bool mapFace(int type, bool cap, const Point3M p[3], const Point3M &n, const uint32 v[3], uint32 flags,
+    Point3M uvw[3], bool own[3])
 {
 	for (int c = 0; c < 3; ++c) { uvw[c].x = uvw[c].y = uvw[c].z = 0.f; own[c] = false; }
 	switch (type)
@@ -161,7 +177,7 @@ static bool mapFace(int type, int cap, const Point3M p[3], const Point3M &n, con
 		{
 			uvw[c].x = cylinderU(p[c]);
 			uvw[c].y = 0.5f + p[c].z;
-			uvw[c].z = sqrtf(p[c].x * p[c].x + p[c].y * p[c].y);
+			uvw[c].z = distanceFromAxis(p[c]);
 		}
 		seamFix(uvw, own);
 		return true;
@@ -170,18 +186,17 @@ static bool mapFace(int type, int cap, const Point3M p[3], const Point3M &n, con
 		{
 			const float r = sqrtf(p[c].x * p[c].x + p[c].y * p[c].y + p[c].z * p[c].z);
 			uvw[c].x = cylinderU(p[c]);
-			uvw[c].y = r > 0.f ? 0.5f + asinf(std::max(-1.f, std::min(1.f, p[c].z / r))) / (float)M_PI : 0.5f;
+			uvw[c].y = r > 0.f ? 0.5f + asinf(std::max(-1.f, std::min(1.f, p[c].z / r))) / (float)NLMISC::Pi : 0.5f;
 		}
 		seamFix(uvw, own);
 		return true;
 	case MAP_BOX:
 	{
-		const float ax = fabsf(n.x), ay = fabsf(n.y), az = fabsf(n.z);
-		const int side = (ax >= ay && ax >= az) ? (n.x >= 0.f ? 0 : 3)
-			: ((ay >= az) ? (n.y >= 0.f ? 1 : 4) : (n.z >= 0.f ? 2 : 5));
+		const int side = boxSide(n);
 		for (int c = 0; c < 3; ++c)
 		{
 			const Point3M &q = p[c];
+			uvw[c].z = 0.5f + 0.5f * (side % 3 == 0 ? q.x : (side % 3 == 1 ? q.y : q.z));
 			switch (side)
 			{
 			case 0: uvw[c].x = 0.5f + 0.5f * q.y; uvw[c].y = 0.5f + 0.5f * q.z; break; // +X
@@ -225,6 +240,40 @@ static bool mapFace(int type, int cap, const Point3M p[3], const Point3M &n, con
 }
 
 // ---------------------------------------------------------------------------------------------
+
+SProjection::SProjection()
+    : Type(MAP_PLANAR)
+    , Cap(false)
+    , ObjectToMap(Matrix3M::identity())
+{
+	for (int a = 0; a < 3; ++a)
+	{
+		Tile[a] = 1.f;
+		Flip[a] = false;
+	}
+}
+
+Matrix3M objectToMap(int type, float width, float length, float height, int axis, bool newGizmo, const Matrix3M &gizmo,
+    const Matrix3M &ctx)
+{
+	Matrix3M s = Matrix3M::identity();
+	if (type != MAP_FACE)
+	{
+		const bool halfZ = type == MAP_SPHERICAL || type == MAP_BALL || type == MAP_BOX;
+		s.m[0][0] = width * 0.5f;
+		s.m[1][1] = length * 0.5f;
+		s.m[2][2] = halfZ ? height * 0.5f : height;
+	}
+	Matrix3M ra = Matrix3M::identity();
+	if (axis == 0)
+		ra = rotateAxisM3(ra, 1, -s_QuarterTurn);
+	else if (axis == 1)
+		ra = rotateAxisM3(ra, 0, s_QuarterTurn);
+	Matrix3M rn = Matrix3M::identity();
+	if (newGizmo && type != MAP_FACE)
+		rn = rotateAxisM3(rn, 2, (type == MAP_PLANAR || type == MAP_BOX) ? s_HalfTurn : s_QuarterTurn);
+	return inverseM3(s * ra * rn * gizmo * inverseM3(ctx));
+}
 
 bool applyUvwMap(CSceneClass *mod, CStorageContainer *modApp, SMeshView &mesh,
                  uint typeMask, int *outType, int *outChannel, uint *outUnmapped)
@@ -332,22 +381,23 @@ bool applyUvwMap(CSceneClass *mod, CStorageContainer *modApp, SMeshView &mesh,
 	Matrix3M ctx = Matrix3M::identity();
 	CDerivedObject::modAppContextTM(modApp, &ctx.m[0][0]);
 
-	Matrix3M s = Matrix3M::identity();
-	if (maptype != MAP_FACE)
-	{
-		const bool halfZ = maptype == MAP_SPHERICAL || maptype == MAP_BALL || maptype == MAP_BOX;
-		s.m[0][0] = width * 0.5f;
-		s.m[1][1] = length * 0.5f;
-		s.m[2][2] = halfZ ? height * 0.5f : height;
-	}
-	Matrix3M ra = Matrix3M::identity();
-	if (axis == 0) ra = rotateAxisM3(ra, 1, -M_PI * 0.5);
-	else if (axis == 1) ra = rotateAxisM3(ra, 0, M_PI * 0.5);
-	Matrix3M rn = Matrix3M::identity();
-	if (newStyle && maptype != MAP_FACE)
-		rn = rotateAxisM3(rn, 2, (maptype == MAP_PLANAR || maptype == MAP_BOX) ? M_PI : M_PI * 0.5);
-	const Matrix3M tm = inverseM3(s * ra * rn * gizmo * inverseM3(ctx));
+	SProjection projection;
+	projection.Type = maptype;
+	projection.Cap = cap != 0;
+	projection.Tile[0] = utile;
+	projection.Tile[1] = vtile;
+	projection.Tile[2] = wtile;
+	projection.Flip[0] = uflip != 0;
+	projection.Flip[1] = vflip != 0;
+	projection.Flip[2] = wflip != 0;
+	projection.ObjectToMap = objectToMap(maptype, width, length, height, axis, newStyle, gizmo, ctx);
+	const uint unmapped = projectMap(projection, mesh, channel);
+	if (outUnmapped) *outUnmapped = unmapped;
+	return true;
+}
 
+uint projectMap(const SProjection &projection, SMeshView &mesh, int channel)
+{
 	// The map verts. Mapping the whole mesh (or a selection without an incoming channel) gives one map vert
 	// per vertex and map faces parallel to the faces; a face selection keeps the incoming channel and gives
 	// the selected faces one new map vert per vertex they use, numbered in face order after the incoming
@@ -401,27 +451,27 @@ bool applyUvwMap(CSceneClass *mod, CStorageContainer *modApp, SMeshView &mesh,
 		{
 			v[c] = (uint32)(*mesh.FaceVerts)[f * 3 + c];
 			obj[c] = (*mesh.Verts)[v[c]];
-			p[c] = transformPoint(obj[c], tm);
+			p[c] = transformPoint(obj[c], projection.ObjectToMap);
 		}
-		const Point3M n = linearPart(faceNormalOf(obj[0], obj[1], obj[2]), tm);
+		const Point3M n = linearPart(faceNormal(obj[0], obj[1], obj[2]), projection.ObjectToMap);
 		const uint32 flags = mesh.FaceFlags && f < mesh.FaceFlags->size() ? (*mesh.FaceFlags)[f] : 7;
 		Point3M uvw[3];
 		bool own[3];
-		if (!mapFace(maptype, cap, p, n, v, flags, uvw, own))
+		if (!mapFace(projection.Type, projection.Cap, p, n, v, flags, uvw, own))
 		{
 			++unmapped;
 			for (uint c = 0; c < 3; ++c) { uvw[c].x = uvw[c].y = uvw[c].z = 0.f; own[c] = false; }
 		}
-		if (maptype == MAP_BOX || maptype == MAP_FACE)
+		if (projection.Type == MAP_BOX || projection.Type == MAP_FACE)
 			own[0] = own[1] = own[2] = true; // a map vert per corner
 		for (uint c = 0; c < 3; ++c)
 		{
-			uvw[c].x *= utile;
-			uvw[c].y *= vtile;
-			uvw[c].z *= wtile;
-			if (uflip) uvw[c].x = 1.f - uvw[c].x;
-			if (vflip) uvw[c].y = 1.f - uvw[c].y;
-			if (wflip) uvw[c].z = 1.f - uvw[c].z;
+			uvw[c].x *= projection.Tile[0];
+			uvw[c].y *= projection.Tile[1];
+			uvw[c].z *= projection.Tile[2];
+			if (projection.Flip[0]) uvw[c].x = 1.f - uvw[c].x;
+			if (projection.Flip[1]) uvw[c].y = 1.f - uvw[c].y;
+			if (projection.Flip[2]) uvw[c].z = 1.f - uvw[c].z;
 			const CVector value(uvw[c].x, uvw[c].y, uvw[c].z);
 			sint32 &t = ch.FaceUVs[f * 3 + c];
 			if (t < 0 || (uint)t >= ch.UVs.size())
@@ -459,8 +509,7 @@ bool applyUvwMap(CSceneClass *mod, CStorageContainer *modApp, SMeshView &mesh,
 			if (ch.FaceUVs[i] >= 0 && (uint)ch.FaceUVs[i] < remap.size())
 				ch.FaceUVs[i] = remap[ch.FaceUVs[i]];
 	}
-	if (outUnmapped) *outUnmapped = unmapped;
-	return true;
+	return unmapped;
 }
 
 } /* namespace UVWMAP */

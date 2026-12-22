@@ -141,6 +141,29 @@ Matrix3M composeWithTurnedScaleAxis(const Matrix3M &m, const ScaleValueM &scale)
 // Max Point3 * Matrix3 (row-vector convention).
 Point3M transformPoint(const Point3M &v, const Matrix3M &m);
 
+// Single precision operations, rounded once from their exact value in double precision
+inline float floatMul(float a, float b)
+{
+	return (float)((double)a * (double)b);
+}
+
+inline float floatSub(float a, float b)
+{
+	return (float)((double)a - (double)b);
+}
+
+inline float floatAdd(float a, float b)
+{
+	return (float)((double)a + (double)b);
+}
+
+// A vector normalized as the modelling program normalizes a face normal (a vector of length zero stays as it is)
+Point3M normalizedM3(const Point3M &v);
+// The normal of a face as the modelling program makes it, of its three corners in order: the cross product of two edges
+// (faceCross), normalized (normalizedM3). To the bit on the 84 faces it printed for the box mapping of a UVW Map.
+Point3M faceCross(const Point3M &v0, const Point3M &v1, const Point3M &v2);
+Point3M faceNormal(const Point3M &v0, const Point3M &v1, const Point3M &v2);
+
 // ---------------------------------------------------------------------------------------------
 // Graphics Gems IV affine matrix decomposition (Ken Shoemake, "Polar Matrix Decomposition"), with the input adapter
 // of the modelling program's decomposition: the 3x3 transposed into the gems matrix, the translation in its column W,

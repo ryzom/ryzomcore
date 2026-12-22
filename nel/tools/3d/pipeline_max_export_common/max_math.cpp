@@ -359,6 +359,42 @@ Point3M transformPoint(const Point3M &v, const Matrix3M &m)
 	return r;
 }
 
+Point3M normalizedM3(const Point3M &v)
+{
+	// Multiplied with the reciprocal of its length (the length from the sum of the squares in double precision, rounded to
+	// float, and its reciprocal rounded to float), each product rounded to float
+	Point3M r = v;
+	const float len = (float)sqrt((double)v.x * v.x + (double)v.y * v.y + (double)v.z * v.z);
+	if (len > 0.f)
+	{
+		const float inv = (float)(1.0 / (double)len);
+		r.x = floatMul(v.x, inv);
+		r.y = floatMul(v.y, inv);
+		r.z = floatMul(v.z, inv);
+	}
+	return r;
+}
+
+Point3M faceCross(const Point3M &v0, const Point3M &v1, const Point3M &v2)
+{
+	// The edges v2 - v1 and v0 - v1 and their cross product in single precision, each product and each difference rounded
+	// to float. The edges v1 - v0 and v2 - v1 give the same numbers but not always the same signs of zero. Each operation
+	// is done in double and rounded to float explicitly, so that extended registers do not change the result, and the
+	// product of two floats is exact in double, so that a fused multiply-add does not either.
+	const float ax = floatSub(v2.x, v1.x), ay = floatSub(v2.y, v1.y), az = floatSub(v2.z, v1.z);
+	const float bx = floatSub(v0.x, v1.x), by = floatSub(v0.y, v1.y), bz = floatSub(v0.z, v1.z);
+	Point3M n;
+	n.x = floatSub(floatMul(ay, bz), floatMul(az, by));
+	n.y = floatSub(floatMul(az, bx), floatMul(ax, bz));
+	n.z = floatSub(floatMul(ax, by), floatMul(ay, bx));
+	return n;
+}
+
+Point3M faceNormal(const Point3M &v0, const Point3M &v1, const Point3M &v2)
+{
+	return normalizedM3(faceCross(v0, v1, v2));
+}
+
 // ---------------------------------------------------------------------------------------------
 // The decomposition of an affine matrix by Shoemake and Duff ("Matrix animation and polar decomposition", Graphics
 // Gems IV: decomp_affine, polar_decomp, spect_decomp, snuggle, Qt_FromMatrix), in the arithmetic of the modelling

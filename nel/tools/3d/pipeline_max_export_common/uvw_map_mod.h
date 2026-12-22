@@ -99,6 +99,31 @@ struct SMeshView
 	std::map<int, SChannel> *Maps;
 };
 
+/// A projection of map vertices, decoded: the kind of mapping, its cap (cylindrical), the tiles and flips of u, v and w,
+/// and the matrix from object space into the map space of its gizmo (objectToMap).
+struct SProjection
+{
+	int Type;
+	bool Cap;
+	float Tile[3];
+	bool Flip[3];
+	MAXMATH::Matrix3M ObjectToMap;
+
+	/// Planar, no cap, tiles of one, no flip, the identity.
+	SProjection();
+};
+
+/// The matrix from object space into the map space of a UVW Map: the inverse of the size (\a width, \a length,
+/// \a height), the axis parameter, the turn of the newer gizmo convention (\a newGizmo), the gizmo and the inverse of the
+/// mod-context matrix, in that order (see uvw_map_mod.cpp).
+MAXMATH::Matrix3M objectToMap(int type, float width, float length, float height, int axis, bool newGizmo,
+    const MAXMATH::Matrix3M &gizmo, const MAXMATH::Matrix3M &ctx);
+
+/// Map the faces of \a mesh into its map channel \a channel by a projection, the map verts numbered as the modelling
+/// program numbers them: what a UVW Map does once its parameters are read. Returns the count of faces face mapping could
+/// not map (not exactly one hidden edge; (0, 0) used).
+uint projectMap(const SProjection &projection, SMeshView &mesh, int channel);
+
 /// Apply UVW Map to \a mesh. Reads the ParamBlock and gizmo from \a mod and 0x2510 from \a modApp.
 /// Returns false if the modifier cannot be decoded or its type is outside \a typeMask (bit 1 << type,
 /// \a outType set); the caller warns and leaves it out. \a outChannel receives the channel written,

@@ -88,60 +88,18 @@ struct SRenderNormals
 	std::vector<std::vector<SRNormal> > VertexNormals;
 };
 
-// Single precision operations, rounded once from their exact value in double precision
-static float floatMul(float a, float b)
-{
-	return (float)((double)a * (double)b);
-}
-
-static float floatSub(float a, float b)
-{
-	return (float)((double)a - (double)b);
-}
-
-static float floatAdd(float a, float b)
-{
-	return (float)((double)a + (double)b);
-}
-
-// A vector normalized as the modelling program normalizes a face normal: multiplied with the reciprocal of its length
-// (the length from the sum of the squares in double precision, rounded to float, and its reciprocal rounded to float),
-// each product rounded to float. A vector of length zero stays as it is.
-static void normalizeAsTheProgram(float &x, float &y, float &z)
-{
-	const float len = (float)sqrt((double)x * x + (double)y * y + (double)z * z);
-	if (len > 0.f)
-	{
-		const float inv = (float)(1.0 / (double)len);
-		x = floatMul(x, inv);
-		y = floatMul(y, inv);
-		z = floatMul(z, inv);
-	}
-}
-
+// The face normal of the modelling program (MAXMATH::faceNormal), or the cross product it normalizes. A normal one ulp off
+// splits the vertices of two faces of a plane, or joins those the program split.
 static void computeFaceNormal(const SEvalMesh &mesh, uint face, float out[3], bool normalize)
 {
 	const SEvalFace &f = mesh.Faces[face];
 	const Point3M &v0 = mesh.Verts[f.V[0]];
 	const Point3M &v1 = mesh.Verts[f.V[1]];
 	const Point3M &v2 = mesh.Verts[f.V[2]];
-	// The face normal of the modelling program, rounded as it rounds it: the edges v2 - v1 and v0 - v1 and their cross
-	// product in single precision, each product and each difference rounded to float; normalized by multiplying with
-	// the reciprocal of the length (the length from the sum of the squares in double precision, rounded to float, and
-	// its reciprocal rounded to float). The edges v1 - v0 and v2 - v1 give the same numbers but not always the same
-	// signs of zero. Each operation is done in double and rounded to float explicitly, so that extended registers do
-	// not change the result, and the product of two floats is exact in double, so that a fused multiply-add does not
-	// either. A normal one ulp off splits the vertices of two faces of a plane, or joins those the program split.
-	const float ax = floatSub(v2.x, v1.x), ay = floatSub(v2.y, v1.y), az = floatSub(v2.z, v1.z);
-	const float bx = floatSub(v0.x, v1.x), by = floatSub(v0.y, v1.y), bz = floatSub(v0.z, v1.z);
-	float nx = floatSub(floatMul(ay, bz), floatMul(az, by));
-	float ny = floatSub(floatMul(az, bx), floatMul(ax, bz));
-	float nz = floatSub(floatMul(ax, by), floatMul(ay, bx));
-	if (normalize)
-		normalizeAsTheProgram(nx, ny, nz);
-	out[0] = nx;
-	out[1] = ny;
-	out[2] = nz;
+	const Point3M n = normalize ? faceNormal(v0, v1, v2) : faceCross(v0, v1, v2);
+	out[0] = n.x;
+	out[1] = n.y;
+	out[2] = n.z;
 }
 
 // Corner angle of face at corner c: acos of the dot of the two normalized edges leaving the
@@ -158,11 +116,11 @@ static float cornerAngle(const SEvalMesh &mesh, const SEvalFace &f, uint c)
 	// 1e-6 at a corner of 4 degrees, and where the faces of a vertex nearly cancel (the tip of a spear: four faces with
 	// such corners, whose weighted sum is a 28th of its weights) that turns the normal by 2e-4. The extended precision
 	// angle, or the sums taken from x to z, give normals some ulps off the reference's at most vertices.
-	float e1x = floatSub(b.x, a.x), e1y = floatSub(b.y, a.y), e1z = floatSub(b.z, a.z);
-	float e2x = floatSub(d.x, a.x), e2y = floatSub(d.y, a.y), e2z = floatSub(d.z, a.z);
-	normalizeAsTheProgram(e1x, e1y, e1z);
-	normalizeAsTheProgram(e2x, e2y, e2z);
-	float cosine = floatAdd(floatMul(e1x, e2x), floatAdd(floatMul(e1y, e2y), floatMul(e1z, e2z)));
+	Point3M e1 = { floatSub(b.x, a.x), floatSub(b.y, a.y), floatSub(b.z, a.z) };
+	Point3M e2 = { floatSub(d.x, a.x), floatSub(d.y, a.y), floatSub(d.z, a.z) };
+	e1 = normalizedM3(e1);
+	e2 = normalizedM3(e2);
+	float cosine = floatAdd(floatMul(e1.x, e2.x), floatAdd(floatMul(e1.y, e2.y), floatMul(e1.z, e2.z)));
 	if (cosine > 1.f)
 		cosine = 1.f;
 	if (cosine < -1.f)
