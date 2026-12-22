@@ -102,29 +102,35 @@ static CStorageRaw *findChildRaw(CStorageContainer *parent, uint16 id)
 	return nullptr;
 }
 
-// Resolve boneRef → INode via the modifier's reference table.
-// The stored value encodes a LINK index k: negative form is one's-complement (~stored = k,
-// the rigid/primary encoding), positive form is k + 1 (the deformable cross-link encoding).
-// Link k is the SEGMENT ENDING at the bone in reference slot k+1, and the vertex deforms by
-// the segment's START bone — which is the INode PARENT of ref[k+1], NOT ref[k] itself.
-// The two coincide for mid-chain slots (parent(ref[k+1]) == ref[k]), which is why a plain
-// ref[k] read looked anatomically right everywhere except chain boundaries; at boundaries
-// the parent rule is what matches the reference exporter (empirically solved 2026-07-10 by
-// weight-multiset matching over every position-matched vertex of the five fy_hof_armor01
-// nodes against their reference CMeshMRMSkinned shapes — see the design doc):
-//   ref[k+1] = 'R Hand'        → 'R Forearm'  (the Hand slot's link starts at the forearm)
-//   ref[k+1] = 'R Finger0'     → 'R Hand'     (k+1 right after a NULL chain-attach slot)
-//   ref[k+1] = 'R Toe0' (nub)  → 'R Toe0'     (name-shadowed nub; parent = the real toe)
-//   ref[k+1] = 'Bip01 Spine'   → 'Bip01 Pelvis'
 // The link tree of the modifier: chunk 0x2703 of the modifier holds 0x2704, which holds one 0x3204 per link, in the
-// order of the reference slots (link i ends at the node of slot i). The 0x2500 of a link's 0x3206 starts with two int16,
-// then the parent link, the first child link and the next sibling link (int32, -1 for none). A link whose slot holds no
-// node is a branch the file stores without its end node.
+// order of the reference slots. The 0x2500 (28 bytes) of a link's 0x3206 holds two int16, then as int32 the parent link,
+// the first child link, the next and the previous sibling link (-1 for none), a field not known, and marks.
+//
+// A link is the segment between two joints: it starts at the joint its parent link ends at. The segment that ends at a
+// joint of several children is stored once for each child, as siblings below one parent link: the slot of one of these
+// copies refers to the node of the joint, the slots of the others are empty (their second int16 is -1). So the joint a link
+// ends at is the node of its slot or, for a copy, that of the slot of its sibling.
+//
+// A link deforms by the joint it starts at, a top link by the joint it ends at. That is the joint of the link tree, which
+// is not always the parent node of the node the link ends at: the thighs of TR_MO_Capryni hang below a copy of the link
+// that ends at the Spine, those of TR_MO_vampignon_Boss below a copy of the one that ends at the Pelvis, where their
+// nodes hang below the Pelvis and the Spine.
+//
+// A joint can have no copy that refers to a node. Of the files of the corpus that give a skinned shape, only those of the
+// Kitin queen weight vertices on links that start at such a joint, the root of her second biped, below 'Bip01 Spine2'. The
+// export plugin gives the link to 'Bip02 Pelvis' the next joint up, 'Bip01 Spine2', and the link to 'Bip02 Footsteps' no
+// bone (it warns on each of the 11 vertices and leaves the weight out). The copies these two links hang below differ in
+// their order and in bit 0 of the marks, which the one of 'Bip02 Pelvis' has. One case does not say what decides: here both
+// links deform by the next joint up, and a link below a copy without the mark is Loose, which the export says
+// (applyPhysiqueSkinning).
 struct SPhysiqueLink
 {
-	sint32 Parent;
-	sint32 Child;
-	sint32 Next;
+	sint32 Parent; // the link that ends at the joint this one starts at; a lower number, -1 for a top link
+	sint32 Marks;
+	INode *Joint; // the joint the link ends at, or the next one up when NodeStored is not set
+	bool NodeStored; // a copy of the link refers to the node of the joint
+	INode *Bone; // the joint the link deforms by; NULL when no joint up to the top has a node
+	bool Loose;
 };
 
 static CStorageContainer *findModifierContainer(CSceneClass *mod, uint16 id)
@@ -151,15 +157,18 @@ static bool readLinkTree(CSceneClass *mod, uint slots, std::vector<SPhysiqueLink
 		if (it->first != 0x3204)
 			continue;
 		CStorageRaw *raw = findChildRaw(findChildContainer(dynamic_cast<CStorageContainer *>(it->second), 0x3206), 0x2500);
-		if (!raw || raw->Value.size() < 16)
+		if (!raw || raw->Value.size() < 28)
 		{
 			if (err) *err = NLMISC::toString("Physique link %u not readable", (uint)links.size());
 			return false;
 		}
 		SPhysiqueLink link;
 		memcpy(&link.Parent, &raw->Value[4], 4);
-		memcpy(&link.Child, &raw->Value[8], 4);
-		memcpy(&link.Next, &raw->Value[12], 4);
+		memcpy(&link.Marks, &raw->Value[24], 4);
+		link.Joint = nullptr;
+		link.NodeStored = false;
+		link.Bone = nullptr;
+		link.Loose = false;
 		links.push_back(link);
 	}
 	if (!slots)
@@ -179,87 +188,48 @@ static bool readLinkTree(CSceneClass *mod, uint slots, std::vector<SPhysiqueLink
 	}
 	for (uint i = 0; i < links.size(); ++i)
 	{
-		const sint32 ids[3] = { links[i].Parent, links[i].Child, links[i].Next };
-		for (uint j = 0; j < 3; ++j)
+		if (links[i].Parent < -1 || links[i].Parent >= (sint32)i)
 		{
-			if (ids[j] < -1 || ids[j] >= (sint32)links.size())
-			{
-				if (err) *err = NLMISC::toString("Physique link %u names link %d, which does not exist", i, (int)ids[j]);
-				return false;
-			}
+			if (err)
+				*err = NLMISC::toString("Physique link %u names link %d as its parent, which does not come before it", i, (int)links[i].Parent);
+			return false;
 		}
 	}
 	return true;
 }
 
-// The node a link ends at: the node of its slot, or, for a branch the file stores without its end node, the node its
-// children start at: the parent of the end of the first of them that has an end.
-static INode *linkEnd(CReferenceMaker *modRm, const std::vector<SPhysiqueLink> &links, sint32 link, uint depth)
+// The joint each link ends at and the bone it deforms by (see SPhysiqueLink), from the link tree and the nodes of the
+// reference slots, one per link.
+static void resolveLinkBones(CReferenceMaker *modRm, std::vector<SPhysiqueLink> &links)
 {
-	if (link < 0 || depth > links.size())
-		return nullptr;
-	INode *end = dynamic_cast<CNodeImpl *>(modRm->getReference((uint)link));
-	if (end)
-		return end;
-	uint siblings = 0;
-	for (sint32 c = links[link].Child; c >= 0 && siblings <= links.size(); c = links[c].Next, ++siblings)
+	// the node the copies of a link refer to, by their parent link + 1
+	std::vector<INode *> copiesNode(links.size() + 1, (INode *)nullptr);
+	for (uint i = 0; i < links.size(); ++i)
 	{
-		CNodeImpl *childEnd = dynamic_cast<CNodeImpl *>(linkEnd(modRm, links, c, depth + 1));
-		if (childEnd)
-			return childEnd->parent();
+		links[i].Joint = dynamic_cast<CNodeImpl *>(modRm->getReference(i));
+		if (links[i].Joint && !copiesNode[links[i].Parent + 1])
+			copiesNode[links[i].Parent + 1] = links[i].Joint;
 	}
-	return nullptr;
+	for (uint i = 0; i < links.size(); ++i)
+	{
+		SPhysiqueLink &link = links[i];
+		const SPhysiqueLink *parent = link.Parent >= 0 ? &links[link.Parent] : nullptr; // done before: a lower number
+		if (!link.Joint)
+			link.Joint = copiesNode[link.Parent + 1];
+		link.NodeStored = link.Joint != nullptr;
+		if (!link.Joint && parent)
+			link.Joint = parent->Joint;
+		link.Bone = parent ? parent->Joint : link.Joint;
+		link.Loose = parent ? !parent->NodeStored && !(parent->Marks & 1) : !link.NodeStored;
+	}
 }
 
-// Stored value 0 is link k = -1, the ROOT-ATTACH segment: it deforms by the node link 0 ends at, the link-tree root
-// ('Bip01 Pelvis' on every biped-attached corpus rig, never the COM): ref[0], or where the file stores none (C04's
-// table starts [NULL, 'Bip01 Spine', ...], the kitikil's [NULL, NULL, 'Bip01 Neck', ...]) the node its children start
-// at. A link k >= 0 whose end slot ref[k+1] holds no node deforms by the end of its parent link in the tree, as the
-// links below a stored end deform by its INode parent: diranak/estrasson's [-19] links (slot 19 a branch below the
-// Pelvis link) by 'Bip01 Pelvis', the kitikil's [-1] links (slot 1 a branch below the branch of slot 0, whose children
-// start at the Pelvis) by 'Bip01 Pelvis', each corpus-pinned per vertex against the references. A top link without an
-// end node deforms by the parent of the node its children start at. Out-of-range k+1 stays unresolved and falls
-// through to the caller's root fallback.
-static INode *resolveBoneRef(CReferenceMaker *modRm, const std::vector<SPhysiqueLink> &links, sint32 boneRef)
+// The link a vertex record names by its number, negative for a rigid link and positive for a deformable one. NULL for a
+// number the link tree does not have.
+static const SPhysiqueLink *linkOfRef(const std::vector<SPhysiqueLink> &links, sint32 boneRef)
 {
-	if (!modRm) return nullptr;
-	uint n = modRm->nbReferences();
-	sint32 k;
-	if (boneRef < 0)
-		k = ~boneRef; // one's complement (rigid link)
-	else
-		k = boneRef - 1; // 1-based (deformable cross-link); 0 → the root-attach link -1
-	if (k < -1 || (uint)(k + 1) >= n) return nullptr;
-	if (k == -1)
-		return linkEnd(modRm, links, 0, 0); // root-attach link
-	CNodeImpl *endImpl = dynamic_cast<CNodeImpl *>(modRm->getReference((uint)(k + 1)));
-	INode *start;
-	if (endImpl)
-		start = endImpl->parent();
-	else if (links[k + 1].Parent >= 0)
-		start = linkEnd(modRm, links, links[k + 1].Parent, 0); // a branch without its end node
-	else
-	{
-		CNodeImpl *branchEnd = dynamic_cast<CNodeImpl *>(linkEnd(modRm, links, k + 1, 0));
-		start = branchEnd ? branchEnd->parent() : nullptr;
-	}
-	// A biped COM is not part of the DEFORMABLE spline tree: a cross-link (positive form)
-	// whose segment start lands on a linked sub-rig's COM ('Bip02' via parent('Bip02 Spine'))
-	// deforms by the bone the sub-rig is ATTACHED to — the COM's own parent ('Bip01 Spine2'
-	// on the kitin queen, corpus-pinned per-vertex against the reference clod). RIGID links
-	// (negative form) attach to the literal parent node — the kitihank/kitinagan references
-	// keep 'Bip02' itself as the deform bone for their rigid links, so the skip must not
-	// apply there.
-	if (boneRef > 0)
-	{
-		while (start && PMAX_RIG::isBipedComNode(start))
-		{
-			CNodeImpl *ci = dynamic_cast<CNodeImpl *>(start);
-			if (!ci) break;
-			start = ci->parent();
-		}
-	}
-	return start;
+	const uint32 number = boneRef < 0 ? 0u - (uint32)boneRef : (uint32)boneRef;
+	return number < links.size() ? &links[number] : nullptr;
 }
 
 // The weights of a vertex blended between several links as the program's Physique interface gives them to the export
@@ -284,12 +254,15 @@ bool decodePhysiqueWeights(CSceneClass *mod,
                            CStorageContainer *modApp,
                            std::vector<std::vector<SBoneWeight> > &outVertWeights,
                            std::string *err,
-                           std::vector<uint> *weightless)
+                           std::vector<uint> *weightless,
+                           std::vector<SPhysiqueLooseLink> *looseLinks)
 // clang-format on
 {
 	outVertWeights.clear();
 	if (weightless)
 		weightless->clear();
+	if (looseLinks)
+		looseLinks->clear();
 	if (!mod || !modApp)
 	{
 		if (err) *err = "null mod or modApp";
@@ -347,8 +320,10 @@ bool decodePhysiqueWeights(CSceneClass *mod,
 	std::vector<SPhysiqueLink> links;
 	if (!readLinkTree(mod, modRm->nbReferences(), links, err))
 		return false;
+	resolveLinkBones(modRm, links);
 
 	outVertWeights.resize(vertRecs.size());
+	std::map<uint, uint> looseVertices; // the vertices weighted on each loose link
 	uint unresolvedBones = 0;
 	uint totalBones = 0;
 	std::map<sint32, uint> unresolvedVals;
@@ -384,7 +359,10 @@ bool decodePhysiqueWeights(CSceneClass *mod,
 			memcpy(&weight, p, 4); p += 4;
 			(void)offset; // bind-pose only; not used for SkinWeights (Part M §M.3)
 			++totalBones;
-			INode *bone = resolveBoneRef(modRm, links, boneRef);
+			const SPhysiqueLink *link = linkOfRef(links, boneRef);
+			INode *bone = link ? link->Bone : nullptr;
+			if (link && link->Loose && (numBones == 1 || weight > 0.f))
+				++looseVertices[(uint)(link - &links[0])];
 			if (getenv("PMB_SKIN_DUMP_REFS"))
 				fprintf(stderr, "SKINREF v%u ref=%d -> '%s'\n", v, (int)boneRef,
 				        bone ? ucstring(bone->userName()).toUtf8().c_str() : "(null)");
@@ -417,6 +395,18 @@ bool decodePhysiqueWeights(CSceneClass *mod,
 			normalizeBlendedWeights(outVertWeights[v]);
 		if (weightless && weighsZero && outVertWeights[v].empty())
 			weightless->push_back(v);
+	}
+	if (looseLinks)
+	{
+		for (std::map<uint, uint>::const_iterator it = looseVertices.begin(); it != looseVertices.end(); ++it)
+		{
+			SPhysiqueLooseLink loose;
+			loose.Link = it->first;
+			loose.End = dynamic_cast<CNodeImpl *>(modRm->getReference(it->first));
+			loose.Bone = links[it->first].Bone;
+			loose.Vertices = it->second;
+			looseLinks->push_back(loose);
+		}
 	}
 	if (getenv("PMB_SKIN_STATS"))
 	{
@@ -673,9 +663,21 @@ bool applyPhysiqueSkinning(NL3D::CMesh::CMeshBuild &buildMesh,
 
 	std::vector<std::vector<SBoneWeight> > vertWeights;
 	std::vector<uint> weightless;
+	std::vector<SPhysiqueLooseLink> looseLinks;
 	if (isSkin ? !decodeSkinWeights(physMod, physApp, ucstring(node.userName()).toUtf8(), vertWeights, err)
-	           : !decodePhysiqueWeights(physMod, physApp, vertWeights, err, &weightless))
+	           : !decodePhysiqueWeights(physMod, physApp, vertWeights, err, &weightless, &looseLinks))
 		return false;
+	for (size_t i = 0; i < looseLinks.size(); ++i)
+	{
+		const SPhysiqueLooseLink &loose = looseLinks[i];
+		const std::string end = loose.End ? " (which ends at '" + ucstring(loose.End->userName()).toUtf8() + "')" : std::string();
+		const std::string taken = loose.Bone ? "here they deform by '" + ucstring(loose.Bone->userName()).toUtf8() + "', the next joint up in the link tree"
+		                                     : std::string("here the link has no bone, as no joint above it has a node");
+		fprintf(stderr, "WARNING: the Physique of '%s' weights %u vertices on link %u%s, which starts at a joint the file stores "
+		                "no node for: %s; the export plugin can leave such a link out and give its weight to the other links of "
+		                "the vertex. Assign those vertices to another link in the Physique modifier\n",
+		    ucstring(node.userName()).toUtf8().c_str(), loose.Vertices, loose.Link, end.c_str(), taken.c_str());
+	}
 	if (!weightless.empty())
 	{
 		// The export plugin divides the weights of such a vertex by their sum, 0, and writes not-a-number weights: the vertex

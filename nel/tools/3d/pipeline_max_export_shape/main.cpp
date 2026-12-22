@@ -535,9 +535,9 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 #ifndef PMB_SHAPE_NO_MAIN
 
 // Dump a loaded skinned shape's bone names + per-vertex SkinWeights (CMeshMRM and CMeshMRMSkinned
-// both expose getSkinWeights()/getBonesName()). Used to validate the Physique decode (boneRef =
-// ~index into the modifier's reference array; raw weight normalized top-4) field-by-field against
-// the reference .shape before committing to the full build path.
+// both expose getSkinWeights()/getBonesName()). Used to validate the Physique decode (the bone of each
+// link, the four highest weights divided by their sum) field-by-field against the reference .shape before
+// committing to the full build path.
 static const std::vector<NL3D::CMesh::CSkinWeight> *dumpSkinWeightsOf(NL3D::IShape *shape,
                                                                        std::vector<std::string> &bonesNames)
 {

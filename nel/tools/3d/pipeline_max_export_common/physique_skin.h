@@ -7,8 +7,9 @@
  *
  * Scope (2026-07-09 production path):
  *  - Physique mod-app 0x2500 → 0x2512 → 0x2504 → N × (0x2506 → 0x0989) per-vertex records.
- *  - boneRef = ~index into the Physique modifier's reference array (primary/rigid links);
- *    positive boneRefs (deformable cross-links, ~4 % of corpus) are tried as raw indices.
+ *  - A record names links of the modifier's link tree by their number (negative for a rigid link, positive for a
+ *    deformable one). A link deforms by the joint it starts at, which is the one its parent link ends at in that tree,
+ *    whatever node the end of the link hangs below in the scene.
  *  - Skeleton bone-id map = scene-tree walk from the skeleton root (first resolvable bone's
  *    top-level ancestor), matching the reference's buildSkeletonShape mapId order via
  *    orderedChildrenOf.
@@ -82,18 +83,30 @@ struct SBoneWeight
 	float Weight;
 };
 
+/// A link of a Physique modifier that starts at a joint the file stores no node for: the export plugin gives one such link
+/// the next joint up and another no bone, and what decides it is not known (see SPhysiqueLink in the source).
+struct SPhysiqueLooseLink
+{
+	uint Link; ///< its number in the link tree
+	PIPELINE::MAX::BUILTIN::INode *End; ///< the node its slot refers to, or NULL
+	PIPELINE::MAX::BUILTIN::INode *Bone; ///< the bone the decode takes: the next joint up, or NULL when there is none
+	uint Vertices; ///< the vertices weighted on it
+};
+
 /// Decode Physique mod-app 0x2500 payload into per-vertex bone weights (mesh vertex order).
 /// `mod` is the Physique scene object (for its reference bone table); `modApp` is the per-node
 /// 0x2500 container on the OSM Derived wrapper. Returns false if the payload is unreadable.
 /// Vertices that cannot resolve any bone get an empty list (caller may assign root fallback).
 /// `weightless` (optional) receives the vertices blended between several links that all weigh 0: they get an empty
-/// list too (the export plugin divides their weights by a sum of 0).
+/// list too (the export plugin divides their weights by a sum of 0). `looseLinks` (optional) receives the loose links the
+/// vertices are weighted on.
 // clang-format off
 bool decodePhysiqueWeights(PIPELINE::MAX::CSceneClass *mod,
                            PIPELINE::MAX::CStorageContainer *modApp,
                            std::vector<std::vector<SBoneWeight> > &outVertWeights,
                            std::string *err = nullptr,
-                           std::vector<uint> *weightless = nullptr);
+                           std::vector<uint> *weightless = nullptr,
+                           std::vector<SPhysiqueLooseLink> *looseLinks = nullptr);
 // clang-format on
 
 /// Walk the skeleton tree rooted at `root` (scene-order children) into a bone-id map + name list,
