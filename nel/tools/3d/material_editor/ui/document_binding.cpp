@@ -183,6 +183,42 @@ QString CDocumentEditTarget::readOnlyReason() const
 	return reason.isEmpty() ? QString("The material cannot be edited.") : reason;
 }
 
+QString CDocumentEditTarget::viewText(QString *label) const
+{
+	// a LightMap material: with the Lightmaps switch off (or unavailable for the model) its Normal stand-in (doc/: lightmaps built
+	// with the normal shader), lit by the lights of the view; on, the lightmaps of the preview
+	NLMTLDOC::CDocument *doc = document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
+	if (!node || node->kind() != NLMTLDOC::NodeNel || node->params().iShaderType != NLMTL::ShaderLightMap)
+		return QString();
+	QString line, words;
+	if (!m_Owner->m_ViewLightmapsUnavailable.isEmpty())
+	{
+		line = QString("The view shows this material without its lightmaps, as a Normal material lit by the lights of the view: Lightmaps cannot "
+		               "be shown for this scene (%1).")
+		           .arg(m_Owner->m_ViewLightmapsUnavailable);
+		words = "Shown without lightmaps: none for this scene";
+	}
+	else if (m_Owner->m_ViewLightmaps)
+	{
+		line = "Lightmaps is on: the view shows this material with the lightmaps calculated in the background, and the one dynamic light the "
+		       "game lets reach them (the camera light, marked LM in the Lights tab).";
+		words = "Shown with its lightmaps";
+	}
+	else
+	{
+		line = "Lightmaps is off: the view shows this material without its lightmaps, as a Normal material lit by the lights of the view. Switch "
+		       "Lightmaps on in the Lights tab to see the lightmaps, calculated in the background.";
+		words = "Shown without lightmaps: Lightmaps is off";
+	}
+	if (!node->params().Slots[0].Enabled || node->params().Slots[0].Kind == NLMTL::TexMapNone)
+		line += " It has no texture in texture slot 1: with Lightmaps on, the view draws it with a white "
+		        "texture in its place.";
+	if (label)
+		*label = words;
+	return line;
+}
+
 void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &levels, QStringList *details, QStringList *labels) const
 {
 	NLMTLDOC::CDocument *doc = document();
@@ -219,37 +255,13 @@ void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &leve
 		put(details, problem.Detail);
 		put(labels, problem.Label);
 	}
-	// what the view shows of a LightMap material now: with the Lightmaps switch off (or unavailable for the
-	// model) its Normal stand-in (doc/: lightmaps built with the normal shader), lit by the lights of the view;
-	// on, the lightmaps of the preview
-	if (node->kind() == NLMTLDOC::NodeNel && node->params().iShaderType == NLMTL::ShaderLightMap)
+	QString viewLabel;
+	const QString view = viewText(&viewLabel);
+	if (!view.isEmpty())
 	{
-		QString line, label;
-		if (!m_Owner->m_ViewLightmapsUnavailable.isEmpty())
-		{
-			line = QString("The view shows this material without its lightmaps, as a Normal material lit by the lights of the view: Lightmaps cannot "
-			               "be shown for this scene (%1).")
-			           .arg(m_Owner->m_ViewLightmapsUnavailable);
-			label = "Shown without lightmaps: none for this scene";
-		}
-		else if (m_Owner->m_ViewLightmaps)
-		{
-			line = "Lightmaps is on: the view shows this material with the lightmaps calculated in the background, and the one dynamic light the "
-			       "game lets reach them (the camera light, marked LM in the Lights tab).";
-			label = "Shown with its lightmaps";
-		}
-		else
-		{
-			line = "Lightmaps is off: the view shows this material without its lightmaps, as a Normal material lit by the lights of the view. Switch "
-			       "Lightmaps on in the Lights tab to see the lightmaps, calculated in the background.";
-			label = "Shown without lightmaps: Lightmaps is off";
-		}
-		if (!node->params().Slots[0].Enabled || node->params().Slots[0].Kind == NLMTL::TexMapNone)
-			line += " It has no texture in texture slot 1: with Lightmaps on, the view draws it with a white "
-			        "texture in its place.";
-		lines << line;
+		lines << view;
 		levels.append(ProblemInformation);
-		put(labels, label);
+		put(labels, viewLabel);
 	}
 	// a water shape the parameters give none for
 	for (std::map<int, CDocumentBindingDocument::SWaterView>::const_iterator it = m_Owner->m_Water.begin(); it != m_Owner->m_Water.end(); ++it)

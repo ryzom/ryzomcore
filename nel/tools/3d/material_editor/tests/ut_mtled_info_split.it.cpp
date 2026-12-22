@@ -406,6 +406,43 @@ TEST(CUTMtledInfoSplit, theTabHasTheMarkOfWhatIsWrong)
 	w.Window.close();
 }
 
+// How the view shows a LightMap material is said of every one of them and opens the section for none alone: it would come and go
+// between the sub-materials of a building. The tooltip of the name has it, also when Lightmaps is switched
+TEST(CUTMtledInfoSplit, howALightMapMaterialIsShownOpensNoSection)
+{
+	NEED_CORPUS();
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.start(error, false)) << error.toStdString();
+	ASSERT_TRUE(f.openFile(corpusGraphics() + "/stuff/fyros/decors/constructions/fy_cn_sheriff.max", error)) << error.toStdString();
+	NLMTLDOC::CDocument *doc = f.document();
+	CMaterialPanel *panel = f.window()->materialPanel();
+	int alone = 0, others = 0;
+	TMaterialId shown = 0;
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+	{
+		const NLMTLDOC::CMaterialNode *node = doc->node(id);
+		if (node->kind() != NLMTLDOC::NodeNel || node->params().iShaderType != NLMTL::ShaderLightMap)
+			continue;
+		f.controller()->selectMaterial(id);
+		const QVector<SNote> notes = panel->noteList()->notes();
+		ASSERT_FALSE(notes.isEmpty());
+		EXPECT_EQ("Shown without lightmaps: Lightmaps is off", notes.last().Label.toStdString());
+		EXPECT_TRUE(panel->nameEdit()->toolTip().contains("Shown without lightmaps: Lightmaps is off")) << panel->nameEdit()->toolTip().toStdString();
+		EXPECT_EQ(notes.size() > 1, panel->infoSplit()->isInfoShown()) << node->name().toStdString() << ": " << panel->messageText().toStdString();
+		(notes.size() > 1 ? others : alone) += 1;
+		shown = notes.size() == 1 ? (TMaterialId)id : shown;
+	}
+	EXPECT_GT(alone, 5);
+	EXPECT_GT(others, 0) << "a missing texture of one of them opens it";
+	ASSERT_TRUE(shown);
+	f.controller()->selectMaterial(shown);
+	f.window()->lighting()->setLightmaps(true);
+	EXPECT_TRUE(waitUntil([panel]() { return panel->nameEdit()->toolTip().contains("Shown with its lightmaps"); }, 60000)) << panel->nameEdit()->toolTip().toStdString();
+	EXPECT_FALSE(panel->infoSplit()->isInfoShown());
+	f.window()->lighting()->setLightmaps(false);
+}
+
 // A save that went well leaves nothing on the page: the backup it wrote is no matter of the material. What it did not write is a
 // warning there
 TEST(CUTMtledInfoSplit, aSaveThatWentWellLeavesNoNote)

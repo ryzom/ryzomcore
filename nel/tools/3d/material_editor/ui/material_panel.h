@@ -89,7 +89,7 @@ public:
 	CNoteList *noteList() const { return m_NoteList; }
 	/// The rollouts right under the name, and under them the section of what there is to say of the material: its notes, what
 	/// the export makes of a Standard material and its conversion, where it is used, and where the model keeps its NeL data. It is
-	/// shown for a material there is something to say of besides where it is used.
+	/// shown for a material there is something to say of besides where it is used and how the view shows its lightmaps.
 	CInfoSplit *infoSplit() const { return m_Split; }
 	/// The most serious level of what is wrong with the material (information for nothing), for a mark on the tab of the panel.
 	TProblemLevel noticeLevel() const { return m_NoticeLevel; }
@@ -152,6 +152,8 @@ private:
 	CInfoSplit *m_Split;
 	CNoteList *m_NoteList;
 	TProblemLevel m_NoticeLevel = ProblemInformation;
+	/// There is a note besides how the view shows the material.
+	bool m_AnyNote = false;
 	/// The texts of the notes in full.
 	QString m_MessageText;
 	QStringList m_SaveNotes;

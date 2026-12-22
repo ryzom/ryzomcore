@@ -208,6 +208,13 @@ public:
 	/// Each line of problems() in a few words, in the same order, for the line of the panel whose tooltip and details have the
 	/// text; an empty entry (the default: every one) where the line is the text itself, cut where the panel ends.
 	virtual QStringList problemLabels() const { return QStringList(); }
+	/// How the view shows the material where that depends on the view and not on the material (a LightMap material with Lightmaps off
+	/// or on): one of the lines of problems(), and its few words in label. Empty (the default) when there is nothing to say.
+	virtual QString viewText(QString *label = nullptr) const
+	{
+		(void)label;
+		return QString();
+	}
 	/// The controls that take edits. The default is NLMTL::enableState of the parameters, and
 	/// nothing for a material that cannot be edited.
 	virtual NLMTL::CEnableState enableState() const;

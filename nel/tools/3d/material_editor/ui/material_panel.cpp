@@ -228,6 +228,9 @@ void CMaterialPanel::updateState()
 {
 	QStringList lines;
 	QVector<SNote> notes;
+	QString viewWords;
+	const QString view = m_Target ? m_Target->viewText(&viewWords) : QString();
+	m_AnyNote = false;
 	if (m_Target)
 	{
 		const QString reason = m_Target->readOnlyReason();
@@ -240,6 +243,7 @@ void CMaterialPanel::updateState()
 		{
 			lines << shortenPaths(reason);
 			notes << readOnlyNote(reason);
+			m_AnyNote = true;
 		}
 		// a material of another class that cannot become a NeL Material here: what to do instead, beside the disabled
 		// button (once: a read-only document gives its own reason for both)
@@ -248,11 +252,13 @@ void CMaterialPanel::updateState()
 		{
 			lines << why;
 			notes << SNote(ProblemInformation, "It cannot be made a NeL Material here", why);
+			m_AnyNote = true;
 		}
 		for (int i = 0; i < problems.size(); ++i)
 		{
 			const TProblemLevel level = i < levels.size() ? (TProblemLevel)levels[i] : ProblemError;
 			lines << problems[i];
+			m_AnyNote = m_AnyNote || problems[i] != view;
 			notes << SNote(level, i < labels.size() ? labels[i] : QString(), problems[i], i < details.size() ? details[i] : QString());
 		}
 	}
@@ -265,6 +271,7 @@ void CMaterialPanel::updateState()
 	{
 		lines << "Last save: " + line;
 		notes << SNote(ProblemWarning, "Last save: " + line);
+		m_AnyNote = true;
 	}
 	m_MessageText = lines.join("\n");
 	m_NoteList->setNotes(notes);
@@ -290,9 +297,12 @@ void CMaterialPanel::updateState()
 	m_Use->setVisible(!uses.isEmpty());
 	QString renameReason;
 	const bool renamable = m_Target->canRename(renameReason);
-	// (where it is used is said here too: the section with it is not shown for a material there is nothing else to say of)
+	// (where it is used and how the view shows it are said here too: the section with them is not shown for a material there is
+	// nothing else to say of)
 	const QString rename = renamable ? QString("The name of the material: type another one and press Enter to rename it (one undo step)") : renameReason;
-	setNameEditable(renamable, uses.isEmpty() ? rename : uses + "\n" + rename);
+	QStringList tip = { uses, viewWords, rename };
+	tip.removeAll(QString());
+	setNameEditable(renamable, tip.join('\n'));
 	// a material of another class has no NeL parameters to show; a Standard material that is edited in place shows the
 	// values the export reads of it, and what the export makes of them
 	const bool nel = m_Target->params().Kind == NLMTL::MaterialNel;
@@ -315,22 +325,23 @@ void CMaterialPanel::updateState()
 	m_Convert->setVisible(!nel && m_Target->isStandardMaterial());
 	m_Convert->setEnabled(convertible);
 	// what the conversion changes is said before it is made
-	QString tip = why;
+	QString convertTip = why;
 	if (convertible)
 	{
-		tip = "Make it a NeL Material with the values it shows";
+		convertTip = "Make it a NeL Material with the values it shows";
 		const QStringList consequences = m_Target->convertConsequences();
 		for (int i = 0; i < consequences.size(); ++i)
-			tip += "\n- " + consequences[i];
+			convertTip += "\n- " + consequences[i];
 	}
-	m_Convert->setToolTip(tip);
+	m_Convert->setToolTip(convertTip);
 	updateInfoShown();
 }
 
 void CMaterialPanel::updateInfoShown()
 {
-	// where the material is used opens the section for no material alone: it is said for nearly every one
-	m_Split->setInfoShown(!m_NoteList->notes().isEmpty() || !m_StandardInfo->notes().isEmpty() || !m_Convert->isHidden() || !m_StorageRow->isHidden());
+	// where the material is used, and how the view shows a LightMap material, open the section for no material alone: they are said of
+	// nearly every one, and the section would come and go between two materials with nothing wrong
+	m_Split->setInfoShown(m_AnyNote || !m_StandardInfo->notes().isEmpty() || !m_Convert->isHidden() || !m_StorageRow->isHidden());
 }
 
 void CMaterialPanel::setNoticeLevel(TProblemLevel level)
