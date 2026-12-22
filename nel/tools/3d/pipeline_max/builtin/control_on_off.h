@@ -48,21 +48,20 @@ namespace BUILTIN {
  * \brief COnOffController
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
- *
- * The On/Off controller (class (0x984b8d27, 0x938f3e43), float controller superclass 0x9003).
+ * \author Claude Opus 5.6
+ (0x984b8d27, 0x938f3e43), float controller superclass 0x9003).
  * Its own chunks, after those of the reference maker: 0x0130 = the key count (u32), then per key
  * 0x0100 = the toggle time in ticks (u32) and 0x0110 = the key flags (u32), then 0x0140 = the
  * state before the first key (u32, 0 or 1). Chunks before 0x0130 and after 0x0140 are kept as
- * they are and not read. The value toggles at each key; most controllers have no key, the
- * parameter is then the constant initial state. Corpus census: every controller of the graphics
+ * they are and not read. The value toggles at each key, at the very tick of it (the probe P_key_eval);
+ * most controllers have no key, the parameter is then the constant initial state. Corpus census: every controller of the graphics
  * repository has this layout (keys 0, 1 or 2; key flags 0 or 1).
  *
  * The raw chunks stay authoritative (the overlay discipline of CParamBlock2): parse locates them
  * without claiming them, build re-emits them verbatim. The edits rewrite the 4-byte values in
  * place; a change of the key count replaces the key chunks through CSceneClass::spliceOrphans.
- * This is the one decode of the class: the exporters read the state at the time of the file through it
- * (stateAtFileTime), and an
- * object whose chunks do not have the layout is reported as such (valid() is false, layoutError
+ * This is the one decode of the class: the exporters read the state at the time the scene is read at
+ * through it (stateAtFileTime), and an object whose chunks do not have the layout is reported as such (valid() is false, layoutError
  * says where), never read with a guess.
  */
 class COnOffController : public CReferenceTarget
@@ -102,28 +101,25 @@ public:
 	bool stateAt(sint32 tick, bool &state) const;
 	/// The same, false when the chunks are not read
 	bool stateAt(sint32 tick) const;
-	/// The state at the time of the file, as the exporters read it: the initial state when the controller has no key,
-	/// the state at tick 0 (stateAt) in a file saved at tick 0. A controller with keys in a file saved at another time
-	/// throws EValueAtTime: the program's state at a time other than frame 0 is not proven against it (the toggles of a
-	/// key at that very time least of all). False with layoutError when the chunks are not read.
+	/// The state at the time the scene is read at (readTime), as the exporters read it: the initial state when the
+	/// controller has no key, else the state at that time (stateAt). A controller with keys in a file that does not store
+	/// its time throws EValueAtTime. False with layoutError when the chunks are not read.
 	bool stateAtFileTime(bool &state) const;
 	//@}
 
 	//! \name Edit (valid between parse and clean)
 	//@{
 	bool setInitialState(bool state, std::string &err);
-	/// Make the state at tick 0 the given one: the state before the first toggle flips when it
-	/// differs; the toggle times stay (the states between later toggles flip with it).
-	bool setStateAt0(bool state, std::string &err);
+	/// Make the state at the time the scene is read at (stateAtFileTime) the given one: the state before the first toggle
+	/// flips when it differs; the toggle times stay (the states between later toggles flip with it). Refused where that
+	/// time is not known and the controller has keys.
+	bool setStateAtFileTime(bool state, std::string &err);
 	/// Replace the toggle times (strictly increasing). Key i keeps the flags of the stored key i;
 	/// keys past the stored count get flags 0, the value of unselected keys.
 	bool setToggleTimes(const std::vector<sint32> &times, std::string &err);
 	/// Replace the keys with these times and flags (as toggleTimes and keyFlags returned them), to
 	/// put back keys read from the same file.
 	bool setToggleKeys(const std::vector<sint32> &times, const std::vector<uint32> &flags, std::string &err);
-	/// Whether the edits above may be made: a controller with keys (now, or after the edit when keysAfter) is edited in a
-	/// file saved at tick 0 only, as its state is read with keys at frame 0 only (stateAtFileTime). why says so otherwise
-	bool keysWritableAtFileTime(bool keysAfter, std::string &why) const;
 	//@}
 
 protected:

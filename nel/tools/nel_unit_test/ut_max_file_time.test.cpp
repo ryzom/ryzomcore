@@ -321,7 +321,9 @@ TEST(CUTMaxFileTime, APacsPrimitiveNotReadAtTheTimeOfTheFileNamesItsNode)
 // A value of a material that is not read at the time of the file is named as a value of the material and of its parameter,
 // not as one of the node that uses it: the test scene with its stored time moved to frame 25 and keys that are not evaluated,
 // among them those of the shader type of the NeL Material nel_keyed (a Bezier Float controller). The shape of its node
-// nel_keyed_node is not built, and the error names the node, the parameter and the material
+// nel_keyed_node is not built, and the error names the node, the parameter and the material. The Export texture matrix switch
+// of nel_onoff (an On/Off controller with a key at frame 10) has the state of its toggles there: the shape of its node
+// is built
 TEST(CUTMaxFileTime, AValueOfAMaterialNotReadAtTheTimeOfTheFileNamesTheMaterialAndTheParameter)
 {
 	CScratchDir scratch("max_file_time_material");
@@ -336,6 +338,7 @@ TEST(CUTMaxFileTime, AValueOfAMaterialNotReadAtTheTimeOfTheFileNamesTheMaterialA
 	                                         "the file (the parameter 'iShader' of the material 'nel_keyed': its Bezier Float controller"))
 	    << output;
 	EXPECT_FALSE(NLMISC::CFile::fileExists(outDir + "nel_keyed_node.shape"));
+	EXPECT_TRUE(NLMISC::CFile::fileExists(outDir + "nel_onoff_node.shape")) << output;
 }
 
 // The placement of a map at frame 0 where that lies between two keys of a Bezier Float controller: the value on the curve, which

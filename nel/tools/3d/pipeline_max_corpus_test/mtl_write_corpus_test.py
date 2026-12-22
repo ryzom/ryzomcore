@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the refusals of the edit tier of mtl_write_corpus.py: an edit the library refuses for the time its file was
 saved at is counted apart, and fails the gate when the expected refusals do not list it, as an expected refusal of a
-file of the run that does not happen does; of mtl_write_expected_refusals.txt, which reads as such a list; and of the
+file of the run that does not happen does; of mtl_write_expected_refusals.txt, which reads as such a list, of none; and of the
 pool the tiers run in, which gives the results of each tier in the order of the files and starts the files of a tier
 without waiting for the tier before it.
 
@@ -47,7 +47,7 @@ class RefusalTest(unittest.TestCase):
     def test_the_list_beside_the_script_reads_and_gives_its_files(self):
         expected, error = tool_failures.read(os.path.join(HERE, "mtl_write_expected_refusals.txt"), mtl_write_corpus.EDIT_KINDS)
         self.assertIsNone(error)
-        self.assertEqual({CUTE.lower(): {"on-off": False}}, dict(expected))
+        self.assertEqual({}, dict(expected))
 
 
 class PoolTest(unittest.TestCase):

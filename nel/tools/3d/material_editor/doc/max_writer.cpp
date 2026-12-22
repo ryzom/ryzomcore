@@ -1241,9 +1241,12 @@ std::string CMaxMaterialWriter::controllerNote(uint32 index, TParamId id, const 
 	{
 		const COnOffController *onOff = dynamic_cast<const COnOffController *>(s.Controller);
 		if (!onOff || onOff->keyCount() == 0) return std::string();
+		sint32 ticks = 0;
+		std::string why;
+		const std::string time = onOff->readTime(ticks, why) ? onOff->timeText(ticks) : std::string("the time of the file");
 		return label + " is driven by an On/Off controller with " + NLMISC::toString(onOff->keyCount())
-		    + " toggle(s): its state before the first toggle was inverted to give the new value at frame 0, so its state after each toggle is inverted too"
-		    + (derived ? " (the flag follows the shader type; the export reads it at frame 0 only)" : "");
+		    + " toggle(s): its state before the first toggle was inverted to give the new value at " + time + ", so its state after each toggle is inverted too"
+		    + (derived ? " (the flag follows the shader type; the export reads it at " + time + " only)" : std::string());
 	}
 	if (s.Kind == SScalar::FloatController)
 	{
@@ -1277,7 +1280,7 @@ bool CMaxMaterialWriter::writeScalar(uint32 index, TParamId id, const CParamValu
 	if (s.Kind == SScalar::OnOff)
 	{
 		const std::string note = controllerNote(index, id, s, false);
-		if (apply && !dynamic_cast<COnOffController *>(s.Controller)->setStateAt0(value.asBool(), err))
+		if (apply && !dynamic_cast<COnOffController *>(s.Controller)->setStateAtFileTime(value.asBool(), err))
 		{
 			problem = quotedLabel(id) + ": " + err;
 			return false;
@@ -1349,12 +1352,14 @@ bool CMaxMaterialWriter::writeDerivedFlags(uint32 index, const CMaterialParams &
 		}
 		else
 		{
-			// An On/Off controller: its state at tick 0 follows the shader type (the parameters keep
-			// what the exporter reads for the flag). A controller whose state at tick 0 is already
-			// the target is not touched.
+			// An On/Off controller: its state at the time the scene is read at follows the shader type (the
+			// parameters keep what the exporter reads for the flag). A controller whose state there is
+			// already the target is not touched.
 			COnOffController *onOff = dynamic_cast<COnOffController *>(s.Controller);
-			const bool changes = onOff && onOff->stateAt(0) != target;
-			if (apply && !onOff->setStateAt0(target, err))
+			sint32 ticks = 0;
+			std::string noTime;
+			const bool changes = onOff && (!onOff->readTime(ticks, noTime) || onOff->stateAt(ticks) != target);
+			if (apply && !onOff->setStateAtFileTime(target, err))
 			{
 				problems.push_back(label + ": " + quotedLabel(id) + ": " + err);
 				ok = false;

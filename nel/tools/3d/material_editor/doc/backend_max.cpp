@@ -751,20 +751,20 @@ static QString timeOfScene(const PMAXLOAD::SLoadedMax &scene)
 
 /// Whether a file is read at frame 0 instead of the time it was saved at (SLoadContext::ReadAtFrame0): one whose time is
 /// not frame 0, or not known. A file saved at frame 0 is read there either way
-static bool readsAtFrame0(const SLoadContext &context, const PMAXLOAD::SLoadedMax &scene)
+static bool readsAtFrame0(const SLoadContext &context, const PIPELINE::MAX::CScene *scene)
 {
 	sint32 ticks = 0;
 	std::string why;
-	return context.ReadAtFrame0 && scene.Scene && !(scene.Scene->fileTime(ticks, why) && ticks == 0);
+	return context.ReadAtFrame0 && scene && !(scene->fileTime(ticks, why) && ticks == 0);
 }
 
 /// The scene read at frame 0 where readsAtFrame0 says so (PIPELINE::MAX::CScene::setGivenFrame, which takes frame 0 at
 /// any frame rate)
-static void readAtFrame0Where(const SLoadContext &context, PMAXLOAD::SLoadedMax &scene)
+static void readAtFrame0Where(const SLoadContext &context, PIPELINE::MAX::CScene *scene)
 {
 	std::string why;
 	if (readsAtFrame0(context, scene))
-		scene.Scene->setGivenFrame(0, why);
+		scene->setGivenFrame(0, why);
 }
 
 void CMaxBackend::readFileLights()
@@ -3066,7 +3066,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		                   .arg(context.Path);
 		return false;
 	}
-	readAtFrame0Where(context, m_Scene);
+	readAtFrame0Where(context, m_Scene.Scene);
 	// The scene and the image a save starts from must be the same file
 	{
 		std::vector<uint8> again;
@@ -3095,7 +3095,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		sint32 ticks = 0;
 		std::string why;
 		result.TimeKnown = m_Scene.Scene->fileTime(ticks, why);
-		result.ShownAtFrame0 = readsAtFrame0(context, m_Scene);
+		result.ShownAtFrame0 = readsAtFrame0(context, m_Scene.Scene);
 		if (result.TimeKnown)
 		{
 			result.TimeTicks = ticks;
@@ -3104,7 +3104,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 				result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
 				    QString("The file was saved with the time slider at %1, and is shown at frame 0 (View > Show Frame 0): the view, the samples and "
 				            "every export show and write the scene at frame 0, as a build that runs the export plugin from a script exports it, and "
-				            "the export tools run with --frame 0. The keys of its animated values are not edited here: the file stores their "
+				            "the export tools run with --frame 0. The keys of its animated numbers are not edited here: the file stores their "
 				            "values at %1, which an edit of the keys would leave as they were.")
 				        .arg(result.TimeText)));
 			else if (ticks != 0)
@@ -3144,6 +3144,8 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		else
 		{
 			m_Loaded = std::move(loaded);
+			// (an edit of an On/Off controller sets its state at the time the scene is shown at)
+			readAtFrame0Where(context, m_Loaded->scene());
 			m_LoadedWriter.reset(new CMaxMaterialWriter(*m_Loaded));
 			if (!m_LoadedWriter->fileWritable(err))
 				m_SaveUnavailable = QString("Saving '%1' is not available: %2.").arg(context.Path, fromUtf8(err));
@@ -4708,6 +4710,7 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 	}
 	QStringList problems, notes;
 	{
+		readAtFrame0Where(m_Context, fresh.scene());
 		CMaxMaterialWriter writer(fresh);
 		collectChanges(document, writer, false, problems, notes);
 		if (problems.isEmpty())
@@ -5026,7 +5029,7 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 	PMAXLOAD::SLoadedMax view;
 	if (PMAXLOAD::loadMaxFile(path, view, true))
 	{
-		readAtFrame0Where(m_Context, view);
+		readAtFrame0Where(m_Context, view.Scene);
 		freeScene();
 		m_Scene = view;
 		MAXSHAPE::dropChangedSceneCaches();

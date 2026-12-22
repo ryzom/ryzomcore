@@ -715,12 +715,6 @@ public:
 			}
 		return false;
 	}
-	virtual bool lockedAtFileTime(CMaxDocument &doc, std::string &why)
-	{
-		// (the edit adds a toggle: the controller has keys after it)
-		COnOffController *oo = dynamic_cast<COnOffController *>(object(doc, m_Index));
-		return oo && !oo->keysWritableAtFileTime(true, why);
-	}
 	virtual bool apply(CMaxDocument &doc, bool forward, std::string &err)
 	{
 		COnOffController *oo = dynamic_cast<COnOffController *>(object(doc, m_Index));

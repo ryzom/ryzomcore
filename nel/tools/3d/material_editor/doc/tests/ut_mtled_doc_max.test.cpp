@@ -2842,7 +2842,8 @@ TEST(CUTMtledDocMax, AValueNotReadAtTheTimeOfTheFileLeavesItsNodeOut)
 }
 
 // A copy of the test scene whose stored time says frame 25 and whose keys are not evaluated: the NeL Material nel_keyed, whose
-// shader type a Bezier Float controller drives, is not read, takes no edit, and says why; and so is the skeleton
+// shader type a Bezier Float controller drives, is not read, takes no edit, and says why; and so is the skeleton. The Export
+// texture matrix of nel_onoff, driven by an On/Off controller with a key at frame 10, has the state of its toggles there
 TEST(CUTMtledDocMax, AMaterialNotReadAtTheTimeOfTheFileIsNotShown)
 {
 	CScratchProject project("doc_max_file_time_material");
@@ -2853,11 +2854,16 @@ TEST(CUTMtledDocMax, AMaterialNotReadAtTheTimeOfTheFileIsNotShown)
 	ASSERT_TRUE(project.initSession(session));
 	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
 	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
-	const CMaterialNode *keyed = nullptr;
+	const CMaterialNode *keyed = nullptr, *onOff = nullptr;
 	for (TNodeId id : doc->nodeIds())
+	{
 		if (doc->node(id)->name() == "nel_keyed")
 			keyed = doc->node(id);
-	ASSERT_TRUE(keyed);
+		if (doc->node(id)->name() == "nel_onoff")
+			onOff = doc->node(id);
+	}
+	ASSERT_TRUE(keyed && onOff);
+	EXPECT_NE(NodeUnsupported, onOff->kind()) << onOff->readOnlyReason().toStdString();
 	EXPECT_EQ(NodeUnsupported, keyed->kind());
 	// (the value is named as one of the parameter of the material, not of a node)
 	EXPECT_TRUE(keyed->readOnlyReason().startsWith("The material is not read at the time the file was saved at: the parameter 'iShader' of "

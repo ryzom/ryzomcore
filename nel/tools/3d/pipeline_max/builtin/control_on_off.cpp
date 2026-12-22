@@ -3,6 +3,7 @@
  * \brief COnOffController
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
+ * \author Claude Opus 5.6
  */
 
 /*
@@ -217,33 +218,13 @@ bool COnOffController::stateAtFileTime(bool &state) const
 	sint32 ticks = 0;
 	std::string why;
 	const bool known = readTime(ticks, why);
-	if (m_Times.empty() || (known && ticks == 0)) return stateAt(0, state);
-	if (known)
-		why = NLMISC::toString("it toggles at %u keys, and the tools read the state of an On/Off controller with keys at frame 0 only", (uint)m_Times.size());
-	uint32 frame = 0;
-	throw EValueAtTime(ucstring(classDesc()->displayName()).toUtf8(), classDesc()->classId(), ticks, known ? timeText(ticks) : std::string("the time of its file"), why,
-	    known && givenFrame(frame));
-}
-
-bool COnOffController::keysWritableAtFileTime(bool keysAfter, std::string &why) const
-{
-	if (m_Times.empty() && !keysAfter) return true;
-	sint32 ticks = 0;
-	std::string noTime;
-	const bool known = fileTime(ticks, noTime);
-	if (known && ticks == 0) return true;
-	why = "the file was saved at " + (known ? timeText(ticks) : std::string("a time it does not store"))
-	    + ", and the state of an On/Off controller with keys is read at frame 0 only: its keys and its state are edited in a file saved with the "
-	      "time slider at frame 0";
-	uint32 frame = 0;
-	if (givenFrame(frame))
-		why += " (the file is read here at frame " + NLMISC::toString(frame) + ", but the tools read it again at the frame it was saved at, where they refuse that state)";
-	return false;
+	if (known || m_Times.empty()) return stateAt(ticks, state);
+	throw EValueAtTime(ucstring(classDesc()->displayName()).toUtf8(), classDesc()->classId(), why);
 }
 
 bool COnOffController::setInitialState(bool state, std::string &err)
 {
-	if (!layoutVersionKnown(err) || !keysWritableAtFileTime(false, err)) return false;
+	if (!layoutVersionKnown(err)) return false;
 	if (!m_Valid)
 	{
 		err = m_LayoutError;
@@ -253,21 +234,28 @@ bool COnOffController::setInitialState(bool state, std::string &err)
 	return true;
 }
 
-bool COnOffController::setStateAt0(bool state, std::string &err)
+bool COnOffController::setStateAtFileTime(bool state, std::string &err)
 {
-	if (!layoutVersionKnown(err) || !keysWritableAtFileTime(false, err)) return false;
+	if (!layoutVersionKnown(err)) return false;
 	if (!m_Valid)
 	{
 		err = m_LayoutError;
 		return false;
 	}
-	if (stateAt(0) == state) return true;
+	sint32 ticks = 0;
+	std::string why;
+	if (!readTime(ticks, why) && !m_Times.empty())
+	{
+		err = "the state of the On/Off controller at the time of the file is not known: " + why;
+		return false;
+	}
+	if (stateAt(ticks) == state) return true;
 	return setInitialState(!initialState(), err);
 }
 
 bool COnOffController::setToggleTimes(const std::vector<sint32> &times, std::string &err)
 {
-	if (!layoutVersionKnown(err) || !keysWritableAtFileTime(!times.empty(), err)) return false;
+	if (!layoutVersionKnown(err)) return false;
 	if (!m_Valid)
 	{
 		err = m_LayoutError;
@@ -282,7 +270,7 @@ bool COnOffController::setToggleTimes(const std::vector<sint32> &times, std::str
 
 bool COnOffController::setToggleKeys(const std::vector<sint32> &times, const std::vector<uint32> &flags, std::string &err)
 {
-	if (!layoutVersionKnown(err) || !keysWritableAtFileTime(!times.empty(), err)) return false;
+	if (!layoutVersionKnown(err)) return false;
 	if (!m_Valid)
 	{
 		err = m_LayoutError;

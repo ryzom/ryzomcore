@@ -3758,7 +3758,7 @@ TEST(MtledCtrl, AMaxFileShownAtFrame0)
 			if (tab.get("messages").at(k).get("text").getString()
 			    == "The file was saved with the time slider at frame 50, and is shown at frame 0 (View > Show Frame 0): the view, the samples and "
 			       "every export show and write the scene at frame 0, as a build that runs the export plugin from a script exports it, and the "
-			       "export tools run with --frame 0. The keys of its animated values are not edited here: the file stores their values at "
+			       "export tools run with --frame 0. The keys of its animated numbers are not edited here: the file stores their values at "
 			       "frame 50, which an edit of the keys would leave as they were.")
 				++said;
 		}

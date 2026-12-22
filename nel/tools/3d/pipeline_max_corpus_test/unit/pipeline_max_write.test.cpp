@@ -514,6 +514,8 @@ TEST(PipelineMaxWrite, OnOffController)
 	ASSERT_TRUE(oo.valid());
 	EXPECT_TRUE(oo.initialState());
 	EXPECT_TRUE(oo.stateAt(0));
+	// (the probe P_key_eval: the state is another from the very tick of a key)
+	EXPECT_TRUE(oo.stateAt(4799));
 	EXPECT_FALSE(oo.stateAt(4800));
 	std::string err;
 	std::vector<sint32> t;
@@ -558,8 +560,64 @@ TEST(PipelineMaxWrite, OnOffController)
 	EXPECT_FALSE(b.layoutError().empty());
 	bool state;
 	EXPECT_FALSE(b.stateAt(0, state));
-	EXPECT_FALSE(b.setStateAt0(true, err));
+	EXPECT_FALSE(b.setStateAtFileTime(true, err));
 	EXPECT_EQ(writeObject(b), broken);
+}
+
+// An On/Off controller of the test scene in the scene read at another time than tick 0: its state is that of its toggle (at
+// frame 10) there, and an edit of the state gives it there. In a file that does not store its time a controller with keys has
+// no state, and takes none
+TEST(PipelineMaxWrite, OnOffControllerAtATime)
+{
+	CMaxDocument doc(fullSceneClassRegistry());
+	std::string err;
+	ASSERT_TRUE(doc.load(PIPELINE_MAX_TEST_SCENE, err, false)) << err;
+	CScene *scene = doc.scene();
+	COnOffController *c = nullptr;
+	for (uint32 i = 0; i < scene->container()->storageObjectCount() && !c; ++i)
+	{
+		c = dynamic_cast<COnOffController *>(scene->container()->getByStorageIndex(i));
+		if (c && (!c->valid() || c->keyCount() != 1)) c = nullptr;
+	}
+	ASSERT_TRUE(c != nullptr);
+	ASSERT_EQ(1600, c->toggleTimes()[0]);
+	const bool initial = c->initialState();
+	const uint32 frames[] = { 0, 9, 10, 25 };
+	bool state;
+	for (size_t i = 0; i < sizeof(frames) / sizeof(frames[0]); ++i)
+	{
+		ASSERT_TRUE(scene->setGivenFrame(frames[i], err)) << err;
+		ASSERT_TRUE(c->stateAtFileTime(state));
+		EXPECT_EQ(frames[i] < 10 ? initial : !initial, state) << frames[i];
+	}
+	EXPECT_TRUE(c->setStateAtFileTime(!initial, err)) << err;
+	EXPECT_EQ(initial, c->initialState()) << "it has that state there already";
+	EXPECT_TRUE(c->setStateAtFileTime(initial, err)) << err;
+	EXPECT_EQ(!initial, c->initialState());
+	ASSERT_TRUE(c->stateAtFileTime(state));
+	EXPECT_EQ(initial, state);
+
+	scene->clearGivenFrame();
+	scene->readFileTime(static_cast<const std::vector<uint8> *>(NULL));
+	try
+	{
+		c->stateAtFileTime(state);
+		ADD_FAILURE() << "a state at a time that is not known";
+	}
+	catch (const EValueAtTime &e)
+	{
+		EXPECT_FALSE(e.TimeKnown);
+		EXPECT_NE(std::string::npos, e.text().find("has no value at the time of its file that the tools read: the file has no Config stream, which stores the "
+		                                           "time it was saved at. Read the file at frame 0, or save it again, which stores its time"))
+		    << e.text();
+	}
+	EXPECT_FALSE(c->setStateAtFileTime(true, err));
+	EXPECT_EQ("the state of the On/Off controller at the time of the file is not known: the file has no Config stream, which stores the time it was "
+	          "saved at",
+	    err);
+	ASSERT_TRUE(scene->setGivenFrame(0, err)) << err;
+	EXPECT_TRUE(c->stateAtFileTime(state));
+	EXPECT_EQ(!initial, state);
 }
 
 namespace {

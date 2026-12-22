@@ -6,6 +6,5 @@
 # so the library refuses it and says why. A refusal the list does not give, or one it gives for a file of the run that
 # does not happen, fails the test.
 
-# on-off: saved at frame 36 (5760 ticks); its On/Off controller has no key, and the edit adds a toggle, after which its
-# state would be read at frame 36 from a stored state the edit leaves as it was
-on-off:stuff/tryker/agents/monsters/homins_degeneres/cute/animation/anims/tr_mo_cute_a_atk_02.max
+# None: the two files of the graphics folder saved away from frame 0 hold no controller with keys the edits change (the On/Off
+# controller of tr_mo_cute_a_atk_02.max, saved at frame 36, takes a toggle: its state is read from its toggles at any time).
