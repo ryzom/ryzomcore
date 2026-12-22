@@ -10,5 +10,9 @@ if [ -z "$RC_CLIENT" ]; then
 	echo "ERROR: ryzom_client_dev was not found in $RC_CLIENT_DIRS_RELEASE, build the client first (code_build_game_dev.sh)" >&2
 	exit 1
 fi
-nohup "$RC_CLIENT" "--ctrl-listen=client_dev#" --ctrl-trusted "$@" > /dev/null 2>&1 &
-disown
+if [ "${1:-}" = "--mcp" ]; then
+	nohup "$RC_CLIENT" "--ctrl-listen=client_dev#" --ctrl-trusted "$@" > /dev/null 2>&1 &
+	disown
+else
+	exec "$RC_CLIENT"
+fi
