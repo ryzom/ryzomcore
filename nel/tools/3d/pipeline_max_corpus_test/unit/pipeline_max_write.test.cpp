@@ -466,7 +466,7 @@ TEST(PipelineMaxWrite, BezierFloatKeys)
 	ASSERT_TRUE(c.range(r0, r1));
 	EXPECT_EQ(r1, 9600);
 	EXPECT_EQ(c.keys()[1].InTan, 0.25f);
-	EXPECT_EQ(c.keys()[1].Extra[1], 8.0f);
+	EXPECT_EQ(c.keys()[1].OutLen, 8.0f);
 	EXPECT_TRUE(c.setKeyTime(1, 4800, err));
 	EXPECT_TRUE(c.setKeyValue(0, 0.0f, err));
 	EXPECT_EQ(writeObject(c), bytes);

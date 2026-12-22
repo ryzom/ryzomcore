@@ -97,8 +97,9 @@ struct EValueAtTime : public NLMISC::Exception
  * Common fields: Time is in the modelling program's ticks (4800/s, 160/frame); Flags is the key-flags dword
  * (Bezier: tangent types at bits 7..9 in / 10..12 out, BEZKEY_STEP = 2).
  *
- * "Extra" fields are interpolation caches rebuilt by Max at load time (cached quats/tangent
- * data); they are preserved verbatim for roundtrip but their semantics are not decoded.
+ * The tangents of keys whose type is not custom, the tangents of TCB keys, and the rotation quaternions of TCB keys are
+ * what the modelling program made of the keys when the file was saved. It makes them again when it has loaded a file
+ * (KEYINTERPOLATION). They are preserved verbatim for roundtrip, as the "Extra" fields, whose meaning is not known.
  */
 
 /// Linear Position (0x2002, 0) — chunk 0x2513
@@ -136,7 +137,9 @@ struct CStorageLinFloatKey
 	float Val;
 };
 
-/// Bezier Float (0x2007, 0) — chunk 0x2525
+/// Bezier Float (0x2007, 0) — chunk 0x2525. InTan/OutTan are in value units per tick, InTan with the sign turned (the value
+/// of its handle less that of the key); InLen/OutLen are the lengths of the handles, in parts of the span, -1 where
+/// there is no span
 struct CStorageBezFloatKey
 {
 	sint32 Time;
@@ -144,11 +147,12 @@ struct CStorageBezFloatKey
 	float Val;
 	float InTan;
 	float OutTan;
-	float Extra[2];
+	float InLen;
+	float OutLen;
 };
 
 /// Bezier Position / Point3 (0x2008, 0) — chunk 0x2526. InTan/OutTan are in value units per
-/// tick (the reference exporter multiplies by 4800 for NeL's per-second convention).
+/// tick (the reference exporter multiplies by 4800 for NeL's per-second convention). InLen/OutLen as for Bezier Float.
 struct CStorageBezPoint3Key
 {
 	sint32 Time;
@@ -156,7 +160,9 @@ struct CStorageBezPoint3Key
 	float Val[3];
 	float InTan[3];
 	float OutTan[3];
-	float Extra[9];
+	float InLen[3];
+	float OutLen[3];
+	float Extra[3];
 };
 
 /// Bezier Scale (0x2010, 0), chunk 0x2528. Layout resolved against the fauna direct-reference

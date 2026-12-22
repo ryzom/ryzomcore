@@ -4,8 +4,8 @@
  * \date 2026-12-22
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.6
- * How the modelling program evaluates the keys of its Linear and TCB controllers between two keys, and
- * past the first and the last key.
+ * How the modelling program evaluates the keys of its Linear, Bezier and TCB controllers between
+ * two keys, past the first and the last key, and which tangents it gives them.
  */
 
 /*
@@ -31,6 +31,7 @@
 #include "key_interpolation.h"
 
 // STL includes
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -63,6 +64,8 @@ inline float add(float a, float b) { return r((double)a + (double)b); }
 inline float sub(float a, float b) { return r((double)a - (double)b); }
 inline float quot(float a, float b) { return r((double)a / (double)b); }
 
+// 1/3, the length of a handle that is not custom
+const float s_Third = 1.0f / 3.0f;
 // Below it (measured: between 9.54e-7 and 1.01e-6) the angle between two rotations counts as none
 const double s_NearlySame = 1e-6;
 // How near a full turn the program takes an angle for one
@@ -125,6 +128,71 @@ float hermite(float v0, float v1, float outTangent, float inTangent, float u)
 	const float h2 = sub(u3, sub(mul(2.0f, u2), u));
 	const float h3 = sub(u3, u2);
 	return add(add(add(mul(outTangent, h2), mul(inTangent, h3)), mul(v0, h0)), mul(v1, h1));
+}
+
+namespace {
+
+// The place on the curve with the times t0 <= x1, x2 <= t1 of its handles where its time is t. The times are monotonic
+// along it (the handles stay between the keys), so halving finds it to the last bit of the double.
+double curvePlace(double t, double t0, double x1, double x2, double t1)
+{
+	double low = 0.0, high = 1.0;
+	for (int i = 0; i < 60; ++i)
+	{
+		const double w = (low + high) / 2.0;
+		const double s = 1.0 - w;
+		if (t0 * s * s * s + 3.0 * x1 * s * s * w + 3.0 * x2 * s * w * w + t1 * w * w * w < t)
+			low = w;
+		else
+			high = w;
+	}
+	return (low + high) / 2.0;
+}
+
+// How far from its key the handle of a side is in time, in ticks
+double handleTime(const SSide &side, double span, double ticksPerFrame)
+{
+	if (side.Type != TangentCustom) return span * s_Third;
+	if (side.Auto) return r(r(span / ticksPerFrame) * (double)s_Third) * ticksPerFrame;
+	return r(span * side.Length);
+}
+
+} /* anonymous namespace */
+
+float bezier(sint32 time0, sint32 time1, sint32 ticks, float v0, float v1, const SSide &leaving, const SSide &arriving, double ticksPerFrame)
+{
+	if (leaving.Type == TangentStep || arriving.Type == TangentStep) return v0;
+	const double span = (double)time1 - (double)time0;
+	const float u = r(((double)ticks - (double)time0) / span);
+	const float third = r(span * s_Third);
+	if (leaving.Type != TangentCustom && arriving.Type != TangentCustom)
+	{
+		const float p1 = add(v0, mul(leaving.Tangent, third));
+		const float p2 = add(v1, mul(arriving.Tangent, third));
+		const float s = sub(1.0f, u);
+		const float u2 = mul(u, u);
+		const float a = add(mul(s, v0), mul(mul(3.0f, u), p1));
+		const float b = add(mul(a, s), mul(mul(3.0f, u2), p2));
+		return add(mul(b, s), mul(u, mul(u2, v1)));
+	}
+	// The values of the handles. A linear side beside a custom one points at the other key, whatever tangent it stores.
+	double p1, p2;
+	if (leaving.Type == TangentLinear)
+		p1 = add(v0, mul(sub(v1, v0), s_Third));
+	else if (leaving.Type == TangentCustom && !leaving.Auto)
+		p1 = r(v0 + (double)r(leaving.Tangent * ticksPerFrame) * (double)r(r(span * leaving.Length) / ticksPerFrame));
+	else
+		p1 = r(v0 + (double)leaving.Tangent * (double)third);
+	if (arriving.Type == TangentLinear)
+		p2 = (double)v1 + mul(sub(v0, v1), s_Third);
+	else if (arriving.Type == TangentCustom)
+		p2 = (double)v1 + (double)mul(arriving.Tangent, arriving.Auto ? s_Third : arriving.Length) * span;
+	else
+		p2 = (double)v1 + r((double)mul(arriving.Tangent, s_Third) * span);
+	const double t = r(time0 + u * span);
+	const double w = curvePlace(t, time0, r(time0 + handleTime(leaving, span, ticksPerFrame)), time1 - handleTime(arriving, span, ticksPerFrame), time1);
+	const double s = 1.0 - w;
+	return r(v0 * s * s * s + 3.0 * p1 * s * s * w + 3.0 * p2 * s * w * w + v1 * w * w * w);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -335,6 +403,110 @@ bool tcbRotation(const CStorageTCBRotKey *keys, const STCBRotations &rotations, 
 	for (int c = 0; c < 4; ++c)
 		middle[c] = -middle[c];
 	return squad(middle, middle, k1.In, k1.Rot, add(sub(s, mul(2.0f, turns)), 1.0f), out);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tangents
+
+namespace {
+
+// The slope from the key i to the next, not rounded
+double slope(const std::vector<SBezierKey> &keys, uint i)
+{
+	return sub(keys[i + 1].Value, keys[i].Value) / ((double)keys[i + 1].Time - (double)keys[i].Time);
+}
+
+// The slope through a key between two others: those of its two sides, each weighted by the time of the other side
+float smoothSlope(const std::vector<SBezierKey> &keys, uint i)
+{
+	const double before = (double)keys[i].Time - (double)keys[i - 1].Time;
+	const double after = (double)keys[i + 1].Time - (double)keys[i].Time;
+	const float weightBefore = r(after / (before + after));
+	const float weightAfter = r(before / (before + after));
+	return add(r(slope(keys, i - 1) * weightBefore), r(slope(keys, i) * weightAfter));
+}
+
+// The slope at a key of the span between it and its neighbour (the next, or the one before it) that has the smooth slope
+// at the neighbour: twice the slope of the span less that one. The slope of the span itself where the neighbour is an end.
+float towardsSmooth(const std::vector<SBezierKey> &keys, uint i, bool next)
+{
+	const double s = slope(keys, next ? i : i - 1);
+	const uint neighbour = next ? i + 1 : i - 1;
+	if (neighbour == 0 || neighbour + 1 == keys.size()) return r(s);
+	return sub(r(2.0 * s), smoothSlope(keys, neighbour));
+}
+
+// The slope through an auto key: none at an end, a top or a bottom, else that from the key before to the one after, less
+// where the two sides differ much, so that the curve stays between the keys
+float autoSlope(const std::vector<SBezierKey> &keys, uint i)
+{
+	if (i == 0 || i + 1 == keys.size()) return 0.0f;
+	const double d0 = sub(keys[i].Value, keys[i - 1].Value);
+	const double d1 = sub(keys[i + 1].Value, keys[i].Value);
+	if (!(d0 * d1 > 0.0)) return 0.0f;
+	const double time = (double)keys[i + 1].Time - (double)keys[i - 1].Time;
+	const double q = ((double)keys[i].Time - (double)keys[i - 1].Time) / time;
+	const double whole = sub(keys[i + 1].Value, keys[i - 1].Value) / time;
+	const double limit1 = d1 / d0 * pow(1.0 + q, 4.0);
+	const double limit0 = d0 / d1 * pow(2.0 - q, 4.0);
+	return r(whole * std::min(1.0, std::min(limit0, limit1)));
+}
+
+// The slope of a side of a key; false for one that holds its own
+bool sideSlope(const std::vector<SBezierKey> &keys, uint i, bool leaving, bool mate, float &out)
+{
+	const SBezierKey &k = keys[i];
+	const uint type = leaving ? keyOutType(k.Flags) : keyInType(k.Flags);
+	const uint other = leaving ? keyInType(k.Flags) : keyOutType(k.Flags);
+	const bool isAuto = type == TangentCustom && (leaving ? k.AutoOut : k.AutoIn);
+	const bool outside = leaving ? i + 1 == keys.size() : i == 0;
+	switch (type)
+	{
+	case TangentStep:
+	case TangentSlow:
+		out = 0.0f;
+		return true;
+	case TangentLinear:
+	case TangentFast:
+		if (outside) return false;
+		if (type == TangentFast)
+			out = r(2.0 * slope(keys, leaving ? i : i - 1));
+		else if ((leaving ? keyInType(keys[i + 1].Flags) : keyOutType(keys[i - 1].Flags)) == TangentLinear)
+			out = r(slope(keys, leaving ? i : i - 1));
+		else
+			out = towardsSmooth(keys, i, leaving);
+		return true;
+	case TangentSmooth:
+	case TangentCustom:
+		if (type == TangentCustom && !isAuto) return false;
+		if (i > 0 && i + 1 < keys.size() && other != type)
+		{
+			// The curve goes on through the key as its other side arrives or leaves
+			return !mate && sideSlope(keys, i, !leaving, true, out);
+		}
+		if (type == TangentCustom)
+			out = autoSlope(keys, i);
+		else if (i > 0 && i + 1 < keys.size())
+			out = smoothSlope(keys, i);
+		else if (outside)
+			return false;
+		else
+			out = towardsSmooth(keys, i, leaving);
+		return true;
+	default:
+		return false;
+	}
+}
+
+} /* anonymous namespace */
+
+bool bezierTangent(const std::vector<SBezierKey> &keys, uint i, bool leaving, float &tangent)
+{
+	if (keys.size() < 2 || (leaving ? i + 1 == keys.size() : i == 0)) return false;
+	float s;
+	if (!sideSlope(keys, i, leaving, false, s)) return false;
+	tangent = leaving ? s : -s;
+	return true;
 }
 
 } /* namespace KEYINTERPOLATION */
