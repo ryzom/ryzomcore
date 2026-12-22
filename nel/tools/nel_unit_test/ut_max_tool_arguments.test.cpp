@@ -39,6 +39,8 @@
 
 #include "ut_pipeline_scratch.h"
 #include "ut_max_edit_copy.h"
+#include "../3d/pipeline_max/stored_paths.h"
+#include "../3d/pipeline_max/builtin/storage/app_data.h"
 #include "../3d/pipeline_max_export_common/tool_contracts.h"
 
 using NLUTPIPELINE::CScratchDir;
@@ -381,6 +383,113 @@ TEST(CUTMaxToolArguments, TheNodeMeshToolRefusesWhatItDoesNotTake)
 	args.push_back(good);
 	EXPECT_EQ(0, tool.run(args, output)) << output;
 	EXPECT_TRUE(NLMISC::CFile::fileExists(tool.outPath("/a.max"))) << output;
+}
+#endif
+
+#ifdef PMB_TOOL_PIPELINE_MAX_REWRITE_ASSETS
+// The asset path tool: it took no argument, and rewrote the files below a folder named in its source whatever it was given;
+// now that is the command tree alone, and the commands on one file say what they do not take
+TEST(CUTMaxToolArguments, TheAssetPathToolRefusesWhatItDoesNotTake)
+{
+	CToolCases tool(PMB_TOOL_PIPELINE_MAX_REWRITE_ASSETS, "pipeline_max_rewrite_assets", "max_tool_args_rewrite_assets");
+	CScratchDir scratch("max_tool_args_rewrite_assets_db");
+	const std::string db = scratch.dir();
+	tool.expectCommonCases(argsOf("list", "--db", db.c_str(), "{in}"));
+	tool.expectUsageError(argsOf("frobnicate", "{in}"), "ERROR: unknown command 'frobnicate' (pipeline_max_rewrite_assets --help lists what it takes)\n");
+	tool.expectUsageError(argsOf("tree", "{in}"), "ERROR: unexpected argument '");
+	tool.expectUsageError(argsOf("list", "{in}", "--db"), tool.withoutValue("--db"));
+	tool.expectUsageError(argsOf("list", "--bogus-option", "{in}"), tool.unknown("--bogus-option"));
+	tool.expectUsageError(argsOf("list", "{in}", "{in2}"), tool.unexpected(tool.in2()));
+	tool.expectUsageError(argsOf("share", "{in}"), "ERROR: share takes a file and the file it writes (pipeline_max_rewrite_assets --help lists what it takes)\n");
+	tool.expectUsageError(argsOf("share", "{in}", "{in}"), "ERROR: the edit is written to another file than '");
+	tool.expectUsageError(argsOf("share", "{in}", "{out}/a.max", "x"), tool.unexpected("x"));
+	tool.expectUsageError(argsOf("set", "{in}", "{out}/a.max", "a.ps"), "ERROR: set takes a stored path and its new path, one or more times (pipeline_max_rewrite_assets --help lists what it takes)\n");
+}
+
+// The asset path tool on the files of the particle systems and the interface files of the nodes. share stores the paths of
+// the network share whose file the graphics folder has as paths of the graphics folder, leaves the one whose file is not
+// there, with a warning, and writes nothing for a file without one to store; set stores one path in place of another, and
+// refuses one no object stores and a new one that is no file of the graphics folder
+TEST(CUTMaxToolArguments, TheAssetPathToolStoresThePathsOfTheShareAsPathsOfTheGraphicsFolder)
+{
+	using namespace PIPELINE::MAX;
+	CToolCases tool(PMB_TOOL_PIPELINE_MAX_REWRITE_ASSETS, "pipeline_max_rewrite_assets", "max_tool_args_rewrite_assets_share");
+	CScratchDir scratch("max_tool_args_rewrite_assets_graphics");
+	const std::string db = scratch.mkdir("graphics"), in = scratch.dir() + "in.max";
+	scratch.write("graphics/sfx/buildings/braziera.ps", "a");
+	scratch.write("graphics/stuff/interface.max", "b");
+	{
+		// ps_a on the share, its file there; ps_plain on the share, one folder too high; an interface file without its slashes
+		CMaxDocument document;
+		std::string why;
+		ASSERT_TRUE(document.load(PIPELINE_MAX_TEST_SCENE, why)) << why;
+		std::vector<SStoredPath> paths;
+		CSceneClassContainer *container = document.scene()->container();
+		for (CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+		{
+			BUILTIN::CNodeImpl *node = dynamic_cast<BUILTIN::CNodeImpl *>(it->second);
+			if (node && ucstring(node->userName()).toUtf8() == "col_int")
+				ASSERT_TRUE(node->appData()->setScriptText(MeshInterfaceFileEntry, "amiga\\3d\\database\\stuff\\interface.max"));
+		}
+		storedPaths(document.scene(), paths);
+		uint set = 0;
+		for (size_t i = 0; i < paths.size(); ++i)
+		{
+			if (paths[i].Nodes == std::vector<std::string>(1, "ps_a"))
+				set += setStoredPath(paths[i], "\\\\Amiga\\3D\\Database\\SFX\\buildings\\BrazierA.ps", why) ? 1 : 0;
+			else if (paths[i].Nodes == std::vector<std::string>(1, "ps_plain"))
+				set += setStoredPath(paths[i], "\\\\Amiga\\3D\\Database\\SFX\\BrazierA.ps", why) ? 1 : 0;
+		}
+		ASSERT_EQ(2u, set) << why;
+		ASSERT_TRUE(document.saveCopy(in, why)) << why;
+	}
+	std::string output;
+	EXPECT_EQ(0, tool.run(argsOf("list", "--db", db.c_str(), in.c_str()), output)) << output;
+	EXPECT_NE(std::string::npos, output.find("\tshare\t\\\\Amiga\\3D\\Database\\SFX\\buildings\\BrazierA.ps\tps_a")) << output;
+	EXPECT_NE(std::string::npos, output.find("\tmissing\t\\\\Amiga\\3D\\Database\\SFX\\BrazierA.ps\tps_plain")) << output;
+	EXPECT_NE(std::string::npos, output.find("\tshare\tamiga\\3d\\database\\stuff\\interface.max\tcol_int")) << output;
+
+	std::vector<std::string> args = argsOf("share", "--db", db.c_str(), in.c_str());
+	args.push_back(scratch.dir() + "shared.max");
+	output.clear();
+	EXPECT_EQ(0, tool.run(args, output)) << output;
+	EXPECT_NE(std::string::npos, output.find("WARNING: " + in + ": the path '\\\\Amiga\\3D\\Database\\SFX\\BrazierA.ps' (1 objects) stays as it is: the graphics folder '")) << output;
+	output.clear();
+	EXPECT_EQ(0, tool.run(argsOf("list", "--db", db.c_str(), (scratch.dir() + "shared.max").c_str()), output)) << output;
+	EXPECT_NE(std::string::npos, output.find("\tgraphics\tR:\\graphics\\SFX\\buildings\\BrazierA.ps\tps_a")) << output;
+	EXPECT_NE(std::string::npos, output.find("\tmissing\t\\\\Amiga\\3D\\Database\\SFX\\BrazierA.ps\tps_plain")) << output;
+	EXPECT_NE(std::string::npos, output.find("\tgraphics\tR:\\graphics\\stuff\\interface.max\tcol_int")) << output;
+
+	// nothing left to store: nothing written
+	args = argsOf("share", "--db", db.c_str(), (scratch.dir() + "shared.max").c_str());
+	args.push_back("{out}/again.max");
+	output.clear();
+	EXPECT_EQ(3, tool.run(args, output)) << output;
+	EXPECT_NE(std::string::npos, output.find(": no path of the network share has its file in the graphics folder: nothing written\n")) << output;
+	EXPECT_FALSE(NLMISC::CFile::fileExists(tool.outPath("/again.max"))) << output;
+
+	const struct
+	{
+		const char *Stored, *New, *Said;
+		int Code;
+	} cases[] = {
+		{ "\\\\Amiga\\3D\\Database\\SFX\\braziera.ps", "R:\\graphics\\SFX\\buildings\\BrazierA.ps", ": no particle system and no node stores the path '\\\\Amiga\\3D\\Database\\SFX\\braziera.ps'", 1 },
+		{ "\\\\Amiga\\3D\\Database\\SFX\\BrazierA.ps", "R:\\graphics\\SFX\\BrazierA.ps", ": the new path 'R:\\graphics\\SFX\\BrazierA.ps' is no path of a file of the graphics folder '", 1 },
+		{ "\\\\Amiga\\3D\\Database\\SFX\\BrazierA.ps", "\\\\Amiga\\3D\\Database\\SFX\\buildings\\BrazierA.ps", "' is no path of a file of the graphics folder '", 1 },
+		{ "\\\\Amiga\\3D\\Database\\SFX\\BrazierA.ps", "R:\\graphics\\SFX\\buildings\\BrazierA.ps", "1\t\\\\Amiga\\3D\\Database\\SFX\\BrazierA.ps\tR:\\graphics\\SFX\\buildings\\BrazierA.ps\n", 0 },
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+	{
+		args = argsOf("set", "--db", db.c_str(), (scratch.dir() + "shared.max").c_str());
+		args.push_back("{out}/set.max");
+		args.push_back(cases[i].Stored);
+		args.push_back(cases[i].New);
+		output.clear();
+		EXPECT_EQ(cases[i].Code, tool.run(args, output)) << output;
+		NLMISC::strFindReplace(output, "\r", "");
+		EXPECT_NE(std::string::npos, output.find(cases[i].Said)) << output;
+		EXPECT_EQ(cases[i].Code == 0, NLMISC::CFile::fileExists(tool.outPath("/set.max"))) << output;
+	}
 }
 #endif
 

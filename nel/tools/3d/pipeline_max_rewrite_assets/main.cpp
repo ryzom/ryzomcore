@@ -1,7 +1,14 @@
 /**
  * \file main.cpp
+ * \brief pipeline_max_rewrite_assets: the file paths a .max file stores, listed and rewritten
+ *
+ * The commands list, share and set work on one file and write another (path_commands.h). The command tree is the batch the
+ * tool was made as: it rewrites the texture and scene paths of every .max file below the folder named in this source
+ * (SrcDirectoryRecursiveHandle), in place, by the rules of rewritePath; the folders and the switches are the constants below,
+ * to be set before a build.
  * \author Jan Boon (Kaetemi)
  * \author Claude Sonnet 5
+ * \author Claude Opus 5.6
  */
 /*
  * Copyright (C) 2012  by Jan Boon (Kaetemi)
@@ -33,6 +40,8 @@
 #include <vector>
 #include <utility>
 
+#include <nel/misc/app_context.h>
+#include <nel/misc/cmd_args.h>
 #include <nel/misc/file.h>
 #include <nel/misc/vector.h>
 #include "nel/misc/dynloadlib.h"
@@ -65,6 +74,9 @@
 #include "../pipeline_max/builtin/i_node.h"
 #include "../pipeline_max/update1/editable_mesh.h"
 #include "../pipeline_max/epoly/editable_poly.h"
+
+#include "../pipeline_max_export_common/tool_args.h"
+#include "path_commands.h"
 
 #include <boost/algorithm/string.hpp>
 using namespace std;
@@ -1498,8 +1510,8 @@ void handleFile(const std::string &path)
 	}
 }
 
-// int __stdcall WinMain(void *, void *, void *, int)
-int main(int argc, char **argv)
+/// The command tree (see the file comment)
+void rewriteTree()
 {
 	printf("Pipeline Max Rewrite Assets\n");
 
@@ -1529,7 +1541,62 @@ int main(int argc, char **argv)
 
 	for (std::set<std::string>::iterator it = MissingFiles.begin(), end = MissingFiles.end(); it != end; ++it)
 		nlinfo("Missing: '%s'", (*it).c_str());
+}
 
+static void usage(FILE *f)
+{
+	fprintf(f, "usage: pipeline_max_rewrite_assets list [--db <graphics folder>] <file.max>\n"
+	           "       pipeline_max_rewrite_assets share [--db <graphics folder>] <file.max> <out.max>\n"
+	           "       pipeline_max_rewrite_assets set [--db <graphics folder>] <file.max> <out.max> <stored path> <new path>...\n"
+	           "       pipeline_max_rewrite_assets tree\n"
+	           "       pipeline_max_rewrite_assets --help\n"
+	           "  list, share and set are about the paths the export opens a file by as they are stored: the files of the\n"
+	           "  particle systems and the interface files of the nodes.\n"
+	           "  list:  a line for each: its kind, the index of its object, where its file is (graphics: in the graphics\n"
+	           "         folder at that place; share: stored by the network share of the database, and in the graphics folder\n"
+	           "         at the same place; missing: not in the graphics folder), the path, the nodes it is for\n"
+	           "  share: stores the paths of the network share (\\\\Amiga\\3D\\Database\\...) whose file the graphics folder has as\n"
+	           "         R:\\graphics\\..., and writes the scene to <out.max>\n"
+	           "  set:   stores a new path in every object that stores exactly the first one, for each pair of paths given, and\n"
+	           "         writes the scene to <out.max>\n"
+	           "  tree:  rewrites the texture and scene paths of the .max files below the folder named in the source of this\n"
+	           "         program, in place\n"
+	           "  --db:  the graphics folder; without it, the one of the project the file is in\n"
+	           "exit codes: 0 ok, 1 error, 2 usage error (nothing read or written), 3 no path of the share to store otherwise\n"
+	           "(no output written)\n");
+}
+
+// int __stdcall WinMain(void *, void *, void *, int)
+int main(int argc, char **argv)
+{
+	// the arguments in UTF-8, whatever the code page of the system
+	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
+	NLMISC::CApplicationContext appContext;
+	if (argc < 2)
+	{
+		usage(stderr);
+		return TOOLARGS::ExitUsage;
+	}
+	if (TOOLARGS::isHelp(argv[1]))
+	{
+		usage(stdout);
+		return TOOLARGS::ExitOk;
+	}
+	if (TOOLARGS::refused(PATHCOMMANDS::Tool, argv[1], NULL))
+		return TOOLARGS::ExitUsage;
+	if (PATHCOMMANDS::isCommand(argv[1]))
+		return PATHCOMMANDS::run(argc, argv);
+	if (std::string(argv[1]) != "tree")
+	{
+		fprintf(stderr, "ERROR: unknown command '%s' (%s --help lists what it takes)\n", argv[1], PATHCOMMANDS::Tool);
+		return TOOLARGS::ExitUsage;
+	}
+	if (argc > 2)
+	{
+		TOOLARGS::sayUnexpected(PATHCOMMANDS::Tool, argv[2]);
+		return TOOLARGS::ExitUsage;
+	}
+	rewriteTree();
 	return 0;
 }
 

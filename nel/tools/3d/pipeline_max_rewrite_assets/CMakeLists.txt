@@ -5,11 +5,14 @@ ADD_EXECUTABLE(pipeline_max_rewrite_assets)
 target_sources(pipeline_max_rewrite_assets
 		PRIVATE
 		main.cpp
+		path_commands.cpp
+		path_commands.h
 )
 
 TARGET_LINK_LIBRARIES(pipeline_max_rewrite_assets
 	PRIVATE
 	pipeline_max
+	pipeline_max_export_common
 	NeL::misc
 	Boost::boost
 )
