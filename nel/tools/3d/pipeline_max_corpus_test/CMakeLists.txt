@@ -305,13 +305,17 @@ IF (Python3_Interpreter_FOUND)
 	# Measured 2026-12-22 again after the decomposition of a matrix is the modelling program's to the bit (244 shapes
 	# identical that differed in the last bits of their default transform): 2217 ident + 170 floateq + 997
 	# lightmap-verified + 66 mapext-verified = 3450 good; 23 differ + 116 lightmap-diff - 1 collapse = 138 charged.
+	# Measured 2026-12-22 a third time after a Physique link without a bone (the kitin queen identical) and against the
+	# reference whose six male shoulder parts and five Tryker hairs the export plugin of this tree wrote again (all
+	# eleven identical): 2229 ident + 170 floateq + 997 lightmap-verified + 65 mapext-verified = 3461 good; 12 differ
+	# + 116 lightmap-diff - 1 collapse = 127 charged.
 	# The exports expected to fail are the shape entries of gltf_corpus_expected_failures.txt, each with its reason; a
 	# file that fails and is not listed fails the test, and so does a listed file that does not fail.
 	# A shape or a material animation of one name that several files of a project write is an ASSET ERROR line naming
 	# all its writers; same_name_outputs.txt lists those of the graphics folder, and one it does not list, or a listed
 	# one that is gone, fails the test (as in the scripts of the other kinds, same_name.py).
 	ADD_TEST(NAME pipeline_max_shape_corpus
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3450 --max-diff 138 --mrm-collapse 1
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3461 --max-diff 127 --mrm-collapse 1
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -380,7 +384,7 @@ IF (Python3_Interpreter_FOUND)
 	# tier (2e-6/32-ULP, normals 1e-4) must hold under the Max-2010-matching compiler/float
 	# model too (the floors of the x64 build). Self-skips (exit 77) without that build tree.
 	ADD_TEST(NAME pipeline_max_shape_corpus_vs2008
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3450 --max-diff 138 --mrm-collapse 1
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3461 --max-diff 127 --mrm-collapse 1
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin ${NEL_CORPUS_VS2008_BIN}
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -505,8 +509,8 @@ IF (Python3_Interpreter_FOUND)
 	SET_TESTS_PROPERTIES(pipeline_max_workspace PROPERTIES SKIP_RETURN_CODE 77)
 
 	# cmb_corpus.py: T1/T2/T3 over the 16 direct RBankCmbSourceDirectories construction files
-	# (gated, DIRECT_DIFF_BUDGET 0) and T3 over the ligo bricks (--ligo, gated, LIGO_DIFF_BUDGET 14: on 2026-12-22
-	# 207 byte-identical, 14 differ, no brick whose export fails). See the script docstring for the known open diff
+	# (gated, DIRECT_DIFF_BUDGET 0) and T3 over the ligo bricks (--ligo, gated, LIGO_DIFF_BUDGET 2: on 2026-12-22
+	# 219 byte-identical, 2 differ, no brick whose export fails). See the script docstring for the known open diff
 	# classes. The collision meshes of one name several bricks write are held against same_name_outputs.txt.
 	ADD_TEST(NAME pipeline_max_cmb_corpus
 		COMMAND ${Python3_EXECUTABLE} cmb_corpus.py --t1 --t2 --t3 --ligo --gate-t3 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
