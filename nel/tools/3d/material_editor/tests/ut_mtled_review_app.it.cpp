@@ -188,7 +188,7 @@ void reviewLighting(CEditorFixture &f, const QString &model)
 	f.window()->showLightingPanel();
 	f.window()->lightingPanel()->refresh();
 	f.settle(100);
-	saveLighting(f.window()->lightingPanel()->grab().toImage(), QString("%1_panel.png").arg(model));
+	saveLighting(f.window()->lightingPanel()->rolloutStack()->widget()->grab().toImage(), QString("%1_panel.png").arg(model));
 	// the window with the Lights tab shown
 	saveLighting(f.window()->grabWindow(), QString("%1_window_with_panel.png").arg(model));
 	f.window()->leftTabs()->setCurrentIndex(0);
@@ -304,7 +304,7 @@ TEST(CUTMtledReviewApp, lightingFileLights)
 	f.frame();
 	f.window()->lightingPanel()->refresh();
 	f.settle(100);
-	saveLighting(f.window()->lightingPanel()->grab().toImage(), "atelier_panel_file_lights_only.png");
+	saveLighting(f.window()->lightingPanel()->rolloutStack()->widget()->grab().toImage(), "atelier_panel_file_lights_only.png");
 	f.window()->leftTabs()->setCurrentIndex(0);
 }
 

@@ -281,7 +281,7 @@ TEST(CUTMtledReviewGuide, workshopPanelsAndDialogs)
 	f.window()->showLightingPanel();
 	f.window()->lightingPanel()->refresh();
 	f.settle(150);
-	save(f.window()->lightingPanel()->grab().toImage(), "lighting_panel_lightmaps_off.png");
+	save(f.window()->lightingPanel()->rolloutStack()->widget()->grab().toImage(), "lighting_panel_lightmaps_off.png");
 	f.window()->leftTabs()->setCurrentIndex(0);
 
 	// the presets on the workshop with the lights of the file on, the view alone, framed on the building (the largest

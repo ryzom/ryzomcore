@@ -69,6 +69,7 @@
 #include "widgets/color_swatch.h"
 #include "widgets/elided_controls.h"
 #include "widgets/gradient_slider.h"
+#include "widgets/rollout.h"
 #include "widgets/spinner.h"
 
 #ifdef NL_MTLED_WITH_ASSIMP
@@ -972,8 +973,9 @@ TEST(CUTMtledLighting, fileLightsLightTheModel)
 	ASSERT_TRUE(f.open("models/dark.gltf", error)) << error.toStdString();
 	EXPECT_EQ(lighting->lighting().setState(LightSetFile), SetEmpty);
 	EXPECT_EQ(lighting->fileMessage(), QString("This file has no lights."));
-	ASSERT_EQ(f.window()->lightingPanel()->fileMessage()->lines().size(), 1);
-	EXPECT_EQ(f.window()->lightingPanel()->fileMessage()->lines()[0], QString("This file has no lights."));
+	EXPECT_EQ(f.window()->lightingPanel()->fileMessage()->text(), QString("This file has no lights."));
+	EXPECT_FALSE(f.window()->lightingPanel()->fileMessage()->isHidden());
+	EXPECT_EQ(f.window()->lightingPanel()->noticeLevel(), ProblemInformation) << "a file without lights is as it is";
 	ASSERT_TRUE(f.open("models/lamps.gltf", error)) << error.toStdString();
 	EXPECT_EQ(lighting->lighting().setState(LightSetFile), SetPartial);
 	EXPECT_FALSE(lighting->lighting().find(red)->Enabled);
@@ -1030,8 +1032,8 @@ namespace {
 QList<QWidget *> shownControls(CLightingPanel *panel, const SLighting &lighting)
 {
 	QList<QWidget *> controls;
-	controls << panel->presetCombo() << panel->resetButton() << panel->lightmapsCheck() << panel->lightmapSettingsCombo() << panel->lightmapStatus() << panel->ambientSwatch()
-	         << panel->perModelSpinner() << panel->fileMessage() << panel->summary();
+	controls << panel->presetCombo() << panel->resetButton() << panel->lightmapsCheck() << panel->lightmapSettingsCombo() << panel->ambientSwatch() << panel->perModelSpinner()
+	         << panel->fileMessage();
 	for (int set = 0; set < LightSetCount; ++set)
 		controls << panel->setCheck((TLightSet)set);
 	for (const SLight &light : lighting.Lights)
@@ -1102,7 +1104,8 @@ TEST(CUTMtledLighting, theLightsTabTakesTheWidthOfTheLeftPanel)
 	CLightingPanel *panel = window->lightingPanel();
 	QScrollArea *scroll = window->findChild<QScrollArea *>("lightsScroll");
 	ASSERT_TRUE(scroll != nullptr);
-	ASSERT_EQ(scroll->widget(), (QWidget *)panel);
+	ASSERT_EQ(scroll, (QScrollArea *)panel->rolloutStack());
+	QWidget *rollouts = scroll->widget();
 	QSplitter *upper = window->upperSplitter();
 	const int total = upper->width() - upper->handleWidth();
 	const int asShown = upper->sizes().at(0);
@@ -1118,13 +1121,18 @@ TEST(CUTMtledLighting, theLightsTabTakesTheWidthOfTheLeftPanel)
 		SCOPED_TRACE(width.Name);
 		upper->setSizes(QList<int>() << width.Width << total - width.Width);
 		f.settle();
-		// nothing to scroll to sideways: the panel is as wide as the tab shows
+		// nothing to scroll to sideways: the rollouts are as wide as the tab shows, up to the width one line of the longest name needs
 		EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
 		EXPECT_FALSE(scroll->horizontalScrollBar()->isVisible());
-		EXPECT_EQ(panel->width(), scroll->viewport()->width());
-		// and as high as its lines are at that width: the tab scrolls down to its last line, not past it
-		ASSERT_GT(panel->height(), scroll->viewport()->height());
-		EXPECT_EQ(panel->summary()->mapTo(panel, QPoint(0, panel->summary()->height())).y() + panel->layout()->contentsMargins().bottom(), panel->height());
+		EXPECT_EQ(rollouts->width(), std::min(rollouts->maximumWidth(), scroll->viewport()->width()));
+		// and as high as their lines are at that width: the tab scrolls down to its last line, not past it
+		ASSERT_GT(rollouts->height(), scroll->viewport()->height());
+		{
+			const QWidget *last = panel->roleLabel(lighting->lighting().lightsOf(LightSetFile).back()->Id);
+			const int below = rollouts->height() - last->mapTo(rollouts, QPoint(0, last->height())).y();
+			EXPECT_GE(below, 0);
+			EXPECT_LE(below, 12);
+		}
 		const QList<QWidget *> controls = shownControls(panel, lighting->lighting());
 		EXPECT_GE(controls.size(), 20 * 4);
 		for (QWidget *control : controls)
@@ -1169,8 +1177,6 @@ TEST(CUTMtledLighting, theLightsTabTakesTheWidthOfTheLeftPanel)
 		{
 			SCOPED_TRACE(id);
 			QCheckBox *check = panel->lightCheck(id);
-			if (QScrollArea *list = panel->findChild<QScrollArea *>("lightingFileLights"); list && list->isAncestorOf(check))
-				list->ensureWidgetVisible(check, 0, 4);
 			scroll->ensureWidgetVisible(check, 0, 4);
 			f.settle();
 			const QPoint box(8, check->height() / 2);
@@ -1187,9 +1193,9 @@ TEST(CUTMtledLighting, theLightsTabTakesTheWidthOfTheLeftPanel)
 	window->leftTabs()->setCurrentIndex(0);
 }
 
-// The list of the lights of the file takes the height the tab has left: in a low window it is a short list that scrolls, in a high
-// one it has every light or ends where the tab does, and the tab itself scrolls in neither more than it must
-TEST(CUTMtledLighting, theLightsOfTheFileTakeTheHeightTheTabHasLeft)
+// The list of the lights of the file is as high as its lights, however many they are, and scrolls with the tab alone: there is no
+// second scroll bar in it. In a window that holds every light nothing scrolls
+TEST(CUTMtledLighting, theLightsOfTheFileAreAllInTheTab)
 {
 	CEditorFixture f;
 	writeManyLightsGltf(f.Project, "models/hall.gltf", 14, "A lamp of the great hall, number ");
@@ -1204,31 +1210,41 @@ TEST(CUTMtledLighting, theLightsOfTheFileTakeTheHeightTheTabHasLeft)
 	window->showLightingPanel();
 	f.settle();
 	CLightingPanel *panel = window->lightingPanel();
-	QScrollArea *tab = window->findChild<QScrollArea *>("lightsScroll");
-	ASSERT_TRUE(tab != nullptr);
-	QScrollArea *list = panel->fileLights();
-	const int low = list->height();
-	EXPECT_TRUE(list->verticalScrollBar()->isVisible());
+	QScrollArea *tab = panel->rolloutStack();
+	QWidget *list = window->findChild<QWidget *>("lightingFileLights");
+	ASSERT_TRUE(list != nullptr);
+	const auto holdsEveryLight = [&]() {
+		QScrollArea *own = nullptr;
+		for (QWidget *parent = list->parentWidget(); parent && parent != tab && !own; parent = parent->parentWidget())
+			own = qobject_cast<QScrollArea *>(parent);
+		EXPECT_EQ(own, nullptr) << "the list scrolls in the tab alone";
+		for (const SLight *light : window->lighting()->lighting().lightsOf(LightSetFile))
+		{
+			const QWidget *check = panel->lightCheck(light->Id);
+			if (!list->rect().contains(QRect(check->mapTo(list, QPoint(0, 0)), check->size())))
+				return ::testing::AssertionFailure() << light->Id << " is outside the list";
+		}
+		return ::testing::AssertionSuccess();
+	};
+	EXPECT_TRUE(holdsEveryLight());
 	EXPECT_GT(tab->verticalScrollBar()->maximum(), 0) << "the window is low: the built-in lights alone fill the tab";
+	const int fourteen = list->height();
 
 	window->resize(1600, 1700);
 	f.settle();
-	EXPECT_GT(list->height(), low);
-	EXPECT_FALSE(list->verticalScrollBar()->isVisible()) << "the 14 lights fit";
-	EXPECT_EQ(0, tab->verticalScrollBar()->maximum());
+	EXPECT_TRUE(holdsEveryLight());
+	EXPECT_EQ(fourteen, list->height());
+	EXPECT_EQ(0, tab->verticalScrollBar()->maximum()) << "the 14 lights fit";
 
-	// more lights than any window: the list ends where the tab does
+	// more lights than any window: the tab scrolls to the last of them
 	ASSERT_TRUE(f.open("models/city.gltf", error)) << error.toStdString();
 	f.settle();
-	EXPECT_TRUE(list->verticalScrollBar()->isVisible());
-	EXPECT_GT(list->height(), low);
-	EXPECT_EQ(0, tab->verticalScrollBar()->maximum());
-	EXPECT_LE(tab->viewport()->height() - panel->summary()->mapTo(tab->viewport(), QPoint(0, panel->summary()->height())).y(), 24) << "room is left under the last line";
-
-	// low again: the short list
-	window->resize(1600, 700);
-	f.settle();
-	EXPECT_EQ(low, list->height());
+	EXPECT_TRUE(holdsEveryLight());
+	EXPECT_GT(list->height(), 10 * fourteen);
+	EXPECT_GT(tab->verticalScrollBar()->maximum(), 0);
+	QCheckBox *last = panel->lightCheck(window->lighting()->lighting().lightsOf(LightSetFile).back()->Id);
+	tab->ensureWidgetVisible(last, 0, 4);
+	EXPECT_TRUE(tab->viewport()->rect().contains(last->mapTo(tab->viewport(), QPoint(4, last->height() / 2))));
 	window->leftTabs()->setCurrentIndex(0);
 }
 
@@ -1246,8 +1262,7 @@ TEST(CUTMtledLighting, theLightsAreOnTwoLinesWhereOneLineNoLongerFits)
 	window.showLightingPanel();
 	processEvents();
 	CLightingPanel *panel = window.lightingPanel();
-	QScrollArea *scroll = window.findChild<QScrollArea *>("lightsScroll");
-	ASSERT_TRUE(scroll != nullptr);
+	QScrollArea *scroll = panel->rolloutStack();
 	QSplitter *upper = window.upperSplitter();
 	const int total = upper->width() - upper->handleWidth();
 	const auto give = [&](int width) {
@@ -1259,9 +1274,9 @@ TEST(CUTMtledLighting, theLightsAreOnTwoLinesWhereOneLineNoLongerFits)
 	const int need = panel->oneLineWidth();
 	EXPECT_GT(need, 300);
 	EXPECT_LT(need, 560);
-	const QList<QWidget *> first = { panel->lightCheck("view.key"), panel->lightSwatch("view.key"), panel->lightMenuButton("view.key"), panel->lightCheck("scene.back") };
-	const QList<QWidget *> second = { panel->roleLabel("view.key"), panel->lightmapMarker("view.camera"), panel->azimuthSpinner("scene.sun"), panel->elevationSpinner("scene.back"),
-		panel->radiusSpinner("view.camera", true) };
+	const QList<QWidget *> first = { panel->lightCheck("view.key"), panel->lightSwatch("view.key"), panel->lightMenuButton("view.key"), panel->lightCheck("scene.back"),
+		panel->lightmapMarker("view.camera") };
+	const QList<QWidget *> second = { panel->roleLabel("view.key"), panel->azimuthSpinner("scene.sun"), panel->elevationSpinner("scene.back"), panel->radiusSpinner("view.camera", true) };
 	for (int width : { need + 2, need + 1, need, need - 1, need - 2, need - 1, need, need + 1 })
 	{
 		SCOPED_TRACE(width);
@@ -1428,6 +1443,7 @@ TEST(CUTMtledLighting, panelMenuAndSettings)
 		EXPECT_EQ(panel->setCheck(LightSetView)->checkState(), Qt::PartiallyChecked);
 		EXPECT_EQ(panel->setCheck(LightSetScene)->checkState(), Qt::Unchecked);
 		EXPECT_FALSE(panel->setCheck(LightSetFile)->isEnabled());
+		EXPECT_FALSE(panel->setCheck(LightSetFile)->isVisible()) << "nothing to switch";
 		EXPECT_TRUE(panel->fileMessage()->isVisible());
 
 		// a set's check: all on, then a light off makes it partial, a click all on, a click all off

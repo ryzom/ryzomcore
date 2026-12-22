@@ -99,6 +99,8 @@ public:
 	const QString &fileMessage() const { return m_FileMessage; }
 	/// The same in a few words, for a line of the panel and the entry of the menu.
 	const QString &fileLabel() const { return m_FileLabel.isEmpty() ? m_FileMessage : m_FileLabel; }
+	/// The file has none because its lights cannot be read: something is wrong, where a file without lights is as it is.
+	bool fileLightsFailed() const { return m_FileFailed; }
 	/// What the decode of the shown model's lights does not see (IFileLights::limits).
 	const QString &fileLimits() const { return m_FileLimits; }
 
@@ -121,7 +123,10 @@ public:
 	/// A calculation of the lightmaps or of the landscape runs, or waits to start; and one has ended (not: there is none to make).
 	bool lightmapsRunning() const;
 	bool lightmapsCalculated() const;
-	/// What the Lighting panel says under the switch, a line each with the text behind it: the state of each calculation, that
+	/// What the switch does now in a word or two, for the title bar of the panel's rollout: "off", the progress while a calculation
+	/// runs ("reading", "2 of 4"), what came of it ("4 of 4 lit"), "none" for a scene without lightmaps.
+	QString lightmapRemark() const;
+	/// What the Lighting panel says of the switch, a line each with the text behind it: the state of each calculation, that
 	/// the project's settings are not known, what is wrong with the scene, the receivers and the zones that failed with their
 	/// reasons, the shadow textures that are not found. None while the switch is off.
 	QVector<SNote> lightmapNotes() const;
@@ -150,6 +155,7 @@ private:
 	QString m_FileMessage;
 	/// Its few words where it is a sentence with a reason; empty where it is short.
 	QString m_FileLabel;
+	bool m_FileFailed = false;
 	QString m_FileLimits;
 	QString m_DocumentPath;
 	/// Per model of this run: the lights switched off, by "node <id>" (the light of a node), else by "<index>|<name>".

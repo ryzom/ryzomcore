@@ -162,6 +162,10 @@ struct SAttrs
 	}
 };
 
+/// Leaves the wheel over a control that has not the focus to the panel it is in, which scrolls, as every drop-down list of a
+/// rollout does: a scroll over the panel changes no value on its way.
+void leaveWheelToPanel(QWidget *control);
+
 /// A new attribute set to chain on
 inline SAttrs attrs()
 {

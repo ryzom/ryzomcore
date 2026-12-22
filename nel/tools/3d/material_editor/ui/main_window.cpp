@@ -92,7 +92,6 @@
 #include "widgets/severity_colours.h"
 #include "widgets/split_tool_button.h"
 #include "widgets/tabbed_panel.h"
-#include "widgets/vertical_scroll_area.h"
 #include "ui/messages_panel.h"
 
 #include <nel/misc/debug.h>
@@ -111,6 +110,7 @@ const char *s_CentreName = "centre";
 const char *s_MaterialsName = "materials";
 const char *s_MaterialInfoName = "materialInfo";
 const char *s_NodeInfoName = "nodeInfo";
+const char *s_LightsInfoName = "lightsInfo";
 
 /// The names of the tabs of the panel at the right.
 const char *s_MaterialTabName = "material";
@@ -731,21 +731,18 @@ void CMainWindow::createPanels()
 	scene->setObjectName("scenePanel");
 	scene->setBare(true);
 	scene->setMinimumWidth(180);
-	// the lights: one state for the Lights tab, View > Lighting and the settings. The panel takes the width of the tab (a
-	// light is one line where that fits and two where it does not) and scrolls up and down where it is higher: the tab is
-	// never narrower than the panel can be made
+	// the lights: one state for the Lights tab, View > Lighting and the settings. The panel is built of rollouts as the pages at
+	// the right are, their open state kept beside theirs; it takes the width of the tab (a light is one line where that fits and
+	// two where it does not), which is never narrower than the panel can be made
+	m_RolloutStates.reset(new NLMTLUI::CSettingsRolloutStateStore(m_Settings->store()));
 	m_Lighting = new CLightingController(m_Settings, &m_Viewport->core(), this);
-	m_LightingPanel = new CLightingPanel(m_Lighting, this);
-	NLMTLUI::CVerticalScrollArea *lights = new NLMTLUI::CVerticalScrollArea();
-	lights->setObjectName("lightsScroll");
-	lights->setFrameShape(QFrame::NoFrame);
-	lights->setWidget(m_LightingPanel);
+	m_LightingPanel = new CLightingPanel(m_Lighting, m_RolloutStates.get(), this);
 	m_LeftTabs = new NLMTLUI::CTabbedPanel(NLMTLUI::CTabbedPanel::EdgeWest);
 	m_LeftTabs->setObjectName("leftPanel");
 	m_LeftTabs->tabBar()->setObjectName("leftTabs");
 	m_LeftTabs->pages()->setObjectName("leftPages");
 	m_LeftTabs->addTab(scene, Icons::tabScene(), "Scene", s_SceneTabName);
-	m_LeftTabs->addTab(lights, Icons::lighting(), "Lights", s_LightsTabName);
+	m_LeftTabs->addTab(m_LightingPanel, Icons::lighting(), "Lights", s_LightsTabName);
 	m_LeftTabs->setTabToolTip(m_LeftTabs->indexOf(QString::fromLatin1(s_SceneTabName)), "The nodes of the scene: their materials, what the view shows of them, and their selection.");
 	m_LeftTabs->setTabToolTip(m_LeftTabs->indexOf(QString::fromLatin1(s_LightsTabName)),
 	    "The lights of the view: the presets, the ambient, and every light of the view, of the scene and of the file with its switch, its colors and its "
@@ -768,7 +765,6 @@ void CMainWindow::createPanels()
 	createBottomTabs();
 
 	// right, at the whole height: Material
-	m_RolloutStates.reset(new NLMTLUI::CSettingsRolloutStateStore(m_Settings->store()));
 	m_MaterialPanel = new CMaterialPanel(m_RolloutStates.get());
 	// ... and the NeL properties of the selected nodes: one panel with two pages behind the tabs at its outer edge, each the
 	// editor of the list that was used last (the Scene panel: Node; the Materials panel: Material)
@@ -789,8 +785,9 @@ void CMainWindow::createPanels()
 		emit editPageChanged(page);
 	});
 
-	connect(m_MaterialPanel, &CMaterialPanel::noticeLevelChanged, this, &CMainWindow::updateEditTabs);
-	connect(m_NodePage, &CNodePage::noticeLevelChanged, this, &CMainWindow::updateEditTabs);
+	connect(m_MaterialPanel, &CMaterialPanel::noticeLevelChanged, this, &CMainWindow::updateTabMarks);
+	connect(m_NodePage, &CNodePage::noticeLevelChanged, this, &CMainWindow::updateTabMarks);
+	connect(m_LightingPanel, &CLightingPanel::noticeLevelChanged, this, &CMainWindow::updateTabMarks);
 
 	m_Columns = new QSplitter(Qt::Horizontal);
 	m_Columns->setObjectName("columnsSplitter");
@@ -806,10 +803,10 @@ void CMainWindow::createPanels()
 	connect(m_Viewport, &CViewportWidget::viewProblem, this, [this](const QString &text) { showError(text); });
 }
 
-void CMainWindow::updateEditTabs()
+void CMainWindow::updateTabMarks()
 {
-	// what is wrong with the material or the nodes is said at the foot of their page: a light on the icon of its tab says from
-	// the edge of the window that there is something, also while the other page is shown
+	// what is wrong with the material, the nodes or the lights is said at the foot of their page: a light on the icon of its tab
+	// says from the edge of the window that there is something, also while the other page is shown
 	const auto icon = [this](const QIcon &plain, TProblemLevel level) {
 		if (level == ProblemInformation)
 			return plain;
@@ -817,6 +814,7 @@ void CMainWindow::updateEditTabs()
 	};
 	m_EditTabs->setTabIcon(m_EditTabs->indexOf(QString::fromLatin1(s_MaterialTabName)), icon(Icons::tabMaterial(), m_MaterialPanel->noticeLevel()));
 	m_EditTabs->setTabIcon(m_EditTabs->indexOf(QString::fromLatin1(s_NodeTabName)), icon(Icons::tabNode(), m_NodePage->noticeLevel()));
+	m_LeftTabs->setTabIcon(m_LeftTabs->indexOf(QString::fromLatin1(s_LightsTabName)), icon(Icons::lighting(), m_LightingPanel->noticeLevel()));
 }
 
 CMainWindow::TEditPage CMainWindow::editPage() const
@@ -1409,7 +1407,7 @@ void CMainWindow::restoreLayout()
 	const QList<int> materials = m_Settings->splitterSizes(s_MaterialsName);
 	m_MultiSubWidth = materials.size() == 2 && materials[0] > 0 && materials[1] > 0 ? materials[1] : 0;
 	placeMultiSub();
-	// the sections under the rollouts of the two pages, each at the height it was given
+	// the sections under the rollouts of the pages, each at the height it was given
 	for (const std::pair<const char *, CInfoSplit *> &page : infoSplits())
 	{
 		const QList<int> sizes = m_Settings->splitterSizes(page.first);
@@ -1420,7 +1418,7 @@ void CMainWindow::restoreLayout()
 
 std::vector<std::pair<const char *, CInfoSplit *>> CMainWindow::infoSplits() const
 {
-	return { { s_MaterialInfoName, m_MaterialPanel->infoSplit() }, { s_NodeInfoName, m_NodePage->infoSplit() } };
+	return { { s_MaterialInfoName, m_MaterialPanel->infoSplit() }, { s_NodeInfoName, m_NodePage->infoSplit() }, { s_LightsInfoName, m_LightingPanel->infoSplit() } };
 }
 
 void CMainWindow::resetLayout()
@@ -1480,7 +1478,7 @@ void CMainWindow::changeEvent(QEvent *event)
 	if (event->type() == QEvent::PaletteChange && m_MessagesPanel)
 		updateBottomTabs();
 	if (event->type() == QEvent::PaletteChange && m_EditTabs)
-		updateEditTabs();
+		updateTabMarks();
 	if (event->type() == QEvent::PaletteChange && m_MessageLine)
 		showStandingMessage();
 }

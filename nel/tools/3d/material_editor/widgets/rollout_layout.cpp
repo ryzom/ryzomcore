@@ -94,6 +94,12 @@ int decimalsFor(double scale)
 
 } // namespace
 
+void leaveWheelToPanel(QWidget *control)
+{
+	control->setFocusPolicy(Qt::StrongFocus);
+	control->installEventFilter(new CWheelGuard(control));
+}
+
 SSpinnerSpec SSpinnerSpec::integer(int minimum, int maximum, int value, int scale)
 {
 	SSpinnerSpec spec;
@@ -360,9 +366,8 @@ QComboBox *CRolloutLayout::addDropDown(const QString &id, const QString &caption
 {
 	QComboBox *combo = new CElidedComboBox(parentWidget());
 	combo->setCursor(Qt::ArrowCursor);
-	combo->setFocusPolicy(Qt::StrongFocus);
 	combo->addItems(items);
-	combo->installEventFilter(new CWheelGuard(combo));
+	leaveWheelToPanel(combo);
 	// the list may be narrower than its items, as the old panels had them (six lists in a row); the opened list is not
 	int widest = 0;
 	for (const QString &item : items)

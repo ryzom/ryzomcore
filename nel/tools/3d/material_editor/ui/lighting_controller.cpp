@@ -289,6 +289,41 @@ bool CLightingController::lightmapsCalculated() const
 	return !lightmapsRunning() && (state == LightmapDone || state == LightmapFailed || zones == "done" || zones == "failed");
 }
 
+QString CLightingController::lightmapRemark() const
+{
+	if (!m_Preview || !m_Preview->enabled())
+		return "off";
+	const SLightmapStatus &shapes = m_Preview->status();
+	const CZoneLightPreview::SStatus zones = m_ZonePreview ? m_ZonePreview->status() : CZoneLightPreview::SStatus();
+	// what runs before what is done, the shapes before the landscape
+	switch (shapes.State)
+	{
+	// (switched on, before the preview takes it up)
+	case LightmapOff:
+	case LightmapWaiting:
+		return "waiting";
+	case LightmapCollecting:
+		return "reading";
+	case LightmapPreparing:
+		return "preparing";
+	case LightmapCalculating:
+		return QString("%1 of %2").arg(qMin(shapes.Done + 1, shapes.Total)).arg(shapes.Total);
+	default:
+		break;
+	}
+	if (zones.State == "waiting")
+		return "waiting";
+	if (zones.State == "calculating")
+		return QString("zone %1 of %2").arg(qMin(zones.Done + 1, zones.Total)).arg(zones.Total);
+	if (shapes.State == LightmapFailed)
+		return "failed";
+	if (shapes.State == LightmapDone)
+		return QString("%1 of %2 lit").arg(shapes.Lit).arg(shapes.Total);
+	if (zones.State == "done" || zones.State == "failed")
+		return QString("%1 of %2 lit").arg(zones.Done - (uint)zones.Failures.size()).arg(zones.Total);
+	return shapes.State == LightmapNoModel ? QString() : QString("none");
+}
+
 QVector<SNote> CLightingController::lightmapNotes() const
 {
 	QVector<SNote> notes;
@@ -372,6 +407,7 @@ void CLightingController::setDocument(IEditorDocument *document)
 	std::vector<SLight> lights;
 	m_FileLimits.clear();
 	m_FileLabel.clear();
+	m_FileFailed = false;
 	m_DocumentPath.clear();
 	if (!document)
 	{
@@ -395,6 +431,7 @@ void CLightingController::setDocument(IEditorDocument *document)
 			{
 				m_FileMessage = QString("The lights of this file cannot be read: %1.").arg(QString::fromUtf8(error.c_str()));
 				m_FileLabel = "The lights cannot be read";
+				m_FileFailed = true;
 				nlwarning("Material editor: %s", m_FileMessage.toUtf8().constData());
 				lights.clear();
 			}

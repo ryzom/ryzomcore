@@ -329,3 +329,41 @@ TEST(CUTMtlRolloutStack, allRolloutsHaveTheWidthOfTheStackWhetherOpenOrClosed)
 	for (int i = 0; i < stack.count(); ++i)
 		EXPECT_EQ(width, stack.rolloutAt(i)->titleButton()->width());
 }
+
+// The width a stack says the content of its rollouts has is the width it has: beside the scroll bar and without it, up to the most
+// the rollouts may be wide, and of a closed rollout what it has once it opens
+TEST(CUTMtlRolloutStack, theWidthOfTheContent)
+{
+	CRolloutStack stack;
+	stack.setFillWidth(true);
+	QWidget *content = new QWidget();
+	content->setMinimumSize(40, 300);
+	CRollout *open = stack.addRollout(QStringLiteral("Open"), content, true);
+	QWidget *other = new QWidget();
+	other->setMinimumSize(40, 20);
+	CRollout *closed = stack.addRollout(QStringLiteral("Closed"), other, false);
+	const auto show = [&stack](int width, int height) {
+		stack.resize(width, height);
+		stack.show();
+		for (int i = 0; i < 4; ++i)
+			QCoreApplication::processEvents();
+	};
+	const int around = stack.widthAroundContent();
+	EXPECT_EQ(stack.widthForContent(200), 200 + around + 2 * stack.frameWidth() + stack.verticalScrollBar()->sizeHint().width());
+	for (const QSize &size : { QSize(240, 600), QSize(240, 200), QSize(500, 600) })
+	{
+		SCOPED_TRACE(size.width() * 1000 + size.height());
+		show(size.width(), size.height());
+		EXPECT_EQ(stack.verticalScrollBar()->isVisible(), size.height() < 300);
+		EXPECT_EQ(content->width(), stack.contentWidth());
+		EXPECT_EQ(stack.contentWidth(), stack.viewport()->width() - around);
+	}
+	stack.setMaximumContentWidth(300);
+	show(500, 600);
+	EXPECT_EQ(stack.contentWidth(), 300 - around);
+	EXPECT_EQ(content->width(), stack.contentWidth());
+	closed->setOpen(true);
+	open->setOpen(false);
+	show(500, 600);
+	EXPECT_EQ(other->width(), stack.contentWidth());
+}

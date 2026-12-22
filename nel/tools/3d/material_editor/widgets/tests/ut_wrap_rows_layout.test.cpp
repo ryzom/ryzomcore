@@ -1,6 +1,6 @@
 /**
  * \file ut_wrap_rows_layout.test.cpp
- * \brief Tests of CWrapRowsLayout and CVerticalScrollArea: rows that take two lines where one does not fit, in an area that scrolls up and down only.
+ * \brief Tests of CWrapRowsLayout: rows that take two lines where one does not fit.
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5.2
  */
@@ -27,13 +27,9 @@
 #include <gtest/gtest.h>
 
 #include <QCoreApplication>
-#include <QLabel>
-#include <QScrollBar>
-#include <QVBoxLayout>
 
 #include "test_support.h"
 #include "widgets/elided_label.h"
-#include "widgets/vertical_scroll_area.h"
 #include "widgets/wrap_rows_layout.h"
 
 using namespace NLMTLUI;
@@ -268,50 +264,4 @@ TEST(CUTMtlWrapRowsLayout, setWrapMeasuredColumnsMarginsAndSpans)
 	EXPECT_EQ(layout->count(), 3);
 	EXPECT_EQ(layout->rowCount(), 2);
 	EXPECT_EQ(layout->itemAt(7), nullptr);
-}
-
-// The scroll area that scrolls up and down only is never narrower than its widget can be made, with the bar at its side:
-// its widget is as wide as it shows at every width, wrapped where it has to be, and it has no way to scroll sideways
-TEST(CUTMtlWrapRowsLayout, theVerticalScrollAreaIsAsNarrowAsItsWidgetCanBeMade)
-{
-	QWidget window;
-	QVBoxLayout *outer = new QVBoxLayout(&window);
-	outer->setContentsMargins(0, 0, 0, 0);
-	CVerticalScrollArea *area = new CVerticalScrollArea(&window);
-	area->setFrameShape(QFrame::NoFrame);
-	outer->addWidget(area);
-	STable *t = new STable();
-	QLabel *note = new QLabel(QStringLiteral("a line of words that wraps where the width asks it to, as the lines of a panel do"));
-	note->setWordWrap(true);
-	note->setSizePolicy(QSizePolicy(QSizePolicy::Ignored, QSizePolicy::Minimum));
-	QWidget *content = new QWidget();
-	QVBoxLayout *column = new QVBoxLayout(content);
-	column->setContentsMargins(4, 4, 4, 4);
-	column->addWidget(note);
-	column->addWidget(&t->Host);
-	column->addStretch(1);
-	area->setWidget(content);
-	EXPECT_EQ(area->horizontalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
-	EXPECT_TRUE(area->widgetResizable());
-
-	const int bar = area->verticalScrollBar()->sizeHint().width();
-	EXPECT_EQ(area->minimumSizeHint().width(), 158 + 8 + bar) << "the least width of the table, the margins around it and the bar";
-	EXPECT_EQ(window.minimumSizeHint().width(), area->minimumSizeHint().width());
-
-	const int widths[] = { area->minimumSizeHint().width(), 250, 324 + 8 + bar - 1, 324 + 8 + bar, 500 };
-	for (int width : widths)
-	{
-		SCOPED_TRACE(width);
-		window.resize(width, 70);
-		window.show();
-		for (int i = 0; i < 4; ++i)
-			QCoreApplication::processEvents();
-		EXPECT_EQ(area->horizontalScrollBar()->maximum(), 0);
-		EXPECT_EQ(content->width(), area->viewport()->width());
-		EXPECT_TRUE(area->verticalScrollBar()->isVisible()) << "the widget is higher than the area";
-		EXPECT_EQ(t->Layout->isWrapped(), width < 324 + 8 + bar);
-		for (int r = 0; r < 2; ++r)
-			EXPECT_LE(t->FieldB[r]->mapTo(area->viewport(), QPoint(t->FieldB[r]->width(), 0)).x(), area->viewport()->width());
-	}
-	delete t;
 }

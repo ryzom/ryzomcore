@@ -1,6 +1,6 @@
 /**
  * \file info_split.cpp
- * \brief A page of the panel at the right in two parts: its rollouts, and under them, at a height of the user's, what there is to say of what they show.
+ * \brief A page of rollouts in two parts: the rollouts, and under them, at a height of the user's, what there is to say of what they show.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.6
  */
@@ -45,6 +45,8 @@ const int s_RolloutsLeast = 120;
 
 CInfoSplit::CInfoSplit(const QString &name, const QString &title, QWidget *rollouts, QWidget *parent)
     : QSplitter(Qt::Vertical, parent)
+    , m_RolloutsLeast(s_RolloutsLeast)
+    , m_InfoLeast(s_InfoLeast)
 {
 	setObjectName(name + "Split");
 	setChildrenCollapsible(false);
@@ -75,6 +77,15 @@ CInfoSplit::CInfoSplit(const QString &name, const QString &title, QWidget *rollo
 	});
 }
 
+void CInfoSplit::setLeastHeights(int rollouts, int info)
+{
+	m_RolloutsLeast = rollouts;
+	m_InfoLeast = info;
+	widget(0)->setMinimumHeight(rollouts);
+	m_Info->setMinimumHeight(info);
+	place();
+}
+
 bool CInfoSplit::isInfoShown() const
 {
 	return !m_Info->isHidden();
@@ -102,9 +113,9 @@ void CInfoSplit::place()
 	if (!m_Unplaced || !isInfoShown() || !isVisible() || total <= 0)
 		return;
 	m_Unplaced = false;
-	// the height it had, else its share; the rollouts keep their least height
-	const int most = qMax(s_InfoLeast, total - s_RolloutsLeast);
-	const int info = qBound(s_InfoLeast, m_InfoHeight > 0 ? m_InfoHeight : qMax(s_InfoDefault, total * s_InfoShare / 100), most);
+	// the height it had, else its share, in a low page a third at the most; the rollouts keep their least height
+	const int most = qMax(m_InfoLeast, total - m_RolloutsLeast);
+	const int info = qBound(m_InfoLeast, m_InfoHeight > 0 ? m_InfoHeight : qMin(qMax(s_InfoDefault, total * s_InfoShare / 100), total / 3), most);
 	setSizes(QList<int>() << total - info << info);
 }
 

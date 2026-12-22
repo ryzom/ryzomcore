@@ -30,6 +30,7 @@
 #include "doc/path_text.h"
 #include "ui/edit_interfaces.h"
 #include "ui/lighting_controller.h"
+#include "ui/info_split.h"
 #include "ui/lighting_panel.h"
 #include "shared_widgets/command_log.h"
 #include "ui/messages_panel.h"
@@ -40,6 +41,7 @@
 #include "viewport/lightmap_preview.h"
 #include "viewport/scene_binding.h"
 #include "ui/main_window.h"
+#include "widgets/rollout.h"
 #include "widgets/tabbed_panel.h"
 #include "viewport/viewport_core.h"
 #include "viewport/viewport_widget.h"
@@ -705,14 +707,17 @@ TEST(CUTMtledZones, theLightmapsSwitchLightsTheZonesOfASceneWithoutLightmapRecei
 	EXPECT_TRUE(bar.startsWith("Landscape: ")) << bar.toStdString();
 	EXPECT_FALSE(f.window()->lightmapStatusLabel()->isVisible()) << "nothing runs";
 	EXPECT_FALSE(bar.contains("none for this scene")) << bar.toStdString();
-	ASSERT_EQ(panel->lightmapStatus()->lines().size(), 1) << panel->lightmapStatus()->fullText().toStdString();
-	const QString line = panel->lightmapStatus()->lines()[0];
+	ASSERT_EQ(panel->noteList()->lines().size(), 1) << panel->noteList()->fullText().toStdString();
+	const QString line = panel->noteList()->lines()[0];
 	EXPECT_EQ(line, preview->status().Label);
 	EXPECT_TRUE(line.startsWith("Landscape: ")) << line.toStdString();
 	// (what the status bar said at the end is that line)
 	EXPECT_EQ(bar.toStdString(), line.toStdString());
-	EXPECT_EQ(panel->lightmapStatus()->lineToolTip(0), preview->status().Text);
-	f.window()->lightingPanel()->grab().save(reviewZonesDir() + "/lightmaps_zones_alone_panel.png");
+	EXPECT_EQ(panel->noteList()->lineToolTip(0), preview->status().Text);
+	// (it went well: in the title bar of the rollout, and no section for it)
+	EXPECT_EQ(panel->rollout(CLightingPanel::RolloutLightmaps)->remark(), QString("%1 of %1 lit").arg(preview->status().Total));
+	EXPECT_FALSE(panel->infoSplit()->isInfoShown());
+	panel->rolloutStack()->widget()->grab().save(reviewZonesDir() + "/lightmaps_zones_alone_panel.png");
 
 	// off again: the zone as the export writes it
 	action->trigger();

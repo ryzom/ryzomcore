@@ -1,6 +1,6 @@
 /**
  * \file info_split.h
- * \brief A page of the panel at the right in two parts: its rollouts, and under them, at a height of the user's, what there is to say of what they show.
+ * \brief A page of rollouts in two parts: the rollouts, and under them, at a height of the user's, what there is to say of what they show.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.6
  */
@@ -35,9 +35,9 @@ class QScrollArea;
 class QVBoxLayout;
 
 /**
- * The rollouts of a page and, under them, the section of what there is to say of the material or the nodes they show: the
- * errors, the warnings, the notes, what the export makes of it. Nothing is put between the name at the top of the page and its
- * rollouts, so that they stay where they are whatever is selected.
+ * The rollouts of a page and, under them, the section of what there is to say of the material, the nodes or the lights they show:
+ * the errors, the warnings, the notes, what the export makes of it. Nothing is put between the name at the top of the page and its
+ * rollouts, nor between these, so that they stay where they are whatever is selected.
  *
  * The section is shown while there is something in it (setInfoShown), else the rollouts have the whole height. The user sets its
  * height at the handle between them; it is kept while the section is hidden, while the window is too low for it, and from one
@@ -63,6 +63,9 @@ public:
 	/// The height the user gave the section; 0 for none yet, which is its share of the page.
 	int infoHeight() const { return m_InfoHeight; }
 	void setInfoHeight(int height);
+	/// What the handle leaves of the rollouts and of the section at the least, for a page that has not the whole height of the
+	/// window (120 and 56 pixels by default): the section never makes the window higher by being shown.
+	void setLeastHeights(int rollouts, int info);
 
 protected:
 	void resizeEvent(QResizeEvent *event) override;
@@ -75,6 +78,8 @@ private:
 	QScrollArea *m_Scroll;
 	QVBoxLayout *m_InfoLayout;
 	int m_InfoHeight = 0;
+	int m_RolloutsLeast;
+	int m_InfoLeast;
 	/// The section was shown or given a height while the page had no size (its tab is not shown): placed when it gets one.
 	bool m_Unplaced = true;
 };

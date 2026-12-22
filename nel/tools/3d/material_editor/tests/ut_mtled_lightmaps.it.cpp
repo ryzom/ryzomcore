@@ -48,6 +48,7 @@
 #include "test_tree.h"
 #include "ui/lighting_controller.h"
 #include "ui/lighting_panel.h"
+#include "widgets/rollout.h"
 #include "ui/main_window.h"
 #include "widgets/tabbed_panel.h"
 #include "ui/note_list.h"
@@ -1708,7 +1709,7 @@ TEST(CUTMtledLightmaps, aFileInNoProjectIsLitWithTheFastSettingsAndSaysWhy)
 	EXPECT_EQ(panel->lightmapSettingsCombo()->currentIndex(), (int)LightmapSettingsProject);
 	EXPECT_EQ(panel->lightmapSettingsCombo()->currentText().toStdString(), "As the project builds them");
 	// the status: a warning in a few words with the reason and the remedy behind it, over the line of the calculation
-	const CNoteList *status = panel->lightmapStatus();
+	const CNoteList *status = panel->noteList();
 	ASSERT_EQ(status->lines().size(), 2) << status->fullText().toStdString();
 	EXPECT_EQ(status->lineLevel(0), ProblemWarning);
 	EXPECT_EQ(status->lines()[0].toStdString(), "Project settings not known");
@@ -1764,7 +1765,7 @@ TEST(CUTMtledLightmaps, theFailedReceiversShowInTheWindow)
 	panel->refresh();
 	QApplication::processEvents();
 	// (first, over the warnings and the line of the calculation)
-	CNoteList *status = panel->lightmapStatus();
+	CNoteList *status = panel->noteList();
 	ASSERT_GE(status->lines().size(), 2) << status->fullText().toStdString();
 	EXPECT_EQ(status->lines().last(), preview->status().Label);
 	EXPECT_EQ(status->lineLevel(0), ProblemError);
@@ -2244,7 +2245,7 @@ TEST(CUTMtledLightmaps, reviewPictures)
 		CLightingPanel *panel = f.window()->lightingPanel();
 		panel->refresh();
 		QApplication::processEvents();
-		f.window()->lightingPanel()->grab().save(lightmapReviewDir() + QString("/%1_5_panel.png").arg(stem));
+		panel->rolloutStack()->widget()->grab().save(lightmapReviewDir() + QString("/%1_5_panel.png").arg(stem));
 		f.window()->leftTabs()->setCurrentIndex(0);
 	}
 }

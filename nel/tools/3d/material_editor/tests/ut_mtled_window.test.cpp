@@ -68,6 +68,7 @@
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
 #include "ui/main_window.h"
+#include "widgets/rollout.h"
 #include "ui/messages_panel.h"
 #include "ui/node_page.h"
 #include "ui/note_list.h"
@@ -1127,28 +1128,26 @@ TEST(CUTMtledWindow, theLeftPanelHasTheSceneAndTheLightsBehindTabs)
 		EXPECT_TRUE(window.isLightingPanelShown());
 		CLightingPanel *panel = window.lightingPanel();
 		ASSERT_TRUE(panel != nullptr);
-		EXPECT_TRUE(tabs->currentPage()->isAncestorOf(panel));
+		EXPECT_EQ(tabs->currentPage(), (QWidget *)panel);
 		EXPECT_TRUE(panel->isVisible());
 		EXPECT_FALSE(window.scenePanel()->isVisible());
 		for (QWidget *control : QList<QWidget *>({ panel->presetCombo(), panel->resetButton(), panel->lightmapsCheck(), panel->setCheck(LightSetView),
-		         panel->setCheck(LightSetScene), panel->setCheck(LightSetFile), panel->lightCheck("view.key"), panel->azimuthSpinner("scene.sun") }))
+		         panel->setCheck(LightSetScene), panel->fileMessage(), panel->lightCheck("view.key"), panel->azimuthSpinner("scene.sun") }))
 		{
 			ASSERT_TRUE(control != nullptr);
 			EXPECT_TRUE(panel->isAncestorOf(control));
 			EXPECT_TRUE(control->isVisibleTo(panel));
 		}
-		QScrollArea *scroll = qobject_cast<QScrollArea *>(tabs->currentPage());
-		ASSERT_TRUE(scroll != nullptr);
-		EXPECT_EQ(scroll->widget(), (QWidget *)panel);
-		// the panel takes the width of the tab, which is never narrower than the panel can be made: nothing to scroll to sideways,
-		// at the width the window gives the tab and at the least the splitter lets it have
-		EXPECT_EQ(panel->width(), scroll->viewport()->width());
+		QScrollArea *scroll = panel->rolloutStack();
+		EXPECT_EQ(scroll->objectName(), QString("lightsScroll"));
+		// the rollouts take the width of the tab, which is never narrower than they can be made: nothing to scroll to sideways, at
+		// the width the window gives the tab and at the least the splitter lets it have
+		EXPECT_EQ(scroll->widget()->width(), scroll->viewport()->width());
 		EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
-		EXPECT_EQ(scroll->horizontalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
 		window.upperSplitter()->setSizes(QList<int>() << 1 << window.upperSplitter()->width());
 		processEvents();
-		EXPECT_GE(scroll->viewport()->width(), panel->minimumSizeHint().width());
-		EXPECT_EQ(panel->width(), scroll->viewport()->width());
+		EXPECT_GE(scroll->viewport()->width(), scroll->widget()->minimumSizeHint().width());
+		EXPECT_EQ(scroll->widget()->width(), scroll->viewport()->width());
 		EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0);
 		const QRect spinner(panel->azimuthSpinner("scene.sun")->mapTo(scroll->viewport(), QPoint(0, 0)), panel->azimuthSpinner("scene.sun")->size());
 		EXPECT_GE(spinner.left(), 0);

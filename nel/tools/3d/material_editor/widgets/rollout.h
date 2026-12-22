@@ -158,6 +158,11 @@ public:
 	/// the rollouts are), the room around it and the scroll bar beside it. A page that shows the stack keeps this width from
 	/// the start, so that its least width is the same before the rollouts are there, with them, and whatever they show.
 	int widthForContent(int contentWidth) const;
+	/// The width the content of a rollout that takes the width of its rollout (setFillWidth) has now, open or closed: the room
+	/// of the stack beside its scroll bar, up to the maximum, less what is around the content.
+	int contentWidth() const;
+	/// What is around that content in the width of the stack, the scroll bar aside: the frame of the rollout, its margins.
+	int widthAroundContent() const;
 
 	QSize sizeHint() const override;
 

@@ -369,4 +369,16 @@ int CRolloutStack::widthForContent(int contentWidth) const
 	return rollout.minimumSizeHint().width() + margins.left() + margins.right() + 2 * frameWidth() + verticalScrollBar()->sizeHint().width();
 }
 
+int CRolloutStack::contentWidth() const
+{
+	return qMin(viewport()->width(), m_Container->maximumWidth()) - widthAroundContent();
+}
+
+int CRolloutStack::widthAroundContent() const
+{
+	// (of content wider than a title bar, which has a least width of its own)
+	const int content = 1000;
+	return widthForContent(content) - content - 2 * frameWidth() - verticalScrollBar()->sizeHint().width();
+}
+
 } // namespace NLMTLUI
