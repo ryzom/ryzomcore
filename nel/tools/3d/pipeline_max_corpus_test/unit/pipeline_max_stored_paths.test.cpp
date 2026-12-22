@@ -1,7 +1,7 @@
 /**
  * \file pipeline_max_stored_paths.test.cpp
- * \brief The paths the export opens a file by as they are stored (pipeline_max/stored_paths.h): which are found in a scene,
- * and what changes in the file when one is stored in place of another.
+ * \brief The paths the export opens a file by as they are stored, and the textures (pipeline_max/stored_paths.h): which are
+ * found in a scene, and what changes in the file when one is stored in place of another.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.6
  */
@@ -271,6 +271,61 @@ TEST(PipelineMaxStoredPaths, APathIsStoredInPlaceOfAnotherAndNothingElseChanges)
 		}
 		ASSERT_TRUE(doc.saveCopy(back, err)) << err;
 	}
+	ASSERT_TRUE(TOOLSAVE::readFile(back, written, err)) << err;
+	EXPECT_TRUE(TOOLSAVE::compare(plainSave, written, true, TOOLSAVE::AgainstToolSave, err)) << err;
+}
+
+// The textures of the test scene: the path of a bitmap with its older name record, a name of a NeL Multi Bitmap, the first
+// texture of a flare. Each stored by another path, then back: every byte is again the one of a tool's save of the scene
+TEST(PipelineMaxStoredPaths, TheTexturesAreFoundAndStored)
+{
+	const std::string edited = scratch("textures.max"), back = scratch("textures_back.max");
+	const struct
+	{
+		SStoredPath::TKind Kind;
+		uint Slot;
+		const char *Was, *Is;
+	} cases[] = {
+		{ SStoredPath::Bitmap, 0, "R:\\graphics\\test_scene\\hall_1.tga", "R:\\graphics\\other\\folder\\hall_1.png" },
+		{ SStoredPath::MultiBitmap, 1, "R:\\graphics\\test_scene\\multi_c.tga", "multi_c.png" },
+		{ SStoredPath::Flare, 0, "R:\\graphics\\test_scene\\flare.tga", "R:\\graphics\\f.png" },
+	};
+	const size_t count = sizeof(cases) / sizeof(cases[0]);
+	std::string err, why;
+	for (uint pass = 0; pass < 2; ++pass)
+	{
+		CMaxDocument doc;
+		ASSERT_TRUE(doc.load(pass ? edited : std::string(PIPELINE_MAX_TEST_SCENE), err)) << err;
+		std::vector<SStoredPath> textures;
+		storedTextures(doc.scene(), textures);
+		for (size_t c = 0; c < count; ++c)
+		{
+			const std::string from = pass ? cases[c].Is : cases[c].Was, to = pass ? cases[c].Was : cases[c].Is;
+			uint found = 0;
+			for (size_t i = 0; i < textures.size(); ++i)
+			{
+				if (textures[i].Path != from || textures[i].Kind != cases[c].Kind) continue;
+				EXPECT_EQ(cases[c].Slot, textures[i].Slot) << from;
+				EXPECT_EQ(indexOf(doc, textures[i].Object), textures[i].Index) << from;
+				if (cases[c].Kind == SStoredPath::MultiBitmap)
+				{
+					EXPECT_FALSE(setStoredPath(textures[i], to, why));
+					EXPECT_EQ("the definition of the NeL Multi Bitmap script is not read (the Config stream of the file)", why);
+				}
+				ASSERT_TRUE(setStoredPath(textures[i], to, why, doc.config())) << from << ": " << why;
+				EXPECT_EQ(to, textures[i].Path);
+				++found;
+			}
+			EXPECT_EQ(1u, found) << from;
+		}
+		ASSERT_TRUE(doc.saveCopy(pass ? back : edited, err)) << err;
+	}
+	TOOLSAVE::SFileStreams read, plainSave, written;
+	ASSERT_TRUE(TOOLSAVE::readFile(PIPELINE_MAX_TEST_SCENE, read, err) && TOOLSAVE::asAToolSavesIt(read, plainSave, err)) << err;
+	ASSERT_TRUE(TOOLSAVE::readFile(edited, written, err)) << err;
+	EXPECT_TRUE(TOOLSAVE::compare(plainSave, written, false, TOOLSAVE::AgainstToolSave, err)) << err;
+	// one parameter block each: of the bitmap (its path and its older name), of the multi bitmap, of the flare
+	EXPECT_EQ(count, differing(objectsOf(*TOOLSAVE::findStream(plainSave, "Scene")), objectsOf(*TOOLSAVE::findStream(written, "Scene"))).size());
 	ASSERT_TRUE(TOOLSAVE::readFile(back, written, err)) << err;
 	EXPECT_TRUE(TOOLSAVE::compare(plainSave, written, true, TOOLSAVE::AgainstToolSave, err)) << err;
 }

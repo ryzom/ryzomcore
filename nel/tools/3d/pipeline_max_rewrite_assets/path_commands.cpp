@@ -97,7 +97,7 @@ int store(CMaxDocument &document, const std::string &target, std::vector<SStored
 	{
 		const std::map<std::string, std::string>::const_iterator it = newPaths.find(paths[i].Path);
 		if (it == newPaths.end()) continue;
-		if (!setStoredPath(paths[i], it->second, why))
+		if (!setStoredPath(paths[i], it->second, why, document.config()))
 			return refused(document.path(), NLMISC::toString("the path '%s' of the object %u is not stored: %s", it->first.c_str(), paths[i].Index, why.c_str()));
 		++count[it->first];
 	}
@@ -136,6 +136,60 @@ int share(CMaxDocument &document, const std::string &target)
 	return store(document, target, paths, newPaths);
 }
 
+/// The textures of the graphics folder by their base name in lower case, each with its path below that folder as it is on the
+/// disk: the files of the formats a texture is looked up in (NLPIPELINE::CAssetPaths::resolveTexture)
+void texturesByBaseName(std::map<std::string, std::vector<std::string> > &textures)
+{
+	const std::string root = NLMISC::CPath::standardizePath(DBPATH::defaultRoot(), true);
+	std::vector<std::string> files;
+	NLMISC::CPath::getPathContent(root, true, false, true, files);
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		const std::string extension = NLMISC::toLowerAscii(NLMISC::CFile::getExtension(files[i]));
+		if (extension != "png" && extension != "tga" && extension != "dds" && extension != "jpg") continue;
+		std::string path = files[i].substr(root.size());
+		for (size_t c = 0; c < path.size(); ++c)
+			if (path[c] == '/') path[c] = '\\';
+		textures[NLMISC::toLowerAscii(NLMISC::CFile::getFilenameWithoutExtension(files[i]))].push_back(path);
+	}
+}
+
+int textures(CMaxDocument &document, const std::string &target)
+{
+	static const char form[] = "r:\\graphics\\";
+	std::vector<SStoredPath> paths;
+	storedTextures(document.scene(), paths);
+	std::map<std::string, std::vector<std::string> > files;
+	texturesByBaseName(files);
+	std::map<std::string, std::string> newPaths;
+	std::map<std::string, uint> left;
+	for (size_t i = 0; i < paths.size(); ++i)
+	{
+		const std::string &path = paths[i].Path;
+		if (newPaths.count(path) || (NLMISC::toLowerAscii(path.substr(0, sizeof(form) - 1)) == form && inGraphicsFolder(path))) continue;
+		std::string name = path;
+		for (size_t c = 0; c < name.size(); ++c)
+			if (name[c] == '\\') name[c] = '/';
+		const std::string base = NLMISC::toLowerAscii(NLMISC::CFile::getFilenameWithoutExtension(name));
+		// (the script of the flare gives the textures it does not use a name of nothing but the extension)
+		if (base.empty() || base[0] == '.') continue;
+		const std::map<std::string, std::vector<std::string> >::const_iterator it = files.find(base);
+		if (it != files.end() && it->second.size() == 1)
+			newPaths[path] = graphicsFolderPath(it->second[0]);
+		else
+			++left[path];
+	}
+	for (std::map<std::string, uint>::const_iterator it = left.begin(); it != left.end(); ++it)
+		fprintf(stderr, "WARNING: %s: the texture '%s' (%u times) stays as it is: the graphics folder '%s' has not one texture of that base name\n",
+		    document.path().c_str(), it->first.c_str(), it->second, DBPATH::defaultRoot().c_str());
+	if (newPaths.empty())
+	{
+		fprintf(stderr, "WARNING: %s: no texture to store by the path of its file: nothing written\n", document.path().c_str());
+		return TOOLARGS::ExitNothing;
+	}
+	return store(document, target, paths, newPaths);
+}
+
 int set(CMaxDocument &document, const std::string &target, const std::map<std::string, std::string> &newPaths)
 {
 	std::vector<SStoredPath> paths;
@@ -160,7 +214,7 @@ int set(CMaxDocument &document, const std::string &target, const std::map<std::s
 bool isCommand(const char *command)
 {
 	const std::string name = command;
-	return name == "list" || name == "share" || name == "set";
+	return name == "list" || name == "share" || name == "textures" || name == "set";
 }
 
 int run(int argc, char **argv)
@@ -223,6 +277,7 @@ int run(int argc, char **argv)
 	CMaxDocument document;
 	if (!document.load(source, why, true)) return refused(source, why);
 	if (command == "list") return list(document);
+	if (command == "textures") return textures(document, args[1]);
 	return command == "share" ? share(document, args[1]) : set(document, args[1], newPaths);
 }
 

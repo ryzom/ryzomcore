@@ -2,7 +2,7 @@
  * \file main.cpp
  * \brief pipeline_max_rewrite_assets: the file paths a .max file stores, listed and rewritten
  *
- * The commands list, share and set work on one file and write another (path_commands.h). The command tree is the batch the
+ * The commands list, share, textures and set work on one file and write another (path_commands.h). The command tree is the batch the
  * tool was made as: it rewrites the texture and scene paths of every .max file below the folder named in this source
  * (SrcDirectoryRecursiveHandle), in place, by the rules of rewritePath; the folders and the switches are the constants below,
  * to be set before a build.
@@ -1547,6 +1547,7 @@ static void usage(FILE *f)
 {
 	fprintf(f, "usage: pipeline_max_rewrite_assets list [--db <graphics folder>] <file.max>\n"
 	           "       pipeline_max_rewrite_assets share [--db <graphics folder>] <file.max> <out.max>\n"
+	           "       pipeline_max_rewrite_assets textures [--db <graphics folder>] <file.max> <out.max>\n"
 	           "       pipeline_max_rewrite_assets set [--db <graphics folder>] <file.max> <out.max> <stored path> <new path>...\n"
 	           "       pipeline_max_rewrite_assets tree\n"
 	           "       pipeline_max_rewrite_assets --help\n"
@@ -1557,13 +1558,16 @@ static void usage(FILE *f)
 	           "         at the same place; missing: not in the graphics folder), the path, the nodes it is for\n"
 	           "  share: stores the paths of the network share (\\\\Amiga\\3D\\Database\\...) whose file the graphics folder has as\n"
 	           "         R:\\graphics\\..., and writes the scene to <out.max>\n"
+	           "  textures: stores each texture whose stored path is not that of a file of the graphics folder as the path of the\n"
+	           "         one texture there that has its base name, in any folder and with any extension, and writes the scene to\n"
+	           "         <out.max>\n"
 	           "  set:   stores a new path in every object that stores exactly the first one, for each pair of paths given, and\n"
 	           "         writes the scene to <out.max>\n"
 	           "  tree:  rewrites the texture and scene paths of the .max files below the folder named in the source of this\n"
 	           "         program, in place\n"
 	           "  --db:  the graphics folder; without it, the one of the project the file is in\n"
-	           "exit codes: 0 ok, 1 error, 2 usage error (nothing read or written), 3 no path of the share to store otherwise\n"
-	           "(no output written)\n");
+	           "exit codes: 0 ok, 1 error, 2 usage error (nothing read or written), 3 no path of the share, or no texture, to store\n"
+	           "otherwise (no output written)\n");
 }
 
 // int __stdcall WinMain(void *, void *, void *, int)

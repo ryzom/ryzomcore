@@ -34,6 +34,7 @@
 #include <nel/misc/file.h>
 #include <nel/misc/path.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -403,6 +404,7 @@ TEST(CUTMaxToolArguments, TheAssetPathToolRefusesWhatItDoesNotTake)
 	tool.expectUsageError(argsOf("share", "{in}"), "ERROR: share takes a file and the file it writes (pipeline_max_rewrite_assets --help lists what it takes)\n");
 	tool.expectUsageError(argsOf("share", "{in}", "{in}"), "ERROR: the edit is written to another file than '");
 	tool.expectUsageError(argsOf("share", "{in}", "{out}/a.max", "x"), tool.unexpected("x"));
+	tool.expectUsageError(argsOf("textures", "{in}"), "ERROR: textures takes a file and the file it writes (pipeline_max_rewrite_assets --help lists what it takes)\n");
 	tool.expectUsageError(argsOf("set", "{in}", "{out}/a.max", "a.ps"), "ERROR: set takes a stored path and its new path, one or more times (pipeline_max_rewrite_assets --help lists what it takes)\n");
 }
 
@@ -490,6 +492,57 @@ TEST(CUTMaxToolArguments, TheAssetPathToolStoresThePathsOfTheShareAsPathsOfTheGr
 		EXPECT_NE(std::string::npos, output.find(cases[i].Said)) << output;
 		EXPECT_EQ(cases[i].Code == 0, NLMISC::CFile::fileExists(tool.outPath("/set.max"))) << output;
 	}
+}
+
+// textures stores a texture as the path of the one texture of the graphics folder that has its base name, whatever its folder
+// and its extension, in the letters it has on the disk: a bitmap whose file is elsewhere, a name of a NeL Multi Bitmap, a
+// flare. One whose file is there as it is stored is kept, and one whose base name two textures have, or none, is kept and
+// said. A file that is no texture counts for none
+TEST(CUTMaxToolArguments, TheAssetPathToolStoresTheTexturesAsThePathsOfTheirFiles)
+{
+	using namespace PIPELINE::MAX;
+	CToolCases tool(PMB_TOOL_PIPELINE_MAX_REWRITE_ASSETS, "pipeline_max_rewrite_assets", "max_tool_args_rewrite_assets_textures");
+	CScratchDir scratch("max_tool_args_rewrite_assets_texture_files");
+	const std::string db = scratch.mkdir("graphics"), out = scratch.dir() + "out.max";
+	scratch.write("graphics/other/Hall_1.png", "x");
+	scratch.write("graphics/other/hall_1.max", "x");
+	scratch.write("graphics/one/hall_2.png", "x");
+	scratch.write("graphics/two/hall_2.tga", "x");
+	scratch.write("graphics/test_scene/hall_3.tga", "x");
+	scratch.write("graphics/other/hall_3.png", "x");
+	scratch.write("graphics/other/multi_b.dds", "x");
+	scratch.write("graphics/fx/flare.png", "x");
+	std::vector<std::string> args = argsOf("textures", "--db", db.c_str(), "{in}");
+	args.push_back(out);
+	std::string output, why;
+	EXPECT_EQ(0, tool.run(args, output)) << output;
+	NLMISC::strFindReplace(output, "\r", "");
+	EXPECT_NE(std::string::npos, output.find("1\tR:\\graphics\\test_scene\\hall_1.tga\tR:\\graphics\\other\\Hall_1.png\n")) << output;
+	EXPECT_NE(std::string::npos, output.find(": the texture 'R:\\graphics\\test_scene\\hall_2.tga' (1 times) stays as it is: ")) << output;
+	EXPECT_NE(std::string::npos, output.find(": the texture 'R:\\graphics\\test_scene\\alphablend.tga' (1 times) stays as it is: ")) << output;
+	EXPECT_EQ(std::string::npos, output.find("hall_3")) << output;
+	EXPECT_EQ(std::string::npos, output.find("'.tga'")) << output;
+	std::map<std::string, uint> stored;
+	{
+		CMaxDocument document;
+		ASSERT_TRUE(document.load(out, why)) << why;
+		std::vector<SStoredPath> textures;
+		storedTextures(document.scene(), textures);
+		for (size_t i = 0; i < textures.size(); ++i)
+			++stored[std::string(storedPathKindName(textures[i].Kind)) + " " + textures[i].Path];
+	}
+	EXPECT_EQ(1u, stored["bitmap R:\\graphics\\other\\Hall_1.png"]);
+	EXPECT_EQ(1u, stored["bitmap R:\\graphics\\test_scene\\hall_2.tga"]);
+	EXPECT_EQ(1u, stored["bitmap R:\\graphics\\test_scene\\hall_3.tga"]);
+	EXPECT_EQ(1u, stored["multi bitmap R:\\graphics\\other\\multi_b.dds"]);
+	EXPECT_EQ(1u, stored["flare R:\\graphics\\fx\\flare.png"]);
+	// every texture that can be is stored: nothing written
+	args = argsOf("textures", "--db", db.c_str(), out.c_str());
+	args.push_back("{out}/again.max");
+	output.clear();
+	EXPECT_EQ(3, tool.run(args, output)) << output;
+	EXPECT_NE(std::string::npos, output.find(": no texture to store by the path of its file: nothing written\n")) << output;
+	EXPECT_FALSE(NLMISC::CFile::fileExists(tool.outPath("/again.max"))) << output;
 }
 #endif
 

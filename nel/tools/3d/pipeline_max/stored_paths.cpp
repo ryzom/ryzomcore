@@ -35,10 +35,13 @@
 #include <nel/misc/ucstring.h>
 
 // Project includes
+#include "config.h"
 #include "scene.h"
 #include "scene_referrers.h"
 #include "stored_text.h"
+#include "builtin/bitmap_tex.h"
 #include "builtin/derived_object.h"
+#include "builtin/nel_multi_bitmap.h"
 #include "builtin/nel_objects.h"
 #include "builtin/node_impl.h"
 #include "builtin/param_block_2.h"
@@ -75,11 +78,22 @@ STORAGE::CAppData *repeatedFile(const CNelParticleSystem *system, const std::str
 	return data && data->getScriptText(CNelParticleSystem::InstanceShapeEntry, text) && text == path ? data : NULL;
 }
 
+/// The textures of a flare
+const uint s_FlareTextures = CNelFlare::ParamFlareUsed0 - CNelFlare::ParamTexFileName0;
+
 } /* anonymous namespace */
 
 const char *storedPathKindName(SStoredPath::TKind kind)
 {
-	return kind == SStoredPath::ParticleSystem ? "particle system" : "mesh interface";
+	switch (kind)
+	{
+	case SStoredPath::ParticleSystem: return "particle system";
+	case SStoredPath::MeshInterface: return "mesh interface";
+	case SStoredPath::Bitmap: return "bitmap";
+	case SStoredPath::MultiBitmap: return "multi bitmap";
+	case SStoredPath::Flare: return "flare";
+	}
+	return "";
 }
 
 void storedPaths(CScene *scene, std::vector<SStoredPath> &paths)
@@ -114,7 +128,39 @@ void storedPaths(CScene *scene, std::vector<SStoredPath> &paths)
 	}
 }
 
-bool canSetStoredPath(const SStoredPath &stored, const std::string &path, std::string &why)
+void storedTextures(CScene *scene, std::vector<SStoredPath> &paths)
+{
+	paths.clear();
+	CSceneClassContainer *container = scene->container();
+	const uint32 count = container->storageObjectCount();
+	for (uint32 i = 0; i < count; ++i)
+	{
+		SStoredPath stored;
+		stored.Object = container->getByStorageIndex(i);
+		stored.Index = i;
+		std::string why;
+		if (const CBitmapTex *bitmap = dynamic_cast<const CBitmapTex *>(stored.Object))
+		{
+			stored.Kind = SStoredPath::Bitmap;
+			if (bitmap->path(stored.Path, why) && !stored.Path.empty()) paths.push_back(stored);
+		}
+		else if (const CNelMultiBitmap *names = dynamic_cast<const CNelMultiBitmap *>(stored.Object))
+		{
+			stored.Kind = SStoredPath::MultiBitmap;
+			for (stored.Slot = 0; stored.Slot < CNelMultiBitmap::NumFileNames; ++stored.Slot)
+				if (names->fileName(stored.Slot, stored.Path) && !stored.Path.empty()) paths.push_back(stored);
+		}
+		else if (const CNelFlare *flare = dynamic_cast<const CNelFlare *>(stored.Object))
+		{
+			stored.Kind = SStoredPath::Flare;
+			const CParamBlock2 *pb2 = flare->paramBlock();
+			for (stored.Slot = 0; pb2 && stored.Slot < s_FlareTextures; ++stored.Slot)
+				if (pb2->getText((uint16)(CNelFlare::ParamTexFileName0 + stored.Slot), stored.Path) && !stored.Path.empty()) paths.push_back(stored);
+		}
+	}
+}
+
+bool canSetStoredPath(const SStoredPath &stored, const std::string &path, std::string &why, const CConfig *config)
 {
 	uint replaced = 0;
 	utf8ToStoredText(path, &replaced);
@@ -135,6 +181,31 @@ bool canSetStoredPath(const SStoredPath &stored, const std::string &path, std::s
 		why = "the object is no particle system";
 		return false;
 	}
+	if (stored.Kind == SStoredPath::Bitmap)
+	{
+		const CBitmapTex *bitmap = dynamic_cast<const CBitmapTex *>(stored.Object);
+		if (bitmap) return bitmap->canSetPath(path, why);
+		why = "the object is no bitmap";
+		return false;
+	}
+	if (stored.Kind == SStoredPath::MultiBitmap)
+	{
+		const CNelMultiBitmap *names = dynamic_cast<const CNelMultiBitmap *>(stored.Object);
+		SScriptClassDef definition;
+		if (names && config)
+			return CNelMultiBitmap::definition(*config, definition, why) && names->canSetFileName(definition, stored.Slot, path, why)
+			    && names->fileNamesBlock()->canWrite((uint16)stored.Slot, why);
+		why = names ? "the definition of the NeL Multi Bitmap script is not read (the Config stream of the file)" : "the object is no NeL Multi Bitmap";
+		return false;
+	}
+	if (stored.Kind == SStoredPath::Flare)
+	{
+		const CNelFlare *flare = dynamic_cast<const CNelFlare *>(stored.Object);
+		if (flare && flare->paramBlock() && stored.Slot < s_FlareTextures)
+			return flare->paramBlock()->canWrite((uint16)(CNelFlare::ParamTexFileName0 + stored.Slot), why);
+		why = "the object is no flare with that texture";
+		return false;
+	}
 	const CNodeImpl *node = dynamic_cast<const CNodeImpl *>(stored.Object);
 	STORAGE::CAppData *data = node ? node->existingAppData() : NULL;
 	if (data) return data->scriptStringWritable(MeshInterfaceFileEntry, why);
@@ -142,10 +213,24 @@ bool canSetStoredPath(const SStoredPath &stored, const std::string &path, std::s
 	return false;
 }
 
-bool setStoredPath(SStoredPath &stored, const std::string &path, std::string &why)
+bool setStoredPath(SStoredPath &stored, const std::string &path, std::string &why, const CConfig *config)
 {
-	if (!canSetStoredPath(stored, path, why)) return false;
-	if (stored.Kind == SStoredPath::ParticleSystem)
+	if (!canSetStoredPath(stored, path, why, config)) return false;
+	if (stored.Kind == SStoredPath::Bitmap)
+	{
+		if (!static_cast<CBitmapTex *>(stored.Object)->setPath(path, why)) return false;
+	}
+	else if (stored.Kind == SStoredPath::MultiBitmap)
+	{
+		SScriptClassDef definition;
+		if (!CNelMultiBitmap::definition(*config, definition, why) || !static_cast<CNelMultiBitmap *>(stored.Object)->setFileName(definition, stored.Slot, path, why))
+			return false;
+	}
+	else if (stored.Kind == SStoredPath::Flare)
+	{
+		if (!static_cast<CNelFlare *>(stored.Object)->paramBlock()->setString((uint16)(CNelFlare::ParamTexFileName0 + stored.Slot), path, why)) return false;
+	}
+	else if (stored.Kind == SStoredPath::ParticleSystem)
 	{
 		CNelParticleSystem *system = static_cast<CNelParticleSystem *>(stored.Object);
 		STORAGE::CAppData *repeated = repeatedFile(system, stored.Path);
