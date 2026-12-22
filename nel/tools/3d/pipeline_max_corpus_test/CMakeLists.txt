@@ -309,13 +309,17 @@ IF (Python3_Interpreter_FOUND)
 	# reference whose six male shoulder parts and five Tryker hairs the export plugin of this tree wrote again (all
 	# eleven identical): 2229 ident + 170 floateq + 997 lightmap-verified + 65 mapext-verified = 3461 good; 12 differ
 	# + 116 lightmap-diff - 1 collapse = 127 charged.
+	# Measured 2026-12-22 a fourth time after the face a UVW Map takes, the matrix of a texture placement, the
+	# primitives with their generated mapping and the Noise modifier are the modelling program's: 2292 ident + 126
+	# floateq + 1100 lightmap-verified + 59 mapext-verified = 3577 good; 9 differ + 3 lightmap-diff - 1 collapse = 11
+	# charged.
 	# The exports expected to fail are the shape entries of gltf_corpus_expected_failures.txt, each with its reason; a
 	# file that fails and is not listed fails the test, and so does a listed file that does not fail.
 	# A shape or a material animation of one name that several files of a project write is an ASSET ERROR line naming
 	# all its writers; same_name_outputs.txt lists those of the graphics folder, and one it does not list, or a listed
 	# one that is gone, fails the test (as in the scripts of the other kinds, same_name.py).
 	ADD_TEST(NAME pipeline_max_shape_corpus
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3461 --max-diff 127 --mrm-collapse 1
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3577 --max-diff 11 --mrm-collapse 1
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -384,7 +388,7 @@ IF (Python3_Interpreter_FOUND)
 	# tier (2e-6/32-ULP, normals 1e-4) must hold under the Max-2010-matching compiler/float
 	# model too (the floors of the x64 build). Self-skips (exit 77) without that build tree.
 	ADD_TEST(NAME pipeline_max_shape_corpus_vs2008
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3461 --max-diff 127 --mrm-collapse 1
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3577 --max-diff 11 --mrm-collapse 1
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin ${NEL_CORPUS_VS2008_BIN}
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -598,9 +602,12 @@ IF (Python3_Interpreter_FOUND)
 	# came nearer.
 	# Measured 2026-12-22 after the decomposition of a matrix is the modelling program's to the bit: shapes 216
 	# identical, 123 diff; TGAs 1575 identical + 544 near + 257 diff.
+	# Measured 2026-12-22 again after the texture placement and the mapping of the primitives: shapes 238 identical,
+	# 9 diff; TGAs 1616 identical + 581 near + 241 diff. Eleven maps that were identical differ since: the texture
+	# coordinates of their shapes are the reference's to the bit now, and the charts made of them are not yet.
 	ADD_TEST(NAME pipeline_max_lightmap_corpus
 		COMMAND ${Python3_EXECUTABLE} lightmap_corpus.py --gate
-			--max-shape-diff 123 --max-tga-diff 257 --max-log-diff 1
+			--max-shape-diff 9 --max-tga-diff 241 --max-log-diff 1
 			--max-lm-fail 0 --max-harness-error 0 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
