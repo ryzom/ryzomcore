@@ -1,6 +1,7 @@
 /**
  * \file pipeline_max_node_mesh.test.cpp
- * \brief A mesh given to a node in place of its object (pipeline_max/node_mesh.h, CEditableMesh)
+ * \brief A mesh given to a node in place of its object (pipeline_max/node_mesh.h, CEditableMesh), and the text form of a
+ * mesh (pipeline_max_node_mesh/mesh_text.h)
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.6
  *
@@ -55,6 +56,7 @@
 #include "../../pipeline_max/builtin/node_impl.h"
 #include "../../pipeline_max/builtin/storage/geom_buffers.h"
 #include "../../pipeline_max/update1/editable_mesh.h"
+#include "../../pipeline_max_node_mesh/mesh_text.h"
 
 namespace TOOLSAVE = PIPELINE::MAX::TOOLSAVE;
 
@@ -435,6 +437,64 @@ TEST(PipelineMaxNodeMesh, WhatANodeIsNotGivenAMeshFor)
 		CMaxDocument old;
 		ASSERT_TRUE(old.load(PIPELINE_MAX_TEST_SAMPLE, err)) << err;
 		expectRefused(old, "Box02", mesh, "this file is 0x2004");
+	}
+}
+
+TEST(PipelineMaxNodeMesh, TheTextOfAMeshGivesItBackToTheBit)
+{
+	const CEditableMesh::SMesh mesh = smallMesh();
+	const std::string text = MESHTEXT::write(mesh);
+	EXPECT_EQ(0u, text.find("node_mesh 1 5 4\nv 0 0 0 -4.2247467\n"));
+	EXPECT_NE(std::string::npos, text.find("\nf 2 0 1 4 52 0x80000004 1 0 1\n"));
+	CEditableMesh::SMesh back;
+	std::string why;
+	ASSERT_TRUE(MESHTEXT::read(text, back, why)) << why;
+	EXPECT_TRUE(sameMesh(mesh, back));
+	// comments, empty lines, tabs, the line ends of either kind, a mask in decimal digits
+	ASSERT_TRUE(MESHTEXT::read("# a mesh\r\n\r\nnode_mesh\t1 3 1 # three\r\nv 0 0 0 0 # first\r\nv\t1\t1e0 0 0\nv 2 0 1.5 -2\n\n  f 0  2 1 0 7 2147483649 0 1 0", back, why)) << why;
+	ASSERT_EQ(3u, back.Verts.size());
+	ASSERT_EQ(1u, back.Faces.size());
+	EXPECT_EQ(NLMISC::CVector(0.0f, 1.5f, -2.0f), back.Verts[2]);
+	EXPECT_EQ(2u, back.Faces[0].V[0]);
+	EXPECT_EQ(7u, back.Faces[0].MaterialId);
+	EXPECT_EQ(0x80000001u, back.Faces[0].SmoothingGroups);
+	EXPECT_EQ(2u, back.Faces[0].VisibleEdges);
+}
+
+TEST(PipelineMaxNodeMesh, ATextThatIsNoMeshSaysWhere)
+{
+	struct
+	{
+		const char *Text;
+		const char *Why;
+	} const cases[] = {
+		{ "", "the text is empty: it begins with 'node_mesh 1 <vertices> <faces>'" },
+		{ "# nothing\n", "the text is empty" },
+		{ "v 0 0 0 0\n", "line 1: the text begins with 'node_mesh 1 <vertices> <faces>', this is 'v'" },
+		{ "node_mesh 2 3 1\n", "line 1: the text is of the version '2' of the form, the version 1 is read" },
+		{ "node_mesh 1 3 -1\n", "line 1: the number of the vertices and that of the faces are whole numbers" },
+		{ "node_mesh 1 3 1\nv 0 0 0\n", "line 2: a vertex is 'v <index> <x> <y> <z>'" },
+		{ "node_mesh 1 3 1\nv 0 0 0 1,5\n", "line 2: a vertex is" },
+		{ "node_mesh 1 3 1\nv 0 0 0 1e39\n", "line 2: a vertex is" },
+		{ "node_mesh 1 3 1\nv 0 0 0 nan\n", "line 2: a vertex is" },
+		{ "node_mesh 1 3 1\nv 1 0 0 0\n", "line 2: the vertex 1 is given where the vertex 0 belongs" },
+		{ "node_mesh 1 3 1\nv 0 0 0 0\nv 1 1 0 0\nv 2 0 1 0\nf 1 0 1 2 0 0 1 1 1\n", "line 5: the face 1 is given where the face 0 belongs" },
+		{ "node_mesh 1 3 1\nv 0 0 0 0\nv 1 1 0 0\nv 2 0 1 0\nf 0 0 1 2 65536 0 1 1 1\n", "line 5: a face is 'f <index>" },
+		{ "node_mesh 1 3 1\nv 0 0 0 0\nv 1 1 0 0\nv 2 0 1 0\nf 0 0 1 2 0 0x100000000 1 1 1\n", "line 5: a face is" },
+		{ "node_mesh 1 3 1\nv 0 0 0 0\nv 1 1 0 0\nv 2 0 1 0\nf 0 0 1 2 0 4294967296 1 1 1\n", "line 5: a face is" },
+		{ "node_mesh 1 3 1\nv 0 0 0 0\nv 1 1 0 0\nv 2 0 1 0\nf 0 0 1 2 0 0 1 2 1\n", "line 5: a face is" },
+		{ "node_mesh 1 3 1\nv 0 0 0 0\nv 1 1 0 0\nv 2 0 1 0\nf 0 0 1 2 0 0 1 1\n", "line 5: a face is" },
+		{ "node_mesh 1 4 1\nv 0 0 0 0\nv 1 1 0 0\nv 2 0 1 0\nf 0 0 1 2 0 0 1 1 1\nv 3 0 0 1\n", "line 6: a vertex after the first face" },
+		{ "node_mesh 1 3 1\nvt 0 0 0 0\n", "line 2: a line is a vertex ('v') or a face ('f'), this is 'vt'" },
+		{ "node_mesh 1 3 2\nv 0 0 0 0\nv 1 1 0 0\nv 2 0 1 0\nf 0 0 1 2 0 0 1 1 1\n", "the text says 3 vertices and 2 faces, and holds 3 and 1" },
+		{ "node_mesh 1 3 1\nv 0 0 0 0\nv 1 1 0 0\nv 2 0 1 0\nf 0 0 1 3 0 0 1 1 1\n", "the face 0 has the vertex 3, the mesh has 3 (0 to 2)" },
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+	{
+		CEditableMesh::SMesh mesh;
+		std::string why;
+		EXPECT_FALSE(MESHTEXT::read(cases[i].Text, mesh, why)) << cases[i].Text;
+		EXPECT_EQ(0u, why.find(cases[i].Why)) << cases[i].Text << why;
 	}
 }
 

@@ -4,9 +4,11 @@
  * recorded of them (the vertex and face counts an Edit Mesh keeps of the mesh it was made on), and the collision meshes
  * the collision export makes of ligo bricks, against the reference collision meshes (their values as constants). Files
  * of the graphics folder (NEL_GRAPHICS_DIR, skipped without it); and the material ids and the hidden edges of the faces of
- * the primitives of the test scene, against the editable meshes the program made of such primitives there.
+ * the primitives of the test scene, against the editable meshes the program made of such primitives there; and a mesh
+ * given to a node in place of its object (pipeline_max_node_mesh), read by the collision export and the shape export.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
+ * \author Claude Opus 5.6
  */
 
 /*
@@ -31,6 +33,7 @@
 #include <gtest/gtest.h>
 
 #include <nel/misc/types_nl.h>
+#include <nel/misc/algo.h>
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
 #include <nel/misc/mem_stream.h>
@@ -923,6 +926,156 @@ TEST(CUTMaxCollisionMesh, TheFacesOfABoxHideTheDiagonalsOfItsSides)
 			EXPECT_TRUE(visibility[2]) << "group " << g << " face " << i;
 		}
 	}
+}
+#endif
+
+#if defined(PMB_CMB_EXPORTER) && defined(PMB_TOOL_PIPELINE_MAX_NODE_MESH)
+namespace {
+
+/// A collision mesh as the collision export writes it
+struct SCollisionFile
+{
+	struct SFace
+	{
+		uint32 V[3];
+		bool Visibility[3];
+		sint32 Surface, Material;
+	};
+	std::vector<NLMISC::CVector> Vertices;
+	std::vector<SFace> Faces;
+};
+
+bool readCollisionFile(const std::string &path, SCollisionFile &out)
+{
+	NLMISC::CIFile f;
+	if (!f.open(path)) return false;
+	f.serialCont(out.Vertices);
+	uint32 count = 0;
+	f.serial(count);
+	out.Faces.resize(count);
+	for (uint32 i = 0; i < count; ++i)
+	{
+		f.serial(out.Faces[i].V[0], out.Faces[i].V[1], out.Faces[i].V[2]);
+		f.serial(out.Faces[i].Visibility[0], out.Faces[i].Visibility[1], out.Faces[i].Visibility[2]);
+		f.serial(out.Faces[i].Surface, out.Faces[i].Material);
+	}
+	return true;
+}
+
+/// The mesh of a node of a file as the shape export evaluates it
+bool evalNodeOf(const std::string &file, const std::string &name, MESHEVAL::SEvalMesh &mesh)
+{
+	PMAXLOAD::SLoadedMax lm;
+	if (!PMAXLOAD::loadMaxFile(file, lm)) return false;
+	bool read = false;
+	CSceneClassContainer *ssc = lm.Scene->container();
+	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end() && !read; ++it)
+	{
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
+		if (node && ucstring(node->userName()).toUtf8() == name)
+			read = MESHEVAL::evalNodeMesh(*node, mesh);
+	}
+	PMAXLOAD::freeLoadedMax(lm);
+	return read;
+}
+
+} /* anonymous namespace */
+
+// The node mesh tool gives the collision node col_int of the test scene, a box, a mesh of five vertices and four faces: the
+// shape export evaluates the node to that mesh, and the collision export writes it, with its material ids and visible
+// edges, at the place of the box in the group TestScene; every other face of the group and the other group stay as they
+// were. The tool writes back the mesh it gave
+TEST(CUTMaxCollisionMesh, AMeshGivenToANodeIsTheOneTheExportsRead)
+{
+	NLUTPIPELINE::CScratchDir scratch("max_collision_mesh_given");
+	const std::string text = "node_mesh 1 5 4\n"
+	                         "v 0 -0.5 -0.5 0\nv 1 0.5 -0.5 0\nv 2 0.5 0.5 0.125\nv 3 -0.5 0.5 0\nv 4 0 0 1.5\n"
+	                         "f 0 0 1 2 51 0x0 1 1 0\nf 1 2 3 0 51 0x1 0 0 0\nf 2 0 1 4 52 0x80000004 1 0 1\nf 3 1 2 4 53 0x2 0 1 0\n";
+	const uint32 corners[4][3] = { { 0, 1, 2 }, { 2, 3, 0 }, { 0, 1, 4 }, { 1, 2, 4 } };
+	const uint32 smoothing[4] = { 0, 1, 0x80000004u, 2 };
+	const uint32 edges[4] = { 3, 0, 5, 2 };
+	const sint32 materials[4] = { 51, 51, 52, 53 };
+	const std::string given = scratch.dir() + "given.max", tool = PMB_TOOL_PIPELINE_MAX_NODE_MESH;
+	std::string output;
+	ASSERT_EQ(0, NLUTPIPELINE::runProgram(tool, std::string("set \"") + PIPELINE_MAX_TEST_SCENE + "\" \"" + given + "\" col_int \"" + scratch.write("mesh.txt", text) + "\"", output))
+	    << output;
+	EXPECT_NE(std::string::npos, output.find("col_int: an Editable Mesh of 5 vertices and 4 faces")) << output;
+	EXPECT_NE(std::string::npos, output.find("in place of: Box")) << output;
+	output.clear();
+	EXPECT_EQ(0, NLUTPIPELINE::runProgram(tool, "get \"" + given + "\" col_int", output)) << output;
+	NLMISC::strFindReplace(output, "\r", "");
+	EXPECT_EQ(text, output);
+
+	MESHEVAL::SEvalMesh box, mesh;
+	ASSERT_TRUE(evalNodeOf(PIPELINE_MAX_TEST_SCENE, "col_int", box));
+	ASSERT_TRUE(evalNodeOf(given, "col_int", mesh));
+	EXPECT_EQ(8u, box.Verts.size());
+	ASSERT_EQ(5u, mesh.Verts.size());
+	EXPECT_EQ(0.125f, mesh.Verts[2].z);
+	EXPECT_EQ(1.5f, mesh.Verts[4].z);
+	EXPECT_TRUE(mesh.Maps.empty());
+	ASSERT_EQ(4u, mesh.Faces.size());
+	for (uint f = 0; f < 4; ++f)
+	{
+		EXPECT_EQ(0, memcmp(corners[f], mesh.Faces[f].V, sizeof(corners[f]))) << "face " << f;
+		EXPECT_EQ(smoothing[f], mesh.Faces[f].SmGroup) << "face " << f;
+		EXPECT_EQ(edges[f], mesh.Faces[f].Flags & 7u) << "face " << f;
+		EXPECT_EQ(materials[f], (sint32)mesh.Faces[f].matID()) << "face " << f;
+	}
+
+	const std::string before = scratch.mkdir("before"), after = scratch.mkdir("after");
+	output.clear();
+	ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_CMB_EXPORTER, std::string("\"") + PIPELINE_MAX_TEST_SCENE + "\" \"" + before + "\"", output)) << output;
+	ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_CMB_EXPORTER, "\"" + given + "\" \"" + after + "\"", output)) << output;
+	SCollisionFile was, is, otherWas, otherIs;
+	ASSERT_TRUE(readCollisionFile(before + "TestScene.cmb", was) && readCollisionFile(after + "TestScene.cmb", is));
+	ASSERT_TRUE(readCollisionFile(before + "unknown_ig.cmb", otherWas) && readCollisionFile(after + "unknown_ig.cmb", otherIs));
+	EXPECT_EQ(otherWas.Vertices, otherIs.Vertices);
+	EXPECT_EQ(otherWas.Faces.size(), otherIs.Faces.size());
+	// (col_int is the last node of the group)
+	ASSERT_EQ(24u, was.Vertices.size());
+	ASSERT_EQ(36u, was.Faces.size());
+	ASSERT_EQ(21u, is.Vertices.size());
+	ASSERT_EQ(28u, is.Faces.size());
+	for (uint v = 0; v < 16; ++v)
+		EXPECT_EQ(was.Vertices[v], is.Vertices[v]) << "vertex " << v;
+	for (uint f = 0; f < 24; ++f)
+	{
+		EXPECT_EQ(0, memcmp(was.Faces[f].V, is.Faces[f].V, sizeof(was.Faces[f].V))) << "face " << f;
+		EXPECT_EQ(was.Faces[f].Surface, is.Faces[f].Surface) << "face " << f;
+	}
+	// where the box was: the node is moved, not turned
+	const NLMISC::CVector place = was.Vertices[16] - NLMISC::CVector(box.Verts[0].x, box.Verts[0].y, box.Verts[0].z);
+	for (uint v = 0; v < 8; ++v)
+		EXPECT_NEAR(0.0f, (was.Vertices[16 + v] - NLMISC::CVector(box.Verts[v].x, box.Verts[v].y, box.Verts[v].z) - place).norm(), 1.0e-5f) << "vertex " << v;
+	for (uint v = 0; v < 5; ++v)
+		EXPECT_NEAR(0.0f, (is.Vertices[16 + v] - NLMISC::CVector(mesh.Verts[v].x, mesh.Verts[v].y, mesh.Verts[v].z) - place).norm(), 1.0e-5f) << "vertex " << v;
+	for (uint f = 0; f < 4; ++f)
+	{
+		const SCollisionFile::SFace &face = is.Faces[24 + f];
+		for (uint c = 0; c < 3; ++c)
+			EXPECT_EQ(16 + corners[f][c], face.V[c]) << "face " << f;
+		EXPECT_EQ(materials[f], face.Material) << "face " << f;
+		// (Visibility 0, 1 and 2 are the edges 1, 2 and 0 of the face)
+		EXPECT_EQ((edges[f] & 2) != 0, face.Visibility[0]) << "face " << f;
+		EXPECT_EQ((edges[f] & 4) != 0, face.Visibility[1]) << "face " << f;
+		EXPECT_EQ((edges[f] & 1) != 0, face.Visibility[2]) << "face " << f;
+	}
+}
+
+// The node mesh tool leaves a node that shows an object of another file as it is: the object is replaced in the file that
+// holds it (a node of a brick of the graphics folder; the test scene has no such node)
+TEST(CUTMaxCollisionMesh, AMeshIsNotGivenToANodeThatShowsAnObjectOfAnotherFile)
+{
+	if (graphicsFolder().empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	NLUTPIPELINE::CScratchDir scratch("max_collision_mesh_xref");
+	const std::string brick = graphicsFolder() + "landscape/ligo/jungle/max/zonematerial-foret-mz_ilot_butte_new.max", out = scratch.dir() + "out.max";
+	const std::string text = scratch.write("mesh.txt", "node_mesh 1 3 1\nv 0 0 0 0\nv 1 1 0 0\nv 2 0 1 0\nf 0 0 1 2 0 0 1 1 1\n");
+	std::string output;
+	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_TOOL_PIPELINE_MAX_NODE_MESH, "set \"" + brick + "\" \"" + out + "\" ma_annexe_col_int01 \"" + text + "\"", output)) << output;
+	EXPECT_NE(std::string::npos, output.find("the node shows an object of another file (an XRef object): the object is replaced in the file that holds it")) << output;
+	EXPECT_FALSE(NLMISC::CFile::fileExists(out));
 }
 #endif
 

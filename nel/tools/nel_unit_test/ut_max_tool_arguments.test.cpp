@@ -328,6 +328,62 @@ TEST(CUTMaxToolArguments, TheNodePropertyToolRefusesWhatItDoesNotTake)
 }
 #endif
 
+#ifdef PMB_TOOL_PIPELINE_MAX_NODE_MESH
+// The node mesh tool: its usage errors, and what it refuses in the file, the node or the text of the mesh (exit code 1, the
+// error line names the file it is in, no file written)
+TEST(CUTMaxToolArguments, TheNodeMeshToolRefusesWhatItDoesNotTake)
+{
+	CToolCases tool(PMB_TOOL_PIPELINE_MAX_NODE_MESH, "pipeline_max_node_mesh", "max_tool_args_node_mesh");
+	tool.expectCommonCases(argsOf("get", "{in}", "col_int"));
+	tool.expectUsageError(argsOf("frobnicate", "{in}"), "ERROR: unknown command 'frobnicate' (pipeline_max_node_mesh --help lists what it takes)\n");
+	tool.expectUsageError(argsOf("get", "--bogus-option", "col_int"), tool.unknown("--bogus-option"));
+	tool.expectUsageError(argsOf("get", "{in}", "col_int", "{in2}"), tool.unexpected(tool.in2()));
+	tool.expectUsageError(argsOf("get", "{in}"), "usage: pipeline_max_node_mesh");
+	tool.expectUsageError(argsOf("set", "{in}", "--bogus-option"), tool.unknown("--bogus-option"));
+	tool.expectUsageError(argsOf("set", "{in}", "{out}/a.max", "col_int"), "usage: pipeline_max_node_mesh");
+	std::vector<std::string> args = argsOf("set", "{in}", "{in}", "col_int");
+	args.push_back("{in2}");
+	tool.expectUsageError(args, "ERROR: the edit is written to another file than '");
+
+	CScratchDir scratch("max_tool_args_node_mesh_texts");
+	const std::string good = scratch.write("good.txt", "node_mesh 1 3 1\nv 0 0 0 0\nv 1 1 0 0\nv 2 0 1 0\nf 0 0 1 2 0 0 1 1 1\n");
+	const std::string bad = scratch.write("bad.txt", "node_mesh 1 3 1\nv 0 0 0 0\nv 1 1 0 0\nv 2 0 1 0\nf 0 0 1 3 0 0 1 1 1\n");
+	const std::string none = scratch.dir() + "none.txt";
+	const struct
+	{
+		const char *Node;
+		std::string Mesh;
+		std::string Said;
+	} cases[] = {
+		{ "col_int", bad, "ERROR: " + bad + ": the face 0 has the vertex 3, the mesh has 3 (0 to 2)\n" },
+		{ "col_int", none, "ERROR: " + none + ": " },
+		{ "no_such_node", good, ": no node is named 'no_such_node': give the name as the scene has it\n" },
+		{ "Col_Int", good, ": no node is named 'Col_Int' (there is a 'col_int')\n" },
+		{ "dupname", good, ": 2 nodes are named 'dupname', and one is needed: rename the others in the modelling program\n" },
+		{ "light_omni", good, ": the node 'light_omni' is not given the mesh: the object of the node (Omni) is no geometry" },
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+	{
+		std::string output;
+		args = argsOf("set", "{in}", "{out}/a.max", cases[i].Node);
+		args.push_back(cases[i].Mesh);
+		EXPECT_EQ(1, tool.run(args, output)) << output;
+		EXPECT_NE(std::string::npos, output.find(cases[i].Said)) << output;
+		EXPECT_FALSE(NLMISC::CFile::fileExists(tool.outPath("/a.max"))) << output;
+	}
+	// get: a node whose object is no Editable Mesh, or one under a modifier
+	std::string output;
+	EXPECT_EQ(1, tool.run(argsOf("get", "{in}", "col_int"), output));
+	EXPECT_NE(std::string::npos, output.find(": the object of the node 'col_int' is of the class Box: the mesh of an Editable Mesh without modifiers is written\n")) << output;
+	// and the mesh is taken
+	output.clear();
+	args = argsOf("set", "{in}", "{out}/a.max", "col_int");
+	args.push_back(good);
+	EXPECT_EQ(0, tool.run(args, output)) << output;
+	EXPECT_TRUE(NLMISC::CFile::fileExists(tool.outPath("/a.max"))) << output;
+}
+#endif
+
 #ifdef PMB_TOOL_PIPELINE_MAX_DUMP
 // The dump tool: without an argument it read a file at a path of another machine, and --help and an option were taken for
 // the file; a second file was passed over
