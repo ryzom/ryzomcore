@@ -4,6 +4,7 @@
 #include "paint_ui.h"
 #include "resource.h"
 #include "nel/3d/texture_file.h"
+#include "nel/3d/texture_tile.h"
 #include "nel/3d/texture_mem.h"
 #include "nel/misc/config_file.h"
 
@@ -171,7 +172,8 @@ void CTileSetCont::build (CTileBank& bank, uint tileSet)
 		if (!fileName.empty())
 		{
 			// Create it
-			MainBitmap=new CTextureFile (fileName);
+			// the picture of a tile gets its repeated lines when it comes as it is authored, see CTileBands
+			MainBitmap=new CTextureTile (fileName, CTileBands::Tile128, NULL);
 		}
 	}
 
@@ -197,7 +199,7 @@ void CTileSetCont::build (CTileBank& bank, uint tileSet)
 				{
 					// Create it
 					if (GroupBitmap[group]==NULL)
-						GroupBitmap[group]=new CTextureFile (fileName);
+						GroupBitmap[group]=new CTextureTile (fileName, CTileBands::Tile128, NULL);
 
 					// Add to the group list
 					GroupTile128[group].push_back (tile);
@@ -222,7 +224,7 @@ void CTileSetCont::build (CTileBank& bank, uint tileSet)
 				{
 					// Create it
 					if (GroupBitmap[group]==NULL)
-						GroupBitmap[group]=new CTextureFile (fileName);
+						GroupBitmap[group]=new CTextureTile (fileName, CTileBands::Tile256, NULL);
 
 					// Add to the group list
 					GroupTile256[group].push_back (tile);

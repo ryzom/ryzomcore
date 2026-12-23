@@ -20,6 +20,8 @@
 #include "common.h"
 #include "browser_model.h"
 
+#include <nel/3d/tile_bands.h>
+
 using namespace std;
 using namespace NL3D;
 using namespace NLMISC;
@@ -27,7 +29,11 @@ using namespace NLMISC;
 extern CTileBank tileBankBrowser;
 static const char* comp[]={"Red", "Green", "Blue", "Alpha", ""};
 
-static bool loadPic(const string &path, std::vector<NLMISC::CBGRA> &tampon, uint &width, uint &height)
+// tileKind: the picture is the diffuse or additive bitmap of a tile of this kind, and is brought to the plain size
+// with its repeated lines (128 or 256 a side) as the checks of the tile set take it: it may be authored without
+// them (127 or 254 a side) and at these sizes times a power of two. A picture of another size stays as it is, and
+// the check refuses its size. NULL for a picture that is shown, and for the alpha bitmaps.
+static bool loadPic(const string &path, std::vector<NLMISC::CBGRA> &tampon, uint &width, uint &height, const NL3D::CTileBands::TKind *tileKind = NULL)
 {
 	try
 	{
@@ -36,10 +42,12 @@ static bool loadPic(const string &path, std::vector<NLMISC::CBGRA> &tampon, uint
 		{
 			NLMISC::CBitmap bitmap;
 			bitmap.load(file);
+			bitmap.convertToType(NLMISC::CBitmap::RGBA);
+			if (tileKind)
+				NL3D::CTileBands::makePlain(bitmap, *tileKind);
 			width = bitmap.getWidth();
 			height = bitmap.getHeight();
 			tampon.resize(width * height);
-			bitmap.convertToType(NLMISC::CBitmap::RGBA);
 			for (uint y = 0; y < height; ++y)
 			{
 				for (uint x = 0; x < width; ++x)
@@ -302,7 +310,8 @@ bool TileList::setTile128 (int tile, const std::string& name, NL3D::CTile::TBitm
 		vector<NLMISC::CBGRA> tampon;
 		uint Width;
 		uint Height;
-		if (!loadPic(tileBankBrowser.getAbsPath ()+troncated, tampon, Width, Height))
+		const NL3D::CTileBands::TKind tileKind = NL3D::CTileBands::Tile128;
+		if (!loadPic(tileBankBrowser.getAbsPath ()+troncated, tampon, Width, Height, type != CTile::alpha ? &tileKind : NULL))
 		{
 			return ( QMessageBox::Yes == QMessageBox::question( NULL, QObject::tr("Can't load bitmap."),  QString( ((tileBankBrowser.getAbsPath ()+troncated)+"\nContinue ?").c_str() ), QMessageBox::Yes | QMessageBox::No));
 		}
@@ -367,7 +376,8 @@ bool TileList::setTile256 (int tile, const std::string& name, NL3D::CTile::TBitm
 		vector<NLMISC::CBGRA> tampon;
 		uint Width;
 		uint Height;
-		if (!loadPic(tileBankBrowser.getAbsPath ()+troncated, tampon, Width, Height))
+		const NL3D::CTileBands::TKind tileKind = NL3D::CTileBands::Tile256;
+		if (!loadPic(tileBankBrowser.getAbsPath ()+troncated, tampon, Width, Height, type != CTile::alpha ? &tileKind : NULL))
 		{
 			return ( QMessageBox::Yes == QMessageBox::question( NULL, QObject::tr("Can't load bitmap."),  QString( ((tileBankBrowser.getAbsPath ()+troncated)+"\nContinue ?").c_str() ), QMessageBox::Yes | QMessageBox::No) );
 
@@ -433,7 +443,9 @@ bool TileList::setTileTransition (int tile, const std::string& name, NL3D::CTile
 		vector<NLMISC::CBGRA> tampon;
 		uint Width;
 		uint Height;
-		if (!loadPic(tileBankBrowser.getAbsPath ()+troncated, tampon, Width, Height))
+		// a transition is a 128 tile
+		const NL3D::CTileBands::TKind tileKind = NL3D::CTileBands::Tile128;
+		if (!loadPic(tileBankBrowser.getAbsPath ()+troncated, tampon, Width, Height, &tileKind))
 		{
 			return ( QMessageBox::Yes == QMessageBox::question( NULL, QObject::tr("Can't load bitmap."),  QString( ((tileBankBrowser.getAbsPath ()+troncated)+"\nContinue ?").c_str() ), QMessageBox::Yes | QMessageBox::No) );
 		}

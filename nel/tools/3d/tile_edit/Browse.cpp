@@ -24,6 +24,7 @@
 #include "Browse.h"
 #include "custom.h"
 #include "getval.h"
+#include "nel/3d/tile_bands.h"
 
 using namespace NL3D;
 using namespace NLMISC;
@@ -1466,6 +1467,14 @@ void Browse::OnImportBorder()
 			MessageBox(nlUtf8ToTStr(tmp), _T("Import border"), MB_OK | MB_ICONEXCLAMATION);
 		}
 
+		// A picture as it is authored (127 a side, or a tile size times a power of two) is brought to 128 with its
+		// repeated lines
+		if (!error)
+		{
+			bitmap.convertToType (NLMISC::CBitmap::RGBA);
+			CTileBands::makePlain (bitmap, CTileBands::Tile128);
+		}
+
 		// Get pixel
 		CRGBA *pPixel=(CRGBA*)&bitmap.getPixels()[0];
 
@@ -1486,7 +1495,7 @@ void Browse::OnImportBorder()
 		else
 		{
 			// Error message
-			std::string tmp = toString("The bitmap must have a size of 128x128 (%s)", tStrToUtf8(pathName).c_str());
+			std::string tmp = toString("The bitmap must have a size of 127x127, or of 128x128 with its repeated lines (%s)", tStrToUtf8(pathName).c_str());
 			MessageBox(nlUtf8ToTStr(tmp), _T("Import border"), MB_OK | MB_ICONEXCLAMATION);
 		}
 

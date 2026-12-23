@@ -25,6 +25,7 @@
 #include "Browse.h"
 #include "popup.h"
 #include <direct.h>
+#include "nel/3d/tile_bands.h"
 //#include "ListGroup.h"
 //#include "ViewPopup.h"
 //#include "pic/readpic.h"
@@ -77,7 +78,11 @@ void rotateBuffer (uint &Width, uint &Height, std::vector<NLMISC::CBGRA>& Tampon
 	Height=tmp;
 }
 
-static bool loadPic(const string &path, std::vector<NLMISC::CBGRA> &tampon, uint &width, uint &height)
+// tileKind: the picture is the diffuse or additive bitmap of a tile of this kind, and is brought to the plain size
+// with its repeated lines (128 or 256 a side) as the checks of the tile set take it: it may be authored without
+// them (127 or 254 a side) and at these sizes times a power of two. A picture of another size stays as it is, and
+// the check refuses its size. NULL for a picture that is shown, and for the alpha bitmaps.
+static bool loadPic(const string &path, std::vector<NLMISC::CBGRA> &tampon, uint &width, uint &height, const NL3D::CTileBands::TKind *tileKind = NULL)
 {
 	try
 	{
@@ -86,10 +91,12 @@ static bool loadPic(const string &path, std::vector<NLMISC::CBGRA> &tampon, uint
 		{
 			NLMISC::CBitmap bitmap;
 			bitmap.load(file);
+			bitmap.convertToType(NLMISC::CBitmap::RGBA);
+			if (tileKind)
+				NL3D::CTileBands::makePlain(bitmap, *tileKind);
 			width = bitmap.getWidth();
 			height = bitmap.getHeight();
 			tampon.resize(width * height);
-			bitmap.convertToType(NLMISC::CBitmap::RGBA);
 			for (uint y = 0; y < height; ++y)
 			{
 				for (uint x = 0; x < width; ++x)
@@ -241,7 +248,8 @@ int TileList::setTile128 (int tile, const std::string& name, NL3D::CTile::TBitma
 		vector<NLMISC::CBGRA> tampon;
 		uint Width;
 		uint Height;
-		if (!loadPic(tileBank2.getAbsPath ()+troncated, tampon, Width, Height))
+		const NL3D::CTileBands::TKind tileKind = NL3D::CTileBands::Tile128;
+		if (!loadPic(tileBank2.getAbsPath ()+troncated, tampon, Width, Height, type != CTile::alpha ? &tileKind : NULL))
 		{
 			std::string msg = tileBank2.getAbsPath() + troncated + "\nContinue ?";
 
@@ -307,7 +315,8 @@ int TileList::setTile256 (int tile, const std::string& name, NL3D::CTile::TBitma
 		vector<NLMISC::CBGRA> tampon;
 		uint Width;
 		uint Height;
-		if (!loadPic(tileBank2.getAbsPath ()+troncated, tampon, Width, Height))
+		const NL3D::CTileBands::TKind tileKind = NL3D::CTileBands::Tile256;
+		if (!loadPic(tileBank2.getAbsPath ()+troncated, tampon, Width, Height, type != CTile::alpha ? &tileKind : NULL))
 		{
 			std::string msg = tileBank2.getAbsPath() + troncated + "\nContinue ?";
 			return (int)(MessageBox(NULL, nlUtf8ToTStr(msg), _T("Can't load bitmap."), MB_YESNO | MB_ICONEXCLAMATION) == IDYES);
@@ -372,7 +381,9 @@ int TileList::setTileTransition (int tile, const std::string& name, NL3D::CTile:
 		vector<NLMISC::CBGRA> tampon;
 		uint Width;
 		uint Height;
-		if (!loadPic(tileBank2.getAbsPath ()+troncated, tampon, Width, Height))
+		// a transition is a 128 tile
+		const NL3D::CTileBands::TKind tileKind = NL3D::CTileBands::Tile128;
+		if (!loadPic(tileBank2.getAbsPath ()+troncated, tampon, Width, Height, &tileKind))
 		{
 			std::string msg = tileBank2.getAbsPath() + troncated + "\nContinue ?";
 			return (int)(MessageBox(NULL, nlUtf8ToTStr(msg), _T("Can't load bitmap."), MB_YESNO | MB_ICONEXCLAMATION) == IDYES);

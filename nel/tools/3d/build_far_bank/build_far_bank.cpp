@@ -20,7 +20,9 @@
 #include "nel/misc/file.h"
 #include "nel/3d/tile_bank.h"
 #include "nel/3d/tile_far_bank.h"
+#include "nel/3d/tile_bands.h"
 #include "nel/misc/bitmap.h"
+#include "nel/misc/common.h"
 #include "nel/misc/path.h"
 
 #include <sys/types.h>
@@ -84,16 +86,29 @@ bool fillTileFar (uint tile, const char* sName, CTileFarBank::TFarType type, CTi
 			uint width=bitmap.getWidth();
 			uint height=bitmap.getHeight();
 
+			// The plain size of the picture, and the mipmap level that has it
+			const uint plain = _256?256:128;
+			uint plainLevel = 0;
 
-			// Check size..
-			if ((!((_256&&(width==256)&&(height==256))||((!_256)&&(width==128)&&(height==128)))))
+			// A diffuse or additive picture comes as it is authored, without its repeated lines, or with them, and
+			// at the plain size times a power of two (see CTileBands)
+			uint scale;
+			bool withBands;
+			if ((type!=CTileFarBank::alpha) && CTileBands::getLayout (_256?CTileBands::Tile256:CTileBands::Tile128, width, height, scale, withBands))
 			{
-				// New size
-				width = height = _256?256:128;
-
+				if (!withBands)
+					CTileBands::addBands (bitmap, _256?CTileBands::Tile256:CTileBands::Tile128, scale);
+				width = height = plain*scale;
+				plainLevel = getPowerOf2 (scale);
+			}
+			else if ((width!=plain)||(height!=plain))
+			{
 				// Output a warning message
 				if ((type!=CTileFarBank::alpha)||(width!=64)||(height!=64))
-					nlwarning ("WARNING resize %s to %d x %d\n", sName, width, height);
+					nlwarning ("WARNING resize %s to %d x %d\n", sName, plain, plain);
+
+				// New size
+				width = height = plain;
 
 				// Resample the picture
 				bitmap.resample ( width, height);
@@ -106,9 +121,9 @@ bool fillTileFar (uint tile, const char* sName, CTileFarBank::TFarType type, CTi
 			CTileFarBank::CTileFar* pFarTile=farBank.getTile (tile);
 
 			// Copy arrays
-			pFarTile->setPixels (type, CTileFarBank::order0, (CRGBA*)&bitmap.getPixels (5)[0], (width>>5)*(height>>5));
-			pFarTile->setPixels (type, CTileFarBank::order1, (CRGBA*)&bitmap.getPixels (6)[0], (width>>6)*(height>>6));
-			pFarTile->setPixels (type, CTileFarBank::order2, (CRGBA*)&bitmap.getPixels (7)[0], (width>>7)*(height>>7));
+			pFarTile->setPixels (type, CTileFarBank::order0, (CRGBA*)&bitmap.getPixels (plainLevel+5)[0], (plain>>5)*(plain>>5));
+			pFarTile->setPixels (type, CTileFarBank::order1, (CRGBA*)&bitmap.getPixels (plainLevel+6)[0], (plain>>6)*(plain>>6));
+			pFarTile->setPixels (type, CTileFarBank::order2, (CRGBA*)&bitmap.getPixels (plainLevel+7)[0], (plain>>7)*(plain>>7));
 
 			// Ok.
 			return true;

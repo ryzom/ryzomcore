@@ -20,6 +20,8 @@
 #include "tile_browser_dlg.h"
 #include "tile_rotation_dlg.h"
 
+#include <nel/3d/tile_bands.h>
+
 using namespace NL3D;
 using namespace NLMISC;
 
@@ -631,6 +633,14 @@ void CTile_browser_dlg::on_importBorderPushButton_clicked()
 			QMessageBox::information (this, tr("Import border"), s);
 		}
 
+		// A picture as it is authored (127 a side, or a tile size times a power of two) is brought to 128 with its
+		// repeated lines
+		if (!error)
+		{
+			bitmap.convertToType (CBitmap::RGBA);
+			CTileBands::makePlain (bitmap, CTileBands::Tile128);
+		}
+
 		// Get pixel
 		CRGBA *pPixel=(CRGBA*)&bitmap.getPixels()[0];
 
@@ -651,7 +661,7 @@ void CTile_browser_dlg::on_importBorderPushButton_clicked()
 		else
 		{
 			// Error message
-			QString s = tr("The bitmap must have a size of 128x128 (%1)").arg(fileName);
+			QString s = tr("The bitmap must have a size of 127x127, or of 128x128 with its repeated lines (%1)").arg(fileName);
 			QMessageBox::information (this, tr("Import border"), s);
 		}
 
