@@ -28,9 +28,13 @@
 #include "nel/misc/cmd_args.h"
 
 #include <math.h>
+#include <algorithm>
 #include "rgb565_dither.h"
 
 #include "../s3tc_compressor_lib/s3tc_compressor.h"
+
+#include "nel/3d/tile_bank.h"
+#include "nel/3d/tile_bands.h"
 
 
 using namespace NLMISC;
@@ -237,6 +241,88 @@ std::string getOutputFileName(const std::string &inputFileName)
 }
 
 // ***************************************************************************
+// The name a tile bitmap is known by: its file name without folder and extension, in lower case
+static std::string tileBitmapName(const std::string &fileName)
+{
+	std::string name = fileName;
+	for (std::string::size_type i = 0; i < name.size(); ++i)
+	{
+		if (name[i] == '\\')
+			name[i] = '/';
+	}
+	return toLowerAscii(CFile::getFilenameWithoutExtension(name));
+}
+
+// ***************************************************************************
+/** Looks an input file up in a tile bank: what its picture covers when it is the diffuse or additive bitmap of a tile.
+ *  The files of a season carry a postfix the bank does not have.
+ *  \param isTile false for a file that is no diffuse or additive bitmap of the bank (an alpha, a displacement map, a
+ *  file the bank does not use)
+ *  \return false with an error printed when the bank cannot be read or names the file for both kinds
+ */
+static bool findTileKind(const std::string &bankFileName, const std::vector<std::string> &postfixes, const std::string &inputFileName, bool &isTile, NL3D::CTileBands::TKind &kind)
+{
+	NL3D::CTileBank bank;
+	try
+	{
+		CIFile bankFile;
+		if (!bankFile.open(bankFileName))
+		{
+			cerr << "Can't open the tile bank " << bankFileName << endl;
+			return false;
+		}
+		bank.serial(bankFile);
+	}
+	catch (const Exception &e)
+	{
+		cerr << "Can't read the tile bank " << bankFileName << ": " << e.what() << endl;
+		return false;
+	}
+
+	// the names the input may have in the bank
+	std::vector<std::string> names;
+	const std::string inputName = tileBitmapName(inputFileName);
+	names.push_back(inputName);
+	for (uint i = 0; i < postfixes.size(); ++i)
+	{
+		const std::string postfix = toLowerAscii(postfixes[i]);
+		if (!postfix.empty() && inputName.size() > postfix.size() && inputName.compare(inputName.size() - postfix.size(), postfix.size(), postfix) == 0)
+			names.push_back(inputName.substr(0, inputName.size() - postfix.size()));
+	}
+
+	bool is128 = false, is256 = false;
+	for (sint tile = 0; tile < bank.getTileCount(); ++tile)
+	{
+		const NL3D::CTileBank::TTileType type = bank.getTileType(tile);
+		if (type == NL3D::CTileBank::undefined)
+			continue;
+		const NL3D::CTile *bankTile = bank.getTile(tile);
+		static const NL3D::CTile::TBitmap bitmaps[2] = { NL3D::CTile::diffuse, NL3D::CTile::additive };
+		for (uint b = 0; b < 2; ++b)
+		{
+			const std::string &fileName = bankTile->getRelativeFileName(bitmaps[b]);
+			if (fileName.empty())
+				continue;
+			if (std::find(names.begin(), names.end(), tileBitmapName(fileName)) == names.end())
+				continue;
+			if (type == NL3D::CTileBank::_256x256)
+				is256 = true;
+			else
+				is128 = true;
+		}
+	}
+	if (is128 && is256)
+	{
+		cerr << "ASSET ERROR: " << inputFileName << " is the bitmap of a 128 tile and of a 256 tile in " << bankFileName
+		     << ", its repeated lines can be those of one kind only" << endl;
+		return false;
+	}
+	isTile = is128 || is256;
+	kind = is256 ? NL3D::CTileBands::Tile256 : NL3D::CTileBands::Tile128;
+	return true;
+}
+
+// ***************************************************************************
 void dividSize (CBitmap &bitmap)
 {
 	// Must be RGBA
@@ -326,6 +412,19 @@ int main(int argc, char **argv)
 	args.addArg("m", "mipmap", "", "Create MipMap");
 	args.addArg("r", "reduce", "FACTOR", "Reduce the bitmap size before compressing\n  FACTOR is 0, 1, 2, 3, 4, 5, 6, 7 or 8");
 	args.addArg("", "strict", "", "Return 1 when an ASSET ERROR was printed, the files are still written\n  ASSET ERRORs are printed only for the files that are converted");
+	args.addArg("", "tile", "KIND", "The input is the diffuse or additive bitmap of a landscape tile, KIND is 128 or 256\n"
+		"  A picture of 127 pixels a side (254 for a 256), or of that times a power of two, gets its repeated lines:\n"
+		"  the first lines again at the end, and in a 256 the lines before the middle again after it\n"
+		"  A picture of 128 pixels a side (256 for a 256) or of that times a power of two has them already,\n"
+		"  the lines that must be equal are set to their mean\n"
+		"  After the compression (DXTC1, 3 or 5) the blocks that share these lines get the same end colours,\n"
+		"  so the lines come out equal; those on the outer lines get them from these lines alone,\n"
+		"  so the variations of a tile and the 256 tiles of its set come out equal where they meet");
+	args.addArg("", "tile-bank", "FILE", "Looks the input up in this tile bank: a diffuse or additive bitmap of a tile is converted\n"
+		"  as with --tile, any other file as usual");
+	args.addArg("", "tile-postfix", "POSTFIX", "With --tile-bank: a postfix the file names of a season end with (_su), may be given several times", false);
+	args.addArg("", "tile-small-mips", "", "Experiment for the mipmaps smaller than 128 (256 for a 256): the first and the last line,\n"
+		"  and the two middle lines of a 256, are made equal there as well");
 	args.addAdditionalArg("input", "PNG or TGA files to convert", false);
 
 	if (!args.parse(argc, argv)) return 1;
@@ -349,6 +448,38 @@ int main(int argc, char **argv)
 
 	if (args.haveLongArg("strict"))
 		OptStrict = true;
+
+	// Landscape tiles
+	bool OptTile = false;
+	NL3D::CTileBands::TKind OptTileKind = NL3D::CTileBands::Tile128;
+	std::string OptTileBank;
+	std::vector<std::string> OptTilePostfixes;
+	const bool OptTileSmallMips = args.haveLongArg("tile-small-mips");
+	if (args.haveLongArg("tile"))
+	{
+		const std::string kind = args.getLongArg("tile").front();
+		if (kind == "128")
+			OptTileKind = NL3D::CTileBands::Tile128;
+		else if (kind == "256")
+			OptTileKind = NL3D::CTileBands::Tile256;
+		else
+		{
+			cerr << "Unknown kind of tile: " << kind << ", --tile takes 128 or 256" << endl;
+			return 1;
+		}
+		OptTile = true;
+	}
+	if (args.haveLongArg("tile-bank"))
+	{
+		if (OptTile)
+		{
+			cerr << "--tile and --tile-bank both say what the input is, give one of them" << endl;
+			return 1;
+		}
+		OptTileBank = args.getLongArg("tile-bank").front();
+	}
+	if (args.haveLongArg("tile-postfix"))
+		OptTilePostfixes = args.getLongArg("tile-postfix");
 
 	if (args.haveArg("a"))
 	{
@@ -637,6 +768,45 @@ int main(int argc, char **argv)
 		picSrc.resize(width, height, CBitmap::RGBA);
 		picSrc.getPixels(0)= RGBADest;
 
+		// Landscape tile: the repeated lines
+		//===========
+		bool isTile = OptTile;
+		NL3D::CTileBands::TKind tileKind = OptTileKind;
+		if (!OptTileBank.empty() && !findTileKind(OptTileBank, OptTilePostfixes, inputFileName, isTile, tileKind))
+			return 1;
+		if (isTile)
+		{
+			const char *kindName = tileKind == NL3D::CTileBands::Tile256 ? "256" : "128";
+			if (algo != DXT1 && algo != DXT3 && algo != DXT5)
+			{
+				cerr << "A landscape tile is compressed as DXTC1, DXTC3 or DXTC5: " << inputFileName << endl;
+				return 1;
+			}
+			uint scale;
+			bool withBands;
+			if (!NL3D::CTileBands::getLayout(tileKind, width, height, scale, withBands))
+			{
+				const uint without = NL3D::CTileBands::getSizeWithoutBands(tileKind, 1);
+				const uint with = NL3D::CTileBands::getSizeWithBands(tileKind, 1);
+				cerr << "ASSET ERROR: " << inputFileName << " is " << width << "x" << height << ", the picture of a " << kindName
+				     << " tile is " << without << "x" << without << " or that times a power of two (" << with << "x" << with
+				     << " with its repeated lines), it is converted as any other picture" << endl;
+				AssetError = true;
+				isTile = false;
+			}
+			else if (!withBands)
+			{
+				NL3D::CTileBands::addBands(picSrc, tileKind, scale);
+			}
+			else
+			{
+				const uint changed = NL3D::CTileBands::averageBands(picSrc, tileKind, scale);
+				if (changed)
+					cout << inputFileName << " : " << changed << " pixels of the repeated lines of this " << kindName
+					     << " tile differed and are set to their mean" << endl;
+			}
+		}
+
 		// Resize the destination bitmap ?
 		while (Reduce != 0)
 		{
@@ -781,7 +951,37 @@ int main(int argc, char **argv)
 			try
 			{
 				CS3TCCompressor		comp;
-				comp.compress(picSrc, OptMipMap, algo, output);
+				if (isTile)
+				{
+					std::vector<CS3TCCompressor::CTileLevel> levels;
+					comp.compressTile(picSrc, OptMipMap, algo, tileKind, OptTileSmallMips, output, levels);
+					for (uint level = 0; level < levels.size(); ++level)
+					{
+						const CDxtcEqualPixels::CStats &stats = levels[level].Stats;
+						if (!levels[level].Band)
+							continue;
+						cout << "  level " << levels[level].Size << ": " << stats.SetsCompressed << " of " << stats.Sets
+						     << " sets of blocks on the repeated lines compressed again (" << stats.Blocks << " blocks, "
+						     << stats.SetsFromSource << " sets with the end colours of the outer lines), "
+						     << stats.UnequalBefore << " pixels differed";
+						if (stats.Pixels)
+						{
+							cout << ", error of these blocks " << NLMISC::toString("%.2f", sqrt(stats.SquareErrorBefore / (3.0 * stats.Pixels)))
+							     << " before and " << NLMISC::toString("%.2f", sqrt(stats.SquareErrorAfter / (3.0 * stats.Pixels))) << " after";
+						}
+						cout << endl;
+						if (stats.UnequalAfter)
+						{
+							cerr << "ERROR: " << stats.UnequalAfter << " pixels of the repeated lines of " << outputFileName
+							     << " still differ at level " << levels[level].Size << endl;
+							return 1;
+						}
+					}
+				}
+				else
+				{
+					comp.compress(picSrc, OptMipMap, algo, output);
+				}
 			}
 			catch(const NLMISC::EWriteError &e)
 			{

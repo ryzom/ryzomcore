@@ -20,6 +20,9 @@
 #include <nel/misc/types_nl.h>
 #include <nel/misc/bitmap.h>
 #include <nel/misc/stream.h>
+#include <nel/3d/tile_bands.h>
+
+#include "dxtc_equal_pixels.h"
 
 
 // ***************************************************************************
@@ -63,6 +66,32 @@ public:
 
 	void		compress(const NLMISC::CBitmap &bmpSrc, bool optMipMap, uint algo, NLMISC::IStream &output);
 
+	/// What compressTile did to one level
+	struct CTileLevel
+	{
+		/// The side of the level
+		uint Size;
+		/// The width of its bands, 0 for a level that has none
+		uint Band;
+		CDxtcEqualPixels::CStats Stats;
+	};
+
+	/** Compresses the picture of a landscape tile, a square RGBA bitmap with its repeated lines (see NL3D::CTileBands).
+	 *  The picture is compressed as usual. Then the blocks that hold pixels which the bands make equal are compressed
+	 *  again, each set of them with one pair of end colours (see CDxtcEqualPixels), so these pixels come out equal: the
+	 *  lines that lie on each other in the landscape show the same pixels. The blocks on the outer lines take their
+	 *  end colours from these lines alone, which all variations of a tile and the 256 tiles of its set have: the tiles
+	 *  come out equal where they meet each other too, each compressed by itself. The blocks on the two middle lines
+	 *  of a 256 take theirs from all their pixels. This is done in the levels from the plain size (128 or 256) up,
+	 *  where the mipmaps keep the bands.
+	 *  \param algo DXT1, DXT3 or DXT5
+	 *  \param smallMipBands an experiment for the smaller levels, where the outer lines differ as each is averaged
+	 *  with its neighbour inside the tile: sets the first and the last line of these levels to their mean, and the
+	 *  two middle lines of a 256 too, and makes them come out equal. It trades the seam for a line that shows twice.
+	 *  \param levels what was done to each level
+	 */
+	void		compressTile(const NLMISC::CBitmap &bmpSrc, bool optMipMap, uint algo, NL3D::CTileBands::TKind kind, bool smallMipBands, NLMISC::IStream &output, std::vector<CTileLevel> &levels);
+
 	typedef struct
 	{
 	    uint32 dwSize;
@@ -93,6 +122,8 @@ public:
 	    uint32 dwReserved2;
 	} DDS_HEADER;
 
+private:
+	void		compressLevels(NLMISC::CBitmap &picSrc, uint algo, const NL3D::CTileBands::TKind *tileKind, bool smallMipBands, NLMISC::IStream &output, std::vector<CTileLevel> *levels);
 };
 
 

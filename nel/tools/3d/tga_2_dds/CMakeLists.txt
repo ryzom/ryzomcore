@@ -15,5 +15,7 @@ IF(WITH_TESTING)
   IF(Python3_Interpreter_FOUND)
     ADD_TEST(NAME tga2dds_rgb565
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_rgb565.py $<TARGET_FILE:tga2dds>)
+    ADD_TEST(NAME tga2dds_tile
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_tile.py $<TARGET_FILE:tga2dds>)
   ENDIF()
 ENDIF()

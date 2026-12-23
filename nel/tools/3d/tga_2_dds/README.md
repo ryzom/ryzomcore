@@ -53,3 +53,69 @@ overshoot penalty and diffusion kernels in `cra-web/port` (revision
 distance functions and the scaled DDS grid substituted as described above.
 The C++ implementation uses rolling error rows and matches those reference
 outputs byte-for-byte. The port retains the upstream BSD-3-Clause notice.
+
+# Landscape tiles
+
+The landscape maps a tile from the middle of the first pixel of its picture
+to the middle of the last one. The last line of a 128 picture therefore lies
+on the first line of the next tile, and both hold the same pixels: the
+picture repeats every 127 pixels. A 256 picture covers two tiles by two and
+is mapped as four 128 pictures, so its two middle lines are equal as well.
+
+Tiles are authored without these lines: 127 pixels a side for a 128 tile and
+254 for a 256, or these sizes times a power of two. `--tile 128` or
+`--tile 256` says what the input is; `--tile-bank file.bank` looks it up in
+a tile bank instead (the diffuse and additive bitmaps of its tiles; other
+files are converted as usual), with `--tile-postfix _su` for each postfix
+the file names of a season carry. The size alone does not tell the kind: 254
+pixels is a 256 tile, and a 128 tile at twice the size.
+
+What the tile mode does (`NL3D::CTileBands`, `CS3TCCompressor::compressTile`):
+
+- A picture as it is authored gets its repeated lines, as bands as wide as
+  its scale: the first band again at the end, and in a 256 the band before
+  the middle again after it. A picture of 128 or 256 pixels a side (times a
+  power of two) has them already; the pixels that must be equal are set to
+  their mean, which mends the 256 tiles made before the rule, whose middle
+  was not doubled.
+- The picture is compressed as usual, with its mipmaps. The mipmaps keep the
+  bands down to 128 (256): a pixel of a band is the mean of pixels of the band.
+- DXTC gives each block of four by four pixels two end colours of its own,
+  so equal pixels in two blocks come out different. The blocks on the
+  repeated lines are compressed again with shared end colours
+  (`CDxtcEqualPixels`):
+  - The blocks on the outer lines take their end colours from the outer line
+    alone: its pixels within one block to each side, and both lines round a
+    corner. All variations of a tile have the same outer lines, and a 256 has
+    those of the 128 tiles twice, so every picture of a tile set arrives at
+    the same end colours by itself, and the tiles come out equal where they
+    meet. The other pixels of these blocks choose among the colours this
+    gives, which costs them quality: on the tiles of the jungle the error of
+    these blocks rises by about half (7.3 to 11.3 codes, root mean square;
+    they are an eighth of a 128 and a sixteenth of a 256).
+  - The blocks on the two middle lines of a 256 share their end colours within
+    the picture and take them from all their pixels.
+  - At four times the size and more the bands fill whole blocks, which come
+    out equal by themselves.
+- `--tile-small-mips` is an experiment for the levels below 128 (256), where
+  the outer lines differ because each is averaged with its neighbour inside
+  the tile: it sets the first and the last line to their mean there, and the
+  two middle lines of a 256, and makes them come out equal. It trades the
+  seam for a line that shows twice; it is off by default and has to be
+  judged by eye.
+
+The converter prints, per level, the number of blocks it compressed again and
+their error before and after, and fails when pixels of the repeated lines
+still differ.
+
+The landscape tells the built tiles apart by looking at them
+(`NL3D::CTile256Layout`): while the last twelve 256 tiles it loaded have
+their middle doubled, a 256 is mapped as four 128 pictures; when one of them
+does not, as the tiles built before, the 256 tiles are mapped as one picture
+again, which is what those were made for. The build rebuilds a tile when the
+converter is newer than it.
+
+Verification: `CUT3DTileBands.*` in `nel_3d_test` covers the bands, the mean,
+the look at the middle, the twelve tiles and the UVs; the `tga2dds_tile`
+CTest converts two variations of a 128 and the 256 of their set and compares
+the pixels on which they meet.
