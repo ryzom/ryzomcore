@@ -33,7 +33,7 @@ Every tier on every file is a process of its own, and all of them run in one poo
 less two): a tier reads nothing another writes (each reads the .max file, and writes its scratch copies under names
 that carry the id of its process), so no tier waits for the slowest file of the tier before it. The results of a tier
 are printed, in the order of the files, once every file of it and of the tiers before it is done. Memory: the edit
-test of the largest brick of root_develop (zonematerial-converted-1_mz_city.max, 140 MB) holds about 4 GB, and 30 jobs
+test of the largest brick of the graphics folder (zonematerial-converted-1_mz_city.max, 140 MB) holds about 4 GB, and 30 jobs
 of the edit tier on the large bricks and scenes held up to about 7.5 GB together; on a machine with less memory to
 spare, give a lower -j.
 """

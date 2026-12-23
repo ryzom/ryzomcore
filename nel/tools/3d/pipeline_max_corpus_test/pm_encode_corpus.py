@@ -12,7 +12,7 @@ One tier over every OLE .max under the graphics + snowballs workspaces:
                   topological op exists. Max 3 streams (reconstructed edge tables) are
                   counted and skipped: their edge data is derived at decode.
 
-Gate floors pin corpus coverage (2026-12-16, root_develop without the snowballs sources: 8634
+Gate floors pin corpus coverage (2026-12-16, the graphics folder of the reference without the snowballs sources: 8634
 files, 7088 base + 1658 modifier copies; a moved workspace fails loud, a grown one not at all;
 the 2026-07-29 floors, 6900 + 1500, sat under the 6943 + 1539 of the Tier B survey of the ligo
 corpus). Self-skips (exit 77) when the asset workspaces aren't present.

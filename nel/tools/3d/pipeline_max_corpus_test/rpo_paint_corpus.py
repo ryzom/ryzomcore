@@ -19,7 +19,7 @@ A file is one task of a pool of -j jobs (default: the processors less two): its 
 its modify-save, which needs nothing but that selftest; so the modify-saves do not wait for the selftests of every
 file. The counts and failures are taken in the order of the files, the selftest ones first.
 
-Gate floors pin corpus coverage (2026-12-16, root_develop without the snowballs sources: 8634
+Gate floors pin corpus coverage (2026-12-16, the graphics folder of the reference without the snowballs sources: 8634
 files, 7088 rpo + 1658 snapshots; the 2026-07-18 landing sweep counted 8743 files of an earlier
 graphics folder and the snowballs sources, 7190 + 1660). Self-skips (exit 77) when the asset
 workspaces aren't present.

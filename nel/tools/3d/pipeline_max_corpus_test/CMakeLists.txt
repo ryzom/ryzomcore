@@ -256,7 +256,7 @@ IF (Python3_Interpreter_FOUND)
 	# lightmap-verified): 335 ident + 1299 floateq + 650 lightmap-verified + 113 mapext-verified = 2397 good; 551 differ +
 	# 615 lightmap-diff + 12 mapext-diff = 1178 charged.
 	# Measured 2026-12-16 against the reference export of the modelling program (with the 53 shapes of its weld lists
-	# exported again) and root_develop, the graphics folder it was made from, a name several files of a project write
+	# exported again) and the graphics folder it was made from, a name several files of a project write
 	# compared as the first of them writes it (the copy a run of the export process leaves in the reference): 468 ident
 	# + 1489 floateq + 1040 lightmap-verified + 136 mapext-verified = 3133 good; 275 differ + 181 lightmap-diff + 0
 	# mapext-diff = 456 charged.
@@ -333,7 +333,7 @@ IF (Python3_Interpreter_FOUND)
 	# glTF hop is lossless by design; any float-eq is an encoding leak and fails). Direct-only
 	# shapes are the staged-coverage classes (skinned/multilod/...), tracked in the summary.
 	# The sweep unions the shape+ig corpora with the 4524-file anim corpus (nel_anim blob) and
-	# the ligo zone corpus (nel_zones blob; per-ecosystem smallbank), 7782 files of root_develop. The
+	# the ligo zone corpus (nel_zones blob; per-ecosystem smallbank), 7782 files of the graphics folder. The
 	# floors pin coverage (2026-12-16: 30251 byte-identical shapes + 613 igs + 5331 anims + 2642 zone files
 	# + 6379 process files (skel/swt/pacs_prim/veget/clod/cmb), 0 direct-only, 0 via-only — TOTAL
 	# co-production; the 2026-07-15 skel sweep, on an earlier graphics folder, counted 30244 + 626 + 5329 + 2640
@@ -586,7 +586,7 @@ IF (Python3_Interpreter_FOUND)
 	# Standalone lightmapper (design doc §11-lm / §11-lm-bis): export --lm-scene per shape
 	# source, run shape_lightmapper, compare lightmapped shapes + lightmap TGAs + light-list
 	# logs against the reference shape_not_optimized / shape_lightmap_not_optimized sets.
-	# Budgets measured 2026-12-16 against the reference export of the modelling program and root_develop (109 scenes,
+	# Budgets measured 2026-12-16 against the reference export of the modelling program and its graphics folder (109 scenes,
 	# 1296 receivers, 275 of them multi-LOD, whose shapes, TGAs and logs are in the counts and counted again under
 	# ml-*): shapes 28 identical + 696 floateq + 377 repacked + 195 diff (142 of them multi-LOD); TGAs 1525
 	# byte-identical + 524 near + 1148 repacked + 333 diff (133 of them multi-LOD); logs 1489 match + 1 diff
@@ -619,7 +619,7 @@ IF (Python3_Interpreter_FOUND)
 	# corpus-wide decode->encode byte-identity on every 0x08FD / 0x4001 blob (--rpo-selftest)
 	# plus the whole-file NULL-EDIT save proof on every blob-carrying file
 	# (--rpo-modify-save-test: every blob pushed through the write path in place, whole .max
-	# rewritten, every stream must stay byte-identical). Floors pin the coverage of root_develop, the graphics folder of
+	# rewritten, every stream must stay byte-identical). Floors pin the coverage of the graphics folder of
 	# the reference, without the snowballs sources (2026-12-16: 7088 rpo + 1658 snapshots in 1244 carriers of 8634
 	# files; the script's defaults are the same). The floors of 2026-07-18 (7190 + 1660 over 8743 files) counted the
 	# snowballs sources and an earlier graphics folder.
@@ -633,7 +633,7 @@ IF (Python3_Interpreter_FOUND)
 	# NULL-EDIT proof on every file (--pm-modify-save-test: every base stream and every
 	# modifier 0x1140 decoded and written back through encodePatchMesh in place, whole .max
 	# rewritten, every stream must stay byte-identical). Decode->encode is the identity
-	# BEFORE any topological op exists. Floors pin the coverage of root_develop without the snowballs sources
+	# BEFORE any topological op exists. Floors pin the coverage of the graphics folder of the reference without the snowballs sources
 	# (2026-12-16: 7088 base + 1658 modifier copies over 8634 files; the script's defaults are the same; the Tier B
 	# survey counted 6943 + 1539 over the ligo corpus).
 	ADD_TEST(NAME pipeline_max_pm_encode_corpus
@@ -651,7 +651,7 @@ IF (Python3_Interpreter_FOUND)
 	# document writes the saver records a tool writes: the null save, the streams an edit leaves alone and
 	# the file edited back are compared with the input with that step applied in memory, every stream byte
 	# for byte, in order (pipeline_max/tool_save_compare.h).
-	# Floors: files of root_develop on which each edit kind passed on 2026-12-16 (no edit failed on any of its 8634
+	# Floors: files of the graphics folder of the reference on which each edit kind passed on 2026-12-16 (no edit failed on any of its 8634
 	# files; the floors of 2026-11-29 counted the 8635 files of an earlier graphics folder). The On/Off edit of
 	# tr_mo_cute_a_atk_02.max, saved at frame 36, is refused since the readers take the values at the frame a file was
 	# saved at: on-off passes on one file fewer.
