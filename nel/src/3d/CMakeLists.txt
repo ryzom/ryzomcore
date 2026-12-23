@@ -94,6 +94,8 @@ SOURCE_GROUP(Landscape FILES
         ../../include/nel/3d/texture_far.h
         texture_near.cpp
         ../../include/nel/3d/texture_near.h
+        texture_tile.cpp
+        ../../include/nel/3d/texture_tile.h
         tile_color.cpp
         ../../include/nel/3d/tile_color.h
         tile_element.cpp
@@ -207,6 +209,8 @@ SOURCE_GROUP(Container FILES
 SOURCE_GROUP(Tiles FILES
         tile_bank.cpp
         ../../include/nel/3d/tile_bank.h
+        tile_bands.cpp
+        ../../include/nel/3d/tile_bands.h
         tile_far_bank.cpp
         ../../include/nel/3d/tile_far_bank.h
         tile_noise_map.cpp

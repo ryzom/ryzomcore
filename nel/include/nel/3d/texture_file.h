@@ -144,6 +144,13 @@ public:
 	 */
 	static void buildBitmapFromFile(NLMISC::CBitmap &dest, const std::string &fileName, bool asyncload, uint8 mipMapSkip=0, bool enlargeCanvasNonPOW2Tex = false, uint32 untrustedMaxSize = 0);
 
+	/** The two steps of buildBitmapFromFile, for a texture that changes the picture between them: reading the file with
+	 *  its user color, and the check of the size, which turns a picture whose sides are no powers of two into the dummy
+	 *  texture or enlarges its canvas.
+	 */
+	static void loadBitmapFromFile(NLMISC::CBitmap &dest, const std::string &fileName, bool asyncload, uint8 mipMapSkip, uint32 untrustedMaxSize);
+	static void checkBitmapPowerOf2(NLMISC::CBitmap &dest, const std::string &fileName, bool enlargeCanvasNonPOW2Tex);
+
 
 	/// If the file is a DDS texture with mipmap, skip the first skipLod mipmaps (0 by default) at loading
 	void			setMipMapSkipAtLoad(uint8 level);

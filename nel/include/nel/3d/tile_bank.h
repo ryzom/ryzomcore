@@ -571,6 +571,14 @@ public:
 		type=_TileXRef[tile]._XRefTileType;
 	}
 
+	/// What a tile is in its tile set, undefined for a tile that is in none or that the cross reference does not hold
+	TTileType getTileType (int tile) const
+	{
+		if (tile<0 || tile>=(sint)_TileXRef.size() || _TileXRef[tile]._XRefTileSet<0)
+			return undefined;
+		return _TileXRef[tile]._XRefTileType;
+	}
+
 	// Get number of displacement map
 	uint getDisplacementMapCount () const;
 

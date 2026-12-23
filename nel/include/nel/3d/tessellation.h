@@ -408,6 +408,18 @@ private:
 
 	// see computeTileMaterial().
 	void	initTileUvRGBA(sint pass, bool alpha, CParamCoord pointCoord, CParamCoord middleCoord, CUV &uv);
+public:
+	/** The UV of a corner of a tile in its picture. uv comes in as the corner, 0 or 1 on each axis, and goes out as the
+	 *	place in the picture: the tile goes from the middle of the first pixel of a 128x128 picture to the middle of the
+	 *	last one, and so does each quarter of a 256x256.
+	 *	\param orient the orientation of the tile, applied first
+	 *	\param is256, uvOff the tile is a quarter of a 256x256, and which one (see CTileElement::setTile256Info)
+	 *	\param oldMapping256 a 256x256 goes as a whole from the middle of its first pixel to the middle of its last one,
+	 *	its quarters meeting between its two middle lines (see CLandscape::isTile256OldMapping)
+	 *	\param uvScaleBias the place of the picture in its texture: bias in x and y, scale in z
+	 */
+	static void	computeTileUvRGBA(uint8 orient, bool is256, uint8 uvOff, bool oldMapping256, const NLMISC::CVector &uvScaleBias, CUV &uv);
+private:
 	// The same, but for the lightmap pass.
 	void	initTileUvLightmap(CParamCoord pointCoord, CParamCoord middleCoord, CUV &uv);
 	// The same, but for the dynamic lightmap (DLM) pass.

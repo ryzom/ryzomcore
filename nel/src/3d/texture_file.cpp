@@ -45,6 +45,18 @@ void CTextureFile::buildBitmapFromFile(NLMISC::CBitmap &dest, const std::string 
 	 *	It can be loaded/called through CAsyncFileManager for instance
 	 * ***********************************************/
 
+	loadBitmapFromFile(dest, fileName, asyncload, mipMapSkip, untrustedMaxSize);
+	checkBitmapPowerOf2(dest, fileName, enlargeCanvasNonPOW2Tex);
+}
+
+///==================================================================
+void CTextureFile::loadBitmapFromFile(NLMISC::CBitmap &dest, const std::string &fileName, bool asyncload, uint8 mipMapSkip, uint32 untrustedMaxSize)
+{
+	/* ***********************************************
+	 *	WARNING: This Class/Method must be thread-safe (ctor/dtor/serial): no static access for instance
+	 *	It can be loaded/called through CAsyncFileManager for instance
+	 * ***********************************************/
+
 	H_AUTO( NL3D_buildBitmapFromFile )
 
 	NLMISC::CIFile f;
@@ -211,6 +223,16 @@ void CTextureFile::buildBitmapFromFile(NLMISC::CBitmap &dest, const std::string 
 			}
 		}
 	}
+}
+
+///==================================================================
+void CTextureFile::checkBitmapPowerOf2(NLMISC::CBitmap &dest, const std::string &fileName, bool enlargeCanvasNonPOW2Tex)
+{
+	/* ***********************************************
+	 *	WARNING: This Class/Method must be thread-safe (ctor/dtor/serial): no static access for instance
+	 *	It can be loaded/called through CAsyncFileManager for instance
+	 * ***********************************************/
+
 	if(!isPowerOf2(dest.getWidth()) || !isPowerOf2(dest.getHeight()) )
 	{
 		H_AUTO( NL3D_buildBitmapPowerOf2 )

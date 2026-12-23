@@ -206,6 +206,8 @@ CLandscape::CLandscape() :
 	_TileMaxSubdivision= 0;
 
 	_NFreeLightMaps= 0;
+	m_Tile256Layout = new CTile256Layout;
+	m_Tile256OldMapping = false;
 
 	// By default Automatic light comes from up.
 	_AutomaticLighting = false;
@@ -1079,6 +1081,9 @@ void			CLandscape::render(const CVector &refineCenter, const CVector &frontVecto
 		}
 	}
 
+	// The tiles read since the last frame may ask for the other mapping of the 256 tiles.
+	updateTile256Mapping();
+
 	// Increment the update date for preRender.
 	CLandscapeGlobals::CurrentRenderDate++;
 
@@ -1896,7 +1901,7 @@ void			CLandscape::render(const CVector &refineCenter, const CVector &frontVecto
 
 
 // ***************************************************************************
-ITexture		*CLandscape::findTileTexture(const std::string &textName, bool clamp)
+ITexture		*CLandscape::findTileTexture(const std::string &textName, bool clamp, CTileBank::TTileType tileType, bool tell256)
 {
 	ITexture	*text;
 	text= TileTextureMap[textName];
@@ -1906,13 +1911,43 @@ ITexture		*CLandscape::findTileTexture(const std::string &textName, bool clamp)
 	// They will destroy it when no more points to them.
 	if(!text)
 	{
-		TileTextureMap[textName]= text= new CTextureFile(textName);
+		// A diffuse or additive bitmap has repeated lines, see CTileBands; a transition is a 128 tile.
+		if (tileType == CTileBank::_256x256)
+			text = new CTextureTile(textName, CTileBands::Tile256, tell256 ? m_Tile256Layout.getPtr() : nullptr);
+		else if (tileType == CTileBank::_128x128 || tileType == CTileBank::transition)
+			text = new CTextureTile(textName, CTileBands::Tile128, nullptr);
+		else
+			text = new CTextureFile(textName);
+		TileTextureMap[textName] = text;
 		text->setWrapS(clamp?ITexture::Clamp:ITexture::Repeat);
 		text->setWrapT(clamp?ITexture::Clamp:ITexture::Repeat);
 		text->setUploadFormat(ITexture::DXTC5);
 		text->setTextureCategory(_TextureTileCategory);
 	}
+	else if (tell256)
+	{
+		// The texture is there already, with one more tile loaded from it.
+		CTextureTile *textureTile = dynamic_cast<CTextureTile *>(text);
+		if (textureTile)
+			textureTile->tileLoadedAgain();
+	}
 	return text;
+}
+
+
+// ***************************************************************************
+void			CLandscape::updateTile256Mapping()
+{
+	bool oldMapping = m_Tile256Layout->isOldMapping();
+	if (oldMapping == m_Tile256OldMapping)
+		return;
+	m_Tile256OldMapping = oldMapping;
+	if (oldMapping)
+		nlinfo("Landscape: a 256 tile without its middle lines doubled was loaded, the 256 tiles are mapped as before; tiles built by a current tga2dds have them");
+	else
+		nlinfo("Landscape: the 256 tiles loaded last have their middle lines doubled, they are mapped as four 128 tiles");
+	// CTessFace::initTileUvRGBA reads the mapping.
+	invalidateAllTiles();
 }
 
 
@@ -1946,6 +1981,9 @@ void			CLandscape::loadTile(uint16 tileId)
 	nlassert(TileInfos[tileId]==NULL);
 	TileInfos[tileId]= tileInfo= new CTileInfo;
 
+	// What the bitmaps of the tile cover, for their repeated lines.
+	CTileBank::TTileType	tileType= tile ? TileBank.getTileType(tileId) : CTileBank::undefined;
+
 	// Fill additive part.
 	// ===================
 	if(tile)
@@ -1960,13 +1998,13 @@ void			CLandscape::loadTile(uint16 tileId)
 		// Fill rdrpass.
 		CPatchRdrPass	pass;
 		// Avoid using Clamp for diffuse, because of recent NVidia GL drivers Bugs in 77.72
-		pass.TextureDiffuse= findTileTexture(TileBank.getAbsPath()+textName, false);
+		pass.TextureDiffuse= findTileTexture(TileBank.getAbsPath()+textName, false, tileType, false);
 
 		// We may have an alpha part for additive.
 		textName= tile->getRelativeFileName (CTile::alpha);
 		if(!textName.empty())
 			// Must Use clamp for alpha (although NVidia drivers are buggy), because the texture doesn't tile at all
-			pass.TextureAlpha= findTileTexture(TileBank.getAbsPath()+textName, true);
+			pass.TextureAlpha= findTileTexture(TileBank.getAbsPath()+textName, true, CTileBank::undefined, false);
 
 		// Fill tileInfo.
 		tileInfo->AdditiveRdrPass= findTileRdrPass(pass);
@@ -1988,7 +2026,7 @@ void			CLandscape::loadTile(uint16 tileId)
 		textName= tile->getRelativeFileName(CTile::diffuse);
 		if(!textName.empty())
 			// Avoid using Clamp for diffuse, because of recent NVidia GL drivers Bugs in 77.72
-			pass.TextureDiffuse= findTileTexture(TileBank.getAbsPath()+textName, false);
+			pass.TextureDiffuse= findTileTexture(TileBank.getAbsPath()+textName, false, tileType, true);
 		else
 		{
 			pass.TextureDiffuse= new CTextureCross;
@@ -2002,7 +2040,7 @@ void			CLandscape::loadTile(uint16 tileId)
 		textName= tile->getRelativeFileName (CTile::alpha);
 		if(!textName.empty())
 			// Must Use clamp for alpha (although NVidia drivers are buggy), because the texture doesn't tile at all
-			pass.TextureAlpha= findTileTexture(TileBank.getAbsPath()+textName, true);
+			pass.TextureAlpha= findTileTexture(TileBank.getAbsPath()+textName, true, CTileBank::undefined, false);
 	}
 
 
@@ -2166,6 +2204,10 @@ void			CLandscape::flushTiles(IDriver *drv, uint32 tileStart, uint32 nbTiles)
 				// If present and not already setuped...
 				if(pass.TextureDiffuse && !pass.TextureDiffuse->setupedIntoDriver())
 					drv->setupTexture(*pass.TextureDiffuse);
+				// A 256 the driver did not read (it had the texture of this file already) still tells what it is like.
+				CTextureTile	*textureTile= dynamic_cast<CTextureTile *>(pass.TextureDiffuse.getPtr());
+				if(textureTile)
+					textureTile->tellIfNotRead();
 				// If present and not already setuped...
 				if(pass.TextureAlpha && !pass.TextureAlpha->setupedIntoDriver())
 					drv->setupTexture(*pass.TextureAlpha);
@@ -2182,6 +2224,9 @@ void			CLandscape::flushTiles(IDriver *drv, uint32 tileStart, uint32 nbTiles)
 			}
 		}
 	}
+
+	// The tiles are read: the mapping of the 256 tiles follows them before the first frame.
+	updateTile256Mapping();
 }
 
 
@@ -2944,6 +2989,20 @@ bool			CLandscape::initTileBanks ()
 
 	// Register / Load the vegetables.
 	TileBank.initTileVegetableDescs(_VegetableManager);
+
+	// The 256 tiles of another bank may be mapped another way: its tiles tell as they are loaded, and those that
+	// stay loaded tell again.
+	m_Tile256Layout->reset();
+	for (uint tileId = 0; tileId < TileInfos.size(); ++tileId)
+	{
+		const CTileInfo *tileInfo = TileInfos[tileId];
+		if (tileInfo && tileInfo->DiffuseRdrPass)
+		{
+			CTextureTile *textureTile = dynamic_cast<CTextureTile *>(tileInfo->DiffuseRdrPass->TextureDiffuse.getPtr());
+			if (textureTile)
+				textureTile->tileLoadedAgain();
+		}
+	}
 
 	return bCompatibility;
 }

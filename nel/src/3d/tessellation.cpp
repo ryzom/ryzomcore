@@ -569,6 +569,13 @@ void		CTessFace::initTileUvRGBA(sint pass, bool alpha, CParamCoord pointCoord, C
 	uint8		uvOff;
 	Patch->getTileUvInfo(TileId, pass, alpha, orient, uvScaleBias, is256, uvOff);
 
+	computeTileUvRGBA(orient, is256, uvOff, is256 && Patch->getLandscape()->isTile256OldMapping(), uvScaleBias, uv);
+}
+
+
+// ***************************************************************************
+void		CTessFace::computeTileUvRGBA(uint8 orient, bool is256, uint8 uvOff, bool oldMapping256, const CVector &uvScaleBias, CUV &uv)
+{
 	// Orient the UV.
 	float	u= uv.U;
 	float	v= uv.V;
@@ -593,6 +600,28 @@ void		CTessFace::initTileUvRGBA(sint pass, bool alpha, CParamCoord pointCoord, C
 			break;
 	}
 
+	/* Do the HalfPixel scale bias.
+		A tile goes from the middle of the first pixel of its picture to the middle of the last one. A 256x256 is four
+		128x128 pictures, and each quarter goes from the middle of its first pixel to the middle of its last one too: the
+		two middle lines of the picture are equal, see CTileBands. A 256x256 built before this rule does not have them
+		equal, and gets the mapping it was made for: the whole picture from the middle of its first pixel to the middle
+		of its last one, the quarters meeting between the two middle lines (CLandscape::isTile256OldMapping()).
+	*/
+	float	hBiasXY, hBiasZ;
+	if(is256 && oldMapping256)
+	{
+		hBiasXY= CLandscapeGlobals::TilePixelBias256;
+		hBiasZ = CLandscapeGlobals::TilePixelScale256;
+	}
+	else
+	{
+		// The pixel of a 128x128, in the quarter of a 256x256 as well.
+		uv.U= uv.U*CLandscapeGlobals::TilePixelScale128 + CLandscapeGlobals::TilePixelBias128;
+		uv.V= uv.V*CLandscapeGlobals::TilePixelScale128 + CLandscapeGlobals::TilePixelBias128;
+		hBiasXY= 0;
+		hBiasZ = 1;
+	}
+
 	// Do the 256x256.
 	if(is256)
 	{
@@ -601,20 +630,6 @@ void		CTessFace::initTileUvRGBA(sint pass, bool alpha, CParamCoord pointCoord, C
 			uv.U+= 0.5;
 		if(uvOff==1 || uvOff==2)
 			uv.V+= 0.5;
-	}
-
-
-	// Do the HalfPixel scale bias.
-	float	hBiasXY, hBiasZ;
-	if(is256)
-	{
-		hBiasXY= CLandscapeGlobals::TilePixelBias256;
-		hBiasZ = CLandscapeGlobals::TilePixelScale256;
-	}
-	else
-	{
-		hBiasXY= CLandscapeGlobals::TilePixelBias128;
-		hBiasZ = CLandscapeGlobals::TilePixelScale128;
 	}
 
 

@@ -33,6 +33,7 @@
 #include "nel/3d/material.h"
 #include "nel/3d/tile_far_bank.h"
 #include "nel/3d/texture_near.h"
+#include "nel/3d/texture_tile.h"
 #include "nel/3d/quad_grid.h"
 #include "nel/misc/block_memory.h"
 #include "nel/3d/landscapevb_allocator.h"
@@ -208,6 +209,12 @@ public:
 
 	// invalidate all the tiles (force the tiles callbakc to be called again)
 	void invalidateAllTiles();
+
+	/** True while a 256 tile is mapped the way the engine did before: as one picture, its middle between its two
+	 *  middle lines. False (the default) when it is mapped as four 128 pictures, see CTile256Layout: the tiles loaded
+	 *  last decide, and the UVs of the tiles follow at the next render or flushTiles.
+	 */
+	bool isTile256OldMapping() const { return m_Tile256OldMapping; }
 
 	// Store it by landscape, and not only globally in CLandscapeGlobals statics.
 	// @}
@@ -811,6 +818,9 @@ private:
 	// must have a vector of pointer, because of vector reallocation.
 	std::vector<TSPRenderPass>		_TextureNears;
 	uint							_NFreeLightMaps;
+	// What the 256 tiles loaded last are like, told by their textures, and the mapping the UVs were computed with.
+	NLMISC::CSmartPtr<CTile256Layout>	m_Tile256Layout;
+	bool							m_Tile256OldMapping;
 
 
 	// The Tile material.
@@ -845,7 +855,11 @@ private:
 	// Internal only. Force load of the tile (with TileBank).
 	void			loadTile(uint16 tileId);
 	void			releaseTile(uint16 tileId);
-	ITexture		*findTileTexture(const std::string &textName, bool clamp);
+	// tileType: what the bitmap covers, CTileBank::undefined for one without repeated lines (alpha).
+	// tell256: a 256 that tells m_Tile256Layout what it is like (the diffuse bitmap).
+	ITexture		*findTileTexture(const std::string &textName, bool clamp, CTileBank::TTileType tileType, bool tell256);
+	// Follows m_Tile256Layout: computes the UVs of the tiles again when the mapping of the 256 tiles changes.
+	void			updateTile256Mapping();
 	CPatchRdrPass	*findTileRdrPass(const CPatchRdrPass &pass);
 
 	// Tile LightMap mgt. NB: a lightmap is now a 2x2 tiles lightmap (10x10 pixels).

@@ -71,6 +71,7 @@ if (WITH_3D)
             ut_3d_skeleton_shape.test.cpp
             ut_3d_skyline_packer.test.cpp
             ut_3d_texture_cube.test.cpp
+            ut_3d_tile_bands.test.cpp
             ut_3d_mrm_levels.h
             ut_pipeline_scratch.h
     )

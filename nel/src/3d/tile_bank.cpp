@@ -852,7 +852,7 @@ const char* CTileSet::_ErrorMessage[CTileSet::errorCount]=
 	"Add first a 128x128 tile.",				// addFirstA128128
 	"Top and bottom interface not the same.",	// topBottomNotTheSame,
 	"Right and left interface not the same.",	// rightLeftNotTheSame
-	"Invalide bitmap size.",					// sizeInvalide
+	"Invalid bitmap size: a 128x128 tile is 127x127, a 256x256 tile 254x254 (128x128 and 256x256 with their repeated lines), or these sizes times a power of two.",	// sizeInvalide
 };
 // ***************************************************************************
 const CTileSet::TFlagBorder CTileSet::_TransitionFlags[CTileSet::count][4]=
