@@ -127,6 +127,9 @@ public:
 				OcclusionLFFactor(1.0f),
 				OcclusionRoomRatio(1.0f),
 				Obstruction(0),
+				// the values of the root cluster: nothing on the way changes them yet
+				DirectCutoffFrequency(1000.0f),
+				EffectCutoffFrequency(1000.0f),
 				Dist(0),
 				FilterUnvisibleChild(filterUnvisibleChild),
 				FilterUnvisibleFather(filterUnvisibleFather),
@@ -148,6 +151,8 @@ public:
 			OcclusionLFFactor = other.OcclusionLFFactor;
 			OcclusionRoomRatio = other.OcclusionRoomRatio;
 			Obstruction = other.Obstruction;
+			DirectCutoffFrequency = other.DirectCutoffFrequency;
+			EffectCutoffFrequency = other.EffectCutoffFrequency;
 			Dist = other.Dist;
 			FilterUnvisibleChild = other.FilterUnvisibleChild;
 			FilterUnvisibleFather = other.FilterUnvisibleFather;
