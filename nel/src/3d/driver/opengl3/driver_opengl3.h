@@ -2132,6 +2132,9 @@ private:
 	// The error of setupDisplay when a combined program this context needs cannot be built and the context has
 	// nothing else to draw with
 	void refuseDisplayForCombinedProgram(const char *kind);
+	// The error of setupDisplay when the context is not one the driver can draw with (below OpenGL 3.3, without
+	// functions of its core profile), or when there is none
+	void refuseDisplayForContext();
 	/// Says once for each variant that a draw selected a separable combined program that is not there, and failed
 	void warnMissingMegaProgram(const std::string &variant);
 	/// The variants warnMissingMegaProgram() spoke of, for this display

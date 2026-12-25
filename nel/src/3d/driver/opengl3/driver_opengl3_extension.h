@@ -194,6 +194,8 @@ bool registerGlXExtensions(CGlExtensions &ext, Display *dpy, sint screen);
 #endif // NL_OS_WINDOWS
 
 /// This function test and register the extensions for the current GL context.
+/// Returns false, with GLCore false, when the context is not one the driver can ask its functions of: a version below
+/// the one the driver needs, or no context.
 bool registerGlExtensions(CGlExtensions &ext);
 
 } // NLDRIVERGL3

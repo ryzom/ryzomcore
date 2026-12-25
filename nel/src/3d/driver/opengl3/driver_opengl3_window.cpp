@@ -1060,7 +1060,14 @@ bool CDriverGL3::setDisplay(nlWindow wnd, const GfxMode &mode, bool show, bool r
 			return false;
 		}
 #else
-		createContext();
+		if (!createContext())
+		{
+			// no context for the window (createContext said why): the display is refused, the report has what
+			// there is to tell of it, and what was made so far goes
+			recordContextForReport();
+			destroyWindow();
+			return false;
+		}
 #endif
 	}
 
@@ -2985,11 +2992,13 @@ bool CDriverGL3::createContext()
 	int pf=ChoosePixelFormat(_hDC,&_pfd);
 	if (!pf)
 	{
+		nlwarning("3D: The display is refused: the window has no pixel format for OpenGL (ChoosePixelFormat %u)", (uint)GetLastError());
 		return false;
 	}
 
 	if (!SetPixelFormat(_hDC,pf,&_pfd))
 	{
+		nlwarning("3D: The display is refused: the pixel format of the window cannot be set (SetPixelFormat %u)", (uint)GetLastError());
 		return false;
 	}
 
@@ -2999,7 +3008,10 @@ bool CDriverGL3::createContext()
 		nldebug("Create regular OpenGL context");
 		_hRC = wglCreateContext(_hDC);
 		if (!_hRC)
+		{
+			nlwarning("3D: The display is refused: the system gives no OpenGL context (wglCreateContext %u)", (uint)GetLastError());
 			return false;
+		}
 		wglMakeCurrent(_hDC,_hRC);
 		nldebug("Register WGL extensions");
 		registerWGlExtensions(_Extensions, _hDC);
@@ -3028,7 +3040,12 @@ bool CDriverGL3::createContext()
 		};
 		_hRC = nwglCreateContextAttribsARB(_hDC, 0, attribList);
 		if (!_hRC)
+		{
+			nlwarning("3D: The display is refused: the OpenGL 3 driver needs a context of the OpenGL 3.3 core profile, and the system gives none "
+			          "(wglCreateContextAttribsARB 0x%x). Update the graphics driver, or use another 3D driver",
+			    (uint)GetLastError());
 			return false;
+		}
 		recordDecision("context", "Context", (m_Diagnostics & DiagnosticDebugOutput) ? "OpenGL 3.3 core profile, debug context" : "OpenGL 3.3 core profile", "asked for through WGL_ARB_create_context_profile");
 
 		nldebug("Make current %p", _hRC);

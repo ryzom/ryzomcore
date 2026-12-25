@@ -545,6 +545,24 @@ void CDriverGL3::refuseDisplayForCombinedProgram(const char *kind)
 }
 
 // --------------------------------------------------
+void CDriverGL3::refuseDisplayForContext()
+{
+	const char *renderer = (const char *)glGetString(GL_RENDERER);
+	const char *version = (const char *)glGetString(GL_VERSION);
+#ifdef USE_OPENGLES3
+	const char *needs = "a context of OpenGL ES 3.0";
+#else
+	const char *needs = "a context of OpenGL 3.3 or later that has the functions of its core profile";
+#endif
+	nlwarning("3D: The display is refused: the OpenGL 3 driver needs %s, and the context of this display is not one: "
+	          "renderer %s, version %s. Update the graphics driver, or use another 3D driver",
+	    needs, renderer ? renderer : "unknown", version ? version : "none (there is no context)");
+	// What the display made so far goes with it: its window and its context. Not as a display that was set up is
+	// released: nothing of the driver is in this context yet, and it may not have the functions that release calls.
+	release();
+}
+
+// --------------------------------------------------
 void CDriverGL3::recordContextForReport()
 {
 	// (the display is refused when the context is not the one the driver requires, also when there is none: the
@@ -604,11 +622,20 @@ bool CDriverGL3::setupDisplay()
 	// Driver caps.
 	//=============
 	// Retrieve the extensions for the current context.
-	registerGlExtensions (_Extensions);
+	const bool registered = registerGlExtensions(_Extensions);
 	vector<string> lines;
 	explode(_Extensions.toString(), string("\n"), lines);
 	for (uint i = 0; i < lines.size(); i++)
 		nlinfo("3D: %s", lines[i].c_str());
+
+	// A context that is not the one the driver requires, or none: the display is refused before anything is asked
+	// of the context, and the report has what there is to tell of it
+	if (!registered || !_Extensions.GLCore)
+	{
+		recordContextForReport();
+		refuseDisplayForContext();
+		return false;
+	}
 
 	// Diagnostics: from here on the debug messages of the context, if asked for, and the draws of this display
 	if (m_Diagnostics & DiagnosticDebugOutput)
@@ -647,11 +674,6 @@ bool CDriverGL3::setupDisplay()
 
 	// Check required extensions!!
 	recordContextForReport();
-	if (!_Extensions.GLCore)
-	{
-		nlwarning("Missing required GL 3.30 Core features. Update your driver");
-		throw EBadDisplay("Missing required GL 3.30 Core features. Update your driver");
-	}
 	if (m_SupportSSO)
 	{
 		if (_Extensions.ARBSeparateShaderObjects && (m_Diagnostics & DiagnosticNoSeparablePrograms))
@@ -1527,6 +1549,12 @@ bool CDriverGL3::release()
 #if NL3D_GL3_EGL
 		// a display that was refused after its context was made
 		releaseEglContext();
+#endif
+#if defined(NL_OS_WINDOWS)
+		// a display that was refused after its window was made: the window would outlive the driver its messages
+		// go to
+		if (_win != EmptyWindow)
+			destroyWindow();
 #endif
 #if defined(NL_OS_UNIX) && !defined(NL_OS_MAC) && !defined(__EMSCRIPTEN__)
 		// a display that was refused, or never set up, still has the X connection and the error

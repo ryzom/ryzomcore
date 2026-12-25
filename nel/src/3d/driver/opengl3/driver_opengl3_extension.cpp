@@ -678,12 +678,16 @@ bool	registerGlExtensions(CGlExtensions &ext)
 
 	// (for the log of the extensions)
 	ext.GLVersion = nglVersion ? nglVersion : "";
-	sscanf(nglVersion, "%d.%d", &a, &b);
+	// (until the functions of this context are found)
+	ext.GLCore = false;
+	// No version: there is no context
+	if (nglVersion)
+		sscanf(nglVersion, "%d.%d", &a, &b);
 	if ((a < 3) || ((a == 3) && (b < 3)))
 	{
-		nlinfo("OpenGL version is less than 3.3!");
-		nlinfo("Version string: %s",nglVersion);
-		nlassert(false);
+		// The functions of OpenGL 3.3 are not asked of such a context: the driver refuses the display, and says what
+		// the context is (CDriverGL3::setupDisplay)
+		return false;
 	}
 
 	nldebug("OpenGL version is OK");
