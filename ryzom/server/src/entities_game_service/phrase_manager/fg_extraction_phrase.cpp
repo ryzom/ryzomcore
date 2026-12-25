@@ -374,6 +374,8 @@ bool CFgExtractionPhrase::build( const TDataSetRow & actorRowId, const std::vect
 			if ( _UsedSkill == SKILLS::unknown )
 			{
 				nlwarning( "FG: Deposit %s has no ecotype", _Source->forageSite()->deposit()->name().c_str() );
+				// a fault of the data, no rule: nothing else tells the player (see CPhraseManager::buildSabrinaPhrase)
+				PHRASE_UTILITIES::sendDynamicSystemMessage( _ActorRowId, "EGS_ACTION_BROKEN" );
 				return false;
 			}
 			sint32 skillValue = player->getSkillValue( _UsedSkill );

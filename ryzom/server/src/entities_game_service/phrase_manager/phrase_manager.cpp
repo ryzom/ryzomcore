@@ -1602,6 +1602,20 @@ CSPhrasePtr CPhraseManager::buildSabrinaPhrase( const TDataSetRow &actorRowId, c
 	CSPhrasePtr phrase = ISPhraseFactory::buildPhrase(actorRowId,brickIds, execution);
 	if (!phrase)
 	{
+		// The build of an extraction for an execution also applies the rules of the moment (another player extracts the
+		// source, a care before any extraction, a specialization that does not match), and has told the player which one
+		// refused it. Such a phrase is not broken: it still builds when it is not for an execution.
+		if (execution)
+		{
+			const CStaticBrick *root = CSheets::getSBrickForm(brickIds[0]);
+			if (root && BRICK_FAMILIES::brickType(root->Family) == BRICK_TYPE::FORAGE_EXTRACTION)
+			{
+				CSPhrasePtr sound = ISPhraseFactory::buildPhrase(actorRowId, brickIds, false);
+				if (sound)
+					return NULL;
+			}
+		}
+
 		// a value a brick's action refuses (an unknown action type, effect family or damage type): the phrase may sit in
 		// a memorized slot (CMemorizationSet::fixPhrases keeps it), so its execution is refused with a word to the
 		// player, and the log names it once in a run, not at every try
