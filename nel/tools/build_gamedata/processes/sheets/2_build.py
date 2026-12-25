@@ -52,6 +52,7 @@ printLog(log, ">>> Build sheets <<<")
 if SheetsPacker == "":
 	toolLogFail(log, SheetsPackerTool, ToolSuffix)
 else:
+	mkPath(log, WorldEditorFilesDirectory)
 	mkPath(log, LeveldesignDirectory)
 	mkPath(log, LeveldesignDfnDirectory)
 	mkPath(log, DataCommonDirectory)
@@ -64,6 +65,8 @@ else:
 	cf.write("\n")
 	cf.write("DataPath = \n")
 	cf.write("{\n")
+	# First, as the client data has a world_editor_classes.xml of its own, with the micro life classes only
+	cf.write("\t\"" + WorldEditorFilesDirectory + "\", \n")
 	cf.write("\t\"" + LeveldesignDirectory + "\", \n")
 	cf.write("\t\"" + LeveldesignDfnDirectory + "\", \n")
 	cf.write("\t\"" + DataCommonDirectory + "\", \n")

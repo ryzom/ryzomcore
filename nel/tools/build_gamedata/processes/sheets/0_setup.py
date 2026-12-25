@@ -45,6 +45,7 @@ printLog(log, "")
 
 # Setup source directories
 printLog(log, ">>> Setup source directories <<<")
+mkPath(log, WorldEditorFilesDirectory)
 mkPath(log, LeveldesignDirectory)
 mkPath(log, LeveldesignDfnDirectory)
 mkPath(log, DataCommonDirectory)
