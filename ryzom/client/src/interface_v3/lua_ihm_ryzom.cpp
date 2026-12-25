@@ -1356,38 +1356,38 @@ int CLuaIHMRyzom::getShapeIdAt(CLuaState &ls)
 
 int CLuaIHMRyzom::getGroundAtMouse(CLuaState &ls)
 {
+	// Returns x, y, z of the ground under the mouse, or nothing when the mouse is outside of the window
+	// or points at no ground (sky, border of the map): the intersection is not computed then.
 	sint32 x, y;
 	CTool::getMousePos(x, y);
 
-	if (CTool::isInScreen(x, y))
-	{
-		float cursX, cursY;
-		cursX = x / (float) CTool::getScreenWidth();
-		cursY = y / (float) CTool::getScreenHeight();
-		CMatrix camMatrix = MainCam.getMatrix();
-		NL3D::CFrustum camFrust = MainCam.getFrustum();
-		NL3D::CViewport viewport = Driver->getViewport();
-		// Get the Ray made by the mouse.
-		CTool::CWorldViewRay worldViewRay;
-		worldViewRay.OnMiniMap = false;
-		worldViewRay.Valid = true;
-		viewport.getRayWithPoint(cursX, cursY, worldViewRay.Origin, worldViewRay.Dir, camMatrix, camFrust);
-		worldViewRay.Dir.normalize();
-		worldViewRay.Right = camMatrix.getI().normed();
-		worldViewRay.Up = camMatrix.getK().normed();
-		CVector sceneInter;
-		CTool::TRayIntersectionType rayInterType = CTool::computeLandscapeRayIntersection(worldViewRay, sceneInter);
-		
-		ls.push(sceneInter.x);
-		ls.push(sceneInter.y);
-		ls.push(sceneInter.z);
-	}
-	else
-	{
-		ls.push(0);
-		ls.push(0);
-		ls.push(0);
-	}
+	if (!CTool::isInScreen(x, y))
+		return 0;
+
+	float cursX, cursY;
+	cursX = x / (float)CTool::getScreenWidth();
+	cursY = y / (float)CTool::getScreenHeight();
+	CMatrix camMatrix = MainCam.getMatrix();
+	NL3D::CFrustum camFrust = MainCam.getFrustum();
+	NL3D::CViewport viewport = Driver->getViewport();
+	// Get the Ray made by the mouse.
+	CTool::CWorldViewRay worldViewRay;
+	worldViewRay.OnMiniMap = false;
+	worldViewRay.Valid = true;
+	viewport.getRayWithPoint(cursX, cursY, worldViewRay.Origin, worldViewRay.Dir, camMatrix, camFrust);
+	worldViewRay.Dir.normalize();
+	worldViewRay.Right = camMatrix.getI().normed();
+	worldViewRay.Up = camMatrix.getK().normed();
+	CVector sceneInter(0.f, 0.f, 0.f);
+	CTool::TRayIntersectionType rayInterType = CTool::computeLandscapeRayIntersection(worldViewRay, sceneInter);
+
+	if (rayInterType == CTool::NoIntersection
+	    || !isValidDouble(sceneInter.x) || !isValidDouble(sceneInter.y) || !isValidDouble(sceneInter.z))
+		return 0;
+
+	ls.push(sceneInter.x);
+	ls.push(sceneInter.y);
+	ls.push(sceneInter.z);
 
 	return 3;
 }
