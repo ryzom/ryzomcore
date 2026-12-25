@@ -25,6 +25,8 @@
 namespace NL3D
 {
 
+class CMaterial;
+class IDriver;
 
 // ***************************************************************************
 /**
@@ -75,6 +77,9 @@ public:
 
 	// skinning
 	void		applySkin(NLMISC::CVector *dst, std::vector<CMatrix3x4> &boneMat3x4);
+
+	/// render the triangles with the vertices skinned at baseVertex in the active VertexBuffer
+	void		renderPrimitives(CMaterial &castMat, IDriver *drv, uint baseVertex);
 
 	/** return ray intersection.
  	 *	\return false if no triangles, true if can do the test (even if don't intersect!)

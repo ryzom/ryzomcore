@@ -71,6 +71,7 @@ if (WITH_3D)
             ut_3d_particle_read.test.cpp
             ut_3d_point_light.test.cpp
             ut_3d_scene_animate.test.cpp
+            ut_3d_shadow_skin.test.cpp
             ut_3d_shape_bank.test.cpp
             ut_3d_shape_bottom.test.cpp
             ut_3d_skeleton_shape.test.cpp

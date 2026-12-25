@@ -2089,46 +2089,11 @@ sint			CMeshMRMSkinnedGeom::renderShadowSkinGeom(CMeshMRMSkinnedInstance	*mi, ui
 // ***************************************************************************
 void			CMeshMRMSkinnedGeom::renderShadowSkinPrimitives(CMeshMRMSkinnedInstance	*mi, CMaterial &castMat, IDriver *drv, uint baseVertex)
 {
-	nlassert(drv);
-
-	if(_ShadowSkin.Triangles.empty())
-		return;
-
 	// Profiling
 	//===========
 	H_AUTO_USE( NL3D_MeshMRMGeom_RenderShadow );
 
-	// NB: the skeleton matrix has already been setuped by CSkeletonModel
-	// NB: the normalize flag has already been setuped by CSkeletonModel
-
-	// TODO_SHADOW: optim: Special triangle cache for shadow!
-	static	CIndexBuffer		shiftedTris; // STATIC GPU RESOURCE: Blocks multiple driver instances
-	shiftedTris.setBufferUsage(CIndexBuffer::SmallStream, false);
-	if (shiftedTris.getName().empty()) NL_SET_IB_NAME(shiftedTris, "CMeshMRMSkinnedGeom::renderShadowSkinPrimitives::shiftedTris");
-	//if(shiftedTris.getNumIndexes()<_ShadowSkin.Triangles.size())
-	//{
-		shiftedTris.setFormat(NL_SKINNED_MESH_MRM_INDEX_FORMAT);
-		shiftedTris.setNumIndexes((uint32)_ShadowSkin.Triangles.size());
-	//}
-	{
-		CIndexBufferReadWrite iba;
-		shiftedTris.lock(iba);
-		const uint32	*src= &_ShadowSkin.Triangles[0];
-		TSkinnedMeshMRMIndexType	*dst= (TSkinnedMeshMRMIndexType*) iba.getPtr();
-		for(uint n= (uint)_ShadowSkin.Triangles.size();n>0;n--, src++, dst++)
-		{
-			*dst= (TSkinnedMeshMRMIndexType)(*src + baseVertex);
-		}
-	}
-
-	// Render Triangles with cache
-	//===========
-
-	uint	numTris= (uint)_ShadowSkin.Triangles.size()/3;
-
-	// Render with the Materials of the MeshInstance.
-	drv->activeIndexBuffer(shiftedTris);
-	drv->renderTriangles(castMat, 0, numTris);
+	_ShadowSkin.renderPrimitives(castMat, drv, baseVertex);
 }
 
 // ***************************************************************************

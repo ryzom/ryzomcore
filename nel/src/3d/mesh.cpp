@@ -138,6 +138,7 @@ CMeshGeom::CMeshGeom()
 	_GPUSkinBuilt= false;
 	// compileRunTime() sets it; a geometry that never reaches it (an empty build) has no mesh block rendering
 	_SupportMBRFlags = 0;
+	m_ShadowSkinRefusalSeen = false;
 }
 
 
@@ -2121,13 +2122,69 @@ bool	CMeshGeom::intersectSkin(CTransformShape	*mi, const CMatrix &toRaySpace, fl
 
 	// Compute skinning with all matrix this Mesh use. (the shadow geometry cannot use other Matrix than the mesh use).
 	static std::vector<uint32>	matInfs;
+	getShadowSkinMatrixInfluences(matInfs);
+	return _ShadowSkin.getRayIntersection(toRaySpace, *skeleton, matInfs, dist2D, distZ, computeDist2D);
+}
+
+// ***************************************************************************
+void	CMeshGeom::getShadowSkinMatrixInfluences(std::vector<uint32> &matInfs) const
+{
 	matInfs.resize(_BonesId.size());
 	for(uint i=0;i<matInfs.size();i++)
 	{
 		// treat any "missing bone" as the root one.
 		matInfs[i]= max(_BonesId[i], (sint32)0);
 	}
-	return _ShadowSkin.getRayIntersection(toRaySpace, *skeleton, matInfs, dist2D, distZ, computeDist2D);
+}
+
+// ***************************************************************************
+bool	CMeshGeom::supportShadowSkinGrouping() const
+{
+	return !_ShadowSkin.Vertices.empty() &&
+		NL3D_SHADOW_MESH_SKIN_MANAGER_VERTEXFORMAT==CVertexBuffer::PositionFlag &&
+		_ShadowSkin.Vertices.size() <= NL3D_SHADOW_MESH_SKIN_MANAGER_MAXVERTICES;
+}
+
+// ***************************************************************************
+bool CMeshGeom::firstShadowSkinRefusal()
+{
+	if (m_ShadowSkinRefusalSeen)
+		return false;
+	m_ShadowSkinRefusalSeen = true;
+	return true;
+}
+
+// ***************************************************************************
+sint	CMeshGeom::renderShadowSkinGeom(CMeshInstance *mi, uint remainingVertices, uint8 *vbDest)
+{
+	uint	numVerts= (uint)_ShadowSkin.Vertices.size();
+
+	// If the shadow skin is too big to render in the VBufferHard
+	if(numVerts>remainingVertices)
+		// return Failure
+		return -1;
+
+	// get the skeleton model to which I am skinned
+	CSkeletonModel	*skeleton= mi->getSkeletonModel();
+	// must be skinned for renderSkin()
+	nlassert(skeleton);
+
+	// Compute skinning with all matrix this Mesh use. (the shadow geometry cannot use other Matrix than the mesh use).
+	static	std::vector<uint32>		matInfs;
+	static	std::vector<CMatrix3x4>	boneMat3x4;
+	getShadowSkinMatrixInfluences(matInfs);
+	computeBoneMatrixes3x4(boneMat3x4, matInfs, skeleton);
+
+	_ShadowSkin.applySkin((CVector*)vbDest, boneMat3x4);
+
+	// How many vertices are added to the VBuffer ???
+	return numVerts;
+}
+
+// ***************************************************************************
+void	CMeshGeom::renderShadowSkinPrimitives(CMaterial &castMat, IDriver *drv, uint baseVertex)
+{
+	_ShadowSkin.renderPrimitives(castMat, drv, baseVertex);
 }
 
 // ***************************************************************************

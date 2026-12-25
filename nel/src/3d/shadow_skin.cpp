@@ -19,6 +19,8 @@
 #include "nel/3d/shadow_skin.h"
 #include "nel/3d/skeleton_model.h"
 #include "nel/3d/ray_mesh.h"
+#include "nel/3d/index_buffer.h"
+#include "nel/3d/driver.h"
 #include "nel/misc/fast_mem.h"
 #include "nel/misc/vector_2f.h"
 
@@ -66,6 +68,44 @@ void		CShadowSkin::applySkin(CVector *dst, std::vector<CMatrix3x4> &boneMat3x4)
 			boneMat3x4[ src->MatrixId ].mulSetPoint( src->Vertex, *dst );
 		}
 	}
+}
+
+
+// ***************************************************************************
+void		CShadowSkin::renderPrimitives(CMaterial &castMat, IDriver *drv, uint baseVertex)
+{
+	nlassert(drv);
+
+	if(Triangles.empty())
+		return;
+
+	// NB: the skeleton matrix has already been setuped by CSkeletonModel
+	// NB: the normalize flag has already been setuped by CSkeletonModel
+
+	static	CIndexBuffer shiftedTris; // STATIC GPU RESOURCE: Blocks multiple driver instances
+	shiftedTris.setBufferUsage(CIndexBuffer::SmallStream, false);
+	if (shiftedTris.getName().empty()) NL_SET_IB_NAME(shiftedTris, "CShadowSkin::renderPrimitives::shiftedTris");
+	shiftedTris.setFormat(NL_DEFAULT_INDEX_BUFFER_FORMAT);
+	shiftedTris.setNumIndexes((uint32)Triangles.size());
+	{
+		CIndexBufferReadWrite iba;
+		shiftedTris.lock(iba);
+		const uint32	*src= &Triangles[0];
+		TIndexType	*dst= (TIndexType *) iba.getPtr();
+		for(uint n= (uint)Triangles.size();n>0;n--, src++, dst++)
+		{
+			*dst= (TIndexType)(*src + baseVertex);
+		}
+	}
+
+	// Render Triangles with cache
+	//===========
+
+	uint	numTris= (uint)Triangles.size()/3;
+
+	// Render with the shadow material.
+	drv->activeIndexBuffer(shiftedTris);
+	drv->renderTriangles(castMat, 0, numTris);
 }
 
 

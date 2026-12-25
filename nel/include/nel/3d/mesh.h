@@ -492,6 +492,16 @@ public:
 	bool			supportIntersectSkin() const {return _Skinned;}
 	bool			intersectSkin(CTransformShape	*mi, const CMatrix &toRaySpace, float &dist2D, float &distZ, bool computeDist2D);
 
+	/** Render the ShadowSkin (SkinGroup like). The shadow skin of a CMesh is its whole vertex buffer: a skin of more
+	 *	vertices than the shadow skin manager takes at once is not supported, and casts no shadow.
+	 */
+	bool			supportShadowSkinGrouping() const;
+	uint			getNumShadowSkinVertices() const { return (uint)_ShadowSkin.Vertices.size(); }
+	/// For the warning about a shadow skin that is not supported, given once per shape: true the first time it is called
+	bool			firstShadowSkinRefusal();
+	sint			renderShadowSkinGeom(CMeshInstance *mi, uint remainingVertices, uint8 *vbDest);
+	void			renderShadowSkinPrimitives(CMaterial &castMat, IDriver *drv, uint baseVertex);
+
 	// @}
 
 
@@ -890,6 +900,10 @@ private:
 	CShadowSkin				_ShadowSkin;
 	// build the shadow skin, from the VertexBuffer/IndexBuffer
 	void	buildShadowSkin();
+	// the bones of the skeleton the shadow skin uses
+	void	getShadowSkinMatrixInfluences(std::vector<uint32> &matInfs) const;
+	// see firstShadowSkinRefusal()
+	bool	m_ShadowSkinRefusalSeen;
 
 	// @}
 

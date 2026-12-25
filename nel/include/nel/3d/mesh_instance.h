@@ -87,6 +87,11 @@ protected:
 	virtual	bool			supportIntersectSkin() const NL_OVERRIDE;
 	virtual	bool			intersectSkin(const CMatrix &toRaySpace, float &dist2D, float &distZ, bool computeDist2D) NL_OVERRIDE;
 
+	/// Shadow Skin rendering
+	virtual	bool			supportShadowSkinGrouping() const NL_OVERRIDE;
+	virtual	sint			renderShadowSkinGeom(uint remainingVertices, uint8 *vbDest) NL_OVERRIDE;
+	virtual	void			renderShadowSkinPrimitives(CMaterial &castMat, IDriver *drv, uint baseVertex) NL_OVERRIDE;
+
 	// @}
 
 	/// \name Special Traverse Feature.

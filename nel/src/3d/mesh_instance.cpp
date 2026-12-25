@@ -21,6 +21,8 @@
 #include "nel/3d/skeleton_model.h"
 #include "nel/3d/u_scene.h"
 #include "nel/3d/scene.h"
+#include "nel/3d/shape_bank.h"
+#include "nel/3d/render_trav.h"
 #include "nel/3d/gpu_skin_vp.h"
 #include <list>
 
@@ -207,6 +209,50 @@ bool	CMeshInstance::intersectSkin(const CMatrix &toRaySpace, float &dist2D, floa
 	// render the meshGeom
 	CMeshGeom	&meshGeom= const_cast<CMeshGeom&>(pMesh->getMeshGeom ());
 	return meshGeom.intersectSkin(this, toRaySpace, dist2D, distZ, computeDist2D);
+}
+
+// ***************************************************************************
+bool	CMeshInstance::supportShadowSkinGrouping() const
+{
+	if(Shape)
+	{
+		CMesh	*pMesh= safe_cast<CMesh*>((IShape*)Shape);
+		CMeshGeom &meshGeom = const_cast<CMeshGeom &>(pMesh->getMeshGeom());
+		if (meshGeom.supportShadowSkinGrouping())
+			return true;
+
+		// The skeleton that generates its shadow map asks this: the skin is left out of the map. The shadow skin of a
+		// plain mesh is its whole vertex buffer, which can be more than the shadow skin manager takes; that of an MRM
+		// mesh is a reduced mesh made when the shape is built.
+		if (meshGeom.getNumShadowSkinVertices() > NL3D_SHADOW_MESH_SKIN_MANAGER_MAXVERTICES && meshGeom.firstShadowSkinRefusal())
+		{
+			const std::string *shapeName = getOwnerScene()->getShapeBank() ? getOwnerScene()->getShapeBank()->getShapeNameFromShapePtr((IShape *)Shape) : nullptr;
+			nlwarning("ASSET ERROR: the skinned mesh '%s' has %u vertices, the shadow map of a skeleton takes skins of up to %u: it casts no shadow. "
+			          "A skin of that size is to be exported as an MRM mesh, whose shadow skin is reduced when the shape is built",
+			    shapeName ? shapeName->c_str() : "(not in the shape bank)", meshGeom.getNumShadowSkinVertices(), (uint)NL3D_SHADOW_MESH_SKIN_MANAGER_MAXVERTICES);
+		}
+	}
+	return false;
+}
+
+// ***************************************************************************
+sint	CMeshInstance::renderShadowSkinGeom(uint remainingVertices, uint8 *vbDest)
+{
+	// Get a pointer on the shape
+	CMesh		*pMesh = NLMISC::safe_cast<CMesh *>((IShape*)Shape);
+	// render the meshGeom
+	CMeshGeom	&meshGeom= const_cast<CMeshGeom&>(pMesh->getMeshGeom ());
+	return meshGeom.renderShadowSkinGeom(this, remainingVertices, vbDest);
+}
+
+// ***************************************************************************
+void	CMeshInstance::renderShadowSkinPrimitives(CMaterial &castMat, IDriver *drv, uint baseVertex)
+{
+	// Get a pointer on the shape
+	CMesh		*pMesh = NLMISC::safe_cast<CMesh *>((IShape*)Shape);
+	// render the meshGeom
+	CMeshGeom	&meshGeom= const_cast<CMeshGeom&>(pMesh->getMeshGeom ());
+	meshGeom.renderShadowSkinPrimitives(castMat, drv, baseVertex);
 }
 
 // ***************************************************************************
