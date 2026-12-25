@@ -698,6 +698,7 @@ bool doRegister (const string &name, const vector<CInetAddress> &addr, TServiceI
 				msgout.serial (nb);
 
 				int i0 = 0;
+				TServiceId::size_type sent = 0;
 				for (list<CServiceEntry>::iterator it = RegisteredServices.begin(); it != RegisteredServices.end (); it++, i0++)
 				{
 					// send only services that are available
@@ -706,10 +707,12 @@ bool doRegister (const string &name, const vector<CInetAddress> &addr, TServiceI
 						msgout.serial ((*it).Name);
 						msgout.serial ((*it).SId);
 						msgout.serialCont (accessibleAddressV[i0]);
+						sent++;
 					}
 				}
 
-				nlassert(i0 == nb);
+				// i0 counts every registered service, including the ones skipped above (waiting unregistration or not reachable)
+				nlassert(sent == nb);
 			}
 			else
 			{
