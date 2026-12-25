@@ -511,28 +511,37 @@ bool CMissionTemplate::build(const NLLIGO::IPrimitive* prim,CMissionGlobalParsin
 			// encyclopedia requesite all ritual tasks done (not the rite) and the not function
 			else if (( script[0] == "req_encyclo_thema" ) || ( script[0] == "req_encyclo_thema_neg" ))
 			{
-				ret = (script.size() == 2);
-				if (ret)
-				{
-					vector<string> vars;
+				// The encyclopedia of a player takes the numbers as they are, each time a player asks this giver for missions:
+				// a thema that does not exist is refused here.
+				const CStaticEncyclo &encyclo = CSheets::getEncyclopedia();
+				vector<string> vars;
+				uint32 album = 0;
+				uint32 thema = 0;
+				if (script.size() == 2)
 					CMissionParser::tokenizeString( script[1]," \t",vars );
-					if ( vars.size() == 2 )
-					{
-						if ( script[0] == "req_encyclo_thema" )
-							Prerequisits.EncycloReqTaskDone = true;
-						else
-							Prerequisits.EncycloReqTaskDone = false;
-						NLMISC::fromString(vars[0], Prerequisits.EncycloReqAlbum);
-						NLMISC::fromString(vars[1], Prerequisits.EncycloReqThema);
-					}
+				if ( vars.size() != 2 || !NLMISC::fromString(vars[0], album) || !NLMISC::fromString(vars[1], thema) )
+				{
+					MISLOG("sline:%u SYNTAX ERROR %s : <album> <thema>", i+1, script[0].c_str());
+					ret = false;
+				}
+				else if ( album >= encyclo.getNbAlbum() || thema < 1 || thema > encyclo.getNbThema(album) || encyclo.getThema(album, thema) == NULL )
+				{
+					MISLOG("sline:%u ERROR %s : the encyclopedia has no thema %u in an album %u", i+1, script[0].c_str(), thema, album);
+					ret = false;
+				}
+				else
+				{
+					Prerequisits.EncycloReqTaskDone = script[0] == "req_encyclo_thema";
+					Prerequisits.EncycloReqAlbum = (sint32)album;
+					Prerequisits.EncycloReqThema = (sint32)thema;
 				}
 			}
 
 			// event missions can require player to belong to a particular event faction
 			else if ( script[0] == "req_event_faction" )
 			{
-				ret = (script.size() == 2);
-				if (ret)
+				ret = (script.size() == 2) && ret;
+				if (script.size() == 2)
 					Prerequisits.EventFaction = CMissionParser::getNoBlankString( script[1] );
 			}
 			// character oldness check loading
