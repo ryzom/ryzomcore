@@ -16,10 +16,25 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdio>
+#include <deque>
 #include <string>
 
+#include <nel/misc/big_file.h>
+#include <nel/misc/common.h>
+#include <nel/misc/debug.h>
 #include <nel/misc/file.h>
+#include <nel/misc/mem_displayer.h>
 #include <nel/misc/path.h>
+
+#ifdef NL_OS_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 using std::string;
 
@@ -239,4 +254,98 @@ TEST_F(CUTMiscPackFileTest, loadXmlpackWithSameName)
 		string refText = "<anotherxml><withSomethink name=\"bar\"/></anotherxml>" + NewLine;
 		ASSERT_TRUE(content2 == refText);
 	}
+}
+
+namespace {
+
+void writePackTestFile(const string &name, const string &content)
+{
+	FILE *fp = NLMISC::nlfopen(name, "wb");
+	ASSERT_TRUE(fp != NULL) << name;
+	if (!content.empty())
+		ASSERT_EQ(fwrite(content.data(), 1, content.size(), fp), content.size());
+	fclose(fp);
+}
+
+string readPackTestFile(const string &name)
+{
+	string content;
+	FILE *fp = NLMISC::nlfopen(name, "rb");
+	if (fp == NULL)
+		return "<no file " + name + ">";
+	char buffer[256];
+	size_t read;
+	while ((read = fread(buffer, 1, sizeof(buffer), fp)) > 0)
+		content.append(buffer, read);
+	fclose(fp);
+	return content;
+}
+
+} // namespace
+
+// A big file with an empty file between two others is made without a warning and unpacked whole: a read or a write
+// of the 0 bytes of the empty entry is no error
+TEST_F(CUTMiscPackFileTest, bnpWithAnEmptyEntry)
+{
+	NLMISC::createDebug();
+#ifdef NL_OS_WINDOWS
+	const uint processId = (uint)GetCurrentProcessId();
+#else
+	const uint processId = (uint)getpid();
+#endif
+	const string dir = NLMISC::CPath::getTemporaryDirectory() + NLMISC::toString("nel_ut_bnp_empty_entry_%u/", processId);
+	const string outDir = dir + "unpacked/";
+	const string bnpName = dir + "with_empty.bnp";
+	const char *names[] = { "first.txt", "empty.txt", "last.txt" };
+	const char *contents[] = { "the first file", "", "the file after the empty one" };
+	// a run that was stopped may have left the files
+	for (uint i = 0; i < 3; ++i)
+	{
+		if (NLMISC::CFile::fileExists(outDir + names[i]))
+			NLMISC::CFile::deleteFile(outDir + names[i]);
+	}
+	if (NLMISC::CFile::fileExists(bnpName))
+		NLMISC::CFile::deleteFile(bnpName);
+	if (!NLMISC::CFile::isDirectory(outDir))
+		NLMISC::CFile::createDirectoryTree(outDir);
+	ASSERT_TRUE(NLMISC::CFile::isDirectory(outDir)) << outDir;
+
+	{
+		NLMISC::CLightMemDisplayer warnings;
+		NLMISC::CLog logger;
+		logger.addDisplayer(&warnings);
+		NLMISC::CNLWarningOverride override(&logger);
+
+		NLMISC::CBigFile::BNP bnp;
+		bnp.BigFileName = bnpName;
+		for (uint i = 0; i < 3; ++i)
+		{
+			writePackTestFile(dir + names[i], contents[i]);
+			ASSERT_TRUE(bnp.appendFile(dir + names[i])) << names[i];
+		}
+		ASSERT_TRUE(bnp.appendHeader());
+
+		const std::deque<string> &warningLines = warnings.lockStrings();
+		EXPECT_TRUE(warningLines.empty()) << warningLines.front();
+		warnings.unlockStrings();
+	}
+
+	bool unpacked = false;
+	EXPECT_NO_THROW({ unpacked = NLMISC::CBigFile::unpack(bnpName, outDir); });
+	EXPECT_TRUE(unpacked);
+	for (uint i = 0; i < 3; ++i)
+	{
+		EXPECT_TRUE(NLMISC::CFile::fileExists(outDir + names[i])) << names[i];
+		EXPECT_EQ(contents[i], readPackTestFile(outDir + names[i])) << names[i];
+	}
+
+	for (uint i = 0; i < 3; ++i)
+	{
+		NLMISC::CFile::deleteFile(dir + names[i]);
+		NLMISC::CFile::deleteFile(outDir + names[i]);
+	}
+	NLMISC::CFile::deleteFile(bnpName);
+	NLMISC::CFile::deleteDirectory(outDir);
+	NLMISC::CFile::deleteDirectory(dir);
+	EXPECT_FALSE(NLMISC::CFile::isExists(dir)) << dir;
 }

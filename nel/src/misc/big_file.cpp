@@ -491,11 +491,12 @@ bool CBigFile::BNP::appendFile(const std::string &filename)
 	
 	uint8 *ptr = new uint8[ftmp.Size];
 
-	if (fread (ptr, ftmp.Size, 1, f2) != 1)
+	// An empty file has an entry and no data: fread and fwrite of 0 bytes return 0 items, which is no error
+	if (ftmp.Size != 0 && fread(ptr, ftmp.Size, 1, f2) != 1)
 	{
 		nlwarning("%s read error", filename.c_str());
 	}
-	else if (fwrite (ptr, ftmp.Size, 1, f1) != 1)
+	else if (ftmp.Size != 0 && fwrite(ptr, ftmp.Size, 1, f1) != 1)
 	{
 		nlwarning("%s write error", BigFileName.c_str());
 	}
@@ -572,12 +573,13 @@ bool CBigFile::BNP::unpack(const std::string &sDestDir, TUnpackProgressCallback 
 		{
 			nlfseek64 (bnp, rBNPFile.Pos, SEEK_SET);
 			uint8 *ptr = new uint8[rBNPFile.Size];
-			bool readError = fread (ptr, rBNPFile.Size, 1, bnp) != 1;
+			// An empty entry is only created: fread and fwrite of 0 bytes return 0 items, which is no error
+			bool readError = rBNPFile.Size != 0 && fread(ptr, rBNPFile.Size, 1, bnp) != 1;
 			if (readError)
 			{
 				nlwarning("%s read error errno = %d: %s", filename.c_str(), errno, strerror(errno));
 			}
-			bool writeError = fwrite (ptr, rBNPFile.Size, 1, out) != 1;
+			bool writeError = rBNPFile.Size != 0 && fwrite(ptr, rBNPFile.Size, 1, out) != 1;
 			if (writeError)
 			{
 				nlwarning("%s write error errno = %d: %s", filename.c_str(), errno, strerror(errno));
