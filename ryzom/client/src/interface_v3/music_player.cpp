@@ -614,7 +614,7 @@ static void addFromPlaylist(const std::string &playlist, const std::vector<std::
 	string basePlaylist = CFile::getPath (playlist);
 	FILE *file = nlfopen (playlist, "r");
 
-	bool useUtf8 = CFile::getExtension(playlist) == "m3u8";
+	bool useUtf8 = toLowerAscii(CFile::getExtension(playlist)) == "m3u8";
 	if (file)
 	{
 		char line[512];
