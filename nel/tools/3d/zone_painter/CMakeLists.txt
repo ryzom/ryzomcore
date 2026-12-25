@@ -42,8 +42,7 @@ NL_ADD_RUNTIME_FLAGS(zone_painter)
 
 # Interface textures from a ryzomcore_graphics checkout (same NL_GRAPHICS_DIR as nl_sample_gui).
 # Packed at build time with build_interface; no texture copies live in this code repo.
-SET(NL_GRAPHICS_DIR "${CMAKE_SOURCE_DIR}/../ryzomcore_graphics" CACHE PATH
-	"Path to a ryzomcore_graphics checkout (https://github.com/ryzom/ryzomcore_graphics) for sample/tool assets")
+NL_SETUP_GRAPHICS_DIR()
 
 SET(ZONE_PAINTER_ASSETS_DIR "${CMAKE_CURRENT_BINARY_DIR}/assets")
 

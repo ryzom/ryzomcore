@@ -378,6 +378,40 @@ ENDIF() #hunter
 ENDMACRO(NL_ADD_STATIC_SND_DRIVERS)
 
 ###
+# Sets NL_GRAPHICS_DIR, the folder of the graphics assets that some samples and tools are built with.
+# In a project (the source is under a folder that holds .nel, as in the quick start) it is the graphics folder of
+# that project, the rule that NeL has at run time (CPath::getProjectRoot). Elsewhere it is a checkout of
+# https://github.com/ryzom/ryzomcore_graphics beside the source.
+# These may be missing, the targets are then built without the assets. A folder that was given has to exist.
+###
+FUNCTION(NL_SETUP_GRAPHICS_DIR)
+  SET(_BESIDE "${CMAKE_SOURCE_DIR}/../ryzomcore_graphics")
+  SET(_DEFAULT "${_BESIDE}")
+  SET(_FOLDER "${CMAKE_SOURCE_DIR}")
+  WHILE(TRUE)
+    IF(IS_DIRECTORY "${_FOLDER}/.nel")
+      CMAKE_PATH(APPEND _FOLDER "graphics" OUTPUT_VARIABLE _DEFAULT)
+      BREAK()
+    ENDIF()
+    CMAKE_PATH(GET _FOLDER PARENT_PATH _PARENT)
+    IF(_PARENT STREQUAL _FOLDER)
+      BREAK()
+    ENDIF()
+    SET(_FOLDER "${_PARENT}")
+  ENDWHILE()
+
+  # The build folders of a project made before this rule have the checkout beside the source in their cache
+  IF("${NL_GRAPHICS_DIR}" STREQUAL "${_BESIDE}" AND NOT EXISTS "${_BESIDE}")
+    UNSET(NL_GRAPHICS_DIR CACHE)
+  ENDIF()
+
+  SET(NL_GRAPHICS_DIR "${_DEFAULT}" CACHE PATH "Folder of the graphics assets (https://github.com/ryzom/ryzomcore_graphics) for samples and tools")
+  IF(NOT "${NL_GRAPHICS_DIR}" STREQUAL "${_DEFAULT}" AND NOT IS_DIRECTORY "${NL_GRAPHICS_DIR}")
+    MESSAGE(FATAL_ERROR "NL_GRAPHICS_DIR is '${NL_GRAPHICS_DIR}', which is not a folder. Give the folder of the graphics assets, or configure with -UNL_GRAPHICS_DIR for the default, '${_DEFAULT}'.")
+  ENDIF()
+ENDFUNCTION(NL_SETUP_GRAPHICS_DIR)
+
+###
 # Checks build vs. source location. Prevents In-Source builds.
 ###
 MACRO(CHECK_OUT_OF_SOURCE)

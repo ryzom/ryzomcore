@@ -30,12 +30,13 @@
 // Asset policy: no graphics asset copies live in the code repo. Assets come
 // from a checkout of the public repository
 //   https://github.com/ryzom/ryzomcore_graphics
-// - Native builds locate the checkout at runtime by walking up from the
-//   current working directory looking for a "ryzomcore_graphics" directory
+// - Native builds locate the checkout at runtime: the graphics folder of the
+//   project (the folder that holds .nel), or else a "ryzomcore_graphics"
+//   directory found by walking up from the current working directory
 //   (override with the NL_GRAPHICS_DIR environment variable).
 // - Emscripten builds preload only the specific files listed in this
 //   sample's CMakeLists.txt, taken from the NL_GRAPHICS_DIR CMake cache
-//   variable (defaults to a sibling of the source tree).
+//   variable (see NL_SETUP_GRAPHICS_DIR in CMakeModules/nel.cmake).
 // The water shapes reference .tga texture names; the graphics repo stores
 // .png sources, handled via CPath::remapExtension.
 //
@@ -304,13 +305,18 @@ static void drawCube(UDriver *driver, UMaterial &mat, const CMatrix &transform, 
 	drawFace(driver, mat, v[1], v[2], v[6], v[5], CRGBA( 50, 200, 200)); // right  (X+) cyan
 }
 
-// Find a ryzomcore_graphics checkout by walking up from the current working
-// directory, or from the NL_GRAPHICS_DIR environment variable.
+// Find the graphics assets: the NL_GRAPHICS_DIR environment variable, the graphics
+// folder of the project, or a ryzomcore_graphics checkout by walking up from the
+// current working directory.
 static std::string findGraphicsDir()
 {
 	const char *env = getenv("NL_GRAPHICS_DIR");
 	if (env && CFile::isDirectory(std::string(env) + "/landscape/water"))
 		return CPath::standardizePath(env, false);
+
+	std::string projectRoot = CPath::getProjectRoot();
+	if (!projectRoot.empty() && CFile::isDirectory(projectRoot + "/graphics/landscape/water"))
+		return projectRoot + "/graphics";
 
 	std::string rootPath = CPath::standardizePath(CPath::getCurrentPath(), false);
 	while (!rootPath.empty())
@@ -522,7 +528,7 @@ CWaterDemo::CWaterDemo()
 	}
 	else
 	{
-		nlwarning("No ryzomcore_graphics checkout found; water shape will not load");
+		nlwarning("No graphics folder found (NL_GRAPHICS_DIR, the graphics folder of the project, or a ryzomcore_graphics checkout); water shape will not load");
 	}
 #endif
 	// Shapes reference .tga texture names; the graphics repo stores .png

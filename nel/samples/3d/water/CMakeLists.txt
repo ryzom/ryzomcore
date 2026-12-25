@@ -14,8 +14,7 @@ IF(EMSCRIPTEN)
   # Assets come from a checkout of the public ryzomcore_graphics repository;
   # no asset copies live in this code repo. Only the files listed below are
   # packed into the .data preload bundle.
-  SET(NL_GRAPHICS_DIR "${CMAKE_SOURCE_DIR}/../ryzomcore_graphics" CACHE PATH
-    "Path to a ryzomcore_graphics checkout (https://github.com/ryzom/ryzomcore_graphics) for sample assets")
+  NL_SETUP_GRAPHICS_DIR()
 
   SET(WATER_SAMPLE_ASSETS
     "landscape/water/shapes/waterbassina01.shape"

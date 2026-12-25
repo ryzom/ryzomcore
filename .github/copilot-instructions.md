@@ -61,10 +61,11 @@ cd ../ryzomcore_graphics && git sparse-checkout set landscape/water
 
 - The Emscripten build packs only the files listed in
   `nel/samples/3d/water/CMakeLists.txt` into the `.data` preload bundle,
-  taken from the `NL_GRAPHICS_DIR` CMake cache variable (defaults to
-  `../ryzomcore_graphics` next to the source tree).
-- Native builds need no assets at build time; the demo finds the checkout at
-  runtime by walking up from the working directory (override with the
+  taken from the `NL_GRAPHICS_DIR` CMake cache variable (defaults to the
+  `graphics` folder of the project when the source is in one, a folder that
+  holds `.nel`, or else `../ryzomcore_graphics` next to the source tree).
+- Native builds need no assets at build time; the demo finds the same folders
+  at runtime, walking up from the working directory (override with the
   `NL_GRAPHICS_DIR` environment variable).
 - Water shapes reference `.tga` texture names; the graphics repo stores
   `.png` sources — handled at runtime via `CPath::remapExtension`.
