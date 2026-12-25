@@ -1532,6 +1532,11 @@ bool getRyzomModes(std::vector<NL3D::UDriver::CMode> &videoModes, std::vector<st
 	NL3D::UDriver::CMode currentMode;
 	Driver->getCurrentScreenMode(currentMode);
 
+	// With one mode per monitor (X11), the mode to show is the one of the monitor of the configuration, or
+	// without one the monitor the window is on: two monitors of the same size are not told apart by the size
+	const std::string &wantedMonitor = ClientCfg.MonitorName.empty() ? currentMode.DisplayDevice : ClientCfg.MonitorName;
+	bool monitorFound = false;
+
 	// Remove modes under 800x600 (the login and character selection screens scale themselves down to the
 	// screen, the interface of the game needs this much) and get the unique strings
 	sint i, j;
@@ -1568,9 +1573,22 @@ bool getRyzomModes(std::vector<NL3D::UDriver::CMode> &videoModes, std::vector<st
 				// add it to the list
 				stringModeList.push_back(res);
 
+				if (!wantedMonitor.empty() && nlstricmp(videoModes[i].DisplayDevice, wantedMonitor) == 0)
+				{
+					if (!monitorFound)
+					{
+						monitorFound = true;
+						nFoundStringMode = j;
+						nFoundMode = i;
+					}
+				}
+				else if (monitorFound)
+				{
+					// the mode of the monitor is kept
+				}
 				// TODO: This should probably only be used when in fullscreen
 				// process all screen sizes less or equal to desired one
-				if ((videoModes[i].Width <= ClientCfg.Width) && (videoModes[i].Height <= ClientCfg.Height))
+				else if ((videoModes[i].Width <= ClientCfg.Width) && (videoModes[i].Height <= ClientCfg.Height))
 				{
 					// take first one by default
 					if (nFoundStringMode == -1)
