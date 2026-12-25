@@ -171,7 +171,11 @@ void CEncyclopediaManager::updateAlbum(const CEncyMsgAlbum &a)
 void CEncyclopediaManager::updateThema(uint32 nAlbumName, const CEncyMsgThema &t)
 {
 	CEncyMsgAlbum *pA = getAlbum(nAlbumName);
-	nlassert(pA != NULL);
+	if (pA == nullptr)
+	{
+		nlwarning("encyclopedia: thema of an album that the client does not have");
+		return;
+	}
 	CEncyMsgThema *pT = pA->getThema(t.Name);
 	// Thema not found add it !
 	if (pT == nullptr)
