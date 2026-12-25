@@ -1466,7 +1466,7 @@ void CSoundManager::stopBackgroundSound()
 }
 
 // ***************************************************************************
-void		CSoundManager::playMusic(const string &fileName, uint xFadeTime, bool async, bool loop, bool forceGameMusicVolume)
+bool		CSoundManager::playMusic(const string &fileName, uint xFadeTime, bool async, bool loop, bool forceGameMusicVolume)
 {
 	if(fileName.empty())
 	{
@@ -1479,9 +1479,10 @@ void		CSoundManager::playMusic(const string &fileName, uint xFadeTime, bool asyn
 			// disable before the background music (before is important else may have bug)
 			setGameMusicMode(false, forceGameMusicVolume);
 			// play
-			_AudioMixer->playMusic(fileName, xFadeTime, async, loop);
+			return _AudioMixer->playMusic(fileName, xFadeTime, async, loop);
 		}
 	}
+	return false;
 }
 
 // ***************************************************************************

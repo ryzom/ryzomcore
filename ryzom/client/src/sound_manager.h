@@ -293,7 +293,8 @@ public:
 	void		drawSounds(float camHeight);
 
 	/// Play Music (see UAudioMixer for detail). NB: the background music system is disabled until the music is stopped
-	void		playMusic(const string &fileName, uint xFadeTime= 2000, bool async= true, bool loop=true, bool forceGameMusicVolume= false);
+	/// Return false when the music could not be started. A file that is loaded async and cannot be decoded tells true.
+	bool		playMusic(const string &fileName, uint xFadeTime= 2000, bool async= true, bool loop=true, bool forceGameMusicVolume= false);
 	/// Stop Music. NB: the background music system is then reenabled
 	void		stopMusic(uint xFadeTime= 2000);
 	/// Pause Music

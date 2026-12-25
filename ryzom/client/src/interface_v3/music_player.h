@@ -114,6 +114,9 @@ private:
 
 	// the scan of the titles was stopped before its end, with the sound
 	bool m_SongsInfoStopped;
+
+	// the songs in a row that the sound manager could not start
+	uint m_FailedInARow;
 };
 
 extern CMusicPlayer MusicPlayer;

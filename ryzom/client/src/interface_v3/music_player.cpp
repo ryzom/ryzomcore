@@ -153,6 +153,7 @@ CMusicPlayer::CMusicPlayer ()
 	_PlayStart = 0;
 	_PauseTime = 0;
 	m_SongsInfoStopped = false;
+	m_FailedInARow = 0;
 }
 
 bool CMusicPlayer::isRepeatEnabled() const
@@ -177,6 +178,7 @@ void CMusicPlayer::playSongs (const std::vector<std::string> &filenames)
 	// reset song index if out of bounds
 	if (_CurrentSongIndex >= _Songs.size())
 		_CurrentSongIndex = 0;
+	m_FailedInARow = 0;
 
 	if (isShuffleEnabled())
 		shuffleAndRebuildPlaylist();
@@ -422,7 +424,10 @@ void CMusicPlayer::play (sint index)
 		}
 		else
 		{
-			SoundMngr->playMusic(_Songs[_CurrentSongIndex].Filename, 0, true, false, false);
+			if (SoundMngr->playMusic(_Songs[_CurrentSongIndex].Filename, 0, true, false, false))
+				m_FailedInARow = 0;
+			else
+				++m_FailedInARow;
 			_PauseTime = 0;
 		}
 
@@ -577,7 +582,16 @@ void CMusicPlayer::update ()
 		{
 			// select next song from playlist
 			sint index = _CurrentSongIndex + 1;
-			if (isRepeatEnabled() || index < _Songs.size())
+			if (m_FailedInARow >= _Songs.size())
+			{
+				// As many songs in a row as the list holds could not be started: with repeat on the player would try
+				// one at each frame for ever. Each one that failed has its warning in the log.
+				updatePlaylist(_CurrentSongIndex, false);
+				stop();
+				_CurrentSongIndex = 0;
+				m_FailedInARow = 0;
+			}
+			else if (isRepeatEnabled() || index < _Songs.size())
 			{
 				if (index == _Songs.size())
 				{
