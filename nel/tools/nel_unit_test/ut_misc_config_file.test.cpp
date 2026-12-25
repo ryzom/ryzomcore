@@ -2,7 +2,9 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <vector>
 
+#include <nel/misc/big_file.h>
 #include <nel/misc/config_file.h>
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
@@ -284,4 +286,48 @@ TEST_F(CUTMiscConfigFileTest, parseErrorAfterLongTokens)
 	NLMISC::CFile::deleteFile(badFileName);
 	NLMISC::CFile::deleteFile(goodFileName);
 	NLMISC::CFile::deleteFile("debug_" + badFileName);
+}
+
+// A config file of a big file is loaded by the name the lookup gives it, and so is the root config file it names,
+// which is looked for beside it
+TEST_F(CUTMiscConfigFileTest, configInBigFile)
+{
+	const string masterName = "__cfg_in_bnp_master.cfg";
+	const string rootName = "__cfg_in_bnp_root.cfg";
+	const string bnpName = "__cfg_in_bnp.bnp";
+	if (NLMISC::CFile::fileExists(bnpName))
+		NLMISC::CFile::deleteFile(bnpName);
+
+	writeConfigFile(masterName, "RootConfigFilename = \"" + rootName + "\";\nInMaster = 42;\nInBoth = \"master\";\n");
+	writeConfigFile(rootName, "InRoot = 7;\nInBoth = \"root\";\n");
+	{
+		NLMISC::CBigFile::BNP bnp;
+		bnp.BigFileName = bnpName;
+		ASSERT_TRUE(bnp.appendFile(masterName));
+		ASSERT_TRUE(bnp.appendFile(rootName));
+		ASSERT_TRUE(bnp.appendHeader());
+	}
+	// the two files are in the big file only
+	NLMISC::CFile::deleteFile(masterName);
+	NLMISC::CFile::deleteFile(rootName);
+
+	NLMISC::CPath::addSearchBigFile(bnpName, false, false);
+	const string lookedUp = NLMISC::CPath::lookup(masterName, false, false, false);
+	EXPECT_EQ(bnpName + "@" + masterName, lookedUp);
+
+	{
+		NLMISC::CConfigFile configFile;
+		ASSERT_NO_THROW({ configFile.load(lookedUp); });
+		ASSERT_THAT(configFile.getVarPtr("InMaster"), NotNull());
+		EXPECT_EQ(42, configFile.getVar("InMaster").asInt());
+		ASSERT_THAT(configFile.getVarPtr("InRoot"), NotNull());
+		EXPECT_EQ(7, configFile.getVar("InRoot").asInt());
+		ASSERT_THAT(configFile.getVarPtr("InBoth"), NotNull());
+		EXPECT_EQ("master", configFile.getVar("InBoth").asString());
+	}
+
+	std::vector<string> bnpNames;
+	bnpNames.push_back(bnpName);
+	NLMISC::CPath::removeBigFiles(bnpNames);
+	EXPECT_TRUE(NLMISC::CFile::deleteFile(bnpName));
 }

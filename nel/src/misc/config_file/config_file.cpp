@@ -381,6 +381,14 @@ uint32 CConfigFile::getVarCount()
 }
 
 
+// A file of a big file or of an xml pack, by the name CPath::lookup gives it ("name.bnp@file"). It is no path of
+// the disk: it is opened by that name, and a full path made of it names nothing. A file of the disk whose path has
+// a '@' exists under its name.
+static bool isPackedFileName(const std::string &fn)
+{
+	return fn.find('@') != string::npos && !CFile::fileExists(fn);
+}
+
 void CConfigFile::reparse (bool lookupPaths)
 {
 	if (FileNames.empty())
@@ -402,7 +410,7 @@ void CConfigFile::reparse (bool lookupPaths)
 		{
 			fn = CPath::lookup(fn, true);
 		}
-		else
+		else if (!isPackedFileName(fn))
 		{
 			fn = NLMISC::CPath::getFullPath(fn, false);
 		}
@@ -487,11 +495,15 @@ void CConfigFile::reparse (bool lookupPaths)
 			if (!NLMISC::CFile::fileExists(RootConfigFilename))
 			{
 				// file is not found, try with the path of the master cfg
-				string path = NLMISC::CPath::standardizePath (NLMISC::CFile::getPath(FileNames[0]));
+				// the path of a master cfg in a big file is the name of the big file up to its '@', which takes no slash
+				string path = NLMISC::CFile::getPath(FileNames[0]);
+				if (!isPackedFileName(FileNames[0]))
+					path = NLMISC::CPath::standardizePath(path);
 				RootConfigFilename = path + RootConfigFilename;
 			}
 
-			RootConfigFilename = NLMISC::CPath::getFullPath(RootConfigFilename, false);
+			if (!isPackedFileName(RootConfigFilename))
+				RootConfigFilename = NLMISC::CPath::getFullPath(RootConfigFilename, false);
 
 			if (RootConfigFilename != fn)
 			{
