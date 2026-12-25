@@ -2239,19 +2239,29 @@ class CAHUninitResLod : public IActionHandler
 			ClientCfg.Windowed = false;
 			// Get W, H
 			uint16 w = 0, h = 0;
+			// the monitor of the mode, as the game configuration window reads it: "1024 x 768 (VGA-1)". A mode
+			// without one (the configured mode that is not in the list) keeps the monitor of the configuration
+			string name = ClientCfg.MonitorName;
 			{
 				string vidModeStr = StringModeList[CurrentMode];
 				string tmp = vidModeStr.substr(0,vidModeStr.find('x')-1);
 				fromString(tmp, w);
 				tmp = vidModeStr.substr(vidModeStr.find('x')+2,vidModeStr.size());
 				fromString(tmp, h);
+
+				string::size_type pos = vidModeStr.find('(');
+				string::size_type end = vidModeStr.find(')');
+				if (pos != string::npos && end != string::npos && end > pos)
+					name = vidModeStr.substr(pos + 1, end - pos - 1);
 			}
 			ClientCfg.Width = w;
 			ClientCfg.Height = h;
+			ClientCfg.MonitorName = name;
 
 			ClientCfg.writeBool("FullScreen", true);
 			ClientCfg.writeInt("Width", w);
 			ClientCfg.writeInt("Height", h);
+			ClientCfg.writeString("MonitorName", name, true);
 		}
 
 		if (CurrentPreset != 4) // CInterfaceDDX::CustomPreset
