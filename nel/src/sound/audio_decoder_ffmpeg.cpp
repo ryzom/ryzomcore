@@ -400,19 +400,18 @@ uint32 CAudioDecoderFfmpeg::getNextBytes(uint8 *buffer, uint32 minimum, uint32 m
 	if (_IsMusicEnded) return 0;
 	nlassert(minimum <= maximum); // can't have this..
 
-	// TODO: CStreamFileSource::play() will stall when there is no frames on warmup
 	// supported can be set false if there is an issue creating converter
 	if (!_IsSupported)
 	{
 		_IsMusicEnded = true;
-		return 1;
+		return 0;
 	}
 
 	if (!_SwrContext && !createResampler())
 	{
 		_IsSupported = false;
 		_IsMusicEnded = true;
-		return 1;
+		return 0;
 	}
 
 	uint32 bytes_read = 0;

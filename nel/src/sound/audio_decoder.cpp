@@ -113,7 +113,14 @@ IAudioDecoder *IAudioDecoder::createAudioDecoder(const std::string &type, NLMISC
 #if !defined(NL_OS_WINDOWS) || (NL_COMP_VC_VERSION > 90) /* VS2008 does not have stdint.h */
 	else if (type_lower == "mp3")
 	{
-		return new CAudioDecoderMP3(stream, loop);
+		// a stream that is no MP3 gives no decoder: the decoder warned, with the name of the stream
+		CAudioDecoderMP3 *decoder = new CAudioDecoderMP3(stream, loop);
+		if (!decoder->isFormatSupported())
+		{
+			delete decoder;
+			return nullptr;
+		}
+		return decoder;
 	}
 #endif
 	else

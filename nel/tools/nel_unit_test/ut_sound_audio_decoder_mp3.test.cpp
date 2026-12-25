@@ -147,6 +147,15 @@ uint decodeAll(const TBytes &file)
 	return decodeAll(decoder);
 }
 
+// bytes that are no MP3 stream
+TBytes makeNoise()
+{
+	TBytes bytes(4096);
+	for (size_t i = 0; i < bytes.size(); ++i)
+		bytes[i] = (uint8)(i * 31 + 7);
+	return bytes;
+}
+
 } // namespace
 
 class CUTSoundAudioDecoderMp3 : public testing::Test
@@ -270,5 +279,42 @@ TEST_F(CUTSoundAudioDecoderMp3, tagsAtTheEndAreNotDecoded)
 		EXPECT_GE(decodeAll(file), (frames - 1) * FrameSamples);
 	}
 }
+
+TEST_F(CUTSoundAudioDecoderMp3, readOfOtherDataEnds)
+{
+	// the decoder of a stream that is no MP3 gave one byte, which went to the sound driver as a buffer
+	const TBytes noise = makeNoise();
+	CMemStream stream(true);
+	fillStream(stream, noise);
+	CAudioDecoderMP3 decoder(&stream, false);
+	EXPECT_FALSE(decoder.isFormatSupported());
+	std::vector<uint8> buffer(4096);
+	EXPECT_EQ(0u, decoder.getNextBytes(&buffer[0], 1024, 4096));
+	EXPECT_TRUE(decoder.isMusicEnded());
+	EXPECT_EQ(0u, decoder.getNextBytes(&buffer[0], 1024, 4096));
+}
+
+// With ffmpeg, IAudioDecoder creates the ffmpeg decoder for every file and never this one.
+#ifndef NL_UT_SOUND_FFMPEG
+
+TEST_F(CUTSoundAudioDecoderMp3, decoderOfOtherDataIsNotCreated)
+{
+	// the decoder was created whatever the stream holds
+	const TBytes noise = makeNoise();
+	CMemStream stream(true);
+	fillStream(stream, noise);
+	IAudioDecoder *decoder = IAudioDecoder::createAudioDecoder("mp3", &stream, false);
+	EXPECT_EQ(nullptr, decoder);
+	delete decoder;
+
+	const TBytes mp3 = makeMp3(50);
+	CMemStream mp3Stream(true);
+	fillStream(mp3Stream, mp3);
+	decoder = IAudioDecoder::createAudioDecoder("mp3", &mp3Stream, false);
+	EXPECT_NE(nullptr, decoder);
+	delete decoder;
+}
+
+#endif // NL_UT_SOUND_FFMPEG
 
 #endif // !defined(NL_OS_WINDOWS) || (NL_COMP_VC_VERSION > 90)

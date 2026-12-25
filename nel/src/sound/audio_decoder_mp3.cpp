@@ -121,7 +121,7 @@ CAudioDecoderMP3::CAudioDecoderMP3(NLMISC::IStream *stream, bool loop)
 	_IsSupported = drmp3_init(&_Decoder, &drmp3_read, &drmp3_seek, this, &config);
 	if (!_IsSupported)
 	{
-		nlwarning("MP3: Decoder failed to read stream");
+		nlwarning("MP3: Cannot open '%s' as MP3", stream->getStreamName().c_str());
 	}
 }
 
@@ -182,12 +182,11 @@ uint32 CAudioDecoderMP3::getNextBytes(uint8 *buffer, uint32 minimum, uint32 maxi
 	if (_IsMusicEnded) return 0;
 	nlassert(minimum <= maximum); // can't have this..
 
-	// TODO: CStreamFileSource::play() will stall when there is no frames on warmup
 	// supported can be set false if there is an issue creating converter
 	if (!_IsSupported)
 	{
 		_IsMusicEnded = true;
-		return 1;
+		return 0;
 	}
 
 	sint16 *pFrameBufferOut = (sint16 *)buffer;
