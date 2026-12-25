@@ -390,8 +390,9 @@ bool CSoundDriverXAudio2::getOption(ISoundDriver::TSoundOptions option)
 /// Tell sources without voice about a format
 void CSoundDriverXAudio2::initSourcesFormat(IBuffer::TBufferFormat bufferFormat, uint8 channels, uint8 bitsPerSample)
 {
+	// a streaming source makes its voice with the format of its own buffers, from the thread that submits them
 	std::set<CSourceXAudio2 *>::iterator it(_Sources.begin()), end(_Sources.end());
-	for (; it != end; ++it) { if (!(*it)->getSourceVoice()) { (*it)->initFormat(bufferFormat, channels, bitsPerSample); } }
+	for (; it != end; ++it) { if (!(*it)->isStreaming() && !(*it)->getSourceVoice()) { (*it)->initFormat(bufferFormat, channels, bitsPerSample); } }
 }
 
 /// (Internal) Create an XAudio2 source voice of the specified format.

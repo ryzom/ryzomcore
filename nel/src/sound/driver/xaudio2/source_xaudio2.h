@@ -179,6 +179,8 @@ public:
 	void destroyVoice();
 	/// (Internal) Returns the XAudio2 source voice.
 	inline IXAudio2SourceVoice * getSourceVoice() { return _SourceVoice; }
+	/// (Internal) Returns if the source is in streaming mode.
+	inline bool isStreaming() const { return _BufferStreaming; }
 	/// (Internal) Submit a buffer to the XAudio2 source voice.
 	void submitBuffer(CBufferXAudio2 *ibuffer);
 	/// (Internal) Prepare to play. Stop the currently playing buffers, and set the correct voice settings.
