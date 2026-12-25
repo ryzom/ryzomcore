@@ -62,6 +62,9 @@ CSourceCommon::CSourceCommon(TSoundId id, bool spawn, TSpawnEndCallback cb, void
 
 CSourceCommon::~CSourceCommon()
 {
+	// a subclass stops a playing source first; one that did not is taken out of the sources of its user variable here
+	if (_Playing && _UserVarControler != CStringMapper::emptyId())
+		CAudioMixerUser::instance()->removeUserControledSource(this, _UserVarControler);
 	_GroupController->removeSource(this);
 	CAudioMixerUser::instance()->removeSource(this);
 }

@@ -50,6 +50,10 @@ CComplexSource::CComplexSource	(CComplexSound *soundPattern, bool spawn, TSpawnE
 
 CComplexSource::~CComplexSource()
 {
+	// a source that is deleted while it plays ends first: its children go with it, and the mixer forgets it
+	if (_Playing)
+		stop();
+
 //	CAudioMixerUser *mixer = CAudioMixerUser::instance();
 	// security
 	CAudioMixerUser::instance()->unregisterUpdate(this);
@@ -479,6 +483,8 @@ void CComplexSource::onUpdate()
 	if (_FadeFactor >= 1.0)
 	{
 		_FadeFactor = 1.0f;
+		// remove from the update list
+		mixer->unregisterUpdate(this);
 		// fade end !
 		if (_Source1)
 		{
@@ -544,16 +550,11 @@ void CComplexSource::onUpdate()
 				}
 			}
 		}
-		else
+		else if (_PatternSound->doFadeOut())
 		{
-			if (_PatternSound->doFadeOut())
-			{
-				// update is responsible for stoping the sound.
-				_Playing = false;
-			}
+			// the fade out of the last sound ended
+			stop();
 		}
-		// remove from the update list
-		mixer->unregisterUpdate(this);
 	}
 	else
 	{
@@ -609,11 +610,7 @@ void CComplexSource::onEvent()
 				else
 				{
 					// end the sound.
-//					_Source1->stop();
-//					mixer->removeSource(_Source1);
-					delete _Source1;
-					_Source1 = nullptr;
-					_Playing = false;
+					stop();
 				}
 			}
 		}
