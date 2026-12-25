@@ -93,18 +93,40 @@ bool CComplexSource::isPlaying()
 
 void CComplexSource::play()
 {
+	bool started = true;
 	if (_Gain == 0)
 	{
 		_Muted = true;
+		// a muted sound that does not loop still ends at its time
+		if (!_Looping)
+			CAudioMixerUser::instance()->addEvent(this, NLMISC::CTime::getLocalTime() + _PatternSound->getDuration());
 	}
 	else
 	{
-		playStuf();
+		started = playStuf();
 	}
 	CSourceCommon::play();
+	// Nothing could be started, and nothing would end the source later: it does not play, and a spawned one ends.
+	// Its owner plays it again as it does a source that ended.
+	if (!started)
+		stop();
 }
 
-void CComplexSource::playStuf()
+void CComplexSource::unmute()
+{
+	CAudioMixerUser *mixer = CAudioMixerUser::instance();
+	// the end of the muted play is not an event of the sound that starts
+	mixer->removeEvents(this);
+	if (!playStuf() && !_Looping)
+	{
+		// Nothing could be started. The gain is also set while the mixer walks the sources of a user variable, where
+		// the source cannot be stopped: it stays muted, is tried again when its gain is set next, and ends at the
+		// time its muted play ends.
+		mixer->addEvent(this, _PlayStart + _PatternSound->getDuration());
+	}
+}
+
+bool CComplexSource::playStuf()
 {
 	CAudioMixerUser *mixer = CAudioMixerUser::instance();
 	NLMISC::TTime now = NLMISC::CTime::getLocalTime();
@@ -116,12 +138,13 @@ void CComplexSource::playStuf()
 			_SoundSeqIndex = 0;
 			_FadeFactor = 1.0f;
 			const vector<uint32>	&soundSeq = _PatternSound->getSoundSeq();
-			if (!soundSeq.empty())
+			if (soundSeq.empty())
+				return false;
 			{
 				CSound *sound = mixer->getSoundId(_PatternSound->getSound(soundSeq[_SoundSeqIndex++]));
 
 				if (sound == nullptr)
-					return;
+					return false;
 
 				if (_PatternSound->doFadeIn())
 					_FadeLength = min(uint32(_PatternSound->getFadeLength()/_TickPerSecond), sound->getDuration() /2);
@@ -130,7 +153,7 @@ void CComplexSource::playStuf()
 
 				_Source2 = mixer->createSource(sound, false, nullptr, nullptr, _Cluster, nullptr, _GroupController);
 				if (_Source2 == nullptr)
-					return;
+					return false;
 				_Source2->setPriority(_Priority);
 				_Source2->setRelativeGain(0);
 				_Source2->setPos(_Position);
@@ -162,13 +185,14 @@ void CComplexSource::playStuf()
 				if (!delaySeq.empty())
 					_DelaySeqIndex = 1;
 				const vector<uint32>	&soundSeq = _PatternSound->getSoundSeq();
-				if (!soundSeq.empty())
+				if (soundSeq.empty())
+					return false;
 				{
 					CSound *sound = mixer->getSoundId(_PatternSound->getSound(soundSeq[_SoundSeqIndex++]));
 
 					_Source1 = mixer->createSource(sound, false, nullptr, nullptr, _Cluster, nullptr, _GroupController);
 					if (_Source1 == nullptr)
-						return;
+						return false;
 					_Source1->setPriority(_Priority);
 					_Source1->setRelativeGain(_Gain*_Gain*_Gain);
 					_Source1->setPos(_Position);
@@ -246,13 +270,20 @@ void CComplexSource::playStuf()
 				// event to stop the sound
 				mixer->addEvent(this, NLMISC::CTime::getLocalTime() + _PatternSound->getDuration());
 			}
+			else if (_AllSources.empty())
+			{
+				// a sound that loops and has no source plays nothing and never ends
+				return false;
+			}
 		}
 		break;
 	default:
 		nldebug("Unknow pattern mode. Can't play.");
+		return false;
 	}
 
 	_Muted = false;
+	return true;
 }
 void CComplexSource::stop()
 {
@@ -288,6 +319,7 @@ bool CComplexSource::stopInt()
 		delete *first;
 	}
 	_AllSources.clear();
+	_Muted = false;
 
 	switch (_PatternSound->getPatternMode())
 	{
@@ -398,7 +430,7 @@ void CComplexSource::setGain( float gain )
 	}
 
 	if (_Muted && _Playing)
-		playStuf();
+		unmute();
 }
 
 void CComplexSource::setRelativeGain( float gain )
@@ -430,7 +462,7 @@ void CComplexSource::setRelativeGain( float gain )
 	}
 
 	if (_Muted && _Playing)
-		playStuf();
+		unmute();
 }
 
 /*
@@ -589,6 +621,13 @@ void CComplexSource::onEvent()
 {
 	CAudioMixerUser *mixer = CAudioMixerUser::instance();
 	NLMISC::TTime now = NLMISC::CTime::getLocalTime();
+
+	if (_Muted)
+	{
+		// the end of a muted play
+		stop();
+		return;
+	}
 
 	switch (_PatternSound->getPatternMode())
 	{

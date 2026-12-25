@@ -119,8 +119,11 @@ private:
 	void onUpdate() NL_OVERRIDE;
 	/// Mixer event implementation.
 	void onEvent() NL_OVERRIDE;
-	/// Do the dirty work of starting to play. Called by play and by setGain or setRelativeGain when the source is muted.
-	void playStuf();
+	/// Do the dirty work of starting to play. Called by play and by unmute. Return false when it started no source and
+	/// set no event: nothing would end the source then.
+	bool playStuf();
+	/// Start a source that plays muted. Called by setGain and setRelativeGain.
+	void unmute();
 	/// Stop playing without the spawn end. Return false when the source was not playing.
 	bool stopInt();
 
