@@ -269,6 +269,8 @@ class CLoggerServiceMod
 	TLogInfos					_LogInfos;
 	/// 'manual' count of log entry (because list<>.size() id not constant time)
 	size_t						_LogInfosSize;
+	/// count of the log entries, from the start of the list, that the minutely files on disk hold
+	size_t						m_LogInfosSavedSize;
 
 	/// A mutex to protect the access to the log info when the query thread read
 	/// the log in memory
@@ -403,6 +405,7 @@ class CLoggerServiceMod
 public:
 	CLoggerServiceMod()
 		:	_LogInfosSize(0),
+			m_LogInfosSavedSize(0),
 			_LogId(0),
 			_LastMinuteOutput(0),
 			_LastHourlyProcess(0),
@@ -473,11 +476,12 @@ public:
 		}
 		if (now > _LastMinuteOutput+MinuteDelay)
 		{
-			// do the minute output
+			// do the minute output: the logs received since the last one
 
 			_LogMutex.enter();
 			CLogStorage ls(_LogDefs);
-			ls.saveMinutely(_LogInfos);
+			ls.saveMinutely(_LogInfos, _LogInfosSize - m_LogInfosSavedSize);
+			m_LogInfosSavedSize = _LogInfosSize;
 			_LogMutex.leave();
 
 			_LastMinuteOutput = now;
@@ -600,6 +604,7 @@ public:
 		// 3- cleanup logs from memory
 		_LogInfos.clear();
 		_LogInfosSize = 0;
+		m_LogInfosSavedSize = 0;
 	}
 
 

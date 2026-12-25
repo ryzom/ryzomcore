@@ -217,36 +217,20 @@ public:
 		}
 	}
 
-	/// Save the last minute of logs on disk
-	void saveMinutely(const TLogInfos &logInfos)
+	/// Save the last nbLogs logs of the list on disk: those that came after the previous minutely file.
+	/// The logs are counted, not selected by their date: the date of a log is the clock of the service
+	/// that sent it, at the time it made the log.
+	void saveMinutely(const TLogInfos &logInfos, size_t nbLogs)
 	{
-		uint32 now = NLMISC::CTime::getSecondsSince1970();
+		// go back to the first log to save
+		TLogInfos::const_iterator first(logInfos.end()), last(logInfos.end());
+		for (; nbLogs != 0 && first != logInfos.begin(); --nbLogs)
+			--first;
 
-		// A flag to skip saving if only context open/close are selected 
-		// (because they have date 0 or ~0 that do not match correctlry the 
-		// time test).
-		bool atLeastOneSelected = false;;
-
-		// go back to up to 1 minute ago
-		TLogInfos::const_reverse_iterator it = logInfos.rbegin();
-		while (it != logInfos.rend() && 
-			(it->LogInfo.getTimeStamp() == 0
-			|| it->LogInfo.getTimeStamp() == ~0
-			|| it->LogInfo.getTimeStamp() > now-60))
+		// prepare the logs to save
+		for (; first != last; ++first)
 		{
-			if (it->LogInfo.getTimeStamp() != 0 && it->LogInfo.getTimeStamp() != ~0)
-				atLeastOneSelected = true;
-			++it;
-		}
-
-		if (atLeastOneSelected)
-		{
-			TLogInfos::const_iterator first(it.base()), last(logInfos.end());
-			// prepare the logs to save
-			for (; first != last; ++first)
-			{
-				storeLog(*first);
-			}
+			storeLog(*first);
 		}
 
 		// write the container on disk
