@@ -550,32 +550,24 @@ CShapeInstanceReference CEntityManager::createInstance(const string& shape, cons
 			primitive = PACS->addCollisionablePrimitive(dynamicWI, 1);
 			primitive->setDontSnapToGround(false);
 		}
-	
-		// Put instance in last deleted position if found
+
+		CShapeInstanceReference instref = CShapeInstanceReference(instance, text, url, !text.empty() || !url.empty());
+		instref.Primitive = primitive;
+		instref.PrimitiveContainer = primitive ? PACS : nullptr;
+		// Put instance in last deleted position if found. The slot gets the whole new record: the place of the
+		// collision of the shape that was deleted there is not for this one.
 		if (_LastRemovedInstance != -1)
 		{
 			idx = _LastRemovedInstance;
-			_ShapeInstances[idx].Instance = instance;
-			_ShapeInstances[idx].Primitive = primitive;
-			_ShapeInstances[idx].PrimitiveContainer = primitive ? PACS : nullptr;
-			_ShapeInstances[idx].ContextText = text;
-			_ShapeInstances[idx].ContextURL = url;
-			_ShapeInstances[idx].BboxActive = !text.empty() || !url.empty();
-			_ShapeInstances[idx].Deleted = false;
-			
 			_LastRemovedInstance = _ShapeInstances[idx].LastDeleted;
-			_ShapeInstances[idx].LastDeleted = -1;
-			return _ShapeInstances[idx];
+			_ShapeInstances[idx] = instref;
 		}
 		else
 		{
-			CShapeInstanceReference instref = CShapeInstanceReference(instance, text, url, !text.empty() || !url.empty());
-			instref.Primitive = primitive;
-			instref.PrimitiveContainer = primitive ? PACS : nullptr;
 			idx = _ShapeInstances.size();
 			_ShapeInstances.push_back(instref);
-			return instref;
 		}
+		return instref;
 	}
 	return nullinstref;
 }
