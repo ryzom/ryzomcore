@@ -283,6 +283,7 @@
 	<action handler="set" params="dblink=UI:SAVE:INV_PA0:FILTER_TOOL|value=1" />
 	<action handler="set" params="dblink=UI:SAVE:INV_PA0:FILTER_MP|value=1" />
 	<action handler="set" params="dblink=UI:SAVE:INV_PA0:FILTER_MISSMP|value=1" />
+	<action handler="set" params="dblink=UI:SAVE:INV_PA0:FILTER_TP|value=1" />
 	<action handler="set" params="dblink=UI:SAVE:INV_PA1:SORT_TYPE|value=0" />
 	<action handler="set" params="dblink=UI:SAVE:INV_PA1:ICON_LIST|value=0" />
 	<action handler="set" params="dblink=UI:SAVE:INV_PA1:FILTER_ARMOR|value=1" />
