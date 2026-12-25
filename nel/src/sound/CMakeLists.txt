@@ -120,7 +120,8 @@ TARGET_INCLUDE_DIRECTORIES(nelsound
 		${OGG_INCLUDE_DIR}
 )
 
-TARGET_LINK_LIBRARIES(nelsound PRIVATE Vorbis::vorbis Vorbis::vorbisfile)
+# vorbisfile before vorbis: with static libraries the linker resolves the symbols of a library only from the ones after it
+TARGET_LINK_LIBRARIES(nelsound PRIVATE Vorbis::vorbisfile Vorbis::vorbis)
 
 IF(WITH_STATIC OR "${VORBISFILE_LIBRARY}" MATCHES "\\.a")
   # Add libogg dependency only if target is static because to libvorbisfile
