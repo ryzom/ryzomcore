@@ -87,7 +87,7 @@ void CSPhraseManager::releaseInstance()
 }
 
 // ***************************************************************************
-// Classic+: the skill points type of a skill, by its code: 0 fight (SF), 1 magic (SM), 2 craft (SC), 3 harvest (SH);
+// The skill points type of a skill, by its code: 0 fight (SF), 1 magic (SM), 2 craft (SC), 3 harvest (SH);
 // -1 for none (no skill, or one of another kind). The Action Progression window shows the points of that type.
 static sint32 skillPointsTypeOf(SKILLS::ESkills skill)
 {
@@ -700,7 +700,7 @@ void				CSPhraseManager::setBookFilter(BRICK_TYPE::EBrickType brickTypeFilter, S
 	_BookBrickTypeFilter = brickTypeFilter;
 	_BookSkillFitler = skillFilter;
 
-	// Classic+: the skill points of the selected skill's tree are shown beside the tabs of the Action Progression window
+	// The skill points of the selected skill's tree are shown above the lists of the Action Progression window
 	NLGUI::CDBManager::getInstance()->getDbProp("UI:PHRASE:BOOK_SP_TYPE")->setValue32(skillPointsTypeOf(skillFilter));
 
 	// the DB book may change
