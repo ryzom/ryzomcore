@@ -151,11 +151,12 @@ MACRO(NL_DEFAULT_PROPS name label)
     # wWinMain in the command-line objects only — wWinMain lives in the MFC import lib
     # (mfcs90u), so inference locks onto the ANSI CRT startup and fails with an unresolved
     # _WinMain@16. Projects built inside Visual Studio inherit the explicit entry from the
-    # IDE's Unicode linker defaults; standalone VC9 links need it spelled out. Opt-in per
+    # IDE's Unicode linker defaults; standalone VC9 links need it spelled out, and so do the
+    # links of any later MSVC outside Visual Studio (the NMake, jom and Ninja generators). Opt-in per
     # target (NL_MFC_UNICODE_APP property) — CMAKE_MFC_FLAG can't gate this: FindCustomMFC
     # sets it globally, and plain ANSI WinMain apps must keep the inferred entry.
     GET_TARGET_PROPERTY(_NL_MFC_APP ${name} NL_MFC_UNICODE_APP)
-    IF(_VALUE AND MSVC AND MSVC_VERSION LESS 1600 AND _NL_MFC_APP)
+    IF(_VALUE AND MSVC AND _NL_MFC_APP AND (MSVC_VERSION LESS 1600 OR NOT CMAKE_GENERATOR MATCHES "^Visual Studio"))
       SET_PROPERTY(TARGET ${name} APPEND_STRING PROPERTY LINK_FLAGS " /ENTRY:wWinMainCRTStartup")
     ENDIF()
   ENDIF()
