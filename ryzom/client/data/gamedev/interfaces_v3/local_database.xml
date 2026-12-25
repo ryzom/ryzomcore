@@ -82,8 +82,8 @@
 				<!-- client/inventory_manager.h MAX_TEMPINV_ENTRIES and egs/player_inv_temp.h TempInvSize -->
 				<!-- Common Item Data -->
 				<leaf name="SHEET" type="I32" />
-				<leaf name="QUALITY" type="I10" />
-				<leaf name="QUANTITY" type="I10" />
+				<leaf name="QUALITY" type="I12" />
+				<leaf name="QUANTITY" type="I12" />
 				<leaf name="USER_COLOR" type="I3" />
 				<leaf name="CHARAC_BUFFS" type="I8" />
 				<!-- No LOCKED state -->
