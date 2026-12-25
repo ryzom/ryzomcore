@@ -418,14 +418,15 @@ void CSoundDriverAL::initDevice(const std::string &device, ISoundDriver::TSoundO
 
 	nldebug("AL: Max. sources: %u, Max. effects: %u", (uint32)countMaxSources(), (uint32)countMaxEffects());
 
-	if (getOption(OptionReverbEffect)) 
+	// the sources make their filters with EFX calls (source_al.cpp), as the reverb makes its effect
+	if (!AlExtEfx && (getOption(OptionReverbEffect) || getOption(OptionFilterEffect)))
 	{
-		if (!AlExtEfx)
-		{
-			nlwarning("AL: ALC_EXT_EFX is required, environment effects disabled");
-			_Options = (TSoundOptions)((uint)_Options & ~OptionReverbEffect);
-		}
-		else if (!countMaxEffects())
+		nlwarning("AL: ALC_EXT_EFX is required, environment effects and filters disabled");
+		_Options = (TSoundOptions)((uint)_Options & ~(OptionReverbEffect | OptionFilterEffect));
+	}
+	else if (getOption(OptionReverbEffect))
+	{
+		if (!countMaxEffects())
 		{		
 			nlwarning("AL: No effects available, environment effects disabled");
 			_Options = (TSoundOptions)((uint)_Options & ~OptionReverbEffect);

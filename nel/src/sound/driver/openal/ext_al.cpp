@@ -137,12 +137,15 @@ void alExtInitDevice(ALCdevice *device)
 		alGetAuxiliaryEffectSlotiv = (LPALGETAUXILIARYEFFECTSLOTIV)alGetProcAddress("alGetAuxiliaryEffectSlotiv");
 		alGetAuxiliaryEffectSlotf = (LPALGETAUXILIARYEFFECTSLOTF)alGetProcAddress("alGetAuxiliaryEffectSlotf");
 		alGetAuxiliaryEffectSlotfv = (LPALGETAUXILIARYEFFECTSLOTFV)alGetProcAddress("alGetAuxiliaryEffectSlotfv");
-#endif
-		if (!alGenEffects || !alGenFilters || !alGenAuxiliaryEffectSlots)
+		// every EFX function the driver calls, a library without one of them would crash the first call
+		if (!alGenEffects || !alDeleteEffects || !alEffecti || !alEffectf || !alEffectfv
+			|| !alGenFilters || !alDeleteFilters || !alFilteri || !alFilterf
+			|| !alGenAuxiliaryEffectSlots || !alDeleteAuxiliaryEffectSlots || !alAuxiliaryEffectSloti)
 		{
 			nlwarning("AL: ALC_EXT_EFX alcGetProcAddress failed");
 			AlExtEfx = false;
 		}
+#endif
 	}
 }
 
