@@ -2785,7 +2785,7 @@ namespace NLGUI
 			{
 				if (!handled)
 					if (pNewCurrentWnd != nullptr)
-						pNewCurrentWnd->handleEvent(evnt);
+						handled |= pNewCurrentWnd->handleEvent(evnt);
 				if ( getCapturePointerRight() != nullptr)
 				{
 					setCapturePointerRight(nullptr);
