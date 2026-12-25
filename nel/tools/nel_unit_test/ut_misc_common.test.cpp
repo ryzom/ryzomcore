@@ -370,6 +370,48 @@ TEST_F(CUTMiscJoinArgumentsTest, programGetsEachArgument)
 }
 #endif
 
+TEST_F(CUTMiscCommonTest, trimKeepsNonAscii)
+{
+	// the characters up to 32 go at both ends, the others stay
+	EXPECT_EQ("a b", NLMISC::trim(string(" \t\r\n\x01 a b \x1f\n")));
+	EXPECT_EQ("", NLMISC::trim(string()));
+	EXPECT_EQ("", NLMISC::trim(string(" \t\r\n")));
+	EXPECT_EQ("\x7f", NLMISC::trim(string(" \x7f ")));
+	EXPECT_EQ(string("a\0b", 3), NLMISC::trim(string("\0a\0b\0", 5)));
+
+	// UTF-8: the bytes from 0x80 up are negative where char is signed
+	const string utf8 = "\xc3\x89t\xc3\xa9"; // U+00C9 t U+00E9
+	EXPECT_EQ(utf8, NLMISC::trim(utf8));
+	EXPECT_EQ(utf8, NLMISC::trim(" \t" + utf8 + "\r\n"));
+	EXPECT_EQ("\x80", NLMISC::trim(string("\x80")));
+	EXPECT_EQ("\xff", NLMISC::trim(string(" \xff ")));
+	// U+3000, the wide space, is no blank of trim
+	EXPECT_EQ("\xe3\x80\x80", NLMISC::trim(string(" \xe3\x80\x80 ")));
+
+	// 16 bit and 32 bit characters, whose low byte may be a blank
+	ucstring wide;
+	wide.push_back(' ');
+	wide.push_back(0x00e9);
+	wide.push_back(0x3020);
+	wide.push_back(0xff20);
+	wide.push_back('\n');
+	const ucstring wideTrimmed = NLMISC::trim(wide);
+	ASSERT_EQ(3u, wideTrimmed.size());
+	EXPECT_EQ(0x00e9, wideTrimmed[0]);
+	EXPECT_EQ(0x3020, wideTrimmed[1]);
+	EXPECT_EQ(0xff20, wideTrimmed[2]);
+
+	::u32string points;
+	points.push_back(0x09);
+	points.push_back(0x1f600);
+	points.push_back(0x80000020);
+	points.push_back(0x20);
+	const ::u32string pointsTrimmed = NLMISC::trim(points);
+	ASSERT_EQ(2u, pointsTrimmed.size());
+	EXPECT_EQ(0x1f600u, (uint32)pointsTrimmed[0]);
+	EXPECT_EQ(0x80000020u, (uint32)pointsTrimmed[1]);
+}
+
 TEST_F(CUTMiscCommonTest, splitStringEmptySeparator)
 {
 	vector<string> list;

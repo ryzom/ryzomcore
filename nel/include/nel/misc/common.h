@@ -315,14 +315,16 @@ bool fromHexa(const char *hexa, std::string &str);
 bool fromHexa(const char hexa, uint8 &b);
 
 // Remove all the characters <= 32 (tab, space, new line, return, vertical tab etc..) at the beginning and at the end of a string
+// The characters are compared by their unsigned value: where char is signed, the bytes from 0x80 up are negative
+// and are not to be removed (they are the bytes of the non-ASCII characters in UTF-8)
 template <class T> T trim (const T &str)
 {
 	typename T::size_type start = 0;
 	const typename T::size_type size = str.size();
-	while (start < size && str[start] <= 32)
+	while (start < size && (uint32)str[start] <= 32)
 		start++;
 	typename T::size_type end = size;
-	while (end > start && str[end-1] <= 32)
+	while (end > start && (uint32)str[end - 1] <= 32)
 		end--;
 	return str.substr (start, end-start);
 }
