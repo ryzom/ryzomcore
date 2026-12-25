@@ -437,6 +437,7 @@
 			<instance template="tgcw_checkbox" id="show_clock_12h" text="uiShowClock12h" tooltip="uittShowClock12h" posref="BL TL" posparent="show_clock" x="0" y="-12" />
 			<instance template="tgcw_checkbox" id="show_reticle" text="uiShowReticle" tooltip="uittShowReticle" posref="BL TL" posparent="show_clock_12h" x="0" y="-12" />
 			<instance template="tgcw_checkbox" id="radar_use_camera" text="uiRadarUseCamera" tooltip="uittRadarUseCamera" posref="BL TL" posparent="show_reticle" x="0" y="-12" />
+			<instance template="tgcw_checkbox" id="map_follow_player" text="uiConfigMapFollowPlayer" tooltip="uittMapFollowPlayer" posref="BL TL" posparent="radar_use_camera" x="0" y="-12" />
 		</group>
 		<ctrl style="skin_scroll" id="sb_hud" align="T" target="hud" posparent="crop" posref="TL TR" x="-8" y="0" />
 
@@ -882,6 +883,7 @@
 			<param ui="hud:show_clock_12h:c" type="db" widget="boolbut" link="UI:SAVE:SHOW_CLOCK_12H" realtime="true" />
 			<param ui="hud:show_reticle:c" type="db" widget="boolbut" link="UI:SAVE:SHOW_RETICLE" realtime="true" />
 			<param ui="hud:radar_use_camera:c" type="db" widget="boolbut" link="UI:SAVE:RADAR:USE_CAMERA" realtime="true" />
+			<param ui="hud:map_follow_player:c" type="db" widget="boolbut" link="UI:SAVE:MAP:FOLLOW_PLAYER" realtime="true" />
 			<param ui="hud:no_auto_memorize:c" type="db" widget="boolbut" link="UI:SAVE:NO_AUTO_MEMORIZE" realtime="true" />
 			<param ui="hud:quick_sell:c" type="db" widget="boolbut" link="UI:SAVE:QUICK_SELL" realtime="true" />
 			<param ui="hud:auto_afk:c" type="db" widget="boolbut" link="UI:SAVE:AUTO_AFK" realtime="true" />
