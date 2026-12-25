@@ -9,6 +9,31 @@
 # 5.5 uses the search below, which sets the same result variables (LUA_FOUND, Lua_FOUND, LUA_INCLUDE_DIR,
 # LUA_LIBRARIES, LUA_LIBRARY, LUA_VERSION_STRING, LUA_VERSION_MAJOR, LUA_VERSION_MINOR, LUA_VERSION_PATCH).
 
+# libm on the platforms that have it, given BY NAME, in both branches below (after the stock module too, which
+# looks it up with find_library(LUA_MATH_LIBRARY m)): with WITH_STATIC_EXTERNAL the library suffixes put .a
+# first, find_library then returns libm.a and the glibc math code is linked statically into the program; libm.a
+# of an old glibc (Steam Runtime scout) calls __get_cpu_features, a GLIBC_PRIVATE symbol that newer glibc no
+# longer have, and the client stops at start ("undefined symbol: __get_cpu_features"). By name the linker takes
+# the shared libm, like the other C runtime libraries (see the static libxml2 dependencies in CMakeLists.txt).
+# Only the libm item of LUA_LIBRARIES is replaced (the stock module may add others, such as dl). Set as plain
+# variables after the search, they also win over a libm.a already cached in LUA_MATH_LIBRARY.
+macro(_nl_lua_math_by_name)
+  if(LUA_LIBRARIES AND UNIX AND NOT APPLE AND NOT BEOS AND NOT HAIKU)
+    set(_nl_lua_libs)
+    foreach(_nl_lua_lib IN LISTS LUA_LIBRARIES)
+      if((NOT "${LUA_MATH_LIBRARY}" STREQUAL "" AND _nl_lua_lib STREQUAL "${LUA_MATH_LIBRARY}") OR _nl_lua_lib MATCHES "(^|/)libm\\.(a|so)$")
+        list(APPEND _nl_lua_libs m)
+      else()
+        list(APPEND _nl_lua_libs "${_nl_lua_lib}")
+      endif()
+    endforeach()
+    set(LUA_LIBRARIES ${_nl_lua_libs})
+    set(LUA_MATH_LIBRARY m)
+    unset(_nl_lua_libs)
+    unset(_nl_lua_lib)
+  endif()
+endmacro()
+
 set(_nl_lua_stock "${CMAKE_ROOT}/Modules/FindLua.cmake")
 set(_nl_lua_stock_knows_55 FALSE)
 if(EXISTS "${_nl_lua_stock}")
@@ -28,6 +53,7 @@ endif()
 
 if(_nl_lua_stock_knows_55 OR NOT _nl_lua_want_55)
   include("${_nl_lua_stock}")
+  _nl_lua_math_by_name()
   unset(_nl_lua_stock)
   unset(_nl_lua_stock_knows_55)
   unset(_nl_lua_want_55)
@@ -69,11 +95,10 @@ if(LUA_INCLUDE_DIR AND EXISTS "${LUA_INCLUDE_DIR}/lua.h")
   unset(_nl_line)
 endif()
 
-# libm on the platforms that have it, as the stock module does
+# libm by name on the platforms that have it (see _nl_lua_math_by_name at the top)
 if(LUA_LIBRARY)
   if(UNIX AND NOT APPLE AND NOT BEOS AND NOT HAIKU)
-    find_library(LUA_MATH_LIBRARY m)
-    mark_as_advanced(LUA_MATH_LIBRARY)
+    set(LUA_MATH_LIBRARY m)
     set(LUA_LIBRARIES "${LUA_LIBRARY};${LUA_MATH_LIBRARY}")
   else()
     set(LUA_LIBRARIES "${LUA_LIBRARY}")
