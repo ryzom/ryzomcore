@@ -41,6 +41,23 @@ CPrimitiveWorldImage::CPrimitiveWorldImage()
 	_BBXMax=-FLT_MAX;
 	_BBYMin=-FLT_MAX;
 	_BBYMax=-FLT_MAX;
+
+	// Until they are set, the primitive is at the origin, at rest, and its box is not turned. The orientation is
+	// only written by setOrientation, and precalcPos reads it for every box.
+	_Position.setPos(CVectorD::Null);
+	_InitTime = 0;
+	_3dInitPosition = CVectorD::Null;
+	_DeltaPosition = CVectorD::Null;
+	_Speed = CVectorD::Null;
+	for (uint i = 0; i < 4; i++)
+	{
+		_OBData.PointPosX[i] = 0;
+		_OBData.PointPosY[i] = 0;
+		_OBData.EdgeDirectionX[i] = 0;
+		_OBData.EdgeDirectionY[i] = 0;
+	}
+	_OBData.Orientation = 0;
+	_NextModified = nullptr;
 }
 
 // ***************************************************************************
