@@ -25,6 +25,7 @@
 #include "nel/misc/path.h"
 #include "nel/misc/command.h"
 #include "nel/misc/debug.h"
+#include "nel/misc/mutex.h"
 
 #ifdef NL_OS_WINDOWS
 #	include <imagehlp.h>
@@ -434,6 +435,20 @@ void CMemDisplayer::doDisplay ( const CLog::TDisplayInfo& args, const char *mess
 	_Strings.push_back (str);
 }
 
+void CMemDisplayer::copyStrings(std::deque<std::string> &strings)
+{
+	CMutex *mutex = displayMutex();
+	if (mutex)
+	{
+		CAutoMutex<CMutex> lock(*mutex);
+		strings = _Strings;
+	}
+	else
+	{
+		strings = _Strings;
+	}
+}
+
 void CMemDisplayer::write (CLog *log, bool quiet)
 {
 	if (log == nullptr)
@@ -445,9 +460,12 @@ void CMemDisplayer::write (CLog *log, bool quiet)
 		log->forceDisplayRaw ("----------------------------------------- display MemDisplayer history -------\n");
 		log->forceDisplayRaw ("------------------------------------------------------------------------------\n");
 	}
-	for (deque<string>::iterator it = _Strings.begin(); it != _Strings.end(); it++)
+	// a copy is written: other threads log meanwhile, and so does this one when the log has this displayer
+	deque<string> strings;
+	copyStrings(strings);
+	for (deque<string>::iterator it = strings.begin(); it != strings.end(); it++)
 	{
-		log->forceDisplayRaw ((*it).c_str());
+		log->forceDisplayRaw("%s", (*it).c_str());
 	}
 	if ( ! quiet )
 	{
@@ -463,7 +481,9 @@ void CMemDisplayer::write (CLog *log, bool quiet)
 
 void CMemDisplayer::write (string &str, bool crLf)
 {
-	for (deque<string>::iterator it = _Strings.begin(); it != _Strings.end(); it++)
+	deque<string> strings;
+	copyStrings(strings);
+	for (deque<string>::iterator it = strings.begin(); it != strings.end(); it++)
 	{
 		str += (*it);
 		if ( crLf )

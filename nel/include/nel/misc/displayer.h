@@ -86,6 +86,12 @@ public:
 	/// Convert date to "784551148" string (time in second from 1975)
 	static const char *dateToComputerString (time_t date);
 
+protected:
+
+	/// The mutex doDisplay() runs under, for a displayer whose state other threads read. NULL on the thread that is
+	/// in doDisplay() of this displayer, which holds it already.
+	CMutex *displayMutex();
+
 private:
 
 	CMutex	*_Mutex;

@@ -28,6 +28,7 @@
 #include <nel/misc/displayer.h>
 #include <nel/misc/dynloadlib.h>
 #include <nel/misc/log.h>
+#include <nel/misc/mem_displayer.h>
 #include <nel/misc/report.h>
 
 #if defined(NL_OS_UNIX) && !defined(__EMSCRIPTEN__)
@@ -564,6 +565,55 @@ TEST_F(CUTMiscDebugTest, dateStringInTheBufferOfTheCaller)
 	NLMISC::IDisplayer::dateToHumanString(date + 400 * 86400, second, sizeof(second));
 	EXPECT_EQ("2002/10/1", std::string(second, 9));
 	EXPECT_EQ(firstCopy, first);
+}
+
+// The memory displayer writes a copy of its lines: the log it writes them to may have this displayer, which then
+// takes each line again while they are written
+TEST_F(CUTMiscDebugTest, memDisplayerWrittenToALogThatHasIt)
+{
+	NLMISC::CLightMemDisplayer *lines = new NLMISC::CLightMemDisplayer();
+	NLMISC::CLog *log = new NLMISC::CLog(NLMISC::CLog::LOG_INFO);
+	log->addDisplayer(lines);
+	// a line is text for the log it is written to, not a format
+	log->displayRawNL("%s", "line 1 at 100%s");
+	for (uint i = 2; i <= 5; ++i)
+		log->displayRawNL("line %u", i);
+
+	lines->write(log, true);
+
+	std::string all;
+	lines->write(all);
+	EXPECT_EQ("line 1 at 100%s\nline 2\nline 3\nline 4\nline 5\nline 1 at 100%s\nline 2\nline 3\nline 4\nline 5\n", all);
+
+	delete log;
+	delete lines;
+}
+
+// A thread reads the lines of the memory displayer, as a crash report does, while another thread logs
+TEST_F(CUTMiscDebugTest, memDisplayerWrittenWhileAnotherThreadLogs)
+{
+	NLMISC::CLightMemDisplayer *lines = new NLMISC::CLightMemDisplayer();
+	NLMISC::CLog *log = new NLMISC::CLog(NLMISC::CLog::LOG_INFO);
+	log->addDisplayer(lines);
+
+	std::atomic<bool> stop(false);
+	std::thread logger([log, &stop]() {
+		for (uint i = 0; !stop; ++i)
+			log->displayRawNL("a line of the logging thread, number %u", i);
+	});
+	size_t read = 0;
+	for (uint i = 0; i < 2000; ++i)
+	{
+		std::string all;
+		lines->write(all);
+		read += all.size();
+	}
+	stop = true;
+	logger.join();
+	EXPECT_LT((size_t)0, read);
+
+	delete log;
+	delete lines;
 }
 
 #if defined(NL_OS_UNIX) && !defined(__EMSCRIPTEN__)

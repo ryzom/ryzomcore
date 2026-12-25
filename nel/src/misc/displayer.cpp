@@ -162,6 +162,12 @@ private:
 
 }
 
+CMutex *IDisplayer::displayMutex()
+{
+	// the id there is this thread's only while this thread is in doDisplay(): the test needs no lock
+	return m_DisplayingThread == getThreadId() ? NULL : _Mutex;
+}
+
 /*
  * Display the string where it does.
  */
