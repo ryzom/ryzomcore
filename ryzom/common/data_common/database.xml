@@ -356,8 +356,11 @@
         <!-- client/inventory_manager.h MAX_TEMPINV_ENTRIES and egs/player_inv_temp.h TempInvSize -->
         <!-- Common Item Data -->
         <leaf name="SHEET"                type="I32" nullable="1" cppType="NLMISC::CSheetId" />
-        <leaf name="QUALITY"              type="I12" /> <!-- I12 and not I10 for the forage progress, max 409.5 x10 -->
-        <leaf name="QUANTITY"             type="I12" /> <!-- I12 and not I10 for the forage progress, max 409.5 x10 -->
+        <!-- 12 bits on purpose, where the other inventories have 10: do not align these two with them. While a source is
+        foraged, the EGS sends the quality and the quantity times ten in them (CForageProgress), and with 10 bits all above
+        102.3 wraps around: a quality of 110 is shown as 7.6 -->
+        <leaf name="QUALITY"              type="I12" /> <!-- not I10, see above -->
+        <leaf name="QUANTITY"             type="I12" /> <!-- not I10, see above -->
         <leaf name="USER_COLOR"           type="I3" />
         <leaf name="CHARAC_BUFFS"         type="I8" /> <!-- flags based on TCharacteristics -->
         <!-- <leaf name="LOCKED"               type="I10" /> -->
