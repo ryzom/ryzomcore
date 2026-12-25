@@ -397,6 +397,9 @@ class CAHResetInterface : public IActionHandler
 			}
 
 			CWidgetManager::getInstance()->getMasterGroup((uint8)nMasterGroup).deactiveAllContainers();
+
+			// Open again the containers that are open by default
+			rMG.Group->launch();
 		}
 	}
 };
