@@ -454,6 +454,16 @@ void CSoundManager::reset ()
 
 	init();
 
+	// The new mixer plays no event music. A looping one, such as the death music of a dead character, is not asked
+	// for again while this manager names it as played: it plays again. One that does not loop is over.
+	if (!_EventMusicPlayed.empty())
+	{
+		if (_EventMusicLoop && _AudioMixer)
+			_AudioMixer->playEventMusic(_EventMusicPlayed, 0, true, true);
+		else
+			_EventMusicPlayed.clear();
+	}
+
 //	_AudioMixer->reset ();
 }
 
