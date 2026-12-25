@@ -4504,6 +4504,15 @@ bool CCharacter::haveBrick( const CSheetId& brickId )
 }
 
 //-----------------------------------------------
+// The known bricks of a family are one 64-bit field of the database: a brick with a higher index, or of a family that
+// BRICK_FAMILIES does not have (its sheet names an unknown one), has no place there
+//-----------------------------------------------
+static bool hasPlaceInFamilyField(const CStaticBrick &brickForm)
+{
+	return (uint)brickForm.Family < (uint)BRICK_FAMILIES::NbFamilies && brickForm.IndexInFamily <= 64;
+}
+
+//-----------------------------------------------
 // CCharacter::addKnownBrick add a know brick
 //-----------------------------------------------
 void CCharacter::addKnownBrick( const CSheetId& brickId )
@@ -4548,10 +4557,10 @@ void CCharacter::addKnownBrick( const CSheetId& brickId )
 			nlwarning("brick id %s is invalid (index in family == INVALID_POSITION_ID", brickId.toString().c_str());
 			return;
 		}
-		// the known bricks of a family are one 64-bit field of the database
-		if (brickForm->IndexInFamily > 64)
+		if (!hasPlaceInFamilyField(*brickForm))
 		{
-			nlwarning("brick id %s has index %u in its family, past the 64 places of the family's field: the client is not told it is known", brickId.toString().c_str(), (uint)brickForm->IndexInFamily);
+			nlwarning("brick id %s has index %u in the family %s, which has no such place: the client is not told it is known",
+			    brickId.toString().c_str(), (uint)brickForm->IndexInFamily, BRICK_FAMILIES::toString(brickForm->Family).c_str());
 		}
 		else
 		{
@@ -4668,8 +4677,8 @@ void CCharacter::removeKnownBrick( const CSheetId& brickId )
 			return;
 		}
 
-		// a brick past the 64 places of the family's field has no bit (addKnownBrick)
-		if (brickForm->IndexInFamily > 64)
+		// it has no bit either then (addKnownBrick)
+		if (!hasPlaceInFamilyField(*brickForm))
 			return;
 
 		// clear the brick's bit, the client then no longer shows the brick as known
@@ -9416,10 +9425,9 @@ void CCharacter::setDatabase()
 				pos -=1;
 			else if ( INVALID_POSITION_ID == pos)
 				continue;
-			// the known bricks of a family are one 64-bit field of the database
-			if (pos >= 64)
-				nlwarning("brick id %s of %s has index %u in its family, past the 64 places of the family's field: the client is not told it is known",
-				    (*itb).toString().c_str(), _Id.toString().c_str(), (uint)brickForm->IndexInFamily);
+			if (!hasPlaceInFamilyField(*brickForm))
+				nlwarning("brick id %s of %s has index %u in the family %s, which has no such place: the client is not told it is known",
+				    (*itb).toString().c_str(), _Id.toString().c_str(), (uint)brickForm->IndexInFamily, BRICK_FAMILIES::toString(brickForm->Family).c_str());
 			else
 				_BrickFamilyBitField[brickForm->Family] |= (sint64)((uint64)1 << pos);
 
