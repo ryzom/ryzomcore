@@ -77,3 +77,37 @@ TEST(CHTimer, MeasuresOnlyTheThreadThatStartedTheBench)
 	EXPECT_EQ(displayer.Text.find("ut_other_thread_timer"), std::string::npos);
 	CHTimer::clear();
 }
+
+namespace {
+
+CHTimer EqualVisitsTimers[4] = {
+	CHTimer("ut_equal_visits_timer_0"),
+	CHTimer("ut_equal_visits_timer_1"),
+	CHTimer("ut_equal_visits_timer_2"),
+	CHTimer("ut_equal_visits_timer_3")
+};
+
+}
+
+// The statistics are sorted with a strict order: timers of the same number of visits are neither before the other
+TEST(CHTimer, DisplaySortsTimersOfEqualStatistics)
+{
+	CHTimer::startBench();
+	for (int i = 0; i < 4; ++i)
+	{
+		EqualVisitsTimers[i].before();
+		EqualVisitsTimers[i].after();
+	}
+	CHTimer::endBench();
+
+	CCollectDisplayer displayer;
+	NLMISC::CLog log;
+	log.addDisplayer(&displayer);
+	CHTimer::display(&log, CHTimer::NumVisits);
+	CHTimer::display(&log, CHTimer::TotalTime);
+	CHTimer::displayByExecutionPath(&log, CHTimer::NumVisits);
+	log.removeDisplayer(&displayer);
+	for (int i = 0; i < 4; ++i)
+		EXPECT_NE(displayer.Text.find(EqualVisitsTimers[i].getName()), std::string::npos) << i;
+	CHTimer::clear();
+}
