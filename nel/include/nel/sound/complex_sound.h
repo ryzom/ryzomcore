@@ -49,6 +49,8 @@ public:
 
 	bool							isDetailed() const;
 	uint32							getDuration() NL_OVERRIDE;
+	/// Compute the duration again: a sample bank its children need loaded or unloaded
+	void							invalidateDuration()						{ _DurationValid = false; }
 
 
 	TPATTERN_MODE					getPatternMode()							{ return _PatternMode;}

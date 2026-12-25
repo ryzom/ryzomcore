@@ -371,6 +371,15 @@ uint				CSoundBank::countSounds()
 	return (uint)_Sounds.size();
 }
 
+void				CSoundBank::invalidateDurations()
+{
+	for (TSoundTable::iterator it(_Sounds.begin()); it != _Sounds.end(); ++it)
+	{
+		if (it->second->getSoundType() == CSound::SOUND_COMPLEX)
+			static_cast<CComplexSound *>(it->second)->invalidateDuration();
+	}
+}
+
 
 } // namespace NLSOUND
 

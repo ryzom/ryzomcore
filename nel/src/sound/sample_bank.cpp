@@ -231,6 +231,9 @@ void CSampleBank::load(bool async)
 	_Loaded = true;
 	_LoadingDone = true;
 
+	// a complex sound that was asked for its duration without these samples computes it again
+	CAudioMixerUser::getInstance()->getSoundBank()->invalidateDurations();
+
 
 
 ///////////////////////////////////////// OLD Version //////////////////////////////////////
@@ -407,6 +410,9 @@ bool				CSampleBank::unload()
 
 	_SampleBankManager->m_LoadedSize -= _ByteSize;
 	_ByteSize = 0;
+
+	// the duration of a complex sound counts the samples that are loaded
+	_SampleBankManager->m_AudioMixer->getSoundBank()->invalidateDurations();
 
 	return true;
 }

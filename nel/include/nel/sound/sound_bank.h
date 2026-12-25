@@ -79,6 +79,9 @@ public:
 	/// Return the number of sounds in this bank.
 	uint				countSounds();
 
+	/// A sample bank loaded or unloaded: the complex sounds compute their duration again
+	void				invalidateDurations();
+
 	void				addSound(CSound *sound);
 	void				removeSound(const NLMISC::TStringId &name);
 
