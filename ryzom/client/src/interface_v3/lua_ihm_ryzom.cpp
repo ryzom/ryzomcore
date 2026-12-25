@@ -2207,6 +2207,8 @@ int CLuaIHMRyzom::addShape(CLuaState &ls)
 		z = (float) ls.toNumber(4);
 	}
 
+	// a number that is not finite (nan, inf) would go into the instance and its collision primitive
+	CLuaIHM::check(ls, isValidDouble(x) && isValidDouble(y) && isValidDouble(z), "addShape() requires finite numbers for the position");
 
 	if (x == 0.f && y == 0.f)
 	{
@@ -2226,6 +2228,7 @@ int CLuaIHMRyzom::addShape(CLuaState &ls)
 		{
 			float a;
 			fromString(angle, a);
+			CLuaIHM::check(ls, isValidDouble(a), "addShape() requires a finite number for the angle");
 			userDir = CVector(sin(a), cos(a), 0.f);
 		}
 	}
@@ -2234,6 +2237,7 @@ int CLuaIHMRyzom::addShape(CLuaState &ls)
 	{
 		CLuaIHM::checkArgType(ls, funcName, 6, LUA_TNUMBER);
 		scale = (float) ls.toNumber(6);
+		CLuaIHM::check(ls, isValidDouble(scale), "addShape() requires a finite number for the scale");
 	}
 
 	if (ls.getTop() >= 7)
@@ -2438,6 +2442,20 @@ int CLuaIHMRyzom::setupShape(CLuaState &ls)
 	return 1;
 }
 
+// Applies a value a script gave as text ("12.5" absolute, "+0.5" relative) to one axis of a shape
+static void applyShapeAxis(const std::string &text, float &axis)
+{
+	float v;
+	bool relative;
+	if (!getShapeFloatFromString(text, v, relative))
+		return;
+
+	if (relative)
+		axis += v;
+	else
+		axis = v;
+}
+
 int CLuaIHMRyzom::moveShape(CLuaState &ls)
 {
 	const char* funcName = "moveShape";
@@ -2451,56 +2469,11 @@ int CLuaIHMRyzom::moveShape(CLuaState &ls)
 	
 	CVector pos = EntitiesMngr.getInstancePos(idx);
 
-	string x = ls.toString(2);
-	string y = ls.toString(3);
-	string z = ls.toString(4);
-	
-	float move_x = 0;
-	float move_y = 0;
-	float move_z = 0;
+	// a value that is not a finite number leaves its axis as it is
+	applyShapeAxis(ls.toString(2), pos.x);
+	applyShapeAxis(ls.toString(3), pos.y);
+	applyShapeAxis(ls.toString(4), pos.z);
 
-	if (!x.empty())
-	{
-		if (x[0] == '+')
-		{
-			fromString(x.substr(1), move_x);
-			pos.x += move_x;
-		}
-		else
-		{
-			fromString(x, move_x);
-			pos.x = move_x;
-		}
-	}
-	
-	if (!y.empty())
-	{
-		if (y[0] == '+')
-		{
-			fromString(y.substr(1), move_y);
-			pos.y += move_y;
-		}
-		else
-		{
-			fromString(y, move_y);
-			pos.y = move_y;
-		}
-	}
-	
-	if (!z.empty())
-	{
-		if (z[0] == '+')
-		{
-			fromString(z.substr(1), move_z);
-			pos.z += move_z;
-		}
-		else
-		{
-			fromString(z, move_z);
-			pos.z = move_z;
-		}
-	}
-		
 	if (EntitiesMngr.setInstancePos(idx, pos))
 		ls.push(1);
 	else
@@ -2522,56 +2495,11 @@ int CLuaIHMRyzom::rotateShape(CLuaState &ls)
 	
 	CVector rot = EntitiesMngr.getInstanceRot(idx);
 
-	string x = ls.toString(2);
-	string y = ls.toString(3);
-	string z = ls.toString(4);
+	// a value that is not a finite number leaves its axis as it is
+	applyShapeAxis(ls.toString(2), rot.x);
+	applyShapeAxis(ls.toString(3), rot.y);
+	applyShapeAxis(ls.toString(4), rot.z);
 
-	float rot_x = 0;
-	float rot_y = 0;
-	float rot_z = 0;
-
-	if (!x.empty())
-	{
-		if (x[0] == '+')
-		{
-			fromString(x.substr(1), rot_x);
-			rot.x += rot_x;
-		}
-		else
-		{
-			fromString(x, rot_x);
-			rot.x = rot_x;
-		}
-	}
-	
-	if (!y.empty())
-	{
-		if (y[0] == '+')
-		{
-			fromString(y.substr(1), rot_y);
-			rot.y += rot_y;
-		}
-		else
-		{
-			fromString(y, rot_y);
-			rot.y = rot_y;
-		}
-	}
-	
-	if (!z.empty())
-	{
-		if (z[0] == '+')
-		{
-			fromString(z.substr(1), rot_z);
-			rot.z += rot_z;
-		}
-		else
-		{
-			fromString(z, rot_z);
-			rot.z = rot_z;
-		}
-	}
-	
 	if (EntitiesMngr.setInstanceRot(idx, rot))
 		ls.push(1);
 	else

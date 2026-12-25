@@ -1668,18 +1668,19 @@ bool getRyzomModes(std::vector<NL3D::UDriver::CMode> &videoModes, std::vector<st
 }
 
 // Get float value from string. Return true if the value is relatif ( src = "+15.5" for example )
-bool getRelativeFloatFromString(const std::string src, float &dst)
+bool getShapeFloatFromString(const std::string &src, float &dst, bool &relative)
 {
 	dst = 0;
+	relative = !src.empty() && src[0] == '+';
 	if (src.empty())
 		return false;
-	
-	if (src[0] == '+')
-		return fromString(src.substr(1), dst);
-	else
-		fromString(src, dst);
-	
-	return false;
+
+	if (!fromString(relative ? src.substr(1) : src, dst) || !isValidDouble(dst))
+	{
+		dst = 0;
+		return false;
+	}
+	return true;
 }
 
 void updateVector(const string part, CVector &dst, float value, bool add /* = false */)
