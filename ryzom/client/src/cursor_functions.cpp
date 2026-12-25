@@ -66,6 +66,8 @@ uint32 MissionId = 0;
 uint32 MissionRingId = 0;
 sint32 InstanceId = 0;
 sint32 selectedInstance = -1;
+// the shape colorized in the slot selectedInstance (CEntityManager::getInstanceStamp)
+uint32 selectedInstanceStamp = 0;
 string selectedInstanceURL;
 static NLMISC::CRefPtr<NLMISC::CCDBNodeLeaf> s_UserCharFade;
 
@@ -540,9 +542,14 @@ void checkUnderCursor()
 			keys.push_back("colorize");
 			
 			if (instance_idx != selectedInstance && selectedInstance != -1) {
-				std::vector<string> values;
-				values.push_back("0");
-				EntitiesMngr.setupInstance((uint32)selectedInstance, keys, values);
+				// a shape that took the slot since keeps its own colour
+				if (EntitiesMngr.getInstanceStamp((uint32)selectedInstance) == selectedInstanceStamp)
+				{
+					std::vector<string> values;
+					values.push_back("0");
+					EntitiesMngr.setupInstance((uint32)selectedInstance, keys, values);
+				}
+				selectedInstance = -1;
 			}
 			
 			UInstance instance = instref.Instance;
@@ -557,6 +564,7 @@ void checkUnderCursor()
 						values.push_back("#FF0000FF");
 						EntitiesMngr.setupInstance((uint32)instance_idx, keys, values);
 						selectedInstance = instance_idx;
+						selectedInstanceStamp = EntitiesMngr.getInstanceStamp((uint32)instance_idx);
 					}
 					
 					cursor->setCursor("r2ed_tool_select_move_over.tga");

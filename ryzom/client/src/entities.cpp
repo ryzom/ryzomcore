@@ -411,6 +411,7 @@ CEntityManager::CEntityManager()
 	_NbChar				= 0;
 	_LastEntityUnderPos = nullptr;
 	_LastRemovedInstance = -1;
+	_NextInstanceStamp = 1;
 }// CEntityManager //
 
 //-----------------------------------------------
@@ -554,6 +555,7 @@ CShapeInstanceReference CEntityManager::createInstance(const string& shape, cons
 		CShapeInstanceReference instref = CShapeInstanceReference(instance, text, url, !text.empty() || !url.empty());
 		instref.Primitive = primitive;
 		instref.PrimitiveContainer = primitive ? PACS : nullptr;
+		instref.Stamp = _NextInstanceStamp++;
 		// Put instance in last deleted position if found. The slot gets the whole new record: the place of the
 		// collision of the shape that was deleted there is not for this one.
 		if (_LastRemovedInstance != -1)
@@ -596,6 +598,13 @@ bool CEntityManager::deleteInstance(uint32 idx)
 	}
 
 	return true;
+}
+
+uint32 CEntityManager::getInstanceStamp(uint32 idx) const
+{
+	if (idx >= _ShapeInstances.size() || _ShapeInstances[idx].Deleted)
+		return 0;
+	return _ShapeInstances[idx].Stamp;
 }
 
 CVector CEntityManager::getInstancePos(uint32 idx)
