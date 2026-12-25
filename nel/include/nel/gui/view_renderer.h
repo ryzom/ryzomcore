@@ -335,6 +335,9 @@ namespace NLGUI
 		std::string getTextureNameFromId (sint32 TxID);
 		void getTextureSizeFromId (sint32 id, sint32 &width, sint32 &height);
 		float getTextureScaleFromId(sint32 id) const;
+
+		/// Scale the driver has to give a hardware cursor cut from a texture of the given scale
+		float getHwCursorScale(float textureScale) const;
 		NLMISC::CRGBA getTextureColor(sint32 id, sint32 x, sint32 y);
 
 

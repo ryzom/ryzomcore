@@ -592,14 +592,7 @@ namespace NLGUI
 			uint32 xHotspot = (uint32)(std::max(getX() - xPos, (sint32)0) * scale);
 			uint32 yHotspot = (uint32)(std::max(getY() - yPos, (sint32)0) * scale);
 
-			if (CViewRenderer::hwCursorScale == 0.f)
-			{
-				rVR.getDriver()->setCursorScale(rVR.getInterfaceScale() / scale);
-			}
-			else
-			{
-				rVR.getDriver()->setCursorScale(CViewRenderer::hwCursorScale / scale);
-			}
+			rVR.getDriver()->setCursorScale(rVR.getHwCursorScale(scale));
 			rVR.getDriver()->setCursor(name, col, rot, xHotspot, yHotspot);
 		}
 	}

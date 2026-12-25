@@ -947,6 +947,9 @@ namespace NLGUI
 						CBitmap curs;
 						curs.resize(x1 - x0, y1 - y0);
 						curs.blit(*texDatas, x0, y0, (x1 - x0), (y1 - y0), 0, 0);
+						// the driver rebuilds the cursor in use as soon as its bitmap is replaced, and no pointer
+						// is drawn behind a loading screen: give it the scale of this texture first
+						driver->setCursorScale(getHwCursorScale(gt.Scale));
 						driver->addCursor(image.Name, curs);
 					}
 				}
@@ -1572,6 +1575,13 @@ namespace NLGUI
 			width = (sint32)(((rImage.UVMax.U - rImage.UVMin.U)*rImage.GlobalTexturePtr->Width / rImage.GlobalTexturePtr->Scale)+0.5f);
 			height = (sint32)(((rImage.UVMax.V - rImage.UVMin.V)*rImage.GlobalTexturePtr->Height / rImage.GlobalTexturePtr->Scale)+0.5f);
 		}
+	}
+
+	float CViewRenderer::getHwCursorScale(float textureScale) const
+	{
+		// hwCursorScale 0 follows the interface scale
+		float scale = hwCursorScale == 0.f ? _InterfaceScale : hwCursorScale;
+		return textureScale > 0.f ? scale / textureScale : scale;
 	}
 
 	float CViewRenderer::getTextureScaleFromId(sint32 id) const
