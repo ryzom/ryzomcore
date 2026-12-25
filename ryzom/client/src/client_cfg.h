@@ -292,6 +292,8 @@ struct CClientConfig
 	bool			Fog;
 	/// Enable/Disable VSync
 	bool			WaitVBL;
+	/// Maximum number of frames per second in game (see limitGameFrameRate). 0 = no limit.
+	uint			MaxFPS;
 	/// Force or auto-detect video memory (in MiB)
 	sint			VideoMemory;
 

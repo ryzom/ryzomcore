@@ -2506,6 +2506,7 @@ bool mainLoop()
 			H_AUTO_USE ( RZ_Client_Main_Loop_Debug )
 			nlSleep(ClientCfg.Sleep);
 		}
+		limitGameFrameRate();
 
 		//++MainLoopCounter;
 
