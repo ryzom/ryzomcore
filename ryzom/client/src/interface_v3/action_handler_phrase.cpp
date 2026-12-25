@@ -709,20 +709,13 @@ REGISTER_ACTION_HANDLER (CHandlerCanMemorizePhraseOrMacro, "can_memorize_phrase_
 class CHandlerPhraseMemoryCopy : public IActionHandler
 {
 public:
-	static bool haveLastPhraseElement;
-	static bool isMacro;
-	static sint32 sPhraseId;
-	static sint32 macroId;
-
 	virtual void execute(CCtrlBase *pCaller, const string &Params) NL_OVERRIDE
 	{
 		CDBCtrlSheet	*ctrl= dynamic_cast<CDBCtrlSheet*>(pCaller);
 		if(ctrl && ctrl->isSPhraseIdMemory())
 		{
-			haveLastPhraseElement = true;
-			isMacro = ctrl->isMacro();
-			sPhraseId = ctrl->getSPhraseId();
-			macroId = ctrl->getMacroId();
+			CSPhraseManager *pPM = CSPhraseManager::getInstance();
+			pPM->CopiedPhrase = pPM->getPhrase(ctrl->getSPhraseId());
 
 			string mode = getParam(Params, "mode"); //default mode is copy
 			if (mode == "cut") //need delete src
@@ -733,11 +726,25 @@ public:
 	}
 };
 REGISTER_ACTION_HANDLER( CHandlerPhraseMemoryCopy, "phrase_memory_copy");
-bool CHandlerPhraseMemoryCopy::haveLastPhraseElement = false;
-bool CHandlerPhraseMemoryCopy::isMacro = false;
-sint32 CHandlerPhraseMemoryCopy::sPhraseId = 0;
-sint32 CHandlerPhraseMemoryCopy::macroId = 0;
 
+// **********************************************************************************************************
+/// Learn a copy of a phrase, and memorize it into a slot in place of what the slot holds
+static void memorizePhraseCopy(uint memoryLine, uint memoryIndex, const CSPhraseCom &phrase)
+{
+	CSPhraseManager *pPM = CSPhraseManager::getInstance();
+
+	// \toto yoyo: There is a Network BUG which prevents us from simply doing {Forget(),Delete()} Old phrase,
+	// then {Learn(),Memorize()}  new one (Messages are shuffled).
+	// Instead, replace the old phrase if needed
+	uint16 newPhraseId = (uint16)pPM->getMemorizedPhraseIfLastOrNewSlot(memoryLine, memoryIndex);
+	if (!newPhraseId)
+		return;
+
+	pPM->setPhrase(newPhraseId, phrase);
+	pPM->sendLearnToServer(newPhraseId);
+	pPM->memorizePhrase(memoryLine, memoryIndex, newPhraseId);
+	pPM->sendMemorizeToServer(memoryLine, memoryIndex, newPhraseId);
+}
 
 // **********************************************************************************************************
 // debug update the action bar
@@ -783,32 +790,11 @@ void CHandlerMemorizePhraseOrMacro::execute (CCtrlBase *pCaller, const string &P
 	sint32 dstPhraseId= pCSDst->getSPhraseId();
 	sint32 dstMacroId= pCSDst->getMacroId();
 
-	if (src.empty() && (CHandlerPhraseMemoryCopy::haveLastPhraseElement))
-	{		
-		// get the slot ids from save
-		srcIsMacro= CHandlerPhraseMemoryCopy::isMacro;
-		srcPhraseId= CHandlerPhraseMemoryCopy::sPhraseId;
-		srcMacroId= CHandlerPhraseMemoryCopy::macroId;
-
-		// if a phrase
-		if(!srcIsMacro)
-		{
-			// \toto yoyo: There is a Network BUG which prevents us from simply doing {Forget(),Delete()} Old phrase,
-			// then {Learn(),Memorize()}  new one (Messages are shuffled).
-			// Instead, replace the old phrase if needed
-			uint16	newPhraseId= (uint16)pPM->getMemorizedPhraseIfLastOrNewSlot(dstMemoryLine, dstMemoryIndex);
-			if(!newPhraseId)
-				return;
-
-			// set it, copy from srcPhraseId
-			pPM->setPhrase(newPhraseId, pPM->getPhrase(srcPhraseId));
-
-			// send learn to server
-			pPM->sendLearnToServer(newPhraseId);
-
-			// memorize the new phrase
-			memorizePhraseOrMacro(dstMemoryIndex, srcIsMacro, newPhraseId, srcMacroId);
-		}
+	if (src.empty())
+	{
+		// paste the copied action
+		if (dstMemoryLine >= 0 && !pPM->CopiedPhrase.empty())
+			memorizePhraseCopy(dstMemoryLine, dstMemoryIndex, pPM->CopiedPhrase);
 	}
 	else
 	{
@@ -1016,156 +1002,172 @@ REGISTER_ACTION_HANDLER( CHandlerForgetPhraseOrMacro, "forget_phrase_or_macro");
 // **********************************************************************************************************
 /** Whole action bar operations (right click menu of a memory slot): clear / copy / paste.
  *	The bar is the selected memory line (all memory ctrls display it).
+ *	The server drops the phrases that are on no bar at the next login, so clearing or replacing a bar can lose phrases
+ *	the player composed: both ask first.
  */
-struct CMemoryBarClipboard
-{
-	struct CSlot
-	{
-		bool		IsMacro;
-		sint32		MacroId;
-		sint32		PhraseId;	// action book slot of the phrase when copied
-		CSPhraseCom	Phrase;	// content of the phrase (empty for an empty slot or a macro)
-		bool		HasPhrase;
-		CSlot() : IsMacro(false), MacroId(0), PhraseId(0), HasPhrase(false) {}
-	};
-	static bool				Filled;
-	static std::vector<CSlot>	Slots;
-};
-bool CMemoryBarClipboard::Filled = false;
-std::vector<CMemoryBarClipboard::CSlot> CMemoryBarClipboard::Slots;
 
-// Clear: forget every slot of the bar (phrases stay in the action book)
+/// Empty a slot
+static void forgetMemorySlot(uint memoryLine, uint memoryIndex)
+{
+	CSPhraseManager *pPM = CSPhraseManager::getInstance();
+	if (pPM->isMemorizedMacro(memoryLine, memoryIndex))
+	{
+		pPM->forgetMacro(memoryLine, memoryIndex);
+	}
+	else if (pPM->getMemorizedPhrase(memoryLine, memoryIndex))
+	{
+		pPM->forgetPhrase(memoryLine, memoryIndex);
+		pPM->sendForgetToServer(memoryLine, memoryIndex);
+	}
+}
+
+/// Is there nothing in a slot?
+static bool isMemorySlotEmpty(uint memoryLine, uint memoryIndex)
+{
+	CSPhraseManager *pPM = CSPhraseManager::getInstance();
+	return !pPM->isMemorizedMacro(memoryLine, memoryIndex) && !pPM->getMemorizedPhrase(memoryLine, memoryIndex);
+}
+
+/// Does a slot hold the same as the copied one?
+static bool isMemorySlotAsCopied(uint memoryLine, uint memoryIndex, const CSPhraseManager::CCopiedSlot &copied)
+{
+	CSPhraseManager *pPM = CSPhraseManager::getInstance();
+	if (copied.IsMacro || pPM->isMemorizedMacro(memoryLine, memoryIndex))
+	{
+		return copied.IsMacro && pPM->isMemorizedMacro(memoryLine, memoryIndex)
+		    && (sint32)pPM->getMemorizedMacro(memoryLine, memoryIndex) == copied.MacroId;
+	}
+	// the comparison of phrases is about their bricks only
+	const CSPhraseCom &phrase = pPM->getPhrase(pPM->getMemorizedPhrase(memoryLine, memoryIndex));
+	return phrase == copied.Phrase && phrase.Name == copied.Phrase.Name;
+}
+
+// Clear: empty every slot of the bar
 class CHandlerMemoryBarClear : public IActionHandler
 {
 public:
-	virtual void execute (CCtrlBase * /* pCaller */, const string &/* Params */) NL_OVERRIDE
+	virtual void execute(CCtrlBase * /* pCaller */, const string & /* Params */) NL_OVERRIDE
 	{
-		CSPhraseManager	*pPM = CSPhraseManager::getInstance();
-		sint32	memoryLine= pPM->getSelectedMemoryLineDB();
-		if(memoryLine<0)
+		sint32 memoryLine = CSPhraseManager::getInstance()->getSelectedMemoryLineDB();
+		if (memoryLine < 0)
 			return;
-		for(uint i=0;i<PHRASE_MAX_MEMORY_SLOT;i++)
+		for (uint i = 0; i < PHRASE_MAX_MEMORY_SLOT; i++)
 		{
-			if(pPM->isMemorizedMacro(memoryLine, i))
+			if (!isMemorySlotEmpty(memoryLine, i))
 			{
-				pPM->forgetMacro(memoryLine, i);
-			}
-			else if(pPM->getMemorizedPhrase(memoryLine, i))
-			{
-				pPM->forgetPhrase(memoryLine, i);
-				pPM->sendForgetToServer(memoryLine, i);
+				CInterfaceManager::getInstance()->validMessageBox(CInterfaceManager::QuestionIconMsg, CI18N::get("uiQClearBar"),
+				    "do_memory_bar_clear", toString("memoryLine=%d", memoryLine));
+				return;
 			}
 		}
 	}
 };
-REGISTER_ACTION_HANDLER( CHandlerMemoryBarClear, "memory_bar_clear");
+REGISTER_ACTION_HANDLER(CHandlerMemoryBarClear, "memory_bar_clear");
 
-// Copy: remember the content of every slot of the bar
+class CHandlerDoMemoryBarClear : public IActionHandler
+{
+public:
+	virtual void execute(CCtrlBase * /* pCaller */, const string &Params) NL_OVERRIDE
+	{
+		uint memoryLine;
+		if (!fromString(getParam(Params, "memoryLine"), memoryLine))
+			return;
+		for (uint i = 0; i < PHRASE_MAX_MEMORY_SLOT; i++)
+			forgetMemorySlot(memoryLine, i);
+	}
+};
+REGISTER_ACTION_HANDLER(CHandlerDoMemoryBarClear, "do_memory_bar_clear");
+
+// Copy: remember what every slot of the bar holds
 class CHandlerMemoryBarCopy : public IActionHandler
 {
 public:
-	virtual void execute (CCtrlBase * /* pCaller */, const string &/* Params */) NL_OVERRIDE
+	virtual void execute(CCtrlBase * /* pCaller */, const string & /* Params */) NL_OVERRIDE
 	{
-		CSPhraseManager	*pPM = CSPhraseManager::getInstance();
-		sint32	memoryLine= pPM->getSelectedMemoryLineDB();
-		if(memoryLine<0)
+		CSPhraseManager *pPM = CSPhraseManager::getInstance();
+		sint32 memoryLine = pPM->getSelectedMemoryLineDB();
+		if (memoryLine < 0)
 			return;
-		CMemoryBarClipboard::Slots.clear();
-		CMemoryBarClipboard::Slots.resize(PHRASE_MAX_MEMORY_SLOT);
-		for(uint i=0;i<PHRASE_MAX_MEMORY_SLOT;i++)
+		pPM->CopiedBar.clear();
+		pPM->CopiedBar.resize(PHRASE_MAX_MEMORY_SLOT);
+		for (uint i = 0; i < PHRASE_MAX_MEMORY_SLOT; i++)
 		{
-			CMemoryBarClipboard::CSlot	&slot= CMemoryBarClipboard::Slots[i];
-			if(pPM->isMemorizedMacro(memoryLine, i))
-			{
-				slot.IsMacro= true;
-				slot.MacroId= pPM->getMemorizedMacro(memoryLine, i);
-			}
+			CSPhraseManager::CCopiedSlot &copied = pPM->CopiedBar[i];
+			copied.IsMacro = pPM->isMemorizedMacro(memoryLine, i);
+			if (copied.IsMacro)
+				copied.MacroId = pPM->getMemorizedMacro(memoryLine, i);
 			else
-			{
-				uint32	phraseId= pPM->getMemorizedPhrase(memoryLine, i);
-				if(phraseId)
-				{
-					slot.HasPhrase= true;
-					slot.PhraseId= (sint32)phraseId;
-					slot.Phrase= pPM->getPhrase(phraseId);
-				}
-			}
+				copied.Phrase = pPM->getPhrase(pPM->getMemorizedPhrase(memoryLine, i));
 		}
-		CMemoryBarClipboard::Filled= true;
 	}
 };
-REGISTER_ACTION_HANDLER( CHandlerMemoryBarCopy, "memory_bar_copy");
+REGISTER_ACTION_HANDLER(CHandlerMemoryBarCopy, "memory_bar_copy");
 
 // Paste: replace every slot of the bar by the copied one
 class CHandlerMemoryBarPaste : public IActionHandler
 {
 public:
-	virtual void execute (CCtrlBase * /* pCaller */, const string &/* Params */) NL_OVERRIDE
+	virtual void execute(CCtrlBase *pCaller, const string & /* Params */) NL_OVERRIDE
 	{
-		if(!CMemoryBarClipboard::Filled || CMemoryBarClipboard::Slots.size()!=PHRASE_MAX_MEMORY_SLOT)
+		CSPhraseManager *pPM = CSPhraseManager::getInstance();
+		sint32 memoryLine = pPM->getSelectedMemoryLineDB();
+		if (memoryLine < 0)
 			return;
-		CSPhraseManager		*pPM = CSPhraseManager::getInstance();
-		CMacroCmdManager	*pMM = CMacroCmdManager::getInstance();
-		sint32	memoryLine= pPM->getSelectedMemoryLineDB();
-		if(memoryLine<0)
-			return;
-
-		for(uint i=0;i<PHRASE_MAX_MEMORY_SLOT;i++)
+		const string params = toString("memoryLine=%d", memoryLine);
+		for (uint i = 0; i < pPM->CopiedBar.size(); i++)
 		{
-			const CMemoryBarClipboard::CSlot	&slot= CMemoryBarClipboard::Slots[i];
-			if(slot.IsMacro && pMM->getMacroFromMacroID(slot.MacroId))
+			if (!isMemorySlotEmpty(memoryLine, i) && !isMemorySlotAsCopied(memoryLine, i, pPM->CopiedBar[i]))
+			{
+				CInterfaceManager::getInstance()->validMessageBox(CInterfaceManager::QuestionIconMsg, CI18N::get("uiQPasteBar"),
+				    "do_memory_bar_paste", params);
+				return;
+			}
+		}
+		// nothing to lose
+		CAHManager::getInstance()->runActionHandler("do_memory_bar_paste", pCaller, params);
+	}
+};
+REGISTER_ACTION_HANDLER(CHandlerMemoryBarPaste, "memory_bar_paste");
+
+class CHandlerDoMemoryBarPaste : public IActionHandler
+{
+public:
+	virtual void execute(CCtrlBase * /* pCaller */, const string &Params) NL_OVERRIDE
+	{
+		CSPhraseManager *pPM = CSPhraseManager::getInstance();
+		uint memoryLine;
+		if (!fromString(getParam(Params, "memoryLine"), memoryLine))
+			return;
+		for (uint i = 0; i < pPM->CopiedBar.size(); i++)
+		{
+			const CSPhraseManager::CCopiedSlot &copied = pPM->CopiedBar[i];
+			if (isMemorySlotAsCopied(memoryLine, i, copied))
+				continue;
+			if (copied.IsMacro && CMacroCmdManager::getInstance()->getMacroFromMacroID(copied.MacroId))
 			{
 				// We may replace a phrase with a macro => must delete the phrase under us
 				pPM->fullDeletePhraseIfLast(memoryLine, i);
-				pPM->memorizeMacro(memoryLine, i, slot.MacroId);
+				pPM->memorizeMacro(memoryLine, i, copied.MacroId);
 			}
-			else if(slot.HasPhrase)
+			else if (!copied.Phrase.empty())
 			{
-				// if the copied phrase still exists in the action book (same slot, same bricks),
-				// memorize that SAME phrase: no new book entry, only the memorize goes to the server
-				if(slot.PhraseId>=CSPhraseManager::BookStartSlot && !pPM->getPhrase(slot.PhraseId).empty() &&
-					pPM->getPhrase(slot.PhraseId)==slot.Phrase)
-				{
-					if(pPM->getMemorizedPhrase(memoryLine, i)!=(uint32)slot.PhraseId)
-					{
-						pPM->memorizePhrase(memoryLine, i, slot.PhraseId);
-						pPM->sendMemorizeToServer(memoryLine, i, slot.PhraseId);
-					}
-					continue;
-				}
-				// original phrase gone: fall back to a copy of its content.
-				// replace the old phrase if it is not used elsewhere, else take a new one
-				// (see CHandlerMemorizePhraseOrMacro: network bug with forget/delete then learn)
-				uint16	newPhraseId= (uint16)pPM->getMemorizedPhraseIfLastOrNewSlot(memoryLine, i);
-				if(!newPhraseId)
-					continue;
-				pPM->setPhrase(newPhraseId, slot.Phrase);
-				pPM->sendLearnToServer(newPhraseId);
-				pPM->memorizePhrase(memoryLine, i, newPhraseId);
-				pPM->sendMemorizeToServer(memoryLine, i, newPhraseId);
+				// a phrase of its own, as for a single action: editing or deleting it leaves the other bar alone
+				memorizePhraseCopy(memoryLine, i, copied.Phrase);
 			}
 			else
 			{
-				// empty in the copy => empty here
-				if(pPM->isMemorizedMacro(memoryLine, i))
-				{
-					pPM->forgetMacro(memoryLine, i);
-				}
-				else if(pPM->getMemorizedPhrase(memoryLine, i))
-				{
-					pPM->forgetPhrase(memoryLine, i);
-					pPM->sendForgetToServer(memoryLine, i);
-				}
+				// empty in the copy, or a macro deleted since
+				forgetMemorySlot(memoryLine, i);
 			}
 		}
 	}
 };
-REGISTER_ACTION_HANDLER( CHandlerMemoryBarPaste, "memory_bar_paste");
+REGISTER_ACTION_HANDLER(CHandlerDoMemoryBarPaste, "do_memory_bar_paste");
 
 // Paste is possible only once a bar has been copied
 static DECLARE_INTERFACE_USER_FCT(isMemoryBarCopied)
 {
-	result.setBool(CMemoryBarClipboard::Filled);
+	result.setBool(!CSPhraseManager::getInstance()->CopiedBar.empty());
 	return true;
 }
 REGISTER_INTERFACE_USER_FCT("isMemoryBarCopied", isMemoryBarCopied)

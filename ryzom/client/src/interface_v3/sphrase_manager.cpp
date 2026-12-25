@@ -970,6 +970,9 @@ void				CSPhraseManager::reset()
 	CompositionPhraseMemoryLineDest= -1;
 	CompositionPhraseMemorySlotDest= -1;
 
+	CopiedPhrase = CSPhraseCom::EmptyPhrase;
+	CopiedBar.clear();
+
 	// remove phrase progression update
 	CSBrickManager	*pBM= CSBrickManager::getInstance();
 	CSkillManager	*pSM= CSkillManager::getInstance();

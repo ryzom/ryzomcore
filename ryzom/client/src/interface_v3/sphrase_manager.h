@@ -276,6 +276,25 @@ public:
 
 	// @}
 
+	// \name Copied actions (menu of the action bar). Kept by value: the original may be edited or deleted before the paste
+	// @{
+	/// What a slot of a copied bar holds: a macro, a phrase, or nothing (empty phrase)
+	struct CCopiedSlot
+	{
+		bool IsMacro;
+		sint32 MacroId;
+		CSPhraseCom Phrase;
+		CCopiedSlot()
+		    : IsMacro(false)
+		    , MacroId(0)
+		{
+		}
+	};
+	/// The copied action, empty if none
+	CSPhraseCom CopiedPhrase;
+	/// The slots of the copied bar, no slot if none
+	std::vector<CCopiedSlot> CopiedBar;
+	// @}
 
 	// \name Phrase composition
 	// @{

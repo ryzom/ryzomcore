@@ -448,9 +448,9 @@
 	<!-- The macros window, where macros are made and put on the bar -->
 	<action id="macros" name="uiMacros" handler="show" params="macros" />
 	<separator />
-	<action id="clb" name="uimClearBar" handler="memory_bar_clear" />
+	<action id="clb" name="uimClearBar" handler="memory_bar_clear" cond="eq(@UI:VARIABLES:PHRASE_COMPOSITION:ACTIVE,0)" />
 	<action id="cpb" name="uimCopyBar" handler="memory_bar_copy" />
-	<action id="pab" name="uimPasteBar" handler="memory_bar_paste" cond="isMemoryBarCopied()" />
+	<action id="pab" name="uimPasteBar" handler="memory_bar_paste" cond="and(eq(@UI:VARIABLES:PHRASE_COMPOSITION:ACTIVE,0),isMemoryBarCopied())" />
 </group>
 
 <!-- context menu for memory button, when slot is empty -->
@@ -464,9 +464,9 @@
 	<!-- The macros window, where macros are made and put on the bar -->
 	<action id="macros" name="uiMacros" handler="show" params="macros" />
 	<separator />
-	<action id="clb" name="uimClearBar" handler="memory_bar_clear" />
+	<action id="clb" name="uimClearBar" handler="memory_bar_clear" cond="eq(@UI:VARIABLES:PHRASE_COMPOSITION:ACTIVE,0)" />
 	<action id="cpb" name="uimCopyBar" handler="memory_bar_copy" />
-	<action id="pab" name="uimPasteBar" handler="memory_bar_paste" cond="isMemoryBarCopied()" />
+	<action id="pab" name="uimPasteBar" handler="memory_bar_paste" cond="and(eq(@UI:VARIABLES:PHRASE_COMPOSITION:ACTIVE,0),isMemoryBarCopied())" />
 </group>
 
 <!-- context menu for memory button when it is a macro-->
@@ -478,9 +478,9 @@
 	<!-- The macros window, where macros are made and put on the bar -->
 	<action id="macros" name="uiMacros" handler="show" params="macros" />
 	<separator />
-	<action id="clb" name="uimClearBar" handler="memory_bar_clear" />
+	<action id="clb" name="uimClearBar" handler="memory_bar_clear" cond="eq(@UI:VARIABLES:PHRASE_COMPOSITION:ACTIVE,0)" />
 	<action id="cpb" name="uimCopyBar" handler="memory_bar_copy" />
-	<action id="pab" name="uimPasteBar" handler="memory_bar_paste" cond="isMemoryBarCopied()" />
+	<action id="pab" name="uimPasteBar" handler="memory_bar_paste" cond="and(eq(@UI:VARIABLES:PHRASE_COMPOSITION:ACTIVE,0),isMemoryBarCopied())" />
 </group>
 
 <!-- Defines memory ctrl -->
