@@ -456,9 +456,14 @@ void updateFromClientCfg()
 	}
 
 	// reload only if active and reseted
-	if (mustReloadSoundMngrContinent && SoundMngr && ContinentMngr.cur() && !ContinentMngr.cur()->Indoor && UserEntity)
+	if (mustReloadSoundMngrContinent && SoundMngr)
 	{
-		SoundMngr->loadContinent(ContinentMngr.getCurrentContinentSelectName(), UserEntity->pos());
+		// the interface loads the sample bank of its sounds once, at its init in game (CInterfaceManager::initInGame):
+		// a mixer that is made after that does not have it
+		SoundMngr->getMixer()->loadSampleBank(false, "ui_ingame");
+
+		if (ContinentMngr.cur() && !ContinentMngr.cur()->Indoor && UserEntity)
+			SoundMngr->loadContinent(ContinentMngr.getCurrentContinentSelectName(), UserEntity->pos());
 	}
 
 	// Ok backup the new clientcfg
