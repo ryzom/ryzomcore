@@ -24,11 +24,13 @@
 #include "nel/misc/types_nl.h"
 #include "nel/misc/event_emitter.h"
 #include "nel/misc/events.h"
+#include "nel/misc/time_nl.h"
 
 #include "nel/3d/driver.h"
 
 #if defined(NL_OS_UNIX) && !defined(NL_OS_MAC) && !defined(__EMSCRIPTEN__)
 
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -95,6 +97,9 @@ private:
 	/// Posts the key up of every key that is down for the application, when their release does not come to this window
 	void releasePressedKeys(NLMISC::CEventServer *server);
 
+	/// Posts the key up of every key that is down for the application and up for the X server: its release was lost
+	void reconcilePressedKeys(NLMISC::CEventServer *server);
+
 	// Private internal server message
 	class CUnixEventServer : CEventServer
 	{
@@ -119,6 +124,8 @@ private:
 	Window					_win;
 	std::map<TKey, bool>	_PressedKeys;
 	std::map<uint, TKey>	m_PressedKeycodes; // key reported for each held keycode
+	std::set<uint>			m_SentKeycodes; // held keycodes whose press another client sent: the X server does not have them down
+	NLMISC::TTime			m_LastKeyReconcile; // when the held keys were last compared with the X server
 	std::vector<TKey>		m_KeycodeKeys[4]; // character key of each keycode, per keyboard group; empty until read
 	XIM						_im;
 	XIC						_ic;
