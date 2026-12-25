@@ -203,6 +203,8 @@
 				<ctrl style="tab_button_new" id="tab1" posparent="tab0"		group="content:progress_upgrades"	hardtext="uitabPhraseUpgrades"	onclick_l="" params_l="" tooltip="uittPhraseUpgrades" tooltip_parent="win" />
 			</group>
 			<view type="bitmap" id="septab" posparent="action_select" posref="BR BL" sizeparent="parent" sizeref="w" w="0" h="1" scale="true" texture="blank.tga" color="166 166 166 255" />
+			<link expr="switch(max(@UI:PHRASE:BOOK_SP_TYPE,0), @%skill_points_0, @%skill_points_1, @%skill_points_2, @%skill_points_3)"
+				action="set" params="dblink=UI:TEMP:BOOK_SP|value=switch(max(@UI:PHRASE:BOOK_SP_TYPE,0), @%skill_points_0, @%skill_points_1, @%skill_points_2, @%skill_points_3)" />
 		</group>
 
 
@@ -223,6 +225,31 @@
 			<instance template="template_phrase_action_text_list" id="list_text" dbentry="UI:PHRASE:PROGRESS_UPGRADES" />
 		</group>
 
+
+		<!-- Classic+: the points the player has to spend in the selected skill's tree (fight, magic, craft or harvest):
+		     the tree's icon and the number in a box, as the money of the bag, at the top right of the list under the tabs -->
+		<group id="skill_points" posref="TR TR" x="-10" y="-40" w="74" h="16">
+			<view type="bitmap" id="ico0" posref="ML ML" texture="asc_rolemasterfight.tga" scale="true" w="12" h="12" global_color="false" />
+			<view type="bitmap" id="ico1" posref="ML ML" texture="asc_rolemastermagic.tga" scale="true" w="12" h="12" global_color="false" />
+			<view type="bitmap" id="ico2" posref="ML ML" texture="asc_rolemastercraft.tga" scale="true" w="12" h="12" global_color="false" />
+			<view type="bitmap" id="ico3" posref="ML ML" texture="asc_rolemasterharvest.tga" scale="true" w="12" h="12" global_color="false" />
+			<instance template="box_widget" id="box" posref="TL TL" w="60" h="16" x="14" />
+			<view type="text_number" id="val" posparent="box" posref="MR MR" x="-3" y="0" color="255 255 255 255" shadow="true" fontsize="10" value="UI:TEMP:BOOK_SP" global_color="false" positive="true" format="true" />
+			<!-- the tooltip names the tree -->
+			<ctrl type="tooltip" id="tt0" posref="TL TL" sizeref="wh" w="0" h="0" tooltip="uiPhraseBookSkillPoints0" />
+			<ctrl type="tooltip" id="tt1" posref="TL TL" sizeref="wh" w="0" h="0" tooltip="uiPhraseBookSkillPoints1" />
+			<ctrl type="tooltip" id="tt2" posref="TL TL" sizeref="wh" w="0" h="0" tooltip="uiPhraseBookSkillPoints2" />
+			<ctrl type="tooltip" id="tt3" posref="TL TL" sizeref="wh" w="0" h="0" tooltip="uiPhraseBookSkillPoints3" />
+		</group>
+		<link expr="ge(@UI:PHRASE:BOOK_SP_TYPE,0)" target="skill_points:active" />
+		<link expr="eq(@UI:PHRASE:BOOK_SP_TYPE,0)" target="skill_points:ico0:active" />
+		<link expr="eq(@UI:PHRASE:BOOK_SP_TYPE,0)" target="skill_points:tt0:active" />
+		<link expr="eq(@UI:PHRASE:BOOK_SP_TYPE,1)" target="skill_points:ico1:active" />
+		<link expr="eq(@UI:PHRASE:BOOK_SP_TYPE,1)" target="skill_points:tt1:active" />
+		<link expr="eq(@UI:PHRASE:BOOK_SP_TYPE,2)" target="skill_points:ico2:active" />
+		<link expr="eq(@UI:PHRASE:BOOK_SP_TYPE,2)" target="skill_points:tt2:active" />
+		<link expr="eq(@UI:PHRASE:BOOK_SP_TYPE,3)" target="skill_points:ico3:active" />
+		<link expr="eq(@UI:PHRASE:BOOK_SP_TYPE,3)" target="skill_points:tt3:active" />
 
 		<!-- TOGGLE List / Details -->
 		<instance template="check_box" id="details" posref="BR BR" hardtext="uiPhraseDisplayTextList" dblink="UI:SAVE:PHRASE:BOOK_AS_LIST_TEXT" />
