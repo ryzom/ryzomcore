@@ -3659,13 +3659,19 @@ void CGroupMap::updateClosestLandMarkMenu(const std::string &menu, const NLMISC:
 	if (!rootMenu) return;
 
 	// remove previous markers from menu
+	const std::string separatorId = "lmclosest_separator";
+	sint separator = rootMenu->getLineFromId(separatorId);
+	if (separator >= 0)
+		rootMenu->removeLine(separator);
 	for(uint i = 0; i < nbShowLandmarksMax; ++i)
 	{
-		std::string lineId = toString("%s:lmcosest%d", menu.c_str(), i);
-		sint index = rootMenu->getLineFromId(lineId);
+		sint index = rootMenu->getLineFromId(toString("lmclosest%u", i));
 		if (index < 0) break;
 		rootMenu->removeLine(index);
 	}
+
+	// the map of the respawn points has no user landmarks
+	if (_MapMode != MapMode_Normal) return;
 
 	// no continent selected (ie world map view)
 	if (!_CurContinent) return;
@@ -3704,14 +3710,17 @@ void CGroupMap::updateClosestLandMarkMenu(const std::string &menu, const NLMISC:
 		}
 	}
 
+	if (sortedIndices.empty()) return;
+
 	// add landmarks to menu
+	rootMenu->addSeparator(separatorId);
 	uint lineIndex = rootMenu->getNumLines();
 	for(uint i = 0; i< sortedIndices.size(); ++i)
 	{
 		uint32 index = sortedIndices[i].first;
 		ucstring name = ucstring(toString("%.2fm ", sqrt(sortedIndices[i].second))) + _CurContinent->UserLandMarks[index].Title;
-		std::string lineId = toString("%s:lmcosest%d", menu.c_str(), i);
-		std::string ahParams = toString("type=user|map=%s|index=%d", _Id.c_str(), index);
+		std::string lineId = toString("lmclosest%u", i);
+		std::string ahParams = toString("type=user|map=%s|index=%u", _Id.c_str(), index);
 
 		CViewTextMenu* vt = rootMenu->addLine(std::string(), "map_landmark_by_index", ahParams, lineId.c_str(), "", "", false, false, false);
 		if (!vt) break;
@@ -3724,12 +3733,12 @@ void CGroupMap::updateClosestLandMarkMenu(const std::string &menu, const NLMISC:
 
 		typedef std::pair<std::string, std::string> TTmplParams;
 		std::vector<TTmplParams> vparams;
-		vparams.push_back(TTmplParams("id", toString("lmicon%d", i)));
+		vparams.push_back(TTmplParams("id", toString("lmicon%u", i)));
 		vparams.push_back(TTmplParams("sizeref", ""));
 		vparams.push_back(TTmplParams("icon_texture", options.LandMarkTexNormal));
 		vparams.push_back(TTmplParams("icon_color", options.ColorNormal.toString()));
 
-		CInterfaceGroup *pUGLeft = CWidgetManager::getInstance()->getParser()->createGroupInstance("landmark_row_icon", lineId, vparams);
+		CInterfaceGroup *pUGLeft = CWidgetManager::getInstance()->getParser()->createGroupInstance("landmark_row_icon", menu + ":" + lineId, vparams);
 		if (pUGLeft)
 			rootMenu->setUserGroupLeft(lineIndex, pUGLeft, true);
 
@@ -4082,10 +4091,31 @@ class CAHWorldMapRightClick : public IActionHandler
 		{
 			menu = "ui:interface:map_menu_island";
 		}
-		else if (menu.empty())
+		else
 		{
 			// the landmarks give the menu they open, the map itself gives none
-			menu = "ui:interface:map_menu";
+			if (menu.empty())
+				menu = "ui:interface:map_menu";
+
+			// update menu with closest landmarks
+			NLMISC::CVector2f pos = gm->getRightClickLastPos();
+			gm->mapToWorld(pos, pos);
+			CCtrlButton *button = dynamic_cast<CCtrlButton *>(pCaller);
+			if (button)
+			{
+				// a click on a landmark does not reach the map
+				NLMISC::CVector2f landmarkPos(NLMISC::CVector2f::Null);
+				gm->getLandmarkPosition(button, landmarkPos);
+				if (landmarkPos == NLMISC::CVector2f::Null)
+				{
+					// one that moves, such as a teammate: where it is shown
+					gm->screenToMap(landmarkPos, button->getXReal() + button->getWReal() / 2, button->getYReal() + button->getHReal() / 2);
+					gm->mapToWorld(landmarkPos, landmarkPos);
+				}
+				pos = landmarkPos;
+			}
+
+			gm->updateClosestLandMarkMenu(menu, pos);
 		}
 
 		CAHManager::getInstance()->runActionHandler("active_menu", pCaller, "menu=" + menu);

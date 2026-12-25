@@ -7,6 +7,16 @@
 <!-- flag for game:onLoadMap() handler to override map texture or not -->
 <variable entry="UI:VARIABLES:SHOW_ALT_MAP" type="bool" value="0" />
 
+<!-- icon of a landmark in the lines of the closest landmarks, that the client adds at the end of the menus of the map -->
+<template name="landmark_row_icon" keep="true"
+	id="" posref="TL TL" sizeref="w" posparent="parent" x="0" y="0" w="24" h="18"
+	icon_id="icon" icon_x="0" icon_y="-4" icon_color="80 80 80 255" icon_texture="lm_user.tga">
+	<group id="#id" posref="#posref" posparent="#posparent" sizeref="#sizeref" x="#x" y="#y" w="#w" h="#h">
+		<view type="bitmap" id="#icon_id" posref="MM MM" x="#icon_x" y="#icon_y" color="#icon_color"
+			global_color="false" texture="#icon_texture" />
+	</group>
+</template>
+
 <!-- base menu of landmark -->
 <group type="menu" id="land_mark_menu" extends="base_menu">	
 	<action id="target" name="uiTargetLM" handler="land_mark_selected" params=""/>		
@@ -14,10 +24,14 @@
 </group>
 
 
-<!-- menu of user landmark -->
-<group type="menu" id="user_land_mark_menu" extends="land_mark_menu">		
+<!-- menu of user landmark, also opened over another menu, from its lines of the closest landmarks -->
+<group type="menu" id="user_land_mark_menu_base" extends="land_mark_menu">		
 	<action id="remove" name="uiRemove" handler="remove_user_landmark" params=""/>
 	<action id="rename" name="uiRename" handler="rename_user_landmark" params=""/>
+</group>
+
+<!-- the same with the closest landmarks -->
+<group type="menu" id="user_land_mark_menu" extends="user_land_mark_menu_base">
 </group>
 
 <!-- menu of map -->
