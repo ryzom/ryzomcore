@@ -23,7 +23,18 @@
 
 #include <nel/misc/algo.h>
 #include <nel/misc/common.h>
+#include <nel/misc/file.h>
+#include <nel/misc/path.h>
+#include <nel/misc/string_common.h>
 #include <nel/misc/ucstring.h>
+
+#ifdef NL_OS_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#endif
 
 using std::string;
 using std::vector;
@@ -251,6 +262,113 @@ TEST_F(CUTMiscCommonTest, fromHexaString)
 	EXPECT_FALSE(NLMISC::fromHexa("", b));
 	EXPECT_FALSE(NLMISC::fromHexa("a", b));
 }
+
+TEST_F(CUTMiscCommonTest, joinArguments)
+{
+	vector<string> arguments;
+	arguments.push_back("C:\\Games\\Ryzom\\");
+	arguments.push_back("two words");
+	arguments.push_back("");
+	arguments.push_back("C:\\this&that");
+	arguments.push_back("a;b");
+	arguments.push_back("a\tb");
+	EXPECT_EQ("C:\\Games\\Ryzom\\ \"two words\" \"\" \"C:\\this&that\" \"a;b\" \"a\tb\"", NLMISC::joinArguments(arguments));
+
+	vector<string> exploded;
+	EXPECT_TRUE(NLMISC::explodeArguments(NLMISC::joinArguments(arguments), exploded));
+	EXPECT_EQ(arguments, exploded);
+}
+
+#ifdef NL_OS_WINDOWS
+// The arguments a .bat file and a program get from a command line of joinArguments
+class CUTMiscJoinArgumentsTest : public testing::Test
+{
+protected:
+	string m_Dir;
+	string m_Script;
+	string m_Output;
+	vector<string> m_Arguments;
+
+	void SetUp() override
+	{
+		ASSERT_TRUE(NLMISC::INelContext::getInstance().isContextInitialised());
+		m_Dir = NLMISC::CPath::getTemporaryDirectory() + NLMISC::toString("nel_ut_join_arguments_%u/", (uint)GetCurrentProcessId());
+		m_Script = m_Dir + "arguments.bat";
+		m_Output = m_Dir + "arguments.txt";
+		// a run that was stopped may have left the directory
+		removeDir();
+		ASSERT_TRUE(NLMISC::CFile::createDirectory(m_Dir)) << m_Dir;
+
+		// a path without and with a blank, an empty argument, the blanks, and every character that is quoted
+		m_Arguments.push_back("C:\\Games\\Ryzom\\");
+		m_Arguments.push_back("C:\\Program Files\\Ryzom");
+		m_Arguments.push_back("");
+		m_Arguments.push_back("C:\\this&that");
+		m_Arguments.push_back("a;b");
+		m_Arguments.push_back("a\tb");
+		m_Arguments.push_back("--name=value");
+		m_Arguments.push_back("&()[]{}^=;!'+,`~|<>*?#");
+		m_Arguments.push_back("last");
+	}
+
+	void TearDown() override
+	{
+		removeDir();
+		EXPECT_FALSE(NLMISC::CFile::isExists(m_Dir)) << m_Dir;
+	}
+
+	void removeDir()
+	{
+		if (NLMISC::CFile::fileExists(m_Script))
+			NLMISC::CFile::deleteFile(m_Script);
+		if (NLMISC::CFile::fileExists(m_Output))
+			NLMISC::CFile::deleteFile(m_Output);
+		if (NLMISC::CFile::isDirectory(m_Dir))
+			NLMISC::CFile::deleteDirectory(m_Dir);
+	}
+};
+
+TEST_F(CUTMiscJoinArgumentsTest, batFileGetsEachArgument)
+{
+	// the script writes its parameters as lines NLUT_ARGn=value, without the empty ones
+	string script = "@echo off\r\n";
+	string expected;
+	for (uint i = 0; i < m_Arguments.size(); ++i)
+	{
+		script += NLMISC::toString("set \"NLUT_ARG%u=%%~%u\"\r\n", i + 1, i + 1);
+		if (!m_Arguments[i].empty())
+			expected += NLMISC::toString("NLUT_ARG%u=", i + 1) + m_Arguments[i] + "\r\n";
+	}
+	script += "set NLUT_ARG > \"%~dp0arguments.txt\"\r\n";
+	NLMISC::COFile scriptFile;
+	ASSERT_TRUE(scriptFile.open(m_Script));
+	scriptFile.serialBuffer((uint8 *)&script[0], (uint)script.size());
+	scriptFile.close();
+
+	ASSERT_EQ(0, NLMISC::launchProgramAndWaitForResult(NLMISC::CPath::standardizeDosPath(m_Script), NLMISC::joinArguments(m_Arguments)));
+
+	NLMISC::CIFile outputFile;
+	ASSERT_TRUE(outputFile.open(m_Output));
+	string output((size_t)outputFile.getFileSize(), '\0');
+	ASSERT_FALSE(output.empty());
+	outputFile.serialBuffer((uint8 *)&output[0], (uint)output.size());
+	outputFile.close();
+	EXPECT_EQ(expected, output);
+}
+
+TEST_F(CUTMiscJoinArgumentsTest, programGetsEachArgument)
+{
+	std::wstring commandLine = L"program " + NLMISC::utf8ToWide(NLMISC::joinArguments(m_Arguments));
+	int argc = 0;
+	LPWSTR *argv = CommandLineToArgvW(commandLine.c_str(), &argc);
+	ASSERT_TRUE(argv != NULL);
+	vector<string> parsed;
+	for (int i = 1; i < argc; ++i)
+		parsed.push_back(NLMISC::wideToUtf8(argv[i]));
+	LocalFree(argv);
+	EXPECT_EQ(m_Arguments, parsed);
+}
+#endif
 
 TEST_F(CUTMiscCommonTest, splitStringEmptySeparator)
 {

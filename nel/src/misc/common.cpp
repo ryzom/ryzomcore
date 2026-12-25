@@ -1637,6 +1637,14 @@ bool explodeArguments(const std::string &str, std::vector<std::string> &args)
 
 std::string joinArguments(const std::vector<std::string> &args)
 {
+	// An argument with one of these goes between double quotes: the blanks that separate arguments, the characters
+	// at which the Windows command interpreter takes the command line of a .bat file apart or which it wants
+	// quoted (cmd /?), and the characters a POSIX shell gives a meaning in an unquoted word (the open command of
+	// macOS is run by one). Double quotes do not keep the command interpreter from replacing %NAME%, nor a shell
+	// from replacing $NAME and `command`. A " in an argument is not escaped. A program that reads its command line
+	// by the rules of the C runtime takes a \ at the end of a quoted argument for the escape of the closing quote.
+	static const char s_CharsToQuote[] = " \t&()[]{}^=;!'+,`~|<>*?#";
+
 	std::string res;
 
 	for(uint i = 0, len = (uint)args.size(); i < len; ++i)
@@ -1646,8 +1654,8 @@ std::string joinArguments(const std::vector<std::string> &args)
 		// prepend space
 		if (!res.empty()) res += " ";
 
-		// escape only if spaces or empty argument
-		if (arg.empty() || arg.find(' ') != std::string::npos)
+		// quote only if needed or empty argument
+		if (arg.empty() || arg.find_first_of(s_CharsToQuote) != std::string::npos)
 		{
 			res += "\"" + arg + "\"";
 		}
