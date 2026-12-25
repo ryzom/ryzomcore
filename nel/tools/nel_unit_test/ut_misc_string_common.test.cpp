@@ -21,6 +21,7 @@
 
 #include <limits>
 #include <nel/misc/string_common.h>
+#include <nel/misc/string_view.h>
 
 class CUTMiscStringCommonTest : public testing::Test
 {
@@ -780,4 +781,23 @@ TEST_F(CUTMiscStringCommonTest, utf8ToWideAndBack)
 
 	EXPECT_TRUE(NLMISC::utf8ToWide(std::string()).empty());
 	EXPECT_TRUE(NLMISC::wideToUtf8(std::wstring()).empty());
+}
+
+// CStringView is std::string_view from C++17 on, and a class of the header before
+TEST_F(CUTMiscStringCommonTest, stringViewOfACString)
+{
+	const char *text = "a string longer than a pointer";
+	NLMISC::CStringView fromPointer(text);
+	EXPECT_EQ(30u, fromPointer.size());
+	EXPECT_EQ(text, fromPointer.data());
+	EXPECT_EQ(2u, NLMISC::CStringView("ab").size());
+
+	NLMISC::CStringView literal = nlsv("hello");
+	EXPECT_EQ(5u, literal.size());
+	std::string hello("hello");
+	NLMISC::CStringView fromString(hello);
+	EXPECT_TRUE(fromString == literal);
+	EXPECT_FALSE(fromString != literal);
+	EXPECT_TRUE(fromString != fromPointer);
+	EXPECT_EQ("hello", nlsvs(literal));
 }

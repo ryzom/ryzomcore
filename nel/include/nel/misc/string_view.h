@@ -48,7 +48,7 @@ using namespace std::string_view_literals;
 #define NL_SV_LESS std::less<>
 #else
 /// Obtain a string view from a string literal.
-#define nlsv(strLit) (CStringView(strLit, ::strlen(strLit)))
+#define nlsv(strLit) (NLMISC::CStringView(strLit, ::strlen(strLit)))
 /// Obtain an std::string from a string view.
 #define nlsvs(strView) (std::string(strView.data(), strView.size()))
 /// Obtain a parameter to pass to find in a string indexed container from a string view.
@@ -78,7 +78,7 @@ class CStringView
 public:
 	CStringView(const std::string &str) : m_Str(&str[0]), m_Len(str.size()) {}
 	CStringView(const char *const str, const size_t len) : m_Str(str), m_Len(len) {}
-	CStringView(const char *const str) : m_Str(str), m_Len(sizeof(str)) {}
+	CStringView(const char *const str) : m_Str(str), m_Len(::strlen(str)) {}
 
 	inline const char *data() const { return m_Str; }
 	inline size_t length() const { return m_Len; }
