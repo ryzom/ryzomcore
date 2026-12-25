@@ -198,7 +198,7 @@ private:
 	// The map and its entries are read by the threads that open files while another thread adds or removes a big
 	// file. Nothing is logged with this mutex held, and no file is read: a log statement may reach this class with
 	// the mutex of its log held.
-	mutable CMutex m_BNPsMutex;
+	mutable CMutex _BNPsMutex;
 
 	// common for getFile and getFileInfo
 	bool getFileInternal (const std::string &sFileName, BNP *&zeBnp, BNPFile *&zeBnpFile);
