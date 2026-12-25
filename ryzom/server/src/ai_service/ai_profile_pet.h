@@ -101,6 +101,8 @@ private:
 	CPathCont	_PathCont;
 	CAIVector	_Pos;
 	bool const	_Despawn;
+	/// ticks without a move while the pet is not there yet
+	uint32		m_StillTicks;
 	bool		_Valid;
 };
 

@@ -119,6 +119,7 @@ CAIPetProfileGotoPoint::CAIPetProfileGotoPoint(CSpawnBotPet* bot, CAIPos const& 
 , _Bot(bot)
 , _Pos(position)
 , _Despawn(despawn)
+, m_StillTicks(0)
 , _Valid(false)
 , _PathCont(denyFlags)
 {
@@ -150,7 +151,8 @@ void CAIPetProfileGotoPoint::updateProfile(uint ticksSinceLastUpdate)
 	CAIVector botPos = _Bot->wpos().toAIVector();
 	float dist = _Bot->runSpeed() * ticksSinceLastUpdate;
 	
-	if ((_PathCont.getDestination()-botPos).quickNorm()>3.f) // follow only if > 6 meters.
+	bool arrived = (_PathCont.getDestination()-botPos).quickNorm()<=0.75f;
+	if (!arrived)
 	{
 		CFollowPath::TFollowStatus const status = CFollowPath::getInstance()->followPath(
 			_Bot,
@@ -159,14 +161,22 @@ void CAIPetProfileGotoPoint::updateProfile(uint ticksSinceLastUpdate)
 			dist,
 			0.f,
 			.5f);
-		if (status==CFollowPath::FOLLOW_NO_PATH)
+		if (status==CFollowPath::FOLLOW_NO_PATH && m_StillTicks==0)
 		{
 			nlwarning("PetGotoPoint problem with destination properties (Water, Nogo)");
 		}
+		if (status==CFollowPath::FOLLOW_ARRIVED)
+			arrived = true;
 	}
 	botPos -= _Bot->wpos().toAIVector();
 	
-	if (botPos.quickNorm()<(dist*0.1))
+	// one update without a move is no arrival, the pet may be turning or going around something: stuck for 3 s, it gives up
+	if (!arrived && botPos.quickNorm()<(dist*0.1))
+		m_StillTicks += ticksSinceLastUpdate;
+	else
+		m_StillTicks = 0;
+	
+	if (arrived || m_StillTicks>=30)
 	{
 		if (_Despawn)
 		{
