@@ -3828,6 +3828,16 @@ bool				CInventoryManager::isInventoryAvailable(INVENTORIES::TInventory invId)
 }
 
 // ***************************************************************************
+INVENTORIES::TInventory CInventoryManager::getOpenStorage()
+{
+	if (isInventoryAvailable(INVENTORIES::player_room))
+		return INVENTORIES::player_room;
+	if (isInventoryAvailable(INVENTORIES::guild))
+		return INVENTORIES::guild;
+	return INVENTORIES::UNDEFINED;
+}
+
+// ***************************************************************************
 bool CInventoryManager::isInventoryEmpty(INVENTORIES::TInventory invId)
 {
 	if (!isInventoryPresent(invId)) return true;

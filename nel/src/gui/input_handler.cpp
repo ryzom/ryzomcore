@@ -140,6 +140,12 @@ namespace NLGUI
 			return listener->handleEvent( eventDesc );
 		}
 
+		if (mouseDownEvent->Button & NLMISC::middleButton)
+		{
+			eventDesc.setEventTypeExtended(CEventDescriptorMouse::mousemiddledown);
+			return listener->handleEvent(eventDesc);
+		}
+
 		return false;
 	}
 
@@ -161,6 +167,12 @@ namespace NLGUI
 		{
 			eventDesc.setEventTypeExtended( CEventDescriptorMouse::mouserightup );
 			return listener->handleEvent( eventDesc );
+		}
+
+		if (mouseUpEvent->Button & NLMISC::middleButton)
+		{
+			eventDesc.setEventTypeExtended(CEventDescriptorMouse::mousemiddleup);
+			return listener->handleEvent(eventDesc);
 		}
 
 		return false;

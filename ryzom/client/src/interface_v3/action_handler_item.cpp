@@ -727,6 +727,7 @@ static void validateStackItem(CDBCtrlSheet *pCSSrc, CDBCtrlSheet *pCSDst, sint32
 // ***************************************************************************
 /** Swap an item with another in the inventory.
  *	eg: place in sword in the set, or place an armor in the kit, or swap 2 items in bags
+ *	params: src=<id of the source ctrl>, all=1 to move all of a stack without asking for the quantity
  */
 class CHandlerSwapItem: public IActionHandler
 {
@@ -803,7 +804,11 @@ public:
 			}
 			else
 			{
-				openStackItem(pCaller, pCSSrc, pCSDst, min(quantitySrc, stackCapacity-quantityDst), StackModeSwap );
+				const sint32 availableStack = min(quantitySrc, stackCapacity - quantityDst);
+				if (getParam(Params, "all") == "1")
+					validateStackItem(pCSSrc, pCSDst, availableStack, StackModeSwap);
+				else
+					openStackItem(pCaller, pCSSrc, pCSDst, availableStack, StackModeSwap);
 			}
 		}
 	}
@@ -1507,6 +1512,7 @@ class CHandlerMoveItem : public IActionHandler
 		// Check for a place
 
 		CInterfaceManager *pIM = CInterfaceManager::getInstance();
+		const string swapParams = "src=" + toString(pCaller->getId()) + (getParam(sParams, "all") == "1" ? "|all=1" : "");
 		string sDest = getParam(sParams, "to");
 		// Test With List of Items.
 		if (sDest == "lists")
@@ -1536,7 +1542,7 @@ class CHandlerMoveItem : public IActionHandler
 						if (pLS->getSheet(i)->getSheetId() == 0)
 						{
 							// Send swap_item
-							CAHManager::getInstance()->runActionHandler("swap_item", pLS->getSheet(i), "src="+toString(pCaller->getId()));
+							CAHManager::getInstance()->runActionHandler("swap_item", pLS->getSheet(i), swapParams);
 							return;
 						}
 					}
@@ -1550,7 +1556,7 @@ class CHandlerMoveItem : public IActionHandler
 							if (dst != src && !dst->getGrayed() && dst->getSheetId() == src->getSheetId()
 							    && dst->getQuality() == src->getQuality() && dst->getQuantity() < src->getStackable())
 							{
-								CAHManager::getInstance()->runActionHandler("swap_item", dst, "src=" + toString(pCaller->getId()));
+								CAHManager::getInstance()->runActionHandler("swap_item", dst, swapParams);
 								return;
 							}
 						}
@@ -1667,6 +1673,22 @@ class CHandlerMoveItem : public IActionHandler
 	}
 };
 REGISTER_ACTION_HANDLER( CHandlerMoveItem, "move_item" );
+
+// Move an item of the bag, all of a stack, to the apartment or the guild hall that is open: the middle click
+// **********************************************************************************************************
+class CHandlerMoveToOpenStorage : public IActionHandler
+{
+	void execute(CCtrlBase *pCaller, const std::string & /* sParams */) NL_OVERRIDE
+	{
+		const INVENTORIES::TInventory storage = getInventory().getOpenStorage();
+		if (storage == INVENTORIES::UNDEFINED)
+			return;
+		// move_item looks at the item chosen with the last menu first, and this click has none
+		CDBCtrlSheet::setCurrSelSheet(nullptr);
+		CAHManager::getInstance()->runActionHandler("move_item", pCaller, toString("to=lists|nblist=1|all=1|listsheet0=ui:interface:inventory:content:%s:iil:bag_icons", storage == INVENTORIES::guild ? "guild" : "room"));
+	}
+};
+REGISTER_ACTION_HANDLER(CHandlerMoveToOpenStorage, "move_to_open_storage");
 
 
 // DragNDrop AN ITEM

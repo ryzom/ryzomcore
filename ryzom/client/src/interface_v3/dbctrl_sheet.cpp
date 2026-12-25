@@ -3385,6 +3385,16 @@ bool CDBCtrlSheet::handleEvent (const NLGUI::CEventDescriptor &event)
 		if(isDragged())
 			return false; // true;
 
+		// The middle button puts an item of the bag in the apartment or the guild hall while one of them is open. It is
+		// not taken at any other time: it turns the camera behind the player.
+		if (eventDesc.getEventTypeExtended() == NLGUI::CEventDescriptorMouse::mousemiddledown)
+		{
+			return getType() == CCtrlSheetInfo::SheetType_Item && getSheetId() != 0 && !getGrayed() && !getItemWeared()
+			    && CCtrlDraggable::getDraggedSheet() == nullptr
+			    && startsWithCaseInsensitiveAscii(getSheet(), "LOCAL:INVENTORY:BAG:")
+			    && getInventory().getOpenStorage() != INVENTORIES::UNDEFINED;
+		}
+
 		// Mouse events that must be done over the control
 		if (!((eventDesc.getX() >= _XReal) &&
 			(eventDesc.getX() < (_XReal + _WReal))&&
@@ -3463,6 +3473,11 @@ bool CDBCtrlSheet::handleEvent (const NLGUI::CEventDescriptor &event)
 			return handled;
 		}
 
+		if (eventDesc.getEventTypeExtended() == NLGUI::CEventDescriptorMouse::mousemiddleup)
+		{
+			CAHManager::getInstance()->runActionHandler("move_to_open_storage", this);
+			return true;
+		}
 	}
 	return false;
 }

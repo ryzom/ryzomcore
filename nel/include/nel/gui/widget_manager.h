@@ -383,6 +383,7 @@ namespace NLGUI
 		bool handleKeyboardEvent( const CEventDescriptor &evnt );
 
 		bool handleMouseEvent( const CEventDescriptor &evnt );
+		bool handleMiddleMouseEvent(const CEventDescriptorMouse &eventDesc);
 
 		bool handleMouseMoveEvent( const CEventDescriptor &eventDesc );
 
@@ -599,6 +600,8 @@ namespace NLGUI
 		NLMISC::CRefPtr<CCtrlBase>	_DefaultCaptureKeyboard;
 		NLMISC::CRefPtr<CCtrlBase>	_CapturePointerLeft;
 		NLMISC::CRefPtr<CCtrlBase>	_CapturePointerRight;
+		// The control that took the press of the middle button, until its release
+		NLMISC::CRefPtr<CCtrlBase> m_CapturePointerMiddle;
 
 		NLMISC::CRefPtr< CViewBase > _CapturedView;
 

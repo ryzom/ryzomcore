@@ -161,6 +161,8 @@ public:
 		mousemove=5,		// Complementary info stored in x and y
 		mouseleftdblclk= 6,
 		mouserightdblclk= 7,
+		mousemiddledown = 8, // only a control under the pointer gets it
+		mousemiddleup = 9, // only the control that took the mousemiddledown gets it, wherever the pointer is
 	};
 
 	CEventDescriptorMouse()

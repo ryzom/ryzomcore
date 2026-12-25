@@ -2524,6 +2524,45 @@ namespace NLGUI
 		return handled;
 	}
 
+	bool CWidgetManager::handleMiddleMouseEvent(const CEventDescriptorMouse &eventDesc)
+	{
+		// The interface had no middle button: it goes to a control that wants it, and to the program for all the rest.
+		// Who took the press gets the release, so the program never sees one without the other.
+		if (eventDesc.getEventTypeExtended() == CEventDescriptorMouse::mousemiddleup)
+		{
+			NLMISC::CRefPtr<CCtrlBase> ctrl = m_CapturePointerMiddle;
+			m_CapturePointerMiddle = nullptr;
+			if (ctrl == nullptr)
+				return false;
+			disableContextHelp();
+			ctrl->handleEvent(eventDesc);
+			return true;
+		}
+
+		m_CapturePointerMiddle = nullptr;
+		if (CInterfaceElement::getEditorMode() || !isMouseHandlingEnabled())
+			return false;
+		if (getCapturePointerLeft() != nullptr || getCapturePointerRight() != nullptr)
+			return false;
+		CInterfaceGroup *window = getWindowUnder(eventDesc.getX(), eventDesc.getY());
+		if (window == nullptr)
+			return false;
+		// nothing under a menu or a dialog box
+		if (hasModal() && getModal().ModalWindow != window)
+			return false;
+		const std::vector<CCtrlBase *> &ctrls = getCtrlsUnderPointer();
+		for (sint32 i = (sint32)ctrls.size() - 1; i >= 0; --i)
+		{
+			CCtrlBase *ctrl = ctrls[i];
+			if (ctrl && ctrl->isInGroup(window) && ctrl->handleEvent(eventDesc))
+			{
+				m_CapturePointerMiddle = ctrl;
+				return true;
+			}
+		}
+		return false;
+	}
+
 	bool CWidgetManager::handleMouseEvent( const CEventDescriptor &evnt )
 	{
 		bool handled = false;
@@ -2546,6 +2585,10 @@ namespace NLGUI
 
 		eventDesc.setX( _Pointer->getX() );
 		eventDesc.setY( _Pointer->getY() );
+
+		if (eventDesc.getEventTypeExtended() == CEventDescriptorMouse::mousemiddledown
+		    || eventDesc.getEventTypeExtended() == CEventDescriptorMouse::mousemiddleup)
+			return handleMiddleMouseEvent(eventDesc);
 
 		if( CInterfaceElement::getEditorMode() )
 		{

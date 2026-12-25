@@ -325,6 +325,8 @@ public:
 		bool				isInventoryPresent(INVENTORIES::TInventory invId);
 		// Is the inventory present and available for modification?
 		bool				isInventoryAvailable(INVENTORIES::TInventory invId);
+		// The apartment or the guild hall, whichever is open (the player stands in one of them); UNDEFINED for none
+		INVENTORIES::TInventory getOpenStorage();
 		// Is the inventory empty or not present?
 		bool				isInventoryEmpty (INVENTORIES::TInventory invId);
 
