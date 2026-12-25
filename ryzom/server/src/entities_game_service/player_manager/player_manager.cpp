@@ -31,6 +31,7 @@
 
 #include "server_share/mail_forum_validator.h"
 #include "game_share/send_chat.h"
+#include "game_share/shard_names.h"
 
 //#include "../../pd_lib/pd_string_manager.h"
 
@@ -71,6 +72,7 @@ extern CVariable<string>	NoForceDisconnectPriv;
 extern CVariable<string>	NeverAggroPriv;
 extern CVariable<string>	AlwaysInvisiblePriv;
 extern CVariable<uint32>	MonkeyLoadEnable;
+extern CVariable<uint32>	FixedSessionId;
 
 extern CPlayerService * PS;
 
@@ -2524,8 +2526,8 @@ static void	mailNotification(const std::string& to, const std::string& from)
 	if (to.empty())
 		return;
 
-	// first, build a valid character (upper case first, then lower case);
-	ucstring ucCharname = ucstring::makeFromUtf8(capitalize(to));
+	// first, build the name the translator has: the web names a character without its shard
+	ucstring ucCharname = ucstring::makeFromUtf8(CShardNames::getInstance().makeFullNameFromRelative(TSessionId(FixedSessionId), to));
 
 	// second, get char id that matches the name
 	CEntityId	charId = NLMISC::CEntityIdTranslator::getInstance()->getByEntity(ucCharname);
