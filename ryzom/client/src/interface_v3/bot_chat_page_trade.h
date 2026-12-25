@@ -62,6 +62,8 @@ public:
 	void		 endTradeModal();
 	// test if trade can be confirmed yet (price & quantity valid)
 	bool		 isTradeValid( bool enableResale ) const;
+	// test if the sell window shows this item and offers the sale to the merchant, or the resale to the players
+	bool isSaleOffered(const CDBCtrlSheet *sheet, bool resale) const;
 	// the question before buying a building that replaces the one owned: a guild hall or an apartment
 	const char	*getBuildingLossWarning() const;
 	// set the page to diplay buy interface (no sell of player item is done)

@@ -425,7 +425,8 @@
 			<instance template="tgcw_checkbox" id="aos" text="uiAtkOnSelect" posref="BL TL" posparent="foa" x="0" y="-12" />
 			<instance template="tgcw_checkbox" id="aet" text="uiAutoEquipTool" posref="BL TL" posparent="aos" x="0" y="-12" />
 			<instance template="tgcw_checkbox" id="no_auto_memorize" text="uiNoAutoMemorize" tooltip="uittNoAutoMemorize" posref="BL TL" posparent="aet" x="0" y="-12" />
-			<instance template="tgcw_checkbox" id="auto_afk" text="uiAutoAFK" tooltip="uittAutoAFK" posref="BL TL" posparent="no_auto_memorize" x="0" y="-12" />
+			<instance template="tgcw_checkbox" id="quick_sell" text="uiQuickSell" tooltip="uittQuickSell" posref="BL TL" posparent="no_auto_memorize" x="0" y="-12" />
+			<instance template="tgcw_checkbox" id="auto_afk" text="uiAutoAFK" tooltip="uittAutoAFK" posref="BL TL" posparent="quick_sell" x="0" y="-12" />
 			<instance template="tgcw_checkbox" id="auc" text="uiAutomaticCamera" posref="BL TL" posparent="auto_afk" x="0" y="-12" />
 			<instance template="tgcw_checkbox" id="fade" text="uiCharFade" posref="BL TL" posparent="auc" x="0" y="-12" />
 			<instance template="tgcw_scrollbarint" id="opamin" text="uiCharOpacityMin" posref="BL TL" posparent="fade" x="20" y="-2" />
@@ -882,6 +883,7 @@
 			<param ui="hud:show_reticle:c" type="db" widget="boolbut" link="UI:SAVE:SHOW_RETICLE" realtime="true" />
 			<param ui="hud:radar_use_camera:c" type="db" widget="boolbut" link="UI:SAVE:RADAR:USE_CAMERA" realtime="true" />
 			<param ui="hud:no_auto_memorize:c" type="db" widget="boolbut" link="UI:SAVE:NO_AUTO_MEMORIZE" realtime="true" />
+			<param ui="hud:quick_sell:c" type="db" widget="boolbut" link="UI:SAVE:QUICK_SELL" realtime="true" />
 			<param ui="hud:auto_afk:c" type="db" widget="boolbut" link="UI:SAVE:AUTO_AFK" realtime="true" />
 			<param ui="alpha_colors:col_day:c" type="db" widget="colbut" link="UI:SAVE:DAY_COLOR" realtime="true" />
 			<param ui="alpha_colors:col_night:c" type="db" widget="colbut" link="UI:SAVE:NIGHT_COLOR" realtime="true" />

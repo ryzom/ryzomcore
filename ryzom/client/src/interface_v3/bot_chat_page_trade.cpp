@@ -1231,6 +1231,19 @@ bool CBotChatPageTrade::isTradeValid( bool enableResale ) const
 
 
 // ***************************************************************************************
+bool CBotChatPageTrade::isSaleOffered(const CDBCtrlSheet *sheet, bool resale) const
+{
+	// the window may still be open for another item
+	if (!_SellDlgOn || _CurrItemSheet == nullptr || _CurrItemSheet != sheet)
+		return false;
+	if (_CurrItemSheet->getLockedByOwner())
+		return false;
+	if (_CurrItemInventory == INVENTORIES::bag && getInventory().isBagItemWeared(_CurrItemIndex))
+		return false;
+	return (!resale || _ResaleEdit) && isTradeValid(resale);
+}
+
+// ***************************************************************************************
 void CBotChatPageTrade::confirmTrade( bool enableResale )
 {
 	bool resaleEnabled = _SellDlgOn && enableResale;
@@ -2312,6 +2325,15 @@ class CAHSellItem : public IActionHandler
 	{
 		CDBCtrlSheet *sheet = dynamic_cast<CDBCtrlSheet *>(pCaller);
 		BotChatPageAll->Trade->startSellDialog(sheet, pCaller);
+
+		if (!NLGUI::CDBManager::getInstance()->getDbProp("UI:SAVE:QUICK_SELL")->getValueBool())
+			return;
+		// Shift and Ctrl press a button of the window at once: Shift the sale to the merchant, as Shift+Enter in the
+		// window, Ctrl the resale. When the window does not offer it, it stays open and says why.
+		const bool shift = Driver->AsyncListener.isKeyDown(KeySHIFT) || Driver->AsyncListener.isKeyDown(KeyLSHIFT) || Driver->AsyncListener.isKeyDown(KeyRSHIFT);
+		const bool ctrl = Driver->AsyncListener.isKeyDown(KeyCONTROL) || Driver->AsyncListener.isKeyDown(KeyLCONTROL) || Driver->AsyncListener.isKeyDown(KeyRCONTROL);
+		if (shift != ctrl && BotChatPageAll->Trade->isSaleOffered(sheet, ctrl))
+			CAHManager::getInstance()->runActionHandler("confirm_trade", pCaller, ctrl ? "resale=1" : "resale=0");
 	}
 };
 REGISTER_ACTION_HANDLER(CAHSellItem, "sell_item");
