@@ -112,7 +112,7 @@ void CFilesCopier::getFile(const QFileInfo &fileInfo, const QDir &srcDir, FilesT
 		file.src = fileInfo.filePath();
 		file.dst = dstPath;
 		file.size = fileInfo.size();
-		file.date = fileInfo.lastModified().toTime_t();
+		file.date = fileInfo.lastModified().toSecsSinceEpoch();
 		file.permissions = fileInfo.permissions();
 
 		files << file;
@@ -169,7 +169,7 @@ bool CFilesCopier::copyFiles(const FilesToCopy &files)
 
 		QFileInfo dstFileInfo(file.dst);
 
-		if (dstFileInfo.size() != file.size || dstFileInfo.lastModified().toTime_t() != file.date)
+		if (dstFileInfo.size() != file.size || dstFileInfo.lastModified().toSecsSinceEpoch() != file.date)
 		{
 			// force deleting previous file since it was incomplete
 			QFile::remove(file.dst);

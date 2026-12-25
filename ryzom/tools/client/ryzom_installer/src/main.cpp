@@ -27,8 +27,9 @@
 #include "config.h"
 #endif
 
-#ifdef QT_STATICPLUGIN
+#if defined(QT_STATICPLUGIN) && QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 
+// the CMake targets of Qt 6 link and import the plugins by themselves
 #include <QtPlugin>
 
 #if defined(Q_OS_WIN32)

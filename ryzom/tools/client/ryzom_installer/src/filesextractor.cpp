@@ -476,7 +476,7 @@ bool CFilesExtractor::extract7z()
 				QFileInfo currentFileInfo(destPath);
 
 				// skip file if same size and same modification date
-				if (currentFileInfo.lastModified().toTime_t() == modificationTime && currentFileInfo.size() == uncompressedSize)
+				if (currentFileInfo.lastModified().toSecsSinceEpoch() == modificationTime && currentFileInfo.size() == uncompressedSize)
 				{
 					// update progress
 					totalUncompressed += uncompressedSize;
@@ -697,7 +697,7 @@ bool CFilesExtractor::extractZip()
 			f.commit();
 
 			// set the right modification date
-			if (!NLMISC::CFile::setFileModificationDate(qToUtf8(absPath), fi.lastModified.toTime_t()))
+			if (!NLMISC::CFile::setFileModificationDate(qToUtf8(absPath), fi.lastModified.toSecsSinceEpoch()))
 			{
 				nlwarning("Unable to change date of %s", Q2C(absPath));
 			}

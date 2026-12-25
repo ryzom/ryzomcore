@@ -118,7 +118,7 @@ void CUninstallDialog::showEvent(QShowEvent *event)
 	QDialog::showEvent(event);
 
 	// update size of all components sizes in a thread to not block interface
-	QtConcurrent::run(this, &CUninstallDialog::updateSizes);
+	QThreadPool::globalInstance()->start([this]() { updateSizes(); });
 }
 
 void CUninstallDialog::setSelectedComponents(const SComponents &components)

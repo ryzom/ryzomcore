@@ -49,7 +49,6 @@
 
 #ifdef USE_QT5
 #include <QtWidgets/QtWidgets>
-#include <QtConcurrent/QtConcurrent>
 #endif
 
 #include <string>

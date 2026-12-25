@@ -151,7 +151,7 @@ void COperationDialog::processInstallNextStep()
 		break;
 
 		case ExtractDownloadedData:
-		QtConcurrent::run(this, &COperationDialog::extractDownloadedData);
+		QThreadPool::globalInstance()->start([this]() { extractDownloadedData(); });
 		break;
 
 		case DownloadClient:
@@ -159,27 +159,27 @@ void COperationDialog::processInstallNextStep()
 		break;
 
 		case ExtractDownloadedClient:
-		QtConcurrent::run(this, &COperationDialog::extractDownloadedClient);
+		QThreadPool::globalInstance()->start([this]() { extractDownloadedClient(); });
 		break;
 
 		case CopyDataFiles:
-		QtConcurrent::run(this, &COperationDialog::copyDataFiles);
+		QThreadPool::globalInstance()->start([this]() { copyDataFiles(); });
 		break;
 
 		case CopyProfileFiles:
-		QtConcurrent::run(this, &COperationDialog::copyProfileFiles);
+		QThreadPool::globalInstance()->start([this]() { copyProfileFiles(); });
 		break;
 
 		case CleanFiles:
-		QtConcurrent::run(this, &COperationDialog::cleanFiles);
+		QThreadPool::globalInstance()->start([this]() { cleanFiles(); });
 		break;
 
 		case ExtractBnpClient:
-		QtConcurrent::run(this, &COperationDialog::extractBnpClient);
+		QThreadPool::globalInstance()->start([this]() { extractBnpClient(); });
 		break;
 
 		case CopyInstaller:
-		QtConcurrent::run(this, &COperationDialog::copyInstaller);
+		QThreadPool::globalInstance()->start([this]() { copyInstaller(); });
 		break;
 
 		case UninstallOldClient:
@@ -289,14 +289,14 @@ void COperationDialog::processUpdateProfilesNextStep()
 	if (!m_removeComponents.profiles.isEmpty())
 	{
 		// delete profiles in another thread
-		QtConcurrent::run(this, &COperationDialog::deleteComponentsProfiles);
+		QThreadPool::globalInstance()->start([this]() { deleteComponentsProfiles(); });
 		return;
 	}
 
 	if (!m_addComponents.profiles.isEmpty())
 	{
 		// add profiles in another thread
-		QtConcurrent::run(this, &COperationDialog::addComponentsProfiles);
+		QThreadPool::globalInstance()->start([this]() { addComponentsProfiles(); });
 		return;
 	}
 
@@ -323,7 +323,7 @@ void COperationDialog::processUpdateProfilesNextStep()
 					m_currentServerId = server.id;
 
 					// uncompress it
-					QtConcurrent::run(this, &COperationDialog::extractDownloadedData);
+					QThreadPool::globalInstance()->start([this]() { extractDownloadedData(); });
 					return;
 				}
 
@@ -379,19 +379,19 @@ void COperationDialog::processUninstallNextStep()
 
 	if (!m_removeComponents.servers.isEmpty())
 	{
-		QtConcurrent::run(this, &COperationDialog::deleteComponentsServers);
+		QThreadPool::globalInstance()->start([this]() { deleteComponentsServers(); });
 	}
 	else if (!m_removeComponents.profiles.isEmpty())
 	{
-		QtConcurrent::run(this, &COperationDialog::deleteComponentsProfiles);
+		QThreadPool::globalInstance()->start([this]() { deleteComponentsProfiles(); });
 	}
 	else if (m_removeComponents.downloadedFiles)
 	{
-		QtConcurrent::run(this, &COperationDialog::deleteComponentsDownloadedFiles);
+		QThreadPool::globalInstance()->start([this]() { deleteComponentsDownloadedFiles(); });
 	}
 	else if (m_removeComponents.installer)
 	{
-		QtConcurrent::run(this, &COperationDialog::deleteComponentsInstaller);
+		QThreadPool::globalInstance()->start([this]() { deleteComponentsInstaller(); });
 	}
 	else
 	{

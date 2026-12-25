@@ -53,17 +53,17 @@ void CProfile::saveToSettings(QSettings &settings) const
 
 bool CProfile::isValid(QString &error) const
 {
-	QRegExp idReg("^[0-9a-z_]+$");
+	QRegularExpression idReg("\\A[0-9a-z_]+\\z");
 
-	if (!idReg.exactMatch(id))
+	if (!idReg.match(id).hasMatch())
 	{
 		error = QApplication::tr("Profile ID %1 is using invalid characters (only lowercase letters, numbers and underscore are allowed)").arg(id);
 		return false;
 	}
 
-	QRegExp nameReg("[/\\\\<>?*:.%|\"]");
+	QRegularExpression nameReg("[/\\\\<>?*:.%|\"]");
 
-	int pos = nameReg.indexIn(name);
+	int pos = nameReg.match(name).capturedStart();
 
 	if (pos > -1)
 	{

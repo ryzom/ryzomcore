@@ -432,15 +432,15 @@ void CDownloader::onHeadFinished()
 	else if (status == 206)
 	{
 		// server supports resume
-		QRegExp regexp("^bytes ([0-9]+)-([0-9]+)/([0-9]+)$");
+		const QRegularExpressionMatch range = QRegularExpression("\\Abytes ([0-9]+)-([0-9]+)/([0-9]+)\\z").match(contentRange);
 
-		if (m_supportsAcceptRanges && regexp.exactMatch(contentRange))
+		if (m_supportsAcceptRanges && range.hasMatch())
 		{
 			m_supportsContentRange = true;
-			m_offset = regexp.cap(1).toLongLong();
+			m_offset = range.captured(1).toLongLong();
 
 			// when resuming, Content-Length is the size of missing parts to download
-			m_size = regexp.cap(3).toLongLong();
+			m_size = range.captured(3).toLongLong();
 			m_sizeKnown = true;
 
 			// update offset and size
@@ -460,12 +460,12 @@ void CDownloader::onHeadFinished()
 	// the range starts at or after the end of the file, whose size the answer gives
 	else if (status == 416)
 	{
-		QRegExp regexp("^bytes \\*/([0-9]+)$");
+		const QRegularExpressionMatch range = QRegularExpression("\\Abytes \\*/([0-9]+)\\z").match(contentRange);
 
 		// with the size known, the part is complete or larger than the file, the rules for such a part apply
-		if (m_supportsAcceptRanges && regexp.exactMatch(contentRange) && (m_offset >= regexp.cap(1).toLongLong()))
+		if (m_supportsAcceptRanges && range.hasMatch() && (m_offset >= range.captured(1).toLongLong()))
 		{
-			m_size = regexp.cap(1).toLongLong();
+			m_size = range.captured(1).toLongLong();
 			m_sizeKnown = true;
 			m_supportsContentRange = false;
 
@@ -551,7 +551,7 @@ void CDownloader::onDownloadFinished()
 		if (m_sizeKnown ? (fileSize == m_size) : (noError && (status == 200)))
 		{
 			// the date tells a later run that a part file of this size is complete
-			if (!NLMISC::CFile::setFileModificationDate(m_fullPath.toUtf8().constData(), m_lastModified.toTime_t()))
+			if (!NLMISC::CFile::setFileModificationDate(m_fullPath.toUtf8().constData(), m_lastModified.toSecsSinceEpoch()))
 			{
 				nlwarning("Unable to set the date of %s to the one of the file on the server", Q2C(m_fullPath));
 			}

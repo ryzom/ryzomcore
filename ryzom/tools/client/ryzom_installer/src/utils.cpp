@@ -449,12 +449,14 @@ QString getVersionFromExecutable(const QString &path, const QString &workingDire
 		QString versionString = QString::fromUtf8(data);
 
 		// parse version from output (client)
-		QRegExp reg("([A-Za-z0-1_.]+) ((DEV|FV) ([0-9.]+))");
-		if (reg.indexIn(versionString) > -1) return reg.cap(2);
+		QRegularExpression reg("([A-Za-z0-1_.]+) ((DEV|FV) ([0-9.]+))");
+		QRegularExpressionMatch match = reg.match(versionString);
+		if (match.hasMatch()) return match.captured(2);
 
 		// parse version from output (other tools)
 		reg.setPattern("([A-Za-z_ ]+) ([0-9.]+)");
-		if (reg.indexIn(versionString) > -1) return reg.cap(2);
+		match = reg.match(versionString);
+		if (match.hasMatch()) return match.captured(2);
 	}
 
 #ifdef Q_OS_WIN

@@ -354,8 +354,8 @@ QString CConfigFile::getMenuDirectory() const
 
 bool CConfigFile::has64bitsOS()
 {
-#ifdef Q_OS_WIN32
-	// 64 bits only supported under Vista and up
+#if defined(Q_OS_WIN32) && QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+	// 64 bits only supported under Vista and up (Qt 6 itself needs Windows 10)
 	if (QSysInfo::windowsVersion() < QSysInfo::WV_VISTA) return false;
 #endif
 
@@ -499,7 +499,7 @@ QString CConfigFile::expandVariables(const QString &str) const
 {
 	QString res = str;
 
-	res.replace("$TIMESTAMP", QString::number(QDateTime::currentDateTime().toTime_t()));
+	res.replace("$TIMESTAMP", QString::number(QDateTime::currentDateTime().toSecsSinceEpoch()));
 	res.replace("$LANG", m_language);
 	res.replace("$ARCH", getClientArch());
 	res.replace("$PRODUCT_NAME", m_productName);

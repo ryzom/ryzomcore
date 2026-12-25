@@ -9,11 +9,11 @@ CONFIGURE_FILE(translations/translations.qrc ${CMAKE_CURRENT_BINARY_DIR}/transla
 LIST(APPEND CLIENT_INSTALL_RCS ${CMAKE_CURRENT_BINARY_DIR}/translations.qrc)
 
 #  uncomment this line if you want to update original translations
-#  QT5_CREATE_TRANSLATION(CLIENT_INSTALL_Q ${CLIENT_INSTALL_UIS} ${SRC} ${CLIENT_INSTALL_TRANS} OPTIONS -I ${CMAKE_CURRENT_SOURCE_DIR})
-QT5_ADD_TRANSLATION(CLIENT_INSTALL_QM ${CLIENT_INSTALL_TRANS} ${CLIENT_INSTALL_BASE_TRANS})
-QT5_ADD_RESOURCES(CLIENT_INSTALL_RC_SRCS ${CLIENT_INSTALL_RCS})
-QT5_WRAP_CPP(CLIENT_INSTALL_MOC_SRC ${CLIENT_INSTALL_HDR})
-QT5_WRAP_UI(CLIENT_INSTALL_UI_HDRS ${CLIENT_INSTALL_UIS})
+#  QT_CREATE_TRANSLATION(CLIENT_INSTALL_Q ${CLIENT_INSTALL_UIS} ${SRC} ${CLIENT_INSTALL_TRANS} OPTIONS -I ${CMAKE_CURRENT_SOURCE_DIR})
+QT_ADD_TRANSLATION(CLIENT_INSTALL_QM ${CLIENT_INSTALL_TRANS} ${CLIENT_INSTALL_BASE_TRANS})
+QT_ADD_RESOURCES(CLIENT_INSTALL_RC_SRCS ${CLIENT_INSTALL_RCS})
+QT_WRAP_CPP(CLIENT_INSTALL_MOC_SRC ${CLIENT_INSTALL_HDR})
+QT_WRAP_UI(CLIENT_INSTALL_UI_HDRS ${CLIENT_INSTALL_UIS})
 
 SOURCE_GROUP("Source" FILES ${SRC})
 SOURCE_GROUP("Resources" FILES ${CLIENT_INSTALL_RCS})
@@ -71,14 +71,31 @@ TARGET_LINK_LIBRARIES(ryzom_installer_qt
         Qt::Widgets
 )
 
+# The game and its data are downloaded by https
+GET_TARGET_PROPERTY(CLIENT_INSTALL_QT_DISABLED Qt${QT_VERSION_MAJOR}::Network QT_DISABLED_PUBLIC_FEATURES)
+IF("ssl" IN_LIST CLIENT_INSTALL_QT_DISABLED)
+  MESSAGE(WARNING "Ryzom Installer: Qt ${QT_VERSION} is built without TLS, every download by https will fail. Build it with a Qt that has TLS, such as the Qt 6 of the externals (WITH_QT6)")
+ENDIF()
+
 IF(WIN32)
-  FIND_PACKAGE(Qt5WinExtras)
   TARGET_LINK_LIBRARIES(ryzom_installer_qt
           PRIVATE
           NeL::misc
-          Qt::WinExtras
           ${WINSDK_LIBRARY_DIR}/Version.lib
   )
+  # Qt 6 has no WinExtras: the progress is not shown on the button of the taskbar
+  IF(NOT TARGET Qt6::Core)
+    FIND_PACKAGE(Qt5WinExtras)
+    TARGET_LINK_LIBRARIES(ryzom_installer_qt PRIVATE Qt::WinExtras)
+  ENDIF()
+ENDIF()
+
+# NeL links the libpng of the externals, by its import library, and a static Qt 6 links a libpng of its own: the linker
+# takes some functions from one and then meets them again in the other. Everything comes from the one of Qt when that is
+# linked whole, the import library is then asked for nothing.
+IF(MSVC AND TARGET Qt6::BundledLibpng)
+  TARGET_LINK_LIBRARIES(ryzom_installer_qt PRIVATE $<LINK_LIBRARY:WHOLE_ARCHIVE,Qt6::BundledLibpng>)
+  SET_PROPERTY(TARGET ryzom_installer_qt PROPERTY "LINK_LIBRARY_OVERRIDE_Qt6::BundledLibpng" WHOLE_ARCHIVE)
 ENDIF()
 
 IF(WITH_PCH)
