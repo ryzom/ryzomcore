@@ -194,6 +194,9 @@ namespace NLGUI
 		 */
 		void	setTextFormatTaged(const std::string &text);
 
+		/// The text as setTextFormatTaged shows it, without the tags it reads: @{RGBA}, @{Tnnn} and @{Htooltip}
+		static std::string removeFormatTags(const std::string &text);
+
 		void	setSingleLineTextFormatTaged(const std::string &text);
 
 		// Remove end space

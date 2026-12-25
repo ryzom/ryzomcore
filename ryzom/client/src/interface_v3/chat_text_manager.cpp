@@ -559,7 +559,7 @@ public:
 		CGroupParagraph *pGP = dynamic_cast<CGroupParagraph *>(pCaller);
 		if (pGP) pGP->disableTempOver();
 
-		CAHManager::getInstance()->runActionHandler("copy_to_clipboard", nullptr, LastSelectedChat);
+		CAHManager::getInstance()->runActionHandler("copy_to_clipboard", nullptr, CViewText::removeFormatTags(LastSelectedChat));
 		CWidgetManager::getInstance()->disableModalWindow();
 	}
 };

@@ -3546,6 +3546,16 @@ namespace NLGUI
 	}
 
 	// ***************************************************************************
+	std::string CViewText::removeFormatTags(const std::string &text)
+	{
+		std::string result;
+		std::vector<CFormatTag> formatTags;
+		std::vector<std::string> tooltips;
+		buildFormatTagText(text, result, formatTags, tooltips);
+		return result;
+	}
+
+	// ***************************************************************************
 	void	CViewText::setTextFormatTaged(const std::string &text)
 	{
 		if( text.empty() )
