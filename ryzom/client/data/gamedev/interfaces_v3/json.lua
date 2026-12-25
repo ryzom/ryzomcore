@@ -187,21 +187,36 @@ local function codepoint_to_utf8(n)
 end
 
 
-local function parse_unicode_escape(s)
-  local n1 = tonumber( s:sub(3, 6),  16 )
-  local n2 = tonumber( s:sub(9, 12), 16 )
-  -- Surrogate pair?
-  if n2 then
-    return codepoint_to_utf8((n1 - 0xd800) * 0x400 + (n2 - 0xdc00) + 0x10000)
-  else
-    return codepoint_to_utf8(n1)
+-- The escapes of the string s in reading order: an escaped backslash ends its escape, so "\\u0041" is the six
+-- characters \u0041, not A
+local function unescape(s)
+  local out, k = {}, 1
+  while true do
+    local b = s:find("\\", k, true)
+    if not b then
+      break
+    end
+    table.insert(out, s:sub(k, b - 1))
+    if s:sub(b + 1, b + 1) == "u" then
+      local n = tonumber(s:sub(b + 2, b + 5), 16)
+      k = b + 6
+      -- Surrogate pair?
+      if n >= 0xd800 and n <= 0xdbff and s:find("^\\u[dD][c-fC-F]%x%x", k) then
+        n = (n - 0xd800) * 0x400 + (tonumber(s:sub(k + 2, k + 5), 16) - 0xdc00) + 0x10000
+        k = k + 6
+      end
+      table.insert(out, codepoint_to_utf8(n))
+    else
+      table.insert(out, escape_char_map_inv[s:sub(b, b + 1)])
+      k = b + 2
+    end
   end
+  table.insert(out, s:sub(k))
+  return table.concat(out)
 end
 
 
 local function parse_string(str, i)
-  local has_unicode_escape = false
-  local has_surrogate_escape = false
   local has_escape = false
   local last
   for j = i + 1, #str do
@@ -214,33 +229,22 @@ local function parse_string(str, i)
     if last == 92 then -- "\\" (escape char)
       if x == 117 then -- "u" (unicode escape sequence)
         local hex = str:sub(j + 1, j + 5)
-        if not hex:find("%x%x%x%x") then
+        if not hex:find("^%x%x%x%x") then
           decode_error(str, j, "invalid unicode escape in string")
-        end
-        if hex:find("^[dD][89aAbB]") then
-          has_surrogate_escape = true
-        else
-          has_unicode_escape = true
         end
       else
         local c = string.char(x)
         if not escape_chars[c] then
           decode_error(str, j, "invalid escape char '" .. c .. "' in string")
         end
-        has_escape = true
       end
+      has_escape = true
       last = nil
 
     elseif x == 34 then -- '"' (end of string)
       local s = str:sub(i + 1, j - 1)
-      if has_surrogate_escape then 
-        s = s:gsub("\\u[dD][89aAbB]..\\u....", parse_unicode_escape)
-      end
-      if has_unicode_escape then 
-        s = s:gsub("\\u....", parse_unicode_escape)
-      end
       if has_escape then
-        s = s:gsub("\\.", escape_char_map_inv)
+        s = unescape(s)
       end
       return s, j + 1
     
