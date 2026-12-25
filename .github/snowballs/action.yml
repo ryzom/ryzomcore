@@ -85,7 +85,7 @@ runs:
       shell: bash
       run: ctest --preset snowballs
 
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       if: ( !cancelled() )
       with:
         name: snowballs-${{ inputs.os }}-test-results
