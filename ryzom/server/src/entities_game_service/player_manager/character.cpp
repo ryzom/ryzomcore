@@ -7996,6 +7996,10 @@ void CCharacter::sendMessageToClient( uint32 userId, NLNET::CMessage& msgout )
 //----------------------------------------------------------------------------
 void CCharacter::sendUserChar( uint32 userId, uint8 scenarioSeason, const R2::TUserRole& userRole )
 {
+	// before USER_CHAR: the client chooses its season from the clock when it loads the continent. Also sent when the offset
+	// is 0, the client may come from a shard with another one
+	PlayerManager.synchronizeClientRyzomTime( _Id );
+
 	CBitMemStream bms1;
 	GenericMsgManager.pushNameToStream( "CONNECTION:USER_CHAR", bms1 );
 

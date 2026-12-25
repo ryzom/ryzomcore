@@ -79,6 +79,7 @@
 #include "interface_v3/bar_manager.h"
 #include "permanent_ban.h"
 #include "global.h"
+#include "time_client.h"
 #include "connection.h"
 #include "faction_war_manager.h"
 #include "far_tp.h"
@@ -2194,24 +2195,17 @@ void impulseMountAbort(NLMISC::CBitMemStream &impulse)
 
 //-----------------------------------------------
 // impulseRyzomTime :
-// Synchronize the ryzom time with the server.
+// The server tells how many ticks its Ryzom clock is ahead of the server tick. The main loop computes the time of day,
+// the date and the weather from it at the next tick. The season only changes when a continent is loaded.
 //-----------------------------------------------
-/*
 void impulseRyzomTime(NLMISC::CBitMemStream &impulse)
 {
-	nlinfo("impulseRyzomTime: Ryzom Time Received");
-	uint32 serverTick;
-	float ryzomTime;
-	uint32 ryzomDay;
-	impulse.serial(serverTick);
-	impulse.serial(ryzomTime);
-	impulse.serial(ryzomDay);
-	nlinfo("impulseRyzomTime: Day '%d' Time '%f'.", ryzomDay, ryzomTime);
-
-	// Initialize
-	RT.setOrigin( serverTick, ryzomDay, ryzomTime );
+	uint32 offset;
+	impulse.serial(offset);
+	nlinfo("impulseRyzomTime: Ryzom clock %u ticks ahead of the server tick", offset);
+	RT.setTickOffset(offset);
 }// impulseRyzomTime //
-*/
+
 //-----------------------------------------------
 // impulseWhere :
 // Display server position
@@ -3708,6 +3702,7 @@ void initializeNetwork()
 	GenericMsgHeaderMngr.setCallback("CONNECTION:READY",				impulseServerReady);
 	GenericMsgHeaderMngr.setCallback("CONNECTION:VALID_NAME",			impulseCharNameValid);
 	GenericMsgHeaderMngr.setCallback("CONNECTION:SHARD_ID",				impulseShardId);
+	GenericMsgHeaderMngr.setCallback("CONNECTION:TIME_DATE_SYNCHRO",	impulseRyzomTime);
 	GenericMsgHeaderMngr.setCallback("CONNECTION:SERVER_QUIT_OK",		impulseServerQuitOk);
 	GenericMsgHeaderMngr.setCallback("CONNECTION:SERVER_QUIT_ABORT",	impulseServerQuitAbort);
 	GenericMsgHeaderMngr.setCallback("CONNECTION:MAIL_AVAILABLE",		impulseMailNotification);

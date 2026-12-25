@@ -47,6 +47,10 @@ void releaseAdmin();
 #endif
 void initCommandsPrivileges(const std::string & fileName);
 void initPositionFlags(const std::string & fileName);
+/// load the offset of the Ryzom clock saved by the command addTime
+void initRyzomTimeOffset();
+/// send the offset of the Ryzom clock to an AI service
+void sendRyzomTimeOffsetToAIS(NLNET::TServiceId serviceId);
 void getUCstringFromHash(const std::string & hash, ucstring & finaltext);
 std::string getStringFromHash(const std::string &hash);
 

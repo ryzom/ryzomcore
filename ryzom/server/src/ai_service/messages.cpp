@@ -41,6 +41,7 @@
 
 
 #include "game_share/tick_event_handler.h"
+#include "game_share/time_weather_season/time_date_season_manager.h"
 #include "messages.h"
 #include "server_share/msg_brick_service.h"
 #include "server_share/msg_ai_service.h"
@@ -155,8 +156,19 @@ extern void cbSpawnEasterEgg( NLNET::CMessage& msgin, const std::string &service
 extern void cbDespawnEasterEgg( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
 
 
+// The EGS moved the Ryzom clock (command addTime), or tells its offset to a service that just started
+static void cbRyzomTimeOffset( NLNET::CMessage& msgin, const std::string &/* serviceName */, NLNET::TServiceId /* serviceId */ )
+{
+	uint32 offset;
+	msgin.serial(offset);
+	CTimeDateSeasonManager::getRyzomTimeNoConstReference().setTickOffset(offset);
+	nlinfo("Ryzom clock: %u ticks ahead of the game cycle", offset);
+}
+
+
 TUnifiedCallbackItem CbArray[] = 
 {
+	{	"RYZOM_TIME_OFFSET",				cbRyzomTimeOffset				},
 	{	"ADDED_ENTITIES",					cbAddEntities,					},
 	{	"SRC_SPWN_VLD",						cbValidateSourceSpawn			},
 	{	"S_SRC_SPWN_VLD",					cbValidateSimpleSourceSpawn		},
