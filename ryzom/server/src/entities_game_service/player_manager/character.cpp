@@ -10147,7 +10147,11 @@ bool CCharacter::buyRolemasterPhrase( const NLMISC::CSheetId &phraseId, uint16 k
 	if (testRestrictions)
 	{
 		if ( bot->getOriginShopSelector().empty() )
+		{
+			nlwarning("ASSET ERROR: the rolemaster %s has no origin (people) in its shop list, the sheet %s is refused to player %s",
+			    bot->getId().toString().c_str(), phraseId.toString().c_str(), _Id.toString().c_str());
 			return false;
+		}
 
 		EGSPD::CPeople::TPeople people = EGSPD::CPeople::Common;
 		for( vector< uint32 >::const_iterator it = bot->getOriginShopSelector().begin(); it != bot->getOriginShopSelector().end(); ++it )
@@ -10193,7 +10197,11 @@ bool CCharacter::buyRolemasterPhrase( const NLMISC::CSheetId &phraseId, uint16 k
 //	EGSPD::buyAction(_Id, phraseId.toString(), spPrice);
 
 	if ( ! learnPrebuiltPhrase(phraseId, knownPhraseIndex, false, (knownPhraseIndex==0) ) )
+	{
+		nlwarning("Server refused buy phrase action for player %s, phrase %s, it cannot be learnt in slot %u or was learnt before",
+		    _Id.toString().c_str(), phraseId.toString().c_str(), (uint)knownPhraseIndex);
 		return false;
+	}
 
 	spendSP( (double)spPrice, spType );
 
