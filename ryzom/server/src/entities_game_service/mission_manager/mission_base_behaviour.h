@@ -211,11 +211,37 @@ protected:
 
 	template <class DBType>
 	uint _updateCompass(CCharacter & user, DBType &missionDb);
-	
+
+	/// The name of a target that was sent to a character for one of the TARGET entries of the mission. Each character of
+	/// a team or guild mission has its own, and an entry shows another target once one before it is removed.
+	struct CSentTargetName
+	{
+		CSentTargetName()
+			: BotId(0)
+			, Place(0)
+			, BotName(0)
+			, TitleId(0)
+		{
+		}
+
+		/// the target, as in CMissionCompassPD
+		uint32 BotId;
+		uint32 Place;
+		/// the name the bot had (its NAME_STRING_ID), 0 for a place
+		uint32 BotName;
+		/// the dynamic string the name was sent as, 0 when no name was sent
+		uint32 TitleId;
+	};
+	typedef std::map<NLMISC::CEntityId, std::vector<CSentTargetName> > TSentTargetNames;
+
 	CMissionEvent::TResult processEventForStep( const TDataSetRow & userRow,  EGSPD::CActiveStepPD & step, CMissionEvent & event );
 	EGSPD::CMissionPD*	_Mission;
 	TProcessingState	_ProcessingState;
 	uint8				_ClientIndex;
+
+private:
+	/// for each character whose compass is updated, what the TARGET entries were given
+	TSentTargetNames	m_SentTargetNames;
 };
 
 #endif // RY_MISSION_BASE_BEHAVIOUR_H

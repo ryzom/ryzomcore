@@ -517,21 +517,6 @@ public:
 
 public:
 
-	/// \name User defined attributes and methods
-	// @{
-		
-	/**
-	 * This code was verbatim copied from source file
-	 */
-	
-	// User code appended in mission.pds
-	uint32							NameStringId;
-	std::string						NameString;
-	// @}
-
-
-public:
-
 	/// \name Public constructor
 	// @{
 		
@@ -613,7 +598,7 @@ protected:
 };
 
 /** CMissionTeleportPD
- * defined at entities_game_service/pd_scripts/mission.pds:49
+ * defined at entities_game_service/pd_scripts/mission.pds:35
  */
 class CMissionTeleportPD : public RY_PDS::IPDBaseData
 {
@@ -745,7 +730,7 @@ protected:
 };
 
 /** CMissionInsidePlacePD
- * defined at entities_game_service/pd_scripts/mission.pds:55
+ * defined at entities_game_service/pd_scripts/mission.pds:41
  */
 class CMissionInsidePlacePD : public RY_PDS::IPDBaseData
 {
@@ -881,7 +866,7 @@ protected:
 };
 
 /** CMissionOutsidePlacePD
- * defined at entities_game_service/pd_scripts/mission.pds:61
+ * defined at entities_game_service/pd_scripts/mission.pds:47
  */
 class CMissionOutsidePlacePD : public RY_PDS::IPDBaseData
 {
@@ -1017,7 +1002,7 @@ protected:
 };
 
 /** CHandledAIGroupPD
- * defined at entities_game_service/pd_scripts/mission.pds:68
+ * defined at entities_game_service/pd_scripts/mission.pds:54
  */
 class CHandledAIGroupPD : public RY_PDS::IPDBaseData
 {
@@ -1153,7 +1138,7 @@ protected:
 };
 
 /** CMissionPD
- * defined at entities_game_service/pd_scripts/mission.pds:75
+ * defined at entities_game_service/pd_scripts/mission.pds:61
  */
 class CMissionPD : public RY_PDS::IPDBaseData, public CMissionBaseBehaviour
 {
@@ -1460,7 +1445,7 @@ protected:
 };
 
 /** CMissionGuildPD
- * defined at entities_game_service/pd_scripts/mission.pds:135
+ * defined at entities_game_service/pd_scripts/mission.pds:121
  */
 class CMissionGuildPD : public CMissionPD
 {
@@ -1583,7 +1568,7 @@ protected:
 };
 
 /** CMissionTeamPD
- * defined at entities_game_service/pd_scripts/mission.pds:139
+ * defined at entities_game_service/pd_scripts/mission.pds:125
  */
 class CMissionTeamPD : public CMissionPD
 {
@@ -1706,7 +1691,7 @@ protected:
 };
 
 /** CMissionSoloPD
- * defined at entities_game_service/pd_scripts/mission.pds:144
+ * defined at entities_game_service/pd_scripts/mission.pds:130
  */
 class CMissionSoloPD : public CMissionPD
 {
@@ -1829,7 +1814,7 @@ protected:
 };
 
 /** CMissionContainerPD
- * defined at entities_game_service/pd_scripts/mission.pds:148
+ * defined at entities_game_service/pd_scripts/mission.pds:134
  */
 class CMissionContainerPD : public RY_PDS::IPDBaseData
 {

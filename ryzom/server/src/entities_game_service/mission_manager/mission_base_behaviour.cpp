@@ -1417,8 +1417,7 @@ void CMissionBaseBehaviour::_updateUserJournalEntry( CCharacter & user, DBType &
 	}
 
 //	uint nbEntry = updateCompass(user,dbPrefix);
-	// A CSR has no compass for the mission: the name of a target is sent when it changes, to the one user whose compass
-	// is updated then, and the compass is kept up to date for the characters of the mission only
+	// A CSR has no compass for the mission: the compass is kept up to date for the characters of the mission only
 	uint nbEntry = monitoring ? 0 : _updateCompass(user, missionDb);
 	for ( uint i = nbEntry ; i < NB_JOURNAL_COORDS; i++ )
 	{
@@ -1465,13 +1464,14 @@ template <class DBType>
 uint CMissionBaseBehaviour::_updateCompass(CCharacter & user, DBType &missionDb)
 {
 	uint compassIdx = 0;
+	std::vector<CSentTargetName> &sentNames = m_SentTargetNames[user.getId()];
 	for ( map<uint32,EGSPD::CMissionCompassPD>::iterator it = _Mission->getCompassBegin(); it != _Mission->getCompassEnd(); ++it )
 	{
-		TVectorParamCheck params(1);
 		sint32 x = 0;
 		sint32 y = 0;
-		bool updateTitle = false;
-		uint32 newTitleId;
+		// the target has a name to show: a place, or a bot that is spawned
+		uint32 botName = 0;
+		CPlace * place = NULL;
 
 		if ( (*it).second.getPlace() == CAIAliasTranslator::Invalid )
 		{
@@ -1481,37 +1481,17 @@ uint CMissionBaseBehaviour::_updateCompass(CCharacter & user, DBType &missionDb)
 				x = c->getState().X();
 				y = c->getState().Y();
 
-				// Send the bot name to the client if not already done (or if the name has changed)
 				CMirrorPropValueRO<TYPE_NAME_STRING_ID> botNameId( TheDataset, c->getEntityRowId(), DSPropertyNAME_STRING_ID );
-				if ( botNameId() != (*it).second.NameStringId )
-				{
-					params[0].Type = STRING_MANAGER::bot;
-					params[0].setEIdAIAlias( CAIAliasTranslator::getInstance()->getEntityId( (*it).second.getBotId() ),  (*it).second.getBotId()  );
-					updateTitle = true;
-					newTitleId = STRING_MANAGER::sendStringToClient( user.getEntityRowId(),"COMPASS_BOT",params );
-					(*it).second.NameStringId = botNameId();
-					(*it).second.NameString.clear();
-				}
+				botName = botNameId();
 			}
 		}
 		else
 		{
-			CPlace * place = CZoneManager::getInstance().getPlaceFromAlias( (*it).second.getPlace() );
+			place = CZoneManager::getInstance().getPlaceFromAlias( (*it).second.getPlace() );
 			if ( place )
 			{
 				x = place->getCenterX();
 				y = place->getCenterY();
-
-				// Send the place name to the client if not already done (or if the name has changed)
-				if ( place->getName() != (*it).second.NameString )
-				{
-					params[0].Identifier = place->getName();
-					params[0].Type = STRING_MANAGER::place;
-					updateTitle = true;
-					newTitleId = STRING_MANAGER::sendStringToClient( user.getEntityRowId(),"COMPASS_PLACE",params );
-					(*it).second.NameString = place->getName();
-					(*it).second.NameStringId = 0;
-				}
 			}
 		}
 		/// ANTIBUG TO AVOID FLOODS
@@ -1540,9 +1520,41 @@ uint CMissionBaseBehaviour::_updateCompass(CCharacter & user, DBType &missionDb)
 				missionDb.getArray(_ClientIndex).getTARGET(compassIdx).setX(user._PropertyDatabase, x);
 				//				user._PropertyDatabase.x_setProp( node, "Y", y );
 				missionDb.getArray(_ClientIndex).getTARGET(compassIdx).setY(user._PropertyDatabase, y);
-				if ( updateTitle )
-					//					user._PropertyDatabase.x_setProp( node, "TITLE", newTitleId );
-					missionDb.getArray(_ClientIndex).getTARGET(compassIdx).setTITLE(user._PropertyDatabase, newTitleId);
+
+				// Send the name to the client if the entry does not show it already. The entry is looked at as well: it is
+				// empty after a login, and another mission may have used it.
+				if ( compassIdx >= sentNames.size() )
+					sentNames.resize( compassIdx + 1 );
+				CSentTargetName &sent = sentNames[compassIdx];
+				const bool hasName = botName != 0 || place != NULL;
+				bool upToDate = sent.BotId == (*it).second.getBotId() && sent.Place == (*it).second.getPlace()
+				    && sent.TitleId == missionDb.getArray(_ClientIndex).getTARGET(compassIdx).getTITLE(user._PropertyDatabase);
+				// a bot that is away keeps the name it was sent with
+				if ( hasName && (sent.TitleId == 0 || sent.BotName != botName) )
+					upToDate = false;
+				if ( !upToDate )
+				{
+					sent.BotId = (*it).second.getBotId();
+					sent.Place = (*it).second.getPlace();
+					sent.BotName = botName;
+					sent.TitleId = 0;
+					if ( hasName )
+					{
+						TVectorParamCheck params(1);
+						if ( place != NULL )
+						{
+							params[0].Identifier = place->getName();
+							params[0].Type = STRING_MANAGER::place;
+						}
+						else
+						{
+							params[0].Type = STRING_MANAGER::bot;
+							params[0].setEIdAIAlias( CAIAliasTranslator::getInstance()->getEntityId( sent.BotId ), sent.BotId );
+						}
+						sent.TitleId = STRING_MANAGER::sendStringToClient( user.getEntityRowId(), place != NULL ? "COMPASS_PLACE" : "COMPASS_BOT", params );
+					}
+					missionDb.getArray(_ClientIndex).getTARGET(compassIdx).setTITLE(user._PropertyDatabase, sent.TitleId);
+				}
 				//			}
 			}
 			compassIdx++;

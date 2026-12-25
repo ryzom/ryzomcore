@@ -26,20 +26,6 @@ file "entities_game_service/mission_pd"
 
 	class CMissionCompassPD key(Index)
 	{
-		onInit
-		@[
-			NameStringId = 0;
-			NameString.clear();
-		]@
-
-		@[
-
-			// User code appended in mission.pds
-			uint32							NameStringId;
-			std::string						NameString;
-
-		]@
-
 		uint32								Index;
 		uint32								Place;
 		uint32								BotId;

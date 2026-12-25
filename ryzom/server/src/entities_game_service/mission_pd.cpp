@@ -661,11 +661,6 @@ void							CMissionCompassPD::pds__setParentUnnotified(CMissionPD* __parent)
 }
 void							CMissionCompassPD::pds__notifyInit()
 {
-	{
-		// CMissionCompassPD init user code, defined at entities_game_service/pd_scripts/mission.pds:27
-		NameStringId = 0;
-		NameString.clear();
-	}
 }
 void							CMissionCompassPD::pds__notifyRelease()
 {
@@ -2532,7 +2527,7 @@ void							CMissionPD::pds__notifyInit()
 {
 	init();
 	{
-		// CMissionPD init user code, defined at entities_game_service/pd_scripts/mission.pds:75
+		// CMissionPD init user code, defined at entities_game_service/pd_scripts/mission.pds:61
 		_Mission = this;
 	}
 	for (std::map<uint32, CActiveStepPD>::iterator __it=_Steps.begin(); __it!=_Steps.end(); )
