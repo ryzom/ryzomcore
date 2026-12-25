@@ -326,7 +326,7 @@ ISoundDriver *ISoundDriver::createDriver(IStringMapperProvider *stringMapper, TD
 	// dll selected
 	std::string dllName = getDriverFileName(driverType);
 	if (dllName.empty())
-		throw ESoundDriverCantCreateDriver(("Driver '%s' not available for this platform", ISoundDriver::getDriverName(driverType)));
+		throw ESoundDriverCantCreateDriver(NLMISC::toString("Driver '%s' not available for this platform", ISoundDriver::getDriverName(driverType)));
 
 	CLibrary driverLib;
 
