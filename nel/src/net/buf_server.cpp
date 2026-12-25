@@ -1181,8 +1181,9 @@ void CServerReceiveTask::run()
 		}
 
 #ifdef NL_OS_UNIX
-		// Test wake-up pipe
-		if ( (!skip) && (FD_ISSET( _WakeUpPipeHandle[PipeRead], &readers )) )
+		// Test wake-up pipe. Always empty it when it is ready, even when there is no connection (skip):
+		// a byte left in it would make the next select() return at once, forever (busy loop).
+		if ( FD_ISSET( _WakeUpPipeHandle[PipeRead], &readers ) )
 		{
 			uint8 b;
 			if ( read( _WakeUpPipeHandle[PipeRead], &b, 1 ) == -1 ) // we were woken-up by the wake-up pipe
