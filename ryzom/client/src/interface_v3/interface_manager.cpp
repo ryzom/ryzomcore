@@ -3393,6 +3393,7 @@ void CInterfaceManager::initEmotes()
 	betaTester = pSM->isTitleUnblocked(CHARACTER_TITLE::FBT);
 	string	previousMind;
 	CGroupSubMenu *pFirstMenu = nullptr;
+	m_Emotes.clear();
 
 	for (list<CEmoteEntry>::const_iterator it = entries.begin(); it != entries.end(); it++)
 	{
@@ -3480,8 +3481,15 @@ void CInterfaceManager::initEmotes()
 					translateEmote(sTmp, sTranslatedName, sCommandName, sCommandNameAlt);
 
 					// Create a line
-					pMenu->addLine (sTranslatedName + " (/" + sCommandName + ")", "emote",
-						"nb="+toString(nEmoteNb)+"|behav="+toString(nBehav), sTmp);
+					CViewTextMenu *pLine = pMenu->addLine(sTranslatedName + " (/" + sCommandName + ")", "emote",
+					    "nb=" + toString(nEmoteNb) + "|behav=" + toString(nBehav), sTmp);
+					pMenu->setRightClickHandler(j, "toggle_favourite_emote");
+					pMenu->setRightClickHandlerParam(j, "nb=" + toString(nEmoteNb));
+					if (nBehav == 255)
+					{
+						m_TextEmoteColor = pLine->OldColor;
+						m_TextEmoteLines.push_back(pLine);
+					}
 				}
 			}
 
@@ -3500,6 +3508,11 @@ void CInterfaceManager::initEmotes()
 		// ------------------
 		if (!sTranslatedName.empty())
 		{
+			CEmote &emote = m_Emotes[nEmoteNb];
+			emote.Name = sTranslatedName;
+			emote.Label = sTranslatedName + " (/" + sCommandName + ")";
+			emote.Behaviour = nBehav;
+
 			if(ICommand::exists(sCommandName))
 			{
 				nlwarning("Translation for emote %s already exist: '%s' exist twice", sName.c_str(), sCommandName.c_str());
@@ -3539,6 +3552,8 @@ void CInterfaceManager::initEmotes()
 								"@{FFFF}/" + sCommandName,
 								"emote", "nb="+toString(nEmoteNb)+"|behav="+toString(nBehav),
 								"", "", "", false, false, true);
+						pMenu->setRightClickHandler(i, "toggle_favourite_emote");
+						pMenu->setRightClickHandlerParam(i, "nb=" + toString(nEmoteNb));
 
 						pMenu->removeLine (i+1);
 						break;
@@ -3560,7 +3575,39 @@ void CInterfaceManager::initEmotes()
 		pFirstMenu->addSeparatorAtIndex (8, "Negative");
 	}
 
+	updateEmoteColors();
 }
+
+// ***************************************************************************
+const CInterfaceManager::CEmote *CInterfaceManager::getEmote(uint32 emoteNb) const
+{
+	std::map<uint32, CEmote>::const_iterator it = m_Emotes.find(emoteNb);
+	return it != m_Emotes.end() ? &it->second : nullptr;
+}
+
+// ***************************************************************************
+void CInterfaceManager::updateEmoteColors()
+{
+	const bool dim = NLGUI::CDBManager::getInstance()->getDbProp("UI:SAVE:CHAT:DIM_TEXT_EMOTES")->getValueBool();
+	for (uint i = 0; i < m_TextEmoteLines.size(); ++i)
+	{
+		CViewTextMenu *line = m_TextEmoteLines[i];
+		// the menu draws its lines in OldColor
+		if (line)
+			line->OldColor = dim ? line->OldColorGrayed : m_TextEmoteColor;
+	}
+}
+
+// ***************************************************************************
+class CAHUpdateEmoteColors : public IActionHandler
+{
+public:
+	virtual void execute(CCtrlBase * /* pCaller */, const string & /* Params */) NL_OVERRIDE
+	{
+		CInterfaceManager::getInstance()->updateEmoteColors();
+	}
+};
+REGISTER_ACTION_HANDLER(CAHUpdateEmoteColors, "update_emote_colors");
 
 // ***************************************************************************
 void CInterfaceManager::uninitEmotes()

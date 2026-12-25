@@ -96,6 +96,8 @@ CGameContextMenu::CGameContextMenu()
 	_OutpostRightToBannish = nullptr;
 	for(uint i=0;i<BOTCHATTYPE::MaxR2MissionEntryDatabase;i++)
 		_MissionRing[i] = nullptr;
+	for (uint i = 0; i < NumFavouriteEmotes; ++i)
+		m_FavouriteEmote[i] = nullptr;
 }
 
 
@@ -180,6 +182,13 @@ void		CGameContextMenu::init(const std::string &srcMenuId)
 	{
 		_MissionRing[k]= NLGUI::CDBManager::getInstance()->getDbProp(toString("LOCAL:TARGET:CONTEXT_MENU:MISSION_RING:%d:TITLE", k), false);
 		_TextMissionRing[k] = toString(("ui:interface:" + menuId + ":mr%d").c_str(), (int) k);
+	}
+
+	// Favourite emotes DB and Text link
+	for (uint k = 0; k < NumFavouriteEmotes; ++k)
+	{
+		m_FavouriteEmote[k] = NLGUI::CDBManager::getInstance()->getDbProp(toString("UI:SAVE:EMOTE:FAVOURITE_%u", k), false);
+		m_TextFavouriteEmote[k] = "ui:interface:" + menuId + ":emote" + toString(k);
 	}
 
 
@@ -284,6 +293,8 @@ void CGameContextMenu::updateLines()
 	updateContextMenuOutpostBanish();
 
 	updateContextMenuMissionRing();
+
+	updateContextMenuEmotes(selection != nullptr);
 
 	setupContextMenuCantTalk(); // can't talk by default
 
@@ -828,6 +839,29 @@ void CGameContextMenu::updateContextMenuMissionsOptions( bool forceHide )
 				pVTM->setActive(false);
 			}
 		}
+	}
+}
+
+// ***************************************************************************
+void CGameContextMenu::updateContextMenuEmotes(bool hasTarget)
+{
+	CGroupSubMenu *root = _GroupMenu->getRootMenu();
+	for (uint k = 0; k < NumFavouriteEmotes; ++k)
+	{
+		CViewTextMenu *pVTM = m_TextFavouriteEmote[k];
+		if (!pVTM || !root)
+			continue;
+		// 0 for none, or the number of the emote + 1
+		const sint32 value = m_FavouriteEmote[k] && hasTarget ? m_FavouriteEmote[k]->getValue32() : 0;
+		const CInterfaceManager::CEmote *emote = value > 0 ? CInterfaceManager::getInstance()->getEmote(value - 1) : nullptr;
+		pVTM->setText(emote ? emote->Label : std::string());
+		pVTM->setActive(emote != nullptr);
+		const sint line = root->getLineFromId("emote" + toString(k));
+		if (!emote || line < 0)
+			continue;
+		root->setActionHandlerParam(line, "nb=" + toString(value - 1) + "|behav=" + toString((uint)emote->Behaviour));
+		root->setRightClickHandler(line, "toggle_favourite_emote");
+		root->setRightClickHandlerParam(line, "nb=" + toString(value - 1));
 	}
 }
 

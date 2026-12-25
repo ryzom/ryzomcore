@@ -107,6 +107,12 @@
 	<action id="stop"					name="uimGcmStopMove"			handler="context_stop"					params="" />
 	<action id="unseat"					name="uimUnmount"				handler="beast_order"	params="order=unmount|beast_index=0" />
 
+	<!-- the favourite emotes, chosen with a right click in the emote menu of the chat; name and params come from the code -->
+	<separator/>
+	<action id="emote0"					name=""							handler="emote"							params="" />
+	<action id="emote1"					name=""							handler="emote"							params="" />
+	<action id="emote2"					name=""							handler="emote"							params="" />
+
 	<separator/>
 	<action id="quit_team"				name="uimGcmQuitTeam"			handler="context_quit_team"				params="" />
 </group>

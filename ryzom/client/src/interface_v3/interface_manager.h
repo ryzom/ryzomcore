@@ -372,6 +372,18 @@ public:
 	void	uninitEmotes();
 	void	updateEmotes();
 
+	/// An emote the player can use
+	struct CEmote
+	{
+		std::string Name; // translated
+		std::string Label; // the text of its line in the emote menu
+		uint8 Behaviour; // its number in list.emot, 255 when it has no animation
+	};
+	/// The emote with this number in list.text_emotes, nullptr when the player cannot use it
+	const CEmote *getEmote(uint32 emoteNb) const;
+	/// Dim the emotes without an animation in the emote menu, or not, as UI:SAVE:CHAT:DIM_TEXT_EMOTES says
+	void updateEmoteColors();
+
 	// For Drag And drop, return true if the "CopyDrag" key is pressed (actually the ctrl key!)
 	bool	testDragCopyKey();
 
@@ -684,6 +696,10 @@ private:
 
 	bool						_EmotesInitialized;
 	std::vector<CEmoteCmd*>		_EmoteCmds;
+	std::map<uint32, CEmote> m_Emotes;
+	// The lines of the emotes without an animation in the emote menu, and the color they had
+	std::vector<NLMISC::CRefPtr<CViewTextMenu> > m_TextEmoteLines;
+	NLMISC::CRGBA m_TextEmoteColor;
 
 	// Item Carac requirement
 	sint32 _CurrentPlayerCharac[CHARACTERISTICS::NUM_CHARACTERISTICS];

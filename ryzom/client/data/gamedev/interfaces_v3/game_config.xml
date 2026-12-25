@@ -507,7 +507,8 @@
 			<instance template="tgcw_checkbox" id="show_times_in_chat_cb" text="uiShowTimesInChatCB" tooltip="uittShowTimesInChat" posparent="enter_dontquit_cb" posref="BL TL" x="0" y="-8" />
 			<instance template="tgcw_checkbox" id="show_dyn_channel_name_in_chat_cb" text="uiShowDynChannelNameInChatCB" tooltip="uittShowDynChannelNameInChat" posparent="show_times_in_chat_cb" posref="BL TL" x="0" y="-8" />
 			<instance template="tgcw_checkbox" id="show_online_offline_notifications_cb" text="uiShowOnlineOfflineNotifications" tooltip="uittShowOnlineOfflineNotifications" posparent="show_dyn_channel_name_in_chat_cb" posref="BL TL" x="0" y="-8" />
-			<instance template="tgcw_scrollbarint" id="font_size" text="uiFontSize" posref="BL TL" posparent="show_online_offline_notifications_cb" x="0" y="-8" />
+			<instance template="tgcw_checkbox" id="dim_text_emotes" text="uiDimTextEmotes" tooltip="uittDimTextEmotes" posparent="show_online_offline_notifications_cb" posref="BL TL" x="0" y="-8" />
+			<instance template="tgcw_scrollbarint" id="font_size" text="uiFontSize" posref="BL TL" posparent="dim_text_emotes" x="0" y="-8" />
 
 			<link expr="@UI:SAVE:CHAT:ENTER_DONT_QUIT_CB" target="enter_dontquit_cb:c:pushed" />
 			<link expr="@UI:SAVE:CHAT:SHOW_TIMES_IN_CHAT_CB" target="show_times_in_chat_cb:c:pushed" />
@@ -910,6 +911,7 @@
 			<param ui="chat_colors:show_times_in_chat_cb:c" type="db" widget="boolbut" link="UI:SAVE:CHAT:SHOW_TIMES_IN_CHAT_CB" realtime="true" />
 			<param ui="chat_colors:show_dyn_channel_name_in_chat_cb:c" type="db" widget="boolbut" link="UI:SAVE:CHAT:SHOW_DYN_CHANNEL_NAME_IN_CHAT_CB" realtime="true" />
 			<param ui="chat_colors:show_online_offline_notifications_cb:c" type="db" widget="boolbut" link="UI:SAVE:CHAT:SHOW_ONLINE_OFFLINE_NOTIFICATIONS_CB" realtime="true" />
+			<param ui="chat_colors:dim_text_emotes:c" type="db" widget="boolbut" link="UI:SAVE:CHAT:DIM_TEXT_EMOTES" realtime="true" />
 			<param ui="chat_colors:font_size:c" type="db" widget="sbint" link="UI:SAVE:CHAT:FONT_SIZE" min="9" max="20" realtime="true" />
 
 			<param ui="entity_colors:cc_user:c" type="db" widget="colbut" link="UI:SAVE:ENTITY:COLORS:USER" realtime="true" />

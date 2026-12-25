@@ -51,6 +51,8 @@ namespace NLMISC{
 class CGameContextMenu
 {
 public:
+	/// The emotes the player keeps in the menu (the right click on an emote, "toggle_favourite_emote")
+	static const uint NumFavouriteEmotes = 3;
 
 	/// Constructor
 	CGameContextMenu();
@@ -97,6 +99,7 @@ private:
 	void updateContextMenuOutpostState(uint options);
 	void updateContextMenuOutpostBanish();
 	void updateContextMenuMissionRing();
+	void updateContextMenuEmotes(bool hasTarget);
 
 	// talk.
 	void updateContextMenuTalkEntries(uint options);
@@ -124,6 +127,7 @@ private:
 	NLMISC::CCDBNodeLeaf	*_OutpostSheet;
 	NLMISC::CCDBNodeLeaf	*_OutpostRightToBannish;
 	NLMISC::CCDBNodeLeaf	*_MissionRing[BOTCHATTYPE::MaxR2MissionEntryDatabase];
+	NLMISC::CCDBNodeLeaf *m_FavouriteEmote[NumFavouriteEmotes];
 
 
 	CViewTextMenuPtr _TextLootAction;
@@ -181,6 +185,7 @@ private:
 	CViewTextMenuPtr _TextOutpostBanishGuild;
 	CViewTextMenuPtr _TextWebPage;
 	CViewTextMenuPtr _TextMissionRing[BOTCHATTYPE::MaxR2MissionEntryDatabase];
+	CViewTextMenuPtr m_TextFavouriteEmote[NumFavouriteEmotes];
 
 	// Forage source
 	CViewTextMenuPtr _TextExtractRM;

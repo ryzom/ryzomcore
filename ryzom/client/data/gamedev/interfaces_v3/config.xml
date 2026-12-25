@@ -1817,6 +1817,13 @@ This MUST follow the Enum MISSION_DESC::TIconId
 <variable entry="UI:SAVE:CHAT:SHOW_TIMES_IN_CHAT_CB" type="bool" value="false" />
 <variable entry="UI:SAVE:CHAT:SHOW_DYN_CHANNEL_NAME_IN_CHAT_CB" type="bool" value="false" />
 <variable entry="UI:SAVE:CHAT:SHOW_ONLINE_OFFLINE_NOTIFICATIONS_CB" type="bool" value="true" />
+<!-- the emotes without an animation are dimmed in the emote menu -->
+<variable entry="UI:SAVE:CHAT:DIM_TEXT_EMOTES" type="bool" value="false" />
+<link expr="@UI:SAVE:CHAT:DIM_TEXT_EMOTES" action="update_emote_colors" params="" />
+<!-- the favourite emotes: 0 for none, or the number of the emote + 1 -->
+<variable entry="UI:SAVE:EMOTE:FAVOURITE_0" type="sint32" value="0" />
+<variable entry="UI:SAVE:EMOTE:FAVOURITE_1" type="sint32" value="0" />
+<variable entry="UI:SAVE:EMOTE:FAVOURITE_2" type="sint32" value="0" />
 <!-- ***************************** -->
 <!-- *    SYSTEM INFO COLORS     * -->
 <!-- ***************************** -->

@@ -5103,6 +5103,52 @@ public:
 REGISTER_ACTION_HANDLER( CHandlerEmote, "emote");
 
 //=================================================================================================================
+/// A right click on an emote of a menu makes it a favourite emote, or no longer. params: nb=<number of the emote>
+/// The favourites are UI:SAVE:EMOTE:FAVOURITE_0 and up: 0 for none, or the number of the emote + 1.
+class CHandlerToggleFavouriteEmote : public IActionHandler
+{
+public:
+	void execute(CCtrlBase * /* pCaller */, const std::string &sParams) NL_OVERRIDE
+	{
+		uint32 emoteNb;
+		if (!fromString(getParam(sParams, "nb"), emoteNb))
+			return;
+		CInterfaceManager *pIM = CInterfaceManager::getInstance();
+		const CInterfaceManager::CEmote *emote = pIM->getEmote(emoteNb);
+		if (!emote)
+			return;
+
+		CCDBNodeLeaf *leaves[CGameContextMenu::NumFavouriteEmotes];
+		std::vector<sint32> favourites;
+		bool wasFavourite = false;
+		for (uint i = 0; i < CGameContextMenu::NumFavouriteEmotes; ++i)
+		{
+			leaves[i] = NLGUI::CDBManager::getInstance()->getDbProp(toString("UI:SAVE:EMOTE:FAVOURITE_%u", i));
+			const sint32 value = leaves[i]->getValue32();
+			if (value == (sint32)emoteNb + 1)
+				wasFavourite = true;
+			else if (value > 0)
+				favourites.push_back(value);
+		}
+		if (!wasFavourite)
+		{
+			// the oldest one makes room
+			if (favourites.size() == CGameContextMenu::NumFavouriteEmotes)
+				favourites.erase(favourites.begin());
+			favourites.push_back((sint32)emoteNb + 1);
+		}
+		favourites.resize(CGameContextMenu::NumFavouriteEmotes, 0);
+		for (uint i = 0; i < CGameContextMenu::NumFavouriteEmotes; ++i)
+			leaves[i]->setValue32(favourites[i]);
+
+		string msg = CI18N::get(wasFavourite ? "uiFavouriteEmoteRemoved" : "uiFavouriteEmoteAdded");
+		strFindReplace(msg, "%emote", emote->Name);
+		pIM->displaySystemInfo(msg, getStringCategory(msg, msg));
+	}
+};
+REGISTER_ACTION_HANDLER(CHandlerToggleFavouriteEmote, "toggle_favourite_emote");
+
+//=================================================================================================================
 class CHandlerSortTribeFame : public IActionHandler
 {
 public:

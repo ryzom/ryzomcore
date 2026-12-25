@@ -327,7 +327,7 @@
                                 </group>
                                 <instance template="edit_box_widget" id="ebw" posref="BL TL" posparent="cb" y="-4" child_resize_h="true" sizeref="w" w="60" onenter="chat_box_entry" reset_focus_on_hide="false" backup_father_container_pos="true" />
                                 <ctrl style="text_button_16" id="but_user" posref="BL TL" posparent="cb" x="0" y="-6" hardtext="uiFilterAround" tooltip="uittFilterChat" tooltip_parent="win" onclick_l="select_chat_target" params_l="menu=ui:interface:user_chat_target_menu|party_chats=false" case_mode="%case_normal" />
-                                <ctrl style="text_button_16" id="but_emote" posref="BR TR" posparent="cb" x="0" y="-6" hardtext="uiEmoteTitle" tooltip="uittEmote" tooltip_parent="win" active="false" onclick_l="active_menu" params_l="menu=ui:interface:user_chat_emote_menu" />
+                                <ctrl style="text_button_16" id="but_emote" posref="BR TR" posparent="cb" x="0" y="-6" hardtext="uiEmoteTitle" tooltip="uittEmoteMenu" tooltip_parent="win" active="false" onclick_l="active_menu" params_l="menu=ui:interface:user_chat_emote_menu" />
                                 <view type="text" id="cant_write_ebw" posref="BL TL" posparent="cb" y="-8" hardtext="uiCannotWriteDynChat" global_color="true" fontsize="10" shadow="true" />
                                 <!-- if dynamic chat, show the edit box only if write enabled -->
                                 <link expr="%canWriteToMainChat" target="ebw:active" />
