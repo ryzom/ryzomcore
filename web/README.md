@@ -34,6 +34,10 @@ A ticket belongs to the account that is logged in to the game: the client sends 
 
 The pages of the account tool for players are in English, French, German, Spanish and Russian: in the language of the browser, or the one chosen on the sign in page or on the Settings page, which a cookie keeps for a year. The staff pages (Admin, Tickets, Dev) stay in English. The texts are in `public_php/account/lang/`, one file for each language; a text that a language does not have yet is shown in English. A new language is a file there and a line in `accountLanguages()` of `public_php/account/lang.php`.
 
+### The name and the look of the account tool
+
+Three settings on the Dev page of the account tool, all empty by default: `account_site_name` is the name in the titles, the header and the sign in pages (Ryzom Core when it is empty), `account_site_url` makes that name a link to a path of the web host or to an https address, and `account_theme_css` is the path of a `.css` file on the web host, which is loaded after the styles of the tool. For the style sheet, the body of every page has the classes `page-<name>` and `signed-in` or `signed-out`.
+
 ### The Ring pages over https
 
 The login answer now gives the Ring page addresses with the scheme of the login request: a client that logs in over https gets `https://` addresses for the `web_host` and `web_host_php` of its domain (they used to be `http://` always). The session cookie of a login over https is marked secure, so it never reached the Ring pages over http, and the client trusts web pages over https only (`WebIgTrustedHttpsOnly`, on by default). A domain whose login runs over https needs its Ring web host to answer over https too. The alert mail of the login (a privileged account logging in while its linked account is online) is now sent only to the `$LoginAlertMailTo` of the site configuration, from `$LoginAlertMailFrom` (see `config_user.php`); it used to go to a fixed address.

@@ -42,6 +42,21 @@ $allSettings = array(
 		'help' => 'Set to 1 to take the tickets that players write in the Customer Support window of the game, or 0 to refuse them. The accounts with admin privileges read and answer them on the Tickets page. Default is refused.',
 		'default' => '0',
 	),
+	'account_site_name' => array(
+		'label' => 'Site Name',
+		'help' => 'The name in the titles, the header and the sign in pages of the account tool, up to 64 characters. Empty for Ryzom Core.',
+		'default' => '',
+	),
+	'account_site_url' => array(
+		'label' => 'Site Home',
+		'help' => 'Where the name in the header leads: a path of this web host (/ for its root) or an https:// address. Empty for no link.',
+		'default' => '',
+	),
+	'account_theme_css' => array(
+		'label' => 'Style Sheet',
+		'help' => 'The path of a .css file on this web host that is loaded after the styles of the account tool, for example /assets/account.css. Empty for the default look.',
+		'default' => '',
+	),
 );
 
 try {
@@ -89,6 +104,21 @@ try {
 						continue;
 					}
 					$val = implode(',', $parts);
+				} elseif ($key === 'account_site_name') {
+					if (strlen($val) > 64 || !preg_match('/^[^\x00-\x1f\x7f]*$/D', $val)) {
+						$rejected[] = $key;
+						continue;
+					}
+				} elseif ($key === 'account_site_url') {
+					if ($val !== '' && accountSiteUrl($val) === '') {
+						$rejected[] = $key;
+						continue;
+					}
+				} elseif ($key === 'account_theme_css') {
+					if ($val !== '' && accountThemeCss($val) === '') {
+						$rejected[] = $key;
+						continue;
+					}
 				} elseif (strlen($val) > 255) {
 					$rejected[] = $key;
 					continue;

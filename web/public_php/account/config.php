@@ -752,6 +752,44 @@ function redirect($page)
 	exit;
 }
 
+/** The name the pages show: the setting account_site_name, else Ryzom Core */
+function accountSiteName()
+{
+	$name = trim((string)getSetting('account_site_name', ''));
+	return $name === '' ? 'Ryzom Core' : $name;
+}
+
+/**
+ * The setting account_theme_css when it is a stylesheet of this web host: a
+ * path from its root, without a host name and without a way up. Anything else
+ * gives '', and the pages keep their own look.
+ */
+function accountThemeCss($value)
+{
+	$value = trim((string)$value);
+	if (strlen($value) > 255 || strpos($value, '//') !== false || strpos($value, '..') !== false) {
+		return '';
+	}
+	return preg_match('#^/[A-Za-z0-9._/-]+\.css$#D', $value) ? $value : '';
+}
+
+/**
+ * The setting account_site_url when it is a path of this web host or an
+ * https address. Anything else gives '', and the name is not a link.
+ */
+function accountSiteUrl($value)
+{
+	$value = trim((string)$value);
+	if (strlen($value) > 255 || strpos($value, '..') !== false) {
+		return '';
+	}
+	if (preg_match('#^/([A-Za-z0-9._~-][A-Za-z0-9._~/-]*)?$#D', $value)
+		|| preg_match('#^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$#D', $value)) {
+		return $value;
+	}
+	return '';
+}
+
 /**
  * Escape HTML output.
  */

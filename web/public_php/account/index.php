@@ -150,6 +150,9 @@ renderLayout($pageTitle, $content, $page, $logged_in);
  */
 function renderLayout($title, $content, $currentPage, $loggedIn)
 {
+	$siteName = accountSiteName();
+	$themeCss = accountThemeCss(getSetting('account_theme_css', ''));
+	$siteUrl = accountSiteUrl(getSetting('account_site_url', ''));
 	$navItems = '';
 	$impersonationBanner = '';
 	if ($loggedIn) {
@@ -190,7 +193,7 @@ function renderLayout($title, $content, $currentPage, $loggedIn)
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title><?php echo h($title); ?> - Ryzom Core</title>
+<title><?php echo h($title); ?> - <?php echo h($siteName); ?></title>
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 body { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; background: #0f1923; color: #c8d6e5; line-height: 1.6; min-height: 100vh; }
@@ -273,12 +276,19 @@ table tr:last-child td { border-bottom: none; }
 .langs a.active { color: #ecf0f1; background: #253545; }
 .langs-bar { display: flex; justify-content: flex-end; padding: 0.75rem 1.5rem 0; }
 </style>
+<?php if ($themeCss !== ''): ?>
+<link rel="stylesheet" href="<?php echo h($themeCss); ?>">
+<?php endif; ?>
 </head>
-<body>
+<body class="page-<?php echo h($currentPage); ?><?php echo $loggedIn ? ' signed-in' : ' signed-out'; ?>">
 <?php if ($loggedIn): ?>
 <?php echo $impersonationBanner; ?>
 <nav class="navbar">
-	<span class="brand">Ryzom Core</span>
+<?php if ($siteUrl !== ''): ?>
+	<a class="brand" href="<?php echo h($siteUrl); ?>"><?php echo h($siteName); ?></a>
+<?php else: ?>
+	<span class="brand"><?php echo h($siteName); ?></span>
+<?php endif; ?>
 	<?php echo $navItems; ?>
 </nav>
 <?php else: ?>

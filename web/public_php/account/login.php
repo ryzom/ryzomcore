@@ -59,7 +59,7 @@ ob_start();
 <div class="auth-container">
 	<div class="auth-card">
 		<h1><?php echo th('page.login'); ?></h1>
-		<p class="subtitle"><?php echo th('login.subtitle', array('site' => 'Ryzom Core')); ?></p>
+		<p class="subtitle"><?php echo th('login.subtitle', array('site' => accountSiteName())); ?></p>
 		<?php if ($error): ?>
 			<div class="alert alert-error"><?php echo h($error); ?></div>
 		<?php endif; ?>
