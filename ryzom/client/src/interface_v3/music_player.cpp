@@ -556,10 +556,8 @@ void CMusicPlayer::update ()
 		MusicPlayerWorker.getSongsInfo(filenames);
 	}
 
-	if (MusicPlayerWorker.isRunning() || !_SongUpdateQueue.empty())
-	{
-		updateSongs();
-	}
+	// takes the mutex of the queue, which the worker thread fills
+	updateSongs();
 
 	if (_State == Playing)
 	{
