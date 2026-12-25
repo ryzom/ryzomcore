@@ -829,8 +829,9 @@ bool CMoveContainer::evalOnePrimitiveCollision (double beginTime, CMovePrimitive
 				CPrimitiveWorldImage *otherWI=otherPrimitive->getWorldImage (worldImage);
 				nlassert (otherPrimitive!=primitive);
 
-				// Continue the check if the other primitive is not int the modified list or if its pointer is higher than primitive
-				if ( singleTest || ( (!otherWI->isInModifiedListFlag ()) || (primitive<otherPrimitive) ) )
+				// Continue the check if the other primitive is not in the modified list or if its pointer is higher than primitive,
+				// or if it has no collision mask: evalAllCollisions() does not test such a primitive, so nobody else tests this pair
+				if ( singleTest || ( (!otherWI->isInModifiedListFlag ()) || (primitive<otherPrimitive) || (!otherPrimitive->getCollisionMask ()) ) )
 				{
 					// Look if valid in X
 					if (wI->getBBXMin() < otherWI->getBBXMax())
@@ -868,8 +869,9 @@ bool CMoveContainer::evalOnePrimitiveCollision (double beginTime, CMovePrimitive
 				CPrimitiveWorldImage *otherWI=otherPrimitive->getWorldImage (worldImage);
 				nlassert (otherPrimitive!=primitive);
 
-				// Continue the check if the other primitive is not in the modified list or if its pointer is higher than primitive
-				if ( singleTest || ( (!otherWI->isInModifiedListFlag ()) || (primitive<otherPrimitive) ) )
+				// Continue the check if the other primitive is not in the modified list or if its pointer is higher than primitive,
+				// or if it has no collision mask: evalAllCollisions() does not test such a primitive, so nobody else tests this pair
+				if ( singleTest || ( (!otherWI->isInModifiedListFlag ()) || (primitive<otherPrimitive) || (!otherPrimitive->getCollisionMask ()) ) )
 				{
 					// Look if valid in Y
 					if ( (wI->getBBYMin() < otherWI->getBBYMax()) && (otherWI->getBBYMin() < wI->getBBYMax()) )
