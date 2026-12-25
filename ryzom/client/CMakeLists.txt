@@ -1,4 +1,6 @@
-FIND_PACKAGE(Luabind REQUIRED)
+IF(WITH_RYZOM_CLIENT)
+  FIND_PACKAGE(Luabind REQUIRED)
+ENDIF()
 
 # Need clientsheets lib for sheets packer tool
 ADD_SUBDIRECTORY(src)
