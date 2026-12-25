@@ -1974,6 +1974,11 @@ namespace NLGUI
 			return Home;
 		}
 		else
+		if( name == "error_text" )
+		{
+			return _ErrorText;
+		}
+		else
 		if( name == "browse_next_time" )
 		{
 			return toString( _BrowseNextTime );
@@ -2174,6 +2179,12 @@ namespace NLGUI
 			return;
 		}
 		else
+		if( name == "error_text" )
+		{
+			_ErrorText = value;
+			return;
+		}
+		else
 		if( name == "browse_next_time" )
 		{
 			bool b;
@@ -2282,6 +2293,7 @@ namespace NLGUI
 		xmlSetProp( node, BAD_CAST "radiobutton_bitmap_over", BAD_CAST DefaultRadioButtonBitmapOver.c_str() );
 		xmlSetProp( node, BAD_CAST "background_bitmap_view", BAD_CAST DefaultBackgroundBitmapView.c_str() );
 		xmlSetProp( node, BAD_CAST "home", BAD_CAST Home.c_str() );
+		xmlSetProp( node, BAD_CAST "error_text", BAD_CAST _ErrorText.c_str() );
 		xmlSetProp( node, BAD_CAST "browse_next_time", BAD_CAST toString( _BrowseNextTime ).c_str() );
 		xmlSetProp( node, BAD_CAST "browse_tree", BAD_CAST _BrowseTree.c_str() );
 		xmlSetProp( node, BAD_CAST "browse_undo", BAD_CAST _BrowseUndoButton.c_str() );
@@ -2387,6 +2399,9 @@ namespace NLGUI
 		ptr = xmlGetProp (cur, (xmlChar*)"home");
 		if (ptr)
 			Home = (const char*)(ptr);
+		ptr = xmlGetProp (cur, (xmlChar*)"error_text");
+		if (ptr)
+			_ErrorText = (const char*)(ptr);
 		ptr = xmlGetProp (cur, (xmlChar*)"browse_next_time");
 		if (ptr)
 			_BrowseNextTime = convertBool(ptr);
@@ -2605,6 +2620,14 @@ namespace NLGUI
 
 	void CGroupHTML::browseError (const char *msg)
 	{
+		if (!_ErrorText.empty())
+		{
+			// the player gets the group's own text, not the technical error
+			nlwarning("(%s) %s", _Id.c_str(), msg);
+			browseErrorText();
+			return;
+		}
+
 		releaseDownloads();
 
 		// Get the list group from CGroupScrollText
@@ -2625,8 +2648,27 @@ namespace NLGUI
 		invalidateCoords();
 	}
 
+	void CGroupHTML::browseErrorText()
+	{
+		releaseDownloads();
+		removeContent();
+
+		// a page without title: the window has its prefix alone (see endBuild)
+		renderHtmlString("<html><body><p>" + CHtmlElement::htmlEscape(CI18N::get(_ErrorText)) + "</p></body></html>");
+
+		updateRefreshButton();
+		invalidateCoords();
+	}
+
 	void CGroupHTML::browseErrorHtml(const std::string &html)
 	{
+		if (!_ErrorText.empty())
+		{
+			nlwarning("(%s) %s", _Id.c_str(), html.c_str());
+			browseErrorText();
+			return;
+		}
+
 		releaseDownloads();
 		removeContent();
 
@@ -4116,7 +4158,15 @@ namespace NLGUI
 		{
 			// catches 304 not modified, but html is not in cache anyway
 			// if server did not send any error back
-			if (content.empty())
+			if (!_ErrorText.empty())
+			{
+				// no page for the player, not even the body the server sent with its error
+				nlwarning("(%s) HTTP code %d for url '%s'", _Id.c_str(), (sint)code, _URL.c_str());
+				// browseErrorText releases the transfer, which is _CurlWWW
+				browseErrorText();
+				return;
+			}
+			else if (content.empty())
 			{
 				// The page is rendered with the rights of the url's domain: the url is escaped, or a query of a link to a
 				// trusted domain that answers an error without a body could add a <lua> element. It is the page's url,

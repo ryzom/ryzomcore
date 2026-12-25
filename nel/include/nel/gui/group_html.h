@@ -164,8 +164,11 @@ namespace NLGUI
 		// submit form
 		void submitForm(uint button, sint32 x, sint32 y);
 
-		// Browse error
+		// Browse error. With an error_text, the player gets that text instead of msg
 		void browseError (const char *msg);
+
+		// Show the error_text (i18n key) as the page; the standard error is not used for this case
+		void browseErrorText();
 
 		// Error message with html content
 		void browseErrorHtml(const std::string &html);
@@ -251,6 +254,9 @@ namespace NLGUI
 		std::string		Home;
 		// Get Home URL
 		virtual std::string	home() const;
+
+		// i18n key of the text shown when no page can be shown (empty: the technical error is shown)
+		std::string		_ErrorText;
 
 		// Undo browse: Browse the precedent url browsed. no op if none
 		void browseUndo ();
