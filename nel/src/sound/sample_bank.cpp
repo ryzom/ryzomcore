@@ -89,6 +89,19 @@ CSampleBank::~CSampleBank()
 
 // ********************************************************
 
+/// Read the bytes of a sample into data, which is made large enough
+static void readSample(CIFile &sampleBank, sint32 seekStart, uint32 offset, uint32 size, uint8 *&data)
+{
+	// a damaged header would else allocate any size before the read fails
+	if ((uint64)seekStart + offset + size > sampleBank.getFileSize())
+		throw EStream(sampleBank, "sample outside the sample bank");
+	data = (uint8 *)realloc(data, size);
+	sampleBank.seek(seekStart + offset, CIFile::begin);
+	sampleBank.serialBuffer(data, size);
+}
+
+// ********************************************************
+
 void CSampleBank::load(bool async)
 {
 	// TODO : add async loading support !
@@ -133,6 +146,9 @@ void CSampleBank::load(bool async)
 		return;
 	}
 
+	// what the read of a sample holds when it throws
+	uint8	*data = nullptr;
+	IBuffer	*ibuffer = nullptr;
 	try
 	{
 
@@ -140,16 +156,20 @@ void CSampleBank::load(bool async)
 
 		CAudioMixerUser::TSampleBankHeader sbh;
 		sampleBank.serial(sbh);
+		// each sample is read by its index in every list
+		uint count = (uint)sbh.Name.size();
+		if (sbh.Freq.size() != count || sbh.OffsetMono16.size() != count || sbh.OffsetAdpcm.size() != count
+			|| sbh.SizeMono16.size() != count || sbh.SizeAdpcm.size() != count)
+			throw EStream(sampleBank, "damaged sample bank header");
 		_LoadingDone = false;
 
 		sint32 seekStart = sampleBank.getPos();
 
 
-		uint8	*data = nullptr;
 		uint	i;
 		for (i=0; i<sbh.Name.size(); ++i)
 		{
-			IBuffer *ibuffer = _SampleBankManager->m_AudioMixer->getSoundDriver()->createBuffer();
+			ibuffer = _SampleBankManager->m_AudioMixer->getSoundDriver()->createBuffer();
 			nlassert(ibuffer);
 
 			TStringId	nameId = CStringMapper::map(CFile::getFilenameWithoutExtension(sbh.Name[i]));
@@ -188,18 +208,14 @@ void CSampleBank::load(bool async)
 
 			if (_SampleBankManager->m_AudioMixer->useAPDCM())
 			{
-				data = (uint8*) realloc(data, sbh.SizeAdpcm[i]);
-				sampleBank.seek(seekStart + sbh.OffsetAdpcm[i], CIFile::begin);
-				sampleBank.serialBuffer(data, sbh.SizeAdpcm[i]);
+				readSample(sampleBank, seekStart, sbh.OffsetAdpcm[i], sbh.SizeAdpcm[i], data);
 				ibuffer->setFormat(IBuffer::FormatDviAdpcm, 1, 16, sbh.Freq[i]);
 				if (!ibuffer->fill(data, sbh.SizeAdpcm[i]))
 					nlwarning("AM: ibuffer->fill returned false with FormatADPCM");
 			}
 			else
 			{
-				data = (uint8*) realloc(data, sbh.SizeMono16[i]);
-				sampleBank.seek(seekStart + sbh.OffsetMono16[i], CIFile::begin);
-				sampleBank.serialBuffer(data, sbh.SizeMono16[i]);
+				readSample(sampleBank, seekStart, sbh.OffsetMono16[i], sbh.SizeMono16[i], data);
 				ibuffer->setFormat(IBuffer::FormatPcm, 1, 16, sbh.Freq[i]);
 				if (!ibuffer->fill(data, sbh.SizeMono16[i]))
 					nlwarning("AM: ibuffer->fill returned false with FormatPCM");
@@ -208,18 +224,20 @@ void CSampleBank::load(bool async)
 			_ByteSize += ibuffer->getSize();
 
 			_Samples[nameId] = ibuffer;
+			// the bank owns it now
+			IBuffer *loaded = ibuffer;
+			ibuffer = nullptr;
 
 			// Warn the sound bank that the sample are available.
-			CAudioMixerUser::getInstance()->getSoundBank()->bufferLoaded(nameId, ibuffer);
+			CAudioMixerUser::getInstance()->getSoundBank()->bufferLoaded(nameId, loaded);
 		}
-		free(data);
-
-		_SampleBankManager->m_LoadedSize += _ByteSize;
 	}
 	catch(const Exception &e)
 	{
 		// loading failed !
 		nlwarning("Exception %s during loading of sample bank %s", e.what(), filename.c_str());
+		// a buffer that is not in the bank yet
+		delete ibuffer;
 
 		if (_SampleBankManager->m_AudioMixer->getPackedSheetUpdate())
 		{
@@ -227,6 +245,10 @@ void CSampleBank::load(bool async)
 			CFile::deleteFile(filename);
 		}
 	}
+
+	free(data);
+	// also what a load that failed half way holds: the unload takes it off again
+	_SampleBankManager->m_LoadedSize += _ByteSize;
 
 	_Loaded = true;
 	_LoadingDone = true;
@@ -405,6 +427,9 @@ bool				CSampleBank::unload()
 			delete buffer;
 		}
 	}
+
+	// no name is kept without its buffer: the bank may come back with fewer samples
+	_Samples.clear();
 
 	_Loaded = false;
 
