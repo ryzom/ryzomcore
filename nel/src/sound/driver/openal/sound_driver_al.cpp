@@ -263,7 +263,7 @@ void CSoundDriverAL::getDevices(std::vector<std::string> &devices)
 	{	
 		const ALchar* deviceNames = alcGetString(nullptr, ALC_ALL_DEVICES_SPECIFIER);
 		// const ALchar* defaultDevice = NULL;
-		if(!strlen(deviceNames))
+		if (!deviceNames || !*deviceNames)
 		{
 			nldebug("AL: No audio devices");
 		}
@@ -290,7 +290,7 @@ static const ALchar *getDeviceInternal(const std::string &device)
 	if (AlEnumerateAllExt)
 	{	
 		const ALchar* deviceNames = alcGetString(nullptr, ALC_ALL_DEVICES_SPECIFIER);
-		if(!strlen(deviceNames))
+		if (!deviceNames || !*deviceNames)
 		{
 			nldebug("AL: No audio devices");
 		}
