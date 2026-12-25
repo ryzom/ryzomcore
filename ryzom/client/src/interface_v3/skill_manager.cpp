@@ -308,6 +308,17 @@ uint32	CSkillManager::getMaxSkillValue(SKILLS::ESkills eSkill)
 }
 
 // ***************************************************************************
+uint32 CSkillManager::getEffectiveRequiredLevel(SKILLS::ESkills eSkill, uint32 value)
+{
+	// a requirement of 0 is met before the branch opens
+	const uint32 parentMax = getMinSkillValue(eSkill);
+	if (value == 0 || parentMax == 0)
+		return value;
+	// the server opens a branch at the max of its parent + 1 (CCharacter::addXpToSkillInternal)
+	return std::max(value, parentMax + 1);
+}
+
+// ***************************************************************************
 uint32	CSkillManager::getSkillValue(SKILLS::ESkills eSkill)
 {
 	if ((eSkill < 0) || (eSkill >= SKILLS::NUM_SKILLS))

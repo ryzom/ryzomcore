@@ -373,7 +373,7 @@ void		CReqSkillFormula::getInfoText(string &info) const
 					line= CI18N::get("uihelpPhraseRequirementLine");
 				// replace approriated text
 				strFindReplace(line, "%s", STRING_MANAGER::CStringManagerClient::getSkillLocalizedName(sv.Skill));
-				strFindReplace(line, "%d", toString(sv.Value));
+				strFindReplace(line, "%d", toString(CSkillManager::getInstance()->getEffectiveRequiredLevel(sv.Skill, sv.Value)));
 				info+= line;
 			}
 		}

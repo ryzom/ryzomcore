@@ -3889,7 +3889,7 @@ void				CSPhraseManager::computePhraseProgression()
 				// append this phrase to this progression line
 				CPhraseProgressInfo	ppi;
 				ppi.SheetId= phrase->Id.asInt();
-				ppi.Level= skillReqLevel[skill];
+				ppi.Level = pSM->getEffectiveRequiredLevel(skill, skillReqLevel[skill]);
 				_ProgressionPhrases[skill].Phrases.push_back(ppi);
 
 				// clean the level, for next phrase
@@ -3993,9 +3993,9 @@ void				CSPhraseManager::insertProgressionSkillRecurs(SKILLS::ESkills skill, uin
 	if(value>MaxSkillValue)
 		return;
 
-	// if the value is under the max value of this skill, it's ok
+	// if the value is reached in this skill, it's ok (at its max value too: the children open one level later)
 	// Or special case for the MAX 250 value of skills, ie if the skill has no more children
-	if(value < pSM->getMaxSkillValue(skill) || children.empty())
+	if (value <= pSM->getMaxSkillValue(skill) || children.empty())
 	{
 		// if not used, insert this skill in the "skill used in this phrase progression"
 		if(skillReqLevel[skill]==-1)

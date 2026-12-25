@@ -87,6 +87,10 @@ public:
 	/// Get the MaxSkillValue
 	uint32	getMaxSkillValue(SKILLS::ESkills eSkill);
 
+	/// Get the level at which a requirement "eSkill at value" is really met: a branch opens one level above the max of
+	/// its parent, so with a parent that ends at 20, a requirement of 20 in the branch is met at 21
+	uint32 getEffectiveRequiredLevel(SKILLS::ESkills eSkill, uint32 value);
+
 	/// Get the SkillValue in the database (BUFFED one)
 	uint32	getSkillValue(SKILLS::ESkills eSkill);
 
