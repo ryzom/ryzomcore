@@ -898,11 +898,10 @@ bool fromHexa(const std::string &hexa, std::string &str)
 
 bool fromHexa(const char *hexa, uint8 &b)
 {
-	char c1 = *hexa;
-	char c2 = *(hexa+1);
+	// the second character is read after the first is known to be a digit: the first may be the end of the string
 	uint8 x1, x2;
-	if (!fromHexa(c1, x1)) return false;
-	if (!fromHexa(c2, x2)) return false;
+	if (!fromHexa(hexa[0], x1)) return false;
+	if (!fromHexa(hexa[1], x2)) return false;
 	
 	b = (x1 << 4) | x2;
 
@@ -925,9 +924,14 @@ bool fromHexa(const char *hexa, uint8 *data)
 
 bool fromHexa(const char *hexa, std::string &str)
 {
-	str.resize(strlen(hexa) * 2);
+	// two digits give one byte
+	str.resize(strlen(hexa) / 2);
 
-	return fromHexa(hexa, (uint8*)str.c_str());
+	// nothing to write, and one digit alone is not a byte
+	if (str.empty())
+		return hexa[0] == '\0';
+
+	return fromHexa(hexa, (uint8 *)&str[0]);
 }
 
 bool fromHexa(const char hexa, uint8 &b)

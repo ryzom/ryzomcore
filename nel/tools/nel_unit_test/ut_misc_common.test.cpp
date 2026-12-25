@@ -225,6 +225,33 @@ TEST_F(CUTMiscCommonTest, decodeURIComponent)
 	EXPECT_EQ("a%AX", NLMISC::decodeURIComponent("a%AX"));
 }
 
+TEST_F(CUTMiscCommonTest, fromHexaString)
+{
+	string decoded;
+	EXPECT_TRUE(NLMISC::fromHexa("50617373", decoded));
+	EXPECT_EQ("Pass", decoded);
+	EXPECT_TRUE(NLMISC::fromHexa(string("fF0a"), decoded));
+	EXPECT_EQ("\xff\n", decoded);
+
+	const string password = "p\xc3\xa4ss word\"%0x";
+	EXPECT_TRUE(NLMISC::fromHexa(NLMISC::toHexa(password), decoded));
+	EXPECT_EQ(password, decoded);
+
+	EXPECT_TRUE(NLMISC::fromHexa("", decoded));
+	EXPECT_EQ("", decoded);
+
+	// a digit without its pair and a character that is no digit are refused
+	EXPECT_FALSE(NLMISC::fromHexa("5", decoded));
+	EXPECT_FALSE(NLMISC::fromHexa("506", decoded));
+	EXPECT_FALSE(NLMISC::fromHexa("5g", decoded));
+
+	uint8 b = 0;
+	EXPECT_TRUE(NLMISC::fromHexa("a5", b));
+	EXPECT_EQ(0xa5, b);
+	EXPECT_FALSE(NLMISC::fromHexa("", b));
+	EXPECT_FALSE(NLMISC::fromHexa("a", b));
+}
+
 TEST_F(CUTMiscCommonTest, splitStringEmptySeparator)
 {
 	vector<string> list;
