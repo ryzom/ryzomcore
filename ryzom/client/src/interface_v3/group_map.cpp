@@ -4082,9 +4082,10 @@ class CAHWorldMapRightClick : public IActionHandler
 		{
 			menu = "ui:interface:map_menu_island";
 		}
-		else
+		else if (menu.empty())
 		{
-			CAHManager::getInstance()->runActionHandler("active_menu", pCaller, "menu=ui:interface:map_menu_island");
+			// the landmarks give the menu they open, the map itself gives none
+			menu = "ui:interface:map_menu";
 		}
 
 		CAHManager::getInstance()->runActionHandler("active_menu", pCaller, "menu=" + menu);
