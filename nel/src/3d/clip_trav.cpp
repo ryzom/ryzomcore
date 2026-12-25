@@ -571,6 +571,15 @@ void	CClipTrav::clipShadowCasters()
 {
 	H_AUTO( NL3D_TravClip_ShadowCasters );
 
+	// The fades of the shadow maps, the casters that are projected and the maps that are generated belong to the
+	// views of the frame. A render that is not one (a water reflection of this scene or of another one that draws
+	// this scene in it, a face of a water envmap) neither generates nor projects shadow maps: its camera must not
+	// take the frame's fade step, rank the casters by its own distances, or fade out and release the maps of the
+	// views. Casters registered in the reflection of this scene would also never be consumed and would duplicate
+	// into the list of the views (each duplicate modulates the shadow again: near-black shadows).
+	if (CScene::isAuxiliaryRender())
+		return;
+
 	CScene::ItShadowCasterList		itShadowCaster;
 
 	// Only accumulate shadow fades once per real frame (avoid double-accumulation in stereo)
@@ -649,12 +658,7 @@ void	CClipTrav::clipShadowCasters()
 			}
 
 			// If the ShadowMap is visible, add it to the List Of ShadowMap to Render.
-			// Not during water reflection renders: reflections neither
-			// generate nor project shadow maps, so casters registered there
-			// are never consumed and would duplicate into the eye renders'
-			// list (each duplicate re-modulates the shadow: near-black
-			// shadows).
-			if(visible && !Scene->getWaterReflectionManager().isRenderingReflection())
+			if (visible)
 				Scene->getRenderTrav().getShadowMapManager().addShadowCaster(sc);
 
 			// update Fading.

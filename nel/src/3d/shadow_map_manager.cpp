@@ -476,7 +476,7 @@ void			CShadowMapManager::renderGenerate(CScene *scene)
 					}
 
 					// Indicate to the ShadowMap that we have updated his Texture
-					sm->LastGenerationFrame= scene->getNumRender();
+					sm->LastGenerationFrame = scene->getFrameId();
 				}
 			}
 
@@ -1067,7 +1067,9 @@ void			CShadowMapManager::selectShadowMapsToGenerate(CScene *scene)
 	// TODO: Scene option.
 	const uint		maxPerFrame= 8;
 	const float		minCamDist= 10;
-	const CVector	&camPos= scene->getRenderTrav().CamPos;
+	// The clip traversal runs this: the render traversal still has the camera of the previous render (for example
+	// a water reflection's mirrored one)
+	const CVector &camPos = scene->getClipTrav().CamPos;
 	uint			i;
 
 	// **** Clear first
@@ -1093,8 +1095,9 @@ void			CShadowMapManager::selectShadowMapsToGenerate(CScene *scene)
 		{
 			CShadowMapSort		sms;
 			sms.Caster= caster;
-			// The Weight is the positive delta of frame
-			sms.Weight= (float)(scene->getNumRender() - caster->getShadowMap()->LastGenerationFrame);
+			// The Weight is the positive delta of frame. Frames, not renders: the water reflection renders of a frame
+			// vary in number
+			sms.Weight = (float)(scene->getFrameId() - caster->getShadowMap()->LastGenerationFrame);
 			// Modulated by Caster Distance from Camera.
 			float	distToCam= (caster->getWorldMatrix().getPos() - camPos).norm();
 			distToCam= max(distToCam, minCamDist);

@@ -2016,8 +2016,8 @@ bool CWaterModel::clip()
 	// scene filter configuration inside the reflection pass, so the
 	// UScene::FilterWater flag cannot carry this invariant.
 	if (getOwnerScene()->getWaterReflectionManager().isRenderingReflection()) return false;
-	CRenderTrav			&renderTrav= getOwnerScene()->getRenderTrav();
-	if (renderTrav.CamPos.z == getWorldMatrix().getPos().z) return false;
+	// the camera of this clip: the render traversal still has the one of the previous render
+	if (getOwnerScene()->getClipTrav().CamPos.z == getWorldMatrix().getPos().z) return false;
 	if(Shape)
 	{
 		computeClippedPoly();
