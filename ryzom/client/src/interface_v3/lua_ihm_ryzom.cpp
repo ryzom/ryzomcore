@@ -1397,6 +1397,10 @@ int CLuaIHMRyzom::getPlayerPos(CLuaState &ls)
 {
 	//H_AUTO(Lua_CLuaIHM_getPlayerPos)
 	CLuaIHM::checkArgCount(ls, "getPlayerPos", 0);
+	// The scripts of the interface also run while there is no player (before a character enters, during a far
+	// teleport): the functions of the player return nothing then, as those of the target do without a target
+	if (!UserEntity)
+		return 0;
 	ls.push(UserEntity->pos().x);
 	ls.push(UserEntity->pos().y);
 	ls.push(UserEntity->pos().z);
@@ -1407,6 +1411,8 @@ int CLuaIHMRyzom::getPlayerPos(CLuaState &ls)
 int CLuaIHMRyzom::getPlayerFront(CLuaState &ls)
 {
 	CLuaIHM::checkArgCount(ls, "getPlayerFront", 0);
+	if (!UserEntity)
+		return 0;
 	ls.push(atan2(UserEntity->front().y, UserEntity->front().x));
 	return 1;
 }
@@ -1415,6 +1421,8 @@ int CLuaIHMRyzom::getPlayerFront(CLuaState &ls)
 int CLuaIHMRyzom::getPlayerDirection(CLuaState &ls)
 {
 	CLuaIHM::checkArgCount(ls, "getPlayerDirection", 0);
+	if (!UserEntity)
+		return 0;
 	ls.push(atan2(UserEntity->dir().y, UserEntity->dir().x));
 	return 1;
 }
@@ -1423,6 +1431,8 @@ int CLuaIHMRyzom::getPlayerDirection(CLuaState &ls)
 int CLuaIHMRyzom::getPlayerGender(CLuaState &ls)
 {
 	CLuaIHM::checkArgCount(ls, "getPlayerGender", 0);
+	if (!UserEntity)
+		return 0;
 	ls.push((uint8)UserEntity->getGender());
 	return 1;
 }
@@ -1431,6 +1441,8 @@ int CLuaIHMRyzom::getPlayerGender(CLuaState &ls)
 int CLuaIHMRyzom::getPlayerName(CLuaState &ls)
 {
 	CLuaIHM::checkArgCount(ls, "getPlayerName", 0);
+	if (!UserEntity)
+		return 0;
 	ls.push(UserEntity->getEntityName());
 	return 1;
 }
@@ -1439,6 +1451,8 @@ int CLuaIHMRyzom::getPlayerName(CLuaState &ls)
 int CLuaIHMRyzom::getPlayerTitleRaw(CLuaState &ls)
 {
 	CLuaIHM::checkArgCount(ls, "getPlayerTitleRaw", 0);
+	if (!UserEntity)
+		return 0;
 	ls.push(UserEntity->getTitleRaw());
 	return 1;
 }
@@ -1447,6 +1461,8 @@ int CLuaIHMRyzom::getPlayerTitleRaw(CLuaState &ls)
 int CLuaIHMRyzom::getPlayerTitle(CLuaState &ls)
 {
 	CLuaIHM::checkArgCount(ls, "getPlayerTitle", 0);
+	if (!UserEntity)
+		return 0;
 	ls.push(UserEntity->getTitle());
 	return 1;
 }
@@ -2157,9 +2173,9 @@ int CLuaIHMRyzom::addShape(CLuaState &ls)
 
 	sint32 idx = -1;
 	
-	if (!Scene)
+	if (!Scene || !UserEntity)
 	{
-		nlwarning("No scene available");
+		nlwarning("No scene or no player available");
 		ls.pushNil();
 		return 1;
 	}
@@ -3743,6 +3759,10 @@ string CLuaIHMRyzom::getRegionByAlias(uint32 alias)
 
 float CLuaIHMRyzom::getGroundZ(float x, float y)
 {
+	// the ground is asked of the collision entity of the player: without one there is no height to answer
+	if (!UserEntity || !UserEntity->getCollisionEntity())
+		throw ELuaIHMException("getGroundZ(): there is no player to ask the ground of");
+
 	CVector vect = UserEntity->pos();
 	vect.x = x;
 	vect.y = y;
@@ -3827,7 +3847,7 @@ void CLuaIHMRyzom::tell(const std::string &player, const std::string &msg)
 bool CLuaIHMRyzom::isRingAccessPointInReach()
 {
 	//H_AUTO(Lua_CLuaIHM_isRingAccessPointInReach)
-	if (BotChatPageAll->RingSessions->RingAccessPointPos == CVector::Null) return false;
+	if (!UserEntity || BotChatPageAll->RingSessions->RingAccessPointPos == CVector::Null) return false;
 
 	const CVectorD &vect1 = BotChatPageAll->RingSessions->RingAccessPointPos;
 	CVectorD vect2 = UserEntity->pos();
