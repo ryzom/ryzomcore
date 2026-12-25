@@ -3925,6 +3925,14 @@ void	CDBCtrlSheet::getContextHelpToolTip(std::string &help) const
 
 	// Default
 	getContextHelp(help);
+
+	// what is missing to learn the phrase, in the Action Progression window and at the trainers
+	if (getType() == CCtrlSheetInfo::SheetType_SPhrase && getSheetId() != 0)
+	{
+		std::string missing = CSPhraseManager::getInstance()->getMissingRequirementText(getSheetId());
+		if (!missing.empty())
+			help += "\n" + missing;
+	}
 }
 
 #ifndef RYZOM_FORGE

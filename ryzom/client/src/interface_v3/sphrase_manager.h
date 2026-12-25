@@ -384,6 +384,9 @@ public:
 	bool				isExecutionInvalidCauseTempInv() const;
 	/// build a list of bricks that are needed in order to learn this phrase. NB: any brick already contained in the phrase are removed
 	void				buildPhraseBrickRequirement(uint32 phraseSheetId, std::vector<NLMISC::CSheetId> &bricks);
+	/// What a phrase the player does not know still needs: the skill levels, and the stanzas to learn first. Lines
+	/// with format tags, empty for a known phrase and for one that can be learnt.
+	std::string getMissingRequirementText(uint32 phraseSheetId);
 	/// check if all bricks of phrase meet fame requirement
 	bool				fameRequirementOk(uint32 phraseSheetId);
 	/// true if interesting to list the bricks of this phrase in help

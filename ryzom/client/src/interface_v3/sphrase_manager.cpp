@@ -4195,6 +4195,49 @@ bool				CSPhraseManager::phraseRequirementOk(uint32 phraseSheetId)
 	return true;
 }
 
+// ***************************************************************************
+std::string CSPhraseManager::getMissingRequirementText(uint32 phraseSheetId)
+{
+	std::string text;
+	CSPhraseSheet *phraseSheet = dynamic_cast<CSPhraseSheet *>(SheetMngr.get(CSheetId(phraseSheetId)));
+	if (!phraseSheet || phraseRequirementOk(phraseSheetId))
+		return text;
+
+	CSBrickManager *pBM = CSBrickManager::getInstance();
+	bool known = true;
+	for (uint i = 0; i < phraseSheet->Bricks.size() && known; ++i)
+		known = pBM->isBrickKnown(phraseSheet->Bricks[i]);
+	if (known)
+		return text;
+
+	TPhraseReqSkillMap::const_iterator it = _PhraseReqSkillMap.find(phraseSheetId);
+	if (it != _PhraseReqSkillMap.end())
+		it->second.getInfoText(text);
+
+	std::vector<CSheetId> bricks;
+	buildPhraseBrickRequirement(phraseSheetId, bricks);
+	std::set<CSheetId> listed;
+	std::string missing;
+	for (uint i = 0; i < bricks.size(); ++i)
+	{
+		if (pBM->isBrickKnown(bricks[i]) || !listed.insert(bricks[i]).second)
+			continue;
+		if (!missing.empty())
+			missing += ", ";
+		missing += STRING_MANAGER::CStringManagerClient::getSBrickLocalizedName(bricks[i]);
+	}
+	if (!missing.empty())
+	{
+		std::string line = CI18N::get("uittPhraseLearnFirst");
+		strFindReplace(line, "%s", missing);
+		text += line;
+	}
+	// the lines of the skills end with a line feed
+	if (!text.empty() && text[text.size() - 1] == '\n')
+		text.resize(text.size() - 1);
+	return text;
+}
+
 
 // ***************************************************************************
 bool				CSPhraseManager::allowListBrickInHelp(const CSPhraseCom &phrase) const
