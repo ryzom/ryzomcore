@@ -119,7 +119,9 @@ IF(UNIX AND NOT APPLE)
   ENDIF()
 ENDIF()
 
-IF(WITH_PCH)
+# The sources are Objective-C++ on macOS, and CMake makes the precompiled header without Objective-C: clang
+# refuses the pair with Ninja and Makefiles (the Xcode generator does not)
+IF(WITH_PCH AND NOT APPLE)
   target_precompile_headers(${NLDRV_OGL_LIB} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stdopengl3.h)
 ENDIF()
 
