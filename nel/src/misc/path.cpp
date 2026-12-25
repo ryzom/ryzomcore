@@ -1894,6 +1894,8 @@ void CFileContainer::memoryUncompress()
 		_Files[toLowerAscii(CFile::getFilename(fe.Name))] = fe;
 	}
 	contReset(_MCFiles);
+	delete[] _AllFileNames;
+	_AllFileNames = nullptr;
 	_MemoryCompressed = false;
 }
 
