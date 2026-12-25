@@ -162,10 +162,10 @@ bool CAudioDecoderMP3::getInfo(NLMISC::IStream *stream, std::string &artist, std
 		{
 			uint i;
 			for(i = 0; i < 30; ++i) if (buf[3+i] == '\0') break;
-			artist.assign((char *)&buf[3], i);
+			title.assign((char *)&buf[3], i);
 
 			for(i = 0; i < 30; ++i) if (buf[33+i] == '\0') break;
-			title.assign((char *)&buf[33], i);
+			artist.assign((char *)&buf[33], i);
 		}
 	}
 

@@ -210,6 +210,30 @@ TEST_F(CUTSoundAudioDecoderMp3, streamThatStartsInsideItsFile)
 	EXPECT_EQ(frames * FrameSamples, decodeAll(decoder));
 }
 
+TEST_F(CUTSoundAudioDecoderMp3, infoReadsTheId3v1Tag)
+{
+	// the title comes first in the tag: the two were swapped
+	TBytes file = makeMp3(50);
+	append(file, makeId3v1("a title of the tag", "an artist of the tag"));
+	CMemStream stream(true);
+	fillStream(stream, file);
+	std::string artist, title;
+	float length = 0.f;
+	ASSERT_TRUE(CAudioDecoderMP3::getInfo(&stream, artist, title, length));
+	EXPECT_EQ("a title of the tag", title);
+	EXPECT_EQ("an artist of the tag", artist);
+	EXPECT_FLOAT_EQ(50.f * (float)FrameSamples / 44100.f, length);
+
+	// fields that are full have no end mark
+	file = makeMp3(50);
+	append(file, makeId3v1("123456789012345678901234567890", "ABCDEFGHIJKLMNOPQRSTUVWXYZABCD"));
+	CMemStream fullStream(true);
+	fillStream(fullStream, file);
+	ASSERT_TRUE(CAudioDecoderMP3::getInfo(&fullStream, artist, title, length));
+	EXPECT_EQ("123456789012345678901234567890", title);
+	EXPECT_EQ("ABCDEFGHIJKLMNOPQRSTUVWXYZABCD", artist);
+}
+
 TEST_F(CUTSoundAudioDecoderMp3, tagsAtTheEndAreNotDecoded)
 {
 	// The tags were given to the decoder as audio data. The last frame was then lost: the decoder only takes a frame
