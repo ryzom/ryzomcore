@@ -71,6 +71,7 @@
 <!-- ************************** -->
 <!-- 4th List Menu : COMMUNICATION -->
 <tree node="target"/>
+<tree node="skill_tracker"/>
 <!-- guild_chat tree node created in code -->
 <!-- main_chat tree node created in code -->
 <!-- system_info tree node created in code -->
