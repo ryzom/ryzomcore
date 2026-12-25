@@ -4387,7 +4387,9 @@ namespace NLGUI
 			setContainerTitle(_TitleString);
 
 			_LuaScript = "\nlocal __CURRENT_WINDOW__=\""+this->_Id+"\" \n"+content;
-			CLuaManager::getInstance().executeLuaScript(_LuaScript, true);
+			// not a small script: a page's script differs with every answer, and the small script cache
+			// keeps each one until the Lua state is reset
+			CLuaManager::getInstance().executeLuaScript(_LuaScript, false);
 			_LuaScript.clear();
 
 			// disable refresh button
@@ -6546,9 +6548,9 @@ namespace NLGUI
 		if (_ParsingLua && _TrustedDomain)
 		{
 			_ParsingLua = false;
-			// execute the embeded lua script
+			// execute the embeded lua script, not as a small script (see the text/lua page above)
 			_LuaScript = "\nlocal __CURRENT_WINDOW__=\""+this->_Id+"\" \n"+_LuaScript;
-			CLuaManager::getInstance().executeLuaScript(_LuaScript, true);
+			CLuaManager::getInstance().executeLuaScript(_LuaScript, false);
 		}
 	}
 
