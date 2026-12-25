@@ -76,13 +76,8 @@ public:
 
 	~CMusicPlayerWorker() NL_OVERRIDE
 	{
-		_Running = false;
-		if (_Thread)
-		{
-			_Thread->terminate();
-			delete _Thread;
-			_Thread = nullptr;
-		}
+		// the scan ends after the file it reads
+		stopThread();
 	}
 
 	bool isRunning() const { return _Running.load(); }
@@ -98,9 +93,18 @@ public:
 			std::string title;
 			float length;
 
-			if (SoundMngr->getMixer()->getSongTitle(filename, title, length))
+			// the sound manager stops this scan before it or its mixer goes (CMusicPlayer::stopSongsInfo)
+			try
 			{
-				MusicPlayer.updateSong(filename, title, length);
+				if (SoundMngr->getMixer()->getSongTitle(filename, title, length))
+				{
+					MusicPlayer.updateSong(filename, title, length);
+				}
+			}
+			catch (const Exception &e)
+			{
+				// nothing above this thread catches: the file keeps its name as its title
+				nlwarning("Cannot read the title of the music file '%s': %s", filename.c_str(), e.what());
 			}
 
 			++i;
@@ -148,6 +152,7 @@ CMusicPlayer::CMusicPlayer ()
 	_State = Stopped;
 	_PlayStart = 0;
 	_PauseTime = 0;
+	m_SongsInfoStopped = false;
 }
 
 bool CMusicPlayer::isRepeatEnabled() const
@@ -213,6 +218,15 @@ void CMusicPlayer::updateSong(const std::string filename, const std::string titl
 	CAutoMutex<CUnfairMutex> mutex(MusicPlayerMutex);
 
 	_SongUpdateQueue.push_back(CSongs(filename, title, length));
+}
+
+// ***************************************************************************
+void CMusicPlayer::stopSongsInfo()
+{
+	// the worker reads the titles through the sound manager and the sound driver
+	if (MusicPlayerWorker.isRunning())
+		m_SongsInfoStopped = true;
+	MusicPlayerWorker.stopThread();
 }
 
 // ***************************************************************************
@@ -523,6 +537,16 @@ void CMusicPlayer::update ()
 			NLGUI::CDBManager::getInstance()->getDbProp("UI:TEMP:MP3_PLAYING")->setValueBool(false);
 		}
 		return;
+	}
+
+	if (m_SongsInfoStopped)
+	{
+		// the scan of the titles was stopped with the sound: it starts again with it
+		m_SongsInfoStopped = false;
+		std::vector<std::string> filenames;
+		for (uint i = 0; i < _Songs.size(); ++i)
+			filenames.push_back(_Songs[i].Filename);
+		MusicPlayerWorker.getSongsInfo(filenames);
 	}
 
 	if (MusicPlayerWorker.isRunning() || !_SongUpdateQueue.empty())

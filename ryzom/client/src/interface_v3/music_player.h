@@ -90,6 +90,10 @@ public:
 	// scan music folder and rebuild playlist
 	void createPlaylistFromMusic();
 
+	// Stop the worker thread that reads the titles, which reads them through the sound manager. Called by the sound
+	// manager before it or its mixer is deleted; the scan starts again at the next update with sound.
+	void stopSongsInfo();
+
 private:
 
 	// The playlist
@@ -104,6 +108,9 @@ private:
 
 	TTime _PlayStart;
 	TTime _PauseTime;
+
+	// the scan of the titles was stopped before its end, with the sound
+	bool m_SongsInfoStopped;
 };
 
 extern CMusicPlayer MusicPlayer;

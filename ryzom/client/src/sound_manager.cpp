@@ -36,6 +36,7 @@
 #include "weather.h"
 #include "global.h"
 #include "interface_v3/interface_manager.h"
+#include "interface_v3/music_player.h"
 // misc
 #include "nel/misc/i18n.h"
 #include "nel/misc/algo.h"
@@ -164,6 +165,9 @@ CSoundManager::~CSoundManager()
 
 	_GroupControllerEffects = nullptr;
 	_GroupControllerEffectsGame = nullptr;
+
+	// the music player reads the titles of its songs through the mixer, from another thread
+	MusicPlayer.stopSongsInfo();
 
 	// free the audio mixer (and delete all sources)
 	delete _AudioMixer;
@@ -433,6 +437,9 @@ void CSoundManager::reset ()
 
 	_GroupControllerEffects = nullptr;
 	_GroupControllerEffectsGame = nullptr;
+
+	// the music player reads the titles of its songs through the mixer, from another thread
+	MusicPlayer.stopSongsInfo();
 
 	delete _AudioMixer;
 	_AudioMixer = nullptr;
