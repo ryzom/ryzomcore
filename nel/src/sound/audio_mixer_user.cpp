@@ -636,7 +636,15 @@ void CAudioMixerUser::initDevice(const std::string &deviceName, const CInitInfo 
 	}
 
 	// Init listener
-	_Listener.init(_SoundDriver);
+	try
+	{
+		_Listener.init(_SoundDriver);
+	}
+	catch (...)
+	{
+		delete _SoundDriver; _SoundDriver = nullptr;
+		throw;
+	}
 
 	// Init environment reverb effects
 	if (m_EnableReverb)
