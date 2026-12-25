@@ -42,7 +42,8 @@ CBackgroundSource::~CBackgroundSource()
 
 TSoundId CBackgroundSource::getSound()
 {
-	return nullptr;
+	// a pattern sound plays it as a child, and reads its pitch and duration
+	return _BackgroundSound;
 }
 
 void CBackgroundSource::setGain( float gain )
