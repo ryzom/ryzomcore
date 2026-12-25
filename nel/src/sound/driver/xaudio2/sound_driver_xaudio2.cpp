@@ -188,7 +188,15 @@ CSoundDriverXAudio2::CSoundDriverXAudio2(ISoundDriver::IStringMapperProvider * /
 
 	// XAudio2
 	if (FAILED(hr = XAudio2Create(&_XAudio2, flags, XAUDIO2_DEFAULT_PROCESSOR)))
-	{ release(); throw ESoundDriver(NLSOUND_XAUDIO2_PREFIX "XAudio2 failed to initialize. Please install the latest version of the DirectX End-User Runtimes."); return; }
+	{
+		release();
+#ifdef NL_OS_WINDOWS
+		// a constructor that throws runs no destructor
+		CoUninitialize();
+		_CoInitOk = false;
+#endif
+		throw ESoundDriver(NLSOUND_XAUDIO2_PREFIX "XAudio2 failed to initialize. Please install the latest version of the DirectX End-User Runtimes.");
+	}
 }
 
 CSoundDriverXAudio2::~CSoundDriverXAudio2()
