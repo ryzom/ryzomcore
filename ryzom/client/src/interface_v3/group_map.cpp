@@ -457,6 +457,7 @@ CGroupMap::CGroupMap(const TCtorParam &param)
 	_MapMode = MapMode_Normal;
 	_RespawnSelected = 0;
 	_RespawnPosReseted = false;
+	m_RespawnChosen = false;
 	_RespawnSelectedBitmap = nullptr;
 	//
 	_WorldToMapDeltaX = 0.f;
@@ -1278,9 +1279,15 @@ void CGroupMap::checkCoords()
 				resetSelection = true;
 		}
 		if (resetSelection)
+			m_RespawnChosen = false;
+		// until the player chooses, the closest point is the selected one. The list is not sent again for a death, so it
+		// is looked for as long as the map is shown
+		sint32 defaultSelection = _MapMode == MapMode_Death ? getClosestRespawnPoint() : 0;
+		if (resetSelection || (_MapMode == MapMode_Death && !m_RespawnChosen && _RespawnSelected != defaultSelection))
 		{
 			// Reset selection
-			_RespawnSelected = 0;
+			_RespawnSelected = defaultSelection;
+			invalidateCoords();
 			if (_MapMode == MapMode_Death)
 				NLGUI::CDBManager::getInstance()->getDbProp("UI:SAVE:RESPAWN_PT")->setValue32(_RespawnSelected);
 			else if (_MapMode == MapMode_SpawnSquad)
@@ -3155,6 +3162,7 @@ void CGroupMap::targetLandmark(CCtrlButton *lm)
 					string sTmp = (*it)->getId();
 					sTmp = sTmp.substr(sTmp.rfind('_')+1, sTmp.size());
 					fromString(sTmp, _RespawnSelected);
+					m_RespawnChosen = true;
 					CInterfaceManager *pIM = CInterfaceManager::getInstance();
 					if (_MapMode == MapMode_Death)
 						NLGUI::CDBManager::getInstance()->getDbProp("UI:SAVE:RESPAWN_PT")->setValue32(_RespawnSelected);
@@ -3499,6 +3507,9 @@ void CGroupMap::addRespawnPoints(const CRespawnPointsMsg &rpm)
 
 	NLMISC::CVector2f rpWorldPos(_RespawnPos[0].x * 0.001f, _RespawnPos[0].y * 0.001f);
 
+	// The old maps of the newcomers lie on the maps of the continents: a map of the continent of the player goes first
+	const CContinent *continent = ContinentMngr.cur();
+	const SMap *found = nullptr;
 	for (uint32 i = 0; i < pWS->Maps.size(); ++i)
 	{
 		SMap &rMap = pWS->Maps[i];
@@ -3509,10 +3520,39 @@ void CGroupMap::addRespawnPoints(const CRespawnPointsMsg &rpm)
 			(rpWorldPos.y >= rMap.MinY) &&
 			(rpWorldPos.y <= rMap.MaxY))
 		{
-			setMap(rMap.Name);
-			break;
+			if (continent != nullptr && ContinentMngr.get(rMap.ContinentName) == continent)
+			{
+				found = &rMap;
+				break;
+			}
+			if (found == nullptr)
+				found = &rMap;
 		}
 	}
+	if (found != nullptr)
+		setMap(found->Name);
+}
+
+//=========================================================================================================
+sint32 CGroupMap::getClosestRespawnPoint() const
+{
+	if (UserEntity == nullptr) return 0;
+
+	const NLMISC::CVectorD &pos = UserEntity->pos();
+	sint32 closest = 0;
+	double closestSqrDist = 0.0;
+	for (uint i = 0; i < _RespawnPos.size(); ++i)
+	{
+		const double dx = _RespawnPos[i].x * 0.001 - pos.x;
+		const double dy = _RespawnPos[i].y * 0.001 - pos.y;
+		const double sqrDist = dx * dx + dy * dy;
+		if (i == 0 || sqrDist < closestSqrDist)
+		{
+			closest = (sint32)i;
+			closestSqrDist = sqrDist;
+		}
+	}
+	return closest;
 }
 
 //=========================================================================================================
@@ -3585,6 +3625,7 @@ void CGroupMap::setRespawnSelected(sint32 nSpawnPointIndex)
 		pNL->setValue32(nSpawnPointIndex);
 	_RespawnSelected = nSpawnPointIndex;
 	_RespawnPosReseted = false;
+	m_RespawnChosen = true;
 }
 
 
@@ -4082,6 +4123,19 @@ class CAHRespawnMapValid : public IActionHandler
 	}
 };
 REGISTER_ACTION_HANDLER(CAHRespawnMapValid, "respawn_map_valid");
+
+//=========================================================================================================
+// the respawn map opens: what was chosen at another death does not count anymore
+class CAHRespawnMapOpened : public IActionHandler
+{
+	virtual void execute (CCtrlBase * /* pCaller */, const string &params) NL_OVERRIDE
+	{
+		CGroupMap *gm = dynamic_cast<CGroupMap *>(CWidgetManager::getInstance()->getElementFromId(getParam(params, "map")));
+		if (!gm) return;
+		gm->resetRespawnChoice();
+	}
+};
+REGISTER_ACTION_HANDLER(CAHRespawnMapOpened, "respawn_map_opened");
 
 
 //=========================================================================================================

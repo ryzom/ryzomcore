@@ -256,6 +256,8 @@ public:
 
 	sint32 getRespawnSelected() const;
 	void setRespawnSelected(sint32 nSpawnPointIndex);
+	// the closest respawn point is selected again, until the player chooses one
+	void resetRespawnChoice() { m_RespawnChosen = false; }
 
 	SMap *getCurMap() { return _CurMap; }
 	SMap *getParentMap(SMap *map);
@@ -531,6 +533,7 @@ private:
 		// Positions are coming from server
 		std::vector<CRespawnPointsMsg::SRespawnPoint> _RespawnPos;
 		bool			_RespawnPosReseted;
+		bool			m_RespawnChosen; // by the player, and not the closest one
 		CCtrlQuad			*_FrustumView; // frustum on map for R2 editor
 
 	// r2 islands
@@ -596,6 +599,8 @@ private:
 	void computeOffsets();
 
 	void updatePlayerPos();
+	// index of the respawn point that is the closest to the player
+	sint32 getClosestRespawnPoint() const;
 	// clamp offsets & change window size if necessary
 	//void fitWindow();
 	//
