@@ -44,6 +44,7 @@
 // Client.
 #include "user_entity.h"
 #include "motion/user_controls.h"
+#include "events_listener.h"
 #include "pacs_client.h"
 #include "net_manager.h"
 #include "time_client.h"
@@ -51,6 +52,7 @@
 #include "sheet_manager.h"
 #include "sound_manager.h"
 #include "interface_v3/interface_manager.h"
+#include "interface_v3/input_handler_manager.h"
 #include "entities.h"
 #include "debug_client.h"
 #include "misc.h"
@@ -108,6 +110,7 @@ extern UVisualCollisionManager				*CollisionManager;
 extern CEntityAnimationManager				*EAM;
 extern UTextContext							*TextContext;
 extern NL3D::UCamera								MainCam;
+extern CEventsListener EventsListener;
 
 // Context help
 extern void contextHelp (const std::string &help);
@@ -201,6 +204,9 @@ CUserEntity::CUserEntity()
 	_LastExecuteCombatSlot= CLFECOMMON::INVALID_SLOT;
 
 	_R2CharMode= R2::TCharMode::Player;
+
+	m_LastActiveTime = CTime::getLocalTime();
+	m_AutoAFKTime = 0;
 
 }// CUserEntity //
 
@@ -3125,6 +3131,52 @@ void CUserEntity::setAFK(bool b, string afkTxt)
 
 
 }// setAFK //
+
+//-----------------------------------------------
+// updateAutoAFK
+//-----------------------------------------------
+void CUserEntity::updateAutoAFK()
+{
+	const TTime autoAFKDelay = 15 * 60 * 1000;
+	const TTime serverAnswerDelay = 10 * 1000;
+
+	const TTime now = CTime::getLocalTime();
+	const TTime lastInput = CInputHandlerManager::getInstance()->getLastInputTime();
+
+	if (m_AutoAFKTime != 0)
+	{
+		if (lastInput <= m_AutoAFKTime)
+			return;
+		// The player is back. The mark of a character that sits or swims comes from the server: an input before its
+		// answer is there finds nothing to take back yet, and waits for it.
+		if (isAFK())
+			setAFK(false);
+		else if (now - m_AutoAFKTime < serverAnswerDelay)
+			return;
+		m_AutoAFKTime = 0;
+	}
+
+	CCDBNodeLeaf *option = NLGUI::CDBManager::getInstance()->getDbProp("UI:SAVE:AUTO_AFK", false);
+	CCDBNodeLeaf *action = NLGUI::CDBManager::getInstance()->getDbProp("SERVER:USER:ACT_TYPE", false);
+
+	// AFK stops the character. Whatever the player started goes on without input, and the time counts from its end:
+	// a walk by itself or with the mouse buttons held, a follow, a ride, a fight, and every action that takes time,
+	// so that the pause between two steps of a forage or a craft is no gap to fall into
+	if (option == nullptr || !option->getValueBool()
+	    || isAFK() || isDead() || isRiding() || isFighting() || follow() || moveTo()
+	    || UserControls.isMoving()
+	    || EventsListener.isMouseButtonDown(leftButton) || EventsListener.isMouseButtonDown(rightButton)
+	    || (action != nullptr && action->getValue64() != 0))
+	{
+		m_LastActiveTime = now;
+		return;
+	}
+
+	if (now - max(lastInput, m_LastActiveTime) < autoAFKDelay)
+		return;
+	setAFK(true);
+	m_AutoAFKTime = now;
+}
 
 //-----------------------------------------------
 // rollDice

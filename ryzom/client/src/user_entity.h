@@ -228,6 +228,9 @@ public:
 	/// Set the user away from keyboard (or not), txt can be customized
 	void setAFK(bool b, std::string afkTxt="");
 
+	/// Each frame: sets the player AFK after a quarter of an hour without input, if the option is on, and back with the next input
+	void updateAutoAFK();
+
 	/// Roll a dice and tell the result around
 	void rollDice(sint16 min, sint16 max, bool local);
 
@@ -800,6 +803,11 @@ private:
 	CItemSnapshot			_PreviousLeftHandItem;
 
 	std::string _LoginName;
+
+	/// The last time something the player started was running, which counts as input for updateAutoAFK
+	NLMISC::TTime m_LastActiveTime;
+	/// When updateAutoAFK set the player AFK, 0 when it did not
+	NLMISC::TTime m_AutoAFKTime;
 };
 
 /// Out game received position

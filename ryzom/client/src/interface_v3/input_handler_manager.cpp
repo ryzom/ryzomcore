@@ -69,6 +69,7 @@ CInputHandlerManager::CInputHandlerManager()
 	_MouseWheel = 0;
 	_SkipInterfaceManager=false;
 	_RecoverFocusLost = false;
+	m_LastInputTime = CTime::getLocalTime();
 
 	inputHandler.setListener( CInterfaceManager::getInstance() );
 	CGroupEditBox::setComboKeyHandler( this );
@@ -183,6 +184,10 @@ void CInputHandlerManager::operator ()(const NLMISC::CEvent &event)
 		showInjectedButtons(event);
 	else
 		HandleSystemCursorCapture(event);
+
+	if (event == EventMouseMoveId || event == EventMouseDownId || event == EventMouseUpId || event == EventMouseWheelId
+	    || event == EventKeyDownId || event == EventKeyUpId || event == EventCharId || event == EventStringId)
+		m_LastInputTime = CTime::getLocalTime();
 
 	if (event == EventDisplayChangeId)
 	{

@@ -1219,6 +1219,9 @@ bool mainLoop()
 			// update quit feature
 			updateGameQuitting();
 
+			if (UserEntity)
+				UserEntity->updateAutoAFK();
+
 			// update module manager
 			NLNET::IModuleManager::getInstance().updateModules();
 

@@ -132,6 +132,9 @@ public:
 	// the window has the focus, or a control tool drives the client (--ctrl-listen): its input counts as focused
 	bool hasFocus() const;
 
+	// the local time of the last event of the mouse or the keyboard, of a control tool too
+	NLMISC::TTime getLastInputTime() const { return m_LastInputTime; }
+
 private:
 
 	/**
@@ -158,6 +161,9 @@ private:
 	bool					_Focus;
 	bool					_SkipInterfaceManager;
 	bool					_RecoverFocusLost;
+
+	// when the last event of the mouse or the keyboard came
+	NLMISC::TTime m_LastInputTime;
 
 	// the events of a control tool (--ctrl-listen) in the pump that posted them: they pass the focus test, and leave
 	// the mouse capture of the window alone
