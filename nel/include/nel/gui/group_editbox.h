@@ -303,6 +303,8 @@ namespace NLGUI
 		void appendStringFromClipboard(const std::string &str);
 
 		std::string	getSelection();
+		// the two ends of the selection, inside the text of this box; false when another box, or none, holds the selection
+		bool getSelectionRange(ptrdiff_t &minPos, ptrdiff_t &maxPos) const;
 
 		static CGroupEditBox *_MenuFather;
 

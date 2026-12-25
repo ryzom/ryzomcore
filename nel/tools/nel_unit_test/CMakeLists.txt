@@ -10,6 +10,7 @@ endif ()
 
 if (WITH_GUI)
     add_test_executable(nel_gui_test
+            ut_gui_edit_box.test.cpp
             ut_gui_url_parser.test.cpp
     )
     # The url tests give their urls to the HTTP library the browser of the interface uses

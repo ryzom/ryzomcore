@@ -841,10 +841,11 @@ namespace NLGUI
 	// ----------------------------------------------------------------------------
 	void CGroupEditBox::copy()
 	{
-		if (_CurrSelection != this)
-		{
-			nlwarning("Selection can only be on focus");
-		}
+		// Without a selection that holds text there is nothing to copy, and the clipboard keeps what it has. The box
+		// that has the focus holds an empty selection (setFocusOnText), and a menu or a key can ask any box to copy.
+		ptrdiff_t minPos, maxPos;
+		if (!getSelectionRange(minPos, maxPos) || minPos == maxPos)
+			return;
 		stopParentBlink();
 
 		// get the selection and copy it
@@ -1835,8 +1836,14 @@ namespace NLGUI
 	// ***************************************************************************
 	void CGroupEditBox::cutSelection()
 	{
-		ptrdiff_t	minPos= min(_CursorPos, _SelectCursorPos);
-		ptrdiff_t	maxPos= max(_CursorPos, _SelectCursorPos);
+		ptrdiff_t minPos, maxPos;
+		if (!getSelectionRange(minPos, maxPos))
+		{
+			// The selection of another box is not cut out of this text. It ends as a selection that is cut does: the
+			// callers ask for a cut while there is a selection, and would ask again at the next key.
+			_CurrSelection = nullptr;
+			return;
+		}
 		// cut the selection
 		if(!_InputString.empty())
 		{
@@ -1850,10 +1857,31 @@ namespace NLGUI
 	// ***************************************************************************
 	std::string	CGroupEditBox::getSelection()
 	{
-		ptrdiff_t	minPos= min(_CursorPos, _SelectCursorPos);
-		ptrdiff_t	maxPos= max(_CursorPos, _SelectCursorPos);
+		ptrdiff_t minPos, maxPos;
+		if (!getSelectionRange(minPos, maxPos))
+			return std::string();
 		// get the selection
 		return CUtfStringView(_InputString.substr(minPos, maxPos-minPos)).toUtf8();
+	}
+
+	// ***************************************************************************
+	bool CGroupEditBox::getSelectionRange(ptrdiff_t &minPos, ptrdiff_t &maxPos) const
+	{
+		// _SelectCursorPos is a position in the text of the box that holds the selection
+		if (_CurrSelection != this)
+		{
+			minPos = maxPos = 0;
+			return false;
+		}
+
+		// The text can have been set since the selection was made: setInputString keeps the cursor inside the new text,
+		// and leaves the other end of the selection where it was
+		ptrdiff_t size = (ptrdiff_t)_InputString.size();
+		minPos = min(_CursorPos, _SelectCursorPos);
+		maxPos = max(_CursorPos, _SelectCursorPos);
+		clamp(minPos, (ptrdiff_t)0, size);
+		clamp(maxPos, (ptrdiff_t)0, size);
+		return true;
 	}
 
 
