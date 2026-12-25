@@ -599,6 +599,7 @@ public:
 		}
 		// 3- cleanup logs from memory
 		_LogInfos.clear();
+		_LogInfosSize = 0;
 	}
 
 
@@ -652,7 +653,6 @@ public:
 			// write the logs still in memory, with the definitions they were received with, and clear them:
 			// the next hourly process deletes the minutely files that hold them
 			doHourlyProcess();
-			_LogInfosSize = 0;
 
 
 			// this is the first client, or no other client connected, it define the format
