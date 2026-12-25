@@ -111,6 +111,9 @@ public:
 	/// Free move element
 	void						freeMoveElement (CMoveElement *element);
 
+	/// Duration of the evaluation in progress
+	double						getDeltaTime () const { return _DeltaTime; }
+
 	/// Get the retriever
 	CGlobalRetriever			*getGlobalRetriever() const
 	{

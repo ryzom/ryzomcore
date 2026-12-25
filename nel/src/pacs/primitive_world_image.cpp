@@ -1196,6 +1196,11 @@ void CPrimitiveWorldImage::reaction (CPrimitiveWorldImage& second, const CCollis
 
 			// Reflexion speed
 			newSpeed+=( primitive.getAttenuation()*energySum / mass0 ) * desc.ContactNormal1;
+
+			// End the move a little away from the object, as against the terrain: positions are rounded down to 1/1024 m, so a
+			// primitive that slides on the object would go into it a little more each frame
+			if (retriever && container && (container->getDeltaTime() > desc.ContactTime))
+				newSpeed+=( NELPACS_PRIM_DIST_BACK / (container->getDeltaTime() - desc.ContactTime) ) * desc.ContactNormal1;
 			break;
 		case UMovePrimitive::Reflexion:
 			// Remove projected speed

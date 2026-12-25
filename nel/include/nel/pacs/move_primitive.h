@@ -27,6 +27,8 @@
 #include "global_retriever.h"
 
 #define NELPACS_DIST_BACK 0.01
+// The same against another primitive: two steps of the position grid (1/1024 m)
+#define NELPACS_PRIM_DIST_BACK (2.0/1024.0)
 
 namespace NLPACS
 {
