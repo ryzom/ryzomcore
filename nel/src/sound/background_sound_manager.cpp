@@ -639,6 +639,11 @@ void CBackgroundSoundManager::load (const string &continent, NLLIGO::CLigoConfig
 					if (version == PACKED_VERSION)
 					{
 						nlinfo ("loading '%s'", filename.c_str());
+						// as the load from the primitive does: the sources of the continent before are deleted, and a
+						// background that played plays again
+						bool oldState = _Playing;
+						unload();
+
 						_Banks.clear();
 						binFile.serialCont(_Banks);
 						for (uint i=0; i<BACKGROUND_LAYER; ++i)
@@ -648,6 +653,9 @@ void CBackgroundSoundManager::load (const string &continent, NLLIGO::CLigoConfig
 						}
 						_FxZones.clear();
 						binFile.serialCont(_FxZones);
+
+						if (oldState)
+							play();
 
 						// jobs done !
 						return;
