@@ -2057,8 +2057,8 @@ bool CAudioMixerUser::tryToLoadSampleBank(const std::string &sampleName)
 		explode(path, string("/"), rep, true);
 
 		loadSampleBank(false, rep.back());
-
-		return true;
+		// only a bank that now holds the sample is worth a retry: one already loaded without it would loop for ever
+		return _SampleBankManager->get(CStringMapper::map(CFile::getFilenameWithoutExtension(sampleName))) != nullptr;
 	}
 	else
 	{
