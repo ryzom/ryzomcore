@@ -1576,7 +1576,7 @@ namespace NLGUI
 			{
 				usTmp = CUtfStringView(_Prompt + _InputString).toUtf8();
 			}
-			_ViewText->setText (usTmp);
+			_ViewText->setTextLocalized(usTmp, false); // what the player types is never a key to translate
 		}
 	}
 

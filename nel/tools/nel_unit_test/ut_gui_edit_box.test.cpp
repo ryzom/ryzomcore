@@ -20,9 +20,34 @@
 
 #include <nel/misc/types_nl.h>
 #include <nel/gui/group_editbox.h>
+#include <nel/gui/view_text.h>
 #include <nel/gui/widget_manager.h>
 
+#include "ut_gui_text_context.h"
+
 using NLGUI::CGroupEditBox;
+
+namespace {
+
+// An edit box that is given its text view, in place of the set up at its first layout, which needs a font
+class CEditBoxWithView : public CGroupEditBox
+{
+public:
+	CEditBoxWithView()
+	    : CGroupEditBox(TCtorParam())
+	{
+		useTestTextContext();
+		// as the edit_text of the widget templates is made (hardtext=""): a text view that translates the keys it is given
+		_ViewText = new NLGUI::CViewText(TCtorParam());
+		_ViewText->setParent(this);
+		addView(_ViewText);
+	}
+
+	std::string shownText() const { return _ViewText->getText(); }
+	bool viewTranslates() const { return _ViewText->isLocalized(); }
+};
+
+}
 
 // The edit boxes of these tests are never set up: they have a text, a cursor and a selection, and no view to show them
 class CUTGuiEditBox : public testing::Test
@@ -81,6 +106,29 @@ TEST_F(CUTGuiEditBox, cutSelectionOfAnotherBox)
 	EXPECT_EQ("0123456789", other.getInputString());
 	// and it ends, as it does when the box that holds it cuts it
 	EXPECT_TRUE(CGroupEditBox::getCurrSelection() == NULL);
+}
+
+// What is typed is shown as typed, also a word that reads as the key of a translation
+TEST_F(CUTGuiEditBox, typedTextIsNotTranslated)
+{
+	CEditBoxWithView box;
+	ASSERT_TRUE(box.viewTranslates());
+
+	// without a prompt the text shown starts with what was typed
+	box.setPrompt("");
+	box.setInputString("uiQuit");
+	EXPECT_EQ("uiQuit", box.shownText());
+	EXPECT_EQ("uiQuit", box.getInputString());
+
+	box.setInputString("ui");
+	EXPECT_EQ("ui", box.shownText());
+	box.setInputString("quit");
+	EXPECT_EQ("quit", box.shownText());
+
+	// and with one, the prompt is no key either
+	box.setPrompt("ui");
+	box.setInputString("Quit");
+	EXPECT_EQ("uiQuit", box.shownText());
 }
 
 // A box that holds no selection, or an empty one, copies nothing: the clipboard is the driver's, and there is no driver
