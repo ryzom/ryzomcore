@@ -106,7 +106,9 @@ bool					CSourceCommon::getLooping() const
  */
 void					CSourceCommon::play()
 {
-	CAudioMixerUser::instance()->incPlayingSource();
+	// the count follows _Playing: a source played again while it plays, or stopped while it does not, counts once
+	if (!_Playing)
+		CAudioMixerUser::instance()->incPlayingSource();
 	_Playing = true;
 	_PlayStart = CTime::getLocalTime();
 
@@ -119,7 +121,8 @@ void					CSourceCommon::play()
  */
 void					CSourceCommon::stop()
 {
-	CAudioMixerUser::instance()->decPlayingSource();
+	if (_Playing)
+		CAudioMixerUser::instance()->decPlayingSource();
 	_Playing = false;
 
 	if (_UserVarControler != CStringMapper::emptyId())
