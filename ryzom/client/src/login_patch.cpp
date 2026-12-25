@@ -3669,7 +3669,11 @@ void CPatchThread::processFile (CPatchManager::SFileToPatch &rFTP)
 	}
 	else
 	{
-		PatchSizeProgress += totalPatchSize;
+		// The archive was downloaded instead of the patches. getInfoOnFilesToPatch() counts the smaller of the
+		// two for the file, so the same goes to the progress, or it runs past the total.
+		PatchSizeProgress += (rFTP.SZFileSize != 0 && rFTP.SZFileSize < totalPatchSize)
+			? rFTP.SZFileSize
+			: totalPatchSize;
 	}
 
 	// If all patches applied with success so file size should be ok
