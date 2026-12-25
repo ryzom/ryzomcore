@@ -866,13 +866,11 @@ bool CEntityManager::setupInstance(uint32 idx, const vector<string> &keys, const
 		{
 			// TODO
 		}
-		else if (param == "context")
+		else if (param == "context" || param == "url")
 		{
-			_ShapeInstances[idx].ContextText = values[i];
-		}
-		else if (param == "url")
-		{
-			_ShapeInstances[idx].ContextURL = values[i];
+			(param == "url" ? _ShapeInstances[idx].ContextURL : _ShapeInstances[idx].ContextText) = values[i];
+			// as in createInstance: only a shape with a text or a link is under the cursor
+			_ShapeInstances[idx].BboxActive = !_ShapeInstances[idx].ContextText.empty() || !_ShapeInstances[idx].ContextURL.empty();
 		}
 		else if (param == "move x" || param == "move y" || param == "move z")
 		{
