@@ -16587,15 +16587,15 @@ TCharConnectionState CCharacter::isFriendCharVisualyOnline(const NLMISC::CEntity
 	}
 
 	// Additional online check for ring shard :
-	//   - a contact is online only if it is in the same ring session
+	//   - a contact is online only if it is in the same ring session, in another one it is shown as on another shard
 	if (ret == ccs_online && IsRingShard)
 	{
 		if (friendChar == NULL)	// not found ! set offline
 			ret = ccs_offline;
 		else
 		{
-			if (sessionId() == friendChar->sessionId())
-				ret = ccs_offline;
+			if (sessionId() != friendChar->sessionId())
+				ret = ccs_online_abroad;
 		}
 	}
 	if (ret == ccs_offline)
