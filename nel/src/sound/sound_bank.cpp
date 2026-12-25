@@ -79,7 +79,7 @@ void CSoundBank::bufferLoaded(const NLMISC::TStringId &/* bufferName */, IBuffer
 		TSimpleSoundContainer::iterator first(it->second.begin()), last(it->second.end());
 		for (; first != last; ++first)
 		{
-			CSimpleSound *ss = const_cast<CSimpleSound*>(*(it->second.begin()));
+			CSimpleSound *ss = const_cast<CSimpleSound*>(*(first));
 			// restore the associated buffer.
 			ss->setBuffer(buffer);
 		}
