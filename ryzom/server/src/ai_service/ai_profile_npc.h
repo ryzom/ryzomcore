@@ -91,6 +91,8 @@ public:
 
 	void setMaxSpeeds(float walkSpeed, float runSpeed);
 	void setStop(bool stop);
+	/// The bot can run, up to its maximum run speed, although its group walks.
+	void setCanRun(bool canRun) { m_CanRun = canRun; }
 
 	CFollowPath::TFollowStatus	_Status;
 	CPathPosition		_PathPos;
@@ -107,6 +109,8 @@ private:
 
 	// flag to stop temporary stop the movement
 	bool	_Stop;
+
+	bool	m_CanRun;
 };
 
 //////////////////////////////////////////////////////////////////////////////
@@ -393,6 +397,27 @@ public:
 	{
 		SHAPE_NOTHING,
 			SHAPE_RECTANGLE,
+			/// single file, in the order of the bots in the group
+			SHAPE_COLUMN,
+	};
+
+	/// Where a bot of a column is on the route: each one walks from point to point on its own.
+	class CColumnBot
+	: public NLMISC::CRefCount
+	{
+	public:
+		CColumnBot(RYAI_MAP_CRUNCH::TAStarFlag denyFlags);
+
+		CPathCont	PathCont;
+		/// The point it walks to, counted in the direction of the route. The number of points once it is at the last one.
+		uint32		PointIndex;
+		/// what was left of the route at the last update, negative when there was none
+		double		LastLeft;
+		/// what was left of the route when it last got on
+		double		LeftAtProgress;
+		uint32		TicksWithoutProgress;
+		/// it does not get on: the others do not wait for it
+		bool		LeftBehind;
 	};
 
 	class CBotFollower
@@ -402,6 +427,9 @@ public:
 		virtual ~CBotFollower();
 		void setBotAtDest(bool atDest = true);
 		const bool& isBotAtDest() const;
+
+		/// NULL until the bot walks in a column
+		NLMISC::CSmartPtr<CColumnBot>	ColumnBot;
 
 	private:
 		bool _BotAtDest;
@@ -469,6 +497,22 @@ private:
 	std::vector<CShape::TPosition> const* _Geometry;
 	AITYPES::TVerticalPos _VerticalPos;
 	bool _DontSendEvent;
+
+	/// @name Column
+	//@{
+	CColumnBot &getColumnBot(CBotFollower &follower);
+	void startColumnBot(CColumnBot &columnBot);
+	/// The point of the route the bots of a column come to as the index-th one.
+	CShape::TPosition const &columnPoint(uint32 index) const;
+	void updateColumn(uint ticksSinceLastUpdate);
+
+	/// the route or its direction changed: the column begins at the first point
+	bool m_ColumnRestarts;
+	/// a bot of the column is at the end of the route
+	bool m_ColumnEndReached;
+	/// what is left of the route from each of its points
+	std::vector<double> m_RouteLeft;
+	//@}
 };
 
 //////////////////////////////////////////////////////////////////////////////

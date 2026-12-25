@@ -6,10 +6,10 @@
 <P><FONT color=blue size=5>follow_route</FONT></P>
 <P>Follow a route from the start point to the end point.
 <P> <Strong> Parameters: </Strong>
-<P>	<B>shape:</B> set a shape for group. could be : 'rectangle'.<Br>
-	<B>ratio:</B> set the ratio of the shape; largeur/longueur as a number. (valid if there is a group shape).<Br>
-	<B>xsize:</B> set the xsize (largeur) space between two bots. (valid if there is a group shape).<Br>
-	<B>ysize:</B> set the ysize (longueur) space between two bots. (valid if there is a group shape).<Br>
+<P>	<B>shape:</B> set a shape for group. could be : 'rectangle', or 'column' (single file, in the order of the bots in the group. A column has all its bots at the end of the route for destination_reached_all).<Br>
+	<B>ratio:</B> set the ratio of the shape; largeur/longueur as a number. (valid for a rectangle).<Br>
+	<B>xsize:</B> set the xsize (largeur) space between two bots. (valid for a rectangle, 1 m by default).<Br>
+	<B>ysize:</B> set the ysize (longueur) space between two bots. (valid if there is a group shape, 1 m by default, 3 m for a column).<Br>
 
 	<B>running</B> tag the group for running.<Br>
 </P>
