@@ -752,7 +752,7 @@ CVector CEntityManager::getInstanceBBoxMax(uint32 idx)
 	CVector bbox_max;
 	
 	if (bbox.getCenter() == CVector::Null)
-		bbox_max = CVector(-0.5f, -0.5f, -0.5f);
+		bbox_max = CVector(0.5f, 0.5f, 0.5f);
 	else
 		bbox_max = bbox.getMax();
 	
@@ -1070,7 +1070,7 @@ CShapeInstanceReference CEntityManager::getShapeInstanceUnderPos(float x, float 
 				if (bbox.getCenter() == CVector::Null)
 				{
 					bbox_min = CVector(-0.5f, -0.5f, -0.5f);
-					bbox_max = CVector(-0.5f, -0.5f, -0.5f);
+					bbox_max = CVector(0.5f, 0.5f, 0.5f);
 				}
 				else
 				{
