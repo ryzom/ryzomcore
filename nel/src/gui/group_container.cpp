@@ -123,11 +123,11 @@ namespace NLGUI
 			THotSpot resizerPos = _ResizerPos;
 			if (!IsMaxH && parent->getPopupMinH() == parent->getPopupMaxH())
 			{
-				resizerPos = (THotSpot) (resizerPos & ~(Hotspot_Bx | Hotspot_Mx | Hotspot_Tx));
+				resizerPos = (THotSpot)((resizerPos & ~(Hotspot_Bx | Hotspot_Tx)) | Hotspot_Mx);
 			}
 			if (parent->getPopupMinW() == parent->getPopupMaxW())
 			{
-				resizerPos = (THotSpot) (resizerPos & ~(Hotspot_xR | Hotspot_xM | Hotspot_xL));
+				resizerPos = (THotSpot)((resizerPos & ~(Hotspot_xR | Hotspot_xL)) | Hotspot_xM);
 			}
 			return resizerPos;
 		}
