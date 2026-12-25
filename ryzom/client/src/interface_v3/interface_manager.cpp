@@ -1817,6 +1817,9 @@ bool CInterfaceManager::loadConfig (const string &filename)
 		CWidgetManager::getInstance()->runProcedure ("proc_reset_interface", nullptr, v);
 	}
 
+	// not the desktops of the character played before
+	resetAllModes();
+
 	// By default, consider the reset interface has been set with the current resolution
 	{
 		uint32	w,h;
@@ -1858,7 +1861,10 @@ bool CInterfaceManager::loadConfig (const string &filename)
 		f.serialCheck(NELID("GFCI"));
 		f.serial(nNbMode);
 		f.serial(_CurrentMode);
-		if (_CurrentMode > nNbMode)
+		// a desktop is named by a uint8: a larger count is not one this client wrote, and must not size the list
+		if (nNbMode > 256)
+			throw NLMISC::EInvalidDataStream("The interface config has %u desktops", nNbMode);
+		if (_CurrentMode >= nNbMode)
 		{
 			_CurrentMode = 0;
 		}
@@ -1886,6 +1892,9 @@ bool CInterfaceManager::loadConfig (const string &filename)
 			if (!ms.isReading()) ms.invert();
 			uint32 length;
 			f.serial(length);
+			// the image of a desktop is a part of the file
+			if (length > f.getFileSize())
+				throw NLMISC::EInvalidDataStream("The interface config has a desktop of %u bytes", length);
 			if (length > 0)
 			{
 				// HACK. if the version is <=2, then the CInterfaceConfig has no serialVersion. append here a 0
@@ -1966,18 +1975,24 @@ bool CInterfaceManager::loadConfig (const string &filename)
 			}
 		}
 	}
-	catch(const NLMISC::EStream &)
+	catch (const NLMISC::EStream &e)
 	{
 		f.close();
 
 		createFileBackup("Config loading failed", sFileName);
 
-		nlwarning("Config loading failed : restore default");
+		nlwarning("Config loading failed (%s) : restore default", e.what());
 		vector<string> v;
 		if (!ClientCfg.R2EDEnabled)
 		{
 			CWidgetManager::getInstance()->runProcedure ("proc_reset_interface", nullptr, v);
 		}
+		// not the desktops and the size read from the bad file
+		resetAllModes();
+		uint32 w, h;
+		CViewRenderer::getInstance()->getScreenSize(w, h);
+		_LastInGameScreenW = w;
+		_LastInGameScreenH = h;
 		return false;
 	}
 	f.close();
@@ -2027,14 +2042,13 @@ bool CInterfaceManager::loadConfig (const string &filename)
 		// Use the screen size of the config file. Don't update current UI, just _Modes
 		//
 		uint32 width, height;
-		// get non-scaled width/height
-		Driver->getWindowSize(width, height);
-		// convert to (auto)scaled width/height for ui
-		float scale = CViewRenderer::getInstance()->getInterfaceScale();
-		sint32 scaledW = width / scale;
-		sint32 scaledH = height / scale;
-		CWidgetManager::getInstance()->moveAllWindowsToNewScreenSize(scaledW, scaledH, false);
-		updateDesktops(scaledW, scaledH);
+		// (auto)scaled width/height for ui, not 0 when the game is minimized
+		CViewRenderer::getInstance()->getScreenSize(width, height);
+		// calls updateDesktops()
+		CWidgetManager::getInstance()->moveAllWindowsToNewScreenSize(width, height, false);
+		// not updated when the saved size is 0 (saved by a client that was minimized while loading)
+		_LastInGameScreenW = width;
+		_LastInGameScreenH = height;
 	}
 
 	// *** apply the current mode
@@ -2847,6 +2861,14 @@ void	CInterfaceManager::resetMode(uint8 newMode)
 	if (newMode >= _Modes.size())
 		return;
 	NLMISC::contReset(_Modes[newMode]);
+}
+
+// ***************************************************************************
+void CInterfaceManager::resetAllModes()
+{
+	_CurrentMode = 0;
+	for (uint i = 0; i < _Modes.size(); ++i)
+		NLMISC::contReset(_Modes[i]);
 }
 
 
