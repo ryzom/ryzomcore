@@ -94,13 +94,16 @@ public:
 	// Called each frames
 	void update ()
 	{
-		NLMISC::CSynchronized<std::vector<SDispString> >::CAccessor acces(&StringToDisplay);
-		std::vector<SDispString> &rVal = acces.value ();
+		// displayed outside of the access: a line logged while displaying comes back to doDisplay
+		std::vector<SDispString> rVal;
+		{
+			NLMISC::CSynchronized<std::vector<SDispString> >::CAccessor acces(&StringToDisplay);
+			rVal.swap(acces.value());
+		}
 		for (uint i = 0; i < rVal.size(); ++i)
 		{
 			CInterfaceManager::getInstance()->displayDebugInfo(rVal[i].Str, rVal[i].Mode);
 		}
-		rVal.clear();
 	}
 };
 
