@@ -52,7 +52,7 @@ CMaterial::CMaterial()
 	_TexCoordGenMode= 0;
 	_LightMapsMulx2= false;
 #ifdef RYZOM_FORGE
-	_SmoothingAngle= -1.0f;
+	m_SmoothingAngle= -1.0f;
 #endif
 }
 
@@ -96,7 +96,7 @@ CMaterial		&CMaterial::operator=(const CMaterial &mat)
 	_Specular= mat._Specular;
 	_Shininess= mat._Shininess;
 #ifdef RYZOM_FORGE
-	_SmoothingAngle= mat._SmoothingAngle;
+	m_SmoothingAngle= mat.m_SmoothingAngle;
 #endif
 	_AlphaTestThreshold= mat._AlphaTestThreshold;
 	_TexCoordGenMode= mat._TexCoordGenMode;
@@ -247,7 +247,7 @@ void		CMaterial::serial(NLMISC::IStream &f)
 	if(dialect==MaterialStreamForge)
 	{
 #ifdef RYZOM_FORGE
-		f.serial(_SmoothingAngle);
+		f.serial(m_SmoothingAngle);
 #else
 		// only read: this build writes MaterialStreamCore
 		float	smoothingAngle= -1.0f;
@@ -257,7 +257,7 @@ void		CMaterial::serial(NLMISC::IStream &f)
 #ifdef RYZOM_FORGE
 	else if(f.isReading())
 	{
-		_SmoothingAngle= -1.0f;
+		m_SmoothingAngle= -1.0f;
 	}
 #endif
 	if(ver>=5)

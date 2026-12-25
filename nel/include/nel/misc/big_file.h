@@ -200,7 +200,7 @@ private:
 	// file. Every open of a file looks into the map, so those are readers and run side by side; only add and
 	// remove write. Nothing is logged with it held, and no file is read: a log statement may reach this class
 	// with the mutex of its log held.
-	mutable CReaderWriter _BNPsMutex;
+	mutable CReaderWriter m_BNPsLock;
 
 	// common for getFile and getFileInfo
 	bool getFileInternal (const std::string &sFileName, BNP *&zeBnp, BNPFile *&zeBnpFile);

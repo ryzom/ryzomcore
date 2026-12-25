@@ -132,7 +132,7 @@ bool CBigFile::add (const std::string &sBigFileName, uint32 nOptions)
 	bool alreadyAdded;
 	uint32 threadFileId = 0;
 	{
-		CAutoWriteLock lock(_BNPsMutex);
+		CAutoWriteLock lock(m_BNPsLock);
 		alreadyAdded = _BNPs.find(bigfilenamealone) != _BNPs.end();
 		// Allocate a new ThreadSafe FileId for this bnp.
 		if (!alreadyAdded)
@@ -188,7 +188,7 @@ bool CBigFile::add (const std::string &sBigFileName, uint32 nOptions)
 	}
 
 	{
-		CAutoWriteLock lock(_BNPsMutex);
+		CAutoWriteLock lock(m_BNPsLock);
 		if (_BNPs.find(bigfilenamealone) == _BNPs.end())
 		{
 			_BNPs[bigfilenamealone].swap(bnp);
@@ -210,7 +210,7 @@ bool CBigFile::add (const std::string &sBigFileName, uint32 nOptions)
 // ***************************************************************************
 void CBigFile::remove (const std::string &sBigFileName)
 {
-	CAutoWriteLock lock(_BNPsMutex);
+	CAutoWriteLock lock(m_BNPsLock);
 	map<string, BNP>::iterator it = _BNPs.find(sBigFileName);
 	if (it != _BNPs.end())
 	{
@@ -657,7 +657,7 @@ bool CBigFile::isBigFileAdded(const std::string &sBigFileName) const
 {
 	// Is already the same bigfile name ?
 	string bigfilenamealone = CFile::getFilename (sBigFileName);
-	CAutoReadLock lock(_BNPsMutex);
+	CAutoReadLock lock(m_BNPsLock);
 	return _BNPs.find(bigfilenamealone) != _BNPs.end();
 }
 
@@ -665,7 +665,7 @@ bool CBigFile::isBigFileAdded(const std::string &sBigFileName) const
 std::string CBigFile::getBigFileName(const std::string &sBigFileName) const
 {
 	string bigfilenamealone = CFile::getFilename (sBigFileName);
-	CAutoReadLock lock(_BNPsMutex);
+	CAutoReadLock lock(m_BNPsLock);
 	map<string, BNP>::const_iterator it = _BNPs.find(bigfilenamealone);
 	if (it != _BNPs.end())
 		return it->second.BigFileName;
@@ -678,7 +678,7 @@ std::string CBigFile::getBigFileName(const std::string &sBigFileName) const
 void CBigFile::list (const std::string &sBigFileName, std::vector<std::string> &vAllFiles)
 {
 	string lwrFileName = toLowerAscii(sBigFileName);
-	CAutoReadLock lock(_BNPsMutex);
+	CAutoReadLock lock(m_BNPsLock);
 	if (_BNPs.find (lwrFileName) == _BNPs.end())
 		return;
 	vAllFiles.clear ();
@@ -694,7 +694,7 @@ void CBigFile::list (const std::string &sBigFileName, std::vector<std::string> &
 // ***************************************************************************
 void CBigFile::removeAll ()
 {
-	CAutoWriteLock lock(_BNPsMutex);
+	CAutoWriteLock lock(m_BNPsLock);
 	for (map<string, BNP>::iterator it = _BNPs.begin(); it != _BNPs.end(); ++it)
 	{
 		// close the handle of this thread if needed, as remove() does
@@ -785,7 +785,7 @@ FILE* CBigFile::getFile (const std::string &sFileName, uint32 &rFileSize,
 	// the name of the big file, when this thread has to open it
 	string bigFileName;
 	{
-		CAutoReadLock lock(_BNPsMutex);
+		CAutoReadLock lock(m_BNPsLock);
 		BNP		*bnp = nullptr;
 		BNPFile	*bnpFile = nullptr;
 		found = getFileInternal(sFileName, bnp, bnpFile);
@@ -836,7 +836,7 @@ bool CBigFile::getFileInfo (const std::string &sFileName, uint32 &rFileSize, uin
 	bool found;
 	bool entryValid = false;
 	{
-		CAutoReadLock lock(_BNPsMutex);
+		CAutoReadLock lock(m_BNPsLock);
 		BNP		*bnp = nullptr;
 		BNPFile	*bnpFile = nullptr;
 		found = getFileInternal(sFileName, bnp, bnpFile);
@@ -861,7 +861,7 @@ bool CBigFile::getFileInfo (const std::string &sFileName, uint32 &rFileSize, uin
 char *CBigFile::getFileNamePtr(const std::string &sFileName, const std::string &sBigFileName)
 {
 	string bigfilenamealone = CFile::getFilename (sBigFileName);
-	CAutoReadLock lock(_BNPsMutex);
+	CAutoReadLock lock(m_BNPsLock);
 	if (_BNPs.find(bigfilenamealone) != _BNPs.end())
 	{
 		BNP &rbnp = _BNPs.find (bigfilenamealone)->second;
@@ -890,7 +890,7 @@ char *CBigFile::getFileNamePtr(const std::string &sFileName, const std::string &
 void CBigFile::getBigFilePaths(std::vector<std::string> &bigFilePaths)
 {
 	bigFilePaths.clear();
-	CAutoReadLock lock(_BNPsMutex);
+	CAutoReadLock lock(m_BNPsLock);
 	for(std::map<std::string, BNP>::iterator it = _BNPs.begin(); it != _BNPs.end(); ++it)
 	{
 		bigFilePaths.push_back(it->second.BigFileName);

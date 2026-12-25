@@ -422,8 +422,8 @@ public:
 #ifdef RYZOM_FORGE
 	/// The smoothing angle (degrees, 0 to 180) that an artist tool of the game's branch stores in the material, -1 when
 	/// no tool set one. The engine does not use it: see the dialect of the stream in serial().
-	void					setSmoothingAngle(float angle) { _SmoothingAngle = angle; }
-	float					getSmoothingAngle() const { return _SmoothingAngle; }
+	void					setSmoothingAngle(float angle) { m_SmoothingAngle = angle; }
+	float					getSmoothingAngle() const { return m_SmoothingAngle; }
 #endif
 	// @}
 
@@ -712,7 +712,7 @@ private:
 	float					_Shininess;
 #ifdef RYZOM_FORGE
 	// Kept for an artist tool of the game's branch, see setSmoothingAngle()
-	float					_SmoothingAngle;
+	float					m_SmoothingAngle;
 #endif
 	float					_AlphaTestThreshold;
 	uint32					_Touched;
