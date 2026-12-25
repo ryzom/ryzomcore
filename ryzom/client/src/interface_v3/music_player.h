@@ -96,6 +96,9 @@ public:
 
 private:
 
+	// Update the title and the duration of a row of the playlist
+	void updateSongRow(uint index, const CSongs &song);
+
 	// The playlist
 	CSongs								_CurrentSong;
 	uint								_CurrentSongIndex;	// If (!_Songs.empty()) must always be <_Songs.size()

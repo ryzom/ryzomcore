@@ -247,24 +247,24 @@ void CMusicPlayer::updateSongs()
 // ***************************************************************************
 void CMusicPlayer::updateSong(const CSongs &song)
 {
-	uint index = 0;
-	while(index < _Songs.size())
+	// the folder scan and a playlist can list one file more than once: every row gets it
+	bool known = false;
+	for (uint index = 0; index < _Songs.size(); ++index)
 	{
-		if (_Songs[index].Filename == song.Filename)
-		{
-			_Songs[index].Title = song.Title;
-			_Songs[index].Length = song.Length;
-			break;
-		}
-
-		++index;
+		if (_Songs[index].Filename != song.Filename)
+			continue;
+		_Songs[index].Title = song.Title;
+		_Songs[index].Length = song.Length;
+		updateSongRow(index, song);
+		known = true;
 	}
-	if (index == _Songs.size())
-	{
+	if (!known)
 		nlwarning("Unknown song file '%s'", song.Filename.c_str());
-		return;
-	}
+}
 
+// ***************************************************************************
+void CMusicPlayer::updateSongRow(uint index, const CSongs &song)
+{
 	std::string rowId(toString("%s:s%d", MP3_PLAYER_PLAYLIST_LIST, index));
 	CInterfaceGroup *pIG = dynamic_cast<CInterfaceGroup*>(CWidgetManager::getInstance()->getElementFromId(rowId));
 	if (!pIG)
