@@ -1716,7 +1716,21 @@ void CAudioMixerUser::getPlayingSoundsPos(bool virtualPos, std::vector<std::pair
 //	nldebug("Total source : %d, playing : %d, muted : %d", nbsrc, nbplay, nbmute);
 }
 
-
+/// The direct and the effect path of a source that has no cluster status. A track keeps the gains that a clustered
+/// source gave it with the filters, and the drivers apply them without the filters too: they are set back, and only
+/// when they changed, as this is done at every update.
+static void clearOcclusion(ISource *isource, bool occlusionObstruction)
+{
+	if (occlusionObstruction)
+	{
+		if (isource->getDirectGain() != NLSOUND_DEFAULT_DIRECT_GAIN)
+			isource->setDirectGain(NLSOUND_DEFAULT_DIRECT_GAIN);
+		if (isource->getEffectGain() != NLSOUND_DEFAULT_EFFECT_GAIN)
+			isource->setEffectGain(NLSOUND_DEFAULT_EFFECT_GAIN);
+	}
+	isource->enableDirectFilter(false);
+	isource->enableEffectFilter(false);
+}
 
 void				CAudioMixerUser::update()
 {
@@ -1928,14 +1942,12 @@ void				CAudioMixerUser::update()
 						}
 						else
 						{
-							isource->enableDirectFilter(false);
-							isource->enableEffectFilter(false);
+							clearOcclusion(isource, m_EnableOcclusionObstruction);
 						}
 					}
 					else
 					{
-						isource->enableDirectFilter(false);
-						isource->enableEffectFilter(false);
+						clearOcclusion(isource, m_EnableOcclusionObstruction);
 					}
 				}
 			}
