@@ -938,6 +938,9 @@ public:
 
 	/**
 	 *	This is the static function which build a UDriver, the root for all 3D functions.
+	 *	It never returns null: a driver that cannot be made (its library is not found or is of another version, the
+	 *	driver is not part of the program) is an EDru exception (nel/3d/dru.h), an NLMISC::Exception whose text is the
+	 *	reason.
 	 */
 	static	UDriver			*createDriver(uintptr_t windowIcon = 0, bool direct3d = false, emptyProc exitFunc = nullptr);
 	static	UDriver			*createDriver(uintptr_t windowIcon, TDriver driver, emptyProc exitFunc = nullptr);

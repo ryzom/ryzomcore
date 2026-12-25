@@ -1218,11 +1218,16 @@ void prelogInit()
 		}
 		// clang-format on
 
-		Driver = UDriver::createDriver(icon, driver);
-
-		if(Driver == nullptr)
+		try
 		{
-			ExitClientError (CI18N::get ("Can_t_load_the_display_driver").c_str ());
+			Driver = UDriver::createDriver(icon, driver);
+		}
+		catch (const Exception &e)
+		{
+			// The driver cannot be made (its library is not found or is of another version, the driver is not part
+			// of this client): the exception has the reason
+			nlwarning("The display driver cannot be loaded: %s", e.what());
+			ExitClientError("%s (%s)", CI18N::get("Can_t_load_the_display_driver").c_str(), e.what());
 			// ExitClientError() call exit() so the code after is never called
 			return;
 		}

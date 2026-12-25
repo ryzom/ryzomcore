@@ -152,7 +152,22 @@ CDriverUser::CDriverUser (uintptr_t windowIcon, TDriver driver, emptyProc exitFu
 	if( !_Driver && driver == OpenGlEs3 )
 		_Driver = CDRU::createGlEs3Driver();
 
-	nlassert(_Driver);
+	// A driver whose library cannot be loaded has thrown its EDru above. A driver that is not part of the program
+	// (the drivers linked in, or Direct3D elsewhere than on Windows) gives none: the caller gets the same exception,
+	// with that reason.
+	if (!_Driver)
+	{
+		const char *driverName = "unknown";
+		switch (driver)
+		{
+		case Direct3d: driverName = "Direct3D"; break;
+		case OpenGl: driverName = "OpenGL"; break;
+		case OpenGlEs: driverName = "OpenGL ES"; break;
+		case OpenGl3: driverName = "OpenGL 3"; break;
+		case OpenGlEs3: driverName = "OpenGL ES 3"; break;
+		}
+		throw EDruDriverNotInBuild(driverName);
+	}
 	_Driver->init (windowIcon, exitFunc);
 
 	_WindowInit= false;

@@ -57,6 +57,16 @@ struct EDru : public NLMISC::Exception
 	EDru(const std::string &reason) : Exception(reason) {}
 };
 
+/// The driver asked for is not one a create function of this program makes: with the drivers linked in, it is not part
+/// of the build; on a system the driver does not exist for, it is not one of the drivers of the build.
+struct EDruDriverNotInBuild : public EDru
+{
+	EDruDriverNotInBuild(const char *driverName)
+	    : EDru(std::string("The ") + driverName + " driver is not part of this program")
+	{
+	}
+};
+
 // OpenGL
 struct EDruOpenglDriverNotFound : public EDru
 {
