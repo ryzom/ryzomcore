@@ -160,6 +160,7 @@ namespace CHARSYNC
 			processRunningEidInits();
 
 			// update the name manager
+			_NameManager.update();
 			if (!_NameManager._ReleasedNames.empty() || !_NameManager._ChangedNames.empty())
 			{
 				// build the vector to send

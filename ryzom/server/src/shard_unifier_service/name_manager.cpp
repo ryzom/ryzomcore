@@ -373,7 +373,7 @@ CHARSYNC::TCharacterNameResult CNameManager::isNameUsable(const ucstring & ucNam
 		TTempReservedNames::iterator rit = _TemporaryReservedNames.find( name );
 		if ( rit != _TemporaryReservedNames.end() )
 		{
-			if ( rit->second.UserId != userId && rit->second.UserId == homeSessionId)
+			if ( rit->second.UserId != userId && rit->second.HomeSessionId == homeSessionId)
 			{
 				nldebug("VALID_NAME::CNameManager::isNameUsable name '%s' rejected because it's temporary reserved", ucName.toString().c_str());
 				return TCharacterNameResult::cnr_already_exist;
@@ -409,7 +409,10 @@ CHARSYNC::TCharacterNameResult CNameManager::isNameUsable(const ucstring & ucNam
 	trni.UserId = userId;
 	trni.ReserveDate = CTime::getSecondsSince1970();
 	trni.HomeSessionId = homeSessionId;
-	_TemporaryReservedNames.insert(make_pair(name, trni));
+	TTempReservedNames::iterator reserved = _TemporaryReservedNames.insert(make_pair(name, trni)).first;
+	// a new check renews the own reservation, never that of a player on another home
+	if (reserved->second.UserId == userId)
+		reserved->second = trni;
 
 	nldebug("VALID_NAME::CNameManager::isNameUsable name '%s' accepted", ucName.toString().c_str());
 
@@ -755,6 +758,9 @@ void CNameManager::loadAllNames()
 		}
 
 	}
+
+	// the checks above reserved every loaded name, but no client is waiting to create a character with it
+	_TemporaryReservedNames.clear();
 }
 
 //-----------------------------------------------------------------------------
@@ -1264,7 +1270,7 @@ void CNameManager::update()
 
 	for (; first != last; ++first)
 	{
-		if (first->second.ReserveDate+TEMPORARY_RESERVED_NAME_EXPIRATION > now)
+		if (first->second.ReserveDate+TEMPORARY_RESERVED_NAME_EXPIRATION <= now)
 		{
 			// this reservation has expired, release it
 			_TemporaryReservedNames.erase(first);
