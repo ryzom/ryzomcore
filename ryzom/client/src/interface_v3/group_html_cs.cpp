@@ -29,6 +29,7 @@
 #include "group_html_cs.h"
 #include "nel/misc/xml_auto_ptr.h"
 #include "../client_cfg.h"
+#include "../user_entity.h"
 #include "interface_manager.h"
 
 // used for login cookie to be sent to the web server
@@ -99,6 +100,15 @@ void CGroupHTMLCS::addHTTPPostParams(SFormFields &formfields, bool trustedDomain
 	for (i=0; i<parameters.size(); i++)
 	{
 		formfields.add(parameters[i].Name, parameters[i].Value);
+	}
+
+	// A ticket belongs to an account, and the server checks the login as it does for the mailbox. The login goes with
+	// a form only: the pages are the same for everybody, and their addresses end up in the logs of the web server.
+	if (UserEntity && NetMngr.getLoginCookie().isValid())
+	{
+		formfields.add("shard", toString(CharacterHomeSessionId));
+		formfields.add("user_login", UserEntity->getLoginName());
+		formfields.add("session_cookie", NetMngr.getLoginCookie().toString());
 	}
 }
 
