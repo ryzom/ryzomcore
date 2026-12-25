@@ -31,6 +31,7 @@
 
 #include "nel/misc/thread.h"
 #include "nel/misc/mutex.h"
+#include "nel/misc/atomic.h"
 
 #ifdef NL_CPP17
 #include <random>
@@ -62,7 +63,8 @@ static NLMISC::CUnfairMutex MusicPlayerMutex;
 class CMusicPlayerWorker : public NLMISC::IRunnable
 {
 private:
-	bool _Running;
+	// set before the thread starts, so that a scan that has not begun yet can be stopped
+	CAtomicBool _Running;
 	IThread *_Thread;
 
 	std::vector<std::string> _Files;
@@ -83,14 +85,12 @@ public:
 		}
 	}
 
-	bool isRunning() const { return _Running; }
+	bool isRunning() const { return _Running.load(); }
 
 	void run() NL_OVERRIDE
 	{
-		_Running = true;
-
 		uint i = 0;
-		while(_Running && SoundMngr && i < _Files.size())
+		while(_Running.load() && SoundMngr && i < _Files.size())
 		{
 			// get copy incase _Files changes
 			std::string filename(_Files[i]);
@@ -120,6 +120,7 @@ public:
 
 		_Files = filenames;
 
+		_Running = true;
 		_Thread = IThread::create(this);
 		nlassert(_Thread != NULL);
 		_Thread->start();
