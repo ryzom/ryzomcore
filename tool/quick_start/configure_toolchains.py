@@ -10,6 +10,11 @@ from quick_start.find_external import *
 from quick_start.find_gcc import *
 from quick_start.find_wine import *
 
+# The externals package of Paths/External is found where it is, not only on C:\
+ExternalParent = os.path.dirname(NeLExternalToolsDir)
+if not ExternalParent in ExternalSearchDirs:
+	ExternalSearchDirs.insert(0, ExternalParent)
+
 Toolchains = {}
 
 

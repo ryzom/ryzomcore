@@ -185,16 +185,22 @@ def FindBinPaths(prefixPaths):
 		res += [ dir ]
 	return res
 
+# The folders that hold the externals packages; configure_toolchains.py adds the one of Paths/External
+ExternalSearchDirs = [ "C:\\" ]
+
 def FindVSPrefixPaths(toolset, platform):
 	# 2026q4_external_v143_x64
 	dirExt = "_external_" + toolset + "_" + platform
 	found = []
-	for dir in os.listdir("C:\\"):
-		if not dir.startswith(".") and dir.endswith(dirExt):
-			found += [ dir ]
+	for searchDir in ExternalSearchDirs:
+		if not os.path.isdir(searchDir):
+			continue
+		for dir in os.listdir(searchDir):
+			if not dir.startswith(".") and dir.endswith(dirExt):
+				found += [ (dir, os.path.join(searchDir, dir)) ]
 	found.sort(reverse = True)
 	if len(found):
-		return FindPrefixPaths(os.path.join("C:\\", found[0]))
+		return FindPrefixPaths(found[0][1])
 	if toolset == "v143":
 		return FindVSPrefixPaths("v142", platform)
 	if toolset == "v142":

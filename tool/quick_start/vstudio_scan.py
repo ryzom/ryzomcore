@@ -139,7 +139,7 @@ def ScanFolderEra(found, programFiles):
 def ScanYearPath(found, root, yearVersion, yearPath):
 	for edition in ListDir(yearPath):
 		editionPath = os.path.join(yearPath, edition)
-		if not os.path.isdir(editionPath) or not IsFileCI(editionPath, "Common7/IDE/devenv.exe"):
+		if not os.path.isdir(editionPath) or not (IsFileCI(editionPath, "Common7/IDE/devenv.exe") or IsFileCI(editionPath, "VC/Auxiliary/Build/vcvarsall.bat")):
 			continue
 		if not yearVersion in VSMajor:
 			# Installer and Shared live next to the release folders, without an IDE; a release this scan does not know yet has one
