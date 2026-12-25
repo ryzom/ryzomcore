@@ -801,10 +801,12 @@ QStringList CConfigFile::getInstallerRequiredFiles() const
 #ifdef Q_OS_WIN
 
 	// VC++ runtimes
-#if _MSC_VER == 1900
-	// VC++ 2015
+#if _MSC_VER >= 1900
+	// VC++ 2015 and later (2017, 2019 and 2022 are binary compatible and share these names)
 	files << "msvcp140.dll";
-	files << "vcrunrime140.dll";
+	files << "msvcp140_1.dll";
+	files << "vcruntime140.dll";
+	files << "vcruntime140_1.dll";
 #elif _MSC_VER == 1800
 	// VC++ 2013
 	files << "msvcp120.dll";
@@ -824,6 +826,10 @@ QStringList CConfigFile::getInstallerRequiredFiles() const
 #else
 	// unsupported compiler
 #endif
+
+	// zlib and libpng, when they are not linked statically
+	files << "libz.dll";
+	files << "libpng16.dll";
 
 	// include current executable
 	files << QFileInfo(getInstallerCurrentFilePath()).fileName();
