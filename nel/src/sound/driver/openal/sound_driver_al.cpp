@@ -687,7 +687,8 @@ uint CSoundDriverAL::compactAliveNames( vector<ALuint>& names, TTestFunctionAL a
 	{
 		// iball is incremented every iteration
 		// ibcompacted is not incremented if a buffer is not valid anymore
-		if ( altestfunc( *iball ) )
+		// deleteItem() leaves AL_NONE, which alIsBuffer() takes for the valid null buffer
+		if ( *iball != AL_NONE && altestfunc( *iball ) )
 		{
 			*ibcompacted = *iball;
 			++ibcompacted;
