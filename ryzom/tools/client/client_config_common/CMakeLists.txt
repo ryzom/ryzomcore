@@ -37,6 +37,11 @@ ENDIF()
 IF(WITH_RYZOM_STEAM)
   TARGET_COMPILE_DEFINITIONS(ryzom_client_config_common PRIVATE RZ_USE_STEAM)
 ENDIF()
+# NL_STATIC (the drivers linked into the program) is defined for the directory nel/ only (nel/CMakeLists.txt): the
+# probes need it too, else they look for the library of a sound driver that the program has in itself, and find none
+IF(WITH_STATIC_DRIVERS)
+  TARGET_COMPILE_DEFINITIONS(ryzom_client_config_common PRIVATE NL_STATIC)
+ENDIF()
 
 # The tools start the client of this build under its own file name: with the suffixes of the configuration, and on
 # macOS the program of the bundle. (The target is made after this directory; the expression is read when the build
