@@ -1314,14 +1314,16 @@ uint32 CNameManager::findCharId(const std::string &charName, uint32 homeSessionI
 /// Try to find a shard id from a name without session id, return 0 if 0 or more than one match.
 uint32 CNameManager::findCharId(const std::string &charName)
 {
+	// the names are ordered by name, then by home session: the characters of that name follow each other
 	TFullName fullname(charName, 0);
 
-	TNamesIndex::TAToBMap::const_iterator it(_Names.getAToBMap().upper_bound(fullname));
-	TNamesIndex::TAToBMap::const_iterator found(_Names.getAToBMap().end());
+	TNamesIndex::TAToBMap::const_iterator it(_Names.getAToBMap().lower_bound(fullname));
+	TNamesIndex::TAToBMap::const_iterator last(_Names.getAToBMap().end());
+	TNamesIndex::TAToBMap::const_iterator found(last);
 
-	while (it->first.Name == charName)
+	for (; it != last && NLMISC::nlstricmp(it->first.Name, charName) == 0; ++it)
 	{
-		if (found != _Names.getAToBMap().end())
+		if (found != last)
 		{
 			// more than one match
 			return 0;
@@ -1330,10 +1332,10 @@ uint32 CNameManager::findCharId(const std::string &charName)
 		found = it;
 	}
 
-	if (it != _Names.getAToBMap().end())
+	if (found != last)
 	{
 		// we found one
-		return it->second.getCharId();
+		return found->second.getCharId();
 	}
 
 	// not found 0
