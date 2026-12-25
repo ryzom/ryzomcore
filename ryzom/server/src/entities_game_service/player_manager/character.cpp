@@ -574,6 +574,9 @@ CCharacter::CCharacter():	CEntityBase(false),
 
 	_IsInAComa				= false;
 	m_ComaStartDate			= 0;
+	m_MissionClockShard		= 0;
+	m_MissionClockTick		= 0;
+	m_MissionClockUtc		= 0;
 	_IntangibleEndDate		= 0;
 	uint64 NOT_TELEPORTING_FLAG= (((uint64)0x12345678)<<32)| (uint64)0x87654321;
 	_WhoSeesMeBeforeTP		= 	NOT_TELEPORTING_FLAG;
@@ -14100,6 +14103,83 @@ bool CCharacter::autoFillExchangeView()
 		}
 	}
 	return true;
+}
+
+//-----------------------------------------------
+// rebaseMissionDate
+//-----------------------------------------------
+static NLMISC::TGameCycle rebaseMissionDate(NLMISC::TGameCycle date, sint64 delta)
+{
+	// 0 is no date, and must stay so. A date that has passed must not become 0.
+	if (date == 0)
+		return 0;
+	const sint64 rebased = (sint64)date + delta;
+	if (rebased < 1)
+		return 1;
+	if (rebased > (sint64)0xFFFFFFFF)
+		return 0xFFFFFFFF;
+	return (NLMISC::TGameCycle)rebased;
+}
+
+//-----------------------------------------------
+// rebaseMissionDates
+//-----------------------------------------------
+void CCharacter::rebaseMissionDates()
+{
+	// The mainland and the ring share the files of the characters, and each shard has its own tick counter
+	const sint64 now = CTickEventHandler::getGameCycle();
+	const bool hasClock = m_MissionClockUtc != 0;
+	sint64 delta = 0;
+	if (hasClock)
+	{
+		const sint64 savedTick = m_MissionClockTick;
+		if (m_MissionClockShard == IService::getInstance()->getShardId())
+		{
+			// The time the shard is down does not count. The counter only goes back when its file is lost or restored.
+			if (now < savedTick)
+				delta = now - savedTick;
+		}
+		else
+		{
+			// the time since the save counts: 10 ticks a second
+			const sint64 elapsed = (sint64)CTime::getSecondsSince1970() - (sint64)m_MissionClockUtc;
+			delta = now - (savedTick + std::max(elapsed, (sint64)0) * 10);
+		}
+		if (delta == 0)
+			return;
+	}
+
+	uint nbRebased = 0;
+	for (map<TAIAlias, CMission *>::iterator it = getMissionsBegin(); it != getMissionsEnd(); ++it)
+	{
+		CMission *mission = (*it).second;
+		if (mission == NULL)
+			continue;
+
+		if (!hasClock)
+		{
+			// Saved by an older version, which does not tell the shard. A timer that begins later than now is from another
+			// counter: it starts again with its whole duration.
+			if ((sint64)mission->getBeginDate() <= now)
+				continue;
+			delta = now - (sint64)mission->getBeginDate();
+		}
+
+		if (mission->getEndDate() == 0 && mission->getMonoEndDate() == 0 && mission->getCriticalPartEndDate() == 0)
+			continue;
+
+		mission->setBeginDate(rebaseMissionDate(mission->getBeginDate(), delta));
+		mission->setEndDate(rebaseMissionDate(mission->getEndDate(), delta));
+		mission->setMonoEndDate(rebaseMissionDate(mission->getMonoEndDate(), delta));
+		mission->setCriticalPartEndDate(rebaseMissionDate(mission->getCriticalPartEndDate(), delta));
+		++nbRebased;
+	}
+
+	if (nbRebased != 0)
+	{
+		nlinfo("%s: dates of %u missions moved by %" NL_I64 "d ticks (saved by shard %u at tick %u, now %u)",
+			_Id.toString().c_str(), nbRebased, delta, m_MissionClockShard, (uint)m_MissionClockTick, (uint)now);
+	}
 }
 
 //-----------------------------------------------

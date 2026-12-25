@@ -1460,6 +1460,9 @@ public:
 
 	/// update all previously saved missions (init of dynamic parameters)
 	void updateSavedMissions();
+
+	/// Move the dates of the missions just loaded to the tick counter of this shard, when they were saved with another one
+	void rebaseMissionDates();
 	/// update an entry of the journal
 	//void updateJournalEntry(uint8 idx,MISSION_DESC::TMissionType type);
 
@@ -3586,6 +3589,12 @@ private:
 
 	// date the coma began, in seconds since 1970, 0 when the character is not dead; saved with the character
 	uint32						m_ComaStartDate;
+
+	// the clock the dates of the missions were saved with, as loaded: shard id, tick, and seconds since 1970, which is 0
+	// when the file has none (saved by an older version)
+	uint32						m_MissionClockShard;
+	NLMISC::TGameCycle			m_MissionClockTick;
+	uint32						m_MissionClockUtc;
 
 	// Aggroable override (-1=computed, 0=not aggroable, 1=aggroable)
 	sint8							_AggroableOverride;
