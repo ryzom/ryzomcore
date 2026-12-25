@@ -66,7 +66,8 @@ _DopplerScaler(1.0f), _Pos(0.0f, 0.0f, 0.0f), _RolloffScaler(1.0f)
 	voiceSends.SendCount = 1;
 	sendDescriptor.Flags = 0;
 	sendDescriptor.pOutputVoice = _DryVoice;
-	_FilterVoice->SetOutputVoices(&voiceSends);
+	if (FAILED(hr = _FilterVoice->SetOutputVoices(&voiceSends)))
+		nlwarning(NLSOUND_XAUDIO2_PREFIX "FAILED SetOutputVoices _FilterVoice (0x%08x)", (uint32)hr);
 	
 	_ListenerOk = true;
 }

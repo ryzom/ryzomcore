@@ -51,7 +51,8 @@ CEffectXAudio2::CEffectXAudio2(CSoundDriverXAudio2 *soundDriver, uint channels) 
 		voiceSends.SendCount = 1;
 		sendDescriptor.Flags = 0;
 		sendDescriptor.pOutputVoice = soundDriver->getListener()->getDryVoice();
-		_DryVoice->SetOutputVoices(&voiceSends);
+		if (FAILED(hr = _DryVoice->SetOutputVoices(&voiceSends)))
+			nlwarning(NLSOUND_XAUDIO2_PREFIX "FAILED SetOutputVoices _DryVoice (0x%08x)", (uint32)hr);
 
 		if (channels == 1)
 		{
@@ -73,7 +74,8 @@ CEffectXAudio2::CEffectXAudio2(CSoundDriverXAudio2 *soundDriver, uint channels) 
 		voiceSends.SendCount = 1;
 		sendDescriptor.Flags = 0;
 		sendDescriptor.pOutputVoice = _DryVoice;
-		_FilterVoice->SetOutputVoices(&voiceSends);
+		if (FAILED(hr = _FilterVoice->SetOutputVoices(&voiceSends)))
+			nlwarning(NLSOUND_XAUDIO2_PREFIX "FAILED SetOutputVoices _FilterVoice (0x%08x)", (uint32)hr);
 	}
 }
 

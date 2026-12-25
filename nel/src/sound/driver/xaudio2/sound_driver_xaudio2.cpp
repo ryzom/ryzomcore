@@ -349,7 +349,20 @@ void CSoundDriverXAudio2::initDevice(const std::string &device, TSoundOptions op
 		release();
 		throw ESoundDriver(NLSOUND_XAUDIO2_PREFIX "FAILED GetDeviceDetails!");
 	}
-	if (FAILED(hr = _XAudio2->CreateMasteringVoice(&_MasteringVoice, 0, NLSOUND_XAUDIO2_MASTER_SAMPLE_RATE, 0, deviceIndex, NULL)))
+	// With the reverb, the whole graph runs at a rate the reverb takes: a source sends to the voices of the listener,
+	// which have the rate of the mastering voice, and to the voice of the effect, which has a rate of the reverb, and
+	// the voices of one send list must have the same rate. The engine resamples the output for a device outside of
+	// that range.
+	UINT32 sampleRate = NLSOUND_XAUDIO2_MASTER_SAMPLE_RATE;
+	if (getOption(OptionReverbEffect))
+	{
+		UINT32 deviceRate = deviceDetails.OutputFormat.Format.nSamplesPerSec;
+		if (deviceRate > XAUDIO2FX_REVERB_MAX_FRAMERATE)
+			sampleRate = XAUDIO2FX_REVERB_MAX_FRAMERATE;
+		else if (deviceRate < XAUDIO2FX_REVERB_MIN_FRAMERATE)
+			sampleRate = XAUDIO2FX_REVERB_MIN_FRAMERATE;
+	}
+	if (FAILED(hr = _XAudio2->CreateMasteringVoice(&_MasteringVoice, 0, sampleRate, 0, deviceIndex, NULL)))
 		{ release(); throw ESoundDriver(NLSOUND_XAUDIO2_PREFIX "FAILED CreateMasteringVoice _MasteringVoice!"); return; }
 	m_DeviceName = wideToUtf8(deviceDetails.DisplayName);
 	

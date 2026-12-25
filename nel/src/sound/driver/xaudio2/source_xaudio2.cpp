@@ -440,7 +440,10 @@ void CSourceXAudio2::setupVoiceSends()
 	}
 	
 	_SoundDriver->getXAudio2()->CommitChanges(_OperationSet); // SetOutputVoices does not support OperationSet
-	_SourceVoice->SetOutputVoices(&voiceSends); // SetOutputVoices does not support OperationSet
+	// SetOutputVoices does not support OperationSet
+	HRESULT hr = _SourceVoice->SetOutputVoices(&voiceSends);
+	if (FAILED(hr))
+		nlwarning(NLSOUND_XAUDIO2_PREFIX "FAILED SetOutputVoices (0x%08x)", (uint32)hr);
 	setupDirectFilter();
 	setupEffectFilter();
 	_SoundDriver->getXAudio2()->CommitChanges(_OperationSet); // SetOutputVoices does not support OperationSet
