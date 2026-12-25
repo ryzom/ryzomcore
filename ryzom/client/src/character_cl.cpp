@@ -3499,6 +3499,9 @@ ADD_METHOD(void CCharacterCL::updateAnimationState())
 					//InfoLog->displayRawNL("(%d)_Rider=%d  _Mount=%d  _ModeWanted=%s  _Mode=%s  offset=%f  length=%f",_Slot,_Rider,_Mount,MBEHAV::modeToString(_ModeWanted).c_str(),MBEHAV::modeToString(_Mode).c_str(),animOffset(MOVE),animLength);
 					// anti-bug : sometimes _rider is not set yet and we stay in an infinite move
 					_Rider = _TheoreticalRider;
+					// the same for a rider: the slot of the mount can come after the mode, and the stage it is in waits for the mode
+					if (_Mount == CLFECOMMON::INVALID_SLOT)
+						_Mount = _TheoreticalMount;
 				}
 			}
 		}
