@@ -79,12 +79,24 @@ const char *IDisplayer::dateToHumanString ()
 const char *IDisplayer::dateToHumanString (time_t date)
 {
 	static char cstime[25];
-	struct tm *tms = localtime(&date);
-	if (tms)
-		strftime (cstime, 25, "%Y/%m/%d %H:%M:%S", tms);
-	else
-		sprintf(cstime, "bad date %d", (uint32)date);
+	dateToHumanString(date, cstime, 25);
 	return cstime;
+}
+
+void IDisplayer::dateToHumanString(time_t date, char *buffer, uint size)
+{
+	// localtime gives a structure that all threads share, but for the C runtime of Windows, which keeps one for each
+	// thread
+	struct tm tms;
+#ifdef NL_OS_WINDOWS
+	const struct tm *converted = localtime(&date);
+	if (converted)
+		tms = *converted;
+#else
+	const struct tm *converted = localtime_r(&date, &tms);
+#endif
+	if (!converted || strftime(buffer, size, "%Y/%m/%d %H:%M:%S", &tms) == 0)
+		smprintf(buffer, size, "bad date %d", (uint32)date);
 }
 
 const char *IDisplayer::dateToComputerString (time_t date)
@@ -97,8 +109,15 @@ const char *IDisplayer::dateToComputerString (time_t date)
 const char *IDisplayer::HeaderString ()
 {
 	static char header[1024];
-	smprintf(header, 1024, "\nLog Starting [%s]\n", dateToHumanString());
+	HeaderString(header, 1024);
 	return header;
+}
+
+void IDisplayer::HeaderString(char *buffer, uint size)
+{
+	char date[25];
+	dateToHumanString(time(NULL), date, 25);
+	smprintf(buffer, size, "\nLog Starting [%s]\n", date);
 }
 
 
@@ -460,7 +479,9 @@ void CFileDisplayer::doDisplay ( const CLog::TDisplayInfo& args, const char *mes
 
 	if (args.Date != 0 && !_Raw)
 	{
-		str += dateToHumanString(args.Date);
+		char date[25];
+		dateToHumanString(args.Date, date, 25);
+		str += date;
 		needSpace = true;
 	}
 
@@ -553,7 +574,8 @@ void CFileDisplayer::doDisplay ( const CLog::TDisplayInfo& args, const char *mes
 	{
 		if (_NeedHeader)
 		{
-			const char *hs = HeaderString();
+			char hs[1024];
+			HeaderString(hs, 1024);
 
 			if (fwrite(hs, strlen(hs), 1, _FilePointer) != 1)
 			{
@@ -607,7 +629,9 @@ void CMsgBoxDisplayer::doDisplay ( const CLog::TDisplayInfo& args, const char *m
 
 	if (args.Date != 0)
 	{
-		str += dateToHumanString(args.Date);
+		char date[25];
+		dateToHumanString(args.Date, date, 25);
+		str += date;
 		needSpace = true;
 	}
 
@@ -709,7 +733,9 @@ void CMsgBoxDisplayer::doDisplay ( const CLog::TDisplayInfo& args, const char *m
 
 		body += toString(LogTypeToString[2][args.LogType]) + "\n";
 		body += "ProcName: " + args.ProcessName + "\n";
-		body += "Date: " + string(dateToHumanString(args.Date)) + "\n";
+		char date[25];
+		dateToHumanString(args.Date, date, 25);
+		body += "Date: " + string(date) + "\n";
 		if(args.FileName == nullptr)
 			body += "File: <Unknown>\n";
 		else

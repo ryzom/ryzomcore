@@ -543,6 +543,29 @@ TEST_F(CUTMiscDebugTest, displayersThatLogOnTheLogsOfEachOther)
 	delete toFirst;
 }
 
+// A displayer writes the date of its line into a buffer of its own: displayers run under a mutex each, so that two
+// of them on two threads would write a buffer of the function at the same time
+TEST_F(CUTMiscDebugTest, dateStringInTheBufferOfTheCaller)
+{
+	const time_t date = 1000000000; // 2001/09/09 01:46:40 UTC
+	char first[25];
+	memset(first, 'x', sizeof(first));
+	NLMISC::IDisplayer::dateToHumanString(date, first, sizeof(first));
+	ASSERT_EQ(19u, strlen(first));
+	EXPECT_EQ("2001/09/0", std::string(first, 9));
+	EXPECT_EQ(' ', first[10]);
+	EXPECT_EQ(':', first[13]);
+	EXPECT_EQ(':', first[16]);
+	EXPECT_STREQ(NLMISC::IDisplayer::dateToHumanString(date), first);
+
+	// a second date goes into its buffer and leaves the first
+	const std::string firstCopy = first;
+	char second[25];
+	NLMISC::IDisplayer::dateToHumanString(date + 400 * 86400, second, sizeof(second));
+	EXPECT_EQ("2002/10/1", std::string(second, 9));
+	EXPECT_EQ(firstCopy, first);
+}
+
 #if defined(NL_OS_UNIX) && !defined(__EMSCRIPTEN__)
 
 // Crash signals: a child process logs a line, ends with a signal, and the parent looks at what the handler wrote.

@@ -61,7 +61,11 @@ protected:
 
 
 	// Return the header string with date (for the first line of the log)
+	// The string is in a buffer that all threads share: a displayer takes the form below
 	static const char *HeaderString ();
+
+	// Write the header string with date (for the first line of the log) into the buffer of the caller
+	static void HeaderString(char *buffer, uint size);
 
 public:
 
@@ -72,7 +76,12 @@ public:
 	static const char *dateToHumanString ();
 
 	/// Convert date to "2000/01/14 10:05:17" string
+	/// The string is in a buffer that all threads share: a displayer, which runs under a mutex of its own while
+	/// other displayers run on other threads, takes the form below
 	static const char *dateToHumanString (time_t date);
+
+	/// Convert date to "2000/01/14 10:05:17" string, into the buffer of the caller (20 characters with the end)
+	static void dateToHumanString(time_t date, char *buffer, uint size);
 
 	/// Convert date to "784551148" string (time in second from 1975)
 	static const char *dateToComputerString (time_t date);

@@ -367,13 +367,17 @@ void CMemDisplayer::doDisplay ( const CLog::TDisplayInfo& args, const char *mess
 
 	if (_NeedHeader)
 	{
-		str += HeaderString();
+		char header[1024];
+		HeaderString(header, 1024);
+		str += header;
 		_NeedHeader = false;
 	}
 
 	if (args.Date != 0)
 	{
-		str += dateToHumanString(args.Date);
+		char date[25];
+		dateToHumanString(args.Date, date, 25);
+		str += date;
 		needSpace = true;
 	}
 
