@@ -1777,9 +1777,10 @@ void				CAudioMixerUser::update()
 				}
 				else
 				{
-					// call the update method.
-					const IMixerUpdate	*update = *first;
-					const_cast<IMixerUpdate*>(update)->onUpdate();
+					// an update that an earlier one in this walk removed, or deleted, is not called again
+					IMixerUpdate *update = const_cast<IMixerUpdate*>(*first);
+					if (std::find(_UpdateEventList.begin(), _UpdateEventList.end(), std::make_pair(update, false)) == _UpdateEventList.end())
+						update->onUpdate();
 				}
 			}
 		}
