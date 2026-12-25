@@ -365,9 +365,9 @@ void			CSPhraseManager::receiveBotChatConfirmBuy(uint16 phraseId, bool confirm)
 		// first unlock it.
 		unlockPhrase(phraseId);
 
-		// Then try to auto memorize it.
+		// Then try to auto memorize it, unless the player keeps the action bar for themselves
 		const	CSPhraseCom	&phrase= getPhrase(phraseId);
-		if(!phrase.empty())
+		if(!phrase.empty() && !NLGUI::CDBManager::getInstance()->getDbProp("UI:SAVE:NO_AUTO_MEMORIZE")->getValueBool())
 		{
 			CSBrickManager	*pBM= CSBrickManager::getInstance();
 			CSBrickSheet	*rootBrick= pBM->getBrick(phrase.Bricks[0]);
