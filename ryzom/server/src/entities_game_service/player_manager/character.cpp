@@ -13646,8 +13646,9 @@ void CCharacter::botChatMissionAdvance( uint8 index )
 		}
 		for ( map<uint32,EGSPD::CMissionTeleportPD>::iterator itTp = (*it).second->getTeleportsBegin(); itTp != (*it).second->getTeleportsEnd(); ++itTp )
 		{
-			// the menu also lists the teleports of a mission at its giver
-			if ((*it).second->getTeleportBot((*itTp).second.getIndex()) == bot->getAlias() || bot->getAlias() == (*it).second->getGiver())
+			// the menu also lists the teleports of a mission at its giver, and none at a bot without an alias
+			if (bot->getAlias() != CAIAliasTranslator::Invalid
+				&& ((*it).second->getTeleportBot((*itTp).second.getIndex()) == bot->getAlias() || bot->getAlias() == (*it).second->getGiver()))
 			{
 				if ( idx == index )
 				{
@@ -13725,8 +13726,9 @@ void CCharacter::botChatMissionAdvance( uint8 index )
 			}
 			for ( map<uint32,EGSPD::CMissionTeleportPD>::iterator it = team->getMissions()[i]->getTeleportsBegin(); it != team->getMissions()[i]->getTeleportsEnd(); ++it )
 			{
-				// the menu also lists the teleports of a mission at its giver
-				if (team->getMissions()[i]->getTeleportBot((*it).second.getIndex()) == bot->getAlias() || bot->getAlias() == team->getMissions()[i]->getGiver())
+				// the menu also lists the teleports of a mission at its giver, and none at a bot without an alias
+				if (bot->getAlias() != CAIAliasTranslator::Invalid
+					&& (team->getMissions()[i]->getTeleportBot((*it).second.getIndex()) == bot->getAlias() || bot->getAlias() == team->getMissions()[i]->getGiver()))
 				{
 					if ( idx == index )
 					{

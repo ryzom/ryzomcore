@@ -171,6 +171,9 @@ void CMissionBaseBehaviour::sendContextTexts(const TDataSetRow& user, const TDat
 			continue;
 		}
 
+		// a bot without an alias is not the giver of a mission that has none
+		if ( bot->getAlias() == CAIAliasTranslator::Invalid )
+			continue;
 		if ( getTeleportBot( (*it).second.getIndex() ) != bot->getAlias() )
 		{
 			if ( bot->getAlias() != _Mission->getGiver() )
