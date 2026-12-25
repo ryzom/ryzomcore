@@ -228,6 +228,7 @@ void CDriverGL::addCursor(const std::string &name, const NLMISC::CBitmap &cursor
 	}
 	//
 	CCursor &curs = _Cursors[name];
+	curs.reset(); // destroy the handle of a previous cursor of this name: the assignment only overwrites it
 	curs = CCursor(); // erase possible previous cursor
 
 	//// blit at top left corner
