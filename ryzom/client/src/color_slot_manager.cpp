@@ -401,9 +401,9 @@ bool CColorSlotManager::changeTexName(std::string &texName, TIntCouple *slotIDs,
 					}
 					else
 					{
-						nlwarning("Color slot : out of range value found");
-						// Use previous extension
-						texNameNoExt += _Separator + _Slots[srcSlotIDs[m].first][srcSlotIDs[m].second];
+						nlwarning("Color slot : out of range value %u of slot %u for %s", slotIDs[n].second, slotIDs[n].first, texName.c_str());
+						// There is no previous extension: use the default one
+						texNameNoExt += _Separator + _Slots[texIt->second[m]][0];
 						everythingOk = false;
 					}
 					break;
@@ -440,7 +440,7 @@ bool CColorSlotManager::changeTexName(std::string &texName, TIntCouple *slotIDs,
 							}
 							else
 							{
-								nlwarning("Color slot : out of range value found");
+								nlwarning("Color slot : out of range value %u of slot %u for %s", slotIDs[n].second, slotIDs[n].first, texName.c_str());
 								// Use previous extension
 								texNameBuild += _Separator + _Slots[srcSlotIDs[m].first][srcSlotIDs[m].second];
 								everythingOk = false;
