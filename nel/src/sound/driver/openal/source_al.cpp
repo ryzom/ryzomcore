@@ -284,6 +284,7 @@ bool CSourceAL::play()
 	{
 		// Static playing mode
 		_IsPaused = false;
+		alClearError();
 		alSourcePlay(_Source);
 		_IsPlaying = (alGetError() == AL_NO_ERROR);
 		if (_IsPlaying)
@@ -300,6 +301,7 @@ bool CSourceAL::play()
 		_IsPlaying = true; // this play always virtually succeed but may not actually be playing
 		if (!_QueuedBuffers.empty()) // ensure buffers have actually queued
 		{
+			alClearError();
 			alSourcePlay(_Source);
 			if (alGetError() != AL_NO_ERROR)
 			{

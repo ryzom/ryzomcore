@@ -118,6 +118,7 @@ bool CBufferAL::unlock(uint size)
 	
 	// Fill buffer (OpenAL one)
 	_Size = size;
+	alClearError();
 	alBufferData(_BufferName, _SampleFormat, _DataAligned, _Size, _Frequency);
 	
 	if (_StorageMode != IBuffer::StorageSoftware && !CSoundDriverAL::getInstance()->getOption(ISoundDriver::OptionLocalBufferCopy))
@@ -168,6 +169,7 @@ bool CBufferAL::fill(const uint8 *src, uint size)
 	}
 	
 	// Fill buffer (OpenAL one)
+	alClearError();
 	alBufferData(_BufferName, _SampleFormat, src, size, _Frequency);
 
 	// Error handling

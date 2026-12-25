@@ -487,6 +487,7 @@ void ThrowGenException( TGenFunctionAL algenfunc )
 void CSoundDriverAL::generateItems( TGenFunctionAL algenfunc, TTestFunctionAL altestfunc, uint nb, ALuint *array )
 {
 	// array is actually a std::vector element address!
+	alClearError();
 	algenfunc( nb, array );
 
 	// Error handling
@@ -533,6 +534,7 @@ IReverbEffect *CSoundDriverAL::createReverbEffect()
 	CEffectAL *effectal = nullptr;
 	
 	ALuint slot = AL_NONE;
+	alClearError();
 	alGenAuxiliaryEffectSlots(1, &slot);
 	if (alGetError() != AL_NO_ERROR)
 	{

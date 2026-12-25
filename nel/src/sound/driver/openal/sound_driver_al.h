@@ -53,6 +53,11 @@ void alTestError();
 #define alTestError() alTestWarning("alTestError")
 #endif
 
+/// Drop the error an earlier call left. A final build reads no error after most calls (alTestError is empty there),
+/// and the library keeps the first error until it is read: a call whose result is read with alGetError() comes after
+/// this, or it reports the error of another call.
+inline void alClearError() { alGetError(); }
+
 /**
  * OpenAL sound driver
  *
