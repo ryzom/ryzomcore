@@ -39,6 +39,7 @@
 #include "bg_downloader_access.h"
 #include "nel/misc/system_utils.h"
 #include "nel/3d/stereo_hmd.h"
+#include "nel/gui/view_text.h"
 #include "client_ctrl.h"
 
 using namespace std;
@@ -116,6 +117,46 @@ float nextLine (uint fontHeight, uint windowHeight, float previousY)
 		return previousY-(float)fontHeight/(float)windowHeight;
 	}
 	return previousY;
+}
+
+// The lines of a text in a width of maxWidth pixels, in the font size that is set. Returns by how many lines that is
+// more than the text has of its own.
+static uint wrapText(UTextContext &textContext, const string &text, float maxWidth, vector<string> &lines)
+{
+	lines.clear();
+	vector<string> paragraphs;
+	splitString(text, "\n", paragraphs);
+	for (uint i = 0; i < paragraphs.size(); ++i)
+	{
+		const string &paragraph = paragraphs[i];
+		if (textContext.getStringInfo(paragraph).StringWidth <= maxWidth)
+		{
+			lines.push_back(paragraph);
+			continue;
+		}
+		string::size_type lineStart = 0;
+		string::size_type lineEnd = 0;
+		for (;;)
+		{
+			// the next word, or the part of it up to a place where a text written without spaces may break
+			const string::size_type wordStart = paragraph.find_first_not_of(' ', lineEnd);
+			if (wordStart == string::npos)
+				break;
+			string::size_type wordEnd = paragraph.find(' ', wordStart);
+			if (wordEnd == string::npos)
+				wordEnd = paragraph.size();
+			wordEnd = CViewText::findLineBreak(paragraph, wordStart, wordEnd);
+			if (lineEnd > lineStart && textContext.getStringInfo(paragraph.substr(lineStart, wordEnd - lineStart)).StringWidth > maxWidth)
+			{
+				lines.push_back(paragraph.substr(lineStart, lineEnd - lineStart));
+				lineStart = wordStart;
+			}
+			lineEnd = wordEnd;
+		}
+		if (lineEnd > lineStart)
+			lines.push_back(paragraph.substr(lineStart, lineEnd - lineStart));
+	}
+	return lines.size() > paragraphs.size() ? (uint)(lines.size() - paragraphs.size()) : 0;
 }
 
 void drawLoadingBitmap (float progress)
@@ -385,30 +426,38 @@ void CProgress::internalProgress (float value)
 					if( !printfCommands.empty() )
 					{
 						TextContext->setHotSpot(UTextContext::MiddleBottom);
+						TextContext->setFontSize( (uint)(16.f * fontFactor));
 
-						vector<CClientConfig::SPrintfCommand>::iterator itpc;
-						for( itpc = printfCommands.begin(); itpc != printfCommands.end(); ++itpc )
+						// Letter size
+						UTextContext::CStringInfo si = TextContext->getStringInfo("|");
+						uint fontHeight = (uint) si.StringHeight + 2; // we add 2 pixels for the gap
+
+						// The font follows the height of the window, so a narrow window has less room for a line: the
+						// lines are wrapped, and what they take more moves the texts below them down
+						const float maxWidth = 0.9f * (float)Driver->getWindowWidth();
+						vector<vector<string> > texts(printfCommands.size());
+						vector<uint> addedLines(printfCommands.size());
+						for (uint c = 0; c < printfCommands.size(); ++c)
+							addedLines[c] = wrapText(*TextContext, CI18N::get(printfCommands[c].Text), maxWidth, texts[c]);
+
+						for (uint c = 0; c < printfCommands.size(); ++c)
 						{
-							float x = 0.5f;//((*itpc).X / 1024.f);
-							float y = ((*itpc).Y / 768.f);
-							TextContext->setColor( (*itpc).Color );
-							TextContext->setFontSize( (uint)(16.f * fontFactor));
-
-							// build the ucstr(s)
-							string ucstr = CI18N::get((*itpc).Text);
-							vector<string> vucstr;
-							string sep("\n");
-							splitString(ucstr,sep,vucstr);
-
-							// Letter size
-							UTextContext::CStringInfo si = TextContext->getStringInfo("|");
-							uint fontHeight = (uint) si.StringHeight + 2; // we add 2 pixels for the gap
-
-							uint i;
-							float newy = y;
-							for( i=0; i<vucstr.size(); ++i )
+							const CClientConfig::SPrintfCommand &command = printfCommands[c];
+							// every text comes twice, as the shadow and as the text, both of the same id: each id counts once
+							uint linesAbove = 0;
+							set<string> above;
+							for (uint a = 0; a < printfCommands.size(); ++a)
 							{
-								TextContext->printAt(x,newy, vucstr[i]);
+								if (printfCommands[a].Y > command.Y && printfCommands[a].Text != command.Text && above.insert(printfCommands[a].Text).second)
+									linesAbove += addedLines[a];
+							}
+
+							float x = 0.5f;//((*itpc).X / 1024.f);
+							float newy = nextLine(fontHeight * linesAbove, Driver->getWindowHeight(), command.Y / 768.f);
+							TextContext->setColor(command.Color);
+							for (uint i = 0; i < texts[c].size(); ++i)
+							{
+								TextContext->printAt(x, newy, texts[c][i]);
 								newy = nextLine(fontHeight, Driver->getWindowHeight(), newy);
 							}
 						}

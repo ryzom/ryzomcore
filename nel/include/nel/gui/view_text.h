@@ -197,6 +197,12 @@ namespace NLGUI
 		/// The text as setTextFormatTaged shows it, without the tags it reads: @{RGBA}, @{Tnnn} and @{Htooltip}
 		static std::string removeFormatTags(const std::string &text);
 
+		/** The first place after pos and before end where a line may break inside a word (a text without spaces between
+		 *  pos and end), or end if there is none. Chinese and Japanese break between two characters, but not before
+		 *  closing punctuation or after an opening mark. For texts that are drawn without a CViewText.
+		 */
+		static std::string::size_type findLineBreak(const std::string &text, std::string::size_type pos, std::string::size_type end);
+
 		void	setSingleLineTextFormatTaged(const std::string &text);
 
 		// Remove end space

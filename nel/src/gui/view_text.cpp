@@ -3556,6 +3556,12 @@ namespace NLGUI
 	}
 
 	// ***************************************************************************
+	std::string::size_type CViewText::findLineBreak(const std::string &text, std::string::size_type pos, std::string::size_type end)
+	{
+		return findLineBreakInWord(text, pos, end);
+	}
+
+	// ***************************************************************************
 	void	CViewText::setTextFormatTaged(const std::string &text)
 	{
 		if( text.empty() )
