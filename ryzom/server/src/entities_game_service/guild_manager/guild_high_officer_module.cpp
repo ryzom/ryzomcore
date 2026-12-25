@@ -67,7 +67,12 @@ void CGuildHighOfficerModule::buyGuildOption( const CStaticItem * form )
 	MODULE_AST( guild );
 
 	if ( proxy.getMoney() < form->GuildOption->MoneyCost )
+	{
+		SM_STATIC_PARAMS_1(params, STRING_MANAGER::integer);
+		params[0].Int = form->GuildOption->MoneyCost;
+		proxy.sendSystemMessage("GUILD_BUILDING_BAD_MONEY", params);
 		return;
+	}
 	
 //	if ( guild->getXP() < form->GuildOption->XpCost )
 //		return;
@@ -77,7 +82,7 @@ void CGuildHighOfficerModule::buyGuildOption( const CStaticItem * form )
 		CCreature * bot = proxy.getInterlocutor();
 		if ( !bot )
 		{
-			nlwarning("<BUILDING> char %s bot %s is invalid",proxy.getId().toString().c_str(), proxy.getInterlocutor()->getId().toString().c_str() );
+			nlwarning("<BUILDING> char %s no interlocutor", proxy.getId().toString().c_str());
 			return;
 		}	
 
@@ -86,7 +91,14 @@ void CGuildHighOfficerModule::buyGuildOption( const CStaticItem * form )
 			nlwarning("<BUILDING> char %s bot %s has no building",proxy.getId().toString().c_str(), proxy.getInterlocutor()->getId().toString().c_str() );
 			return;
 		}	
-			
+
+		// the offer stays in the window after the purchase: it is the building the guild has by then
+		if (guild->getBuilding() == bot->getGuildBuilding()->getAlias())
+		{
+			proxy.sendSystemMessage("GUILD_BUILDING_ALREADY_BOUGHT");
+			return;
+		}
+
 		sint32 fame = CFameInterface::getInstance().getFameIndexed( guild->getEId(), bot->getForm()->getFaction());
 		if ( fame < MinFameToBuyGuildBuilding )
 		{

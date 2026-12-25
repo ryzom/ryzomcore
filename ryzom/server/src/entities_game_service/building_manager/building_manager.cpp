@@ -1123,7 +1123,9 @@ void CBuildingManager::buyBuildingOption(const NLMISC::CEntityId & userId, uint8
 	{
 		if ( user->getMoney() < form->GuildOption->MoneyCost )
 		{
-			nlwarning("<BUILDING> char %s, idx = %u, count = %u. sheet %s not enough money",userId.toString().c_str(),idx,phrases.size(),phrases[idx].SheetId.toString().c_str());
+			SM_STATIC_PARAMS_1(params, STRING_MANAGER::integer);
+			params[0].Int = form->GuildOption->MoneyCost;
+			CCharacter::sendDynamicSystemMessage(user->getId(), "GUILD_BUILDING_BAD_MONEY", params);
 			return;
 		}
 		if ( form->GuildOption->Type == GUILD_OPTION::PlayerMainBuilding )
@@ -1132,6 +1134,18 @@ void CBuildingManager::buyBuildingOption(const NLMISC::CEntityId & userId, uint8
 			if ( !bot )
 			{
 				nlwarning("<BUILDING> char %s no interlocutor",userId.toString().c_str());
+				return;
+			}
+			if (!bot->getPlayerBuilding())
+			{
+				nlwarning("<BUILDING> char %s bot %s sells no player building", userId.toString().c_str(), bot->getId().toString().c_str());
+				return;
+			}
+			// the offer stays in the window after the purchase: it is the building the player has by then
+			const CBuildingPhysicalPlayer *owned = user->getRoomInterface().getBuilding();
+			if (owned != NULL && owned->getAlias() == bot->getPlayerBuilding()->getAlias())
+			{
+				CCharacter::sendDynamicSystemMessage(user->getId(), "EGS_CANT_SELL_ANYTHING");
 				return;
 			}
 			sint32 fame = CFameInterface::getInstance().getFameIndexed( user->getId(), bot->getForm()->getFaction());
