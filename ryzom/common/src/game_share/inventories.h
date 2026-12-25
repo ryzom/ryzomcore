@@ -333,10 +333,10 @@ namespace INVENTORIES
 		static uint16	getVersion() { return 0; }
 
 		/// Default constructor
-		CItemSlot() {}
+		CItemSlot() : _SlotIndex(0) { reset(); }
 
-		/// Constructor. Warning: does not reset the values!
-		explicit CItemSlot( uint32 slotIndex ) : _SlotIndex(slotIndex) {}
+		/// Constructor
+		explicit CItemSlot( uint32 slotIndex ) : _SlotIndex(slotIndex) { reset(); }
 
 		/// Change the slot index
 		void	setSlotIndex( uint32 slotIndex ) { _SlotIndex = slotIndex; }
