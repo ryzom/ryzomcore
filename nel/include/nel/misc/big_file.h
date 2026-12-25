@@ -22,6 +22,7 @@
 #include "singleton.h"
 #include "callback.h"
 #include "mutex.h"
+#include "reader_writer.h"
 
 namespace NLMISC {
 
@@ -196,9 +197,10 @@ private:
 
 	std::map<std::string, BNP> _BNPs;
 	// The map and its entries are read by the threads that open files while another thread adds or removes a big
-	// file. Nothing is logged with this mutex held, and no file is read: a log statement may reach this class with
-	// the mutex of its log held.
-	mutable CMutex _BNPsMutex;
+	// file. Every open of a file looks into the map, so those are readers and run side by side; only add and
+	// remove write. Nothing is logged with it held, and no file is read: a log statement may reach this class
+	// with the mutex of its log held.
+	mutable CReaderWriter _BNPsMutex;
 
 	// common for getFile and getFileInfo
 	bool getFileInternal (const std::string &sFileName, BNP *&zeBnp, BNPFile *&zeBnpFile);
