@@ -493,6 +493,7 @@ target_link_libraries(nel_web_http_client_it
 # library and cannot be used from here: the decoder tests are then left out.
 if (WITH_SOUND AND TARGET Vorbis::vorbisfile AND TARGET Vorbis::vorbis)
     add_test_executable(nel_sound_test
+            ut_sound_anim_manager.test.cpp
             ut_sound_audio_decoder.test.cpp
             ut_sound_audio_decoder_mp3.test.cpp
             ut_sound_failing_stream.h

@@ -72,6 +72,11 @@ TSoundAnimId CSoundAnimManager::loadAnimation(std::string& name)
 {
 	nlassert(!name.empty());
 
+	// the client loads its animation sets again on each character selection
+	TSoundAnimId id = getAnimationFromName(name);
+	if (id != CSoundAnimationNoId)
+		return id;
+
 	string filename;
 	if (name.find(".anim") != name.npos)
 	{
@@ -91,7 +96,7 @@ TSoundAnimId CSoundAnimManager::loadAnimation(std::string& name)
 		return CSoundAnimationNoId;
 	}
 
-	TSoundAnimId id = createAnimation(name);
+	id = createAnimation(name);
 	if (id == CSoundAnimationNoId)
 	{
 		return CSoundAnimationNoId;
@@ -103,7 +108,18 @@ TSoundAnimId CSoundAnimManager::loadAnimation(std::string& name)
 		return CSoundAnimationNoId;
 
 	anim->setFilename(filename);
-	anim->load();
+	try
+	{
+		anim->load();
+	}
+	catch (...)
+	{
+		// not kept half loaded: the next load or creation of this name starts anew
+		_IdMap.erase(anim->getName());
+		_Animations.pop_back();
+		delete anim;
+		throw;
+	}
 
 	return id;
 }
@@ -114,20 +130,20 @@ TSoundAnimId CSoundAnimManager::createAnimation(std::string& name)
 {
 	nlassert(!name.empty());
 
+	// a duplicate would leave a freed animation in _Animations
+	if (_IdMap.find(name) != _IdMap.end())
+	{
+		nlwarning("Duplicate sound animation \"%s\"", name.c_str());
+		return CSoundAnimationNoId;
+	}
+
 	// create and insert animations
 	TSoundAnimId id = (TSoundAnimId)_Animations.size();
 	CSoundAnimation* anim = new CSoundAnimation(name, id);
 	_Animations.push_back(anim);
 
 	// insert the name and id in the id table
-	pair<TSoundAnimMap::iterator, bool> inserted;
-	inserted =_IdMap.insert(make_pair(anim->getName().c_str(), id));
-	if (!inserted.second)
-	{
-		nlwarning("Duplicate sound animation \"%s\"", name.c_str());
-		delete anim;
-		return CSoundAnimationNoId;
-	}
+	_IdMap.insert(make_pair(anim->getName(), id));
 
 	return id;
 }
