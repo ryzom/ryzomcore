@@ -206,6 +206,11 @@ void		CMaterial::serial(NLMISC::IStream &f)
 	 * or in a file of the tool beside it. The angle has its place in the stream only so that the shapes of one line
 	 * load in the other; a build without RYZOM_FORGE reads it and does not keep it. Add no other such value here.
 	 *
+	 * This one is not even a value of a material. A smoothing angle says how the normals of a mesh are made: it
+	 * belongs to the modelling of the mesh (its smoothing groups in the source asset), and the build bakes the
+	 * normals into the vertices. One material may cover faces that are smoothed differently, and a smooth surface
+	 * may have several materials.
+	 *
 	 * A shape is the output of a build, not a file to edit: a script that rewrites shapes is undone by the next
 	 * build of the asset. To change a material, edit it in the source asset with the NeL Material Editor
 	 * (nel/tools/3d/material_editor) and build the shape again.
