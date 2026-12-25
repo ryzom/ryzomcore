@@ -592,8 +592,10 @@ void CComplexSource::onUpdate()
 				nldebug("Setting last event for sound %s in %u millisec.", CStringMapper::unmap(_Source1->getSound()->getName()).c_str(), duration1);
 				if (_PatternSound->doFadeOut())
 				{
+					// the fade out has its own length: half of the sound at most
+					_FadeLength = min(uint32(_PatternSound->getFadeLength()/_TickPerSecond), duration1 / 2);
 					// set the event to begin fade out.
-					mixer->addEvent(this, _StartTime1 + duration1 - _PatternSound->getFadeLength());
+					mixer->addEvent(this, _StartTime1 + duration1 - _FadeLength);
 				}
 				else
 				{
