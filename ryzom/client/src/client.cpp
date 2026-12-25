@@ -269,8 +269,8 @@ int main(int argc, char **argv)
 	{
 		std::string currentPath = CPath::getApplicationDirectory("Ryzom");
 
-		// create parent directory
-		if (!CFile::isExists(currentPath)) CFile::createDirectory(currentPath);
+		// create the directory and its parents: a new account may have no ~/.local/share yet
+		if (!CFile::isExists(currentPath)) CFile::createDirectoryTree(currentPath);
 
 		// append profile ID to directory
 		if (Args.haveArg("p"))
@@ -280,7 +280,12 @@ int main(int argc, char **argv)
 			if (!CFile::isExists(currentPath)) CFile::createDirectory(currentPath);
 		}
 
-		if (!CPath::setCurrentPath(currentPath)) return 1;
+		// (This is before the log file exists, as below.)
+		if (!CPath::setCurrentPath(currentPath))
+		{
+			nlerror("The client can't use '%s', the directory where it keeps its files (client.cfg, logs, saves) because %s: create that directory, or make the one it is in writable",
+			    currentPath.c_str(), profileDirectoryReason);
+		}
 	}
 
 	// The client keeps client.cfg, its logs and its saves in the current directory, which the rules above chose.
