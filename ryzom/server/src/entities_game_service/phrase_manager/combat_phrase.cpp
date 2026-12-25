@@ -2224,18 +2224,22 @@ bool CCombatPhrase::launch()
 					
 		latency = 30.0f;
 	}
+
+	// One tick is the shortest latency, far below the one of any normal weapon (tens of ticks): an action that ends in
+	// the tick it is launched in is followed by the next one of a cyclic attack in the same update, without end
+	if (latency < 1.0)
+		latency = 1.0;
 	
 	// set latency end date
 	// An action ends at the first tick at or after its latency end date, and the next one is launched in that
 	// same tick. When this action follows the previous combat action of the attacker that way, its latency
 	// counts from that end date: counted from the tick, every swing would last its latency rounded up to whole
 	// ticks (a hit every 31 ticks for a weapon with a latency of 30.3). In any other case (first swing, a tick
-	// or more spent on something else) the latency counts from the current tick. A latency under one tick is
-	// left to the tick as well: carried over, it would launch several actions in one tick.
-	// Either way the end date is in ]time + latency - 1, time + latency].
+	// or more spent on something else) the latency counts from the current tick.
+	// Either way the end date is in ]time + latency - 1, time + latency], after the current tick.
 	const NLMISC::TGameCycle time = CTickEventHandler::getGameCycle();
 	const double sincePreviousEnd = (double)time - previousLatencyEndDate;
-	if (previousLatencyEndDate > 0.0 && sincePreviousEnd >= 0.0 && sincePreviousEnd < 1.0 && latency >= 1.0)
+	if (previousLatencyEndDate > 0.0 && sincePreviousEnd >= 0.0 && sincePreviousEnd < 1.0)
 	{
 		_LatencyEndDate = previousLatencyEndDate + latency;
 	}

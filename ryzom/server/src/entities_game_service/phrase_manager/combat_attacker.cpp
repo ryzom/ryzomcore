@@ -136,6 +136,12 @@ CCombatWeapon::CCombatWeapon(CGameItemPtr itemPtr)
 	{
 		LatencyInTicks = (10.0 / itemPtr->hitRate())  / CTickEventHandler::getGameTimeStep();
 	}
+	else if (Family == ITEMFAMILY::MELEE_WEAPON || Family == ITEMFAMILY::RANGE_WEAPON)
+	{
+		// a weapon without hit rate (a weapon sheet made into an item without its craft values) would have a latency of
+		// 0 and strike at every tick: it strikes at bare hand speed (reported in CCombatAttackerPlayer::getItem)
+		LatencyInTicks = HandToHandLatency;
+	}
 	
 	Quality = (uint16)itemPtr->recommended();
 	Damage = itemPtr->damageFactor();
@@ -205,7 +211,10 @@ bool CCombatAttackerPlayer::getItem( TAttackerItem item, CCombatWeapon &weaponIt
 	{
 		if (weaponItem.Family == ITEMFAMILY::MELEE_WEAPON || weaponItem.Family == ITEMFAMILY::RANGE_WEAPON)
 		{
-			nlwarning("<CCombatAttackerPlayer::getItem> Error while building item, found an hit rate = 0 for item %s!", itemPtr->getSheetId().toString().c_str());
+			// once per sheet: this is called for every attack
+			static std::set<CSheetId> reported;
+			if (reported.insert(itemPtr->getSheetId()).second)
+				nlwarning("ASSET ERROR: the weapon %s has a hit rate of 0 (an item without craft values?), it strikes at bare hand speed", itemPtr->getSheetId().toString().c_str());
 		}
 	}
 
