@@ -359,6 +359,8 @@ void updateFromClientCfg()
 	// SOUND
 	//---------------------------------------------------
 	bool	mustReloadSoundMngrContinent= false;
+	// a sound manager that is made here has read every option: it is not reset for one of them after that
+	bool	soundMngrMade= false;
 
 	// disable/enable sound?
 	if (ClientCfg.SoundOn != LastClientCfg.SoundOn || ClientCfg.DriverSound != LastClientCfg.DriverSound
@@ -385,6 +387,7 @@ void updateFromClientCfg()
 		{
 			nlwarning("Creating sound manager...");
 			SoundMngr = new CSoundManager();
+			soundMngrMade= true;
 			try
 			{
 				SoundMngr->init(nullptr);
@@ -411,8 +414,9 @@ void updateFromClientCfg()
 				}
 			}
 		}
-		else
+		else if (SoundMngr)
 		{
+			// no manager and the sound off is a change of the driver or the device while the sound is off
 			nlwarning("Sound config error !");
 		}
 
@@ -422,18 +426,10 @@ void updateFromClientCfg()
 		mustReloadSoundMngrContinent= true;
 	}
 
-	// change EAX?
-	if ( SoundMngr && LastClientCfg.SoundOn &&
-		(ClientCfg.UseEax != LastClientCfg.UseEax) )
-	{
-		resetSoundManager();
-
-		mustReloadSoundMngrContinent= true;
-	}
-
-	// change SoundForceSoftwareBuffer?
-	if ( SoundMngr && LastClientCfg.SoundOn &&
-		(ClientCfg.SoundForceSoftwareBuffer != LastClientCfg.SoundForceSoftwareBuffer) )
+	// change EAX or SoundForceSoftwareBuffer? One reset makes the mixer again with both.
+	if ( SoundMngr && LastClientCfg.SoundOn && !soundMngrMade &&
+		(ClientCfg.UseEax != LastClientCfg.UseEax
+		|| ClientCfg.SoundForceSoftwareBuffer != LastClientCfg.SoundForceSoftwareBuffer) )
 	{
 		resetSoundManager();
 
