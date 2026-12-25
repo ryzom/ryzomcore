@@ -431,6 +431,9 @@ public:
 	///	remove aggressiveness of a creature against player character
 	void removeAggressivenessAgainstPlayerCharacter( TDataSetRow PlayerRowId );
 
+	/// forget all the players this creature is aggressive against, as it dies or goes away
+	void clearAggressiveness();
+
 	// get number of player in aggro list
 	uint16 getNbOfPlayersInAggroList() const { return _NbOfPlayersInAggroList;	}
 

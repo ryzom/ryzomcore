@@ -165,6 +165,10 @@ CCreature::~CCreature()
 {
 	CR2GiveItem::getInstance().onUnspawn( getEntityRowId() );
 
+	// A creature that despawns alive still has its aggro: the message of the AI service that it is lost comes after the
+	// creature left the mirror, and finds no creature any more.
+	clearAggressiveness();
+
 	removeAllSpells();
 
 	_TickUpdateTimer.reset();
@@ -1826,14 +1830,7 @@ void CCreature::kill(TDataSetRow killerRowId)
 		KillerSheet = e->getType();
 	}
 
-	// clear aggro list
-	for ( set<TDataSetRow>::iterator it = _Agressiveness.begin(); it != _Agressiveness.end(); ++it )
-	{
-		CCharacter * pChar = PlayerManager.getChar( *it );
-		if ( pChar )
-			pChar->decAggroCount();
-	}
-	_Agressiveness.clear();
+	clearAggressiveness();
 
 	if (_Id.getType() == RYZOMID::npc && _AIGroupAlias != CAIAliasTranslator::Invalid)
 	{
@@ -2092,6 +2089,21 @@ void CCreature::removeAggressivenessAgainstPlayerCharacter( TDataSetRow PlayerRo
 				_ResistModifiers.clearModifiers();
 		}
 	}
+}
+
+//--------------------------------------------------------------
+//	forget all the players, each gets its aggro count back
+//--------------------------------------------------------------
+void CCreature::clearAggressiveness()
+{
+	for ( set<TDataSetRow>::iterator it = _Agressiveness.begin(); it != _Agressiveness.end(); ++it )
+	{
+		CCharacter * pChar = PlayerManager.getChar( *it );
+		if ( pChar )
+			pChar->decAggroCount();
+	}
+	_Agressiveness.clear();
+	_NbOfPlayersInAggroList = 0;
 }
 
 //---------------------------------------------------
