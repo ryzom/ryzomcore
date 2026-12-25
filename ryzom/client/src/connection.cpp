@@ -1305,7 +1305,7 @@ TInterfaceState globalMenu()
 					else
 					{
 						// check that the pre selected character is available
-						if (CharacterSummaries[charSelect].People == EGSPD::CPeople::Unknown || charSelect > 4)
+						if (charSelect < 0 || charSelect >= (sint)CharacterSummaries.size() || CharacterSummaries[charSelect].People == EGSPD::CPeople::Unknown)
 						{
 							// BAD ! preselected char does not exist, use the first available or fail
 							uint i;
