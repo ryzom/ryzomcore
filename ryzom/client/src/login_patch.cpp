@@ -971,41 +971,23 @@ void CPatchManager::createBatchFile(CProductDescriptionForClient &descFile, bool
 	// Finalize batch file
 	if (NLMISC::CFile::isExists(patchDirectory) && NLMISC::CFile::isDirectory(patchDirectory))
 	{
-		std::string patchContent;
+		// a file that is not deleted here goes with the folder, which the script removes with all it holds
+		bool filesLeft = false;
 
 		vector<string> vFileList;
 		CPath::getPathContent (patchDirectory, false, false, true, vFileList, nullptr, false);
 
 		for(uint32 i = 0; i < vFileList.size(); ++i)
 		{
-			bool succeeded = false;
-
-			if (!useBatchFile)
-			{
-				if (CFile::deleteFile(vFileList[i]))
-					succeeded = true;
-			}
-
-			// if we didn't succeed to delete, create a batch file anyway
-			if (!succeeded)
-			{
-#ifdef NL_OS_WINDOWS
-				patchContent += toString("del \"%%ROOTPATH%%\\patch\\%s\"\n", vFileList[i].c_str());
-#else
-				patchContent += toString("rm -f \"$ROOTPATH/patch/%s\"\n", vFileList[i].c_str());
-#endif
-			}
+			if (useBatchFile || !CFile::deleteFile(vFileList[i]))
+				filesLeft = true;
 		}
 
-		if (!patchContent.empty())
+		if (filesLeft)
 		{
 #ifdef NL_OS_WINDOWS
-			content += ":looppatch\n";
-
-			content += patchContent;
-
-			content += "rd /Q /S \"%%ROOTPATH%%\\patch\"\n";
-			content += "if exist \"%%ROOTPATH%%\\patch\" goto looppatch\n";
+			// no loop until it is gone: a folder still in use would keep the client from starting
+			content += "if defined ROOTPATH rd /Q /S \"%ROOTPATH%\\patch\"\n";
 #else
 			content += "rm -rf \"$ROOTPATH/patch\"\n";
 #endif
@@ -1041,15 +1023,16 @@ void CPatchManager::createBatchFile(CProductDescriptionForClient &descFile, bool
 		//use bat if windows if not use sh
 #ifdef NL_OS_WINDOWS
 		contentPrefix += "@echo off\n";
-		contentPrefix += "set RYZOM_CLIENT=%~1\n";
-		contentPrefix += "set UNPACKPATH=%~2\n";
-		contentPrefix += "set ROOTPATH=%~3\n";
-		contentPrefix += "set STARTUPPATH=%~4\n";
-		contentPrefix += toString("set UPGRADE_FILE=%%ROOTPATH%%\\%s\n", UpgradeBatchFilename.c_str());
+		// quoted: a path would end at a & otherwise
+		contentPrefix += "set \"RYZOM_CLIENT=%~1\"\n";
+		contentPrefix += "set \"UNPACKPATH=%~2\"\n";
+		contentPrefix += "set \"ROOTPATH=%~3\"\n";
+		contentPrefix += "set \"STARTUPPATH=%~4\"\n";
+		contentPrefix += toString("set \"UPGRADE_FILE=%%ROOTPATH%%\\%s\"\n", UpgradeBatchFilename.c_str());
 		contentPrefix += "\n";
-		contentPrefix += "set LOGIN=%~5\n";
-		contentPrefix += "set PASSWORD=%~6\n";
-		contentPrefix += "set SHARDID=%~7\n";
+		contentPrefix += "set \"LOGIN=%~5\"\n";
+		contentPrefix += "set \"PASSWORD=%~6\"\n";
+		contentPrefix += "set \"SHARDID=%~7\"\n";
 #else
 		contentPrefix += "#!/bin/sh\n";
 		contentPrefix += "export RYZOM_CLIENT=\"$1\"\n";
