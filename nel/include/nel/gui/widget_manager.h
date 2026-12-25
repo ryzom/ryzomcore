@@ -373,6 +373,8 @@ namespace NLGUI
 		void moveAllWindowsToNewScreenSize(uint32 newScreenW, uint32 newScreenH, bool fixCurrentUI );
 		
 		void updateAllLocalisedElements();
+		// the part of updateAllLocalisedElements() for a new screen size or scale: closed containers stay closed
+		void updateAllForNewScreenSize();
 
 		void drawViews( NL3D::UCamera camera );
 

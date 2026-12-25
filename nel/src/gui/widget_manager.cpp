@@ -2090,6 +2090,19 @@ namespace NLGUI
 	// ------------------------------------------------------------------------------------------------
 	void CWidgetManager::updateAllLocalisedElements()
 	{
+		updateAllForNewScreenSize();
+
+		// Action by default (container opening
+		for (uint32 nMasterGroup = 0; nMasterGroup < _MasterGroups.size(); nMasterGroup++)
+		{
+			SMasterGroup &rMG = _MasterGroups[nMasterGroup];
+			rMG.Group->launch ();
+		}
+
+	}
+
+	void CWidgetManager::updateAllForNewScreenSize()
+	{
 
 		uint32 nMasterGroup;
 
@@ -2151,14 +2164,6 @@ namespace NLGUI
 
 		// update coords one
 		checkCoords();
-
-		// Action by default (container opening
-		for (nMasterGroup = 0; nMasterGroup < _MasterGroups.size(); nMasterGroup++)
-		{
-			SMasterGroup &rMG = _MasterGroups[nMasterGroup];
-			rMG.Group->launch ();
-		}
-
 	}
 
 	void CWidgetManager::drawViews( NL3D::UCamera camera )
@@ -2196,7 +2201,7 @@ namespace NLGUI
 			// No Op if screen minimized
 			if(w!=0 && h!=0 && !CViewRenderer::getInstance()->isMinimized())
 			{
-				updateAllLocalisedElements ();
+				updateAllForNewScreenSize ();
 				setScreenWH(w, h);
 			}
 		}
