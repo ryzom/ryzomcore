@@ -2166,15 +2166,10 @@ bool CInterfaceManager::saveConfig (bool verbose)
 
 	if (!ClientCfg.R2EDEnabled)
 	{
-		uint8 currMode = getMode();
-
 		string filename = getSaveFileName("interface", "icfg");
 
 		if (verbose) CInterfaceManager::getInstance()->displaySystemInfo("Saving " + filename);
 		ret = saveConfig(filename);
-
-		if (currMode != getMode())
-			setMode(currMode);
 	}
 
 	return ret;
@@ -2205,6 +2200,7 @@ bool CInterfaceManager::saveConfig (const string &filename)
 
 
 	// cleanup all desktops
+	const uint8 currentMode = _CurrentMode;
 	for(uint k = 0; k < _Modes.size(); ++k)
 	{
 		quitVisitor.Desktop = k;
@@ -2212,8 +2208,9 @@ bool CInterfaceManager::saveConfig (const string &filename)
 		visit(&quitVisitor);
 		CWidgetManager::getInstance()->checkCoords();
 	}
-	setMode(0);
-	setMode(_CurrentMode);
+	// setMode() does nothing while a modal window is open: the current desktop is saved then too
+	_Modes[_CurrentMode].fromCurrentDesktop();
+	setMode(currentMode);
 
 	if (quitVisitor.BadWindowFound)
 	{

@@ -223,7 +223,8 @@ void CInterfaceConfig::SCont::setFrom (CGroupContainer *pGC)
 		Popuped = pGC->isPopuped();
 		Opened = pGC->isOpen();
 
-		ActiveSavable = pGC->isActiveSavable();
+		// a modal window that is open when the game is left must not open by itself at the next login
+		ActiveSavable = pGC->isActiveSavable() && !pGC->isModal() && !pGC->isModalSon();
 		Active = pGC->getActive();
 
 		X = pGC->getX();
