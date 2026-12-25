@@ -167,13 +167,18 @@ public:
 		clearCombatLatencyEndDate();
 	}
 
-	/// set next phrase
+	/// set next phrase, the action that waited in its place is cancelled
 	inline void setNextPhrase( CSPhrasePtr &phrase )
 	{
 #ifdef NL_DEBUG
 		nlassert(phrase != NULL);
 #endif
 		phrase->cyclic(false);
+
+		// The current and the cyclic action go on when another action takes this place, anything else is dropped here
+		CSPhrasePtr replaced;
+		if (_NextAction != _CurrentAction && _NextAction != _CyclicAction && _NextAction != phrase)
+			replaced = _NextAction;
 		_NextAction = phrase;
 
 		// if there is no current action, set current to next and next to cyclic
@@ -181,6 +186,12 @@ public:
 		{
 			goToNextAction();
 		}
+
+		// The dropped action gives back what it holds since it was asked for: a teleport or an item to consume its locked
+		// item, a quartering its corpse. Not a quartering that another one replaces: a new one is only accepted after the
+		// player closed the window of the first, and the window that is open now belongs to the new one.
+		if (replaced != NULL && !(replaced->getType() == BRICK_TYPE::HARVEST && phrase->getType() == BRICK_TYPE::HARVEST))
+			replaced->stopBeforeExecution();
 	}
 
 	/// get current action phrase

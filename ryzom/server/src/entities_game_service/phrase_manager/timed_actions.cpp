@@ -97,10 +97,6 @@ void CTPTimedAction::applyAction(CTimedActionPhrase *phrase, CEntityBase *actor)
 {
 	BOMB_IF(!actor, "Actor is NULL", return);
 
-	CGameItemPtr item = getAndUnlockTP(actor);
-	if (item == NULL)
-		return;
-
 	// must be used by a player
 	CCharacter *character = dynamic_cast<CCharacter *> (actor);
 	if (!character)
@@ -109,15 +105,20 @@ void CTPTimedAction::applyAction(CTimedActionPhrase *phrase, CEntityBase *actor)
 		return;
 	}
 
+	const uint32 slot = character->getTpTicketSlot();
+	CGameItemPtr item = getAndUnlockTP(actor);
+	// The player is no longer teleporting, whatever comes now: while the slot is set, no other ticket and no mount is
+	// accepted
+	character->resetTpTicketSlot();
+	if (item == NULL)
+		return;
+
 	if( CPVPManager2::getInstance()->isTPValid(character, item) )
 	{
-		const uint32 slot = character->getTpTicketSlot();
-
 		character->useTeleport(*item->getStaticForm());
 		// the last ticket of the stack goes with its slot: let go of this reference first
 		item = NULL;
 		character->destroyItem(INVENTORIES::bag, slot, 1, true);
-		character->resetTpTicketSlot();
 	}
 	else
 	{

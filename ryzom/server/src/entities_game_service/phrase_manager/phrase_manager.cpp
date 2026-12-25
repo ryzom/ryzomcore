@@ -204,10 +204,12 @@ CSPhrasePtr &CEntityPhrases::renewCyclicAction()
 	
 	if ( _CyclicAction != NULL )
 	{
-		// set next action to NULL if next action is the current action, it will be set to the new
-		// cylic by setCyclicAction
-		if (_NextAction == _CyclicAction)
-			_NextAction = NULL;
+		// the next action is set to NULL, it will be set to the new cyclic by executePhrase(). An action of the player
+		// that waits for the end of the cyclic one goes on waiting: the copy of the cyclic action does not replace it
+		CSPhrasePtr waitingAction;
+		if (_NextAction != _CyclicAction)
+			waitingAction = _NextAction;
+		_NextAction = NULL;
 		
 		// executePhrase() adds the copy as a new cyclic action, which clears the latency end date of the last
 		// combat action (CPhraseManager::addPhrase). The copy is the same action going on: it follows that date.
@@ -224,6 +226,9 @@ CSPhrasePtr &CEntityPhrases::renewCyclicAction()
 			setCyclicAction( ptr, _CyclicActionInfos );
 			_CombatLatencyEndDate = combatLatencyEndDate;
 		}
+
+		if (waitingAction != NULL)
+			_NextAction = waitingAction;
 	}
 	
 	return _CyclicAction;
