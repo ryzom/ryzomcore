@@ -3992,11 +3992,22 @@ REGISTER_ACTION_HANDLER(CAHMapZoomOut, "map_zoom_out");
 // center map on the player
 class CAHMapCenter : public IActionHandler
 {
-	virtual void execute (CCtrlBase * /* pCaller */, const string &params) NL_OVERRIDE
+	virtual void execute (CCtrlBase *pCaller, const string &params) NL_OVERRIDE
 	{
 		std::string map = getParam(params, "map");
 		CInterfaceManager *im = CInterfaceManager::getInstance();
-		CGroupMap *gm = dynamic_cast<CGroupMap *>(CWidgetManager::getInstance()->getElementFromId(map));
+		CGroupMap *gm = nullptr;
+		if (!map.empty())
+		{
+			gm = dynamic_cast<CGroupMap *>(CWidgetManager::getInstance()->getElementFromId(map));
+		}
+		else if (pCaller)
+		{
+			// from the menu of a map: the map that opened it, itself or by one of its landmarks
+			gm = dynamic_cast<CGroupMap *>(pCaller);
+			if (!gm)
+				gm = dynamic_cast<CGroupMap *>(pCaller->getParent());
+		}
 		if (!gm) return;
 		gm->centerOnPlayer();
 	}

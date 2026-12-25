@@ -45,7 +45,7 @@
 	<separator/>
 	<action id="search" name="uiMapSearch" handler="proc" params="map_search_show"/>
 	<separator/>
-	<action id="center" name="uiMenuCenter" handler="map_center" params="map=ui:interface:map:content:map_content:actual_map"/>
+	<action id="center" name="uiMenuCenter" handler="map_center" params=""/>
 </group>
 
 <!-- menu of map (ring version) -->
@@ -53,7 +53,7 @@
  on_active="lua"
  on_active_params="if r2 and r2.Mode == 'Edit' then r2:setCurrentTool('') end"
 >	
-	<action id="center" name="uiMenuCenter" handler="map_center" params="map=ui:interface:map:content:map_content:actual_map"/>
+	<action id="center" name="uiMenuCenter" handler="map_center" params=""/>
 </group>
 
 
