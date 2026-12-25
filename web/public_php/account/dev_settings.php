@@ -37,6 +37,11 @@ $allSettings = array(
 		'help' => 'Set to 1 to let visitors create their own accounts, or 0 to close the registration page (the setup creates the administrator account at install; any other account is then written into the database, or created by the login script on first login when $ALLOW_UNKNOWN is set). Default is closed.',
 		'default' => '0',
 	),
+	'support_tickets' => array(
+		'label' => 'Support Tickets',
+		'help' => 'Set to 1 to take the tickets that players write in the Customer Support window of the game, or 0 to refuse them. The accounts with admin privileges read and answer them on the Tickets page. Default is refused.',
+		'default' => '0',
+	),
 );
 
 try {
@@ -51,7 +56,7 @@ try {
 					continue;
 				}
 				$val = trim($_POST['setting_' . $key]);
-				if ($key === 'registration_open') {
+				if ($key === 'registration_open' || $key === 'support_tickets') {
 					if ($val !== '0' && $val !== '1') {
 						$rejected[] = $key;
 						continue;

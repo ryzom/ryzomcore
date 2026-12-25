@@ -94,7 +94,7 @@ if ($logged_in && ($page === '' || $page === 'login' || $page === 'register')) {
 }
 
 // Route to the appropriate page
-$valid_pages = array('login', 'register', 'home', 'characters', 'sessions', 'settings', 'admin', 'dev_settings', 'logout');
+$valid_pages = array('login', 'register', 'home', 'characters', 'sessions', 'settings', 'admin', 'tickets', 'dev_settings', 'logout');
 
 if (!in_array($page, $valid_pages)) {
 	$page = $logged_in ? 'home' : 'login';
@@ -115,13 +115,13 @@ if (isset($_GET['stop_impersonate']) && $logged_in && isImpersonating()) {
 	exit;
 }
 
-// Gate admin and dev_settings pages while impersonating (force exit first)
-if (isImpersonating() && ($page === 'admin' || $page === 'dev_settings')) {
+// Gate the staff pages while impersonating (force exit first)
+if (isImpersonating() && ($page === 'admin' || $page === 'tickets' || $page === 'dev_settings')) {
 	$page = 'home';
 }
 
-// Gate admin page behind privilege check
-if ($page === 'admin' && !isAdmin()) {
+// Gate admin and tickets pages behind privilege check
+if (($page === 'admin' || $page === 'tickets') && !isAdmin()) {
 	$page = 'home';
 }
 
@@ -159,6 +159,9 @@ function renderLayout($title, $content, $currentPage, $loggedIn)
 		if (!isImpersonating()) {
 			if (isAdmin()) {
 				$pages['admin'] = 'Admin';
+				if (getSetting('support_tickets', '0') === '1') {
+					$pages['tickets'] = 'Tickets';
+				}
 			}
 			if (canEditSettings()) {
 				$pages['dev_settings'] = 'Dev';
