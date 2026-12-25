@@ -60,14 +60,17 @@ static drmp3_bool32 drmp3_seek(void* pUserData, int offset, drmp3_seek_origin or
 
 	NLMISC::IStream::TSeekOrigin seekOrigin;
 	if (origin == drmp3_seek_origin_start)
+	{
+		// the mp3 data can start inside the stream
 		seekOrigin = NLMISC::IStream::begin;
+		offset += decoder->getStreamOffset();
+	}
 	else if (origin == drmp3_seek_origin_current)
 		seekOrigin = NLMISC::IStream::current;
 	else
 		return false;
 
-	stream->seek((sint32) offset, seekOrigin);
-	return true;
+	return stream->seek((sint32)offset, seekOrigin);
 }
 
 // these should always be 44100Hz/16bit/2ch
@@ -165,6 +168,7 @@ uint32 CAudioDecoderMP3::getNextBytes(uint8 *buffer, uint32 minimum, uint32 maxi
 
 	uint32 totalFramesRead = 0;
 	uint32 framesToRead = minimum / bytesPerFrame;
+	bool rewound = false;
 	while(framesToRead > 0)
 	{
 		float tempBuffer[4096];
@@ -175,7 +179,19 @@ uint32 CAudioDecoderMP3::getNextBytes(uint8 *buffer, uint32 minimum, uint32 maxi
 
 		tempFrames = drmp3_read_pcm_frames_f32(&_Decoder, tempFrames, tempBuffer);
 		if (tempFrames == 0)
-			break;
+		{
+			// a failed rewind, or a file without frames, would read the end again forever
+			if (!_Loop || rewound)
+				break;
+			if (!drmp3_seek_to_pcm_frame(&_Decoder, 0))
+			{
+				nlwarning("MP3: Cannot rewind '%s' to loop it", _Stream->getStreamName().c_str());
+				break;
+			}
+			rewound = true;
+			continue;
+		}
+		rewound = false;
 
 		drmp3dec_f32_to_s16(tempBuffer, pFrameBufferOut, tempFrames * _Decoder.channels);
 		pFrameBufferOut += tempFrames * _Decoder.channels;
