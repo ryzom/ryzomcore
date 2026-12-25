@@ -81,14 +81,16 @@ CEffectXAudio2::CEffectXAudio2(CSoundDriverXAudio2 *soundDriver, uint channels) 
 
 CEffectXAudio2::~CEffectXAudio2()
 {
+	CSoundDriverXAudio2 *soundDriver = _SoundDriver;
 	release();
-	if (_SoundDriver) { _SoundDriver->removeEffect(this); _SoundDriver = NULL; }
+	if (soundDriver) soundDriver->removeEffect(this);
 }
 
-void CEffectXAudio2::release()
+void CEffectXAudio2::release() // called by driver or destructor, whichever is first
 {
 	if (_FilterVoice) { _FilterVoice->DestroyVoice(); _FilterVoice = NULL; }
 	if (_DryVoice) { _DryVoice->DestroyVoice(); _DryVoice = NULL; }
+	_SoundDriver = NULL;
 }
 
 CReverbEffectXAudio2::CReverbEffectXAudio2(CSoundDriverXAudio2 *soundDriver) : CEffectXAudio2(soundDriver, 1)
@@ -124,7 +126,8 @@ CReverbEffectXAudio2::CReverbEffectXAudio2(CSoundDriverXAudio2 *soundDriver) : C
 
 CReverbEffectXAudio2::~CReverbEffectXAudio2()
 {
-	
+	// not release(), the base destructor still needs the driver to unregister
+	if (_Effect) { _Effect->Release(); _Effect = NULL; }
 }
 
 void CReverbEffectXAudio2::release()
