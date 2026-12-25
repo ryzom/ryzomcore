@@ -1679,6 +1679,8 @@ void CGrpProfileGoToPoint::stopNpc(bool stop)
 
 CGrpProfileFollowRoute::CGrpProfileFollowRoute(CProfileOwner *owner)
 : CMoveProfile(owner)
+, _ValidPosInit(false)
+, _Shape(SHAPE_NOTHING)
 , _PathCont(NLMISC::safe_cast<CSpawnGroup*>(owner)->getPersistent().getAStarFlag())
 , _DontSendEvent(false)
 {
@@ -1713,6 +1715,7 @@ CGrpProfileFollowRoute::CGrpProfileFollowRoute(CProfileOwner *owner)
 
 CGrpProfileFollowRoute::CGrpProfileFollowRoute(CProfileOwner *owner,const std::vector<CShape::TPosition>	&geometry,const	TVerticalPos	&verticalPos, bool dontSendEvent)
 : CMoveProfile(owner)
+, _Shape(SHAPE_NOTHING)
 , _PathCont(NLMISC::safe_cast<CSpawnGroup*>(owner)->getPersistent().getAStarFlag())
 , _GeometryComeFromState(false)
 , _Geometry(&geometry)
