@@ -47,7 +47,7 @@ public:
 
 	CSoundAnimation(std::string& name, TSoundAnimId id) : _Id(id), _Name(name), _Dirty(false) {}
 
-	virtual ~CSoundAnimation() {}
+	virtual ~CSoundAnimation();
 
 	/** Add a new marker */
 	virtual void				addMarker(CSoundAnimMarker* marker);

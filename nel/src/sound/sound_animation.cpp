@@ -31,6 +31,14 @@ using namespace NLMISC;
 
 namespace NLSOUND {
 
+// ********************************************************
+
+CSoundAnimation::~CSoundAnimation()
+{
+	for (uint i = 0; i < _Markers.size(); ++i)
+		delete _Markers[i];
+}
+
 
 // ********************************************************
 
@@ -176,6 +184,7 @@ void CSoundAnimation::load()
 			const char *time = (const char*) xmlGetProp(markerNode, (xmlChar*) "time");
 			if (time == nullptr)
 			{
+				delete marker;
 				throw NLMISC::Exception("Invalid sound animation marker");
 			}
 
@@ -193,6 +202,7 @@ void CSoundAnimation::load()
 				char *name = (char*) xmlGetProp(soundNode, (xmlChar*) "name");
 				if (name == nullptr)
 				{
+					delete marker;
 					throw NLMISC::Exception("Invalid sound animation marker");
 				}
 

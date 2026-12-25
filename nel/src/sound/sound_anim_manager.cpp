@@ -63,6 +63,9 @@ CSoundAnimManager::~CSoundAnimManager()
 	_Players.clear();
 	*/
 
+	for (uint i = 0; i < _Animations.size(); ++i)
+		delete _Animations[i];
+
 	_Instance = nullptr;
 }
 
