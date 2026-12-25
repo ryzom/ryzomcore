@@ -69,10 +69,10 @@ bool CNameManager::assignName(uint32 charId, const ucstring & ucName, uint32 hom
 	const string name = toLower( ucName.toUtf8() );
 
 
-	// remove any temporary reserve for this name
-	_TemporaryReservedNames.erase(name);
-
 	TFullName fullname(name, homeSessionId);
+
+	// remove any temporary reserve for this name
+	_TemporaryReservedNames.erase(fullname);
 
 	const TCharSlot *owner = _Names.getB(fullname);
 	if (owner != NULL && *owner == charSlot)
@@ -132,12 +132,15 @@ void CNameManager::liberateName(uint32 charId, const ucstring & ucName)
 	const TCharSlot charSlot( charId );
 	const string name = toLower( ucName.toUtf8() );
 
-	// remove the name from the reservation if it belong to the specified user
+	// remove the name from the reservation if it belong to the specified user, in whatever home
 	{
-		TTempReservedNames::iterator it(_TemporaryReservedNames.find(name));
-		if (it != _TemporaryReservedNames.end() && it->second.UserId == (charId >> 4))
+		TTempReservedNames::iterator it(_TemporaryReservedNames.lower_bound(TFullName(name, 0)));
+		while (it != _TemporaryReservedNames.end() && it->first.Name == name)
 		{
-			_TemporaryReservedNames.erase(it);
+			if (it->second.UserId == (charId >> 4))
+				_TemporaryReservedNames.erase(it++);
+			else
+				++it;
 		}
 	}
 
@@ -368,20 +371,21 @@ CHARSYNC::TCharacterNameResult CNameManager::isNameUsable(const ucstring & ucNam
 		}
 	}
 	
-	// make sure the name isn't temporary reserved
+	TFullName fullname(name, homeSessionId);
+
+	// make sure the name isn't temporary reserved in this home
 	{
-		TTempReservedNames::iterator rit = _TemporaryReservedNames.find( name );
+		TTempReservedNames::iterator rit = _TemporaryReservedNames.find(fullname);
 		if ( rit != _TemporaryReservedNames.end() )
 		{
-			if ( rit->second.UserId != userId && rit->second.HomeSessionId == homeSessionId)
+			if (rit->second.UserId != userId)
 			{
 				nldebug("VALID_NAME::CNameManager::isNameUsable name '%s' rejected because it's temporary reserved", ucName.toString().c_str());
 				return TCharacterNameResult::cnr_already_exist;
 			}
 		}
 	}
-	
-	TFullName fullname(name, homeSessionId);
+
 	// make sure the name isn't used by another character
 	TNamesIndex::TAToBMap::const_iterator it = _Names.getAToBMap().find( fullname );
 	if ( it != _Names.getAToBMap().end())
@@ -403,16 +407,13 @@ CHARSYNC::TCharacterNameResult CNameManager::isNameUsable(const ucstring & ucNam
 		}
 	}
 
-	// the name is valid, insert it in the temporary reserve
+	// the name is valid, insert it in the temporary reserve. A reservation that is there for this home is
+	// one of this user: the new check renews it
 
 	TTemporaryReservedNameInfo trni;
 	trni.UserId = userId;
 	trni.ReserveDate = CTime::getSecondsSince1970();
-	trni.HomeSessionId = homeSessionId;
-	TTempReservedNames::iterator reserved = _TemporaryReservedNames.insert(make_pair(name, trni)).first;
-	// a new check renews the own reservation, never that of a player on another home
-	if (reserved->second.UserId == userId)
-		reserved->second = trni;
+	_TemporaryReservedNames[fullname] = trni;
 
 	nldebug("VALID_NAME::CNameManager::isNameUsable name '%s' accepted", ucName.toString().c_str());
 
@@ -470,10 +471,10 @@ TCharacterNameResult CNameManager::isGuildNameUsable(const ucstring & ucName, ui
 		return TCharacterNameResult::cnr_already_exist;
 	}
 	
-	// make sure the name isn't temporary reserved
+	// make sure the name isn't temporary reserved, in whatever home
 	{
-		TTempReservedNames::iterator rit = _TemporaryReservedNames.find( name );
-		if ( rit != _TemporaryReservedNames.end() )
+		TTempReservedNames::iterator rit = _TemporaryReservedNames.lower_bound(TFullName(name, 0));
+		if (rit != _TemporaryReservedNames.end() && rit->first.Name == name)
 		{
 			return TCharacterNameResult::cnr_already_exist;
 		}

@@ -247,7 +247,6 @@ private:
 	{
 		uint32	UserId;
 		uint32	ReserveDate;
-		uint32	HomeSessionId;
 	};
 
 	enum 
@@ -264,7 +263,7 @@ private:
 	typedef std::map<TName,TUserId>					TReservedNames;
 	typedef std::vector<TName>						TForbiddenNames;
 	typedef std::map<TCharSlot,std::set<TName> >	TDuplicatedSlots;
-	typedef std::map<TName, TTemporaryReservedNameInfo>	TTempReservedNames;
+	typedef std::map<TFullName, TTemporaryReservedNameInfo>	TTempReservedNames;
 
 	TNamesIndex				_Names;
 	TAccountNames			_AccountNames;
@@ -280,6 +279,7 @@ private:
 	 *	or used by another client for the next 5 minutes, giving the time to the
 	 *	first client to send the character creation request.
 	 *	After the expiration period, the name is removed from the temporary reservation.
+	 *	A reservation is kept by name and home session, as the names of the characters are.
 	 */
 	TTempReservedNames		_TemporaryReservedNames;
 
