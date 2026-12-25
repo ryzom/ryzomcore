@@ -140,6 +140,9 @@ private:
 	 */
 	bool				_Muted;
 
+	/// Whether _Source2 was started: the next sound of a chain is created ahead of the event that starts it.
+	bool				_Source2Started;
+
 //	NLMISC::TTime	_Length1;
 //	NLMISC::TTime	_Length2;
 

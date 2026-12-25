@@ -35,7 +35,8 @@ CComplexSource::CComplexSource	(CComplexSound *soundPattern, bool spawn, TSpawnE
     ,
 	_Source2(nullptr)
     ,
-	_Muted(false)
+	_Muted(false),
+	_Source2Started(false)
 {
 	nlassert(soundPattern->getSoundType() == CSound::SOUND_COMPLEX);
 	_PatternSound = static_cast<CComplexSound*>(soundPattern);
@@ -165,6 +166,7 @@ bool CComplexSource::playStuf()
 					_FadeLength = 0;
 
 				_Source2->play();
+				_Source2Started = true;
 				_StartTime2 = now;
 
 				// register for fade in.
@@ -316,6 +318,7 @@ bool CComplexSource::stopInt()
 
 		_Source2 = nullptr;
 	}
+	_Source2Started = false;
 
 	std::vector<USource	*>::iterator first(_AllSources.begin()), last(_AllSources.end());
 	for (; first != last; ++first)
@@ -549,6 +552,7 @@ void CComplexSource::onUpdate()
 			_FadeFactor = 0.0f;
 			_StartTime1 = _StartTime2;
 			_Source2 = nullptr;
+			_Source2Started = false;
 			// if there is a next sound available, program an event for the next xfade.
 			CSound	*sound2 = nullptr;
 //			_SoundSeqIndex++;
@@ -657,6 +661,7 @@ void CComplexSource::onEvent()
 				_Source2->setPos(_Position);
 				// start the source 2
 				_Source2->play();
+				_Source2Started = true;
 				// register for update.
 				mixer->registerUpdate(this);
 			}
@@ -761,7 +766,8 @@ void CComplexSource::checkup()
 
 	if (_Source1 != nullptr && _Source1->getSound()->getLooping() && !_Source1->isPlaying())
 		_Source1->play();
-	if (_Source2 != nullptr && _Source2->getSound()->getLooping() && !_Source2->isPlaying())
+	// the next sound of a chain is created ahead and starts with its fade
+	if (_Source2 != nullptr && _Source2Started && _Source2->getSound()->getLooping() && !_Source2->isPlaying())
 		_Source2->play();
 
 	std::vector<USource	*>::iterator first(_AllSources.begin()), last(_AllSources.end());
