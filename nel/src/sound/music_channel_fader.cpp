@@ -109,8 +109,9 @@ void CMusicChannelFader::update()
 			}
 			else if (fader.Fade)
 			{
-				// wait with fading in until the song has started playing (at 0 volume)
-				if (!fader.MusicChannel->isLoadingAsync())
+				// wait with fading in until the song has started playing (at 0 volume); a fade out runs at once, a song
+				// still starting must not be heard after it was stopped
+				if (fader.XFadeDVolume < 0.f || !fader.MusicChannel->isLoadingAsync())
 				{
 					fader.XFadeVolume += fader.XFadeDVolume * delta_time;
 					// a fade out starts at full volume, it must not end as a completed fade in
