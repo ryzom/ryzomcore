@@ -18,6 +18,7 @@
 
 <variable entry="UI:SAVE:PHRASE:BOOK_AS_LIST_TEXT"  type="sint32" value="1" />
 <variable entry="UI:SAVE:PHRASE:BOOK_AUTOFOLD"  type="sint32" value="1" />
+<variable entry="UI:SAVE:PHRASE:BOOK_SKILL_POINTS"  type="sint32" value="0" />
 <variable entry="UI:PHRASE:BUILD:TOTAL_COST"  type="sint32" value="0" />
 <variable entry="UI:PHRASE:BUILD:TOTAL_CREDIT"  type="sint32" value="0" />
 <variable entry="UI:PHRASE:BUILD:ROOT_EFFECT_VALID"  type="sint32" value="0" />
@@ -107,7 +108,7 @@
 		<ctrl type="tooltip" id="tt2" posref="TL TL" sizeref="wh" w="0" h="0" tooltip="uiPhraseBookSkillPoints2" />
 		<ctrl type="tooltip" id="tt3" posref="TL TL" sizeref="wh" w="0" h="0" tooltip="uiPhraseBookSkillPoints3" />
 	</group>
-	<link expr="ge(@UI:PHRASE:BOOK_SP_TYPE,0)" target="#id:active" />
+	<link expr="and(eq(@UI:SAVE:PHRASE:BOOK_SKILL_POINTS,1),ge(@UI:PHRASE:BOOK_SP_TYPE,0))" target="#id:active" />
 	<link expr="eq(@UI:PHRASE:BOOK_SP_TYPE,0)" target="#id:ico0:active,#id:tt0:active" />
 	<link expr="eq(@UI:PHRASE:BOOK_SP_TYPE,1)" target="#id:ico1:active,#id:tt1:active" />
 	<link expr="eq(@UI:PHRASE:BOOK_SP_TYPE,2)" target="#id:ico2:active,#id:tt2:active" />
@@ -157,6 +158,10 @@
 
 
 <!-- **** Main container SKILLS PROGRESSION & ACTIONS -->
+<group type="menu" id="phrase_book_menu" extends="base_menu_with_color">
+	<action id="skill_points_display" name="uiSkillPointsDisplay" handler="set" params="dblink=UI:SAVE:PHRASE:BOOK_SKILL_POINTS|value=not(@UI:SAVE:PHRASE:BOOK_SKILL_POINTS)" />
+</group>
+
 <group type="container" id="phrase_book" title="uiPhraseBookTitle" global_color="false" opened="true" openable="false"
 	movable="true" active="true" header_color="UI:SAVE:WIN:COLORS:INV"
 	on_active="proc"	on_active_params="phrase_book_opened"
@@ -171,7 +176,7 @@
 
 	<group id="header_opened" x="0" y="0" w="0" h="16" posref="TL TL"
 		 group_onclick_r="active_menu"
-		 group_params_r="menu=ui:interface:base_menu_with_color" >
+		 group_params_r="menu=ui:interface:phrase_book_menu" >
 
 		 <group id="death_malus" posref="MR MR" w="80" h="10" x="-32" y="0" >
 			 <view type="bar" id="xp_malus" posref="MR MR" mini="true" color="255 255 255 255" value="SERVER:USER:DEATH_XP_MALUS" range="255" />
@@ -234,27 +239,29 @@
 
 		<!-- PROGRESSION ACTIONS -->
 		<group id="progress_actions" posref="TR TR" x="-4" y="-36" sizeref="w4h" w="-4" h="-60" >
-			<!-- Skill points, the lists start below them -->
+			<!-- Skill points (an option, off by default), the lists start below them -->
 			<instance template="template_phrase_skill_points" id="skill_points" />
-			<group id="lists" posref="TL TL" x="0" y="-24" sizeref="wh" w="0" h="-24" >
+			<group id="lists" posref="TL TL" x="0" y="0" sizeref="wh" w="0" h="0" >
 				<!-- Raw List of Phrase -->
 				<instance template="template_phrase_action_icon_list" id="list_icon" dbentry="UI:PHRASE:PROGRESS_ACTIONS" />
 				<!-- Text List of Phrase -->
 				<instance template="template_phrase_action_text_list" id="list_text" dbentry="UI:PHRASE:PROGRESS_ACTIONS" />
 			</group>
+			<link expr="ifthenelse(eq(@UI:SAVE:PHRASE:BOOK_SKILL_POINTS,1),-24,0)" target="lists:y,lists:h" />
 		</group>
 
 
 		<!-- PROGRESSION UPGRADES -->
 		<group id="progress_upgrades" posref="TR TR" x="-4" y="-36" sizeref="w4h" w="-4" h="-60" >
-			<!-- Skill points, the lists start below them -->
+			<!-- Skill points (an option, off by default), the lists start below them -->
 			<instance template="template_phrase_skill_points" id="skill_points" />
-			<group id="lists" posref="TL TL" x="0" y="-24" sizeref="wh" w="0" h="-24" >
+			<group id="lists" posref="TL TL" x="0" y="0" sizeref="wh" w="0" h="0" >
 				<!-- Raw List of Phrase -->
 				<instance template="template_phrase_action_icon_list" id="list_icon" dbentry="UI:PHRASE:PROGRESS_UPGRADES" />
 				<!-- Text List of Phrase -->
 				<instance template="template_phrase_action_text_list" id="list_text" dbentry="UI:PHRASE:PROGRESS_UPGRADES" />
 			</group>
+			<link expr="ifthenelse(eq(@UI:SAVE:PHRASE:BOOK_SKILL_POINTS,1),-24,0)" target="lists:y,lists:h" />
 		</group>
 
 

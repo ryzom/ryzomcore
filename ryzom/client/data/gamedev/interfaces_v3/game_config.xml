@@ -429,7 +429,8 @@
 			<instance template="tgcw_scrollbarint" id="opamin" text="uiCharOpacityMin" posref="BL TL" posparent="fade" x="20" y="-2" />
 			<instance template="tgcw_checkbox" id="cao" text="uiCurrentActionOut" tooltip="uittCurrentActionOut" posref="BL TL" posparent="opamin" x="-20" y="-12" />
 			<instance template="tgcw_checkbox" id="disp_skill" text="uiShowSkillProgress" tooltip="uittShowSkillProgress" posref="BL TL" posparent="cao" x="0" y="-12" />
-			<instance template="tgcw_checkbox" id="show_clock" text="uiShowClock" tooltip="uittShowClock" posref="BL TL" posparent="disp_skill" x="0" y="-12" />
+			<instance template="tgcw_checkbox" id="skill_points" text="uiShowSkillPoints" tooltip="uittShowSkillPoints" posref="BL TL" posparent="disp_skill" x="0" y="-12" />
+			<instance template="tgcw_checkbox" id="show_clock" text="uiShowClock" tooltip="uittShowClock" posref="BL TL" posparent="skill_points" x="0" y="-12" />
 			<instance template="tgcw_checkbox" id="show_clock_12h" text="uiShowClock12h" tooltip="uittShowClock12h" posref="BL TL" posparent="show_clock" x="0" y="-12" />
 			<instance template="tgcw_checkbox" id="show_reticle" text="uiShowReticle" tooltip="uittShowReticle" posref="BL TL" posparent="show_clock_12h" x="0" y="-12" />
 			<instance template="tgcw_checkbox" id="radar_use_camera" text="uiRadarUseCamera" tooltip="uittRadarUseCamera" posref="BL TL" posparent="show_reticle" x="0" y="-12" />
@@ -872,6 +873,7 @@
 			<param ui="hud:opamin:c" type="db" widget="sbint" link="UI:SAVE:USER_CHAR_OPA_MIN" min="0" max="255" realtime="true" />
 			<param ui="hud:cao:c" type="db" widget="boolbut" link="UI:SAVE:ACT_BAR_OUT" realtime="true" />
 			<param ui="hud:disp_skill:c" type="db" widget="boolbut" link="UI:SAVE:PLAYER:DISP_SKILL" realtime="true" />
+			<param ui="hud:skill_points:c" type="db" widget="boolbut" link="UI:SAVE:PHRASE:BOOK_SKILL_POINTS" realtime="true" />
 			<param ui="hud:show_clock:c" type="db" widget="boolbut" link="UI:SAVE:SHOW_CLOCK" realtime="true" />
 			<param ui="hud:show_clock_12h:c" type="db" widget="boolbut" link="UI:SAVE:SHOW_CLOCK_12H" realtime="true" />
 			<param ui="hud:show_reticle:c" type="db" widget="boolbut" link="UI:SAVE:SHOW_RETICLE" realtime="true" />
