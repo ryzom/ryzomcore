@@ -3394,7 +3394,17 @@ void	CLuaIHMRyzom::browseNpcWebPage(const std::string &htmlId, const std::string
 		}
 		else
 		{
-			url = WebServer + urlIn;
+			// one slash between the host, which the server sends without, and the path
+			url = WebServer;
+			if (!url.empty() && !urlIn.empty())
+			{
+				const bool hostSlash = url[url.size() - 1] == '/';
+				if (hostSlash && urlIn[0] == '/')
+					url.resize(url.size() - 1);
+				else if (!hostSlash && urlIn[0] != '/')
+					url += "/";
+			}
+			url += urlIn;
 		}
 
 		if (addParameters && !webig)
