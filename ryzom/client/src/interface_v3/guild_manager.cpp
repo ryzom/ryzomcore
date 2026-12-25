@@ -371,22 +371,21 @@ void CGuildManager::update()
 			if (node && node->getValueBool())
 			{
 				// See if we need to show any online/offline messages
-				static map<string, SGuildMember> CachedGuildMembers;
 				const string &onlineMessage = CI18N::get("uiPlayerOnline");
 				const string &offlineMessage = CI18N::get("uiPlayerOffline");
 
 				for (uint i = 0; i < _GuildMembers.size(); ++i)
 				{
-					map<string, SGuildMember>::const_iterator it = CachedGuildMembers.find(_GuildMembers[i].Name);
-					if ( it != CachedGuildMembers.end() )
+					map<string, TCharConnectionState>::const_iterator it = m_MemberStates.find(_GuildMembers[i].Name);
+					if ( it != m_MemberStates.end() )
 					{
-						if ( (*it).second.Online == _GuildMembers[i].Online)
+						if ( (*it).second == _GuildMembers[i].Online)
 						{
 							// Online status not changed for this member
 							continue;
 						}
 
-						if ( (*it).second.Online != ccs_offline && _GuildMembers[i].Online != ccs_offline)
+						if ( (*it).second != ccs_offline && _GuildMembers[i].Online != ccs_offline)
 						{
 							// Not from offline, or to offline, so don't show anything
 							continue;
@@ -404,15 +403,15 @@ void CGuildManager::update()
 						}
 						bool dummy;
 						PeopleInterraction.ChatInput.Guild.displayMessage(msg, col, 2, &dummy);
-						break;
 					}
 				}
+			}
 
-				CachedGuildMembers.clear();
-				for (uint i = 0; i < _GuildMembers.size(); ++i)
-				{
-					CachedGuildMembers.insert(make_pair(_GuildMembers[i].Name, _GuildMembers[i]));
-				}
+			// Also when the lines are off: switching them on must not tell what happened before
+			m_MemberStates.clear();
+			for (uint i = 0; i < _GuildMembers.size(); ++i)
+			{
+				m_MemberStates.insert(make_pair(_GuildMembers[i].Name, _GuildMembers[i].Online));
 			}
 
 			// Search for UserEntity to find our own grade

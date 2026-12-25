@@ -23,6 +23,8 @@
 #ifndef RY_GUILD_MANAGER_H
 #define RY_GUILD_MANAGER_H
 
+#include <map>
+
 #include "nel/misc/types_nl.h"
 #include "obs_huge_list.h"
 #include "dbgroup_list_sheet_text.h"
@@ -262,6 +264,8 @@ private:
 	EGSPD::CGuildGrade::TGuildGrade		_Grade;
 	// Guild Members of the guild the local player belong to
 	std::vector<SGuildMember>	_GuildMembers;
+	// By name, at the last update: a change gives a line in the chat of the guild
+	std::map<std::string, TCharConnectionState>	m_MemberStates;
 
 	// Lift handling
 	CHugeListObs Ascensors;
