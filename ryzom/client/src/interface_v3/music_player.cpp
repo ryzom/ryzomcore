@@ -638,14 +638,15 @@ static void addFromPlaylist(const std::string &playlist, const std::vector<std::
 			wholeLine.swap(readLine);
 			const char *line = wholeLine.c_str();
 
-			string lineStr = trim(wholeLine);
-
-			// id a UTF-8 BOM header is present, parse as UTF-8
-			if (!useUtf8 && lineStr.length() >= 3 && memcmp(line, utf8Header, 3) == 0)
+			// A UTF-8 byte order mark tells that the file is UTF-8, also one that is not named m3u8, and is no part of
+			// the line it starts.
+			if (wholeLine.size() >= 3 && memcmp(line, utf8Header, 3) == 0)
 			{
 				useUtf8 = true;
-				lineStr = trim(std::string(line + 3));
+				line += 3;
 			}
+
+			string lineStr = trim(std::string(line));
 
 			if (!useUtf8)
 			{
