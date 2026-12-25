@@ -2390,8 +2390,9 @@ int CLuaIHMRyzom::addShape(CLuaState &ls)
 			primitive->setCollisionMask(MaskColPlayer | MaskColNpc | MaskColDoor);
 			primitive->setOcclusionMask(MaskColPlayer | MaskColNpc | MaskColDoor);
 			primitive->setObstacle(true);
-			
-			
+
+			// the box is not turned: only a "col orientation" of setupShape turns it
+			primitive->setOrientation(0, dynamicWI);
 			primitive->setGlobalPosition(instance.getPos(), dynamicWI);
 			
 			primitive->insertInWorldImage(dynamicWI);
