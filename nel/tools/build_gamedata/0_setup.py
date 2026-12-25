@@ -387,7 +387,7 @@ if not args.noconf:
 			MaxUserDirectory = NeL3dsMaxUserDir.replace("\\", "/")
 		else:
 			try:
-				MaxUserDirectory = os.path.normpath(os.environ["LOCALAPPDATA"] + "/Autodesk/3dsMax/2010 - 32bit/enu")
+				MaxUserDirectory = os.path.normpath(os.environ["LOCALAPPDATA"] + "/Autodesk/3dsMax/2010 - 32bit/enu").replace("\\", "/")
 			except KeyError:
 				MaxAvailable = 0
 				MaxUserDirectory = "C:/Users/Kaetemi/AppData/Local/Autodesk/3dsMax/2010 - 32bit/enu"
