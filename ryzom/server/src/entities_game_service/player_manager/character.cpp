@@ -12507,8 +12507,8 @@ bool CCharacter::validateExchange()
 		}
 		if( !c->checkAnimalCount( packerSheet, false, -ticketDelta ) )
 		{
-			c->sendDynamicSystemMessage(getId(), "ANIMAL_PLAYER_HAVE_MAX");
-			sendDynamicSystemMessage(c->getId(), "ANIMAL_INTERLOCUTOR_HAVE_MAX");
+			sendDynamicSystemMessage(c->getId(), "ANIMAL_PLAYER_HAVE_MAX");
+			sendDynamicSystemMessage(getId(), "ANIMAL_INTERLOCUTOR_HAVE_MAX");
 			invalidateExchange();
 			return false;
 		}
@@ -12526,8 +12526,8 @@ bool CCharacter::validateExchange()
 		}
 		if( !c->checkAnimalCount( mountSheet, false, -ticketDelta ) )
 		{
-			c->sendDynamicSystemMessage(getId(), "ANIMAL_PLAYER_HAVE_MAX");
-			sendDynamicSystemMessage(c->getId(), "ANIMAL_INTERLOCUTOR_HAVE_MAX");
+			sendDynamicSystemMessage(c->getId(), "ANIMAL_PLAYER_HAVE_MAX");
+			sendDynamicSystemMessage(getId(), "ANIMAL_INTERLOCUTOR_HAVE_MAX");
 			invalidateExchange();
 			return false;
 		}
