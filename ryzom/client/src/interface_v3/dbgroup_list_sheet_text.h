@@ -89,6 +89,8 @@ public:
 	// Helper : if this sheet db list is updated from the server, then it can know when the download is finished
 	// If, because of a filter, the list is empty, a replacement message can be shown to inform the player
 	void					  notifyDownloadComplete(bool downloadComplete);
+	// Come back to the present place of the scroll bar when the server has sent the list again
+	void					  keepScrollPlace();
 
 	//////////////////////////////////////////////////////////////////////////
 
@@ -246,6 +248,8 @@ protected:
 	CInterfaceGroup				*_List;
 	NLMISC::CRefPtr<CInterfaceElement> _EmptyListNotifier;
 	bool						_DownloadComplete;
+	// Offset to come back to when the list is long enough for it again, 0 for none
+	sint32						m_KeptOfsY;
 
 	// The Start index in the database
 	sint						_StartDbIdx;

@@ -193,6 +193,8 @@ private:
 	// list unselection
 	void		unselectBuyList(CGroupContainer *gc);
 	void		unselectSellList(CGroupContainer *gc);
+	// The buy lists are sent again: come back to the present place in them
+	void		keepBuyListPlace(CGroupContainer *gc);
 
 	void		notifyDownloadComplete(bool completed);
 };

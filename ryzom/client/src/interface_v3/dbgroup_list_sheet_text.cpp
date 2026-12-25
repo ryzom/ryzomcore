@@ -49,6 +49,8 @@ CDBGroupListSheetText::CDBGroupListSheetText(const TCtorParam &param)
 	_HSpace = 0;
 	_ScrollBar = nullptr;
 	_List = nullptr;
+	_DownloadComplete = false;
+	m_KeptOfsY = 0;
 	_Setuped = false;
 	_DbBranch = nullptr;
 	_Array = true;
@@ -436,12 +438,23 @@ void CDBGroupListSheetText::updateCoords ()
 	_List->updateCoords();
 	// Display the scroll bar only if needed
 	if(_List->getHReal() > _List->getMaxHReal())
+	{
 		_ScrollBar->setActive( true );
+		// back to the kept place, unless the player has scrolled since (a list that is shorter now ends at its last item)
+		if (m_KeptOfsY > 0 && (_DownloadComplete || _List->getHReal() - _List->getMaxHReal() >= m_KeptOfsY))
+		{
+			if (_List->getOfsY() == 0)
+				_List->setOfsY(m_KeptOfsY);
+			m_KeptOfsY = 0;
+		}
+	}
 	else
 	{
 		_ScrollBar->setActive( false );
 		// reset ofsY
 		_List->setOfsY(0);
+		if (_DownloadComplete)
+			m_KeptOfsY = 0;
 	}
 
 	// call base method
@@ -1114,6 +1127,15 @@ void CDBGroupListSheetText::notifyDownloadComplete(bool downloadComplete)
 	{
 		_EmptyListNotifier->setActive(false);
 	}
+	if (m_KeptOfsY > 0)
+		invalidateCoords();
+}
+
+// ***************************************************************************
+void CDBGroupListSheetText::keepScrollPlace()
+{
+	if (_List)
+		m_KeptOfsY = _List->getOfsY();
 }
 
 

@@ -1234,6 +1234,7 @@ bool CBotChatPageTrade::isTradeValid( bool enableResale ) const
 void CBotChatPageTrade::confirmTrade( bool enableResale )
 {
 	bool resaleEnabled = _SellDlgOn && enableResale;
+	bool putOnResale = false;
 
 	if (!_CurrItemSheet)
 	{
@@ -1351,6 +1352,7 @@ void CBotChatPageTrade::confirmTrade( bool enableResale )
 						out.serial(u16Quantity);
 						out.serial(u32resalePrice);
 						NetMngr.push(out);
+						putOnResale = u32resalePrice != 0;
 						//nlinfo("impulseCallBack sent: %s %d %d %d %d", msg, u8Inv, u16Index, u16Quantity, u32resalePrice);
 					}
 					else
@@ -1380,6 +1382,10 @@ void CBotChatPageTrade::confirmTrade( bool enableResale )
 
 	// close modal dialog
 	endTradeModal();
+
+	// the item is now in the lists of resold items (the server handles the sale before it sends them again)
+	if (putOnResale)
+		refreshResale();
 
 	// Close all if its a guild option
 	if (itemSheet && itemSheet->Family == ITEMFAMILY::GUILD_OPTION)
@@ -2004,6 +2010,21 @@ void		CBotChatPageTrade::unselectBuyList(CGroupContainer *gc)
 }
 
 // ***************************************************************************
+void CBotChatPageTrade::keepBuyListPlace(CGroupContainer *gc)
+{
+	CInterfaceGroup *buyGroup = gc->getGroup("buy");
+	if (!buyGroup)
+		return;
+	const std::vector<CInterfaceGroup *> &lists = buyGroup->getGroups();
+	for (uint i = 0; i < lists.size(); i++)
+	{
+		CDBGroupListSheetText *list = dynamic_cast<CDBGroupListSheetText *>(lists[i]);
+		if (list)
+			list->keepScrollPlace();
+	}
+}
+
+// ***************************************************************************
 void		CBotChatPageTrade::unselectSellList(CGroupContainer *gc)
 {
 	CInterfaceGroup *sellGroup = gc->getGroup("sell");
@@ -2046,16 +2067,20 @@ void		CBotChatPageTrade::refreshResale()
 	{
 		CInterfaceManager	*pIM= CInterfaceManager::getInstance();
 
-		// Start the HugeList
-		_TradePagesObs.start();
-
 		// update interface
 		CGroupContainer *gc = dynamic_cast<CGroupContainer *>(CWidgetManager::getInstance()->getElementFromId(_BuyOnly ? WIN_BOT_CHAT_PAGE_BUY : WIN_BOT_CHAT_PAGE_TRADE));
 		if (gc)
 		{
 			// unselect just buy list (don't need for sell)
 			unselectBuyList(gc);
+			// the same list comes again: stay at the same place in it
+			keepBuyListPlace(gc);
 		}
+
+		// Start the HugeList
+		_TradePagesObs.start();
+		_DownloadComplete = false;
+		notifyDownloadComplete(false);
 	}
 }
 
