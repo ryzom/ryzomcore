@@ -230,8 +230,9 @@ void CSoundDriverXAudio2::release()
 	if (!_Buffers.empty())
 	{
 		nlwarning(NLSOUND_XAUDIO2_PREFIX "_Buffers.size(): '%u'", (uint32)_Buffers.size());
+		// release() erases the buffer from _Buffers
 		set<CBufferXAudio2 *>::iterator it(_Buffers.begin()), end(_Buffers.end());
-		for (; it != end; ++it) (*it)->release();
+		while (it != end) (*it++)->release();
 		_Buffers.clear();
 	}
 	// Release internal resources of all remaining IEffect instances
