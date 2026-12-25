@@ -282,6 +282,7 @@ namespace NLGUI
 		if (_Index != 0xFFFFFFFF)
 			CViewRenderer::getTextContext(_FontName)->erase (_Index);
 		clearLines();
+		delete _LetterColors;
 
 		if (!_Setuped)
 		for (uint i=0 ; i<_Tooltips.size() ; ++i)
@@ -3700,6 +3701,7 @@ namespace NLGUI
 		// test transformed text with current one
 		if(tempText!=_Text || !_LetterColors || !_LetterColors->isSameLetterColors(letterColors))
 		{
+			delete _LetterColors;
 			_LetterColors = letterColors;
 
 			TextContext->setLetterColors(letterColors, _Index);
@@ -3710,6 +3712,11 @@ namespace NLGUI
 			_HardText.clear();
 			_TextLength = 0;
 			invalidateContent ();
+		}
+		else
+		{
+			// same text and colors: the ones made for the comparison are not kept
+			delete letterColors;
 		}
 
 		// this color format is available only if not multilined
