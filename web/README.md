@@ -30,6 +30,10 @@ The setup version is now 17, and the upgrade runs `nel_00010.sql`, which adds th
 
 A ticket belongs to the account that is logged in to the game: the client sends its login cookie with the forms of that window, and the page checks it against the ring database as `webig` does, so the web host needs both the service and the domain role. A client from before this change does not send it and is told that its ticket was not sent. An account can write 5 tickets in an hour and 15 in a day.
 
+### The languages of the account tool
+
+The pages of the account tool for players are in English, French, German, Spanish and Russian: in the language of the browser, or the one chosen on the sign in page or on the Settings page, which a cookie keeps for a year. The staff pages (Admin, Tickets, Dev) stay in English. The texts are in `public_php/account/lang/`, one file for each language; a text that a language does not have yet is shown in English. A new language is a file there and a line in `accountLanguages()` of `public_php/account/lang.php`.
+
 ### The Ring pages over https
 
 The login answer now gives the Ring page addresses with the scheme of the login request: a client that logs in over https gets `https://` addresses for the `web_host` and `web_host_php` of its domain (they used to be `http://` always). The session cookie of a login over https is marked secure, so it never reached the Ring pages over http, and the client trusts web pages over https only (`WebIgTrustedHttpsOnly`, on by default). A domain whose login runs over https needs its Ring web host to answer over https too. The alert mail of the login (a privileged account logging in while its linked account is online) is now sent only to the `$LoginAlertMailTo` of the site configuration, from `$LoginAlertMailFrom` (see `config_user.php`); it used to go to a fixed address.

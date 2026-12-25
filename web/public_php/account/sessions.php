@@ -6,7 +6,7 @@
 if (!defined('NEL_ACCOUNT_TOOL'))
 	exit;
 
-$pageTitle = 'Sessions';
+$pageTitle = t('page.sessions');
 $uid = $_SESSION['account_uid'];
 
 $sessionsByDomain = array();
@@ -21,7 +21,7 @@ $success = '';
 // these actions close someone's session, invite a character into it and
 // throw a participant out or let it back in, all under their name.
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrfValidate() && isImpersonating()) {
-	$actionError = 'Session changes are disabled while viewing as another user.';
+	$actionError = t('sessions.impersonating');
 } elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && csrfValidate()) {
 	$action = isset($_POST['session_action']) ? $_POST['session_action'] : '';
 	$sessionId = isset($_POST['session_id']) ? (int)$_POST['session_id'] : 0;
@@ -44,11 +44,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrfValidate() && isImpersonating()
 				$rsmAddress = (string)$domainRow['session_manager_address'];
 				if (!isSafeDatabaseName($domainRingDb)) {
 					$domainRingDb = '';
-					$actionError = 'Domain ring database is not configured correctly.';
+					$actionError = t('sessions.db_not_configured');
 				}
 			}
 		} catch (PDOException $e) {
-			$actionError = 'Action failed. Please try again.';
+			$actionError = t('sessions.action_failed');
 		}
 	}
 
@@ -67,15 +67,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrfValidate() && isImpersonating()
 					if ($rsm !== false) {
 						$rsm->closeSession((int)$sess['owner'], $sessionId);
 						if ($rsm->waitCallback() && $rsm->resultCode == 0) {
-							$actionResult = 'Session close requested.';
+							$actionResult = t('sessions.close_requested');
 						} else {
-							$actionError = 'Close failed: ' . ($rsm->resultString ?: 'RSM rejected the request (code: ' . $rsm->resultCode . ').');
+							$actionError = t('sessions.close_failed', array('detail' => $rsm->resultString ?: t('sessions.rsm_rejected', array('code' => $rsm->resultCode))));
 						}
 					} else {
-						$actionError = 'Could not connect to the session manager service. Please try again later.';
+						$actionError = t('sessions.rsm_unreachable');
 					}
 				} else {
-					$actionError = 'You can only close your own sessions.';
+					$actionError = t('sessions.only_close_own');
 				}
 			} elseif ($action === 'invite') {
 				$inviteCharName = isset($_POST['invite_char_name']) ? trim($_POST['invite_char_name']) : '';
@@ -91,7 +91,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrfValidate() && isImpersonating()
 						$inviteCharId = (int)$found['char_id'];
 						$invCharName = $found['char_name'];
 					} else {
-						$actionError = 'Character "' . $inviteCharName . '" not found.';
+						$actionError = t('sessions.char_not_found_name', array('name' => $inviteCharName));
 					}
 				} elseif ($inviteCharId) {
 					// Verify the character exists when invited by ID
@@ -101,7 +101,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrfValidate() && isImpersonating()
 					if ($found) {
 						$invCharName = $found['char_name'];
 					} else {
-						$actionError = 'Character not found.';
+						$actionError = t('sessions.char_not_found');
 					}
 				}
 
@@ -119,18 +119,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrfValidate() && isImpersonating()
 						if ($rsm !== false) {
 							$rsm->inviteCharacter((int)$session['owner'], $sessionId, $inviteCharId, $charRole);
 							if ($rsm->waitCallback() && $rsm->resultCode == 0) {
-								$actionResult = 'Character "' . $invCharName . '" invited to session.';
+								$actionResult = t('sessions.invited', array('name' => $invCharName));
 							} else {
-								$actionError = 'Invite failed: ' . ($rsm->resultString ?: 'RSM rejected the request (code: ' . $rsm->resultCode . ').');
+								$actionError = t('sessions.invite_failed', array('detail' => $rsm->resultString ?: t('sessions.rsm_rejected', array('code' => $rsm->resultCode))));
 							}
 						} else {
-							$actionError = 'Could not connect to the session manager service. Please try again later.';
+							$actionError = t('sessions.rsm_unreachable');
 						}
 					} else {
-						$actionError = 'You can only invite to your own sessions.';
+						$actionError = t('sessions.only_invite_own');
 					}
 				} elseif (!$actionError) {
-					$actionError = 'Please enter a character name or ID to invite.';
+					$actionError = t('sessions.enter_char');
 				}
 			} elseif ($action === 'remove') {
 				$removeCharId = isset($_POST['remove_char_id']) ? (int)$_POST['remove_char_id'] : 0;
@@ -145,15 +145,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrfValidate() && isImpersonating()
 						if ($rsm !== false) {
 							$rsm->removeInvitedCharacter((int)$sess['owner'], $sessionId, $removeCharId);
 							if ($rsm->waitCallback() && $rsm->resultCode == 0) {
-								$actionResult = 'Participant removed from session.';
+								$actionResult = t('sessions.removed');
 							} else {
-								$actionError = 'Remove failed: ' . ($rsm->resultString ?: 'RSM rejected the request (code: ' . $rsm->resultCode . ').');
+								$actionError = t('sessions.remove_failed', array('detail' => $rsm->resultString ?: t('sessions.rsm_rejected', array('code' => $rsm->resultCode))));
 							}
 						} else {
-							$actionError = 'Could not connect to the session manager service. Please try again later.';
+							$actionError = t('sessions.rsm_unreachable');
 						}
 					} else {
-						$actionError = 'You can only manage your own sessions.';
+						$actionError = t('sessions.only_manage_own');
 					}
 				}
 			} elseif ($action === 'kick' || $action === 'unkick') {
@@ -177,15 +177,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrfValidate() && isImpersonating()
 								$rsm->unkickCharacter((int)$sess['owner'], $sessionId, $kickCharId);
 							}
 							if ($rsm->waitCallback() && $rsm->resultCode == 0) {
-								$actionResult = ($action === 'kick') ? 'Participant kicked from session.' : 'Participant unkicked.';
+								$actionResult = ($action === 'kick') ? t('sessions.kicked') : t('sessions.unkicked');
 							} else {
-								$actionError = (($action === 'kick') ? 'Kick failed: ' : 'Unkick failed: ') . ($rsm->resultString ?: 'RSM rejected the request (code: ' . $rsm->resultCode . ').');
+								$actionError = t(($action === 'kick') ? 'sessions.kick_failed' : 'sessions.unkick_failed', array('detail' => $rsm->resultString ?: t('sessions.rsm_rejected', array('code' => $rsm->resultCode))));
 							}
 						} else {
-							$actionError = 'Could not connect to the session manager service. Please try again later.';
+							$actionError = t('sessions.rsm_unreachable');
 						}
 					} else {
-						$actionError = 'You can only manage your own sessions.';
+						$actionError = t('sessions.only_manage_own');
 					}
 				}
 			}
@@ -196,7 +196,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrfValidate() && isImpersonating()
 				redirect('sessions');
 			}
 		} catch (PDOException $e) {
-			$actionError = 'Action failed. Please try again.';
+			$actionError = t('sessions.action_failed');
 		}
 	}
 }
@@ -283,12 +283,12 @@ try {
 				'participating_sessions' => array(),
 				'open_sessions' => array(),
 				'char_map' => array(),
-				'error' => 'Could not connect to ring database.',
+				'error' => t('characters.ring_db_failed'),
 			);
 		}
 	}
 } catch (PDOException $e) {
-	$error = 'Could not load session information.';
+	$error = t('sessions.load_failed');
 }
 
 /**
@@ -297,10 +297,10 @@ try {
 function formatSessionType($type)
 {
 	$types = array(
-		'st_edit' => 'Edit',
-		'st_anim' => 'Animation',
-		'st_outland' => 'Outland',
-		'st_mainland' => 'Mainland',
+		'st_edit' => t('sessions.type_edit'),
+		'st_anim' => t('sessions.type_anim'),
+		'st_outland' => t('sessions.type_outland'),
+		'st_mainland' => t('sessions.type_mainland'),
 	);
 	return isset($types[$type]) ? $types[$type] : $type;
 }
@@ -311,10 +311,10 @@ function formatSessionType($type)
 function formatSessionState($state)
 {
 	$states = array(
-		'ss_planned' => array('Planned', 'badge-blue'),
-		'ss_open' => array('Open', 'badge-green'),
-		'ss_locked' => array('Locked', 'badge-yellow'),
-		'ss_closed' => array('Closed', 'badge-gray'),
+		'ss_planned' => array(t('sessions.state_planned'), 'badge-blue'),
+		'ss_open' => array(t('sessions.state_open'), 'badge-green'),
+		'ss_locked' => array(t('sessions.state_locked'), 'badge-yellow'),
+		'ss_closed' => array(t('sessions.state_closed'), 'badge-gray'),
 	);
 	return isset($states[$state]) ? $states[$state] : array($state, 'badge-gray');
 }
@@ -325,13 +325,13 @@ function formatSessionState($state)
 function formatParticipantStatus($status)
 {
 	$statuses = array(
-		'sps_play_subscribed' => array('Subscribed', 'badge-blue'),
-		'sps_play_invited' => array('Invited', 'badge-yellow'),
-		'sps_edit_invited' => array('Edit Invited', 'badge-yellow'),
-		'sps_anim_invited' => array('Anim Invited', 'badge-yellow'),
-		'sps_playing' => array('Playing', 'badge-green'),
-		'sps_editing' => array('Editing', 'badge-blue'),
-		'sps_animating' => array('Animating', 'badge-yellow'),
+		'sps_play_subscribed' => array(t('sessions.part_subscribed'), 'badge-blue'),
+		'sps_play_invited' => array(t('sessions.part_invited'), 'badge-yellow'),
+		'sps_edit_invited' => array(t('sessions.part_edit_invited'), 'badge-yellow'),
+		'sps_anim_invited' => array(t('sessions.part_anim_invited'), 'badge-yellow'),
+		'sps_playing' => array(t('sessions.part_playing'), 'badge-green'),
+		'sps_editing' => array(t('sessions.part_editing'), 'badge-blue'),
+		'sps_animating' => array(t('sessions.part_animating'), 'badge-yellow'),
 	);
 	return isset($statuses[$status]) ? $statuses[$status] : array($status, 'badge-gray');
 }
@@ -361,24 +361,24 @@ ob_start();
 
 	<?php if (empty($sessionsByDomain)): ?>
 		<div class="card">
-			<h2>Ring Sessions</h2>
+			<h2><?php echo th('nav.sessions'); ?></h2>
 			<div class="empty-state">
-				<p>You don't have access to any domains yet.</p>
+				<p><?php echo th('common.no_domains'); ?></p>
 			</div>
 		</div>
 	<?php else: ?>
 		<?php foreach ($sessionsByDomain as $entry): ?>
 			<?php if (isset($entry['error'])): ?>
 				<div class="card">
-					<h2><?php echo h($entry['domain']['domain_name']); ?> &mdash; Sessions</h2>
+					<h2><?php echo th('sessions.heading_sessions', array('domain' => $entry['domain']['domain_name'])); ?></h2>
 					<div class="alert alert-error"><?php echo h($entry['error']); ?></div>
 				</div>
 			<?php else: ?>
 				<!-- Owned Sessions -->
 				<div class="card">
-					<h2><?php echo h($entry['domain']['domain_name']); ?> &mdash; Your Sessions</h2>
+					<h2><?php echo th('sessions.heading_yours', array('domain' => $entry['domain']['domain_name'])); ?></h2>
 					<?php if (empty($entry['owned_sessions'])): ?>
-						<div class="empty-state"><p>You have no sessions in this domain.</p></div>
+						<div class="empty-state"><p><?php echo th('sessions.none_owned'); ?></p></div>
 					<?php else: ?>
 						<?php foreach ($entry['owned_sessions'] as $sess): ?>
 							<?php
@@ -389,16 +389,16 @@ ob_start();
 							<div style="border:1px solid #2c3e50; border-radius:0.375rem; padding:1rem; margin-bottom:1rem;">
 								<div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.75rem; flex-wrap:wrap;">
 									<span style="color:#ecf0f1; font-weight:600;">#<?php echo $sid; ?></span>
-									<span style="color:#ecf0f1;"><?php echo h($sess['title'] ?: '(untitled)'); ?></span>
-									<span class="badge badge-blue"><?php echo formatSessionType($sess['session_type']); ?></span>
-									<span class="badge <?php echo $stateInfo[1]; ?>"><?php echo $stateInfo[0]; ?></span>
+									<span style="color:#ecf0f1;"><?php echo h($sess['title'] ?: t('sessions.untitled')); ?></span>
+									<span class="badge badge-blue"><?php echo h(formatSessionType($sess['session_type'])); ?></span>
+									<span class="badge <?php echo $stateInfo[1]; ?>"><?php echo h($stateInfo[0]); ?></span>
 									<?php if ($sess['state'] !== 'ss_closed'): ?>
 										<form method="post" action="index.php?page=sessions" style="display:inline; margin-left:auto;">
 											<?php echo csrfField(); ?>
 											<input type="hidden" name="session_action" value="close">
 											<input type="hidden" name="domain_id" value="<?php echo (int)$entry['domain']['domain_id']; ?>">
 											<input type="hidden" name="session_id" value="<?php echo $sid; ?>">
-											<button type="submit" class="btn btn-sm btn-danger" onclick="return confirm('Close this session?');">Close</button>
+											<button type="submit" class="btn btn-sm btn-danger" onclick="return confirm(<?php echo h(json_encode(t('sessions.confirm_close'))); ?>);"><?php echo th('sessions.close'); ?></button>
 										</form>
 									<?php endif; ?>
 								</div>
@@ -410,12 +410,12 @@ ob_start();
 								<!-- Participants -->
 								<?php if (!empty($participants)): ?>
 									<div style="margin-bottom:0.75rem;">
-										<div style="color:#8899a6; font-size:0.8rem; text-transform:uppercase; letter-spacing:0.05em; margin-bottom:0.25rem;">Participants</div>
+										<div style="color:#8899a6; font-size:0.8rem; text-transform:uppercase; letter-spacing:0.05em; margin-bottom:0.25rem;"><?php echo th('sessions.participants'); ?></div>
 										<table>
 											<thead>
 												<tr>
-													<th>Character</th>
-													<th>Status</th>
+													<th><?php echo th('sessions.col_character'); ?></th>
+													<th><?php echo th('sessions.col_status'); ?></th>
 													<th></th>
 												</tr>
 											</thead>
@@ -425,9 +425,9 @@ ob_start();
 													<tr>
 														<td style="color:#ecf0f1;"><?php echo h($part['char_name'] ?: '#' . $part['char_id']); ?></td>
 														<td>
-															<span class="badge <?php echo $pStatus[1]; ?>"><?php echo $pStatus[0]; ?></span>
+															<span class="badge <?php echo $pStatus[1]; ?>"><?php echo h($pStatus[0]); ?></span>
 															<?php if ($part['kicked']): ?>
-																<span class="badge badge-red">Kicked</span>
+																<span class="badge badge-red"><?php echo th('sessions.kicked_badge'); ?></span>
 															<?php endif; ?>
 														</td>
 														<td>
@@ -439,7 +439,7 @@ ob_start();
 																		<input type="hidden" name="domain_id" value="<?php echo (int)$entry['domain']['domain_id']; ?>">
 																		<input type="hidden" name="session_id" value="<?php echo $sid; ?>">
 																		<input type="hidden" name="kick_char_id" value="<?php echo (int)$part['char_id']; ?>">
-																		<button type="submit" class="btn btn-sm btn-secondary" style="padding:0.1rem 0.4rem; font-size:0.75rem;">Unkick</button>
+																		<button type="submit" class="btn btn-sm btn-secondary" style="padding:0.1rem 0.4rem; font-size:0.75rem;"><?php echo th('sessions.unkick'); ?></button>
 																	</form>
 																<?php elseif (participantHasEntered($part['status'])): ?>
 																	<form method="post" action="index.php?page=sessions" style="display:inline;">
@@ -448,7 +448,7 @@ ob_start();
 																		<input type="hidden" name="domain_id" value="<?php echo (int)$entry['domain']['domain_id']; ?>">
 																		<input type="hidden" name="session_id" value="<?php echo $sid; ?>">
 																		<input type="hidden" name="kick_char_id" value="<?php echo (int)$part['char_id']; ?>">
-																		<button type="submit" class="btn btn-sm btn-danger" onclick="return confirm('Kick this participant? They leave the session and cannot enter it again until you unkick them.');" style="padding:0.1rem 0.4rem; font-size:0.75rem;">Kick</button>
+																		<button type="submit" class="btn btn-sm btn-danger" onclick="return confirm(<?php echo h(json_encode(t('sessions.confirm_kick'))); ?>);" style="padding:0.1rem 0.4rem; font-size:0.75rem;"><?php echo th('sessions.kick'); ?></button>
 																	</form>
 																<?php else: ?>
 																	<form method="post" action="index.php?page=sessions" style="display:inline;">
@@ -457,7 +457,7 @@ ob_start();
 																		<input type="hidden" name="domain_id" value="<?php echo (int)$entry['domain']['domain_id']; ?>">
 																		<input type="hidden" name="session_id" value="<?php echo $sid; ?>">
 																		<input type="hidden" name="remove_char_id" value="<?php echo (int)$part['char_id']; ?>">
-																		<button type="submit" class="btn btn-sm btn-danger" onclick="return confirm('Remove this participant?');" style="padding:0.1rem 0.4rem; font-size:0.75rem;">Remove</button>
+																		<button type="submit" class="btn btn-sm btn-danger" onclick="return confirm(<?php echo h(json_encode(t('sessions.confirm_remove'))); ?>);" style="padding:0.1rem 0.4rem; font-size:0.75rem;"><?php echo th('sessions.remove'); ?></button>
 																	</form>
 																<?php endif; ?>
 															<?php endif; ?>
@@ -477,15 +477,15 @@ ob_start();
 										<input type="hidden" name="domain_id" value="<?php echo (int)$entry['domain']['domain_id']; ?>">
 										<input type="hidden" name="session_id" value="<?php echo $sid; ?>">
 										<div class="form-group">
-											<label>Invite by character name</label>
-											<input type="text" name="invite_char_name" placeholder="Character name" style="width:12rem;">
+											<label><?php echo th('sessions.invite_by_name'); ?></label>
+											<input type="text" name="invite_char_name" placeholder="<?php echo th('sessions.character_name'); ?>" style="width:12rem;">
 										</div>
-										<span style="color:#8899a6; font-size:0.85rem; margin:0 0.25rem;">or</span>
+										<span style="color:#8899a6; font-size:0.85rem; margin:0 0.25rem;"><?php echo th('sessions.or'); ?></span>
 										<div class="form-group">
-											<label>by ID</label>
-											<input type="text" name="invite_char_id" placeholder="ID" style="width:5rem;">
+											<label><?php echo th('sessions.by_id'); ?></label>
+											<input type="text" name="invite_char_id" placeholder="<?php echo th('sessions.id_placeholder'); ?>" style="width:5rem;">
 										</div>
-										<button type="submit" class="btn btn-sm btn-secondary">Invite</button>
+										<button type="submit" class="btn btn-sm btn-secondary"><?php echo th('sessions.invite'); ?></button>
 									</form>
 								<?php endif; ?>
 							</div>
@@ -496,17 +496,17 @@ ob_start();
 				<!-- Participating Sessions -->
 				<?php if (!empty($entry['participating_sessions'])): ?>
 				<div class="card">
-					<h2><?php echo h($entry['domain']['domain_name']); ?> &mdash; Sessions You're In</h2>
+					<h2><?php echo th('sessions.heading_in', array('domain' => $entry['domain']['domain_name'])); ?></h2>
 					<table>
 						<thead>
 							<tr>
-								<th>ID</th>
-								<th>Title</th>
-								<th>Type</th>
-								<th>State</th>
-								<th>Your Status</th>
-								<th>Owner</th>
-								<th>As Character</th>
+								<th><?php echo th('sessions.col_id'); ?></th>
+								<th><?php echo th('sessions.col_title'); ?></th>
+								<th><?php echo th('sessions.col_type'); ?></th>
+								<th><?php echo th('sessions.col_state'); ?></th>
+								<th><?php echo th('sessions.col_your_status'); ?></th>
+								<th><?php echo th('sessions.col_owner'); ?></th>
+								<th><?php echo th('sessions.col_as_character'); ?></th>
 							</tr>
 						</thead>
 						<tbody>
@@ -518,13 +518,13 @@ ob_start();
 								?>
 								<tr>
 									<td>#<?php echo (int)$part['session_id']; ?></td>
-									<td style="color:#ecf0f1;"><?php echo h($part['title'] ?: '(untitled)'); ?></td>
-									<td><span class="badge badge-blue"><?php echo formatSessionType($part['session_type']); ?></span></td>
-									<td><span class="badge <?php echo $stateInfo[1]; ?>"><?php echo $stateInfo[0]; ?></span></td>
+									<td style="color:#ecf0f1;"><?php echo h($part['title'] ?: t('sessions.untitled')); ?></td>
+									<td><span class="badge badge-blue"><?php echo h(formatSessionType($part['session_type'])); ?></span></td>
+									<td><span class="badge <?php echo $stateInfo[1]; ?>"><?php echo h($stateInfo[0]); ?></span></td>
 									<td>
-										<span class="badge <?php echo $statusInfo[1]; ?>"><?php echo $statusInfo[0]; ?></span>
+										<span class="badge <?php echo $statusInfo[1]; ?>"><?php echo h($statusInfo[0]); ?></span>
 										<?php if ($part['kicked']): ?>
-											<span class="badge badge-red">Kicked</span>
+											<span class="badge badge-red"><?php echo th('sessions.kicked_badge'); ?></span>
 										<?php endif; ?>
 									</td>
 									<td style="color:#8899a6;"><?php echo h($part['owner_name'] ?: '#' . $part['owner']); ?></td>
@@ -539,17 +539,17 @@ ob_start();
 				<!-- Open Sessions in this domain (browseable) -->
 				<?php if (!empty($entry['open_sessions'])): ?>
 				<div class="card">
-					<h2><?php echo h($entry['domain']['domain_name']); ?> &mdash; Open Sessions</h2>
-					<p style="color:#8899a6; font-size:0.85rem; margin-bottom:0.75rem;">Sessions hosted by other players that are currently open or planned.</p>
+					<h2><?php echo th('sessions.heading_open', array('domain' => $entry['domain']['domain_name'])); ?></h2>
+					<p style="color:#8899a6; font-size:0.85rem; margin-bottom:0.75rem;"><?php echo th('sessions.open_hint'); ?></p>
 					<table>
 						<thead>
 							<tr>
-								<th>ID</th>
-								<th>Title</th>
-								<th>Type</th>
-								<th>State</th>
-								<th>Owner</th>
-								<th>Players</th>
+								<th><?php echo th('sessions.col_id'); ?></th>
+								<th><?php echo th('sessions.col_title'); ?></th>
+								<th><?php echo th('sessions.col_type'); ?></th>
+								<th><?php echo th('sessions.col_state'); ?></th>
+								<th><?php echo th('sessions.col_owner'); ?></th>
+								<th><?php echo th('sessions.col_players'); ?></th>
 							</tr>
 						</thead>
 						<tbody>
@@ -557,9 +557,9 @@ ob_start();
 								<?php $osStateInfo = formatSessionState($osess['state']); ?>
 								<tr>
 									<td>#<?php echo (int)$osess['session_id']; ?></td>
-									<td style="color:#ecf0f1;"><?php echo h($osess['title'] ?: '(untitled)'); ?></td>
-									<td><span class="badge badge-blue"><?php echo formatSessionType($osess['session_type']); ?></span></td>
-									<td><span class="badge <?php echo $osStateInfo[1]; ?>"><?php echo $osStateInfo[0]; ?></span></td>
+									<td style="color:#ecf0f1;"><?php echo h($osess['title'] ?: t('sessions.untitled')); ?></td>
+									<td><span class="badge badge-blue"><?php echo h(formatSessionType($osess['session_type'])); ?></span></td>
+									<td><span class="badge <?php echo $osStateInfo[1]; ?>"><?php echo h($osStateInfo[0]); ?></span></td>
 									<td style="color:#8899a6;"><?php echo h($osess['owner_name'] ?: '#' . $osess['owner']); ?></td>
 									<td><?php echo (int)$osess['participant_count']; ?><?php if ($osess['subscription_slots'] > 0): ?>/<?php echo (int)$osess['subscription_slots']; ?><?php endif; ?></td>
 								</tr>

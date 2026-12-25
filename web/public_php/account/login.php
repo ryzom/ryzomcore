@@ -6,17 +6,17 @@
 if (!defined('NEL_ACCOUNT_TOOL'))
 	exit;
 
-$pageTitle = 'Sign In';
+$pageTitle = t('page.login');
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login_submit'])) {
 	if (!csrfValidate()) {
-		$error = 'Invalid form submission. Please try again.';
+		$error = t('common.csrf');
 	} else {
 		$login = isset($_POST['login']) ? trim($_POST['login']) : '';
 		$password = isset($_POST['password']) ? $_POST['password'] : '';
 
 		if ($login === '' || $password === '') {
-			$error = 'Please enter your username and password.';
+			$error = t('login.need_both');
 		} else {
 			try {
 				$db = getNelDatabase();
@@ -27,7 +27,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login_submit'])) {
 				list($throttleId, $throttled) = loginThrottleBegin($db, $throttleAccount);
 				if ($throttled) {
 					loginThrottleForget($db, $throttleId);
-					$error = 'Too many failed sign-in attempts. Please wait a few minutes and try again.';
+					$error = t('login.throttled');
 				} else {
 					$stmt = $db->prepare('SELECT UId, Login, Password, Email, Privilege FROM user WHERE Login = :login');
 					$stmt->execute(array(':login' => $login));
@@ -44,11 +44,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login_submit'])) {
 						redirect('home');
 					} else {
 						// the attempt stays and counts
-						$error = 'Invalid username or password.';
+						$error = t('login.invalid');
 					}
 				}
 			} catch (PDOException $e) {
-				$error = 'Database connection failed. Please try again later.';
+				$error = t('common.db_failed');
 			}
 		}
 	}
@@ -58,29 +58,29 @@ ob_start();
 ?>
 <div class="auth-container">
 	<div class="auth-card">
-		<h1>Sign In</h1>
-		<p class="subtitle">Ryzom Core Account Management</p>
+		<h1><?php echo th('page.login'); ?></h1>
+		<p class="subtitle"><?php echo th('login.subtitle', array('site' => 'Ryzom Core')); ?></p>
 		<?php if ($error): ?>
 			<div class="alert alert-error"><?php echo h($error); ?></div>
 		<?php endif; ?>
 		<form method="post" action="index.php?page=login">
 			<?php echo csrfField(); ?>
 			<div class="form-group">
-				<label for="login">Username</label>
+				<label for="login"><?php echo th('common.username'); ?></label>
 				<input type="text" id="login" name="login" required autofocus
 					value="<?php echo isset($_POST['login']) ? h($_POST['login']) : ''; ?>">
 			</div>
 			<div class="form-group">
-				<label for="password">Password</label>
+				<label for="password"><?php echo th('common.password'); ?></label>
 				<input type="password" id="password" name="password" required>
 			</div>
 			<div class="form-group">
-				<button type="submit" name="login_submit" class="btn btn-primary">Sign In</button>
+				<button type="submit" name="login_submit" class="btn btn-primary"><?php echo th('login.submit'); ?></button>
 			</div>
 		</form>
 		<?php if (getSetting('registration_open', '0') !== '0'): ?>
 		<div class="auth-links">
-			Don't have an account? <a href="index.php?page=register">Create one</a>
+			<?php echo th('login.no_account'); ?> <a href="index.php?page=register"><?php echo th('login.create_one'); ?></a>
 		</div>
 		<?php endif; ?>
 	</div>

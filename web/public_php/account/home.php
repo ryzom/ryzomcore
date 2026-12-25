@@ -6,7 +6,7 @@
 if (!defined('NEL_ACCOUNT_TOOL'))
 	exit;
 
-$pageTitle = 'Home';
+$pageTitle = t('page.home');
 $uid = $_SESSION['account_uid'];
 
 $domains = array();
@@ -54,7 +54,7 @@ try {
 	// Fetch user permissions
 	$permissions = loadAccountPermissions($db, $uid);
 } catch (PDOException $e) {
-	$error = 'Could not load account information.';
+	$error = t('home.load_failed');
 }
 
 // Index shards by domain
@@ -85,28 +85,28 @@ ob_start();
 
 	<?php if ($userInfo): ?>
 	<div class="card">
-		<h2>Account Overview</h2>
+		<h2><?php echo th('home.overview'); ?></h2>
 		<div class="grid grid-3">
 			<div>
-				<div class="stat-label">Username</div>
+				<div class="stat-label"><?php echo th('common.username'); ?></div>
 				<div class="stat-value" style="font-size:1.1rem;"><?php echo h($userInfo['Login']); ?></div>
 			</div>
 			<div>
-				<div class="stat-label">Email</div>
+				<div class="stat-label"><?php echo th('common.email'); ?></div>
 				<div style="color:#ecf0f1;"><?php echo h($userInfo['Email']); ?></div>
 			</div>
 			<div>
-				<div class="stat-label">Status</div>
+				<div class="stat-label"><?php echo th('common.status'); ?></div>
 				<div>
 					<?php if ($userInfo['State'] === 'Online'): ?>
-						<span class="badge badge-green">Online</span>
+						<span class="badge badge-green"><?php echo th('common.online'); ?></span>
 					<?php else: ?>
-						<span class="badge badge-gray">Offline</span>
+						<span class="badge badge-gray"><?php echo th('common.offline'); ?></span>
 					<?php endif; ?>
 					<?php if ($userInfo['Privilege']):
 						$privCodes = parsePrivileges($userInfo['Privilege']);
 						foreach ($privCodes as $pc): ?>
-							<span class="badge badge-blue" title="<?php echo h(privilegeLabel($pc)); ?>"><?php echo h($pc); ?></span>
+							<span class="badge badge-blue" title="<?php echo h(tx('priv.' . $pc, privilegeLabel($pc))); ?>"><?php echo h($pc); ?></span>
 						<?php endforeach;
 					endif; ?>
 				</div>
@@ -116,16 +116,16 @@ ob_start();
 	<?php endif; ?>
 
 	<div class="card">
-		<h2>Your Permissions</h2>
+		<h2><?php echo th('home.permissions'); ?></h2>
 		<?php if (empty($permissions)): ?>
-			<div class="empty-state"><p>You have no domain or shard permissions.</p></div>
+			<div class="empty-state"><p><?php echo th('home.no_permissions'); ?></p></div>
 		<?php else: ?>
 			<table>
 				<thead>
 					<tr>
-						<th>Domain</th>
-						<th>Shard</th>
-						<th>Access Privilege</th>
+						<th><?php echo th('home.col_domain'); ?></th>
+						<th><?php echo th('home.col_shard'); ?></th>
+						<th><?php echo th('home.col_access'); ?></th>
 					</tr>
 				</thead>
 				<tbody>
@@ -142,15 +142,15 @@ ob_start();
 								?>
 								<span style="color:#ecf0f1;"><?php echo h($shardName ?: '#' . $perm['ShardId']); ?></span>
 							<?php elseif (nel_permission_is_all_shards($perm['ShardId'])): ?>
-								<span class="badge badge-gray">All Shards</span>
+								<span class="badge badge-gray"><?php echo th('home.all_shards'); ?></span>
 							<?php else: ?>
-								<span class="badge badge-red">unknown shard id <?php echo (int)$perm['ShardId']; ?></span>
+								<span class="badge badge-red"><?php echo th('home.unknown_shard', array('id' => (int)$perm['ShardId'])); ?></span>
 							<?php endif; ?>
 						</td>
 						<?php if ($perm['ShardId'] > 0 || nel_permission_is_all_shards($perm['ShardId'])): ?>
 						<td><span class="badge badge-green"><?php echo h($perm['AccessPrivilege']); ?></span></td>
 						<?php else: ?>
-						<td><span class="badge badge-gray"><?php echo h($perm['AccessPrivilege']); ?></span> <span style="color:#8899a6; font-size:0.85rem;">(gives no access)</span></td>
+						<td><span class="badge badge-gray"><?php echo h($perm['AccessPrivilege']); ?></span> <span style="color:#8899a6; font-size:0.85rem;"><?php echo th('home.gives_no_access'); ?></span></td>
 						<?php endif; ?>
 					</tr>
 					<?php endforeach; ?>
@@ -160,9 +160,9 @@ ob_start();
 	</div>
 
 	<div class="card">
-		<h2>Domains &amp; Shards</h2>
+		<h2><?php echo th('home.domains_shards'); ?></h2>
 		<?php if (empty($domains)): ?>
-			<div class="empty-state"><p>No domains configured.</p></div>
+			<div class="empty-state"><p><?php echo th('home.no_domains_configured'); ?></p></div>
 		<?php else: ?>
 			<?php foreach ($domains as $domain): ?>
 				<?php
@@ -176,32 +176,32 @@ ob_start();
 				$domainShards = isset($shardsByDomain[$did]) ? $shardsByDomain[$did] : array();
 				$statusBadge = 'badge-gray';
 				$statusLabel = h($domain['status']);
-				if ($domain['status'] === 'ds_open') { $statusBadge = 'badge-green'; $statusLabel = 'Open'; }
-				elseif ($domain['status'] === 'ds_dev') { $statusBadge = 'badge-yellow'; $statusLabel = 'Development'; }
-				elseif ($domain['status'] === 'ds_restricted') { $statusBadge = 'badge-blue'; $statusLabel = 'Restricted'; }
-				elseif ($domain['status'] === 'ds_close') { $statusBadge = 'badge-red'; $statusLabel = 'Closed'; }
+				if ($domain['status'] === 'ds_open') { $statusBadge = 'badge-green'; $statusLabel = th('home.domain_open'); }
+				elseif ($domain['status'] === 'ds_dev') { $statusBadge = 'badge-yellow'; $statusLabel = th('home.domain_dev'); }
+				elseif ($domain['status'] === 'ds_restricted') { $statusBadge = 'badge-blue'; $statusLabel = th('home.domain_restricted'); }
+				elseif ($domain['status'] === 'ds_close') { $statusBadge = 'badge-red'; $statusLabel = th('home.domain_close'); }
 				?>
 				<div style="margin-bottom: 1rem;">
 					<div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.5rem;">
 						<strong style="color:#ecf0f1;"><?php echo h($domain['domain_name']); ?></strong>
 						<span class="badge <?php echo $statusBadge; ?>"><?php echo $statusLabel; ?></span>
 						<?php if ($allShardsAccess !== ''): ?>
-							<span class="badge badge-green">Access: <?php echo h($allShardsAccess); ?></span>
+							<span class="badge badge-green"><?php echo th('home.access', array('access' => $allShardsAccess)); ?></span>
 						<?php elseif ($hasShardRows): ?>
-							<span class="badge badge-gray">Access: by shard</span>
+							<span class="badge badge-gray"><?php echo th('home.access_by_shard'); ?></span>
 						<?php else: ?>
-							<span class="badge badge-red">No Access</span>
+							<span class="badge badge-red"><?php echo th('home.no_access'); ?></span>
 						<?php endif; ?>
 					</div>
 					<?php if (!empty($domainShards)): ?>
 					<table>
 						<thead>
 							<tr>
-								<th>Shard</th>
-								<th>Status</th>
-								<th>Players</th>
-								<th>Your Access</th>
-								<th>Message</th>
+								<th><?php echo th('home.col_shard'); ?></th>
+								<th><?php echo th('common.status'); ?></th>
+								<th><?php echo th('home.col_players'); ?></th>
+								<th><?php echo th('home.col_your_access'); ?></th>
+								<th><?php echo th('home.col_message'); ?></th>
 							</tr>
 						</thead>
 						<tbody>
@@ -210,9 +210,9 @@ ob_start();
 								<td><?php echo h($shard['Name']); ?></td>
 								<td>
 									<?php if ($shard['Online']): ?>
-										<span class="badge badge-green">Online</span>
+										<span class="badge badge-green"><?php echo th('common.online'); ?></span>
 									<?php else: ?>
-										<span class="badge badge-red">Offline</span>
+										<span class="badge badge-red"><?php echo th('common.offline'); ?></span>
 									<?php endif; ?>
 								</td>
 								<td><?php echo (int)$shard['NbPlayers']; ?></td>
@@ -226,7 +226,7 @@ ob_start();
 						</tbody>
 					</table>
 					<?php else: ?>
-						<p style="color:#8899a6; font-size:0.85rem;">No shards in this domain.</p>
+						<p style="color:#8899a6; font-size:0.85rem;"><?php echo th('home.no_shards'); ?></p>
 					<?php endif; ?>
 				</div>
 			<?php endforeach; ?>

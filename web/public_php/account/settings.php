@@ -6,16 +6,16 @@
 if (!defined('NEL_ACCOUNT_TOOL'))
 	exit;
 
-$pageTitle = 'Settings';
+$pageTitle = t('page.settings');
 $uid = $_SESSION['account_uid'];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 	if (!csrfValidate()) {
-		$error = 'Invalid form submission. Please try again.';
+		$error = t('common.csrf');
 	} elseif (isImpersonating()) {
 		// Viewing as another user is for looking, not for taking the account
 		// over: these two forms change the password and the email.
-		$error = 'Account changes are disabled while viewing as another user.';
+		$error = t('settings.impersonating');
 	} else {
 	$action = isset($_POST['settings_action']) ? $_POST['settings_action'] : '';
 
@@ -28,14 +28,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 			$confirmPass = isset($_POST['confirm_password']) ? $_POST['confirm_password'] : '';
 
 			if (accountActionThrottled('password')) {
-				$error = 'Too many password attempts. Please wait a few minutes and try again.';
+				$error = t('settings.password_throttled');
 			} elseif ($currentPass === '' || $newPass === '' || $confirmPass === '') {
-				$error = 'All password fields are required.';
+				$error = t('settings.all_password_fields');
 			} elseif (!accountPasswordAcceptable($newPass)) {
-				$error = 'New password must be between ' . accountPasswordMinLength()
-					. ' and ' . accountPasswordMaxLength() . ' characters.';
+				$error = t('settings.new_password_length', array('min' => accountPasswordMinLength(), 'max' => accountPasswordMaxLength()));
 			} elseif ($newPass !== $confirmPass) {
-				$error = 'New passwords do not match.';
+				$error = t('settings.new_password_mismatch');
 			} else {
 				// Verify current password
 				$stmt = $db->prepare('SELECT Password FROM user WHERE UId = :uid');
@@ -53,10 +52,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 					// account end at their next request (refreshAccountSession)
 					accountRegenerateSession();
 					$_SESSION['account_password_tag'] = accountPasswordTag($hashedPassword);
-					$success = 'Password updated successfully.';
+					$success = t('settings.password_updated');
 				} else {
 					accountActionRecordFailure('password');
-					$error = 'Current password is incorrect.';
+					$error = t('settings.current_incorrect');
 				}
 			}
 		} elseif ($action === 'change_email') {
@@ -64,12 +63,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 			$password = isset($_POST['email_password']) ? $_POST['email_password'] : '';
 
 			if (accountActionThrottled('password')) {
-				$error = 'Too many password attempts. Please wait a few minutes and try again.';
+				$error = t('settings.password_throttled');
 			} elseif ($newEmail === '' || $password === '') {
-				$error = 'Email and password are required.';
+				$error = t('settings.email_password_required');
 			} elseif (accountEmailError($newEmail) !== '') {
 				// not a valid address, or one in the placeholder domain
-				$error = accountEmailError($newEmail);
+				$error = accountMessage(accountEmailError($newEmail));
 			} else {
 				// Verify password
 				$stmt = $db->prepare('SELECT Password FROM user WHERE UId = :uid');
@@ -81,22 +80,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 					$stmt = $db->prepare('SELECT UId FROM user WHERE Email = :email AND UId != :uid');
 					$stmt->execute(array(':email' => $newEmail, ':uid' => $uid));
 					if ($stmt->fetch()) {
-						$error = 'This email is already in use by another account.';
+						$error = t('settings.email_in_use');
 					} else {
 						$stmt = $db->prepare('UPDATE user SET Email = :email WHERE UId = :uid');
 						$stmt->execute(array(':email' => $newEmail, ':uid' => $uid));
 						$_SESSION['account_email'] = $newEmail;
 						accountActionClearFailures('password');
-						$success = 'Email updated successfully.';
+						$success = t('settings.email_updated');
 					}
 				} else {
 					accountActionRecordFailure('password');
-					$error = 'Password is incorrect.';
+					$error = t('settings.password_incorrect');
 				}
 			}
 		}
 	} catch (PDOException $e) {
-		$error = 'Update failed. Please try again later.';
+		$error = t('settings.update_failed');
 	}
 	}
 }
@@ -113,47 +112,53 @@ ob_start();
 
 	<div class="grid grid-2">
 		<div class="card">
-			<h2>Change Password</h2>
+			<h2><?php echo th('settings.change_password'); ?></h2>
 			<form method="post" action="index.php?page=settings">
 				<?php echo csrfField(); ?>
 				<input type="hidden" name="settings_action" value="change_password">
 				<div class="form-group">
-					<label for="current_password">Current Password</label>
+					<label for="current_password"><?php echo th('settings.current_password'); ?></label>
 					<input type="password" id="current_password" name="current_password" required>
 				</div>
 				<div class="form-group">
-					<label for="new_password">New Password</label>
+					<label for="new_password"><?php echo th('settings.new_password'); ?></label>
 					<input type="password" id="new_password" name="new_password" required>
 				</div>
 				<div class="form-group">
-					<label for="confirm_password">Confirm New Password</label>
+					<label for="confirm_password"><?php echo th('settings.confirm_new_password'); ?></label>
 					<input type="password" id="confirm_password" name="confirm_password" required>
 				</div>
 				<div class="form-group">
-					<button type="submit" class="btn btn-primary">Update Password</button>
+					<button type="submit" class="btn btn-primary"><?php echo th('settings.update_password'); ?></button>
 				</div>
 			</form>
 		</div>
 
 		<div class="card">
-			<h2>Change Email</h2>
-			<p style="color:#8899a6; font-size:0.85rem; margin-bottom:1rem;">Current email: <?php echo h($_SESSION['account_email']); ?></p>
+			<h2><?php echo th('settings.change_email'); ?></h2>
+			<p style="color:#8899a6; font-size:0.85rem; margin-bottom:1rem;"><?php echo th('settings.current_email', array('email' => $_SESSION['account_email'])); ?></p>
 			<form method="post" action="index.php?page=settings">
 				<?php echo csrfField(); ?>
 				<input type="hidden" name="settings_action" value="change_email">
 				<div class="form-group">
-					<label for="new_email">New Email</label>
+					<label for="new_email"><?php echo th('settings.new_email'); ?></label>
 					<input type="email" id="new_email" name="new_email" required>
 				</div>
 				<div class="form-group">
-					<label for="email_password">Confirm Password</label>
+					<label for="email_password"><?php echo th('settings.confirm_password'); ?></label>
 					<input type="password" id="email_password" name="email_password" required>
 				</div>
 				<div class="form-group">
-					<button type="submit" class="btn btn-primary">Update Email</button>
+					<button type="submit" class="btn btn-primary"><?php echo th('settings.update_email'); ?></button>
 				</div>
 			</form>
 		</div>
+	</div>
+
+	<div class="card settings-language">
+		<h2><?php echo th('settings.language'); ?></h2>
+		<p style="color:#8899a6; font-size:0.85rem; margin-bottom:1rem;"><?php echo th('settings.language_help'); ?></p>
+		<?php echo accountLanguageSwitcher('settings'); ?>
 	</div>
 </div>
 <?php

@@ -6,7 +6,7 @@
 if (!defined('NEL_ACCOUNT_TOOL'))
 	exit;
 
-$pageTitle = 'Characters';
+$pageTitle = t('page.characters');
 $uid = $_SESSION['account_uid'];
 
 $charactersByDomain = array();
@@ -48,12 +48,12 @@ try {
 				'domain' => $domain,
 				'ring_user' => null,
 				'characters' => array(),
-				'error' => 'Could not connect to ring database.',
+				'error' => t('characters.ring_db_failed'),
 			);
 		}
 	}
 } catch (PDOException $e) {
-	$error = 'Could not load character information.';
+	$error = t('characters.load_failed');
 }
 
 ob_start();
@@ -65,42 +65,42 @@ ob_start();
 
 	<?php if (empty($charactersByDomain)): ?>
 		<div class="card">
-			<h2>Characters</h2>
+			<h2><?php echo th('nav.characters'); ?></h2>
 			<div class="empty-state">
-				<p>You don't have access to any domains yet.</p>
-				<p>Characters will appear here once you have domain access.</p>
+				<p><?php echo th('common.no_domains'); ?></p>
+				<p><?php echo th('characters.no_domains_hint'); ?></p>
 			</div>
 		</div>
 	<?php else: ?>
 		<?php foreach ($charactersByDomain as $entry): ?>
 			<div class="card">
-				<h2><?php echo h($entry['domain']['domain_name']); ?> &mdash; Characters</h2>
+				<h2><?php echo th('characters.heading', array('domain' => $entry['domain']['domain_name'])); ?></h2>
 				<?php if (isset($entry['error'])): ?>
 					<div class="alert alert-error"><?php echo h($entry['error']); ?></div>
 				<?php else: ?>
 					<?php if ($entry['ring_user']): ?>
 						<div style="margin-bottom: 1rem; display:flex; gap: 1rem; flex-wrap: wrap;">
 							<div>
-								<span class="stat-label">Ring User</span>
+								<span class="stat-label"><?php echo th('characters.ring_user'); ?></span>
 								<span style="color:#ecf0f1; margin-left:0.25rem;"><?php echo h($entry['ring_user']['user_name']); ?></span>
 							</div>
 							<div>
-								<span class="stat-label">Status</span>
+								<span class="stat-label"><?php echo th('common.status'); ?></span>
 								<?php
 								$st = $entry['ring_user']['current_status'];
-								if ($st === 'cs_online') echo '<span class="badge badge-green">Online</span>';
-								elseif ($st === 'cs_logged') echo '<span class="badge badge-yellow">Logged In</span>';
-								else echo '<span class="badge badge-gray">Offline</span>';
+								if ($st === 'cs_online') echo '<span class="badge badge-green">' . th('common.online') . '</span>';
+								elseif ($st === 'cs_logged') echo '<span class="badge badge-yellow">' . th('characters.logged_in') . '</span>';
+								else echo '<span class="badge badge-gray">' . th('common.offline') . '</span>';
 								?>
 							</div>
 							<?php if ($entry['ring_user']['current_activity'] && $entry['ring_user']['current_activity'] !== 'ca_none'): ?>
 							<div>
-								<span class="stat-label">Activity</span>
+								<span class="stat-label"><?php echo th('characters.activity'); ?></span>
 								<?php
 								$act = $entry['ring_user']['current_activity'];
-								if ($act === 'ca_play') echo '<span class="badge badge-green">Playing</span>';
-								elseif ($act === 'ca_edit') echo '<span class="badge badge-blue">Editing</span>';
-								elseif ($act === 'ca_anim') echo '<span class="badge badge-yellow">Animating</span>';
+								if ($act === 'ca_play') echo '<span class="badge badge-green">' . th('characters.playing') . '</span>';
+								elseif ($act === 'ca_edit') echo '<span class="badge badge-blue">' . th('characters.editing') . '</span>';
+								elseif ($act === 'ca_anim') echo '<span class="badge badge-yellow">' . th('characters.animating') . '</span>';
 								else echo '<span class="badge badge-gray">' . h($act) . '</span>';
 								?>
 							</div>
@@ -110,18 +110,18 @@ ob_start();
 
 					<?php if (empty($entry['characters'])): ?>
 						<div class="empty-state">
-							<p>No characters found in this domain.</p>
+							<p><?php echo th('characters.none_found'); ?></p>
 						</div>
 					<?php else: ?>
 						<table>
 							<thead>
 								<tr>
-									<th>Name</th>
-									<th>Race</th>
-									<th>Civilisation</th>
-									<th>Cult</th>
-									<th>Ring Access</th>
-									<th>Created</th>
+									<th><?php echo th('characters.col_name'); ?></th>
+									<th><?php echo th('characters.col_race'); ?></th>
+									<th><?php echo th('characters.col_civilisation'); ?></th>
+									<th><?php echo th('characters.col_cult'); ?></th>
+									<th><?php echo th('characters.col_ring_access'); ?></th>
+									<th><?php echo th('characters.col_created'); ?></th>
 								</tr>
 							</thead>
 							<tbody>
@@ -135,7 +135,7 @@ ob_start();
 										<?php if ($char['ring_access']): ?>
 											<span class="badge badge-blue"><?php echo h($char['ring_access']); ?></span>
 										<?php else: ?>
-											<span class="badge badge-gray">None</span>
+											<span class="badge badge-gray"><?php echo th('characters.no_ring_access'); ?></span>
 										<?php endif; ?>
 									</td>
 									<td style="color:#8899a6; font-size:0.85rem;"><?php echo $char['creation_date'] ? h($char['creation_date']) : '&mdash;'; ?></td>
