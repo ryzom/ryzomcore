@@ -419,6 +419,12 @@ public:
 	uint8					getOpacity() const { return _Diffuse.A;}
 	CRGBA					getSpecular() const { return _Specular;}
 	float					getShininess() const { return _Shininess;}
+#ifdef RYZOM_FORGE
+	/// The smoothing angle (degrees, 0 to 180) that an artist tool of the game's branch stores in the material, -1 when
+	/// no tool set one. The engine does not use it: see the dialect of the stream in serial().
+	void					setSmoothingAngle(float angle) { _SmoothingAngle = angle; }
+	float					getSmoothingAngle() const { return _SmoothingAngle; }
+#endif
 	// @}
 
 
@@ -704,6 +710,10 @@ private:
 	CRGBA					_Color;
 	CRGBA					_Emissive, _Ambient, _Diffuse, _Specular;
 	float					_Shininess;
+#ifdef RYZOM_FORGE
+	// Kept for an artist tool of the game's branch, see setSmoothingAngle()
+	float					_SmoothingAngle;
+#endif
 	float					_AlphaTestThreshold;
 	uint32					_Touched;
 	bool					_StainedGlassWindow;

@@ -51,6 +51,9 @@ CMaterial::CMaterial()
 	_AlphaTestThreshold= 0.5f;
 	_TexCoordGenMode= 0;
 	_LightMapsMulx2= false;
+#ifdef RYZOM_FORGE
+	_SmoothingAngle= -1.0f;
+#endif
 }
 
 // ***************************************************************************
@@ -92,6 +95,9 @@ CMaterial		&CMaterial::operator=(const CMaterial &mat)
 	_Diffuse= mat._Diffuse;
 	_Specular= mat._Specular;
 	_Shininess= mat._Shininess;
+#ifdef RYZOM_FORGE
+	_SmoothingAngle= mat._SmoothingAngle;
+#endif
 	_AlphaTestThreshold= mat._AlphaTestThreshold;
 	_TexCoordGenMode= mat._TexCoordGenMode;
 	_StainedGlassWindow = mat._StainedGlassWindow;
@@ -142,6 +148,14 @@ CMaterial::~CMaterial()
 
 
 // ***************************************************************************
+// The dialects of a material stream, see CMaterial::serial
+enum TMaterialStreamDialect
+{
+	MaterialStreamCore = 0,
+	MaterialStreamForge = 1
+};
+
+// ***************************************************************************
 void		CMaterial::serial(NLMISC::IStream &f)
 {
 	/* ***********************************************
@@ -150,6 +164,11 @@ void		CMaterial::serial(NLMISC::IStream &f)
 	 * ***********************************************/
 
 	/*
+	Version 11:
+		- The dialect of the stream, a byte after the version (see below). Nothing else changes.
+	Version 10:
+		- Not a version of Ryzom Core: the game's branch (RYZOM_FORGE) wrote it, with a smoothing angle after the
+		  shininess. It is read as a stream of that dialect.
 	Version 9:
 		- Added support for third operand (for Mad operator)
 	Version 8:
@@ -172,9 +191,41 @@ void		CMaterial::serial(NLMISC::IStream &f)
 		- base version.
 	*/
 
-	sint	ver= f.serialVersion(9);
+	sint	ver= f.serialVersion(11);
 	// For the version <=1:
 	nlassert(IDRV_MAT_MAXTEXTURES==4);
+
+	/* The dialect says which line of the code wrote the stream: MaterialStreamCore is Ryzom Core, MaterialStreamForge
+	 * the game's branch (RYZOM_FORGE), whose streams hold a smoothing angle that one of its artist tools stores and
+	 * reads back. Version 10 was that branch's alone, so the two lines wrote different streams under one number; from
+	 * version 11 on the version is one for both again, and the byte tells them apart. Each build writes its own
+	 * dialect and reads both.
+	 *
+	 * Values that an artist tool authors do not belong in the runtime build of an asset. The engine does not use
+	 * them, every client loads them, and they fork the format of what is built. They belong with the source asset,
+	 * or in a file of the tool beside it. The angle has its place in the stream only so that the shapes of one line
+	 * load in the other; a build without RYZOM_FORGE reads it and does not keep it. Add no other such value here.
+	 *
+	 * A shape is the output of a build, not a file to edit: a script that rewrites shapes is undone by the next
+	 * build of the asset. To change a material, edit it in the source asset with the NeL Material Editor
+	 * (nel/tools/3d/material_editor) and build the shape again.
+	 */
+#ifdef RYZOM_FORGE
+	uint8	dialect= MaterialStreamForge;
+#else
+	uint8	dialect= MaterialStreamCore;
+#endif
+	if(ver>=11)
+	{
+		f.serial(dialect);
+		if(dialect!=MaterialStreamCore && dialect!=MaterialStreamForge)
+			throw NLMISC::EInvalidDataStream(f);
+	}
+	else
+	{
+		// an older stream (only read)
+		dialect= ver==10 ? MaterialStreamForge : MaterialStreamCore;
+	}
 
 	f.serialEnum(_ShaderType);
 	f.serial(_Flags);
@@ -188,6 +239,22 @@ void		CMaterial::serial(NLMISC::IStream &f)
 	{
 		f.serial(_Shininess);
 	}
+	if(dialect==MaterialStreamForge)
+	{
+#ifdef RYZOM_FORGE
+		f.serial(_SmoothingAngle);
+#else
+		// only read: this build writes MaterialStreamCore
+		float	smoothingAngle= -1.0f;
+		f.serial(smoothingAngle);
+#endif
+	}
+#ifdef RYZOM_FORGE
+	else if(f.isReading())
+	{
+		_SmoothingAngle= -1.0f;
+	}
+#endif
 	if(ver>=5)
 	{
 		f.serial(_AlphaTestThreshold);
