@@ -79,6 +79,7 @@ public:
 	//@{
 	virtual void aggroLost(TDataSetRow const& aggroBot) const NL_OVERRIDE;
 	virtual void aggroGain(TDataSetRow const& aggroBot) const NL_OVERRIDE;
+	virtual void chaseGivenUp(TDataSetRow const& aggroBot) const NL_OVERRIDE;
 	
 	virtual NLMISC::CEntityId getAggroOwnerEid() const NL_OVERRIDE { return getEntityId(); }
 	virtual RYAI_MAP_CRUNCH::CWorldPosition getAggroPos() const NL_OVERRIDE { return wpos(); }

@@ -339,6 +339,27 @@ void CSpawnBot::aggroGain(TDataSetRow const& aggroBot) const
 	sAggroGain(aggroBot, dataSetRow());
 }
 
+void CSpawnBot::chaseGivenUp(TDataSetRow const& aggroBot) const
+{
+	if (!NotifyAggroLost)
+		return;
+
+	// only the bot that is after the player, not each one of its group that shares the aggro
+	CAIEntityPhysical const* const target = getTarget();
+	if (target==NULL || target->dataSetRow()!=aggroBot || target->getRyzomType()!=RYZOMID::player
+		|| !target->isAlive() || !haveAggroWithEntity(aggroBot))
+		return;
+
+	CAIChaseGivenUpMsg::TReason reason = CAIChaseGivenUpMsg::TooFar;
+	if (target->getActionFlags() & RYZOMACTIONFLAGS::InWater)
+		reason = CAIChaseGivenUpMsg::InWater;
+	else if (!atPlace(target))
+		reason = CAIChaseGivenUpMsg::OutOfArea;
+
+	CAIChaseGivenUpMsg msg(dataSetRow(), aggroBot, reason);
+	msg.send("EGS");
+}
+
 bool CSpawnBot::getProp(size_t Id, uint32& value) const
 {
 	TPropList::const_iterator it = _PropList.find(Id);

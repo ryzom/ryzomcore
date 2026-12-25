@@ -145,9 +145,11 @@ public:
 	//@{
 	virtual void aggroLost(TDataSetRow const& aggroBot) const = 0;
 	virtual void aggroGain(TDataSetRow const& aggroBot) const = 0;
+	/// The bot gives up an enemy because of where the enemy is; called before its aggro is erased
+	virtual void chaseGivenUp(TDataSetRow const& aggroBot) const { }
 	//@}
 	
-private:
+protected:
 	virtual bool atPlace(CAIVector const& pos) const { if (_FirstHitPlace) return _FirstHitPlace->atPlace(pos); else return true; }
 	virtual bool atPlace(CAIVectorMirror const& pos) const { if (_FirstHitPlace) return _FirstHitPlace->atPlace(pos); else return true; }
 	virtual bool atPlace(CAIEntityPhysical const* entity) const { if (_FirstHitPlace) return _FirstHitPlace->atPlace(entity); else return true; }

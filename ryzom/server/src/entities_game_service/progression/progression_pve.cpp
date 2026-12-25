@@ -102,6 +102,30 @@ void CAILostAggroMsgImp::callback (const std::string &name, NLNET::TServiceId id
 	}
 }
 
+//----------------------------------------------------------------------------
+// CAIChaseGivenUpMsgImp::callback creature gives up the chase
+//----------------------------------------------------------------------------
+void CAIChaseGivenUpMsgImp::callback (const std::string &name, NLNET::TServiceId id)
+{
+	CCreature *creature = CreatureManager.getCreature( CreatureRowId );
+	if( !creature )
+		return;
+
+	const char *phrase = NULL;
+	switch( Reason )
+	{
+	case TooFar: phrase = "CHASE_GIVEN_UP_TOO_FAR"; break;
+	case OutOfArea: phrase = "CHASE_GIVEN_UP_OUT_OF_AREA"; break;
+	case InWater: phrase = "CHASE_GIVEN_UP_IN_WATER"; break;
+	default:
+		nlwarning("CAIChaseGivenUpMsg: unknown reason %u", (uint)Reason);
+		return;
+	}
+	SM_STATIC_PARAMS_1(params, STRING_MANAGER::entity);
+	params[0].setEIdAIAlias( creature->getId(), CAIAliasTranslator::getInstance()->getAIAlias( creature->getId() ) );
+	PHRASE_UTILITIES::sendDynamicSystemMessage( PlayerRowId, phrase, params );
+}
+
 
 namespace PROGRESSIONPVE
 {

@@ -369,6 +369,40 @@ public:
 };
 
 //----------------------------------------------------------------------------
+// AIS -> EGS Message to tell a player that a creature gives up the chase (NotifyAggroLost of the AIS)
+//----------------------------------------------------------------------------
+class CAIChaseGivenUpMsg : public CMirrorTransportClass
+{
+public:
+	enum TReason
+	{
+		TooFar,
+		OutOfArea,
+		InWater
+	};
+
+	CAIChaseGivenUpMsg() : Reason(TooFar)
+	{	}
+
+	CAIChaseGivenUpMsg(const TDataSetRow &creatureRowId, const TDataSetRow &playerRowId, TReason reason)
+	: CreatureRowId(creatureRowId), PlayerRowId(playerRowId), Reason((uint8)reason)
+	{	}
+
+	TDataSetRow		CreatureRowId;
+	TDataSetRow		PlayerRowId;
+	uint8			Reason;
+	
+	virtual void description () NL_OVERRIDE
+	{
+		className ("CAIChaseGivenUpMsg");
+		property ("CreatureRowId", PropDataSetRow, TDataSetRow(), CreatureRowId);
+		property ("PlayerRowId", PropDataSetRow, TDataSetRow(), PlayerRowId);
+		property ("Reason", PropUInt8, (uint8)TooFar, Reason);
+	}
+	virtual void callback (const std::string &/* name */, NLNET::TServiceId /* id */) NL_OVERRIDE {}
+};
+
+//----------------------------------------------------------------------------
 // AIS -> EGS Message used to indicate an aggro gain
 //----------------------------------------------------------------------------
 class CAIGainAggroMsg : public CMirrorTransportClass

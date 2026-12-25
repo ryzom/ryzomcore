@@ -40,6 +40,16 @@ public:
 	virtual void callback (const std::string &name, NLNET::TServiceId id) NL_OVERRIDE;
 };
 
+//---------------------------------------------------
+// Implementation of CAIChaseGivenUpMsgImp
+//
+//---------------------------------------------------
+class CAIChaseGivenUpMsgImp : public CAIChaseGivenUpMsg
+{
+public:
+	virtual void callback (const std::string &name, NLNET::TServiceId id) NL_OVERRIDE;
+};
+
 
 namespace PROGRESSIONPVE
 {

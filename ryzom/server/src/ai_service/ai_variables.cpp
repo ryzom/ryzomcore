@@ -129,6 +129,7 @@ CVariable<float> AggroPrimaryGroupCoef("ai_aggro", "AggroPrimaryGroupCoef", "%ag
 CVariable<float> AggroSecondaryGroupDist("ai_aggro", "AggroSecondaryGroupDist", "en m", 0.f, 0, true);
 CVariable<float> AggroSecondaryGroupCoef("ai_aggro", "AggroSecondaryGroupCoef", "%age, entre 0 et 1", 0.f, 0, true);
 CVariable<float> AggroPropagationRadius("ai_aggro", "AggroPropagationRadius", "en m", 60.f, 0, true);
+CVariable<bool> NotifyAggroLost("ai_aggro", "NotifyAggroLost", "Tell a player that the creature that is after them gives up the chase, and why", false, 0, true);
 
 CVariable<uint32> HealSpecificDowntime("ai_heal", "HealSpecificDowntime", "", 100, 0, true);
 CVariable<uint32> HealSpecificDowntimeSelf("ai_heal", "HealSpecificDowntimeSelf", "", 100, 0, true);

@@ -578,6 +578,7 @@ static void s_updateProfile(
 	if (norm>CBotProfileFightHeal::giveUpDistance)
 	{
 		s_disengage(_Bot, _RangeCalculated, _Engaged, heal);
+		_Bot->chaseGivenUp(target->dataSetRow());
 		_Bot->forgetAggroFor(target->dataSetRow(), true);
 		return;
 	}
@@ -590,12 +591,14 @@ static void s_updateProfile(
 		// Disengage from fight
 		s_disengage(_Bot, _RangeCalculated, _Engaged, heal);
 		// Forget the aggro on target
+		_Bot->chaseGivenUp(target->dataSetRow());
 		_Bot->forgetAggroFor(target->dataSetRow(), true);
 		return;
 	}
 	// Ignore players that go out of authorized zones
 	if (!heal && !_Bot->isAggroValid(target->dataSetRow()))
 	{
+		_Bot->chaseGivenUp(target->dataSetRow());
 		_Bot->forgetAggroFor(target->dataSetRow(), true);
 		s_disengage(_Bot, _RangeCalculated, _Engaged, heal);
 		_Bot->setTarget(NULL);

@@ -216,6 +216,7 @@ void CBotAggroOwner::updateListAndMarkBot(std::vector<CAIEntityPhysical*>& botLi
 		H_AUTO(AGGRO_ULAMB_removeInvalids);
 		FOREACH(it, std::list<TDataSetRow>, botsToRemove)
 		{
+			chaseGivenUp(*it);
 			_BotAggroList.erase(*it);
 		}
 	}
@@ -370,6 +371,7 @@ void CBotAggroOwner::addAggroFor(TDataSetRow const& bot, float aggro, bool force
 		if (!isNewAggroValid(bot))
 		{
 			// Forget him
+			chaseGivenUp(bot);
 			forgetAggroFor(bot, true);
 			// And ignore him
 			return;
@@ -461,6 +463,7 @@ void CBotAggroOwner::setAggroMinimumFor(TDataSetRow const& bot, float aggro, boo
 		if (!isNewAggroValid(bot))
 		{
 			// Forget him
+			chaseGivenUp(bot);
 			forgetAggroFor(bot, true);
 			// And ignore him
 			return;
