@@ -1265,6 +1265,10 @@ void CCharacterCL::updateVisualPropertyMode(const NLMISC::TGameCycle &gameCycle,
 		nlwarning("CH:updtVPMode:%d: The mode '%s(%d)' sent is the same as the current one.", _Slot, modeToString(_TheoreticalMode).c_str(), _TheoreticalMode);
 		return;
 	}
+	// A dead bot's bars are only sent within THRESHOLD_BARS, but the mode comes at any distance.
+	if (_TheoreticalMode == MBEHAV::DEATH && !isPlayer())
+		CBarManager::getInstance()->updateBars(dataSetId(), CBarManager::CBarInfo(), gameCycle + 1,
+		    CBarManager::HpFlag | CBarManager::StaFlag | CBarManager::SapFlag | CBarManager::FocusFlag);
 	// If it is the first mode, set the mode.
 	if(_Mode == MBEHAV::UNKNOWN_MODE)
 	{
