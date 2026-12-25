@@ -2113,7 +2113,16 @@ void CGroupMap::reload()
 	SMap* current = _CurMap;
 	_CurMap = nullptr;
 
+	// the same map with another texture: keep the zoom and the place looked at, neither depends on the size of the texture
+	float userScale = _UserScale;
+	NLMISC::CVector2f worldOffset = _WorldOffset;
+
 	setMap(current);
+
+	setScale(userScale, NLMISC::CVector2f(0.f, 0.f));
+	_WorldOffset = worldOffset;
+	updateScale();
+	invalidateCoords();
 }
 
 //============================================================================================================
