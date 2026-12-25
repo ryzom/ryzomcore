@@ -65,6 +65,9 @@ public:
 
 private:
 
+	/// Stop playing without the spawn end. Return false when the source was not playing.
+	bool stopInt();
+
 	/// Mixer update
 	void onUpdate() NL_OVERRIDE;
 

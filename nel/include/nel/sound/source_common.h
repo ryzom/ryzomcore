@@ -160,6 +160,9 @@ protected:
 	/// Group controller for gain
 	CGroupController				*_GroupController;
 
+	/// A spawned source tells its end and deletes itself: nothing may use the source after this call
+	void							endSpawn();
+
 };
 
 } // NLSOUND

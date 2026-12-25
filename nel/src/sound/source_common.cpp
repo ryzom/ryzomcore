@@ -219,6 +219,15 @@ void					CSourceCommon::setSourceRelativeMode( bool mode )
 }
 
 
+void					CSourceCommon::endSpawn()
+{
+	if (!_Spawn)
+		return;
+	if (_SpawnEndCb != nullptr)
+		_SpawnEndCb(this, _CbUserParam);
+	delete this;
+}
+
 uint32					CSourceCommon::getTime()
 {
 	if (!_Playing)

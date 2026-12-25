@@ -39,8 +39,7 @@ CMusicSource::CMusicSource(CMusicSound *musicSound, bool spawn, TSpawnEndCallbac
 // ***************************************************************************
 CMusicSource::~CMusicSource()
 {
-	if(isPlaying())
-		stop();
+	stopInt();
 
 	// avoid any bug, ensure the source is removed
 	CAudioMixerUser::instance()->getBackgroundMusicManager()->removeMusicSourcePlaying(this);
@@ -67,13 +66,22 @@ void				CMusicSource::play()
 // ***************************************************************************
 void				CMusicSource::stop()
 {
+	if (!stopInt())
+		return;
+	endSpawn();
+}
+
+// ***************************************************************************
+bool				CMusicSource::stopInt()
+{
 	// if already non-playing, no-op (don't restop)
 	if(!isPlaying())
-		return;
+		return false;
 
 	// remove and stop common
 	CAudioMixerUser::instance()->getBackgroundMusicManager()->removeMusicSourcePlaying(this);
 	CSourceCommon::stop();
+	return true;
 }
 
 

@@ -37,8 +37,7 @@ CBackgroundSource::CBackgroundSource(CBackgroundSound *backgroundSound, bool spa
 
 CBackgroundSource::~CBackgroundSource()
 {
-	if (_Playing)
-		stop();
+	stopInt();
 }
 
 TSoundId CBackgroundSource::getSound()
@@ -111,8 +110,7 @@ void CBackgroundSource::setDirection( const NLMISC::CVector& dir )
 
 void CBackgroundSource::play()
 {
-	if (_Playing)
-		stop();
+	stopInt();
 
 	CAudioMixerUser *mixer = CAudioMixerUser::instance();
 
@@ -137,6 +135,14 @@ void CBackgroundSource::play()
 
 void CBackgroundSource::stop()
 {
+	if (!stopInt())
+		return;
+	endSpawn();
+}
+
+bool CBackgroundSource::stopInt()
+{
+	bool playing = _Playing;
 	if (_Playing)
 	{
 		while (!_Sources.empty())
@@ -153,6 +159,7 @@ void CBackgroundSource::stop()
 	CSourceCommon::stop();
 
 	CAudioMixerUser::instance()->unregisterUpdate(this);
+	return playing;
 }
 
 void CBackgroundSource::updateFilterValues(const float *filterValues)

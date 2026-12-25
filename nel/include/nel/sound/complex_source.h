@@ -121,6 +121,8 @@ private:
 	void onEvent() NL_OVERRIDE;
 	/// Do the dirty work of starting to play. Called by play and by setGain or setRelativeGain when the source is muted.
 	void playStuf();
+	/// Stop playing without the spawn end. Return false when the source was not playing.
+	bool stopInt();
 
 	USource			*_Source1;
 	USource			*_Source2;

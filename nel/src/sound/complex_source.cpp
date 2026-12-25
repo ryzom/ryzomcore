@@ -50,9 +50,9 @@ CComplexSource::CComplexSource	(CComplexSound *soundPattern, bool spawn, TSpawnE
 
 CComplexSource::~CComplexSource()
 {
-	// a source that is deleted while it plays ends first: its children go with it, and the mixer forgets it
-	if (_Playing)
-		stop();
+	// a source that is deleted while it plays ends first: its children go with it, and the mixer forgets it. The one
+	// who deletes the source knows that it ends: no spawn end.
+	stopInt();
 
 //	CAudioMixerUser *mixer = CAudioMixerUser::instance();
 	// security
@@ -256,6 +256,12 @@ void CComplexSource::playStuf()
 }
 void CComplexSource::stop()
 {
+	if (stopInt())
+		endSpawn();
+}
+
+bool CComplexSource::stopInt()
+{
 	CAudioMixerUser *mixer = CAudioMixerUser::instance();
 	if (_Source1)
 	{
@@ -298,7 +304,10 @@ void CComplexSource::stop()
 		break;
 	}
 
+	if (!_Playing)
+		return false;
 	CSourceCommon::stop();
+	return true;
 }
 
 /*void CComplexSource::unregisterSpawnCallBack()

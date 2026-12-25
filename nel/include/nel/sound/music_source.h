@@ -54,6 +54,9 @@ public:
 
 private:
 
+	/// Stop playing without the spawn end. Return false when the source was not playing.
+	bool							stopInt();
+
 	class CMusicSound				*_MusicSound;
 };
 
