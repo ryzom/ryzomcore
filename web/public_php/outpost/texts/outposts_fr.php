@@ -21,6 +21,7 @@
 
 return array(
 	'title' => 'Brève histoire de l\'avant-poste',
+	'all' => 'L\'histoire des avant-postes', // the link to outpost_history.php
 	'outposts' => array(
 		'outpost_matis_03' => array(
 			'Ferme du Marécage de l\'Angoisse',

@@ -16,29 +16,31 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// The history of the outposts, in five chapters. Only the French original exists, so that is what
-// every language gets. No stele opens this page yet; a primitive can: outpost_history.php
+// The history of the outposts, in five chapters. The page of each outpost links to it, and a
+// primitive can open it: outpost_history.php. The texts exist in English, French and German;
+// English is shown for any other language.
 
 function h($text)
 {
 	return htmlspecialchars((string)$text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
-$texts = require __DIR__.'/texts/history_fr.php';
+$lang = (isset($_GET['lang']) && in_array($_GET['lang'], array('en', 'fr', 'de'), true)) ? $_GET['lang'] : 'en';
+$texts = require __DIR__.'/texts/history_'.$lang.'.php';
 $chapters = $texts['chapters'];
 $current = (isset($_GET['chapter']) && is_string($_GET['chapter']) && isset($chapters[$_GET['chapter']])) ? $_GET['chapter'] : 'origine';
 
 header('Content-Type: text/html; charset=UTF-8');
 
 ?><!DOCTYPE html>
-<html lang="fr">
+<html lang="<?php echo $lang; ?>">
 <head><title><?php echo h($texts['title']); ?></title></head>
 <body bgcolor="#667788" text="#000000">
 <h1><?php echo h($texts['title']); ?></h1>
 <table border="1" cellspacing="5" width="100%">
 <tr>
 <?php foreach ($chapters as $chapter => $c) { ?>
-<td align="center"><?php echo $chapter === $current ? h($c['label']) : '<a href="outpost_history.php?chapter='.$chapter.'">'.h($c['label']).'</a>'; ?></td>
+<td align="center"><?php echo $chapter === $current ? h($c['label']) : '<a href="'.h('outpost_history.php?lang='.$lang.'&chapter='.$chapter).'">'.h($c['label']).'</a>'; ?></td>
 <?php } ?>
 </tr>
 <tr><td colspan="<?php echo count($chapters); ?>">

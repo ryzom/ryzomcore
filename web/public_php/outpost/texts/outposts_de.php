@@ -21,6 +21,7 @@
 
 return array(
 	'title' => 'Eine kurze Zusammenfassung der Geschichte der Außenposten',
+	'all' => 'Die Geschichte der Außenposten', // the link to outpost_history.php
 	'outposts' => array(
 		'outpost_matis_03' => array(
 			'Hof am Gefürchteten Sumpf',

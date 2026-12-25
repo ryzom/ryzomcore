@@ -46,10 +46,10 @@ list($name, $founded, $challenge, $history) = $texts['outposts'][$nbr];
 <table border="0" cellspacing="5">
 <tr><td><h1><?php echo h($name); ?></h1></td></tr>
 <tr><td><h4><?php echo h($founded); ?></h4></td></tr>
-<?php if ($challenge !== '') { ?>
 <tr><td><h4><?php echo h($challenge); ?></h4></td></tr>
-<?php } ?>
 <tr><td><?php echo h($history); ?></td></tr>
+<tr><td height="10"></td></tr>
+<tr><td><a href="<?php echo h('outpost_history.php?lang='.$lang); ?>"><?php echo h($texts['all']); ?></a></td></tr>
 </table>
 </body>
 </html>

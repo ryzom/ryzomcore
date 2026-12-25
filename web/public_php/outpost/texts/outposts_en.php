@@ -21,6 +21,7 @@
 
 return array(
 	'title' => 'A brief history of the outpost',
+	'all' => 'The history of the outposts', // the link to outpost_history.php
 	'outposts' => array(
 		'outpost_matis_03' => array(
 			'Fearing Fen Farm',
