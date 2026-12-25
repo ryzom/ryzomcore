@@ -33,7 +33,7 @@ return array(
 		'total' => 'TOTAL',
 		'faction' => 'FACTION',
 		'site' => 'SITE',
-		'act' => 'ACTE',
+		'act' => 'ACT',
 	),
 	'columns' => array(
 		'position' => 'POSITION',
@@ -75,7 +75,7 @@ return array(
 		'karavan' => array(
 			'progress' => 'Construction of the temple :',
 			'parts' => array(
-				'Pedastal :',
+				'Pedestal :',
 				'Column :',
 				'Attic :',
 				'Wall :',
@@ -132,17 +132,17 @@ return array(
 		1 => array(
 			'{ISLAND}' => 'THE DUNES OF AELIUS',
 			'{island}' => 'the dunes of Aelius',
-			'{act}' => 'Ist',
+			'{act}' => 'I',
 		),
 		2 => array(
 			'{ISLAND}' => 'THE LAKE OF OLKERN',
 			'{island}' => 'the lake of Olkern',
-			'{act}' => 'IInd',
+			'{act}' => 'II',
 		),
 		3 => array(
 			'{ISLAND}' => 'THE WOODS OF ALMATI',
 			'{island}' => 'the woods of Almati',
-			'{act}' => 'IIIrd',
+			'{act}' => 'III',
 		),
 	),
 	'ranking_texts' => array(
@@ -191,23 +191,23 @@ return array(
 				'players' => 'The great karavaneer {workers} {of_city}',
 				'players_text' => 'Ranking of the ten best karavaneer {workers} who participated in the construction of the temple of Jena {in_city}.',
 				'guilds' => 'The great karavaneer {workers} guilds {of_city}',
-				'guilds_text' => 'Ranking of the ten best karavanner {work} guilds who participated in the construction of the temple of Jena {in_city}.',
+				'guilds_text' => 'Ranking of the ten best karavaneer {work} guilds who participated in the construction of the temple of Jena {in_city}.',
 			),
 		),
 		'act' => array(
 			'kami' => array(
 				'title' => '{ISLAND}',
 				'players' => 'The great Kamist {workers} {of_city} who worked in {island}',
-				'players_text' => 'Ranking of the ten best kamist {workers} who participated in the construction of the sanctuary of Ma-Duk {in_city} during the {act} act.',
+				'players_text' => 'Ranking of the ten best kamist {workers} who participated in the construction of the sanctuary of Ma-Duk {in_city} during Act {act}.',
 				'guilds' => 'The great kamist {work} guilds {in_city} who worked in {island}',
-				'guilds_text' => 'Ranking of the ten best kamist {work} guilds who participated in the construction of the sanctuary of Ma-Duk {in_city} during the {act} act.',
+				'guilds_text' => 'Ranking of the ten best kamist {work} guilds who participated in the construction of the sanctuary of Ma-Duk {in_city} during Act {act}.',
 			),
 			'karavan' => array(
 				'title' => '{ISLAND}',
-				'players' => 'The great karavanner {workers} {of_city} who worked in {island}',
-				'players_text' => 'Ranking of the ten best karavaneer {workers} who participated in the construction of the temple of Jena {in_city} during the {act} act.',
+				'players' => 'The great karavaneer {workers} {of_city} who worked in {island}',
+				'players_text' => 'Ranking of the ten best karavaneer {workers} who participated in the construction of the temple of Jena {in_city} during Act {act}.',
 				'guilds' => 'The great karavaneer {work} guilds {in_city} who worked in {island}',
-				'guilds_text' => 'Ranking of the ten best karavaneer {work} guilds who participated in the construction of the temple of Jena {in_city} during the {act} act.',
+				'guilds_text' => 'Ranking of the ten best karavaneer {work} guilds who participated in the construction of the temple of Jena {in_city} during Act {act}.',
 			),
 		),
 	),

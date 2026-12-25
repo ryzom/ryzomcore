@@ -20,13 +20,13 @@
 // outpost_city_main.php shows them.
 
 return array(
-	'title' => 'Brève histoire de l\'outpost',
+	'title' => 'Brève histoire de l\'avant-poste',
 	'outposts' => array(
 		'outpost_matis_03' => array(
 			'Ferme du Marécage de l\'Angoisse',
 			'Avant-poste fondé en 2492, abandonné en 2493',
 			'Défi pour guildes de rang expert',
-			'Établi à proximité des Marécages de l\'Angoisse, l\'activité de cet avant-poste s\'est centrée sur la récolte de ressources et le nettoyage des marais envahis par la Goo. Des heurts ont eu lieu avec la tribu des Embourbés quand ces derniers ont découvert que les matières contaminées n\'étaient pas détruites, mais envoyées à Yrkanis ou dans le sud-est pour différentes expérimentations. Ils ont alors accusé les Matis de propager la Goo. Les scientifiques royauont nié catégoriquement ces allégations, assurant que toutes les précautions étaient prises pour empêcher toute contamination.',
+			'Établi à proximité des Marécages de l\'Angoisse, l\'activité de cet avant-poste s\'est centrée sur la récolte de ressources et le nettoyage des marais envahis par la Goo. Des heurts ont eu lieu avec la tribu des Embourbés quand ces derniers ont découvert que les matières contaminées n\'étaient pas détruites, mais envoyées à Yrkanis ou dans le sud-est pour différentes expérimentations. Ils ont alors accusé les Matis de propager la Goo. Les scientifiques royaux ont nié catégoriquement ces allégations, assurant que toutes les précautions étaient prises pour empêcher toute contamination.',
 		),
 		'outpost_matis_07' => array(
 			'Ferme de l\'Inventeur',
@@ -62,7 +62,7 @@ return array(
 			'Poste Frontière de la Gorge de Berello',
 			'Avant-poste fondé en 2491, abandonné en 2493',
 			'Défi pour guildes de rang expert',
-			'Fortifié sous le commandement du capitaine matis Arcando Berello, ce poste frontière fut le théâtre de nombreux affrontements avec la tribu des Pillards du désert. L\'enjeu était de taille, car celui qui contrôlait l\'avant-poste contrôlait le passage entre les oasis du nord et les plateaux arides au sud de la région. Berello s\'illustra par sa ténacité et son sens tactique, et même les barbares fyros en vinrent à respecter leur ennemi.',
+			'Fortifié sous le commandement du capitaine matis Arcando Berello, ce poste frontière fut le théâtre de nombreux affrontements avec la tribu des Pillards du Désert. L\'enjeu était de taille, car celui qui contrôlait l\'avant-poste contrôlait le passage entre les oasis du nord et les plateaux arides au sud de la région. Berello s\'illustra par sa ténacité et son sens tactique, et même les barbares fyros en vinrent à respecter leur ennemi.',
 		),
 		'outpost_zorai_02' => array(
 			'Atelier de Gu-Qin',
@@ -92,13 +92,13 @@ return array(
 			'Forteresse de la Vallée Perdue',
 			'Avant-poste fondé en 2491, abandonné en 2494',
 			'Défi pour guildes de rang maître',
-			'Cet avant-poste a été fortifié suite à des attaques répétées d’animaux contaminés par la Goo. Des foyers d’infection furent découverts au nord-ouest, dans la Vallée Perdue. Plusieurs expéditions furent envoyés pour tenter de les détruire, mais sans grand succès. Lorsque l’arbre-vrille présent sur l’avant-poste commença à se faner, contaminé par le fléau pourpre, cela sonne le glas de la forteresse qui fut rapidement abandonnée.',
+			'Cet avant-poste a été fortifié suite à des attaques répétées d’animaux contaminés par la Goo. Des foyers d’infection furent découverts au nord-ouest, dans la Vallée Perdue. Plusieurs expéditions furent envoyées pour tenter de les détruire, mais sans grand succès. Lorsque l’arbre-vrille présent sur l’avant-poste commença à se faner, contaminé par le fléau pourpre, cela sonna le glas de la forteresse qui fut rapidement abandonnée.',
 		),
 		'outpost_zorai_22' => array(
 			'Avant-Poste Diplomatique du Croisement du Démon',
 			'Avant-poste fondé en 2492, abandonné en 2494',
 			'Défi pour guildes de rang initié',
-			'Peu après l’installation d’un arbre-vrille sur cet avant-poste, un démon de la jungle fut attiré par l’activité kamique et rôda dans les environs. Il était plein de rage, la Goo rongeait son essence. Un sage zoraï, membre de la Compagnie de l’Arbre Éternel, le trouva et parvint à le guérir de son mal. Le démon se transforma en esprit lumineux puis bénit le Zoraï, qui devint un saint parmi les saints. Après ce miracle, l’avant-poste servit de lieu de rencontre entre tous les kamistes de toute la région.',
+			'Peu après l’installation d’un arbre-vrille sur cet avant-poste, un démon de la jungle fut attiré par l’activité kamique et rôda dans les environs. Il était plein de rage, la Goo rongeait son essence. Un sage zoraï, membre de la Compagnie de l’Arbre Éternel, le trouva et parvint à le guérir de son mal. Le démon se transforma en esprit lumineux puis bénit le Zoraï, qui devint un saint parmi les saints. Après ce miracle, l’avant-poste servit de lieu de rencontre entre les kamistes de toute la région.',
 		),
 		'outpost_zorai_29' => array(
 			'Atelier de l\'Arrière-pays',
@@ -116,7 +116,7 @@ return array(
 			'Ferme des Hautes Tours',
 			'Avant-poste fondé en 2491, abandonné en 2494',
 			'Défi pour guildes de rang initié',
-			'Un avant-poste dont l\'activité s\'est développé sous l\'influence des Chasseurs de Frahars, qui désiraient exploiter les ressources de la région. Les patrouilles fréquentes des guerriers de cette tribu contribuèrent grandement à sécuriser les gisements, permettant aux récolteurs de prospecter sans crainte d\'être attaqués.',
+			'Un avant-poste dont l\'activité s\'est développée sous l\'influence des Chasseurs de Frahars, qui désiraient exploiter les ressources de la région. Les patrouilles fréquentes des guerriers de cette tribu contribuèrent grandement à sécuriser les gisements, permettant aux récolteurs de prospecter sans crainte d\'être attaqués.',
 		),
 		'outpost_fyros_13' => array(
 			'Poste Frontière Ouest de la Combustion',
@@ -128,7 +128,7 @@ return array(
 			'Poste d\'Échange de la Combustion',
 			'Avant-poste fondé en 2489, abandonné en 2494',
 			'Défi pour guildes de rang apprenti',
-			'Cet avant-poste fut l\'un des premiers point de rencontre établi dans le Désert Brûlant. Les voyageurs venant du sud s\'y arrêtaient fréquemment pour se reposer et faire du commerce avant de rejoindre la capitale. Il tire son nom de la Forêt Enflammée qui se trouve au sud-ouest.',
+			'Cet avant-poste fut l\'un des premiers points de rencontre établis dans le Désert Brûlant. Les voyageurs venant du sud s\'y arrêtaient fréquemment pour se reposer et faire du commerce avant de rejoindre la capitale. Il tire son nom de la Forêt Enflammée qui se trouve au sud-ouest.',
 		),
 		'outpost_fyros_25' => array(
 			'Ferme des Dunes du Bas',
@@ -146,7 +146,7 @@ return array(
 			'Forteresse des Bois Calcifiés',
 			'Avant-poste fondé en 2491, abandonné en 2494',
 			'Défi pour guildes de rang maître',
-			'Avant-poste qui devint une place fortifiée sur ordre de la Régente Leanon. Il protégeait la Forêt Enflammée des pillards et des ennemis de l\'empire. Pendant toute la durée de son activité, la garnison qui le défendait dut affronter régulièrement la tribu des Écorcheurs, des magiciens qui convoitaient les sources de feu enchanté.',
+			'Avant-poste qui devint une place fortifiée sur ordre de la Régente Leanon. Il protégeait la Forêt Enflammée des pillards et des ennemis de l\'empire. Pendant toute la durée de son activité, la garnison qui le défendait dut affronter régulièrement la tribu des Écorchés, des magiciens qui convoitaient les sources de feu enchanté.',
 		),
 		'outpost_tryker_06' => array(
 			'Poste d\'Échange de Vertval',
@@ -164,7 +164,7 @@ return array(
 			'Centre de Recherche de la Promenade Caverneuse',
 			'Avant-poste fondé en 2489, abandonné en 2493',
 			'Défi pour guildes de rang expert',
-			'Lorsque un prospecteur découvrit d\'étranges ossements au voisinage de l\'avant-poste, des savants de la Fédération les examinèrent, mais ne parvinrent pas à identifier leur origine. Un centre de recherche fut installé malgré les protestations des Déferlants, qui n\'appréciaient guère de voir des hordes de foreurs envahir les abords de la Promenade Caverneuse. Cet endroit était en effet sacré pour eux, étant considéré comme un chemin rituel vers le cimetière de la tribu.',
+			'Lorsqu\'un prospecteur découvrit d\'étranges ossements au voisinage de l\'avant-poste, des savants de la Fédération les examinèrent, mais ne parvinrent pas à identifier leur origine. Un centre de recherche fut installé malgré les protestations des Déferlants, qui n\'appréciaient guère de voir des hordes de foreurs envahir les abords de la Promenade Caverneuse. Cet endroit était en effet sacré pour eux, étant considéré comme un chemin rituel vers le cimetière de la tribu.',
 		),
 		'outpost_tryker_22' => array(
 			'Atelier des Cimes Jumelles',

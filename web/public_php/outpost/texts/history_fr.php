@@ -16,8 +16,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// The history of the outposts in five chapters. There is only the French original.
-// outpost_history.php shows them.
+// The history of the outposts in five chapters: the French original. outpost_history.php shows them.
 
 return array(
 	'title' => 'L\'histoire des avant-postes',
@@ -37,7 +36,7 @@ return array(
 			'title' => 'La naissance des premiers avant-postes',
 			'text' => array(
 				'Afin de subvenir aux besoins des civilisations homines en pleine reconstruction, la Karavan installa des foreuses sacrées appelées grands trépans, qui étaient capables d\'exploiter les gros gisements de ressources des nexus majeurs logés en profondeur dans l\'Écorce. Bénies par Jena, ces foreuses ne risquaient pas de réveiller le Dragon endormi. Les homins gardaient une part des ressources extraites, l\'autre revenant à la Karavan. Autour des grands trépans, installés dans les régions sauvages, les homins édifièrent des bâtiments : les avant-postes étaient nés.',
-				'Après quelques années d\'exploitation, les Kamis décidèrent de réagir à l\'implantation des grands trépans. En effet, les serviteurs de Ma-Duk affirmaient que l\'exploitation forcenée des trépans perturbait les flux naturels des nexus. Aussi les Kamis offrirent à leurs fidèles les arbres-vrille. Ces plantes plongeaient leurs racines loin dans l\'Écorce et régulaient les nexus tout en remontant des matériaux à la surface. Bientôt, les adeptes des Kamis imitèrent les karavaniers et construisirent des bâtiments autour des arbres-vrille.',
+				'Après quelques années d\'exploitation, les Kamis décidèrent de réagir à l\'implantation des grands trépans. En effet, les serviteurs de Ma-Duk affirmaient que l\'exploitation forcenée des trépans perturbait les flux naturels des nexus. Aussi les Kamis offrirent-ils à leurs fidèles les arbres-vrille. Ces plantes plongeaient leurs racines loin dans l\'Écorce et régulaient les nexus tout en remontant des matériaux à la surface. Bientôt, les adeptes des Kamis imitèrent les karavaniers et construisirent des bâtiments autour des arbres-vrille.',
 				'Les premiers avant-postes étaient uniquement concentrés sur les opérations d\'extraction de ressources. Mais très vite, d\'autres activités se développèrent, marquant le début d\'un âge d\'or.',
 			),
 		),
@@ -53,8 +52,8 @@ return array(
 			'label' => 'Le déclin',
 			'title' => 'Le déclin des avant-postes',
 			'text' => array(
-				'L\'âge d\'or prit fin quand les grands trépans commencèrent à remonter des profondeurs des objets inconnus, apparemment très anciens. La découverte de ces vestiges sema le trouble dans les esprits des homins oeuvrant pour la Karavan. Des rumeurs de sombres secrets enfouis commencèrent à se répandre. La Karavan reconnut la marque corruptrice du Dragon, qui dans son sommeil tentait de séduire les peuples d\'Atys par des mystères illusoires. Afin de préserver les homins de l\'influence de la Bête, elle décida d\'arrêter les foreuses.',
-				'Par ailleurs, Les arbres-vrille des Kamis commencèrent à être contaminés par la Goo. Des éruptions de Goo eurent lieu dans plusieurs avant-postes, tandis que sur d\'autres sites les ressources remontées indiquaient que les nexus semblaient attaquées par le fléau. Prudent, Ma-Duk décida de flétrir les arbres-vrille.',
+				'L\'âge d\'or prit fin quand les grands trépans commencèrent à remonter des profondeurs des objets inconnus, apparemment très anciens. La découverte de ces vestiges sema le trouble dans les esprits des homins œuvrant pour la Karavan. Des rumeurs de sombres secrets enfouis commencèrent à se répandre. La Karavan reconnut la marque corruptrice du Dragon, qui dans son sommeil tentait de séduire les peuples d\'Atys par des mystères illusoires. Afin de préserver les homins de l\'influence de la Bête, elle décida d\'arrêter les foreuses.',
+				'Par ailleurs, les arbres-vrille des Kamis commencèrent à être contaminés par la Goo. Des éruptions de Goo eurent lieu dans plusieurs avant-postes, tandis que sur d\'autres sites les ressources remontées indiquaient que les nexus semblaient attaqués par le fléau. Prudent, Ma-Duk décida de flétrir les arbres-vrille.',
 				'Sans foreuses, les homins ne pouvaient plus exploiter les gisements des nexus. Privés de leur raison d\'être, les avant-postes devenaient inutiles et coûteux à entretenir. Ils furent alors abandonnés… jusqu\'à aujourd\'hui.',
 			),
 		),
@@ -62,9 +61,9 @@ return array(
 			'label' => 'La reconquête',
 			'title' => 'La reconquête',
 			'text' => array(
-				'Après presque quarante ans, Les Puissances ont réveillé leurs foreuses. La guerre sainte nécessite de grandes quantités de ressources, et les récolteurs homins ne disposent que de moyens artisanaux. Aussi la Karavan a-t-elle décidé de relancer l\'exploitation des avant-postes, afin de permettre à ses adeptes d\'accéder à nouveau aux grands trépans qui pourront exploiter les ressources enfouies des nexus majeurs.',
+				'Après presque quarante ans, les Puissances ont réveillé leurs foreuses. La guerre sainte nécessite de grandes quantités de ressources, et les récolteurs homins ne disposent que de moyens artisanaux. Aussi la Karavan a-t-elle décidé de relancer l\'exploitation des avant-postes, afin de permettre à ses adeptes d\'accéder à nouveau aux grands trépans qui pourront exploiter les ressources enfouies des nexus majeurs.',
 				'Les Kamis en contrepartie font renaître les arbres-vrille afin de contrer les effets des foreuses karavan et d\'aider leurs adeptes.',
-				'Mais les avant-postes ne sont plus à l\'abandon. Une grande partie d\'entre-eux ont été envahis par les terribles Maraudeurs. Les peuples homins vont donc devoir reconquérir les avant-postes.',
+				'Mais les avant-postes ne sont plus à l\'abandon. Une grande partie d\'entre eux ont été envahis par les terribles Maraudeurs. Les peuples homins vont donc devoir reconquérir les avant-postes.',
 			),
 		),
 	),

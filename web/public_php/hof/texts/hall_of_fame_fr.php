@@ -47,7 +47,7 @@ return array(
 		'fight' => 'CLASSEMENT COMBAT',
 	),
 	'players' => array(
-		'craft' => 'CLASSEMENT DES ARTISANTS',
+		'craft' => 'CLASSEMENT DES ARTISANS',
 		'harvest' => 'CLASSEMENT DES RECOLTEURS',
 		'fight' => 'CLASSEMENT DES COMBATTANTS',
 	),
@@ -98,8 +98,8 @@ return array(
 			'{work}' => 'd\'artisans',
 		),
 		'harvest' => array(
-			'{workers}' => 'recolteurs',
-			'{work}' => 'de recolteurs',
+			'{workers}' => 'récolteurs',
+			'{work}' => 'de récolteurs',
 		),
 		'fight' => array(
 			'{workers}' => 'combattants',
@@ -151,14 +151,14 @@ return array(
 				'title' => 'LES DEMEURES DES DIEUX',
 				'players' => 'Les grands {workers}',
 				'players_text' => 'Classement des dix meilleurs {workers} d\'Atys ayant participé à la construction des monuments des dieux.',
-				'guilds' => 'Les grandes guilde {work}',
+				'guilds' => 'Les grandes guildes {work}',
 				'guilds_text' => 'Classement des dix meilleures guildes {work} d\'Atys ayant participé à la construction des monuments des dieux.',
 			),
 			'karavan' => array(
 				'title' => 'LES DEMEURES DES DIEUX',
 				'players' => 'Les grands {workers}',
 				'players_text' => 'Classement des dix meilleurs {workers} d\'Atys ayant participé à la construction des monuments des dieux.',
-				'guilds' => 'Les grandes guilde {work}',
+				'guilds' => 'Les grandes guildes {work}',
 				'guilds_text' => 'Classement des dix meilleures guildes {work} d\'Atys ayant participé à la construction des monuments des dieux.',
 			),
 		),
@@ -205,7 +205,7 @@ return array(
 			'karavan' => array(
 				'title' => '{ISLAND}',
 				'players' => 'Les grands {workers} karavaniers {of_city} ayant travaillé dans {island}',
-				'players_text' => 'Classement des dix meilleurs {workers} karavaniers ayant participé à la construction du sanctuaire de Ma-Duk {in_city} pendant l\'Acte {act}.',
+				'players_text' => 'Classement des dix meilleurs {workers} karavaniers ayant participé à la construction du temple de Jena {in_city} pendant l\'Acte {act}.',
 				'guilds' => 'Les grandes guildes {work} karavaniers {in_city} ayant travaillé dans {island}',
 				'guilds_text' => 'Classement des dix meilleures guildes {work} karavaniers ayant participé à la construction du temple de Jena {in_city} pendant l\'Acte {act}.',
 			),
