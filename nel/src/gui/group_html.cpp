@@ -3869,7 +3869,9 @@ namespace NLGUI
 					CGroupEditBox *editBox = dynamic_cast<CGroupEditBox*>(group);
 					if (editBox)
 					{
-						entryData = editBox->getViewText()->getText();
+						// the text the box holds: its view has the prompt before it, and is only there once the box
+						// was laid out (CGroupEditBox::setup, setupDisplayText)
+						entryData = editBox->getInputString();
 						addEntry = true;
 					}
 				}
