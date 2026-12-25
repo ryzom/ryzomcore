@@ -32,6 +32,10 @@
 #include "nel/misc/thread.h"
 #include "nel/misc/mutex.h"
 
+#ifdef NL_CPP17
+#include <random>
+#endif
+
 using namespace std;
 using namespace NLMISC;
 using namespace NL3D;
@@ -289,7 +293,9 @@ void CMusicPlayer::shuffleAndRebuildPlaylist()
 #ifndef NL_CPP17
 	std::random_shuffle(_Songs.begin(), _Songs.end());
 #else
-	std::shuffle(_Songs.begin(), _Songs.end(), std::default_random_engine());
+	// one engine for the session, seeded once: an engine made here each time gives the same order each time
+	static std::mt19937 shuffleEngine((std::random_device())());
+	std::shuffle(_Songs.begin(), _Songs.end(), shuffleEngine);
 #endif
 	rebuildPlaylist();
 }
