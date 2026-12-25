@@ -182,6 +182,8 @@ public:
 
 	/// Constructor
 	CClusteredSound();
+	/// Destructor
+	~CClusteredSound();
 
 	/** Initialize the class
 	 *	\param scene The scene of interest for cluster management.
@@ -267,6 +269,8 @@ private:
 	typedef CHashMap<NLMISC::TStringId, CClusterSound, NLMISC::CStringIdHashMapTraits>	TClusterSoundCont;
 	/// The current cluster playing source indexed with sound group id
 	TClusterSoundCont		_Sources;
+	/// Delete the sources of the sound groups
+	void					releaseSources();
 
 	typedef CHashMap<NLMISC::TStringId, NLMISC::TStringId, NLMISC::CStringIdHashMapTraits> TStringStringMap;
 	/// The sound_group to sound assoc

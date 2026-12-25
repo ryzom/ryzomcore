@@ -147,6 +147,19 @@ CClusteredSound::CClusteredSound()
 	
 }
 
+CClusteredSound::~CClusteredSound()
+{
+	releaseSources();
+}
+
+void CClusteredSound::releaseSources()
+{
+	TClusterSoundCont::iterator first(_Sources.begin()), last(_Sources.end());
+	for (; first != last; ++first)
+		delete first->second.Source;
+	_Sources.clear();
+}
+
 void CClusteredSound::buildSheets(const std::string &packedSheetPath)
 {
 	std::map<std::string, CSoundGroupSerializer> container;
@@ -155,6 +168,13 @@ void CClusteredSound::buildSheets(const std::string &packedSheetPath)
 
 void CClusteredSound::init(NL3D::CScene *scene, float portalInterpolate, float maxEarDist, float minGain, bool enableOcclusionObstruction, bool enableReverb)
 {
+	// the group sources belong to the previous scene, and the next one starts with no environment sent
+	releaseSources();
+	_AudibleClusters.clear();
+	_AudioPath.clear();
+	_LastEnv = CStringMapper::emptyId();
+	_LastEnvSize = -1.0f;
+
 	// set up filter material presets
 	m_FilterMaterials.clear();
 	// clang-format off
