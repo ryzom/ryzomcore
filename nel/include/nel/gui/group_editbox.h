@@ -243,6 +243,8 @@ namespace NLGUI
 		THistoric	_Historic;
 		uint32		_MaxHistoric;
 		sint32		_CurrentHistoricIndex;
+		// Text typed before going in the historic
+		::u32string	_HistoricDraft;
 		sint32      _PrevNumLine;
 
 		// Action Handler
@@ -298,6 +300,8 @@ namespace NLGUI
 		void handleEventChar(const NLGUI::CEventDescriptorKey &event);
 		void handleEventString(const NLGUI::CEventDescriptorKey &event);
 		bool handleEventKeyDown(const NLGUI::CEventDescriptorKey &event);
+		// Show the previous (older) or the next text of the historic
+		void recallHistoric(bool previous);
 		void setup();
 		void triggerOnChangeAH();
 		void appendStringFromClipboard(const std::string &str);

@@ -1140,7 +1140,8 @@ namespace NLGUI
 					// update historic.
 					if(_MaxHistoric)
 					{
-						if( !_InputString.empty() )
+						// the same text several times in a row is kept once
+						if( !_InputString.empty() && (_Historic.empty() || _Historic.front() != _InputString) )
 						{
 							_Historic.push_front(_InputString);
 							if(_Historic.size()>_MaxHistoric)
@@ -1271,8 +1272,34 @@ namespace NLGUI
 	}
 
 	// ----------------------------------------------------------------------------
+	void CGroupEditBox::recallHistoric(bool previous)
+	{
+		// -1 is the text typed before going in the historic
+		const sint32 index = _CurrentHistoricIndex + (previous ? 1 : -1);
+		if (index < -1 || index >= (sint32)_Historic.size())
+			return;
+		if (_CurrentHistoricIndex == -1)
+			_HistoricDraft = _InputString;
+		_CurrentHistoricIndex = index;
+		_CurrSelection = nullptr;
+		_CursorAtPreviousLineEnd = false;
+		setInputStringRef(index == -1 ? _HistoricDraft : _Historic[index]);
+		_CursorPos = (sint32)_InputString.length();
+		triggerOnChangeAH();
+	}
+
+	// ----------------------------------------------------------------------------
 	bool CGroupEditBox::handleEventKeyDown(const NLGUI::CEventDescriptorKey &rEDK)
 	{
+		// Up / Down, with or without Shift: last texts entered, with the cursor at the end. In a multi line text these keys are for the cursor.
+		if (_MaxHistoric && !_ViewText->getMultiLine()
+			&& !rEDK.getKeyCtrl() && !rEDK.getKeyAlt()
+			&& (rEDK.getKey() == NLMISC::KeyUP || rEDK.getKey() == NLMISC::KeyDOWN))
+		{
+			recallHistoric(rEDK.getKey() == NLMISC::KeyUP);
+			return true;
+		}
+
 		// Standard clipboard / selection shortcuts. Fired at the widget level so
 		// every embedder gets them without an external key-binding layer.
 		if (!rEDK.getKeyCtrl() || rEDK.getKeyAlt())
