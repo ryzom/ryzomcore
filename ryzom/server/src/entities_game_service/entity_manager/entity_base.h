@@ -803,6 +803,9 @@ public:
 	// stop all links (a broken link last a few more seconds before being deleted)
 	virtual void stopAllLinks(float factorOnSurvivalTime = 1.0f);
 
+	/// called when the links of this entity from the given place on in the list are other ones, or gone
+	virtual void linksChanged(uint /* first */) { }
+
 	/// get current number of links cast by this entity
 	inline uint8 getNbLinks() const { return (uint8)_SEffectLinks.size(); }
 

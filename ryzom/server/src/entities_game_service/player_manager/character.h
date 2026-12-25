@@ -1912,8 +1912,8 @@ public:
 	// remove a link cast by this player
 	virtual void removeLink( CSLinkEffect * effect, float factorOnSurvivalTime) NL_OVERRIDE;
 
-	// stop all links (a broken link last a few more seconds before being deleted)
-	virtual void stopAllLinks(float factorOnSurvivalTime = 1.0f) NL_OVERRIDE;
+	/// write the links in the database, from the given place on in the list
+	virtual void linksChanged(uint first) NL_OVERRIDE;
 
 	/**
 	 * apply the effect of the armor/shield on damage. Update the armor items if necessary

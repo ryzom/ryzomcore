@@ -14718,25 +14718,7 @@ void CCharacter::addLink( CSLinkEffect * effect, bool newStaticAction)
 	if (newStaticAction)
 		staticActionInProgress(true,STATIC_ACT_TYPES::Casting);
 
-	const uint8 size = (uint8)_SEffectLinks.size();
-
 	CEntityBase::addLink(effect);
-
-	if (_SEffectLinks.size() > size)
-	{
-		// set new link in DB
-//		ICDBStructNode *node = _PropertyDatabase.getICDBStructNodeFromName( NLMISC::toString( "EXECUTE_PHRASE:LINK:%u", size ) );
-		CBankAccessor_PLR::TEXECUTE_PHRASE::TLINK::TArray &linkElem = CBankAccessor_PLR::getEXECUTE_PHRASE().getLINK().getArray(size);
-//		if ( node )
-//		{
-//			_PropertyDatabase.setProp( node, "COUNTER", _PropertyDatabase.getProp("EXECUTE_PHRASE:LINK:0:COUNTER") + 1 );
-			linkElem.setCOUNTER(_PropertyDatabase, (CBankAccessor_PLR::getEXECUTE_PHRASE().getLINK().getArray(0).getCOUNTER(_PropertyDatabase) + 1) &0xf );
-//			_PropertyDatabase.setProp( node, "PHRASE", effect->getPhraseBookIndex() );
-			linkElem.setPHRASE(_PropertyDatabase, effect->getPhraseBookIndex());
-//			_PropertyDatabase.setProp( node, "SAP_COST",  (sint16)effect->costPerUpdate() );
-			linkElem.setSAP_COST(_PropertyDatabase,  checkedCast<uint16>(effect->costPerUpdate()) );
-//		}
-	}
 
 	// in case the effect cannot be added, set the flag to false again
 	if ( _SEffectLinks.empty() )
@@ -14750,36 +14732,33 @@ void CCharacter::removeLink( CSLinkEffect * effect, float factorOnSurvivalTime)
 {
 	CEntityBase::removeLink(effect, factorOnSurvivalTime);
 
-	// set new link in DB
-//	ICDBStructNode *node = _PropertyDatabase.getICDBStructNodeFromName( NLMISC::toString( "EXECUTE_PHRASE:LINK:%u", 0) );
-//	if ( node )
-//	{
-//		_PropertyDatabase.setProp( node, "PHRASE", 0 );
-	CBankAccessor_PLR::getEXECUTE_PHRASE().getLINK().getArray(0).setPHRASE(_PropertyDatabase, 0 );
-//	}
-
 	// the links held the static action left by the end of their cast (starting another one stops them)
 	if ( _SEffectLinks.empty() )
 		staticActionInProgress(false);
 }// removeLink
 
 //-----------------------------------------------
-// stopAllLinks
+// linksChanged
 //-----------------------------------------------
-void CCharacter::stopAllLinks(float factorOnSurvivalTime)
+void CCharacter::linksChanged(uint first)
 {
-	CEntityBase::stopAllLinks(factorOnSurvivalTime);
-
-	for (uint i = 0; i < NB_LINK_SLOT ; ++i)
+	for (uint i = first; i < NB_LINK_SLOT; ++i)
 	{
-//		ICDBStructNode *node = _PropertyDatabase.getICDBStructNodeFromName( NLMISC::toString( "EXECUTE_PHRASE:LINK:%u", i ) );
-//		if ( node )
-//		{
-//			_PropertyDatabase.setProp( node, "PHRASE", 0);
-			CBankAccessor_PLR::getEXECUTE_PHRASE().getLINK().getArray(i).setPHRASE(_PropertyDatabase, 0);
-//		}
+		CBankAccessor_PLR::TEXECUTE_PHRASE::TLINK::TArray &linkElem = CBankAccessor_PLR::getEXECUTE_PHRASE().getLINK().getArray(i);
+		if (i < _SEffectLinks.size())
+		{
+			const CSLinkEffect *link = _SEffectLinks[i];
+			// tells this link from the one that was in the slot before, which can be of the same phrase
+			linkElem.setCOUNTER(_PropertyDatabase, (linkElem.getCOUNTER(_PropertyDatabase) + 1) & 0xf);
+			linkElem.setPHRASE(_PropertyDatabase, link->getPhraseBookIndex());
+			linkElem.setSAP_COST(_PropertyDatabase, checkedCast<uint16>(link->costPerUpdate()));
+		}
+		else
+		{
+			linkElem.setPHRASE(_PropertyDatabase, 0);
+		}
 	}
-}
+} // linksChanged
 
 //-----------------------------------------------
 // applyDamageOnArmor

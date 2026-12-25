@@ -2036,6 +2036,7 @@ void CEntityBase::addLink( CSLinkEffect *effect, bool /* newStaticAction */ )
 		return;
 
 	_SEffectLinks.push_back(effect);
+	linksChanged((uint)_SEffectLinks.size() - 1);
 
 	// set the visual FX to link type
 	CMirrorPropValue<TYPE_VISUAL_FX> visualFx( TheDataset, _EntityRowId, DSPropertyVISUAL_FX );
@@ -2082,8 +2083,9 @@ void CEntityBase::removeLink( CSLinkEffect *effect, float factorOnSurvivalTime )
 		{
 			CSLinkEffectPtr effectPtr = effect; // keep a ref
 
-			_SEffectLinks[i] = _SEffectLinks.back();
-			_SEffectLinks.pop_back();
+			// the others keep their order, a character shows them to its player in this one
+			_SEffectLinks.erase(_SEffectLinks.begin() + i);
+			linksChanged(i);
 			CEntityId targetId = CEntityBaseManager::getEntityId(effect->getTargetRowId());
 
 			SM_STATIC_PARAMS_1(params, STRING_MANAGER::entity);
@@ -2177,6 +2179,7 @@ void CEntityBase::stopAllLinks(float factorOnSurvivalTime)
 		}
 	}
 	_SEffectLinks.clear();
+	linksChanged(0);
 } // stopAllLinks //
 
 //-----------------------------------------------
