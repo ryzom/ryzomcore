@@ -4183,9 +4183,10 @@ namespace NLGUI
 			contentType = ch;
 		}
 
-		htmlDownloadFinished(content, contentType, code);
-
-		// clear curl handler
+		// The transfer is finished and nothing more is read from it: it is released before its answer is shown. The
+		// answer can run Lua (a <lua> element, a text/lua body), which can release the downloads itself (renderHtml)
+		// and can run frames of the interface, in which the next transfer of this group starts: from here _CurlWWW is
+		// that next transfer or nothing.
 		if (MultiCurl)
 		{
 			curl_multi_remove_handle(MultiCurl, _CurlWWW->Request);
@@ -4194,8 +4195,9 @@ namespace NLGUI
 		delete _CurlWWW;
 		_CurlWWW = nullptr;
 
-		// refresh button uses _CurlWWW. refresh button may stay disabled if
-		// there is no css files to download and page is rendered before _CurlWWW is freed
+		htmlDownloadFinished(content, contentType, code);
+
+		// refresh button uses _CurlWWW, and a page that waits for its stylesheets has not updated it
 		updateRefreshButton();
 	}
 
