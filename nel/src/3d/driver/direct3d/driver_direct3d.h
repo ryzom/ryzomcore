@@ -2909,6 +2909,9 @@ public:
 
 	WORD            _DesktopGammaRamp[256 * 3];
 	bool			_DesktopGammaRampValid;
+	// The gamma ramp of the display is one this driver wrote (setMonitorColorProperties): the desktop's is put
+	// back when the properties are neutral again, and when the display is released
+	bool			m_GammaRampWritten;
 
 	// for debug only
 	static bool		_CacheTest[CacheTest_Count];

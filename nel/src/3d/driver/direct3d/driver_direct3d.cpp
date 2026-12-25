@@ -375,6 +375,7 @@ CDriverD3D::CDriverD3D()
 
 
 	_DesktopGammaRampValid = false;
+	m_GammaRampWritten = false;
 }
 
 // ***************************************************************************
@@ -1552,8 +1553,8 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	if (dc)
 	{
 		_DesktopGammaRampValid = GetDeviceGammaRamp (dc, _DesktopGammaRamp) != FALSE;
-		// Release the DC
-		ReleaseDC (NULL, dc);
+		// Delete the DC (one that CreateDC made is deleted, not released)
+		DeleteDC(dc);
 	}
 
 	// Create a window
@@ -2106,16 +2107,24 @@ bool CDriverD3D::release()
 	nlassert(m_IndexBufferCount == 0);
 	nlassert(m_VertexBufferCount == 0);
 
-	// restore desktop gamma ramp
-	if (_DesktopGammaRampValid)
+	// restore desktop gamma ramp, when this driver changed it: a ramp it never wrote is the desktop's own, which may
+	// have changed since it was memorized
+	if (_DesktopGammaRampValid && m_GammaRampWritten)
 	{
 		HDC dc = CreateDCW (L"DISPLAY", NULL, NULL, NULL);
 		if (dc)
 		{
-			SetDeviceGammaRamp (dc, _DesktopGammaRamp);
+			if (!SetDeviceGammaRamp(dc, _DesktopGammaRamp))
+				nlwarning("(CDriverD3D::release): SetDeviceGammaRamp failed");
+			DeleteDC(dc);
 		}
-		_DesktopGammaRampValid = false;
+		else
+		{
+			nlwarning("(CDriverD3D::release): can't create DC");
+		}
 	}
+	_DesktopGammaRampValid = false;
+	m_GammaRampWritten = false;
 	return true;
 };
 
@@ -3765,8 +3774,33 @@ bool CDriverD3D::setMonitorColorProperties (const CMonitorColorProperties &prope
 	// It would be better to apply the gamma ramp only to the window and not to the whole desktop when playing in windowed mode.
 	// This require to switch to D3D 9.0c which has a flag for that purpose in the 'Present' function.
 	// Currently the SetGammaRamp only works in fullscreen mode, so we rely to the classic 'SetDeviceGammaRamp' instead.
+
+	// Without the ramp of the desktop there is none to put back: the ramp is not changed
+	if (!_DesktopGammaRampValid)
+		return false;
+
+	// The ramp is the one of the whole display, which may have one of its own (a calibration). With neutral
+	// properties the driver leaves it as it is, or puts it back if it changed it before: it writes none of its own.
+	bool neutral = true;
+	for (uint n = 0; n < 3; n++)
+	{
+		if (properties.Contrast[n] != 0.f || properties.Luminosity[n] != 0.f || properties.Gamma[n] != 0.f)
+			neutral = false;
+	}
+	if (neutral && !m_GammaRampWritten)
+		return true;
+
 	HDC dc = CreateDCW (L"DISPLAY", NULL, NULL, NULL);
-	if (dc)
+	if (dc && neutral)
+	{
+		// Put back the ramp of the desktop
+		bool result = SetDeviceGammaRamp(dc, _DesktopGammaRamp) != FALSE;
+		if (result)
+			m_GammaRampWritten = false;
+		DeleteDC(dc);
+		return result;
+	}
+	else if (dc)
 	{
 		// The ramp
 		WORD ramp[256*3];
@@ -3795,9 +3829,11 @@ bool CDriverD3D::setMonitorColorProperties (const CMonitorColorProperties &prope
 
 		// Set the ramp
 		bool result = SetDeviceGammaRamp (dc, ramp) != FALSE;
+		if (result)
+			m_GammaRampWritten = true;
 
-		// Release the DC
-		ReleaseDC (NULL, dc);
+		// Delete the DC
+		DeleteDC(dc);
 
 		// Returns result
 		return result;

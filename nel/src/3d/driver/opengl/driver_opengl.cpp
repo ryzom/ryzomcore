@@ -247,6 +247,7 @@ CDriverGL::CDriverGL()
 	_MouseCaptured = false;
 
 	_NeedToRestoreGammaRamp = false;
+	m_GammaRampWritten = false;
 
 	_win = EmptyWindow;
 	_WindowX = 0;

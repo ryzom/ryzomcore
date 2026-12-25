@@ -1770,6 +1770,9 @@ private:
 	// Monitor color parameters backup
 	bool							_NeedToRestoreGammaRamp;
 	uint16							_GammaRampBackuped[3*256];
+	// The gamma ramp of the display is one this driver wrote (setMonitorColorProperties): the backup is put back
+	// when the properties are neutral again, and when the driver goes
+	bool							m_GammaRampWritten;
 
 
 	/// \fragment shaders

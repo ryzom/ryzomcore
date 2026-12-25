@@ -451,8 +451,8 @@ bool CDriverGL::init (uintptr_t windowIcon, emptyProc exitFunc)
 	{
 		_NeedToRestoreGammaRamp = GetDeviceGammaRamp (dc, _GammaRampBackuped) != FALSE;
 
-		// Release the DC
-		ReleaseDC (NULL, dc);
+		// Delete the DC (one that CreateDC made is deleted, not released)
+		DeleteDC(dc);
 	}
 	else
 	{
@@ -594,8 +594,9 @@ bool CDriverGL::unInit()
 	}
 	_Registered = 0;
 
-	// Restore monitor color parameters
-	if (_NeedToRestoreGammaRamp)
+	// Restore monitor color parameters, when this driver changed them: a ramp it never wrote is the desktop's own,
+	// which may have changed since the backup
+	if (_NeedToRestoreGammaRamp && m_GammaRampWritten)
 	{
 		HDC dc = CreateDCA("DISPLAY", NULL, NULL, NULL);
 		if (dc)
@@ -603,13 +604,14 @@ bool CDriverGL::unInit()
 			if (!SetDeviceGammaRamp(dc, _GammaRampBackuped))
 				nlwarning("(CDriverGL::release): SetDeviceGammaRamp failed");
 
-			// Release the DC
-			ReleaseDC(NULL, dc);
+			// Delete the DC
+			DeleteDC(dc);
 		}
 		else
 		{
 			nlwarning("(CDriverGL::release): can't create DC");
 		}
+		m_GammaRampWritten = false;
 	}
 
 #elif defined(NL_OS_MAC)
@@ -4165,9 +4167,33 @@ bool CDriverGL::setMonitorColorProperties (const CMonitorColorProperties &proper
 
 #ifdef NL_OS_WINDOWS
 
+	// Without the backup of the ramp of the display there is none to put back: the ramp is not changed
+	if (!_NeedToRestoreGammaRamp)
+		return false;
+
+	// The ramp is the one of the whole display, which may have one of its own (a calibration). With neutral
+	// properties the driver leaves it as it is, or puts it back if it changed it before: it writes none of its own.
+	bool neutral = true;
+	for (uint n = 0; n < 3; n++)
+	{
+		if (properties.Contrast[n] != 0.f || properties.Luminosity[n] != 0.f || properties.Gamma[n] != 0.f)
+			neutral = false;
+	}
+	if (neutral && !m_GammaRampWritten)
+		return true;
+
 	// Get a DC
 	HDC dc = CreateDCA ("DISPLAY", NULL, NULL, NULL);
-	if (dc)
+	if (dc && neutral)
+	{
+		// Put back the ramp of the display
+		bool result = SetDeviceGammaRamp(dc, _GammaRampBackuped) != FALSE;
+		if (result)
+			m_GammaRampWritten = false;
+		DeleteDC(dc);
+		return result;
+	}
+	else if (dc)
 	{
 		// The ramp
 		WORD ramp[256*3];
@@ -4196,9 +4222,11 @@ bool CDriverGL::setMonitorColorProperties (const CMonitorColorProperties &proper
 
 		// Set the ramp
 		bool result = SetDeviceGammaRamp (dc, ramp) != FALSE;
+		if (result)
+			m_GammaRampWritten = true;
 
-		// Release the DC
-		ReleaseDC (NULL, dc);
+		// Delete the DC
+		DeleteDC(dc);
 
 		// Returns result
 		return result;
