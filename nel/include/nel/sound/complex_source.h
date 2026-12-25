@@ -124,6 +124,8 @@ private:
 	bool playStuf();
 	/// Start a source that plays muted. Called by setGain and setRelativeGain.
 	void unmute();
+	/// How long a child plays, at the pitch it has
+	static uint32 playedDuration(USource *child);
 	/// Stop playing without the spawn end. Return false when the source was not playing.
 	bool stopInt();
 

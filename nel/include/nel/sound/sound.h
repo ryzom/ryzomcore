@@ -101,6 +101,10 @@ public:
 	const NLMISC::CVector &getDirectionVector()const		{ return _Direction;}
 	/// Return the length of the sound in ms
 	virtual uint32		getDuration() = 0;
+	/// Return how long the sound plays at this pitch, in ms
+	uint32				getPlayedDuration(float pitch);
+	/// Return the part of the length in ms that the pitch does not change
+	virtual uint32		getFixedDuration()					{ return 0; }
 	/// Return the name (must be unique)
 	const NLMISC::TStringId&	getName() const						{ return _Name; }
 

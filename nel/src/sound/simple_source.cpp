@@ -201,7 +201,7 @@ void CSimpleSource::play()
 			return;
 		}
 		// there is no available track, just do a 'muted' play
-		mixer->addEvent(this, CTime::getLocalTime() + _SimpleSound->getDuration());
+		mixer->addEvent(this, CTime::getLocalTime() + _SimpleSound->getPlayedDuration(_Pitch));
 		_PlayMuted = true;
 		mixer->incPlayingSourceMuted();
 		// nldebug("CSimpleSource %p : MUTED play done", (CAudioMixerUser::IMixerEvent*)this);

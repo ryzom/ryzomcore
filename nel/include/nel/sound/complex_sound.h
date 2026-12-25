@@ -49,6 +49,8 @@ public:
 
 	bool							isDetailed() const;
 	uint32							getDuration() NL_OVERRIDE;
+	/// The delays of a sparse sound: only its children play faster or slower
+	uint32							getFixedDuration() NL_OVERRIDE				{ getDuration(); return _DelayDuration; }
 	/// Compute the duration again: a sample bank its children need loaded or unloaded
 	void							invalidateDuration()						{ _DurationValid = false; }
 
@@ -110,6 +112,8 @@ private:
 
 	// Duration of sound.
 	uint32						_Duration;
+	// the delays in _Duration, set with it
+	uint32						_DelayDuration;
 	// flag for validity of duration (after first evaluation).
 	bool						_DurationValid;
 };

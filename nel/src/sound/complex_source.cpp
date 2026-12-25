@@ -99,7 +99,7 @@ void CComplexSource::play()
 		_Muted = true;
 		// a muted sound that does not loop still ends at its time
 		if (!_Looping)
-			CAudioMixerUser::instance()->addEvent(this, NLMISC::CTime::getLocalTime() + _PatternSound->getDuration());
+			CAudioMixerUser::instance()->addEvent(this, NLMISC::CTime::getLocalTime() + _PatternSound->getPlayedDuration(_Pitch));
 	}
 	else
 	{
@@ -122,8 +122,13 @@ void CComplexSource::unmute()
 		// Nothing could be started. The gain is also set while the mixer walks the sources of a user variable, where
 		// the source cannot be stopped: it stays muted, is tried again when its gain is set next, and ends at the
 		// time its muted play ends.
-		mixer->addEvent(this, _PlayStart + _PatternSound->getDuration());
+		mixer->addEvent(this, _PlayStart + _PatternSound->getPlayedDuration(_Pitch));
 	}
+}
+
+uint32 CComplexSource::playedDuration(USource *child)
+{
+	return child->getSound()->getPlayedDuration(child->getPitch());
 }
 
 bool CComplexSource::playStuf()
@@ -146,11 +151,6 @@ bool CComplexSource::playStuf()
 				if (sound == nullptr)
 					return false;
 
-				if (_PatternSound->doFadeIn())
-					_FadeLength = min(uint32(_PatternSound->getFadeLength()/_TickPerSecond), sound->getDuration() /2);
-				else
-					_FadeLength = 0;
-
 				_Source2 = mixer->createSource(sound, false, nullptr, nullptr, _Cluster, nullptr, _GroupController);
 				if (_Source2 == nullptr)
 					return false;
@@ -158,6 +158,12 @@ bool CComplexSource::playStuf()
 				_Source2->setRelativeGain(0);
 				_Source2->setPos(_Position);
 				_Source2->setPitch(_Source2->getSound()->getPitch() * _Pitch);
+
+				if (_PatternSound->doFadeIn())
+					_FadeLength = min(uint32(_PatternSound->getFadeLength()/_TickPerSecond), playedDuration(_Source2) /2);
+				else
+					_FadeLength = 0;
+
 				_Source2->play();
 				_StartTime2 = now;
 
@@ -205,7 +211,7 @@ bool CComplexSource::playStuf()
 					if (!delaySeq.empty() && _DelaySeqIndex < delaySeq.size())
 					{
 						// event for next sound.
-						mixer->addEvent(this, uint64(now + sound->getDuration() + delaySeq[_DelaySeqIndex++]/_TickPerSecond));
+						mixer->addEvent(this, uint64(now + playedDuration(_Source1) + delaySeq[_DelaySeqIndex++]/_TickPerSecond));
 						if (_DelaySeqIndex >= delaySeq.size() && !_Looping)
 							_LastSparseEvent = true;
 						else
@@ -215,7 +221,7 @@ bool CComplexSource::playStuf()
 					{
 						_LastSparseEvent = true;
 						// event for stop
-						mixer->addEvent(this, now + sound->getDuration());
+						mixer->addEvent(this, now + playedDuration(_Source1));
 					}
 				}
 			}
@@ -268,7 +274,7 @@ bool CComplexSource::playStuf()
 			if (!_Looping)
 			{
 				// event to stop the sound
-				mixer->addEvent(this, NLMISC::CTime::getLocalTime() + _PatternSound->getDuration());
+				mixer->addEvent(this, NLMISC::CTime::getLocalTime() + _PatternSound->getPlayedDuration(_Pitch));
 			}
 			else if (_AllSources.empty())
 			{
@@ -564,30 +570,34 @@ void CComplexSource::onUpdate()
 				//nldebug("CS : Chaining to sound %s", CStringMapper::unmap(sound2->getName()).c_str());
 				CAudioMixerUser	*mixer = CAudioMixerUser::instance();
 
-				// determine the XFade length (if next sound is too short.
-				_FadeLength = minof<uint32>(uint32(_PatternSound->getFadeLength()/_TickPerSecond), (sound2->getDuration()) / 2, (_Source1->getSound()->getDuration())/2);
 				_Source2 = mixer->createSource(sound2, false, nullptr, nullptr, _Cluster, nullptr, _GroupController);
 				if (_Source2)
 				{
 					_Source2->setPriority(_Priority);
+					// the pitch it plays at tells how long it plays
+					_Source2->setPitch(_Source2->getSound()->getPitch() * _Pitch);
+					uint32 duration1 = playedDuration(_Source1);
+					// determine the XFade length (if next sound is too short.
+					_FadeLength = minof<uint32>(uint32(_PatternSound->getFadeLength()/_TickPerSecond), playedDuration(_Source2) / 2, duration1 / 2);
 					// there is a next sound, add event for xfade.
-					//nldebug("Seting event for sound %s in %u millisec (XFade = %u).", CStringMapper::unmap(_Source1->getSound()->getName()).c_str(), _Source1->getSound()->getDuration()-_FadeLength, _FadeLength);
-					mixer->addEvent(this, _StartTime1 + _Source1->getSound()->getDuration() - _FadeLength);
+					//nldebug("Seting event for sound %s in %u millisec (XFade = %u).", CStringMapper::unmap(_Source1->getSound()->getName()).c_str(), duration1-_FadeLength, _FadeLength);
+					mixer->addEvent(this, _StartTime1 + duration1 - _FadeLength);
 				}
 			}
 			else
 			{
 				// no sound after, just set an event at end of current sound to stop the complex sound.
-				nldebug("Setting last event for sound %s in %u millisec.", CStringMapper::unmap(_Source1->getSound()->getName()).c_str(), _Source1->getSound()->getDuration());
+				uint32 duration1 = playedDuration(_Source1);
+				nldebug("Setting last event for sound %s in %u millisec.", CStringMapper::unmap(_Source1->getSound()->getName()).c_str(), duration1);
 				if (_PatternSound->doFadeOut())
 				{
 					// set the event to begin fade out.
-					mixer->addEvent(this, _StartTime1 + _Source1->getSound()->getDuration() - _PatternSound->getFadeLength());
+					mixer->addEvent(this, _StartTime1 + duration1 - _PatternSound->getFadeLength());
 				}
 				else
 				{
 					// set the event at end of sound.
-					mixer->addEvent(this, _StartTime1 + _Source1->getSound()->getDuration());
+					mixer->addEvent(this, _StartTime1 + duration1);
 				}
 			}
 		}
@@ -710,7 +720,7 @@ void CComplexSource::onEvent()
 				if (!delaySeq.empty() && _DelaySeqIndex < delaySeq.size())
 				{
 					// event for next sound.
-					mixer->addEvent(this, uint64(now + sound->getDuration() + delaySeq[_DelaySeqIndex++]/_TickPerSecond));
+					mixer->addEvent(this, uint64(now + playedDuration(_Source1) + delaySeq[_DelaySeqIndex++]/_TickPerSecond));
 					if (_DelaySeqIndex == delaySeq.size() && !_Looping)
 						_LastSparseEvent = true;
 				}
@@ -721,7 +731,7 @@ void CComplexSource::onEvent()
 						_LastSparseEvent = true;
 					else
 						_LastSparseEvent = false;
-					mixer->addEvent(this, now + sound->getDuration());
+					mixer->addEvent(this, now + playedDuration(_Source1));
 				}
 			}
 			else

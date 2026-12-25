@@ -127,6 +127,16 @@ CSound::CSound() :
 CSound::~CSound()
 {}
 
+uint32 CSound::getPlayedDuration(float pitch)
+{
+	uint32 duration = getDuration();
+	// a pitch controller starts at 0, where nothing plays: the time is counted at the normal speed
+	if (pitch <= 0.0f)
+		return duration;
+	uint32 fixed = getFixedDuration();
+	return fixed + (uint32)((float)(duration - fixed) / pitch);
+}
+
 
 void	CSound::serial(NLMISC::IStream &s)
 {

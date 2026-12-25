@@ -93,7 +93,8 @@ uint32 CComplexSound::getDuration()
 		CSound *sound = mixer->getSoundId(*first);
 		if (sound != nullptr)
 		{
-			durations.push_back(sint32(sound->getDuration()));
+			// a child plays at its sheet pitch; the source applies its own pitch
+			durations.push_back(sint32(sound->getPlayedDuration(sound->getPitch())));
 		}
 		else
 			durations.push_back(0);
@@ -101,6 +102,7 @@ uint32 CComplexSound::getDuration()
 	}
 
 	_Duration = 0;
+	_DelayDuration = 0;
 	switch (_PatternMode)
 	{
 	case MODE_CHAINED:
@@ -129,9 +131,10 @@ uint32 CComplexSound::getDuration()
 			{
 				uint children = _DelaySeq.size() > 1 ? (uint)_DelaySeq.size() - 1 : 1;
 				for (uint i = 0; i < _DelaySeq.size(); ++i)
-					_Duration += uint32(_DelaySeq[i] / _TicksPerSeconds);
+					_DelayDuration += uint32(_DelaySeq[i] / _TicksPerSeconds);
 				for (uint i = 0; i < children; ++i)
 					_Duration += durations[_SoundSeq[i % _SoundSeq.size()] % durations.size()];
+				_Duration += _DelayDuration;
 			}
 		}
 		break;
@@ -162,6 +165,7 @@ CComplexSound::CComplexSound() :
 	_DoFadeOut(true),
 	_MaxDistValid(false),
 	_Duration(0),
+	_DelayDuration(0),
 	_DurationValid(false)
 {
 }
