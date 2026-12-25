@@ -152,6 +152,13 @@ if (ContinentLeveldesignWorldDirectory != "") or (len(IgOtherSourceDirectories) 
 	cf.write("FormDir = \"" + formDir + "\";\n")
 	cf.write("WorldEditorFiles = \"" + worldEditorFiles + "\";\n")
 	cf.write("\n")
+	# The shapes of the plants, for their bottom to be put under the landscape
+	cf.write("ShapeDirs = {\n")
+	for dir in ShapeLookupDirectories:
+		mkPath(log, ExportBuildDirectory + "/" + dir)
+		cf.write("\t\"" + ExportBuildDirectory + "/" + dir + "\", \n")
+	cf.write("};\n")
+	cf.write("\n")
 	cf.close()
 	subprocess.call([ PrimExport, configFile ])
 	os.remove(configFile)

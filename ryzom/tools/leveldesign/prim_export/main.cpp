@@ -38,6 +38,10 @@
 #include "nel/3d/zone.h"
 #include "nel/3d/landscape.h"
 #include "nel/3d/scene_group.h"
+#include "nel/3d/shape.h"
+#include "nel/3d/shape_bottom.h"
+#include "nel/3d/shape_info.h"
+#include "nel/3d/register_3d.h"
 
 #ifdef NL_OS_WINDOWS
 #include <windows.h>
@@ -60,8 +64,18 @@ This tool generates ig from primitive files
 		- Set the plant name
 		- Set the final position (x and y come from the primitive and z from height test with the landscape, the rotation comes from the primitive)
 	- Set the ig date
-		- The date is the most recent date between the .zonew .plant .primitive files associed with the ig.
+		- The date is the most recent date between the .zonew .plant .primitive .shape files associed with the ig.
   - Snap to ground only modified or created ig
+	- The point of the primitive gets the height of the landscape under it
+	- A shape ends below the ground (see NL3D::CShapeBottom). On a steep slope the landscape can pass under that
+	  end, and it shows. The points of the bottom are traced straight down on the landscape, and when one of them
+	  is not at least BOTTOM_GROUND_MARGIN under it, the instance goes down until all are. An instance that is
+	  deep enough keeps its height.
+	- Where that takes the instance down by more than BOTTOM_MAX_PULL, or by more than BOTTOM_MAX_PULL_OF_HEIGHT of
+	  the height of its shape, the ground is not a slope: the instance stands at an edge or against a wall, and
+	  the ground under a part of its bottom is another ground far below. The instance then makes the shortest move,
+	  in any direction but up, that puts its bottom inside the landscape (see NL3D::CShapeBottomGround).
+	  When there is no such move within reach, the instance stays where its point is and a warning names it.
   - Save the modified or created ig files
 */
 
@@ -78,6 +92,16 @@ using namespace NLLIGO;
 // ***************************************************************************
 
 #define SELECTION_EPSILON 0.1f
+
+// How far under the landscape the bottom of a shape is at least
+#define BOTTOM_GROUND_MARGIN 0.01f
+
+// An instance goes straight down by this at most, and by this part of the height of its shape at most
+#define BOTTOM_MAX_PULL 2.0f
+#define BOTTOM_MAX_PULL_OF_HEIGHT 0.25f
+
+// The points traced on an edge of the bottom of a shape are no further apart than this
+#define BOTTOM_EDGE_STEP 0.5f
 
 #define BAR_LENGTH 21
 
@@ -323,6 +347,7 @@ bool triangleIntersect2DGround (const CTriangle &tri, const CVector &pos0)
 
 struct CExportOptions
 {
+	// clang-format off
 	std::string InLandscapeDir;		// Directory where to get .zonew files
 	std::string OutIGDir;			// Directory where to put IG
 	std::string LandBankFile;		// The .smallbank file associated with the landscape
@@ -334,6 +359,8 @@ struct CExportOptions
 									// This is here we get continent.cfg file
 	std::string FormDir;				// Directory to get georges dfn
 	std::string WorldEditorFiles;
+	std::vector<std::string> ShapeDirs;	// Directories of the shapes the plants use
+	// clang-format on
 
 	CExportOptions ();
 	bool loadcf (NLMISC::CConfigFile &cf);
@@ -379,6 +406,11 @@ bool CExportOptions::loadcf (CConfigFile &cf)
 
 	CConfigFile::CVar &cvWorldEditorFiles = cf.getVar("WorldEditorFiles");
 	WorldEditorFiles = cvWorldEditorFiles.asString();
+
+	CConfigFile::CVar &cvShapeDirs = cf.getVar("ShapeDirs");
+	ShapeDirs.resize(cvShapeDirs.size());
+	for (i = 0; i < (uint)cvShapeDirs.size(); i++)
+		ShapeDirs[i] = cvShapeDirs.asString(i);
 
 	return true;
 }
@@ -595,8 +627,209 @@ private:
 
 // ***************************************************************************
 
-void addPointPrimitive (CLandscape &landscape, const char *primFilename, uint32 primFileDate, const IPrimitive &primitive, CIgContainer &igs, 
-						const CExportOptions &options, CFormContainer &formContainer, IProgressCallback &callback)
+// The bottoms of the shapes
+class CShapeBottomContainer
+{
+private:
+	// The map value
+	struct CValue
+	{
+		CValue()
+		    : Date(0)
+		    , Built(false)
+		    , HasBottom(false) { };
+
+		// The shape file, empty if the shape is not found
+		string Path;
+
+		// Its date
+		uint32 Date;
+
+		// The bottom is built
+		bool Built;
+
+		// The shape has a bottom
+		bool HasBottom;
+
+		// Its bottom
+		CShapeBottom Bottom;
+	};
+
+	// Get the value of a shape
+	CValue &get(const string &shapeName)
+	{
+		string name = standardizeShapeName(shapeName);
+		map<string, CValue>::iterator ite = _ShapeMap.find(name);
+		if (ite == _ShapeMap.end())
+		{
+			CValue value;
+			if (!shapeName.empty())
+				value.Path = CPath::lookup(name, false, false, false);
+			if (value.Path.empty() && !shapeName.empty())
+			{
+				// Error in the log
+				nlwarning("Error : Can't find the shape (%s). Its instances are placed by their point only.", name.c_str());
+			}
+			else if (!value.Path.empty())
+			{
+				value.Date = CFile::getFileModificationDate(value.Path);
+			}
+			ite = _ShapeMap.insert(map<string, CValue>::value_type(name, value)).first;
+		}
+		return ite->second;
+	}
+
+public:
+	// The date of the shape file, 0 if the shape is not found
+	uint32 getDate(const string &shapeName)
+	{
+		return get(shapeName).Date;
+	}
+
+	// The bottom of a shape, NULL if the shape is not found or has no bottom
+	const CShapeBottom *getBottom(const string &shapeName)
+	{
+		CValue &value = get(shapeName);
+		if (!value.Built && !value.Path.empty())
+		{
+			value.Built = true;
+			try
+			{
+				CIFile inFile;
+				if (inFile.open(value.Path))
+				{
+					CShapeStream shapeStream;
+					shapeStream.serial(inFile);
+					IShape *shape = shapeStream.getShapePointer();
+					if (shape)
+					{
+						value.HasBottom = value.Bottom.build(*shape);
+						delete shape;
+					}
+					if (value.HasBottom)
+					{
+						nlinfo("Shape (%s) : bottom at %f, %u vertices within %f of the origin, %u open edge rings, top at %f", CFile::getFilename(value.Path).c_str(),
+						    value.Bottom.MinZ, (uint)value.Bottom.Vertices.size(), value.Bottom.Radius, value.Bottom.NumRings, value.Bottom.MaxZ);
+					}
+					else
+					{
+						nlinfo("Shape (%s) : no bottom, its instances are placed by their point only", CFile::getFilename(value.Path).c_str());
+					}
+				}
+				else
+				{
+					// Error in the log
+					nlwarning("Error : can't open the file (%s) for reading", value.Path.c_str());
+				}
+			}
+			catch (const Exception &e)
+			{
+				// Error in the log
+				nlwarning("Error loading shape file (%s) : %s", value.Path.c_str(), e.what());
+			}
+		}
+		return value.HasBottom ? &value.Bottom : NULL;
+	}
+
+private:
+	// The shape map
+	map<string, CValue> _ShapeMap;
+};
+
+// ***************************************************************************
+
+// What was done for the bottom of the shape of an instance
+enum TBottomResult
+{
+	BottomUnchanged, // It is under the landscape
+	BottomPulled, // The instance went straight down
+	BottomMoved, // The instance made the shortest move
+	BottomFailed // No move within reach: the instance stays where its point is
+};
+
+// The triangles of the landscape round the bottom of an instance, relative to the instance
+void getGroundTriangles(CLandscape &landscape, const CVector &position, const vector<CVector> &points, const CVector &reach, CShapeBottomGround &ground)
+{
+	CVector vmin = CVector::Null;
+	CVector vmax = CVector::Null;
+	uint i;
+	for (i = 0; i < points.size(); i++)
+	{
+		vmin.minof(vmin, points[i]);
+		vmax.maxof(vmax, points[i]);
+	}
+	CAABBox bbox;
+	bbox.setMinMax(position + vmin - reach, position + vmax + reach);
+	vector<CTrianglePatch> triangles;
+	landscape.buildTrianglesInBBox(bbox, triangles, 0);
+	ground.Triangles.resize(triangles.size());
+	for (i = 0; i < triangles.size(); i++)
+		ground.Triangles[i] = CTriangle(triangles[i].V0 - position, triangles[i].V1 - position, triangles[i].V2 - position);
+}
+
+// How far an instance has to go straight down for the bottom of its shape to be under the landscape, 0 if it is
+float getBottomPull(CLandscape &landscape, const CVector &position, const vector<CVector> &points)
+{
+	// The landscape can be at any height under a point
+	CShapeBottomGround ground;
+	getGroundTriangles(landscape, position, points, CVector(SELECTION_EPSILON, SELECTION_EPSILON, 100000.f), ground);
+	return ground.getPull(points, BOTTOM_GROUND_MARGIN);
+}
+
+// Put the bottom of the shape of an instance under the landscape. The instance is at its height on the landscape.
+// The move is how the instance moved, or how far straight down the bottom would be under the landscape if it could not.
+TBottomResult placeBottom(CLandscape &landscape, CInstanceGroup::CInstance &instance, const CShapeBottom &bottom, CVector &move)
+{
+	move = CVector::Null;
+
+	// The points of the bottom, relative to the instance
+	CMatrix matrix;
+	matrix.identity();
+	matrix.setRot(instance.Rot);
+	matrix.scale(instance.Scale);
+	vector<CVector> points;
+	bottom.getPoints(matrix, BOTTOM_EDGE_STEP, points);
+
+	// Straight down
+	float maxPull = BOTTOM_MAX_PULL;
+	const float height = bottom.MaxZ * instance.Scale.z;
+	if (height > 0)
+		maxPull = std::min(maxPull, height * BOTTOM_MAX_PULL_OF_HEIGHT);
+	const float pull = getBottomPull(landscape, instance.Pos, points);
+	if (pull <= 0)
+		return BottomUnchanged;
+	if (pull <= maxPull)
+	{
+		move.z = -pull;
+		instance.Pos += move;
+		return BottomPulled;
+	}
+
+	// The shortest move, over the landscape within its reach: the search goes up to twice as far as a move may be,
+	// and the ground over a point can be at any height
+	const float maxMove = bottom.Radius * std::max(instance.Scale.x, instance.Scale.y) + maxPull;
+	CShapeBottomGround ground;
+	getGroundTriangles(landscape, instance.Pos, points, CVector(2.f * maxMove + 1.f, 2.f * maxMove + 1.f, 100000.f), ground);
+	if (ground.getMove(points, BOTTOM_GROUND_MARGIN, maxMove, move))
+	{
+		// The move has to hold straight down too, with what is left to go down
+		const float pullAfter = getBottomPull(landscape, instance.Pos + move, points);
+		if (pullAfter <= maxPull)
+		{
+			if (pullAfter > 0)
+				move.z -= pullAfter;
+			instance.Pos += move;
+			return BottomMoved;
+		}
+	}
+	move = CVector(0, 0, -pull);
+	return BottomFailed;
+}
+
+// ***************************************************************************
+
+void addPointPrimitive(CLandscape &landscape, const char *primFilename, uint32 primFileDate, const IPrimitive &primitive, CIgContainer &igs,
+    const CExportOptions &options, CFormContainer &formContainer, CShapeBottomContainer &shapeBottoms, IProgressCallback &callback)
 {
 	// Is this primitive a point ?
 	const CPrimPoint *point = dynamic_cast<const CPrimPoint *>(&primitive);
@@ -683,6 +916,9 @@ void addPointPrimitive (CLandscape &landscape, const char *primFilename, uint32 
 								// Update the date with the plant filename
 								instances.updateDate (formDate);
 
+								// Update the date with the shape filename
+								instances.updateDate(shapeBottoms.getDate(shape));
+
 								// Update the date with the zone filename
 								string zoneFilename;
 								getZoneNameByCoord (x, y, zoneFilename);
@@ -724,7 +960,7 @@ void addPointPrimitive (CLandscape &landscape, const char *primFilename, uint32 
 		// Get the child
 		const IPrimitive *child;
 		nlverify (primitive.getChild (child, i));
-		addPointPrimitive (landscape, primFilename, primFileDate, *child, igs, options, formContainer, callback);
+		addPointPrimitive(landscape, primFilename, primFileDate, *child, igs, options, formContainer, shapeBottoms, callback);
 
 		// Progress bar
 		callback.popCropedValues ();
@@ -744,6 +980,9 @@ int main (int argc, char**argv)
 	// Register ligo
 	NLLIGO::Register ();
 
+	// Register the shapes
+	NL3D::registerSerial3d();
+
 	if (argc != 2)
 	{
 		printf ("Use : prim_export configfile.cfg\n");
@@ -757,6 +996,9 @@ int main (int argc, char**argv)
 		printf ("DisplaceDir = \"//amiga/3d/database/landscape/_texture_tiles/displace\";\n");
 		printf ("CellSize = 160.0;\n");
 		printf ("PrimDirs = {\"//server/leveldesign/world/fyros\"};\n");
+		printf("FormDir = \"//server/leveldesign\";\n");
+		printf("WorldEditorFiles = \"//server/leveldesign/world_editor_files\";\n");
+		printf("ShapeDirs = {\"c:/temp/shape\", \"c:/temp/shape_with_coarse_mesh\"};\n");
 
 		return -1;
 	}
@@ -783,6 +1025,11 @@ int main (int argc, char**argv)
 
 		CPath::addSearchPath (options.FormDir, true, true);
 		CPath::addSearchPath (options.WorldEditorFiles, true, true);
+
+		// *** Add the directories of the shapes
+
+		for (uint shapeDir = 0; shapeDir < options.ShapeDirs.size(); shapeDir++)
+			CPath::addSearchPath(options.ShapeDirs[shapeDir], false, false);
 
 		// Ligo config
 		CLigoConfig config;
@@ -878,6 +1125,9 @@ int main (int argc, char**argv)
 			// *** Create a form container
 			CFormContainer formContainer;
 
+			// *** Create a shape bottom container
+			CShapeBottomContainer shapeBottoms;
+
 			// *** For each primitive files
 
 			// Get the primitive files liste
@@ -914,7 +1164,7 @@ int main (int argc, char**argv)
 							if (primitives.read (inXml.getRootNode (), files[i].c_str (), config))
 							{
 								// Look for primitives
-								addPointPrimitive (landscape, files[i].c_str (), CFile::getFileModificationDate (files[i]), *primitives.RootNode, igs, options, formContainer, callback);
+								addPointPrimitive(landscape, files[i].c_str(), CFile::getFileModificationDate(files[i]), *primitives.RootNode, igs, options, formContainer, shapeBottoms, callback);
 							}
 							else
 							{
@@ -940,7 +1190,13 @@ int main (int argc, char**argv)
 			}
 
 			// *** Save igs
-			
+
+			// What was done for the bottoms of the shapes
+			uint totalPlaced = 0;
+			uint totalPulled = 0;
+			uint totalMoved = 0;
+			uint totalFailed = 0;
+
 			for (sint y=miny; y<=maxy; y++)
 			for (sint x=minx; x<=maxx; x++)
 			{
@@ -973,6 +1229,11 @@ int main (int argc, char**argv)
 							{
 								// Checks
 								nlassert (instance.Instances.size () == instance.AdditionnalInfo.size ());
+
+								// The instances that went down or moved for their bottom
+								uint pulledCount = 0;
+								float pulledMax = 0;
+								uint movedCount = 0;
 
 								// For each instances
 								uint i;
@@ -1061,6 +1322,35 @@ int main (int argc, char**argv)
 
 											// Get the final height
 											position.z = *ite;
+
+											// The bottom of the shape has to be under the landscape
+											const CShapeBottom *bottom = shapeBottoms.getBottom(instance.Instances[i].Name);
+											if (bottom)
+											{
+												totalPlaced++;
+												CVector move;
+												switch (placeBottom(landscape, instance.Instances[i], *bottom, move))
+												{
+												case BottomPulled:
+													pulledCount++;
+													pulledMax = std::max(pulledMax, -move.z);
+													break;
+												case BottomMoved:
+													movedCount++;
+													nlinfo("Moved by (%f, %f, %f) to (%f, %f, %f) for the bottom of the shape (%s) to be in the landscape : primitive (%s) in the file (%s)",
+														move.x, move.y, move.z, position.x, position.y, position.z, instance.Instances[i].Name.c_str(),
+														instance.AdditionnalInfo[i].PrimitiveName.c_str(), instance.AdditionnalInfo[i].PrimitiveFile.c_str());
+													break;
+												case BottomFailed:
+													totalFailed++;
+													nlwarning("Error : The bottom of the shape (%s) is out of the landscape at (%f, %f, %f), %f straight over other ground, and no move within reach puts it in : primitive (%s) in the file (%s)",
+														instance.Instances[i].Name.c_str(), position.x, position.y, position.z, -move.z,
+														instance.AdditionnalInfo[i].PrimitiveName.c_str(), instance.AdditionnalInfo[i].PrimitiveFile.c_str());
+													break;
+												default:
+													break;
+												}
+											}
 										}
 										else
 										{
@@ -1069,6 +1359,15 @@ int main (int argc, char**argv)
 												instance.AdditionnalInfo[i].PrimitiveName.c_str (), instance.AdditionnalInfo[i].PrimitiveFile.c_str ());
 										}
 									}
+								}
+
+								// Instances went down or moved
+								totalPulled += pulledCount;
+								totalMoved += movedCount;
+								if (pulledCount || movedCount)
+								{
+									nlinfo("%s : of %u instances, %u went down for the bottom of their shape to be under the landscape, %f at most, and %u moved",
+										CFile::getFilename(igFilename).c_str(), (uint)instance.Instances.size(), pulledCount, pulledMax, movedCount);
 								}
 							}
 							else
@@ -1127,6 +1426,13 @@ int main (int argc, char**argv)
 						}
 					}
 				}
+			}
+
+			// The bottoms of the shapes
+			if (totalPlaced)
+			{
+				nlinfo("Bottoms of shapes : of %u instances put on the landscape, %u went down, %u moved, and %u are out of the landscape with no move within reach",
+				    totalPlaced, totalPulled, totalMoved, totalFailed);
 			}
 		}
 	}

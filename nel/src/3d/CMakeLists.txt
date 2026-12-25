@@ -602,6 +602,8 @@ SOURCE_GROUP(Collisions FILES
         ../../include/nel/3d/ray_mesh.h
         shape_info.cpp
         ../../include/nel/3d/shape_info.h
+        shape_bottom.cpp
+        ../../include/nel/3d/shape_bottom.h
         visual_collision_entity.cpp
         ../../include/nel/3d/visual_collision_entity.h
         visual_collision_manager.cpp
