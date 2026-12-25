@@ -4389,7 +4389,10 @@ namespace NLGUI
 			// the page stays, and its title comes back in place of the wait text
 			setContainerTitle(_TitleString);
 
-			_LuaScript = "\nlocal __CURRENT_WINDOW__=\""+this->_Id+"\" \n"+content;
+			// a script served with a UTF-8 byte order mark is run without the mark, which is no Lua
+			size_t scriptStart = content.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
+			_LuaScript = "\nlocal __CURRENT_WINDOW__=\""+this->_Id+"\" \n";
+			_LuaScript.append(content, scriptStart, std::string::npos);
 			// not a small script: a page's script differs with every answer, and the small script cache
 			// keeps each one until the Lua state is reset
 			CLuaManager::getInstance().executeLuaScript(_LuaScript, false);
