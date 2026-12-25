@@ -36,7 +36,8 @@ namespace NLSOUND {
 
 /// Constructor
 CContextSound::CContextSound()
-:	_ContextSounds(nullptr)
+:	_Random(0),
+	_ContextSounds(nullptr)
 {
 }
 /// Destructor
@@ -55,6 +56,7 @@ void		CContextSound::serial(NLMISC::IStream &s)
 	{
 		if (_ContextSounds)
 			delete _ContextSounds;
+		_ContextSounds = nullptr;
 	}
 }
 
