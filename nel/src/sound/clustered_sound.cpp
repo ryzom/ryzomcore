@@ -285,11 +285,23 @@ void CClusteredSound::update(const CVector &listenerPos, const CVector &/* view 
 		if (soundGroup != NO_SOUND_GROUP)
 		{
 			// search an associated sound name
+			CClusterSound *playing = nullptr;
 			TClusterSoundCont::iterator it(_Sources.find(soundGroup));
 			if (it != _Sources.end())
 			{
+				playing = &it->second;
+			}
+			else
+			{
+				// the source that another cluster of the group made in this update is in the new sources only
+				TClusterSoundCont::iterator itNew(newSources.find(soundGroup));
+				if (itNew != newSources.end())
+					playing = &itNew->second;
+			}
+			if (playing != nullptr)
+			{
 				// the source is already playing, check and replace if needed
-				CClusterSound &cs = it->second;
+				CClusterSound &cs = *playing;
 
 				if (cs.Distance >= css.Dist)
 				{
