@@ -617,10 +617,28 @@ static void addFromPlaylist(const std::string &playlist, const std::vector<std::
 	bool useUtf8 = toLowerAscii(CFile::getExtension(playlist)) == "m3u8";
 	if (file)
 	{
-		char line[512];
-		while (fgets (line, 512, file))
+		char piece[512];
+		string readLine;
+		bool more = true;
+		while (more)
 		{
-			string lineStr = trim(std::string(line));
+			// a line longer than the buffer comes in pieces, and the last line can end without a newline
+			more = fgets (piece, sizeof(piece), file) != nullptr;
+			if (more)
+			{
+				readLine += piece;
+				if (readLine.empty() || readLine[readLine.size() - 1] != '\n')
+					continue;
+			}
+			else if (readLine.empty())
+			{
+				break;
+			}
+			string wholeLine;
+			wholeLine.swap(readLine);
+			const char *line = wholeLine.c_str();
+
+			string lineStr = trim(wholeLine);
 
 			// id a UTF-8 BOM header is present, parse as UTF-8
 			if (!useUtf8 && lineStr.length() >= 3 && memcmp(line, utf8Header, 3) == 0)
