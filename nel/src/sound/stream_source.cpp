@@ -235,7 +235,12 @@ bool CStreamSource::playInt()
 		
 		if (play)
 		{
+			// the mixer sets the gain or the pitch of a source with a user controlled variable when it is registered,
+			// which takes the buffer mutex again: it is registered once the mutex is released
+			NLMISC::TStringId userVarControler = _UserVarControler;
+			_UserVarControler = CStringMapper::emptyId();
 			CSourceCommon::play();
+			_UserVarControler = userVarControler;
 			m_WaitingForPlay = false;
 #ifdef NLSOUND_DEBUG_STREAM
 			// Dump source info
@@ -274,8 +279,15 @@ bool CStreamSource::playInt()
 		}
 	}
 
-	if (!play)
+	if (play)
+	{
+		if (_UserVarControler != CStringMapper::emptyId())
+			mixer->addUserControledSource(this, _UserVarControler);
+	}
+	else
+	{
 		nlwarning("Failed to play physical sound source. This is a serious error");
+	}
 	return play;
 }
 
