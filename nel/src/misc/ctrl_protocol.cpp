@@ -235,6 +235,7 @@ bool CCtrlRegistry::getDirectory(std::string &dir, bool create, std::string &err
 	if (givenText != nullptr && givenText[0] != 0)
 		given = givenText;
 #endif
+	given = CPath::mapProjectDrive(given); // the functions of the system get this path
 	if (!given.empty() && !CPath::isAbsolutePath(given))
 	{
 		error = toString("NEL_CTRL_REGISTRY is '%s', which is not an absolute path: give the absolute folder of a registry of control endpoints, or unset it for the "

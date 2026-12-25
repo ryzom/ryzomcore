@@ -1178,6 +1178,7 @@ bool profilePath(const CJsonValue &entry, const char *key, const std::string &wh
 	}
 	if (!expandVariables(value.getString(), what, path, error))
 		return false;
+	path = CPath::mapProjectDrive(path); // the functions of the system get this path
 	if (!CPath::isAbsolutePath(path))
 	{
 		error = what + " is '" + path + "', which is not an absolute path";

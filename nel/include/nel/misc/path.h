@@ -546,6 +546,7 @@ public:
 	/** Return if a path is absolute or not.
 	 * \param path - The path
 	 * returns true if path is absolute or false if relative.
+	 * A path of the project drive that has a project (see mapProjectDrive) is absolute on every system.
 	 */
 	static bool isAbsolutePath (const std::string &path);
 

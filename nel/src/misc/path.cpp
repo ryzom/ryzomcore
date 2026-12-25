@@ -3255,6 +3255,7 @@ std::string CPath::makePathAbsolute( const std::string &relativePath, const std:
 		return "";
 
 	std::string absolutePath;
+	const std::string mappedPath = mapProjectDrive(relativePath);
 
 #ifdef NL_OS_WINDOWS
 	// Windows network address. Eg.: \\someshare\path
@@ -3271,8 +3272,13 @@ std::string CPath::makePathAbsolute( const std::string &relativePath, const std:
 	}
 	else
 #endif
+	// Path of the project drive, which is not mounted on other systems. Eg.: R:/graphics
+	if (mappedPath != relativePath)
+	{
+		absolutePath = mappedPath;
+	}
 	// Unix filesystem absolute path (works also under Windows)
-	if (relativePath[0] == '/')
+	else if (relativePath[0] == '/')
 	{
 		absolutePath = relativePath;
 	}
@@ -3493,7 +3499,8 @@ bool CPath::isAbsolutePath(const std::string &path)
 	// Unix filesystem absolute path (works also under Windows)
 	if (path[0] == '/') return true;
 
-	return false;
+	// Path of the project drive, which is not mounted on other systems. Eg.: R:/graphics
+	return mapProjectDrive(path) != path;
 }
 
 bool CFile::setRWAccess(const std::string &filenameArg)
