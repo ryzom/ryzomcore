@@ -134,7 +134,10 @@ CSoundManager::CSoundManager(IProgressCallback * /* progressCallBack */)
     ,
 	_Sources(nullptr)
     ,
-	_UserEntitySoundLevel(1.0f)
+	_UserEntitySoundLevel(1.0f),
+	_ListenerPosSet(false),
+	_ListenerOrientationSet(false),
+	m_ListenerVelocitySet(false)
 {
 	_EnableBackgroundMusicAtTime= 0;
 	_GameMusicVolume= 1.f;
@@ -425,6 +428,8 @@ void CSoundManager::loadContinent(const string &name, const NLMISC::CVector& pos
 	// load already stop all sound and unload them before loading new one
 	_AudioMixer->loadBackgroundSound (name, LigoConfig);
 	_AudioMixer->setListenerPos(pos);
+	_ListenerPos = pos;
+	_ListenerPosSet = true;
 }
 
 
@@ -585,6 +590,10 @@ void CSoundManager::init(IProgressCallback *progressCallBack)
 		CVector initpos ( 0.0f, 0.0f, 0.0f );
 		//_AudioMixer->getListener()->setPos( initpos );
 		_AudioMixer->setListenerPos(initpos);
+		// the listener of this mixer was given nothing yet: the next position, orientation and velocity go to it
+		_ListenerPosSet = false;
+		_ListenerOrientationSet = false;
+		m_ListenerVelocitySet = false;
 
 		/*
 		 * Init the particule sound system

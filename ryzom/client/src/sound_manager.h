@@ -139,11 +139,11 @@ public:
 	 */
 	inline void setListenerPos( const NLMISC::CVector &pos)
 	{
-		static NLMISC::CVector oldPos(0.0f, 0.0f, 0.0f);
-		if(oldPos != pos)
+		if(!_ListenerPosSet || _ListenerPos != pos)
 		{
 			_AudioMixer->setListenerPos( pos );
-			oldPos = pos;
+			_ListenerPos = pos;
+			_ListenerPosSet = true;
 		}
 	}
 
@@ -153,11 +153,11 @@ public:
 	 */
 	inline void setListenerVelocity( const NLMISC::CVector &velocity)
 	{
-		static NLMISC::CVector oldVelocity(1564152.0f,1561.0f,846.0f);
-		if(oldVelocity != velocity)
+		if(!m_ListenerVelocitySet || m_ListenerVelocity != velocity)
 		{
 			_AudioMixer->getListener()->setVelocity( velocity );
-			oldVelocity = velocity;
+			m_ListenerVelocity = velocity;
+			m_ListenerVelocitySet = true;
 		}
 	}
 
@@ -168,12 +168,12 @@ public:
 	 */
 	inline void setListenerOrientation( const NLMISC::CVector &front, const NLMISC::CVector &up = NLMISC::CVector(0.0f,0.0f,1.0f) )
 	{
-		static NLMISC::CVector oldFront(1564152.0f,1561.0f,846.0f), oldUp(1564152.0f,1561.0f,846.0f);
-		if(oldFront != front || oldUp != up)
+		if(!_ListenerOrientationSet || _ListenerFront != front || _ListenerUp != up)
 		{
 			_AudioMixer->getListener()->setOrientation( front, up );
-			oldFront = front;
-			oldUp = up;
+			_ListenerFront = front;
+			_ListenerUp = up;
+			_ListenerOrientationSet = true;
 		}
 	}
 
@@ -362,6 +362,15 @@ private:
 
 	/// Gain value for user entity sound.
 	float						_UserEntitySoundLevel;
+
+	/// What the listener of the mixer was last given, so that it is given only what changes. A new mixer has none of it.
+	NLMISC::CVector				_ListenerPos;
+	NLMISC::CVector				_ListenerFront;
+	NLMISC::CVector				_ListenerUp;
+	NLMISC::CVector				m_ListenerVelocity;
+	bool						_ListenerPosSet;
+	bool						_ListenerOrientationSet;
+	bool						m_ListenerVelocitySet;
 
 	/// Music Player and outgame music: re-enable the background music after a while
 	NLMISC::TTime				_EnableBackgroundMusicAtTime;
