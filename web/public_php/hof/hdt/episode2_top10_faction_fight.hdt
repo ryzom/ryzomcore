@@ -1,0 +1,7 @@
+WildcardTables =
+{
+	"nom_Top10_Best_faction_Kill_kami", "storyline.episode2.*.kami.kill.*", "PlayerName", "*", "Sum",
+	"nom_Top10_Best_faction_Kill_karavan", "storyline.episode2.*.karavan.kill.*", "PlayerName", "*", "Sum",
+	"score_Top10_Best_faction_Kill_kami", "storyline.episode2.*.kami.kill.*", "PlayerValue", "*", "Sum",
+	"score_Top10_Best_faction_Kill_karavan", "storyline.episode2.*.karavan.kill.*", "PlayerValue", "*", "Sum",
+};

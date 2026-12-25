@@ -1,0 +1,7 @@
+WildcardTables =
+{
+	"nom_Top10_Best_Guild_Craft_zorai_kami", "storyline.episode2.zorai.kami.craft.*", "GuildName", "*", "Sum",
+	"nom_Top10_Best_Guild_Craft_zorai_karavan", "storyline.episode2.zorai.karavan.craft.*", "GuildName", "*", "Sum",
+	"score_Top10_Best_Guild_Craft_zorai_kami", "storyline.episode2.zorai.kami.craft.*", "GuildValue", "*", "Sum",
+	"score_Top10_Best_Guild_Craft_zorai_karavan", "storyline.episode2.zorai.karavan.craft.*", "GuildValue", "*", "Sum",
+};

@@ -41,29 +41,6 @@ CVariable<uint32>		HoFGeneratorDirUpdatePeriod("hof", "HoFGeneratorDirUpdatePeri
 CHoFGenerator * CHoFGenerator::_Instance = NULL;
 
 // ****************************************************************************
-// Helpers
-// ****************************************************************************
-
-// ****************************************************************************
-static string createSingleQuotedPHPString(const string & s)
-{
-	string res;
-	res += "'";
-	for (uint i = 0; i < s.size(); i++)
-	{
-		// in a single-quoted PHP string, both ' and \ must be escaped
-		if (s[i] == '\'' || s[i] == '\\')
-		{
-			res += "\\";
-		}
-		res += s[i];
-	}
-	res += "'";
-
-	return res;
-}
-
-// ****************************************************************************
 // CHoFGenerator
 // ****************************************************************************
 
@@ -75,6 +52,7 @@ CHoFGenerator::CHoFGenerator()
 	_CurrentHDTFileIndex	= 0;
 	_CurrentSDBReaderIndex	= 0;
 	_CurrentStepIndex		= 0;
+	m_GeneratedData = CJsonValue::object();
 }
 
 // ****************************************************************************
@@ -114,7 +92,7 @@ void CHoFGenerator::serviceUpdate()
 			_CurrentHDTFileIndex	= 0;
 			_CurrentSDBReaderIndex	= 0;
 			_CurrentStepIndex		= 0;
-			_GeneratedScript.clear();
+			m_GeneratedData = CJsonValue::object();
 		}
 	}
 
@@ -149,8 +127,8 @@ const CHoFGenerator::CParsedData & CHoFGenerator::getCurrentStep()
 // ****************************************************************************
 void CHoFGenerator::setNextHDTFile()
 {
-	// clear the generated script
-	_GeneratedScript.clear();
+	// clear the generated data
+	m_GeneratedData = CJsonValue::object();
 
 	// reset step index
 	_CurrentStepIndex = 0;
@@ -166,8 +144,8 @@ void CHoFGenerator::setNextHDTFile()
 // ****************************************************************************
 void CHoFGenerator::setNextSDBReader()
 {
-	// clear the generated script
-	_GeneratedScript.clear();
+	// clear the generated data
+	m_GeneratedData = CJsonValue::object();
 
 	// reset step index
 	_CurrentStepIndex = 0;
@@ -186,40 +164,44 @@ void CHoFGenerator::setNextStep()
 	_CurrentStepIndex++;
 	if (_CurrentStepIndex >= _Steps.size())
 	{
-		H_AUTO(CHoFGenerator_setNextStep_writePHPFile);
+		H_AUTO(CHoFGenerator_setNextStep_writeDataFile);
 
-		// build the PHP file name
+		// build the name of the data file
 		string filePath = WebRootDirectory.get() + toString("/%u/", getCurrentSDBReader().getShardId());
 		string baseName = CFile::getFilenameWithoutExtension(getCurrentHDTFile());
-		string phpFileName = filePath + baseName + ".php";
+		string dataFileName = filePath + baseName + ".json";
 
 		// create the directory if it does not exist
 		if (!CFile::isExists(filePath))
 			CFile::createDirectoryTree(filePath);
 
-		// write the PHP file
-		COFile ofile;
-		if (ofile.open(phpFileName))
+		// The pages of the halls of fame read this file at any moment, so it is replaced in one step
+		try
 		{
-			static const string phpHeader = "<?php\n";
-			static const string phpFooter = "?>\n";
-			
-			ofile.serialBuffer((uint8*)(&phpHeader[0]), (uint)phpHeader.size());
-			ofile.serialBuffer((uint8*)(&_GeneratedScript[0]), (uint)_GeneratedScript.size());
-			ofile.serialBuffer((uint8*)(&phpFooter[0]), (uint)phpFooter.size());
-
-			if (HoFVerbose.get())
+			COFile ofile;
+			if (ofile.open(dataFileName, false, false, true))
 			{
-				nlinfo("script file '%s' has been successfully generated from '%s' for shard %u",
-					phpFileName.c_str(),
-					getCurrentHDTFile().c_str(),
-					getCurrentSDBReader().getShardId()
-					);
+				string json;
+				m_GeneratedData.write(json);
+				ofile.serialBuffer((uint8 *)&json[0], (uint)json.size());
+				ofile.close();
+
+				if (HoFVerbose.get())
+				{
+					nlinfo("data file '%s' has been successfully generated from '%s' for shard %u",
+					    dataFileName.c_str(),
+					    getCurrentHDTFile().c_str(),
+					    getCurrentSDBReader().getShardId());
+				}
+			}
+			else
+			{
+				nlwarning("cannot open file '%s' for writing", dataFileName.c_str());
 			}
 		}
-		else
+		catch (const Exception &e)
 		{
-			nlwarning("cannot open file '%s' for writing", phpFileName.c_str());
+			nlwarning("cannot write file '%s': %s", dataFileName.c_str(), e.what());
 		}
 
 		// set the next SDB reader
@@ -240,7 +222,7 @@ void CHoFGenerator::processGenerationStep()
 	if (_SDBReaders.empty())
 		return;
 
-	// if we begin a new generation loop (a HDT file will generate PHP scripts for all shards)
+	// if we begin a new generation loop (a HDT file will generate a data file for each shard)
 	if (_CurrentSDBReaderIndex == 0 && _CurrentStepIndex == 0)
 	{
 		// parse the HDT file
@@ -259,7 +241,7 @@ void CHoFGenerator::processGenerationStep()
 		if (_Steps.empty())
 		{
 			if (HoFVerbose.get())
-				nlinfo("'%s' is empty, no script will be generated from it", getCurrentHDTFile().c_str());
+				nlinfo("'%s' is empty, nothing will be generated from it", getCurrentHDTFile().c_str());
 
 			// skip empty HDT file
 			setNextHDTFile();
@@ -267,11 +249,11 @@ void CHoFGenerator::processGenerationStep()
 		}
 	}
 
-	// generate a PHP script part
-	if (!generatePHPScript(getCurrentStep(), getCurrentSDBReader(), _GeneratedScript))
+	// generate a part of the data
+	if (!generateData(getCurrentStep(), getCurrentSDBReader(), m_GeneratedData))
 	{
 		if (HoFVerbose.get())
-			nlwarning("script generation from '%s' failed for shard %u", getCurrentHDTFile().c_str(), getCurrentSDBReader().getShardId());
+			nlwarning("data generation from '%s' failed for shard %u", getCurrentHDTFile().c_str(), getCurrentSDBReader().getShardId());
 
 		// skip the SDB reader if an error occurred
 		setNextSDBReader();
@@ -539,9 +521,9 @@ void CHoFGenerator::splitParsedData(const CParsedData & parsedData, std::vector<
 }
 
 // ****************************************************************************
-bool CHoFGenerator::generatePHPScript(const CParsedData & parsedData, const CShardStatDBReader & statDBReader, std::string & phpScript)
+bool CHoFGenerator::generateData(const CParsedData &parsedData, const CShardStatDBReader &statDBReader, CJsonValue &data)
 {
-	H_AUTO(CHoFGenerator_generatePHPScript);
+	H_AUTO(CHoFGenerator_generateData);
 
 	if (parsedData.isEmpty())
 		return true;
@@ -552,7 +534,7 @@ bool CHoFGenerator::generatePHPScript(const CParsedData & parsedData, const CSha
 	// get sorted tables
 	for (uint i = 0; i < parsedData.TableVars.size(); i++)
 	{
-		H_AUTO(CHoFGenerator_generatePHPScript_1);
+		H_AUTO(CHoFGenerator_generateData_1);
 
 		const string & path = parsedData.TableVars[i].Path;
 		if (sortedTablePerPath.find(path) != sortedTablePerPath.end())
@@ -575,7 +557,7 @@ bool CHoFGenerator::generatePHPScript(const CParsedData & parsedData, const CSha
 	// get sorted wildcard tables
 	for (uint i = 0; i < parsedData.WTableVars.size(); i++)
 	{
-		H_AUTO(CHoFGenerator_generatePHPScript_2);
+		H_AUTO(CHoFGenerator_generateData_2);
 
 		const string & pathPattern = parsedData.WTableVars[i].PathPattern;
 		if (sortedWildcardTablesPerPathPattern.find(pathPattern) != sortedWildcardTablesPerPathPattern.end())
@@ -592,9 +574,9 @@ bool CHoFGenerator::generatePHPScript(const CParsedData & parsedData, const CSha
 		nlassert(wildcardTables.size() == NbOps);
 	}
 
-	H_BEFORE(CHoFGenerator_generatePHPScript_3);
+	H_BEFORE(CHoFGenerator_generateData_3);
 
-	// generate PHP script
+	// generate the data
 
 	if (!parsedData.ValueVars.empty())
 	{
@@ -610,7 +592,7 @@ bool CHoFGenerator::generatePHPScript(const CParsedData & parsedData, const CSha
 				return false;
 			}
 
-			phpScript += toString("$%s = %d;\n", valueVar.VarName.c_str(), val);
+			data.set(valueVar.VarName, val);
 		}
 	}
 
@@ -635,7 +617,7 @@ bool CHoFGenerator::generatePHPScript(const CParsedData & parsedData, const CSha
 				val = applyWildcardOp(wValueVar.Op, val, wildcardValues[k]);
 			}
 
-			phpScript += toString("$%s = %d;\n", wValueVar.VarName.c_str(), val);
+			data.set(wValueVar.VarName, val);
 		}
 	}
 
@@ -646,10 +628,8 @@ bool CHoFGenerator::generatePHPScript(const CParsedData & parsedData, const CSha
 			const CTableVar & tableVar = parsedData.TableVars[i];
 
 			const CTable & table = sortedTablePerPath[tableVar.Path];
-			
-			string phpArray;
-			generatePHPArray(tableVar.VarName, table, tableVar.Field, tableVar.MaxRows, phpArray);
-			phpScript += phpArray + "\n";
+
+			generateList(table, tableVar.Field, tableVar.MaxRows, data.member(tableVar.VarName));
 		}
 	}
 
@@ -662,21 +642,19 @@ bool CHoFGenerator::generatePHPScript(const CParsedData & parsedData, const CSha
 			nlassert(wTableVar.Op >= 0 && wTableVar.Op < NbOps);
 			const CTable & table = sortedWildcardTablesPerPathPattern[wTableVar.PathPattern][wTableVar.Op];
 
-			string phpArray;
-			generatePHPArray(wTableVar.VarName, table, wTableVar.Field, wTableVar.MaxRows, phpArray);
-			phpScript += phpArray + "\n";
+			generateList(table, wTableVar.Field, wTableVar.MaxRows, data.member(wTableVar.VarName));
 		}
 	}
 
-	H_AFTER(CHoFGenerator_generatePHPScript_3);
+	H_AFTER(CHoFGenerator_generateData_3);
 
 	return true;
 }
 
 // ****************************************************************************
-void CHoFGenerator::generatePHPArray(const std::string & varName, const CTable & table, TTableField tableField, uint32 maxRows, std::string & phpArray)
+void CHoFGenerator::generateList(const CTable &table, TTableField tableField, uint32 maxRows, CJsonValue &list)
 {
-	H_AUTO(CHoFGenerator_generatePHPArray);
+	H_AUTO(CHoFGenerator_generateList);
 
 	const vector<CTableRow> * tableRows = NULL;
 	bool nameField;
@@ -707,8 +685,7 @@ void CHoFGenerator::generatePHPArray(const std::string & varName, const CTable &
 		return;
 	}
 
-	phpArray.clear();
-	phpArray += toString("$%s = array(", varName.c_str());
+	list = CJsonValue::array();
 
 	uint32 nbRows = (uint32)tableRows->size();
 	if (maxRows < nbRows)
@@ -717,21 +694,10 @@ void CHoFGenerator::generatePHPArray(const std::string & varName, const CTable &
 	for (uint i = 0; i < nbRows; i++)
 	{
 		if (nameField)
-		{
-			phpArray += createSingleQuotedPHPString((*tableRows)[i].Name);
-		}
+			list.push((*tableRows)[i].Name);
 		else
-		{
-			phpArray += toString((*tableRows)[i].Value);
-		}
-
-		if (i < nbRows-1)
-		{
-			phpArray += ",";
-		}
+			list.push((*tableRows)[i].Value);
 	}
-
-	phpArray += ");";
 }
 
 // ****************************************************************************

@@ -1,6 +1,6 @@
 # Ryzom Core web services
 
-The web side of a Ryzom Core shard. `public_php` is the web root: `setup` (install and upgrade), `login` (the login scripts the client talks to), `account` (the account tool), `admin` (the shard admin tool), `ring` (the Ring pages), `webig` (the in-game mail and forum pages), `ticket_system` (the page of the in-game Customer Support window, for now a placeholder that takes no tickets), `stats` and `stats_query` (the client install statistics and their viewer), `crash_report` (the crash report receiver) and `tools` (code that these share). `private_php` stays outside the web root and holds the configuration template and the SQL scripts of the setup and the `webig` page templates; `docs` holds the shard admin how-to.
+The web side of a Ryzom Core shard. `public_php` is the web root: `setup` (install and upgrade), `login` (the login scripts the client talks to), `account` (the account tool), `admin` (the shard admin tool), `ring` (the Ring pages), `webig` (the in-game mail and forum pages), `outpost` and `hof` (the pages of the steles of the outposts and of the camps of Episode 2), `ticket_system` (the page of the in-game Customer Support window, for now a placeholder that takes no tickets), `stats` and `stats_query` (the client install statistics and their viewer), `crash_report` (the crash report receiver) and `tools` (code that these share). `private_php` stays outside the web root and holds the configuration template and the SQL scripts of the setup and the `webig` page templates; `docs` holds the shard admin how-to.
 
 ## Upgrade notes
 
@@ -41,6 +41,12 @@ The `docker-compose.yaml` of the repository publishes the web server and MariaDB
 ### The in-game mail and forum pages
 
 The pages of the mail and of the guild forums are files that `webig/` writes into the users directory and then serves as they are. Older versions put what players sent into some of them unescaped, and in the in-game browser a trusted page can run Lua, so a page written before this version is not served as it is: a mailbox, forum or thread page is written again from its index the first time it is asked for, and a mail is shown as plain text. A request that changes a mailbox or a forum holds a lock of its folder (`index.lock`), so that mails and threads sent at the same moment no longer get one number, and a removed mail is moved aside (`_mail_N.html`) as removed threads were. The pages also check that the login of the session file is still current in the ring database, and that the character of that name on that shard belongs to that account: the mail, like the guild forums, now needs the ring database of the shard unifier (`$RingDBName`).
+
+### The steles of the outposts and of the camps
+
+The primitives of the outposts and of the camps of Episode 2 open pages of `public_php/outpost` and `public_php/hof`. The texts need nothing but the files. The halls of fame show figures that the mail forum service writes: it reads the templates of `HoFHDTDirectory` (`public_php/hof/hdt`) and writes a file of data from each of them, `<name>.json`, to `WebRootDirectory/<shard id>`, which has to be the `$USERS_DIR` of `config.php`, as for the mail. Older versions wrote PHP scripts (`episode2_*.php`) there; nothing reads them, and they can be deleted.
+
+A shard has figures once the values of Episode 2 exist in its statistics database, which `init_episode2_database.cmd` of the level design creates. Until then the pages say that nothing has been recorded yet.
 
 ### The web installer before the install
 

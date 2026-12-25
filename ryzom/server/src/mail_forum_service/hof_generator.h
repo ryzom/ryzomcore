@@ -19,13 +19,16 @@
 #ifndef RY_HOF_GENERATOR_H
 #define RY_HOF_GENERATOR_H
 
+#include "nel/misc/json.h"
+
 #include "shard_stat_db_manager.h"
 
 
 /**
  * The Hall of Fame generator
  * It parses all the 'HoF Data Template' files (.hdt)
- * and generates data in PHP scripts for all shards
+ * and generates a JSON file of data from each of them for all shards. The pages of the halls
+ * of fame read these files. The names in them are as the players wrote them.
  *
  * \author Sebastien 'kxu' Guignot
  * \author Nevrax France
@@ -150,18 +153,18 @@ private:
 	/// \return false if parsing failed
 	bool parseHDTFile(const std::string & fileName, CParsedData & parsedData);
 
-	/// split parsed data to decompose the PHP generation in several steps
+	/// split parsed data to decompose the generation in several steps
 	void splitParsedData(const CParsedData & parsedData, std::vector<CParsedData> & parsedDataVec);
 
-	/// generate PHP script from parsed data
-	/// \param parsedData : parsed data to generate script for
+	/// generate the data from parsed data
+	/// \param parsedData : parsed data to generate the data for
 	/// \param statDBReader : the shard SDB reader to use
-	/// \param phpScript : append the generated script to this string
+	/// \param data : each variable is set as a member of this object
 	/// \return false if generation failed
-	bool generatePHPScript(const CParsedData & parsedData, const CShardStatDBReader & statDBReader, std::string & phpScript);
+	bool generateData(const CParsedData &parsedData, const CShardStatDBReader &statDBReader, NLMISC::CJsonValue &data);
 
-	/// generate a PHP array from a SDB table
-	void generatePHPArray(const std::string & varName, const CTable & table, TTableField tableField, uint32 maxRows, std::string & phpArray);
+	/// generate the list of a field of a SDB table
+	void generateList(const CTable &table, TTableField tableField, uint32 maxRows, NLMISC::CJsonValue &list);
 
 	/// get sorted tables from a path pattern
 	/// \param statDBReader : shard SDB reader
@@ -208,8 +211,8 @@ private:
 	std::vector<CParsedData>		_Steps;
 	uint32							_CurrentStepIndex;
 
-	/// generated PHP script
-	std::string		_GeneratedScript;
+	/// generated data
+	NLMISC::CJsonValue m_GeneratedData;
 };
 
 
