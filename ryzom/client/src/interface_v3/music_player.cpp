@@ -247,6 +247,13 @@ void CMusicPlayer::updateSongs()
 // ***************************************************************************
 void CMusicPlayer::updateSong(const CSongs &song)
 {
+	// the playing song is a copy of its row, taken when it started
+	if (_CurrentSong.Filename == song.Filename)
+	{
+		_CurrentSong.Title = song.Title;
+		_CurrentSong.Length = song.Length;
+	}
+
 	// the folder scan and a playlist can list one file more than once: every row gets it
 	bool known = false;
 	for (uint index = 0; index < _Songs.size(); ++index)
