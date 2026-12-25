@@ -53,7 +53,7 @@ const float BACKGROUND_SOUND_ALTITUDE = 5.0f;
 
 
 CBackgroundSoundManager::CBackgroundSoundManager()
-: _Playing(false), _DoFade(false), _LastPosition(0,0,0)
+: _Playing(false), _DoFade(false), _LastPosition(0,0,0), _LastEnv(CStringMapper::emptyId())
 {
 	for (uint i=0; i<UAudioMixer::TBackgroundFlags::NB_BACKGROUND_FLAGS; ++i)
 	{
@@ -898,6 +898,8 @@ void CBackgroundSoundManager::updateBackgroundStatus()
 					{
 						// use the cluster system
 						rootCluster->setEnvironmentFx(first->FxName);
+						// the next zone without clusters sets its env again, even the one set before them
+						_LastEnv = CStringMapper::emptyId();
 					}
 					else
 					{
