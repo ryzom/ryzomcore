@@ -683,6 +683,85 @@ void CDriverGL3::setWindowIcon(const std::vector<NLMISC::CBitmap> &bitmaps)
 
 // --------------------------------------------------
 #if defined(NL_OS_UNIX) && !defined(NL_OS_MAC) && !defined(__EMSCRIPTEN__)
+// An X error of glXCreateContextAttribsARB (BadMatch, GLXBadFBConfig: the server has no such context) only
+// means that there is no core profile: the legacy context is made instead
+static bool s_CoreContextError = false;
+static int coreContextErrorHandler(Display * /* dpy */, XErrorEvent * /* event */)
+{
+	s_CoreContextError = true;
+	return 0;
+}
+
+// A core profile context of OpenGL 3.3 or later for the visual (the driver needs no more: the contexts of the
+// compatibility profile are not there on every system, macOS has none), a debug context when asked for. Null
+// when the server cannot make one, with the reason in English
+static GLXContext createGlxCoreContext(Display *dpy, XVisualInfo *visualInfo, bool debugContext, std::string &reason)
+{
+	const char *glxExtensions = glXQueryExtensionsString(dpy, visualInfo->screen);
+	if (!glxExtensions || !strstr(glxExtensions, "GLX_ARB_create_context_profile"))
+	{
+		reason = "it has no GLX_ARB_create_context_profile to ask for a core profile with";
+		return nullptr;
+	}
+
+	PFNGLXCREATECONTEXTATTRIBSARBPROC createContextAttribs = (PFNGLXCREATECONTEXTATTRIBSARBPROC)glXGetProcAddressARB((const GLubyte *)"glXCreateContextAttribsARB");
+	if (!createContextAttribs)
+	{
+		reason = "it has no glXCreateContextAttribsARB to ask for a core profile with";
+		return nullptr;
+	}
+
+	// the frame buffer configuration of the visual chosen for the window
+	int configCount = 0;
+	GLXFBConfig *configs = glXGetFBConfigs(dpy, visualInfo->screen, &configCount);
+	GLXFBConfig config = nullptr;
+	for (int i = 0; configs && i < configCount && !config; ++i)
+	{
+		int visualId = 0;
+		if (glXGetFBConfigAttrib(dpy, configs[i], GLX_VISUAL_ID, &visualId) == Success && (VisualID)visualId == visualInfo->visualid)
+			config = configs[i];
+	}
+
+	GLXContext ctx = nullptr;
+	if (config)
+	{
+		// a debug context for IDriver::DiagnosticDebugOutput, as on Windows
+		const int attribs[] = {
+			GLX_CONTEXT_MAJOR_VERSION_ARB, 3,
+			GLX_CONTEXT_MINOR_VERSION_ARB, 3,
+			GLX_CONTEXT_PROFILE_MASK_ARB, GLX_CONTEXT_CORE_PROFILE_BIT_ARB,
+			GLX_CONTEXT_FLAGS_ARB, debugContext ? GLX_CONTEXT_DEBUG_BIT_ARB : 0,
+			None
+		};
+
+		XSync(dpy, False);
+		s_CoreContextError = false;
+		XErrorHandler previousHandler = XSetErrorHandler(coreContextErrorHandler);
+		ctx = createContextAttribs(dpy, config, nullptr, True, attribs);
+		XSync(dpy, False);
+		XSetErrorHandler(previousHandler);
+
+		if (s_CoreContextError && ctx)
+		{
+			glXDestroyContext(dpy, ctx);
+			ctx = nullptr;
+		}
+		if (!ctx)
+			reason = "the X server gives no context of the OpenGL 3.3 core profile";
+	}
+	else
+	{
+		reason = NLMISC::toString("no frame buffer configuration has the visual 0x%lx of the window", (unsigned long)visualInfo->visualid);
+	}
+
+	if (configs)
+		XFree(configs);
+
+	return ctx;
+}
+#endif
+
+#if defined(NL_OS_UNIX) && !defined(NL_OS_MAC) && !defined(__EMSCRIPTEN__)
 static Bool WaitForNotify(Display *dpy, XEvent *event, XPointer arg)
 {
 	return (event->type == MapNotify) && (event->xmap.window == reinterpret_cast<Window>(arg));
@@ -1265,11 +1344,22 @@ bool CDriverGL3::setDisplay(nlWindow wnd, const GfxMode &mode, bool show, bool r
 
 	_visual_info = visual_info;
 
-	// TODO: Use glXCreateContextAttribsARB with GLX_CONTEXT_CORE_PROFILE_BIT_ARB
-	// to request a GL 3.3 core profile context. This requires switching from
-	// glXChooseVisual to glXChooseFBConfig, and dynamically loading
-	// glXCreateContextAttribsARB via glXGetProcAddress.
-	_ctx = glXCreateContext (_dpy, visual_info, None, GL_TRUE);
+	// A core profile context first: what glXCreateContext gives is a context of the compatibility profile, which
+	// is OpenGL 3.3 or later only on some implementations. The legacy context of the visual when the server has
+	// no core profile: setupDisplay refuses it when it is below OpenGL 3.3, and names what it found.
+	const bool debugContext = (m_Diagnostics & DiagnosticDebugOutput) != 0;
+	std::string legacyReason;
+	_ctx = createGlxCoreContext(_dpy, visual_info, debugContext, legacyReason);
+	if (_ctx != nullptr)
+	{
+		recordDecision("context", "Context", debugContext ? "OpenGL 3.3 core profile, debug context" : "OpenGL 3.3 core profile", "asked for through GLX_ARB_create_context_profile");
+	}
+	else
+	{
+		_ctx = glXCreateContext(_dpy, visual_info, None, GL_TRUE);
+		if (_ctx != nullptr)
+			recordDecision("context", "Context", "the context the system gives", legacyReason);
+	}
 	if (_ctx == nullptr)
 	{
 		nlwarning("3D: glXCreateContext() failed");
