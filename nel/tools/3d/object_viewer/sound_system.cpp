@@ -72,9 +72,9 @@ void CSoundSystem::initSoundSystem ()
 	}
 	catch(const NLMISC::Exception &e)
 	{
-		// in case of exeption during mixer init, the mixer is destroyed !
 		string mess = string("Unable to init sound :") + e.what();
 		nlwarning ("Init sound: %s", mess.c_str());
+		delete _AudioMixer;
 		_AudioMixer = NULL;
 		return;
 	}

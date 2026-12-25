@@ -112,9 +112,9 @@ void CSoundSystem::init()
 	}
 	catch(NLMISC::Exception &e)
 	{
-		// in case of exeption during mixer init, the mixer is destroyed !
 		std::string mess = std::string("Unable to init sound :") + e.what();
 		nlwarning ("Init sound: %s", mess.c_str());
+		delete _AudioMixer;
 		_AudioMixer = NULL;
 		QSettings *settings = Core::ICore::instance()->settings();
 		if (settings->group() == Constants::OBJECT_VIEWER_SECTION)

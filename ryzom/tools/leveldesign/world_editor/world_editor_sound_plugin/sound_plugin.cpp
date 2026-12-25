@@ -66,6 +66,7 @@ CSoundPlugin::CSoundPlugin()
 
 CSoundPlugin::~CSoundPlugin()
 {
+	delete _Mixer;
 }
 
 void CSoundPlugin::progress (float progressValue)
@@ -198,6 +199,8 @@ void CSoundPlugin::ReInit()
 	}
 	catch(...)
 	{
+		delete _Mixer;
+		_Mixer = NULL;
 		MessageBox(NULL, _T("Error while initializing audio mixer.\n"), _T("ERROR"), MB_ICONERROR);
 		exit(1);
 	}
