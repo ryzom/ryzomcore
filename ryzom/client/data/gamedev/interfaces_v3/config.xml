@@ -1760,6 +1760,8 @@ This MUST follow the Enum MISSION_DESC::TIconId
 
 <!-- Variable incremented by the skill manager whenever any skill cahnge (not progress bar) -->
 <variable entry="UI:VARIABLES:TRACK_SKILL_CHANGE" type="sint32" value="0" />
+<!-- The same for any change of the level or of the progress bar of a skill -->
+<variable entry="UI:VARIABLES:TRACK_SKILL_PROGRESS" type="sint32" value="0" />
 
 
 <!-- User Guild Grade. 0 if user has no guild or if it is the leader -->
@@ -1773,6 +1775,9 @@ This MUST follow the Enum MISSION_DESC::TIconId
 <variable entry="UI:SAVE:PLAYER:DISP_SAP" type="sint32" value="1" />
 <variable entry="UI:SAVE:PLAYER:DISP_STA" type="sint32" value="1" />
 <variable entry="UI:SAVE:PLAYER:DISP_FOC" type="sint32" value="1" />
+<variable entry="UI:SAVE:PLAYER:DISP_SKILL" type="sint32" value="0" />
+<!-- Written by the skill manager: the skill that gained experience last, -1 if none yet -->
+<variable entry="UI:SAVE:PLAYER:LAST_SKILL" type="sint32" value="-1" />
 
 <!-- If player wants the Current Action window out of the player window -->
 <variable entry="UI:SAVE:ACT_BAR_OUT" type="sint32" value="1" />

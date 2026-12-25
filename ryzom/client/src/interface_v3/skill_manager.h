@@ -198,6 +198,8 @@ private:
 	/// Nodes on skill values and base values
 	NLMISC::CCDBNodeLeaf			*_SkillValues[SKILLS::NUM_SKILLS];
 	NLMISC::CCDBNodeLeaf			*_SkillBaseValues[SKILLS::NUM_SKILLS];
+	/// Nodes on the progress of the skills to their next level (0 to 255)
+	NLMISC::CCDBNodeLeaf *_SkillProgress[SKILLS::NUM_SKILLS];
 
 	// Max child baseskill value (used when checking requirements)
 	uint32					_MaxChildBaseSkillValue[SKILLS::NUM_SKILLS];
@@ -219,9 +221,15 @@ private:
 	// Cache to know if skill really changed (not PROGRESS_BAR)
 	sint32					_CacheSkillValues[SKILLS::NUM_SKILLS];
 	sint32					_CacheSkillBaseValues[SKILLS::NUM_SKILLS];
+	// The same for PROGRESS_BAR, to know which skill gained experience
+	sint32 _CacheSkillProgress[SKILLS::NUM_SKILLS];
 
 	// A node incremented at each change of skill (the number is not relevant)
 	NLMISC::CCDBNodeLeaf			*_TrackSkillChange;
+	// The same for each change of the level or of the progress of a skill
+	NLMISC::CCDBNodeLeaf *_TrackSkillProgress;
+	// The skill that gained experience last, saved with the interface
+	NLMISC::CCDBNodeLeaf *_LastSkill;
 
 	// "Title of the player" Management
 	// -----------------------------------------------------------------------------

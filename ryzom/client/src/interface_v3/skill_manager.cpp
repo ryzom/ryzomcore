@@ -65,12 +65,16 @@ CSkillManager::CSkillManager()
 	{
 		_SkillValues[i] = nullptr;
 		_SkillBaseValues[i] = nullptr;
+		_SkillProgress[i] = nullptr;
 		_MaxChildBaseSkillValue[i] = 0;
 		_CacheSkillValues[i]= 0;
 		_CacheSkillBaseValues[i]= 0;
+		_CacheSkillProgress[i] = 0;
 	}
 
 	_TrackSkillChange = nullptr;
+	_TrackSkillProgress = nullptr;
+	_LastSkill = nullptr;
 }
 
 // ***************************************************************************
@@ -154,6 +158,7 @@ void CSkillManager::initInGame()
 	{
 		_SkillValues[i] = pCDBM->getDbProp(toString("SERVER:CHARACTER_INFO:SKILLS:%d:SKILL", i), false);
 		_SkillBaseValues[i] = pCDBM->getDbProp(toString("SERVER:CHARACTER_INFO:SKILLS:%d:BaseSKILL", i), false);
+		_SkillProgress[i] = pCDBM->getDbProp(toString("SERVER:CHARACTER_INFO:SKILLS:%d:PROGRESS_BAR", i), false);
 	}
 
 	// compute max child values
@@ -161,6 +166,9 @@ void CSkillManager::initInGame()
 
 	// Get a node used to inform interface that a skill has changed
 	_TrackSkillChange = pCDBM->getDbProp("UI:VARIABLES:TRACK_SKILL_CHANGE", true);
+	// The same for a change of the progress, and the skill that gained experience last
+	_TrackSkillProgress = pCDBM->getDbProp("UI:VARIABLES:TRACK_SKILL_PROGRESS", true);
+	_LastSkill = pCDBM->getDbProp("UI:SAVE:PLAYER:LAST_SKILL", true);
 	// Add a branch observer on skill value change
 	pCDBM->addBranchObserver("SERVER:CHARACTER_INFO:SKILLS", &_SkillChangeObs);
 }
@@ -176,12 +184,16 @@ void CSkillManager::uninitInGame()
 	{
 		_SkillValues[i] = nullptr;
 		_SkillBaseValues[i] = nullptr;
+		_SkillProgress[i] = nullptr;
 		_MaxChildBaseSkillValue[i] = 0;
 		_CacheSkillValues[i]= 0;
 		_CacheSkillBaseValues[i]= 0;
+		_CacheSkillProgress[i] = 0;
 	}
 
 	_TrackSkillChange = nullptr;
+	_TrackSkillProgress = nullptr;
+	_LastSkill = nullptr;
 
 	contReset(_TitlesUnblocked);
 
@@ -479,8 +491,12 @@ void	CSkillManager::onSkillChange()
 {
 	// **** Check cache (don't call onSkillChange if just PROGRESS_BAR changed)
 	bool	someChange= false;
+	bool progressChange = false;
+	sint32 gainingSkill = -1;
 	for(uint i=0;i<SKILLS::NUM_SKILLS;i++)
 	{
+		const bool wasOpen = _CacheSkillBaseValues[i] != 0;
+		bool gain = false;
 		// SKILL
 		if(_SkillValues[i])
 		{
@@ -499,10 +515,37 @@ void	CSkillManager::onSkillChange()
 			if(val!=_CacheSkillBaseValues[i])
 			{
 				someChange= true;
+				gain = true;
 				_CacheSkillBaseValues[i]= val;
 				// NB: cannot break, because must update all cache
 			}
 		}
+		// PROGRESS_BAR
+		if (_SkillProgress[i])
+		{
+			sint32 val = _SkillProgress[i]->getValue32();
+			if (val != _CacheSkillProgress[i])
+			{
+				gain = true;
+				_CacheSkillProgress[i] = val;
+			}
+		}
+		if (gain)
+		{
+			progressChange = true;
+			// a skill that has just opened gained nothing itself, its parent did
+			if (wasOpen)
+				gainingSkill = (sint32)i;
+		}
+	}
+
+	if (progressChange)
+	{
+		// the values received at the login are no gain
+		if (_LastSkill && gainingSkill >= 0 && !IngameDbMngr.initInProgress())
+			_LastSkill->setValue32(gainingSkill);
+		if (_TrackSkillProgress)
+			_TrackSkillProgress->setValue32(_TrackSkillProgress->getValue32() + 1);
 	}
 
 	// **** only if some true change

@@ -40,10 +40,6 @@
 	<action handler="set" params="target='ui:interface:target:x'|value=4" />
 	<action handler="set" params="target='ui:interface:target:y'|value=sub(sub(getprop('ui:interface:h'),getprop('ui:interface:player:h')),8)" />
 	<action handler="set_transparent" params="ui:interface:target" />
-
-	<!-- Skill progress -->
-	<action handler="set" params="target='ui:interface:skill_tracker:x'|value=4" />
-	<action handler="set" params="target='ui:interface:skill_tracker:y'|value=200" />
 	
 	<!-- Team -->
 	<action handler="set" params="target='ui:interface:team_list:x'|value=4" />
@@ -249,6 +245,7 @@
 	<action handler="set" params="dblink=UI:SAVE:PLAYER:DISP_SAP|value=1" />
 	<action handler="set" params="dblink=UI:SAVE:PLAYER:DISP_STA|value=1" />
 	<action handler="set" params="dblink=UI:SAVE:PLAYER:DISP_FOC|value=1" />
+	<action handler="set" params="dblink=UI:SAVE:PLAYER:DISP_SKILL|value=0" />
 	<action handler="set" params="dblink=UI:SAVE:ACT_BAR_OUT|value=1" />
 
 	<action handler="set" params="dblink=UI:SAVE:CHAT:FONT_SIZE|value=10" />

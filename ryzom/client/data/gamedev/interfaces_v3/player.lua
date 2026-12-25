@@ -44,12 +44,14 @@ end
 
 
 ------------------------------------------------------------------------------------------------------------
--- Update player bars in function of what we wants to display (we can hide each one of the 3 bars : sap,stamina and focus)
+-- Update player bars in function of what we wants to display (we can hide each one of the 3 bars : sap,stamina and focus,
+-- and the skill that gained experience last)
 function game:updatePlayerBars()
 
 	local dispSap = getDbProp('UI:SAVE:PLAYER:DISP_SAP');
 	local dispSta = getDbProp('UI:SAVE:PLAYER:DISP_STA');
 	local dispFoc = getDbProp('UI:SAVE:PLAYER:DISP_FOC');
+	local dispSkill = getDbProp('UI:SAVE:PLAYER:DISP_SKILL');
 	
 	local ui = getUI('ui:interface:player:content');
 
@@ -64,48 +66,51 @@ function game:updatePlayerBars()
 	ui.b_foc.active = (dispFoc == 1);
 	ui.jfoc.active = (dispFoc == 1);
 
-	-- choose good y-position
+	ui.skill.active = (dispSkill == 1);
 
-	local totalBarDisp = dispSap + dispSta + dispFoc;
-	if (totalBarDisp == 3) then
+	-- choose good y-position: each displayed one goes under the one before
 
-		ui.b_sap.y = -20;
-		ui.b_sta.y = -35;
-		ui.b_foc.y = -50;
-		ui.current_action.y = -65;
-
-	elseif (totalBarDisp == 2) then
-
-		if (dispSap == 0) then
-			ui.b_sta.y = -20;
-			ui.b_foc.y = -35;
-		end
-
-		if (dispSta == 0) then
-			ui.b_sap.y = -20;
-			ui.b_foc.y = -35;
-		end
-
-		if (dispFoc == 0) then
-			ui.b_sap.y = -20;
-			ui.b_sta.y = -35;
-		end
-
-		ui.current_action.y = -50;
-
-	elseif (totalBarDisp == 1) then
-
-		ui.b_sta.y = -20;
-		ui.b_foc.y = -20;
-		ui.b_sta.y = -20;
-
-		ui.current_action.y = -35;
-
-	else
-		ui.current_action.y = -20;
+	local y = -20;
+	if (dispSap == 1) then
+		ui.b_sap.y = y;
+		y = y - 15;
 	end
+	if (dispSta == 1) then
+		ui.b_sta.y = y;
+		y = y - 15;
+	end
+	if (dispFoc == 1) then
+		ui.b_foc.y = y;
+		y = y - 15;
+	end
+	if (dispSkill == 1) then
+		ui.skill.y = y - 2;
+		y = y - 34;
+	end
+	ui.current_action.y = y;
+end
 
 
+------------------------------------------------------------------------------------------------------------
+-- Update the skill that gained experience last: its name, its level and its progress to the next one
+function game:updatePlayerSkill()
+	local ui = getUI('ui:interface:player:content:skill');
+	local skill = getDbProp('UI:SAVE:PLAYER:LAST_SKILL');
+	local known = (skill >= 0);
+
+	ui.skill_hint.active = not known;
+	ui.skill_name.active = known;
+	ui.skill_level.active = known;
+	ui.skill_bar.active = known;
+
+	if (known) then
+		local dbSkill = 'SERVER:CHARACTER_INFO:SKILLS:' .. skill;
+		local progress = getDbProp(dbSkill .. ':PROGRESS_BAR'); -- 0 to 255
+		ui.skill_name.hardtext = getSkillLocalizedName(skill);
+		ui.skill_level.hardtext = tostring(getDbProp(dbSkill .. ':BaseSKILL'));
+		ui.skill_bar.skill_progress.hardtext = math.floor(progress * 100 / 255) .. '%';
+		ui.skill_bar.jauge_bar.w = math.floor(156 * progress / 255);
+	end
 end
 
 

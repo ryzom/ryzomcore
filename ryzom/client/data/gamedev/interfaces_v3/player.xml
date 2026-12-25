@@ -55,8 +55,10 @@
 	<action id="sap_bardisplay" name="uiSapBarDisplay" handler="set" params="dblink=UI:SAVE:PLAYER:DISP_SAP|value=not(@UI:SAVE:PLAYER:DISP_SAP)" />
 	<action id="sta_bardisplay" name="uiStaBarDisplay" handler="set" params="dblink=UI:SAVE:PLAYER:DISP_STA|value=not(@UI:SAVE:PLAYER:DISP_STA)" />
 	<action id="foc_bardisplay" name="uiFocBarDisplay" handler="set" params="dblink=UI:SAVE:PLAYER:DISP_FOC|value=not(@UI:SAVE:PLAYER:DISP_FOC)" />
+	<action id="skill_bardisplay" name="uiSkillBarDisplay" handler="set" params="dblink=UI:SAVE:PLAYER:DISP_SKILL|value=not(@UI:SAVE:PLAYER:DISP_SKILL)" />
 </group>
-<link expr="depends(@UI:SAVE:PLAYER:DISP_SAP, @UI:SAVE:PLAYER:DISP_STA, @UI:SAVE:PLAYER:DISP_FOC)" action="lua" params="game:updatePlayerBars()" />
+<link expr="depends(@UI:SAVE:PLAYER:DISP_SAP, @UI:SAVE:PLAYER:DISP_STA, @UI:SAVE:PLAYER:DISP_FOC, @UI:SAVE:PLAYER:DISP_SKILL)" action="lua" params="game:updatePlayerBars()" />
+<link expr="depends(@UI:SAVE:PLAYER:LAST_SKILL, @UI:VARIABLES:TRACK_SKILL_PROGRESS)" action="lua" params="game:updatePlayerSkill()" />
 <link expr="depends(@SERVER:CHARACTER_INFO:PVP_FACTION_TAG)" action="lua" params="game:updatePvpTag()" />
 <!-- ************** -->
 <!-- CURRENT ACTION -->
@@ -148,6 +150,21 @@
 		<instance template="jauge_score" id="jsap" posparent="b_sap" posref="TL TL" color="133 189 5 255" color_gray="100 141 3 255" text="uiSap" val="%player_sap" maxval="%player_sap_max" val_bar="%player_sap_percent" tooltip="uittGaugesSap" />
 		<instance template="jauge_score" id="jsta" posparent="b_sta" posref="TL TL" color="202 67 152 255" color_gray="151 50 114 255" text="uiStamina" val="%player_sta" maxval="%player_sta_max" val_bar="%player_sta_percent" tooltip="uittGaugesSta" />
 		<instance template="jauge_score" id="jfoc" posparent="b_foc" posref="TL TL" color="31 155 197 255" color_gray="23 116 147 255" text="uiFocus" val="%player_focus" maxval="%player_focus_max" val_bar="%player_focus_percent" tooltip="uittGaugesFoc" />
+		<!-- The skill that gained experience last, its level and its progress to the next one (display only if user wants to).
+			Filled by game:updatePlayerSkill(), placed by game:updatePlayerBars() -->
+		<group id="skill" posref="TL TL" x="0" y="-67" w="164" h="32" active="false" group_onclick_l="set" group_params_l="target_property=ui:interface:phrase_book:active|value=1">
+			<view type="text" id="skill_name" posref="TL TL" x="0" y="-2" color="255 255 255 255" global_color="true" fontsize="9" shadow="true" hardtext="" line_maxw="136" over_extend_view_text="true" />
+			<view type="text" id="skill_level" posref="TR TR" x="-4" y="-2" color="255 255 255 255" global_color="true" fontsize="9" shadow="true" hardtext="" />
+			<view type="text" id="skill_hint" posref="TL TL" x="0" y="-2" color="200 200 200 255" global_color="false" fontsize="10" shadow="true" hardtext="uiSkillTrackerHint" multi_line="true" line_maxw="160" />
+			<group id="skill_bar" posref="TL TL" x="0" y="-16" w="164" h="16">
+				<view type="bitmap" id="b_skill" posref="TL TL" texture="slot_jauge.tga" inherit_gc_alpha="false" />
+				<group id="jauge_bar" posref="TL TL" w="0" h="16">
+					<view type="bitmap" id="jauge_graph" posref="TL TL" texture="jauge.tga" color="214 170 40 255" global_color="false" />
+				</group>
+				<view type="text" id="skill_progress" posref="MM MM" x="0" y="0" color="255 255 255 255" global_color="false" fontsize="10" shadow="true" hardtext="" render_layer="2" />
+			</group>
+			<ctrl type="tooltip" id="tt_skill" instant_help="true" posref="TL TL" x="0" y="0" sizeref="wh" w="0" h="0" tooltip="uittGaugesSkill" tooltip_parent="win" />
+		</group>
 		<!-- Action Progression (display only if user wants to). Important to set active by default, to have correct reset.xml behaviour -->
 		<instance template="t_current_action_bar" id="current_action" x="0" y="-65" tooltip_parent="win" active="false" />
 		<link expr="eq(@UI:SAVE:ACT_BAR_OUT,0)" target="current_action:active" />
