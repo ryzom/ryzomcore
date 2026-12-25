@@ -881,8 +881,7 @@ void CCharacter::destroyItem(INVENTORIES::TInventory invId, uint32 slot, uint32 
 		{
 			if( slot == _RingXpCatalyserSlot )
 			{
-//				_PropertyDatabase.setProp( "CHARACTER_INFO:RING_XP_CATALYSER:Count", remainingQuantity );
-				CBankAccessor_PLR::getCHARACTER_INFO().getRING_XP_CATALYSER().setCount(_PropertyDatabase, checkedCast<uint16>(remainingQuantity) );
+				updateRingXpCatalyserInDB();
 			}
 		}
 	}
@@ -3096,10 +3095,7 @@ void CCharacter::useItem(uint32 slot)
 		useXpCatalyser( slot );
 		if( form->XpCatalyser->IsRingCatalyser )
 		{
-//			_PropertyDatabase.setProp( "CHARACTER_INFO:RING_XP_CATALYSER:Level", item->quality() );
-			CBankAccessor_PLR::getCHARACTER_INFO().getRING_XP_CATALYSER().setLevel(_PropertyDatabase, item->quality() );
-//			_PropertyDatabase.setProp( "CHARACTER_INFO:RING_XP_CATALYSER:Count", item->getStackSize() );
-			CBankAccessor_PLR::getCHARACTER_INFO().getRING_XP_CATALYSER().setCount(_PropertyDatabase, checkedCast<uint16>(item->getStackSize()) );
+			updateRingXpCatalyserInDB();
 		}
 		else
 		{
@@ -3231,16 +3227,12 @@ void CCharacter::stopUseItem( bool isRingCatalyser )
 	}
 	else
 	{
-		CPlayer * p = PlayerManager.getPlayer(PlayerManager.getPlayerId( getId() ));
-		BOMB_IF(p == NULL,"Failed to find player record for character: "<<getId().toString(),return);
-		if (p->isTrialPlayer())
-		{		
+		// the catalyser that stands for the double xp gain cannot be stopped
+		if (_RingXpCatalyserSlot != INVENTORIES::INVALID_INVENTORY_SLOT || !gainsDoubleXp())
+		{
 			PHRASE_UTILITIES::sendDynamicSystemMessage( _EntityRowId, "XP_CATALYSER_NO_MORE_ACTIVE");
 			_RingXpCatalyserSlot = INVENTORIES::INVALID_INVENTORY_SLOT;
-	//		_PropertyDatabase.setProp( "CHARACTER_INFO:RING_XP_CATALYSER:Level", 0 );
-			CBankAccessor_PLR::getCHARACTER_INFO().getRING_XP_CATALYSER().setLevel(_PropertyDatabase, 0 );
-	//		_PropertyDatabase.setProp( "CHARACTER_INFO:RING_XP_CATALYSER:Count", 0 );
-			CBankAccessor_PLR::getCHARACTER_INFO().getRING_XP_CATALYSER().setCount(_PropertyDatabase, 0 );
+			updateRingXpCatalyserInDB();
 		}
 	}
 }

@@ -1651,6 +1651,20 @@ void CPlayerManager::onNPCIconTimerChanged(NLMISC::IVariable &var)
 }
 
 //---------------------------------------------------
+// onNonTrialDoubleXpGainChanged
+//---------------------------------------------------
+void CPlayerManager::onNonTrialDoubleXpGainChanged(NLMISC::IVariable &var)
+{
+	const CPlayerManager::TMapPlayers &players = PlayerManager.getPlayers();
+	for (CPlayerManager::TMapPlayers::const_iterator it = players.begin(); it != players.end(); ++it)
+	{
+		CCharacter *character = it->second.Player->getActiveCharacter();
+		if (character)
+			character->updateRingXpCatalyserInDB();
+	}
+}
+
+//---------------------------------------------------
 // tickUpdate :
 //---------------------------------------------------
 void CPlayerManager::tickUpdate()

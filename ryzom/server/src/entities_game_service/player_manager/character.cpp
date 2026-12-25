@@ -3219,13 +3219,7 @@ void CCharacter::postLoadTreatment()
 		computeMiscBonus();
 	}
 
-	// Always enable XP Catalyaer for non-trial accounts
-	CPlayer * p = PlayerManager.getPlayer(PlayerManager.getPlayerId( getId() ));
-	if (!p->isTrialPlayer())
-	{
-		CBankAccessor_PLR::getCHARACTER_INFO().getRING_XP_CATALYSER().setLevel(_PropertyDatabase, 250);
-		CBankAccessor_PLR::getCHARACTER_INFO().getRING_XP_CATALYSER().setCount(_PropertyDatabase, 999);
-	}
+	updateRingXpCatalyserInDB();
 
 	{
 		H_AUTO(CItemServiceManager);
@@ -7275,6 +7269,43 @@ void CCharacter::sendPetCustomNameToClient(uint8 petIndex)
 
 
 //-----------------------------------------------
+//		gainsDoubleXp
+//-----------------------------------------------
+bool CCharacter::gainsDoubleXp() const
+{
+	if (!NonTrialDoubleXpGain.get())
+		return false;
+	const CPlayer *p = PlayerManager.getPlayer(PlayerManager.getPlayerId(getId()));
+	return p != NULL && !p->isTrialPlayer();
+}
+
+//-----------------------------------------------
+//		updateRingXpCatalyserInDB
+//-----------------------------------------------
+void CCharacter::updateRingXpCatalyserInDB()
+{
+	uint16 level = 0;
+	uint16 count = 0;
+	if (gainsDoubleXp())
+	{
+		// the best catalyser, in a number that never goes down
+		level = 250;
+		count = 999;
+	}
+	else if (_RingXpCatalyserSlot != INVENTORIES::INVALID_INVENTORY_SLOT)
+	{
+		const CGameItemPtr item = _Inventory[INVENTORIES::bag]->getItem(_RingXpCatalyserSlot);
+		if (item != NULL)
+		{
+			level = checkedCast<uint16>(item->quality());
+			count = checkedCast<uint16>(item->getStackSize());
+		}
+	}
+	CBankAccessor_PLR::getCHARACTER_INFO().getRING_XP_CATALYSER().setLevel(_PropertyDatabase, level);
+	CBankAccessor_PLR::getCHARACTER_INFO().getRING_XP_CATALYSER().setCount(_PropertyDatabase, count);
+}
+
+//-----------------------------------------------
 //		addCatalyserXpBonus
 //-----------------------------------------------
 bool CCharacter::addCatalyserXpBonus( uint32& slot, SSkill * skill, double xpGain, double& xpBonus, uint32& stackSizeToRemove,
@@ -7431,7 +7462,12 @@ double CCharacter::addXpToSkillInternal( double XpGain, const std::string& ContS
 	// Don't take away cats if free trial limit reached and there is no DP.
 	bool bConsumeCats = ! ( bFreeTrialLimitReached && _DeathPenalties->isNull() );
 
-	if( bConsumeCats && (addXpMode != AddXpToSkillBranch) )
+	if (bConsumeCats && (addXpMode != AddXpToSkillBranch) && gainsDoubleXp())
+	{
+		// the double gain takes the place of the catalysers, they are not used up
+		xpBonus = XpGain;
+	}
+	else if( bConsumeCats && (addXpMode != AddXpToSkillBranch) )
 	{
 		if( _XpCatalyserSlot != INVENTORIES::INVALID_INVENTORY_SLOT )
 		{
@@ -7446,14 +7482,8 @@ double CCharacter::addXpToSkillInternal( double XpGain, const std::string& ContS
 		{
 			if( addCatalyserXpBonus( _RingXpCatalyserSlot, skill, XpGain, ringXpBonus, ringStackSizeToRemove, ringCatalyserLvl, ringCatalyserCount ) )
 			{
-//				_PropertyDatabase.setProp( "CHARACTER_INFO:RING_XP_CATALYSER:Count", ringCatalyserCount );
-				CBankAccessor_PLR::getCHARACTER_INFO().getRING_XP_CATALYSER().setCount(_PropertyDatabase, checkedCast<uint16>(ringCatalyserCount) );
+				updateRingXpCatalyserInDB();
 			}
-		}
-
-		if (!p->isTrialPlayer())
-		{
-			xpBonus = XpGain;
 		}
 	}
 
@@ -7571,7 +7601,7 @@ double CCharacter::addXpToSkillInternal( double XpGain, const std::string& ContS
 			paramsP[2].Int = max((sint32)1, sint32(100*(XpGain - xpBonus - ringXpBonus)));
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_EntityRowId, "XP_CATALYSER_PROGRESS_NORMAL_GAIN", paramsP);
 
-			if( xpBonus > 0 )
+			if (stackSizeToRemove > 0)
 			{
 				SM_STATIC_PARAMS_2(paramsC, STRING_MANAGER::integer, STRING_MANAGER::integer);
 				paramsC[0].Int = stackSizeToRemove;
@@ -7579,7 +7609,7 @@ double CCharacter::addXpToSkillInternal( double XpGain, const std::string& ContS
 				PHRASE_UTILITIES::sendDynamicSystemMessage(_EntityRowId, "XP_CATALYSER_CONSUME", paramsC);
 			}
 
-			if( ringXpBonus > 0 )
+			if (ringStackSizeToRemove > 0)
 			{
 				SM_STATIC_PARAMS_2(paramsC, STRING_MANAGER::integer, STRING_MANAGER::integer);
 				paramsC[0].Int = ringStackSizeToRemove;

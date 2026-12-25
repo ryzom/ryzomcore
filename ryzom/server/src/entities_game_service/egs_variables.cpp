@@ -60,6 +60,13 @@ static void cbKillCreditNonPlayerDamage(IVariable &var)
 	}
 }
 
+#ifdef RYZOM_FORGE
+// On by default: the rule of that game
+CVariable<bool>				NonTrialDoubleXpGain("egs","NonTrialDoubleXpGain", "accounts that are not on trial gain double xp without xp catalysers, and theirs are not used up", true, 0, true, CPlayerManager::onNonTrialDoubleXpGainChanged );
+#else
+CVariable<bool>				NonTrialDoubleXpGain("egs","NonTrialDoubleXpGain", "accounts that are not on trial gain double xp without xp catalysers, and theirs are not used up", false, 0, true, CPlayerManager::onNonTrialDoubleXpGainChanged );
+#endif
+
 CVariable<uint32>			NbTickForRegenCreature("egs","NbTickForRegenCreature", "nb tick needed for regenerate scores of all creature (total creature / number regenerated per tick)", 64, 0, true );
 
 // variable create Character Start skills value

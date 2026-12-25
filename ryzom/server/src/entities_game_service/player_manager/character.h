@@ -2814,6 +2814,12 @@ public:
 	/// use an xp catalyser
 	void useXpCatalyser( uint32 slot );
 
+	/// true if the character gains double xp without xp catalysers (see NonTrialDoubleXpGain)
+	bool gainsDoubleXp() const;
+
+	/// show the ring xp catalyser in use in the player window, or the one that stands for the double xp gain
+	void updateRingXpCatalyserInDB();
+
 	/// get temp inventory mode
 	TEMP_INV_MODE::TInventoryMode tempInventoryMode() const;
 

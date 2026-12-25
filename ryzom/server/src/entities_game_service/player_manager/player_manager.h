@@ -668,6 +668,9 @@ public :
 	/// ClientNPCIconRefreshTimerDelay has changed
 	static void onNPCIconTimerChanged(NLMISC::IVariable &var);
 
+	/// The variable NonTrialDoubleXpGain changed: show its catalyser, or the one in use, to the players online
+	static void onNonTrialDoubleXpGainChanged(NLMISC::IVariable &var);
+
 private:
 	// init called after addAllCharForStringIdRequest(), when eid translator is ready (ie all char names have been registered)
 	void initWhenEIdTranslatorReady();
