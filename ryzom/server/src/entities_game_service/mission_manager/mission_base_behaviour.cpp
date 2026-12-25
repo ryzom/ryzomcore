@@ -131,6 +131,10 @@ void CMissionBaseBehaviour::putInGame()
 		{
 			list<CMissionEvent*> eventList;
 			missionStepTemplate->onActivation( _Mission, idx, eventList );
+			// The events are not processed here: the character activates the steps of its missions once more after this,
+			// and processes the events of that activation.
+			for ( list<CMissionEvent*>::iterator itEvent = eventList.begin(); itEvent != eventList.end(); ++itEvent )
+				delete *itEvent;
 		}
 	}
 
@@ -166,6 +170,7 @@ void CMissionBaseBehaviour::sendContextTexts(const TDataSetRow& user, const TDat
 			nlwarning( "<MISSIONS> invalid bot %s",interlocutor.toString().c_str() );
 			continue;
 		}
+
 		if ( getTeleportBot( (*it).second.getIndex() ) != bot->getAlias() )
 		{
 			if ( bot->getAlias() != _Mission->getGiver() )
