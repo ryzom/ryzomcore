@@ -21,6 +21,7 @@
 #include "tds.h"
 #include "singleton.h"
 #include "callback.h"
+#include "mutex.h"
 
 namespace NLMISC {
 
@@ -146,6 +147,9 @@ public:
 
 		// Unpack BigFileName to sDestDir and send progress notifications to optional callback
 		bool unpack(const std::string &sDestDir, TUnpackProgressCallback *callback = nullptr);
+
+		// Exchange the content with another BNP. The names of Files point into FileNames, which goes with them.
+		void swap(BNP &other);
 	};
 
 // ***************
@@ -191,6 +195,10 @@ private:
 	CThreadFileArray			_ThreadFileArray;
 
 	std::map<std::string, BNP> _BNPs;
+	// The map and its entries are read by the threads that open files while another thread adds or removes a big
+	// file. Nothing is logged with this mutex held, and no file is read: a log statement may reach this class with
+	// the mutex of its log held.
+	mutable CMutex m_BNPsMutex;
 
 	// common for getFile and getFileInfo
 	bool getFileInternal (const std::string &sFileName, BNP *&zeBnp, BNPFile *&zeBnpFile);

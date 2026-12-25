@@ -129,19 +129,27 @@ bool CBigFile::add (const std::string &sBigFileName, uint32 nOptions)
 {
 	// Is already the same bigfile name ?
 	string bigfilenamealone = toLowerAscii(CFile::getFilename (sBigFileName));
-	if (_BNPs.find(bigfilenamealone) != _BNPs.end())
+	bool alreadyAdded;
+	uint32 threadFileId = 0;
+	{
+		CAutoMutex<CMutex> lock(m_BNPsMutex);
+		alreadyAdded = _BNPs.find(bigfilenamealone) != _BNPs.end();
+		// Allocate a new ThreadSafe FileId for this bnp.
+		if (!alreadyAdded)
+			threadFileId = _ThreadFileArray.allocate();
+	}
+	if (alreadyAdded)
 	{
 		nlwarning ("CBigFile::add : bigfile %s already added.", bigfilenamealone.c_str());
 		return false;
 	}
 
-	// Create the new bnp entry
-	BNP &bnp = _BNPs[bigfilenamealone];
+	// The new bnp entry. It is opened and its header is read before it enters the map, where other threads look
+	// for files meanwhile.
+	BNP bnp;
 
 	bnp.BigFileName= sBigFileName;
-
-	// Allocate a new ThreadSafe FileId for this bnp.
-	bnp.ThreadFileId= _ThreadFileArray.allocate();
+	bnp.ThreadFileId = threadFileId;
 
 	// Get a ThreadSafe handle on the file
 	CHandleFile		&handle= _ThreadFileArray.get(bnp.ThreadFileId);
@@ -150,7 +158,6 @@ bool CBigFile::add (const std::string &sBigFileName, uint32 nOptions)
 	handle.File = nlfopen (sBigFileName, "rb");
 	if (handle.File == nullptr)
 	{
-		_BNPs.erase(bigfilenamealone);
 		return false;
 	}
 
@@ -162,7 +169,6 @@ bool CBigFile::add (const std::string &sBigFileName, uint32 nOptions)
 	{
 		fclose (handle.File);
 		handle.File = nullptr;
-		_BNPs.erase(bigfilenamealone);
 		return false;
 	}
 	if (nOptions&BF_CACHE_FILE_ON_OPEN)
@@ -181,17 +187,33 @@ bool CBigFile::add (const std::string &sBigFileName, uint32 nOptions)
 		bnp.AlwaysOpened = true;
 	}
 
-	//nldebug("BigFile : added bnp '%s' to the collection", bigfilenamealone.c_str());
+	{
+		CAutoMutex<CMutex> lock(m_BNPsMutex);
+		if (_BNPs.find(bigfilenamealone) == _BNPs.end())
+		{
+			_BNPs[bigfilenamealone].swap(bnp);
+			//nldebug("BigFile : added bnp '%s' to the collection", bigfilenamealone.c_str());
+			return true;
+		}
+	}
 
-	return true;
+	// another thread added a big file of this name meanwhile
+	if (handle.File != nullptr)
+	{
+		fclose(handle.File);
+		handle.File = nullptr;
+	}
+	nlwarning("CBigFile::add : bigfile %s already added.", bigfilenamealone.c_str());
+	return false;
 }
 
 // ***************************************************************************
 void CBigFile::remove (const std::string &sBigFileName)
 {
-	if (_BNPs.find (sBigFileName) != _BNPs.end())
+	CAutoMutex<CMutex> lock(m_BNPsMutex);
+	map<string, BNP>::iterator it = _BNPs.find(sBigFileName);
+	if (it != _BNPs.end())
 	{
-		map<string, BNP>::iterator it = _BNPs.find (sBigFileName);
 		BNP &rbnp = it->second;
 		// Get a ThreadSafe handle on the file
 		CHandleFile		&handle= _ThreadFileArray.get(rbnp.ThreadFileId);
@@ -218,6 +240,19 @@ CBigFile::BNP::~BNP()
 		delete[] FileNames;
 		FileNames = nullptr;
 	}
+}
+
+void CBigFile::BNP::swap(BNP &other)
+{
+	BigFileName.swap(other.BigFileName);
+	std::swap(FileNames, other.FileNames);
+	Files.swap(other.Files);
+	SFiles.swap(other.SFiles);
+	std::swap(ThreadFileId, other.ThreadFileId);
+	std::swap(CacheFileOnOpen, other.CacheFileOnOpen);
+	std::swap(AlwaysOpened, other.AlwaysOpened);
+	std::swap(InternalUse, other.InternalUse);
+	std::swap(OffsetFromBeginning, other.OffsetFromBeginning);
 }
 
 //// ***************************************************************************
@@ -622,6 +657,7 @@ bool CBigFile::isBigFileAdded(const std::string &sBigFileName) const
 {
 	// Is already the same bigfile name ?
 	string bigfilenamealone = CFile::getFilename (sBigFileName);
+	CAutoMutex<CMutex> lock(m_BNPsMutex);
 	return _BNPs.find(bigfilenamealone) != _BNPs.end();
 }
 
@@ -629,6 +665,7 @@ bool CBigFile::isBigFileAdded(const std::string &sBigFileName) const
 std::string CBigFile::getBigFileName(const std::string &sBigFileName) const
 {
 	string bigfilenamealone = CFile::getFilename (sBigFileName);
+	CAutoMutex<CMutex> lock(m_BNPsMutex);
 	map<string, BNP>::const_iterator it = _BNPs.find(bigfilenamealone);
 	if (it != _BNPs.end())
 		return it->second.BigFileName;
@@ -641,6 +678,7 @@ std::string CBigFile::getBigFileName(const std::string &sBigFileName) const
 void CBigFile::list (const std::string &sBigFileName, std::vector<std::string> &vAllFiles)
 {
 	string lwrFileName = toLowerAscii(sBigFileName);
+	CAutoMutex<CMutex> lock(m_BNPsMutex);
 	if (_BNPs.find (lwrFileName) == _BNPs.end())
 		return;
 	vAllFiles.clear ();
@@ -656,10 +694,18 @@ void CBigFile::list (const std::string &sBigFileName, std::vector<std::string> &
 // ***************************************************************************
 void CBigFile::removeAll ()
 {
-	while (_BNPs.begin() != _BNPs.end())
+	CAutoMutex<CMutex> lock(m_BNPsMutex);
+	for (map<string, BNP>::iterator it = _BNPs.begin(); it != _BNPs.end(); ++it)
 	{
-		remove (_BNPs.begin()->first);
+		// close the handle of this thread if needed, as remove() does
+		CHandleFile &handle = _ThreadFileArray.get(it->second.ThreadFileId);
+		if (handle.File != nullptr)
+		{
+			fclose(handle.File);
+			handle.File = nullptr;
+		}
 	}
+	_BNPs.clear();
 }
 
 struct CBNPFileComp
@@ -728,52 +774,86 @@ bool CBigFile::getFileInternal (const std::string &sFileName, BNP *&zeBnp, BNPFi
 FILE* CBigFile::getFile (const std::string &sFileName, uint32 &rFileSize,
 						 uint32 &rBigFileOffset, bool &rCacheFileOnOpen, bool &rAlwaysOpened)
 {
-	BNP		*bnp = nullptr;
-	BNPFile	*bnpFile = nullptr;
-	if(!getFileInternal(sFileName, bnp, bnpFile))
+	// What is needed of the entry is copied with the mutex of the map held: another thread may remove the big file
+	// once it is released
+	bool found;
+	bool entryValid = false;
+	uint32 threadFileId = 0;
+	bool cacheFileOnOpen = false, alwaysOpened = false;
+	uint32 bigFileOffset = 0, fileSize = 0;
+	CHandleFile *handle = nullptr;
+	// the name of the big file, when this thread has to open it
+	string bigFileName;
+	{
+		CAutoMutex<CMutex> lock(m_BNPsMutex);
+		BNP		*bnp = nullptr;
+		BNPFile	*bnpFile = nullptr;
+		found = getFileInternal(sFileName, bnp, bnpFile);
+		entryValid = bnp != nullptr && bnpFile != nullptr;
+		if (found && entryValid)
+		{
+			threadFileId = bnp->ThreadFileId;
+			cacheFileOnOpen = bnp->CacheFileOnOpen;
+			alwaysOpened = bnp->AlwaysOpened;
+			bigFileOffset = bnpFile->Pos;
+			fileSize = bnpFile->Size;
+			// Get a ThreadSafe handle on the file
+			handle = &_ThreadFileArray.get(threadFileId);
+			if (handle->File == nullptr)
+				bigFileName = bnp->BigFileName;
+		}
+	}
+	if (!found)
 	{
 		nlwarning ("BF: Couldn't load '%s'", sFileName.c_str());
 		return nullptr;
 	}
-	nlassert(bnp && bnpFile);
+	nlassert(entryValid);
 
-	// Get a ThreadSafe handle on the file
-	CHandleFile		&handle= _ThreadFileArray.get(bnp->ThreadFileId);
 	/* If not opened, open it now. There is 2 reason for it to be not opened:
 		rbnp.AlwaysOpened==false, or it is a new thread which use it for the first time.
 	*/
-	if(handle.File == nullptr)
+	if (handle->File == nullptr)
 	{
-		handle.File = nlfopen (bnp->BigFileName, "rb");
-		if (handle.File == nullptr)
+		handle->File = nlfopen(bigFileName, "rb");
+		if (handle->File == nullptr)
 		{
-			nlwarning ("bnp: can't fopen big file '%s' error %d '%s'", bnp->BigFileName.c_str(), errno, strerror(errno));
+			nlwarning("bnp: can't fopen big file '%s' error %d '%s'", bigFileName.c_str(), errno, strerror(errno));
 			return nullptr;
 		}
 	}
 
-	rCacheFileOnOpen = bnp->CacheFileOnOpen;
-	rAlwaysOpened = bnp->AlwaysOpened;
-	rBigFileOffset = bnpFile->Pos;
-	rFileSize = bnpFile->Size;
-	return handle.File;
+	rCacheFileOnOpen = cacheFileOnOpen;
+	rAlwaysOpened = alwaysOpened;
+	rBigFileOffset = bigFileOffset;
+	rFileSize = fileSize;
+	return handle->File;
 }
 
 // ***************************************************************************
 bool CBigFile::getFileInfo (const std::string &sFileName, uint32 &rFileSize, uint32 &rBigFileOffset)
 {
-	BNP		*bnp = nullptr;
-	BNPFile	*bnpFile = nullptr;
-	if(!getFileInternal(sFileName, bnp, bnpFile))
+	bool found;
+	bool entryValid = false;
+	{
+		CAutoMutex<CMutex> lock(m_BNPsMutex);
+		BNP		*bnp = nullptr;
+		BNPFile	*bnpFile = nullptr;
+		found = getFileInternal(sFileName, bnp, bnpFile);
+		entryValid = bnp != nullptr && bnpFile != nullptr;
+		if (found && entryValid)
+		{
+			// get infos
+			rBigFileOffset = bnpFile->Pos;
+			rFileSize = bnpFile->Size;
+		}
+	}
+	if (!found)
 	{
 		nlwarning ("BF: Couldn't find '%s' for info", sFileName.c_str());
 		return false;
 	}
-	nlassert(bnp && bnpFile);
-
-	// get infos
-	rBigFileOffset = bnpFile->Pos;
-	rFileSize = bnpFile->Size;
+	nlassert(entryValid);
 	return true;
 }
 
@@ -781,6 +861,7 @@ bool CBigFile::getFileInfo (const std::string &sFileName, uint32 &rFileSize, uin
 char *CBigFile::getFileNamePtr(const std::string &sFileName, const std::string &sBigFileName)
 {
 	string bigfilenamealone = CFile::getFilename (sBigFileName);
+	CAutoMutex<CMutex> lock(m_BNPsMutex);
 	if (_BNPs.find(bigfilenamealone) != _BNPs.end())
 	{
 		BNP &rbnp = _BNPs.find (bigfilenamealone)->second;
@@ -809,6 +890,7 @@ char *CBigFile::getFileNamePtr(const std::string &sFileName, const std::string &
 void CBigFile::getBigFilePaths(std::vector<std::string> &bigFilePaths)
 {
 	bigFilePaths.clear();
+	CAutoMutex<CMutex> lock(m_BNPsMutex);
 	for(std::map<std::string, BNP>::iterator it = _BNPs.begin(); it != _BNPs.end(); ++it)
 	{
 		bigFilePaths.push_back(it->second.BigFileName);

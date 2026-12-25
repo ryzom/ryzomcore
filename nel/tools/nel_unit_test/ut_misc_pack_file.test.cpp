@@ -16,9 +16,11 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <cstdio>
 #include <deque>
 #include <string>
+#include <thread>
 
 #include <nel/misc/big_file.h>
 #include <nel/misc/common.h>
@@ -346,6 +348,88 @@ TEST_F(CUTMiscPackFileTest, bnpWithAnEmptyEntry)
 	}
 	NLMISC::CFile::deleteFile(bnpName);
 	NLMISC::CFile::deleteDirectory(outDir);
+	NLMISC::CFile::deleteDirectory(dir);
+	EXPECT_FALSE(NLMISC::CFile::isExists(dir)) << dir;
+}
+
+// A thread opens files of a big file while another thread adds and removes another big file: the map of the big
+// files is theirs in turn
+TEST_F(CUTMiscPackFileTest, bigFileReadWhileAnotherIsAddedAndRemoved)
+{
+#ifdef NL_OS_WINDOWS
+	const uint processId = (uint)GetCurrentProcessId();
+#else
+	const uint processId = (uint)getpid();
+#endif
+	const string dir = NLMISC::CPath::getTemporaryDirectory() + NLMISC::toString("nel_ut_bnp_threads_%u/", processId);
+	const string staysName = "nel_ut_stays.bnp";
+	const string comesName = "nel_ut_comes_and_goes.bnp";
+	const string content = "the content of the file that is read";
+	if (!NLMISC::CFile::isDirectory(dir))
+		NLMISC::CFile::createDirectoryTree(dir);
+	ASSERT_TRUE(NLMISC::CFile::isDirectory(dir)) << dir;
+	writePackTestFile(dir + "read.txt", content);
+	writePackTestFile(dir + "other.txt", "another file");
+	const char *bnpNames[] = { staysName.c_str(), comesName.c_str() };
+	const char *fileNames[] = { "read.txt", "other.txt" };
+	for (uint i = 0; i < 2; ++i)
+	{
+		if (NLMISC::CFile::fileExists(dir + bnpNames[i]))
+			NLMISC::CFile::deleteFile(dir + bnpNames[i]);
+		NLMISC::CBigFile::BNP bnp;
+		bnp.BigFileName = dir + bnpNames[i];
+		ASSERT_TRUE(bnp.appendFile(dir + fileNames[i]));
+		ASSERT_TRUE(bnp.appendHeader());
+	}
+
+	NLMISC::CBigFile &bigFile = NLMISC::CBigFile::getInstance();
+	const uint32 options = NLMISC::BF_ALWAYS_OPENED | NLMISC::BF_CACHE_FILE_ON_OPEN;
+	ASSERT_TRUE(bigFile.add(dir + staysName, options));
+
+	std::atomic<bool> stop(false);
+	std::atomic<uint> reads(0);
+	std::atomic<uint> badReads(0);
+	std::thread reader([&]() {
+		while (!stop)
+		{
+			NLMISC::CIFile file;
+			string read;
+			if (file.open(staysName + "@read.txt"))
+			{
+				read.resize(file.getFileSize());
+				if (!read.empty())
+					file.serialBuffer((uint8 *)&read[0], (uint)read.size());
+				file.close();
+			}
+			if (read != content)
+				++badReads;
+			++reads;
+		}
+		// the handles this thread has on the big files
+		NLMISC::CBigFile::getInstance().currentThreadFinished();
+	});
+
+	uint added = 0;
+	for (uint i = 0; i < 300 || reads < 300; ++i)
+	{
+		if (bigFile.add(dir + comesName, options))
+			++added;
+		EXPECT_TRUE(bigFile.isBigFileAdded(comesName));
+		bigFile.remove(comesName);
+		EXPECT_FALSE(bigFile.isBigFileAdded(comesName));
+	}
+	stop = true;
+	reader.join();
+	EXPECT_LE(300u, added);
+	EXPECT_EQ(0u, badReads);
+
+	bigFile.remove(staysName);
+	EXPECT_FALSE(bigFile.isBigFileAdded(staysName));
+	for (uint i = 0; i < 2; ++i)
+	{
+		EXPECT_TRUE(NLMISC::CFile::deleteFile(dir + bnpNames[i]));
+		NLMISC::CFile::deleteFile(dir + fileNames[i]);
+	}
 	NLMISC::CFile::deleteDirectory(dir);
 	EXPECT_FALSE(NLMISC::CFile::isExists(dir)) << dir;
 }
