@@ -1675,6 +1675,15 @@ void		CSoundManager::fadeOutGameSound(sint32 timeFadeMs)
 // ***************************************************************************
 void		CSoundManager::fadeGameSound(bool fadeIn, sint32 timeFadeMs)
 {
+	// no time to fade in: the volumes are set, a division by that time would give no number
+	if(timeFadeMs <= 0)
+	{
+		_FadeGameMusicVolume= fadeIn ? 1.f : 0.f;
+		_FadeSFXVolume= fadeIn ? 1.f : 0.f;
+		updateVolume();
+		return;
+	}
+
 	// fade in
 	clamp(_FadeGameMusicVolume, 0.f, 1.f);
 	clamp(_FadeSFXVolume, 0.f, 1.f);
