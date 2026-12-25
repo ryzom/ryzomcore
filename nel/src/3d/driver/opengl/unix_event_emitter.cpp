@@ -235,6 +235,23 @@ void CUnixEventEmitter::lostIM()
 	m_FilteredPresses.clear();
 }
 
+void CUnixEventEmitter::releasePressedKeys(CEventServer *server)
+{
+	uint count = 0;
+	for (std::map<uint, TKey>::const_iterator it = m_PressedKeycodes.begin(); it != m_PressedKeycodes.end(); ++it)
+	{
+		server->postEvent(new CEventKeyUp(it->second, noKeyButton, this));
+		_PressedKeys[it->second] = false;
+		++count;
+	}
+	m_PressedKeycodes.clear();
+
+	// m_FilteredPresses is kept: a press the input method gives back after this is still one that was posted
+
+	if (count > 0)
+		nlinfo("3D: the window lost the keyboard focus with %u key(s) down, they are released", count);
+}
+
 void CUnixEventEmitter::submitEvents(CEventServer & server, bool allWindows)
 {
 	// A signal that ends the session (the system shuts down, the user logs off) is told to the application here,
@@ -1117,6 +1134,14 @@ bool CUnixEventEmitter::processMessage (XEvent &event, CEventServer *server)
 #ifdef X_HAVE_UTF8_STRING
 		if (_ic) XUnsetICFocus(_ic);
 #endif
+		// The release of a key that is held now goes to the window that gets the focus, and to no window at
+		// all when a Wayland compositor takes the keyboard from XWayland: without its key up, the action of
+		// the key (turning, walking) went on until the key was pressed again. A grab of the keyboard (a
+		// shortcut of the desktop) ends by itself, and the focus stays in the window when it goes to a child
+		// or to the pointer: the keys are not released then.
+		if (event.xfocus.mode != NotifyGrab && event.xfocus.mode != NotifyUngrab
+		    && event.xfocus.detail != NotifyInferior && event.xfocus.detail != NotifyPointer)
+			releasePressedKeys(server);
 		server->postEvent (new CEventSetFocus (false, this));
 		// server->postEvent(new CEventActivate(false, this));
 		break;

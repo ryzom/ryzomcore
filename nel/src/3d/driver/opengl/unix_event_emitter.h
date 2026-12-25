@@ -92,6 +92,9 @@ private:
 	/// The character key of each keycode in a keyboard group, read from the layout when first asked for
 	const std::vector<TKey> &getKeycodeKeys(uint group);
 
+	/// Posts the key up of every key that is down for the application, when their release does not come to this window
+	void releasePressedKeys(NLMISC::CEventServer *server);
+
 	// Private internal server message
 	class CUnixEventServer : CEventServer
 	{
