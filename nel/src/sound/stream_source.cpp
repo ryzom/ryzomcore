@@ -307,6 +307,11 @@ void CStreamSource::stopInt()
 		mixer->removeSourceWaitingForPlay(this);
 	}
 	
+	// a waiting source has buffers filled too, which a next play must not queue
+	m_FreeBuffers = 3;
+	m_NextBuffer = 0;
+	m_LockedBufferDropped = m_LockedBuffer != nullptr;
+
 	if (!_Playing)
 	{
 		m_WaitingForPlay = false;
@@ -317,10 +322,6 @@ void CStreamSource::stopInt()
 		releasePhysicalSource();
 	
 	CSourceCommon::stop();
-
-	m_FreeBuffers = 3;
-	m_NextBuffer = 0;
-	m_LockedBufferDropped = m_LockedBuffer != nullptr;
 	
 	m_WaitingForPlay = false;
 }
