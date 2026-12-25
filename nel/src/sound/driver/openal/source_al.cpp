@@ -208,9 +208,28 @@ void CSourceAL::submitStreamingBuffer(IBuffer *buffer)
 		else
 		{
 			if (m_StoppedByLostDevice)
+			{
 				m_StoppedByLostDevice = false;
+			}
 			else
+			{
 				nlwarning("AL: Streaming buffer underrun, resuming playback.");
+				// A stopped source starts again at the first buffer of its queue. The buffers before this one have
+				// played: they leave the queue, or they play once more.
+				while (srcstate == AL_STOPPED && _QueuedBuffers.size() > 1)
+				{
+					ALuint playedName = _QueuedBuffers.front()->bufferName();
+					alClearError();
+					alSourceUnqueueBuffers(_Source, 1, &playedName);
+					ALenum error = alGetError();
+					if (error != AL_NO_ERROR)
+					{
+						nlwarning("AL: Played streaming buffers not unqueued after an underrun (0x%x), they play again", (uint32)error);
+						break;
+					}
+					_QueuedBuffers.pop();
+				}
+			}
 			play();
 		}
 	}
