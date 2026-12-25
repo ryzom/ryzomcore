@@ -1467,7 +1467,12 @@ void CPatchManager::readDescFile(sint32 nVersion)
 #endif
 
 	// check if we are using main_exedll or specific main_exedll_* for platform
-	bool foundPlatformPatchCategory = false;
+	// main_exedll has the Windows programs of a patch that does not tell the platforms apart
+#ifdef NL_OS_WINDOWS
+	bool useMainExedll = true;
+#else
+	bool useMainExedll = false;
+#endif
 
 	for (cat = 0; cat < DescFile.getCategories().categoryCount(); ++cat)
 	{
@@ -1475,59 +1480,58 @@ void CPatchManager::readDescFile(sint32 nVersion)
 
 		if (category.getName() == platformPatchCategory)
 		{
-			foundPlatformPatchCategory = true;
+			useMainExedll = false;
 			break;
 		}
 	}
 
-	if (foundPlatformPatchCategory)
-	{
-		std::set<std::string> forceRemovePatchCategories;
+	std::set<std::string> forceRemovePatchCategories;
 
-		// only download binaries for current platform
+	// only download binaries for current platform, also when the patch has none for it
+	forceRemovePatchCategories.insert("main_exedll_win32");
+	forceRemovePatchCategories.insert("main_exedll_win64");
+	forceRemovePatchCategories.insert("main_exedll_linux32");
+	forceRemovePatchCategories.insert("main_exedll_linux64");
+	forceRemovePatchCategories.insert("main_exedll_osx");
+
+	// remove current platform category from remove list
+	forceRemovePatchCategories.erase(platformPatchCategory);
+
+	if (!useMainExedll)
 		forceRemovePatchCategories.insert("main_exedll");
-		forceRemovePatchCategories.insert("main_exedll_win32");
-		forceRemovePatchCategories.insert("main_exedll_win64");
-		forceRemovePatchCategories.insert("main_exedll_linux32");
-		forceRemovePatchCategories.insert("main_exedll_linux64");
-		forceRemovePatchCategories.insert("main_exedll_osx");
 
-		// remove current platform category from remove list
-		forceRemovePatchCategories.erase(platformPatchCategory);
+	CBNPFileSet &bnpFS = const_cast<CBNPFileSet &>(DescFile.getFiles());
 
-		CBNPFileSet &bnpFS = const_cast<CBNPFileSet &>(DescFile.getFiles());
-
-		// TODO: .ref files are expected to follow platform category naming (they are in 'main' category)
-		std::set<std::string>::const_iterator it;
-		for(it = forceRemovePatchCategories.begin(); it != forceRemovePatchCategories.end(); ++it)
+	// TODO: .ref files are expected to follow platform category naming (they are in 'main' category)
+	std::set<std::string>::const_iterator it;
+	for(it = forceRemovePatchCategories.begin(); it != forceRemovePatchCategories.end(); ++it)
+	{
+		std::string name = *it;
+		std::string::size_type pos = name.find("_");
+		if (pos != std::string::npos)
 		{
-			std::string name = *it;
-			std::string::size_type pos = name.find("_");
-			if (pos != std::string::npos)
-			{
-				name = name.substr(pos+1) + "_.ref";
-				bnpFS.removeFile(name);
-			}
+			name = name.substr(pos+1) + "_.ref";
+			bnpFS.removeFile(name);
 		}
+	}
 
-		for (cat = 0; cat < DescFile.getCategories().categoryCount();)
+	for (cat = 0; cat < DescFile.getCategories().categoryCount();)
+	{
+		const CBNPCategory &bnpCat = DescFile.getCategories().getCategory(cat);
+
+		if (std::find(forceRemovePatchCategories.begin(), forceRemovePatchCategories.end(),
+			bnpCat.getName()) != forceRemovePatchCategories.end())
 		{
-			const CBNPCategory &bnpCat = DescFile.getCategories().getCategory(cat);
-
-			if (std::find(forceRemovePatchCategories.begin(), forceRemovePatchCategories.end(),
-				bnpCat.getName()) != forceRemovePatchCategories.end())
+			for (uint file = 0; file < bnpCat.fileCount(); ++file)
 			{
-				for (uint file = 0; file < bnpCat.fileCount(); ++file)
-				{
-					std::string fileName = bnpCat.getFile(file);
-					bnpFS.removeFile(fileName);
-				}
-				const_cast<CBNPCategorySet &>(DescFile.getCategories()).deleteCategory(cat);
+				std::string fileName = bnpCat.getFile(file);
+				bnpFS.removeFile(fileName);
 			}
-			else
-			{
-				++cat;
-			}
+			const_cast<CBNPCategorySet &>(DescFile.getCategories()).deleteCategory(cat);
+		}
+		else
+		{
+			++cat;
 		}
 	}
 }
