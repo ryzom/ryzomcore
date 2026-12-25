@@ -54,10 +54,8 @@ using namespace NLMISC;
 namespace NLSOUND
 {
 
-/// Interface version, increase when any part of sound_lowlevel is changed.
-/// Put your name in comment to make sure you don't commit with
-/// the same interface version number as someone else.
-const uint32 ISoundDriver::InterfaceVersion = 0x18; // Kaetemi
+/// Interface version, increase when any part of sound_lowlevel is changed; the value is in sound_driver.h.
+const uint32 ISoundDriver::InterfaceVersion;
 
 #ifdef NL_STATIC
 

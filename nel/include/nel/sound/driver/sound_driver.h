@@ -125,7 +125,10 @@ public:
 	};
 
 	/// Version of the driver interface. To increment when the interface change.
-	static const uint32 InterfaceVersion;
+	/// Put your name in comment to make sure you don't commit with the same interface version number as someone else.
+	/// The value is in the header: a driver library tells the version it was built with, also when sound_lowlevel
+	/// is a shared library of a newer version.
+	static const uint32 InterfaceVersion = 0x18; // Kaetemi
 
 	/// Return driver name from type.
 	static const char *getDriverName(TDriver driverType);
