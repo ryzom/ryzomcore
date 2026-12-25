@@ -123,6 +123,16 @@ CVector CSimpleSource::getVirtualPos() const
 	return getPos();
 }
 
+/// Whether the sample buffer is available and the sound source is not too far
+bool CSimpleSource::isPlayable()
+{
+	CAudioMixerUser *mixer = CAudioMixerUser::instance();
+	return !(_SimpleSound->getBuffer() == nullptr
+		|| !_SimpleSound->getBuffer()->isBufferLoaded()
+		//|| (mixer->getListenPosVector() - _Position).sqrnorm() > _SimpleSound->getMaxDistance() * _SimpleSound->getMaxDistance())
+		|| (_RelativeMode ? getPos().sqrnorm() : (mixer->getListenPosVector() - getPos()).sqrnorm()) > _SimpleSound->getMaxDistance() * _SimpleSound->getMaxDistance());
+}
+
 /// Play
 void CSimpleSource::play()
 {
@@ -133,10 +143,7 @@ void CSimpleSource::play()
 	// -- Some test to check if we can play the source
 
 	// Check if sample buffer is available and if the sound source is not too far
-	if (_SimpleSound->getBuffer() == nullptr
-		|| !_SimpleSound->getBuffer()->isBufferLoaded()
-		//|| (mixer->getListenPosVector() - _Position).sqrnorm() > _SimpleSound->getMaxDistance() * _SimpleSound->getMaxDistance())
-		|| (_RelativeMode ? getPos().sqrnorm() : (mixer->getListenPosVector() - getPos()).sqrnorm()) > _SimpleSound->getMaxDistance() * _SimpleSound->getMaxDistance())
+	if (!isPlayable())
 	{
 		// The sample buffer is not available, don't play (we don't know the length)
 		_WaitingForPlay = false;
@@ -152,6 +159,14 @@ void CSimpleSource::play()
 	}
 
 	// -- Here we can play the source, either in a real track or as a muted source.
+
+	if (_PlayMuted)
+	{
+		// played again during a muted play: that one is over, and its event would end this play
+		mixer->removeEvents(this);
+		mixer->decPlayingSourceMuted();
+		_PlayMuted = false;
+	}
 
 	// Try to obtain a track
 	if (!hasPhysicalSource())
@@ -225,8 +240,18 @@ void CSimpleSource::onEvent()
 
 	_PlayMuted = false;
 	CAudioMixerUser::instance()->decPlayingSourceMuted();
-	
-	stop();
+
+	if (_Looping && isPlayable())
+	{
+		// A muted play stands in for a real one, and a looping one does not end with its sample: it is played anew,
+		// on a track when one is free now. The source does not end: no spawn end.
+		CSourceCommon::stop();
+		play();
+	}
+	else
+	{
+		stop();
+	}
 }
 
 /// Stop playing

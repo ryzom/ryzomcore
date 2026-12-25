@@ -134,6 +134,9 @@ private:
 	/// Free the physical source for re-use by another logical source. Called when source stops playing.
 	void							releasePhysicalSource();
 
+	/// Whether the sample is loaded and the source is near enough to the listener to be played
+	bool							isPlayable();
+
 	/// The simple sound of this source.
 	CSimpleSound					*_SimpleSound;
 
