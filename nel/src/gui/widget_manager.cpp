@@ -2192,11 +2192,11 @@ namespace NLGUI
 		// The same for a modal window that follows its launching control (the list of a combo box)
 		closeModalsOfHiddenLaunchers();
 
-		// Check if screen size changed
+		// Check if screen size changed, or only the scale: the automatic one keeps the size of the interface
 		uint32 w, h;
 		CViewRenderer::getInstance()->checkNewScreenSize ();
 		CViewRenderer::getInstance()->getScreenSize (w, h);
-		if ((w != _ScreenW) || (h != _ScreenH))
+		if ((w != _ScreenW) || (h != _ScreenH) || (_InterfaceScale != CViewRenderer::getInstance()->getInterfaceScale()))
 		{
 			// No Op if screen minimized
 			if(w!=0 && h!=0 && !CViewRenderer::getInstance()->isMinimized())
