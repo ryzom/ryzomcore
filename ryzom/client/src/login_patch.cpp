@@ -3033,8 +3033,10 @@ void CCheckThread::run ()
 									CHashKey sha1BNPFile;
 									nlfseek64 (bnp, rBNPFile.Pos, SEEK_SET);
 									uint8 *pPtr = new uint8[rBNPFile.Size];
-									if (fread (pPtr, rBNPFile.Size, 1, bnp) != 1)
+									// An empty entry has no data: fread of 0 bytes returns 0 items, which is no error
+									if (rBNPFile.Size != 0 && fread(pPtr, rBNPFile.Size, 1, bnp) != 1)
 									{
+										nlwarning("%s read error at the entry '%s': the entries after it are not compared with the unpacked files", sBNPFilename.c_str(), rBNPFile.Name.c_str());
 										delete [] pPtr;
 										break;
 									}
