@@ -189,7 +189,7 @@ private:
 		NLMISC_COMMAND_HANDLER_ADD(CServerPatchTerminal, state, "Display the state of subset of connected modules", "[<module id wildcard> [[!]<varname wildcard> [[!]...]]]")
 		NLMISC_COMMAND_HANDLER_ADD(CServerPatchTerminal, uploadDepCfg, "Upload a given file as the new deployment config for the server park", "<file name>")
 		NLMISC_COMMAND_HANDLER_ADD(CServerPatchTerminal, on, "Execute a command line on given set of remote modules", "<module name spec>[';'<>[;...]] <cmdline>")
-		NLMISC_COMMAND_HANDLER_ADD(CServerPatchTerminal, depDevCfg, "Deploy the a set of configuration file for the local developer machine", "")
+		NLMISC_COMMAND_HANDLER_ADD(CServerPatchTerminal, depDevCfg, "Deploy the configuration files of a domain for the services of this machine, of the domain dev by default", "[<server park file> [<domain name>]]")
 	NLMISC_COMMAND_HANDLER_TABLE_END
 
 	NLMISC_CLASS_COMMAND_DECL(dump);
@@ -753,8 +753,11 @@ NLMISC_CLASS_COMMAND_IMPL(CServerPatchTerminal, on)
 NLMISC_CLASS_COMMAND_IMPL(CServerPatchTerminal, depDevCfg)
 {
 	NLMISC::CSString fileName= "server_park_database.txt";
+	std::string domainName = "dev";
 	switch(args.size())
 	{
+		case 2:
+			domainName = args[1];
 		case 1:
 			fileName= args[0];
 		case 0:
@@ -836,24 +839,25 @@ NLMISC_CLASS_COMMAND_IMPL(CServerPatchTerminal, depDevCfg)
 	}
 
 	vector<CSString> appNames;
-	CDeploymentConfiguration::getInstance().getAppNames(IService::getInstance()->getHostName(), "dev", appNames);
+	CDeploymentConfiguration::getInstance().getAppNames(IService::getInstance()->getHostName(), domainName, appNames);
+	DROP_IF(appNames.empty(), "Aborting operation: the domain '" + domainName + "' has no service on this machine", return true);
 
 	std::map<string, stringstream> batches;
 	std::map<string, stringstream> inis;
 
-	// the AES configuration is built on the default of the dev domain: nothing is written without it
+	// the AES configuration is built on the default of the dev domain, for every domain: nothing is written without it
 	CSString adminExecutorConfig;
 	const std::string adminExecutorDefaultFileName = "../admin_install/patchman/admin_executor_service_default.dev.cfg";
 	ok = adminExecutorConfig.readFromFile(adminExecutorDefaultFileName);
 	DROP_IF(!ok, "Aborting operation: the default AES configuration could not be read: " + CPath::getFullPath(adminExecutorDefaultFileName, false), return true);
-	adminExecutorConfig+="\n\nShardName=\"dev\";\n";
+	adminExecutorConfig += "\n\nShardName=\"" + domainName + "\";\n";
 	CSString aesRegisteredServices;
 	CSString aesAddRegisteredServices;
 
 	for (uint i=0; i<appNames.size(); ++i)
 	{
 		SAppDescription appDesc;
-		CDeploymentConfiguration::getInstance().getApp("dev", appNames[i], appDesc);
+		CDeploymentConfiguration::getInstance().getApp(domainName, appNames[i], appDesc);
 
 		if (appDesc.CmdLine.firstWord() == "none")
 		{
