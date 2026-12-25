@@ -42,6 +42,16 @@ $allSettings = array(
 		'help' => 'Set to 1 to take the tickets that players write in the Customer Support window of the game, or 0 to refuse them. The accounts with admin privileges read and answer them on the Tickets page. Default is refused.',
 		'default' => '0',
 	),
+	'invite_limit' => array(
+		'label' => 'Invites per Account',
+		'help' => 'How many people every account can invite with a link that makes one account, also while the registration is closed: 0 to 1000. The Admin page lists the invites and can give an account more. Default is 0, no invites.',
+		'default' => '0',
+	),
+	'invite_days' => array(
+		'label' => 'Days of an Invite',
+		'help' => 'How many days the link of an invite can be used: 1 to 365. Default is 7.',
+		'default' => '7',
+	),
 	'account_site_name' => array(
 		'label' => 'Site Name',
 		'help' => 'The name in the titles, the header and the sign in pages of the account tool, up to 64 characters. Empty for Ryzom Core.',
@@ -104,6 +114,12 @@ try {
 						continue;
 					}
 					$val = implode(',', $parts);
+				} elseif ($key === 'invite_limit' || $key === 'invite_days') {
+					if (!ctype_digit($val) || (int)$val > ($key === 'invite_limit' ? 1000 : 365)
+						|| (int)$val < ($key === 'invite_limit' ? 0 : 1)) {
+						$rejected[] = $key;
+						continue;
+					}
 				} elseif ($key === 'account_site_name') {
 					if (strlen($val) > 64 || !preg_match('/^[^\x00-\x1f\x7f]*$/D', $val)) {
 						$rejected[] = $key;

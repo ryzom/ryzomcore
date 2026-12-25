@@ -1,6 +1,6 @@
 <?php
 
 // Increment whenever a web upgrade is required.
-$NEL_SETUP_VERSION = 17;
+$NEL_SETUP_VERSION = 18;
 
 /* end of file */

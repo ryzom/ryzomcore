@@ -831,4 +831,140 @@ function csrfValidate()
 	return hash_equals($_SESSION['csrf_token'], $_POST['csrf_token']);
 }
 
+/*
+ * Invite links (tables invite and invite_extra, nel_00011.sql).
+ *
+ * An invite of an account counts while it can be used and once it is used,
+ * and no longer when it is withdrawn or expired. An account has as many as the
+ * setting invite_limit says, plus what the staff gave it in invite_extra. Only
+ * the sha256 of the code is stored. The user table is MyISAM, so an invite is
+ * taken with one conditional UPDATE before the account is made, and given back
+ * when the account is refused.
+ */
+
+/** The invites of every account, 0 to 1000: the setting invite_limit */
+function inviteLimitSetting()
+{
+	$v = getSetting('invite_limit', '0');
+	return ctype_digit((string)$v) ? min((int)$v, 1000) : 0;
+}
+
+/** The days that a link stays open, 1 to 365: the setting invite_days */
+function inviteDaysSetting()
+{
+	$v = getSetting('invite_days', '7');
+	return (ctype_digit((string)$v) && (int)$v >= 1) ? min((int)$v, 365) : 7;
+}
+
+/** The invites of an account, with those that the staff gave it */
+function inviteLimitFor($db, $uid)
+{
+	$stmt = $db->prepare('SELECT extra FROM invite_extra WHERE uid = :uid');
+	$stmt->execute(array(':uid' => (int)$uid));
+	$extra = $stmt->fetchColumn();
+	return inviteLimitSetting() + ($extra === false ? 0 : (int)$extra);
+}
+
+/** How many of them are used or can still be used */
+function inviteSlotsUsed($db, $uid)
+{
+	$stmt = $db->prepare('SELECT COUNT(*) FROM invite WHERE inviter_uid = :uid
+		AND (used_by_uid IS NOT NULL OR (withdrawn_at IS NULL AND expires_at > :now))');
+	$stmt->execute(array(':uid' => (int)$uid, ':now' => time()));
+	return (int)$stmt->fetchColumn();
+}
+
+/** pending, used, expired or withdrawn */
+function inviteStatus($row)
+{
+	if ($row['used_by_uid'] !== null) return 'used';
+	if ($row['withdrawn_at'] !== null) return 'withdrawn';
+	if ((int)$row['expires_at'] <= time()) return 'expired';
+	return 'pending';
+}
+
+/**
+ * Make an invite of the account. Returns its code, which exists only here, or
+ * '' when the account has none left.
+ */
+function inviteCreate($db, $uid)
+{
+	$token = bin2hex(random_bytes(32));
+	$now = time();
+	$limit = inviteLimitFor($db, $uid);
+	// one statement: the count and the insert cannot be split by a second request
+	$stmt = $db->prepare('INSERT INTO invite (token_hash, inviter_uid, created_at, expires_at)
+		SELECT :hash, :uid, :now, :exp FROM DUAL WHERE
+		(SELECT COUNT(*) FROM invite WHERE inviter_uid = :uid2
+			AND (used_by_uid IS NOT NULL OR (withdrawn_at IS NULL AND expires_at > :now2))) < :lim');
+	$stmt->execute(array(':hash' => hash('sha256', $token), ':uid' => (int)$uid, ':now' => $now,
+		':exp' => $now + inviteDaysSetting() * 86400, ':uid2' => (int)$uid, ':now2' => $now, ':lim' => $limit));
+	if ($stmt->rowCount() !== 1) {
+		return '';
+	}
+	return $token;
+}
+
+/**
+ * The invite of a code while it can be used, else null. A link ends with the
+ * account that made it.
+ */
+function inviteFind($db, $token)
+{
+	if (!is_string($token) || !preg_match('/^[0-9a-f]{64}$/', $token)) return null;
+	$stmt = $db->prepare('SELECT i.* FROM invite i
+		JOIN user u ON u.UId = i.inviter_uid WHERE i.token_hash = :hash');
+	$stmt->execute(array(':hash' => hash('sha256', $token)));
+	$row = $stmt->fetch();
+	return ($row && inviteStatus($row) === 'pending') ? $row : null;
+}
+
+/** True when this request took the invite: one link, one account */
+function inviteClaim($db, $id)
+{
+	$stmt = $db->prepare('UPDATE invite SET used_by_uid = 0, used_at = :now WHERE id = :id
+		AND used_by_uid IS NULL AND withdrawn_at IS NULL AND expires_at > :now2');
+	$stmt->execute(array(':now' => time(), ':id' => (int)$id, ':now2' => time()));
+	return $stmt->rowCount() === 1;
+}
+
+/** Give back an invite whose account was not made */
+function inviteRelease($db, $id)
+{
+	$stmt = $db->prepare('UPDATE invite SET used_by_uid = NULL, used_at = NULL WHERE id = :id AND used_by_uid = 0');
+	$stmt->execute(array(':id' => (int)$id));
+}
+
+/** Note the account that was made with an invite */
+function inviteFinish($db, $id, $uid)
+{
+	$stmt = $db->prepare('UPDATE invite SET used_by_uid = :uid WHERE id = :id AND used_by_uid = 0');
+	$stmt->execute(array(':uid' => (int)$uid, ':id' => (int)$id));
+}
+
+/** Withdraw a pending invite; $inviterUid limits it to one account's own. */
+function inviteWithdraw($db, $id, $inviterUid = null)
+{
+	$sql = 'UPDATE invite SET withdrawn_at = :now WHERE id = :id AND used_by_uid IS NULL AND withdrawn_at IS NULL AND expires_at > :now2';
+	$args = array(':now' => time(), ':id' => (int)$id, ':now2' => time());
+	if ($inviterUid !== null) {
+		$sql .= ' AND inviter_uid = :uid';
+		$args[':uid'] = (int)$inviterUid;
+	}
+	$stmt = $db->prepare($sql);
+	$stmt->execute($args);
+	return $stmt->rowCount() === 1;
+}
+
+/** The link to the registration page of this tool for a code */
+function inviteLink($token)
+{
+	$host = isset($_SERVER['HTTP_HOST']) ? (string)$_SERVER['HTTP_HOST'] : '';
+	if (!preg_match('/^[A-Za-z0-9.\-]+(:[0-9]+)?$/', $host)) {
+		$host = isset($_SERVER['SERVER_NAME']) ? (string)$_SERVER['SERVER_NAME'] : 'localhost';
+	}
+	$dir = rtrim(str_replace('\\', '/', dirname(isset($_SERVER['SCRIPT_NAME']) ? $_SERVER['SCRIPT_NAME'] : '/account/index.php')), '/');
+	return (accountRequestIsHttps() ? 'https://' : 'http://') . $host . $dir . '/index.php?page=register&invite=' . $token;
+}
+
 /* end of file */

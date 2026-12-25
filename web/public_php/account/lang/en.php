@@ -41,6 +41,8 @@ return array(
 	'common.email' => 'Email',
 	'common.password' => 'Password',
 	'common.no_domains' => "You don't have access to any domains yet.",
+	'unit.days.one' => '{n} day',
+	'unit.days.other' => '{n} days',
 
 	// messages of the shared account code
 	'val.email_invalid' => 'Please enter a valid email address.',
@@ -76,9 +78,11 @@ return array(
 	'login.create_one' => 'Create one',
 
 	// registration
+	'register.invite_invalid' => 'This invite link is not valid: it was used, withdrawn or has expired.',
 	'register.closed' => 'Account registration is closed on this server.',
 	'register.throttled' => 'Too many registration attempts. Please wait a few minutes and try again.',
 	'register.failed' => 'Registration failed. Please try again later.',
+	'register.invited' => 'You were invited to create an account.',
 	'register.confirm' => 'Confirm Password',
 	'register.submit' => 'Create Account',
 	'register.have_account' => 'Already have an account?',
@@ -86,7 +90,24 @@ return array(
 
 	// home
 	'home.load_failed' => 'Could not load account information.',
+	'home.invites_load_failed' => 'Could not load invites.',
+	'home.invites_impersonating' => 'Invites cannot be changed while viewing as another user.',
+	'home.invite_withdrawn' => 'Invite withdrawn.',
+	'home.invite_cannot_withdraw' => 'That invite cannot be withdrawn.',
+	'home.no_invites_left' => 'You have no invites left.',
 	'home.overview' => 'Account Overview',
+	'home.invite_title' => 'Invite a Friend',
+	'home.invites_left' => 'Invites left: {left} of {limit}',
+	'home.invite_help' => 'Send the link to a friend and they can create their own account. A link works once and stays valid for {days}; a link that is used or still open takes one of your invites, one that expires or that you withdraw gives it back.',
+	'home.invite_new_link' => 'Your new invite link (shown only now, copy it)',
+	'home.invite_create' => 'Create invite link',
+	'home.invite_created' => 'Created',
+	'home.invite_expires' => 'Expires',
+	'home.invite_withdraw' => 'Withdraw',
+	'invite.pending' => 'pending',
+	'invite.used' => 'used',
+	'invite.withdrawn' => 'withdrawn',
+	'invite.expired' => 'expired',
 	'home.permissions' => 'Your Permissions',
 	'home.no_permissions' => 'You have no domain or shard permissions.',
 	'home.col_domain' => 'Domain',

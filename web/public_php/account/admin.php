@@ -34,6 +34,8 @@ $searchQuery = isset($_GET['q']) && is_string($_GET['q']) ? trim($_GET['q']) : '
 $editUid = isset($_GET['uid']) ? (int)$_GET['uid'] : 0;
 
 $editCanManage = false;
+$invites = array();
+$inviteExtras = array();
 // the account made by the Add User form, shown once with its generated password
 $createdAccount = null;
 
@@ -104,6 +106,29 @@ try {
 					);
 					$success = 'Account ' . $newLogin . ' created.';
 				}
+			}
+		}
+		if (isset($_POST['withdraw_invite'])) {
+			$success = inviteWithdraw($db, isset($_POST['invite_id']) ? (int)$_POST['invite_id'] : 0)
+				? 'Invite withdrawn.' : '';
+			if ($success === '') {
+				$error = 'That invite cannot be withdrawn: unknown, used, expired or already withdrawn.';
+			}
+		}
+		if (isset($_POST['grant_invites'])) {
+			$grantLogin = isset($_POST['grant_login']) && is_string($_POST['grant_login']) ? trim($_POST['grant_login']) : '';
+			$grantExtra = isset($_POST['grant_extra']) && is_string($_POST['grant_extra']) ? trim($_POST['grant_extra']) : '';
+			$stmt = $db->prepare('SELECT UId FROM user WHERE Login = :login');
+			$stmt->execute(array(':login' => $grantLogin));
+			$grantUid = $stmt->fetchColumn();
+			if ($grantUid === false) {
+				$error = 'Unknown username.';
+			} elseif (!ctype_digit($grantExtra) || (int)$grantExtra > 1000) {
+				$error = 'Extra invites must be a whole number from 0 to 1000.';
+			} else {
+				$stmt = $db->prepare('INSERT INTO invite_extra (uid, extra) VALUES (:uid, :extra) ON DUPLICATE KEY UPDATE extra = :extra2');
+				$stmt->execute(array(':uid' => (int)$grantUid, ':extra' => (int)$grantExtra, ':extra2' => (int)$grantExtra));
+				$success = $grantLogin . ' now has ' . (int)$grantExtra . ' extra invite(s).';
 			}
 		}
 		if (isset($_POST['impersonate'])) {
@@ -309,6 +334,14 @@ try {
 		$stmt = $db->query('SELECT UId, Login, Email, Privilege, State FROM user ORDER BY UId LIMIT 50');
 		$users = $stmt->fetchAll();
 	}
+
+	// Invites for the Invites card of the list view
+	$stmt = $db->query('SELECT i.id, i.inviter_uid, i.created_at, i.expires_at, i.used_by_uid, i.withdrawn_at, inv.Login AS inviter_login, usr.Login AS used_login
+		FROM invite i LEFT JOIN user inv ON inv.UId = i.inviter_uid LEFT JOIN user usr ON usr.UId = i.used_by_uid
+		ORDER BY i.id DESC LIMIT 100');
+	$invites = $stmt->fetchAll();
+	$stmt = $db->query('SELECT e.extra, u.Login FROM invite_extra e JOIN user u ON u.UId = e.uid WHERE e.extra > 0 ORDER BY u.Login');
+	$inviteExtras = $stmt->fetchAll();
 } catch (PDOException $e) {
 	$error = 'Database error. Please try again later.'; // the mysql text quotes host, user and query
 }
@@ -571,6 +604,60 @@ ob_start();
 			</div>
 			<button type="submit" name="create_user" value="1" class="btn btn-primary btn-sm">Create Account</button>
 		</form>
+	</div>
+
+	<div class="card">
+		<h2>Invites</h2>
+		<p style="color:#8899a6; font-size:0.85rem; margin-bottom:0.75rem;">
+			Every account can invite <?php echo (int)inviteLimitSetting(); ?> people (invite_limit on the Dev page), and those that are given invites here as many more.
+		</p>
+		<form method="post" action="index.php?page=admin" style="margin-bottom:1rem;">
+			<?php echo csrfField(); ?>
+			<div class="form-inline">
+				<div class="form-group">
+					<label for="grant_login">Username</label>
+					<input type="text" id="grant_login" name="grant_login" required>
+				</div>
+				<div class="form-group">
+					<label for="grant_extra">Extra invites (total)</label>
+					<input type="text" id="grant_extra" name="grant_extra" value="1" required>
+				</div>
+				<button type="submit" name="grant_invites" value="1" class="btn btn-primary btn-sm">Set extra invites</button>
+			</div>
+		</form>
+		<?php if (!empty($inviteExtras)): ?>
+			<p style="font-size:0.85rem; margin-bottom:0.75rem;">Extra invites granted:
+			<?php foreach ($inviteExtras as $x): ?>
+				<span class="badge badge-blue"><?php echo h($x['Login']); ?> +<?php echo (int)$x['extra']; ?></span>
+			<?php endforeach; ?></p>
+		<?php endif; ?>
+		<?php if (empty($invites)): ?>
+			<div class="empty-state"><p>No invites yet.</p></div>
+		<?php else: ?>
+		<table>
+			<thead><tr><th>Inviter</th><th>Created</th><th>Expires</th><th>Status</th><th>Invitee</th><th></th></tr></thead>
+			<tbody>
+			<?php foreach ($invites as $inv): $st = inviteStatus($inv); ?>
+				<tr>
+					<td style="color:#ecf0f1;"><?php echo $inv['inviter_login'] !== null ? h($inv['inviter_login']) : '#' . (int)$inv['inviter_uid']; ?></td>
+					<td><?php echo h(gmdate('Y-m-d H:i', (int)$inv['created_at'])); ?> UTC</td>
+					<td><?php echo h(gmdate('Y-m-d H:i', (int)$inv['expires_at'])); ?> UTC</td>
+					<td><?php echo h($st); ?></td>
+					<td><?php echo $st === 'used' ? h($inv['used_login'] !== null ? $inv['used_login'] : '(signing up)') : '&mdash;'; ?></td>
+					<td>
+						<?php if ($st === 'pending'): ?>
+						<form method="post" action="index.php?page=admin" style="display:inline;">
+							<?php echo csrfField(); ?>
+							<input type="hidden" name="invite_id" value="<?php echo (int)$inv['id']; ?>">
+							<button type="submit" name="withdraw_invite" value="1" class="btn btn-danger btn-sm">Withdraw</button>
+						</form>
+						<?php endif; ?>
+					</td>
+				</tr>
+			<?php endforeach; ?>
+			</tbody>
+		</table>
+		<?php endif; ?>
 	</div>
 
 	<div class="card">

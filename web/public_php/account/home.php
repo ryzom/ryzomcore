@@ -57,6 +57,50 @@ try {
 	$error = t('home.load_failed');
 }
 
+// Invite links: make one, withdraw one of your own. Not while an admin views
+// the account as its owner.
+$invites = array();
+$inviteLimit = 0;
+$inviteUsed = 0;
+$newInviteLink = '';
+if (isset($_SESSION['invite_new_link'])) {
+	$newInviteLink = (string)$_SESSION['invite_new_link'];
+	unset($_SESSION['invite_new_link']);
+}
+try {
+	$db = getNelDatabase();
+	if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['create_invite']) || isset($_POST['withdraw_invite']))) {
+		if (isImpersonating()) {
+			$error = t('home.invites_impersonating');
+		} elseif (!csrfValidate()) {
+			$error = t('common.csrf');
+		} elseif (isset($_POST['create_invite'])) {
+			$token = inviteCreate($db, $uid);
+			if ($token === '') {
+				$error = t('home.no_invites_left');
+			} else {
+				// shown once: only its hash is stored
+				$_SESSION['invite_new_link'] = inviteLink($token);
+				redirect('home');
+			}
+		} else {
+			$success = inviteWithdraw($db, isset($_POST['invite_id']) ? (int)$_POST['invite_id'] : 0, $uid)
+				? t('home.invite_withdrawn') : '';
+			if ($success === '') {
+				$error = t('home.invite_cannot_withdraw');
+			}
+		}
+	}
+	$inviteLimit = inviteLimitFor($db, $uid);
+	$inviteUsed = inviteSlotsUsed($db, $uid);
+	$stmt = $db->prepare('SELECT id, created_at, expires_at, used_by_uid, withdrawn_at
+		FROM invite WHERE inviter_uid = :uid ORDER BY id DESC LIMIT 50');
+	$stmt->execute(array(':uid' => (int)$uid));
+	$invites = $stmt->fetchAll();
+} catch (PDOException $e) {
+	$error = t('home.invites_load_failed');
+}
+
 // Index shards by domain
 $shardsByDomain = array();
 foreach ($shards as $shard) {
@@ -81,6 +125,10 @@ ob_start();
 <div class="container">
 	<?php if ($error): ?>
 		<div class="alert alert-error"><?php echo h($error); ?></div>
+	<?php endif; ?>
+
+	<?php if ($success): ?>
+		<div class="alert alert-success"><?php echo h($success); ?></div>
 	<?php endif; ?>
 
 	<?php if ($userInfo): ?>
@@ -112,6 +160,51 @@ ob_start();
 				</div>
 			</div>
 		</div>
+	</div>
+	<?php endif; ?>
+
+	<?php if ($inviteLimit > 0 || !empty($invites)): ?>
+	<div class="card">
+		<h2><?php echo th('home.invite_title'); ?></h2>
+		<p style="margin-bottom:0.75rem;"><?php echo thh('home.invites_left', array('left' => '<strong style="color:#ecf0f1;">' . max(0, $inviteLimit - $inviteUsed) . '</strong>', 'limit' => (int)$inviteLimit)); ?></p>
+		<p style="color:#8899a6; font-size:0.85rem; margin-bottom:0.75rem;">
+			<?php echo th('home.invite_help', array('days' => tn('unit.days', (int)inviteDaysSetting()))); ?>
+		</p>
+		<?php if ($newInviteLink !== ''): ?>
+			<div class="form-group">
+				<label for="invite_link"><?php echo th('home.invite_new_link'); ?></label>
+				<input type="text" id="invite_link" readonly value="<?php echo h($newInviteLink); ?>" onclick="this.select();" style="user-select:all;">
+			</div>
+		<?php endif; ?>
+		<?php if ($inviteLimit - $inviteUsed > 0): ?>
+		<form method="post" action="index.php?page=home" style="margin-bottom:1rem;">
+			<?php echo csrfField(); ?>
+			<button type="submit" name="create_invite" value="1" class="btn btn-secondary"><?php echo th('home.invite_create'); ?></button>
+		</form>
+		<?php endif; ?>
+		<?php if (!empty($invites)): ?>
+		<table>
+			<thead><tr><th><?php echo th('home.invite_created'); ?></th><th><?php echo th('home.invite_expires'); ?></th><th><?php echo th('common.status'); ?></th><th></th></tr></thead>
+			<tbody>
+			<?php foreach ($invites as $inv): $st = inviteStatus($inv); ?>
+				<tr>
+					<td><?php echo h(gmdate('Y-m-d H:i', (int)$inv['created_at'])); ?> UTC</td>
+					<td><?php echo h(gmdate('Y-m-d H:i', (int)$inv['expires_at'])); ?> UTC</td>
+					<td><?php echo th('invite.' . $st); ?></td>
+					<td>
+						<?php if ($st === 'pending'): ?>
+						<form method="post" action="index.php?page=home" style="display:inline;">
+							<?php echo csrfField(); ?>
+							<input type="hidden" name="invite_id" value="<?php echo (int)$inv['id']; ?>">
+							<button type="submit" name="withdraw_invite" value="1" class="btn btn-danger btn-sm"><?php echo th('home.invite_withdraw'); ?></button>
+						</form>
+						<?php endif; ?>
+					</td>
+				</tr>
+			<?php endforeach; ?>
+			</tbody>
+		</table>
+		<?php endif; ?>
 	</div>
 	<?php endif; ?>
 

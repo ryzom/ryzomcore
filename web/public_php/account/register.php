@@ -14,8 +14,29 @@ $pageTitle = t('page.register');
 // shard is rarely what operators want.
 $registrationOpen = getSetting('registration_open', '0') !== '0';
 
-if (!$registrationOpen) {
-	$error = t('register.closed');
+// The link of an invite (page=register&invite=..., which the form carries on)
+// opens this page while the registration is closed too. The account it makes is
+// like that of any other registration. The page does not say whose invite it
+// is: the name of an account is half of what signs it in.
+$invite = null;
+$inviteToken = isset($_POST['invite']) ? $_POST['invite'] : (isset($_GET['invite']) ? $_GET['invite'] : '');
+if ($inviteToken !== '') {
+	try {
+		$invite = inviteFind(getNelDatabase(), $inviteToken);
+	} catch (PDOException $e) {
+		// as if there was no invite
+	}
+	if (!$invite) {
+		$inviteToken = '';
+		$error = t('register.invite_invalid');
+	}
+}
+$inviteTaken = false;
+
+if (!$registrationOpen && !$invite) {
+	if ($error === '') {
+		$error = t('register.closed');
+	}
 } elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['register_submit'])) {
 	if (!csrfValidate()) {
 		$error = t('common.csrf');
@@ -54,11 +75,23 @@ if (!$registrationOpen) {
 			if ($throttled) {
 				loginThrottleForget($db, $throttleId);
 				$created = array('error' => t('register.throttled'), 'uid' => 0);
+			} elseif ($invite && !($inviteTaken = inviteClaim($db, $invite['id']))) {
+				// somebody else used the link since it was looked up
+				$created = array('error' => t('register.invite_invalid'), 'uid' => 0);
+				$invite = null;
+				$inviteToken = '';
 			} else {
 				// Refuses a taken username or email, else creates the user in
 				// the nel user table with its permissions
 				$created = accountCreate($db, $login, $email, $password, $confirm,
 					$defaultPriv, explode(',', $accessSetting));
+				if ($inviteTaken) {
+					if ($created['error'] !== '') {
+						inviteRelease($db, $invite['id']);
+					} else {
+						inviteFinish($db, $invite['id'], $created['uid']);
+					}
+				}
 			}
 			if ($created['error'] !== '') {
 				$error = accountMessage($created['error']);
@@ -78,6 +111,19 @@ if (!$registrationOpen) {
 				redirect('home');
 			}
 		} catch (PDOException $e) {
+			if ($inviteTaken) {
+				// the link stays used if the account exists all the same
+				try {
+					$db = getNelDatabase();
+					$stmt = $db->prepare('SELECT UId FROM user WHERE Login = :login');
+					$stmt->execute(array(':login' => $login));
+					if (!$stmt->fetch()) {
+						inviteRelease($db, $invite['id']);
+					}
+				} catch (PDOException $e2) {
+					// it stays used
+				}
+			}
 			$error = t('register.failed');
 		}
 	}
@@ -93,9 +139,15 @@ ob_start();
 		<?php if ($error): ?>
 			<div class="alert alert-error"><?php echo h($error); ?></div>
 		<?php endif; ?>
-		<?php if ($registrationOpen): ?>
+		<?php if ($registrationOpen || $invite): ?>
+		<?php if ($invite): ?>
+			<p class="subtitle"><?php echo th('register.invited'); ?></p>
+		<?php endif; ?>
 		<form method="post" action="index.php?page=register">
 			<?php echo csrfField(); ?>
+			<?php if ($invite): ?>
+			<input type="hidden" name="invite" value="<?php echo h($inviteToken); ?>">
+			<?php endif; ?>
 			<div class="form-group">
 				<label for="login"><?php echo th('common.username'); ?></label>
 				<input type="text" id="login" name="login" required autofocus

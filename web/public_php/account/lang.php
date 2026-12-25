@@ -261,10 +261,18 @@ function accountMessage($message)
 function accountLanguageSwitcher($currentPage)
 {
 	$page = preg_match('/^[a-z_]+$/', (string)$currentPage) ? $currentPage : 'home';
+	// the invite of the registration page stays when the language changes
+	$keep = '';
+	if ($page === 'register') {
+		$invite = isset($_POST['invite']) ? $_POST['invite'] : (isset($_GET['invite']) ? $_GET['invite'] : '');
+		if (preg_match('/^[0-9a-f]{64}$/D', $invite)) {
+			$keep = '&amp;invite=' . $invite;
+		}
+	}
 	$out = '<ul class="langs" id="langs" aria-label="' . h(t('nav.language')) . '">';
 	foreach (accountLanguages() as $code => $name) {
 		$cls = ($code === accountLang()) ? ' class="active" aria-current="true"' : '';
-		$out .= '<li><a' . $cls . ' lang="' . $code . '" hreflang="' . $code . '" href="index.php?page=' . $page . '&amp;lang=' . $code . '">' . $name . '</a></li>';
+		$out .= '<li><a' . $cls . ' lang="' . $code . '" hreflang="' . $code . '" href="index.php?page=' . $page . $keep . '&amp;lang=' . $code . '">' . $name . '</a></li>';
 	}
 	return $out . '</ul>';
 }

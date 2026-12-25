@@ -30,6 +30,12 @@ The setup version is now 17, and the upgrade runs `nel_00010.sql`, which adds th
 
 A ticket belongs to the account that is logged in to the game: the client sends its login cookie with the forms of that window, and the page checks it against the ring database as `webig` does, so the web host needs both the service and the domain role. A client from before this change does not send it and is told that its ticket was not sent. An account can write 5 tickets in an hour and 15 in a day.
 
+### Invites to the account tool
+
+The setup version is now 18, and the upgrade runs `nel_00011.sql`, which adds the tables `invite` and `invite_extra` to the NeL database. Accounts can invite people with a link that makes one account, also while the registration is closed. This is off until `invite_limit` on the Dev page of the account tool says how many invites every account has, or until the Admin page gives some to one account; `invite_days` (7 by default) is how long a link can be used. The Home page of an account with invites makes the links, lists them and withdraws them.
+
+A link is shown once, when it is made: the database holds only a hash of its code. An account made with it gets the privileges and the domain access of any other registration, and the limits of the registration hold for it too. Neither side sees the login name of the other; the Admin page lists the invites with both names, and withdraws those that are not used yet. Setting `invite_limit` back to 0 does not end the links that are out: withdraw them on the Admin page. The access log of the web image leaves the links out; do the same (`invite=` in the query string) if you write the logs yourself.
+
 ### The languages of the account tool
 
 The pages of the account tool for players are in English, French, German, Spanish and Russian: in the language of the browser, or the one chosen on the sign in page or on the Settings page, which a cookie keeps for a year. The staff pages (Admin, Tickets, Dev) stay in English. The texts are in `public_php/account/lang/`, one file for each language; a text that a language does not have yet is shown in English. A new language is a file there and a line in `accountLanguages()` of `public_php/account/lang.php`.
