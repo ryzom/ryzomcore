@@ -85,6 +85,33 @@ CAudioDecoderMP3::CAudioDecoderMP3(NLMISC::IStream *stream, bool loop)
 	_StreamOffset = stream->getPos();
 	stream->seek(0, NLMISC::IStream::end);
 	_StreamSize = stream->getPos();
+
+	// The tags at the end are no audio. The decoder only takes a frame that is followed by another frame or by the end
+	// of the data: with a tag behind it, the last frame is lost. An ID3v1 tag is the last 128 bytes, an APEv2 tag ends
+	// with a footer of 32 bytes in front of it.
+	uint8 trailer[32];
+	if (_StreamSize - _StreamOffset >= 128)
+	{
+		stream->seek(_StreamSize - 128, NLMISC::IStream::begin);
+		stream->serialBuffer(trailer, 3);
+		if (trailer[0] == 'T' && trailer[1] == 'A' && trailer[2] == 'G')
+			_StreamSize -= 128;
+	}
+	if (_StreamSize - _StreamOffset >= 32)
+	{
+		stream->seek(_StreamSize - 32, NLMISC::IStream::begin);
+		stream->serialBuffer(trailer, 32);
+		if (memcmp(trailer, "APETAGEX", 8) == 0)
+		{
+			// the tag size counts the items and the footer, a header of 32 bytes comes on top when flag bit 31 is set
+			uint32 tagSize = trailer[12] | (trailer[13] << 8) | (trailer[14] << 16) | ((uint32)trailer[15] << 24);
+			uint32 headerSize = (trailer[23] & 0x80) ? 32 : 0;
+			uint32 dataSize = (uint32)(_StreamSize - _StreamOffset);
+			// a footer that tells a size its tag cannot have is no tag
+			if (tagSize >= 32 && tagSize <= dataSize && headerSize <= dataSize - tagSize)
+				_StreamSize -= (sint32)(tagSize + headerSize);
+		}
+	}
 	stream->seek(_StreamOffset, NLMISC::IStream::begin);
 
 	drmp3_config config;

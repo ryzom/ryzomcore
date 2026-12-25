@@ -66,6 +66,56 @@ void append(TBytes &bytes, const TBytes &more)
 	bytes.insert(bytes.end(), more.begin(), more.end());
 }
 
+void appendUInt32(TBytes &bytes, uint32 value)
+{
+	for (uint i = 0; i < 4; ++i)
+		bytes.push_back((uint8)(value >> (8 * i)));
+}
+
+// an ID3v1 tag: the last 128 bytes of a file
+TBytes makeId3v1(const char *title, const char *artist)
+{
+	TBytes tag(128, 0);
+	memcpy(&tag[0], "TAG", 3);
+	memcpy(&tag[3], title, strlen(title));
+	memcpy(&tag[33], artist, strlen(artist));
+	return tag;
+}
+
+// the header or the footer of an APEv2 tag
+TBytes makeApeBlock(uint32 tagSize, uint32 items, uint32 flags)
+{
+	const char preamble[] = "APETAGEX";
+	TBytes block(preamble, preamble + 8);
+	appendUInt32(block, 2000);
+	appendUInt32(block, tagSize);
+	appendUInt32(block, items);
+	appendUInt32(block, flags);
+	block.resize(32, 0);
+	return block;
+}
+
+// An APEv2 tag with one binary item, with or without the header that is optional. Its size field counts the items and
+// the footer.
+TBytes makeApe(const TBytes &value, bool header)
+{
+	TBytes item;
+	appendUInt32(item, (uint32)value.size());
+	appendUInt32(item, 2); // the value is binary
+	const char key[] = "Cover Art (Front)";
+	item.insert(item.end(), key, key + sizeof(key));
+	append(item, value);
+
+	const uint32 tagSize = (uint32)item.size() + 32;
+	const uint32 hasHeader = header ? 0x80000000u : 0;
+	TBytes tag;
+	if (header)
+		append(tag, makeApeBlock(tagSize, 1, hasHeader | 0x20000000u));
+	append(tag, item);
+	append(tag, makeApeBlock(tagSize, 1, hasHeader));
+	return tag;
+}
+
 void fillStream(CMemStream &stream, const TBytes &bytes)
 {
 	stream.fill(&bytes[0], (uint32)bytes.size());
@@ -158,6 +208,43 @@ TEST_F(CUTSoundAudioDecoderMp3, streamThatStartsInsideItsFile)
 	ASSERT_TRUE(decoder.isFormatSupported());
 	EXPECT_FLOAT_EQ((float)(frames * FrameSamples) / 44100.f, decoder.getLength());
 	EXPECT_EQ(frames * FrameSamples, decodeAll(decoder));
+}
+
+TEST_F(CUTSoundAudioDecoderMp3, tagsAtTheEndAreNotDecoded)
+{
+	// The tags were given to the decoder as audio data. The last frame was then lost: the decoder only takes a frame
+	// that is followed by another one or by the end of the data. The item of the APEv2 tags holds bytes of the form of
+	// frames, which are not to be decoded either.
+	const uint frames = 50;
+	const TBytes mp3 = makeMp3(frames);
+	const TBytes id3 = makeId3v1("title", "artist");
+	const TBytes picture = makeMp3(4);
+	{
+		SCOPED_TRACE("ID3v1");
+		TBytes file = mp3;
+		append(file, id3);
+		EXPECT_EQ(frames * FrameSamples, decodeAll(file));
+	}
+	for (uint header = 0; header < 2; ++header)
+	{
+		SCOPED_TRACE(header ? "APEv2 with a header" : "APEv2 without a header");
+		TBytes file = mp3;
+		append(file, makeApe(picture, header != 0));
+		EXPECT_EQ(frames * FrameSamples, decodeAll(file));
+		// the ID3v1 tag comes after the APEv2 tag
+		append(file, id3);
+		EXPECT_EQ(frames * FrameSamples, decodeAll(file));
+	}
+	{
+		// a footer that tells a size larger than the file is no tag: nothing of the file is left out for it
+		SCOPED_TRACE("APEv2 footer of an impossible size");
+		TBytes file = mp3;
+		append(file, makeApeBlock(1000000, 0, 0));
+		EXPECT_GE(decodeAll(file), (frames - 1) * FrameSamples);
+		file = mp3;
+		append(file, makeApeBlock(0xffffffffu, 0, 0x80000000u));
+		EXPECT_GE(decodeAll(file), (frames - 1) * FrameSamples);
+	}
 }
 
 #endif // !defined(NL_OS_WINDOWS) || (NL_COMP_VC_VERSION > 90)
