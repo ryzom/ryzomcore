@@ -517,7 +517,11 @@ function game:updateBonusMalusTextSetup()
 		self:bonusMalusActiveText(uiBonus, i, false);
 		-- reset special tooltip
 		setDbProp( formatUI('UI:VARIABLES:BONUS:#1:SPECIAL_TOOLTIP', i), game.TBonusMalusSpecialTT.None);
+		-- the same for the malus
+		self:bonusMalusActiveText(uiMalus, i, false);
+		setDbProp( formatUI('UI:VARIABLES:MALUS:#1:SPECIAL_TOOLTIP', i), game.TBonusMalusSpecialTT.None);
 	end
+	removeOnDbChange(uiMalus, dbDeathPenalty);
 	removeOnDbChange(uiBonus, dbXpCat);
 	removeOnDbChange(uiBonus, dbRingXpCat);
 	removeOnDbChange(uiBonus, dbOutpost);
