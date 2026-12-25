@@ -72,6 +72,7 @@ public:
 	};
 
 	/// The identity matrix. Same as CMatrix().
+	/// All its floats are filled when it is made: reading it never writes to it, from whatever thread.
 	static	const CMatrix	Identity;
 
 public:
@@ -370,9 +371,17 @@ public:
 	void ortho(float left, float right, float bottom, float top, float znear, float zfar );
 
 private:
-	float	M[16];
-	float	Scale33;
-	uint32	StateBit;	// BitVector. 0<=>identity.
+	// Mutable: the const members that need the 16 floats (get, inverted, the products) fill the rotation and
+	// projection parts of a matrix that has none (testExpandRot, testExpandProj), also when the matrix is const.
+	// That fill is not synchronised: of the matrices several threads read at the same time, only one whose
+	// parts are filled already, as those of Identity are, is never written.
+	mutable float	M[16];
+	mutable float	Scale33;
+	mutable uint32	StateBit;	// BitVector. 0<=>identity.
+
+	// The constructor of Identity: an identity with its rotation and projection parts filled.
+	enum	TExpandedIdentity { ExpandedIdentity };
+	explicit CMatrix(TExpandedIdentity);
 
 	// Methods For inversion.
 	bool	fastInvert33(CMatrix &ret) const;

@@ -35,7 +35,7 @@ namespace	NLMISC
 
 
 // ======================================================================================================
-const CMatrix	CMatrix::Identity;
+const CMatrix	CMatrix::Identity(CMatrix::ExpandedIdentity);
 
 
 // ======================================================================================================
@@ -135,12 +135,12 @@ inline void CMatrix::testExpandRot() const
 		return;
 	if(!(StateBit&MAT_VALIDROT))
 	{
-		CMatrix	*self= const_cast<CMatrix*>(this);
-		self->StateBit|=MAT_VALIDROT;
-		self->a11= 1; self->a12=0; self->a13=0;
-		self->a21= 0; self->a22=1; self->a23=0;
-		self->a31= 0; self->a32=0; self->a33=1;
-		self->Scale33= 1;
+		// the floats, then the bit that says they are valid
+		a11= 1; a12=0; a13=0;
+		a21= 0; a22=1; a23=0;
+		a31= 0; a32=0; a33=1;
+		Scale33= 1;
+		StateBit|=MAT_VALIDROT;
 	}
 }
 
@@ -150,10 +150,21 @@ inline void CMatrix::testExpandProj() const
 		return;
 	if(!(StateBit&MAT_VALIDPROJ))
 	{
-		CMatrix	*self= const_cast<CMatrix*>(this);
-		self->StateBit|=MAT_VALIDPROJ;
-		self->a41=0; self->a42=0; self->a43=0; self->a44=1;
+		a41=0; a42=0; a43=0; a44=1;
+		StateBit|=MAT_VALIDPROJ;
 	}
+}
+
+
+// ======================================================================================================
+CMatrix::CMatrix(TExpandedIdentity)
+{
+	a11= 1; a12= 0; a13= 0; a14= 0;
+	a21= 0; a22= 1; a23= 0; a24= 0;
+	a31= 0; a32= 0; a33= 1; a34= 0;
+	a41= 0; a42= 0; a43= 0; a44= 1;
+	Scale33= 1;
+	StateBit= MAT_VALIDROT | MAT_VALIDPROJ;
 }
 
 
