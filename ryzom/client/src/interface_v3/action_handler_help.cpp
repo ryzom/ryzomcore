@@ -2445,10 +2445,6 @@ void setupItemPreview(CSheetHelpSetup &setup, CItemSheet *pIS)
 {
 	nlassert(pIS);
 
-	CInterfaceManager *pIM = CInterfaceManager::getInstance();
-	CCDBNodeBranch *dbBranch = NLGUI::CDBManager::getInstance()->getDbBranch( setup.SrcSheet->getSheet() );
-
-
 	CInterfaceElement *elt = setup.HelpWindow->getElement(setup.HelpWindow->getId()+setup.PrefixForExtra+INFO_ITEM_PREVIEW);
 	if (elt == nullptr)
 		return;
@@ -2511,56 +2507,55 @@ void setupItemPreview(CSheetHelpSetup &setup, CItemSheet *pIS)
 	CCharacterSummary cs;
 	SCharacter3DSetup::setupCharacterSummaryFromSERVERDB( cs );
 
+	// the color of this item, or the one that all items of the sheet have
+	sint32 color = setup.SrcSheet->getItemColor();
+	if (color < 0)
+		color = std::max((sint32)pIS->Color, (sint32)0);
+
 	float camHeight = -0.85f;
 
 	if (pIS->Family == ITEMFAMILY::ARMOR)
 	{
 		if (pIS->ItemType == ITEM_TYPE::LIGHT_BOOTS || pIS->ItemType == ITEM_TYPE::MEDIUM_BOOTS || pIS->ItemType == ITEM_TYPE::HEAVY_BOOTS)
 		{
-			CCDBNodeLeaf *color = dbBranch->getLeaf( setup.SrcSheet->getSheet()+":USER_COLOR", false );
 			cs.VisualPropB.PropertySubData.FeetModel = CVisualSlotManager::getInstance()->sheet2Index( CSheetId(setup.SrcSheet->getSheetId()), SLOTTYPE::FEET_SLOT );
-			cs.VisualPropB.PropertySubData.FeetColor = color->getValue32();
+			cs.VisualPropB.PropertySubData.FeetColor = color;
 			SCharacter3DSetup::setupDBFromCharacterSummary("UI:TEMP:CHAR3D", cs);
 			camHeight = -1.15f;
 		}
 		else if (pIS->ItemType == ITEM_TYPE::LIGHT_GLOVES || pIS->ItemType == ITEM_TYPE::MEDIUM_GLOVES || pIS->ItemType == ITEM_TYPE::HEAVY_GLOVES)
 		{
-			CCDBNodeLeaf *color = dbBranch->getLeaf( setup.SrcSheet->getSheet()+":USER_COLOR", false );
 			cs.VisualPropB.PropertySubData.HandsModel = CVisualSlotManager::getInstance()->sheet2Index( CSheetId(setup.SrcSheet->getSheetId()), SLOTTYPE::HANDS_SLOT );
-			cs.VisualPropB.PropertySubData.HandsColor = color->getValue32();
+			cs.VisualPropB.PropertySubData.HandsColor = color;
 			SCharacter3DSetup::setupDBFromCharacterSummary("UI:TEMP:CHAR3D", cs);
 			//cs.VisualPropB.PropertySubData.HandsColor = pIS->Color;
 		}
 		else if (pIS->ItemType == ITEM_TYPE::LIGHT_SLEEVES || pIS->ItemType == ITEM_TYPE::MEDIUM_SLEEVES || pIS->ItemType == ITEM_TYPE::HEAVY_SLEEVES)
 		{
-			CCDBNodeLeaf *color = dbBranch->getLeaf( setup.SrcSheet->getSheet()+":USER_COLOR", false );
 			cs.VisualPropA.PropertySubData.ArmModel = CVisualSlotManager::getInstance()->sheet2Index( CSheetId(setup.SrcSheet->getSheetId()), SLOTTYPE::ARMS_SLOT );
-			cs.VisualPropA.PropertySubData.ArmColor = color->getValue32();
+			cs.VisualPropA.PropertySubData.ArmColor = color;
 			SCharacter3DSetup::setupDBFromCharacterSummary("UI:TEMP:CHAR3D", cs);
 			//cs.VisualPropA.PropertySubData.ArmColor = pIS->Color;
 			camHeight = -0.55f;
 		}
 		else if (pIS->ItemType == ITEM_TYPE::LIGHT_PANTS || pIS->ItemType == ITEM_TYPE::MEDIUM_PANTS || pIS->ItemType == ITEM_TYPE::HEAVY_PANTS)
 		{
-			CCDBNodeLeaf *color = dbBranch->getLeaf( setup.SrcSheet->getSheet()+":USER_COLOR", false );
 			cs.VisualPropA.PropertySubData.TrouserModel = CVisualSlotManager::getInstance()->sheet2Index( CSheetId(setup.SrcSheet->getSheetId()), SLOTTYPE::LEGS_SLOT );
-			cs.VisualPropA.PropertySubData.TrouserColor = color->getValue32();
+			cs.VisualPropA.PropertySubData.TrouserColor = color;
 			SCharacter3DSetup::setupDBFromCharacterSummary("UI:TEMP:CHAR3D", cs);
 			camHeight = -1.00f;
 		}
 		else if (pIS->ItemType == ITEM_TYPE::LIGHT_VEST || pIS->ItemType == ITEM_TYPE::MEDIUM_VEST || pIS->ItemType == ITEM_TYPE::HEAVY_VEST)
 		{
-			CCDBNodeLeaf *color = dbBranch->getLeaf( setup.SrcSheet->getSheet()+":USER_COLOR", false );
 			cs.VisualPropA.PropertySubData.JacketModel = CVisualSlotManager::getInstance()->sheet2Index( CSheetId(setup.SrcSheet->getSheetId()), SLOTTYPE::CHEST_SLOT );
-			cs.VisualPropA.PropertySubData.JacketColor = color->getValue32();
+			cs.VisualPropA.PropertySubData.JacketColor = color;
 			SCharacter3DSetup::setupDBFromCharacterSummary("UI:TEMP:CHAR3D", cs);
 			camHeight = -0.55f;
 		}
 		else if (pIS->ItemType == ITEM_TYPE::HEAVY_HELMET)
 		{
-			CCDBNodeLeaf *color = dbBranch->getLeaf( setup.SrcSheet->getSheet()+":USER_COLOR", false );
 			cs.VisualPropA.PropertySubData.HatModel = CVisualSlotManager::getInstance()->sheet2Index( CSheetId(setup.SrcSheet->getSheetId()), SLOTTYPE::HEAD_SLOT );
-			cs.VisualPropA.PropertySubData.HatColor = color->getValue32();
+			cs.VisualPropA.PropertySubData.HatColor = color;
 			SCharacter3DSetup::setupDBFromCharacterSummary("UI:TEMP:CHAR3D", cs);
 			camHeight = -0.35f;
 		}
