@@ -725,7 +725,7 @@
 
 
 		<!-- // RESELL BUTTON -->
-		<ctrl id="confirm_trade_resell" style="button_ok" tooltip="uittResellButton" x="-4" y="0" posparent="confirm_trade" posref="ML MR" text_y="-2" onclick_l="confirm_trade" params_l="resale=1" hardtext="uiLetResell" />
+		<ctrl id="confirm_trade_resell" style="button_ok" tooltip="uittResellButton" x="-4" y="0" posparent="confirm_trade" posref="ML MR" onclick_l="confirm_trade" params_l="resale=1" hardtext="uiLetResell" />
 
 		<!-- group to say that player can't buy item -->
 		<group id="cant_trade" posref="BR TR" x="0" y="-4" posparent="scroll_text" child_resize_w="true" child_resize_h="true">

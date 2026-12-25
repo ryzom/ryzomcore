@@ -36,7 +36,7 @@
 
 <template name="img_button" id="image_button" ok_text="uittOK" tx_over="blank.tga" cancel_text="uittCancel" posparent="parent" posref="BM TM" onclick_ok="" onclick_ok_param="" x="0" y="0" keep="true" tooltip_ok="" avoid_resize_parent="false">
 	<group id="#id" posparent="#posparent" posref="#posref" child_resize_w="true" child_resize_h="true" x="#x" y="#y" avoid_resize_parent="#avoid_resize_parent">
-		<ctrl style="button_ok" id="bb" x="0" y="0" posref="TL TL" text_y="-2" onclick_l="#onclick_ok" params_l="#onclick_ok_param" hardtext="#ok_text" tooltip="#tooltip_ok" />
+		<ctrl style="button_ok" id="bb" x="0" y="0" posref="TL TL" onclick_l="#onclick_ok" params_l="#onclick_ok_param" hardtext="#ok_text" tooltip="#tooltip_ok" />
 		<ctrl type="button" id="button" button_type="push_button" posref="TL TL" x="0" y="0" scale="false" tx_over="#tx_over" color="255 255 255 255" col_pushed="255 255 255 255" col_over="255 255 255 0" onclick_l="#onclick_ok" params_l="#onclick_ok_param" />
 	</group>
 </template>
@@ -583,7 +583,7 @@
 
 	<group type="select_number" id="select_memory" value="UI:PHRASE:SELECT_MEMORY" loop="true" min="1" max="10" x="9" y="0" w="297" h="52" posparent="shortcuts" posref="MM MM" delta="1">
 		<view type="bitmap" id="slot_number" posref="MR MR" texture="W_slot_number.tga" />
-		<view type="text" id="number" posparent="slot_number" posref="MM MM" x="-1" y="-2" color="255 255 255 255" fontsize="12" shadow="true" hardtext="0" global_color="false" />
+		<view type="text" id="number" posparent="slot_number" posref="MM MM" x="-1" y="0" color="255 255 255 255" fontsize="12" shadow="true" hardtext="0" global_color="false" />
 		<ctrl type="button" id="arrow_up" button_type="push_button" posref="TR TR" x="-2" y="-6" tx_normal="W_arrow_up_1.tga" tx_pushed="W_arrow_up_1.tga" tx_over="W_button_12_over.tga" tooltip="uittHandSet" tooltip_parent="win" />
 		<ctrl type="button" id="arrow_down" button_type="push_button" posref="BR BR" x="-2" y="6" tx_normal="W_arrow_down_1.tga" tx_pushed="W_arrow_down_1.tga" tx_over="W_button_12_over.tga" tooltip="uittHandSet" tooltip_parent="win" />
 	</group>
@@ -1128,7 +1128,7 @@
 		<ctrl style="skin_scroll" id="scroll_bar_theme" align="T" target="scroll_text" posparent="crop" posref="TL TR" x="-8" y="0" />
 		<view type="bitmap" id="sep" x="0" y="-2" posparent="crop" posref="BR TR" scale="true" h="2" sizeparent="parent" sizeref="w" texture="W_line_hor.tga" />
 		<instance id="buttons_edit" template="button_ok_cancel" posref="BR BR" x="-4" y="2" active="false" onclick_ok="validate_edit_custom" onclick_ok_param="ui:interface:edit_custom" onclick_cancel="hide" onclick_cancel_param="ui:interface:edit_custom" />
-		<ctrl id="button_close" style="button_cancel" x="-4" y="2" posref="BR BR" text_y="-2" onclick_l="hide" params_l="ui:interface:edit_custom" hardtext="uittClose" tooltip="uittClose" />
+		<ctrl id="button_close" style="button_cancel" x="-4" y="2" posref="BR BR" onclick_l="hide" params_l="ui:interface:edit_custom" hardtext="uittClose" tooltip="uittClose" />
 	</group>
 
 </group>

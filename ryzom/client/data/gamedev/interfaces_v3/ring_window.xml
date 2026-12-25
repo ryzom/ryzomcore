@@ -20,7 +20,7 @@
 	<group id="header_opened" x="0" y="0" w="0" h="16" posref="TL TL">	
 
 			<ctrl style="button_ok" id="browse_home" active="true" x="-16" y="0" posref="MR MR" posparent="parent"
-			text_y="-2" onclick_l="lua" params_l="browseRingWindowHomePage()" hardtext="uiR2EDHomeButton" fontsize="10" />
+			onclick_l="lua" params_l="browseRingWindowHomePage()" hardtext="uiR2EDHomeButton" fontsize="10" />
 
 	</group>
 
