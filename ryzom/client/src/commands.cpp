@@ -37,6 +37,9 @@
 #include "nel/misc/async_file_manager.h"
 #include "nel/misc/cmd_args.h"
 
+#include <algorithm>
+#include <cctype>
+
 #include "nel/3d/u_particle_system_instance.h"
 #include "nel/3d/u_play_list_manager.h"
 #include "nel/3d/u_animation_set.h"
@@ -51,6 +54,7 @@
 #include "game_share/player_visual_properties.h"
 #include "game_share/generic_xml_msg_mngr.h"
 #include "game_share/chat_group.h"
+#include "game_share/chat_translation.h"
 #include "game_share/visual_slot_manager.h"
 #include "game_share/mode_and_behaviour.h"
 #include "game_share/brick_types.h"
@@ -219,6 +223,77 @@ NLMISC_COMMAND(who, "Display all players currently in region","[<options (GM, ch
 	}
 	out.serial(opt);
 	NetMngr.push(out);
+	return true;
+}
+
+// true when the code is a supported chat-translation language. This is the same game_share
+// whitelist the server validates against, so client and server cannot disagree. Codes are read
+// through normaliseChatTranslationLanguageCode, the same rule the server uses.
+static bool isKnownLanguageCode(const std::string &code)
+{
+	return isSupportedChatTranslationLanguage(code);
+}
+
+NLMISC_COMMAND(translation, "Chat translation on/off, target language and opt-out languages (server answers with the stored state)", "[status|on|off|lang <code>|ignore <codes|none>]")
+{
+	CChatTranslationSettingsMsg settings = ChatMngr.getTranslationSettings();
+
+	if (args.empty() || (args.size() == 1 && args[0] == "status"))
+	{
+		// push the cached state unchanged; the server answers it as one system line
+	}
+	else if (args.size() == 1 && args[0] == "on")
+	{
+		settings.Enabled = true;
+	}
+	else if (args.size() == 1 && args[0] == "off")
+	{
+		settings.Enabled = false;
+	}
+	else if (args.size() == 2 && args[0] == "lang")
+	{
+		const std::string code = normaliseChatTranslationLanguageCode(args[1]);
+		if (!isKnownLanguageCode(code))
+			return false;
+		settings.TargetLanguage = code;
+	}
+	else if (args.size() >= 2 && args[0] == "ignore")
+	{
+		std::vector<std::string> optOut;
+		for (uint i = 1; i < args.size(); ++i)
+		{
+			// one argument may carry several comma-separated codes
+			std::string::size_type pos = 0;
+			for (;;)
+			{
+				const std::string::size_type comma = args[i].find(',', pos);
+				const std::string token = normaliseChatTranslationLanguageCode(args[i].substr(pos, comma == std::string::npos ? std::string::npos : comma - pos));
+				if (token == "none")
+				{
+					optOut.clear();
+				}
+				else if (!token.empty())
+				{
+					if (!isKnownLanguageCode(token))
+						return false;
+					if (std::find(optOut.begin(), optOut.end(), token) == optOut.end())
+						optOut.push_back(token);
+				}
+				if (comma == std::string::npos)
+					break;
+				pos = comma + 1;
+			}
+		}
+		if (optOut.size() > 6)
+			return false;
+		settings.OptOut = optOut;
+	}
+	else
+	{
+		return false;
+	}
+
+	ChatMngr.setTranslationSettings(settings);
 	return true;
 }
 

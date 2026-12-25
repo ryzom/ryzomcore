@@ -171,7 +171,7 @@ void CChatInputFilter::chatWindowRemoved(CChatWindow *cw)
 }
 
 //=============================================================================================================
-void CChatInputFilter::displayMessage(const string &msg, NLMISC::CRGBA col, uint numBlinks /*=0*/, bool *windowVisible)
+void CChatInputFilter::displayMessage(const string &msg, NLMISC::CRGBA col, uint numBlinks /*=0*/, bool *windowVisible, const CChatLineRecordContext *recordContext)
 {
 	bool windowVisibleTmp = false;
 	std::vector<CChatWindow *>::iterator it;
@@ -182,7 +182,7 @@ void CChatInputFilter::displayMessage(const string &msg, NLMISC::CRGBA col, uint
 	// If at least one window is visible, no need to make the window blink.
 	for(it = _ListeningWindows.begin(); it != _ListeningWindows.end(); ++it)
 	{
-		(*it)->displayMessage(msg, col, FilterType, DynamicChatDbIndex, windowVisibleTmp ? 0  : numBlinks, nullptr);
+		(*it)->displayMessage(msg, col, FilterType, DynamicChatDbIndex, windowVisibleTmp ? 0  : numBlinks, nullptr, recordContext);
 	}
 	if (windowVisible) *windowVisible = windowVisibleTmp;
 }

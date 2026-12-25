@@ -30,6 +30,7 @@ TARGET_LINK_LIBRARIES(ryzom_servershare
         NeL::pacs
         NeL::georges
         NeL::net
+        NeL::web
         Ryzom::gameshare
         MySQL::MySQL
         ${ZLIB_LIBRARIES}

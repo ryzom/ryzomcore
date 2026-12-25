@@ -34,13 +34,20 @@
 
 #include "chat_manager.h"
 #include "input_output_service.h"
+#include "chat_translator.h"
 #include "chat_unifier_client.h"
+
+#include <algorithm>
+#include <map>
+#include <utility>
 
 //#include "ios_pd.h"
 
 using namespace std;
 using namespace NLMISC;
 using namespace NLNET;
+
+// translator cvars are declared in chat_translator.h
 
 
 void	logChatDirChanged(IVariable &var)
@@ -613,6 +620,7 @@ void CChatManager::chat( const TDataSetRow& sender, const ucstring& ucstr )
 		case CChatGroup::shout :
 		case CChatGroup::say :
 			{
+				std::vector<TDataSetRow> translationReceivers;
 				CChatGroup::TMemberCont::iterator itA;
 				for( itA = itCl->second->getAudience().Members.begin();
 						itA != itCl->second->getAudience().Members.end();
@@ -636,7 +644,9 @@ void CChatManager::chat( const TDataSetRow& sender, const ucstring& ucstr )
 					_Log.displayNL("'%s' to '%s' (%s) : \t\"%s\"", senderName.c_str(), receiverName.c_str(), groupNames[itCl->second->getChatMode()], ucstr.toString().c_str() );
 
 					sendChat( itCl->second->getChatMode(), *itA, ucstr, sender );
+					translationReceivers.push_back( *itA );
 				}
+				queueChatTranslation( sender, itCl->second->getChatMode(), CEntityId::Unknown, ucstr, translationReceivers );
 			}
 			break;
 		case CChatGroup::region :
@@ -763,12 +773,15 @@ void CChatManager::chat( const TDataSetRow& sender, const ucstring& ucstr )
 
 
 						// broadcast to other client in the channel
+						std::vector<TDataSetRow> translationReceivers;
 						CDynChatSession *dcc = session->getChan()->getFirstSession();
 						while (dcc)
 						{
 							sendChat(itCl->second->getChatMode(), dcc->getClient()->getID(), content, sender, chanID);
+							translationReceivers.push_back( dcc->getClient()->getID() );
 							dcc = dcc->getNextChannelSession(); // next session in this channel
 						}
+						queueChatTranslation( sender, itCl->second->getChatMode(), chanID, content, translationReceivers );
 					}
 					else
 					{
@@ -858,6 +871,7 @@ void CChatManager::chatInGroup( TGroupId& grpId, const ucstring& ucstr, const TD
 
 		CChatGroup::TMemberCont::const_iterator itM;
 		list<CEntityId>	logDest;
+		std::vector<TDataSetRow> translationReceivers;
 		for( itM = chatGrp.Members.begin(); itM != chatGrp.Members.end(); ++itM )
 		{
 			CMirrorPropValueRO<uint32> instanceId( TheDataset, *itM, DSPropertyAI_INSTANCE );
@@ -900,11 +914,13 @@ void CChatManager::chatInGroup( TGroupId& grpId, const ucstring& ucstr, const TD
 				if ( std::find( excluded.begin(), excluded.end(), *itM ) == excluded.end() )
 				{
 					sendChat( itGrp->second.Type, *itM, ucstr, sender );
+					translationReceivers.push_back( *itM );
 					_DestUsers.push_back(TheDataset.getEntityId(*itM));
 				}
 			}
 		}
 
+		queueChatTranslation( sender, itGrp->second.Type, CEntityId::Unknown, ucstr, translationReceivers );
 		if (chatGrp.Type == CChatGroup::guild)
 		{
 			CCharacterInfos *charInfos = IOS->getCharInfos(TheDataset.getEntityId(sender));
@@ -1785,6 +1801,133 @@ void CChatManager::sendChat2Ex( CChatGroup::TGroupType senderChatMode, const TDa
 			receiver.getIndex());
 	}
 }//	sendChat2Ex
+
+
+//-----------------------------------------------
+//	sendChatTranslation
+//
+//-----------------------------------------------
+void CChatManager::sendChatTranslation( const TDataSetRow &receiver, const CChatTranslationMsg &translation )
+{
+	CCharacterInfos * receiverInfos = IOS->getCharInfos( TheDataset.getEntityId(receiver) );
+	if( receiverInfos == NULL )
+	{
+		nlwarning("<CChatManager::sendChatTranslation> The character %s:%x is unknown, no translation sent",
+			TheDataset.getEntityId(receiver).toString().c_str(),
+			receiver.getIndex());
+		return;
+	}
+
+	TClientInfoCont::iterator itCl = _Clients.find( receiver );
+	if( itCl == _Clients.end() )
+	{
+		nlwarning("<CChatManager::sendChatTranslation> client %s:%x is unknown",
+			TheDataset.getEntityId(receiver).toString().c_str(),
+			receiver.getIndex());
+		return;
+	}
+	if( itCl->second->getId().getType() != RYZOMID::player )
+		return;
+
+	// The receiver list is a snapshot from enqueue time and a dataset row can be recycled while the
+	// request is in flight, so the settings are checked again for whoever holds the row now: a
+	// translation is never delivered to a player who did not ask for it and never in the wrong
+	// language. The ignore list names source languages, so it is applied to the source of the line:
+	// a line already in the target language (the player's own) or in one of the languages he added
+	// with /translation ignore arrives as it was written, never translated.
+	CChatClient *client = itCl->second;
+	if( !client->chatTranslationEnabled() )
+		return;
+	if( client->chatTranslationTargetLanguage() != translation.TargetLanguage )
+		return;
+	if( chatTranslationSkipsSource( translation.SourceLanguage, translation.TargetLanguage, client->chatTranslationOptOut() ) )
+		return;
+
+	CMessage msgout( "IMPULS_CH_ID" );
+	CEntityId destId = receiverInfos->EntityId;
+	uint8 channel = 1;
+	msgout.serial( destId );
+	msgout.serial( channel );
+	CBitMemStream bms;
+	GenericXmlMsgHeaderMngr.pushNameToStream( "STRING:CHAT_TRANSLATION", bms );
+	CChatTranslationMsg msg = translation;
+	bms.serial( msg );
+	msgout.serialBufferWithSize((uint8*)bms.buffer(), bms.length());
+	CUnifiedNetwork::getInstance()->send(TServiceId(receiverInfos->EntityId.getDynamicId()), msgout);
+}//	sendChatTranslation
+
+
+//-----------------------------------------------
+//	queueChatTranslation
+//
+//-----------------------------------------------
+void CChatManager::queueChatTranslation( const TDataSetRow &sender, CChatGroup::TGroupType mode, TChanID dynChanID, const ucstring &content, const std::vector<TDataSetRow> &receivers )
+{
+	if( !EnableChatTranslation.get() || receivers.empty() || !sender.isValid() )
+		return;
+
+	// group the audience snapshot by target language (enabled, supported). The ignore list is not
+	// consulted here: it names source languages, and the source is only known once the answer is in
+	// (sendChatTranslation). Compared with the target it could only ever hit a player who lists his
+	// own target language, which silently switched the whole feature off for him.
+	std::map<std::string, std::vector<TDataSetRow> > byTarget;
+	for( std::vector<TDataSetRow>::const_iterator it = receivers.begin(); it != receivers.end(); ++it )
+	{
+		TClientInfoCont::iterator itCl = _Clients.find( *it );
+		if( itCl == _Clients.end() || itCl->second == NULL )
+			continue;
+		CChatClient *client = itCl->second;
+		if( !client->chatTranslationEnabled() )
+			continue;
+		const std::string &target = client->chatTranslationTargetLanguage();
+		if( !TRANSLATION::isSupportedLanguageCode(target) )
+			continue;
+		byTarget[target].push_back( *it );
+	}
+	if( byTarget.empty() )
+		return;
+
+	// more targets than allowed: the ones with the most receivers win, ties on the language code
+	const uint32 maxTargets = ChatTranslationMaxTargetLangs.get();
+	if( maxTargets != 0 && byTarget.size() > maxTargets )
+	{
+		std::vector<std::pair<std::string, std::vector<TDataSetRow>::size_type> > ranked;
+		for( std::map<std::string, std::vector<TDataSetRow> >::const_iterator it = byTarget.begin(); it != byTarget.end(); ++it )
+			ranked.push_back( std::make_pair( it->first, it->second.size() ) );
+		std::sort( ranked.begin(), ranked.end(), []( const std::pair<std::string, std::vector<TDataSetRow>::size_type> &a, const std::pair<std::string, std::vector<TDataSetRow>::size_type> &b )
+		{
+			if (a.second != b.second)
+				return a.second > b.second;
+			return a.first < b.first;
+		} );
+		std::map<std::string, std::vector<TDataSetRow> > kept;
+		for (uint32 i = 0; i < maxTargets && i < ranked.size(); ++i)
+			kept[ranked[i].first] = byTarget[ranked[i].first];
+		nldebug("<CChatManager::queueChatTranslation> line had %u target languages, %u kept", (uint)byTarget.size(), (uint)kept.size());
+		byTarget.swap( kept );
+	}
+
+	const uint64 hash = chatTextHash( content );
+	const std::string text = content.toUtf8();
+	const std::string senderKey = TheDataset.getEntityId(sender).toString();
+	std::string senderLanguage = "en";
+	if( CCharacterInfos *senderInfos = IOS->getCharInfos( TheDataset.getEntityId(sender) ) )
+		senderLanguage = SM->getLanguageCodeString( senderInfos->Language );
+	for( std::map<std::string, std::vector<TDataSetRow> >::const_iterator it = byTarget.begin(); it != byTarget.end(); ++it )
+	{
+		CTranslationJob job;
+		job.SenderKey = senderKey;
+		job.Text = text;
+		job.SenderLanguage = senderLanguage;
+		job.TargetLang = it->first;
+		job.CompressedIndex = sender.getCompressedIndex();
+		job.ChatMode = (uint8)mode;
+		job.DynChatChanID = dynChanID;
+		job.TextHash = hash;
+		job.Receivers = it->second;
+		CChatTranslator::enqueue( job );
+	}
+}//	queueChatTranslation
 
 
 //-----------------------------------------------

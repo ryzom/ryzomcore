@@ -95,9 +95,28 @@ bool CCurlHttpClient::connect(const std::string &/* server */)
 }
 
 // ***************************************************************************
+CCurlHttpClient::~CCurlHttpClient()
+{
+	disconnect();
+}
+
+// ***************************************************************************
 bool CCurlHttpClient::authenticate(const std::string &user, const std::string &password)
 {
 	_Auth = user + ":" + password;
+	return true;
+}
+
+// ***************************************************************************
+bool CCurlHttpClient::addHeader(const std::string &header)
+{
+	if (!_Curl || header.empty())
+		return false;
+
+	curl_slist *headers = curl_slist_append(static_cast<curl_slist *>(_Headers), header.c_str());
+	if (!headers)
+		return false;
+	_Headers = headers;
 	return true;
 }
 
@@ -148,6 +167,10 @@ bool CCurlHttpClient::sendRequest(const std::string& methodWB, const std::string
 	// Cookie
 	if (!cookieName.empty())
 		curl_easy_setopt(_Curl,	CURLOPT_COOKIE, string(cookieName+"="+cookieValue).c_str());
+
+	// Custom headers added with addHeader()
+	if (_Headers)
+		curl_easy_setopt(_Curl, CURLOPT_HTTPHEADER, static_cast<curl_slist *>(_Headers));
 
 	// Include the header in the response
 	curl_easy_setopt(_Curl, CURLOPT_HEADER, 1);
@@ -254,9 +277,15 @@ void CCurlHttpClient::disconnect()
 {
 	if (_Curl)
 	{
+		curl_easy_setopt(_Curl, CURLOPT_HTTPHEADER, nullptr);
 		curl_easy_cleanup(_Curl);
 		_Curl = nullptr;
 		releaseCurl();
+	}
+	if (_Headers)
+	{
+		curl_slist_free_all(static_cast<curl_slist *>(_Headers));
+		_Headers = nullptr;
 	}
 }
 
