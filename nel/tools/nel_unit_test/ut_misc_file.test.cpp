@@ -26,6 +26,7 @@
 #include <nel/misc/common.h>
 #include <nel/misc/debug.h>
 #include <nel/misc/displayer.h>
+#include <nel/misc/mem_displayer.h>
 
 #ifdef NL_OS_WINDOWS
 #ifndef NOMINMAX
@@ -463,6 +464,73 @@ TEST_F(CUTMiscFileTest, seekEndUnflushed)
 	in.serialBuffer(&content[0], (uint)content.size());
 	in.close();
 	EXPECT_TRUE(content == expected);
+
+	NLMISC::CFile::deleteFile(_SrcFile);
+}
+
+// The lines of a file whose last line has no end of line, and of one that has: the end of the file ends the last
+// line, without an exception thrown and caught on the way (an exception logs itself when it is made)
+TEST_F(CUTMiscFileTest, getlineToTheEndOfTheFile)
+{
+	// the logs exist
+	NLMISC::createDebug();
+	NLMISC::CLightMemDisplayer infos;
+	NLMISC::CLog logger;
+	logger.addDisplayer(&infos);
+	NLMISC::CNLInfoOverride override(&logger);
+
+	const char *contents[] = { "first\r\nsecond\n\nlast", "first\r\nsecond\n\nlast\n" };
+	for (uint i = 0; i < 2; ++i)
+	{
+		SCOPED_TRACE(i);
+		FILE *fp = NLMISC::nlfopen(_SrcFile, "wb");
+		ASSERT_TRUE(fp != NULL);
+		EXPECT_EQ(fwrite(contents[i], 1, strlen(contents[i]), fp), strlen(contents[i]));
+		fclose(fp);
+
+		NLMISC::CIFile in;
+		ASSERT_TRUE(in.open(_SrcFile));
+		std::vector<string> lines;
+		while (!in.eof())
+		{
+			char line[64];
+			in.getline(line, sizeof(line));
+			lines.push_back(line);
+		}
+		// past the end there is an empty line each time
+		char line[64] = "x";
+		in.getline(line, sizeof(line));
+		EXPECT_STREQ("", line);
+		in.close();
+
+		ASSERT_EQ(4u, lines.size());
+		EXPECT_EQ("first", lines[0]);
+		EXPECT_EQ("second", lines[1]);
+		EXPECT_EQ("", lines[2]);
+		EXPECT_EQ("last", lines[3]);
+	}
+
+	// a line longer than the buffer comes in pieces
+	{
+		FILE *fp = NLMISC::nlfopen(_SrcFile, "wb");
+		ASSERT_TRUE(fp != NULL);
+		EXPECT_EQ(fwrite("abcdefgh", 1, 8, fp), (size_t)8);
+		fclose(fp);
+		NLMISC::CIFile in;
+		ASSERT_TRUE(in.open(_SrcFile));
+		char line[6];
+		in.getline(line, sizeof(line));
+		EXPECT_STREQ("abcde", line);
+		in.getline(line, sizeof(line));
+		EXPECT_STREQ("fgh", line);
+		EXPECT_TRUE(in.eof());
+		in.close();
+	}
+
+	const std::deque<string> &infoLines = infos.lockStrings();
+	for (std::deque<string>::const_iterator it = infoLines.begin(); it != infoLines.end(); ++it)
+		EXPECT_EQ(string::npos, it->find("Exception")) << *it;
+	infos.unlockStrings();
 
 	NLMISC::CFile::deleteFile(_SrcFile);
 }

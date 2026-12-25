@@ -451,6 +451,13 @@ void		CIFile::getline (char *buffer, uint32 bufferSize)
 			return;
 		}
 
+		// The end of the file ends the line too: reading past it would throw an EReadError, which logs itself
+		if (eof())
+		{
+			*buffer = '\0';
+			return;
+		}
+
 		try
 		{
 			// read one byte
