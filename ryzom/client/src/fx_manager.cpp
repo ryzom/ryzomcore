@@ -149,8 +149,7 @@ void CFXManager::update()
 		{
 			fxInstance.setTransformMode(UTransform::DirectMatrix);
 			fxInstance.setMatrix(fx.Matrix);
-			UGlobalPosition gPos;
-			GR->retrievePosition(fx.Matrix.getPos());
+			UGlobalPosition gPos = GR->retrievePosition(fx.Matrix.getPos());
 			UInstanceGroup *clusterSystem = getCluster(gPos);
 			fxInstance.setClusterSystem(clusterSystem);
 			fxInstance.forceInstanciate(); // accurate timing wanted

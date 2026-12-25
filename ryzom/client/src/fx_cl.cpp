@@ -217,7 +217,7 @@ void CFxCL::updateVisualPropertyPos(const NLMISC::TGameCycle &/* gameCycle */, c
 			}
 			else
 			{
-				GR->retrievePosition(pos());
+				gPos = GR->retrievePosition(pos());
 			}
 			UInstanceGroup *clusterSystem = getCluster(gPos);
 			_Instance.setClusterSystem(clusterSystem);

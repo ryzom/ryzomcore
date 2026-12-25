@@ -158,24 +158,8 @@ UInstanceGroup *getCluster(const UGlobalPosition &gp)
 		return igIt->second;
 	}
 
-	// searh in the fyros city igs
-	if(strPos == "col_appart")
-		return IGCity["apart.ig"];
-	else if(strPos == "col_forge")
-		return IGCity["forge.ig"];
-	else if(strPos == "col_mairie")
-		return IGCity["mairie.ig"];
-	else if(strPos == "col_taverne")
-		return IGCity["taverne.ig"];
-	else if(strPos == "col_warschool")
-		return IGCity["warschool.ig"];
-	else if("col_street_1" || "col_street_2")
-		return IGCity["street.ig"];
-	else
-	{
-		nlwarning("getCluster : %s : unknown Identifier.", strPos.c_str());
-		return nullptr;
-	}
+	// No loaded instance group has the name of this retriever (those of the landscape have none)
+	return nullptr;
 }// getCluster //
 
 //-----------------------------------------------
