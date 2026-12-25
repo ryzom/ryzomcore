@@ -42,6 +42,8 @@ CStreamSource::CStreamSource(CStreamSound *streamSound, bool spawn, TSpawnEndCal
     , 
 	m_FreeBuffers(3),
 	m_NextBuffer(0),
+	m_LockedBuffer(nullptr),
+	m_LockedBufferDropped(false),
 	m_LastSize(0),
 	m_BytesPerSecond(0),
 	m_WaitingForPlay(false),
@@ -318,6 +320,7 @@ void CStreamSource::stopInt()
 
 	m_FreeBuffers = 3;
 	m_NextBuffer = 0;
+	m_LockedBufferDropped = m_LockedBuffer != nullptr;
 	
 	m_WaitingForPlay = false;
 }
@@ -456,7 +459,12 @@ uint8 *CStreamSource::lock(uint capacity)
 	CAutoMutex<CMutex> autoMutex(m_BufferMutex);
 	updateAvailableBuffers();
 	if (m_FreeBuffers > 0)
-		return m_Buffers[m_NextBuffer]->lock(capacity);
+	{
+		// a stop before unlock() resets the buffer order, unlock() then knows the buffer from here
+		m_LockedBuffer = m_Buffers[m_NextBuffer];
+		m_LockedBufferDropped = false;
+		return m_LockedBuffer->lock(capacity);
+	}
 	return nullptr;
 }
 
@@ -466,10 +474,13 @@ bool CStreamSource::unlock(uint size)
 	nlassert(m_FreeBuffers > 0);
 	
 	CAutoMutex<CMutex> autoMutex(m_BufferMutex);
-	IBuffer *buffer = m_Buffers[m_NextBuffer];
+	nlassert(m_LockedBuffer);
+	IBuffer *buffer = m_LockedBuffer;
+	m_LockedBuffer = nullptr;
 	bool result = buffer->unlock(size);
 
-	if (size > 0)
+	// after a stop that came between lock() and unlock(), the buffer is not one of the play that follows
+	if (size > 0 && !m_LockedBufferDropped)
 	{
 		++m_NextBuffer; m_NextBuffer %= 3;
 		--m_FreeBuffers;

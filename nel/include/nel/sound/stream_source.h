@@ -163,6 +163,12 @@ protected:
 	
 	/// Next buffer to use
 	uint							m_NextBuffer;
+
+	/// The buffer lock() handed out, until unlock()
+	IBuffer							*m_LockedBuffer;
+
+	/// A stop came between lock() and unlock(): the data written to the buffer is not played
+	bool							m_LockedBufferDropped;
 	
 	/// The last buffer size submitted.
 	uint							m_LastSize;
