@@ -782,7 +782,9 @@ namespace NLGUI
 	// the directory of the download cache, whose files come from the web
 	static const char *s_CacheDirectory = "cache/";
 
-	// Get an url and return the local filename with the path where the url image should be
+	// Get an url and return the local filename with the path where the url image should be. The url is the one the
+	// download is requested with (getDownloadUrl): named by the url as a page writes it, the same relative url would be
+	// one file for every host, and the file one page downloaded would be shown by another.
 	string CGroupHTML::localImageName(const string &url)
 	{
 		string dest = s_CacheDirectory;
@@ -989,10 +991,10 @@ namespace NLGUI
 			return nullptr;
 		}
 
-		finalUrl = upgradeInsecureUrl(getAbsoluteUrl(url));
+		finalUrl = getDownloadUrl(url);
 
-		// use requested url for local name (cache)
-		string dest = localImageName(url);
+		// the url requested names the file in the cache, not the url as the page wrote it (see localImageName)
+		string dest = localImageName(finalUrl);
 		LOG_DL("add to download '%s' dest '%s'", finalUrl.c_str(), dest.c_str());
 
 		if (CFile::fileExists(dest) && CFile::getFileSize(dest) > 0)
@@ -1053,10 +1055,10 @@ namespace NLGUI
 			return nullptr;
 		}
 
-		finalUrl = upgradeInsecureUrl(getAbsoluteUrl(url));
+		finalUrl = getDownloadUrl(url);
 
-		// use requested url for local name (cache)
-		string dest = localImageName(url);
+		// the url requested names the file in the cache, not the url as the page wrote it (see localImageName)
+		string dest = localImageName(finalUrl);
 		LOG_DL("add to download '%s' dest '%s' img %p", finalUrl.c_str(), dest.c_str(), img);
 
 		// Display cached image while downloading new
@@ -3285,7 +3287,7 @@ namespace NLGUI
 				sint32 id = rVR.getTextureIdFromName(normal);
 				if(id == -1)
 				{
-					normal = localImageName(normalBitmap);
+					normal = localImageName(getDownloadUrl(normalBitmap));
 					addImageDownload(normalBitmap, ctrlButton, style);
 				}
 			}
@@ -3307,7 +3309,8 @@ namespace NLGUI
 				sint32 id = rVR.getTextureIdFromName(pushed);
 				if(id == -1)
 				{
-					pushed = localImageName(pushedBitmap);
+					// without a bitmap there is no file: an empty url resolves to the url of the page
+					pushed = pushedBitmap.empty() ? std::string() : localImageName(getDownloadUrl(pushedBitmap));
 				}
 			}
 		}
@@ -3325,7 +3328,7 @@ namespace NLGUI
 			{
 				if (overBitmap != normalBitmap)
 				{
-					over = localImageName(overBitmap);
+					over = localImageName(getDownloadUrl(overBitmap));
 					addImageDownload(overBitmap, ctrlButton, style, OverImage);
 				}
 				else
@@ -5328,6 +5331,12 @@ namespace NLGUI
 		uri.inherit(m_BaseUrl.empty() ? _URL : m_BaseUrl);
 
 		return uri.toString();
+	}
+
+	// ***************************************************************************
+	std::string CGroupHTML::getDownloadUrl(const std::string &url)
+	{
+		return upgradeInsecureUrl(getAbsoluteUrl(url));
 	}
 
 	// ***************************************************************************

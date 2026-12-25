@@ -188,7 +188,11 @@ namespace NLGUI
 		ICurlDownloadCB *addImageDownload(const std::string &url, CViewBase *img, const CStyleParams &style = CStyleParams(), const TImageType type = NormalImage, const std::string &placeholder = "web_del.tga");
 		ICurlDownloadCB *addTextureDownload(const std::string &url, sint32 &texId, CViewBase *view);
 		void removeImageDownload(ICurlDownloadCB *handle, CViewBase *img);
+		// the file of the download cache for the url a download is requested with (getDownloadUrl)
 		std::string localImageName(const std::string &url);
+		// The url an image, a texture or a button bitmap is requested with: the url as the page or the interface gives it,
+		// made absolute with the url of the page (or its <base>) and upgraded to https as the url of a page is
+		std::string getDownloadUrl(const std::string &url);
 		/// A file of the download cache (images, textures, stylesheets): it is not trusted, see SWebOptions::imageMaxSize
 		static bool isCacheFile(const std::string &path);
 
