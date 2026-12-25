@@ -505,13 +505,10 @@ protected:
 	}
 	void actionPart () NL_OVERRIDE
 	{
-		// if selection is activated and not same cursors pos, then cut the selection
-		if(CGroupEditBox::getCurrSelection() != nullptr && _GroupEdit->getCursorPos() != CGroupEditBox::getSelectCursorPos())
+		// if this edit box holds the selection and not same cursors pos, then cut the selection
+		// (the selection of another edit box is not a range of this text: the key then deletes a character)
+		if (CGroupEditBox::getCurrSelection() == _GroupEdit && _GroupEdit->getCursorPos() != CGroupEditBox::getSelectCursorPos())
 		{
-			if (CGroupEditBox::getCurrSelection() != _GroupEdit)
-			{
-				nlwarning("Selection can only be on focus");
-			}
 			_GroupEdit->cutSelection();
 			// Change Handler
 			if (!_GroupEdit->getAHOnChange().empty())
@@ -603,8 +600,8 @@ class CAHEditCut : public CAHEditDeleteChar
 	}
 	void actionPart () NL_OVERRIDE
 	{
-		// if selection is activated and not same cursors pos, then cut the selection
-		if(CGroupEditBox::getCurrSelection() != nullptr && _GroupEdit->getCursorPos() != CGroupEditBox::getSelectCursorPos())
+		// if this edit box holds the selection and not same cursors pos, then cut the selection
+		if (CGroupEditBox::getCurrSelection() == _GroupEdit && _GroupEdit->getCursorPos() != CGroupEditBox::getSelectCursorPos())
 		{
 			// Copy selection
 			_GroupEdit->copy();
