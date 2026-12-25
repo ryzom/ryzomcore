@@ -7,6 +7,9 @@
 <!-- flag for game:onLoadMap() handler to override map texture or not -->
 <variable entry="UI:VARIABLES:SHOW_ALT_MAP" type="bool" value="0" />
 
+<!-- the map changes with the player, between the map of the continent and those of its cities -->
+<variable entry="UI:SAVE:MAP:FOLLOW_PLAYER" type="bool" value="0" />
+
 <!-- icon of a landmark in the lines of the closest landmarks, that the client adds at the end of the menus of the map -->
 <template name="landmark_row_icon" keep="true"
 	id="" posref="TL TL" sizeref="w" posparent="parent" x="0" y="0" w="24" h="18"
@@ -247,6 +250,10 @@
 
 </template>
 
+<group type="menu" id="map_window_menu" extends="base_menu_with_color">
+	<action id="follow_player" name="uiMapFollowPlayer" handler="set" params="dblink=UI:SAVE:MAP:FOLLOW_PLAYER|value=not(@UI:SAVE:MAP:FOLLOW_PLAYER)" />
+</group>
+
 <group id="map" type="container" posref="BL TL" min_w="%map_min_size" max_w="16384" w="256" h="256" x="352" y="200" min_h="%map_min_size" max_h="16384"
  resizer="true" pop_max_h="16384" pop_min_h="%map_min_size" pop_max_w="16384" pop_min_w="%map_min_size"
  openable="false" opened="true"
@@ -261,7 +268,7 @@
 	</group>
 
 	<group id="header_opened" x="0" y="0" w="256" h="16" posref="TL TL"
-			group_onclick_r="active_menu" group_params_r="menu=ui:interface:base_menu_with_color" >
+			group_onclick_r="active_menu" group_params_r="menu=ui:interface:map_window_menu" >
 	</group>
 
 	<group id="content" x="0" y="0" h="0" posref="TL TL" >

@@ -512,6 +512,17 @@ private:
 		std::string			m_SearchTargetName;
 		// clang-format on
 
+	// clang-format off
+	// Option: the map changes with the player, between the map of the continent and those of its cities
+		NLMISC::CCDBNodeLeaf	*m_FollowOption;
+		SMap				*m_FollowMap; // shown last by the option: another one is a choice of the player
+		SMap				*m_FollowCandidate; // the next one, once the player has been on it for a moment
+		NLMISC::TTime		m_FollowCandidateSince;
+		CContinent			*m_FollowContinent;
+		NLMISC::TTime		m_FollowLastCheck;
+		std::map<std::string, float>	m_FollowScales; // zoom by map name
+	// clang-format on
+
 	//////////////////////
 	// Respawn handling //
 	// //////////////// //
@@ -599,6 +610,8 @@ private:
 	void computeOffsets();
 
 	void updatePlayerPos();
+	// show the map the player is on, if the option is on
+	void followPlayerMap(const NLMISC::CVector &pos);
 	// index of the respawn point that is the closest to the player
 	sint32 getClosestRespawnPoint() const;
 	// clamp offsets & change window size if necessary

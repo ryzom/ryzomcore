@@ -155,6 +155,12 @@ static void popupLandMarkNameDialog()
 	eb->setSelectionAll();
 }
 
+static bool isLandMarkNameDialogOpen()
+{
+	CInterfaceElement *dialog = CWidgetManager::getInstance()->getElementFromId(WIN_LANDMARK_NAME);
+	return dialog && dialog->getActive();
+}
+
 static void closeLandMarkNameDialog()
 {
 	LoadedPosition.clear();
@@ -483,6 +489,12 @@ CGroupMap::CGroupMap(const TCtorParam &param)
 	//
 	_LuaLoadMapEntered = false;
 	m_SearchTargetMap = nullptr;
+	m_FollowOption = nullptr;
+	m_FollowMap = nullptr;
+	m_FollowCandidate = nullptr;
+	m_FollowCandidateSince = 0;
+	m_FollowContinent = nullptr;
+	m_FollowLastCheck = 0;
 }
 
 //============================================================================================================
@@ -2924,7 +2936,103 @@ void CGroupMap::updatePlayerPos()
 				}
 			}
 		}
+		if (_MapMode == MapMode_Normal && !_IsIsland)
+			followPlayerMap(pos);
 	}
+}
+
+//============================================================================================================
+static float getMapArea(const SMap &map)
+{
+	return fabsf(map.MaxX - map.MinX) * fabsf(map.MaxY - map.MinY);
+}
+
+//============================================================================================================
+static bool isOnMap(const SMap &map, const NLMISC::CVector &pos, float margin)
+{
+	return pos.x >= std::min(map.MinX, map.MaxX) - margin && pos.x <= std::max(map.MinX, map.MaxX) + margin
+		&& pos.y >= std::min(map.MinY, map.MaxY) - margin && pos.y <= std::max(map.MinY, map.MaxY) + margin;
+}
+
+//============================================================================================================
+void CGroupMap::followPlayerMap(const NLMISC::CVector &pos)
+{
+	if (m_FollowOption == nullptr)
+		m_FollowOption = NLGUI::CDBManager::getInstance()->getDbProp("UI:SAVE:MAP:FOLLOW_PLAYER");
+	if (!m_FollowOption->getValueBool()) return;
+
+	CContinent *continent = ContinentMngr.cur();
+	if (_WorldSheet == nullptr || continent == nullptr) return;
+
+	// The window was closed, the option was off, or the player comes from elsewhere: show the map of the player at once,
+	// also when another map was looked at before
+	const NLMISC::TTime now = NLMISC::CTime::getLocalTime();
+	const bool resume = now - m_FollowLastCheck > 1000 || continent != m_FollowContinent;
+	m_FollowLastCheck = now;
+	m_FollowContinent = continent;
+	if (resume)
+	{
+		m_FollowMap = _CurMap;
+		m_FollowCandidate = nullptr;
+	}
+
+	// The smallest map of the continent with the player on it
+	SMap *best = nullptr;
+	for (uint i = 0; i < _WorldSheet->Maps.size(); ++i)
+	{
+		SMap &map = _WorldSheet->Maps[i];
+		if (map.ContinentName.empty() || ContinentMngr.get(map.ContinentName) != continent) continue;
+		if (!isOnMap(map, pos, 0.f)) continue;
+		if (best == nullptr || getMapArea(map) < getMapArea(*best))
+			best = &map;
+	}
+	if (best == nullptr) return;
+
+	// A map is only left when the player is clearly outside, not at each step along its border
+	const float leaveMargin = 2.f;
+	if (m_FollowMap != nullptr && _CurMap == m_FollowMap && m_FollowMap->ContinentName == best->ContinentName
+		&& getMapArea(*m_FollowMap) < getMapArea(*best) && isOnMap(*m_FollowMap, pos, leaveMargin))
+		best = m_FollowMap;
+
+	if (_CurMap == best)
+	{
+		m_FollowMap = best;
+		m_FollowCandidate = nullptr;
+		return;
+	}
+
+	// The player looks at another map than the one shown here last: leave it
+	if (_CurMap != m_FollowMap)
+	{
+		m_FollowCandidate = nullptr;
+		return;
+	}
+
+	if (m_FollowCandidate != best)
+	{
+		m_FollowCandidate = best;
+		m_FollowCandidateSince = now;
+		if (resume)
+			m_FollowCandidateSince -= 500;
+	}
+	if (now - m_FollowCandidateSince < 500) return;
+
+	// Another map has other landmarks: not under the mouse button, under a menu or while the player names one
+	if (CWidgetManager::getInstance()->getCapturePointerLeft() != nullptr || CWidgetManager::getInstance()->hasModal()
+		|| isLandMarkNameDialogOpen())
+		return;
+
+	// Each map comes back with the zoom it had
+	if (_CurMap != nullptr)
+		m_FollowScales[_CurMap->Name] = _UserScale;
+	m_FollowCandidate = nullptr;
+	m_FollowMap = best;
+	setMap(best);
+	worldToMap(_PlayerPos, pos);
+	std::map<std::string, float>::const_iterator it = m_FollowScales.find(best->Name);
+	if (it != m_FollowScales.end())
+		setScale(it->second, NLMISC::CVector2f(0.f, 0.f));
+	centerOnPlayer();
 }
 
 //============================================================================================================
