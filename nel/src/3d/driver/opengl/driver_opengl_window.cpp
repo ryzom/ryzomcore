@@ -1383,7 +1383,8 @@ bool CDriverGL::setDisplay(nlWindow wnd, const GfxMode &mode, bool show, bool re
 	_WindowMinimized = isWindowStateHidden(_dpy, _win);
 
 	// KDE/GNOME has issues selecting correct fullscreen monitor if window is not visible before setMode()
-	if (!mode.Windowed)
+	// (a window of the application is left as it is)
+	if (!mode.Windowed && _DestroyWindow)
 	{
 		XMapRaised(_dpy, _win);
 		XEvent event;
