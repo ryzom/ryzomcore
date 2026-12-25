@@ -510,7 +510,7 @@ static void prepareCharacterPositionForStore ( COfflineEntityState & state, cons
 	STRUCT2(_ConsumableOverdoseEndDates, _ConsumableOverdoseEndDates.store(pdr), _ConsumableOverdoseEndDates.apply(pdr))\
 	STRUCT(_ModifiersInDB)\
 	STRUCT2(_DeathPenalties, _DeathPenalties->store(pdr), _DeathPenalties->apply(pdr))\
-	STRUCT2(_Missions, _Missions->store(pdr), _Missions->apply(pdr))\
+	STRUCT2(_Missions, storeMissions(pdr), _Missions->apply(pdr))\
 	/* the clock of the dates of the missions, which are ticks of the shard that saves: see rebaseMissionDates */\
 	PROP2(MissionClockShard, uint32, NLNET::IService::getInstance()->getShardId(), m_MissionClockShard = val)\
 	PROP2(MissionClockTick, uint32, CTickEventHandler::getGameCycle(), m_MissionClockTick = val)\

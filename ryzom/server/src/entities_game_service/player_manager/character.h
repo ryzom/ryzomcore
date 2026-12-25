@@ -33,6 +33,7 @@
 #include "game_share/timer.h"
 #include "game_share/mission_desc.h"
 #include "game_share/people.h"
+#include "game_share/persistent_data.h"
 #include "game_share/pvp_clan.h"
 #include "game_share/string_manager_sender.h"
 #include "game_share/r2_types.h"
@@ -1460,6 +1461,9 @@ public:
 
 	/// update all previously saved missions (init of dynamic parameters)
 	void updateSavedMissions();
+
+	/// Save the missions, with those this ring does not know
+	void storeMissions(CPersistentDataRecord &pdr) const;
 
 	/// Move the dates of the missions just loaded to the tick counter of this shard, when they were saved with another one
 	void rebaseMissionDates();
@@ -3328,6 +3332,10 @@ private:
 	
 	// the missions took by the player
 	EGSPD::CMissionContainerPD			*_Missions;
+
+	// the missions this ring does not know (no template), as they were saved: out of the game here, and saved again with
+	// the others for the shard that knows them
+	std::map<TAIAlias, CPersistentDataRecord>	m_MissionsNotLoaded;
 
 	std::map<TAIAlias, TMissionHistory>	_MissionHistories;
 

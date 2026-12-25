@@ -790,6 +790,7 @@ void CCharacter::clear()
 	_ModifiersInDB.clear();
 	_DeathPenalties->clear();
 	_Missions->clear();
+	m_MissionsNotLoaded.clear();
 	_PlayerRoom->clear();
 	CEntityBase::clear();
 	getRespawnPoints().clearRespawnPoints();
@@ -14183,12 +14184,39 @@ void CCharacter::rebaseMissionDates()
 }
 
 //-----------------------------------------------
+// storeMissions
+//-----------------------------------------------
+void CCharacter::storeMissions(CPersistentDataRecord &pdr) const
+{
+	// The missions not loaded are back among the others only while they are saved
+	vector<TAIAlias> added;
+	for (map<TAIAlias, CPersistentDataRecord>::const_iterator it = m_MissionsNotLoaded.begin(); it != m_MissionsNotLoaded.end(); ++it)
+	{
+		const TAIAlias alias = (*it).first;
+		if (_Missions->getMissions(alias) != NULL)
+			continue;
+		EGSPD::CMissionSoloPD *mission = EGSPD::CMissionSoloPD::create(alias);
+		CPersistentDataRecord data = (*it).second;
+		data.rewind();
+		mission->apply(data);
+		_Missions->setMissions(mission);
+		added.push_back(alias);
+	}
+
+	_Missions->store(pdr);
+
+	for (uint i = 0; i < added.size(); ++i)
+		_Missions->deleteFromMissions(added[i]);
+}
+
+//-----------------------------------------------
 // updateSavedMissions
 //-----------------------------------------------
 void CCharacter::updateSavedMissions()
 {
 	// remove all mission failed when offline
 	vector<CMissionSolo*> failed;
+	vector<TAIAlias> notLoaded;
 	for ( map<TAIAlias, CMission*>::iterator it = getMissionsBegin(); it != getMissionsEnd(); ++it )
 	{
 		CMissionSolo* mission = EGS_PD_CAST<CMissionSolo*>( (*it).second );
@@ -14196,7 +14224,11 @@ void CCharacter::updateSavedMissions()
 		CMissionTemplate * templ = CMissionManager::getInstance()->getTemplate( mission->getTemplateId() );
 		if ( !templ )
 		{
-			failed.push_back( mission );
+			// A ring can have other missions than the mainland, or none: this one did not fail, it waits for the return
+			if (IsRingShard)
+				notLoaded.push_back((*it).first);
+			else
+				failed.push_back( mission );
 			continue;
 		}
 		if ( !mission->checkConsistencyWithTemplate() ||
@@ -14213,6 +14245,17 @@ void CCharacter::updateSavedMissions()
 	}
 	for ( uint i  = 0; i < failed.size(); i++ )
 		removeMission( failed[i]->getTemplateId() , mr_fail );
+
+	// not removeMission: nothing of them is in game yet, and their queues and histories must not change
+	for (uint i = 0; i < notLoaded.size(); i++)
+	{
+		CPersistentDataRecord data;
+		_Missions->getMissions(notLoaded[i])->store(data);
+		m_MissionsNotLoaded[notLoaded[i]] = data;
+		_Missions->deleteFromMissions(notLoaded[i]);
+		nlinfo("%s: mission %s is not known by this ring, kept for the mainland",
+			_Id.toString().c_str(), CPrimitivesParser::aliasToString(notLoaded[i]).c_str());
+	}
 
 	bool bLaunchCrashHandler = true;
 	if (_SaveDate > IService::getInstance()->getLaunchingDate())
