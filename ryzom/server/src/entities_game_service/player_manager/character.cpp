@@ -5742,6 +5742,7 @@ void CCharacter::respawnPet()
 {
 	for( uint i = 0; i < _PlayerPets.size(); ++i )
 	{
+		_PlayerPets[ i ].resetSpawnFailures();
 		if( _PlayerPets[ i ].PetStatus != CPetAnimal::not_present && ( _PlayerPets[ i ].PetStatus != CPetAnimal::stable || _RespawnMainLandInTown ) )
 		{
 			if( _PlayerPets[ i ].TicketPetSheetId != CSheetId::Unknown )
@@ -5780,6 +5781,7 @@ void CCharacter::respawnPetForInstance( uint32 InstanceNumber, const std::string
 					{
 						if( InstanceNumber == instance )
 						{
+							_PlayerPets[ i ].resetSpawnFailures();
 							spawnCharacterAnimal( i );
 							continue;
 						}
@@ -5999,9 +6001,15 @@ bool CCharacter::spawnCharacterAnimal(uint index )
 //-----------------------------------------------
 void CCharacter::onAnimalSpawned( CPetSpawnConfirmationMsg::TSpawnError SpawnStatus, uint32 PetIdx, const TDataSetRow& PetMirrorRow )
 {
+	if (PetIdx >= _PlayerPets.size())
+	{
+		nlwarning("<CCharacter::AnimalSpawned> PetIdx %u returned by AIS is not a pet of player %s", PetIdx, _Id.toString().c_str());
+		return;
+	}
 	CPetAnimal& animal = _PlayerPets[PetIdx];
 	if( SpawnStatus == CPetSpawnConfirmationMsg::NO_ERROR_SPAWN )
 	{
+		animal.resetSpawnFailures();
 		if( PetIdx < MAX_INVENTORY_ANIMAL )
 		{
 			if( !TheDataset.isAccessible(animal.SpawnedPets) )
@@ -6068,8 +6076,9 @@ void CCharacter::onAnimalSpawned( CPetSpawnConfirmationMsg::TSpawnError SpawnSta
 	else
 	{
 		//TODO send message to client about technical failure on spawn animal
-		nlwarning("<CCharacter::AnimalSpawned> AIS return error %d for spawning pet for player %s", SpawnStatus, _Id.toString().c_str() );
-		spawnCharacterAnimal( PetIdx );
+		animal.spawnFailed();
+		nlwarning("<CCharacter::AnimalSpawned> AIS return error %d for spawning pet %u (status %d) for player %s, %u in a row, asked again in %u ticks",
+		    SpawnStatus, PetIdx, animal.PetStatus, _Id.toString().c_str(), animal.SpawnFailures, animal.NextSpawnCycle - CTickEventHandler::getGameCycle());
 	}
 }
 
@@ -6526,6 +6535,9 @@ void CCharacter::removeAnimalIndex( uint32 beastIndex, CPetCommandMsg::TCommand 
 	// make sure the index is in range
 	BOMB_IF( beastIndex >= _PlayerPets.size(), "Ignoring removeAnimalIndex for animal beyond _PlayerPets.size(): "<<_Id.toString(), return );
 
+	// a pet that could not be spawned does not come out of the stable by itself later
+	_PlayerPets[ beastIndex ].resetSpawnFailures();
+
 	// if the animal is dead then just get rid of it
 	if( _PlayerPets[ beastIndex ].PetStatus == CPetAnimal::death )
 	{
@@ -6622,6 +6634,14 @@ void CCharacter::updatePetCoordinateAndDatabase()
 		CPetAnimal& animal = _PlayerPets[ i ];
 		if( animal.PetStatus != CPetAnimal::not_present )
 		{
+			// while the pet is teleported with its owner, the arrival asks for it
+			if (animal.NextSpawnCycle != 0 && CTickEventHandler::getGameCycle() >= animal.NextSpawnCycle && animal.PetStatus != CPetAnimal::tp_continent)
+			{
+				animal.NextSpawnCycle = 0;
+				if (!TheDataset.isAccessible(animal.SpawnedPets))
+					spawnCharacterAnimal(i);
+			}
+
 			if( animal.PetStatus == CPetAnimal::landscape )
 			{
 				if( TheDataset.isAccessible(animal.SpawnedPets) )
@@ -6793,6 +6813,7 @@ void CCharacter::removePetCharacterAfterDeath( uint32 index )
 	_PlayerPets[ index ].PetSheetId = CSheetId::Unknown;
 	_PlayerPets[ index ].TicketPetSheetId = CSheetId::Unknown;
 	_PlayerPets[ index ].SpawnedPets = TDataSetRow();
+	_PlayerPets[ index ].resetSpawnFailures();
 }
 
 
@@ -20140,6 +20161,29 @@ void CPetAnimal::clear()
 	IsMounted = false;
 	IsTpAllowed = false;
 	spawnFlag = false;
+	resetSpawnFailures();
+}
+
+//-----------------------------------------------------------------------------
+void CPetAnimal::spawnFailed()
+{
+	// The cause may stay for as long as the player is online, as a saved position where nothing can stand, so the
+	// delay doubles each time: from 2 seconds, for an owner the AIS does not know yet or a pet that is still on its
+	// way into the stable, to 5 minutes.
+	const uint32 firstDelay = 20;
+	const uint32 maxDelay = 3000;
+	uint32 delay = firstDelay;
+	for (uint32 i = 0; i < SpawnFailures && delay < maxDelay; ++i)
+		delay *= 2;
+	NextSpawnCycle = CTickEventHandler::getGameCycle() + std::min(delay, maxDelay);
+	++SpawnFailures;
+}
+
+//-----------------------------------------------------------------------------
+void CPetAnimal::resetSpawnFailures()
+{
+	SpawnFailures = 0;
+	NextSpawnCycle = 0;
 }
 
 //-----------------------------------------------------------------------------

@@ -305,6 +305,8 @@ struct CPetAnimal
 	bool				IsMounted;
 	bool				IsTpAllowed;
 	bool				spawnFlag;
+	uint32				SpawnFailures; // answers of the AIS in a row that the pet could not be spawned
+	NLMISC::TGameCycle	NextSpawnCycle; // when the AIS is asked again after such an answer, 0 when it is not
 #ifdef RYZOM_FORGE_PET_NAME
 	std::string			CustomName;
 #endif
@@ -314,6 +316,11 @@ struct CPetAnimal
 
 	void clear();
 	void serial(NLMISC::IStream &f);
+
+	// the AIS could not spawn the pet: ask it again later
+	void spawnFailed();
+	// forget the failed spawns, the AIS is not asked again for them
+	void resetSpawnFailures();
 
 	// init found ticket item pointer with slot
 	uint32 initLinkAnimalToTicket( CCharacter * c, uint8 index);
