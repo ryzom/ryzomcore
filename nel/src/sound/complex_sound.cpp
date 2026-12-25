@@ -123,32 +123,15 @@ uint32 CComplexSound::getDuration()
 		break;
 	case MODE_SPARSE:
 		{
-			if (_SoundSeq.empty())
-				_Duration = 0;
-			else if (_DelaySeq.empty())
+			// as the source plays it (complex_source.cpp): a child plays between two delays, the last delay ends the
+			// sound, and a sound with one delay or none plays one child
+			if (!_SoundSeq.empty() && !durations.empty())
 			{
-				_Duration = durations[0];
-			}
-			else if (_DelaySeq.size() == 1)
-			{
-				_Duration = durations[0] + _DelaySeq[0];
-			}
-			else
-			{
-				uint soundIndex = 0;
-				_Duration = 0; //durations[soundIndex++];
-
-				std::vector<uint32>::iterator first(_DelaySeq.begin()), last(_DelaySeq.end());
-
-				_Duration+= *first;
-				++first;
-				for (; first != last; ++first)
-				{
-					// add the sound length
-					_Duration += durations[soundIndex++ % durations.size()];
-					// add the delay
-					_Duration += uint32(*first / _TicksPerSeconds);
-				}
+				uint children = _DelaySeq.size() > 1 ? (uint)_DelaySeq.size() - 1 : 1;
+				for (uint i = 0; i < _DelaySeq.size(); ++i)
+					_Duration += uint32(_DelaySeq[i] / _TicksPerSeconds);
+				for (uint i = 0; i < children; ++i)
+					_Duration += durations[_SoundSeq[i % _SoundSeq.size()] % durations.size()];
 			}
 		}
 		break;
@@ -335,6 +318,10 @@ void	CComplexSound::importForm(const std::string& filename, NLGEORGES::UFormElm&
 		string	str;
 		formRoot.getValueByName(str, ".SoundType.SoundSeq");
 		parseSequence(str, _SoundSeq);
+
+		// the sequence holds indexes in the sound list
+		if (!_SoundSeq.empty() && _Sounds.empty())
+			nlwarning("ASSET ERROR: The complex sound '%s' has a sound sequence and no sound list, it plays nothing", filename.c_str());
 
 		if (mode == "Sparse")
 		{
