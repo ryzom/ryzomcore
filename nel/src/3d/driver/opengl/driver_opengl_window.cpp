@@ -1161,6 +1161,11 @@ bool CDriverGL::setDisplay(nlWindow wnd, const GfxMode &mode, bool show, bool re
 		return false;
 	}
 
+	// The driver, the mouse and the window sizes all count in points. Built with a 10.15 or newer SDK, a view
+	// renders at the pixel size of a Retina screen by default, so the picture would fill only a quarter of it
+	// and the cursor would miss the buttons: draw at point size and let the system scale it up
+	[_glView setWantsBestResolutionOpenGLSurface:NO];
+
 	// tell the view about the driver so the view is able to update "window" size
 	[_glView setDriver:this];
 
