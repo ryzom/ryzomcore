@@ -55,8 +55,9 @@ bool CSourceMusicChannel::play(const std::string &filepath, bool async, bool loo
 {
 	// delete previous source if any
 	// note that this waits for the source's thread to finish if the source was still playing
-	if (m_Source)
-		delete m_Source;
+	// the new source can throw when it is made: no pointer to the deleted one is kept
+	delete m_Source;
+	m_Source = nullptr;
 
 	m_Sound.setMusicFilePath(filepath, async, loop);
 
