@@ -574,7 +574,11 @@ void CInputOutputService::addCharacterName( const TDataSetRow& chId, const ucstr
 	ucstring title;
 	charInfos->EntityId = eid;
 	charInfos->DataSetIndex = chId;
-		
+
+	// the title is the one of this name: an entity that is renamed without a $title$ does not keep the one it had
+	charInfos->Title.clear();
+	charInfos->TitleIndex = 0;
+
 	// remove any $title$ specification in the short name
 	ucstring::size_type pos = ucname.find('$');
 	if (pos != ucstring::npos)

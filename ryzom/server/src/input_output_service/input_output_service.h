@@ -127,6 +127,7 @@ public:
 		: /*FrontendId(0),*/
 			HomeSessionId(0),
 			HomeSessionNameId(0),
+			TitleIndex(0),
 			Language(CStringManager::work),
 			UntranslatedEventFactionId(0),
 			HavePrivilege( false )
