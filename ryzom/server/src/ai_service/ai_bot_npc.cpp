@@ -54,6 +54,8 @@ CSpawnBotNpc::CSpawnBotNpc(TDataSetRow const& row, CBot& owner, NLMISC::CEntityI
 	_NbCurrentDynChats = 0;
 	_FacingTheta = 0;
 	_FacingTick = 0;
+	m_PoseMode = MBEHAV::NORMAL;
+	m_PoseNextTick = 0;
 }
 
 bool CSpawnBotNpc::isBotAttackable() const
@@ -215,6 +217,58 @@ void CSpawnBotNpc::processEvent(CCombatInterface::CEvent const& event)
 		}
 	}
 
+	if (_PlayerController == NULL)
+		updatePose(x().asInt() != startPos.x().asInt() || y().asInt() != startPos.y().asInt());
+}
+
+void CSpawnBotNpc::updatePose(bool hasMoved)
+{
+	CBotNpc const& bot = getPersistent();
+	MBEHAV::EMode const posture = bot.getPosture();
+	std::vector<MBEHAV::EMode> const& idleModes = bot.getIdleModes();
+	if (posture == MBEHAV::NORMAL && idleModes.empty())
+		return;
+
+	// 5 seconds of rest before the bot takes its posture again after a walk or a fight
+	uint32 const restTicks = 50;
+	uint32 const now = CTimeInterface::gameCycle();
+
+	if (getMode() != m_PoseMode)
+	{
+		// the mode is from a fight or a script: it is not changed before the bot stands again
+		m_PoseMode = MBEHAV::NORMAL;
+		m_PoseNextTick = now + restTicks;
+		return;
+	}
+	if (hasMoved || getTarget() != NULL)
+	{
+		m_PoseMode = MBEHAV::NORMAL;
+		setMode(m_PoseMode);
+		m_PoseNextTick = now + restTicks;
+		return;
+	}
+
+	if (m_PoseNextTick == 0)
+	{
+		// just spawned; the bots of a group do not all start at the same moment
+		m_PoseMode = posture;
+		m_PoseNextTick = now + 10 * (1 + CAIS::rand16(bot.getIdleWait()));
+	}
+	else if ((sint32)(now - m_PoseNextTick) < 0)
+	{
+		return;
+	}
+	else if (m_PoseMode != posture || idleModes.empty() || !havePlayersAround())
+	{
+		m_PoseMode = posture;
+		m_PoseNextTick = now + 10 * bot.getIdleWait();
+	}
+	else
+	{
+		m_PoseMode = idleModes[CAIS::rand16((uint32)idleModes.size())];
+		m_PoseNextTick = now + 10 * bot.getIdleHold();
+	}
+	setMode(m_PoseMode);
 }
 
 void CSpawnBotNpc::setFacing(CAngle theta)
@@ -759,11 +813,79 @@ void CBotNpc::equipmentInit()
 {
 	_Sheet->reset();
 	_Hat = false;
+	m_Posture = MBEHAV::NORMAL;
+	setIdleModes(std::string());
 	_useVisualProperties = false;	// default is to use alternate VPA
 	_VisualPropertyA = 0;
 	_VisualPropertyB = 0;
 	_VisualPropertyC = 0;
 	_FaunaBotUseBotName = false;
+}
+
+uint32 CBotNpc::getIdleWait() const
+{
+	return m_IdleWaitMin + CAIS::rand16(m_IdleWaitMax - m_IdleWaitMin + 1);
+}
+
+uint32 CBotNpc::getIdleHold() const
+{
+	return m_IdleHoldMin + CAIS::rand16(m_IdleHoldMax - m_IdleHoldMin + 1);
+}
+
+// "20-40" or "20"
+static bool readSecondsRange(std::string const& text, uint32& rangeMin, uint32& rangeMax)
+{
+	std::string::size_type const dash = text.find('-');
+	uint32 first, last;
+	if (!NLMISC::fromString(NLMISC::trim(text.substr(0, dash)), first))
+		return false;
+	last = first;
+	if (dash != std::string::npos && !NLMISC::fromString(NLMISC::trim(text.substr(dash + 1)), last))
+		return false;
+	if (first < 1 || last < first || last > 3600)
+		return false;
+	rangeMin = first;
+	rangeMax = last;
+	return true;
+}
+
+void CBotNpc::setIdleModes(std::string const& input)
+{
+	m_IdleModes.clear();
+	m_IdleWaitMin = 6;
+	m_IdleWaitMax = 15;
+	m_IdleHoldMin = 5;
+	m_IdleHoldMax = 10;
+	if (input.empty())
+		return;
+
+	std::vector<std::string> sections;
+	NLMISC::explode(input, std::string("|"), sections);
+	std::vector<std::string> names;
+	NLMISC::explode(sections[0], std::string(","), names);
+	for (size_t i = 0; i < names.size(); ++i)
+	{
+		MBEHAV::EMode const mode = MBEHAV::stringToMode(NLMISC::trim(names[i]));
+		if (mode == MBEHAV::EAT || mode == MBEHAV::REST || mode == MBEHAV::ALERT || mode == MBEHAV::HUNGRY || mode == MBEHAV::SIT)
+			m_IdleModes.push_back(mode);
+		else
+			nlwarning("Bot '%s'%s: '%s' is not a mode for ANIMS (eat, rest, alert, hungry or sit)",
+				getAliasFullName().c_str(),
+				getAliasString().c_str(),
+				names[i].c_str());
+	}
+	for (size_t i = 1; i < sections.size(); ++i)
+	{
+		std::string const section = NLMISC::trim(sections[i]);
+		std::string const name = section.substr(0, 4);
+		std::string const range = section.substr(name.size());
+		if (!(NLMISC::nlstricmp(name, "wait") == 0 && readSecondsRange(range, m_IdleWaitMin, m_IdleWaitMax))
+			&& !(NLMISC::nlstricmp(name, "hold") == 0 && readSecondsRange(range, m_IdleHoldMin, m_IdleHoldMax)))
+			nlwarning("Bot '%s'%s: '%s' is not a time for ANIMS ('wait 20-40' or 'hold 5-10', 1 to 3600 seconds)",
+				getAliasFullName().c_str(),
+				getAliasString().c_str(),
+				section.c_str());
+	}
 }
 
 void CBotNpc::equipmentAdd(std::string const& input)
@@ -857,6 +979,21 @@ void CBotNpc::equipmentAdd(std::string const& input)
 			_LootList.push_back(NLMISC::CSheetId(tail));
         }
  	}
+	else if (NLMISC::nlstricmp(keyword,"MODE")==0)
+	{
+		MBEHAV::EMode const mode = MBEHAV::stringToMode(tail);
+		if (mode==MBEHAV::NORMAL || mode==MBEHAV::SIT || mode==MBEHAV::REST)
+			m_Posture = mode;
+		else
+			nlwarning("Bot '%s'%s: '%s' is not a posture for MODE (normal, sit or rest)",
+				getAliasFullName().c_str(),
+				getAliasString().c_str(),
+				tail.c_str());
+	}
+	else if (NLMISC::nlstricmp(keyword,"ANIMS")==0)
+	{
+		setIdleModes(tail);
+	}
 	else if (NLMISC::nlstricmp(keyword,"FAUNA_BOT_USE_BOTNAME")==0)
 	{
 		_FaunaBotUseBotName = true;

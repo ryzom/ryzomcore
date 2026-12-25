@@ -100,6 +100,10 @@ public:
 	uint32 getPrimAlias() const;
 
 private:
+	/// Posture and idle animations of the equipment (MODE and ANIMS); hasMoved: the bot moved in this update
+	void updatePose(bool hasMoved);
+
+private:
 	std::vector<CBotPlayer*> _ActiveChats;	// vector of ptrs to players currently chatting with bot
 	float _OldHpPercentage; // Fix for HP triggers
 	
@@ -108,6 +112,10 @@ private:
 	NLMISC::CSmartPtr<CPlayerControlNpc>	_PlayerController;
 	uint32 _FacingTick;
 	CAngle	_FacingTheta;
+
+	/// The mode that updatePose gave to the bot, and the tick of its next change (0: not decided yet)
+	MBEHAV::EMode	m_PoseMode;
+	uint32			m_PoseNextTick;
 
 	std::string	_UserModelId;
 	std::string _CustomLootTableId;
@@ -247,6 +255,14 @@ public:
 	void equipmentInit();
 	void equipmentAdd(std::string const& kit);
 	
+	/// The posture of the bot at rest, NORMAL (standing) when its equipment has no MODE
+	MBEHAV::EMode getPosture() const { return m_Posture; }
+	/// The modes the bot takes now and then at rest, none when its equipment has no ANIMS
+	std::vector<MBEHAV::EMode> const& getIdleModes() const { return m_IdleModes; }
+	/// A random time in seconds between two idle modes, and in one
+	uint32 getIdleWait() const;
+	uint32 getIdleHold() const;
+	
 	// Write accessors for NPC base parameters --------------------------
 	void setStartPos(double x, double y, float theta, AITYPES::TVerticalPos verticalPos);
 	/// The height in millimetres of the start position: the bot spawns on the layer nearest to it, not on the one
@@ -257,6 +273,9 @@ public:
 	void setColours(std::string colours);
 
 	void setVisualProperties(std::string input);
+
+	/// Reads the ANIMS of the equipment: "eat,rest | wait 20-40 | hold 5-10", times in seconds
+	void setIdleModes(std::string const& input);
 
 	inline void setMaxHitRangeForPlayer(float maxHitRange) { _MaxHitRangeForPC = maxHitRange; }
 //	void setMissionStepIconHidden(bool hide) { _MissionIconFlags.IsMissionStepIconDisplayable = !hide; }
@@ -337,6 +356,14 @@ protected:
 
 	// look parameters ---------------------------
 	bool			_Hat;
+	
+	// see getPosture and getIdleModes, times in seconds
+	MBEHAV::EMode	m_Posture;
+	std::vector<MBEHAV::EMode>	m_IdleModes;
+	uint32			m_IdleWaitMin;
+	uint32			m_IdleWaitMax;
+	uint32			m_IdleHoldMin;
+	uint32			m_IdleHoldMax;
 	
 	bool			_useVisualProperties; // true => use VisualPropertyA, B, C instead of alternate VPA
 	uint64			_VisualPropertyA;
