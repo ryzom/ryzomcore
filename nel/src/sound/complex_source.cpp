@@ -571,22 +571,23 @@ void CComplexSource::onUpdate()
 				CAudioMixerUser	*mixer = CAudioMixerUser::instance();
 
 				_Source2 = mixer->createSource(sound2, false, nullptr, nullptr, _Cluster, nullptr, _GroupController);
-				if (_Source2)
-				{
-					_Source2->setPriority(_Priority);
-					// the pitch it plays at tells how long it plays
-					_Source2->setPitch(_Source2->getSound()->getPitch() * _Pitch);
-					uint32 duration1 = playedDuration(_Source1);
-					// determine the XFade length (if next sound is too short.
-					_FadeLength = minof<uint32>(uint32(_PatternSound->getFadeLength()/_TickPerSecond), playedDuration(_Source2) / 2, duration1 / 2);
-					// there is a next sound, add event for xfade.
-					//nldebug("Seting event for sound %s in %u millisec (XFade = %u).", CStringMapper::unmap(_Source1->getSound()->getName()).c_str(), duration1-_FadeLength, _FadeLength);
-					mixer->addEvent(this, _StartTime1 + duration1 - _FadeLength);
-				}
+			}
+
+			if (_Source2)
+			{
+				_Source2->setPriority(_Priority);
+				// the pitch it plays at tells how long it plays
+				_Source2->setPitch(_Source2->getSound()->getPitch() * _Pitch);
+				uint32 duration1 = playedDuration(_Source1);
+				// determine the XFade length (if next sound is too short.
+				_FadeLength = minof<uint32>(uint32(_PatternSound->getFadeLength()/_TickPerSecond), playedDuration(_Source2) / 2, duration1 / 2);
+				// there is a next sound, add event for xfade.
+				//nldebug("Seting event for sound %s in %u millisec (XFade = %u).", CStringMapper::unmap(_Source1->getSound()->getName()).c_str(), duration1-_FadeLength, _FadeLength);
+				mixer->addEvent(this, _StartTime1 + duration1 - _FadeLength);
 			}
 			else
 			{
-				// no sound after, just set an event at end of current sound to stop the complex sound.
+				// no sound after, or one that cannot be created: just set an event at end of current sound to stop the complex sound.
 				uint32 duration1 = playedDuration(_Source1);
 				nldebug("Setting last event for sound %s in %u millisec.", CStringMapper::unmap(_Source1->getSound()->getName()).c_str(), duration1);
 				if (_PatternSound->doFadeOut())
