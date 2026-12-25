@@ -204,6 +204,9 @@ CAudioMixerUser::~CAudioMixerUser()
 	// Reverb effect
 	delete _ReverbEffect; _ReverbEffect = nullptr;
 
+	// The listener belongs to the driver
+	_Listener.release();
+
 	// Sound driver
 	delete _SoundDriver; _SoundDriver = nullptr;
 
