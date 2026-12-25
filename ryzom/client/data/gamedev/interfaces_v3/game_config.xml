@@ -432,7 +432,6 @@
 			<instance template="tgcw_checkbox" id="show_clock_12h" text="uiShowClock12h" tooltip="uittShowClock12h" posref="BL TL" posparent="show_clock" x="0" y="-12" />
 			<instance template="tgcw_checkbox" id="show_reticle" text="uiShowReticle" tooltip="uittShowReticle" posref="BL TL" posparent="show_clock_12h" x="0" y="-12" />
 			<instance template="tgcw_checkbox" id="radar_use_camera" text="uiRadarUseCamera" tooltip="uittRadarUseCamera" posref="BL TL" posparent="show_reticle" x="0" y="-12" />
-			<instance template="tgcw_scrollbarfloat" id="cursor_scale" text="uiCursorSize" posref="BL TL" posparent="radar_use_camera" x="20" y="-10" />
 		</group>
 		<ctrl style="skin_scroll" id="sb_hud" align="T" target="hud" posparent="crop" posref="TL TR" x="-8" y="0" />
 
@@ -668,7 +667,9 @@
 
 			<view style="sgc_title" id="mouseopt" posref="TM TM" x="0" y="0" hardtext="uiMouseOptions" />
 			<instance template="tgcw_checkbox" id="hard" text="uiMouseHardware" posref="TL TL" x="0" y="-20" />
-			<instance template="tgcw_checkbox" id="inverted" text="uiMouseInverted" posparent="hard" posref="BL TL" x="0" y="-2" />
+			<instance template="tgcw_checkbox" id="cursor_scale_auto" text="uiCursorSizeAuto" posparent="hard" posref="BL TL" x="0" y="-2" />
+			<instance template="tgcw_scrollbarfloat" id="cursor_scale" text="uiCursorSize" posparent="cursor_scale_auto" posref="BL TL" x="20" y="-2" />
+			<instance template="tgcw_checkbox" id="inverted" text="uiMouseInverted" posparent="cursor_scale" posref="BL TL" x="-20" y="-12" />
 			<instance template="tgcw_checkbox" id="dbl" text="uiMouseDblClickMode" posparent="inverted" posref="BL TL" x="0" y="-2" />
 			<instance template="tgcw_checkbox" id="tablet" text="uiFreeViewTablet" posparent="dbl" posref="BL TL" x="0" y="-2" />
 			<view style="sgc_title2" type="text" id="inter" posparent="tablet" posref="BL TL" x="0" y="-12" hardtext="uiMouseInterface" />
@@ -873,7 +874,6 @@
 			<param ui="hud:show_clock_12h:c" type="db" widget="boolbut" link="UI:SAVE:SHOW_CLOCK_12H" realtime="true" />
 			<param ui="hud:show_reticle:c" type="db" widget="boolbut" link="UI:SAVE:SHOW_RETICLE" realtime="true" />
 			<param ui="hud:radar_use_camera:c" type="db" widget="boolbut" link="UI:SAVE:RADAR:USE_CAMERA" realtime="true" />
-			<param ui="hud:cursor_scale:c" type="cfg" realtime="true" ui_view="hud:cursor_scale:c_res" ui_decimal="1" widget="sbfloat" link="HardwareCursorScale" />
 			<param ui="alpha_colors:col_day:c" type="db" widget="colbut" link="UI:SAVE:DAY_COLOR" realtime="true" />
 			<param ui="alpha_colors:col_night:c" type="db" widget="colbut" link="UI:SAVE:NIGHT_COLOR" realtime="true" />
 			<param ui="alpha_colors:ga_win:c" type="db" widget="sbint" link="UI:SAVE:CONTAINER_ALPHA" min="0" max="255" realtime="true" />
@@ -991,6 +991,8 @@
 
 
 			<param ui="mouse:hard:c" type="cfg" widget="boolbut" link="HardwareCursor" realtime="true" />
+			<param ui="mouse:cursor_scale_auto:c" type="cfg" widget="boolbut" link="HardwareCursorScaleAuto" realtime="true" />
+			<param ui="mouse:cursor_scale:c" type="cfg" widget="sbfloat" link="HardwareCursorScale" realtime="true" ui_view="mouse:cursor_scale:c_res" ui_decimal="1" />
 			<param ui="mouse:inverted:c" type="cfg" widget="boolbut" link="FreeLookInverted" realtime="true" />
 			<param ui="mouse:dbl:c" type="cfg" widget="boolbut" link="DblClickMode" realtime="true" />
 			<param ui="mouse:tablet:c" type="cfg" widget="boolbut" link="FreeLookTablet" realtime="true" />

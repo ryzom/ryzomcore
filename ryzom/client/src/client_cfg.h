@@ -229,7 +229,8 @@ struct CClientConfig
 
 	/// Use a hardware cursor
 	bool			HardwareCursor;
-	float			HardwareCursorScale; // scale for hardware cursor bitmap, 0 = use gui scale
+	float HardwareCursorScale; // scale for hardware cursor bitmap
+	bool HardwareCursorScaleAuto; // use the gui scale instead
 	float			FreeLookSpeed;
 	float			FreeLookSmoothingPeriod;
 	bool			FreeLookInverted;

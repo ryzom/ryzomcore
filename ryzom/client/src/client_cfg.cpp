@@ -364,6 +364,7 @@ CClientConfig::CClientConfig()
 
 	HardwareCursor			= true;					// Default HardwareCursor
 	HardwareCursorScale     = 1.f;
+	HardwareCursorScaleAuto = false;
 	FreeLookSpeed			= 0.001f;				// Default FreeLookSpeed
 	FreeLookSmoothingPeriod = 0.f;                  // when in absolute mode, free look factor is used instead of speed, the mouse gives the absolute angle
 	FreeLookInverted		= false;
@@ -928,6 +929,7 @@ void CClientConfig::setValues()
 	// INPUTS //
 	READ_BOOL_FV(HardwareCursor)
 	READ_FLOAT_FV(HardwareCursorScale)
+	READ_BOOL_FV(HardwareCursorScaleAuto)
 	READ_FLOAT_FV(FreeLookSpeed)
 	READ_FLOAT_FV(FreeLookSmoothingPeriod)
 	READ_BOOL_FV(FreeLookInverted)

@@ -353,8 +353,8 @@ void updateFromClientCfg()
 		}
 	}
 
-	if (ClientCfg.HardwareCursorScale != LastClientCfg.HardwareCursorScale)
-		CViewRenderer::hwCursorScale = ClientCfg.HardwareCursorScale;
+	if (ClientCfg.HardwareCursorScale != LastClientCfg.HardwareCursorScale || ClientCfg.HardwareCursorScaleAuto != LastClientCfg.HardwareCursorScaleAuto)
+		CViewRenderer::hwCursorScale = ClientCfg.HardwareCursorScaleAuto ? 0.f : ClientCfg.HardwareCursorScale;
 
 	// SOUND
 	//---------------------------------------------------

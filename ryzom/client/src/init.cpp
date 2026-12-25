@@ -1064,6 +1064,15 @@ void prelogInit()
 		ClientCfg.init(ConfigFileName);
 		CLoginProgressPostThread::getInstance().init(ClientCfg.ConfigFile);
 
+		// a cursor scale of 0 stood for the scale of the interface before there was HardwareCursorScaleAuto
+		if (ClientCfg.HardwareCursorScale <= 0.f)
+		{
+			ClientCfg.HardwareCursorScale = 1.f;
+			ClientCfg.HardwareCursorScaleAuto = true;
+			ClientCfg.writeDouble("HardwareCursorScale", ClientCfg.HardwareCursorScale, true);
+			ClientCfg.writeBool("HardwareCursorScaleAuto", ClientCfg.HardwareCursorScaleAuto, true);
+		}
+
 		sint cpuMask;
 
 		if (ClientCfg.CPUMask < 1)

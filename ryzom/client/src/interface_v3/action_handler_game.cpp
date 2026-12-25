@@ -4237,7 +4237,7 @@ class CHandlerSetMouseScale : public IActionHandler
 			if (nlstricmp(s, "auto") == 0 || s == "0")
 			{
 				valid = true;
-				ClientCfg.HardwareCursorScale = 0;
+				ClientCfg.HardwareCursorScaleAuto = true;
 			}
 			else
 			{
@@ -4248,6 +4248,7 @@ class CHandlerSetMouseScale : public IActionHandler
 					{
 						valid = true;
 						ClientCfg.HardwareCursorScale = scale;
+						ClientCfg.HardwareCursorScaleAuto = false;
 					}
 				}
 			}
@@ -4255,6 +4256,7 @@ class CHandlerSetMouseScale : public IActionHandler
 			if (valid)
 			{
 				ClientCfg.writeDouble("HardwareCursorScale", ClientCfg.HardwareCursorScale);
+				ClientCfg.writeBool("HardwareCursorScaleAuto", ClientCfg.HardwareCursorScaleAuto);
 				ClientCfg.IsInvalidated = true;
 				return;
 			}

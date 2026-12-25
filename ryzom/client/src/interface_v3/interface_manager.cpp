@@ -511,7 +511,7 @@ CInterfaceManager::CInterfaceManager()
 
 	CViewRenderer::setDriver( Driver );
 	CViewRenderer::setTextContext( TextContext );
-	CViewRenderer::hwCursorScale = ClientCfg.HardwareCursorScale;
+	CViewRenderer::hwCursorScale = ClientCfg.HardwareCursorScaleAuto ? 0.f : ClientCfg.HardwareCursorScale;
 	CViewRenderer::hwCursors     = &ClientCfg.HardwareCursors;
 	CViewRenderer::getInstance();
 	CViewTextID::setTextProvider( &SMTextProvider );
