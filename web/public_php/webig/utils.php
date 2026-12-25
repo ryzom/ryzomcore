@@ -516,27 +516,22 @@ function get_user_dir($user, $shard)
 // -------------------------------------
 function build_user_dir($user, $shard)
 {
-	$dir = get_user_dir($user, $shard);
+	global	$USERS_DIR;
 
-	$p = 0;
-	while (!is_dir($dir))
+	$dir = get_user_dir($user, $shard);
+	if (is_dir($dir))
+		return $dir;
+
+	// the folders are made from $USERS_DIR down: the ones above it can be out of
+	// reach (open_basedir), where is_dir() fails and mkdir() refuses
+	$cur = rtrim($USERS_DIR, '/');
+	foreach (explode('/', trim(substr($dir, strlen($cur)), '/')) as $part)
 	{
-		$p = strpos($dir, '/', $p+1);
-		if ($p == 0)
-		{
+		$cur .= '/'.$part;
+		// 0777 made the mail/forum tree world-writable on multi-user
+		// hosts, so a neighbour process could plant a session file.
+		if (!is_dir($cur) && !@mkdir($cur, 0750) && !is_dir($cur))
 			die("INTERNAL ERROR CODE 3");
-		}
-		else
-		{
-			$interm = substr($dir, 0, $p);
-			if (!is_dir($interm))
-			{
-				// 0777 made the mail/forum tree world-writable on multi-user
-				// hosts, so a neighbour process could plant a session file.
-				if (!mkdir($interm, 0750))
-					die("INTERNAL ERROR CODE 3");
-			}
-		}
 	}
 	return $dir;
 }
