@@ -29,6 +29,7 @@
 
 #if defined(NL_OS_UNIX) && !defined(NL_OS_MAC)
 
+#include <utility>
 #include <vector>
 
 #include <X11/Xlib.h>
@@ -120,8 +121,7 @@ private:
 	XIC						_ic;
 	bool					m_LostIM; // the input method stopped, another one is to be opened
 	bool					m_Focus; // the window has the keyboard focus
-	uint					m_FilteredKeycode; // last key press an input method took, 0 when the last one was not
-	Time					m_FilteredTime; // and its time
+	std::vector<std::pair<uint, Time> >	m_FilteredPresses; // key presses (keycode, time) an input method took and has not given back
 	NL3D::IDriver*			_driver;
 	CUnixEventServer		_InternalServer;
 	std::string				_CopiedString;

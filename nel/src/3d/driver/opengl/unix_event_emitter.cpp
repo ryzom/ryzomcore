@@ -57,8 +57,6 @@ CUnixEventEmitter::CUnixEventEmitter ():_dpy(nullptr)
 	_SelectionOwned = false;
 	m_LostIM = false;
 	m_Focus = false;
-	m_FilteredKeycode = 0;
-	m_FilteredTime = 0;
 }
 
 CUnixEventEmitter::~CUnixEventEmitter()
@@ -222,6 +220,7 @@ void CUnixEventEmitter::closeIM()
 	}
 
 	m_LostIM = false;
+	m_FilteredPresses.clear();
 #endif
 }
 
@@ -231,6 +230,9 @@ void CUnixEventEmitter::lostIM()
 	_im = nullptr;
 	_ic = nullptr;
 	m_LostIM = true;
+
+	// it gives nothing back any more
+	m_FilteredPresses.clear();
 }
 
 void CUnixEventEmitter::submitEvents(CEventServer & server, bool allWindows)
@@ -851,9 +853,30 @@ bool CUnixEventEmitter::processMessage (XEvent &event, CEventServer *server)
 
 			// An input method server gives back the key presses it does not use: the same press, with the
 			// same time, comes a second time and is not filtered then. Its key down was posted the first time.
-			bool givenBack = !filtered && keyCode == m_FilteredKeycode && event.xkey.time == m_FilteredTime;
-			m_FilteredKeycode = filtered ? keyCode : 0;
-			m_FilteredTime = event.xkey.time;
+			// The server answers later than the events of one frame are read, so several presses wait for
+			// their answer at once (the repeats of a held key in a long frame): each of them is remembered.
+			// With only the last one remembered, the others were posted a second time when they came back,
+			// after the release of the key when it was read in the same frame, and the key stayed down.
+			bool givenBack = false;
+			if (filtered)
+			{
+				// the presses the input method uses never come back: the oldest make room
+				if (m_FilteredPresses.size() >= 64)
+					m_FilteredPresses.erase(m_FilteredPresses.begin());
+				m_FilteredPresses.push_back(std::make_pair(keyCode, event.xkey.time));
+			}
+			else
+			{
+				for (size_t i = 0; i < m_FilteredPresses.size(); ++i)
+				{
+					if (m_FilteredPresses[i].first == keyCode && m_FilteredPresses[i].second == event.xkey.time)
+					{
+						m_FilteredPresses.erase(m_FilteredPresses.begin() + i);
+						givenBack = true;
+						break;
+					}
+				}
+			}
 
 			if (!givenBack)
 			{
