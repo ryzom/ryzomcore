@@ -19,6 +19,7 @@
 
 #include <nel/misc/types_nl.h>
 #include <string>
+#include <cstring> // memcmp of CStringView::operator== / !=
 
 #ifdef NL_CPP14
 using namespace std::string_literals;
