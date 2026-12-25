@@ -165,7 +165,7 @@ void CMusicPlayer::playSongs (const std::vector<std::string> &filenames)
 	}
 
 	// reset song index if out of bounds
-	if (_CurrentSongIndex > _Songs.size())
+	if (_CurrentSongIndex >= _Songs.size())
 		_CurrentSongIndex = 0;
 
 	if (isShuffleEnabled())
