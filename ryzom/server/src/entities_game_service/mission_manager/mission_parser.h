@@ -103,6 +103,28 @@ public:
 	/// add the price of an item to the amouut
 	static bool addItemPrice( uint32 line, const std::vector<std::string> & args, uint & amount );
 
+	/// read args[index] as a decimal number. A decimal comma is read as a point, and counted by the CDecimalCommaReport
+	/// of the file. What is no number is reported at once, and value is left alone.
+	static bool readDecimal(const std::vector<std::string> &args, uint index, float &value);
+
+	/// Names the decimal commas of a mission file in one warning when it goes away, a file can have hundreds of them
+	class CDecimalCommaReport
+	{
+	public:
+		CDecimalCommaReport(const std::string &fileName);
+		~CDecimalCommaReport();
+
+	private:
+		friend class CMissionParser;
+
+		std::string m_FileName;
+		std::string m_FirstExample;
+		uint m_Count;
+
+		// the report of the file that is being read
+		static CDecimalCommaReport *s_Current;
+	};
+
 private:
 	/// fill a string manager param from its description, used in solveTextsParams
 	static bool fillTextParam( STRING_MANAGER::TParam & param ,const std::string & value, STRING_MANAGER::TParamType type );

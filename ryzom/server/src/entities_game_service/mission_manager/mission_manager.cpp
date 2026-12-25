@@ -289,6 +289,8 @@ CMissionManager::CMissionManager()
 	CPrimitivesParser::TPrimitivesList::const_iterator first, last;
 	for (first = primsList.begin(), last = primsList.end(); first != last; ++first)
 	{
+		// names the decimal commas of the file in one warning, at the end of this turn of the loop
+		CMissionParser::CDecimalCommaReport commaReport(first->FileName);
 		// parse primitive for mission. default: no npc giver alias
 		if (! parsePrimForMissions(first->Primitive.RootNode, first->FileName, globalData, countBadMission, CAIAliasTranslator::Invalid) )
 		{

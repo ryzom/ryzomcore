@@ -389,8 +389,63 @@ bool CMissionParser::addItemPrice(uint32 line, const vector<string>& args, uint 
 		MISLOG("<MISSIONS> line %u: syntax error quality is 0 ('%s')", line, args[1].c_str() ) ;
 		ret = false;
 	}
-	float factor = (float) atof( args[2].c_str() );
+	float factor;
+	if (!readDecimal(args, 2, factor))
+	{
+		MISLOG("<MISSIONS> line %u: syntax error the factor '%s' is not a number", line, args[2].c_str());
+		return false;
+	}
 	amount += uint32 ( factor * CShopTypeManager::computeBasePrice( sheet, quality ) );
 	return ret;
+}
+
+CMissionParser::CDecimalCommaReport *CMissionParser::CDecimalCommaReport::s_Current = NULL;
+
+CMissionParser::CDecimalCommaReport::CDecimalCommaReport(const std::string &fileName)
+    : m_FileName(fileName)
+    , m_Count(0)
+{
+	s_Current = this;
+}
+
+CMissionParser::CDecimalCommaReport::~CDecimalCommaReport()
+{
+	s_Current = NULL;
+	if (m_Count > 0)
+	{
+		nlwarning("ASSET ERROR: the mission file '%s' has %u numbers with a decimal comma, which must be a point, the first one in '%s'",
+		    m_FileName.c_str(), m_Count, m_FirstExample.c_str());
+	}
+}
+
+bool CMissionParser::readDecimal(const std::vector<std::string> &args, uint index, float &value)
+{
+	string text = args[index];
+	CDecimalCommaReport *report = CDecimalCommaReport::s_Current;
+	const string::size_type comma = text.find(',');
+	if (comma != string::npos)
+		text[comma] = '.';
+
+	// a second comma, or a comma beside a point, is no number, and neither are the words and the hexadecimal numbers strtod knows
+	char *end = NULL;
+	const double number = strtod(text.c_str(), &end);
+	if (text.empty() || text.find_first_not_of("+-.0123456789eE") != string::npos || *end != '\0')
+	{
+		nlwarning("ASSET ERROR: '%s' is not a number, in the value of '%s' of a mission%s%s",
+		    args[index].c_str(), args[0].c_str(), report != NULL ? " in the file " : "", report != NULL ? report->m_FileName.c_str() : "");
+		return false;
+	}
+	value = (float)number;
+
+	if (comma != string::npos && report != NULL)
+	{
+		if (report->m_Count == 0)
+		{
+			for (uint i = 0; i < args.size(); ++i)
+				report->m_FirstExample += (i > 0 ? " " : "") + args[i];
+		}
+		++report->m_Count;
+	}
+	return true;
 }
 

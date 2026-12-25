@@ -72,33 +72,33 @@ bool CMissionItem::buildFromScript( const std::vector<std::string> & script, std
 				{
 					// 2 params means that it is an item property
 					if( !nlstricmp(args[0],"Durability" ) )
-						_Params.Durability = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.Durability);
 					else if( !nlstricmp(args[0],"Weight" ) )
-						_Params.Weight = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.Weight);
 					else if( !nlstricmp(args[0],"SapLoad" ) )
-						_Params.SapLoad = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.SapLoad);
 					else if( !nlstricmp(args[0],"Dmg" ) )
-						_Params.Dmg = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.Dmg);
 					else if( !nlstricmp(args[0],"Speed" ) )
-						_Params.Speed = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.Speed);
 					else if( !nlstricmp(args[0],"Range" ) )
-						_Params.Range = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.Range);
 					else if( !nlstricmp(args[0],"DodgeModifier" ) )
-						_Params.DodgeModifier = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.DodgeModifier);
 					else if( !nlstricmp(args[0],"ParryModifier" ) )
-						_Params.ParryModifier = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.ParryModifier);
 					else if( !nlstricmp(args[0],"AdversaryDodgeModifier" ) )
-						_Params.AdversaryDodgeModifier = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.AdversaryDodgeModifier);
 					else if( !nlstricmp(args[0],"AdversaryParryModifier" ) )
-						_Params.AdversaryParryModifier = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.AdversaryParryModifier);
 					else if( !nlstricmp(args[0],"ProtectionFactor" ) )
-						_Params.ProtectionFactor = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.ProtectionFactor);
 					else if( !nlstricmp(args[0],"MaxSlashingProtection" ) )
-						_Params.MaxSlashingProtection = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.MaxSlashingProtection);
 					else if( !nlstricmp(args[0],"MaxBluntProtection" ) )
-						_Params.MaxBluntProtection = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.MaxBluntProtection);
 					else if( !nlstricmp(args[0],"MaxPiercingProtection" ) )
-						_Params.MaxPiercingProtection = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.MaxPiercingProtection);
 					
 					else if( !nlstricmp(args[0],"HpBuff" ) )
 						NLMISC::fromString(args[1], _Params.HpBuff);
@@ -118,19 +118,19 @@ bool CMissionItem::buildFromScript( const std::vector<std::string> & script, std
 						}
 					}
 					else if( !nlstricmp(args[0],"AcidProtection") )
-						_Params.AcidProtectionFactor = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.AcidProtectionFactor);
 					else if( !nlstricmp(args[0],"ColdProtection") )
-						_Params.ColdProtectionFactor = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.ColdProtectionFactor);
 					else if( !nlstricmp(args[0],"FireProtection") )
-						_Params.FireProtectionFactor = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.FireProtectionFactor);
 					else if( !nlstricmp(args[0],"RotProtection") )
-						_Params.RotProtectionFactor = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.RotProtectionFactor);
 					else if( !nlstricmp(args[0],"ShockWaveProtection") )
-						_Params.ShockWaveProtectionFactor = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.ShockWaveProtectionFactor);
 					else if( !nlstricmp(args[0],"PoisonProtection") )
-						_Params.PoisonProtectionFactor = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.PoisonProtectionFactor);
 					else if( !nlstricmp(args[0],"ElectricityProtection") )
-						_Params.ElectricityProtectionFactor = (float)atof(args[1].c_str());
+						CMissionParser::readDecimal(args, 1, _Params.ElectricityProtectionFactor);
 					else
 					{
 						RESISTANCE_TYPE::TResistanceType resistance = RESISTANCE_TYPE::fromString( args[1] );
