@@ -135,6 +135,9 @@ class CPlayerRoomInterface;
 class CItemsForSale;
 class CAdminProperties;
 class CDeathPenalties;
+namespace PROGRESSIONPVE {
+struct CXpGrade;
+}
 class CGearLatency;
 
 class CHarvestSource;
@@ -905,20 +908,24 @@ public:
 	void endForageSession();
 
 	/**
-	 * addXpToSkill add xpGain to a skill. 
+	 * addXpToSkill add xpGain to a skill. The xp above what a level needs goes to the next one, or to the skill a full
+	 * one opens, if it is the used one.
 	 * XpCatalyzer usage Enabled
 	 * \param XpGain is the amount of xp added to a skill / speciality
 	 * \param Skill is the name of used skill for action (or associated skill ofr specialized action used)
+	 * \param grade is what the action is worth at the level of the skill, to grade the xp above a level again at the
+	 *	next one (see XpCarryOverRegrade); NULL for an amount that does not depend on the level
 	 */
-	void addXpToSkill( double XpGain, const std::string& Skill);
+	void addXpToSkill(double XpGain, const std::string &Skill, const PROGRESSIONPVE::CXpGrade *grade = NULL);
 
 	/**
-	 * addXpToSkillAndBuffer add xpGain to a skill. Do not send messages to clients, but buffer the messages
-	 * XpCatalyzer usage Enabled
-	 * \param XpGain is the amount of xp added to a skill / speciality
-	 * \param Skill is the name of used skill for action (or associated skill ofr specialized action used)
+	 * addXpToSkillAndBuffer add xpGain to a skill, as addXpToSkill. Do not send messages to clients, but buffer the
+	 * messages (see sendXpGainMessages)
 	 */
-	void addXpToSkillAndBuffer( double XpGain, const std::string& Skill, std::map<SKILLS::ESkills,CXpProgressInfos> &gainBySkill);
+	void addXpToSkillAndBuffer(double XpGain, const std::string &Skill, std::map<SKILLS::ESkills, CXpProgressInfos> &gainBySkill, const PROGRESSIONPVE::CXpGrade *grade = NULL);
+
+	/// send the messages for the xp gained in each skill
+	void sendXpGainMessages(const std::map<SKILLS::ESkills, CXpProgressInfos> &gainBySkill);
 
 	/**
 	 * addXpToSkillBranch add xpGain to a skill branch. If XPgain is bigger than the current skill MaxValue, then recurs.
@@ -3105,9 +3112,24 @@ private:
 	/// see addXpToSkillInternal
 	enum TAddXpToSkillMode
 	{
-		AddXpToSkillSingle= 0,		// Allow usage of XPCatalyzer and send message immediatly
-		AddXpToSkillBuffer,			// Allow usage of XPCatalyzer and backup XP report in gainBySkill map
-		AddXpToSkillBranch			// Do not allow usage of XPCatalyzer, send message immediatly with truncated XP gain values
+		AddXpToSkillBuffer = 0, // Allow usage of XPCatalyzer and backup XP report in gainBySkill map
+		AddXpToSkillBranch // Do not allow usage of XPCatalyzer, send message immediatly
+	};
+
+	/// What addXpToSkillInternal keeps of a gain from one level to the next
+	struct CXpGainState
+	{
+		CXpGainState()
+		    : Remainder(false)
+		    , BonusShare(0.0)
+		    , RingBonusShare(0.0)
+		{
+		}
+		/// The xp is what remained above a level: it has its bonus, and its part went to the death penalty
+		bool Remainder;
+		/// The shares of the xp that are the bonus of each catalyser
+		double BonusShare;
+		double RingBonusShare;
 	};
 
 	// add xp bonus from catalyser ( see addXpToSkillInternal )
@@ -3115,16 +3137,17 @@ private:
 									 uint32& catalyserLvl, uint32& catalyserCount );
 
 	/**
-	 * addXpToSkillInternal add xpGain to a skill
+	 * addXpToSkillInternal add xpGain to a skill, up to its next level
 	 * \param XpGain is the amount of xp added to a skill / speciality
 	 * \param ContSkill is the name of used skill for action (or associated skill ofr specialized action used)
-	 * \param addXpMode see TAddXpToSkillMode 
-	 * \param bufferize if true enable the method to merge multiple xp gain on a same skill
-	 * \param messageBuffer if bufferize is on, store infos in this map, and do not send progression messages
-	 * \return the remaining XP --that can be distribued-- to same or upper skills. Warning! if allowXPCat, the returned value 
-	 *	may even be bigger than the original XpGain!
+	 * \param addXpMode see TAddXpToSkillMode
+	 * \param gainBySkill in AddXpToSkillBuffer mode, store the xp that went to the skill in this map, and do not send
+	 *	progression messages
+	 * \param state a new one for a gain, and the same one again to add what remained of it
+	 * \return the xp above the level, to be added again until it is 0. Warning! with a bonus from XPCat, the returned
+	 *	value may even be bigger than the original XpGain!
 	 */
-	double addXpToSkillInternal( double XpGain, const std::string& ContSkill, TAddXpToSkillMode addXpMode, std::map<SKILLS::ESkills,CXpProgressInfos> &gainBySkill );
+	double addXpToSkillInternal(double XpGain, const std::string &ContSkill, TAddXpToSkillMode addXpMode, std::map<SKILLS::ESkills, CXpProgressInfos> &gainBySkill, CXpGainState &state);
 
 	/// Initialize the specified pet inventory, if it is valid
 	bool initPetInventory(uint8 index);

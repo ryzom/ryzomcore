@@ -413,7 +413,7 @@ void CCharacterProgressionPVE::creatureDeath(TDataSetRow creature)
 							if( it != _CharacterActions.end() )
 							{
 								// Dispatch XP gain
-								bool moreXpWaiting = (*it).second->dispatchXpGain( playerRowId, creature, equivalentXpMembers, tempFactor, teamMembers );
+								bool moreXpWaiting = (*it).second->dispatchXpGain(playerRowId, creature, equivalentXpMembers, tempFactor, skillRefValue, teamMembers);
 								if( moreXpWaiting == false )
 								{
 									delete (*it).second;
@@ -478,7 +478,7 @@ void CCharacterProgressionPVE::creatureDeath(TDataSetRow creature)
 					// Display XP gain
 					list<CEntityId> teamMembers;
 					teamMembers.push_back(creatureTakenDmg.PlayerInflictedDamage[index].PlayerId);
-					bool moreXpWaiting = (*it).second->dispatchXpGain( (*it).first, creature, 1, factor, teamMembers);
+					bool moreXpWaiting = (*it).second->dispatchXpGain((*it).first, creature, 1, factor, skillRefValue, teamMembers);
 					if( moreXpWaiting == false )
 					{
 						delete (*it).second;
@@ -642,6 +642,16 @@ double CCharacterProgressionPVE::getXpGain( CEntityBase * actor, sint32 deltaLvl
 	return getProgressionFactor( actor, deltaLvl, skill, tableType, scaleForNewbies ) * SkillProgressionFactor * factor;
 }
 
+//----------------------------------------------------------------------------
+// CXpGrade::getXp: what the action or the kill is worth at the level the skill has
+//----------------------------------------------------------------------------
+double CXpGrade::getXp(CCharacter *c) const
+{
+	double xp = CCharacterProgressionPVE::getInstance()->getProgressionFactor(c, DeltaLvl, Skill, TableType, ScaleForNewbies) * Factor;
+	if (MaxXp > 0.0)
+		xp = min(xp, MaxXp);
+	return xp;
+}
 
 //----------------------------------------------------------------------------
 // offensiveActionReported: process report for a fight action (melee and range combat, all spells makes damage, all spells makes disease and curse)
@@ -809,8 +819,10 @@ void CCharacterProgressionPVE::simpleActionReported( const TReportAction& report
 		nldebug("simpleActionReported Delta Skill %d, Skill %s, Factor %1.2f", reportAction.DeltaLvl, SKILLS::toString(reportAction.Skill).c_str(), reportAction.factor );
 #endif
 
-		double xpGain = getXpGain( actor, reportAction.DeltaLvl, reportAction.Skill, reportAction.factor, SUCCESS_TABLE_TYPE::actionNatureToTableType(reportAction.ActionNature), scaleForNewbies );
-		pj->addXpToSkill( xpGain, SKILLS::toString( reportAction.Skill ) );
+		const SUCCESS_TABLE_TYPE::TSuccessTableType tableType = SUCCESS_TABLE_TYPE::actionNatureToTableType(reportAction.ActionNature);
+		double xpGain = getXpGain(actor, reportAction.DeltaLvl, reportAction.Skill, reportAction.factor, tableType, scaleForNewbies);
+		CXpGrade grade(reportAction.Skill, tableType, reportAction.DeltaLvl, scaleForNewbies);
+		pj->addXpToSkill(xpGain, SKILLS::toString(reportAction.Skill), &grade);
 	}
 }
 
@@ -2023,7 +2035,7 @@ void CCharacterActions::addAction( const TDataSetRow& target, SKILLS::ESkills sk
 //----------------------------------------------------------------------------
 // dispatchXpGain: a creature dead dispatch xp gained for it
 //----------------------------------------------------------------------------
-bool CCharacterActions::dispatchXpGain( TDataSetRow actor, TDataSetRow creatureRowId, float equivalentXpMembers, float xpFactor, const list<CEntityId> &teamMembers )
+bool CCharacterActions::dispatchXpGain(TDataSetRow actor, TDataSetRow creatureRowId, float equivalentXpMembers, float xpFactor, sint32 bestSkillValue, const list<CEntityId> &teamMembers)
 {
 	CCharacter * c = dynamic_cast< CCharacter * >( CEntityBaseManager::getEntityBasePtr( actor ) );
 	if( c == 0 )
@@ -2032,6 +2044,7 @@ bool CCharacterActions::dispatchXpGain( TDataSetRow actor, TDataSetRow creatureR
 	BOMB_IF(equivalentXpMembers < 1.0f, "equivalentXpMembers < 1!", equivalentXpMembers = 1.0f);
 
 	float maxXPGain = 10;
+	sint32 creatureLevel = 0;
 	uint32 faction = CStaticFames::INVALID_FACTION_INDEX;
 	bool creatureFameByKillValid = false;
 	sint32 creatureFameByKill = 0;
@@ -2043,6 +2056,7 @@ bool CCharacterActions::dispatchXpGain( TDataSetRow actor, TDataSetRow creatureR
 		if( form != 0 )
 		{
 			maxXPGain = form->getXPGainOnCreature();
+			creatureLevel = form->getXPLevel();
 			faction = form->getFaction();
 			creatureFameByKillValid = form->getFameByKillValid();
 			creatureFameByKill = form->getFameByKill();
@@ -2073,7 +2087,10 @@ bool CCharacterActions::dispatchXpGain( TDataSetRow actor, TDataSetRow creatureR
 	TSkillProgressPerOpponentContainer::iterator it = _SkillProgressPerOpponent.find( creatureRowId );
 	if( it != _SkillProgressPerOpponent.end() )
 	{
-		bool gain = (*it).second->applyXp( c, xpGainPerOpponent);
+		CXpGrade grade(SKILLS::unknown, SUCCESS_TABLE_TYPE::FightPhrase, bestSkillValue - creatureLevel, false);
+		grade.Factor = maxXPGain / equivalentXpMembers;
+		grade.MaxXp = MaxXPGainPerPlayer.get();
+		bool gain = (*it).second->applyXp(c, xpGainPerOpponent, grade, bestSkillValue);
 		if( gain )
 		{
 			// apply fame lost on offensive char
@@ -2143,7 +2160,7 @@ void CSkillProgress::incNbAction( SKILLS::ESkills skill )
 //----------------------------------------------------------------------------
 // applyXp: add xp to skill
 //----------------------------------------------------------------------------
-bool CSkillProgress::applyXp( CCharacter * c, float xpGainPerOpponent )
+bool CSkillProgress::applyXp(CCharacter *c, float xpGainPerOpponent, const CXpGrade &grade, sint32 bestSkillValue)
 {
 	TLogContext_Character_SkillProgress logContext(c->getId());
 
@@ -2202,7 +2219,10 @@ bool CSkillProgress::applyXp( CCharacter * c, float xpGainPerOpponent )
 		{
 			if( xpGainVect[i] > 0.0 )
 			{
-				c->addXpToSkillAndBuffer( xpGainVect[i], SKILLS::toString( _SkillsProgress[ i ].Skill ), gainBySkill);
+				CXpGrade skillGrade = grade;
+				skillGrade.Skill = _SkillsProgress[i].Skill;
+				skillGrade.LevelsBelowBest = max((sint32)0, bestSkillValue - c->getSkillBaseValue(_SkillsProgress[i].Skill));
+				c->addXpToSkillAndBuffer(xpGainVect[i], SKILLS::toString(_SkillsProgress[i].Skill), gainBySkill, &skillGrade);
 				// log XP gain
 				if (PlayerManager.logXPGain( c->getEntityRowId() ) )
 				{
@@ -2213,56 +2233,7 @@ bool CSkillProgress::applyXp( CCharacter * c, float xpGainPerOpponent )
 		}
 
 		// send skill progression messages to client
-		map<SKILLS::ESkills,CXpProgressInfos>::iterator itGainSkill;
-		uint32 catalyserCount = 0;
-		uint32 catalyserLvl = 0;
-		uint32 ringCatalyserCount = 0;
-		uint32 ringCatalyserLvl = 0;
-		for( itGainSkill = gainBySkill.begin(); itGainSkill != gainBySkill.end(); ++itGainSkill )
-		{
-			if( (*itGainSkill).second.XpBonus > 0 || (*itGainSkill).second.RingXpBonus > 0 )
-			{
-				SM_STATIC_PARAMS_3(params, STRING_MANAGER::skill, STRING_MANAGER::integer, STRING_MANAGER::integer);
-				params[0].Enum = (*itGainSkill).first;
-				params[1].Int = max((sint32)1, sint32(100*(*itGainSkill).second.TotalXpGain) );
-				params[2].Int = max((sint32)1, sint32(100*((*itGainSkill).second.TotalXpGain - ((*itGainSkill).second.XpBonus+(*itGainSkill).second.RingXpBonus))) );
-				PHRASE_UTILITIES::sendDynamicSystemMessage(c->getEntityRowId(), "XP_CATALYSER_PROGRESS_NORMAL_GAIN", params);
-
-				if( (*itGainSkill).second.XpBonus > 0 )
-				{
-					catalyserCount += (*itGainSkill).second.CatalyserCount;
-					catalyserLvl = (*itGainSkill).second.CatalyserLvl;
-				}
-
-				if( (*itGainSkill).second.RingXpBonus > 0 )
-				{
-					ringCatalyserCount += (*itGainSkill).second.RingCatalyserCount;
-					ringCatalyserLvl = (*itGainSkill).second.RingCatalyserLvl;
-				}
-			}
-			else
-			{
-				SM_STATIC_PARAMS_2(params, STRING_MANAGER::skill, STRING_MANAGER::integer);
-				params[0].Enum = (*itGainSkill).first;
-				params[1].Int = max((sint32)1, sint32(100*(*itGainSkill).second.TotalXpGain) );
-				PHRASE_UTILITIES::sendDynamicSystemMessage(c->getEntityRowId(), "PROGRESS_NORMAL_GAIN", params);
-			}
-		}
-		if( catalyserCount > 0 )
-		{
-			SM_STATIC_PARAMS_2(params, STRING_MANAGER::integer, STRING_MANAGER::integer);
-			params[0].Int = catalyserCount;
-			params[1].Int = catalyserLvl;
-			PHRASE_UTILITIES::sendDynamicSystemMessage(c->getEntityRowId(), "XP_CATALYSER_CONSUME", params);
-		}
-		if( ringCatalyserCount > 0 )
-		{
-			SM_STATIC_PARAMS_2(params, STRING_MANAGER::integer, STRING_MANAGER::integer);
-			params[0].Int = ringCatalyserCount;
-			params[1].Int = ringCatalyserLvl;
-			PHRASE_UTILITIES::sendDynamicSystemMessage(c->getEntityRowId(), "XP_CATALYSER_CONSUME", params);
-		}
-		gainBySkill.clear();
+		c->sendXpGainMessages(gainBySkill);
 	}
 
 	// If no gain, indicate it

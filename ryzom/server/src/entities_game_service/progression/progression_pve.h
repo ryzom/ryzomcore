@@ -54,6 +54,47 @@ public:
 namespace PROGRESSIONPVE
 {
 
+/**
+ * What an action or a kill is worth in XP at the level the skill has. The XP above what a level needs is graded again
+ * with it at the next level (see CCharacter::addXpToSkillAndBuffer).
+ */
+struct CXpGrade
+{
+	CXpGrade(SKILLS::ESkills skill, SUCCESS_TABLE_TYPE::TSuccessTableType tableType, sint32 deltaLvl, bool scaleForNewbies)
+	    : Skill(skill)
+	    , TableType(tableType)
+	    , DeltaLvl(deltaLvl)
+	    , ScaleForNewbies(scaleForNewbies)
+	    , LevelsBelowBest(0)
+	    , Factor(1.0)
+	    , MaxXp(0.0)
+	{
+	}
+
+	/// the XP it is worth now
+	double getXp(CCharacter *c) const;
+
+	/// the skill has gained a level
+	void levelUp()
+	{
+		// a kill is graded by the best skill of the team: it is worth the same until this one is the best
+		if (LevelsBelowBest > 0)
+			--LevelsBelowBest;
+		else
+			++DeltaLvl;
+	}
+
+	SKILLS::ESkills Skill;
+	SUCCESS_TABLE_TYPE::TSuccessTableType TableType;
+	/// from the level of the action or the creature to that of the skill, or of the best skill of the team
+	sint32 DeltaLvl;
+	bool ScaleForNewbies;
+	/// from the level of the skill to that of the best skill of the team, which grades a kill
+	sint32 LevelsBelowBest;
+	double Factor;
+	/// 0 if there is no maximum
+	double MaxXp;
+};
 
 /**
  * CSkillProgress
@@ -81,9 +122,10 @@ public:
 
 	/// inc action counter
 	void incNbAction( SKILLS::ESkills skill );
-	
+
 	/// apply xp to skill
-	bool applyXp( CCharacter * c, float xpGainPerOpponent );
+	/// \param grade is that of the kill, for the best skill of the team, which has the value bestSkillValue
+	bool applyXp(CCharacter *c, float xpGainPerOpponent, const CXpGrade &grade, sint32 bestSkillValue);
 
 	/// true if an action with a known skill is counted, enchantment uses have none
 	bool hasSkillAction() const
@@ -127,8 +169,9 @@ public:
 	void addAction( const TDataSetRow& target, SKILLS::ESkills skill, bool incActionCounter);
 
 	// a creature dead and have offensive character for it, dispatch xp gain
-	bool dispatchXpGain( TDataSetRow actor, TDataSetRow creature, float equivalentXpMembers, float xpFactor, const std::list<NLMISC::CEntityId> &allowedChar );
-	
+	// (bestSkillValue is that of the best skill of the team, which gives xpFactor)
+	bool dispatchXpGain(TDataSetRow actor, TDataSetRow creature, float equivalentXpMembers, float xpFactor, sint32 bestSkillValue, const std::list<NLMISC::CEntityId> &allowedChar);
+
 	// forget xp gain of one creature
 	bool forgetXpGain( TDataSetRow creature );
 

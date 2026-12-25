@@ -7388,9 +7388,12 @@ static void refillScoresOnLevelUp(CPhysicalScores &scores)
 //---------------------------------------------------
 // addXpToSkillInternal : Add amount of xp gain to a skill
 //---------------------------------------------------
-double CCharacter::addXpToSkillInternal( double XpGain, const std::string& ContSkill, TAddXpToSkillMode addXpMode, std::map<SKILLS::ESkills,CXpProgressInfos> &gainBySkill )
+double CCharacter::addXpToSkillInternal(double XpGain, const std::string &ContSkill, TAddXpToSkillMode addXpMode, std::map<SKILLS::ESkills, CXpProgressInfos> &gainBySkill, CXpGainState &state)
 {
 	H_AUTO(CCharacter_addXpToSkill);
+
+	const bool remainder = state.Remainder;
+	state.Remainder = true;
 
 	// if no remaining XPGain, return
 	if (XpGain == 0.0f)
@@ -7449,10 +7452,14 @@ double CCharacter::addXpToSkillInternal( double XpGain, const std::string& ContS
 		// prevent free trial players from gaining XP beyond level FreeTrialSkillLimit
 		if (skill->Base >= (sint32)(uint32)FreeTrialSkillLimit)
 		{
-			// send a 'You gain 0 XP. In order to progress further in this skill you must upgrade your free trial account' message to the client
-			SM_STATIC_PARAMS_1(params, STRING_MANAGER::skill);
-			params[0].Enum = skillEnum;
-			PHRASE_UTILITIES::sendDynamicSystemMessage(getEntityRowId(), "PROGRESS_FREE_TRIAL_LIMIT", params);
+			// the gain that reached the limit gave xp
+			if (!remainder)
+			{
+				// send a 'You gain 0 XP. In order to progress further in this skill you must upgrade your free trial account' message to the client
+				SM_STATIC_PARAMS_1(params, STRING_MANAGER::skill);
+				params[0].Enum = skillEnum;
+				PHRASE_UTILITIES::sendDynamicSystemMessage(getEntityRowId(), "PROGRESS_FREE_TRIAL_LIMIT", params);
+			}
 			bFreeTrialLimitReached = true;
 		}
 	}
@@ -7469,7 +7476,8 @@ double CCharacter::addXpToSkillInternal( double XpGain, const std::string& ContS
 	uint32 ringCatalyserCount = 0;
 
 	// Don't take away cats if free trial limit reached and there is no DP.
-	bool bConsumeCats = ! ( bFreeTrialLimitReached && _DeathPenalties->isNull() );
+	// What remained of a gain above a level has its bonus.
+	bool bConsumeCats = !remainder && !(bFreeTrialLimitReached && _DeathPenalties->isNull());
 
 	if (bConsumeCats && (addXpMode != AddXpToSkillBranch) && gainsDoubleXp())
 	{
@@ -7498,8 +7506,14 @@ double CCharacter::addXpToSkillInternal( double XpGain, const std::string& ContS
 
 	XpGain += xpBonus + ringXpBonus;
 
-	// update death penalty
-	_DeathPenalties->addXP( *this, skillEnum, XpGain);
+	if (!remainder)
+	{
+		state.BonusShare = xpBonus / XpGain;
+		state.RingBonusShare = ringXpBonus / XpGain;
+
+		// update death penalty
+		_DeathPenalties->addXP(*this, skillEnum, XpGain);
+	}
 
 	if (bFreeTrialLimitReached)
 	{
@@ -7552,14 +7566,14 @@ double CCharacter::addXpToSkillInternal( double XpGain, const std::string& ContS
 	// Increment XP
 	skill->Xp += XpGain;
 
-	// For AddXpToSkillBranch mode
+	// The xp above what the level needs is returned, to be added to the next one
 	double	XpGainTruncated= XpGain;
 	double	XpGainRemainder= 0.0;
-	if( addXpMode==AddXpToSkillBranch && skill->Xp > stage->XpForPointSkill )
+	if (skill->Xp > stage->XpForPointSkill)
 	{
 		XpGainTruncated= stage->XpForPointSkill - (skill->Xp - XpGain);
 		XpGainRemainder= XpGain - XpGainTruncated;
-		// Yoyo: avoid any precision problems and infinite loop in addXpToSkillBranch, truncate under some value
+		// Yoyo: avoid any precision problems and infinite loop in the callers, truncate under some value
 		XpGainTruncated= max(0.0, XpGainTruncated);
 		if(XpGainRemainder < 0.01)
 			XpGainRemainder= 0.0;
@@ -7575,66 +7589,28 @@ double CCharacter::addXpToSkillInternal( double XpGain, const std::string& ContS
 	// bufferize xp gain, store it in paramet map
 	if (addXpMode==AddXpToSkillBuffer)
 	{
-		map<SKILLS::ESkills,CXpProgressInfos>::iterator itGainSkill = gainBySkill.find( skillEnum );
-		if( itGainSkill != gainBySkill.end() )
+		CXpProgressInfos &xpInf = gainBySkill[skillEnum];
+		xpInf.TotalXpGain += XpGainTruncated;
+		xpInf.XpBonus += XpGainTruncated * state.BonusShare;
+		xpInf.RingXpBonus += XpGainTruncated * state.RingBonusShare;
+		if (stackSizeToRemove > 0)
 		{
-			(*itGainSkill).second.TotalXpGain += XpGain;
-			(*itGainSkill).second.XpBonus += xpBonus;
-			(*itGainSkill).second.CatalyserCount += stackSizeToRemove;
-			(*itGainSkill).second.CatalyserLvl = catalyserLvl;
-			(*itGainSkill).second.RingXpBonus += ringXpBonus;
-			(*itGainSkill).second.RingCatalyserCount += ringStackSizeToRemove;
-			(*itGainSkill).second.RingCatalyserLvl = ringCatalyserLvl;
-		}
-		else
-		{
-			CXpProgressInfos xpInf;
-			xpInf.TotalXpGain = XpGain;
-			xpInf.XpBonus = xpBonus;
-			xpInf.CatalyserCount = stackSizeToRemove;
+			xpInf.CatalyserCount += stackSizeToRemove;
 			xpInf.CatalyserLvl = catalyserLvl;
-			xpInf.RingXpBonus = ringXpBonus;
-			xpInf.RingCatalyserCount = ringStackSizeToRemove;
+		}
+		if (ringStackSizeToRemove > 0)
+		{
+			xpInf.RingCatalyserCount += ringStackSizeToRemove;
 			xpInf.RingCatalyserLvl = ringCatalyserLvl;
-			gainBySkill.insert( make_pair(skillEnum,xpInf) );
 		}
 	}
 	// report to client xp gain
 	else
 	{
-		if( (xpBonus+ringXpBonus) > 0 )
-		{
-			SM_STATIC_PARAMS_3(paramsP, STRING_MANAGER::skill, STRING_MANAGER::integer, STRING_MANAGER::integer);
-			paramsP[0].Enum = skillEnum;
-			paramsP[1].Int = max((sint32)1, sint32(100*XpGain) );
-			paramsP[2].Int = max((sint32)1, sint32(100*(XpGain - xpBonus - ringXpBonus)));
-			PHRASE_UTILITIES::sendDynamicSystemMessage(_EntityRowId, "XP_CATALYSER_PROGRESS_NORMAL_GAIN", paramsP);
-
-			if (stackSizeToRemove > 0)
-			{
-				SM_STATIC_PARAMS_2(paramsC, STRING_MANAGER::integer, STRING_MANAGER::integer);
-				paramsC[0].Int = stackSizeToRemove;
-				paramsC[1].Int = catalyserLvl;
-				PHRASE_UTILITIES::sendDynamicSystemMessage(_EntityRowId, "XP_CATALYSER_CONSUME", paramsC);
-			}
-
-			if (ringStackSizeToRemove > 0)
-			{
-				SM_STATIC_PARAMS_2(paramsC, STRING_MANAGER::integer, STRING_MANAGER::integer);
-				paramsC[0].Int = ringStackSizeToRemove;
-				paramsC[1].Int = ringCatalyserLvl;
-				PHRASE_UTILITIES::sendDynamicSystemMessage(_EntityRowId, "XP_CATALYSER_CONSUME", paramsC);
-			}
-		}
-		else
-		{
-			SM_STATIC_PARAMS_2(params, STRING_MANAGER::skill, STRING_MANAGER::integer);
-			params[0].Enum = skillEnum;
-			// Use XpGainTruncated to make it works correctly in AddXpToSkillBranch mode
-			// NB: don't need to use XpGainTruncated for Buffer and simple mode (with XpCat) since the Xp gain is stopped on the current skill
-			params[1].Int = max((sint32)1, sint32(100*XpGainTruncated) );
-			PHRASE_UTILITIES::sendDynamicSystemMessage(_EntityRowId, "PROGRESS_NORMAL_GAIN", params);
-		}
+		SM_STATIC_PARAMS_2(params, STRING_MANAGER::skill, STRING_MANAGER::integer);
+		params[0].Enum = skillEnum;
+		params[1].Int = max((sint32)1, sint32(100 * XpGainTruncated));
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_EntityRowId, "PROGRESS_NORMAL_GAIN", params);
 	}
 
 	// check if xp gain reach amount xp needed for skill progress
@@ -7675,8 +7651,7 @@ double CCharacter::addXpToSkillInternal( double XpGain, const std::string& ContS
 //			_PropertyDatabase.setProp( _DataIndexReminder->CHARACTER_INFO.SKILLS.BaseSkill[skillEnum], skill->Base );
 			CBankAccessor_PLR::getCHARACTER_INFO().getSKILLS().getArray(skillEnum).setBaseSKILL(_PropertyDatabase, checkedCast<uint16>(skill->Base) );
 
-			//skill->Xp -= stage->XpForPointSkill;
-			skill->Xp = 0.0f;
+			skill->Xp = 0.0f; // (the xp above the level is in XpGainRemainder)
 
 			// update skill level information
 			if( skill->MaxLvlReached < skill->Base )
@@ -7847,6 +7822,8 @@ double CCharacter::addXpToSkillInternal( double XpGain, const std::string& ContS
 			{
 				// MALKAV : changed this for infinite SP bug when player reaches max skill level
 				skill->Xp = 0;
+				// there is no level for the rest
+				XpGainRemainder = 0.0;
 			}
 		}
 	}
@@ -21277,18 +21254,95 @@ void CCharacter::setProspectionLocateDepositEffect( CSEffectPtr effect )
 
 //------------------------------------------------------------------------------
 
-void CCharacter::addXpToSkill( double XpGain, const std::string& Skill)
+void CCharacter::addXpToSkill(double XpGain, const std::string &Skill, const PROGRESSIONPVE::CXpGrade *grade)
 {
-	std::map<SKILLS::ESkills,CXpProgressInfos> dummy;
-	addXpToSkillInternal(XpGain, Skill, AddXpToSkillSingle, dummy);
+	std::map<SKILLS::ESkills, CXpProgressInfos> gainBySkill;
+	addXpToSkillAndBuffer(XpGain, Skill, gainBySkill, grade);
+	sendXpGainMessages(gainBySkill);
 }
-
 
 //------------------------------------------------------------------------------
 
-void CCharacter::addXpToSkillAndBuffer( double XpGain, const std::string& Skill, std::map<SKILLS::ESkills,CXpProgressInfos> &gainBySkill)
+void CCharacter::addXpToSkillAndBuffer(double XpGain, const std::string &Skill, std::map<SKILLS::ESkills, CXpProgressInfos> &gainBySkill, const PROGRESSIONPVE::CXpGrade *grade)
 {
-	addXpToSkillInternal(XpGain, Skill, AddXpToSkillBuffer, gainBySkill);
+	CXpGainState state;
+	if (grade == NULL || !XpCarryOverRegrade.get())
+	{
+		do
+		{
+			XpGain = addXpToSkillInternal(XpGain, Skill, AddXpToSkillBuffer, gainBySkill, state);
+		} while (XpGain > 0);
+		return;
+	}
+
+	// Each level is gained with what the action is worth at that level
+	PROGRESSIONPVE::CXpGrade levelGrade = *grade;
+	double worth = levelGrade.getXp(this);
+	XpGain = addXpToSkillInternal(XpGain, Skill, AddXpToSkillBuffer, gainBySkill, state);
+	while (XpGain > 0)
+	{
+		const double worthBefore = worth;
+		levelGrade.levelUp();
+		worth = levelGrade.getXp(this);
+		if (worthBefore > 0)
+			XpGain *= worth / worthBefore;
+		XpGain = addXpToSkillInternal(XpGain, Skill, AddXpToSkillBuffer, gainBySkill, state);
+	}
+}
+
+//------------------------------------------------------------------------------
+
+void CCharacter::sendXpGainMessages(const std::map<SKILLS::ESkills, CXpProgressInfos> &gainBySkill)
+{
+	map<SKILLS::ESkills, CXpProgressInfos>::const_iterator itGainSkill;
+	uint32 catalyserCount = 0;
+	uint32 catalyserLvl = 0;
+	uint32 ringCatalyserCount = 0;
+	uint32 ringCatalyserLvl = 0;
+	for (itGainSkill = gainBySkill.begin(); itGainSkill != gainBySkill.end(); ++itGainSkill)
+	{
+		if ((*itGainSkill).second.XpBonus > 0 || (*itGainSkill).second.RingXpBonus > 0)
+		{
+			SM_STATIC_PARAMS_3(params, STRING_MANAGER::skill, STRING_MANAGER::integer, STRING_MANAGER::integer);
+			params[0].Enum = (*itGainSkill).first;
+			params[1].Int = max((sint32)1, sint32(100 * (*itGainSkill).second.TotalXpGain));
+			params[2].Int = max((sint32)1, sint32(100 * ((*itGainSkill).second.TotalXpGain - ((*itGainSkill).second.XpBonus + (*itGainSkill).second.RingXpBonus))));
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_EntityRowId, "XP_CATALYSER_PROGRESS_NORMAL_GAIN", params);
+
+			if ((*itGainSkill).second.CatalyserCount > 0)
+			{
+				catalyserCount += (*itGainSkill).second.CatalyserCount;
+				catalyserLvl = (*itGainSkill).second.CatalyserLvl;
+			}
+
+			if ((*itGainSkill).second.RingCatalyserCount > 0)
+			{
+				ringCatalyserCount += (*itGainSkill).second.RingCatalyserCount;
+				ringCatalyserLvl = (*itGainSkill).second.RingCatalyserLvl;
+			}
+		}
+		else
+		{
+			SM_STATIC_PARAMS_2(params, STRING_MANAGER::skill, STRING_MANAGER::integer);
+			params[0].Enum = (*itGainSkill).first;
+			params[1].Int = max((sint32)1, sint32(100 * (*itGainSkill).second.TotalXpGain));
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_EntityRowId, "PROGRESS_NORMAL_GAIN", params);
+		}
+	}
+	if (catalyserCount > 0)
+	{
+		SM_STATIC_PARAMS_2(params, STRING_MANAGER::integer, STRING_MANAGER::integer);
+		params[0].Int = catalyserCount;
+		params[1].Int = catalyserLvl;
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_EntityRowId, "XP_CATALYSER_CONSUME", params);
+	}
+	if (ringCatalyserCount > 0)
+	{
+		SM_STATIC_PARAMS_2(params, STRING_MANAGER::integer, STRING_MANAGER::integer);
+		params[0].Int = ringCatalyserCount;
+		params[1].Int = ringCatalyserLvl;
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_EntityRowId, "XP_CATALYSER_CONSUME", params);
+	}
 }
 
 
@@ -21297,10 +21351,10 @@ void CCharacter::addXpToSkillAndBuffer( double XpGain, const std::string& Skill,
 void CCharacter::addXpToSkillBranch( double XpGain, const std::string& Skill)
 {
 	std::map<SKILLS::ESkills,CXpProgressInfos> dummy;
-	// Warning: disabling XpCat is important here, else could infinite loop (returned XpRemain can already have the XpCat bonus)
+	CXpGainState state;
 	do
 	{
-		XpGain= addXpToSkillInternal(XpGain, Skill, AddXpToSkillBranch, dummy);
+		XpGain = addXpToSkillInternal(XpGain, Skill, AddXpToSkillBranch, dummy, state);
 	}
 	while( XpGain>0 );
 }
