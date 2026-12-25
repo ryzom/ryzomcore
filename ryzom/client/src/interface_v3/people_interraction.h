@@ -299,6 +299,8 @@ private:
 		TCharConnectionState	Online;
 	};
 	std::vector<SWaitingContact>	WaitingContacts;
+	// return -1 if no such contact is waiting
+	sint getWaitingContactIndex(uint32 contactId, uint nList) const;
 };
 
 // instance of class that manage people lists

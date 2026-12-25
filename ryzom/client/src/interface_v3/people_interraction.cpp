@@ -328,6 +328,8 @@ void CPeopleInterraction::release()
 	ChatInput.Tell.removeListeningPeopleList(&TeamList);
 	ChatInput.Team.removeListeningPeopleList(&TeamList);
 
+	WaitingContacts.clear();
+
 	CChatWindowManager &cwm = getChatWndMgr();
 
 	AroundMe.release();
@@ -1276,6 +1278,7 @@ void CPeopleInterraction::initContactLists( const std::vector<uint32> &vFriendLi
 	// clear the current lists if any
 	FriendList.removeAllPeoples();
 	IgnoreList.removeAllPeoples();
+	WaitingContacts.clear();
 
 	// build the contact ids, like server did
 	uint32	contactIdPool= 0;
@@ -1317,7 +1320,8 @@ void CPeopleInterraction::addContactInList(uint32 contactId, uint32 nameID, TCha
 {
 	string name;
 	STRING_MANAGER::CStringManagerClient *pSMC = STRING_MANAGER::CStringManagerClient::instance();
-	if (pSMC->getString(nameID, name))
+	// the server sends 0 as long as it does not know the name itself, and the list again when it does
+	if (nameID != 0 && pSMC->getString(nameID, name))
 	{
 		addContactInList(contactId, name, online, nList);
 		// update free teller header
@@ -1377,7 +1381,7 @@ void CPeopleInterraction::updateWaitingContacts()
 		SWaitingContact &w = WaitingContacts[i];
 		string name;
 		STRING_MANAGER::CStringManagerClient *pSMC = STRING_MANAGER::CStringManagerClient::instance();
-		if (pSMC->getString(w.NameId, name))
+		if (w.NameId != 0 && pSMC->getString(w.NameId, name))
 		{
 			addContactInList(w.ContactId, name, w.Online, w.List);
 			WaitingContacts.erase(WaitingContacts.begin()+i);
@@ -1395,8 +1399,24 @@ void CPeopleInterraction::updateWaitingContacts()
 }
 
 //=================================================================================================================
+sint CPeopleInterraction::getWaitingContactIndex(uint32 contactId, uint nList) const
+{
+	for (uint i = 0; i < WaitingContacts.size(); ++i)
+	{
+		if (WaitingContacts[i].ContactId == contactId && WaitingContacts[i].List == nList)
+			return i;
+	}
+	return -1;
+}
+
+//=================================================================================================================
 void CPeopleInterraction::updateContactInList(uint32 contactId, TCharConnectionState online, uint nList)
 {
+	// a contact whose name did not come yet is added with this state
+	sint waiting = getWaitingContactIndex(contactId, nList);
+	if (waiting != -1)
+		WaitingContacts[waiting].Online = online;
+
 	if (nList == 0)
 	{
 		sint index = FriendList.getIndexFromContactId(contactId);
@@ -1457,6 +1477,11 @@ void CPeopleInterraction::updateContactInList(uint32 contactId, TCharConnectionS
 //=================================================================================================================
 void CPeopleInterraction::removeContactFromList(uint32 contactId, uint8 nList)
 {
+	// a contact whose name did not come yet would be added with it
+	sint waiting = getWaitingContactIndex(contactId, nList);
+	if (waiting != -1)
+		WaitingContacts.erase(WaitingContacts.begin() + waiting);
+
 	if (nList == 0)
 	{
 		sint index = FriendList.getIndexFromContactId(contactId);
