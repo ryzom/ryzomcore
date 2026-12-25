@@ -8,6 +8,18 @@ if (WITH_GEORGES)
     )
 endif ()
 
+if (WITH_GUI)
+    add_test_executable(nel_gui_test
+            ut_gui_url_parser.test.cpp
+    )
+    # The url tests give their urls to the HTTP library the browser of the interface uses
+    target_link_libraries(nel_gui_test
+            PRIVATE
+            NeL::gui
+            CURL::libcurl
+    )
+endif ()
+
 add_test_executable(nel_ligo_test
         ut_ligo_primitive.test.cpp
 )

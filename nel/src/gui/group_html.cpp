@@ -907,7 +907,7 @@ namespace NLGUI
 		curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, download->ConnectionTimeout);
 
 		curl_easy_setopt(curl, CURLOPT_NOPROGRESS, true);
-		curl_easy_setopt(curl, CURLOPT_URL, download->url.c_str());
+		curl_easy_setopt(curl, CURLOPT_URL, CUrlParser::escapeForRequest(download->url).c_str());
 
 		// limit curl to HTTP and HTTPS protocols only
 		curl_easy_setopt(curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
@@ -4047,7 +4047,7 @@ namespace NLGUI
 		curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
 
 		// Destination
-		curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+		curl_easy_setopt(curl, CURLOPT_URL, CUrlParser::escapeForRequest(url).c_str());
 
 		// User-Agent:
 		std::string userAgent = options.appName + "/" + options.appVersion;

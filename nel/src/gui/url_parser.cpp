@@ -213,6 +213,31 @@ namespace NLGUI
 		}// while
 	}
 
+	std::string CUrlParser::escapeForRequest(const std::string &url)
+	{
+		size_t start = 0;
+		size_t end = url.size();
+		while (start < end && (uint8)url[start] <= 0x20)
+			++start;
+		while (end > start && (uint8)url[end - 1] <= 0x20)
+			--end;
+
+		std::string result;
+		result.reserve(end - start);
+		for (size_t i = start; i < end; ++i)
+		{
+			uint8 c = (uint8)url[i];
+			if (c == '\t' || c == '\n' || c == '\r')
+				continue;
+
+			if (c <= 0x20 || c == 0x7f)
+				result += NLMISC::toString("%%%02X", (uint)c);
+			else
+				result += url[i];
+		}
+		return result;
+	}
+
 	bool CUrlParser::isAbsolute() const
 	{
 		return !scheme.empty() && !authority.empty();

@@ -49,6 +49,13 @@ namespace NLGUI
 		// resolve relative path like './a/../b' to absolute path '/a/b'
 		static void resolveRelativePath(std::string &path);
 
+		/** The url as a request is sent for it. As a web browser does, the blanks and control characters around it and the
+		 *  tabs and line ends inside it are dropped, and a space or control character that is left becomes %XX: an HTTP
+		 *  library refuses a url with any of them. A '%' is kept, so what is escaped already is not escaped again, and so
+		 *  are the bytes from 0x80 up.
+		 */
+		static std::string escapeForRequest(const std::string &url);
+
 	public:
 		std::string scheme;
 		std::string authority;
