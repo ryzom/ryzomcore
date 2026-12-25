@@ -999,6 +999,7 @@
 	movable="true" active="false"
 	on_active="proc"	on_active_params="mission_proc_active"
 	on_deactive="set" on_deactive_params="dblink=UI:VARIABLES:ISACTIVE:MISSIONS|value=0"
+	on_resize="lua:game:updateMissionWindowLayout()"
 >
 
 	<group id="header_opened" x="0" y="0" w="0" h="16" posref="TL TL"  
@@ -1136,6 +1137,8 @@
 		<link expr="depends(@SERVER:MISSIONS,@SERVER:GROUP:MISSIONS)" action="set" params="dblink=UI:TEMP:MISSION_ABANDON_BUTTON|value=1" />
 		<link expr="depends(@SERVER:MISSIONS,@SERVER:GROUP:MISSIONS)" action="set" params="dblink=UI:TEMP:MISSION_WAKE_BUTTON|value=1" />
 		<link expr="depends(@SERVER:MISSIONS,@SERVER:GROUP:MISSIONS)" action="mission_choose_next_valid" />
+		<!-- after the links that show the titles -->
+		<link expr="depends(@SERVER:MISSIONS,@SERVER:GROUP:MISSIONS)" action="lua:game:onMissionListChanged()" />
 
 	</group>
 

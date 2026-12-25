@@ -1221,7 +1221,16 @@ end
 function game:expandMissionList()
 	local missionCB = getUI("ui:interface:info_player_journal:content:mission_combo")
 	missionCB.active = not missionCB.active
+	setDbProp("UI:SAVE:EXPAND_MISSION_LIST", missionCB.active and 0 or 1)
 	self:updateMissionWindowLayout()
+end
+
+--------------------------------------------------------------------------------------------------------------
+-- a mission was added or removed: the expanded list has another height
+function game:onMissionListChanged()
+	if getUI("ui:interface:info_player_journal").active then
+		self:updateMissionWindowLayout()
+	end
 end
 
 --------------------------------------------------------------------------------------------------------------
@@ -1232,7 +1241,6 @@ function game:updateMissionWindowLayout()
 		local fake = getUI("ui:interface:info_player_journal:content:fake")
 		local sepBis = getUI("ui:interface:info_player_journal:content:separator_bis")
 		local desc = getUI("ui:interface:info_player_journal:content:desc")
-		local expanded
 		local popMinH
 		local win = getUI("ui:interface:info_player_journal")
 
@@ -1242,19 +1250,29 @@ function game:updateMissionWindowLayout()
 			fake.sizeref=""
 			fake.y = -32
 			fake.h = 0
-			expanded = 0
 			desc.max_sizeref ="wh"
 			desc.max_h= -42
 			win.pop_min_h = 152 - win.content_y_offset
 		else
 			sepBis.active =	true
 			missionList.active = true
-			fake.sizeref="wh5"
 			fake.y = -8
-			fake.h = -42
-			expanded = 1
-			desc.max_sizeref ="wh5"
-			desc.max_h=16
+			-- the list has the height of its titles, and the description takes the rest; a longer list has half of the
+			-- window and scrolls
+			win:updateCoords()
+			local listH = missionList.h_real
+			if 2 * (listH + 42) < win.content.h_real then
+				fake.sizeref=""
+				fake.h = listH
+				desc.max_sizeref ="wh"
+				-- 8 above the list, 8 for each separator, 2 above the fixed entry
+				desc.max_h = -26 - listH
+			else
+				fake.sizeref="wh5"
+				fake.h = -42
+				desc.max_sizeref ="wh5"
+				desc.max_h=16
+			end
 			win.pop_min_h = 152 - win.content_y_offset
 		end
 
@@ -1262,7 +1280,6 @@ function game:updateMissionWindowLayout()
 		fixedEntry:updateCoords()
 		desc.max_h = desc.max_h - fixedEntry.h
 
-		setDbProp("UI:SAVE:EXPAND_MISSION_LIST", expanded)
 		getUI("ui:interface:info_player_journal"):invalidateCoords()
 	end
 end
