@@ -238,6 +238,9 @@ CVariable<string> ArkSalt("egs", "ArkSalt", "Salt used to hmac callbacks, web co
 // Max Bonus/malus/consumable effects displayed by client (database corresponding array must have the same size, and client must process the same size)
 const uint32 MaxBonusMalusDisplayed = 12;
 
+// the hair colours of the client (H1 to H6 in its color_slot_manager.cpp)
+static const uint8 s_NbHairColors = 6;
+
 const string randomStrings = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#";
 // We use this constant instead of the _StartingCharacteristicValues because _StartingCharacteristicValues is not working
 //TODO
@@ -3190,6 +3193,13 @@ void CCharacter::postLoadTreatment()
 
 	/* setup the implicit visual property fields */
 	SET_STRUCT_MEMBER(_VisualPropertyA,PropertySubData.Sex,getGender());
+
+	if (_HairColor >= s_NbHairColors)
+	{
+		nlwarning("%s (%s): the client has no hair colour %u, set to 0",
+		    _Id.toString().c_str(), getName().toUtf8().c_str(), (uint)_HairColor);
+		_HairColor = 0;
+	}
 
 	if (RefreshVisualSlotsOnLoad)
 	{
@@ -8386,12 +8396,12 @@ bool CCharacter::checkCreateParams( const CCreateCharMsg& createCharMsg, CCreate
 		egs_chinfo("<CCharacter::checkCreateParams> People %u refused: no race sheet matches", (uint)createCharMsg.People);
 	}
 	// the visual values come from the client: refuse what does not fit the visual property bit fields
-	// (SPropVisualA/B/C); the ranges are the field widths, not the gameplay limits
+	// (SPropVisualA/B/C), and the hair, hair colours and tattoos the client does not have
 	{
 		struct CRange { static bool ok(sint8 value, sint8 maxValue) { return value >= 0 && value <= maxValue; } };
 		bool visualOk = true;
 		if( !CRange::ok(createCharMsg.HairType, 127) )				{ createCharErrorMsg.HairType = false; visualOk = false; }
-		if( !CRange::ok(createCharMsg.HairColor, 7) )				{ createCharErrorMsg.HairColor = false; visualOk = false; }
+		if( !CRange::ok(createCharMsg.HairColor, s_NbHairColors - 1) )	{ createCharErrorMsg.HairColor = false; visualOk = false; }
 		if( !CRange::ok(createCharMsg.GabaritHeight, 15) )			{ createCharErrorMsg.GabaritHeight = false; visualOk = false; }
 		if( !CRange::ok(createCharMsg.GabaritTorsoWidth, 15) || !CRange::ok(createCharMsg.GabaritBreastSize, 15) )
 																	{ createCharErrorMsg.GabaritTorsoWidth = false; visualOk = false; }
@@ -8407,12 +8417,25 @@ bool CCharacter::checkCreateParams( const CCreateCharMsg& createCharMsg, CCreate
 			|| !CRange::ok(createCharMsg.MorphTarget3, 7) || !CRange::ok(createCharMsg.MorphTarget4, 7)
 			|| !CRange::ok(createCharMsg.MorphTarget5, 7) || !CRange::ok(createCharMsg.MorphTarget6, 7)
 			|| !CRange::ok(createCharMsg.MorphTarget7, 7) || !CRange::ok(createCharMsg.MorphTarget8, 7)
-			|| !CRange::ok(createCharMsg.EyesColor, 7) || !CRange::ok(createCharMsg.Tattoo, 127) )
+			|| !CRange::ok(createCharMsg.EyesColor, 7) || !CRange::ok(createCharMsg.Tattoo, 63) )
 																	{ createCharErrorMsg.FacialMorphDetail = false; visualOk = false; }
 		if( !visualOk )
 		{
 			returnValue = false;
 			egs_chinfo("<CCharacter::checkCreateParams> Visual properties refused: out of range");
+		}
+		// the hair is an index in the head slot of visual_slot.tab, which holds the helmets too
+		if (createCharMsg.HairType > 0)
+		{
+			const CSheetId *hairSheet = CVisualSlotManager::getInstance()->index2Sheet(createCharMsg.HairType, SLOTTYPE::HEAD_SLOT);
+			const CStaticItem *hairForm = (hairSheet != nullptr) ? CSheets::getForm(*hairSheet) : nullptr;
+			if (hairSheet == nullptr || (hairForm != nullptr && hairForm->Family == ITEMFAMILY::ARMOR))
+			{
+				createCharErrorMsg.HairType = false;
+				returnValue = false;
+				egs_chinfo("<CCharacter::checkCreateParams> Hair %d refused: visual_slot.tab has %s for it in the head slot",
+				    (sint)createCharMsg.HairType, hairSheet != nullptr ? hairSheet->toString().c_str() : "nothing");
+			}
 		}
 	}
 
@@ -19075,6 +19098,12 @@ bool CCharacter::setHairColor(uint32 colorValue)
 	if ( colorValue == _HairColor )
 	{
 		CCharacter::sendDynamicSystemMessage(_Id,"EGS_COSMETIC_SAME_HAIR_COLOR");
+		return false;
+	}
+	if (colorValue >= s_NbHairColors)
+	{
+		nlwarning("%s (%s): the client has no hair colour %u, refused",
+		    _Id.toString().c_str(), getName().toUtf8().c_str(), colorValue);
 		return false;
 	}
 	// if the user has a naked head, update visal property
