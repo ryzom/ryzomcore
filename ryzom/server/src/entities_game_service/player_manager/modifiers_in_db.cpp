@@ -182,6 +182,11 @@ sint8 CModifiersInDB::addEffect(const NLMISC::CSheetId &sheetId, bool bonus, CCD
 			CBankAccessor_PLR::getMODIFIERS().getMALUS().getArray(freeSlot).setDISABLED(database, false);
 		}
 	}
+	else
+	{
+		// the effect works, only its icon is missing
+		nldebug("<CModifiersInDB::addEffect> no free %s icon for the sheet %s", bonus ? "bonus" : "malus", sheetId.toString().c_str());
+	}
 
 	return freeSlot;
 }
