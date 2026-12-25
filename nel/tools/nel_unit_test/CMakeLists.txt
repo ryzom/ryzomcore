@@ -31,6 +31,7 @@ add_test_executable(nel_misc_test
         ut_misc_debug.test.cpp
         ut_misc_dynlibload.test.cpp
         ut_misc_file.test.cpp
+        ut_misc_hierarchical_timer.test.cpp
         ut_misc_config_file.test.cpp
         ut_misc_i18n.test.cpp
         ut_misc_json.test.cpp

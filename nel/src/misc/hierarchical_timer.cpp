@@ -42,7 +42,9 @@ CHTimer::CNode  CHTimer::_RootNode;
 CHTimer::CNode *CHTimer::_CurrNode = &_RootNode;
 CSimpleClock	CHTimer::_PreambuleClock;
 CHTimer			CHTimer::_RootTimer("root", true);
-bool			CHTimer::_Benching = false;
+CAtomicBool		CHTimer::_Benching(false);
+CAtomicInt		CHTimer::_BenchGeneration(0);
+CTDS			CHTimer::_BenchThread;
 bool			CHTimer::_BenchStartedOnce = false;
 double			CHTimer::_MsPerTick;
 bool			CHTimer::_WantStandardDeviation = false;
@@ -204,6 +206,7 @@ void	CHTimer::estimateAfterStopTime()
 	}
 
 	// start
+	setBenchThread();
 	_Benching = true;
 	_BenchStartedOnce = true;
 	_RootNode.Owner = &_RootTimer;
@@ -260,6 +263,7 @@ void	CHTimer::startBench(bool wantStandardDeviation /*= false*/, bool quick, boo
 	clearSessionCurrent();
 
 	// Launch
+	setBenchThread();
 	_Benching = true;
 	_BenchStartedOnce = true;
 	_RootNode.Owner = &_RootTimer;

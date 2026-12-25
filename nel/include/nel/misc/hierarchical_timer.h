@@ -27,6 +27,8 @@
 #include "types_nl.h"
 #include "time_nl.h"
 #include "debug.h"
+#include "atomic.h"
+#include "tds.h"
 
 #ifndef NL_NO_DEBUG
 #	define ALLOW_TIMING_MEASURES
@@ -170,7 +172,7 @@ private:
  *\endcode
  * Don't forget to call after() to avoid timing wrongness or assertion crashes !
  *
- * \warning Supports only single-threaded applications.
+ * \warning Measures only the thread that started the bench: the timers of other threads do nothing.
  * \warning Supports only Intel processors.
  *
  * \author Benjamin Legros
@@ -202,18 +204,18 @@ public:
 	/// Starts a measuring session
 	void			before()
 	{
-		if (_Benching)
+		if (_Benching && isBenchThread())
 			doBefore();
 	}
 	// Ends a measuring session
 	void			after()
 	{
-		if (_Benching)
+		if (_Benching && isBenchThread())
 			doAfter(false);
 	}
 	void			after(bool displayAfter)
 	{
-		if (_Benching)
+		if (_Benching && isBenchThread())
 			doAfter(displayAfter);
 	}
 	// Get this node name
@@ -478,7 +480,21 @@ private:
 	//
 	static double					_MsPerTick;
 	//
-	static bool						_Benching;
+	// read by the timers of every thread
+	static CAtomicBool				_Benching;
+	// counts the measuring sessions; the thread that started the current one holds it plus one in _BenchThread,
+	// the only thread the timers measure: the node tree has no lock
+	static CAtomicInt				_BenchGeneration;
+	static CTDS						_BenchThread;
+	//
+	static bool						isBenchThread()
+	{
+		return (size_t)_BenchThread.getPointer() == (size_t)(uint32)(int)_BenchGeneration + 1;
+	}
+	static void						setBenchThread()
+	{
+		_BenchThread.setPointer((void *)((size_t)(uint32)++_BenchGeneration + 1));
+	}
 	//
 	static bool						_BenchStartedOnce;
 	//
