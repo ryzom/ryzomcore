@@ -17,6 +17,7 @@
 #ifndef LOG_STORAGE_H
 #define LOG_STORAGE_H
 
+#include <algorithm>
 #include "logger_service.h"
 
 /** Class to store logs in a 'compact' form on disk
@@ -154,6 +155,66 @@ public:
 		ifile.serial(*this);
 
 		nldebug("Loaded %u logs from file %s", _DiskLogEntries.size(), fileName.c_str());
+	}
+
+	/// Append all the logs of another storage to this one.
+	/// loadLogs() replaces the content of the storage: to gather several files,
+	/// load each one in its own storage, then merge it.
+	void mergeLogs(const CLogStorage &other)
+	{
+		// match the log definitions of the other storage with ours, add the missing ones.
+		// Two definitions can have the same name and different params: keep both
+		std::vector<uint32> logTypes(other._LogDefs.size());
+		for (uint i=0; i<other._LogDefs.size(); ++i)
+		{
+			const LGS::TLogDefinition &logDef = other._LogDefs[i];
+			logTypes[i] = (uint32)(std::find(_LogDefs.begin(), _LogDefs.end(), logDef) - _LogDefs.begin());
+			if (logTypes[i] == _LogDefs.size())
+			{
+				_LogDefIndex.insert(std::make_pair(logDef.getLogName(), _LogDefs.size()));
+				_LogDefs.push_back(logDef);
+			}
+		}
+
+		// append the param tables, and remember where the values of the other storage start
+		std::map<TLogParamId, uint32> offsets;
+		for (TParamsTables::const_iterator it = other._ParamTables.begin(); it != other._ParamTables.end(); ++it)
+		{
+			TParamsTable &pt = _ParamTables[it->first];
+			offsets[it->first] = (uint32)pt.size();
+			pt.insert(pt.end(), it->second.begin(), it->second.end());
+		}
+
+		// append the log entries, with their indexes moved accordingly
+		_DiskLogEntries.reserve(_DiskLogEntries.size() + other._DiskLogEntries.size());
+		for (uint i=0; i<other._DiskLogEntries.size(); ++i)
+		{
+			TDiskLogEntry dle = other._DiskLogEntries[i];
+			nlassert(dle.LogType < other._LogDefs.size());
+			const LGS::TLogDefinition &ld = other._LogDefs[dle.LogType];
+
+			nlassert(dle.ParamIndex.size() == ld.getParams().size());
+			for (uint j=0; j<dle.ParamIndex.size(); ++j)
+			{
+				TLogParamId lpi;
+				lpi.ParamName = ld.getParams()[j].getName();
+				lpi.ParamType = ld.getParams()[j].getType();
+				dle.ParamIndex[j] += offsets[lpi];
+			}
+
+			nlassert(dle.ListParamIndex.size() == ld.getListParams().size());
+			for (uint j=0; j<dle.ListParamIndex.size(); ++j)
+			{
+				TLogParamId lpi;
+				lpi.ParamName = ld.getListParams()[j].getName();
+				lpi.ParamType = ld.getListParams()[j].getType();
+				for (uint k=0; k<dle.ListParamIndex[j].size(); ++k)
+					dle.ListParamIndex[j][k] += offsets[lpi];
+			}
+
+			dle.LogType = logTypes[dle.LogType];
+			_DiskLogEntries.push_back(dle);
+		}
 	}
 
 	/// Save the last minute of logs on disk

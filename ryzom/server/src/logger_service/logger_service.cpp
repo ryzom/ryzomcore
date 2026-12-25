@@ -615,7 +615,9 @@ public:
 		{
 			if (files[i].find("minutely") != string::npos && files[i].find(".binlog") == files[i].size()-7)
 			{
-				ls.loadLogs(files[i]);
+				CLogStorage fileLogs;
+				fileLogs.loadLogs(files[i]);
+				ls.mergeLogs(fileLogs);
 			}
 		}
 
