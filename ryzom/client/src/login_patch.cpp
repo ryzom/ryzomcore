@@ -64,6 +64,7 @@
 
 #ifndef RY_BG_DOWNLOADER
 	#include "client_cfg.h"
+	#include "connection.h"
 #else
 	#include "../client_background_downloader/client_background_downloader.h"
 	#define __CLIENT_INSTALL_EXE__
@@ -1033,6 +1034,7 @@ void CPatchManager::createBatchFile(CProductDescriptionForClient &descFile, bool
 		contentPrefix += "set \"LOGIN=%~5\"\n";
 		contentPrefix += "set \"PASSWORD=%~6\"\n";
 		contentPrefix += "set \"SHARDID=%~7\"\n";
+		contentPrefix += "set \"SLOT=%~8\"\n";
 #else
 		contentPrefix += "#!/bin/sh\n";
 		contentPrefix += "export RYZOM_CLIENT=\"$1\"\n";
@@ -1044,6 +1046,7 @@ void CPatchManager::createBatchFile(CProductDescriptionForClient &descFile, bool
 		contentPrefix += "LOGIN=\"$5\"\n";
 		contentPrefix += "PASSWORD=\"$6\"\n";
 		contentPrefix += "SHARDID=\"$7\"\n";
+		contentPrefix += "SLOT=\"$8\"\n";
 #endif
 
 		contentPrefix += "\n";
@@ -1100,7 +1103,7 @@ void CPatchManager::createBatchFile(CProductDescriptionForClient &descFile, bool
 		if (wantRyzomRestart)
 		{
 			// client shouldn't be in memory anymore else it couldn't be overwritten
-			contentSuffix += toString("start \"\" /D \"%%STARTUPPATH%%\" \"%%RYZOM_CLIENT%%\" %s \"%%LOGIN%%\" \"%%PASSWORD%%\" \"%%SHARDID%%\"\n", additionalParams.c_str());
+			contentSuffix += toString("start \"\" /D \"%%STARTUPPATH%%\" \"%%RYZOM_CLIENT%%\" %s \"%%LOGIN%%\" \"%%PASSWORD%%\" \"%%SHARDID%%\" \"%%SLOT%%\"\n", additionalParams.c_str());
 		}
 #else
 		if (wantRyzomRestart)
@@ -1123,9 +1126,9 @@ void CPatchManager::createBatchFile(CProductDescriptionForClient &descFile, bool
 			// launch new client
 #ifdef NL_OS_MAC
 			// use exec command under OS X
-			contentSuffix += toString("exec \"$RYZOM_CLIENT\" %s \"$LOGIN\" \"$PASSWORD\" \"$SHARDID\"\n", additionalParams.c_str());
+			contentSuffix += toString("exec \"$RYZOM_CLIENT\" %s \"$LOGIN\" \"$PASSWORD\" \"$SHARDID\" \"$SLOT\"\n", additionalParams.c_str());
 #else
-			contentSuffix += toString("\"$RYZOM_CLIENT\" %s \"$LOGIN\" \"$PASSWORD\" \"$SHARDID\" &\n", additionalParams.c_str());
+			contentSuffix += toString("\"$RYZOM_CLIENT\" %s \"$LOGIN\" \"$PASSWORD\" \"$SHARDID\" \"$SLOT\" &\n", additionalParams.c_str());
 #endif
 		}
 #endif
@@ -1155,12 +1158,6 @@ void CPatchManager::executeBatchFile()
 	// normal quit
 	extern void quitCrashReport ();
 	quitCrashReport ();
-
-	bool r2Mode = false;
-
-#ifndef RY_BG_DOWNLOADER
-	r2Mode = ClientCfg.R2Mode;
-#endif
 
 	std::string batchFilename;
 
@@ -1208,10 +1205,12 @@ void CPatchManager::executeBatchFile()
 			// encode password in hexadecimal to avoid invalid characters on command-line
 			arguments.push_back("0x" + toHexa(LoginPassword));
 
-			if (!r2Mode)
-			{
-				arguments.push_back(toString(LoginShardId));
-			}
+			// the login of the ring mode does not look at the shard, but the slot comes after it
+			arguments.push_back(toString(LoginShardId));
+#ifndef RY_BG_DOWNLOADER
+			if (LoginCharsel != -1)
+				arguments.push_back(toString(LoginCharsel));
+#endif
 		}
 	}
 

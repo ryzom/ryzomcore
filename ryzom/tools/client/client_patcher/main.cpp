@@ -49,6 +49,7 @@ string	VersionName;
 
 string LoginLogin, LoginPassword;
 uint32 LoginShardId = 0xFFFFFFFF;
+sint LoginCharsel = -1;
 
 CCmdArgs Args;
 
