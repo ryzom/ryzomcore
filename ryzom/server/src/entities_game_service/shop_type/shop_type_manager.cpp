@@ -208,20 +208,28 @@ NLMISC_COMMAND(listShopContent, "list the item of a shop category", "<shop_categ
 	uint32 emptyShop = 0;
 	for (uint s = 0; s < merchant.getMerchantTradeList().size(); ++s)
 	{
-		if (merchant.getMerchantTradeList()[s]->getShopContent(CONTINENT::UNKNOWN).size() == 0 )
+		// a shop that resells the items of players has a content per continent, the others have the same one everywhere
+		const uint nbContinents = merchant.getMerchantTradeList()[s]->getShopUnitType() == IShopUnit::DynamicShop ? (uint)CONTINENT::NB_CONTINENTS : 1;
+		uint32 nbShopItem = 0;
+		for (uint c = 0; c < nbContinents; ++c)
+			nbShopItem += (uint32)merchant.getMerchantTradeList()[s]->getShopContent((CONTINENT::TContinent)c).size();
+		if (nbShopItem == 0)
 			emptyShop ++;
-		for (uint i=0; i<merchant.getMerchantTradeList()[s]->getShopContent(CONTINENT::UNKNOWN).size(); ++i)
-		{
-			nbItem += 1;
-		}
+		nbItem += nbShopItem;
 		// and finaly, display the result
 		log.displayNL("Dumping %u items selected in the shops (%u empty shops):", 
 			nbItem,
 			emptyShop);
-		for (uint i=0; i<merchant.getMerchantTradeList()[s]->getShopContent(CONTINENT::UNKNOWN).size(); ++i)
+		for (uint c = 0; c < nbContinents; ++c)
 		{
-			const TItemTradePtr &it = merchant.getMerchantTradeList()[s]->getShopContent(CONTINENT::UNKNOWN)[i];
-			log.displayNL("  %s", it->getSheetId().toString().c_str());
+			const TTradeList &content = merchant.getMerchantTradeList()[s]->getShopContent((CONTINENT::TContinent)c);
+			for (uint i = 0; i < content.size(); ++i)
+			{
+				if (nbContinents > 1)
+					log.displayNL("  %s (%s)", content[i]->getSheetId().toString().c_str(), CONTINENT::toString((CONTINENT::TContinent)c).c_str());
+				else
+					log.displayNL("  %s", content[i]->getSheetId().toString().c_str());
+			}
 		}
 	}
 	log.displayNL("Done.");
