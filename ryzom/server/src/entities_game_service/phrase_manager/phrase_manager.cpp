@@ -990,7 +990,7 @@ CSPhrasePtr CPhraseManager::executePhrase( const TDataSetRow &actorRowId, const 
 			return CSPhrasePtr(NULL);
 		}
 		else
-			nlwarning("<CPhraseManager::executePhrase> actor %u is a bot or an invalid entity and uses a proc item %u", actorRowId.getIndex());
+			nlwarning("<CPhraseManager::executePhrase> actor %u is a bot or an invalid entity and uses the proc item brick %s", actorRowId.getIndex(), brickIds[0].toString().c_str());
 		
 	}
 	

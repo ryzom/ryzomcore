@@ -55,6 +55,10 @@ CSPhrasePtr ISPhraseFactory::buildPhrase( const TDataSetRow & actorRowId,const s
 	
 	if (nbNull)
 		bricks.resize( bricks.size() - nbNull);
+
+	// nothing is left when every sheet id is unknown: the caller reports the phrase
+	if (bricks.empty())
+		return NULL;
 	
 	//get the root brick family and the associated factory
 	for ( uint i = 0; i < Factories->size(); i++ )
