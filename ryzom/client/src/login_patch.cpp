@@ -1056,7 +1056,7 @@ void CPatchManager::createBatchFile(CProductDescriptionForClient &descFile, bool
 		contentPrefix += "export UNPACKPATH=\"$2\"\n";
 		contentPrefix += "export ROOTPATH=\"$3\"\n";
 		contentPrefix += "export STARTUPPATH=\"$4\"\n";
-		contentPrefix += toString("export UPGRADE_FILE=$ROOTPATH/%s\n", UpgradeBatchFilename.c_str());
+		contentPrefix += toString("export UPGRADE_FILE=\"$ROOTPATH/%s\"\n", UpgradeBatchFilename.c_str());
 		contentPrefix += "\n";
 		contentPrefix += "LOGIN=\"$5\"\n";
 		contentPrefix += "PASSWORD=\"$6\"\n";
