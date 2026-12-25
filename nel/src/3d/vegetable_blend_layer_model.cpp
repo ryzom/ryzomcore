@@ -82,17 +82,10 @@ void	CVegetableBlendLayerModel::render(IDriver *driver)
 	//==================
 	uint	rdrPass= NL3D_VEGETABLE_RDRPASS_UNLIT_2SIDED_ZSORT;
 
-	// first time, activate the hard VB. Done before the render state: the
-	// material setup requires an active vertex buffer on some drivers
-	// (the GL3 driver selects programs from its vertex format), and the
-	// previously active buffer may just have been destroyed (e.g. the
-	// shared water vertex buffer reallocating on a format change).
-	bool	precVBHardMode= true;
-	CVegetableVBAllocator	*vbAllocator= &VegetableManager->getVBAllocatorForRdrPassAndVBHardMode(rdrPass, 1);
-	vbAllocator->activate();
-
 	// Setup VegetableManager renderState (like pre-setuped material)
+	// It activates the hard VB of this rdrPass, between the vertex program and the material.
 	//==================
+	bool precVBHardMode = true;
 	if (!VegetableManager->setupRenderStateForBlendLayerModel(driver))
 	{
 		SortBlocks.clear();

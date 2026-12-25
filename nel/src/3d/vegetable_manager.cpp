@@ -2152,11 +2152,12 @@ void			CVegetableManager::render(const CVector &viewCenter, const CVector &front
 					setupVertexProgramConstants(driver, uprogst ? fogged : true);
 				}
 
+				// Activate the good VBuffer: after the vertex program and before the material (see
+				// setupRenderStateForBlendLayerModel)
+				vbAllocator.activate();
+
 				// Activate the unique material.
 				driver->setupMaterial(_VegetableMaterial);
-
-				// Activate the good VBuffer
-				vbAllocator.activate();
 
 				// For all visibles clipBlock, render their instance groups.
 				ptrClipBlock= rootToRender;
@@ -2430,6 +2431,13 @@ bool CVegetableManager::setupRenderStateForBlendLayerModel(IDriver *driver)
 	{
 		driver->setCon/stantFog(6);
 	}*/
+
+	// Activate the hard VB of the rdrPass: the blend layer starts with it. After the vertex program, as
+	// IDriver::activeVertexBuffer asks (a driver may choose its vertex array layout from the program that is
+	// active), and before the material: the material setup of a driver may need the active vertex buffer (the
+	// OpenGL 3 driver selects programs from its vertex format), and the buffer active before may just have been
+	// destroyed (e.g. the shared water vertex buffer reallocating on a format change).
+	getVBAllocatorForRdrPassAndVBHardMode(rdrPass, 1).activate();
 
 	// Activate the unique material (correclty setuped for AlphaBlend in render()).
 	driver->setupMaterial(_VegetableMaterial);

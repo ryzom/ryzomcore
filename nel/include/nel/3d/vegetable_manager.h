@@ -408,7 +408,8 @@ private:
 	std::vector<CVegetableBlendLayerModel*>		_ZSortModelLayersUW;
 
 
-	/// called by CVegetableBlendLayerModel.
+	/// called by CVegetableBlendLayerModel. Activates the vertex program, the hard VB of the ZSort rdrPass and the
+	/// material, in this order.
 	/// Returns false when the driver refuses the vertex program: nothing is drawn then (exitRenderState... is due)
 	bool					setupRenderStateForBlendLayerModel(IDriver *driver);
 	void					exitRenderStateForBlendLayerModel(IDriver *driver);
