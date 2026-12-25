@@ -5760,8 +5760,16 @@ namespace NLGUI
 			_LinkTitle.back() = elm.getAttribute("title");
 		if (elm.hasNonEmptyAttribute("href"))
 		{
+			// The blanks around the address are not a part of it. The action handler that opens the link does not see
+			// them either (getParam): " ah:" would be an action handler there, but not in the test below.
 			string suri = elm.getAttribute("href");
-			if(suri.find("ah:") == 0)
+			suri.erase(0, suri.find_first_not_of(" \t\r\n"));
+			suri.erase(suri.find_last_not_of(" \t\r\n") + 1);
+			if (suri.empty())
+			{
+				// no address
+			}
+			else if (suri.find("ah:") == 0)
 			{
 				if (_TrustedDomain)
 					_Link.back() = suri;
