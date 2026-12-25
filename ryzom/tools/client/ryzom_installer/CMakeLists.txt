@@ -39,6 +39,10 @@ ENDIF()
 
 ADD_EXECUTABLE(ryzom_installer_qt WIN32 MACOSX_BUNDLE ${SRC} ${CLIENT_INSTALL_MOC_SRC} ${CLIENT_INSTALL_UI_HDRS} ${CLIENT_INSTALL_RC_SRCS} ${CLIENT_INSTALL_TRANS} ${CLIENT_INSTALL_BASE_TRANS} ${CLIENT_INSTALL_QM})
 
+# moc, uic and rcc are run by the macros above, CMAKE_AUTOMOC, AUTOUIC and AUTORCC (FindHelpers.cmake) would run them a
+# second time, and do not find the forms
+SET_TARGET_PROPERTIES(ryzom_installer_qt PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+
 TARGET_INCLUDE_DIRECTORIES(ryzom_installer_qt PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR})
 TARGET_INCLUDE_DIRECTORIES(ryzom_installer_qt PRIVATE ${CMAKE_SOURCE_DIR}/nel/3rdparty/seven_zip ${ZLIB_INCLUDE_DIR})
 
@@ -78,7 +82,7 @@ IF(WIN32)
 ENDIF()
 
 IF(WITH_PCH)
-  target_precompile_headers(ryzom_installer_qt PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/stdpch.hp)
+  target_precompile_headers(ryzom_installer_qt PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/stdpch.h)
 ENDIF()
 
 INSTALL(TARGETS ryzom_installer_qt RUNTIME DESTINATION ${RYZOM_GAMES_PREFIX} COMPONENT client BUNDLE DESTINATION . COMPONENT client)
