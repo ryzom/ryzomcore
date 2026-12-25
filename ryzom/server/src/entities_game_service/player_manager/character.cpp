@@ -19106,8 +19106,8 @@ bool CCharacter::setHairColor(uint32 colorValue)
 		    _Id.toString().c_str(), getName().toUtf8().c_str(), colorValue);
 		return false;
 	}
-	// if the user has a naked head, update visal property
-	if ( _HairColor == _VisualPropertyA.directAccessForStructMembers().PropertySubData.HatColor )
+	// with a bare head, HatColor shows the hair; a helmet has its own colour there, which can have the same number
+	if (getItem(INVENTORIES::equipment, SLOT_EQUIPMENT::HEAD) == NULL)
 	{
 		_VisualPropertyA.directAccessForStructMembers().PropertySubData.HatColor = (uint8)colorValue;
 		_VisualPropertyA.setChanged();
