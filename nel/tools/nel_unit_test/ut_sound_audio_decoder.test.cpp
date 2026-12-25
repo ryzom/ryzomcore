@@ -142,14 +142,15 @@ void appendPage(TBytes &out, const ogg_page &page)
 	out.insert(out.end(), page.body, page.body + page.body_len);
 }
 
-// An Ogg Vorbis stream of frames samples per channel, where sample(channel, frame) gives each of them
+// An Ogg Vorbis stream of frames samples per channel, where sample(channel, frame) gives each of them. The streams of
+// a chained file each have a serial number of their own.
 template <class TSample>
-TBytes encodeVorbis(uint channels, uint frames, TSample sample)
+TBytes encodeVorbis(uint channels, uint frames, TSample sample, uint sampleRate = SampleRate, int serial = 0x4e654c)
 {
 	TBytes out;
 	vorbis_info info;
 	vorbis_info_init(&info);
-	if (vorbis_encode_init_vbr(&info, (long)channels, (long)SampleRate, 1.0f) != 0)
+	if (vorbis_encode_init_vbr(&info, (long)channels, (long)sampleRate, 1.0f) != 0)
 	{
 		ADD_FAILURE() << "the encoder refuses " << channels << " channels";
 		vorbis_info_clear(&info);
@@ -164,7 +165,7 @@ TBytes encodeVorbis(uint channels, uint frames, TSample sample)
 	vorbis_block block;
 	vorbis_block_init(&dsp, &block);
 	ogg_stream_state stream;
-	ogg_stream_init(&stream, 0x4e654c);
+	ogg_stream_init(&stream, serial);
 
 	ogg_packet headers[3];
 	vorbis_analysis_headerout(&dsp, &comment, &headers[0], &headers[1], &headers[2]);
@@ -569,6 +570,50 @@ TEST_F(CUTSoundAudioDecoder, vorbisOfMoreThanTwoChannelsIsMixedDownToStereo)
 				    << "channel " << channel << " in output channel " << side;
 			}
 		}
+	}
+}
+
+TEST_F(CUTSoundAudioDecoder, vorbisChainedStreamOfAnotherFormatEnds)
+{
+	// A chained file is a row of Ogg Vorbis streams, each with headers of its own. The output is set up for the first
+	// one: the samples of a stream of another rate or channel count were given as if they were of the first format.
+	// The file ends where such a stream starts. The streams are of noise, which makes each of them larger than what
+	// the library reads of a file at once, as the streams of a music file are.
+	const uint frames = SampleRate / 2;
+	const uint otherRate = 22050;
+	const struct
+	{
+		uint Channels, Rate, NextChannels, NextRate;
+		bool NextPlays;
+	} cases[] = {
+		{ 2, SampleRate, 2, SampleRate, true },
+		{ 2, SampleRate, 2, otherRate, false },
+		{ 2, SampleRate, 1, SampleRate, false },
+		{ 1, SampleRate, 2, SampleRate, false },
+		{ 3, SampleRate, 3, SampleRate, true },
+		{ 3, SampleRate, 3, otherRate, false },
+		{ 3, SampleRate, 2, SampleRate, false },
+	};
+	for (uint i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+	{
+		SCOPED_TRACE(i);
+		TBytes file = encodeVorbis(cases[i].Channels, frames, noise, cases[i].Rate, 1);
+		ASSERT_FALSE(file.empty());
+		const TBytes next = encodeVorbis(cases[i].NextChannels, frames, noise, cases[i].NextRate, 2);
+		ASSERT_FALSE(next.empty());
+		file.insert(file.end(), next.begin(), next.end());
+		CMemStream stream(true);
+		fillStream(stream, file);
+		CAudioDecoderVorbis decoder(&stream, false);
+		ASSERT_TRUE(decoder.isFormatSupported());
+		// more than two channels are mixed down to stereo
+		const uint outChannels = std::min(cases[i].Channels, 2u);
+		EXPECT_EQ(outChannels, (uint)decoder.getChannels());
+		EXPECT_EQ(cases[i].Rate, decoder.getSamplesPerSec());
+		const size_t samples = decodeAll(decoder).size();
+		EXPECT_EQ((size_t)frames * outChannels * (cases[i].NextPlays ? 2 : 1), samples);
+		// the format the output was set up with is the one the decoder tells to its end
+		EXPECT_EQ(cases[i].Rate, decoder.getSamplesPerSec());
 	}
 }
 

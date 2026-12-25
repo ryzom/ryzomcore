@@ -76,6 +76,11 @@ private:
 	bool m_IsSupported;
 	/// The channels of the stream; getNextBytes mixes more than 2 down to stereo
 	uint m_Channels;
+	/// The sample rate of the stream, which every link of a chained file must keep
+	uint m_SamplesPerSec;
+
+	/// The link that was read last has the channels and rate the output was set up for, else the stream ends
+	bool isLinkSupported();
 
 public:
 	CAudioDecoderVorbis(NLMISC::IStream *stream, bool loop);

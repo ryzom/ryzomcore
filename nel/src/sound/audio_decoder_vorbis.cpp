@@ -200,7 +200,7 @@ static void mixDownToStereo(float **pcm, uint channels, uint samples, sint16 *st
 }
 
 CAudioDecoderVorbis::CAudioDecoderVorbis(NLMISC::IStream *stream, bool loop) 
-: _Stream(stream), _Loop(loop), _IsMusicEnded(false), _StreamSize(0), m_IsSupported(false), m_Channels(0)
+: _Stream(stream), _Loop(loop), _IsMusicEnded(false), _StreamSize(0), m_IsSupported(false), m_Channels(0), m_SamplesPerSec(0)
 {
 	_StreamOffset = stream->getPos();
 	stream->seek(0, NLMISC::IStream::end);
@@ -219,6 +219,7 @@ CAudioDecoderVorbis::CAudioDecoderVorbis(NLMISC::IStream *stream, bool loop)
 	// more than 2 channels are mixed down to stereo, which takes a known channel layout
 	vorbis_info *vi = ov_info(&_OggVorbisFile, -1);
 	m_Channels = vi ? (uint)vi->channels : 0;
+	m_SamplesPerSec = vi ? (uint)vi->rate : 0;
 	if (m_Channels > s_MaxChannels)
 	{
 		nlwarning("VORBIS: Cannot play '%s', it has %u channels and no more than %u are supported", stream->getStreamName().c_str(), m_Channels, s_MaxChannels);
@@ -231,6 +232,18 @@ CAudioDecoderVorbis::CAudioDecoderVorbis(NLMISC::IStream *stream, bool loop)
 CAudioDecoderVorbis::~CAudioDecoderVorbis()
 {
 	ov_clear(&_OggVorbisFile);
+}
+
+bool CAudioDecoderVorbis::isLinkSupported()
+{
+	// the next stream of a chained file can have another channel count or rate than the one the output was set up for
+	vorbis_info *vi = ov_info(&_OggVorbisFile, -1);
+	if (vi && vi->channels == (int)m_Channels && vi->rate == (long)m_SamplesPerSec)
+		return true;
+	nlwarning("VORBIS: '%s' goes on with %d channels at %ld Hz after %u channels at %u Hz, which is not supported, the stream ends",
+	    _Stream->getStreamName().c_str(), vi ? vi->channels : 0, vi ? vi->rate : 0, m_Channels, m_SamplesPerSec);
+	_IsMusicEnded = true;
+	return false;
 }
 
 /// Get information on a music file (only artist and title at the moment).
@@ -296,14 +309,8 @@ uint32 CAudioDecoderVorbis::getNextBytes(uint8 *buffer, uint32 minimum, uint32 m
 			}
 			if (br > 0)
 			{
-				// the next stream of a chained file can have another channel count than the one the output was set up for
-				vorbis_info *vi = ov_info(&_OggVorbisFile, -1);
-				if (!vi || vi->channels != (int)m_Channels)
-				{
-					nlwarning("VORBIS: '%s' goes on with %d channels after %u, which is not supported, the stream ends", _Stream->getStreamName().c_str(), vi ? vi->channels : 0, m_Channels);
-					_IsMusicEnded = true;
+				if (!isLinkSupported())
 					break;
-				}
 				mixDownToStereo(pcm, m_Channels, (uint)br, (sint16 *)&buffer[bytes_read]);
 				br *= 4;
 			}
@@ -316,6 +323,8 @@ uint32 CAudioDecoderVorbis::getNextBytes(uint8 *buffer, uint32 minimum, uint32 m
 				getBitsPerSample() == 8 ? 1 : 2, 
 				getBitsPerSample() == 8 ? 0 : 1, // Signed or unsigned data. 0 for unsigned, 1 for signed. Typically 1.
 				&current_section);
+			if (br > 0 && !isLinkSupported())
+				break;
 		}
 		// nlinfo(NLSOUND_XAUDIO2_PREFIX "current_section: %i", current_section);
 		if (br > 0)
@@ -393,10 +402,7 @@ uint8 CAudioDecoderVorbis::getChannels()
 
 uint CAudioDecoderVorbis::getSamplesPerSec()
 {
-	vorbis_info *vi = ov_info(&_OggVorbisFile, -1);
-	if (vi) return (uint)vi->rate;
-	nlwarning("ov_info returned NULL");
-	return 0;
+	return m_SamplesPerSec;
 }
 
 uint8 CAudioDecoderVorbis::getBitsPerSample()
