@@ -139,6 +139,8 @@ protected:
 
 	/// Gain not affected by setRelativeGain and used to compute _Gain.
 	float							_InitialGain;
+	/// The factor of setRelativeGain, kept apart so that a gain of 0 does not lose it
+	float							_RelativeGain;
 
 	// Playing start time
 	NLMISC::TTime					_PlayStart;

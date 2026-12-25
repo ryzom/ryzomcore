@@ -40,6 +40,7 @@ CSourceCommon::CSourceCommon(TSoundId id, bool spawn, TSpawnEndCallback cb, void
 	_Pitch(1.0f),
 	_RelativeMode(false),
 	_InitialGain(1.0f),
+	_RelativeGain(1.0f),
 	_PlayStart(0),
 	_Spawn(spawn),
 	_SpawnEndCb(cb),
@@ -183,6 +184,7 @@ void					CSourceCommon::setGain( float gain )
 {
 	clamp(gain, 0.0f, 1.0f);
 	_InitialGain = _Gain = gain;
+	_RelativeGain = 1.0f;
 	updateFinalGain();
 }
 
@@ -192,6 +194,7 @@ void					CSourceCommon::setGain( float gain )
 void					CSourceCommon::setRelativeGain( float gain )
 {
 	clamp(gain, 0.0f, 1.0f);
+	_RelativeGain = gain;
 	_Gain = _InitialGain * gain;
 	updateFinalGain();
 }
@@ -201,10 +204,7 @@ void					CSourceCommon::setRelativeGain( float gain )
  */
 float					CSourceCommon::getRelativeGain() const
 {
-	if (_InitialGain == 0.0f)
-		return 0.0f;
-	else
-		return _Gain / _InitialGain;
+	return _RelativeGain;
 }
 
 /*
