@@ -1258,8 +1258,9 @@ void CPrimitiveWorldImage::reaction (CPrimitiveWorldImage& second, const CCollis
 
 		// ****** Second object
 
-		// Is second object in a static world ?
-		if (!secondConst)
+		// Is second object in a static world ? And an object that does nothing keeps its own move: it is often already at
+		// the end of it (evalAllCollisions() moves a primitive that finds no collision), so it must not be moved once more
+		if (!secondConst && (secondReaction != UMovePrimitive::DoNothing))
 		{
 			// Old position
 			collisionPosition=second._3dInitPosition;
