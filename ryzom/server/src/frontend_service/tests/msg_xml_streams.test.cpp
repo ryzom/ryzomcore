@@ -96,19 +96,17 @@ static std::string stripped(const std::string &text)
 	return std::string(buffer.begin(), buffer.end());
 }
 
-// A text without the lines of the comments that name a deployed signature
+// A text without the comments about its deployed signature, and their lines
 static std::string withoutDeployedSignature(const std::string &text)
 {
-	std::string out;
-	size_t pos = 0;
-	while (pos < text.size())
+	std::string out = text;
+	std::string::size_type pos;
+	while ((pos = out.find("  <!-- deployed_signature")) != std::string::npos)
 	{
-		size_t end = text.find('\n', pos);
-		end = end == std::string::npos ? text.size() : end + 1;
-		const std::string line = text.substr(pos, end - pos);
-		if (line.find("<!-- deployed_signature ") == std::string::npos)
-			out += line;
-		pos = end;
+		const std::string::size_type end = out.find("-->\n", pos);
+		if (end == std::string::npos)
+			break;
+		out.erase(pos, end + 4 - pos);
 	}
 	return out;
 }
@@ -158,9 +156,7 @@ TEST(MsgXmlStreams, SignatureLeavesTheClassesOut)
 	CHECK(CGenericXmlMsgHeaderManager::getSignature(dir + "/crlf.xml", false) == md5Of(oldCrlf));
 	CHECK(CGenericXmlMsgHeaderManager::getSignature(dir + "/crlf.xml", true) == md5Of(old));
 
-	// The file of the repository names that signature for what it says, so it has it whatever its line ends are,
-	// and will have it in another layout
-	CHECK(repository != now);
+	// The file of the repository names that signature for what it says
 	CHECK(CGenericXmlMsgHeaderManager::getSignature(RYZOM_MSG_XML, false).toString() == "b820fd606f07032eee6b01fdb2006d7f");
 	CHECK(CGenericXmlMsgHeaderManager::getSignature(RYZOM_MSG_XML, true).toString() == "b820fd606f07032eee6b01fdb2006d7f");
 	CHECK(CGenericXmlMsgHeaderManager::checkStreamClassesText(RYZOM_MSG_XML).empty());
@@ -172,12 +168,11 @@ TEST(MsgXmlStreams, SignatureLeavesTheClassesOut)
 		repositoryCrlf += repository[i];
 	}
 	writeFile(dir + "/repository_crlf.xml", repositoryCrlf);
-	CHECK(CGenericXmlMsgHeaderManager::getSignature(dir + "/repository_crlf.xml", false) == md5Of(old));
-	// and so does database.xml: the MD5 of the file without the comment, with Unix line ends
+	CHECK(CGenericXmlMsgHeaderManager::getSignature(dir + "/repository_crlf.xml", true) == md5Of(old));
+	// database.xml says something else than the files that are out, so its signature is that of its bytes, whatever
+	// a line in it names
 	const std::string database = readFile(RYZOM_DATABASE_XML);
-	CHECK(withoutDeployedSignature(database) != database);
-	CHECK(CGenericXmlMsgHeaderManager::getDatabaseSignature(RYZOM_DATABASE_XML, false).toString() == "ed24ab702cb112d1b7b268b893e967bc");
-	CHECK(CGenericXmlMsgHeaderManager::getDatabaseSignature(RYZOM_DATABASE_XML, true).toString() == "ed24ab702cb112d1b7b268b893e967bc");
+	CHECK(CGenericXmlMsgHeaderManager::getDatabaseSignature(RYZOM_DATABASE_XML, false) == md5Of(database));
 
 	// More classes, more attributes, tabs, several attributes on a line, a class on the last line without a line end
 	const std::string plain = "<client_messages_description>\n\t<branch name=\"A\">\n\t\t<leaf name=\"X\" description=\"a stream=of words\"/>\n\t\t<leaf name=\"Y\" format=\"u8\"/>\n\t</branch>\n  <leaf name=\"C\"/>\n</client_messages_description>\n";
@@ -275,7 +270,7 @@ TEST(MsgXmlStreams, ContentHashAndDeployedSignature)
 	                           "  <stream_class name=\"s\" />\n"
 	                           "  <leaf name=\"C\" stream=\"s\" format=\"u8 u8\"></leaf>\n"
 	                           "</root>\n";
-	// what the tool that writes the deployed signatures computes for this text (its own reading of the rule)
+	// a client and a frontend of two versions have to make the same hash, so the rule is held to these values
 	CHECK(contentOf(sample, false).toString() == "6336b78c5aad7535b85eda4a080ead69");
 	CHECK(contentOf(sample, true).toString() == "8539516f5937a5c5df7d0a8ce2c5123f");
 

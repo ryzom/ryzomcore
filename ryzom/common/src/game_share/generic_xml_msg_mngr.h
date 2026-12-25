@@ -370,9 +370,9 @@ public:
 	 * both as 32 hexadecimal digits (getContentHash; for a msg.xml without its stream classes, and the MD5 of the
 	 * file without them). deployed is set, and true returned, when such a comment names `content` (the text is
 	 * searched for it as bytes). A file whose content changed since has another content hash, and no signature
-	 * but that of its bytes: with a change of what the file says, take the comment out, or have it written again
-	 * with the MD5 of the new file. Never the new content hash beside the old MD5, which is that of files that say
-	 * something else.
+	 * but that of its bytes. The comment has no use any more then: remove it from both files as soon as the
+	 * protocol is changed in one of them, and never write a new hash into it, which would only keep this mapping
+	 * alive. Once no game has such a comment left, this can go as well.
 	 */
 	static bool					findDeployedSignature(const std::vector<uint8> &text, const NLMISC::CHashKeyMD5 &content, NLMISC::CHashKeyMD5 &deployed);
 

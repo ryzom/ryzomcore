@@ -571,7 +571,7 @@ static NLMISC::CHashKeyMD5	signatureOfFile(const string &filename, bool streamCl
 		if (content == none)
 			nlwarning("'%s' names a deployed signature but is not well-formed XML: the signature of its bytes is used", filename.c_str());
 		else
-			nlwarning("'%s' names a deployed signature, but not for what it says now (content hash %s): the signature of its bytes is used. If what it says was changed on purpose, take the comment out, or have it written again for the new content with the MD5 of the new file: the MD5 it names is that of files that say something else",
+			nlwarning("'%s' names a deployed signature, but not for what it says now (content hash %s): the signature of its bytes is used. The protocol was changed, so the deployed_signature lines have no use any more: remove them from both msg.xml and database.xml, and do not write a new hash into them",
 			    filename.c_str(), content.toString().c_str());
 	}
 
