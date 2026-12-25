@@ -36,6 +36,9 @@ public:
 	static void init();
 	static void release();
 
+	/// apply the waiting events of this target now, without waiting for the next tick
+	static void dispatchEvents(CAIEntityPhysical &target);
+
 	class CEvent
 	{
 	public:

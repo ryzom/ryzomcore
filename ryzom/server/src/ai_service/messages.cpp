@@ -1092,6 +1092,11 @@ void CBSAIDeathReport::callback(const std::string &name, NLNET::TServiceId id)
 			continue;
 		}
 #endif
+		// The hit that killed the bot was received just before its death and waits for the next tick: a player who
+		// killed it with one hit is in its aggro list, which the handlers of the bot killed event read and
+		// event_bot_killed is sent for, only once it is applied
+		CCombatInterface::dispatchEvents(*phys);
+
 		static_cast<CModEntityPhysical*>(phys)->setMode(MBEHAV::DEATH);
 		if	(Zombies[i])
 		{

@@ -73,6 +73,20 @@ void CCombatInterface::release()
 	LOG("Combat Interface: release()");
 }
 
+void CCombatInterface::dispatchEvents(CAIEntityPhysical &target)
+{
+	for (std::list<CEvent>::iterator it=_events.begin(); it!=_events.end();)
+	{
+		if (it->_targetRow==target.dataSetRow())
+		{
+			target.processEvent(*it);
+			it=_events.erase(it);
+		}
+		else
+			++it;
+	}
+}
+
 
 void CBSAIEventReportMsg::callback(const std::string &name, NLNET::TServiceId id) 
 {
