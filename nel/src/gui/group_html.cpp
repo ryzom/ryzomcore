@@ -4110,8 +4110,19 @@ namespace NLGUI
 			return;
 		}
 
-		// received content from remote
-		std::string content = trim(_CurlWWW->Content);
+		char *ch;
+		std::string contentType;
+		CURLcode res = curl_easy_getinfo(_CurlWWW->Request, CURLINFO_CONTENT_TYPE, &ch);
+		if (res == CURLE_OK && ch != nullptr)
+		{
+			contentType = ch;
+		}
+
+		// received content from remote: a text without the blanks around it, an image (saved to the cache by
+		// htmlDownloadFinished) as it came, its first and last bytes are no blanks whatever their value
+		std::string content = _CurlWWW->Content;
+		if (contentType.find("image/") != 0)
+			content = trim(content);
 
 		// save HSTS header from all requests regardless of HTTP code
 		if (_CurlWWW->hasHSTSHeader())
@@ -4173,14 +4184,6 @@ namespace NLGUI
 				// without the parameters that addHTTPGetParams adds, which include the user's web authentication key.
 				content = string("<html><head><title>ERROR</title></head><body><h1>Connection failed</h1><p>HTTP code '" + toString((sint32)code) + "'</p><p>URL '" + CHtmlElement::htmlEscape(_URL) + "'</p></body></html>");
 			}
-		}
-
-		char *ch;
-		std::string contentType;
-		CURLcode res = curl_easy_getinfo(_CurlWWW->Request, CURLINFO_CONTENT_TYPE, &ch);
-		if (res == CURLE_OK && ch != nullptr)
-		{
-			contentType = ch;
 		}
 
 		// The transfer is finished and nothing more is read from it: it is released before its answer is shown. The
