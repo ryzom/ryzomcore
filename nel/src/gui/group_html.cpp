@@ -378,6 +378,42 @@ namespace NLGUI
 		return false;
 	}
 
+	/** The body of a page answer that is an image, into the image cache. As the file of an image download it is written to
+	 *  a temporary file and checked, and only then moved over the cached file. The cache entry of that file is cleared: it
+	 *  describes the file replaced, and the body answered the request of a page (its parameters, its post), so the next
+	 *  image request for the url is sent without conditions and its answer replaces this file.
+	 */
+	static bool cacheImageBody(const std::string &content, const std::string &tmpdest, const std::string &dest, const std::string &url)
+	{
+		FILE *fp = nlfopen(tmpdest, "wb");
+		if (fp == nullptr)
+		{
+			nlwarning("Can't open file '%s' for writing: code=%d '%s'", tmpdest.c_str(), errno, strerror(errno));
+			return false;
+		}
+		bool written = fwrite(content.data(), 1, content.size(), fp) == content.size();
+		if (fclose(fp) != 0)
+			written = false;
+		if (!written)
+		{
+			nlwarning("Can't write the image from url (%s) to file '%s'", url.c_str(), tmpdest.c_str());
+			CFile::deleteFile(tmpdest);
+			return false;
+		}
+
+		if (!checkDownloadedImage(tmpdest, dest, url))
+		{
+			CFile::deleteFile(tmpdest);
+			return false;
+		}
+
+		if (CFile::fileExists(dest))
+			CFile::deleteFile(dest);
+		CFile::moveFile(dest, tmpdest);
+		CHttpCache::getInstance()->store(dest, CHttpCacheObject());
+		return true;
+	}
+
 	void CGroupHTML::ImageDownloadCB::finish()
 	{
 		// Image setTexture will remove itself from Images while iterating over it.
@@ -4183,6 +4219,8 @@ namespace NLGUI
 				// trusted domain that answers an error without a body could add a <lua> element. It is the page's url,
 				// without the parameters that addHTTPGetParams adds, which include the user's web authentication key.
 				content = string("<html><head><title>ERROR</title></head><body><h1>Connection failed</h1><p>HTTP code '" + toString((sint32)code) + "'</p><p>URL '" + CHtmlElement::htmlEscape(_URL) + "'</p></body></html>");
+				// this page is the answer shown, whatever type the server gave its empty body
+				contentType = "text/html";
 			}
 		}
 
@@ -4322,16 +4360,19 @@ namespace NLGUI
 		// create <html> markup for image downloads
 		if (type.find("image/") == 0 && !content.empty())
 		{
-			try
+			// The image is in the cache at once for the page made below, checked as a downloaded image is. Only the body
+			// of the document asked for is the image of this url: not the one sent with an error, nor the one sent with a
+			// redirect, where _URL is the location already.
+			if (code >= 200 && code <= 204)
 			{
 				std::string dest = localImageName(_URL);
-				COFile out;
-				out.open(dest);
-				out.serialBuffer((uint8 *)(content.c_str()), content.size());
-				out.close();
-				LOG_DL("(%s) image saved to '%s', url '%s'", _Id.c_str(), dest.c_str(), _URL.c_str());
+				// not the temporary file of an image download of this group for the same url, which can be open
+				std::string tmpdest = localImageName(_Id + dest) + ".page.tmp";
+				if (cacheImageBody(content, tmpdest, dest, _URL))
+				{
+					LOG_DL("(%s) image saved to '%s', url '%s'", _Id.c_str(), dest.c_str(), _URL.c_str());
+				}
 			}
-			catch(...) { }
 
 			// create html code with image url inside and do the request again. The url is escaped: a query of the url
 			// could close the attribute and add elements, a <lua> one run with the rights of a trusted domain
