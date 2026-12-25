@@ -481,6 +481,7 @@ if (WITH_SOUND AND TARGET Vorbis::vorbisfile AND TARGET Vorbis::vorbis)
     add_test_executable(nel_sound_test
             ut_sound_audio_decoder.test.cpp
             ut_sound_audio_decoder_mp3.test.cpp
+            ut_sound_failing_stream.h
     )
     target_link_libraries(nel_sound_test
             PRIVATE

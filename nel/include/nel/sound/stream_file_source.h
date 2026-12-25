@@ -86,6 +86,9 @@ public:
 
 private:
 	bool prepareDecoder();
+	/// The work of the decoder thread: fills the buffers until the play or the file ends. False when the decoder
+	/// could not be prepared.
+	bool decode();
 	inline bool bufferMore(uint bytes);
 	/// Decoder thread check of the play state
 	bool isPlayingOrWaiting();

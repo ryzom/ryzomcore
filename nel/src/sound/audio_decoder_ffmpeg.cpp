@@ -135,7 +135,17 @@ int avio_read_packet(void *opaque, uint8 *buf, int buf_size)
 	if (available == 0) return AVERROR_EOF;
 
 	buf_size = FFMIN(buf_size, available);
-	stream->serialBuffer((uint8 *)buf, buf_size);
+	// an exception must not go through the library, a failed read ends the music, a looping one too
+	try
+	{
+		stream->serialBuffer((uint8 *)buf, buf_size);
+	}
+	catch (const NLMISC::EStream &e)
+	{
+		nlwarning("FFMPEG: Cannot read '%s': %s", stream->getStreamName().c_str(), e.what());
+		decoder->setLooping(false);
+		return AVERROR(EIO);
+	}
 	return buf_size;
 }
 

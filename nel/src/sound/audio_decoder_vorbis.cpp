@@ -48,7 +48,17 @@ size_t vorbisReadFunc(void *ptr, size_t size, size_t nmemb, void *datasource)
 	sint32 length = (sint32)(size * nmemb);
 	if (length > audio_decoder_vorbis->getStreamSize() - stream->getPos())
 		length = audio_decoder_vorbis->getStreamSize() - stream->getPos();
-	stream->serialBuffer((uint8 *)ptr, length);
+	// an exception must not go through the library, a failed read ends the music, a looping one too
+	try
+	{
+		stream->serialBuffer((uint8 *)ptr, length);
+	}
+	catch (const NLMISC::EStream &e)
+	{
+		nlwarning("VORBIS: Cannot read '%s': %s", stream->getStreamName().c_str(), e.what());
+		audio_decoder_vorbis->setLooping(false);
+		return 0;
+	}
 	return length;
 }
 

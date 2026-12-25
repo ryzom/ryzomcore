@@ -47,7 +47,17 @@ static size_t drmp3_read(void* pUserData, void* pBufferOut, size_t bytesToRead)
 	if (bytesToRead > available)
 		bytesToRead = available;
 
-	stream->serialBuffer((uint8 *)pBufferOut, bytesToRead);
+	// an exception must not go through the decoder, a failed read ends the music, a looping one too
+	try
+	{
+		stream->serialBuffer((uint8 *)pBufferOut, bytesToRead);
+	}
+	catch (const NLMISC::EStream &e)
+	{
+		nlwarning("MP3: Cannot read '%s': %s", stream->getStreamName().c_str(), e.what());
+		decoder->setLooping(false);
+		return 0;
+	}
 	return bytesToRead;
 }
 
@@ -82,6 +92,9 @@ CAudioDecoderMP3::CAudioDecoderMP3(NLMISC::IStream *stream, bool loop)
 : IAudioDecoder(),
 	_Stream(stream), _Loop(loop), _IsMusicEnded(false), _StreamSize(0), _IsSupported(false), _PCMFrameCount(0)
 {
+	// the decoder is asked for its channels and rate also when it could not be set up
+	memset(&_Decoder, 0, sizeof(_Decoder));
+
 	_StreamOffset = stream->getPos();
 	stream->seek(0, NLMISC::IStream::end);
 	_StreamSize = stream->getPos();
@@ -89,30 +102,39 @@ CAudioDecoderMP3::CAudioDecoderMP3(NLMISC::IStream *stream, bool loop)
 	// The tags at the end are no audio. The decoder only takes a frame that is followed by another frame or by the end
 	// of the data: with a tag behind it, the last frame is lost. An ID3v1 tag is the last 128 bytes, an APEv2 tag ends
 	// with a footer of 32 bytes in front of it.
-	uint8 trailer[32];
-	if (_StreamSize - _StreamOffset >= 128)
+	try
 	{
-		stream->seek(_StreamSize - 128, NLMISC::IStream::begin);
-		stream->serialBuffer(trailer, 3);
-		if (trailer[0] == 'T' && trailer[1] == 'A' && trailer[2] == 'G')
-			_StreamSize -= 128;
-	}
-	if (_StreamSize - _StreamOffset >= 32)
-	{
-		stream->seek(_StreamSize - 32, NLMISC::IStream::begin);
-		stream->serialBuffer(trailer, 32);
-		if (memcmp(trailer, "APETAGEX", 8) == 0)
+		uint8 trailer[32];
+		if (_StreamSize - _StreamOffset >= 128)
 		{
-			// the tag size counts the items and the footer, a header of 32 bytes comes on top when flag bit 31 is set
-			uint32 tagSize = trailer[12] | (trailer[13] << 8) | (trailer[14] << 16) | ((uint32)trailer[15] << 24);
-			uint32 headerSize = (trailer[23] & 0x80) ? 32 : 0;
-			uint32 dataSize = (uint32)(_StreamSize - _StreamOffset);
-			// a footer that tells a size its tag cannot have is no tag
-			if (tagSize >= 32 && tagSize <= dataSize && headerSize <= dataSize - tagSize)
-				_StreamSize -= (sint32)(tagSize + headerSize);
+			stream->seek(_StreamSize - 128, NLMISC::IStream::begin);
+			stream->serialBuffer(trailer, 3);
+			if (trailer[0] == 'T' && trailer[1] == 'A' && trailer[2] == 'G')
+				_StreamSize -= 128;
 		}
+		if (_StreamSize - _StreamOffset >= 32)
+		{
+			stream->seek(_StreamSize - 32, NLMISC::IStream::begin);
+			stream->serialBuffer(trailer, 32);
+			if (memcmp(trailer, "APETAGEX", 8) == 0)
+			{
+				// the tag size counts the items and the footer, a header of 32 bytes comes on top when flag bit 31 is set
+				uint32 tagSize = trailer[12] | (trailer[13] << 8) | (trailer[14] << 16) | ((uint32)trailer[15] << 24);
+				uint32 headerSize = (trailer[23] & 0x80) ? 32 : 0;
+				uint32 dataSize = (uint32)(_StreamSize - _StreamOffset);
+				// a footer that tells a size its tag cannot have is no tag
+				if (tagSize >= 32 && tagSize <= dataSize && headerSize <= dataSize - tagSize)
+					_StreamSize -= (sint32)(tagSize + headerSize);
+			}
+		}
+		stream->seek(_StreamOffset, NLMISC::IStream::begin);
 	}
-	stream->seek(_StreamOffset, NLMISC::IStream::begin);
+	catch (const NLMISC::EStream &e)
+	{
+		// a file that cannot be read cannot be played: the decoder stays unsupported
+		nlwarning("MP3: Cannot read '%s': %s", stream->getStreamName().c_str(), e.what());
+		return;
+	}
 
 	drmp3_config config;
 	config.outputChannels = MP3_CHANNELS;
@@ -153,8 +175,9 @@ bool CAudioDecoderMP3::getInfo(NLMISC::IStream *stream, std::string &artist, std
 	length = mp3.getLength();
 
 	// ID3v1
-	stream->seek(-128, NLMISC::IStream::end);
+	try
 	{
+		stream->seek(-128, NLMISC::IStream::end);
 		uint8 buf[128];
 		stream->serialBuffer(buf, 128);
 
@@ -167,6 +190,11 @@ bool CAudioDecoderMP3::getInfo(NLMISC::IStream *stream, std::string &artist, std
 			for(i = 0; i < 30; ++i) if (buf[33+i] == '\0') break;
 			artist.assign((char *)&buf[33], i);
 		}
+	}
+	catch (const NLMISC::EStream &e)
+	{
+		// the length is known, the file has no tag that can be read
+		nlwarning("MP3: Cannot read the tag of '%s': %s", stream->getStreamName().c_str(), e.what());
 	}
 
 	return true;

@@ -30,6 +30,8 @@
 #include <nel/sound/driver/buffer.h>
 #include <nel/sound/driver/sound_driver.h>
 
+#include "ut_sound_failing_stream.h"
+
 #ifdef NL_UT_HAVE_VORBISENC
 #include <vorbis/vorbisenc.h>
 #endif
@@ -364,6 +366,43 @@ TEST_F(CUTSoundAudioDecoder, vorbisReadErrorAfterSamplesEnds)
 	EXPECT_EQ(4u, decoder.getNextBytes(&buffer[0], 6, 6));
 	EXPECT_TRUE(decoder.isMusicEnded());
 	EXPECT_EQ(0u, decoder.getNextBytes(&buffer[0], 6, 6));
+}
+
+TEST_F(CUTSoundAudioDecoder, vorbisReadErrorOfTheFileEndsTheStream)
+{
+	// A read of the file that throws went through the library and out of the thread that decodes. The stream ends, also
+	// when it loops: it would repeat the part of the file that was read.
+	const uint frames = SampleRate * 2;
+	const TBytes ogg = encodeVorbis(2, frames, noise);
+	ASSERT_FALSE(ogg.empty());
+	for (uint loop = 0; loop < 2; ++loop)
+	{
+		SCOPED_TRACE(loop ? "looping" : "not looping");
+		CUTFailingStream stream;
+		fillStream(stream, ogg);
+		CAudioDecoderVorbis decoder(&stream, loop != 0);
+		ASSERT_TRUE(decoder.isFormatSupported());
+		stream.BytesLeft = (uint32)ogg.size() / 4;
+		uint32 total = 0;
+		std::vector<uint8> buffer(16384);
+		for (uint calls = 0; calls < 10000 && !decoder.isMusicEnded(); ++calls)
+		{
+			ASSERT_NO_THROW(total += decoder.getNextBytes(&buffer[0], (uint32)buffer.size() / 2, (uint32)buffer.size()));
+		}
+		EXPECT_TRUE(decoder.isMusicEnded());
+		EXPECT_GT(stream.FailedReads, 0u);
+		EXPECT_GT(total, 0u);
+		EXPECT_LT(total, frames * 4);
+	}
+	// a file that cannot be read when it is opened is not supported
+	CUTFailingStream stream;
+	fillStream(stream, ogg);
+	stream.BytesLeft = 0;
+	CAudioDecoderVorbis *decoder = nullptr;
+	ASSERT_NO_THROW(decoder = new CAudioDecoderVorbis(&stream, false));
+	EXPECT_FALSE(decoder->isFormatSupported());
+	EXPECT_TRUE(decoder->isMusicEnded());
+	delete decoder;
 }
 
 TEST_F(CUTSoundAudioDecoder, vorbisCutStreamEnds)

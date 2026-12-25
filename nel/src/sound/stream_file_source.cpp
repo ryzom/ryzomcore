@@ -340,6 +340,51 @@ void CStreamFileSource::run()
 {
 #ifdef NLSOUND_STREAM_FILE_DEBUG
 	nldebug("run %s", getStreamFileSound()->getFilePath().c_str());
+#endif
+
+	try
+	{
+		if (!decode())
+		{
+			NLMISC::CBigFile::getInstance().currentThreadFinished();
+			return;
+		}
+	}
+	catch (const std::exception &e)
+	{
+		// nothing above the thread catches: the play ends, not the process
+		nlwarning("Music file '%s' stops: %s", m_LookupPath.c_str(), e.what());
+	}
+	if (m_Paused)
+	{
+		// don't delete anything
+	}
+	else
+	{
+		delete m_AudioDecoder;
+		m_AudioDecoder = nullptr;
+		// _Playing cannot be used to detect play state because its required in cleanup
+		// Using m_AudioDecoder in isEnded() may result race condition (decoder is only created after thread is started)
+		m_DecodingEnded = !m_WaitingForPlay;
+	}
+	// each play runs a new thread, its big file handles stay open until closed here;
+	// a decoder never reads through them after opening, its big file member is loaded
+	NLMISC::CBigFile::getInstance().currentThreadFinished();
+	// drop buffers
+	{
+		NLMISC::CAutoMutex<NLMISC::CMutex> autoMutex(m_BufferMutex);
+		m_FreeBuffers = 3;
+		m_NextBuffer = 0;
+	}
+
+#ifdef NLSOUND_STREAM_FILE_DEBUG
+	nldebug("run end %s", getStreamFileSound()->getFilePath().c_str());
+#endif
+}
+
+bool CStreamFileSource::decode()
+{
+#ifdef NLSOUND_STREAM_FILE_DEBUG
 	uint dumpI = 0;
 #endif
 
@@ -347,10 +392,7 @@ void CStreamFileSource::run()
 	if (getStreamFileSound()->getAsync())
 	{
 		if (!prepareDecoder())
-		{
-			NLMISC::CBigFile::getInstance().currentThreadFinished();
-			return;
-		}
+			return false;
 	}
 	// the decoder starts with the sound's looping, setLooping() may have changed it before play()
 	m_AudioDecoder->setLooping(looping);
@@ -400,31 +442,7 @@ void CStreamFileSource::run()
 			break;
 		}
 	}
-	if (m_Paused)
-	{
-		// don't delete anything
-	}
-	else
-	{
-		delete m_AudioDecoder;
-		m_AudioDecoder = nullptr;
-		// _Playing cannot be used to detect play state because its required in cleanup
-		// Using m_AudioDecoder in isEnded() may result race condition (decoder is only created after thread is started)
-		m_DecodingEnded = !m_WaitingForPlay;
-	}
-	// each play runs a new thread, its big file handles stay open until closed here;
-	// a decoder never reads through them after opening, its big file member is loaded
-	NLMISC::CBigFile::getInstance().currentThreadFinished();
-	// drop buffers
-	{
-		NLMISC::CAutoMutex<NLMISC::CMutex> autoMutex(m_BufferMutex);
-		m_FreeBuffers = 3;
-		m_NextBuffer = 0;
-	}
-
-#ifdef NLSOUND_STREAM_FILE_DEBUG
-	nldebug("run end %s", getStreamFileSound()->getFilePath().c_str());
-#endif
+	return true;
 }
 
 bool CStreamFileSource::isPlayingOrWaiting()

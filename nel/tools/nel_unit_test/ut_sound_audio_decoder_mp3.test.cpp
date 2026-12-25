@@ -30,6 +30,8 @@
 
 #include <nel/sound/audio_decoder_mp3.h>
 
+#include "ut_sound_failing_stream.h"
+
 using NLMISC::CMemStream;
 using NLSOUND::CAudioDecoderMP3;
 using NLSOUND::IAudioDecoder;
@@ -316,5 +318,65 @@ TEST_F(CUTSoundAudioDecoderMp3, decoderOfOtherDataIsNotCreated)
 }
 
 #endif // NL_UT_SOUND_FFMPEG
+
+TEST_F(CUTSoundAudioDecoderMp3, readErrorEndsTheStream)
+{
+	// A read of the file that throws went through the decoder and out of the thread that decodes. The stream ends, also
+	// when it loops: it would repeat the part of the file that was read.
+	const uint frames = 400;
+	const TBytes mp3 = makeMp3(frames);
+	for (uint loop = 0; loop < 2; ++loop)
+	{
+		SCOPED_TRACE(loop ? "looping" : "not looping");
+		CUTFailingStream stream;
+		fillStream(stream, mp3);
+		CAudioDecoderMP3 decoder(&stream, loop != 0);
+		ASSERT_TRUE(decoder.isFormatSupported());
+		stream.BytesLeft = (uint32)mp3.size() / 2;
+		uint32 total = 0;
+		std::vector<uint8> buffer(16384);
+		for (uint calls = 0; calls < 10000 && !decoder.isMusicEnded(); ++calls)
+		{
+			ASSERT_NO_THROW(total += decoder.getNextBytes(&buffer[0], (uint32)buffer.size() / 2, (uint32)buffer.size()));
+		}
+		EXPECT_TRUE(decoder.isMusicEnded());
+		EXPECT_GT(stream.FailedReads, 0u);
+		EXPECT_GT(total, 0u);
+		EXPECT_LT(total, frames * FrameSamples * 4);
+	}
+}
+
+TEST_F(CUTSoundAudioDecoderMp3, readErrorAtOpenGivesNoDecoder)
+{
+	// the decoder reads the end of the file for its tags when it is made: a read that throws left the constructor
+	TBytes file = makeMp3(50);
+	append(file, makeId3v1("title", "artist"));
+	{
+		CUTFailingStream stream;
+		fillStream(stream, file);
+		stream.BytesLeft = 0;
+		CAudioDecoderMP3 *decoder = nullptr;
+		ASSERT_NO_THROW(decoder = new CAudioDecoderMP3(&stream, false));
+		EXPECT_FALSE(decoder->isFormatSupported());
+		EXPECT_GT(stream.FailedReads, 0u);
+		std::vector<uint8> buffer(4096);
+		EXPECT_EQ(0u, decoder->getNextBytes(&buffer[0], 1024, 4096));
+		EXPECT_TRUE(decoder->isMusicEnded());
+		delete decoder;
+	}
+	{
+		CUTFailingStream stream;
+		fillStream(stream, file);
+		stream.BytesLeft = 0;
+		std::string artist = "artist", title = "title";
+		float length = 1.f;
+		bool result = true;
+		ASSERT_NO_THROW(result = CAudioDecoderMP3::getInfo(&stream, artist, title, length));
+		EXPECT_FALSE(result);
+		EXPECT_EQ("", artist);
+		EXPECT_EQ("", title);
+		EXPECT_EQ(0.f, length);
+	}
+}
 
 #endif // !defined(NL_OS_WINDOWS) || (NL_COMP_VC_VERSION > 90)
