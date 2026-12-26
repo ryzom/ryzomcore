@@ -1742,19 +1742,10 @@ void CFarTP::farTPmainLoop()
 		NLGUI::CDBManager::getInstance()->flushObserverCalls();
 		exitIfFailedOrDisconnected();
 
-		// TODO: resend in case the last datagram sent was lost?
-//		// check if we can send another dated block
-//		if (NetMngr.getCurrentServerTick() != serverTick)
-//		{
-//			//
-//			serverTick = NetMngr.getCurrentServerTick();
-//			NetMngr.send(serverTick);
-//		}
-//		else
-//		{
-//			// Send dummy info
-//			NetMngr.send();
-//		}
+		// Send dummy info, as globalMenu() does: it acknowledges what was received. Without it the frontend holds back the
+		// next impulsions (the characters), then takes the client for lagging after 3 s and probes it.
+		// It does nothing while the connection is not established.
+		NetMngr.send();
 
 		if (LoginSM.getCurrentState() == CLoginStateMachine::st_reconnect_select_char)
 		{
