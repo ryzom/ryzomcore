@@ -12716,6 +12716,11 @@ void CCharacter::addExchangeItems(CCharacter* trader,vector<CGameItemPtr >& item
 		{
 			_PlayerPets[ i ] = playerPetsAdded[ p ];
 			_PlayerPets[ i ].OwnerId = _Id;
+			// the ticket still has the index the animal had with its giver
+			if (_PlayerPets[ i ].ItemPtr != nullptr)
+				_PlayerPets[ i ].ItemPtr->setPetIndex((uint8)i);
+			else
+				nlwarning("<CCharacter::addExchangeItems> %s receives the pet %s from %s without its ticket item", _Id.toString().c_str(), playerPetsAdded[p].PetSheetId.toString().c_str(), trader->getId().toString().c_str());
 
 			initPetInventory(i);
 
