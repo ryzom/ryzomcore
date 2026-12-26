@@ -70,10 +70,13 @@ printLog(log, "")
 # - ligo, zone and ig: the continents stop before each of them, and go on when it is built for all. The ecosystems have ligo
 #   too, but it does nothing there, and the continents read their files: they are built before.
 # - ai_wmap: when the rest is built. The processes that read its files come after it.
+# - cartographer: after ai_wmap, a map draws its islands with 1 thread.
 ContinentProcesses = [ "ligo", "zone", "ig" ]
 ContinentProjects = "continents/"
 AiWmapProcess = "ai_wmap"
-LateProcesses = [ "pz", "cartographer" ]
+CartographerProcess = "cartographer"
+CartographerMemory = 9500 # MB for one map, r2_lakes takes 9000
+LateProcesses = [ "pz" ]
 
 def isProcessIncluded(processName):
 	return (args.includeprocess == None or processName in args.includeprocess) and (args.excludeprocess == None or not processName in args.excludeprocess)
@@ -131,12 +134,25 @@ def getMapSize(projectName):
 		pass
 	return size
 
+# The memory that programs can still use, in MB
+def getAvailableMemory():
+	try:
+		with open("/proc/meminfo", "r") as f:
+			for line in f:
+				if line.startswith("MemAvailable:"):
+					return int(line.split()[1]) // 1024
+	except OSError:
+		pass
+	return 0 # not known: one project at a time
+
 # Run one process for all these projects, several together, each one in its own folder
 def buildParallel(processName, projectNames):
 	processDir = os.path.abspath("processes/" + processName)
 	workDir = processDir + "/work"
 	# A map uses 2 threads on average in ai_wmap, and ligo writes 3 GB: more together would wait for the disk
 	limit = max(1, processLimit // 2)
+	if processName == CartographerProcess: # it loads the landscape and all the textures
+		limit = max(1, min(limit, getAvailableMemory() // CartographerMemory))
 	def start(projectName, scriptArgs, output, startDir):
 		# the scripts look for the configuration from their own folder
 		env = dict(os.environ, NELBUILDACTIVEPROJECT=getProjectDirectory(projectName), PYTHONPATH=os.path.abspath("configuration"))
@@ -193,6 +209,8 @@ def buildParallel(processName, projectNames):
 delayed = [ ]
 if isProcessIncluded(AiWmapProcess):
 	delayed = [ AiWmapProcess ] + LateProcesses
+if isProcessIncluded(CartographerProcess):
+	delayed += [ CartographerProcess ]
 
 processArgs = [ ]
 if not args.includeprocess == None:
@@ -230,11 +248,12 @@ for projectName, nextProcesses in continents:
 
 if delayed:
 	projectProcesses = { projectName: getProjectProcesses(projectName) for projectName in projects }
-	parallelProjects = [ projectName for projectName in projects if AiWmapProcess in projectProcesses[projectName] ]
-	if parallelProjects:
-		buildParallel(AiWmapProcess, parallelProjects)
+	for processName in [ AiWmapProcess, CartographerProcess ]:
+		parallelProjects = [ projectName for projectName in projects if processName in delayed and processName in projectProcesses[projectName] ]
+		if parallelProjects:
+			buildParallel(processName, parallelProjects)
 	for projectName in projects:
-		late = [ processName for processName in LateProcesses if processName in projectProcesses[projectName] and isProcessIncluded(processName) ]
+		late = [ processName for processName in LateProcesses if processName in delayed and processName in projectProcesses[projectName] and isProcessIncluded(processName) ]
 		if late:
 			buildProject(projectName, [ "--includeprocess" ] + late)
 printLog(log, "")

@@ -82,6 +82,7 @@ def needUpdateIslands(tagFile, cfg):
 			return True
 	return False
 
+isDrawn = False
 if R2IslandsTextures == "":
 	toolLogFail(log, R2IslandsTexturesTool, ToolSuffix)
 else:
@@ -97,6 +98,7 @@ else:
 	command = islandsTexturesCommand()
 	if not needUpdateIslands(tagFile, cfg):
 		printLog(log, "SKIP " + islandsPath)
+		isDrawn = True
 	elif command is None:
 		printLog(log, "FAIL r2_islands_textures: xvfb-run not found, install the packages xvfb and libgl1-mesa-dri; the maps in " + islandsPath + " are not updated")
 	else:
@@ -106,6 +108,7 @@ else:
 		if exitCode == 0:
 			with open(tagFile, "w") as f:
 				f.write(cfg)
+			isDrawn = True
 		else:
 			printLog(log, "FAIL r2_islands_textures: exit code " + str(exitCode) + ", not all the maps in " + islandsPath + " are updated")
 			# the temporary pictures, that the tool deletes at its end
@@ -138,6 +141,8 @@ else:
 printLog(log, "")
 
 log.close()
+if not isDrawn:
+	sys.exit(1) # 2_build.py of the build pipeline then keeps the output of the tool
 
 
 # end of file
