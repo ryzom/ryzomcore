@@ -2962,6 +2962,12 @@ void updateInventoryFromStream (NLMISC::CBitMemStream &impulse, const CInventory
 							SKIP_IF( !leafNode, "Inventory slot property missing in database", continue );
 							leafNode->setPropCheckGC( serverTick, (sint64)itemSlot.getItemProp( ( INVENTORIES::TItemPropId)i ) );
 						}
+
+						// The LOCAL copy of the slot follows the leaves that changed. The server also sends a slot
+						// whole to answer a request it refuses (the lock of an item offered in an exchange): no
+						// leaf changes then, and what the client showed ahead of the answer (the padlock) would
+						// stay. So the LOCAL copy of a slot sent whole is set again from all its leaves.
+						CInterfaceManager::getInstance()->onServerInventorySlotResent( slotNode );
 					}
 					else
 					{

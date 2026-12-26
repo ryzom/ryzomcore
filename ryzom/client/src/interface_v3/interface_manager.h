@@ -485,6 +485,14 @@ public:
 	 */
 	static bool parseCommandLineWithTokens(const std::string &commandLine, std::vector<NLMISC::CParsedCommand> &commands, NLMISC::CLog &log);
 
+	/** The server sent all the properties of a slot of SERVER:INVENTORY again (serverSlot is the branch of the
+	 * slot). Its LOCAL copy is set from it again, also where no value changed: the server answers a request it
+	 * refuses this way (the lock of an item offered in an exchange), and what the client showed ahead of the
+	 * answer is then still in LOCAL. As for a changed leaf, the copy waits until the client and the server are
+	 * synchronized. No-op for a slot without LOCAL copy (the guild inventory).
+	 */
+	void onServerInventorySlotResent(NLMISC::CCDBNodeBranch *serverSlot);
+
 // ------------------------------------------------------------------------------------------------
 private:
 
@@ -504,6 +512,15 @@ private:
 		void	onServerChange(NLMISC::ICDBNode *serverNode);
 		// When something in the LOCAL DB changes
 		void	onLocalChange(NLMISC::ICDBNode *localNode);
+		// When the server sent all the leaves of a SERVER branch again: they are copied to LOCAL like changed
+		// ones, also where the value is the one the SERVER leaf had (the LOCAL one may differ)
+		void	onServerResend(NLMISC::CCDBNodeBranch *serverBranch);
+
+	private:
+		// Put the node of a SERVER leaf in the update list (no-op for a leaf that has no LOCAL one)
+		void	addServerLeafToUpdateList(NLMISC::CCDBNodeLeaf *serverLeaf);
+		// Copy the SERVER leaves of the update list to LOCAL, if the client and the server are synchronized
+		void	copyUpdateListIfSynchronized();
 
 	private:
 		class CLocalDBObserver : public NLMISC::ICDBNode::IPropertyObserver

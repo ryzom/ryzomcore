@@ -4115,36 +4115,33 @@ void CInterfaceManager::CServerToLocalAutoCopy::init(const std::string &dbPath)
 }
 
 // ------------------------------------------------------------------------------------------------
-void CInterfaceManager::CServerToLocalAutoCopy::onServerChange(ICDBNode *serverNode)
+void CInterfaceManager::CServerToLocalAutoCopy::addServerLeafToUpdateList(CCDBNodeLeaf *serverLeaf)
 {
-	if(_Nodes.empty())
-		return;
-	CCDBNodeLeaf *serverLeaf = safe_cast<CCDBNodeLeaf *>(serverNode);
-	CInterfaceManager	*pIM= CInterfaceManager::getInstance();
-
-	// Add the leaf to the update list. only if not the counter
-	if(serverLeaf != _ServerCounter)
+	// build the map key
+	CNode				nodeComp;
+	CNodeServerComp		sc;
+	nodeComp.ServerNode= serverLeaf;
+	sc.Node= &nodeComp;
+	// try to find the node associated to this server leaf
+	uint	index= searchLowerBound(_ServerNodeMap, sc);
+	// if found (a leaf without LOCAL one gives the node of another leaf)
+	if( _ServerNodeMap[index].Node->ServerNode==serverLeaf )
 	{
-		// build the map key
-		CNode				nodeComp;
-		CNodeServerComp		sc;
-		nodeComp.ServerNode= serverLeaf;
-		sc.Node= &nodeComp;
-		// try to find the node associated to this server leaf
-		uint	index= searchLowerBound(_ServerNodeMap, sc);
-		// if found
-		if( index>0 || _ServerNodeMap[0].Node->ServerNode==serverLeaf )
+		CNode	*node= _ServerNodeMap[index].Node;
+		// if this node is not already inserted
+		if(!node->InsertedInUpdateList)
 		{
-			CNode	*node= _ServerNodeMap[index].Node;
-			// if this node is not already inserted
-			if(!node->InsertedInUpdateList)
-			{
-				// insert
-				node->InsertedInUpdateList= true;
-				_UpdateList.push_back(node);
-			}
+			// insert
+			node->InsertedInUpdateList= true;
+			_UpdateList.push_back(node);
 		}
 	}
+}
+
+// ------------------------------------------------------------------------------------------------
+void CInterfaceManager::CServerToLocalAutoCopy::copyUpdateListIfSynchronized()
+{
+	CInterfaceManager	*pIM= CInterfaceManager::getInstance();
 
 	// if the client and server are synchonized.
 	if( ClientCfg.Local || pIM->localActionCounterSynchronizedWith(_ServerCounter) )
@@ -4165,6 +4162,43 @@ void CInterfaceManager::CServerToLocalAutoCopy::onServerChange(ICDBNode *serverN
 		// clear update list
 		_UpdateList.clear();
 	}
+}
+
+// ------------------------------------------------------------------------------------------------
+void CInterfaceManager::CServerToLocalAutoCopy::onServerChange(ICDBNode *serverNode)
+{
+	if(_Nodes.empty())
+		return;
+	CCDBNodeLeaf *serverLeaf = safe_cast<CCDBNodeLeaf *>(serverNode);
+
+	// Add the leaf to the update list. only if not the counter
+	if(serverLeaf != _ServerCounter)
+		addServerLeafToUpdateList(serverLeaf);
+
+	copyUpdateListIfSynchronized();
+}
+
+// ------------------------------------------------------------------------------------------------
+void CInterfaceManager::CServerToLocalAutoCopy::onServerResend(CCDBNodeBranch *serverBranch)
+{
+	if(_Nodes.empty() || !serverBranch)
+		return;
+
+	// Add all the leaves of the branch to the update list, changed or not
+	for(uint i=0;i<serverBranch->getNbNodes();i++)
+	{
+		CCDBNodeLeaf	*serverLeaf= dynamic_cast<CCDBNodeLeaf*>(serverBranch->getNode((uint16)i));
+		if(serverLeaf && serverLeaf != _ServerCounter)
+			addServerLeafToUpdateList(serverLeaf);
+	}
+
+	copyUpdateListIfSynchronized();
+}
+
+// ------------------------------------------------------------------------------------------------
+void CInterfaceManager::onServerInventorySlotResent(CCDBNodeBranch *serverSlot)
+{
+	ServerToLocalAutoCopyInventory.onServerResend(serverSlot);
 }
 
 // ------------------------------------------------------------------------------------------------
