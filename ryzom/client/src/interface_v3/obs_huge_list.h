@@ -26,6 +26,9 @@
 #include "dbgroup_list_sheet.h"
 #include "game_share/trade_slot_type.h"
 #include "game_share/mission_desc.h"
+#ifdef RYZOM_FORGE
+#include "game_share/brick_id_packing.h"
+#endif
 #include "trade_common.h"
 
 // the DB branch contening items to buy
@@ -144,7 +147,13 @@ private:
 		NLMISC::CCDBNodeLeaf *NameId;
 		NLMISC::CCDBNodeLeaf *InfoVersion;
 		NLMISC::CCDBNodeLeaf *UserColor;
-		NLMISC::CCDBNodeLeaf *CharacBuffs;
+		NLMISC::CCDBNodeLeaf *CharacBuffs;	// null if the list has no such leaf
+#ifdef RYZOM_FORGE
+		// the bricks drawn on the icon of an enchanted item, and the id of the item; null if the list has no such leaf
+		NLMISC::CCDBNodeLeaf *EnchantIcons[BRICK_ID_PACKING::NbEnchantIconValues];
+		NLMISC::CCDBNodeLeaf *CreateTime;
+		NLMISC::CCDBNodeLeaf *Serial;
+#endif
 		NLMISC::CCDBNodeLeaf *Enchant;
 		NLMISC::CCDBNodeLeaf *RMClassType;
 		NLMISC::CCDBNodeLeaf *RMFaberStatType;
@@ -211,7 +220,14 @@ private:
 							FactionPointPrice(nullptr)
 		    ,
 							SellerType(nullptr)
-		{}
+		{
+#ifdef RYZOM_FORGE
+			for (uint i = 0; i < BRICK_ID_PACKING::NbEnchantIconValues; ++i)
+				EnchantIcons[i] = nullptr;
+			CreateTime = nullptr;
+			Serial = nullptr;
+#endif
+		}
 	};
 	//
 	virtual void update(NLMISC::ICDBNode *node) NL_OVERRIDE;
@@ -263,6 +279,11 @@ private:
 		uint32 InfoVersion; // Valid for items
 		sint32 UserColor;   // Valid for items
 		uint32 CharacBuffs;	// Valid for items
+#ifdef RYZOM_FORGE
+		uint32 EnchantIcons[BRICK_ID_PACKING::NbEnchantIconValues];	// Valid for items
+		uint32 CreateTime;	// Valid for items
+		uint32 Serial;		// Valid for items
+#endif
 		uint32 Enchant;
 		uint32 RMClassType;
 		uint32 RMFaberStatType;

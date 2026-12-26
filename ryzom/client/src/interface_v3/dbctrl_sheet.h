@@ -40,6 +40,9 @@
 #include "game_share/slot_types.h"
 #include "game_share/rm_family.h"
 #include "game_share/item_family.h"
+#ifdef RYZOM_FORGE
+#include "game_share/brick_id_packing.h"
+#endif
 //
 #include "../time_client.h"
 #include "item_info_waiter.h"
@@ -61,26 +64,13 @@ namespace NLGUI
 
 class CDBCtrlSheet;
 
-#ifdef RYZOM_FORGE
-
 // ***************************************************************************
-// Item info request from server
-class CControlSheetInfoWaiter : public IItemInfoWaiter
-{
-public:
-	CDBCtrlSheet* CtrlSheet;
-	string LuaMethodName;
-	bool Requesting;
-	CControlSheetInfoWaiter()
-		: IItemInfoWaiter(), Requesting(false)
-	{ }
-public:
-	std::string infoValidated() const;
-	void sendRequest();
-	virtual void infoReceived();
-};
-
-#endif
+/** Lets the script of the interface fill the tooltip window of an item whose tooltip shows its item info
+ *	(game:updateCrystallizedSpellTooltip; in a RYZOM_FORGE build game:updateBuffItemTooltip for the other
+ *	families), from the info the client has for the slot of the control. Returns the text of the tooltip:
+ *	empty when the control holds no item or the script gives none.
+ */
+std::string fillItemInfoTooltip(CDBCtrlSheet *ctrlSheet);
 
 // ***************************************************************************
 /** Common info for CDBCtrlSheet and CDBGroupListSheet
@@ -554,15 +544,22 @@ public:
 
 	//get item CREATE_TIME. 0 if no DB
 	sint32 getItemCreateTime() const;
-	NLMISC::CCDBNodeLeaf *getItemCreateTimePtr() const;
+	NLMISC::CCDBNodeLeaf *getItemCreateTimePtr() const { return m_ItemCreateTimeLeaf; }
 	// set item CREATE_TIME
 	void setItemCreateTime(sint32 ct);
 
 	//get item SERIAL. 0 if no DB
 	sint32 getItemSerial() const;
-	NLMISC::CCDBNodeLeaf *getItemSerialPtr() const;
-	// set item CREATE_TIME
+	NLMISC::CCDBNodeLeaf *getItemSerialPtr() const { return m_ItemSerialLeaf; }
+	// set item SERIAL
 	void setItemSerial(sint32 serial);
+
+	// get item ENCHANT_ICONS0 to ENCHANT_ICONS2 (index 0 to BRICK_ID_PACKING::NbEnchantIconValues - 1):
+	// the bricks drawn on the icon of an enchanted item (brick_id_packing.h). 0 if no DB
+	uint32 getItemEnchantIcons(uint index) const;
+	NLMISC::CCDBNodeLeaf *getItemEnchantIconsPtr(uint index) const;
+	// set item ENCHANT_ICONS0 to ENCHANT_ICONS2
+	void setItemEnchantIcons(uint index, uint32 val);
 
 #endif
 
@@ -603,7 +600,7 @@ public:
 
 	// get item CHARAC_BUFFS. 0 if no DB
 	uint8 getItemCharacBuffs() const;
-	NLMISC::CCDBNodeLeaf *getItemCharacBuffsPtr() const;
+	NLMISC::CCDBNodeLeaf *getItemCharacBuffsPtr() const { return m_CharacBuffsLeaf; }
 	// set item CHARAC_BUFFS
 	void setItemCharacBuffs(uint8 val);
 
@@ -656,12 +653,8 @@ public:
 	// start notify anim (at the end of regen usually)
 	void	startNotifyAnim();
 
+	// Build the buff icons from CHARAC_BUFFS. setupItem() calls it when the leaf has changed.
 	void updateCharacBuffs();
-
-#ifdef RYZOM_FORGE
-	// callback from info waiter
-	void infoReceived();
-#endif
 
 	// set enchant/buff marker visiblility
 #ifdef RYZOM_FORGE
@@ -669,14 +662,16 @@ public:
 #endif
 
 protected:
-#ifdef RYZOM_FORGE
-	inline bool useItemInfoForFamily(ITEMFAMILY::EItemFamily family) const;
-#else
-	/** True if this is a crystallized spell in a slot the server has an item info for:
-	 *	its tooltip lists the bricks of the spell. Gives the item slot id (CInventoryManager::getItemSlotId).
+	/** True for the families of items whose tooltip shows their item info: crystallized spells (the bricks
+	 *	of the spell); in a RYZOM_FORGE build also the equipment and tool families (buffs, durability).
 	 */
-	bool getCrystallizedSpellInfoSlot(uint &itemSlotId) const;
-#endif
+	bool useItemInfoForFamily(ITEMFAMILY::EItemFamily family) const;
+
+	/** True if the tooltip of this control shows the item info of its item: an item of one of the families
+	 *	of useItemInfoForFamily(), in a slot the server has an item info for.
+	 *	Gives the item slot id (CInventoryManager::getItemSlotId).
+	 */
+	bool getItemInfoTooltipSlot(uint &itemSlotId) const;
 
 	void setupItem();
 	void setupPact();
@@ -717,7 +712,9 @@ protected:
 
 	mutable sint32		_LastSheetId;
 #ifdef RYZOM_FORGE
-	bool				_ItemInfoChanged;
+	// The id of the item last set up: another item of the same sheet in the slot is set up again
+	sint32				_LastItemCreateTime;
+	sint32				_LastItemSerial;
 #endif
 
 	/// Display
@@ -728,13 +725,6 @@ protected:
 	sint32				_DispSheetBmpId;	// Main Icon
 	sint32				_DispOverBmpId;		// Over Icon
 	sint32				_DispOver2BmpId;	// Over Icon N0 2 for bricks / items. Useful for items when _DispOverBmpId is used to paint user color on the item.
-
-#ifdef RYZOM_FORGE
-	std::string			_HpBuffIcon;
-	std::string			_SapBuffIcon;
-	std::string			_StaBuffIcon;
-	std::string			_FocusBuffIcon;
-#endif
 
 	// texture ids to show
 	struct SBuffIcon
@@ -748,8 +738,14 @@ protected:
 		sint32 IconW;
 		sint32 IconH;
 	};
+	// The characteristic buffs of the item (CHARAC_BUFFS)
 	std::vector<SBuffIcon> _BuffIcons;
+#ifdef RYZOM_FORGE
+	// The bricks of the enchantment of the item (ENCHANT_ICONS0 to ENCHANT_ICONS2): the background of the
+	// icons first, then one icon for each brick drawn; and the boost icons drawn over them, by their order
 	std::vector<SBuffIcon> _EnchantIcons;
+	std::vector<SBuffIcon> _BoostIcons;
+#endif
 
 	// Level Brick or Quality
 	union
@@ -876,6 +872,18 @@ protected:
 	// Special for Armour
 	NLMISC::CCDBNodeLeaf		*_UserColor;
 
+	// The leaves of the item that icons are drawn from (null if the DB has none), and the values the icons
+	// were last built from: the leaves change without the sheet, so setupItem() compares them at each draw
+	NLMISC::CCDBNodeLeaf		*m_CharacBuffsLeaf;
+	sint32						m_LastCharacBuffs;
+#ifdef RYZOM_FORGE
+	NLMISC::CCDBNodeLeaf		*m_EnchantIconsLeaf[BRICK_ID_PACKING::NbEnchantIconValues];
+	sint32						m_LastEnchantIcons[BRICK_ID_PACKING::NbEnchantIconValues];
+	// The id of the item
+	NLMISC::CCDBNodeLeaf		*m_ItemCreateTimeLeaf;
+	NLMISC::CCDBNodeLeaf		*m_ItemSerialLeaf;
+#endif
+
 	// keep pointer on item sheet
 	const CItemSheet	*_ItemSheet;
 
@@ -883,10 +891,7 @@ protected:
 	static NLMISC::CSmartPtr<CSPhraseComAdpater> _PhraseAdapter;
 
 	sint64		_NotifyAnimEndTime;
-	
-#ifdef RYZOM_FORGE
-	mutable CControlSheetInfoWaiter _ItemInfoWaiter;
-#endif
+
 private:
 	mutable TSheetType			_ActualType;
 
@@ -902,8 +907,8 @@ private:
 	void		resetAllTexIDs();
 	void		setupInit();
 #ifdef RYZOM_FORGE
-	// remove enchant and buff markers from item icon
-	void		clearIconBuffs();
+	// Build the enchant and boost icons from ENCHANT_ICONS0 to ENCHANT_ICONS2
+	void		updateEnchantIcons();
 #endif
 
 	void		setupCharBitmaps(sint32 maxW, sint32 maxLine, sint32 maxWChar= 1000, bool topDown= false);
@@ -912,11 +917,6 @@ private:
 
 	// special for items
 	void		updateItemCharacRequirement(sint32 sheetId);
-
-#ifdef RYZOM_FORGE
-	// Send ITEM_INFO:GET request to server to fetch Buffs, Enchant info
-	void		setupItemInfoWaiter();
-#endif
 
 	// update armour color, and cache
 	void		updateArmourColor(sint8 col);

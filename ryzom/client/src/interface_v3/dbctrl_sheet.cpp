@@ -85,85 +85,26 @@ const uint64 NOTIFY_ANIM_MS_DURATION = 1000;
 // state kept and changed by UI:SAVE:SHOW_ICON_BUFFS
 bool CDBCtrlSheet::_ShowIconBuffs = true;
 
-// ***************************************************************************
-
-void CControlSheetInfoWaiter::sendRequest()
-{
-	Requesting = true;
-	getInventory().addItemInfoWaiter(this);
-}
-
-void CControlSheetInfoWaiter::infoReceived()
-{
-	if (!Requesting) {
-		return;
-	}
-
-	getInventory().removeItemInfoWaiter(this);
-	infoValidated();
-	CtrlSheet->infoReceived();
-	Requesting = false;
-}
-
-
-string CControlSheetInfoWaiter::infoValidated() const
-{
-	string help;
-	if (CtrlSheet && !LuaMethodName.empty())
-	{
-		// delegate setup of context he help ( & window ) to lua
-		CInterfaceManager *im = CInterfaceManager::getInstance();
-		CLuaState *ls= CLuaManager::getInstance().getLuaState();
-		{
-			CLuaStackRestorer lsr(ls, 0);
-
-			CLuaIHM::pushReflectableOnStack(*ls, (CReflectableRefPtrTarget *)CtrlSheet);
-			ls->pushGlobalTable();
-			CLuaObject game(*ls);
-			game = game["game"];
-			game.callMethodByNameNoThrow(LuaMethodName.c_str(), 1, 1);
-
-			// retrieve result from stack
-			if (!ls->empty())
-			{
-#ifdef RYZOM_LUA_UCSTRING
-				CLuaIHM::getUCStringOnStack(*ls, -1, help); // Compatibility
-#else
-				help = ls->toString(-1);
 #endif
-				ls->pop();
-			}
-			else
-			{
-				nlwarning("Ucstring result expected when calling '%s', possible script error", LuaMethodName.c_str());
-			}
-		}
-	}
-
-	return help;
-}
-
-#else
 
 // ***************************************************************************
-// The tooltip of a crystallized spell lists the bricks of the spell. They come with the item info
-// of the slot, which is asked to the server when the tooltip opens. There is one tooltip at a time,
-// so one waiter. (With RYZOM_FORGE the waiter of the control does this, with the item info cache.)
-class CCrystallizedSpellTooltipWaiter : public IItemInfoWaiter
+// The tooltip of some items shows their item info: the bricks of a crystallized spell and, in a RYZOM_FORGE
+// build, the buffs and the durability of equipment and tools (CDBCtrlSheet::useItemInfoForFamily). The info
+// is the one of the slot, which is asked to the server when the tooltip opens. There is one tooltip at a
+// time, so one waiter.
+class CItemInfoTooltipWaiter : public IItemInfoWaiter
 {
 public:
 	// The control the tooltip was opened for (NULL once it is deleted)
 	NLMISC::CRefPtr<CDBCtrlSheet> CtrlSheet;
 
 public:
-	// Let game:updateCrystallizedSpellTooltip fill the tooltip window, return the text of the tooltip
-	static std::string fillTooltip(CDBCtrlSheet *ctrlSheet);
 	virtual void infoReceived() NL_OVERRIDE;
 };
 
-static CCrystallizedSpellTooltipWaiter s_CrystallizedSpellTooltipWaiter;
+static CItemInfoTooltipWaiter s_ItemInfoTooltipWaiter;
 
-void CCrystallizedSpellTooltipWaiter::infoReceived()
+void CItemInfoTooltipWaiter::infoReceived()
 {
 	getInventory().removeItemInfoWaiter(this);
 
@@ -171,12 +112,37 @@ void CCrystallizedSpellTooltipWaiter::infoReceived()
 	CDBCtrlSheet *ctrlSheet = CtrlSheet;
 	CtrlSheet = NULL;
 	if (ctrlSheet && CWidgetManager::getInstance()->getCurContextHelp() == ctrlSheet)
-		fillTooltip(ctrlSheet);
+		fillItemInfoTooltip(ctrlSheet);
 }
 
-std::string CCrystallizedSpellTooltipWaiter::fillTooltip(CDBCtrlSheet *ctrlSheet)
+// The script of the interface (a method of the Lua table game) that fills the tooltip of an item of this
+// family, and the tooltip window it fills
+static void getItemInfoTooltipNames(ITEMFAMILY::EItemFamily family, const char *&luaMethodName, const char *&windowName)
+{
+#ifdef RYZOM_FORGE
+	if (family != ITEMFAMILY::CRYSTALLIZED_SPELL)
+	{
+		luaMethodName = "updateBuffItemTooltip";
+		windowName = "buff_item_context_help";
+		return;
+	}
+#endif
+	luaMethodName = "updateCrystallizedSpellTooltip";
+	windowName = "crystallized_spell_context_help";
+}
+
+std::string fillItemInfoTooltip(CDBCtrlSheet *ctrlSheet)
 {
 	std::string help;
+
+	// The control may have lost its item since the tooltip was asked for: nothing to fill then
+	const CItemSheet *item = ctrlSheet ? ctrlSheet->asItemSheet() : nullptr;
+	if (!item)
+		return help;
+
+	const char *luaMethodName;
+	const char *windowName;
+	getItemInfoTooltipNames(item->Family, luaMethodName, windowName);
 
 	// delegate setup of context help ( & window ) to lua
 	CLuaState *ls = CLuaManager::getInstance().getLuaState();
@@ -187,7 +153,7 @@ std::string CCrystallizedSpellTooltipWaiter::fillTooltip(CDBCtrlSheet *ctrlSheet
 		ls->pushGlobalTable();
 		CLuaObject game(*ls);
 		game = game["game"];
-		game.callMethodByNameNoThrow("updateCrystallizedSpellTooltip", 1, 1);
+		game.callMethodByNameNoThrow(luaMethodName, 1, 1);
 
 		// retrieve result from stack
 		if (!ls->empty())
@@ -201,14 +167,12 @@ std::string CCrystallizedSpellTooltipWaiter::fillTooltip(CDBCtrlSheet *ctrlSheet
 		}
 		else
 		{
-			nlwarning("String result expected when calling 'game:updateCrystallizedSpellTooltip', possible script error");
+			nlwarning("String result expected when calling 'game:%s', possible script error", luaMethodName);
 		}
 	}
 
 	return help;
 }
-
-#endif
 
 // ***************************************************************************
 int CDBCtrlSheet::luaGetDraggedSheet(CLuaState &ls)
@@ -224,7 +188,11 @@ int CDBCtrlSheet::luaGetItemInfo(CLuaState &ls)
 {
 	CDBCtrlSheet *ctrlSheet = const_cast<CDBCtrlSheet *>(this);
 	uint32 itemSlotId = getInventory().getItemSlotId(ctrlSheet);
-	CClientItemInfo itemInfo = getInventory().getItemInfo(itemSlotId);
+	// Until the info of the slot is up to date it may be the info of an item that was there before: no info then
+	// (waitInfo() asks for it)
+	CClientItemInfo itemInfo;
+	if (getInventory().isItemInfoUpToDate(itemSlotId))
+		itemInfo = getInventory().getItemInfo(itemSlotId);
 
 	ls.newTable();
 	CLuaObject out(ls);
@@ -268,11 +236,9 @@ int CDBCtrlSheet::luaGetName(CLuaState &ls)
 }
 
 // **********************************************************************************************************
+// The item info a script waits for with waitInfo(). One wait at a time: a wait for another slot replaces it.
 class LuaInfoWaiter : public IItemInfoWaiter
 {
-public:
-	volatile bool done;
-
 public:
 	virtual void infoReceived() NL_OVERRIDE;
 };
@@ -281,7 +247,6 @@ public:
 void LuaInfoWaiter::infoReceived()
 {
 	getInventory().removeItemInfoWaiter(this);
-	this->done = true;
 }
 
 static LuaInfoWaiter luaInfoWaiter;
@@ -290,7 +255,11 @@ static LuaInfoWaiter luaInfoWaiter;
 int CDBCtrlSheet::luaGetCreatorName(CLuaState &ls)
 {
 	uint32	itemSlotId = getInventory().getItemSlotId(this);
-	CClientItemInfo itemInfo = getInventory().getItemInfo(itemSlotId);
+	// Until the info of the slot is up to date it may be the info of an item that was there before: no name then
+	// (waitInfo() asks for it)
+	CClientItemInfo itemInfo;
+	if (getInventory().isItemInfoUpToDate(itemSlotId))
+		itemInfo = getInventory().getItemInfo(itemSlotId);
 	string creatorName;
 	STRING_MANAGER::CStringManagerClient::instance()->getString(itemInfo.CreatorName, creatorName);
 #ifdef RYZOM_LUA_UCSTRING
@@ -303,28 +272,25 @@ int CDBCtrlSheet::luaGetCreatorName(CLuaState &ls)
 }
 
 // ***************************************************************************
+// A script calls this until it gives true: the info of the slot of the control is then the info of its item
+// (none for a slot the server has no info for). Until then it gives nothing, and the info is asked to the
+// server whenever the slot is not up to date: also for a slot that had the info of another item before.
 int CDBCtrlSheet::luaWaitInfo(CLuaState &ls)
 {
-	static bool sent = false;
 	CDBCtrlSheet *ctrlSheet = const_cast<CDBCtrlSheet*>(this);
 	uint32	itemSlotId= getInventory().getItemSlotId(ctrlSheet);
-	CClientItemInfo itemInfo = getInventory().getItemInfo(itemSlotId);
 
-	if (sent || itemInfo.versionInfo != 0)
+	if (getInventory().isItemInfoUpToDate(itemSlotId))
 	{
-		ls.push((bool)(luaInfoWaiter.done));
-		if (luaInfoWaiter.done)
-			sent = false;
-		return luaInfoWaiter.done ? 1 : 0;
+		ls.push(true);
+		return 1;
 	}
-	else
-	{
-		luaInfoWaiter.ItemSlotId = itemSlotId;
-		luaInfoWaiter.ItemSheet = this->getSheetId();
-		luaInfoWaiter.done = false;
-		getInventory().addItemInfoWaiter(&luaInfoWaiter);
-		sent = true;
-	}
+
+	// The waiter stays in the list until the info arrives. Asking again for the slot it waits for sends
+	// nothing more to the server (CInventoryManager::updateItemInfoQueue).
+	luaInfoWaiter.ItemSlotId = itemSlotId;
+	luaInfoWaiter.ItemSheet = this->getSheetId();
+	getInventory().addItemInfoWaiter(&luaInfoWaiter);
 	return 0;
 }
 
@@ -606,7 +572,8 @@ CCtrlDraggable(param)
 	_GrayedLink = nullptr;
 	_NeedSetup= true;
 #ifdef RYZOM_FORGE
-	_ItemInfoChanged = true;
+	_LastItemCreateTime = 0;
+	_LastItemSerial = 0;
 #endif
 	_IconW = 0;
 	_IconH = 0;
@@ -627,17 +594,21 @@ CCtrlDraggable(param)
 	_ArmourColorBmpOk= false;
 	_ArmourColorIndex= 0;
 	_UserColor = nullptr;
+	m_CharacBuffsLeaf = nullptr;
+	m_LastCharacBuffs = 0;
+#ifdef RYZOM_FORGE
+	for (uint i = 0; i < BRICK_ID_PACKING::NbEnchantIconValues; ++i)
+	{
+		m_EnchantIconsLeaf[i] = nullptr;
+		m_LastEnchantIcons[i] = 0;
+	}
+	m_ItemCreateTimeLeaf = nullptr;
+	m_ItemSerialLeaf = nullptr;
+#endif
 	_ItemSheet = nullptr;
 	_ItemRMClassType = nullptr;
 	_ItemRMFaberStatType = nullptr;
 	_NotifyAnimEndTime = 0;
-
-#ifdef RYZOM_FORGE
-	_HpBuffIcon = "ico_heal.tga";
-	_SapBuffIcon = "ico_sap.tga";
-	_StaBuffIcon = "ico_stamina.tga";
-	_FocusBuffIcon = "ico_focus.tga";
-#endif
 
 	_RegenText = nullptr;
 	_RegenTextValue = 0;
@@ -656,13 +627,6 @@ CCtrlDraggable(param)
 CDBCtrlSheet::~CDBCtrlSheet()
 {
 	NL3D::UDriver *Driver = CViewRenderer::getInstance()->getDriver();
-
-#ifdef RYZOM_FORGE
-	if (_ItemInfoWaiter.Requesting)
-	{
-		getInventory().removeItemInfoWaiter(&_ItemInfoWaiter);
-	}
-#endif
 
 	if (_GuildBack)
 	{
@@ -746,25 +710,6 @@ bool CDBCtrlSheet::parse(xmlNodePtr cur, CInterfaceGroup * parentGroup)
 	_DrawSlot = true;
 	prop = (char*) xmlGetProp( cur, (xmlChar*)"slot" );
 	if(prop)	_DrawSlot= CInterfaceElement::convertBool(prop);
-
-#ifdef RYZOM_FORGE
-	//
-	_HpBuffIcon = "ico_heal.tga";
-	prop = (char*) xmlGetProp( cur, (xmlChar*)"hp_buff_icon" );
-	if (prop)	_HpBuffIcon = string((const char *)prop);
-
-	_SapBuffIcon = "ico_sap.tga";
-	prop = (char*) xmlGetProp( cur, (xmlChar*)"sap_buff_icon" );
-	if (prop)	_SapBuffIcon = string((const char *)prop);
-
-	_StaBuffIcon = "ico_stamina.tga";
-	prop = (char*) xmlGetProp( cur, (xmlChar*)"sta_buff_icon" );
-	if (prop)	_StaBuffIcon = string((const char *)prop);
-
-	_FocusBuffIcon = "ico_focus.tga";
-	prop = (char*) xmlGetProp( cur, (xmlChar*)"focus_buff_icon" );
-	if (prop)	_FocusBuffIcon = string((const char *)prop);
-#endif
 
 	XML_READ_BOOL(cur, "regen_text", _RegenTextEnabled, true);
 	XML_READ_BOOL(cur, "regen_text_shadow", _RegenTextShadow, true);
@@ -989,6 +934,17 @@ void CDBCtrlSheet::setupSheetDbLinks ()
 		// Link to UserColor if possible. else will link NULL.
 		_UserColor = dbBranch->getLeaf( _DbBranchName+":USER_COLOR", false );
 
+		// Link to the leaves the icons over the item are drawn from if possible, else will link NULL
+		m_CharacBuffsLeaf = dbBranch->getLeaf(_DbBranchName + ":CHARAC_BUFFS", false);
+#ifdef RYZOM_FORGE
+		for (uint i = 0; i < BRICK_ID_PACKING::NbEnchantIconValues; ++i)
+			m_EnchantIconsLeaf[i] = dbBranch->getLeaf(_DbBranchName + toString(":ENCHANT_ICONS%u", i), false);
+
+		// Link to the id of the item if possible, else will link NULL
+		m_ItemCreateTimeLeaf = dbBranch->getLeaf(_DbBranchName + ":CREATE_TIME", false);
+		m_ItemSerialLeaf = dbBranch->getLeaf(_DbBranchName + ":SERIAL", false);
+#endif
+
 		// Link to item RM types if possible, else will link NULL
 		_ItemRMClassType= dbBranch->getLeaf( _DbBranchName+":RM_CLASS_TYPE", false );
 		_ItemRMFaberStatType= dbBranch->getLeaf( _DbBranchName+":RM_FABER_STAT_TYPE", false );
@@ -1002,6 +958,13 @@ void CDBCtrlSheet::setupSheetDbLinks ()
 	else
 	{
 		_UserColor = nullptr;
+		m_CharacBuffsLeaf = nullptr;
+#ifdef RYZOM_FORGE
+		for (uint i = 0; i < BRICK_ID_PACKING::NbEnchantIconValues; ++i)
+			m_EnchantIconsLeaf[i] = nullptr;
+		m_ItemCreateTimeLeaf = nullptr;
+		m_ItemSerialLeaf = nullptr;
+#endif
 		_ItemRMClassType = nullptr;
 		_ItemRMFaberStatType = nullptr;
 		_GrayedLink = nullptr;
@@ -1201,6 +1164,7 @@ void CDBCtrlSheet::updateCharacBuffs()
 {
 	CViewRenderer &rVR = *CViewRenderer::getInstance();
 	uint8 characBuffs = getItemCharacBuffs();
+	m_LastCharacBuffs = characBuffs;
 
 	_BuffIcons.clear();
 	if (characBuffs & (1 << CHARACTERISTICS::constitution)) _BuffIcons.push_back(SBuffIcon(rVR.getTextureIdFromName("ico_heal.tga")));
@@ -1217,72 +1181,66 @@ void CDBCtrlSheet::updateCharacBuffs()
 
 #ifdef RYZOM_FORGE
 // ***************************************************************************
-void CDBCtrlSheet::clearIconBuffs()
+void CDBCtrlSheet::updateEnchantIcons()
 {
 	_EnchantIcons.clear();
-	_BuffIcons.clear();
-}
+	_BoostIcons.clear();
 
-// ***************************************************************************
-void CDBCtrlSheet::infoReceived()
-{
-	if (!_ItemSheet)
+	// The server sends the bricks of the enchantment that are drawn (no credit, no parameter), in the order
+	// they have in the enchantment, two to a leaf
+	uint32 values[BRICK_ID_PACKING::NbEnchantIconValues];
+	for (uint i = 0; i < BRICK_ID_PACKING::NbEnchantIconValues; ++i)
 	{
-		clearIconBuffs();
-		return;
+		values[i] = getItemEnchantIcons(i);
+		m_LastEnchantIcons[i] = (sint32)values[i];
 	}
+	CSheetId bricks[BRICK_ID_PACKING::MaxEnchantIconBricks];
+	BRICK_ID_PACKING::unpackBricks(values, BRICK_ID_PACKING::NbEnchantIconValues, bricks);
 
-	const CClientItemInfo *itemInfo = getInventory().getItemInfoCache(getItemSerial(), getItemCreateTime());
-	if (itemInfo == NULL)
+	CViewRenderer &rVR = *CViewRenderer::getInstance();
+	CSBrickManager *pBM= CSBrickManager::getInstance();
+	bool haveRoot = false;
+	for(uint i=0; i<BRICK_ID_PACKING::MaxEnchantIconBricks; ++i)
 	{
-		// schedule for recheck on next draw()
-		_ItemInfoChanged = true;
-		return;
-	}
-
-	clearIconBuffs();
-
-	// crystallized spell
-	{
-		CViewRenderer &rVR = *CViewRenderer::getInstance();
-		CSBrickManager *pBM= CSBrickManager::getInstance();
-		for(uint i=0; i<itemInfo->Enchantment.Bricks.size(); ++i)
+		if (bricks[i].asInt() == 0)
+			continue;
+		const CSBrickSheet *brick = pBM->getBrick(bricks[i]);
+		if (brick)
 		{
-			const CSBrickSheet *brick = pBM->getBrick(itemInfo->Enchantment.Bricks[i]);
-			if (brick)
+			if (brick->BrickFamily == BRICK_FAMILIES::BSGMCB) // Boost of Allegories, use it as boost icon
 			{
-				if (!brick->isRoot() && !brick->isCredit() && !brick->isParameter())
+				_BoostIcons.push_back(SBuffIcon(rVR.getTextureIdFromName(brick->getIcon()), brick->IconColor));
+				rVR.getTextureSizeFromId(_BoostIcons.back().TextureId, _BoostIcons.back().IconW, _BoostIcons.back().IconH);
+			}
+			else if (!brick->isRoot() && !brick->isCredit() && !brick->isParameter())
+			{
+				if (!haveRoot)
 				{
-					_EnchantIcons.push_back(SBuffIcon(rVR.getTextureIdFromName(brick->getIcon()), brick->IconColor));
-					rVR.getTextureSizeFromId(_EnchantIcons.back().TextureId, _EnchantIcons.back().IconW, _EnchantIcons.back().IconH);
+					haveRoot = true;
+					if (brick->getIconBack().empty())
+					{
+						// use blank texture with size from main icon
+						_EnchantIcons.push_back(SBuffIcon(rVR.getTextureIdFromName("blank.tga"), NLMISC::CRGBA::White));
+						rVR.getTextureSizeFromId(rVR.getTextureIdFromName(brick->getIcon()), _EnchantIcons.back().IconW, _EnchantIcons.back().IconH);
+					}
+					else
+					{
+						_EnchantIcons.push_back(SBuffIcon(rVR.getTextureIdFromName(brick->getIconBack()), brick->IconBackColor));
+						rVR.getTextureSizeFromId(_EnchantIcons.back().TextureId, _EnchantIcons.back().IconW, _EnchantIcons.back().IconH);
+					}
 				}
-				else if (brick->isRoot())
-				{
-					// there should be single root icon and it should be first one
-					_EnchantIcons.push_back(SBuffIcon(rVR.getTextureIdFromName(brick->getIconBack()), brick->IconBackColor));
-					rVR.getTextureSizeFromId(_EnchantIcons.back().TextureId, _EnchantIcons.back().IconW, _EnchantIcons.back().IconH);
-				}
+				_EnchantIcons.push_back(SBuffIcon(rVR.getTextureIdFromName(brick->getIcon()), brick->IconColor));
+				rVR.getTextureSizeFromId(_EnchantIcons.back().TextureId, _EnchantIcons.back().IconW, _EnchantIcons.back().IconH);
+			}
+			else if (brick->isRoot())
+			{
+				haveRoot = true;
+				// there should be single root icon and it should be first one
+				_EnchantIcons.push_back(SBuffIcon(rVR.getTextureIdFromName(brick->getIconBack()), brick->IconBackColor));
+				rVR.getTextureSizeFromId(_EnchantIcons.back().TextureId, _EnchantIcons.back().IconW, _EnchantIcons.back().IconH);
 			}
 		}
 	}
-
-#if 0
-	// buff icons
-	{
-		CViewRenderer &rVR = *CViewRenderer::getInstance();
-
-		if (itemInfo->HpBuff > 0) _BuffIcons.push_back(SBuffIcon(rVR.getTextureIdFromName(_HpBuffIcon)));
-		if (itemInfo->SapBuff > 0) _BuffIcons.push_back(SBuffIcon(rVR.getTextureIdFromName(_SapBuffIcon)));
-		if (itemInfo->StaBuff > 0) _BuffIcons.push_back(SBuffIcon(rVR.getTextureIdFromName(_StaBuffIcon)));
-		if (itemInfo->FocusBuff > 0) _BuffIcons.push_back(SBuffIcon(rVR.getTextureIdFromName(_FocusBuffIcon)));
-
-		// update sizes
-		for(uint i = 0; i < _BuffIcons.size(); ++i)
-		{
-			rVR.getTextureSizeFromId(_BuffIcons[i].TextureId, _BuffIcons[i].IconW, _BuffIcons[i].IconH);
-		}
-	}
-#endif
 }
 #endif
 
@@ -1327,11 +1285,10 @@ void CDBCtrlSheet::setupPact()
 	}
 }
 
-#ifdef RYZOM_FORGE
-
 // ***************************************************************************
 bool CDBCtrlSheet::useItemInfoForFamily(ITEMFAMILY::EItemFamily family) const
 {
+#ifdef RYZOM_FORGE
 	return family == ITEMFAMILY::CRYSTALLIZED_SPELL
 		|| family == ITEMFAMILY::JEWELRY
 		|| family == ITEMFAMILY::ARMOR
@@ -1342,9 +1299,10 @@ bool CDBCtrlSheet::useItemInfoForFamily(ITEMFAMILY::EItemFamily family) const
 		|| family == ITEMFAMILY::HARVEST_TOOL
 		|| family == ITEMFAMILY::TAMING_TOOL
 		|| family == ITEMFAMILY::TRAINING_TOOL;
-}
-
+#else
+	return family == ITEMFAMILY::CRYSTALLIZED_SPELL;
 #endif
+}
 
 // ***************************************************************************
 void CDBCtrlSheet::setupItem ()
@@ -1352,14 +1310,26 @@ void CDBCtrlSheet::setupItem ()
 	CInterfaceManager	*pIM= CInterfaceManager::getInstance();
 
 	sint32 sheet = _SheetId.getSInt32();
+#ifdef RYZOM_FORGE
+	// Another item of the same sheet in the slot is another item
+	sint32 itemCreateTime = getItemCreateTime();
+	sint32 itemSerial = getItemSerial();
+	bool isItemChanged = _LastSheetId != sheet || _LastItemCreateTime != itemCreateTime || _LastItemSerial != itemSerial;
+#else
+	bool isItemChanged = _LastSheetId != sheet;
+#endif
 
 	// If this is the same sheet, need to resetup
-	if (_LastSheetId != sheet || _NeedSetup)
+	if (isItemChanged || _NeedSetup)
 	{
 		CViewRenderer &rVR = *CViewRenderer::getInstance();
 
 		_NeedSetup= false;
 		_LastSheetId = sheet;
+#ifdef RYZOM_FORGE
+		_LastItemCreateTime = itemCreateTime;
+		_LastItemSerial = itemSerial;
+#endif
 		CSheetId sheetId(sheet);
 		CEntitySheet *pES = SheetMngr.get (sheetId);
 		if ((pES != nullptr) && (pES->type() == CEntitySheet::ITEM))
@@ -1456,10 +1426,9 @@ void CDBCtrlSheet::setupItem ()
 
 			// Update buff icons
 			updateCharacBuffs();
-
 #ifdef RYZOM_FORGE
-			// update item info markers
-			_ItemInfoChanged = true;
+			// Update enchant and boost icons
+			updateEnchantIcons();
 #endif
 		}
 		else
@@ -1470,6 +1439,21 @@ void CDBCtrlSheet::setupItem ()
 	// must update dispNumber for good quantity/quality.
 	else
 	{
+		// update the icons drawn from leaves of the item: these change without the sheet (a buff or an
+		// enchantment put on the item in the slot)
+		if (m_LastCharacBuffs != (sint32)getItemCharacBuffs())
+			updateCharacBuffs();
+#ifdef RYZOM_FORGE
+		for (uint i = 0; i < BRICK_ID_PACKING::NbEnchantIconValues; ++i)
+		{
+			if (m_LastEnchantIcons[i] != (sint32)getItemEnchantIcons(i))
+			{
+				updateEnchantIcons();
+				break;
+			}
+		}
+#endif
+
 		// update quantity
 		if (getStackable() > 1)
 		{
@@ -1535,15 +1519,6 @@ void CDBCtrlSheet::setupItem ()
 			_Useable = CSkillManager::getInstance()->checkBaseSkillMetRequirement(_ItemSheet->RequiredSkill, _ItemSheet->RequiredSkillLevel);
 	}
 */
-
-#ifdef RYZOM_FORGE
-	// at each frame, update item info icon if changed
-	if (_ItemInfoChanged)
-	{
-		_ItemInfoChanged = false;
-		setupItemInfoWaiter();
-	}
-#endif
 }
 
 
@@ -2639,7 +2614,12 @@ void CDBCtrlSheet::drawSheet (sint32 x, sint32 y, bool draging, bool showSelecti
 					// there is max 4 icons
 					sint32 hArea = (hSheet / 4);
 					sint32 xIcon = x;
+#ifdef RYZOM_FORGE
+					// move buff icons up a row, quantity text is displayed on bottom-left corner
+					sint32 yIcon = y + (_DispQuantity > 0 ? hArea : 0);
+#else
 					sint32 yIcon = y;
+#endif
 					for (uint i = 0; i < _BuffIcons.size(); ++i)
 					{
 						sint32 wIcon = _BuffIcons[i].IconW;
@@ -2650,12 +2630,21 @@ void CDBCtrlSheet::drawSheet (sint32 x, sint32 y, bool draging, bool showSelecti
 							hIcon = hArea;
 						}
 						rVR.drawRotFlipBitmap (_RenderLayer+1, xIcon, yIcon, wIcon, hIcon, 0, false, _BuffIcons[i].TextureId, fastMulRGB(curSheetColor, _BuffIcons[i].Color));
+#ifdef RYZOM_FORGE
+						xIcon += wIcon;
+						// move up the row for 3rd/4th icon
+						if (i % 3 == 1) {
+							xIcon = x;
+							yIcon += hIcon;
+						}
+#else
 						xIcon += wIcon / 2;
 						// move up the row for 3rd/4th icon
 						if (i % 3 == 1) {
 							xIcon = x;
 							yIcon += hIcon / 2;
 						}
+#endif
 					}
 				}
 
@@ -2670,17 +2659,13 @@ void CDBCtrlSheet::drawSheet (sint32 x, sint32 y, bool draging, bool showSelecti
 				}
 
 #ifdef RYZOM_FORGE
-				if (_ShowIconBuffs && 
-#else
-				if (
-#endif
-					!_EnchantIcons.empty())
+				if (_ShowIconBuffs && !_EnchantIcons.empty())
 				{
-					// should only only 2 icons at most
-					// draw them in single line, top-right
+					// draw icons in column of 3, top-right
 					sint32 hArea = (hSheet / 3);
 					sint32 xIcon = x + wSheet - 1;
-					sint32 yIcon = y + hSheet - 1/* - hArea*/;
+					sint32 yIcon = y + hSheet - 1;
+					sint32 yTop = yIcon;
 					// 0 is expected to be background
 					for (uint i = 1; i < _EnchantIcons.size(); ++i)
 					{
@@ -2698,9 +2683,23 @@ void CDBCtrlSheet::drawSheet (sint32 x, sint32 y, bool draging, bool showSelecti
 						}
 						yIcon -= hIcon;
 						rVR.drawRotFlipBitmap(_RenderLayer + 1, xIcon, yIcon, wIcon, hIcon, 0, false, _EnchantIcons[0].TextureId, fastMulRGB(curSheetColor, _EnchantIcons[0].Color));
-						rVR.drawRotFlipBitmap(_RenderLayer+1, xIcon, yIcon, wIcon, hIcon, 0, false, _EnchantIcons[i].TextureId, fastMulRGB(curSheetColor, _EnchantIcons[i].Color));
+						rVR.drawRotFlipBitmap(_RenderLayer + 1, xIcon, yIcon, wIcon, hIcon, 0, false, _EnchantIcons[i].TextureId, fastMulRGB(curSheetColor, _EnchantIcons[i].Color));
+
+						// the boost icons go over the enchant icons, by their order
+						if ((i - 1) < _BoostIcons.size())
+						{
+							rVR.drawRotFlipBitmap(_RenderLayer + 2, xIcon + wIcon - _BoostIcons[i - 1].IconW, yIcon, _BoostIcons[i - 1].IconW, _BoostIcons[i - 1].IconH, 0, false, _BoostIcons[i - 1].TextureId, fastMulRGB(curSheetColor, _BoostIcons[i - 1].Color));
+						}
+
+						// move to new column as needed
+						if (i % 3 == 0)
+						{
+							xIcon -= wIcon;
+							yIcon = yTop;
+						}
 					}
 				}
+#endif
 
 				// Draw Quality. -1 for lookandfeel. Draw it with global color
 				if (_DispQuality != -1)
@@ -3530,6 +3529,8 @@ void	CDBCtrlSheet::swapSheet(CDBCtrlSheet *other)
 		swapDBProps(getItemRMFaberStatTypePtr(), other->getItemRMFaberStatTypePtr());
 		swapDBProps(getItemPrerequisitValidPtr(), other->getItemPrerequisitValidPtr());
 #ifdef RYZOM_FORGE
+		for (uint i = 0; i < BRICK_ID_PACKING::NbEnchantIconValues; ++i)
+			swapDBProps(getItemEnchantIconsPtr(i), other->getItemEnchantIconsPtr(i));
 		swapDBProps(getItemSerialPtr(), other->getItemSerialPtr());
 		swapDBProps(getItemCreateTimePtr(), other->getItemCreateTimePtr());
 #endif
@@ -3644,64 +3645,6 @@ const COutpostBuildingSheet *CDBCtrlSheet::asOutpostBuildingSheet() const
 	return nullptr;
 }
 
-#ifdef RYZOM_FORGE
-// ***************************************************************************
-void	CDBCtrlSheet::setupItemInfoWaiter()
-{
-	const CItemSheet *item = asItemSheet();
-	if(!item)
-	{
-		clearIconBuffs();
-		return;
-	}
-
-	if (!useItemInfoForFamily(item->Family))
-	{
-		clearIconBuffs();
-		return;
-	}
-
-	if (getItemSerial() == 0 || getItemCreateTime() == 0)
-	{
-		clearIconBuffs();
-		return;
-	}
-
-	string luaMethodName = ((item->Family == ITEMFAMILY::CRYSTALLIZED_SPELL) ? "updateCrystallizedSpellTooltip" : "updateBuffItemTooltip");
-	CDBCtrlSheet *ctrlSheet = const_cast<CDBCtrlSheet*>(this);
-	uint itemSlotId = getInventory().getItemSlotId(ctrlSheet);
-
-	// Prepare the waiter for tooltips
-	_ItemInfoWaiter.ItemSheet= ctrlSheet->getSheetId();
-	_ItemInfoWaiter.LuaMethodName = luaMethodName;
-	_ItemInfoWaiter.ItemSlotId= itemSlotId;
-	_ItemInfoWaiter.CtrlSheet = ctrlSheet;
-
-	// send out request only if cache is not set
-	const CClientItemInfo *itemInfo = getInventory().getItemInfoCache(getItemSerial(), getItemCreateTime());
-	if (itemInfo)
-	{
-		infoReceived();
-	}
-	else
-	{
-		// Using isInventoryPresent/Available() will fail for packers when out of range
-		// Getting server item however will work correctly for packer/room/guild
-		const CItemImage *itemImage = getInventory().getServerItem(itemSlotId);
-		if (itemImage)
-		{
-			_ItemInfoWaiter.sendRequest();
-		}
-		else
-		{
-			// schedule for next draw() - if inventory should not be available (ie guild),
-			// but user opens it anyway, then this will loop back here on every draw()
-			_ItemInfoChanged = true;
-		}
-	}
-}
-#endif
-
 // ***************************************************************************
 void	CDBCtrlSheet::getContextHelp(std::string &help) const
 {
@@ -3764,14 +3707,12 @@ void	CDBCtrlSheet::getContextHelp(std::string &help) const
 		if(item)
 		{
 #ifdef RYZOM_FORGE
+			// The name, whatever context help the control has, for the items whose tooltip shows their item
+			// info. Their tooltip is getContextHelpToolTip(); this text is also the line of the item in a
+			// list, which asks nothing of the server and fills no tooltip window.
 			if (useItemInfoForFamily(item->Family))
 			{
-				// call lua function to update tooltip window
-				_ItemInfoWaiter.sendRequest();
-				help = _ItemInfoWaiter.infoValidated();
-				// its expected to get at least item name back
-				if (help.empty())
-					help = getItemActualName();
+				help = getItemActualName();
 			}
 			else
 #endif
@@ -3896,47 +3837,27 @@ void	CDBCtrlSheet::getContextHelp(std::string &help) const
 // ***************************************************************************
 void	CDBCtrlSheet::getContextHelpToolTip(std::string &help) const
 {
-#ifdef RYZOM_FORGE
-	// Special case for buff items and spell crystals, only for tooltips
-	if (getType() == CCtrlSheetInfo::SheetType_Item)
-	{
-		const CItemSheet *item = asItemSheet();
-		if (item)
-		{
-			if (useItemInfoForFamily(item->Family))
-			{
-				_ItemInfoWaiter.sendRequest();
-				help = _ItemInfoWaiter.infoValidated();
-				// its expected to get at least item name back: the waiter has no script to call
-				// for a control without serial, and the interface drops an empty tooltip
-				if (help.empty())
-					help = getItemActualName();
-				return;
-			}
-		}
-	}
-#else
-	// Special case for spell crystals, only for tooltips: the window lists the bricks of the spell
+	// Special case for the items whose tooltip shows their item info, only for tooltips: the script of the
+	// interface fills the tooltip window with it
 	uint itemSlotId;
-	if (getCrystallizedSpellInfoSlot(itemSlotId))
+	if (getItemInfoTooltipSlot(itemSlotId))
 	{
 		CDBCtrlSheet *ctrlSheet = const_cast<CDBCtrlSheet *>(this);
 		if (!getInventory().isItemInfoUpToDate(itemSlotId))
 		{
 			// Ask the server for the info: the tooltip is filled again when it arrives
-			s_CrystallizedSpellTooltipWaiter.ItemSheet = getSheetId();
-			s_CrystallizedSpellTooltipWaiter.ItemSlotId = itemSlotId;
-			s_CrystallizedSpellTooltipWaiter.CtrlSheet = ctrlSheet;
-			getInventory().addItemInfoWaiter(&s_CrystallizedSpellTooltipWaiter);
+			s_ItemInfoTooltipWaiter.ItemSheet = getSheetId();
+			s_ItemInfoTooltipWaiter.ItemSlotId = itemSlotId;
+			s_ItemInfoTooltipWaiter.CtrlSheet = ctrlSheet;
+			getInventory().addItemInfoWaiter(&s_ItemInfoTooltipWaiter);
 		}
 
-		help = CCrystallizedSpellTooltipWaiter::fillTooltip(ctrlSheet);
+		help = fillItemInfoTooltip(ctrlSheet);
 		// the script returns the name of the item: without it (script error, logged) the name is still shown
 		if (help.empty())
 			help = getItemActualName();
 		return;
 	}
-#endif
 
 	// Default
 	getContextHelp(help);
@@ -3950,14 +3871,13 @@ void	CDBCtrlSheet::getContextHelpToolTip(std::string &help) const
 	}
 }
 
-#ifndef RYZOM_FORGE
 // ***************************************************************************
-bool	CDBCtrlSheet::getCrystallizedSpellInfoSlot(uint &itemSlotId) const
+bool	CDBCtrlSheet::getItemInfoTooltipSlot(uint &itemSlotId) const
 {
 	if (getType() != CCtrlSheetInfo::SheetType_Item)
 		return false;
 	const CItemSheet *item = asItemSheet();
-	if (!item || item->Family != ITEMFAMILY::CRYSTALLIZED_SPELL)
+	if (!item || !useItemInfoForFamily(item->Family))
 		return false;
 
 	// The item info is the info of a slot of an inventory the server knows. A control on another branch
@@ -3966,13 +3886,19 @@ bool	CDBCtrlSheet::getCrystallizedSpellInfoSlot(uint &itemSlotId) const
 	CDBCtrlSheet *ctrlSheet = const_cast<CDBCtrlSheet *>(this);
 	uint slotId = getInventory().getItemSlotId(ctrlSheet);
 	bool isItemFromTrading = (slotId >> CItemInfos::SlotIdIndexBitSize) == INVENTORIES::trading;
-	if (!isItemFromTrading && getInventory().getItemSheetForSlotId(slotId) != (uint)getSheetId())
+#ifdef RYZOM_FORGE
+	// The item of a chat link is in a slot of its own inventory, which the client makes with the info that
+	// came with the link: nothing to check, and nothing to ask (the info is up to date)
+	bool isItemFromChatLink = getInventory().isItemLinkSlot(slotId);
+#else
+	bool isItemFromChatLink = false;
+#endif
+	if (!isItemFromTrading && !isItemFromChatLink && getInventory().getItemSheetForSlotId(slotId) != (uint)getSheetId())
 		return false;
 
 	itemSlotId = slotId;
 	return true;
 }
-#endif
 
 // ***************************************************************************
 bool	CDBCtrlSheet::canDropItem(CDBCtrlSheet *src) const
@@ -4180,11 +4106,12 @@ void CDBCtrlSheet::resetAllTexIDs()
 	_IconW = 0;
 	_IconH = 0;
 
-#ifdef RYZOM_FORGE
-	_ItemInfoChanged = true;
-#endif
-	_EnchantIcons.clear();
+	// The icons made from the leaves of the item go with it: none is drawn while the control shows no item
 	_BuffIcons.clear();
+#ifdef RYZOM_FORGE
+	_EnchantIcons.clear();
+	_BoostIcons.clear();
+#endif
 }
 
 
@@ -4270,6 +4197,9 @@ void CDBCtrlSheet::copyAspect(CDBCtrlSheet *dest)
 		// copy prerequisit valid flag
 		dest->setItemPrerequisitValid(getItemPrerequisitValid());
 #ifdef RYZOM_FORGE
+		// copy the bricks drawn on the icon of an enchanted item
+		for (uint i = 0; i < BRICK_ID_PACKING::NbEnchantIconValues; ++i)
+			dest->setItemEnchantIcons(i, getItemEnchantIcons(i));
 		// copy item serial
 		dest->setItemSerial(getItemSerial());
 		// copy item create time
@@ -4817,14 +4747,6 @@ sint32 CDBCtrlSheet::getItemCreateTime() const
 }
 
 // ***************************************************************************
-CCDBNodeLeaf *CDBCtrlSheet::getItemCreateTimePtr() const
-{
-	CCDBNodeBranch *root = getRootBranch();
-	if (!root) return NULL;
-	return dynamic_cast<CCDBNodeLeaf *>(root->getNode(ICDBNode::CTextId("CREATE_TIME"), false));
-}
-
-// ***************************************************************************
 void CDBCtrlSheet::setItemCreateTime(sint32 ct)
 {
 	CCDBNodeLeaf *node = getItemCreateTimePtr();
@@ -4841,19 +4763,34 @@ sint32 CDBCtrlSheet::getItemSerial() const
 }
 
 // ***************************************************************************
-CCDBNodeLeaf *CDBCtrlSheet::getItemSerialPtr() const
-{
-	CCDBNodeBranch *root = getRootBranch();
-	if (!root) return NULL;
-	return dynamic_cast<CCDBNodeLeaf *>(root->getNode(ICDBNode::CTextId("SERIAL"), false));
-}
-
-// ***************************************************************************
 void CDBCtrlSheet::setItemSerial(sint32 rf)
 {
 	CCDBNodeLeaf *node = getItemSerialPtr();
 	if (!node) return;
 	node->setValue32(rf);
+}
+
+// ***************************************************************************
+uint32 CDBCtrlSheet::getItemEnchantIcons(uint index) const
+{
+	CCDBNodeLeaf *node = getItemEnchantIconsPtr(index);
+	if (!node) return 0;
+	return (uint32)node->getValue32();
+}
+
+// ***************************************************************************
+CCDBNodeLeaf *CDBCtrlSheet::getItemEnchantIconsPtr(uint index) const
+{
+	nlassert(index < BRICK_ID_PACKING::NbEnchantIconValues);
+	return m_EnchantIconsLeaf[index];
+}
+
+// ***************************************************************************
+void CDBCtrlSheet::setItemEnchantIcons(uint index, uint32 val)
+{
+	CCDBNodeLeaf *node = getItemEnchantIconsPtr(index);
+	if (!node) return;
+	node->setValue32((sint32)val);
 }
 
 #endif
@@ -4952,14 +4889,6 @@ uint8 CDBCtrlSheet::getItemCharacBuffs() const
 {
 	CCDBNodeLeaf *node = getItemCharacBuffsPtr();
 	return (node ? (uint8)node->getValue8() : 0);
-}
-
-// ***************************************************************************
-CCDBNodeLeaf *CDBCtrlSheet::getItemCharacBuffsPtr() const
-{
-	CCDBNodeBranch *root = getRootBranch();
-	if (!root) return nullptr;
-	return dynamic_cast<CCDBNodeLeaf *>(root->getNode(ICDBNode::CTextId("CHARAC_BUFFS"), false));
 }
 
 // ***************************************************************************
@@ -5162,27 +5091,15 @@ std::string CDBCtrlSheet::getContextHelpWindowName() const
 	{
 		return "action_context_help";
 	}
-#ifdef RYZOM_FORGE
-	if (getType() == CCtrlSheetInfo::SheetType_Item)
-	{
-		const CItemSheet	*item= asItemSheet();
-		if(item && useItemInfoForFamily(item->Family))
-		{
-			if (item->Family == ITEMFAMILY::CRYSTALLIZED_SPELL)
-			{
-				return "crystallized_spell_context_help";
-			}
-			else
-			{
-				return "buff_item_context_help";
-			}
-		}
-	}
-#else
+	// The window the script of the interface fills for an item whose tooltip shows its item info
 	uint itemSlotId;
-	if (getCrystallizedSpellInfoSlot(itemSlotId))
-		return "crystallized_spell_context_help";
-#endif
+	if (getItemInfoTooltipSlot(itemSlotId))
+	{
+		const char *luaMethodName;
+		const char *windowName;
+		getItemInfoTooltipNames(asItemSheet()->Family, luaMethodName, windowName);
+		return windowName;
+	}
 	return CCtrlBase::getContextHelpWindowName();
 }
 

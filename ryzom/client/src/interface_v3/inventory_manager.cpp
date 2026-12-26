@@ -132,6 +132,13 @@ CItemImage::CItemImage()
 	Weight = nullptr;
 	NameId = nullptr;
 	InfoVersion = nullptr;
+	ResaleFlag = nullptr;
+#ifdef RYZOM_FORGE
+	for (uint i = 0; i < BRICK_ID_PACKING::NbEnchantIconValues; ++i)
+		EnchantIcons[i] = nullptr;
+	CreateTime = nullptr;
+	Serial = nullptr;
+#endif
 }
 
 // *************************************************************************************************
@@ -148,147 +155,16 @@ void CItemImage::build(CCDBNodeBranch *branch)
 	NameId = dynamic_cast<CCDBNodeLeaf *>(branch->getNode(ICDBNode::CTextId("NAMEID"), false));
 	InfoVersion= dynamic_cast<CCDBNodeLeaf *>(branch->getNode(ICDBNode::CTextId("INFO_VERSION"), false));
 	ResaleFlag = dynamic_cast<CCDBNodeLeaf *>(branch->getNode(ICDBNode::CTextId("RESALE_FLAG"), false));
+#ifdef RYZOM_FORGE
+	for (uint i = 0; i < BRICK_ID_PACKING::NbEnchantIconValues; ++i)
+		EnchantIcons[i] = dynamic_cast<CCDBNodeLeaf *>(branch->getNode(ICDBNode::CTextId(toString("ENCHANT_ICONS%u", i)), false));
+	CreateTime = dynamic_cast<CCDBNodeLeaf *>(branch->getNode(ICDBNode::CTextId("CREATE_TIME"), false));
+	Serial = dynamic_cast<CCDBNodeLeaf *>(branch->getNode(ICDBNode::CTextId("SERIAL"), false));
+#endif
 
 	// Should always have at least those one:(ie all but Price)
 	nlassert(Sheet && Quality && Quantity && UserColor && Weight && NameId && InfoVersion);
 }
-
-#ifdef RYZOM_FORGE
-
-// *************************************************************************************************
-void CItemInfoCache::load(const std::string &filename)
-{
-	try
-	{
-		CIFile f;
-		if (f.open(filename))
-		{
-			serial(f);
-		}
-	} catch(...)
-	{ }
-}
-
-void CItemInfoCache::save(const std::string &filename)
-{
-	try
-	{
-		COFile f;
-		if (f.open(filename))
-		{
-			serial(f);
-		}
-	}catch(...)
-	{ }
-}
-
-void CItemInfoCache::serial(NLMISC::IStream &s)
-{
-	s.serialCheck(NELID("METI"));
-	uint ver = 1;
-	s.serialVersion(ver);
-
-	uint8 byte = 1;
-	if (s.isReading())
-	{
-		_ItemInfoCacheMap.clear();
-		while(true)
-		{
-			uint64 key;
-
-			s.serial(byte);
-			if (byte == 0)
-			{
-				break;
-			}
-			s.serial(key);
-			s.serial(_ItemInfoCacheMap[key].CacheCycle);
-			_ItemInfoCacheMap[key].serial(s);
-
-			// these are not used in item info cache
-			_ItemInfoCacheMap[key].InfoVersionFromMsg = 0;
-			_ItemInfoCacheMap[key].InfoVersionFromSlot = 0;
-			_ItemInfoCacheMap[key].InfoVersionSlotServerWaiting = 0;
-		}
-	}
-	else
-	{
-		byte = 1;
-		TItemInfoCacheMap::iterator it = _ItemInfoCacheMap.begin();
-		while (it != _ItemInfoCacheMap.end())
-		{
-			// purge item from cache if not encountered in X save
-			if (it->second.CacheCycle < 10000)
-			{
-				// 'record exists' byte
-				s.serial(byte);
-
-				// item id (serial << 32 | createTime)
-				uint64 key = it->first;
-				s.serial(key);
-
-				uint32 cycle = it->second.CacheCycle+1;
-				s.serial(cycle);
-
-				// item info
-				it->second.serial(s);
-			}
-
-			++it;
-		}
-		// eof of records byte
-		byte = 0;
-		s.serial(byte);
-	}
-}
-
-const CClientItemInfo *CItemInfoCache::getItemInfo(uint32 serial, uint32 createTime) const
-{
-	if (serial > 0 && createTime > 0)
-	{
-		uint64 itemId = ((uint64)serial << 32) | createTime;
-		return getItemInfo(itemId);
-	}
-
-	return NULL;
-}
-
-const CClientItemInfo *CItemInfoCache::getItemInfo(uint64 itemId) const
-{
-	if (itemId > 0)
-	{
-		TItemInfoCacheMap::const_iterator it = _ItemInfoCacheMap.find(itemId);
-		if (it != _ItemInfoCacheMap.end())
-			return &(it->second);
-	}
-
-	return NULL;
-}
-
-void CItemInfoCache::readFromImpulse(uint64 itemId, CItemInfos itemInfo)
-{
-	if (itemId > 0)
-	{
-		_ItemInfoCacheMap[itemId].readFromImpulse(itemInfo);
-		_ItemInfoCacheMap[itemId].CacheCycle = 0;
-	}
-}
-
-void CItemInfoCache::debugItemInfoCache() const
-{
-	nlinfo("ItemInfoCache: %d entries", _ItemInfoCacheMap.size());
-	uint count = 0;
-	for (TItemInfoCacheMap::const_iterator it = _ItemInfoCacheMap.begin(); it != _ItemInfoCacheMap.end(); ++it)
-	{
-		uint32 serial = (it->first >> 32) & 0xFFFFFFFF;
-		uint32 created = it->first & 0xFFFFFFFF;
-		nlinfo("[%-4d] cacheCycle:%d, serial:%d, createTime:%d", count++, it->second.CacheCycle, serial, created);
-	}
-	CInterfaceManager	*pIM= CInterfaceManager::getInstance();
-	pIM->displaySystemInfo(toString("ItemInfoCache: %d entries written to client.log", _ItemInfoCacheMap.size()));
-}
-
-#endif
 
 // *************************************************************************************************
 // CInventoryManager
@@ -318,22 +194,12 @@ CInventoryManager::CInventoryManager()
 		BagItemEquipped[i]= false;
 	}
 
-#ifdef RYZOM_FORGE
-
-	_ItemInfoCacheFilename = toString("save/item_infos_%d.cache", CharacterHomeSessionId.asInt());
-	_ItemInfoCache.load(_ItemInfoCacheFilename);
-
-#endif
-
 	nlctassert(NumInventories== sizeof(InventoryIndexes)/sizeof(InventoryIndexes[0]));
 }
 
 // ***************************************************************************
 CInventoryManager::~CInventoryManager()
 {
-#ifdef RYZOM_FORGE
-	_ItemInfoCache.save(_ItemInfoCacheFilename);
-#endif
 }
 
 // *************************************************************************************************
@@ -3489,14 +3355,6 @@ uint				CInventoryManager::getItemSheetForSlotId(uint slotId) const
 	return 0;
 }
 
-#ifdef RYZOM_FORGE
-// ***************************************************************************
-const	CClientItemInfo *CInventoryManager::getItemInfoCache(uint32 serial, uint32 createTime) const
-{
-	return _ItemInfoCache.getItemInfo(serial, createTime);
-}
-#endif
-
 // ***************************************************************************
 const	CClientItemInfo	&CInventoryManager::getItemInfo(uint slotId) const
 {
@@ -3778,14 +3636,6 @@ void			CInventoryManager::debugItemInfoWaiters()
 		}
 	}
 }
-
-// ***************************************************************************
-#ifdef RYZOM_FORGE
-void			CInventoryManager::debugItemInfoCache() const
-{
-	_ItemInfoCache.debugItemInfoCache();
-}
-#endif
 
 // ***************************************************************************
 void CInventoryManager::sortBag()

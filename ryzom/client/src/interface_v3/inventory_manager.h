@@ -30,6 +30,9 @@
 #include "game_share/temp_inventory_mode.h"
 #include "game_share/inventories.h"
 #include "game_share/bot_chat_types.h"
+#ifdef RYZOM_FORGE
+#include "game_share/brick_id_packing.h"
+#endif
 
 namespace NLMISC{
 class CCDBNodeBranch;
@@ -71,6 +74,13 @@ public:
 	NLMISC::CCDBNodeLeaf *NameId;
 	NLMISC::CCDBNodeLeaf *InfoVersion;
 	NLMISC::CCDBNodeLeaf *ResaleFlag;
+#ifdef RYZOM_FORGE
+	// The bricks drawn on the icon of an enchanted item (ENCHANT_ICONS0 to ENCHANT_ICONS2, brick_id_packing.h)
+	NLMISC::CCDBNodeLeaf *EnchantIcons[BRICK_ID_PACKING::NbEnchantIconValues];
+	// The id of the item
+	NLMISC::CCDBNodeLeaf *CreateTime;
+	NLMISC::CCDBNodeLeaf *Serial;
+#endif
 
 public:
 	// ctor
@@ -89,6 +99,11 @@ public:
 	uint8  getInfoVersion() const					{ return (uint8)			(InfoVersion ? (uint8) InfoVersion->getValue8() : 0); }
 	uint8  getResaleFlag() const					{ return (uint8)			(ResaleFlag ? (uint8) ResaleFlag->getValue8() : 0); }
 	bool   getLockedByOwner() const                 { return (bool)             (ResaleFlag ? (ResaleFlag->getValue8() == BOTCHATTYPE::ResaleKOLockedByOwner) : false); }
+#ifdef RYZOM_FORGE
+	uint32 getEnchantIcons(uint index) const		{ nlassert(index < BRICK_ID_PACKING::NbEnchantIconValues); return (uint32)(EnchantIcons[index] ? EnchantIcons[index]->getValue32() : 0); }
+	uint32 getCreateTime() const					{ return (uint32)			(CreateTime ? CreateTime->getValue32() : 0); }
+	uint32 getSerial() const						{ return (uint32)			(Serial ? Serial->getValue32() : 0); }
+#endif
 	//
 	void   setSheetID(uint32 si)					{ if (Sheet) Sheet->setValue32((sint32) si); }
 	void   setQuality(uint16 quality)				{ if (Quality) Quality->setValue16((sint16) quality); }
@@ -100,6 +115,11 @@ public:
 	void   setNameId(uint32 nid)					{ if (NameId) NameId->setValue32((sint32) nid); }
 	void   setInfoVersion(uint8 iv)					{ if (InfoVersion) InfoVersion->setValue8((sint8) iv); }
 	void   setResaleFlag(uint8 resale)				{ if (ResaleFlag) ResaleFlag->setValue8(resale); }
+#ifdef RYZOM_FORGE
+	void   setEnchantIcons(uint index, uint32 val)	{ nlassert(index < BRICK_ID_PACKING::NbEnchantIconValues); if (EnchantIcons[index]) EnchantIcons[index]->setValue32((sint32) val); }
+	void   setCreateTime(uint32 create_time)		{ if (CreateTime) CreateTime->setValue32((sint32) create_time); }
+	void   setSerial(uint32 serial)					{ if (Serial) Serial->setValue32((sint32) serial); }
+#endif
 };
 
 
@@ -115,15 +135,11 @@ public:
 	// This is the InfoVersionFromSlot when last request was sent to server
 	uint16				InfoVersionSlotServerWaiting;
 
-	// Used to track cache age (reset on use, +1 on every save)
-	uint32				CacheCycle;
-
 	CClientItemInfo()
 	{
 		InfoVersionFromMsg= 0;
 		InfoVersionFromSlot= 0;
 		InfoVersionSlotServerWaiting= 0;
-		CacheCycle= 0;
 	}
 
 	/// Set InfoVersion from Info message (info requested by the player)
@@ -132,30 +148,6 @@ public:
 	/// Set InfoVersion from a refresh message (to prevent missing a change when InfoVersion in the database has reached a complete cycle)
 	void			refreshInfoVersion(uint8 infoVersion) { InfoVersionFromMsg= infoVersion; }
 };
-
-#ifdef RYZOM_FORGE
-
-class CItemInfoCache
-{
-public:
-	void load(const std::string &filename);
-	void save(const std::string &filename);
-	void serial(NLMISC::IStream &s);
-
-	// retrieve pointer to item info or null if error
-	const CClientItemInfo *getItemInfo(uint32 serial, uint32 createTime) const;
-	const CClientItemInfo *getItemInfo(uint64 itemId) const;
-
-	// set/update item info in cache
-	void readFromImpulse(uint64 itemId, CItemInfos itemInfo);
-	void debugItemInfoCache() const;
-
-private:
-	typedef std::map<uint64, CClientItemInfo> TItemInfoCacheMap;
-	TItemInfoCacheMap _ItemInfoCacheMap;
-};
-
-#endif
 
 // ***************************************************************************
 /** This manager gives direct access to inventory slots (bag, temporary inventory, hands, and equip inventory)
@@ -297,11 +289,9 @@ public:
 		// clang-format off
 		CItemInfos::TSlotId	getItemSlotId(CDBCtrlSheet *ctrl);
 		CItemInfos::TSlotId	getItemSlotId(const std::string &itemDb, uint slotIndex);
+		// The info last received for the slot. Until isItemInfoUpToDate(slotId) it may be the info of an item
+		// that was in the slot before.
 		const	CClientItemInfo	&getItemInfo(uint slotId) const;
-#ifdef RYZOM_FORGE
-		// get item info from cache
-		const	CClientItemInfo *getItemInfoCache(uint32 serial, uint32 createTime) const;
-#endif
 		uint				getItemSheetForSlotId(uint slotId) const;
 		// Returns true if the item info is already in slot cache
 		bool				isItemInfoAvailable(uint slotId) const;
@@ -319,9 +309,6 @@ public:
 		void				onUpdateEquipHands();
 		// Log for debug
 		void				debugItemInfoWaiters();
-#ifdef RYZOM_FORGE
-		void				debugItemInfoCache() const;
-#endif
 
 		void				sortBag();
 		// clang-format on
@@ -367,10 +354,6 @@ private:
 		CDBCtrlSheet	*DNDCurrentItem;
 
 	// ItemExtraInfo management.
-#ifdef RYZOM_FORGE
-		std::string								_ItemInfoCacheFilename;
-		CItemInfoCache							_ItemInfoCache;
-#endif
 		typedef std::map<uint, CClientItemInfo>	TItemInfoMap;
 		TItemInfoMap							_ItemInfoMap;
 		typedef std::list<IItemInfoWaiter*>		TItemInfoWaiters;

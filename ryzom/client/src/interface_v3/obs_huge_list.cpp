@@ -171,6 +171,12 @@ bool CHugeListObs::init()
 				_Items[k].NameId = NLGUI::CDBManager::getInstance()->getDbProp(toString((dbPath + ":%d:NAMEID").c_str(), (int) k), false);
 				_Items[k].UserColor = NLGUI::CDBManager::getInstance()->getDbProp(toString((dbPath + ":%d:USER_COLOR").c_str(), (int) k), false);
 				_Items[k].CharacBuffs = NLGUI::CDBManager::getInstance()->getDbProp(toString((dbPath + ":%d:CHARAC_BUFFS").c_str(), (int) k), false);
+#ifdef RYZOM_FORGE
+				for (uint i = 0; i < BRICK_ID_PACKING::NbEnchantIconValues; ++i)
+					_Items[k].EnchantIcons[i] = NLGUI::CDBManager::getInstance()->getDbProp(toString((dbPath + ":%d:ENCHANT_ICONS%u").c_str(), (int) k, i), false);
+				_Items[k].CreateTime = NLGUI::CDBManager::getInstance()->getDbProp(toString((dbPath + ":%d:CREATE_TIME").c_str(), (int) k), false);
+				_Items[k].Serial = NLGUI::CDBManager::getInstance()->getDbProp(toString((dbPath + ":%d:SERIAL").c_str(), (int) k), false);
+#endif
 				_Items[k].Enchant = NLGUI::CDBManager::getInstance()->getDbProp(toString((dbPath + ":%d:ENCHANT").c_str(), (int) k), false);
 				_Items[k].RMClassType = NLGUI::CDBManager::getInstance()->getDbProp(toString((dbPath + ":%d:RM_CLASS_TYPE").c_str(), (int) k), false);
 				_Items[k].RMFaberStatType = NLGUI::CDBManager::getInstance()->getDbProp(toString((dbPath + ":%d:RM_FABER_STAT_TYPE").c_str(), (int) k), false);
@@ -203,6 +209,12 @@ bool CHugeListObs::init()
 				_Items[k].NameId = NLGUI::CDBManager::getInstance()->getDbProp(toString((dbPath + ":%d:NAMEID").c_str(), (int) k), false);
 				_Items[k].UserColor = NLGUI::CDBManager::getInstance()->getDbProp(toString((dbPath + ":%d:USER_COLOR").c_str(), (int) k), false);
 				_Items[k].CharacBuffs = NLGUI::CDBManager::getInstance()->getDbProp(toString((dbPath + ":%d:CHARAC_BUFFS").c_str(), (int) k), false);
+#ifdef RYZOM_FORGE
+				for (uint i = 0; i < BRICK_ID_PACKING::NbEnchantIconValues; ++i)
+					_Items[k].EnchantIcons[i] = NLGUI::CDBManager::getInstance()->getDbProp(toString((dbPath + ":%d:ENCHANT_ICONS%u").c_str(), (int) k, i), false);
+				_Items[k].CreateTime = NLGUI::CDBManager::getInstance()->getDbProp(toString((dbPath + ":%d:CREATE_TIME").c_str(), (int) k), false);
+				_Items[k].Serial = NLGUI::CDBManager::getInstance()->getDbProp(toString((dbPath + ":%d:SERIAL").c_str(), (int) k), false);
+#endif
 				_Items[k].Enchant = NLGUI::CDBManager::getInstance()->getDbProp(toString((dbPath + ":%d:ENCHANT").c_str(), (int) k), false);
 				_Items[k].RMClassType = NLGUI::CDBManager::getInstance()->getDbProp(toString((dbPath + ":%d:RM_CLASS_TYPE").c_str(), (int) k), false);
 				_Items[k].RMFaberStatType = NLGUI::CDBManager::getInstance()->getDbProp(toString((dbPath + ":%d:RM_FABER_STAT_TYPE").c_str(), (int) k), false);
@@ -394,7 +406,13 @@ void CHugeListObs::update(ICDBNode * /* node */)
 				page.Items[k].Weight= (uint16) _Items[k].Weight->getValue16();
 				page.Items[k].NameId= (uint32) _Items[k].NameId->getValue32();
 				page.Items[k].UserColor = _Items[k].UserColor->getValue32();
-				page.Items[k].CharacBuffs = _Items[k].CharacBuffs->getValue32();
+				page.Items[k].CharacBuffs = _Items[k].CharacBuffs ? _Items[k].CharacBuffs->getValue32() : 0;
+#ifdef RYZOM_FORGE
+				for (uint i = 0; i < BRICK_ID_PACKING::NbEnchantIconValues; ++i)
+					page.Items[k].EnchantIcons[i] = _Items[k].EnchantIcons[i] ? (uint32)_Items[k].EnchantIcons[i]->getValue32() : 0;
+				page.Items[k].CreateTime = _Items[k].CreateTime ? (uint32)_Items[k].CreateTime->getValue32() : 0;
+				page.Items[k].Serial = _Items[k].Serial ? (uint32)_Items[k].Serial->getValue32() : 0;
+#endif
 				page.Items[k].Enchant = _Items[k].Enchant->getValue32();
 				page.Items[k].RMClassType = _Items[k].RMClassType->getValue32();
 				page.Items[k].RMFaberStatType = _Items[k].RMFaberStatType->getValue32();
@@ -433,7 +451,13 @@ void CHugeListObs::update(ICDBNode * /* node */)
 				page.Items[k].Weight= (uint16) _Items[k].Weight->getValue16();
 				page.Items[k].NameId= (uint32) _Items[k].NameId->getValue32();
 				page.Items[k].UserColor = _Items[k].UserColor->getValue32();
-				page.Items[k].CharacBuffs = _Items[k].CharacBuffs->getValue32();
+				page.Items[k].CharacBuffs = _Items[k].CharacBuffs ? _Items[k].CharacBuffs->getValue32() : 0;
+#ifdef RYZOM_FORGE
+				for (uint i = 0; i < BRICK_ID_PACKING::NbEnchantIconValues; ++i)
+					page.Items[k].EnchantIcons[i] = _Items[k].EnchantIcons[i] ? (uint32)_Items[k].EnchantIcons[i]->getValue32() : 0;
+				page.Items[k].CreateTime = _Items[k].CreateTime ? (uint32)_Items[k].CreateTime->getValue32() : 0;
+				page.Items[k].Serial = _Items[k].Serial ? (uint32)_Items[k].Serial->getValue32() : 0;
+#endif
 				page.Items[k].Enchant = _Items[k].Enchant->getValue32();
 				page.Items[k].RMClassType = _Items[k].RMClassType->getValue32();
 				page.Items[k].RMFaberStatType = _Items[k].RMFaberStatType->getValue32();
@@ -591,6 +615,17 @@ void CHugeListObs::updateUIItemPage(uint index)
 				if (leaf) leaf->setValue32(currItem.UserColor);
 				leaf = NLGUI::CDBManager::getInstance()->getDbProp(dbPath + toString(k + index * TRADE_PAGE_NUM_ITEMS) + ":CHARAC_BUFFS", false);
 				if (leaf) leaf->setValue32(currItem.CharacBuffs);
+#ifdef RYZOM_FORGE
+				for (uint i = 0; i < BRICK_ID_PACKING::NbEnchantIconValues; ++i)
+				{
+					leaf = NLGUI::CDBManager::getInstance()->getDbProp(dbPath + toString(k + index * TRADE_PAGE_NUM_ITEMS) + toString(":ENCHANT_ICONS%u", i), false);
+					if (leaf) leaf->setValue32((sint32)currItem.EnchantIcons[i]);
+				}
+				leaf = NLGUI::CDBManager::getInstance()->getDbProp(dbPath + toString(k + index * TRADE_PAGE_NUM_ITEMS) + ":CREATE_TIME", false);
+				if (leaf) leaf->setValue32((sint32)currItem.CreateTime);
+				leaf = NLGUI::CDBManager::getInstance()->getDbProp(dbPath + toString(k + index * TRADE_PAGE_NUM_ITEMS) + ":SERIAL", false);
+				if (leaf) leaf->setValue32((sint32)currItem.Serial);
+#endif
 				leaf = NLGUI::CDBManager::getInstance()->getDbProp(dbPath + toString(k + index * TRADE_PAGE_NUM_ITEMS) + ":ENCHANT", false);
 				if (leaf) leaf->setValue32(currItem.Enchant);
 				leaf = NLGUI::CDBManager::getInstance()->getDbProp(dbPath + toString(k + index * TRADE_PAGE_NUM_ITEMS) + ":RM_CLASS_TYPE", false);
@@ -636,6 +671,17 @@ void CHugeListObs::updateUIItemPage(uint index)
 				if (leaf) leaf->setValue32(currItem.UserColor);
 				leaf = NLGUI::CDBManager::getInstance()->getDbProp(dbPath + toString(k + index * TRADE_PAGE_NUM_ITEMS) + ":CHARAC_BUFFS", false);
 				if (leaf) leaf->setValue32(currItem.CharacBuffs);
+#ifdef RYZOM_FORGE
+				for (uint i = 0; i < BRICK_ID_PACKING::NbEnchantIconValues; ++i)
+				{
+					leaf = NLGUI::CDBManager::getInstance()->getDbProp(dbPath + toString(k + index * TRADE_PAGE_NUM_ITEMS) + toString(":ENCHANT_ICONS%u", i), false);
+					if (leaf) leaf->setValue32((sint32)currItem.EnchantIcons[i]);
+				}
+				leaf = NLGUI::CDBManager::getInstance()->getDbProp(dbPath + toString(k + index * TRADE_PAGE_NUM_ITEMS) + ":CREATE_TIME", false);
+				if (leaf) leaf->setValue32((sint32)currItem.CreateTime);
+				leaf = NLGUI::CDBManager::getInstance()->getDbProp(dbPath + toString(k + index * TRADE_PAGE_NUM_ITEMS) + ":SERIAL", false);
+				if (leaf) leaf->setValue32((sint32)currItem.Serial);
+#endif
 				leaf = NLGUI::CDBManager::getInstance()->getDbProp(dbPath + toString(k + index * TRADE_PAGE_NUM_ITEMS) + ":ENCHANT", false);
 				if (leaf) leaf->setValue32(currItem.Enchant);
 				leaf = NLGUI::CDBManager::getInstance()->getDbProp(dbPath + toString(k + index * TRADE_PAGE_NUM_ITEMS) + ":RM_CLASS", false);
