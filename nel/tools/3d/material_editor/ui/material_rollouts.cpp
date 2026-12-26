@@ -32,8 +32,6 @@
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QFileInfo>
-#include <QMimeData>
-#include <QUrl>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -59,6 +57,7 @@
 
 #include <cmath>
 #include <functional>
+#include <memory>
 
 using namespace NLMTLUI;
 
@@ -488,48 +487,19 @@ public:
 	QSize sizeHint() const override { return QSize(220, m_Edit->sizeHint().height()); }
 	QSize minimumSizeHint() const override { return QSize(80, m_Edit->sizeHint().height()); }
 
-	/// One local texture file of the kinds the map buttons take; empty otherwise
-	static QString droppedFile(const QMimeData *data)
-	{
-		if (!data || !data->hasUrls() || data->urls().size() != 1 || !data->urls().first().isLocalFile())
-			return QString();
-		const QString path = data->urls().first().toLocalFile();
-		return CMapButton::defaultExtensions().contains(QFileInfo(path).suffix().toLower()) ? path : QString();
-	}
-
 	std::function<void(const QString &)> Dropped;
 
 protected:
-	void dragEnterEvent(QDragEnterEvent *event) override { acceptIfTexture(event); }
-	void dragMoveEvent(QDragMoveEvent *event) override { acceptIfTexture(event); }
+	void dragEnterEvent(QDragEnterEvent *event) override { CMapButton::takeDrag(event, isEnabled(), CMapButton::defaultExtensions()); }
+	void dragMoveEvent(QDragMoveEvent *event) override { CMapButton::takeDrag(event, isEnabled(), CMapButton::defaultExtensions()); }
 	void dropEvent(QDropEvent *event) override
 	{
-		const QString path = droppedFile(event->mimeData());
-		if (!isEnabled() || path.isEmpty())
-		{
-			event->ignore();
-			return;
-		}
-		event->setDropAction(Qt::CopyAction);
-		event->accept();
-		if (Dropped)
-			Dropped(QFileInfo(path).absoluteFilePath());
+		const QString file = CMapButton::takeDrag(event, isEnabled(), CMapButton::defaultExtensions());
+		if (Dropped && !file.isEmpty())
+			Dropped(file);
 	}
 
 private:
-	void acceptIfTexture(QDropEvent *event)
-	{
-		if (isEnabled() && !droppedFile(event->mimeData()).isEmpty())
-		{
-			event->setDropAction(Qt::CopyAction);
-			event->accept();
-		}
-		else
-		{
-			event->ignore();
-		}
-	}
-
 	QLabel *m_Caption;
 	QLineEdit *m_Edit;
 };
@@ -809,16 +779,7 @@ void CMaterialRollouts::buildMultiBitmap(CRolloutLayout *l)
 		m_MultiFields[k]->setObjectName("multiFile_" + n);
 		field->setObjectName("multiFileField_" + n);
 		// a file dropped on the field is that ID's, with the checks of Get
-		field->Dropped = [this, k](const QString &path) {
-			if (m_MultiSlot < 0 || !m_Target)
-				return;
-			STextureChange change;
-			change.Kind = STextureChange::SetMultiFile;
-			change.Slot = (uint)m_MultiSlot;
-			change.MultiIndex = (int)k;
-			change.AbsolutePath = path;
-			changeTexture(change);
-		};
+		field->Dropped = [this, k](const QString &path) { changeMultiFile((int)k, STextureChange::SetMultiFile, path); };
 		m_MultiGet[k] = l->addButton("browse" + n, QStringLiteral("Get"), attrs().left().width(34));
 		m_MultiView[k] = l->addButton("view" + n, QStringLiteral("View"), attrs().width(40));
 		m_MultiView[k]->setToolTip(QStringLiteral("Show the file in the file manager of the system"));
@@ -833,23 +794,49 @@ void CMaterialRollouts::buildMultiBitmap(CRolloutLayout *l)
 				m_Chooser->showInFolder(file);
 		});
 		connect(m_MultiFields[k], &QWidget::customContextMenuRequested, this, [this, index](const QPoint &pos) {
-			if (m_MultiSlot < 0 || !m_Target)
-				return;
-			QMenu menu;
-			QAction *clear = menu.addAction(QStringLiteral("Clear"));
-			QString reason;
-			clear->setEnabled(!m_MultiFields[index]->text().isEmpty()
-			    && m_Target->canChangeTexture((uint)m_MultiSlot, STextureChange::ClearMultiFile, reason));
-			if (menu.exec(m_MultiFields[index]->mapToGlobal(pos)) == clear)
-			{
-				STextureChange change;
-				change.Kind = STextureChange::ClearMultiFile;
-				change.Slot = (uint)m_MultiSlot;
-				change.MultiIndex = index;
-				changeTexture(change);
-			}
+			const std::unique_ptr<QMenu> menu(createMultiFileMenu(index));
+			if (menu)
+				menu->exec(m_MultiFields[index]->mapToGlobal(pos));
 		});
 	}
+}
+
+void CMaterialRollouts::changeMultiFile(int index, STextureChange::TKind kind, const QString &file)
+{
+	if (m_MultiSlot < 0 || !m_Target)
+		return;
+	STextureChange change;
+	change.Kind = kind;
+	change.Slot = (uint)m_MultiSlot;
+	change.MultiIndex = index;
+	change.AbsolutePath = file;
+	changeTexture(change);
+}
+
+QMenu *CMaterialRollouts::createMultiFileMenu(int index)
+{
+	if (m_MultiSlot < 0 || !m_Target)
+		return nullptr;
+	QString clearReason, setReason;
+	const bool clearable = m_Target->canChangeTexture((uint)m_MultiSlot, STextureChange::ClearMultiFile, clearReason);
+	const bool settable = m_Target->canChangeTexture((uint)m_MultiSlot, STextureChange::SetMultiFile, setReason);
+	const QString file = m_MultiFields[index]->property("resolvedPath").toString();
+	QMenu *menu = new QMenu(m_MultiFields[index]);
+	const CMapButton::SFileActions actions = CMapButton::addFileActions(menu, !m_MultiFields[index]->text().isEmpty(), clearable, clearReason,
+	    file.isEmpty() ? QString() : NLMTLDOC::pathInText(file), CMapButton::defaultExtensions());
+	if (!settable)
+	{
+		actions.Paste->setEnabled(false);
+		actions.Paste->setToolTip(setReason);
+		menu->setToolTipsVisible(true);
+	}
+	connect(actions.Clear, &QAction::triggered, this, [this, index]() { changeMultiFile(index, STextureChange::ClearMultiFile); });
+	connect(actions.Paste, &QAction::triggered, this, [this, index]() {
+		const QString pasted = CMapButton::clipboardFile(CMapButton::defaultExtensions());
+		if (!pasted.isEmpty())
+			changeMultiFile(index, STextureChange::SetMultiFile, pasted);
+	});
+	return menu;
 }
 
 int CMaterialRollouts::addBinding(const SBinding &binding)

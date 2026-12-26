@@ -30,6 +30,8 @@
 #include <QAbstractButton>
 #include <QStringList>
 
+class QAction;
+class QDropEvent;
 class QMenu;
 class QMimeData;
 
@@ -76,6 +78,22 @@ public:
 	/// The extensions a button takes unless told otherwise: tga, png, dds, jpg, jpeg
 	static QStringList defaultExtensions();
 	void setAcceptedExtensions(const QStringList &extensions) { m_Extensions = extensions; }
+
+	/// Takes a drag or a drop, as a copy, when it holds one local file with one of the extensions and the widget is enabled,
+	/// and gives the file; ignores any other, with an empty answer. For every widget that shows a texture file.
+	static QString takeDrag(QDropEvent *event, bool enabled, const QStringList &extensions);
+	/// The file whose path is the text on the clipboard; empty when it has none of the extensions.
+	static QString clipboardFile(const QStringList &extensions);
+	/// The entries of the menu of a texture file: Clear, disabled with the reason as its tooltip for a file that cannot be
+	/// taken out (none: disabled without one), Copy, which puts the path of the file on the clipboard (empty: disabled), and
+	/// Paste, enabled for a path clipboardFile takes. Clear and Paste are the caller's to connect.
+	struct SFileActions
+	{
+		QAction *Clear;
+		QAction *Copy;
+		QAction *Paste;
+	};
+	static SFileActions addFileActions(QMenu *menu, bool any, bool clearable, const QString &clearReason, const QString &file, const QStringList &extensions);
 
 	/// The kind of the map, for the "Bitmap" and "Multi Bitmap" entries of the menu: shown when the map is one of the two;
 	/// they are enabled when the application says the kind can change, else disabled with the reason as their tooltip.
@@ -131,11 +149,7 @@ protected:
 	void dropEvent(QDropEvent *event) override;
 
 private:
-	bool acceptsFile(const QString &path) const;
-	QString droppedFile(const QMimeData *data) const;
 	void updateToolTip();
-	void copyFile();
-	void pasteFile();
 
 	QString m_Name;
 	QString m_Detail;

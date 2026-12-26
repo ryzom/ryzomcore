@@ -42,6 +42,7 @@
 
 class QCheckBox;
 class QLineEdit;
+class QMenu;
 class QPushButton;
 
 namespace NLMTLUI {
@@ -173,6 +174,9 @@ public:
 	void setMultiBitmapSlot(int slot);
 	QLineEdit *multiFileField(int index) const;
 	QPushButton *multiFileGetButton(int index) const;
+	/// The menu of the file of an ID of the multi bitmap shown, as it would open now: Clear, Copy and Paste, as those of a map
+	/// button. The caller owns it; null when no multi bitmap is shown.
+	QMenu *createMultiFileMenu(int index);
 
 	/// Takes every value from the target again.
 	void refresh();
@@ -266,6 +270,8 @@ private:
 	void onStateChanged();
 	void selectTexture(uint slot, int multiIndex);
 	void changeTexture(const STextureChange &change);
+	/// The file of an ID of the multi bitmap shown, set or cleared (file empty).
+	void changeMultiFile(int index, STextureChange::TKind kind, const QString &file = QString());
 	QString resolvedFile(const std::string &authored, QString *error) const;
 
 	QPointer<IMaterialEditTarget> m_Target;

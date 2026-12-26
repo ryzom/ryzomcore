@@ -186,94 +186,84 @@ void CMapButton::paintEvent(QPaintEvent *event)
 	}
 }
 
-bool CMapButton::acceptsFile(const QString &path) const
+namespace {
+
+/// The absolute path of a file with one of the extensions; empty for any other text
+QString textureFile(const QString &path, const QStringList &extensions)
 {
-	if (path.isEmpty() || path.contains(QLatin1Char('\n')))
-		return false;
-	return m_Extensions.contains(QFileInfo(path).suffix().toLower());
+	if (path.isEmpty() || path.contains(QLatin1Char('\n')) || !extensions.contains(QFileInfo(path).suffix().toLower()))
+		return QString();
+	return QFileInfo(path).absoluteFilePath();
 }
 
-QString CMapButton::droppedFile(const QMimeData *data) const
+} // namespace
+
+QString CMapButton::takeDrag(QDropEvent *event, bool enabled, const QStringList &extensions)
 {
-	if (!data || !data->hasUrls())
-		return QString();
-	const QList<QUrl> urls = data->urls();
-	if (urls.size() != 1 || !urls.first().isLocalFile())
-		return QString();
-	const QString path = urls.first().toLocalFile();
-	return acceptsFile(path) ? path : QString();
+	const QMimeData *data = event->mimeData();
+	const QList<QUrl> urls = data && data->hasUrls() ? data->urls() : QList<QUrl>();
+	const QString file = enabled && urls.size() == 1 && urls.first().isLocalFile() ? textureFile(urls.first().toLocalFile(), extensions) : QString();
+	if (file.isEmpty())
+	{
+		event->ignore();
+		return file;
+	}
+	event->setDropAction(Qt::CopyAction);
+	event->accept();
+	return file;
+}
+
+QString CMapButton::clipboardFile(const QStringList &extensions)
+{
+	return textureFile(QApplication::clipboard()->text().trimmed(), extensions);
+}
+
+CMapButton::SFileActions CMapButton::addFileActions(QMenu *menu, bool any, bool clearable, const QString &clearReason, const QString &file, const QStringList &extensions)
+{
+	SFileActions actions;
+	actions.Clear = menu->addAction(tr("Clear"));
+	actions.Clear->setEnabled(any && clearable);
+	if (any && !clearable)
+	{
+		actions.Clear->setToolTip(clearReason);
+		menu->setToolTipsVisible(true);
+	}
+	actions.Copy = menu->addAction(tr("Copy"));
+	actions.Copy->setEnabled(!file.isEmpty());
+	connect(actions.Copy, &QAction::triggered, menu, [file]() { QApplication::clipboard()->setText(file); });
+	actions.Paste = menu->addAction(tr("Paste"));
+	actions.Paste->setEnabled(!clipboardFile(extensions).isEmpty());
+	return actions;
 }
 
 void CMapButton::dragEnterEvent(QDragEnterEvent *event)
 {
-	if (isEnabled() && !droppedFile(event->mimeData()).isEmpty())
-	{
-		event->setDropAction(Qt::CopyAction);
-		event->accept();
-	}
-	else
-		event->ignore();
+	takeDrag(event, isEnabled(), m_Extensions);
 }
 
 void CMapButton::dragMoveEvent(QDragMoveEvent *event)
 {
-	if (isEnabled() && !droppedFile(event->mimeData()).isEmpty())
-	{
-		event->setDropAction(Qt::CopyAction);
-		event->accept();
-	}
-	else
-		event->ignore();
+	takeDrag(event, isEnabled(), m_Extensions);
 }
 
 void CMapButton::dropEvent(QDropEvent *event)
 {
-	const QString path = droppedFile(event->mimeData());
-	if (!isEnabled() || path.isEmpty())
-	{
-		event->ignore();
-		return;
-	}
-	event->setDropAction(Qt::CopyAction);
-	event->accept();
-	emit fileDropped(QFileInfo(path).absoluteFilePath());
-}
-
-void CMapButton::copyFile()
-{
-	if (m_File.isEmpty())
-		return;
-	QApplication::clipboard()->setText(m_File);
-	emit copyRequested();
-}
-
-void CMapButton::pasteFile()
-{
-	const QString text = QApplication::clipboard()->text().trimmed();
-	if (!acceptsFile(text))
-		return;
-	emit fileDropped(QFileInfo(text).absoluteFilePath());
+	const QString file = takeDrag(event, isEnabled(), m_Extensions);
+	if (!file.isEmpty())
+		emit fileDropped(file);
 }
 
 QMenu *CMapButton::createMenu()
 {
 	QMenu *menu = new QMenu(this);
-	QAction *clear = menu->addAction(tr("Clear"));
-	clear->setEnabled(!m_None && m_Clearable);
-	if (!m_None && !m_Clearable)
-	{
-		clear->setToolTip(m_ClearReason);
-		menu->setToolTipsVisible(true);
-	}
-	connect(clear, &QAction::triggered, this, &CMapButton::clearRequested);
-
-	QAction *copy = menu->addAction(tr("Copy"));
-	copy->setEnabled(!m_File.isEmpty());
-	connect(copy, &QAction::triggered, this, &CMapButton::copyFile);
-
-	QAction *paste = menu->addAction(tr("Paste"));
-	paste->setEnabled(acceptsFile(QApplication::clipboard()->text().trimmed()));
-	connect(paste, &QAction::triggered, this, &CMapButton::pasteFile);
+	const SFileActions file = addFileActions(menu, !m_None, m_Clearable, m_ClearReason, m_File, m_Extensions);
+	connect(file.Clear, &QAction::triggered, this, &CMapButton::clearRequested);
+	connect(file.Copy, &QAction::triggered, this, &CMapButton::copyRequested);
+	connect(file.Paste, &QAction::triggered, this, [this]() {
+		const QString pasted = clipboardFile(m_Extensions);
+		if (!pasted.isEmpty())
+			emit fileDropped(pasted);
+	});
 
 	menu->addSeparator();
 	QAction *show = menu->addAction(tr("Show in Folder"));

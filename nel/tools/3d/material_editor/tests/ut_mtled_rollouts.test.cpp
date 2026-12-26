@@ -27,6 +27,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDir>
 #include <QDragEnterEvent>
@@ -569,6 +570,47 @@ TEST(CUTMtledRollouts, textureSlotFlows)
 		EXPECT_EQ(f.Document.requests().last().Texture.Kind, STextureChange::SetMultiFile);
 		EXPECT_EQ(f.Document.requests().last().Texture.MultiIndex, 3);
 		EXPECT_EQ(r->multiFileField(3)->text(), QString("R:\\graphics\\textures\\moss.png"));
+	}
+
+	// the menu of an ID: Clear, Copy and Paste as on a map button, with the reason where the file cannot change
+	{
+		const auto entry = [](const std::unique_ptr<QMenu> &of, const char *text) -> QAction * {
+			for (QAction *action : of->actions())
+				if (action->text() == QLatin1String(text))
+					return action;
+			return nullptr;
+		};
+		std::unique_ptr<QMenu> withFile(r->createMultiFileMenu(3));
+		ASSERT_TRUE(withFile && entry(withFile, "Clear") && entry(withFile, "Copy") && entry(withFile, "Paste"));
+		EXPECT_TRUE(entry(withFile, "Clear")->isEnabled());
+		ASSERT_TRUE(entry(withFile, "Copy")->isEnabled());
+		entry(withFile, "Copy")->trigger();
+		std::unique_ptr<QMenu> withoutFile(r->createMultiFileMenu(4));
+		ASSERT_TRUE(withoutFile);
+		EXPECT_FALSE(entry(withoutFile, "Clear")->isEnabled());
+		EXPECT_FALSE(entry(withoutFile, "Copy")->isEnabled());
+		ASSERT_TRUE(entry(withoutFile, "Paste")->isEnabled()) << QApplication::clipboard()->text().toStdString();
+		f.Document.clearRequests();
+		entry(withoutFile, "Paste")->trigger();
+		ASSERT_FALSE(f.Document.requests().isEmpty());
+		EXPECT_EQ(f.Document.requests().last().Texture.Kind, STextureChange::SetMultiFile);
+		EXPECT_EQ(f.Document.requests().last().Texture.MultiIndex, 4);
+		EXPECT_EQ(r->multiFileField(4)->text(), QString("R:\\graphics\\textures\\moss.png"));
+		withFile.reset(r->createMultiFileMenu(4));
+		entry(withFile, "Clear")->trigger();
+		EXPECT_EQ(f.Document.requests().last().Texture.Kind, STextureChange::ClearMultiFile);
+		EXPECT_TRUE(r->multiFileField(4)->text().isEmpty());
+		const QString reason("The file is read-only.");
+		f.Document.setReadOnly(f.Stone, reason);
+		withFile.reset(r->createMultiFileMenu(3));
+		ASSERT_TRUE(withFile);
+		EXPECT_FALSE(entry(withFile, "Clear")->isEnabled());
+		EXPECT_EQ(reason, entry(withFile, "Clear")->toolTip());
+		EXPECT_FALSE(entry(withFile, "Paste")->isEnabled());
+		EXPECT_EQ(reason, entry(withFile, "Paste")->toolTip());
+		EXPECT_TRUE(withFile->toolTipsVisible());
+		EXPECT_TRUE(entry(withFile, "Copy")->isEnabled());
+		f.Document.setReadOnly(f.Stone, QString());
 	}
 
 	// the backend says the kind cannot change: the entries are disabled with the reason
