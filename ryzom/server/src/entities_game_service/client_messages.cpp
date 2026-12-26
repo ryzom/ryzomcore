@@ -26,6 +26,7 @@
 #include "nel/misc/command.h"
 #include "nel/misc/algo.h"
 #include "nel/misc/common.h"
+#include "nel/misc/utf_string_view.h"
 //game_share
 #include "game_share/generic_xml_msg_mngr.h"
 #include "game_share/sphrase_com.h"
@@ -474,17 +475,14 @@ sint32 clientItemWrite(CCharacter* character, INVENTORIES::TInventory inventory,
 	return 0;
 }
 
-void cbClientItemWrite( NLNET::CMessage& msgin, const std::string & serviceName, NLNET::TServiceId serviceId )
-{
-	CEntityId eid;
-	INVENTORIES::TInventory inventory;
-	uint16 slot;
-	string text;
-	msgin.serial(eid);
-	msgin.serialShortEnum(inventory);
-	msgin.serial(slot);
-	msgin.serial(text);
+/// The most characters of a custom text a player may write on an item
+static const size_t s_MaxClientItemTextChars = 256;
 
+/// Sets the custom text a client wrote on an item, after the checks that hold for a client. The readers of
+/// CLIENT:ITEM:WRITE and, in a build with RYZOM_FORGE, of the old CLIENT:EVENT:SET_ITEM_CUSTOM_TEXT end here.
+/// text is UTF-8.
+static void clientItemWriteChecked(const CEntityId &eid, INVENTORIES::TInventory inventory, uint32 slot, string text)
+{
 	CCharacter* character = PlayerManager.getChar(eid);
 	if(!character) return;
 
@@ -516,11 +514,13 @@ void cbClientItemWrite( NLNET::CMessage& msgin, const std::string & serviceName,
 			return;
 		}
 
-		// text must not be too big
-		if(text.size() > 256)
+		// text must not be too big: the limit counts characters, as the edit box of the client does, and not the
+		// bytes they take in UTF-8 (no character takes more than 4, so a longer text need not be counted)
+		if (text.size() > s_MaxClientItemTextChars
+		    && (text.size() > s_MaxClientItemTextChars * 4 || CUtfStringView(text).count() > s_MaxClientItemTextChars))
 		{
 			string name = CEntityIdTranslator::getInstance()->getByEntity(userEId).toString();
-			nlwarning("HACK: %s %s tries to set custom text of a size > 256 (%d)", userEId.toString().c_str(), name.c_str(), text.size());
+			nlwarning("HACK: %s %s tries to set custom text of more than %u characters (%u bytes)", userEId.toString().c_str(), name.c_str(), (uint)s_MaxClientItemTextChars, (uint)text.size());
 			return;
 		}
 
@@ -539,6 +539,12 @@ void cbClientItemWrite( NLNET::CMessage& msgin, const std::string & serviceName,
 		if (NLMISC::startsWith(text, "@WEB"))
 			text = text.substr(4);
 
+#ifdef RYZOM_FORGE
+		// prevent use of @LUA at begin: the client of that build runs such a text as a script
+		if (NLMISC::startsWith(text, "@LUA"))
+			text = text.substr(4);
+#endif
+
 		// force that the begin of the text for non admin is %mfc
 		if(!text.empty() && text.substr(0, 4) != string("%mfc"))
 		{
@@ -546,8 +552,41 @@ void cbClientItemWrite( NLNET::CMessage& msgin, const std::string & serviceName,
 		}
 	}
 
-	clientItemWrite(character, inventory, slot, text);
+	clientItemWrite(character, inventory, slot, ucstring::makeFromUtf8(text));
 }
+
+void cbClientItemWrite( NLNET::CMessage& msgin, const std::string & serviceName, NLNET::TServiceId serviceId )
+{
+	CEntityId eid;
+	INVENTORIES::TInventory inventory;
+	uint16 slot;
+	string text;
+	msgin.serial(eid);
+	msgin.serialShortEnum(inventory);
+	msgin.serial(slot);
+	msgin.serial(text);
+
+	clientItemWriteChecked(eid, inventory, slot, text);
+}
+
+#ifdef RYZOM_FORGE
+/// DEPRECATED: CLIENT:EVENT:SET_ITEM_CUSTOM_TEXT, the message that CLIENT:ITEM:WRITE replaces, in its old format
+/// (inventory and slot as 32 bits, text as UTF-16). It is kept only for callers that still send it and does what
+/// CLIENT:ITEM:WRITE does, with the same checks. CLIENT:ITEM:WRITE is the message to use.
+void cbClientEventSetItemCustomText( NLNET::CMessage& msgin, const std::string & serviceName, NLNET::TServiceId serviceId )
+{
+	CEntityId eid;
+	uint32 uiInventory;
+	uint32 slot;
+	ucstring text;
+	msgin.serial(eid);
+	msgin.serial(uiInventory);
+	msgin.serial(slot);
+	msgin.serial(text);
+
+	clientItemWriteChecked(eid, (INVENTORIES::TInventory)uiInventory, slot, text.toUtf8());
+}
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -3793,7 +3832,10 @@ TUnifiedCallbackItem CbClientArray[]=
 	//{ "CLIENT:GUILD:GUILD_TO_BAG",			cbClientGuildToBag },
 	{ "CLIENT:GUILD:PUT_MONEY",					cbClientGuildPutMoney },
 	{ "CLIENT:GUILD:TAKE_MONEY",				cbClientGuildTakeMoney },
+#ifndef RYZOM_FORGE
+	// not in a build with RYZOM_FORGE, which has access grades for each guild chest and no message for one item
 	{ "CLIENT:GUILD:ITEM_ACCESS",               cbClientGuildItemAccess },
+#endif
 
 	// outpost related messages
 	{ "CLIENT:OUTPOST:SET_SQUAD",				cbClientOutpostSetSquad },
@@ -3846,7 +3888,11 @@ TUnifiedCallbackItem CbClientArray[]=
 	{ "CLIENT:MISSION:WAKE",					cbClientMissionWake },
 	{ "CLIENT:MISSION:GROUP_WAKE",				cbClientMissionGroupWake },
 
-	// { "CLIENT:EVENT:SET_ITEM_CUSTOM_TEXT",		cbClientEventSetItemCustomText }, // Moved to ITEM:WRITE
+	// CLIENT:EVENT:SET_ITEM_CUSTOM_TEXT moved to CLIENT:ITEM:WRITE
+#ifdef RYZOM_FORGE
+	// DEPRECATED: that build still takes the old message, only for callers that still send it. Use CLIENT:ITEM:WRITE.
+	{ "CLIENT:EVENT:SET_ITEM_CUSTOM_TEXT",		cbClientEventSetItemCustomText },
+#endif
 
 	{ "CLIENT:TOTEM:BUILD",						cbTotemBuild },
 
