@@ -400,6 +400,7 @@ CClientConfig::CClientConfig()
 	HDTextureInstalled	= false;
 	Fog					= true;						// Fog is on by default
 	WaitVBL				= false;
+	MaxFPS				= 0;
 	VideoMemory			= 0;
 
 	FXAA				= true;
@@ -1105,6 +1106,8 @@ void CClientConfig::setValues()
 
 	// WaitVBL
 	READ_BOOL_FV(WaitVBL)
+	// MaxFPS
+	READ_INT_FV(MaxFPS)
 	// VideoMemory
 	READ_INT_FV(VideoMemory);
 

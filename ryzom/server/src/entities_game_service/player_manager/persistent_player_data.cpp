@@ -374,6 +374,9 @@ static void prepareCharacterPositionForStore ( COfflineEntityState & state, cons
 	prepareToLoad();\
 	_HPB= 0x12345678; \
 	m_ComaStartDate = 0; \
+	m_MissionClockShard = 0; \
+	m_MissionClockTick = 0; \
+	m_MissionClockUtc = 0; \
 
 #define PERSISTENT_POST_APPLY\
 	if (version!=~0u)\
@@ -392,6 +395,7 @@ static void prepareCharacterPositionForStore ( COfflineEntityState & state, cons
 		}\
 	}\
 	\
+	rebaseMissionDates();\
 	postLoadTreatment();\
 	if(!IsRingShard && _HPB!=0x12345678) { _PhysScores._PhysicalScores[SCORES::hit_points].Current = _HPB; }\
 	/* only a character that is loaded dead goes on with the coma of its save */\
@@ -506,7 +510,11 @@ static void prepareCharacterPositionForStore ( COfflineEntityState & state, cons
 	STRUCT2(_ConsumableOverdoseEndDates, _ConsumableOverdoseEndDates.store(pdr), _ConsumableOverdoseEndDates.apply(pdr))\
 	STRUCT(_ModifiersInDB)\
 	STRUCT2(_DeathPenalties, _DeathPenalties->store(pdr), _DeathPenalties->apply(pdr))\
-	STRUCT2(_Missions, _Missions->store(pdr), _Missions->apply(pdr))\
+	STRUCT2(_Missions, storeMissions(pdr), _Missions->apply(pdr))\
+	/* the clock of the dates of the missions, which are ticks of the shard that saves: see rebaseMissionDates */\
+	PROP2(MissionClockShard, uint32, NLNET::IService::getInstance()->getShardId(), m_MissionClockShard = val)\
+	PROP2(MissionClockTick, uint32, CTickEventHandler::getGameCycle(), m_MissionClockTick = val)\
+	PROP2(MissionClockUtc, uint32, CTime::getSecondsSince1970(), m_MissionClockUtc = val)\
 	STRUCT2(_ItemsInShopStore, _ItemsInShopStore->store(pdr), _ItemsInShopStore->apply(pdr))\
 	STRUCT2(_PlayerRoom, _PlayerRoom->store(pdr), _PlayerRoom->apply(pdr,this))\
 	STRUCT2(EntityBase,	CEntityBase::store(pdr), CEntityBase::apply(pdr))\

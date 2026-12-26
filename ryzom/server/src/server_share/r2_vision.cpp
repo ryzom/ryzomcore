@@ -334,8 +334,15 @@ namespace R2_VISION
 
 	void CUniverse::setEntityInvisibilityInfo(TDataSetRow dataSetRow,uint32 whoSeesMe)
 	{
+		// strip junk from data set row to leave a pure index value
+		uint32 row= dataSetRow.getIndex();
+
+		// ensure that the row value is valid
+		BOMB_IF(row==0,"Illegal attempt to manipulate entity with dataset=0",return);
+		BOMB_IF(row>=_Entities.size(),NLMISC::toString("Ignoring attempt to set entity visibility with invalid row value: %d",row),return);
+
 		// get a handle to the entity
-		SUniverseEntity& theEntity= _Entities[dataSetRow.getIndex()];
+		SUniverseEntity& theEntity= _Entities[row];
 
 		// tell the instance that the entity has changed visiblity
 		if (theEntity.AIInstance<_Instances.size())
