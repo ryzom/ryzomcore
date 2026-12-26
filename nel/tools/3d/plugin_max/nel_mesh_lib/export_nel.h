@@ -370,11 +370,12 @@ public:
 	/// Destructor, logs the animated controllers that were not reported yet
 	~CExportNel();
 
-	/// The time every export evaluates the scene at: the time the time slider shows, which is the time a file opens at
-	/// (the file stores it). An artist who keeps variants of a mesh along the animation of a file exports, and views,
-	/// the one the slider is on. One place gives the time, so that an export of a file from the menu, from a script, the
-	/// view and the checks of the ligo plugin evaluate the scene at the same time. The animation export samples the key
-	/// ranges of its controllers instead.
+	/// The time every export evaluates the scene at: the time the time slider shows. A file opened by hand comes up at
+	/// the time it stores, one opened from a script at frame 0 whatever time it stores (the export scripts of the build).
+	/// An artist who keeps variants of a mesh along the animation of a file exports, and views, the one the slider is on.
+	/// One place gives the time, so that an export from the menu, one from a script, the view and the checks of the ligo
+	/// plugin evaluate a scene at the time its slider is at. The animation export samples the key ranges of its
+	/// controllers instead.
 	static TimeValue getExportTime();
 
 	// *********************

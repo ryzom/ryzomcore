@@ -709,7 +709,8 @@ bool extractNelMaterialBlocks(const std::vector<SPB2Block> &blocks, uint32 versi
 	params.Version = version;
 
 	// bExportTextureMatrix is keyed with an On/Off controller on some materials (combes_plateaux
-	// waterfalls): its state at tick 0 is read like that of every other controller-backed parameter.
+	// waterfalls): its state at the time the scene is read at, as the value of every other
+	// controller-backed parameter.
 	// Otherwise enableUserTexMat is skipped and the material carries no user texture matrix for the
 	// anim to drive (the "waterfall not moving" class).
 	const std::vector<NLMTL::CParamInfo> &rows = NLMTL::paramCatalogue();

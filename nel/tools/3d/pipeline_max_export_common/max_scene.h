@@ -578,7 +578,7 @@ bool ligoSelectsPatch(PIPELINE::MAX::BUILTIN::INode &node);
 // The instances of an instance group, as the instance group export takes them (CExportNel::buildInstanceGroup and
 // getNelObjectName of the reference plugin). The object of a node is its base object through the derived objects and
 // the XRef objects (XREFRESOLVE::baseObjectOf: XREFRESOLVE::configure is called first). The plugin evaluates the object
-// at tick 0 for these (EvalWorldState(0) in getNelObjectName, and in the rule of getModifier), whatever the
+// at tick 0 for these (EvalWorldState(0) in getNelObjectName), whatever the
 // time it exports at: these read the classes and the stored values of the objects, which are those of every time. The
 // instance group export and
 // the Material Editor both ask these, so that what the editor shows as an instance is what the export writes. They are

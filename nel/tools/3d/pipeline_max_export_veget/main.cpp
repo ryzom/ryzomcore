@@ -217,8 +217,7 @@ static bool buildVegetableShape(INode &node, SNodeTMCache &tmCache, NL3D::CVeget
 		vegetableBuild.BestSidedPreComputeLighting = (getScriptAppDataInt(n, NEL3D_APPDATA_VEGETABLE_FORCE_BEST_SIDED_LIGHTING, 0) != VEG_BST_UNCHECKED);
 	}
 
-	// Max bend weight — default 1.0f. Reference reads as int-into-float via getScriptAppData;
-	// the appdata value is stored as a float on the node.
+	// Max bend weight: a float on the node, 1 by default
 	vegetableBuild.MaxBendWeight = getScriptAppDataFloat(n, NEL3D_APPDATA_BEND_FACTOR, NEL3D_APPDATA_BEND_FACTOR_DEFAULT);
 
 	// BendCenter mode

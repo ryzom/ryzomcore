@@ -256,7 +256,6 @@ bool readPB2Block(CSceneClass *pb2, SPB2Block &out)
 {
 	if (!pb2) return false;
 	out.Object = pb2;
-	out.ScriptVersion = 0;
 	out.BlockId = 0;
 	out.ParamCount = 0;
 	out.Params.clear();
@@ -267,7 +266,6 @@ bool readPB2Block(CSceneClass *pb2, SPB2Block &out)
 	// SPB2Block (the read-side struct material_build consumes).
 	CParamBlock2 *tp = dynamic_cast<CParamBlock2 *>(pb2);
 	if (!tp) return false;
-	out.ScriptVersion = tp->scriptVersion();
 	out.BlockId = tp->blockId();
 	out.ParamCount = tp->declaredParamCount();
 	const std::vector<CParamBlock2::SParam> &tps = tp->params();

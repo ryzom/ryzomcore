@@ -9,9 +9,10 @@
  * into their parent's CMeshMultiLod), materials as PBR interop + exact nel_* extras, and the
  * per-node NeL appdata the shape build consumes downstream.
  *
- * Node selection replicates pipeline_max_export_shape's exportFile; special shape classes the
- * mesh path can't carry yet (water/flare/remanence/wavemaker) tag the node with nel_skip_class
- * instead of a mesh — the differential harness buckets them like the direct route's SKIP lines.
+ * Node selection replicates pipeline_max_export_shape's exportFile; a water, a flare and a remanence are
+ * carried as the fields of their shape in the extras of the node, checked by a rebuild from them, or as
+ * the bytes of the shape (nel_shape_blob) where the rebuild differs. A wave maker, which no tool builds,
+ * and a node whose builder gives no shape have nel_skip_class instead, as the direct route's SKIP lines.
  * Physique skinning and MRM morph targets ARE carried (nel_skin_*, nel_bs_* — stage 2).
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5
@@ -898,9 +899,9 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		}
 
 		// Special shape classes — same dispatch order as buildShapeForNode. Water/remanence/
-		// flare build through the SAME class builders the direct route uses; the built shape
-		// serializes (same version patches) into a per-node nel_shape_blob — dual
-		// representation, structural extras when Blender authoring needs them. A NULL builder
+		// flare build through the SAME class builders the direct route uses; the node carries the
+		// fields of the built shape in its extras, or its bytes (nel_shape_blob) where a rebuild
+		// from the fields differs. A NULL builder
 		// result tags the node like the direct route's skip. A Skin or a Physique modifier is
 		// CARRIED (skinning applies onto the mesh build below), on a LOD node as on any node:
 		// PHYSIQUESKIN::hasSkinModifier, the rule of the direct route.

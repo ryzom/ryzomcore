@@ -19,9 +19,7 @@
 // at the time of the file, as the export plugin takes them at the time it exports at) -> localTM = nodeTM * Inverse(parentTM) ->
 // decomp_affine (see max_math.cpp) -> the decompMatrix Rot/Pos/Scale convention.
 //
-// Not yet implemented (tracked in pipeline_max_design.md): point lights (Max light object
-// decode), clusters/portals and the clusterize instance-cluster linking (accelerator meshes).
-// Files needing those report a warning per feature so the corpus harness can bucket them.
+// The point lights, the clusters and portals, and the clusters an instance is in are built as the plugin builds them.
 
 /*
  * Copyright (C) 2026  by authors
@@ -696,7 +694,6 @@ static bool nodeWorldMesh(INode &node, SNodeTMCache &tmCache, SMeshData &out)
 
 struct SIgBuildStats
 {
-	uint UnimplementedAccel;
 	/// The last group asked of exportIgForName is not built: a node of it shows an XRef object whose source is not
 	/// found (an error line says which)
 	bool NotBuilt;
@@ -704,8 +701,7 @@ struct SIgBuildStats
 	/// time it is read at (an error line names the node and the value); the group is built of the others
 	uint LeftOut;
 	SIgBuildStats()
-	    : UnimplementedAccel(0)
-	    , NotBuilt(false)
+	    : NotBuilt(false)
 	    , LeftOut(0)
 	{
 	}

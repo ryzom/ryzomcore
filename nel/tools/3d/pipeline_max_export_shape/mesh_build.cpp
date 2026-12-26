@@ -370,8 +370,8 @@ static void buildRadialNormals(INode &node, SNodeTMCache &tmCache, const Matrix3
 		radial.Mask |= 1u << (RadialFirstGroupBit + k);
 		if (found.empty())
 		{
-			// The reference says it cannot find the node and keeps the group radial around a pivot it never sets; its
-			// exports of such nodes have the normals of the group point away from the origin of the object
+			// The export plugin says it cannot find the node and takes the origin of the object as the pivot; the normals of
+			// the group point away from there in its exports made before it set one as well
 			// (said once per file: the node is built in more than one pass of a tool)
 			const std::string source = MATBUILD::messageSource();
 			const std::string line = NLMISC::toString(
@@ -783,7 +783,8 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 		                "cancel there: their normal is zero, as in the reference export. Move the pivot off the mesh\n",
 		    nodeName(node).c_str(), zeroRadialNormals);
 
-	// Interfaces (MRM normal correction): none until the interface-mesh decode lands.
+	// Interfaces (MRM normal correction): the caller applies them to the mesh built here
+	// (IFACEBUILD::applyInterfaceToMeshBuild).
 	buildMesh.Interfaces.clear();
 	buildMesh.InterfaceLinks.clear();
 

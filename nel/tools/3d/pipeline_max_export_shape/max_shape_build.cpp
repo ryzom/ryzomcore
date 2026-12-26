@@ -282,8 +282,9 @@ static bool tryApplyPhysique(INode &node, NL3D::CMesh::CMeshBuild &buildMesh,
 	return true;
 }
 
-// Apply the interface weld when the node carries the appdata (post skinning, like the
-// reference; morph targets would skip — none are built yet). `newBasis`: the basis the mesh was built with.
+// Apply the interface weld when the node carries the appdata (post skinning, like the reference; the
+// blend shapes of a Morpher, which buildBSList makes of their own nodes, are built without it).
+// `newBasis`: the basis the mesh was built with.
 static void tryApplyInterface(INode &node, NL3D::CMesh::CMeshBuild &buildMesh,
     SNodeTMCache &tmCache, bool skinned, const MAXSCENE::SPluginMatrix *newBasis = nullptr)
 {
@@ -389,7 +390,7 @@ static NL3D::IShape *buildNodeShapeAtTime(INode &node, SNodeTMCache &tmCache, co
 	if (!base) return nullptr;
 	NLMISC::CClassId cid = base->classDesc()->classId();
 
-	// FX/special shape classes (not yet implemented; each reports for the harness)
+	// The special shape classes, each with a builder of its own; a wave maker has none
 	if (cid.a() == CLASSID_PARTA_NEL_WAVE_MAKER)
 	{
 		stats.skip("wavemaker");
@@ -1434,8 +1435,7 @@ void finishLightmapScene(CSceneClassContainer *ssc, const SSceneNodes &nodes, SN
 		SMaxMeshBaseBuild occMaxBase;
 		Matrix3M occLocalTM = getLocalMatrix(node, tmCache);
 		buildBaseMeshInterface(occ.BaseBuild, occMaxBase, node, tmCache, occLocalTM, exportLighting);
-		// The cast-shadow node flag gates the world (same flag the export script selection
-		// and addNode's bCastShadows check read)
+		// The cast-shadow node flag gates the world (addNode's bCastShadows check)
 		if (!occ.BaseBuild.bCastShadows) continue;
 		// Occluders evaluate as plain meshes (the reference's createMeshBuild ignores
 		// skinning for the raytrace world)

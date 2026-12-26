@@ -142,8 +142,9 @@ bool startsWithBip(const std::string &s);
 
 // The shape process's standalone-node selection gate (shape_export.ms replication, applied
 // after isGeometryOrShape): excludes Bip-rooted skeleton parts, RklPatch / nel_ps / nel_pacs /
-// Target objects, accelerators (accel appdata other than 0/32), and DONOTEXPORT / COLLISION /
-// COLLISION_EXTERIOR-flagged nodes. `cid` = the base object's class id. LOD slaves bypass this
+// Target objects, portals and clusters (the two bits of the kind in the accel appdata, whatever its other
+// bits: NLSCENEPROPS::nodeShapeSwitch), and DONOTEXPORT / COLLISION / COLLISION_EXTERIOR-flagged
+// nodes. `cid` = the base object's class id. LOD slaves bypass this
 // gate entirely on both routes (they are resolved by name from their parent). Shared by the
 // direct shape exporter and the glTF writer — the selection must never drift between routes.
 bool shapeProcessSelectsNode(INode &node, const NLMISC::CClassId &cid);
@@ -178,13 +179,8 @@ void readPBlockParams(CSceneClass *pblock, std::map<sint32, SPBlockParam> &out);
 // ---------------------------------------------------------------------------------------------
 // ParamBlock2 (superclass 0x82) typed record decode.
 //
-// PB2 storage (corpus-established, see pipeline_max_design.md): header chunk 0x0009 =
-// { u32 scriptVersion, u16 blockId, u16 (owner class marker), u16 0x2328, u16 paramCount,
-// u32 ownerSceneIndex }; one 0x000e chunk per param = { u16 paramId, u16 type, u32, u8 flags1,
-// u32, u8, u8 flagByte, payload }. flagByte bit 0x40 = constant value follows inline (except
-// reftarget-kind types, whose value is a reference slot on the PB2 object); records without
-// 0x40 are controller-backed and own reference slots in record order alongside the
-// reftarget-kind params.
+// The chunks of a block and what each field holds: PIPELINE::MAX::BUILTIN::CParamBlock2, which
+// decodes them; SPB2Block is a copy of its typed model.
 
 enum TPB2Type
 {
@@ -220,8 +216,9 @@ struct SPB2Param
 	float F[4];          // float/int/bool/color components (F[0] for scalars)
 	sint32 I;
 	std::string S;       // string/filename
-	// Tab (array) params (type flag 0x800): per-element inline values. For reference-kind
-	// element types (TEXMAP etc.) TabI holds the PB2 reference slot per element (-1 = none).
+	// Tab (array) params (type flag 0x800): per-element values, those of CParamBlock2::SParam. For
+	// reference-kind element types (TEXMAP etc.) TabI holds a scene storage index per element (-1 = none),
+	// which CParamBlock2::tabReference resolves.
 	bool IsTab;
 	std::vector<sint32> TabI;
 	std::vector<float> TabF;
@@ -229,7 +226,6 @@ struct SPB2Param
 
 struct SPB2Block
 {
-	uint32 ScriptVersion;
 	uint16 BlockId;
 	uint16 ParamCount;
 	CSceneClass *Object; // the PB2 scene object
@@ -271,13 +267,13 @@ using MAXSCENE::floatValueAtFileTime;
 
 typedef MAXSCENE::SNodeTMCache SNodeTMCache;
 
-// GetNodeTM(0) replication with memoization.
+// The transform of a node at the time of its cache (the time the scene is read at by default), memoized.
 using MAXSCENE::getNodeTM;
 using MAXSCENE::inverseNodeTM;
 
-// Node state flags (0x0963 bit 0x40 = hidden) and rendering-control flags (0x099c bits
-// 0x0200 = cast-shadows, 0x0400 = receive-shadows) are typed CNodeImpl overlay accessors now
-// (nodeFlags/isHidden/renderFlags).
+// The state of a node (hidden, frozen, renderable, the category of its object) and its rendering-control flags (bits
+// 0x0200 = cast shadows, 0x0400 = receive shadows): the accessors of CNodeImpl (isHidden, isFrozen, isRenderable,
+// objectCategory, renderFlags), which say where the file stores them.
 
 // The node's object-offset TRS (chunks 0x096a pos, 0x096b rot, 0x096c ScaleValue).
 using MAXSCENE::readObjectOffset;

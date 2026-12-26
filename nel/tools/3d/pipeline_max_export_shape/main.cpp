@@ -16,11 +16,11 @@
 // lowercased node name; nodes whose LOD set carries a coarse mesh go to the with-coarse-mesh
 // directory, everything else to the without-coarse-mesh directory.
 //
-// Milestone 1 scope (see pipeline_max_design.md §10i): plain CMesh and CMeshMRM from Editable
-// Mesh objects (+ Edit Mesh / XForm modifiers), NeL materials v14, no lightmap computation
-// (lightmapped materials export with their base state), no skinning, no multi-lod, no
-// flare/remanence/water/wavemaker. Every skipped feature reports a SKIP/WARNING line the
-// corpus harness buckets.
+// What a node is built into is decided in max_shape_build.cpp (MAXSHAPE::buildNodeShape): a mesh, an MRM
+// or a multi-LOD shape with its skin, blend shapes, interfaces and vertex program, a water, a remanence or
+// a flare. A wave maker is not built. The lightmaps are not calculated here: a LightMap material is written
+// with its base state, and --lm-scene writes the scene shape_lightmapper calculates them from. What is left
+// out of a node, and why a node gives no shape, is a line of its own (SKIP, WARNING, ERROR).
 
 /*
  * Copyright (C) 2026  by authors
@@ -370,9 +370,8 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 		// though every other field matched byte-for-byte. Now applied in the plain mesh branch of
 		// MAXSHAPE::buildNodeShape and in the water builder.
 
-		// The one shared .shape serializer (nel_gltf/shape_export_bytes.cpp): temp-COFile route
-		// for CMeshMRMGeom's seek-back-then-forward save, CMeshBase v10->v9 and CWaterShape
-		// v7->v4 version patches — see there for the full rationale on each.
+		// The one shared .shape serializer (nel_gltf/shape_export_bytes.cpp): through a temporary file,
+		// for the save of CMeshMRMGeom that seeks back and forward, as it says there.
 		{
 			std::string serr;
 			if (NLGLTF::writeShapeExportFile(shape, outPath, &serr))
@@ -393,9 +392,10 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 
 	// Lightmap scene-graph: when receivers were collected, add the lights and the occluder
 	// meshes and write <lmSceneDir>/<maxstem>.lmscene (design doc §11-lm). Occluder selection
-	// replicates the reference flow: the shape export script selects ROOT-level geometry nodes
-	// with the cast-shadow node flag, and CRTWorld::addNode then filters non-zone,
-	// non-accelerator, shadow-casting meshes (bExcludeNonSelected=true in the batch export).
+	// replicates the reference flow: the shape export script selects the ROOT-level geometry nodes
+	// that are no particle system and no accelerator (its isCastShadow), and CRTWorld::addNode then
+	// keeps of them the meshes that are no zone and no accelerator and whose node casts shadows
+	// (bExcludeNonSelected=true in the batch export).
 	// Receivers themselves ride the lightmapper's include path, not this list.
 	if (lmc && !lmc->Scene.Receivers.empty())
 	{
