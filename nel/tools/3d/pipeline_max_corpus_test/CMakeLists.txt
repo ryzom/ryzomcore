@@ -692,11 +692,12 @@ IF (Python3_Interpreter_FOUND)
 	# the file edited back are compared with the input with that step applied in memory, every stream byte
 	# for byte, in order (pipeline_max/tool_save_compare.h).
 	# Floors: files of the graphics folder of the reference on which each edit kind passed on 2026-12-16 (no edit failed on any of its 8634
-	# files; the floors of 2026-11-29 counted the 8635 files of an earlier graphics folder). The On/Off edit of
-	# tr_mo_cute_a_atk_02.max, saved at frame 36, is refused since the readers take the values at the frame a file was
-	# saved at: on-off passes on one file fewer.
-	# The edits of keys a file saved away from frame 0 locks are refused by the library and counted apart; each is one
-	# mtl_write_expected_refusals.txt lists with its reason, and each it lists happens.
+	# files; the floors of 2026-11-29 counted the 8635 files of an earlier graphics folder). The On/Off edit passes on one file
+	# more since 2026-12-22, tr_mo_cute_a_atk_02.max, saved at frame 36: the state of the controller is read from its toggles
+	# at any time, so that the edit is not refused.
+	# The edits of keys a file saved away from frame 0 locks are refused by the library and counted apart; each must be one
+	# mtl_write_expected_refusals.txt lists with its reason, and each it lists must happen. It lists none: the two files of the
+	# graphics folder saved so hold no controller with keys the edits change.
 	# Scratch copies go to the build tree. Every mode on every file is a process of its own, all of them in one pool:
 	# RUNTIME about 42 minutes with the default jobs (cores - 2) on 32 processors, most of it the edit tier.
 	ADD_TEST(NAME pipeline_max_mtl_write_corpus
@@ -706,7 +707,7 @@ IF (Python3_Interpreter_FOUND)
 			--expected-refusals mtl_write_expected_refusals.txt
 			--min-edit name=8634 --min-edit string=8634 --min-edit bitmap-path=7103
 			--min-edit texture-reference=6493 --min-edit placement=7104
-			--min-edit keys-linear-float=69 --min-edit keys-bezier-float=327 --min-edit on-off=2544
+			--min-edit keys-linear-float=69 --min-edit keys-bezier-float=327 --min-edit on-off=2545
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_mtl_write_corpus PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 10800)
 
