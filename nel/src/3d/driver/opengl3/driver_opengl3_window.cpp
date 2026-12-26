@@ -3787,8 +3787,10 @@ IDriver::TMessageBoxId CDriverGL3::systemMessageBox (const char* message, const 
 										}
 	nlstop;
 #else // NL_OS_WINDOWS
-	// Call the console version!
-	IDriver::systemMessageBox (message, title, type, icon);
+	// Not the console version: a program that was not started from a console waits for a key that never comes
+	// log only
+	printf("%s:%s\n", title, message);
+	nlwarning("%s: %s", title, message);
 #endif // NL_OS_WINDOWS
 	return okId;
 }
