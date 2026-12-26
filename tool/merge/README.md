@@ -67,6 +67,43 @@ GitHub are old copies. Fetch both and take the newer before a round.
 | Lua ucstring API removal (`d11936a03`) | atys Lua scripts still use it | `RYZOM_LUA_UCSTRING` stays defined; its ucstring objects hold UTF-8, so the switch converts nothing |
 | `web/` rewrite, core4 `README.md`, BuildInfo | atys-owned, expected to diverge | whole trees |
 
+### The inventory refactoring: three of these rows as one protocol step
+
+The rows on nullable leaves and PACKED, on `CHARAC_BUFFS` and `ACCESS`, and
+on the `LOCK` and `WRITE` messages are taken by the game as one changeset,
+the branch `feature/atys-inventory-refactoring` (built on `main/atys-live`,
+December 2026, proposed to `main/rendor-staging`). It brings the item
+object and its counted pointer, the slot format, the item icons drawn from
+the slot instead of an item info request per item, `ITEM:LOCK` and
+`ITEM:WRITE`, item info texts as UTF-8, and the nullable leaves. A game
+line that has it no longer keeps those three rows.
+
+core4 carries the same text, with what is the game's own under
+`RYZOM_FORGE`: the slot properties after core4's sixteen (the bricks drawn
+on an enchanted item, the item id), the wider best stat and property
+number, the game's item members and stacking rules, its text window rules,
+the phrase's icon index. core4's own protocol, `msg.xml`, `database.xml`,
+`local_database.xml` and generated accessors did not change for it.
+
+* **Order.** A game line takes the changeset first and core4 after it, or
+  both in one step, never core4 alone: from `7f76436a5c` on, core4's code
+  under `RYZOM_FORGE` is the slot format of the changeset, and merged into
+  a line that still has the old `database.xml` it gives a server and a
+  client that stop at start-up on the item leaves (the checks
+  `INVENTORIES::checkItemSlotLeaves` and
+  `CInventoryManager::checkItemSlotProperties` exist for that).
+* **The three XML files are the game's.** `msg.xml`, `database.xml` and
+  `local_database.xml` cannot be guarded. In the item branches the game's
+  files have core4's leaf lines verbatim and in core4's order, then one
+  block of the game's leaves after `INFO_VERSION`: a change of core4's
+  lines merges, a change of the block is the game's.
+* **The record of the deployed protocol** (`deployed_signature` in
+  `msg.xml` and `database.xml`) is gone from the game's files with the
+  changeset; `msg_xml_streams.test.cpp` has a `RYZOM_FORGE` branch for a
+  tree without it.
+* **What the changeset needs from the game's data**, which this repository
+  does not hold: the phrase `ITEM_LOCK_IN_EXCHANGE`.
+
 ### Things atys has that core4 does not want upstream
 
 PACS stairs trigger hack, `UInstance` null guards and the other crash
