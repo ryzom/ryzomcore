@@ -1445,11 +1445,18 @@ CGameItemPtr CGameItem::getItemCopy(uint keep)
 //-----------------------------------------------
 uint32 CGameItem::sendNameId(CCharacter * user)
 {
+	// An item always has a form: none is created from a sheet without an item form (CGameItemManager::getNewItem),
+	// loading deletes one whose sheet is unknown, and nothing takes the form away afterwards.
+#ifdef RYZOM_FORGE
+	// That build met an item without form here all the same, and gives it no name where this one stops
 	if (_Form == NULL)
 	{
-		nlwarning("<CGameItem::sendNameId> item %s of sheet %s has no form, it gets no name", _ItemId.toString().c_str(), _SheetId.toString().c_str());
+		nlwarning("the item %s of sheet %s has no form, which no item should be without: it gets no name", _ItemId.toString().c_str(), _SheetId.toString().c_str());
 		return 0;
 	}
+#else
+	nlassert(_Form != 0);
+#endif
 	if (_Form->Family != ITEMFAMILY::SCROLL_R2)
 	{
 		if (_PhraseId && !_PhraseId->empty())
