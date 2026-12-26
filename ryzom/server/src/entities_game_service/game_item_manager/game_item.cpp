@@ -761,6 +761,16 @@ void CGameItemPtr::deleteItem()
 		return;
 	}
 
+	if (item->_RefInventory != NULL)
+	{
+		// An item in no inventory can still be worn or held: a character that loads puts it back in its equipment
+		// (postApply) before the item is checked and put in its bag, and an item of an unknown sheet or a rented item
+		// whose time is over is deleted in between. The equipment lets go of it here, or it would keep an item that
+		// is in no bag.
+		CInventoryPtr refInv = item->_RefInventory;
+		refInv->removeItem(item->getRefInventorySlot());
+	}
+
 	// FIXME: Item delete can occur outside of context... (character log out)
 	//        This does not match with newItem behaviour.
 	//        Function decRef automatically deletes the real item, so deleteItem does not have to be called for automatic deletes!
