@@ -1308,6 +1308,13 @@ ENTITY_VARIABLE(Position, "Position of a player (in meter) <eid> <posx>,<posy>[,
 				}
 				if (entityBase != NULL)
 				{
+					// a character is found by name as soon as it is selected, before it enters the mirror
+					if (!TheDataset.isAccessible(entityBase->getEntityRowId()))
+					{
+						nlwarning ("<Position> '%s' is not in the mirror yet, don't change position", value.c_str());
+						return;
+					}
+
 					x = entityBase->getState().X + sint32 (cos (entityBase->getState ().Heading) * 2000);
 					y = entityBase->getState().Y + sint32 (sin (entityBase->getState ().Heading) * 2000);
 					z = entityBase->getState().Z;
@@ -6243,6 +6250,13 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 				}
 				if (entityBase != NULL)
 				{
+					// a character is found by name as soon as it is selected, before it enters the mirror
+					if (!TheDataset.isAccessible(entityBase->getEntityRowId()))
+					{
+						nlwarning ("<Position> '%s' is not in the mirror yet, don't change position", value.c_str());
+						return true;
+					}
+
 					x = entityBase->getState().X + sint32 (cos (entityBase->getState ().Heading) * 2000);
 					y = entityBase->getState().Y + sint32 (sin (entityBase->getState ().Heading) * 2000);
 					z = entityBase->getState().Z;
