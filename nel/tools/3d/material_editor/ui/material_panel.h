@@ -83,7 +83,7 @@ public:
 	/// Where a sub-material is, after its name ("(Multi, ID 2)"); hidden for a top-level material.
 	NLMTLUI::CElidedLabel *titleContext() const { return m_TitleContext; }
 	/// What there is to say of the material, in full: the read-only reason, the problems and the notes of the last save, a
-	/// line each; empty when none. The panel shows each in a few words (noteList).
+	/// line each; empty when none. The panel shows each in a few words (noteList), this text behind it.
 	QString messageText() const;
 	/// The lines of the notes, at the head of the section under the rollouts.
 	CNoteList *noteList() const { return m_NoteList; }
@@ -108,12 +108,6 @@ public:
 	NLMTLUI::CRolloutStack *rolloutStack() const { return m_Stack; }
 	/// Where the shown material is used (IMaterialEditTarget::useText): in the section, and in the tooltip of the name.
 	QLabel *useLabel() const { return m_Use; }
-
-	/// The folders of the project: a path inside them is shown relative to them in the messages (the full
-	/// path in the tooltip).
-	void setPathBase(const QString &root, const QString &graphics);
-	/// A text with the paths inside the project shown relative to it.
-	QString shortenPaths(const QString &text) const;
 
 	/// Where the shown model keeps its NeL data: the small selector of the section ("NeL data: in file /
 	/// sidecar"), disabled with the reason as its tooltip when the model has no choice, and under it what the next save
@@ -163,8 +157,6 @@ private:
 	QLabel *m_Placeholder;
 	QLabel *m_Use;
 	CNoteList *m_StandardInfo;
-	QString m_Root;
-	QString m_Graphics;
 };
 
 #endif // NL_MATERIAL_EDITOR_MATERIAL_PANEL_H

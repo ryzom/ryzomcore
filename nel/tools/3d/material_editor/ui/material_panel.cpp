@@ -37,7 +37,6 @@
 
 #include <QAction>
 #include <QComboBox>
-#include <QDir>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -46,24 +45,6 @@
 #include <QSignalBlocker>
 #include <QToolTip>
 #include <QVBoxLayout>
-
-namespace {
-
-/// The forms a folder takes in a message: forward slashes and native separators.
-QStringList folderForms(const QString &folder)
-{
-	QStringList forms;
-	if (folder.isEmpty())
-		return forms;
-	const QString slash = QDir::fromNativeSeparators(folder);
-	forms << (slash.endsWith('/') ? slash : slash + "/");
-	const QString native = QDir::toNativeSeparators(forms.first());
-	if (native != forms.first())
-		forms << native;
-	return forms;
-}
-
-} // namespace
 
 CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *parent, double scale)
     : QWidget(parent)
@@ -170,27 +151,6 @@ CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *pare
 	updateState();
 }
 
-void CMaterialPanel::setPathBase(const QString &root, const QString &graphics)
-{
-	m_Root = root;
-	m_Graphics = graphics;
-	updateState();
-}
-
-QString CMaterialPanel::shortenPaths(const QString &text) const
-{
-	// a path inside the graphics folder relative to it, one elsewhere in the project relative to the root
-	QString shortened = text;
-	// a named list: the range of a loop over 'QStringList() << ...' would be the temporary that ends before it
-	const QStringList folders = QStringList() << m_Graphics << m_Root;
-	for (const QString &folder : folders)
-	{
-		for (const QString &form : folderForms(folder))
-			shortened.replace(form, QString(), Qt::CaseInsensitive);
-	}
-	return shortened;
-}
-
 CMaterialPanel::~CMaterialPanel()
 {
 }
@@ -226,7 +186,6 @@ void CMaterialPanel::setSaveNotes(const QStringList &lines)
 
 void CMaterialPanel::updateState()
 {
-	QStringList lines;
 	QVector<SNote> notes;
 	QString viewWords;
 	const QString view = m_Target ? m_Target->viewText(&viewWords) : QString();
@@ -242,7 +201,6 @@ void CMaterialPanel::updateState()
 		// (a file that is read-only on disk is said once, above the view)
 		if (!reason.isEmpty() && !m_Target->isFileReadOnly())
 		{
-			lines << shortenPaths(reason);
 			notes << readOnlyNote(reason);
 			m_AnyNote = true;
 		}
@@ -251,14 +209,12 @@ void CMaterialPanel::updateState()
 		QString why;
 		if (m_Target->params().Kind != NLMTL::MaterialNel && !m_Target->canConvertToNel(why) && !why.isEmpty() && why != reason)
 		{
-			lines << why;
 			notes << SNote(ProblemInformation, "It cannot be made a NeL Material here", why);
 			m_AnyNote = true;
 		}
 		for (int i = 0; i < problems.size(); ++i)
 		{
 			const TProblemLevel level = i < levels.size() ? (TProblemLevel)levels[i] : ProblemError;
-			lines << problems[i];
 			m_AnyNote = m_AnyNote || problems[i] != view;
 			notes << SNote(level, i < labels.size() ? labels[i] : QString(), problems[i], i < details.size() ? details[i] : QString());
 		}
@@ -270,11 +226,13 @@ void CMaterialPanel::updateState()
 	// what the last save of the model said, whichever material is shown
 	for (const QString &line : m_SaveNotes)
 	{
-		lines << "Last save: " + line;
 		notes << SNote(ProblemWarning, "Last save: " + line);
 		m_AnyNote = true;
 	}
-	m_MessageText = lines.join("\n");
+	QStringList texts;
+	for (const SNote &note : notes)
+		texts << (note.Text.isEmpty() ? note.Label : note.Text);
+	m_MessageText = texts.join("\n");
 	m_NoteList->setNotes(notes);
 	setNoticeLevel(worst);
 	if (!m_Target)

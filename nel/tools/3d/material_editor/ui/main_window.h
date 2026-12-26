@@ -106,8 +106,7 @@ public:
 	~CMainWindow() override;
 
 	// --- the project and the scene
-	/// The project the scene is in (the title bar, the status line, the folder of File > Open, the paths of
-	/// the Material panel).
+	/// The project the scene is in (the title bar, the status line, the folder of File > Open).
 	void setProject(const CProject &project);
 	const CProject &project() const { return m_Project; }
 	/// Opens a file in place of the scene that is open (through the controller: the question about its

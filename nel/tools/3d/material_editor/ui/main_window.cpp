@@ -1625,7 +1625,6 @@ void CMainWindow::setProject(const CProject &project)
 	if (changed)
 		NLMTLDOC::forgetNotedPaths();
 	m_Project = project;
-	m_MaterialPanel->setPathBase(project.root(), project.graphics());
 	updateTitle();
 	if (!changed)
 		return;
