@@ -241,6 +241,9 @@ CLandscape::CLandscape() :
 
 	_PZBModelPosition= CVector::Null;
 
+	// By default, keep the faces for the dynamic shadows.
+	_ShadowPolyReceiverEnabled= true;
+
 
 	// Default: no updateLighting.
 	_ULFrequency= 0;
@@ -4080,6 +4083,9 @@ void			CLandscape::releaseAllTiles()
 // ***************************************************************************
 void			CLandscape::appendToShadowPolyReceiver(CTessFace *face)
 {
+	if(!_ShadowPolyReceiverEnabled)
+		return;
+
 	CTriangle	tri;
 	tri.V0= face->VBase->EndPos;
 	tri.V1= face->VLeft->EndPos;

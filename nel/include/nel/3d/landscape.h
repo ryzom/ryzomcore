@@ -676,6 +676,12 @@ public:
 	// for advanced use (decal rendering)
 	CShadowPolyReceiver &getShadowPolyReceiver() { return _ShadowPolyReceiver; }
 
+	/** Keep the tile faces for the dynamic shadows, the decals and the camera collision. Enabled by default.
+	  *	A tool that only tessellates can disable it to save time. Set it before the landscape is refined.
+	  */
+	void			setShadowPolyReceiverEnabled(bool enable) { _ShadowPolyReceiverEnabled= enable; }
+	bool			isShadowPolyReceiverEnabled() const { return _ShadowPolyReceiverEnabled; }
+
 	// modify ZBuffer test of landscape material
 	virtual	void					setZFunc(CMaterial::ZFunc val);
 
@@ -1069,6 +1075,7 @@ private:
 	/// \name Dynamic ShadowMap
 	// @{
 	CShadowPolyReceiver			_ShadowPolyReceiver;
+	bool						_ShadowPolyReceiverEnabled;
 	void						appendToShadowPolyReceiver(CTessFace *face);
 	void						removeFromShadowPolyReceiver(CTessFace *face);
 	// @}

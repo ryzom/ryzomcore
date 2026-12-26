@@ -458,6 +458,8 @@ int main(int argc, char* argv[])
 
 				// A landscape allocated with new: it is not delete because destruction take 3 secondes more!
 				CLandscape *landscape=new CLandscape;
+				// Nothing here reads the faces kept for the dynamic shadows
+				landscape->setShadowPolyReceiverEnabled (false);
 				landscape->init();
 
 				// Debug/archaeology: disable procedural tessellation noise so lumel
