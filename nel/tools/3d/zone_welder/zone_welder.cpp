@@ -175,6 +175,40 @@ bool getPatchAndEdge(const std::vector<CPatchInfo>& patchs,
 	return false;
 }
 
+/*******************************************************************\
+						getNearPatchAndEdge()
+\*******************************************************************/
+// Get the free edge the nearest to v0-v1, with its two vertices closer than the threshold.
+// Some patches of a zone touch each other but do not share their vertices, so the vertices that are the
+// nearest to v0 and v1 can belong to two patches, and not be an edge.
+bool getNearPatchAndEdge(const std::vector<CPatchInfo>& patchs,
+						 const CVector &v0, const CVector &v1, float threshold,
+						 uint16& patchIndex,
+						 uint8& edgeIndex)
+{
+	bool found = false;
+	float minDistance = 0.f;
+	for (uint ptch=0; ptch<patchs.size(); ptch++)
+	{
+		for (uint i=0; i<4; i++)
+		{
+			if (patchs[ptch].BindEdges[i].NPatchs != 0) continue;
+
+			// adjacent edges are counter-oriented
+			const float dist0 = (patchs[ptch].Patch.Vertices[(i+1)%4] - v0).norm();
+			const float dist1 = (patchs[ptch].Patch.Vertices[i] - v1).norm();
+			if (dist0 < threshold && dist1 < threshold && (!found || dist0 + dist1 < minDistance))
+			{
+				found = true;
+				minDistance = dist0 + dist1;
+				patchIndex = ptch;
+				edgeIndex = i;
+			}
+		}
+	}
+	return found;
+}
+
 void CleanZone ( std::vector<CPatchInfo> &zoneInfos, uint zoneId, const CAABBoxExt &zoneBBox, float weldThreshold);
 
 /*******************************************************************\
@@ -547,6 +581,12 @@ void weldZones(const char *center)
 				if(! getPatchAndEdge(adjZonePatchs,
 									 nearVertexInfos[j].IndexInZone,
 									 nearVertexInfos[(j+1)%4].IndexInZone,
+									 patchIndex,
+									 edgeIndex) &&
+					! getNearPatchAndEdge(adjZonePatchs,
+									 centerZonePatchs[ptch].Patch.Vertices[j],
+									 centerZonePatchs[ptch].Patch.Vertices[(j+1)%4],
+									 weldRadius,
 									 patchIndex,
 									 edgeIndex))
 				{

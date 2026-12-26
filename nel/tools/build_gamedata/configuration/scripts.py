@@ -120,11 +120,20 @@ try:
 except ValueError:
 	pass
 
+# Wait for the first of the pending processes that ends, whatever the order they were started in
+def waitAnyProcess():
+	while True:
+		for proc in pendingProcesses:
+			res = proc.poll()
+			if res is not None:
+				pendingProcesses.remove(proc)
+				return res
+		time.sleep(0.005)
+
 def callParallelProcess(command):
 	res = 0
 	if len(pendingProcesses) >= processLimit:
-		waitingProc = pendingProcesses.pop(0)
-		res = waitingProc.wait()
+		res = waitAnyProcess()
 	proc = subprocess.Popen(command)
 	pendingProcesses.append(proc)
 	return res

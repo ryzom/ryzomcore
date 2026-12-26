@@ -962,7 +962,7 @@ void CZoneLighter2003::light (CLandscape &landscape, CZone& output, uint zoneToL
 		_ProcessCount=MAX_CPU_PROCESS;
 
 	// Number of obstacle polygones
-	printf ("Obstacle polygones : %d\n", obstacles.size ());
+	printf ("Obstacle polygones : %u\n", (uint)obstacles.size ());
 
 	// Number of CPUS used
 	printf ("Number of CPU used: %d\n", _ProcessCount);

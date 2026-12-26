@@ -294,7 +294,7 @@ float CZoneLighter::calcSkyContribution (sint s, sint t, float height, float sky
 	for (uint i=0; i<8; i++)
 	{
 		// Get phi for this point
-		uint8 phi=getMaxPhi (s, t, deltaDirection[i][0], deltaDirection[i][1], height);
+		uint8 phi=getMaxPhi (s, t, i, height);
 
 		// Add to k
 		k+=_K[phi][i];
@@ -1038,12 +1038,14 @@ void CZoneLighter::light (CLandscape &landscape, CZone& output, uint zoneToLight
 		}
 
 		// Wait for others processes
+		uint waitCount = 0;
 		while (_ProcessExited!=_ProcessCount)
 		{
-			nlSleep (1000);
+			nlSleep (10);
 
-			// Call the progress callback
-			progress ("Render triangles", (float)_NumberOfPatchComputed/(float)obstacles.size());
+			// Call the progress callback, once a second
+			if (++waitCount % 100 == 0)
+				progress ("Render triangles", (float)_NumberOfPatchComputed/(float)obstacles.size());
 		}
 
 		// * Save the zbuffer
@@ -1124,6 +1126,9 @@ void CZoneLighter::light (CLandscape &landscape, CZone& output, uint zoneToLight
 				}
 			}
 		}
+
+		// The heightfield is complete
+		buildHeightFieldLinks ();
 
 		// Retrieve the zone to fill its shaded value
 		pZone->retrieve (_PatchInfo, _BorderVertices);
@@ -1224,12 +1229,14 @@ void CZoneLighter::light (CLandscape &landscape, CZone& output, uint zoneToLight
 		}
 
 		// Wait for others processes
+		uint waitCount = 0;
 		while (_ProcessExited != _ProcessCount)
 		{
-			nlSleep(1000);
+			nlSleep(10);
 
-			// Call the progress callback
-			progress("Lighting patches", (float)_NumberOfPatchComputed / (float)_PatchInfo.size());
+			// Call the progress callback, once a second
+			if (++waitCount % 100 == 0)
+				progress("Lighting patches", (float)_NumberOfPatchComputed / (float)_PatchInfo.size());
 		}
 	}
 	else
@@ -1404,47 +1411,101 @@ void CZoneLighter::processCalc (uint process, const CLightDesc& description)
 
 // ***************************************************************************
 
-uint8 CZoneLighter::getMaxPhi (sint s, sint t, sint deltaS, sint deltaT, float heightPos) const
+void CZoneLighter::buildHeightFieldLinks ()
 {
+	const sint count=_HeightFieldCellCount;
+
+	// Distance to the cells of a line, for the straight directions (0) and for the diagonal ones (1)
+	for (uint diagonal=0; diagonal<2; diagonal++)
+	{
+		const float stepDistance=CVector (deltaDirection[diagonal][0]*_HeightfieldCellSize, deltaDirection[diagonal][1]*_HeightfieldCellSize, 0).norm ();
+		std::vector<float> &distances=_HeightFieldDistance[diagonal];
+		distances.resize (count);
+		// Add the steps one by one: a multiplication would not round the same way
+		float distance=stepDistance;
+		for (sint i=0; i<count; i++)
+		{
+			distances[i]=distance;
+			distance+=stepDistance;
+		}
+	}
+
+	for (uint direction=0; direction<8; direction++)
+	{
+		const sint deltaS=deltaDirection[direction][0];
+		const sint deltaT=deltaDirection[direction][1];
+		std::vector<uint32> &nextHigher=_HeightFieldNextHigher[direction];
+		nextHigher.assign (count*count, 0);
+
+		// Start from the side the direction goes to: the links of the cells ahead are then known
+		for (sint j=0; j<count; j++)
+		for (sint i=0; i<count; i++)
+		{
+			const sint s=(deltaS>0)?count-1-i:i;
+			const sint t=(deltaT>0)?count-1-j:j;
+			const float height=_HeightField[s+t*count];
+
+			uint32 steps=1;
+			sint aheadS=s+deltaS;
+			sint aheadT=t+deltaT;
+			while ((aheadS<count)&&(aheadT<count)&&(aheadS>=0)&&(aheadT>=0))
+			{
+				const sint ahead=aheadS+aheadT*count;
+				if (_HeightField[ahead]>height)
+				{
+					nextHigher[s+t*count]=steps;
+					break;
+				}
+
+				// Not higher: what it hides is not higher either
+				const uint32 jump=nextHigher[ahead];
+				if (jump==0)
+					break;
+				steps+=jump;
+				aheadS+=(sint)jump*deltaS;
+				aheadT+=(sint)jump*deltaT;
+			}
+		}
+	}
+}
+
+// ***************************************************************************
+uint8 CZoneLighter::getMaxPhi (sint s, sint t, uint direction, float heightPos) const
+{
+	const sint deltaS=deltaDirection[direction][0];
+	const sint deltaT=deltaDirection[direction][1];
+
 	// Start position
 	s+=deltaS;
 	t+=deltaT;
 
-	// Distance increment
-	float stepDistance=CVector (deltaS*_HeightfieldCellSize, deltaT*_HeightfieldCellSize,0).norm ();
-
-	// Current distance
-	float distance=stepDistance;
-
-	// Max height
-	float maxHeight=0;
 	float maxTanTeta=0;
 
-	// For all the line
-	while ((s<_HeightFieldCellCount)&&(t<_HeightFieldCellCount)&&(s>=0)&&(t>=0))
+	if ((s<_HeightFieldCellCount)&&(t<_HeightFieldCellCount)&&(s>=0)&&(t>=0))
 	{
-		// Get height
-		float height=_HeightField[s+t*_HeightFieldCellCount];
-		height-=heightPos;
+		const std::vector<float> &distances=_HeightFieldDistance[direction&1];
+		const std::vector<uint32> &nextHigher=_HeightFieldNextHigher[direction];
+		const sint stride=deltaS+deltaT*_HeightFieldCellCount;
+		sint cell=s+t*_HeightFieldCellCount;
+		uint step=0;
 
-		// Better ?
-		if (height>maxHeight)
+		// Only a cell higher than all the nearer ones can have a bigger angle: go from one to the next
+		for (;;)
 		{
-			// Calc sin teta
-			float tanTeta=height/distance;
-			nlassert (tanTeta>=0);
-
-			// Better ?
-			if (tanTeta>maxTanTeta)
+			const float height=_HeightField[cell]-heightPos;
+			if (height>0)
 			{
-				// New max height
-				maxHeight=height;
-				maxTanTeta=tanTeta;
+				const float tanTeta=height/distances[step];
+				if (tanTeta>maxTanTeta)
+					maxTanTeta=tanTeta;
 			}
+
+			const uint32 jump=nextHigher[cell];
+			if (jump==0)
+				break;
+			step+=jump;
+			cell+=(sint)jump*stride;
 		}
-		s+=deltaS;
-		t+=deltaT;
-		distance+=stepDistance;
 	}
 
 	// return phi

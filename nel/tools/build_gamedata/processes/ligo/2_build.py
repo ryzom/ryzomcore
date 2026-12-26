@@ -51,7 +51,7 @@ if LigoExportLand != "":
 	if LandExport == "":
 		toolLogFail(log, LandExportTool, ToolSuffix)
 	elif ExecTimeout == "":
-		toolLogfail(log, ExecTimeoutTool, ToolSuffix)
+		toolLogFail(log, ExecTimeoutTool, ToolSuffix)
 	else:
 		subprocess.call([ ExecTimeout, str(LigoExportTimeout), LandExport, ActiveProjectDirectory + "/generated/land_exporter.cfg" ])
 

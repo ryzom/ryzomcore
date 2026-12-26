@@ -206,7 +206,7 @@ elif ExecTimeout == "":
 	toolLogFail(log, ExecTimeoutTool, ToolSuffix)
 else:
 	zonefiles = findFiles(log, ExportBuildDirectory + "/" + ZoneWeldBuildDirectory, "", ".zonew")
-	zonesToBuild = []
+	startedZones = []
 	for zonefile in zonefiles:
 		zone = os.path.basename(zonefile)[0:-len(".zonew")]
 		lr1 = ExportBuildDirectory + "/" + RbankSmoothBuildDirectory + "/" + zone + ".lr"
@@ -218,23 +218,19 @@ else:
 			if (os.path.isfile(sourcePath)):
 				if (rebuiltBbox or needUpdate(log, sourcePath, lr1)):
 					zoneToBuild = 1
-					zonesToBuild.append(os.path.basename(zonefile))
 		sourcePath = ExportBuildDirectory + "/" + ZoneWeldBuildDirectory + "/" + zone + ".zonew"
 		if zoneToBuild:
 			printLog(log, sourcePath + " -> " + lr1)
-			# subprocess.call([ ExecTimeout, str(RbankBuildTesselTimeout), BuildRbank, "-c", "-P", "-g", os.path.basename(zonefile) ])
+			startedZones.append((zone, lr1, os.stat(lr1).st_mtime if os.path.isfile(lr1) else None))
+			callParallelProcess([ ExecTimeout, str(RbankBuildTesselTimeout), BuildRbank, "-c", "-P", "-g", os.path.basename(zonefile) ])
 		else:
 			printLog(log, "SKIP " + lr1)
-	while len(zonesToBuild) > 0:
-		processCommand = [ ExecTimeout, str(RbankBuildTesselTimeout), BuildRbank, "-c", "-P", "-g" ]
-		processCommand.extend(zonesToBuild[:min(len(zonesToBuild), 64)])
-		if len(zonesToBuild) > 64:
-			zonesToBuild = zonesToBuild[64:]
-		else:
-			zonesToBuild = []
-		print(processCommand)
-		callParallelProcess(processCommand)
 	flushParallelProcesses()
+	# exec_timeout does not give the result of the tool: a zone is built when its .lr was written
+	notBuilt = [ zone for zone, lr1, before in startedZones if not os.path.isfile(lr1) or os.stat(lr1).st_mtime == before ]
+	for zone in notBuilt:
+		printLog(log, "FAIL rbank zone " + zone + " is not built" + (", its old .lr stays in use" if os.path.isfile(ExportBuildDirectory + "/" + RbankSmoothBuildDirectory + "/" + zone + ".lr") else ""))
+	printLog(log, "BUILT " + str(len(startedZones) - len(notBuilt)) + " / " + str(len(startedZones)))
 printLog(log, "")
 
 printLog(log, ">>> Detect modifications to rebuild lr <<<")

@@ -809,7 +809,7 @@ void	NLPACS::CZoneTessellation::checkSameLandscapeHmBinds(const NL3D::CLandscape
 		{
 			nlwarning("ERROR: The zone %s is %s in the landscape while it is %s in the landscape_with_No_Heightmap", 
 				zoneName.c_str(), zone == nullptr ? "not present":"present", zoneNoHm == nullptr ? "not present":"present");
-			exit(0);
+			throw Exception("the zone %s is not in both landscapes", zoneName.c_str());
 		}
 		// else if both are valid
 		else if(zone && zoneNoHm)
@@ -821,7 +821,7 @@ void	NLPACS::CZoneTessellation::checkSameLandscapeHmBinds(const NL3D::CLandscape
 			{
 				nlwarning("ERROR: The zone %s has %d Patchs in the landscape while it has %d Patchs in the landscape_with_No_Heightmap", 
 					zoneName.c_str(), numPatchs, numPatchsNoHm);
-				exit(0);
+				throw Exception("the zone %s has another number of patches without heightmap", zoneName.c_str());
 			}
 			else
 			{
@@ -852,7 +852,8 @@ void	NLPACS::CZoneTessellation::checkSameLandscapeHmBinds(const NL3D::CLandscape
 						// verify all valid properties only
 						ok= ok && bind.NPatchs == bindNoHm.NPatchs;
 						ok= ok && bind.ZoneId == bindNoHm.ZoneId;
-						uint	validNbBinds= min(bind.NPatchs,uint8(4));
+						// 5 is a special code: a little patch connected to a bigger one, only the entry 0 is valid
+						uint	validNbBinds= (bind.NPatchs==5) ? 1 : min(bind.NPatchs,uint8(4));
 						for(uint nb=0;nb<validNbBinds;nb++)
 						{
 							ok= ok && bind.Next[nb] == bindNoHm.Next[nb];
@@ -889,7 +890,7 @@ void	NLPACS::CZoneTessellation::checkSameLandscapeHmBinds(const NL3D::CLandscape
 					{
 						nlwarning("%s", errors[j].c_str());
 					}
-					exit(0);
+					throw Exception("the zone %s has other binds without heightmap", zoneName.c_str());
 				}
 			}
 		}

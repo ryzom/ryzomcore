@@ -238,6 +238,7 @@ personal/
 *.dmp
 
 nel/tools/build_gamedata/processes/ai_wmap/ai_build_wmap.cfg
+nel/tools/build_gamedata/processes/*/work/
 nel/tools/build_gamedata/processes/sheets/sheets_packer.cfg
 nel/tools/build_gamedata/processes/rbank/build_rbank.cfg
 nel/tools/build_gamedata/processes/zone/debug_zone_dependencies.cfg
