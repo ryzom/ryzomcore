@@ -93,7 +93,8 @@ programs (`--base`, `--new`) and a kind (`shape`, `lmscene`, `ig`, `ligo_ig`, `c
 `clod`, `veget`, `pacs_prim`, `zone`, `gltf`), it runs the tool of each folder on every file of the corpus of that
 kind's gate, with the gate's own enumeration and command line, and compares the two outputs file by file, with the exit
 code and the messages of each run. A change that is meant to change no output is proven by a delta run that finds no
-difference (exit code 0); the listing says, per file, what differs.
+difference (exit code 0); the listing says, per file, what differs. A run that exported no file, as when the programs do
+not start, proves nothing and ends with exit code 2.
 
 ## What a reference made by the modelling program lacks
 

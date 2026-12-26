@@ -521,8 +521,9 @@ IF (Python3_Interpreter_FOUND)
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 	# delta_run_test.py: the comparison of delta_run.py of two runs of an export tool built twice (their output files,
-	# exit codes and messages), on stub programs, and the command line each kind takes from its gate (needs neither
-	# binaries nor an asset checkout). delta_run.py itself compares two builds and is run by hand.
+	# exit codes and messages), on stub programs, a run that exports nothing, and the command line each kind takes from its
+	# gate, as the glTF scripts do (needs neither binaries nor an asset checkout). delta_run.py itself compares two builds
+	# and is run by hand.
 	ADD_TEST(NAME pipeline_max_delta_run
 		COMMAND ${Python3_EXECUTABLE} delta_run_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})

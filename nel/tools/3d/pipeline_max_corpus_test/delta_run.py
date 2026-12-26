@@ -11,7 +11,11 @@ output and error. Each input runs in a folder of its own named after its index i
 --work), and both programs run in that same folder one after the other, so that a message or an output that names an
 output path is the same for both; the folder of the programs is written <bin> in the messages. The outputs of an input
 that gives the same with both are deleted at once; those of one that differs are kept with --keep-diff (f<index>.base
-and f<index>.new under --work), and deleted otherwise.
+and f<index>.new under --work), and deleted otherwise. Inputs that are no OLE files (the pointers git-lfs leaves in the
+place of the files it did not fetch) are left out and counted, as the gates do.
+
+Two programs that both fail to start, or both refuse every input, give the same as well: a run in which no input was
+exported with the base, or no file was written, says nothing of the change and ends with exit code 2.
 
 The kinds take the enumeration and the command line of their gate, from the gate's module:
 
@@ -35,7 +39,8 @@ path holds the text.
 
 The listing (--listing; <work>/listing.txt by default) has a line per input, SAME or DIFF, its index and its path, and
 under a DIFF line what differs. The summary goes to the standard output, with the DIFF lines of the first inputs that
-differ. Exit 0 when nothing differs, 1 when something does, 2 for a folder or an option that is wrong.
+differ. Exit 0 when nothing differs, 1 when something does, 2 for a folder or an option that is wrong and for a run that
+exported nothing.
 """
 
 import argparse, os, shutil, subprocess, sys
@@ -45,6 +50,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of 
 import anim_corpus, clod_corpus, cmb_corpus, gltf_corpus, ig_corpus, lightmap_corpus, ligo_ig_corpus  # the gates
 import pacs_prim_corpus, shape_corpus, skel_corpus, swt_corpus, veget_corpus, zone_corpus  # the gates
 import corpus_folders  # the smallbanks
+import workspace  # what the lists of the workspace leave out
 
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs
 TIMEOUT = 1800  # seconds a run of a tool may take; one that takes longer counts with the exit code "timeout"
@@ -142,6 +148,12 @@ KINDS = {
                  lambda program, path, bank, folder, r: gltf_corpus.gltf_command(program, r.graphics, path, folder, bank)),
 }
 
+# the sources of each kind, as workspace.py takes them
+SOURCES = {"shape": shape_corpus.SOURCES, "lmscene": shape_corpus.SOURCES, "ig": ig_corpus.SOURCES, "ligo_ig": zone_corpus.SOURCES,
+           "cmb": cmb_corpus.SOURCES, "cmb_ligo": zone_corpus.SOURCES, "anim": anim_corpus.SOURCES, "skel": skel_corpus.SOURCES,
+           "swt": swt_corpus.SOURCES, "clod": clod_corpus.SOURCES, "veget": veget_corpus.SOURCES,
+           "pacs_prim": pacs_prim_corpus.SOURCES, "zone": zone_corpus.SOURCES, "gltf": gltf_corpus.SOURCES}
+
 # the kinds that read the smallbanks
 SMALLBANK_KINDS = ("zone", "gltf")
 
@@ -203,6 +215,15 @@ def compare_messages(what, base, new):
     k = first_difference(la, lb)
     return "%s differs at line %d: base %r, new %r" % (what, k + 1, la[k][:200] if k < len(la) else "(end)",
                                                         lb[k][:200] if k < len(lb) else "(end)")
+
+
+def nothing_exported(codes, files):
+    """Why a run whose inputs give the same with both programs proves nothing, or None: from the exit codes of the base,
+    {code: count}, and the count of the files it wrote. An exit code of 0 is an export; 3 says that the file has nothing
+    of the kind."""
+    if not codes.get(0):
+        return "no input was exported with the base (no exit code 0)"
+    return None if files else "no file was written with the base"
 
 
 def run_side(kind, bin_folder, path, extra, folder, roots):
@@ -290,12 +311,18 @@ def main(argv=None):
         whole = kind.inputs(roots)
         place = dict((p, i) for i, (p, x) in enumerate(whole))
         indexed = [(place[p], (p, x)) for p, x in inputs]
+    stubs = [item for item in indexed if not zone_corpus.is_ole(item[1][0])]
+    indexed = [item for item in indexed if item not in stubs]
+    if stubs:
+        print("%d inputs are no OLE files (git-lfs pointers) and are left out: %s%s"
+              % (len(stubs), stubs[0][1][0], ", ..." if len(stubs) > 1 else ""))
     if not indexed:
         print("ERROR: the kind %s finds no input (--graphics %s, --workspace %s)" % (args.kind, roots.graphics, roots.workspace))
         return 2
     os.makedirs(work, exist_ok=True)
     listing = args.listing or os.path.join(work, "listing.txt")
     print("delta run %s: %d inputs; base %s, new %s" % (args.kind, len(indexed), base, new))
+    print(workspace.left_out_line(roots.graphics, roots.workspace, SOURCES[args.kind]))
     sys.stdout.flush()
 
     def one(item):
@@ -331,7 +358,14 @@ def main(argv=None):
           % (args.kind, len(indexed), len(indexed) - differ, differ,
              ", ".join("%s %d" % (key, n) for key, n in counts.items()), files,
              ", ".join("%s: %d" % (c, n) for c, n in sorted(codes.items(), key=lambda kv: str(kv[0]))), listing))
-    return 1 if differ else 0
+    if differ:
+        return 1
+    why = nothing_exported(codes, files)
+    if why:
+        print("ERROR: the delta run proves nothing: %s; see the messages of the tools (a program that does not start, a folder that "
+              "is not the right one)" % why)
+        return 2
+    return 0
 
 
 if __name__ == "__main__":

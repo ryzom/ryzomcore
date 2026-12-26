@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of delta_run.py: the comparison of two folders of outputs, of the exit codes and of the messages of two runs, a
-run of each input with two folders of stub programs, and the command line each kind takes from its gate, as the glTF
-scripts do.
+run of each input with two folders of stub programs, whole runs (one that exports nothing proves nothing), and the
+command line each kind takes from its gate, as the glTF scripts do.
 
   delta_run_test.py
 
@@ -9,7 +9,9 @@ Needs no binaries and no asset checkout. Exit 0 when every case holds, 1 otherwi
 """
 
 import argparse
+import contextlib
 import inspect
+import io
 import os
 import shutil
 import sys
@@ -22,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import anim_corpus, clod_corpus, cmb_corpus, ig_corpus, ligo_ig_corpus, pacs_prim_corpus, shape_corpus, skel_corpus
 import swt_corpus, veget_corpus, zone_corpus
 import delta_run
+import gate_stubs
 
 # A stub program: writes its first argument's folder full of what the file "content" beside it says, prints the path of
 # its own folder, and exits with the code the file "code" beside it says.
@@ -133,6 +136,68 @@ class RunInputTest(Folders):
         self.assertEqual((lines, code, written), ([], 3, 1))
 
 
+class MainTest(unittest.TestCase):
+    """Whole runs of the kind ig, with the stub programs of gate_stubs.py in two folders."""
+
+    def setUp(self):
+        self.gate = gate_stubs.Gate()
+        g = self.gate
+        g.project("continents/zz", ["ig"], 'IgOtherSourceDirectories = [ "stuff/zz" ]\n')
+        for name in ("one", "two"):
+            g.source("stuff/zz/%s.max" % name)
+        self.kind = delta_run.KINDS["ig"]
+        self.program, self.kind.program = self.kind.program, "pipeline_max_export_ig" + gate_stubs.SUFFIX
+
+    def tearDown(self):
+        self.kind.program = self.program
+        self.gate.close()
+
+    def delta(self):
+        g = self.gate
+        new = os.path.join(g.root, "new")
+        shutil.rmtree(new, ignore_errors=True)
+        shutil.copytree(g.bin, new)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = delta_run.main(["--kind", "ig", "--base", g.bin, "--new", new, "--graphics", g.graphics, "--workspace", g.workspace,
+                                   "--work", os.path.join(g.root, "work")])
+        return code, out.getvalue()
+
+    def test_a_run_that_exports_and_finds_nothing_is_a_proof(self):
+        self.gate.writes("pipeline_max_export_ig", "one.max", {"{-1}/a.ig": "x"})
+        code, out = self.delta()
+        self.assertEqual(0, code, out)
+        self.assertIn("2 the same, 0 differ", out)
+        self.assertIn("1 files written with the base; exit codes of the base: 0: 1, 3: 1", out)
+
+    def test_programs_that_do_not_start_prove_nothing(self):
+        # (0xC0000135, the code of a program whose libraries are not found; it says and writes nothing)
+        for name in ("one.max", "two.max"):
+            self.gate.writes("pipeline_max_export_ig", name, {}, 0xC0000135 - (1 << 32))
+        code, out = self.delta()
+        self.assertEqual(2, code, out)
+        self.assertIn("the delta run proves nothing: no input was exported with the base", out)
+
+    def test_a_run_that_writes_no_file_proves_nothing(self):
+        self.gate.writes("pipeline_max_export_ig", "one.max", {})
+        code, out = self.delta()
+        self.assertEqual(2, code, out)
+        self.assertIn("the delta run proves nothing: no file was written with the base", out)
+
+    def test_the_pointers_of_git_lfs_are_no_input(self):
+        g = self.gate
+        g.writes("pipeline_max_export_ig", "one.max", {"{-1}/a.ig": "x"})
+        with open(os.path.join(g.graphics, "stuff", "zz", "two.max"), "wb") as f:
+            f.write(b"version https://git-lfs")
+        code, out = self.delta()
+        self.assertEqual(0, code, out)
+        self.assertIn("1 inputs are no OLE files (git-lfs pointers) and are left out", out)
+        self.assertIn("1 inputs, 1 the same", out)
+        with open(os.path.join(g.graphics, "stuff", "zz", "one.max"), "wb") as f:
+            f.write(b"version https://git-lfs")
+        self.assertEqual(2, self.delta()[0])
+
+
 class CommandsTest(unittest.TestCase):
     MODULES = (anim_corpus, clod_corpus, cmb_corpus, ig_corpus, ligo_ig_corpus, pacs_prim_corpus, shape_corpus, skel_corpus,
                swt_corpus, veget_corpus, zone_corpus)
@@ -185,6 +250,9 @@ class KindsTest(Folders):
             args = delta_run.KINDS[name].command("program", os.path.join(roots.graphics, "x.max"), None, folder, roots)
             self.assertIn("--db", args, name)
             self.assertEqual(args[args.index("--db") + 1], roots.graphics, name)
+
+    def test_each_kind_says_what_its_sources_leave_out(self):
+        self.assertEqual(sorted(delta_run.KINDS), sorted(delta_run.SOURCES))
 
     def test_each_kind_finds_no_input_in_empty_folders(self):
         roots = argparse.Namespace(graphics=self.tmp, workspace=self.tmp, smallbanks=self.tmp)
