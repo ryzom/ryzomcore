@@ -6033,17 +6033,14 @@ void CCharacter::onAnimalSpawned( CPetSpawnConfirmationMsg::TSpawnError SpawnSta
 				if( c )
 					c->setIsAPet(true);
 
-				bool isInit = animal.SpawnedPets.isNull();
 				animal.SpawnedPets = PetMirrorRow;
 
-				if ( isInit )
-				{
-					// Export animal hunger properties
-					setAnimalSatiety( PetIdx, animal.Satiety, c );
+				// A new creature has none of these, also when it replaces one that despawned (summonPet)
+				// Export animal hunger properties
+				setAnimalSatiety( PetIdx, animal.Satiety, c );
 
-					// set the race of owner
-					setAnimalPeople( PetIdx );
-				}
+				// set the race of owner
+				setAnimalPeople( PetIdx );
 
 				if( animal.PetStatus != CPetAnimal::death )
 				{
