@@ -514,7 +514,7 @@ QString CSceneTreeModel::toolTip(const NLMTLDOC::SSceneNode &node, int primitive
 	lines << name;
 	lines << QString("%1: %2").arg(kindLabel(node.Kind), node.ClassName.isEmpty() ? QString("(no class name)") : node.ClassName);
 	if (!node.ExportText.isEmpty())
-		lines << QString("Export: %1 (as the file was opened)").arg(node.ExportText);
+		lines << QString("Export: %1").arg(node.ExportText);
 	if (m_Scene && m_Scene->nodePropsEdited(node.Id))
 		lines << QString("* Its NeL properties have unsaved edits (the Node page shows them).");
 	if (m_Scene && m_Scene->nodeNameEdited(node.Id))

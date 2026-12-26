@@ -2340,6 +2340,104 @@ TEST(CUTMtledDocMax, ACubeMapWithoutBitmapsIsShownAndItsSourceIsSaid)
 	session.close(doc);
 }
 
+// What the export makes of a node follows its material without a save: an edit that takes a map a water needs leaves the node
+// without a shape, and so does the assignment of such a water; a node the load gave no shape gets one from an edit of its
+// material and from another material
+TEST(CUTMtledDocMax, WhatTheExportMakesOfANodeFollowsItsMaterial)
+{
+	CScratchProject project("doc_max_export_follows_material");
+	const std::string copy = project.scratch().dir() + "test_scene.max";
+	ASSERT_TRUE(NLMISC::CFile::copyFile(copy, std::string(NEL_REPO_SOURCE) + "nel/tools/3d/pipeline_max/test_scene/test_scene.max"));
+	const CParamKey bumpMap(enableSlotParam(4));
+	const auto nodeNamed = [](const CDocument *doc, const char *name) {
+		for (TSceneNodeId id : doc->sceneNodeIds())
+			if (doc->sceneNode(id)->Name == name)
+				return id;
+		return NoSceneNode;
+	};
+	QString error;
+	{
+		CSession session;
+		ASSERT_TRUE(project.initSession(session));
+		CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+		ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+		const TSceneNodeId pond = nodeNamed(doc, "water_a"), box = nodeNamed(doc, "nel_specular_node");
+		ASSERT_NE(NoSceneNode, pond);
+		ASSERT_NE(NoSceneNode, box);
+		const TNodeId water = doc->sceneNode(pond)->Material;
+		const QString pondText = doc->sceneNode(pond)->ExportText, boxText = doc->sceneNode(box)->ExportText;
+		ASSERT_TRUE(doc->sceneNode(pond)->Export & ExportShape) << pondText.toStdString();
+		ASSERT_TRUE(doc->sceneNode(box)->Export & ExportShape) << boxText.toStdString();
+		QList<quint32> told;
+		QObject::connect(doc, &CDocument::sceneNodesChanged, [&told](const QList<quint32> &nodes) { told += nodes; });
+		const auto noShape = [&](TSceneNodeId id, const char *after) {
+			SCOPED_TRACE(after);
+			ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+			const SSceneNode *n = doc->sceneNode(id);
+			EXPECT_TRUE(n->Export & ExportNoShape) << n->ExportText.toStdString();
+			EXPECT_FALSE(n->Export & ExportShape) << n->ExportText.toStdString();
+			EXPECT_TRUE(n->ExportText.contains("no shape")) << n->ExportText.toStdString();
+			EXPECT_TRUE(told.contains(id));
+			told.clear();
+		};
+		const auto asLoaded = [&](TSceneNodeId id, const QString &text, const char *after) {
+			SCOPED_TRACE(after);
+			ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+			const SSceneNode *n = doc->sceneNode(id);
+			EXPECT_FALSE(n->Export & ExportNoShape) << n->ExportText.toStdString();
+			EXPECT_TRUE(n->Export & ExportShape) << n->ExportText.toStdString();
+			EXPECT_EQ(text.toStdString(), n->ExportText.toStdString());
+			ASSERT_EQ(1u, n->Shapes.size());
+			EXPECT_TRUE(doc->shapes()[n->Shapes[0]].Shape != nullptr) << doc->shapes()[n->Shapes[0]].SkipReason.toStdString();
+			told.clear();
+		};
+		ASSERT_TRUE(doc->setParam(water, bumpMap, CParamValue::fromBool(false), 0, &error)) << error.toStdString();
+		noShape(pond, "the bump map of the water switched off");
+		ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, box), water, -1, &error)) << error.toStdString();
+		noShape(box, "the water without a bump map assigned");
+		// the material of the box is one its last shape did not read: the edit reaches it all the same
+		ASSERT_TRUE(doc->setParam(water, bumpMap, CParamValue::fromBool(true), 0, &error)) << error.toStdString();
+		asLoaded(pond, pondText, "the bump map of the water switched on");
+		asLoaded(box, boxText, "the bump map of the water of the box switched on");
+		EXPECT_EQ(QString("water"), doc->shapes()[doc->sceneNode(box)->Shapes[0]].ClassName);
+		doc->undoStack()->undo();
+		noShape(box, "the undo of the bump map");
+		doc->undoStack()->undo();
+		asLoaded(box, boxText, "the undo of the assignment");
+		EXPECT_TRUE(doc->sceneNode(pond)->Export & ExportNoShape) << "the water has no bump map still";
+		// saved so: the next load gives the pond no shape
+		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+		session.close(doc);
+	}
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	const TSceneNodeId pond = nodeNamed(doc, "water_a"), box = nodeNamed(doc, "nel_specular_node");
+	ASSERT_NE(NoSceneNode, pond);
+	ASSERT_NE(NoSceneNode, box);
+	ASSERT_TRUE(doc->sceneNode(pond)->Export & ExportNoShape) << doc->sceneNode(pond)->ExportText.toStdString();
+	ASSERT_TRUE(doc->sceneNode(pond)->Shapes.empty());
+	const size_t shapes = doc->shapes().size();
+	const TNodeId water = doc->sceneNode(pond)->Material;
+	ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, pond), doc->sceneNode(box)->Material, -1, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_TRUE(doc->sceneNode(pond)->Export & ExportShape) << doc->sceneNode(pond)->ExportText.toStdString();
+	ASSERT_EQ(1u, doc->sceneNode(pond)->Shapes.size());
+	EXPECT_EQ((int)shapes, doc->sceneNode(pond)->Shapes[0]);
+	ASSERT_EQ(shapes + 1, doc->shapes().size());
+	EXPECT_NE(QString("water"), doc->shapes()[shapes].ClassName);
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_TRUE(doc->sceneNode(pond)->Export & ExportNoShape) << doc->sceneNode(pond)->ExportText.toStdString();
+	ASSERT_TRUE(doc->setParam(water, bumpMap, CParamValue::fromBool(true), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_TRUE(doc->sceneNode(pond)->Export & ExportShape) << doc->sceneNode(pond)->ExportText.toStdString();
+	ASSERT_EQ(shapes + 1, doc->shapes().size());
+	EXPECT_EQ(QString("water"), doc->shapes()[shapes].ClassName);
+	session.close(doc);
+}
+
 // What the evaluation of a mesh leaves out, which the exporter tells on its standard error only, is said by the node
 // (what the export makes of it, in the Scene panel) and in the load messages: a modifier it does not evaluate, a
 // spline it does not turn into a mesh

@@ -299,11 +299,10 @@ What each kind of file allows:
   node may lose its material: it then exports with the exporter's default material, which the view builds
   as the exporter does. Nothing is added to or removed from the scene: the material a node no longer uses
   stays in the scene material library and the sample slots, which keep it in the file; a material from the
-  list a node takes is not added to the library. The view builds again the shapes the load built: a node
-  that built none (the load messages say why, such as a water material without its maps) shows none after
-  an assignment either, until the saved file is opened again. The words of what the export makes of a node
-  are the load's too: a material that changes the class of its shape (water, remanence) shows in them when
-  the saved file is opened again.
+  list a node takes is not added to the library. The view builds the shapes of the nodes again, and what the
+  export makes of a node (its Export line, its flags) is read again with them: a node that gave no shape (such
+  as one with a water material without its maps) gives one with a material that allows it, and the other way
+  round, for an assignment as for an edit of its material.
 - **glTF and `.glb`.** The primitive's `material` index, written by the surgical patcher
   (`NLGLTF::CGltfExtrasPatch::setPrimitiveMaterial`: the integer replaced, the member inserted or taken
   out; a `.glb`'s chunk lengths rewritten), every other byte kept; the save reads the meshes back and

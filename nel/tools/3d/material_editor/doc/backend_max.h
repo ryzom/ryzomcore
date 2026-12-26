@@ -621,6 +621,13 @@ private:
 		std::vector<uint32> LodSlotNodes;
 		/// Of those, the nodes whose slot the shape holds as a coarse mesh.
 		std::vector<uint32> LodCoarseNodes;
+
+		bool operator==(const SNodeBuild &o) const
+		{
+			return Built == o.Built && ViewOnly == o.ViewOnly && NoVertex == o.NoVertex && MultiLod == o.MultiLod && Skipped == o.Skipped
+			    && SkipReason == o.SkipReason && LeftOut == o.LeftOut && Compound == o.Compound && LodNodes == o.LodNodes
+			    && LodSlotNodes == o.LodSlotNodes && LodCoarseNodes == o.LodCoarseNodes;
+		}
 	};
 	std::vector<SNodeBuild> m_NodeBuilds;
 	/// What each node of the scene (id - 1) stored of the NeL property table when the file was loaded.

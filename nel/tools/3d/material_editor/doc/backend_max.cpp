@@ -3598,18 +3598,28 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 	const bool props = !request.NodeProps.empty();
 	// nodes renamed: the scene the build reads takes their names, what the export makes of the nodes is read again
 	const bool renamed = !request.Renamed.empty() || !m_SceneNamesPending.empty() || !m_RenamedNames.empty();
-	const bool described = props || renamed;
-	// the shapes of the nodes whose material changed (a LOD's: the multi-LOD shape it is a part of)
-	std::set<int> assigned;
-	for (size_t i = 0; i < request.SceneNodes.size(); ++i)
-		if (const SSceneNode *s = document.sceneNode(request.SceneNodes[i]))
-			assigned.insert(s->Shapes.begin(), s->Shapes.end());
 	std::set<TNodeId> wanted(nodes.begin(), nodes.end());
 	for (size_t i = 0; i < nodes.size(); ++i)
 	{
 		std::vector<TNodeId> parents = document.parents(nodes[i]);
 		wanted.insert(parents.begin(), parents.end());
 	}
+	// the nodes whose shape is built again for their material: those of an assignment, and those whose last build gave no shape and
+	// that read a material of the request, themselves or through a LOD (a water that gets the map it lacked gives one)
+	std::set<TSceneNodeId> materialNodes(request.SceneNodes.begin(), request.SceneNodes.end());
+	if (!wanted.empty())
+	{
+		for (TSceneNodeId id : document.sceneNodeIds())
+		{
+			const SSceneNode *s = document.sceneNode(id);
+			if (!s || !wanted.count(s->Material))
+				continue;
+			for (TSceneNodeId builder : { id, s->LodOf })
+				if (builder != NoSceneNode && builder <= m_NodeBuilds.size() && m_NodeBuilds[builder - 1].Skipped)
+					materialNodes.insert(builder);
+		}
+	}
+	const bool described = props || renamed || !materialNodes.empty();
 	std::set<int> indexSet;
 	MAXSHAPE::SSceneBuildOptions options;
 	options.AllGeometryNodes = m_Context.Options.AllGeometryNodes;
@@ -3622,7 +3632,7 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 	const std::vector<SDocShape> &current = document.shapes();
 	for (size_t i = 0; i < current.size() && i < m_ShapeNodes.size(); ++i)
 	{
-		bool use = assigned.count((int)i) != 0;
+		bool use = false;
 		for (size_t k = 0; k < current[i].UsedNodes.size() && !use; ++k)
 			use = wanted.count(current[i].UsedNodes[k]) != 0;
 		if (use)
@@ -3741,12 +3751,13 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 	// the nodes as the build reads them now
 	MAXSHAPE::SSceneNodes sceneNodes;
 	MAXSHAPE::collectSceneNodes(m_Scene.Scene->container(), sceneNodes);
-	// what each node gave before this rebuild: the markers follow a node that gives a multi-LOD shape now or no longer
-	const std::vector<SNodeBuild> buildsBefore = described ? m_NodeBuilds : std::vector<SNodeBuild>();
+	// what each node gave before this rebuild: what the export makes of a node follows it, and the markers follow a node that
+	// gives a multi-LOD shape now or no longer
+	const std::vector<SNodeBuild> buildsBefore = m_NodeBuilds;
 	if (described)
 	{
-		// the nodes whose shape the changed properties are read for: the node itself, and the nodes that list it as a
-		// LOD (its slot is in their shape)
+		// the nodes whose shape the changed properties and materials are read for: the node itself, and the nodes that list
+		// it as a LOD (its slot is in their shape)
 		std::map<const INode *, std::pair<const INode *, uint>> lodOf;
 		std::map<const INode *, std::vector<const INode *>> lodListers;
 		lodRelations(sceneNodes, lodOf, lodListers);
@@ -3755,6 +3766,15 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 		{
 			const TSceneNodeId id = request.NodeProps[i].first;
 			if (!NLSCENEPROPS::nodePropReadByShapeProcess(request.NodeProps[i].second) || id == NoSceneNode || id > m_SceneNodeObjects.size())
+				continue;
+			const INode *node = m_SceneNodeObjects[id - 1];
+			affected.insert(node);
+			const std::vector<const INode *> &listers = lodListers[node];
+			affected.insert(listers.begin(), listers.end());
+		}
+		for (TSceneNodeId id : materialNodes)
+		{
+			if (id == NoSceneNode || id > m_SceneNodeObjects.size())
 				continue;
 			const INode *node = m_SceneNodeObjects[id - 1];
 			affected.insert(node);
@@ -3819,7 +3839,8 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 			const bool built = m_NodeBuilds[i].Built || m_NodeBuilds[i].Skipped;
 			if (shape != shapeOf.end())
 			{
-				// built again for its properties, and when its last build was none of its own, whatever the shape holds
+				// built again for its properties or its material, and when its last build was none of its own, whatever the
+				// shape holds
 				if (affected.count(node) || !built)
 					indexSet.insert(shape->second);
 			}
@@ -3848,8 +3869,8 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 			result.FileLightsChanged = true;
 		}
 	}
-	// a shape whose node gives no shape of its own now (the LOD of another node) is built neither for its materials nor
-	// for an assignment: the shape of that node shows it
+	// a shape whose node gives no shape of its own now (the LOD of another node) is not built for its materials: the shape of
+	// that node shows it
 	for (std::set<int>::iterator it = indexSet.begin(); it != indexSet.end();)
 	{
 		INode *node = *it >= 0 && *it < (int)m_ShapeNodes.size() ? m_ShapeNodes[*it] : nullptr;
@@ -3874,20 +3895,8 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 	}
 	// what each node built now gave, whatever the build was for: what the export makes of a node is read from it
 	recordBuilds(shapes);
-	// the default animation of a node follows its material (the texture matrix tracks of an animated one)
-	for (std::set<int>::const_iterator it = assigned.begin(); it != assigned.end(); ++it)
-	{
-		const int index = *it;
-		if (!indexSet.count(index) || index >= (int)m_ShapeNodes.size() || !m_ShapeNodes[index] || index >= (int)m_Animations.size())
-			continue;
-		NL3D::CAnimation animation;
-		m_Animations[index].clear();
-		if (index >= (int)m_ShapeAnimated.size() || !m_ShapeAnimated[index] || MAXSHAPE::buildNodeAnimation(*m_ShapeNodes[index], animation) == 0)
-			continue;
-		NLMISC::CMemStream stream(false);
-		animation.serial(stream);
-		m_Animations[index].assign(stream.buffer(), stream.buffer() + stream.length());
-	}
+	// an edit of a material can change it too: a water without one of its maps gives no shape
+	const bool buildsChanged = m_NodeBuilds != buildsBefore;
 
 	// a built shape as document data (d: the shape as the document has it, or one with the name of its node)
 	const auto fill = [this](SDocShape &d, const MAXSHAPE::SBuiltShape &b) {
@@ -3920,8 +3929,8 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 		std::sort(d.UsedNodes.begin(), d.UsedNodes.end());
 		d.UsedNodes.erase(std::unique(d.UsedNodes.begin(), d.UsedNodes.end()), d.UsedNodes.end());
 	};
-	// the default animation of a shape whose node was built again for its properties: whether it has one is a
-	// property of the node
+	// the default animation of a shape whose node was built again for its properties or an assignment: whether it has one is a
+	// property of the node, and the texture matrix tracks of an animated material are in it
 	const auto animate = [this](size_t index, bool animated) {
 		if (index >= m_ShapeAnimated.size() || index >= m_Animations.size() || !m_ShapeNodes[index])
 			return;
@@ -4030,7 +4039,7 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 	if (patchRenamed)
 		rereadZones(result);
 	// what the export makes of the nodes now
-	if (described)
+	if (described || buildsChanged)
 	{
 		std::vector<SSceneNode> nodesNow;
 		// the skeleton follows a rename: its root is the node named Bip01, its bones the nodes under it

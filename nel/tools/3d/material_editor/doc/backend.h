@@ -211,10 +211,11 @@ struct SLoadResult
 /// What a rebuild of shapes is for (IBackend::rebuildShapes).
 struct SRebuildRequest
 {
-	/// Materials that changed: every shape whose build read one of them is built again.
+	/// Materials that changed: every shape whose build read one of them is built again, and the nodes one of them kept from
+	/// giving a shape are tried again; what the export makes of the nodes is read again when a build gives another result.
 	std::vector<TNodeId> Materials;
-	/// Scene nodes whose material changed (an assignment): the shapes they build or are a part of are built
-	/// again, with the materials the document assigns now.
+	/// Scene nodes whose material changed (an assignment): what the export makes of the nodes is read again, and the shapes
+	/// they build or are a part of are built again, with the materials the document assigns now (a node may gain a shape).
 	std::vector<TSceneNodeId> SceneNodes;
 	/// NeL properties of scene nodes that changed: what the export makes of the nodes is read again, and the shapes
 	/// that depend on a changed property are built again (a node may gain a shape or lose its own).
@@ -235,10 +236,10 @@ struct SRebuildResult
 {
 	/// Every shape that was built again (a shape that now gives none has a NULL Shape and its SkipReason).
 	std::vector<TShapeUpdate> Updates;
-	/// Shapes of nodes that had none in the document (a node a changed property gives a shape of its own): the
-	/// document appends them to its shapes in this order.
+	/// Shapes of nodes that had none in the document (a node a changed property or another material gives a shape of its
+	/// own): the document appends them to its shapes in this order.
 	std::vector<SDocShape> NewShapes;
-	/// The nodes of the scene whose place in the export changed with the properties of the request: the document
+	/// The nodes of the scene whose place in the export changed with the edits of the request: the document
 	/// takes of each what the export makes of it (Export, ExportText, LodOf, Lod, InstanceGroup, ShapeProcess,
 	/// PropKinds, the markers the view draws on it) and its Shapes, which count the new shapes from the end of the
 	/// document's shapes.

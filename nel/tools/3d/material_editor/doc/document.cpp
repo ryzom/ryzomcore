@@ -505,13 +505,13 @@ bool CDocument::flushRebuild(QString *error)
 		m_Shapes[index].Revision = revision + 1;
 		indices.append(index);
 	}
-	// the shapes of nodes that had none (a node a changed property gives a shape of its own)
+	// the shapes of nodes that had none (a node a changed property or another material gives a shape of its own)
 	for (const SDocShape &shape : rebuilt.NewShapes)
 	{
 		indices.append((int)m_Shapes.size());
 		m_Shapes.push_back(shape);
 	}
-	// what the export makes of the nodes whose properties changed
+	// what the export makes of the nodes now
 	QList<quint32> described;
 	for (const SSceneNode &now : rebuilt.SceneNodes)
 	{
