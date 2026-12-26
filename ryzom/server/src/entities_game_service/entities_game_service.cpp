@@ -73,6 +73,7 @@
 #include "phrase_manager/phrase_manager_callbacks.h"
 
 #include "cdb_struct_banks.h"
+#include "game_share/item_slot_leaves.h"
 #include "mission_manager/mission_manager.h"
 #include "zone_manager.h"
 #include "primitives_parser.h"
@@ -1521,6 +1522,24 @@ void CPlayerService::init()
 	// Init database
 	nlinfo( "Loading database..." );
 	CCDBStructBanks::init( CPath::lookup("database.xml") );
+
+	// The file must be the one of this build: the item leaves of the inventories are the properties of an inventory
+	// slot, which a build with RYZOM_FORGE and one without do not have in common. The service knows these branches
+	// as empty ones only (clientonly), so the file is read for it.
+	{
+		const std::string databaseXml = CPath::lookup("database.xml");
+		std::vector<std::string> problems;
+		INVENTORIES::checkItemSlotLeaves( databaseXml, problems );
+		for ( uint i = 0; i != problems.size(); ++i )
+			nlwarning( "CDB: '%s': %s", databaseXml.c_str(), problems[i].c_str() );
+		if ( !problems.empty() )
+		{
+			// The path and the remedy go to the log first: the text of nlerror is cut at 256 characters
+			nlwarning( "CDB: '%s' does not have the item leaves of this program (built %s): %u differences, listed above. The file and the program must come from the same source tree and the same build: the leaves ENCHANT_ICONS0 to ENCHANT_ICONS2, CREATE_TIME and SERIAL belong to a build with RYZOM_FORGE and its database.xml. Deploy the database.xml of the source tree this program was built from, or build the program with the option the file is for.",
+			    databaseXml.c_str(), INVENTORIES::itemSlotBuildName(), (uint)problems.size() );
+			nlerror( "CDB: database.xml does not have the item leaves of this program (built %s): use the file of the same build (the log has the differences)", INVENTORIES::itemSlotBuildName() );
+		}
+	}
 
 	// Database group init
 //	DbGroupGlobal.init( CDBGlobal );
