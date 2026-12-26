@@ -216,7 +216,7 @@ private:
 	/// The note of a row on those nodes (consequence: nodePropConsequence, else nodePropNote): the note every one of them has,
 	/// else a line that says on which of them it differs, with their number and the first of their names.
 	QString rowNote(NLSCENEPROPS::TNodeProp prop, bool consequence) const;
-	/// The rule of the dialog that greys a row for the values of the selected nodes; empty when the row is read.
+	/// The rule of the dialog that greys a row for the values of the selected nodes, in words; empty when none does.
 	QString ruleReason(NLSCENEPROPS::TNodeProp prop) const;
 	bool anyNode(NLSCENEPROPS::TNodeProp prop, const std::function<bool(const NLSCENEPROPS::CPropValue &)> &test) const;
 	void send(NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue &value, const SInteraction &interaction);

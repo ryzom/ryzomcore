@@ -416,17 +416,22 @@ QString CNodePage::ruleReason(TNodeProp prop) const
 	const auto on = [this](TNodeProp p) { return anyNode(p, [](const CPropValue &v) { return v.asBool(); }); };
 	const auto is = [this](TNodeProp p, sint32 value) { return anyNode(p, [value](const CPropValue &v) { return v.asInt() == value; }); };
 	const auto off = [this](TNodeProp p) { return anyNode(p, [](const CPropValue &v) { return !v.asBool(); }); };
+	// (the export builds a coarse mesh that is in no LOD list as an MRM all the same: the dialog greys the MRM of every one)
+	const QString coarse("Not offered with Coarse mesh, as in 3ds Max: a level of a multi-LOD shape that is a coarse mesh is not built as an MRM. "
+	                     "Switch Coarse mesh off first.");
 	switch (prop)
 	{
 	case MrmActive:
-		return off(LodCoarseMesh) ? QString() : QString("A coarse mesh is not built as an MRM: switch Coarse mesh off first.");
+		return off(LodCoarseMesh) ? QString() : coarse;
 	case MrmSkinReduction:
 	case MrmSteps:
 	case MrmDivisor:
 	case MrmDistFinest:
 	case MrmDistMiddle:
 	case MrmDistCoarsest:
-		return on(MrmActive) && off(LodCoarseMesh) ? QString() : QString("Read when Active MRM is on and Coarse mesh is off.");
+		if (!off(LodCoarseMesh))
+			return coarse;
+		return on(MrmActive) ? QString() : QString("Read when Active MRM is on.");
 	case AccelFatherVisible:
 	case AccelVisibleFromFather:
 	case SoundGroup:
@@ -1361,8 +1366,8 @@ void CNodePage::refreshRow(SRow &row)
 	bool enabled = !nodes.empty() && m_Scene->canEditNodeProp(nodes[0], prop, reason);
 	if (enabled)
 	{
-		// a rule of the dialog greys a row the export does not read for these values; a row that holds something
-		// else than its default stays in reach, so that it can be put right
+		// a rule of the dialog greys a row that does nothing for these values; a row that holds something else than its
+		// default stays in reach, so that it can be put right
 		const QString rule = ruleReason(prop);
 		if (!rule.isEmpty() && !state.Mixed && shown == def)
 		{
