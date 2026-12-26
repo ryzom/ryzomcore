@@ -811,6 +811,8 @@ TEST(CUTMtledNodePage, aNodeOfAGltfModel)
 	f.settle(100);
 	EXPECT_EQ("Left", tree->data(tree->indexOfNode(node), Qt::DisplayRole).toString().toStdString());
 	EXPECT_FALSE(tree->data(tree->indexOfNode(node), Qt::ToolTipRole).toString().contains("unsaved edits"));
+	EXPECT_EQ(ProblemInformation, page->noticeLevel()) << "the file holds the edit";
+	EXPECT_TRUE(page->messageText().contains("the export of this file does not follow a change of them")) << page->messageText().toStdString();
 	doc->undoStack()->undo();
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
 	f.settle(300);

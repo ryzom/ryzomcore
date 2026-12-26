@@ -776,8 +776,8 @@ signals:
 	void assignmentChanged(const QList<quint32> &nodes);
 	/// NeL properties of these nodes changed (an edit, its undo or redo).
 	void nodePropsChanged(const QList<quint32> &nodes);
-	/// What the export makes of these nodes was read again after their properties changed (SSceneNode::Export,
-	/// ExportText, LodOf, InstanceGroup and the shapes they build).
+	/// What the export makes of these nodes was read again after an edit (SSceneNode::Export, ExportText, LodOf,
+	/// InstanceGroup and the shapes they build). An empty list is every node: a save, after which none has unsaved edits.
 	void nodesChanged(const QList<quint32> &nodes);
 	/// A node was renamed (an edit, its undo or redo): the node, and the nodes whose NeL properties named it and follow it
 	/// (no nodePropsChanged for the step).

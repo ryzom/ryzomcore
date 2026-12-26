@@ -1477,7 +1477,7 @@ CDocumentBindingDocument::CDocumentBindingDocument(NLMTLDOC::CSession *session, 
 			emit it->second->stateChanged();
 		emit m_Scene->nodeRenamed(node, referrers);
 	});
-	// a save: no node has unsaved edits of its properties any more (the mark of the Scene panel)
+	// a save: no node has unsaved edits of its properties any more (the mark of the Scene panel, the notes of the Node page)
 	connect(document, &NLMTLDOC::CDocument::saved, m_Scene, [this]() { emit m_Scene->nodesChanged(QList<quint32>()); });
 	connect(document, &NLMTLDOC::CDocument::fileLightsChanged, this, &IEditorDocument::fileLightsChanged);
 	connect(document, &NLMTLDOC::CDocument::zonesChanged, this, &IEditorDocument::zonesChanged);

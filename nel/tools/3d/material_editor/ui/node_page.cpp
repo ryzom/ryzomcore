@@ -317,6 +317,9 @@ void CNodePage::setScene(IEditorScene *scene)
 			refreshRows();
 		});
 		connect(scene, &IEditorScene::nodesChanged, this, [this](const QList<quint32> &nodes) {
+			// (every node: a save)
+			if (nodes.isEmpty())
+				refresh();
 			for (quint32 id : nodes)
 			{
 				if (std::find(m_Nodes.begin(), m_Nodes.end(), id) != m_Nodes.end())
