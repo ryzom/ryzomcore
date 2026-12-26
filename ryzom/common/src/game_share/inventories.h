@@ -37,8 +37,12 @@ WARNING!!!!! If you change MAX_INVENTORY_ANIMAL value, you'll have to:
 * ******/
 #define MAX_PACK_ANIMAL					3
 #define MAX_MEKTOUB_MOUNT				1
+#ifdef RYZOM_FORGE
+#define MAX_OTHER_PET					3
+#else
 #define MAX_OTHER_PET					0
-#define MAX_INVENTORY_ANIMAL			( MAX_PACK_ANIMAL + MAX_MEKTOUB_MOUNT )
+#endif
+#define MAX_INVENTORY_ANIMAL			( MAX_PACK_ANIMAL + MAX_MEKTOUB_MOUNT + MAX_OTHER_PET )
 
 // This give by which value the WEIGHT in database must be divided to get the value in Kg
 // valueKg= valueDb / DB_WEIGHT_SCALE
@@ -155,18 +159,30 @@ namespace INVENTORIES
 			NB_HAND_SLOT
 	};
 
+	// The numbers in the comments of TInventory are those of a build without RYZOM_FORGE. With RYZOM_FORGE, hotbar is 3
+	// and there are seven pet animals, so bag is 4, pet_animal 5, max_pet_animal, NUM_INVENTORY and UNDEFINED 12,
+	// exchange 13, exchange_proposition 14, trading 15, reward_sharing 16, guild 17 and player_room 18.
+	// These numbers go between the client and the server, and the one of guild is in the guild save files.
 	enum TInventory
 	{
 		// TODO : remove handling, merge it with equipement
 		handling = 0,
 			temporary,						// 1
 			equipment,						// 2
+#ifdef RYZOM_FORGE
+			hotbar,
+#endif
 			bag,							// 3
 			pet_animal,						// 4 Character can have 5 pack animal
 			pet_animal1 = pet_animal,	// for toString => TInventory convertion
 			pet_animal2,
 			pet_animal3,
 			pet_animal4,
+#ifdef RYZOM_FORGE
+			pet_animal5,
+			pet_animal6,
+			pet_animal7,
+#endif
 			max_pet_animal,					// 8
 			NUM_INVENTORY = max_pet_animal,	// 8
 			UNDEFINED = NUM_INVENTORY,		// 8
@@ -194,6 +210,15 @@ namespace INVENTORIES
 	* \return name of inventory (or unknown if nit exist )
 	*/
 	const std::string& toString( TInventory inv );
+
+#ifdef RYZOM_FORGE
+	/**
+	* Return local db branch name
+	* \param inv TInventory identify
+	* \return local db branch of inventory (or unknown if nit exist )
+	*/
+	const std::string toLocalDbBranch( TInventory inv );
+#endif
 
 	/**
 	* get the name of an inventory in the data base. Use this API to fill the user database
@@ -244,7 +269,11 @@ namespace INVENTORIES
 		static const uint InventoryNbSlots [NbInventoryIds];
 		enum TSlotBitSize
 		{
+#ifdef RYZOM_FORGE
+			SlotBitSize = 16
+#else
 			SlotBitSize = 10
+#endif
 		};
 
 		static std::string getDbStr( TInventoryId invId );
@@ -260,9 +289,21 @@ namespace INVENTORIES
 	const uint NbBagSlots = 500;
 	const uint NbPackerSlots = 500;
 	const uint NbRoomSlots = 1000;
+#ifdef RYZOM_FORGE
+	const uint NbGuildSlots = 10000;
+	const uint NbGuildChestSlots = 500;
+#else
 	const uint NbGuildSlots = 1000;
+#endif
 	const uint NbTempInvSlots = 16;
+#ifdef RYZOM_FORGE
+	const uint NbHotbarSlots = 5;
+#endif
 
+	// The properties of an inventory slot, in the order CItemSlot::serialAll() sends them. The number of a property
+	// is sent too (CItemSlot::serialOneProp()), and each has a leaf of the same name (CItemSlot::ItemPropStr) in the
+	// item branches of database.xml. The list is part of the client-server protocol: the first sixteen are the
+	// format of a build without RYZOM_FORGE and never change in order or size.
 	enum TItemPropId
 	{
 		Sheet,
@@ -281,10 +322,35 @@ namespace INVENTORIES
 		Price,
 		ResaleFlag,
 		Worned,
+#ifdef RYZOM_FORGE
+		// The bricks drawn on the icon of an enchanted item: two brick ids of 16 bits in each, the first in the
+		// low half (brick_id_packing.h)
+		EnchantIcons0,
+		EnchantIcons1,
+		EnchantIcons2,
+		// The id of the item (TItemId::getCreateTime() and getSerialNumber())
+		CreateTime,
+		Serial,
+#endif
 		NbItemPropId
 	};
 
-	const uint NbBitsForItemPropId = 4; // TODO: replace this constant by an inline function using NbItemPropId
+	// The size of the property number CItemSlot::serialOneProp() sends
+#ifdef RYZOM_FORGE
+	const uint NbBitsForItemPropId = 5;
+#else
+	const uint NbBitsForItemPropId = 4;
+#endif
+	nlctassert(NbItemPropId <= (1 << NbBitsForItemPropId));
+
+	// The size of the property ItemBestStat (RM_FABER_STAT_TYPE). Five bits do not hold the values of
+	// RM_FABER_STAT_TYPE::TRMStatType above 31 (the two heal factors and Unknown). The size is part of the
+	// client-server protocol, so only RYZOM_FORGE gets the sixth bit.
+#ifdef RYZOM_FORGE
+	const uint ItemBestStatBitSize = 6;
+#else
+	const uint ItemBestStatBitSize = 5;
+#endif
 
 	const uint LowNumberBound = 7;
 	const uint LowNumberBits = 3;
@@ -329,8 +395,13 @@ namespace INVENTORIES
 		static const uint DataBitSize [NbItemPropId];
 		static const char *ItemPropStr [NbItemPropId];
 
-		/// Return the version
+		/// Return the version of the slot format. The server sends it at the handshake and the client stops when
+		/// its own differs, so a build with RYZOM_FORGE and one without cannot talk past each other.
+#ifdef RYZOM_FORGE
+		static uint16	getVersion() { return 1; }
+#else
 		static uint16	getVersion() { return 0; }
+#endif
 
 		/// Default constructor
 		CItemSlot() : _SlotIndex(0) { reset(); }
@@ -454,6 +525,10 @@ private:
 		void serial( NLMISC::CBitMemStream& bms )
 		{
 			bms.serial((uint32&)ItemPropIdUint32, NbBitsForItemPropId);
+			// The number field can hold numbers that are no property (not where the properties fill it). The size
+			// of the value of such a number is unknown, so nothing after it in the stream can be read.
+			if (bms.isReading() && ItemPropIdUint32 >= (uint32)NbItemPropId)
+				throw NLMISC::EInvalidDataStream("Item slot property number %u is not a property of this program: was the other side built with other item slot properties (RYZOM_FORGE)?", ItemPropIdUint32);
 			bms.serial((uint32&)ItemPropValue, CItemSlot::DataBitSize[ItemPropId]);
 		}
 	};
