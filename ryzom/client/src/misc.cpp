@@ -1486,6 +1486,35 @@ void limitOutgameFrameRate()
 	s_LastFrameEnd = CTime::getLocalTime();
 }
 
+void limitGameFrameRate()
+{
+	// when the next frame may start, in seconds
+	static double s_NextFrame = 0.0;
+
+	if (ClientCfg.MaxFPS == 0)
+		return;
+
+	// the options must stay usable
+	const uint minFPS = 20;
+	const double frameTime = 1.0/(double)std::max(ClientCfg.MaxFPS, minFPS);
+	double now = CTime::ticksToSecond(CTime::getPerformanceTime());
+	// the last frame was too long, or the limit has just changed: no wait, and nothing to catch up
+	if (s_NextFrame <= now || s_NextFrame > now + frameTime)
+	{
+		s_NextFrame = now + frameTime;
+		return;
+	}
+	// a sleep can be longer than asked: sleep for the most part, then only give the time slice until the end
+	while (now < s_NextFrame)
+	{
+		const double remaining = s_NextFrame - now;
+		nlSleep(remaining > 0.002 ? (uint32)(remaining*1000.0) - 1 : 0);
+		now = CTime::ticksToSecond(CTime::getPerformanceTime());
+	}
+	// from the time planned, not from now: the average is exact
+	s_NextFrame += frameTime;
+}
+
 bool isWindowMinimizedOrWithoutArea()
 {
 	return Driver->isWindowMinimized() || Driver->getWindowWidth() == 0 || Driver->getWindowHeight() == 0;

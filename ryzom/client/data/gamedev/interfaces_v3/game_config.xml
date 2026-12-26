@@ -293,6 +293,7 @@
 			<instance template="tgcw_checkbox" id="scale_auto" text="uiInterfaceScaleAuto" posref="BL TL" posparent="gam" x="-20" y="-28" />
 			<instance template="tgcw_scrollbarfloat" id="scale" text="uiInterfaceScale" posref="BL TL" posparent="scale_auto" x="20" y="-2" />
 			<instance template="tgcw_checkbox" id="waitvbl" text="uiWaitVBL" posparent="scale" posref="BL TL" x="-20" y="-28" />
+			<instance template="tgcw_scrollbarint" id="maxfps" text="uiMaxFPS" posparent="waitvbl" posref="BL TL" x="20" y="-2" />
 
 			<!-- Special case for video modes -->
 			<group id="fullscreen" posref="TR TR" x="-16" y="-30" child_resize_w="true" h="14">
@@ -313,7 +314,7 @@
 			<link expr="@UI:TEMP:VID_FREQ" action="game_config_change_vid_freq" />
 
 			<!-- Special case for texture modes -->
-			<group id="texture_mode" posparent="waitvbl" posref="BL TL" x="0" y="-12" w="240" h="20">
+			<group id="texture_mode" posparent="maxfps" posref="BL TL" x="-20" y="-12" w="240" h="20">
 				<view type="text" id="text" posref="ML ML" x="0" y="0" color="255 255 255 192" fontsize="12" shadow="true" hardtext="uigcTextureMode" />
 				<group type="combo_box" id="combo" w="140" h="20" value="UI:TEMP:TEXTURE_MODE" posref="MR ML" posparent="text" x="4" y="0">
 					<instance template="combo_box_def1" />
@@ -837,6 +838,7 @@
 			<param ui="general:scale_auto:c" type="cfg" realtime="true" widget="boolbut" link="InterfaceScaleAuto" />
 			<param ui="general:scale:c" type="cfg" realtime="false" ui_view="general:scale:c_res" ui_decimal="2" widget="sbfloat" link="InterfaceScale" />
 			<param ui="general:waitvbl:c" type="cfg" realtime="true" widget="boolbut" link="WaitVBL" />
+			<param ui="general:maxfps:c" type="cfg" realtime="true" widget="sbint" ui_view="general:maxfps:c_res" link="MaxFPS" />
 
 			<param ui="landscape:lvi:c" type="cfg" widget="sbfloat_round" realtime="end_scroll" ui_view="landscape:lvi:c_res" ui_unit="uigcUnitMeters" link="Vision" preset="UI:TEMP:PRESET_LAND" />
 			<param ui="landscape:ltn:c" type="cfg" widget="sbfloat_round" realtime="true" ui_view="landscape:ltn:c_res" ui_unit="uigcUnitMeters" link="LandscapeTileNear" preset="UI:TEMP:PRESET_LAND" />

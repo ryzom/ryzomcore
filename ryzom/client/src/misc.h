@@ -252,6 +252,9 @@ void getWindowSizeLeavingFullscreen(uint16 &width, uint16 &height);
 // are not the game.)
 void limitOutgameFrameRate();
 
+// The frame limiter of the game (MaxFPS), called once per frame after the swap.
+void limitGameFrameRate();
+
 // Nothing of the window is shown: it is minimized (with some drivers and window systems a minimized window keeps
 // its size), or it has no area (resized down to its title bar). The frame loops leave time to other applications
 // then
