@@ -1392,7 +1392,8 @@ void CNodePage::refreshRow(SRow &row)
 	if (state.Stored > 0 && row.Caption)
 		tip << paragraph(QString("Reset to Default, in the menu of a right click on %1, gives back the default the export uses, %2.")
 		        .arg(row.Kind == SRow::Check ? QString("the box") : QString("the caption"), defaultText));
-	const QString red = NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Error).name();
+	const QColor redColor = NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Error);
+	const QColor amberColor = NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Warning);
 	QStringList problems;
 	// the problems of the row by the name they are about (a name of the LOD list)
 	std::vector<NLMTLDOC::SNodePropProblem> named;
@@ -1404,12 +1405,12 @@ void CNodePage::refreshRow(SRow &row)
 				continue;
 			problems << problem.Text;
 			named.push_back(problem);
-			tip << QString("<p style=\"color:%1\">%2</p>").arg(red, problem.Text.toHtmlEscaped());
+			tip << QString("<p style=\"color:%1\">%2</p>")
+			           .arg((problem.Severity == NLMTLDOC::SeverityError ? redColor : amberColor).name(), problem.Text.toHtmlEscaped());
 		}
 	}
 	// what the export does not follow of a change of the row, and what it makes of its value, on each of the nodes
 	const QString note = rowNote(prop, false);
-	const QColor amberColor = NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Warning);
 	if (!note.isEmpty())
 		tip << QString("<p style=\"color:%1\">%2</p>").arg(amberColor.name(), note.toHtmlEscaped());
 	state.Note = note;
@@ -1513,7 +1514,7 @@ void CNodePage::refreshRow(SRow &row)
 			}
 			if (about.isEmpty())
 				continue;
-			item->setForeground(error ? QColor(red) : NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Warning));
+			item->setForeground(error ? redColor : amberColor);
 			item->setToolTip(about.join("\n"));
 		}
 		list->List->setCurrentRow(std::min(at, list->List->count() - 1));

@@ -62,6 +62,7 @@
 #include "viewport/viewport_widget.h"
 #include "widgets/color_swatch.h"
 #include "widgets/rollout.h"
+#include "widgets/severity_colours.h"
 #include "widgets/spinner.h"
 
 using namespace NLSCENEPROPS;
@@ -514,6 +515,11 @@ TEST(CUTMtledNodePage, theLodListAndThePageOfTheListUsed)
 		EXPECT_TRUE(list->item(0)->toolTip().isEmpty()) << list->item(0)->toolTip().toStdString();
 		EXPECT_TRUE(list->item(1)->data(Qt::ForegroundRole).isValid());
 		EXPECT_TRUE(list->item(1)->toolTip().contains("'no_such_node'")) << list->item(1)->toolTip().toStdString();
+		// a warning, in the color of one in the tooltip of the row as well
+		const QString tip = page->rowState(LodNames).ToolTip;
+		EXPECT_TRUE(tip.contains("'no_such_node'")) << tip.toStdString();
+		EXPECT_TRUE(tip.contains(NLMTLUI::severityColour(page->palette(), NLMTLUI::TSeverity::Warning).name())) << tip.toStdString();
+		EXPECT_FALSE(tip.contains(NLMTLUI::severityColour(page->palette(), NLMTLUI::TSeverity::Error).name())) << tip.toStdString();
 		doc->undoStack()->undo();
 		f.settle(100);
 		ASSERT_EQ(1, list->count());
