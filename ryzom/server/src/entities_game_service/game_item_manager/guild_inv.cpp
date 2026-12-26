@@ -93,7 +93,12 @@ void CGuildInventoryView::onInventoryChanged(INVENTORIES::TInventoryChangeFlags 
 //-----------------------------------------------------------------------------
 void CGuildInventoryView::onItemChanged(uint32 slot, INVENTORIES::TItemChangeFlags changeFlags)
 {
+#ifdef RYZOM_FORGE
+	// that build shows the lock and the owner's lock of an item in the guild inventory, so the slot follows them
+	if ( changeFlags.checkEnumValue( INVENTORIES::itc_inserted ) || changeFlags.checkEnumValue( INVENTORIES::itc_lock_state ) )
+#else
 	if ( changeFlags.checkEnumValue( INVENTORIES::itc_inserted ) )
+#endif
 	{
 		updateClientSlot( slot );
 		updateInfoVersion( slot );
@@ -141,8 +146,15 @@ void CGuildInventoryView::updateClientSlot(uint32 slot)
 	itemSlot.setItemProp( INVENTORIES::Quantity, item->getStackSize() );
 	itemSlot.setItemProp( INVENTORIES::UserColor, item->color() );
 	itemSlot.setItemProp( INVENTORIES::CharacBuffs, item->buffFlags() );
+#ifdef RYZOM_FORGE
+	// that build shows an item that is locked (offered in an exchange), and has an access grade for each chest
+	// and none for an item
+	itemSlot.setItemProp( INVENTORIES::Locked, item->getLockCount() > 0 ? 1 : 0 );
+	itemSlot.setItemProp( INVENTORIES::Access, 0 );
+#else
 	itemSlot.setItemProp( INVENTORIES::Locked, 0 );
 	itemSlot.setItemProp( INVENTORIES::Access, item->getAccessGrade() );
+#endif
 	itemSlot.setItemProp( INVENTORIES::Weight, item->weight() / 10 );
 	itemSlot.setItemProp( INVENTORIES::NameId, 0 ); // TODO: send name to all guild members (item->sendNameId())
 	itemSlot.setItemProp( INVENTORIES::Enchant, item->getClientEnchantValue() );
@@ -150,8 +162,23 @@ void CGuildInventoryView::updateClientSlot(uint32 slot)
 	itemSlot.setItemProp( INVENTORIES::ItemBestStat, item->getCraftParameters() == 0 ? RM_FABER_STAT_TYPE::Unknown : item->getCraftParameters()->getBestItemStat() );
 	itemSlot.setItemProp( INVENTORIES::PrerequisitValid, 1 ); // TODO: can we send prereq per user?
 	itemSlot.setItemProp( INVENTORIES::Price, 0 );
+#ifdef RYZOM_FORGE
+	// that build has a RESALE_FLAG leaf in the guild inventory, which shows a broken item and the owner's lock
+	BOTCHATTYPE::TBotChatResaleFlag resaleFlag = (item->durability() == item->maxDurability() ? BOTCHATTYPE::ResaleOk : BOTCHATTYPE::ResaleKOBroken);
+	if (item->getLockedByOwner())
+	{
+		resaleFlag = BOTCHATTYPE::ResaleKOLockedByOwner;
+	}
+	itemSlot.setItemProp( INVENTORIES::ResaleFlag, resaleFlag );
+#else
 	itemSlot.setItemProp( INVENTORIES::ResaleFlag, 0 );
+#endif
 	itemSlot.setItemProp( INVENTORIES::Worned, (item->getItemWornState() == ITEM_WORN_STATE::Worned) );
+#ifdef RYZOM_FORGE
+	// The bricks drawn on the icon. The id of the item (CreateTime, Serial) stays 0 in the guild inventory, as
+	// that build has always sent it.
+	item->setEnchantIconProps( itemSlot );
+#endif
 	_GuildInvUpdater.setItemProps( INVENTORIES::CInventoryCategoryForGuild::GuildInvId, itemSlot );
 }
 

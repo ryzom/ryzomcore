@@ -1184,6 +1184,11 @@ void CCharacterInvView::updateClientSlot(uint32 slot, const CGameItemPtr item)
 		itemSlot.setItemProp( INVENTORIES::ItemBestStat, itemBestStat );
 		itemSlot.setItemProp( INVENTORIES::PrerequisitValid, getCharacter()->checkPreRequired( item ) );
 		itemSlot.setItemProp( INVENTORIES::Worned, (item->getItemWornState()==ITEM_WORN_STATE::Worned));
+#ifdef RYZOM_FORGE
+		item->setEnchantIconProps( itemSlot );
+		itemSlot.setItemProp( INVENTORIES::CreateTime, itemId.getCreateTime() );
+		itemSlot.setItemProp( INVENTORIES::Serial, itemId.getSerialNumber() );
+#endif
 		getCharacter()->_InventoryUpdater.setItemProps( getInventory()->getInventoryId(), itemSlot );
 	}
 	else

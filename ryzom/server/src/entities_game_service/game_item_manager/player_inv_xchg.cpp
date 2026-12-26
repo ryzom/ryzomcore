@@ -443,6 +443,9 @@ void CExchangeView::onInterlocutorSlotChanged(uint32 interlocutorGiveSlot)
 		recvItem.setUSER_COLOR(getCharacter()->_PropertyDatabase, item->color());
 //		getCharacter()->_PropertyDatabase.setProp(sDBPath+":CHARAC_BUFFS",		item->buffFlags());
 		recvItem.setCHARAC_BUFFS(getCharacter()->_PropertyDatabase, item->buffFlags());
+#ifdef RYZOM_FORGE
+		setItemIconAndIdLeaves(recvItem, getCharacter()->_PropertyDatabase, item);
+#endif
 //		getCharacter()->_PropertyDatabase.setProp(sDBPath+":WEIGHT",			item->weight() / 10);
 		recvItem.setWEIGHT(getCharacter()->_PropertyDatabase, uint16(item->weight() / 10));
 //		getCharacter()->_PropertyDatabase.setProp(sDBPath+":NAMEID",			item->sendNameId(getCharacter()));
@@ -469,6 +472,9 @@ void CExchangeView::onInterlocutorSlotChanged(uint32 interlocutorGiveSlot)
 		recvItem.setUSER_COLOR(getCharacter()->_PropertyDatabase, 1);
 //		getCharacter()->_PropertyDatabase.setProp(sDBPath+":CHARAC_BUFFS",		0);
 		recvItem.setCHARAC_BUFFS(getCharacter()->_PropertyDatabase, 0);
+#ifdef RYZOM_FORGE
+		setItemIconAndIdLeaves(recvItem, getCharacter()->_PropertyDatabase, nullptr);
+#endif
 //		getCharacter()->_PropertyDatabase.setProp(sDBPath+":WEIGHT",			0);
 		recvItem.setWEIGHT(getCharacter()->_PropertyDatabase, 0);
 //		getCharacter()->_PropertyDatabase.setProp(sDBPath+":NAMEID",			0);
@@ -517,6 +523,9 @@ void CExchangeView::updateExchangeSlot(uint32 exchangeSlot)
 		giveItem.setUSER_COLOR(getCharacter()->_PropertyDatabase, item->color());
 //		getCharacter()->_PropertyDatabase.setProp(sDBPath+":CHARAC_BUFFS",		item->buffFlags());
 		giveItem.setCHARAC_BUFFS(getCharacter()->_PropertyDatabase, item->buffFlags());
+#ifdef RYZOM_FORGE
+		setItemIconAndIdLeaves(giveItem, getCharacter()->_PropertyDatabase, item);
+#endif
 //		getCharacter()->_PropertyDatabase.setProp(sDBPath+":WEIGHT",			item->weight() / 10);
 		giveItem.setWEIGHT(getCharacter()->_PropertyDatabase, uint16(item->weight() / 10));
 //		getCharacter()->_PropertyDatabase.setProp(sDBPath+":NAMEID",			item->sendNameId(getCharacter()));
@@ -543,6 +552,9 @@ void CExchangeView::updateExchangeSlot(uint32 exchangeSlot)
 		giveItem.setUSER_COLOR(getCharacter()->_PropertyDatabase, 1);
 //		getCharacter()->_PropertyDatabase.setProp(sDBPath+":CHARAC_BUFFS",		0);
 		giveItem.setCHARAC_BUFFS(getCharacter()->_PropertyDatabase, 0);
+#ifdef RYZOM_FORGE
+		setItemIconAndIdLeaves(giveItem, getCharacter()->_PropertyDatabase, nullptr);
+#endif
 //		getCharacter()->_PropertyDatabase.setProp(sDBPath+":WEIGHT",			0);
 		giveItem.setWEIGHT(getCharacter()->_PropertyDatabase, 0);
 //		getCharacter()->_PropertyDatabase.setProp(sDBPath+":NAMEID",			0);

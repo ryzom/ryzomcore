@@ -2598,6 +2598,14 @@ void CCharacter::sendItemInfos( CItemInfos::TSlotId slotId )
 
 		infos.CustomText = item->getCustomText();
 
+#ifdef RYZOM_FORGE
+		// the ticket of an animal tells which animal of the character it is, counted from 1 (0: none)
+		if (item->getPetIndex() < MAX_INVENTORY_ANIMAL)
+		{
+			infos.PetNumber = item->getPetIndex() + 1;
+		}
+#endif
+
 		CMessage msgout( "IMPULSION_ID" );
 		CBitMemStream bms;
 		msgout.serial( _Id );

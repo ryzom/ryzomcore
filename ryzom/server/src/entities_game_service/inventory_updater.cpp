@@ -193,6 +193,14 @@ void		CInventoryUpdaterForCharacter::resetItemIntoClassicDatabase( INVENTORIES::
 				arrayItem.setQUANTITY(*_PropertyDatabasePt, 0);
 				arrayItem.setUSER_COLOR(*_PropertyDatabasePt, 1);
 				arrayItem.setCHARAC_BUFFS(*_PropertyDatabasePt, 0);
+#ifdef RYZOM_FORGE
+				// the leaves only that build has: the bricks drawn on the icon and the id of the item
+				arrayItem.setENCHANT_ICONS0(*_PropertyDatabasePt, 0);
+				arrayItem.setENCHANT_ICONS1(*_PropertyDatabasePt, 0);
+				arrayItem.setENCHANT_ICONS2(*_PropertyDatabasePt, 0);
+				arrayItem.setCREATE_TIME(*_PropertyDatabasePt, 0);
+				arrayItem.setSERIAL(*_PropertyDatabasePt, 0);
+#endif
 	//			arrayItem.setLOCKED(_PropertyDatabasePt, 0);
 				arrayItem.setWEIGHT(*_PropertyDatabasePt, 0);
 				arrayItem.setNAMEID(*_PropertyDatabasePt, 0);

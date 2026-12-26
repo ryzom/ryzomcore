@@ -124,6 +124,9 @@ void CTempInventory::clearDisp(uint32 slot)
 	tempEntry.setUSER_COLOR(_Char->_PropertyDatabase, 1);
 //	_Char->_PropertyDatabase.setProp(sDBPath+":CHARAC_BUFFS",		0);
 	tempEntry.setCHARAC_BUFFS(_Char->_PropertyDatabase, 0);
+#ifdef RYZOM_FORGE
+	setItemIconAndIdLeaves(tempEntry, _Char->_PropertyDatabase, nullptr);
+#endif
 //	_Char->_PropertyDatabase.setProp(sDBPath+":WEIGHT",				0);
 	tempEntry.setWEIGHT(_Char->_PropertyDatabase, 0);
 //	_Char->_PropertyDatabase.setProp(sDBPath+":NAMEID",				0);
@@ -279,6 +282,9 @@ void CTempInvView::updateClientSlot(uint32 clientSlot, const CGameItemPtr item)
 		tempItem.setUSER_COLOR(getCharacter()->_PropertyDatabase, item->color());
 //		getCharacter()->_PropertyDatabase.setProp(sDBPath+":CHARAC_BUFFS",		item->buffFlags());
 		tempItem.setCHARAC_BUFFS(getCharacter()->_PropertyDatabase, item->buffFlags());
+#ifdef RYZOM_FORGE
+		setItemIconAndIdLeaves(tempItem, getCharacter()->_PropertyDatabase, item);
+#endif
 //		getCharacter()->_PropertyDatabase.setProp(sDBPath+":WEIGHT",			item->weight() / 10);
 		tempItem.setWEIGHT(getCharacter()->_PropertyDatabase, uint16(item->weight()/10));
 //		getCharacter()->_PropertyDatabase.setProp(sDBPath+":NAMEID",			item->sendNameId(getCharacter()));
@@ -305,6 +311,9 @@ void CTempInvView::updateClientSlot(uint32 clientSlot, const CGameItemPtr item)
 		tempItem.setUSER_COLOR(getCharacter()->_PropertyDatabase, 1);
 //		getCharacter()->_PropertyDatabase.setProp(sDBPath+":CHARAC_BUFFS",		0);
 		tempItem.setCHARAC_BUFFS(getCharacter()->_PropertyDatabase, 0);
+#ifdef RYZOM_FORGE
+		setItemIconAndIdLeaves(tempItem, getCharacter()->_PropertyDatabase, nullptr);
+#endif
 //		getCharacter()->_PropertyDatabase.setProp(sDBPath+":WEIGHT",			0);
 		tempItem.setWEIGHT(getCharacter()->_PropertyDatabase, 0);
 //		getCharacter()->_PropertyDatabase.setProp(sDBPath+":NAMEID",			0);

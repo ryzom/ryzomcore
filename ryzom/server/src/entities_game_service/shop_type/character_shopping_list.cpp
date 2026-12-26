@@ -618,6 +618,9 @@ void CCharacterShoppingList::fillTradePage( uint16 session )
 			tradeElem.setUSER_COLOR(_Character->_PropertyDatabase, trade->ItemTrade->getItemPtr()->color());
 //			_Character->_PropertyDatabase.setProp( NLMISC::toString("TRADING:%u:CHARAC_BUFFS",index  ), trade->ItemTrade->getItemPtr()->buffFlags() );
 			tradeElem.setCHARAC_BUFFS(_Character->_PropertyDatabase, trade->ItemTrade->getItemPtr()->buffFlags());
+#ifdef RYZOM_FORGE
+			setItemIconAndIdLeaves(tradeElem, _Character->_PropertyDatabase, trade->ItemTrade->getItemPtr());
+#endif
 //			_Character->_PropertyDatabase.setProp( NLMISC::toString("TRADING:%u:WEIGHT",index  ), (uint16) (trade->ItemTrade->getItemPtr()->weight() / 10 ) );
 			tradeElem.setWEIGHT(_Character->_PropertyDatabase, (uint16) (trade->ItemTrade->getItemPtr()->weight() / 10 ));
 //			_Character->_PropertyDatabase.setProp( NLMISC::toString("TRADING:%u:NAMEID",index  ), trade->ItemTrade->getItemPtr()->sendNameId(_Character) );
@@ -640,6 +643,9 @@ void CCharacterShoppingList::fillTradePage( uint16 session )
 			tradeElem.setUSER_COLOR(_Character->_PropertyDatabase, 1);
 //			_Character->_PropertyDatabase.setProp( NLMISC::toString("TRADING:%u:CHARAC_BUFFS",index  ), 0 );
 			tradeElem.setCHARAC_BUFFS(_Character->_PropertyDatabase, 0);
+#ifdef RYZOM_FORGE
+			setItemIconAndIdLeaves(tradeElem, _Character->_PropertyDatabase, nullptr);
+#endif
 //			_Character->_PropertyDatabase.setProp( NLMISC::toString("TRADING:%u:WEIGHT",index  ), staticSheet != NULL ? staticSheet->Weight / 10 : 0 );
 			tradeElem.setWEIGHT(_Character->_PropertyDatabase, uint16(staticSheet != NULL ? staticSheet->Weight / 10 : 0));
 //			_Character->_PropertyDatabase.setProp( NLMISC::toString("TRADING:%u:NAMEID",index  ), 0 );
@@ -668,6 +674,9 @@ void CCharacterShoppingList::fillTradePage( uint16 session )
 		tradeElem.setUSER_COLOR(_Character->_PropertyDatabase, 1);
 //		_Character->_PropertyDatabase.setProp( NLMISC::toString("TRADING:%u:CHARAC_BUFFS",index  ), 0);
 		tradeElem.setCHARAC_BUFFS(_Character->_PropertyDatabase, 0);
+#ifdef RYZOM_FORGE
+		setItemIconAndIdLeaves(tradeElem, _Character->_PropertyDatabase, nullptr);
+#endif
 //		_Character->_PropertyDatabase.setProp( NLMISC::toString("TRADING:%u:WEIGHT",index  ), 0 );
 		tradeElem.setWEIGHT(_Character->_PropertyDatabase, 0);
 //		_Character->_PropertyDatabase.setProp( NLMISC::toString("TRADING:%u:NAMEID",index  ), 0 );

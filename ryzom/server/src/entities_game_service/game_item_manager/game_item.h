@@ -38,6 +38,7 @@
 #include "game_share/resistance_type.h"
 #include "game_share/skills.h"
 #include "game_share/guild_grade.h"
+#include "game_share/brick_id_packing.h"
 
 #include "egs_log_filter.h"
 #include "player_inventory.h"
@@ -430,6 +431,18 @@ public :
 	// whether the bricks of the enchantment were checked since they were set or loaded, so that they are checked once
 	bool isEnchantmentChecked() const { return m_EnchantmentChecked; }
 	void setEnchantmentChecked() { m_EnchantmentChecked = true; }
+	/// The bricks of the enchantment that the client draws on the icon of the item, in the order of the enchantment
+	/// and at most BRICK_ID_PACKING::MaxEnchantIconBricks of them: every brick that is no credit and no parameter,
+	/// which is how the client chooses them from the item info (CDBCtrlSheet). A brick without form is left out,
+	/// as the client leaves out a brick it does not know.
+	void getEnchantIconBricks(std::vector<NLMISC::CSheetId> &bricks) const;
+	/// Those bricks packed two to a value (BRICK_ID_PACKING::packBricks), as the slot properties EnchantIcons0 to
+	/// EnchantIcons2 and the database leaves ENCHANT_ICONS0 to ENCHANT_ICONS2 of a build with RYZOM_FORGE hold them
+	void getEnchantIconValues(uint32 values[BRICK_ID_PACKING::NbEnchantIconValues]) const;
+#ifdef RYZOM_FORGE
+	/// Sets the properties EnchantIcons0 to EnchantIcons2 of a slot
+	void setEnchantIconProps(INVENTORIES::CItemSlot &itemSlot) const;
+#endif
 	// set sapLoad for recharge sap item
 	void setSapLoad( uint32 sap );
 	// reset enchantment
@@ -1231,6 +1244,35 @@ inline bool CGameItemPtr::operator!=(const CGameItem *item) const
 {
 	return !(*this == item);
 }
+
+#ifdef RYZOM_FORGE
+/**
+ * Sets the leaves of an item branch of the database that only a build with RYZOM_FORGE has: the bricks drawn on
+ * the icon of the item (ENCHANT_ICONS0 to ENCHANT_ICONS2) and the id of the item (CREATE_TIME, SERIAL).
+ * Without an item (an empty slot, or an entry that is no item) the five leaves are set to 0.
+ * branch is an accessor of an item branch (database_plr.h), database the database of the character it goes to.
+ */
+template <class TItemBranch, class TDatabase>
+void setItemIconAndIdLeaves(TItemBranch &branch, TDatabase &database, const CGameItemPtr &item)
+{
+	nlctassert(BRICK_ID_PACKING::NbEnchantIconValues == 3);
+	uint32 iconValues[BRICK_ID_PACKING::NbEnchantIconValues] = { 0, 0, 0 };
+	uint32 createTime = 0;
+	uint32 serial = 0;
+	if (item != nullptr)
+	{
+		item->getEnchantIconValues(iconValues);
+		const INVENTORIES::TItemId &itemId = item->getItemId();
+		createTime = itemId.getCreateTime();
+		serial = itemId.getSerialNumber();
+	}
+	branch.setENCHANT_ICONS0(database, iconValues[0]);
+	branch.setENCHANT_ICONS1(database, iconValues[1]);
+	branch.setENCHANT_ICONS2(database, iconValues[2]);
+	branch.setCREATE_TIME(database, createTime);
+	branch.setSERIAL(database, serial);
+}
+#endif
 
 inline bool CGameItemPtr::operator < (const CGameItemPtr &other) const
 {

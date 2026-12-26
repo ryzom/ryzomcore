@@ -1152,7 +1152,78 @@ void CGameItem::applyEnchantment( const vector< CSheetId >& action )
 		getInventory()->onItemChanged(getInventorySlot(), INVENTORIES::TItemChangeFlags(INVENTORIES::itc_enchant));
 }
 
+//-----------------------------------------------
+// getEnchantIconBricks :
+//-----------------------------------------------
+void CGameItem::getEnchantIconBricks( vector< CSheetId >& bricks ) const
+{
+	bricks.clear();
+
+	uint nbLeftOut = 0;
+	for ( uint i = 0; i < _Enchantment.size(); i++ )
+	{
+		// the client draws nothing for a brick it does not know
+		const CStaticBrick * brick = CSheets::getSBrickForm(_Enchantment[i]);
+		if (brick == nullptr)
+			continue;
+
+		// The client draws the root of the enchantment as the back of the icon, and every other brick that is no
+		// credit and no parameter over it (CDBCtrlSheet): all bricks but credits and parameters are needed.
+		if (BRICK_FAMILIES::isCreditFamily(brick->Family) || BRICK_FAMILIES::isParameterFamily(brick->Family))
+			continue;
+
+		if (bricks.size() < BRICK_ID_PACKING::MaxEnchantIconBricks)
+			bricks.push_back(_Enchantment[i]);
+		else
+			++nbLeftOut;
+	}
+
+	if (nbLeftOut != 0)
+	{
+		// said once for each list of bricks, as an item is sent at every change
+		static std::set< vector< CSheetId > > s_Warned;
+		if (s_Warned.insert(_Enchantment).second)
+		{
+			nlwarning("The enchantment of item %s (sheet %s, first brick %s) has %u bricks to draw on the icon, %u more than the %u that are sent: the last ones are not drawn. Shorten the enchantment, or raise BRICK_ID_PACKING::MaxEnchantIconBricks with the slot properties and database leaves that hold them",
+			    _ItemId.toString().c_str(), _SheetId.toString().c_str(), _Enchantment[0].toString().c_str(),
+			    (uint)bricks.size() + nbLeftOut, nbLeftOut, BRICK_ID_PACKING::MaxEnchantIconBricks);
+		}
+	}
+}
+
+//-----------------------------------------------
+// getEnchantIconValues :
+//-----------------------------------------------
+void CGameItem::getEnchantIconValues( uint32 values[BRICK_ID_PACKING::NbEnchantIconValues] ) const
+{
+	// most items have no enchantment
+	if (_Enchantment.empty())
+	{
+		for ( uint i = 0; i < BRICK_ID_PACKING::NbEnchantIconValues; i++ )
+			values[i] = 0;
+		return;
+	}
+
+	vector< CSheetId > bricks;
+	getEnchantIconBricks(bricks);
+	BRICK_ID_PACKING::packBricks(bricks.empty() ? nullptr : &bricks[0], (uint)bricks.size(), values, BRICK_ID_PACKING::NbEnchantIconValues);
+}
+
 #ifdef RYZOM_FORGE
+//-----------------------------------------------
+// setEnchantIconProps :
+//-----------------------------------------------
+void CGameItem::setEnchantIconProps( INVENTORIES::CItemSlot &itemSlot ) const
+{
+	uint32 values[BRICK_ID_PACKING::NbEnchantIconValues];
+	getEnchantIconValues(values);
+
+	nlctassert(BRICK_ID_PACKING::NbEnchantIconValues == 3);
+	itemSlot.setItemProp( INVENTORIES::EnchantIcons0, (sint32)values[0] );
+	itemSlot.setItemProp( INVENTORIES::EnchantIcons1, (sint32)values[1] );
+	itemSlot.setItemProp( INVENTORIES::EnchantIcons2, (sint32)values[2] );
+}
+
 void CGameItem::getJewelTagsEnchantments( vector< CSheetId >& sheets )
 {
 	if (_Enchantment .empty())
