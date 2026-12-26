@@ -103,6 +103,15 @@ bool sayNoLevels(const std::string &filename)
 
 // ***************************************************************************
 
+// A mesh built without faces has no matrix block to read: says so, and that no object is written for it
+bool sayNoFaces(const std::string &filename)
+{
+	cout << "Error : " << filename << ".obj: the mesh has no faces, so no object is written for it" << endl;
+	return false;
+}
+
+// ***************************************************************************
+
 bool ProcessMeshMRMSkinned(const std::string &filename, IShape *shapeMesh);
 bool ProcessMeshMRM(const std::string &filename, IShape *shapeMesh);
 bool ProcessMesh(const std::string &filename, IShape *shapeMesh);
@@ -621,6 +630,8 @@ bool ProcessMesh(const std::string &filename, IShape *shapeMesh)
 bool ProcessMeshGeom(const std::string &filename, const CMeshGeom *meshIn)
 {
 	COFile ofile;
+
+	if (meshIn->getNbMatrixBlock() == 0) return sayNoFaces(filename);
 
 	CVertexBuffer vertexBuffer = meshIn->getVertexBuffer();
 	sayMissing(filename, vertexBuffer);
