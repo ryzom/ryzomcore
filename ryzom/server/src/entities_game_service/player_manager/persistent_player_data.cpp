@@ -1356,6 +1356,13 @@ private:
 	}\
 	postApply((INVENTORIES::TInventory) RefInventoryId, applyArgs.Owner);\
 
+/*
+	_PhraseId and _CustomText are stored only when not empty: most items have neither. Their tokens are read whatever
+	they hold, so the files that have them for every item load as before.
+	_PhraseId leaves the literal flag as it is, so that _PhraseLiteral applies whichever of the two tokens comes first.
+	_CustomName is the name a RYZOM_FORGE build stored beside _PhraseId, for every item and empty for most: only a
+	name that is not empty replaces the phrase read before it.
+*/
 #define PERSISTENT_DATA\
 	FLAG0(CLEAR,clear())\
 	PROP2(_ItemId,						uint64,		_ItemId.getRawId(),			_ItemId = INVENTORIES::TItemId(val))\
@@ -1364,7 +1371,7 @@ private:
 	PROP2(_HP,							uint32,		_HP,						_HP=val)\
 	PROP2(_Recommended,					uint32,		_Recommended,				_Recommended=val)\
 	PROP2(_CreatorId,					CEntityId,	_CreatorId,					_CreatorId=val)\
-	PROP2(_PhraseId,					string,		getPhraseId(),				setPhraseIdInternal(val))\
+	LPROP2(_PhraseId,					string,		if (!getPhraseId().empty()),	getPhraseId(),					setPhraseIdInternal(val, _PhraseLiteral))\
 	LPROP2(_PhraseLiteral,				bool,		if (_PhraseLiteral),		_PhraseLiteral,						_PhraseLiteral=val)\
 	LSTRUCT2(_CraftParameters,						if (_CraftParameters),		_CraftParameters->store(pdr),		_CraftParameters = new CItemCraftParameters; _CraftParameters->apply(pdr))\
 	LPROP2(_SlotImage,					uint16,		if (0),						0xffff,								slotImage=val) /* Very old version compatibility */ \
@@ -1383,8 +1390,8 @@ private:
 	LPROP2(_RequiredCharacLevel,		uint16,		if (_RequiredCharacLevel!=0),_RequiredCharacLevel,				_RequiredCharacLevel=val)\
 	STRUCT_VECT(_TypeSkillMods)\
 	LPROP_VECT(CSheetId, _Enchantment, VECT_LOGIC(_Enchantment) if (_Enchantment[i]!=CSheetId::Unknown))\
-	PROP2(_CustomText,					string,									getCustomText(),					setCustomText(val))\
-	LPROP2(_CustomName,					string,		if (false),					string(),							setPhraseIdInternal(val, true)) /* Ryzom Forge compatibility, replaced by _PhraseLiteral */ \
+	LPROP2(_CustomText,					string,		if (!getCustomText().empty()),	getCustomText(),				setCustomText(val))\
+	LPROP2(_CustomName,					string,		if (false),					string(),							if (!val.empty()) setPhraseIdInternal(val, true)) /* Ryzom Forge compatibility, replaced by _PhraseLiteral */ \
 	LPROP(bool, _Movable, if (_Movable))\
 	LPROP(bool, _UnMovable, if (_UnMovable))\
 	LPROP(bool, _LockedByOwner, if (_LockedByOwner))\

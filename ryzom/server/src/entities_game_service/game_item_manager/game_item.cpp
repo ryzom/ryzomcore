@@ -1186,9 +1186,22 @@ void CGameItem::setAccessGrade(EGSPD::CGuildGrade::TGuildGrade value)
 	}
 }
 
+void CGameItem::setPhraseIdInternal(const std::string &str, bool literal)
+{
+	// most items have no phrase: no string is allocated for an empty one, and the string of a phrase that is
+	// emptied is released, so that getPhraseId() gives an empty string either way
+	if (str.empty())
+		_PhraseId = NULL;
+	else if (!_PhraseId)
+		_PhraseId = new std::string(str);
+	else
+		*_PhraseId = str;
+	_PhraseLiteral = literal;
+}
+
 void CGameItem::setPhraseId(const std::string &str, bool literal)
 {
-	if (literal != _PhraseLiteral || _PhraseId != str)
+	if (literal != _PhraseLiteral || getPhraseId() != str)
 	{
 		setPhraseIdInternal(str, literal);
 		callItemChanged(INVENTORIES::TItemChangeFlags(INVENTORIES::itc_name));
@@ -2068,8 +2081,14 @@ void CGameItem::addHp( double hpGain )
 //-----------------------------------------------
 void CGameItem::setCustomText(const std::string &val)
 {
-	if (!_CustomText) _CustomText = new std::string();
-	*_CustomText = val;
+	// most items have no text: no string is allocated for an empty one, and the string of a text that is emptied
+	// is released, so that getCustomText() gives an empty string either way
+	if (val.empty())
+		_CustomText = NULL;
+	else if (!_CustomText)
+		_CustomText = new std::string(val);
+	else
+		*_CustomText = val;
 //	getInventory()->onItemChanged(getInventorySlot(), INVENTORIES::TItemChangeFlags(INVENTORIES::itc_custom_text));
 }
 

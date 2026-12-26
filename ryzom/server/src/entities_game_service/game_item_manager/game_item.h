@@ -495,7 +495,8 @@ public :
 	/// accessors to the item phrase
 	const std::string &getPhraseId() const { static const std::string empty; return _PhraseId ? *_PhraseId : empty; }
 	bool isPhraseLiteral() const { return _PhraseLiteral; }
-	void setPhraseIdInternal(const std::string &str, bool literal = false) { if (!_PhraseId) _PhraseId = new std::string(); *_PhraseId = str; _PhraseLiteral = literal; }
+	/// set the phrase without telling the inventories; an empty phrase is kept as no string at all
+	void setPhraseIdInternal(const std::string &str, bool literal = false);
 	void setPhraseId(const std::string &str, bool literal = false);
 
 	// return the enchantment value to be displayed in the client
