@@ -29,8 +29,9 @@ happen fails the run, so the list stays true.
 Tools: shape, gltf, mesh_export, ig, anim, zone, swt, pacs_prim, veget, clod, cmb, skel.
 
 The frame and the outputs this check covers: every file of the processes' corpus sets, each tool at frame 0 (--frame 0;
-the animation and skeleton weight tools take no frame: what they write does not depend on one); with --file-time each
-tool that takes --frame runs without it, at the time the file was saved at, as the export plugin reads it. Compared
+the animation and skeleton weight tools take no frame: what they write does not depend on one), where the export plugin
+reads a scene when an export process runs it; with --file-time each tool that takes --frame runs without it, at the time
+the file was saved at, where the plugin reads a scene that is open in the modelling program. Compared
 by their bytes and their names as written: the shapes, the shapes with a coarse mesh, the lightmap scenes, the
 instance groups, the animations, the zones, the skeleton weights, the PACS primitives, the skeletons, the
 vegetables, the character LODs and the collision meshes. Not the default animations of the shape process (the

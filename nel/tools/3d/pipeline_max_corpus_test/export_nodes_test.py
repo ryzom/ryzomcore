@@ -6,8 +6,9 @@
 A tool takes the nodes the export script of its process gives the reference plugin, by the same test. A node it takes and
 does not write fails the run: exit code 1, once the files of the other nodes are written, with an error line that names
 the node.
-Each case runs a tool on a file as the pipeline runs it (<tool> --db <graphics> <file> <folder>), after node
-properties are set on a copy (pipeline_max_node_props), and checks the exit code, the lines and the files written:
+Each case runs a tool on a file at the frame the pipeline exports it at (<tool> --frame 0 --db <graphics> <file> <folder>:
+the shape tool without the folders of the coarse meshes and the animations the pipeline gives it), after node properties
+are set on a copy (pipeline_max_node_props), and checks the exit code, the lines and the files written:
 
   clod   landscape/microveget/primes_racines/pr_web.max with its helper Dummy01 flagged as a character LOD: the
          clodbank script takes the nodes of the geometry, so the tool takes no node and says nothing of Dummy01.
@@ -42,6 +43,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the default of the graphics folder and the skip lines
+import workspace  # the frame the build exports at
 
 SKIP_CODE = 77
 
@@ -124,7 +126,7 @@ def main():
 				break
 			source = edited
 		if not problem:
-			code, text = run([tools[0], '--db', graphics, source, out], work)
+			code, text = run([tools[0]] + list(workspace.BUILD_FRAME) + ['--db', graphics, source, out], work)
 			written = sorted(os.listdir(out))
 			errors = [l for l in text.splitlines() if l.strip().startswith('ERROR')]
 			if code != code_expected:

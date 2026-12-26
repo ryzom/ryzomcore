@@ -8,7 +8,7 @@ PACS primitives; not the zones, which need the tile bank of their ecosystem). Th
 (pipeline_max_export_gltf), then mesh_export.
 
 The frame and the outputs this check covers: one file, every tool at the time the file was saved at (no --frame), as
-the export plugin reads it; the outputs by their names in small letters, the default animations of the shape process
+the export plugin reads a scene that is open in the modelling program; the outputs by their names in small letters, the default animations of the shape process
 among them. gltf_corpus.py covers the whole corpus at frame 0 (or with --file-time at the time of each file), the
 zones too and the default animations not, with the names as written.
 

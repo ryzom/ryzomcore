@@ -486,8 +486,9 @@ IF (Python3_Interpreter_FOUND)
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 	# anim_skel_compare_test.py: the parsed comparisons of .anim files (anim_corpus.py) and .skel files
-	# (skel_corpus.py), on files the test builds, and the path the export of each file writes, one of its own for two
-	# files of one name (needs neither binaries nor an asset checkout).
+	# (skel_corpus.py), on files the test builds, the path the export of each file writes, one of its own for two
+	# files of one name, and the biped chunks biped_coverage.py lists as decoded, held against the sources of the decoder
+	# (needs neither binaries nor an asset checkout).
 	ADD_TEST(NAME pipeline_max_anim_skel_compare
 		COMMAND ${Python3_EXECUTABLE} anim_skel_compare_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -717,6 +718,13 @@ IF (Python3_Interpreter_FOUND)
 			--bin $<TARGET_FILE_DIR:pipeline_max_corpus_test>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_mtl_census PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600)
+
+	# A tool that ends on an assertion opens the crash report window where that program lies beside it and there is no
+	# console, and waits for it: every entry of this folder runs its tools without
+	GET_PROPERTY(CORPUS_TESTS DIRECTORY PROPERTY TESTS)
+	FOREACH(CORPUS_TEST ${CORPUS_TESTS})
+		SET_PROPERTY(TEST ${CORPUS_TEST} APPEND PROPERTY ENVIRONMENT "NL_REPORT_TOOL=0")
+	ENDFOREACH()
 
 	IF (TARGET unit_test)
 		ADD_DEPENDENCIES(unit_test pipeline_max_corpus_test pipeline_max_export_skel pipeline_max_export_anim pipeline_max_export_swt pipeline_max_export_ig pipeline_max_export_zone pipeline_max_export_shape pipeline_max_export_pacs_prim pipeline_max_export_cmb pipeline_max_export_veget pipeline_max_export_clod pipeline_max_node_props shape_lightmapper)

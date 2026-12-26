@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tests of the parsed comparisons of anim_corpus.py (.anim: compare_direct_nonbiped, _key_delta) and skel_corpus.py
 (.skel: read_skel, compare_skel_tail): files are built here, as the readers of the two scripts read them. Also the path
-the export of each file of the two scripts writes (export_path).
+the export of each file of the two scripts writes (export_path), and the list of the biped chunks the decoder reads of
+biped_coverage.py, held against the sources of the decoder.
 
   anim_skel_compare_test.py
 
@@ -9,6 +10,7 @@ Needs no binaries and no asset checkout; exit 0 when every case holds, 1 otherwi
 """
 
 import os
+import re
 import struct
 import sys
 import tempfile
@@ -18,6 +20,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import anim_corpus
+import biped_coverage
 import skel_corpus
 
 NAN = float("nan")
@@ -264,6 +267,24 @@ class ExportPathTest(unittest.TestCase):
         second = skel_corpus.export_path("out", 4, "tr_mo_chien.max")
         self.assertNotEqual(os.path.normcase(first), os.path.normcase(second))
         self.assertTrue(os.path.basename(first).startswith("tr_mo_chien") and first.endswith(".skel"))
+
+
+class BipedCoverageTest(unittest.TestCase):
+    # the functions that read a chunk of the biped object by its id
+    READER = re.compile(r"\b(?:bipedChunkFloats|bipedSideHalf|readSideQuat|parseChainRecord|parseTrack)\(([^;]*)")
+
+    def test_the_chunks_listed_as_decoded_are_those_the_decoder_reads(self):
+        tools = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        read = set()
+        for name in ("pipeline_max_export_common/biped_rig.cpp", "pipeline_max_export_common/biped_anim.cpp", "pipeline_max_export_skel/main.cpp"):
+            with open(os.path.join(tools, *name.split("/")), encoding="utf-8") as f:
+                for line in f:
+                    m = self.READER.search(line.split("//")[0])
+                    if m:
+                        read.update(int(x, 16) for x in re.findall(r"\b0x[0-9a-fA-F]{4}\b", m.group(1)))
+        text = lambda ids: ["0x%04x" % x for x in sorted(ids)]
+        self.assertEqual(text(read), text(biped_coverage.DECODED))
+        self.assertEqual([], text(biped_coverage.DECODED & biped_coverage.IDENTIFIED))
 
 
 if __name__ == "__main__":

@@ -14,12 +14,13 @@ Usage: python3 biped_coverage.py [--sample N] [--bin DIR] [--graphics DIR] [--wo
 import argparse, concurrent.futures, os, re, subprocess, sys
 from collections import defaultdict
 
-# Chunk ids the headless biped decode reads off the 0x9155 system object (kept in sync with the
-# chunk-reader call sites in biped_rig.cpp / biped_anim.cpp; see the design doc §10c/§10e/§10o).
+# Chunk ids the headless biped decode reads off the 0x9155 system object: those of the chunk-reader call sites in
+# biped_rig.cpp and biped_anim.cpp, and in the skeleton tool (its height, 0x000c); anim_skel_compare_test.py holds the list
+# against them. See the design doc §10c/§10e/§10o.
 DECODED = set(int(x, 16) for x in """
 0x000b 0x000c 0x000d 0x000e 0x000f 0x0010 0x0012 0x0013 0x0014
-0x0064 0x0065 0x0066 0x0067 0x0068 0x0069 0x006a 0x006c 0x006d 0x006e
-0x0100 0x0104 0x0115 0x0117 0x0260
+0x0064 0x0065 0x0067 0x0068 0x0069 0x006a 0x006c 0x006d 0x006e
+0x0104 0x0112 0x0115 0x0117 0x0260
 0x012c 0x012d 0x012e 0x012f 0x0130 0x0131 0x0132 0x0133 0x0134 0x0135
 0x0136 0x0137 0x0138 0x0139 0x013a 0x013b 0x013c 0x013d 0x013e 0x013f
 0x0142 0x0143 0x0147 0x0148 0x0149 0x014a
@@ -29,6 +30,7 @@ DECODED = set(int(x, 16) for x in """
 # rides through raw (understood, not consumed) — tracked separately so the coverage number stays
 # honest about what the decode actually reads vs. what we merely understand.
 #   0x0258..0x0261 = the live-state byte-mirror of the 0x0064..0x006d pose records (base + 0x01F4)
+#   0x0066 = the figure rotation of the pelvis (stored, not applied to the pose)
 #   0x00ca = height-derived dynamics record ([1]=height, [4]=gravAccel)
 #   0x0102 = sub-anim index/enable table; 0x0110 = per-track anim-handle id table
 #   0x015e = track-separation flags; 0x014b = inPlaceMode; 0x0109 = FIGURE MODE flag (b00 isolation
@@ -41,7 +43,7 @@ DECODED = set(int(x, 16) for x in """
 #   Not separate chunk ids; listed here so coverage reports don't re-open that hunt.
 IDENTIFIED = set(int(x, 16) for x in """
 0x0258 0x0259 0x025a 0x025b 0x025c 0x025d 0x025e 0x025f 0x0261
-0x00ca 0x0102 0x0110 0x015e 0x014b 0x0109 0x0204 0x000a 0x001a
+0x0066 0x00ca 0x0102 0x0110 0x015e 0x014b 0x0109 0x0204 0x000a 0x001a
 0x01f4 0x01f5 0x01f7 0x01f8 0x01f9 0x01fa 0x01fc
 """.split())
 
