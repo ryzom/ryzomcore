@@ -396,16 +396,11 @@ void convertMatrix(NLMISC::CMatrix &nelMatrix, const MAXMATH::Matrix3M &maxMatri
 // rounding once, where the same NeL code built for 64 bits rounds every operation. NeL is not changed: these follow
 // it in the arithmetic of that build.
 
-// The plugin's CMatrix * CVector of a matrix that has a rotation part: each coordinate the dot product of the point
-// with a row of the 3x3 in double precision, rounded, then plus the translation when the matrix has one, rounded
-NLMISC::CVector pluginTransformPoint(const NLMISC::CMatrix &m, const NLMISC::CVector &v);
-
-// The 3x3 of the inverse of a matrix as the plugin's CMatrix::slowInvert33 makes it: a[i][j] is the entry a(i+1)(j+1)
+// The 3x3 of the inverse of a matrix (pluginRows33 of pluginInverted): a[i][j] is the entry a(i+1)(j+1)
 struct SPluginInverse33
 {
 	float a[3][3];
 };
-void pluginInverse33(const NLMISC::CMatrix &m, SPluginInverse33 &inv);
 
 // A normal through the inverse as the plugin turns it: CPlane(n, 0) * inverse, getNormal, normalize
 NLMISC::CVector pluginTransformNormal(const SPluginInverse33 &inv, const float n[3]);
@@ -457,7 +452,7 @@ SPluginMatrix pluginComposeMatrix(const NLMISC::CVector &scale, const NLMISC::CQ
 // sum of three products in double, rounded once; the translation that sum rounded, then plus the translation of m1,
 // rounded; the products by a scale alone or by the identity as the class makes them
 SPluginMatrix pluginMul(const SPluginMatrix &m1, const SPluginMatrix &m2);
-// CMatrix::inverted in the plugin's 32-bit build: the 3x3 by slowInvert33 for any scale (pluginInverse33), else by the
+// CMatrix::inverted in the plugin's 32-bit build: the 3x3 by slowInvert33 for any scale, else by the
 // transpose divided by the square of the uniform scale (fastInvert33); the translation -T times the inverse, each
 // coordinate the sum in double, rounded once. A matrix whose 3x3 has no inverse gives the identity, as the class does
 SPluginMatrix pluginInverted(const SPluginMatrix &m);

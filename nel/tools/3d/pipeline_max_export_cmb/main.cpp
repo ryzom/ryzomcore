@@ -224,8 +224,7 @@ bool extractNodeMesh(INode &node, MAXSCENE::SNodeTMCache &tmCache, SNodeMesh &ou
 	bool hasOffset = MAXSCENE::readObjectOffset(&node, offPos, offRot, offScale);
 	MAXMATH::Matrix3M nodeTM = MAXSCENE::getNodeTM(&node, tmCache);
 	MAXMATH::Matrix3M objectTM = hasOffset ? MAXMATH::objectMatrix(nodeTM, offPos, offRot, offScale) : nodeTM;
-	NLMISC::CMatrix worldMat;
-	MAXSCENE::convertMatrix(worldMat, objectTM);
+	const MAXSCENE::SPluginMatrix worldMat = MAXSCENE::pluginMatrix(objectTM);
 
 	// the plugin's ToWorldSpace * CVector in the arithmetic of its 32-bit build (CExportNel::createCollisionMeshBuild),
 	// in which the reference collision meshes were made

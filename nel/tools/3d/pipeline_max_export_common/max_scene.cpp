@@ -919,46 +919,6 @@ void convertMatrix(NLMISC::CMatrix &nelMatrix, const Matrix3M &maxMatrix)
 	nelMatrix.setPos(P);
 }
 
-NLMISC::CVector pluginTransformPoint(const NLMISC::CMatrix &m, const NLMISC::CVector &v)
-{
-	// CMatrix::mulPoint: ret.x = a11*v.x + a12*v.y + a13*v.z, then ret.x += a14 when the matrix has a translation
-	// (setPos keeps the flag only for a translation that is not zero); in the 32-bit build the products of floats are
-	// exact and the sums double, the assignment rounds
-	const NLMISC::CVector i = m.getI(), j = m.getJ(), k = m.getK(), p = m.getPos();
-	NLMISC::CVector r;
-	r.x = (float)((double)i.x * v.x + (double)j.x * v.y + (double)k.x * v.z);
-	r.y = (float)((double)i.y * v.x + (double)j.y * v.y + (double)k.y * v.z);
-	r.z = (float)((double)i.z * v.x + (double)j.z * v.y + (double)k.z * v.z);
-	if (p.x != 0.f || p.y != 0.f || p.z != 0.f)
-	{
-		r.x = (float)((double)r.x + p.x);
-		r.y = (float)((double)r.y + p.y);
-		r.z = (float)((double)r.z + p.z);
-	}
-	return r;
-}
-
-void pluginInverse33(const NLMISC::CMatrix &m, SPluginInverse33 &inv)
-{
-	// CMatrix::slowInvert33: the cofactors (each a difference of two products, rounded once when stored), the
-	// determinant and its reciprocal in double, each entry the cofactor times it, rounded
-	const NLMISC::CVector i = m.getI(), j = m.getJ(), k = m.getK();
-	const float invi[3] = { (float)((double)j.y * k.z - (double)k.y * j.z), (float)((double)j.z * k.x - (double)k.z * j.x),
-		(float)((double)j.x * k.y - (double)k.x * j.y) };
-	const float invj[3] = { (float)((double)k.y * i.z - (double)i.y * k.z), (float)((double)k.z * i.x - (double)i.z * k.x),
-		(float)((double)k.x * i.y - (double)i.x * k.y) };
-	const float invk[3] = { (float)((double)i.y * j.z - (double)j.y * i.z), (float)((double)i.z * j.x - (double)j.z * i.x),
-		(float)((double)i.x * j.y - (double)j.x * i.y) };
-	double s = (double)invi[0] * i.x + (double)invj[0] * j.x + (double)invk[0] * k.x;
-	s = 1.0 / s;
-	for (uint c = 0; c < 3; ++c)
-	{
-		inv.a[0][c] = (float)(invi[c] * s);
-		inv.a[1][c] = (float)(invj[c] * s);
-		inv.a[2][c] = (float)(invk[c] * s);
-	}
-}
-
 NLMISC::CVector pluginTransformNormal(const SPluginInverse33 &inv, const float n[3])
 {
 	// CPlane * CMatrix: ret.a = p.a*m.a11 + p.b*m.a21 + p.c*m.a31 + p.d*m.a41 with p.d and m.a41 zero, in double and
@@ -1162,7 +1122,8 @@ SPluginMatrix pluginInverted(const SPluginMatrix &m)
 	SPluginMatrix r;
 	if (m.State & SPluginMatrix::ScaleAny)
 	{
-		// CMatrix::slowInvert33: the cofactors rounded once each, the determinant and its reciprocal in double
+		// CMatrix::slowInvert33: the cofactors (each a difference of two products, rounded once when stored), the
+		// determinant and its reciprocal in double, each entry the cofactor times it, rounded
 		const NLMISC::CVector i = m.getI(), j = m.getJ(), k = m.getK();
 		const float invi[3] = { (float)((double)j.y * k.z - (double)k.y * j.z), (float)((double)j.z * k.x - (double)k.z * j.x),
 			(float)((double)j.x * k.y - (double)k.x * j.y) };

@@ -403,10 +403,8 @@ TEST(CUTMaxObjectMatrix, AVertexIsTransformedAsThePluginTransformsIt)
 {
 	for (const SPointCase &c : s_PointCases)
 	{
-		NLMISC::CMatrix m;
-		MAXSCENE::convertMatrix(m, matrix(c.M));
 		const NLMISC::CVector v(fromBits(c.V[0]), fromBits(c.V[1]), fromBits(c.V[2]));
-		const NLMISC::CVector r = MAXSCENE::pluginTransformPoint(m, v);
+		const NLMISC::CVector r = MAXSCENE::pluginTransformPoint(MAXSCENE::pluginMatrix(matrix(c.M)), v);
 		EXPECT_EQ(c.Expected[0], toBits(r.x)) << c.Name;
 		EXPECT_EQ(c.Expected[1], toBits(r.y)) << c.Name;
 		EXPECT_EQ(c.Expected[2], toBits(r.z)) << c.Name;
@@ -419,16 +417,37 @@ TEST(CUTMaxObjectMatrix, ANormalIsTurnedAsThePluginTurnsIt)
 {
 	for (const SNormalCase &c : s_NormalCases)
 	{
-		NLMISC::CMatrix m;
-		MAXSCENE::convertMatrix(m, matrix(c.M));
 		MAXSCENE::SPluginInverse33 inv;
-		MAXSCENE::pluginInverse33(m, inv);
+		MAXSCENE::pluginRows33(MAXSCENE::pluginInverted(MAXSCENE::pluginMatrix(matrix(c.M))), inv);
 		const float n[3] = { fromBits(c.N[0]), fromBits(c.N[1]), fromBits(c.N[2]) };
 		const NLMISC::CVector r = MAXSCENE::pluginTransformNormal(inv, n);
 		EXPECT_EQ(c.Expected[0], toBits(r.x)) << c.Name;
 		EXPECT_EQ(c.Expected[1], toBits(r.y)) << c.Name;
 		EXPECT_EQ(c.Expected[2], toBits(r.z)) << c.Name;
 	}
+}
+
+// A matrix whose 3x3 has no inverse (a node flattened to nothing along an axis) gives the identity, without a translation, as
+// the matrix class of the plugin does
+TEST(CUTMaxObjectMatrix, TheInverseOfAMatrixWithoutOneIsTheIdentity)
+{
+	MAXMATH::Matrix3M flat = MAXMATH::Matrix3M::identity();
+	flat.m[0][1] = 2.f;
+	flat.m[1][0] = 0.5f;
+	flat.m[3][0] = 3.f;
+	const MAXSCENE::SPluginMatrix inverse = MAXSCENE::pluginInverted(MAXSCENE::pluginMatrix(flat));
+	EXPECT_FALSE(inverse.hasRot());
+	EXPECT_FALSE(inverse.hasTrans());
+	NLMISC::CMatrix m;
+	MAXSCENE::convertMatrix(m, flat);
+	m = m.inverted();
+	const NLMISC::CVector columns[4] = { m.getI(), m.getJ(), m.getK(), m.getPos() };
+	for (int r = 0; r < 3; ++r)
+		for (int c = 0; c < 4; ++c)
+		{
+			EXPECT_EQ(r == c ? 1.f : 0.f, inverse.a[r][c]) << "row " << r << ", column " << c;
+			EXPECT_EQ((&columns[c].x)[r], inverse.a[r][c]) << "row " << r << ", column " << c << ", of NLMISC::CMatrix";
+		}
 }
 
 // The normal of a face is the program's to the bit, the signs of its zeros included
