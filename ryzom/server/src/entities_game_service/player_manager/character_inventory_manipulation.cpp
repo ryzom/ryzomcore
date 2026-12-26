@@ -2618,15 +2618,15 @@ void CCharacter::sendItemInfos( CItemInfos::TSlotId slotId )
 		msgout.serialBufferWithSize((uint8*)bms.buffer(), bms.length());
 		sendMessageViaMirror( NLNET::TServiceId(_Id.getDynamicId()), msgout );	
 
-		// Call the onItemChanged only on character's inventories (trading is not an inventory)
+		// Call the onItemChanged only on character's inventories (trading is not an inventory). The room is one of
+		// them: without it the info version of a room slot, once asked for, was never raised again.
 		if ((inventory != INVENTORIES::guild) &&
-			(inventory != INVENTORIES::player_room) &&
 			(inventory != INVENTORIES::exchange_proposition) &&
 			(inventory != INVENTORIES::exchange) &&
 			(inventory != INVENTORIES::trading) &&
 			(inventory != INVENTORIES::reward_sharing))
 		{
-			CInventoryPtr pInv = _Inventory[inventory];
+			CInventoryPtr pInv = getInventory((INVENTORIES::TInventory)inventory);
 			nlassert(pInv != NULL);
 			pInv->onItemChanged(slot, INVENTORIES::itc_info_version);
 		}
