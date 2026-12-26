@@ -1296,8 +1296,6 @@ void CMainWindow::createToolBar()
 	for (int i = 0; i < 8; ++i)
 		m_TextureSet->addItem(QString::number(i + 1));
 	toolBar->addWidget(m_TextureSet);
-	connect(m_TextureSet, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-	    [this](int index) { m_Viewport->core().selectTextureSet((uint)qMax(0, index)); });
 	toolBar->addWidget(new QLabel(" Panoply "));
 	m_Panoply = new CPanoplySelector();
 	toolBar->addWidget(m_Panoply);

@@ -30,6 +30,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -62,6 +63,9 @@
 #include "ui/sample_cache.h"
 #include "ui/scene_panel.h"
 #include "ui/session_controller.h"
+#include "viewport/scene_binding.h"
+#include "viewport/viewport_core.h"
+#include "viewport/viewport_widget.h"
 #include "widgets/spinner.h"
 #include "widgets/tabbed_panel.h"
 
@@ -274,6 +278,17 @@ TEST(CUTMtledSession, aReadOnlyReasonIsALineWithTheWholeTextBehindIt)
 	ASSERT_TRUE(use);
 	ASSERT_TRUE(f.controller()->selectMaterial(f.A->findMaterial("stone_wall")));
 	EXPECT_EQ(use->text(), QString("On 1 node")) << use->text().toStdString();
+	f.Window.setSession(nullptr);
+}
+
+// The texture set of the toolbar is the one of the scene shown and of the view
+TEST(CUTMtledSession, theTextureSetReachesTheView)
+{
+	CSessionFixture f;
+	ASSERT_TRUE(f.open(f.PathA));
+	f.Window.textureSetCombo()->setCurrentIndex(3);
+	EXPECT_EQ(3u, f.controller()->scene()->textureSet());
+	EXPECT_EQ(3u, f.Window.viewport()->core().textureSet());
 	f.Window.setSession(nullptr);
 }
 

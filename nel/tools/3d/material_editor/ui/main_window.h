@@ -288,6 +288,7 @@ public:
 	    const std::vector<uint> &unresolved = std::vector<uint>());
 	QToolButton *surfaceButton() const { return m_SurfaceButton; }
 	QToolButton *texturesButton() const { return m_TexturesButton; }
+	/// The texture set of the view (CSessionController gives it to the scene shown).
 	QComboBox *textureSetCombo() const { return m_TextureSet; }
 	/// The Panoply drop-down beside it (the panoply colors of the view).
 	CPanoplySelector *panoplySelector() const { return m_Panoply; }
