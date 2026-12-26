@@ -1222,9 +1222,11 @@ bool CDriverGL3::setDisplay(nlWindow wnd, const GfxMode &mode, bool show, bool r
 		}
 	}
 
-	// setup opengl settings
+	// setup opengl settings: a core profile first, as macOS gives OpenGL 3.2 or later (4.1 on the Macs of today)
+	// only to one; without it the context is OpenGL 2.1, which setupDisplay refuses
 	NSOpenGLPixelFormatAttribute att[] =
 	{
+		NSOpenGLPFAOpenGLProfile, NSOpenGLProfileVersion3_2Core,
 		NSOpenGLPFADoubleBuffer,
 		NSOpenGLPFAColorSize,    24,
 		NSOpenGLPFADepthSize,    24,
@@ -1239,6 +1241,19 @@ bool CDriverGL3::setDisplay(nlWindow wnd, const GfxMode &mode, bool show, bool r
 	// put the settings into a format object
 	NSOpenGLPixelFormat* format =
 		[[NSOpenGLPixelFormat alloc] initWithAttributes:att];
+
+	if (format)
+	{
+		recordDecision("context", "Context", "OpenGL core profile", "asked for through NSOpenGLPFAOpenGLProfile");
+	}
+	else
+	{
+		// no renderer with a core profile: the legacy pixel format, the same without the first two items.
+		// setupDisplay refuses its context, and names what it found
+		format = [[NSOpenGLPixelFormat alloc] initWithAttributes:att + 2];
+		if (format)
+			recordDecision("context", "Context", "the context the system gives", "no renderer gives a pixel format of the core profile");
+	}
 
 	if (!format)
 	{
