@@ -117,6 +117,10 @@ void	CSPhraseCom::serial(NLMISC::IStream &impulse)
 		// write
 		impulse.serialCont(compBricks);
 	}
+
+#ifdef RYZOM_FORGE
+	impulse.serial(IconIndex);
+#endif
 }
 
 // ***************************************************************************

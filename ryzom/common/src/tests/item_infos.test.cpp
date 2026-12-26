@@ -223,7 +223,8 @@ TEST(ItemInfos, RoundTrip)
 	// when empty), three required levels of 48 bits, the list of skill modifiers (32 bits when empty), eight factors
 	// of 32 bits and three texts (32 bits each when empty).
 #ifdef RYZOM_FORGE
-	EXPECT_EQ(1704u, roundTrip(CItemInfos())); // a slot id of 32 bits and the pet number
+	// a slot id of 32 bits, the pet number, and the icon index that the phrase (CSPhraseCom) of that build sends
+	EXPECT_EQ(1712u, roundTrip(CItemInfos()));
 #else
 	EXPECT_EQ(1680u, roundTrip(CItemInfos()));
 #endif

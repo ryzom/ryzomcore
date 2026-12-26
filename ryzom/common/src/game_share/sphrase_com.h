@@ -29,6 +29,8 @@
 #include "persistent_data.h"
 #include "inventories.h"
 
+#include <limits>
+
 
 // ***************************************************************************
 /**
@@ -53,13 +55,21 @@ public:
 	DECLARE_PERSISTENCE_METHODS
 
 	/// Constructor
+#ifdef RYZOM_FORGE
+	CSPhraseCom(): IconIndex(std::numeric_limits<uint8>::max())
+	{}
+#else
 	CSPhraseCom(){}
+#endif
 
 	// clear out the contents before filling with new data...
 	void clear()
 	{
 		Bricks.clear();
 		Name.clear();
+#ifdef RYZOM_FORGE
+		IconIndex = std::numeric_limits<uint8>::max();
+#endif
 	}
 
 	// List Of SBricks composing the phrase.
@@ -67,6 +77,12 @@ public:
 
 	// Name Of the Phrase. Saved on server, read on client.
 	ucstring						Name; // FIXME: UTF-8 (serial)
+
+#ifdef RYZOM_FORGE
+	// Index into Bricks to use as icon (if out of range, then automatic icon selection). Only a build with
+	// RYZOM_FORGE has it, and sends it after the bricks: the phrase is part of the client-server protocol.
+	uint8							IconIndex;
+#endif
 
 	/// The comparison is made only on Bricks
 	bool	operator==(const CSPhraseCom &p) const;
