@@ -206,14 +206,9 @@ CDriverGL3::CDriverGL3()
 	// autorelease pool for memory management
 	_autoreleasePool = [[NSAutoreleasePool alloc] init];
 
-	// init the application object
+	// init the application object (its menu is set up where the driver makes a window of its own: a view in the
+	// window of an application keeps the menu of that application)
 	[NSApplication sharedApplication];
-
-	// create the menu in the top screen bar
-	setupApplicationMenu();
-
-	// finish the application launching
-	[NSApp finishLaunching];
 
 #elif defined (NL_OS_UNIX) && !defined(__EMSCRIPTEN__)
 
