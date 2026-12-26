@@ -9,11 +9,27 @@ October 2026) and the three downstream merge branches on top of it:
 (plus `main/gingo-test`) and `feature/core4-yubo` (plus `main/yubo-dev`).
 The scripts need Python 3 only; `gen_db.py` additionally needs `lxml`.
 
-A full round ("follow the playbook") is: core4 into `feature/core4-atys`
-(3a), `main/atys-live` into it (3b), then for rendor, gingo and yubo in
-that order, `feature/core4-atys` into the branch (3c) and the branch's own
-atys line into it (3b with `--ref=feature/core4-atys`). A side with nothing
-new is skipped and named in the commit message of the step that did run.
+A full round ("follow the playbook") is, for `feature/core4-atys`: bring
+`main/atys-live` in (3b), then core4 (3a); then for rendor, gingo and yubo
+in that order: bring the branch's own atys line in (3b), then
+`feature/core4-atys` (3c). A side with nothing new is skipped and named in
+the commit message of the step that did run.
+
+Since December 2026 `main/atys-live` and `main/rendor-staging` contain
+their merge branches (the game's team merged `feature/core4-rendor` on
+2026-12-11 and works on top of it), so they are formatted like core4.
+Bringing such a line in is a fast-forward of the merge branch to it, and
+every step on it is a plain git merge, resolved from git's own conflict
+markers: none of the formatting scripts is needed. The token applier of 3b
+is only for an atys line that has not merged its merge branch yet. Check
+which case a line is in before every round:
+
+```sh
+git merge-base --is-ancestor feature/core4-atys <remote>/main/atys-live && echo "contains the merge branch"
+```
+
+The atys lines live on gitlab.com/ryzom/ryzom-core; the `main/*` branches on
+GitHub are old copies. Fetch both and take the newer before a round.
 
 ## 1. The rules the branch is built on
 
@@ -148,8 +164,22 @@ is the hand resolution and nothing else: read it. Then build.
 ### 3b. Merging an atys checkpoint
 
 Pick the atys commit (a live deploy tag, or the tip of `main/atys-live`,
-`main/gingo-test`). `--base` is the previous atys checkpoint already in the
-branch, `--ref` the current core4 checkpoint.
+`main/gingo-test`).
+
+**A line that contains its merge branch** (formatted like core4):
+
+```sh
+git merge --ff-only <remote>/main/atys-live        # nothing of ours on the branch since their merge
+git merge --no-commit --no-ff -X renormalize <remote>/main/gingo-test   # otherwise
+```
+
+A fast-forward needs no commit; name the tip in the message of the next
+step. After a plain merge, resolve from the markers by the policy below.
+The rest of this section does not apply.
+
+**A line that is not formatted like core4** (it never merged its merge
+branch): the token applier. `--base` is the previous atys checkpoint
+already in the branch, `--ref` the current core4 checkpoint.
 
 ```sh
 python $T/merge_step.py ../wt_merge origin/main/atys-live --side=atys \
@@ -202,10 +232,10 @@ python $T/check_core4_step.py ../wt_rendor <previous core4-atys checkpoint> feat
 
 and `git diff feature/core4-atys feature/core4-<x> --stat` must still read as
 that atys line's extra content on top of `feature/core4-atys`. When the
-branch's own atys line also moved, do that step afterwards with 3b, with
-`--base` its previous checkpoint and `--ref=feature/core4-atys`; the token
-applier is still needed there because those atys branches are not
-formatted like the merge branches.
+branch's own atys line also moved, do that step with 3b: first, as a
+fast-forward, when the line contains the merge branch; else afterwards,
+with the token applier, `--base` its previous checkpoint and
+`--ref=feature/core4-atys`.
 
 ### 3d. Finishing the step
 
@@ -219,10 +249,15 @@ formatted like the merge branches.
    cleanly.
 3. `git add` the files the applier resolved, `git diff --cached --stat`
    against HEAD and sanity-check the areas touched.
-4. Build. The branch is kept building on MSVC 2022 with
-   `-DWITH_MONGODB=OFF -DWITH_PATCHMAN_SERVICE=OFF`; atys Linux server
-   builds additionally use `-DWITH_BREAKPAD=ON -DWITH_MEMCACHED=ON`.
-   Fix build breaks in a follow-up commit, not inside the merge commit.
+4. Build the uncommitted merge, client and services. The branch is kept
+   building on MSVC 2022 with `-DWITH_MONGODB=OFF
+   -DWITH_PATCHMAN_SERVICE=OFF`; atys Linux server builds additionally use
+   `-DWITH_BREAKPAD=ON -DWITH_MEMCACHED=ON`. A build break is a fault of
+   the resolution and is repaired inside the merge commit. A plain merge
+   that reports no conflict is not proof of anything: where both sides
+   added the same fix at different lines git keeps both (a function
+   defined twice, a block that runs twice), and where one side changed a
+   function's arguments the other side's callers merge in unchanged.
 5. Commit with the subject convention of section 2, listing the hand
    decisions in the body.
 6. Verify the invariant: `git diff core4 feature/core4-atys --stat` must
@@ -275,10 +310,22 @@ the kept clusters, usually a token the tokenizer treats differently
 
 ## 6. After atys has merged the branch
 
-Once `feature/core4-atys` is in `main/atys-live`, atys becomes a plain
-downstream: a core4 change merges into atys with `git merge core4` and no
-applier, as long as the rules of section 1 keep holding on the atys side.
-From that point the atys-side steps of this playbook are only needed if
-atys reformats something again, and the core4-side steps become ordinary
-merges. The protocol items of the table in section 1 can then be taken one
-by one, each as a deliberate atys protocol step.
+`main/rendor-staging` and `main/atys-live` have contained their merge
+branches since December 2026, so they are plain downstreams: a core4
+change merges into them with `git merge core4` and no applier, as long as
+the rules of section 1 keep holding on the atys side. The atys-side
+scripts of this playbook (`merge_step.py`, `tokapply.py`, `ws_restore.py`)
+are only needed for a line that has not merged its branch yet
+(`main/gingo-test` and `main/yubo-dev` at the time of writing, until the
+merge reaches them from `main/rendor-staging`), or if atys reformats
+something again. The protocol items of the table in section 1 can be taken
+one by one, each as a deliberate atys protocol step.
+
+What stays true after that merge: core4 does not know what the game added
+on its side. Before a core4 step, read the range of core4 commits against
+the game's own code and data (its interface XML and Lua, its saved
+characters, its web pages) and not only the conflicts: what breaks the
+game has so far always sat in code that merged without a conflict. What
+the game needs in another form goes onto core4 under `RYZOM_FORGE`
+(`#ifdef RYZOM_FORGE` in C++, `<if flags="!ryzom_forge" />` in the
+interface XML), not into an edit that only the merge branch has.
