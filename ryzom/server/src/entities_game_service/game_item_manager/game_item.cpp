@@ -1211,12 +1211,13 @@ void CGameItem::setPhraseId(const std::string &str, bool literal)
 //-----------------------------------------------
 // getCopy :
 //-----------------------------------------------
-CGameItemPtr CGameItem::getItemCopy()
+CGameItemPtr CGameItem::getItemCopy(uint keep)
 {
-	// used for 
-	// - NPC item sales
-	// - stack splitting
-	// - creating named items
+	// used for
+	// - NPC item sales (keep nothing: a new item made from a template)
+	// - stack splitting (keep the durability and the owner state: the same item in two parts)
+	// - creating named items (keep nothing)
+	// - an item bought from the sale store of a player (keep the durability: the same item for another owner)
 
 	// create a new item
 	CGameItemPtr ret;
@@ -1239,13 +1240,17 @@ CGameItemPtr CGameItem::getItemCopy()
 	item->_RefInventory = NULL;
 	item->_RefInventorySlot = INVENTORIES::INVALID_INVENTORY_SLOT;
 	item->_LockCount = 0;
-	item->_HP = item->maxDurability();
+	if (!(keep & KeepDurability))
+		item->_HP = item->maxDurability();
 	item->_LostHPremains = 0.0f;
 
-	item->_LockedByOwner = false;
-	item->_Movable = false;
-	item->_UnMovable = false;
-	item->_AccessGrade = DefaultAccessGrade;
+	if (!(keep & KeepOwnerState))
+	{
+		item->_LockedByOwner = false;
+		item->_Movable = false;
+		item->_UnMovable = false;
+		item->_AccessGrade = DefaultAccessGrade;
+	}
 
 	// item->_StackSize = 1;
 	// item->_CreatorId = CEntityId::Unknown;

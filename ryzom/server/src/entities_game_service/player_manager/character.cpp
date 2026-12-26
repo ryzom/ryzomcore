@@ -10711,7 +10711,8 @@ void CCharacter::sellItem( INVENTORIES::TInventory inv, uint32 slot, uint32 quan
 			}
 			else
 			{
-				CGameItemPtr tmp = item->getItemCopy();
+				// the item that could not be put on sale goes back to its owner as it was
+				CGameItemPtr tmp = item->getItemCopy(CGameItem::KeepDurability | CGameItem::KeepOwnerState);
 				if ( !addItemToInventory(inv, tmp) )
 				{
 					addItemToInventory(INVENTORIES::temporary, tmp);

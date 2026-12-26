@@ -435,8 +435,8 @@ CGameItemPtr CInventoryBase::removeItem(uint32 slot, uint32 quantity, TInventory
 		}
 		else // we want to remove a part of a stack
 		{
-			// create a new item
-			ret = _Items[slot]->getItemCopy();
+			// create a new item: the part taken off is the same item, as worn and as its owner left it (locked or not)
+			ret = _Items[slot]->getItemCopy(CGameItem::KeepDurability | CGameItem::KeepOwnerState);
 			ret->setStackSize(quantity);
 			_Items[slot]->setStackSize(_Items[slot]->getStackSize()-quantity);
 

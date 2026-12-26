@@ -560,8 +560,24 @@ public :
 	// set total game cycle item are left in sell store
 	void setTotalSaleCycle( NLMISC::TGameCycle t ) { _TotalSaleCycle = t; }
 
-	/// \return a pointer on a Copy of this item
-	CGameItemPtr getItemCopy();
+	/// What a copy keeps of this item, for getItemCopy
+	enum TItemCopyKeep
+	{
+		/// the durability; without it the copy is at its full durability
+		KeepDurability = 1,
+		/// what its owner did with the item: the owner's lock, movable, unmovable and the guild access grade
+		KeepOwnerState = 2
+	};
+
+	/** \return a pointer on a Copy of this item, with an item id of its own, in no inventory, with nothing locked
+	 *	and no looter.
+	 *	\param keep flags of TItemCopyKeep, by what the copy is:
+	 *	- 0: a new item made from this one, which is a template (a named item, the item an NPC sells, the item of a
+	 *	  creature): full durability, no owner state;
+	 *	- KeepDurability | KeepOwnerState: a part of this item, which stays the same item in two parts (a stack split);
+	 *	- KeepDurability: this item as it goes to another owner (bought from the sale store of a player).
+	 */
+	CGameItemPtr getItemCopy(uint keep = 0);
 
 	/// \return the character looting this item (used for item on the ground only
 	const NLMISC::CEntityId & getLooter(){ return _Looter;}

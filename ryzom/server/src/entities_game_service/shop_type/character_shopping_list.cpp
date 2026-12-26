@@ -814,7 +814,8 @@ void CCharacterShoppingList::buyItem( uint16 itemNumber, uint32 quantity )
 	}
 	else
 	{
-		item = shop->ItemTrade->getItemPtr()->getItemCopy();
+		// the item a player put on sale goes to its buyer as worn as it is
+		item = shop->ItemTrade->getItemPtr()->getItemCopy(CGameItem::KeepDurability);
 		nlassert( item != 0 );
 		item->setTotalSaleCycle( item->getTotalSaleCycle() + CTickEventHandler::getGameCycle() - shop->ItemTrade->getStartSaleCycle() );
 		// TODO: clean this

@@ -126,7 +126,8 @@ void CItemForSale::copy( IItemTrade * itt )
 	_StartSaleCycle = itt->getStartSaleCycle();
 	if( itt->getItemPtr() != 0 )
 	{
-		_ItemPtr = itt->getItemPtr()->getItemCopy();
+		// the copy of an item on sale is as worn as the item
+		_ItemPtr = itt->getItemPtr()->getItemCopy(CGameItem::KeepDurability);
 	}
 	else _ItemPtr = 0;
 	_Owner = itt->getOwner();
@@ -150,7 +151,8 @@ void CTradeBase::copy( IItemTrade * itt )
 	_Level = itt->getLevel();
 	if( itt->getItemPtr() != 0 )
 	{
-		_ItemPtr = itt->getItemPtr()->getItemCopy();
+		// the copy of an item on sale is as worn as the item
+		_ItemPtr = itt->getItemPtr()->getItemCopy(CGameItem::KeepDurability);
 	}
 	else _ItemPtr = 0;
 }
