@@ -80,8 +80,8 @@ def _shape_command(program, path, extra, folder, roots):
 
 
 def _lmscene_command(program, path, extra, folder, roots):
-    scenes, shapes = _folders(folder, "scenes", "shapes")
-    return lightmap_corpus.export_command(program, roots.graphics, path, scenes, shapes)
+    scenes, shapes, coarse = _folders(folder, "scenes", "shapes", "shapes_coarse")
+    return lightmap_corpus.export_command(program, roots.graphics, path, scenes, shapes, coarse)
 
 
 def _zone_command(program, path, eco, folder, roots):

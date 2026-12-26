@@ -5,8 +5,9 @@ Per shape-source .max (the exact ShapeSourceDirectories listing the shape proces
 run pipeline_max_export_shape with --lm-scene into a per-file scratch dir; when the file
 has lightmapped receivers (an .lmscene appears), run shape_lightmapper on it and compare:
 
-  - lightmapped .shape vs the reference shape_not_optimized / shape_with_coarse_mesh
-    (pipeline_max_export_shape --compare): identical / floateq / diff
+  - lightmapped .shape vs the reference in its folder, shape_not_optimized or shape_with_coarse_mesh
+    (pipeline_max_export_shape --compare): identical / floateq / repacked (its materials and light infos are equal,
+    and so is the rest under --compare-lightmap-mask: the lightmap UVs differ) / diff
   - generated lightmap TGAs vs the reference shape_lightmap_not_optimized, pixel-wise:
     tga-identical / tga-near (mean abs channel diff <= --tga-mean-tol and max channel
     diff <= --tga-max-tol) / tga-diff; plus missing/extra accounting per receiver geometry
@@ -23,8 +24,19 @@ among them); each texture it does not find is a TEXTURE MISSING line (texture-mi
 Per-file scratch directories (no shared-outdir races — the veget_corpus lesson), one per file by its index in the corpus
 (two files of one name in a project are side by side in the pool), under a folder named after the process without
 --scratch.
+
 A lightmap or a lightmap log of one name that several files of a project write is an asset error, printed with all its
-writers (same_name.py, against the list same_name_outputs.txt); each file's copy is compared with the reference as any.
+writers (same_name.py, against the list same_name_outputs.txt). The export script of the shape process skips a shape an
+earlier file of the project wrote, and its lightmaps and logs with it, as one call writes them all. So of a receiver whose
+shape several files of a project write, the shape, the lightmaps and the logs of the first file are compared, those the
+reference holds for as long as the assets have the fault (first_copies); those of the others are counted as later copies
+and not compared.
+
+--gate fails on a scene export that fails and is not a shape entry of --expected-tool-failures (or is one and does not
+fail), on more shapes, lightmaps and logs that differ, textures not found, lightmapper failures and harness errors than
+each --max gives, on fewer scenes, receivers, lightmaps and logs than each --min gives, and on a lightmap or log of the
+reference no file writes any more (references.py).
+
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
@@ -33,9 +45,15 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the folders: the reference (required), the defaults, the scratch folders
+import references  # the references not produced, the floors
+import tool_failures  # the list of the tools expected to fail on files
 import workspace  # the source folders of the export processes, as the workspace gives them
 import same_name  # the outputs of one name several files of a project write
 import shape_corpus  # the sources of the shape process and its export
+
+# the outputs of the process this gate compares over the whole reference: their folders in it, and their extensions (the
+# shapes of the receivers are among those of the shape gate)
+REFERENCES = (("*/*/shape_lightmap_not_optimized", ".tga"), ("*/*/shape_lightmap_not_optimized", ".txt"))
 
 # the kinds of output whose writers this script holds against the list of same_name.py
 SAME_NAME_KINDS = ("lightmap", "lightmap_log")
@@ -130,35 +148,11 @@ def cmp_tga(ours, ref, mean_tol, max_tol):
 
 
 
-def _only_lightmap_uv_diff(details):
-    """DIFF details where every reported difference is either float-noise-scale or confined
-    to VB value 3 (the lightmap UV set) / the VB size-with-equal-vert-count class."""
-    import re as _re
-    saw_uv1 = False
-    for d in details:
-        if d.startswith("class:") or d.startswith("VB:") or d.startswith("matrix blocks"):
-            continue
-        m = _re.match(r"VB value (\d+):", d)
-        if m:
-            if m.group(1) == "3":
-                saw_uv1 = True
-                continue
-            # other VB values must be float noise (maxAbs <= 2e-6 tier reported by compare)
-            m2 = _re.search(r"maxAbs ([0-9.e+-]+)", d)
-            if m2 and float(m2.group(1)) <= 1e-4:
-                continue
-            return False
-        # any other difference line disqualifies
-        return False
-    return saw_uv1
-
-
-def _equal_but_lightmap_uvs(exporter, ours, ref, details):
+def equal_but_lightmap_uvs(exporter, ours, ref, details):
     """A DIFF whose materials (their lightmap stages, names and colours) and light infos are equal and which is equal
-    under the lightmap mask: the lightmap UVs differ, and the vertices the meshes keep for them (each level of a
-    multi-LOD shape is reported in lines of its own, which _only_lightmap_uv_diff does not read). The mask compares the
-    vertices without their lightmap UVs and the triangles over them as sets, and the bounding boxes: moved vertices,
-    other normals or other first UVs stay a DIFF."""
+    under the lightmap mask: the lightmap UVs differ, and the vertices the meshes keep for them. The mask compares the
+    vertices without their lightmap UVs and the triangles over them as sets, and the bounding boxes, within the
+    tolerances of the compare: moved vertices, other normals or other first UVs stay a DIFF."""
     for d in details:
         if d.startswith("material") or d.startswith("light infos"):
             return False
@@ -284,39 +278,70 @@ def scratch_folder(scratch, proj, index):
     return os.path.join(scratch, proj.replace("/", "_"), "f%d" % index)
 
 
-def export_command(exporter, graphics, path, scenes, shapes):
-    """The command line of the export of a file's lightmap scene into scenes and its shapes into shapes, as this gate and
-    delta_run.py run it."""
-    return [exporter, "--frame", "0", "--db", graphics, "--lm-scene", scenes, path, shapes, "--coarse-out", shapes]
+def export_command(exporter, graphics, path, scenes, shapes, coarse):
+    """The command line of the export of a file's lightmap scene into scenes, its shapes into shapes and those with a
+    coarse mesh into coarse, as this gate and delta_run.py run it."""
+    return [exporter, "--frame", "0", "--db", graphics, "--lm-scene", scenes, path, shapes, "--coarse-out", coarse]
+
+
+class Judged(object):
+    """An output of a receiver, compared: the shapes it is of (shapes: a set of (file name, with a coarse mesh); a lightmap
+    or a log is of the shapes of the receivers its node is a geometry of), the counts it adds to, its line when it has
+    one, and the reference it was compared with."""
+
+    def __init__(self, shapes, counts, line=None, reference=None):
+        self.shapes, self.counts, self.line, self.reference = shapes, counts, line, reference
+
+
+class FileResult(object):
+    """What the run of a file gives: its own counts and lines, the shapes its export writes, [(file name, with a coarse
+    mesh)], the lightmaps and logs the lightmapper writes, [(kind of same_name.py, file name)], what is compared of its
+    receivers, [Judged], and the exit code of its export with the end of its error output."""
+
+    def __init__(self):
+        self.counts = collections.Counter()
+        self.lines = []
+        self.shapes = []
+        self.written = []
+        self.judged = []
+        self.export = 0, ""
 
 
 def run_file(args, index, proj, path, refdirs):
-    """Returns a stats Counter, report lines and the outputs written, [(kind of same_name.py, file name)], for the .max
-    file of the given index of the corpus."""
-    st = collections.Counter()
-    lines = []
-    written = []
+    """The FileResult of the .max file of the given index of the corpus."""
+    res = FileResult()
+    st, lines = res.counts, res.lines
     stem = os.path.splitext(os.path.basename(path))[0]
     scratch = scratch_folder(args.scratch, proj, index)
-    scenes = os.path.join(scratch, "scenes")
-    shapes = os.path.join(scratch, "shapes")
-    out = os.path.join(scratch, "out")
-    lmdir = os.path.join(scratch, "lightmaps")
+    scenes, shapes, coarse, out, lmdir = (os.path.join(scratch, n) for n in ("scenes", "shapes", "shapes_coarse", "out", "lightmaps"))
     # the folders of the file's own, emptied first: they hold what this run wrote
-    for d in (scenes, shapes, out, lmdir):
+    for d in (scenes, shapes, coarse, out, lmdir):
         corpus_folders.fresh_folder(d)
 
     exporter = os.path.join(args.bin, "pipeline_max_export_shape" + EXE)
     lmtool = os.path.join(args.bin, "shape_lightmapper" + EXE)
 
-    r = subprocess.run(export_command(exporter, args.graphics, path, scenes, shapes), capture_output=True, text=True, timeout=1800)
+    r = subprocess.run(export_command(exporter, args.graphics, path, scenes, shapes, coarse), capture_output=True, text=True, timeout=1800)
+    res.export = r.returncode, ((r.stderr or "").strip().splitlines() or ["(no error output)"])[-1]
+    res.shapes = ([(f, False) for f in sorted(os.listdir(shapes)) if f.endswith(".shape")]
+                  + [(f, True) for f in sorted(os.listdir(coarse)) if f.endswith(".shape")])
     scene = os.path.join(scenes, stem.lower() + ".lmscene")
-    if not os.path.isfile(scene):
-        st["no-receivers"] += 1
+    try:
+        if not os.path.isfile(scene):
+            st["no-receivers"] += 1
+        else:
+            st["scenes"] += 1
+            run_scene(args, res, proj, path, scene, out, lmdir, exporter, lmtool, refdirs)
+    finally:
         if not args.keep:
             shutil.rmtree(scratch, ignore_errors=True)
-        return st, lines, written
-    st["scenes"] += 1
+    return res
+
+
+def run_scene(args, res, proj, path, scene, out, lmdir, exporter, lmtool, refdirs):
+    """Runs the lightmapper on the scene of a file and compares what it writes (res: the FileResult of the file)."""
+    st, lines = res.counts, res.lines
+    stem = os.path.splitext(os.path.basename(path))[0]
 
     # texture search paths for occluder transparency sampling
     texargs = []
@@ -342,12 +367,10 @@ def run_file(args, index, proj, path, refdirs):
     if r.returncode != 0:
         st["lightmapper-fail"] += 1
         lines.append("LM FAIL %s (%s): %s" % (stem, proj, (r.stderr or "").strip().splitlines()[-1:]))
-        if not args.keep:
-            shutil.rmtree(scratch, ignore_errors=True)
-        return st, lines, written
+        return
     # the lightmaps and the logs the lightmapper wrote, which go into one folder of the project
-    written = ([("lightmap", f) for f in sorted(os.listdir(lmdir)) if f.endswith(".tga")]
-               + [("lightmap_log", f) for f in sorted(os.listdir(lmdir)) if f.endswith(".txt")])
+    res.written = ([("lightmap", f) for f in sorted(os.listdir(lmdir)) if f.endswith(".tga")]
+                   + [("lightmap_log", f) for f in sorted(os.listdir(lmdir)) if f.endswith(".txt")])
 
     # The geometries of the receivers (the tool's dump of the scene): the node each lightmap is named after, by
     # receiver; a multi-LOD receiver has a geometry per level
@@ -359,22 +382,23 @@ def run_file(args, index, proj, path, refdirs):
         # without the geometries the lightmaps a scene is expected to give are not known: the file fails
         st["lightmapper-fail"] += 1
         lines.append("LM FAIL %s (%s): %s" % (stem, proj, error))
-        if not args.keep:
-            shutil.rmtree(scratch, ignore_errors=True)
-        return st, lines, written
+        return
+    with_coarse = set(f for f, coarse in res.shapes if coarse)
     multi_shapes = set(shape_file(r) for r, g in geoms.items() if len(g) > 1)
     multi_nodes = set(lm_node(n) for r, g in geoms.items() if len(g) > 1 for n in g)
-    all_nodes = set(lm_node(n) for g in geoms.values() for n in g)
+    # the shapes each lightmapped node is a geometry of
+    node_shapes = collections.defaultdict(set)
+    for r, g in geoms.items():
+        for n in g:
+            node_shapes[lm_node(n)].add((shape_file(r), shape_file(r) in with_coarse))
     prefix = stem[0].lower() + "_"
 
     def tga_node(f):
         m = re.match(r"^%s(.+)_(\d+)\.tga$" % re.escape(prefix), f)
         return m.group(1) if m else None
 
-    def count(key, multi):
-        st[key] += 1
-        if multi:
-            st["ml-" + key] += 1
+    def judge(shapes, multi, counts, line=None, reference=None):
+        res.judged.append(Judged(shapes, counts + (["ml-" + c for c in counts] if multi else []), line, reference))
 
     refdir, coarsedir, lmrefdir = refdirs
 
@@ -383,16 +407,16 @@ def run_file(args, index, proj, path, refdirs):
         if not f.endswith(".shape"):
             continue
         multi = f in multi_shapes
-        count("receivers", multi)
-        ref = os.path.join(refdir, f)
+        shapes = set([(f, f in with_coarse)])
+        ref = os.path.join(coarsedir if f in with_coarse else refdir, f)
         if not os.path.isfile(ref):
-            ref = os.path.join(coarsedir, f)
-        if not os.path.isfile(ref):
-            count("shape-no-ref", multi)
+            judge(shapes, multi, ["receivers", "shape-no-ref"])
             continue
         ours = os.path.join(out, f)
-        if open(ours, "rb").read() == open(ref, "rb").read():
-            count("shape-identical", multi)
+        with open(ours, "rb") as a, open(ref, "rb") as b:
+            same = a.read() == b.read()
+        if same:
+            judge(shapes, multi, ["receivers", "shape-identical"])
             continue
         rc = subprocess.run([exporter, "--compare", ours, ref], capture_output=True, text=True, timeout=300)
         verdict = "DIFF"
@@ -403,60 +427,75 @@ def run_file(args, index, proj, path, refdirs):
             elif l.startswith("  "):
                 details.append(l.strip())
         if verdict == "FLOATEQ":
-            count("shape-floateq", multi)
-        elif verdict == "DIFF" and (_only_lightmap_uv_diff(details) or _equal_but_lightmap_uvs(exporter, ours, ref, details)):
-            # UV1 (the lightmap atlas channel) is the only non-noise difference — the
-            # repacked-atlas class, shape-side.
-            count("shape-repacked", multi)
+            judge(shapes, multi, ["receivers", "shape-floateq"])
+        elif verdict == "DIFF" and equal_but_lightmap_uvs(exporter, ours, ref, details):
+            # UV1 (the lightmap atlas channel) is the only non-noise difference: the repacked-atlas class, shape-side
+            judge(shapes, multi, ["receivers", "shape-repacked"])
         else:
-            count("shape-diff", multi)
-            lines.append("SHAPE DIFF %s (%s, %s.max): %s" % (f, proj, stem, "; ".join(details[:4])))
+            judge(shapes, multi, ["receivers", "shape-diff"], "SHAPE DIFF %s (%s, %s.max): %s" % (f, proj, stem, "; ".join(details[:4])))
 
     # TGAs (ours vs reference) + reference TGAs we did not produce
     ours_tgas = set(f for f in os.listdir(lmdir) if f.endswith(".tga"))
     for f in sorted(ours_tgas):
-        multi = tga_node(f) in multi_nodes
+        node = tga_node(f)
+        shapes, multi = node_shapes.get(node, set()), node in multi_nodes
         ref = os.path.join(lmrefdir, f)
         if not os.path.isfile(ref):
-            count("tga-no-ref", multi)
-            lines.append("TGA NO-REF %s (%s)" % (f, proj))
+            judge(shapes, multi, ["tga-no-ref"], "TGA NO-REF %s (%s)" % (f, proj))
             continue
         verdict, detail = cmp_tga(os.path.join(lmdir, f), ref, args.tga_mean_tol, args.tga_max_tol)
-        count(verdict, multi)
-        if verdict == "tga-diff":
-            lines.append("TGA DIFF %s (%s): %s" % (f, proj, detail))
+        judge(shapes, multi, [verdict], "TGA DIFF %s (%s): %s" % (f, proj, detail) if verdict == "tga-diff" else None, ref)
     # expected reference TGAs for the geometries of this scene's receivers: <stem[0]>_<node>_<n>.tga
     if os.path.isdir(lmrefdir):
-        for f in os.listdir(lmrefdir):
-            if not f.endswith(".tga") or not f.startswith(prefix):
-                continue
-            node = tga_node(f)
-            if node is None or node not in all_nodes:
-                continue
-            if f not in ours_tgas:
-                count("tga-missing", node in multi_nodes)
-                lines.append("TGA MISSING %s (%s)" % (f, proj))
+        for f in sorted(os.listdir(lmrefdir)):
+            node = tga_node(f) if f.endswith(".tga") and f.startswith(prefix) else None
+            if node in node_shapes and f not in ours_tgas:
+                judge(node_shapes[node], node in multi_nodes, ["tga-missing"], "TGA MISSING %s (%s)" % (f, proj))
 
-    # Logs
+    # Logs, one per geometry: <stem>_<node>.txt
+    log_nodes = dict((("%s_%s.txt" % (stem, n)).lower(), lm_node(n)) for g in geoms.values() for n in g)
     for f in sorted(os.listdir(lmdir)):
         if not f.endswith(".txt"):
             continue
-        multi = any(f.lower() == ("%s_%s.txt" % (stem, n)).lower() for r, g in geoms.items() if len(g) > 1 for n in g)
+        node = log_nodes.get(f.lower())
+        shapes, multi = node_shapes.get(node, set()), node in multi_nodes
         ref = os.path.join(lmrefdir, f)
         if not os.path.isfile(ref):
-            count("log-no-ref", multi)
+            judge(shapes, multi, ["log-no-ref"])
             continue
         a = parse_lm_log(os.path.join(lmdir, f))
         b = parse_lm_log(ref)
-        if a == b:
-            count("log-match", multi)
-        else:
-            count("log-diff", multi)
-            lines.append("LOG DIFF %s (%s): %d vs %d layers" % (f, proj, len(a), len(b)))
+        judge(shapes, multi, ["log-match" if a == b else "log-diff"],
+              None if a == b else "LOG DIFF %s (%s): %d vs %d layers" % (f, proj, len(a), len(b)), ref)
 
-    if not args.keep:
-        shutil.rmtree(scratch, ignore_errors=True)
-    return st, lines, written
+
+def first_copies(results):
+    """What of the receivers of a run is judged, from the results of its files in the order of the corpus, [(project,
+    source, FileResult)]: of a shape several files of a project write, what the first of them gives of it (its lightmaps
+    and logs too), the copy the reference holds. Returns (counts, lines in the order of the corpus, the references
+    compared, {(kind, project, file name in lower case): the source whose copy of a lightmap or log is compared})."""
+    kinds = {False: "shape", True: "shape_coarse"}
+    first = same_name.first_writers([(kinds[coarse], proj, f, source) for proj, source, res in results for f, coarse in res.shapes])
+    counts = collections.Counter()
+    lines = []
+    compared = []
+    for proj, source, res in results:
+        counts.update(res.counts)
+        lines += res.lines
+        for j in res.judged:
+            # (an output whose node is of no shape the export says it writes is judged: nothing says it is another's)
+            if j.shapes and all(first.get((kinds[coarse], proj, f.lower()), source) != source for f, coarse in j.shapes):
+                counts["later-copies"] += 1
+                continue
+            counts.update(j.counts)
+            if j.line:
+                lines.append(j.line)
+            compared.append((proj, source, j.reference))
+    sources = {}
+    for proj, source, ref in compared:
+        if ref:
+            sources[("lightmap_log" if ref.endswith(".txt") else "lightmap", proj, os.path.basename(ref).lower())] = source
+    return counts, lines, [ref for proj, source, ref in compared if ref], sources
 
 
 def main():
@@ -479,12 +518,26 @@ def main():
     ap.add_argument("--max-shape-diff", type=int, default=0)
     ap.add_argument("--max-tga-diff", type=int, default=0)
     ap.add_argument("--max-log-diff", type=int, default=0)
+    ap.add_argument("--max-tga-missing", type=int, default=0, help="reference lightmaps of a receiver of a scene that it does not write")
+    ap.add_argument("--max-texture-missing", type=int, default=None, help="textures the folders do not give (not gated without it)")
+    ap.add_argument("--min-scenes", type=int, default=0)
+    ap.add_argument("--min-receivers", type=int, default=0, help="shapes of receivers equal to their reference (identical, floateq, repacked)")
+    ap.add_argument("--min-lightmaps", type=int, default=0, help="lightmaps equal to their reference (identical, near, repacked)")
+    ap.add_argument("--min-logs", type=int, default=0, help="lightmap logs equal to their reference")
+    ap.add_argument("--expected-tool-failures", metavar="FILE", default=None,
+                    help="the files whose export is expected to fail: the shape entries of the list of tool_failures.py")
     ap.add_argument("--max-lm-fail", type=int, default=0)
     ap.add_argument("--max-harness-error", type=int, default=0)
     ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
                     help="the outputs of one name several files of a project write, as the graphics folder has them (the "
                          "list of same_name.py)")
     args = ap.parse_args()
+    expected_fail = {}
+    if args.expected_tool_failures:
+        expected_fail, error = tool_failures.read(args.expected_tool_failures)
+        if error:
+            print(error)
+            sys.exit(2)
     own_scratch = args.scratch is None
     if own_scratch:
         args.scratch = default_scratch(tempfile.gettempdir(), os.getpid())
@@ -519,43 +572,67 @@ def main():
     print("corpus: %d files" % len(corpus))
     print(workspace.left_out_line(args.graphics, args.workspace, shape_corpus.SOURCES))
 
-    total = collections.Counter()
-    report = []
-
     def work(indexed):
         index, (proj, path) = indexed
         try:
             return run_file(args, index, proj, path, project_ref_dirs(args.ref, proj))
         except Exception as e:
-            st = collections.Counter()
-            st["harness-error"] += 1
-            return st, ["HARNESS ERROR %s: %s" % (path, e)], []
+            res = FileResult()
+            res.counts["harness-error"] += 1
+            res.lines.append("HARNESS ERROR %s: %s" % (path, e))
+            return res
 
-    written = []  # (kind, project, file name, source file) in the order of the corpus
     with ThreadPoolExecutor(max_workers=args.jobs) as ex:
-        for (proj, path), (st, lines, outputs) in zip(corpus, ex.map(work, enumerate(corpus))):
-            total.update(st)
-            report.extend(lines)
-            written += [(kind, proj, name, same_name.source_name(path, args.graphics)) for kind, name in outputs]
+        results = [(proj, same_name.source_name(path, args.graphics), res)
+                   for (proj, path), res in zip(corpus, ex.map(work, enumerate(corpus)))]
     if own_scratch and not args.keep:
         shutil.rmtree(args.scratch, ignore_errors=True)
+
+    complete = not (args.project or args.only or args.limit)
+    total, report, compared, sources = first_copies(results)
+    # the exports that fail, held against the list (what a failing one wrote is compared as any)
+    export_fails = 0
+    for proj, source, res in results:
+        code, last = res.export
+        listed = expected_fail.get(source.lower(), {}).get("shape")
+        if code != 0:
+            total["export-fail-expected" if listed is not None else "export-fail"] += 1
+            if listed is None:
+                export_fails += 1
+                report.append("EXPORT FAIL %s: exit code %d: %s" % (source, code, last))
+        elif listed is False and not res.counts["harness-error"]:
+            export_fails += 1
+            total["export-did-not-fail"] += 1
+            report.append("EXPORT DID NOT FAIL (listed without '?') %s" % source)
 
     for l in report:
         print(l)
     print("== lightmap corpus ==")
     for k in sorted(total):
-        print("%-18s %d" % (k, total[k]))
+        print("%-20s %d" % (k, total[k]))
     # the lightmaps and logs of one name several files of a project write: asset errors, held against the list
-    same_name_fails = same_name.report(written, args.same_name_list, SAME_NAME_KINDS,
-                                       not (args.project or args.only or args.limit))
+    same_name_fails = same_name.report([(kind, proj, name, source) for proj, source, res in results for kind, name in res.written],
+                                       args.same_name_list, SAME_NAME_KINDS, complete, sources)
+    missing = references.not_produced(references.reference_files(args.ref, REFERENCES), compared)
+    for line in references.not_produced_lines(missing, complete):
+        print("    " + line)
 
     if args.gate:
-        bad = (total["shape-diff"] > args.max_shape_diff
-               or total["tga-diff"] > args.max_tga_diff
-               or total["log-diff"] > args.max_log_diff
-               or total["lightmapper-fail"] > args.max_lm_fail
-               or total["harness-error"] > args.max_harness_error)
-        sys.exit(1 if bad or same_name_fails else 0)
+        gate = ["GATE: %s %d, at most %d expected" % (key, total[key], most)
+                for key, most in (("shape-diff", args.max_shape_diff), ("tga-diff", args.max_tga_diff), ("log-diff", args.max_log_diff),
+                                  ("tga-missing", args.max_tga_missing), ("texture-missing", args.max_texture_missing),
+                                  ("lightmapper-fail", args.max_lm_fail), ("harness-error", args.max_harness_error))
+                if most is not None and total[key] > most]
+        gate += [line for line in (
+            references.below_floor("scenes", total["scenes"], args.min_scenes),
+            references.below_floor("shapes of receivers equal to their reference",
+                                   total["shape-identical"] + total["shape-floateq"] + total["shape-repacked"], args.min_receivers),
+            references.below_floor("lightmaps equal to their reference",
+                                   total["tga-identical"] + total["tga-near"] + total["tga-repacked"], args.min_lightmaps),
+            references.below_floor("lightmap logs equal to their reference", total["log-match"], args.min_logs)) if line]
+        for line in gate:
+            print("    " + line)
+        sys.exit(1 if gate or export_fails or (complete and missing) or same_name_fails else 0)
     sys.exit(1 if same_name_fails else 0)
 
 

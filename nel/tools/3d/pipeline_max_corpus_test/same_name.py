@@ -70,6 +70,17 @@ def find(written):
     return [(kind, project, name, sources) for (kind, project, _), (name, sources) in groups.items() if len(sources) > 1]
 
 
+def first_writers(written):
+    """The source whose copy of each output a run of the export leaves where the export skips an output an earlier source of
+    the run wrote (the export scripts of the shape and ig processes test the dates of the two files): the first in the
+    order of the corpus, {(kind, project, output in lower case): source} from written: [(kind, project, output,
+    source)]."""
+    first = {}
+    for kind, project, output, source in written:
+        first.setdefault((kind, project, output.lower()), source)
+    return first
+
+
 def error_line(kind, project, output, sources, compared=None):
     """The ASSET ERROR line of an output several source files write; compared: the source whose copy the script compares
     with the reference, when it compares one."""

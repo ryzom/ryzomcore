@@ -636,9 +636,18 @@ IF (Python3_Interpreter_FOUND)
 	# Measured 2026-12-22 again after the texture placement and the mapping of the primitives: shapes 238 identical,
 	# 9 diff; TGAs 1616 identical + 581 near + 241 diff. Eleven maps that were identical differ since: the texture
 	# coordinates of their shapes are the reference's to the bit now, and the charts made of them are not yet.
+	# Measured 2026-12-26, of a receiver whose shape several files of a project write the copy of the first file alone
+	# compared, the one the reference holds (before, the copies of the later files as well, 7 of the 9 shapes and 1 of the 241
+	# lightmaps that differed among them), and a shape taken for repacked by the verdict of the lightmap mask alone: 109
+	# scenes, 1289 receivers: shapes 1287 equal (826 floateq, 461 repacked), 2 diff; TGAs 3284 equal (1614 identical, 578 near,
+	# 1092 repacked), 240 diff; logs 1489 match, 1 diff; 16 outputs of later copies not compared. Every lightmap and log of the
+	# reference is written. No shape is byte-identical: since 16214609b2 the materials are written in a newer stream version than
+	# the reference holds. 105 textures of occluders and receivers are not in the folders the script gives the lightmapper.
 	ADD_TEST(NAME pipeline_max_lightmap_corpus
 		COMMAND ${Python3_EXECUTABLE} lightmap_corpus.py --gate
-			--max-shape-diff 9 --max-tga-diff 241 --max-log-diff 1
+			--max-shape-diff 2 --max-tga-diff 240 --max-log-diff 1 --max-tga-missing 0 --max-texture-missing 105
+			--min-scenes 109 --min-receivers 1287 --min-lightmaps 3284 --min-logs 1489
+			--expected-tool-failures gltf_corpus_expected_failures.txt
 			--max-lm-fail 0 --max-harness-error 0 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})

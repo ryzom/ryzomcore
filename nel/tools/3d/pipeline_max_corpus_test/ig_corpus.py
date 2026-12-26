@@ -240,12 +240,12 @@ def main():
         results = list(ex.map(process_file, enumerate(corpus)))
 
     # Serial aggregation in submission order (deterministic output). An ig of a name several .max files write is an asset
-    # error (said below with its writers); of its copies the first file's in a source folder is compared, the one a run of
+    # error (said below with its writers); of its copies the first file's is compared, the one a run of
     # the export process leaves in the reference (ig_export.ms skips an ig newer than the .max file), for as long as the
     # assets have the fault.
-    seen_ig = set()
-    written = []  # (kind, project, ig file, source file) in the order of the corpus
-    compared = {}
+    # (kind, project, ig file, source file) in the order of the corpus
+    written = [("ig", res["proj"], ig["name"], same_name.source_name(res["path"], args.graphics)) for res in results for ig in res["igs"]]
+    compared = same_name.first_writers(written)
     for res in results:
         proj, path = res["proj"], res["path"]
         if res["stub"]:
@@ -275,13 +275,8 @@ def main():
         if t3 is not None and t3 != "nothing":
             for ig in res["igs"]:
                 igfile = ig["name"]
-                source = same_name.source_name(path, args.graphics)
-                written.append(("ig", proj, igfile, source))
-                key = (res["subdir"], igfile)
-                if key in seen_ig:
+                if compared[("ig", proj, igfile.lower())] != same_name.source_name(path, args.graphics):
                     continue
-                seen_ig.add(key)
-                compared.setdefault(("ig", proj, igfile.lower()), source)
                 dk, dout = ig["direct"]
                 if dk == "match":
                     direct_match += 1

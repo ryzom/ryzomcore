@@ -184,17 +184,15 @@ def kept_outputs(results):
     shapes = collections.defaultdict(dict)
     anims = collections.defaultdict(dict)
     written = []
-    compared = {}
+    compared = same_name.first_writers([("shape_coarse" if coarse else "shape", res["proj"], name, res["path"])
+                                        for res in results for name, path, coarse in res.get("t3new") or []])
     for res in results:
         proj = res["proj"]
         for name, path, coarse in res.get("t3new") or []:
             kind = "shape_coarse" if coarse else "shape"
             written.append((kind, proj, name, res["path"]))
-            key = (name.lower(), coarse)
-            if key in shapes[proj]:
-                continue
-            shapes[proj][key] = path
-            compared[(kind, proj, name.lower())] = res["path"]
+            if compared[(kind, proj, name.lower())] == res["path"]:
+                shapes[proj][(name.lower(), coarse)] = path
         for name, path in res.get("animnew") or []:
             written.append(("shape_anim", proj, name, res["path"]))
             anims[proj][name] = path

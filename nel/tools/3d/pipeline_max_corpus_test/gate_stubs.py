@@ -21,7 +21,8 @@ binary and without an asset checkout.
 A program told nothing of a source ends with 3 (nothing to export) and writes nothing. The round trip of the corpus
 program holds on every file. The compare modes of the export programs (--compare and its variants) read the two files
 as text: the same text is equal, the same text but for '~' at the end is equal but for noise, another text differs, and
-each line of the text of the export that the reference does not have is said ("DIFF <line>").
+each line of the text of the export that the reference does not have is said ("DIFF <line>", or the line itself when it
+starts with two spaces, as the details of a compare do).
 """
 
 import contextlib
@@ -52,7 +53,7 @@ for mode in ("--compare", "--compare-lightmap-mask", "--compare-mapext-mask"):
         if verdict == "DIFF":
             for line in a.splitlines():
                 if line not in b.splitlines():
-                    print("DIFF %s" % line)
+                    print(line if line.startswith("  ") else "DIFF %s" % line)
         print("VERDICT %s" % verdict)
         sys.exit(1 if verdict == "DIFF" else 0)
 with open(os.path.join(here, "writes.json")) as f:

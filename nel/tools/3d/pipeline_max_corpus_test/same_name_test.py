@@ -163,5 +163,14 @@ class CheckTest(unittest.TestCase):
                 self.assertEqual(1, same_name.report([], path, ("shape",), True))
 
 
+class FirstWritersTest(unittest.TestCase):
+    def test_the_first_source_in_the_order_of_the_corpus(self):
+        written = [("shape", "p", "A.shape", "one.max"), ("shape", "p", "a.shape", "two.max"), ("shape", "q", "a.shape", "two.max"),
+                   ("shape_coarse", "p", "a.shape", "three.max"), ("shape", "p", "b.shape", "two.max")]
+        self.assertEqual({("shape", "p", "a.shape"): "one.max", ("shape", "q", "a.shape"): "two.max",
+                          ("shape_coarse", "p", "a.shape"): "three.max", ("shape", "p", "b.shape"): "two.max"},
+                         same_name.first_writers(written))
+
+
 if __name__ == "__main__":
     sys.exit(0 if unittest.main(exit=False).result.wasSuccessful() else 1)

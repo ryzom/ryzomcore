@@ -78,6 +78,9 @@ kind, so the list only shrinks, and on purpose.
 Where a script compares one copy of such an output with the reference, it compares the copy a run of the export process
 left in the reference (the first writer's where the export script skips an output newer than its source file, the last
 writer's where it writes over it), so that the compare matches the reference for as long as the assets have the fault.
+The script that exports the shapes skips one an earlier file wrote, and with it its lightmaps and their logs, which one
+call writes: the lightmap gate compares the shape, the lightmaps and the logs of the first file, and counts those of the
+others as `later-copies`.
 
 ## Comparing two runs
 

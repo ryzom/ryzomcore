@@ -25,6 +25,7 @@ import cmb_corpus
 import gate_stubs
 import gltf_corpus
 import ig_corpus
+import lightmap_corpus
 import ligo_ig_corpus
 import pacs_prim_corpus
 import shape_corpus
@@ -428,6 +429,116 @@ class ZoneListedTest(Listed, ZoneGateTest):
     SAME_WORDS, OTHER = (zone_compare_test.zone_bytes(5, n).decode("latin-1") for n in (5, 0x505))
     test_the_outputs_of_the_reference_pass = test_an_output_an_earlier_run_left_is_not_one_of_this_run = None
     test_a_ligo_zone_that_is_not_written_any_more_fails = None
+
+
+def tga(value):
+    """A picture of one pixel."""
+    return "\0\0\2" + "\0" * 9 + "\1\0\1\0\30\0" + chr(value) * 3
+
+
+def log(light):
+    return "o_x_0.tga :\n\t%s (group 0, animation \"\")\n" % light
+
+
+class LightmapGateTest(GateTest):
+    """Two files of a project, each with a receiver of its own, and the lightmapper on the scene of each."""
+
+    REF = "ecosystems/zz/shape_lightmap_not_optimized/"
+
+    def setUp(self):
+        GateTest.setUp(self)
+        g = self.gate
+        g.project("ecosystems/zz", ["shape"], 'ShapeSourceDirectories = [ "stuff/zz" ]\n')
+        for stem, node in (("one", "Wall"), ("other", "Roof")):
+            g.source("stuff/zz/%s.max" % stem)
+            self.scene(stem, {node: tga(9)})
+            g.reference("ecosystems/zz/shape_not_optimized/%s.shape" % node.lower(), node)
+            g.reference(self.REF + "o_%s_0.tga" % node.lower(), tga(9))
+            g.reference(self.REF + "%s_%s.txt" % (stem, node), log("Sun"))
+
+    def scene(self, stem, receivers, shape=None, light="Sun", code=0):
+        """The export of a file and the lightmapper on its scene: {node of a receiver: its lightmap, None for one it does
+        not write}."""
+        g = self.gate
+        shapes = dict((node, shape or node) for node in receivers)
+        g.writes("pipeline_max_export_shape", stem + ".max",
+                 dict([("{--lm-scene}/%s.lmscene" % stem, "x")] + [("{%d}/%s.shape" % (-3, n.lower()), "unmapped") for n in shapes]), code,
+                 err="ERROR: not built\n" if code else "")
+        files = dict(("{-1}/%s.shape" % n.lower(), text) for n, text in shapes.items())
+        files.update(("{--lightmaps}/o_%s_0.tga" % n.lower(), picture) for n, picture in receivers.items() if picture)
+        files.update(("{--lightmaps}/%s_%s.txt" % (stem, n), log(light)) for n in receivers)
+        g.writes("shape_lightmapper", stem + ".lmscene", files, out="".join("RECV '%s' geom '%s' verts=3\n" % (n, n) for n in receivers))
+
+    def judge(self, *args):
+        return self.run_gate(lightmap_corpus, "--ref", self.gate.ref, "--same-name-list", self.no_same_names, "--gate", *args)
+
+    def test_the_outputs_of_the_reference_pass(self):
+        code, out = self.judge("--min-scenes", "2", "--min-receivers", "2", "--min-lightmaps", "2", "--min-logs", "2")
+        self.assertEqual(0, code, out)
+        self.assertIn("references not produced: 0", out)
+
+    def test_a_lightmap_that_is_not_written_any_more_fails(self):
+        self.scene("other", {"Roof": None})
+        code, out = self.judge()
+        self.assertEqual(1, code, out)
+        self.assertIn("TGA MISSING o_roof_0.tga (ecosystems/zz)", out)
+        self.assertIn("NOT PRODUCED ecosystems/zz/shape_lightmap_not_optimized/o_roof_0.tga", out)
+
+    def test_a_receiver_lost_from_its_scene_fails(self):
+        self.scene("other", {})
+        code, out = self.judge()
+        self.assertEqual(1, code, out)
+        self.assertIn("NOT PRODUCED ecosystems/zz/shape_lightmap_not_optimized/o_roof_0.tga", out)
+        self.assertIn("NOT PRODUCED ecosystems/zz/shape_lightmap_not_optimized/other_Roof.txt", out)
+        self.assertIn("GATE: 1 shapes of receivers equal to their reference, at least 2 expected", self.judge("--min-receivers", "2")[1])
+
+    def test_an_export_that_fails_is_no_file_without_receivers(self):
+        g = self.gate
+        g.writes("pipeline_max_export_shape", "other.max", {}, 1, err="ERROR: a light is not read\n")
+        code, out = self.judge()
+        self.assertEqual(1, code, out)
+        self.assertIn("EXPORT FAIL stuff/zz/other.max: exit code 1: ERROR: a light is not read", out)
+        # one the list gives is excused, and what the file does not write is still missing
+        listed = os.path.join(g.root, "expected.txt")
+        with open(listed, "w") as f:
+            f.write("shape:stuff/zz/other.max\n")
+        code, out = self.judge("--expected-tool-failures", listed)
+        self.assertEqual(1, code, out)
+        self.assertNotIn("EXPORT FAIL", out)
+        self.assertIn("NOT PRODUCED", out)
+        self.scene("other", {"Roof": tga(9)}, code=1)
+        self.assertEqual(0, self.judge("--expected-tool-failures", listed)[0])
+        self.scene("other", {"Roof": tga(9)})
+        code, out = self.judge("--expected-tool-failures", listed)
+        self.assertEqual(1, code, out)
+        self.assertIn("EXPORT DID NOT FAIL (listed without '?') stuff/zz/other.max", out)
+
+    def test_of_a_shape_two_files_write_the_first_files_outputs_are_compared(self):
+        # other.max writes the shape of one.max too, elsewhere in the light: the reference holds one.max's copies, as the
+        # export script skips a shape an earlier file wrote, with its lightmaps and logs
+        with open(self.no_same_names, "w") as f:
+            f.write("lightmap:ecosystems/zz:o_wall_0.tga: stuff/zz/one.max; stuff/zz/other.max\n")
+        self.gate.writes("pipeline_max_export_shape", "other.max", {})
+        self.scene("other", {"Roof": tga(9), "Wall": tga(200)}, light="Moon")
+        g = self.gate
+        g.reference(self.REF + "other_Roof.txt", log("Moon"))
+        code, out = self.judge("--min-lightmaps", "2")
+        self.assertEqual(0, code, out)
+        self.assertIn("later-copies         3\n", out)
+        self.assertIn("(compared here: the copy of stuff/zz/one.max", out)
+        # the first file's copy is not excused
+        self.scene("one", {"Wall": tga(200)})
+        code, out = self.judge()
+        self.assertEqual(1, code, out)
+        self.assertIn("TGA DIFF o_wall_0.tga (ecosystems/zz)", out)
+        self.assertIn("GATE: tga-diff 1, at most 0 expected", out)
+
+    def test_a_shape_is_repacked_by_the_verdict_of_the_mask_alone(self):
+        # (the stub's mask compares as its compare does: a shape that differs is no repacked one, whatever its details)
+        self.scene("other", {"Roof": tga(9)}, shape="  VB value 0: 3 comps differ, maxAbs 5e-05\n  VB value 3: 3 comps differ, maxAbs 0.5")
+        code, out = self.judge()
+        self.assertEqual(1, code, out)
+        self.assertIn("SHAPE DIFF roof.shape", out)
 
 
 class GltfGateTest(GateTest):
