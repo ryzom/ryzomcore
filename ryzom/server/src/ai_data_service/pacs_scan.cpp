@@ -749,7 +749,7 @@ public:
 		of.serial(_WorldMap);
 	}
 
-	void	buildCrunchedMap(const string &name)
+	void	buildCrunchedMap(const string &name, bool check)
 	{
 		nlinfo("building crunched map...");
 
@@ -1088,7 +1088,7 @@ public:
 
 		checkMap(_WorldMap);
 
-		buildMotionLayers();
+		buildMotionLayers(check);
 
 //		nlassert(false);
 		COFile	out(OutputPath+name+".cwmap2");
@@ -1675,8 +1675,8 @@ public:
 		uint					_Lowest;
 	};
 
-	//
-	void	buildMotionLayers()
+	// check: walk to each topology from all its neighbours and warn about the bad paths, the map does not change
+	void	buildMotionLayers(bool check)
 	{
 		TCellMovesMap	cellMoves;
 		CPositionStack	stacks[5];
@@ -2007,7 +2007,8 @@ public:
 			}
 		}
 
-		_WorldMap.checkMotionLayer();
+		if (check)
+			_WorldMap.checkMotionLayer();
 		_WorldMap.countSuperTopo();
 
 		_WorldMap.buildMasterTopo(false, false);
@@ -2697,14 +2698,14 @@ NLMISC_COMMAND(pacsBuildHeightMap16, "build a sint16 heightmap from a world map"
 	return true;
 }
 
-NLMISC_COMMAND(pacsBuildWmap,"build crunched world map from a world map","<file name root>")
+NLMISC_COMMAND(pacsBuildWmap,"build crunched world map from a world map","<file name root> [check]")
 {
 	if(args.size()<1)
 		return false;
 
 	CPacsCruncher	pc;
 
-	pc.buildCrunchedMap(args[0]);
+	pc.buildCrunchedMap(args[0], args.size()>1 && args[1]=="check");
 
 	return true;
 }

@@ -67,10 +67,12 @@ else:
 		subprocess.call([ AiBuildWmap, "pacsCrunch " + AiWmapContinentName ])
 		printLog(log, ">>> Generate sized wmap <<<")
 		subprocess.call([ AiBuildWmap, "pacsBuildGabarit " + AiWmapContinentName ])
+		# RC_WMAP_CHECK=1: also check all the paths of the maps, slower, only writes warnings in the log
+		wmapCheck = " check" if os.getenv("RC_WMAP_CHECK", "0") == "1" else ""
 		printLog(log, ">>> Generate cwmaps for each size <<<")
-		callParallelProcess([ AiBuildWmap, "pacsBuildWmap " + AiWmapContinentName + "_0" ])
-		callParallelProcess([ AiBuildWmap, "pacsBuildWmap " + AiWmapContinentName + "_1" ])
-		callParallelProcess([ AiBuildWmap, "pacsBuildWmap " + AiWmapContinentName + "_2" ])
+		callParallelProcess([ AiBuildWmap, "pacsBuildWmap " + AiWmapContinentName + "_0" + wmapCheck ])
+		callParallelProcess([ AiBuildWmap, "pacsBuildWmap " + AiWmapContinentName + "_1" + wmapCheck ])
+		callParallelProcess([ AiBuildWmap, "pacsBuildWmap " + AiWmapContinentName + "_2" + wmapCheck ])
 		flushParallelProcesses()
 		printLog(log, ">>> Generate bitmap for each size <<<")
 		callParallelProcess([ AiBuildWmap, "pacsBuildBitmap " + AiWmapContinentName + "_0" ])
