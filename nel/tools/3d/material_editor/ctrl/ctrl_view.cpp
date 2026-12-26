@@ -1409,7 +1409,7 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	            64),
 	    0, [c](CCtrlCall &call) { methodLighting(*c, call); });
 	addMethod(ctrl, "view.texture_set", "Chooses the texture set the multi bitmap textures show (the season of vegetation), as the Texture set drop-down of the toolbar. "
-	                                    "index is the engine's set index, from 0; the drop-down and the IDs of the Multi Bitmap rollout count from 1 (index 0 is set 1, "
+	                                    "index is the engine's set index, from 0; the drop-down and the IDs of the Additional bitmaps rollout count from 1 (index 0 is set 1, "
 	                                    "the file of ID 1).",
 	    CSchema().integer("index", "The engine's set index, 0 to 7 (the toolbar shows it as 1 to 8).", 0, 7, true), 0, [c](CCtrlCall &call) { methodTextureSet(*c, call); });
 	addMethod(ctrl, "view.panoply",

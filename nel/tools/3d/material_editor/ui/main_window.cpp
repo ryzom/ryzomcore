@@ -1291,8 +1291,8 @@ void CMainWindow::createToolBar()
 	m_TextureSet->setObjectName("textureSetCombo");
 	m_TextureSet->setToolTip("The texture set the Multi Bitmap textures show (the season, for vegetation): set 1 shows the file of ID 1 of each "
 	                         "Multi Bitmap, set 2 the file of ID 2, and so on; a set without a file shows ID 1, as in the game");
-	// counted as the IDs of the Multi Bitmap rollout and the set macros of the script count them: from 1 (the index of the
-	// engine's set is one less)
+	// counted as the IDs of the Additional bitmaps rollout and the set macros of the script count them: from 1 (the index of
+	// the engine's set is one less)
 	for (int i = 0; i < 8; ++i)
 		m_TextureSet->addItem(QString::number(i + 1));
 	toolBar->addWidget(m_TextureSet);
