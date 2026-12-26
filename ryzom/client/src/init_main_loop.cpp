@@ -546,6 +546,9 @@ void initMainLoop()
 			NLGUI::CDBManager::getInstance()->getDB()->removeNode(textId);
 		NLGUI::CDBManager::getInstance()->getDB()->attachChild(IngameDbMngr.getNodePtr(),"SERVER");
 
+		// The item slots of the database must be those this program was built for
+		CInventoryManager::checkItemSlotProperties();
+
 		// Set the database
 		NetMngr.setDataBase (IngameDbMngr.getNodePtr());
 

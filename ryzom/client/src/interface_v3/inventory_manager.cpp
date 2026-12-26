@@ -468,6 +468,69 @@ void CInventoryManager::setServerMoney(uint64 value)
 	if (ServerMoney) ServerMoney->setValue64(value);
 }
 // *************************************************************************************************
+// The server sends the properties of an inventory slot (INVENTORIES::CItemSlot::ItemPropStr) by number and in
+// sizes this program was built with, and the client writes them to the leaves of the same names. A build with
+// RYZOM_FORGE has more properties than one without, and their leaves are in the database.xml of its data only.
+// So the properties of the program and the item leaves of the database it loaded must be the same ones:
+// stops the client with what differs when they are not. Called once the database is loaded and before the interface
+// is: an interface that links to a leaf the database does not have creates it, and it would be taken for one of the file.
+void CInventoryManager::checkItemSlotProperties()
+{
+	const char *slotPath = SERVER_INVENTORY ":BAG:0";
+	CCDBNodeBranch *slot = NLGUI::CDBManager::getInstance()->getDbBranch(slotPath);
+	if (!slot)
+	{
+		nlerror("The database has no branch %s: the item slot properties of this client cannot be compared with the database.xml it loaded", slotPath);
+		return;
+	}
+
+	// The properties that have no leaf
+	std::string withoutLeaf;
+	for (uint i = 0; i < INVENTORIES::NbItemPropId; ++i)
+	{
+		const char *propName = INVENTORIES::CItemSlot::ItemPropStr[i];
+		if (!dynamic_cast<CCDBNodeLeaf *>(slot->find(std::string(propName))))
+		{
+			if (!withoutLeaf.empty())
+				withoutLeaf += ", ";
+			withoutLeaf += propName;
+		}
+	}
+
+	// The leaves that are no property (INFO_VERSION is sent apart from the properties)
+	std::string withoutProperty;
+	for (uint i = 0; i < slot->getNbNodes(); ++i)
+	{
+		ICDBNode *node = slot->getNode((uint16)i);
+		if (!node || !node->getName())
+			continue;
+		const std::string &leafName = *node->getName();
+		if (leafName == INVENTORIES::InfoVersionStr)
+			continue;
+		bool isProperty = false;
+		for (uint j = 0; j < INVENTORIES::NbItemPropId && !isProperty; ++j)
+			isProperty = leafName == INVENTORIES::CItemSlot::ItemPropStr[j];
+		if (!isProperty)
+		{
+			if (!withoutProperty.empty())
+				withoutProperty += ", ";
+			withoutProperty += leafName;
+		}
+	}
+
+	if (!withoutLeaf.empty() || !withoutProperty.empty())
+	{
+		// The lists go to the log first: the text of nlerror is cut at 256 characters
+		nlwarning("The item slot properties of this client are not the item leaves of the database.xml it loaded (%s). "
+		          "Properties of the client without a leaf: %s. Leaves that are no property of the client: %s. "
+		          "The client was built with other item slot properties than this database has (RYZOM_FORGE): "
+		          "use the client and the data of the same build.",
+		    slotPath, withoutLeaf.empty() ? "none" : withoutLeaf.c_str(), withoutProperty.empty() ? "none" : withoutProperty.c_str());
+		nlerror("The item slot properties of this client are not those of its database.xml: use the client and the data of the same build (the log has the difference)");
+	}
+}
+
+// *************************************************************************************************
 void CInventoryManager::init()
 {
 	CInterfaceManager *im = CInterfaceManager::getInstance();

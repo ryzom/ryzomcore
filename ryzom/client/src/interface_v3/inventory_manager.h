@@ -184,6 +184,12 @@ public:
 	  * Interface manager should also have been created
       */
 	void init();
+
+	/** Stop the client when the item slot properties this program was built with are not the item leaves of the
+	  * database it loaded (a build with RYZOM_FORGE and one without have different ones). To call once the SERVER
+	  * database is loaded and attached, before the interface is parsed.
+	  */
+	static void checkItemSlotProperties();
 	// LOCAL INVENTORY
 		// get item of bag (local inventory)
 		CItemImage &getBagItem(uint index);
