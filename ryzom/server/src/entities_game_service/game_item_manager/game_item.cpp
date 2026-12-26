@@ -3448,13 +3448,14 @@ uint8 CGameItem::buffFlags()
 	if (_CraftParameters)
 	{
 		uint8_t res = 0;
-		if (_CraftParameters->HpBuff)
+		// a flag draws the icon of a bonus on the item: a buff below 0 takes away and gets none
+		if (_CraftParameters->HpBuff > 0)
 			res |= (1 << CHARACTERISTICS::constitution);
-		if (_CraftParameters->SapBuff)
+		if (_CraftParameters->SapBuff > 0)
 			res |= (1 << CHARACTERISTICS::intelligence);
-		if (_CraftParameters->StaBuff)
+		if (_CraftParameters->StaBuff > 0)
 			res |= (1 << CHARACTERISTICS::strength);
-		if (_CraftParameters->FocusBuff)
+		if (_CraftParameters->FocusBuff > 0)
 			res |= (1 << CHARACTERISTICS::dexterity);
 		// space is reserved for regen buffs
 		return res;
