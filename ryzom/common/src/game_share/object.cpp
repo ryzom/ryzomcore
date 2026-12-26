@@ -1928,9 +1928,9 @@ void CObjectNumber::dump(const std::string prefix, uint depth) const
 	//H_AUTO(R2_CObjectNumber_dump)
 	std::string result(depth * 4, ' ');
 	if (m_IsInteger)
-		result += NLMISC::toString("%sNumber, ptr = 0x%p, isNumber, value = %lf, ghost = %s", prefix.c_str(), this, m_Value.Integer, _Ghost ? "true" : "false");
+		result += NLMISC::toString("%sNumber, ptr = 0x%p, isInteger, value = %" NL_I64 "d, ghost = %s", prefix.c_str(), this, m_Value.Integer, _Ghost ? "true" : "false");
 	else
-		result += NLMISC::toString("%sNumber, ptr = 0x%p, isInteger, value = %lf, ghost = %s", prefix.c_str(), this, m_Value.Number, _Ghost ? "true" : "false");
+		result += NLMISC::toString("%sNumber, ptr = 0x%p, isNumber, value = %lf, ghost = %s", prefix.c_str(), this, m_Value.Number, _Ghost ? "true" : "false");
 	nlwarning("%s", result.c_str());
 }
 
