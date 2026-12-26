@@ -51,6 +51,8 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include "widgets/derived_palette.h"
+#include "widgets/severity_colours.h"
 #include "widgets/texture_browser.h"
 #include "widgets/thumbnail_cache.h"
 #include "widgets/thumbnail_provider.h"
@@ -191,6 +193,8 @@ CTextureSelectDialog::CTextureSelectDialog(CThumbnailCache *cache, QWidget *pare
 	m_Notes->setWordWrap(true);
 	m_Notes->setTextFormat(Qt::RichText);
 	m_Notes->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
+	// (each is a folder or an entry of the workspace that is missing or not understood)
+	setDerivedPalette(m_Notes, [](const QPalette &inherited, QPalette &own) { own.setColor(QPalette::WindowText, severityColour(inherited, TSeverity::Warning)); });
 	m_Notes->hide();
 	foldersLayout->addWidget(m_Notes);
 	m_NoteDetails = new QPlainTextEdit(folders);
@@ -452,15 +456,13 @@ void CTextureSelectDialog::setNotes(const QStringList &messages, const QStringLi
 {
 	m_NoteMessages = messages;
 	m_NoteDetailLines = details;
-	const bool dark = palette().color(QPalette::Window).lightness() < 128;
-	const QString amber = dark ? QStringLiteral("#f0c060") : QStringLiteral("#905800");
 	QStringList html;
 	for (const QString &message : messages)
 		html << message.toHtmlEscaped();
 	QString text = html.join(QStringLiteral("<br>"));
 	if (!details.isEmpty())
 		text += QStringLiteral(" <a href=\"details\">%1</a>").arg(!m_NoteDetails->isHidden() ? tr("Hide them") : tr("Show them"));
-	m_Notes->setText(text.isEmpty() ? QString() : QStringLiteral("<span style=\"color:%1\">%2</span>").arg(amber, text));
+	m_Notes->setText(text);
 	m_Notes->setToolTip(details.isEmpty() ? QString() : details.mid(0, 40).join(QStringLiteral("\n")) + (details.size() > 40 ? tr("\n... and %1 more").arg(details.size() - 40) : QString()));
 	m_Notes->setVisible(!messages.isEmpty());
 	const QString detailText = details.join(QStringLiteral("\n"));

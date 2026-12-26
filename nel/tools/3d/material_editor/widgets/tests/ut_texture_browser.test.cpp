@@ -56,6 +56,7 @@
 
 #include "test_images.h"
 #include "test_support.h"
+#include "widgets/severity_colours.h"
 #include "widgets/texture_browser.h"
 #include "widgets/texture_select_dialog.h"
 #include "widgets/thumbnail_cache.h"
@@ -1166,6 +1167,22 @@ TEST(CUTMtlTextureSelectDialog, notesAboveTheFoldersAndTheirDetails)
 	EXPECT_FALSE(dialog.notesLabel()->text().contains(QStringLiteral("Show them")));
 	EXPECT_TRUE(dialog.groups().isEmpty());
 	EXPECT_EQ(dialog.folderText(0), QStringLiteral("a/"));
+	// in the editor's color of a warning, of the theme in force, also of one chosen while the dialog is open
+	{
+		const QPalette before = QApplication::palette();
+		for (const QColor &base : { QColor(35, 35, 35), QColor(255, 255, 255) })
+		{
+			QPalette theme(before);
+			theme.setColor(QPalette::Base, base);
+			theme.setColor(QPalette::Window, base.lightness() < 128 ? QColor(53, 53, 53) : QColor(239, 239, 239));
+			QApplication::setPalette(theme);
+			QCoreApplication::processEvents();
+			EXPECT_EQ(severityColour(theme, TSeverity::Warning), dialog.notesLabel()->palette().color(QPalette::WindowText)) << base.name().toStdString();
+			EXPECT_FALSE(dialog.notesLabel()->text().contains(QStringLiteral("color:"))) << dialog.notesLabel()->text().toStdString();
+		}
+		QApplication::setPalette(before);
+		QCoreApplication::processEvents();
+	}
 
 	// entries not understood: the count, and each with its file and line under the link
 	const QStringList details = QStringList() << QStringLiteral("continents/fyros/directories.py:57: MapSourceDirectories: \"stuff/\" + EcosystemName: EcosystemName is unknown: this file does not assign it before line 57")
