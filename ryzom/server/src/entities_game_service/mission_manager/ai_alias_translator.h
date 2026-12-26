@@ -310,7 +310,8 @@ inline const NLMISC::CEntityId& CAIAliasTranslator::getEntityId(TAIAlias aiid) c
 	if(  it != _HashTableAiId.end() )
 		return (*it).second;
 #if !FINAL_VERSION
-	nlerror( "Illegal call to getEntityId on entity with no alias" ); // see 
+	// not fatal: the bot may not be spawned, or be on another shard (the giver of a mission taken on the mainland, for the ring)
+	nlwarning( "No entity for the alias %u, the bot is not spawned on this shard", aiid );
 #endif
 	return NLMISC::CEntityId::Unknown;
 }// CAIAliasTranslator getEntityId
