@@ -60,7 +60,7 @@ if BuildQuality == 1:
 	else:
 		mkPath(log, ExportBuildDirectory + "/" + ZoneExportDirectory)
 		mkPath(log, ExportBuildDirectory + "/" + ZoneDependBuildDirectory)
-		needUpdateZoneDepend = needUpdateDirByLowercaseTagLog(log, ExportBuildDirectory + "/" + ZoneExportDirectory, ".zone", ExportBuildDirectory + "/" + ZoneDependBuildDirectory, ".depend")
+		needUpdateZoneDepend = needUpdateDirByTagLog(log, ExportBuildDirectory + "/" + ZoneExportDirectory, ".zone", ExportBuildDirectory + "/" + ZoneDependBuildDirectory, ".depend")
 		if needUpdateZoneDepend:
 			printLog(log, "DETECT UPDATE Zone->Depend")
 		else:

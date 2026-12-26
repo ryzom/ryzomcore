@@ -169,8 +169,8 @@ int main(int argc, char* argv[])
 				uint path;
 				for (path = 0; path < (uint)search_pathes.size(); path++)
 				{
-					// Add to search path
-					CPath::addSearchPath (search_pathes.asString(path));
+					// Add to search path, indexed so that the files are found whatever the case of their names
+					CPath::addSearchPath (search_pathes.asString(path), false, false);
 				}
 
 				// A landscape allocated with new: it is not delete because destruction take 3 secondes more!

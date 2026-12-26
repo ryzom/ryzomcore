@@ -82,8 +82,8 @@ int	main(int argc, char *argv[])
 		CConfigFile::CVar &search_pathes = pathConfig.getVar ("search_pathes");
 		for (i = 0; i < (uint)search_pathes.size(); i++)
 		{
-			// Add to search path
-			CPath::addSearchPath (search_pathes.asString(i));
+			// Add to search path, not as an alternative one: those are looked up with the case of the file system
+			CPath::addSearchPath (search_pathes.asString(i), false, false);
 		}
 
 		// parse the config file.
