@@ -121,9 +121,16 @@ TEST(MsgXmlStreams, SignatureLeavesTheClassesOut)
 	const std::string currentFile = dir + "/current.xml";
 	writeFile(currentFile, now);
 	const char *current = currentFile.c_str();
+#ifdef RYZOM_FORGE
+	// The file without its stream classes. The msg.xml of a build with RYZOM_FORGE says something else than any
+	// file that is out and names no deployed signature, so there is no MD5 to know it by.
+	const std::string old = stripped(now);
+	CHECK(repository == now);
+#else
 	// The file as it was before it had stream classes (ryzomcore4 797099490), which is known by its MD5
 	const std::string old = stripped(now);
 	CHECK(md5Of(old).toString() == "b820fd606f07032eee6b01fdb2006d7f");
+#endif
 	const std::string before = dir + "/before.xml";
 	writeFile(before, old);
 	CHECK(!now.empty() && !old.empty() && now != old);
@@ -156,9 +163,16 @@ TEST(MsgXmlStreams, SignatureLeavesTheClassesOut)
 	CHECK(CGenericXmlMsgHeaderManager::getSignature(dir + "/crlf.xml", false) == md5Of(oldCrlf));
 	CHECK(CGenericXmlMsgHeaderManager::getSignature(dir + "/crlf.xml", true) == md5Of(old));
 
+#ifdef RYZOM_FORGE
+	// The file of the repository has the signature of its bytes without the stream classes (it has no carriage
+	// returns)
+	CHECK(CGenericXmlMsgHeaderManager::getSignature(RYZOM_MSG_XML, false) == md5Of(old));
+	CHECK(CGenericXmlMsgHeaderManager::getSignature(RYZOM_MSG_XML, true) == md5Of(old));
+#else
 	// The file of the repository names that signature for what it says
 	CHECK(CGenericXmlMsgHeaderManager::getSignature(RYZOM_MSG_XML, false).toString() == "b820fd606f07032eee6b01fdb2006d7f");
 	CHECK(CGenericXmlMsgHeaderManager::getSignature(RYZOM_MSG_XML, true).toString() == "b820fd606f07032eee6b01fdb2006d7f");
+#endif
 	CHECK(CGenericXmlMsgHeaderManager::checkStreamClassesText(RYZOM_MSG_XML).empty());
 	std::string repositoryCrlf;
 	for (size_t i = 0; i < repository.size(); ++i)
@@ -173,6 +187,10 @@ TEST(MsgXmlStreams, SignatureLeavesTheClassesOut)
 	// a line in it names
 	const std::string database = readFile(RYZOM_DATABASE_XML);
 	CHECK(CGenericXmlMsgHeaderManager::getDatabaseSignature(RYZOM_DATABASE_XML, false) == md5Of(database));
+#ifdef RYZOM_FORGE
+	// the database.xml of a build with RYZOM_FORGE names no deployed signature either
+	CHECK(withoutDeployedSignature(database) == database);
+#endif
 
 	// More classes, more attributes, tabs, several attributes on a line, a class on the last line without a line end
 	const std::string plain = "<client_messages_description>\n\t<branch name=\"A\">\n\t\t<leaf name=\"X\" description=\"a stream=of words\"/>\n\t\t<leaf name=\"Y\" format=\"u8\"/>\n\t</branch>\n  <leaf name=\"C\"/>\n</client_messages_description>\n";

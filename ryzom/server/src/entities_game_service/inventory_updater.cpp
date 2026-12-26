@@ -38,11 +38,19 @@ const CInventoryUpdaterForCharacter::TInventoryId CInventoryUpdaterForCharacter:
 	CInventoryCategoryForCharacter::InvalidInvId, //temporary,					
 //	CInventoryCategoryForCharacter::InvalidInvId, //pickup,						
 	CInventoryCategoryForCharacter::InvalidInvId, //equipment,					
+#ifdef RYZOM_FORGE
+	CInventoryCategoryForCharacter::InvalidInvId, //hotbar,
+#endif
 	CInventoryCategoryForCharacter::Bag,						
 	(CInventoryCategoryForCharacter::TInventoryId)(CInventoryCategoryForCharacter::Packers+0),
 	(CInventoryCategoryForCharacter::TInventoryId)(CInventoryCategoryForCharacter::Packers+1),
 	(CInventoryCategoryForCharacter::TInventoryId)(CInventoryCategoryForCharacter::Packers+2),
 	(CInventoryCategoryForCharacter::TInventoryId)(CInventoryCategoryForCharacter::Packers+3),
+#ifdef RYZOM_FORGE
+	(CInventoryCategoryForCharacter::TInventoryId)(CInventoryCategoryForCharacter::Packers+4),
+	(CInventoryCategoryForCharacter::TInventoryId)(CInventoryCategoryForCharacter::Packers+5),
+	(CInventoryCategoryForCharacter::TInventoryId)(CInventoryCategoryForCharacter::Packers+6),
+#endif
 //	CInventoryCategoryForCharacter::InvalidInvId, //harvest,					
 //	CInventoryCategoryForCharacter::InvalidInvId, //bot_gift,					
 	CInventoryCategoryForCharacter::InvalidInvId, //NUM_INVENTORY,				
@@ -217,6 +225,11 @@ void		CInventoryUpdaterForCharacter::resetItemIntoClassicDatabase( INVENTORIES::
 	case INVENTORIES::equipment:
 		// nothing to do
 		break;
+#ifdef RYZOM_FORGE
+	case INVENTORIES::hotbar:
+		// nothing to do
+		break;
+#endif
 	}
 }
 
