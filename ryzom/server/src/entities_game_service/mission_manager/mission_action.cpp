@@ -1233,6 +1233,8 @@ class CMissionActionRecvNamedItem : public IMissionAction
 						LOGMISSIONACTION("named item '" + _NamedItem + "' is unknown");
 						return;
 					}
+					// the name is taken before the item is added: an item that goes into stacks of the inventory is gone afterwards
+					const uint32 nameId = item->sendNameId(user);
 					if(!user->addItemToInventory(INVENTORIES::temporary, item))
 					{
 						// the item did not fit and is gone: the character is told
@@ -1244,7 +1246,7 @@ class CMissionActionRecvNamedItem : public IMissionAction
 					else
 					{
 						SM_STATIC_PARAMS_2(params, STRING_MANAGER::dyn_string_id, STRING_MANAGER::integer);
-						params[0].StringId = item->sendNameId(user);
+						params[0].StringId = nameId;
 						params[1].Int = _Quantity;
 						PHRASE_UTILITIES::sendDynamicSystemMessage(user->getEntityRowId(),"MIS_RECV_NAMED_ITEM", params);
 					}

@@ -1024,7 +1024,10 @@ void CGuild::putItem( CCharacter * user, uint32 slot, uint32 quantity, uint16 se
 		return;
 	}
 
-	// try to move the required quantity of the item
+	// try to move the required quantity of the item; a whole stack added to stacks of the guild is deleted: let go
+	// of these references first
+	srcItem = NULL;
+	item = NULL;
 	if ( CInventoryBase::moveItem(
 		user->getInventory(INVENTORIES::bag), slot,
 		_Inventory,	INVENTORIES::INSERT_IN_FIRST_FREE_SLOT,
@@ -1091,7 +1094,9 @@ void CGuild::takeItem( CCharacter * user, uint32 slot, uint32 quantity, uint16 s
 		return;
 	}
 
-	// try to move the required quantity of the item
+	// try to move the required quantity of the item; a whole stack added to stacks of the destination is deleted: let
+	// go of this reference first
+	srcItem = NULL;
 	if ( CInventoryBase::moveItem(
 		_Inventory,	slot,
 		user->getInventory(INVENTORIES::bag), INVENTORIES::INSERT_IN_FIRST_FREE_SLOT,
