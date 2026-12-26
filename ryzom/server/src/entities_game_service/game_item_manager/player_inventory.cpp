@@ -1109,6 +1109,14 @@ void CCharacterInvView::onItemChanged(uint32 slot, INVENTORIES::TItemChangeFlags
 	{
 		getCharacter()->_InventoryUpdater.syncInfoVersion(getInventory()->getInventoryId(), slot);
 	}
+
+	if (changeFlags.checkEnumValue(INVENTORIES::itc_custom_text))
+	{
+		// The text is part of the item info only: the info version of the slot is raised, so that the client asks
+		// for the info again, and the slot itself is not sent. A client that is not ready has no info of the slot.
+		if (getCharacter()->getEnterFlag())
+			getCharacter()->_InventoryUpdater.incInfoVersion(getInventory()->getInventoryId(), slot);
+	}
 }
 
 // ****************************************************************************

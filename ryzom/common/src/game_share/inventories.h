@@ -576,6 +576,9 @@ enum TItemChange
 	itc_lock_state		= 1<<6,
 	itc_info_version	= 1<<7,
 	itc_worned			= 1<<8,
+	// the custom text of the item changed: it is part of the item info only, so the views raise the info version
+	// of the slot and do not send the slot again
+	itc_custom_text		= 1<<9,
 	itc_owner_locked    = itc_lock_state,
 	itc_access_grade    = itc_lock_state,
 	itc_name            = itc_lock_state,

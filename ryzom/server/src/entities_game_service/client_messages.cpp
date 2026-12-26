@@ -443,7 +443,6 @@ void cbClientItemLock(NLNET::CMessage &msgin, const std::string &serviceName, NL
 /// -1: Invalid inventory
 /// -2: Invalid slot
 /// -3: Empty slot
-/// -4: The item is held in an inventory the character's inventory updater does not keep (no info version to raise)
 sint32 clientItemWrite(CCharacter* character, INVENTORIES::TInventory inventory, uint32 slot, ucstring const& text)
 {
 	if (inventory==INVENTORIES::UNDEFINED)
@@ -466,19 +465,11 @@ sint32 clientItemWrite(CCharacter* character, INVENTORIES::TInventory inventory,
 
 	CGameItemPtr item = invent->getItem(slot);
 
-	// The client re-fetches the item info when the info version of the slot that holds the item changes: an equipped
-	// item is held in the bag, and the inventories the character's inventory updater does not keep (the guild's, whose
-	// versions are the guild's) have none to change
-	CInventoryPtr holder = item->getInventory();
-	INVENTORIES::TInventory holderId = holder != NULL ? holder->getInventoryId() : INVENTORIES::UNDEFINED;
-	if (holderId >= INVENTORIES::NUM_ALL_INVENTORY || !character->_InventoryUpdater.isCompatibleWithInventory(holderId))
-	{
-		return -4;
-	}
-
+	// The client fetches the item info again when the info version of the slot that holds the item changes. The
+	// item tells the views of the inventory that holds it (CGameItem::setCustomText), and each raises the version
+	// it keeps: the character's for the bag, the animals and the room (an equipped item is held in the bag), the
+	// guild's for the guild inventory.
 	item->setCustomText(text.toUtf8());
-	// Following line was commented out by trap, reason unknown
-	character->incSlotVersion(holderId, item->getInventorySlot()); // this ensures re-fetch of info window, unusual case
 
 	return 0;
 }

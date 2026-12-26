@@ -109,6 +109,12 @@ void CGuildInventoryView::onItemChanged(uint32 slot, INVENTORIES::TItemChangeFla
 		resetClientSlot( slot );
 		updateSession( slot );
 	}
+	else if ( changeFlags.checkEnumValue( INVENTORIES::itc_custom_text ) )
+	{
+		// The text is part of the item info only: the members who have the info of the slot ask for it again, and
+		// the slot itself is not sent. What the slot holds did not change, so its session stays.
+		updateInfoVersion( slot );
+	}
 
 	// if ( changeFlags.checkEnumValue( CInventoryBase::itc_info_version ) )
 		// see CGuild::getAndSyncItemInfoVersion()

@@ -242,6 +242,20 @@ void CTempInvView::onItemChanged(uint32 slot, INVENTORIES::TItemChangeFlags chan
 //		_LastInfoVersion[slot] = (uint8)nPropValue;		
 		_LastInfoVersion[slot] = CBankAccessor_PLR::getINVENTORY().getTEMP().getArray(slot).getINFO_VERSION(getCharacter()->_PropertyDatabase);		
 	}	
+
+	if (changeFlags.checkEnumValue(INVENTORIES::itc_custom_text))
+	{
+		// The text is part of the item info only: the info version of the slot is raised as updateClientSlot()
+		// raises it, so that the client asks for the info again, and the other leaves of the slot are not set.
+		// A client that is not ready has no info of the slot.
+		if (getCharacter()->getEnterFlag())
+		{
+			CBankAccessor_PLR::TINVENTORY::TTEMP::TArray &tempItem = CBankAccessor_PLR::getINVENTORY().getTEMP().getArray(slot);
+			uint8 infoVersion = tempItem.getINFO_VERSION(getCharacter()->_PropertyDatabase);
+			if (_LastInfoVersion[slot] == infoVersion)
+				tempItem.setINFO_VERSION(getCharacter()->_PropertyDatabase, infoVersion + 1);
+		}
+	}
 }
 
 // ****************************************************************************

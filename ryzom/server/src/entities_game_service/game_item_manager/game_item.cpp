@@ -2272,13 +2272,20 @@ void CGameItem::setCustomText(const std::string &val)
 {
 	// most items have no text: no string is allocated for an empty one, and the string of a text that is emptied
 	// is released, so that getCustomText() gives an empty string either way
+	if (val == getCustomText())
+		return;
+
 	if (val.empty())
 		_CustomText = NULL;
 	else if (!_CustomText)
 		_CustomText = new std::string(val);
 	else
 		*_CustomText = val;
-//	getInventory()->onItemChanged(getInventorySlot(), INVENTORIES::TItemChangeFlags(INVENTORIES::itc_custom_text));
+
+	// The text is part of the item info a client asks for: the views of the inventory that holds the item raise the
+	// info version of its slot, so that a client that has the info asks again. An item in no inventory (one that
+	// is being loaded or made) has no slot and tells nobody.
+	callItemChanged(INVENTORIES::TItemChangeFlags(INVENTORIES::itc_custom_text));
 }
 
 void CGameItem::setInventory(const CInventoryPtr &inv, uint32 slot)
