@@ -1563,7 +1563,10 @@ void CGameItem::setStackSize(uint32 size)
 	uint32 prevSize = _StackSize;
 	_StackSize = size;
 
+#ifndef RYZOM_FORGE
+	// A build with RYZOM_FORGE keeps this log off: it is one entry for every change of the size of a stack
 	log_Item_UpdateQuantity(_ItemId, _StackSize, prevSize);
+#endif
 	
 	if (_LockCount > _StackSize)
 		_LockCount = _StackSize;
