@@ -2342,9 +2342,9 @@ void CCharacter::sendItemInfos( CItemInfos::TSlotId slotId )
 		else if (inventory == INVENTORIES::exchange_proposition)
 		{
 			CCharacter * trader = PlayerManager.getChar( _CurrentInterlocutor );
-			if ( !trader )
+			if ( !trader || trader->_ExchangeView == NULL )
 			{
-				nlwarning("<sendItemInfos>%s tries exchange inventory but has no trader",_Id.toString().c_str());
+				nlwarning("<sendItemInfos>%s tries exchange inventory but has no trader in an exchange",_Id.toString().c_str());
 				return;
 			}
 
