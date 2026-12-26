@@ -44,6 +44,7 @@ add_test_executable(nel_misc_test
         ut_misc_command.test.cpp
         ut_misc_common.test.cpp
         ut_misc_debug.test.cpp
+        ut_misc_deep_ptr.test.cpp
         ut_misc_dynlibload.test.cpp
         ut_misc_file.test.cpp
         ut_misc_hierarchical_timer.test.cpp
