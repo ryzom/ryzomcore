@@ -37,6 +37,7 @@
 #include "nel/gui/group_menu.h"
 #include "../global.h"
 #include "nel/gui/group_html.h"
+#include "nel/gui/lua_manager.h"
 
 //
 #include "game_share/inventories.h"
@@ -107,6 +108,121 @@ void CInterfaceItemEdition::validate()
 }
 
 // ********************************************************************************************
+// The server takes at most 256 characters from the crafter of an item, whatever the item, and a text of any
+// length from a player with one of these privileges (CLIENT:ITEM:WRITE in the EGS). The short edit box holds
+// what it takes from a crafter (inventory.xml: 256 characters). The large one, made for the long text of a
+// scroll, holds more than that, so it is the box of a scroll only for a player the server sets no limit for:
+// the text of any other writer would pass the box and be dropped by the server.
+static bool useLargeItemTextBox(const CItemSheet *pIS)
+{
+	return pIS->Family == ITEMFAMILY::SCROLL
+	    && (hasPrivilegeDEV() || hasPrivilegeSGM() || hasPrivilegeGM() || hasPrivilegeEM());
+}
+
+// ********************************************************************************************
+// Edition mode, once the item info is there: puts the text of the item in its edit box and gives it the keyboard
+static void fillItemTextEdition(const CItemSheet *pIS, const CClientItemInfo &itemInfo,
+    CInterfaceGroup *editShort, CGroupEditBox *editBoxShort, CInterfaceGroup *editLarge, CGroupEditBox *editBoxLarge)
+{
+	if (useLargeItemTextBox(pIS))
+	{
+		editBoxLarge->setInputString(itemInfo.CustomText);
+		editLarge->setActive(true);
+		editBoxLarge->setActive(true);
+
+		// Set the Keyboard focus to the editbox
+		CWidgetManager::getInstance()->setCaptureKeyboard(editBoxLarge);
+		// Select all the text for easier selection
+		editBoxLarge->setSelectionAll();
+	}
+	else
+	{
+		// The server puts %mfc before the text of a crafter: the crafter does not write it
+		string customText;
+		if (!itemInfo.CustomText.empty())
+		{
+			customText = itemInfo.CustomText;
+			strFindReplace(customText, "%mfc", string());
+		}
+
+		editBoxShort->setInputString(customText);
+		editShort->setActive(true);
+		editBoxShort->setActive(true);
+
+		// Set the Keyboard focus to the editbox
+		CWidgetManager::getInstance()->setCaptureKeyboard(editBoxShort);
+		// Select all the text for easier selection
+		editBoxShort->setSelectionAll();
+	}
+}
+
+// ********************************************************************************************
+// Display mode, once the item info is there: shows the text of the item, or its description when it has none
+static void fillItemTextDisplay(const CItemSheet *pIS, const CClientItemInfo &itemInfo, uint itemSlotId,
+    CInterfaceGroup *group, CViewText *display)
+{
+	const char *localDesc = STRING_MANAGER::CStringManagerClient::getItemLocalizedDescription(pIS->Id);
+#ifdef RYZOM_FORGE
+	// A text can be more than a text: after @WEB it is an address the web window opens, after @LUA a script
+	// that is run (the server lets no player write either), and %slot in it is the slot of the item. The
+	// description of the item is shown with those. An item without text opens no window.
+	if (itemInfo.CustomText.empty())
+	{
+		display->setTextFormatTaged(localDesc);
+	}
+	else
+	{
+		string text = itemInfo.CustomText;
+		uint inv, index;
+		CInventoryManager::getInstance()->getSlotInvIndex(itemSlotId, inv, index);
+		strFindReplace(text, "%slot", toString(index));
+		if (NLMISC::startsWith(text, "@WEB"))
+		{
+			CGroupHTML *pGH = dynamic_cast<CGroupHTML*>(CWidgetManager::getInstance()->getElementFromId("ui:interface:web_transactions:content:html"));
+			if (pGH)
+				pGH->browse(text.substr(4).c_str());
+			text = localDesc;
+		}
+		else if (NLMISC::startsWith(text, "@LUA"))
+		{
+			string code = text.substr(4);
+			if (!code.empty())
+				CLuaManager::getInstance().executeLuaScript(code);
+			text = localDesc;
+		}
+
+		// The window opens here, with the text, and not before the info is there: it stays closed when there is
+		// nothing to read
+		if (!text.empty())
+		{
+			display->setTextFormatTaged(text);
+			group->setActive(true);
+		}
+	}
+#else
+	if (itemInfo.CustomText.empty())
+		display->setTextFormatTaged(localDesc);
+	else
+	{
+		string text = itemInfo.CustomText;
+		string::size_type delimiter = text.find(' ');
+		if (NLMISC::startsWith(text, "@WEB"))
+		{
+			CGroupHTML *pGH = dynamic_cast<CGroupHTML*>(CWidgetManager::getInstance()->getElementFromId("ui:interface:web_transactions:content:html"));
+			if (pGH)
+				pGH->browse(text.substr(4, delimiter-4).c_str());
+			if (delimiter == string::npos)
+				group->setActive(false);
+			else
+				text = text.substr(delimiter, text.size()-delimiter);
+		}
+
+		display->setTextFormatTaged(text);
+	}
+#endif
+}
+
+// ********************************************************************************************
 void CInterfaceItemEdition::CItemEditionWindow::infoReceived()
 {
 	if(_CurrItemSheet && !WindowName.empty())
@@ -127,60 +243,9 @@ void CInterfaceItemEdition::CItemEditionWindow::infoReceived()
 			{
 				CClientItemInfo const& itemInfo = getInventory().getItemInfo( ItemSlotId );
 				if (IsInEditionMode)
-				{
-					if ( pIS->Family == ITEMFAMILY::SCROLL)
-					{
-						editBoxLarge->setInputString(itemInfo.CustomText); // TODO: UTF-8 (serial)
-						editLarge->setActive(true);
-						editBoxLarge->setActive(true);
-
-						// Set the Keyboard focus to the editbox (after the enableModalWindow())
-						CWidgetManager::getInstance()->setCaptureKeyboard(editBoxLarge);
-						// Select all the text for easier selection
-						editBoxLarge->setSelectionAll();
-					}
-					else
-					{
-						string customText;
-						if (!itemInfo.CustomText.empty())
-						{
-							customText = itemInfo.CustomText; // TODO: UTF-8 (serial)
-							strFindReplace(customText, "%mfc", string());
-						}
-
-						editBoxShort->setInputString(customText);
-						editShort->setActive(true);
-						editBoxShort->setActive(true);
-
-						// Set the Keyboard focus to the editbox (after the enableModalWindow())
-						CWidgetManager::getInstance()->setCaptureKeyboard(editBoxShort);
-						// Select all the text for easier selection
-						editBoxShort->setSelectionAll();
-					}
-				}
+					fillItemTextEdition(pIS, itemInfo, editShort, editBoxShort, editLarge, editBoxLarge);
 				else
-				{
-					const char *localDesc = STRING_MANAGER::CStringManagerClient::getItemLocalizedDescription(pIS->Id);
-					if (itemInfo.CustomText.empty())
-						display->setTextFormatTaged(localDesc);
-					else
-					{
-						string text = itemInfo.CustomText;
-						string::size_type delimiter = text.find(' ');
-						if (NLMISC::startsWith(text, "@WEB"))
-						{
-							CGroupHTML *pGH = dynamic_cast<CGroupHTML*>(CWidgetManager::getInstance()->getElementFromId("ui:interface:web_transactions:content:html"));
-							if (pGH)
-								pGH->browse(text.substr(4, delimiter-4).c_str());
-							if (delimiter == string::npos)
-								group->setActive(false);
-							else
-								text = text.substr(delimiter, text.size()-delimiter);
-						}
-						
-						display->setTextFormatTaged(text);
-					}
-				}
+					fillItemTextDisplay(pIS, itemInfo, ItemSlotId, group, display);
 			}
 		}
 	}
@@ -242,36 +307,7 @@ void CInterfaceItemEdition::CItemEditionWindow::begin()
 					if (getInventory().isItemInfoUpToDate(ItemSlotId))
 					{
 						// If we already have item info
-						if ( pIS->Family == ITEMFAMILY::SCROLL)
-						{
-							editBoxLarge->setInputString(itemInfo.CustomText); // TODO: UTF-8 (serial)
-							editLarge->setActive(true);
-							editBoxLarge->setActive(true);
-
-							// Set the Keyboard focus to the editbox
-							CWidgetManager::getInstance()->setCaptureKeyboard(editBoxLarge);
-							// Select all the text for easier selection
-							editBoxLarge->setSelectionAll();
-						}
-						else
-						{
-
-							string customText;
-							if (!itemInfo.CustomText.empty())
-							{
-								customText = itemInfo.CustomText;
-								strFindReplace(customText, "%mfc", string());
-							}
-
-							editBoxShort->setInputString(customText);
-							editShort->setActive(true);
-							editBoxShort->setActive(true);
-
-							// Set the Keyboard focus to the editbox
-							CWidgetManager::getInstance()->setCaptureKeyboard(editBoxShort);
-							// Select all the text for easier selection
-							editBoxShort->setSelectionAll();
-						}
+						fillItemTextEdition(pIS, itemInfo, editShort, editBoxShort, editLarge, editBoxLarge);
 					}
 					else
 					{
@@ -289,7 +325,12 @@ void CInterfaceItemEdition::CItemEditionWindow::begin()
 					display->setActive(true);
 					editButtons->setActive(false);
 					closeButton->setActive(true);
+#ifdef RYZOM_FORGE
+					// The window opens once the item info is there and gives a text to read (fillItemTextDisplay)
+					group->setActive(false);
+#else
 					group->setActive(true);
+#endif
 
 					editBoxShort->setInputString(std::string());
 					editBoxLarge->setInputString(std::string());
@@ -299,25 +340,7 @@ void CInterfaceItemEdition::CItemEditionWindow::begin()
 					if (getInventory().isItemInfoUpToDate(ItemSlotId))
 					{
 						// If we already have item info
-						const char *localDesc = STRING_MANAGER::CStringManagerClient::getItemLocalizedDescription(pIS->Id);
-						if (itemInfo.CustomText.empty())
-							display->setTextFormatTaged(localDesc);
-						else
-						{
-							string text = itemInfo.CustomText;
-							string::size_type delimiter = text.find(' ');
-							if(text.size() > 3 && text[0]=='@' && text[1]=='W' && text[2]=='E' && text[3]=='B')
-							{
-								CGroupHTML *pGH = dynamic_cast<CGroupHTML*>(CWidgetManager::getInstance()->getElementFromId("ui:interface:web_transactions:content:html"));
-								if (pGH)
-									pGH->browse(text.substr(4, delimiter-4).c_str());
-								if (delimiter == string::npos)
-									group->setActive(false);
-								else
-									text = text.substr(delimiter, text.size()-delimiter);
-							}
-							display->setTextFormatTaged(text);
-						}
+						fillItemTextDisplay(pIS, itemInfo, ItemSlotId, group, display);
 					}
 					else
 					{
@@ -1801,13 +1824,19 @@ void CItemMenuInBagInfoWaiter::infoValidated(CDBCtrlSheet* ctrlSheet)
 }
 
 // ***************************************************************************
-// True for an item of the bag that is offered in a trade with a player or in a gift to a bot: the trade or the gift is
-// open, and the server holds part of the stack (LOCKED, which the bag shows grayed). The client does not tell this hold
+// True for an item that is offered in a trade with a player or in a gift to a bot: the trade or the gift is open, and
+// the server holds part of the stack (LOCKED, which the inventory shows grayed). The client does not tell this hold
 // apart from the short ones of a craft or a consumption that happen during a trade or a gift.
+// Items are offered from the bag. In a RYZOM_FORGE build they are also offered from the pack animals, the apartment
+// and the guild inventory, and stay in the slot they are offered from: every inventory is looked at there.
 static bool isItemOfferedInExchange(const CDBCtrlSheet *pCS)
 {
-	if (pCS == nullptr || pCS->getInventoryIndex() != INVENTORIES::bag)
+	if (pCS == nullptr)
 		return false;
+#ifndef RYZOM_FORGE
+	if (pCS->getInventoryIndex() != INVENTORIES::bag)
+		return false;
+#endif
 	CCDBNodeLeaf *pLocked = pCS->getItemLockedPtr();
 	if (pLocked == nullptr || pLocked->getValue32() == 0)
 		return false;
