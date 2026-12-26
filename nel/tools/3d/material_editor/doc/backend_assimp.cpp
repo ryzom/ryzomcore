@@ -2379,6 +2379,16 @@ bool CAssimpBackend::canEditParam(const CDocument &document, TNodeId id, const C
 	return false;
 }
 
+namespace {
+
+/// What plays the keys of a texture placement in a glTF saved from a .max file, and where they are changed: the note of the
+/// placement and the reason of its locked keys
+const char *const s_AnimationAsBuilt = "the default animation this glTF holds of a node with Export animated materials and Allow automatic "
+                                       "animation, as the shape process wrote it when the glTF was saved from its .max file: the keys shown here do "
+                                       "not build it again. To change the animation, change the keys in the .max file and save that as glTF again.";
+
+} // namespace
+
 std::string CAssimpBackend::placementAnimationNote(const CDocument &document, TNodeId material, const CMaterialParams &params, bool turn) const
 {
 	(void)document;
@@ -2393,7 +2403,6 @@ std::string CAssimpBackend::placementAnimationNote(const CDocument &document, TN
 		// the shape process of the .max file built them at the conversion, which an edit of the keys does not build again
 		// (canEditTrack)
 		const std::string nowhere = NLMISC::toString("this glTF has the layout %d of the NeL data, whose UVs carry the crop of a map alone", m_ConverterLayout);
-		const std::string again = " and save that as glTF again.";
 		if (turn)
 			return "No export animates a turn about U or V: the value at frame 0 "
 			    + std::string(matrix ? "goes into the texture matrix of the material"
@@ -2409,11 +2418,8 @@ std::string CAssimpBackend::placementAnimationNote(const CDocument &document, TN
 			                                    "Export animated materials on the nodes that show it,"
 			                                  : " To export the animation, turn on Export texture matrix in the .max file, and Export animated materials on "
 			                                    "the nodes that show the material,")
-			    + again;
-		return "The texture matrix of the material starts at the value at frame 0. The animation that moves it is the default animation this glTF holds of "
-		       "a node with Export animated materials and Allow automatic animation, as the shape process wrote it when the glTF was saved from its .max "
-		       "file: the keys shown here do not build it again. To change the animation, change the keys in the .max file"
-		    + again;
+			    + " and save that as glTF again.";
+		return std::string("The texture matrix of the material starts at the value at frame 0. The animation that moves it is ") + s_AnimationAsBuilt;
 	}
 	// another model: the mesh has the UVs of the model file, which the export takes as they are, and the export builds shapes and
 	// a skeleton, with no animated material (it does not read Export animated materials)
@@ -2442,8 +2448,7 @@ bool CAssimpBackend::canEditTrack(const CDocument &document, TNodeId id, uint sl
 	if (!m_NelSource)
 		return true;
 	if (reason)
-		*reason = "This glTF, saved from a .max file, carries the animation the game plays as it was built (nel_anim): an edit of the keys does not "
-		          "build it again. Edit the animation in the .max file and save it as glTF again.";
+		*reason = QString("The game plays %1").arg(QString::fromLatin1(s_AnimationAsBuilt));
 	return false;
 }
 
