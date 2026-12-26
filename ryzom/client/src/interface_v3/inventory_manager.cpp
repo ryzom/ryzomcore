@@ -3141,7 +3141,7 @@ class CHandlerLockInvItem : public IActionHandler
 			NetMngr.push(out);
 		}
 		else
-			nlwarning("mainLoop : unknown message name : '%s'", "ITEM:RENAME");
+			nlwarning("mainLoop : unknown message name : '%s'", "ITEM:LOCK");
 	}
 };
 REGISTER_ACTION_HANDLER( CHandlerLockInvItem, "lock_inv_item" );
