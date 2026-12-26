@@ -304,9 +304,10 @@ CRollout *CRolloutStack::addRollout(const QString &title, QWidget *content, bool
 	m_Layout->insertWidget(m_Layout->count() - 1, rollout);
 	m_Rollouts.append(rollout);
 
-	connect(rollout, &CRollout::toggled, this, [this, rollout](bool isOpen) {
+	// (under the title it is read by, whatever the title bar shows by then)
+	connect(rollout, &CRollout::toggled, this, [this, title](bool isOpen) {
 		if (m_Store && !m_Unsaved)
-			m_Store->setOpen(m_Name, rollout->title(), isOpen);
+			m_Store->setOpen(m_Name, title, isOpen);
 	});
 	connect(rollout, &CRollout::scrollRequested, this, &CRolloutStack::onScrollRequested);
 	return rollout;

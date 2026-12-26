@@ -173,6 +173,30 @@ TEST(CUTMtlRolloutStack, remembersTheStatePerTitleThroughTheStore)
 	EXPECT_FALSE(other.rollout(QStringLiteral("NeL Textures"))->isOpen());
 }
 
+// A rollout whose title bar shows another title for some of what it shows (the first one, for a Standard material) keeps one
+// state, the one it is made with again at the next start
+TEST(CUTMtlRolloutStack, theStateOfARetitledRolloutIsKept)
+{
+	CMemoryStore store;
+	{
+		CRolloutStack stack;
+		stack.setName(QStringLiteral("material"));
+		stack.setStateStore(&store);
+		fillStack(&stack, true);
+		CRollout *first = stack.rollout(QStringLiteral("NeL Basic Parameters"));
+		ASSERT_TRUE(first);
+		first->setTitle(QStringLiteral("Standard Material"));
+		first->titleButton()->click();
+		EXPECT_FALSE(first->isOpen());
+		EXPECT_EQ(0u, store.States.count(QStringLiteral("material/Standard Material")));
+	}
+	CRolloutStack again;
+	again.setName(QStringLiteral("material"));
+	again.setStateStore(&store);
+	fillStack(&again, true);
+	EXPECT_FALSE(again.rollout(QStringLiteral("NeL Basic Parameters"))->isOpen()) << "closed when it was left";
+}
+
 TEST(CUTMtlRolloutStack, clearAndRebuildKeepsTheStates)
 {
 	CMemoryStore store;

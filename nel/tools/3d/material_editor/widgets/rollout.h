@@ -39,8 +39,8 @@ class QVBoxLayout;
 namespace NLMTLUI {
 
 /// Where a rollout stack keeps which of its rollouts are open. The shell implements it with its settings; the
-/// answer is per stack and per rollout title, so the state follows the title when the panel is built again for
-/// another material.
+/// answer is per stack and per rollout, by the title the rollout is made with (CRolloutStack::addRollout), so the state
+/// follows that title when the panel is built again for another material.
 class IRolloutStateStore
 {
 public:
@@ -81,9 +81,10 @@ public:
 	explicit CRollout(const QString &title, QWidget *parent = nullptr);
 
 	QString title() const { return m_Title; }
+	/// Another title on the bar; a stack keeps the state of the rollout under the title it was made with.
 	void setTitle(const QString &title);
 	/// A few words at the right end of the title bar, dimmed, about what the rollout shows now ("1 of 2 nodes"); toolTip says it
-	/// in full. They take no room of the content, and the title, by which the state of the rollout is kept, stays.
+	/// in full. They take no room of the content, and the title stays.
 	void setRemark(const QString &remark, const QString &toolTip = QString());
 	QString remark() const { return m_Remark; }
 
@@ -141,7 +142,7 @@ public:
 	/// The rollouts are at most this wide, at the left of a wider stack (0: as wide as the stack)
 	void setMaximumContentWidth(int pixels);
 
-	/// Adds a rollout at the end. The state comes from the store when there is one, else from openByDefault.
+	/// Adds a rollout at the end. The state comes from the store when there is one, under this title, else from openByDefault.
 	/// \return the rollout, which the stack owns, with the content it now owns
 	CRollout *addRollout(const QString &title, QWidget *content, bool openByDefault = false);
 	/// Deletes every rollout and its content
