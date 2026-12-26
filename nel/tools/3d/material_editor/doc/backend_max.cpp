@@ -5923,8 +5923,8 @@ public:
 	}
 	std::string limits() const override
 	{
-		return "The lightmaps are calculated as the export calculates them, with the materials as edited. Multi-LOD meshes keep their "
-		       "stand-in without lightmaps here, and the shadow casting switch of a light may be read wrong.";
+		return "The lightmaps are calculated as the export calculates them, with the materials as edited. The shadow casting switch of a "
+		       "light may be read wrong.";
 	}
 };
 
