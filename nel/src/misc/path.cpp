@@ -48,6 +48,12 @@
 #   include <cerrno>
 #   include <sys/types.h>
 #   include <utime.h>
+#	ifdef NL_OS_MAC
+#		include <limits.h>
+#		include <stdint.h>
+#		include <stdlib.h>
+#		include <mach-o/dyld.h>
+#	endif
 #endif // NL_OS_WINDOWS
 
 using namespace std;
@@ -3422,7 +3428,15 @@ std::string executableFolder()
 	if (n == 0 || n >= MAX_PATH * 2)
 		return std::string();
 	std::string exe = nlWideToUtf8(buf);
-#elif defined(NL_OS_UNIX) && !defined(NL_OS_MAC)
+#elif defined(NL_OS_MAC)
+	// what macOS gives can be relative and can name a symbolic link
+	char given[PATH_MAX];
+	uint32_t givenSize = sizeof(given);
+	char resolved[PATH_MAX];
+	if (_NSGetExecutablePath(given, &givenSize) != 0 || realpath(given, resolved) == NULL)
+		return std::string();
+	std::string exe = resolved;
+#elif defined(NL_OS_UNIX)
 	char buf[4096];
 	ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
 	if (n <= 0)
@@ -3430,7 +3444,7 @@ std::string executableFolder()
 	buf[n] = 0;
 	std::string exe = buf;
 #else
-	return std::string();
+	std::string exe; // not known on this system
 #endif
 	for (std::string::size_type i = 0; i < exe.size(); ++i)
 		if (exe[i] == '\\')
