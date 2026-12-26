@@ -3770,11 +3770,27 @@ bool CGameItem::getStats(const std::string &stats, std::string &final )
 		else if (part == "Fo")
 			final += NLMISC::toString("%s|", _Form->Name.c_str());
 		else if (part == "Ct")
-			final += NLMISC::toString("%s|", getCustomText().c_str());
+		{
+			// the fields end with '|' and the lists made of them are read by lines: a line end of the text goes
+			// as \n and a '|' as \p, two characters each
+			const std::string &customText = getCustomText();
+			for (std::string::size_type c = 0; c < customText.size(); ++c)
+			{
+				if (customText[c] == '\n')
+					final += "\\n";
+				else if (customText[c] == '|')
+					final += "\\p";
+				else
+					final += customText[c];
+			}
+			final += '|';
+		}
 		else if (part == "Bu")
 			final += NLMISC::toString("%u|", _Form->Bulk);
 		else if (part == "We")
 			final += NLMISC::toString("%u|", _Form->Weight);
+		else if (part == "Lk")
+			final += getLockedByOwner() ? "1|" : "0|";
 		else
 			return false;
 	}
