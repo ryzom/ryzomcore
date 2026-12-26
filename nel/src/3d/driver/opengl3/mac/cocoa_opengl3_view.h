@@ -2,7 +2,7 @@
 // Copyright (C) 2010  Winch Gate Property Limited
 //
 // This source file has been modified by the following contributors:
-// Copyright (C) 2013  Laszlo KIS-ADAM (dfighter) <dfighter1985@gmail.com>
+// Copyright (C) 2010  Robert TIMM (rti) <mail@rtti.de>
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
@@ -19,46 +19,27 @@
 
 #import <Cocoa/Cocoa.h>
 
-namespace NL3D 
+namespace NL3D
 {
-
-#ifdef NL_STATIC
-#ifdef USE_OPENGLES
-namespace NLDRIVERGLES {
-#else
-namespace NLDRIVERGL {
-#endif
-#endif
-
-	class CDriverGL;
-
-#ifdef NL_STATIC
-} // NLDRIVERGL/ES
-#endif
-
+namespace NLDRIVERGL3
+{
+	class CDriverGL3;
+}
 }
 
-#ifdef NL_STATIC
-#ifdef USE_OPENGLES
-using NL3D::NLDRIVERGLES::CDriverGL;
-#else
-using NL3D::NLDRIVERGL::CDriverGL;
-#endif
-#else
-using NL3D::CDriverGL;
-#endif
+using NL3D::NLDRIVERGL3::CDriverGL3;
 
-@interface CocoaOpenGLView : NSOpenGLView<NSTextInputClient>
+@interface CocoaOpenGL3View : NSOpenGLView<NSTextInputClient>
 {
 	NSMutableAttributedString* _characterStorage;
 	NSRange _markedRange;
-	CDriverGL* _driver;
+	CDriverGL3* _driver;
 }
 
 -(id)initWithFrame:(NSRect)frame;
 -(void)dealloc;
 -(void)keyDown:(NSEvent*)event;
--(void)setDriver:(CDriverGL*)driver;
+-(void)setDriver:(CDriverGL3*)driver;
 -(void)resizeWithOldSuperviewSize:(NSSize)oldBoundsSize;
 
 @end

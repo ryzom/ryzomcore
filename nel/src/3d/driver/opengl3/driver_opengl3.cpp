@@ -194,8 +194,14 @@ CDriverGL3::CDriverGL3()
 
 	_ctx                = nil;
 	_glView             = nil;
+	m_WindowDelegate    = nil;
+	_WindowFocus        = true;
 	_backBufferHeight   = 0;
 	_backBufferWidth    = 0;
+	m_FullscreenWindow  = false;
+	m_WindowedStyleMask = 0;
+	m_WindowedFrame     = NSZeroRect;
+	m_WindowedPresentationOptions = 0;
 
 	// autorelease pool for memory management
 	_autoreleasePool = [[NSAutoreleasePool alloc] init];

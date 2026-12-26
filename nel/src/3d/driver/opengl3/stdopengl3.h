@@ -194,6 +194,15 @@ inline void glPolygonMode(GLenum, GLenum) { }
 #elif defined(NL_OS_MAC)
 #define GL_GLEXT_LEGACY
 #include <OpenGL/gl.h>
+// The OpenGL framework declares the functions of OpenGL 1.2 to 2.1 and says so with these macros: the bundled
+// glext.h would then leave out the function pointer types of these versions, which the driver loads itself
+// (nglGetProcAddress), as it loads those of the later versions
+#undef GL_VERSION_1_2
+#undef GL_VERSION_1_3
+#undef GL_VERSION_1_4
+#undef GL_VERSION_1_5
+#undef GL_VERSION_2_0
+#undef GL_VERSION_2_1
 #elif defined (NL_OS_UNIX)
 #define GLX_GLXEXT_PROTOTYPES
 #include <GL/gl.h>
@@ -217,5 +226,12 @@ inline void glPolygonMode(GLenum, GLenum) { }
 
 #define NL_OPENGL3_MAX_LIGHT_TABLE_CAPACITY 128 // Hard limit for CPU staging buffers
 #define NL_OPENGL3_REDUCED_LIGHT_TABLE 8 // Reduced limit for ANGLE without the rewrite of the reads of structs
+
+#ifdef NL_OS_MAC
+#include <AvailabilityMacros.h>
+#if defined(MAC_OS_X_VERSION_10_6) && MAC_OS_X_VERSION_MAX_ALLOWED >= MAC_OS_X_VERSION_10_6
+#define NL_MAC_VERSION_10_6_UP
+#endif
+#endif
 
 #endif // NL_STDOPENGL3_H

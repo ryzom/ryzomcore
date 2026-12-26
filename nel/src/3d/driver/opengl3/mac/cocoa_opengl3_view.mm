@@ -19,14 +19,14 @@
 
 #import "cocoa_opengl3_view.h"
 
-static void viewDidResize(NSView* view, CDriverGL* driver)
+static void viewDidResize(NSView* view, CDriverGL3* driver)
 {
 	NSRect rect = [[view superview] frame];
 	driver->_CurrentMode.Height = rect.size.height;
 	driver->_CurrentMode.Width  = rect.size.width;
 }
 
-@implementation CocoaOpenGLView
+@implementation CocoaOpenGL3View
 
 -(id)initWithFrame:(NSRect)frame
 {
@@ -47,12 +47,12 @@ static void viewDidResize(NSView* view, CDriverGL* driver)
 
 -(void)keyDown:(NSEvent*)event
 {
-#if defined(MAC_OS_X_VERSION_10_6) && MAC_OS_X_VERSION_MAX_ALLOWED >= MAC_OS_X_VERSION_10_6
+#ifdef NL_MAC_VERSION_10_6_UP
 	[[self inputContext] handleEvent:event];
 #endif
 }
 
--(void)setDriver:(CDriverGL*)driver
+-(void)setDriver:(CDriverGL3*)driver
 {
 	_driver = driver;
 }

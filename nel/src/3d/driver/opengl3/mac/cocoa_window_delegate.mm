@@ -19,7 +19,7 @@
 
 #import "cocoa_window_delegate.h"
 
-static void windowDidMove(NSWindow* window, CDriverGL* driver)
+static void windowDidMove(NSWindow* window, CDriverGL3* driver)
 {
 	// get the rect (position, size) of the screen with menu bar
 	NSRect screenRect = [[[NSScreen screens] objectAtIndex:0] frame];
@@ -31,17 +31,22 @@ static void windowDidMove(NSWindow* window, CDriverGL* driver)
 	driver->_WindowX = windowRect.origin.x;
 
 	// map y from cocoa to NeL coordinates before setting in driver
-	driver->_WindowY = 
-		screenRect.size.height - windowRect.size.height - windowRect.origin.y;
+	driver->_WindowY = screenRect.size.height - windowRect.size.height - windowRect.origin.y;
 }
 
-@implementation CocoaWindowDelegate
+@implementation CocoaGL3WindowDelegate
 
--(id)initWithDriver:(CDriverGL*)driver 
+-(id)initWithDriver:(CDriverGL3*)driver 
 {
 	if((self = [super init])) 
 	{
 		_driver = driver;
+
+		// the key state of the driver's window is read again whenever any window becomes or resigns key
+		NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+		[center addObserver:self selector:@selector(anyWindowDidChangeKey:) name:NSWindowDidBecomeKeyNotification object:nil];
+		[center addObserver:self selector:@selector(anyWindowDidChangeKey:) name:NSWindowDidResignKeyNotification object:nil];
+
 		return self;
 	}
 
@@ -54,6 +59,34 @@ static void windowDidMove(NSWindow* window, CDriverGL* driver)
 		return;
 
 	windowDidMove([notification  object], _driver);
+}
+
+-(void)detachDriver
+{
+	[[NSNotificationCenter defaultCenter] removeObserver:self];
+	_driver = nullptr;
+}
+
+-(void)anyWindowDidChangeKey:(NSNotification *)notification
+{
+	if (!_driver)
+		return;
+
+	_driver->updateWindowFocus();
+}
+
+@end
+
+@implementation CocoaGL3Window
+
+- (BOOL)canBecomeKeyWindow
+{
+	return YES;
+}
+
+- (BOOL)canBecomeMainWindow
+{
+	return YES;
 }
 
 @end

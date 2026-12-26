@@ -20,7 +20,7 @@
 #include "cocoa_application_delegate.h"
 #include "cocoa_event_emitter.h"
 
-static NSApplicationTerminateReply applicationShouldTerminate(CDriverGL* driver)
+static NSApplicationTerminateReply applicationShouldTerminate(CDriverGL3* driver)
 {
 	// cancel if there is a driver and a custom exit handler set up
 	if(driver && driver->ExitFunc)
@@ -29,8 +29,8 @@ static NSApplicationTerminateReply applicationShouldTerminate(CDriverGL* driver)
 		return NSTerminateCancel;
 	}
 
-	NLMISC::CCocoaEventEmitter* eventEmitter = 
-		NLMISC::safe_cast<NLMISC::CCocoaEventEmitter*>(&(driver->_EventEmitter));
+	NLMISC::CCocoaGL3EventEmitter* eventEmitter = 
+		NLMISC::safe_cast<NLMISC::CCocoaGL3EventEmitter*>(&(driver->_EventEmitter));
 
 	// cancel if there is a driver and cocoa event emitter handles the quit 
 	if(driver && eventEmitter && eventEmitter->handleQuitRequest())
@@ -40,9 +40,9 @@ static NSApplicationTerminateReply applicationShouldTerminate(CDriverGL* driver)
 	return NSTerminateNow;
 }
 
-@implementation CocoaApplicationDelegate
+@implementation CocoaGL3ApplicationDelegate
 
--(id)initWithDriver:(CDriverGL*)driver
+-(id)initWithDriver:(CDriverGL3*)driver
 {
 	if((self = [super init]))
 	{

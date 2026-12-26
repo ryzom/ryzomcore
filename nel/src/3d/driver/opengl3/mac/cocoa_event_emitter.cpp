@@ -1,8 +1,9 @@
 // NeL - MMORPG Framework <http://dev.ryzom.com/projects/nel/>
-// Copyright (C) 2010  Winch Gate Property Limited
+// Copyright (C) 2010-2021  Winch Gate Property Limited
 //
 // This source file has been modified by the following contributors:
-// Copyright (C) 2013  Laszlo KIS-ADAM (dfighter) <dfighter1985@gmail.com>
+// Copyright (C) 2010  Robert TIMM (rti) <mail@rtti.de>
+// Copyright (C) 2011  Matt RAYKOWSKI (sfb) <matt.raykowski@gmail.com>
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
@@ -19,7 +20,6 @@
 
 #include "../stdopengl3.h"
 #include "cocoa_event_emitter.h"
-#include "nel/misc/utf_string_view.h"
 
 namespace NLMISC
 {
@@ -183,7 +183,7 @@ static NLMISC::TKey punctuationCharacterToNelKey(UniChar character)
 /// the key printed A has the code of Q). The other keys keep the key of their position, unless a letter key of
 /// the layout has that key: such a key gets the key named after its character when it is free, else the first
 /// punctuation key that is free. Without a layout every key has the key of its position.
-void CCocoaEventEmitter::readKeyboardLayout()
+void CCocoaGL3EventEmitter::readKeyboardLayout()
 {
 	const uint keycodeCount = 128;
 
@@ -292,7 +292,7 @@ void CCocoaEventEmitter::readKeyboardLayout()
 }
 
 /// The key of a virtual key code in the current keyboard layout
-NLMISC::TKey CCocoaEventEmitter::layoutKeycodeToNelKey(unsigned short keycode)
+NLMISC::TKey CCocoaGL3EventEmitter::layoutKeycodeToNelKey(unsigned short keycode)
 {
 	// the layout the keys were read for: the user can change it at any time
 	char identifier[256];
@@ -318,7 +318,7 @@ NLMISC::TKey CCocoaEventEmitter::layoutKeycodeToNelKey(unsigned short keycode)
 	return virtualKeycodeToNelKey(keycode);
 }
 
-bool CCocoaEventEmitter::pasteTextFromClipboard(std::string &text)
+bool CCocoaGL3EventEmitter::pasteTextFromClipboard(std::string &text)
 {
 	NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
 	NSArray *classArray = [NSArray arrayWithObject:[NSString class]];
@@ -335,7 +335,7 @@ bool CCocoaEventEmitter::pasteTextFromClipboard(std::string &text)
 	return false;
 }
 
-bool CCocoaEventEmitter::copyTextToClipboard(const std::string &text)
+bool CCocoaGL3EventEmitter::copyTextToClipboard(const std::string &text)
 {
 	NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
 	[pasteboard clearContents];
@@ -352,6 +352,41 @@ static NLMISC::TKeyButton modifierFlagsToNelKeyButton(unsigned int modifierFlags
 	if (modifierFlags & NSShiftKeyMask)     buttons |= NLMISC::shiftKeyButton;
 	if (modifierFlags & NSAlternateKeyMask) buttons |= NLMISC::altKeyButton;
 	return (NLMISC::TKeyButton)buttons;
+}
+
+/// the button of a mouse drag or release, noButton for the other events
+static NLMISC::TMouseButton draggedOrReleasedButton(NSEventType type)
+{
+	switch (type)
+	{
+	case NSLeftMouseDragged:
+	case NSLeftMouseUp:
+		return NLMISC::leftButton;
+	case NSRightMouseDragged:
+	case NSRightMouseUp:
+		return NLMISC::rightButton;
+	default:
+		return NLMISC::noButton;
+	}
+}
+
+/// whether an event is one of the mouse events NeL is told about
+static bool isMouseEvent(NSEventType type)
+{
+	switch (type)
+	{
+	case NSLeftMouseDown:
+	case NSLeftMouseUp:
+	case NSRightMouseDown:
+	case NSRightMouseUp:
+	case NSMouseMoved:
+	case NSLeftMouseDragged:
+	case NSRightMouseDragged:
+	case NSScrollWheel:
+		return true;
+	default:
+		return false;
+	}
 }
 
 /// check whether a given event represents input text
@@ -407,15 +442,15 @@ static bool isTextKeyEvent(NSEvent* event)
 	return false;
 }
 
-void CCocoaEventEmitter::init(
-		NL3D::IDriver* driver, CocoaOpenGLView* glView, bool eventLoop)
+void CCocoaGL3EventEmitter::init(
+		NL3D::IDriver* driver, CocoaOpenGL3View* glView, bool eventLoop)
 {
 	_driver    = driver;
 	_glView    = glView;
 	_eventLoop = eventLoop;
 }
 
-bool CCocoaEventEmitter::processMessage(NSEvent* event, CEventServer* server)
+bool CCocoaGL3EventEmitter::processMessage(NSEvent* event, CEventServer* server)
 {
 	if(!server && !_server)
 	{
@@ -433,40 +468,53 @@ bool CCocoaEventEmitter::processMessage(NSEvent* event, CEventServer* server)
 	mousePos.x /= (float)viewRect.size.width;
 	mousePos.y /= (float)viewRect.size.height;
 
+	// a relative mouse leaves the cursor where it is: each move adds its delta to NeL's position, kept in
+	// the view, which all the mouse events report (the drags with the other buttons are not reported,
+	// their moves still count)
+	if (m_MouseRelative)
+	{
+		if (event.type == NSMouseMoved || event.type == NSLeftMouseDragged || event.type == NSRightMouseDragged || event.type == NSOtherMouseDragged)
+		{
+			// deltaY is positive downwards, NeL's y upwards. Not clamped to the view: the free look of the
+			// client takes the moves as deltas and centres the position only once a move lands near the
+			// centre, which a fast move coalesced by macOS can miss; a clamped position then stopped at the
+			// border of the view and the turn with it (the position is clamped when the mouse stops being relative)
+			m_MouseX += (float)(event.deltaX / viewRect.size.width);
+			m_MouseY -= (float)(event.deltaY / viewRect.size.height);
+		}
+
+		mousePos = NSMakePoint(m_MouseX, m_MouseY);
+	}
+
 	// if the mouse event was placed outside the view, don't tell NeL :)
-	if((mousePos.x < 0.0 || mousePos.x > 1.0 || 
-		mousePos.y < 0.0 || mousePos.y > 1.0) && 
-		event.type != NSKeyDown && event.type != NSKeyUp)
+	// except the drags and the release of a button pressed in the view: Cocoa sends them to the window
+	// of the press wherever the cursor is, and without the release NeL would keep the button held
+	if (!m_MouseRelative && (mousePos.x < 0.0 || mousePos.x > 1.0 || mousePos.y < 0.0 || mousePos.y > 1.0) && event.type != NSKeyDown && event.type != NSKeyUp && !(m_ButtonsDown & draggedOrReleasedButton(event.type)))
 	{
 		return false;
 	}
 
-	// first event about mouse movement after setting to emulateRawMode
-	if(_setToEmulateRawMode &&
-		(event.type == NSMouseMoved || 
-		event.type == NSLeftMouseDragged || 
-		event.type == NSRightMouseDragged))
+	// where a relative mouse starts from
+	if (isMouseEvent(event.type))
 	{
-		// do not report because it reflects wrapping pointer to 0.5/0.5 
-		_setToEmulateRawMode = false;
-		return false;
+		m_MouseX = (float)mousePos.x;
+		m_MouseY = (float)mousePos.y;
 	}
 
 	// convert the modifiers for nel to pass them with the events
-	NLMISC::TKeyButton modifiers =
-		modifierFlagsToNelKeyButton([event modifierFlags]);
+	NLMISC::TKeyButton modifiers = modifierFlagsToNelKeyButton([event modifierFlags]);
 
 	switch(event.type)
 	{
 	case NSLeftMouseDown:
 	{
-		server->postEvent(new NLMISC::CEventMouseDown(
-			mousePos.x, mousePos.y,
-			(NLMISC::TMouseButton)(NLMISC::leftButton | modifiers), this));
+		m_ButtonsDown |= NLMISC::leftButton;
+		server->postEvent(new NLMISC::CEventMouseDown(mousePos.x, mousePos.y, (NLMISC::TMouseButton)(NLMISC::leftButton | modifiers), this));
 	}
 	break;
 	case NSLeftMouseUp:
 	{
+		m_ButtonsDown &= ~NLMISC::leftButton;
 		server->postEvent(new NLMISC::CEventMouseUp(
 			mousePos.x, mousePos.y,
 			(NLMISC::TMouseButton)(NLMISC::leftButton | modifiers), this));
@@ -474,6 +522,7 @@ bool CCocoaEventEmitter::processMessage(NSEvent* event, CEventServer* server)
 	}
 	case NSRightMouseDown:
 	{
+		m_ButtonsDown |= NLMISC::rightButton;
 		server->postEvent(new NLMISC::CEventMouseDown(
 			mousePos.x, mousePos.y,
 			(NLMISC::TMouseButton)(NLMISC::rightButton | modifiers), this));
@@ -481,6 +530,7 @@ bool CCocoaEventEmitter::processMessage(NSEvent* event, CEventServer* server)
 	}
 	case NSRightMouseUp:
 	{
+		m_ButtonsDown &= ~NLMISC::rightButton;
 		server->postEvent(new NLMISC::CEventMouseUp(
 			mousePos.x, mousePos.y,
 			(NLMISC::TMouseButton)(NLMISC::rightButton | modifiers), this));
@@ -490,15 +540,7 @@ bool CCocoaEventEmitter::processMessage(NSEvent* event, CEventServer* server)
 	{
 		NLMISC::CEvent* nelEvent;
 
-		// when emulating raw mode, send the delta in a CGDMouseMove event
-		if(_emulateRawMode)
-			nelEvent = new NLMISC::CGDMouseMove(
-				this, NULL /* no mouse device */, event.deltaX, -event.deltaY);
-
-		// normally send position in a CEventMouseMove
-		else
-			nelEvent = new NLMISC::CEventMouseMove(
-				mousePos.x, mousePos.y, (NLMISC::TMouseButton)modifiers, this);
+		nelEvent = new NLMISC::CEventMouseMove(mousePos.x, mousePos.y, (NLMISC::TMouseButton)modifiers, this);
 
 		server->postEvent(nelEvent);
 		break;
@@ -507,15 +549,7 @@ bool CCocoaEventEmitter::processMessage(NSEvent* event, CEventServer* server)
 	{
 		NLMISC::CEvent* nelEvent;
 
-		// when emulating raw mode, send the delta in a CGDMouseMove event
-		if(_emulateRawMode)
-			nelEvent = new NLMISC::CGDMouseMove(
-				this, NULL /* no mouse device */, event.deltaX, -event.deltaY);
-
-		// normally send position in a CEventMouseMove
-		else
-			nelEvent = new NLMISC::CEventMouseMove(mousePos.x, mousePos.y,
-				(NLMISC::TMouseButton)(NLMISC::leftButton | modifiers), this);
+		nelEvent = new NLMISC::CEventMouseMove(mousePos.x, mousePos.y, (NLMISC::TMouseButton)(NLMISC::leftButton | modifiers), this);
 
 		server->postEvent(nelEvent);
 		break;
@@ -524,15 +558,7 @@ bool CCocoaEventEmitter::processMessage(NSEvent* event, CEventServer* server)
 	{
 		NLMISC::CEvent* nelEvent;
 
-		// when emulating raw mode, send the delta in a CGDMouseMove event
-		if(_emulateRawMode)
-			nelEvent = new NLMISC::CGDMouseMove(
-				this, NULL /* no mouse device */, event.deltaX, -event.deltaY);
-
-		// normally send position in a CEventMouseMove
-		else
-			nelEvent = new NLMISC::CEventMouseMove(mousePos.x, mousePos.y,
-				(NLMISC::TMouseButton)(NLMISC::rightButton | modifiers), this);
+		nelEvent = new NLMISC::CEventMouseMove(mousePos.x, mousePos.y, (NLMISC::TMouseButton)(NLMISC::rightButton | modifiers), this);
 
 		server->postEvent(nelEvent);
 		break;
@@ -555,7 +581,10 @@ bool CCocoaEventEmitter::processMessage(NSEvent* event, CEventServer* server)
 		// if this was a text event
 		if(isTextKeyEvent(event))
 		{
-			::u32string ucstr = NLMISC::CUtfStringView([[event characters] UTF8String]).toUtf32();
+			ucstring ucstr;
+
+			// get the string associated with the key press event
+			ucstr.fromUtf8([[event characters] UTF8String]);
 
 			// push the text event to event server as well
 			server->postEvent(new NLMISC::CEventChar(
@@ -605,7 +634,7 @@ bool CCocoaEventEmitter::processMessage(NSEvent* event, CEventServer* server)
 	case NSOtherMouseDown:break;
 	case NSOtherMouseUp:break;
 	case NSOtherMouseDragged:break;
-#if defined(MAC_OS_X_VERSION_10_6) && MAC_OS_X_VERSION_MAX_ALLOWED >= MAC_OS_X_VERSION_10_6
+#ifdef NL_MAC_VERSION_10_6_UP
 	case NSEventTypeGesture:break;
 	case NSEventTypeMagnify:break;
 	case NSEventTypeSwipe:break;
@@ -621,16 +650,10 @@ bool CCocoaEventEmitter::processMessage(NSEvent* event, CEventServer* server)
 	}
 	}
 
-	if(_emulateRawMode && _driver && (event.type == NSMouseMoved || 
-		event.type == NSLeftMouseDragged || event.type == NSRightMouseDragged)) 
-	{
-		_driver->setMousePos(0.5, 0.5);
-	}
-
 	return true;
 }
 
-bool CCocoaEventEmitter::handleQuitRequest()
+bool CCocoaGL3EventEmitter::handleQuitRequest()
 {
 	if(_server)
 	{
@@ -643,11 +666,21 @@ bool CCocoaEventEmitter::handleQuitRequest()
 	return false;
 }
 
+void CCocoaGL3EventEmitter::postFocusEvent(bool focused)
+{
+	// a button released while another window has the focus is never seen
+	if (!focused)
+		m_ButtonsDown = 0;
+
+	if (_server)
+		_server->postEvent(new CEventSetFocus(focused, this));
+}
+
 typedef bool (*cocoaProc)(NL3D::IDriver*, const void* e);
 
-void CCocoaEventEmitter::submitEvents(CEventServer& server, bool /* allWins */)
+void CCocoaGL3EventEmitter::submitEvents(CEventServer& server, bool /* allWins */)
 {
-	// break if there was no event to handle 
+	// break if there was no event to handle
 	// if running embedded in e.g. qt, _eventLoop will be false
 	while(_eventLoop)
 	{
@@ -674,24 +707,18 @@ void CCocoaEventEmitter::submitEvents(CEventServer& server, bool /* allWins */)
 			processMessage(event, &server);
 		}
 
-		// forward the event to the cocoa application
-		[NSApp sendEvent:event];
+		@try
+		{
+			// forward the event to the cocoa application
+			[NSApp sendEvent:event];
+		}
+		@catch(NSException *e)
+		{
+			nlwarning("Exception when sending event: %s", [[e reason] UTF8String]);
+		}
 	}
 
 	_server = &server;
-}
-
-void CCocoaEventEmitter::emulateMouseRawMode(bool enable)
-{
-	_emulateRawMode = enable;
-	
-	if(_emulateRawMode)
-	{
-		_setToEmulateRawMode = true;
-		
-		if(_driver)
-			_driver->setMousePos(0.5, 0.5);
-	}
 }
 
 }

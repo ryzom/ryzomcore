@@ -1134,7 +1134,16 @@ public:
 	sint32						_WindowY;
 
 #ifdef NL_OS_MAC
-	NLMISC::CCocoaEventEmitter _EventEmitter;
+	NLMISC::CCocoaGL3EventEmitter _EventEmitter;
+
+	/// whether the window holding the view is the key window, see updateWindowFocus
+	bool						_WindowFocus;
+
+	/// the focus is the key state of the window holding the view, see the definition
+	void						updateWindowFocus();
+
+	/// the mouse is relative while the cursor is captured, hidden and in the focused window, see the definition
+	void						updateMouseRelative();
 #endif
 
 private:
@@ -1299,10 +1308,18 @@ private:
 
 	friend bool							GlWndProc(CDriverGL3*, const void*);
 
-	CocoaOpenGLView*           _glView;
+	CocoaOpenGL3View*          _glView;
+	id                         m_WindowDelegate; // CocoaGL3WindowDelegate of the window the driver made
 	NSAutoreleasePool*         _autoreleasePool;
 	uint16                     _backBufferHeight;
 	uint16                     _backBufferWidth;
+
+	// in fullscreen the window covers the screen without a title bar (see setWindowStyle), and the title bar bits of
+	// its style mask, its frame and the presentation options it had before are kept
+	bool                       m_FullscreenWindow;
+	NSUInteger                 m_WindowedStyleMask;
+	NSRect                     m_WindowedFrame;
+	NSUInteger                 m_WindowedPresentationOptions;
 
 	NSView* containerView() { return (NSView*)_win; }
 	void setupApplicationMenu();

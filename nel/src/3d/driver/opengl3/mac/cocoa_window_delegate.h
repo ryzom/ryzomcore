@@ -1,8 +1,8 @@
 // NeL - MMORPG Framework <http://dev.ryzom.com/projects/nel/>
-// Copyright (C) 2010  Winch Gate Property Limited
+// Copyright (C) 2010-2020  Winch Gate Property Limited
 //
 // This source file has been modified by the following contributors:
-// Copyright (C) 2013  Laszlo KIS-ADAM (dfighter) <dfighter1985@gmail.com>
+// Copyright (C) 2010  Robert TIMM (rti) <mail@rtti.de>
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
@@ -20,25 +20,29 @@
 #import <Cocoa/Cocoa.h>
 #include "AvailabilityMacros.h"
 
-#ifdef NL_STATIC
-#ifdef USE_OPENGLES
-using NL3D::NLDRIVERGLES::CDriverGL;
-#else
-using NL3D::NLDRIVERGL::CDriverGL;
-#endif
-#else
-using NL3D::CDriverGL;
-#endif
+using NL3D::NLDRIVERGL3::CDriverGL3;
 
-@interface CocoaWindowDelegate : NSObject
-#if defined(MAC_OS_X_VERSION_10_6) && MAC_OS_X_VERSION_MAX_ALLOWED >= MAC_OS_X_VERSION_10_6
+@interface CocoaGL3WindowDelegate : NSObject
+#ifdef NL_MAC_VERSION_10_6_UP
 <NSWindowDelegate>
 #endif
 {
-	CDriverGL* _driver;
+	CDriverGL3* _driver;
 }
 
-- (id)initWithDriver:(CDriverGL*)driver;
+- (id)initWithDriver:(CDriverGL3*)driver;
 - (void)windowDidMove:(NSNotification*)notification;
+- (void)anyWindowDidChangeKey:(NSNotification *)notification;
+/// the driver's window is destroyed: the delegate stops watching and reaching the driver
+- (void)detachDriver;
+
+@end
+
+/// The window the driver makes. In fullscreen it has no title bar, and an NSWindow without a title bar or a resize
+/// bar cannot become the key or the main window, so it would get no keyboard events.
+@interface CocoaGL3Window : NSWindow
+
+- (BOOL)canBecomeKeyWindow;
+- (BOOL)canBecomeMainWindow;
 
 @end

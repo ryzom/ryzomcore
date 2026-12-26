@@ -223,6 +223,24 @@ bool GlWndProc(CDriverGL3 *driver, const void* e)
 	return driver->_EventEmitter.processMessage(event);
 }
 
+// ***************************************************************************
+void CDriverGL3::updateWindowFocus()
+{
+	// The focus is the key state of the window holding the view, in fullscreen too.
+	if (_win == EmptyWindow)
+		return;
+
+	bool focus = [[containerView() window] isKeyWindow] == YES;
+	if (focus == _WindowFocus)
+		return;
+
+	_WindowFocus = focus;
+	_EventEmitter.postFocusEvent(focus);
+
+	// a relative mouse would keep the cursor still for the other applications
+	updateMouseRelative();
+}
+
 #elif defined (NL_OS_UNIX) && !defined(__EMSCRIPTEN__)
 
 static Atom XA_WM_STATE = 0;
@@ -1232,12 +1250,12 @@ bool CDriverGL3::setDisplay(nlWindow wnd, const GfxMode &mode, bool show, bool r
 		return false;
 	}
 
-	// intially set height/width, further updates through CocoaOpenGLView
+	// intially set height/width, further updates through CocoaOpenGL3View
 	_CurrentMode.Height = mode.Height;
 	_CurrentMode.Width = mode.Width;
 
 	// create a opengl view with the created format
-	_glView = [[CocoaOpenGLView alloc]
+	_glView = [[CocoaOpenGL3View alloc]
 		initWithFrame:NSMakeRect(0, 0, mode.Width, mode.Height)
 		pixelFormat:format];
 
@@ -1291,6 +1309,9 @@ bool CDriverGL3::setDisplay(nlWindow wnd, const GfxMode &mode, bool show, bool r
 	// prevents scrambled content in the view before first swap
 	[_ctx flushBuffer];
 	[_glView display];
+
+	// Set context as thread context
+	CGLSetCurrentContext((CGLContextObj)[_ctx CGLContextObj]);
 
 	_EventEmitter.init(this, _glView, _DestroyWindow);
 
@@ -1786,8 +1807,8 @@ bool CDriverGL3::createWindow(const GfxMode &mode)
 	unsigned int styleMask = NSTitledWindowMask | NSClosableWindowMask |
 		NSMiniaturizableWindowMask | NSResizableWindowMask;
 
-	// create a cocoa window with the size provided by the mode parameter
-	NSWindow* cocoa_window = [[NSWindow alloc]
+	// create a cocoa window with the size provided by the mode parameter (it keeps the keyboard in fullscreen)
+	NSWindow* cocoa_window = [[CocoaGL3Window alloc]
 		initWithContentRect:NSMakeRect(0, 0, mode.Width, mode.Height)
 		styleMask:styleMask backing:NSBackingStoreBuffered defer:NO];
 
@@ -1798,19 +1819,22 @@ bool CDriverGL3::createWindow(const GfxMode &mode)
 	}
 
 	// create an application delegate
-	CocoaApplicationDelegate* appDelegate =
-		[[CocoaApplicationDelegate alloc] initWithDriver:this];
+	CocoaGL3ApplicationDelegate* appDelegate =
+		[[CocoaGL3ApplicationDelegate alloc] initWithDriver:this];
 
 	// set the application delegate, this will handle window/app close events
-	[NSApp setDelegate:(id<NSFileManagerDelegate>)appDelegate];
+	[NSApp setDelegate:(id<NSApplicationDelegate>)appDelegate];
 
 	// bind the close button of the window to applicationShouldTerminate
 	id closeButton = [cocoa_window standardWindowButton:NSWindowCloseButton];
 	[closeButton setAction:@selector(applicationShouldTerminate:)];
 	[closeButton setTarget:appDelegate];
 
-	// set the delegate which will handle window move events
-	[cocoa_window setDelegate:[[CocoaWindowDelegate alloc] initWithDriver:this]];
+	// set the delegate which will handle window move and focus events (the delegate of a window made
+	// before is detached, as it watches every window)
+	[m_WindowDelegate detachDriver];
+	m_WindowDelegate = [[CocoaGL3WindowDelegate alloc] initWithDriver:this];
+	[cocoa_window setDelegate:m_WindowDelegate];
 
 	// set the window to non transparent
 	[cocoa_window setOpaque:YES];
@@ -1899,6 +1923,12 @@ bool CDriverGL3::createWindow(const GfxMode &mode)
 #endif // NL_OS_UNIX
 
 	_win = window;
+
+#ifdef NL_OS_MAC
+	// the window became the key window before it was the driver's, and need not be (the application may
+	// not be active)
+	updateWindowFocus();
+#endif
 
 	_CurrentMode.Width = mode.Width;
 	_CurrentMode.Height = mode.Height;
@@ -1998,6 +2028,20 @@ bool CDriverGL3::destroyWindow()
 
 	if (_DestroyWindow)
 	{
+		// the dock and the menu bar get their behaviour back, and a new window starts windowed
+		if (m_FullscreenWindow)
+		{
+#ifdef NL_MAC_VERSION_10_6_UP
+			[NSApp setPresentationOptions:m_WindowedPresentationOptions];
+#endif
+			m_FullscreenWindow = false;
+		}
+
+		// the delegate watches every window, it must not reach the driver any more (it is not released,
+		// as a window does not retain its delegate)
+		[m_WindowDelegate detachDriver];
+		m_WindowDelegate = nil;
+
 		[[containerView() window] release];
 		[containerView() release];
 		[_glView release];
@@ -2099,8 +2143,22 @@ bool CDriverGL3::setWindowStyle(EWindowStyle windowStyle)
 
 #elif defined(NL_OS_MAC)
 
+	NSWindow *window = [containerView() window];
+
+	// the bits of the title bar, the only ones fullscreen takes away and gives back
+	const NSUInteger titleBarMask = NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask | NSResizableWindowMask;
+
+#if defined(MAC_OS_X_VERSION_10_7) && MAC_OS_X_VERSION_MAX_ALLOWED >= MAC_OS_X_VERSION_10_7
+	// in a full screen space of macOS (the green button), the style mask may only change in a transition of AppKit's
+	if ([window styleMask] & NSFullScreenWindowMask)
+	{
+		nlwarning("3D: The window is in a full screen space of macOS, it keeps its style until it leaves that space");
+		return false;
+	}
+#endif
+
 	// leave fullscreen mode, enter windowed mode
-	if (windowStyle == EWSWindowed && [containerView() isInFullScreenMode])
+	if (windowStyle == EWSWindowed && m_FullscreenWindow)
 	{
 		// disable manual setting of back buffer size, cocoa handles this
 		// automatically as soon as the view gets resized
@@ -2111,18 +2169,32 @@ bool CDriverGL3::setWindowStyle(EWindowStyle windowStyle)
 			nlerror("cannot disable kCGLCESurfaceBackingSize (%s)",
 				CGLErrorString(error));
 
-		// pull the view back from fullscreen restoring window options
-		[containerView() exitFullScreenModeWithOptions:nil];
+		// give the dock, the menu bar and the window back what they had before fullscreen (the title is cleared
+		// when the title bar comes back)
+#ifdef NL_MAC_VERSION_10_6_UP
+		[NSApp setPresentationOptions:m_WindowedPresentationOptions];
+		NSString *title = [[window title] copy];
+		[window setStyleMask:([window styleMask] & ~titleBarMask) | m_WindowedStyleMask];
+		[window setTitle:title];
+		[title release];
+#endif
+		[window setFrame:m_WindowedFrame display:YES];
+		m_FullscreenWindow = false;
+
+		// the title bar may have new buttons, bind the close button to applicationShouldTerminate again
+		id closeButton = [window standardWindowButton:NSWindowCloseButton];
+		[closeButton setAction:@selector(applicationShouldTerminate:)];
+		[closeButton setTarget:[NSApp delegate]];
 
 		// let the gl view receive key events
-		[[containerView() window] makeFirstResponder:_glView];
+		[window makeFirstResponder:_glView];
 
 		// bring the window containing the gl view to the front
-		[[containerView() window] makeKeyAndOrderFront:nil];
+		[window makeKeyAndOrderFront:nil];
 	}
 
 	// enter fullscreen, leave windowed mode
-	else if (windowStyle == EWSFullscreen && ![containerView() isInFullScreenMode])
+	else if (windowStyle == EWSFullscreen && !m_FullscreenWindow)
 	{
 		// enable manual back buffer size for mode setting in fullscreen
 		CGLError error = CGLEnable((CGLContextObj)[_ctx CGLContextObj],
@@ -2132,25 +2204,36 @@ bool CDriverGL3::setWindowStyle(EWindowStyle windowStyle)
 			nlerror("cannot enable kCGLCESurfaceBackingSize (%s)",
 				CGLErrorString(error));
 
-		// put the view in fullscreen mode, hiding the dock but enabling the menubar
-		// to pop up if the mouse hits the top screen border.
-		// NOTE: withOptions:nil disables <CMD>+<Tab> application switching!
-#if defined(MAC_OS_X_VERSION_10_6) && MAC_OS_X_VERSION_MAX_ALLOWED >= MAC_OS_X_VERSION_10_6
-		[containerView() enterFullScreenMode:[NSScreen mainScreen] withOptions:
-			[NSDictionary dictionaryWithObjectsAndKeys:
-				[NSNumber numberWithInt:
-					NSApplicationPresentationHideDock |
-					NSApplicationPresentationAutoHideMenuBar],
-				NSFullScreenModeApplicationPresentationOptions, nil]];
+		// The window itself covers the screen, without a title bar; the dock is hidden and the menu bar pops up when
+		// the mouse hits the top screen border, and <CMD>+<Tab> still switches applications. NSView
+		// enterFullScreenMode moved the view to a window of its own and left this one on screen, empty.
+#ifdef NL_MAC_VERSION_10_6_UP
+		m_WindowedPresentationOptions = [NSApp presentationOptions];
+		m_WindowedStyleMask = [window styleMask] & titleBarMask;
+		m_WindowedFrame = [window frame];
+		m_FullscreenWindow = true;
+
+		// the screen of the window, the main screen (that of the key window) only for a window on no screen
+		NSScreen *screen = [window screen];
+		if (screen == nil)
+			screen = [NSScreen mainScreen];
+
+		// the title is cleared when the title bar goes
+		NSString *title = [[window title] copy];
+		[NSApp setPresentationOptions:NSApplicationPresentationHideDock | NSApplicationPresentationAutoHideMenuBar];
+		[window setStyleMask:[window styleMask] & ~titleBarMask];
+		[window setTitle:title];
+		[title release];
+		[window setFrame:[screen frame] display:YES];
 #endif
-		/*
-			TODO check if simply using NSView enterFullScreenMode is a good idea.
-			 the context can be set to full screen as well, performance differences?
-		*/
 
 		// let the gl view receive key events
-		[[containerView() window] makeFirstResponder:_glView];
+		[window makeFirstResponder:_glView];
+		[window makeKeyAndOrderFront:nil];
 	}
+
+	// the key state of the window may have changed
+	updateWindowFocus();
 
 #elif defined(NL_OS_UNIX) && !defined(__EMSCRIPTEN__)
 
@@ -2559,6 +2642,10 @@ bool CDriverGL3::getModes(std::vector<GfxMode> &modes)
 				// nldebug(" Display 0x%x: Mode %dx%d, %d BPP", dspy, w, h, bpp);
 			}
 		}
+
+#if defined(MAC_OS_X_VERSION_10_6) && MAC_OS_X_VERSION_MAX_ALLOWED >= MAC_OS_X_VERSION_10_6
+		CFRelease(modeList);
+#endif
 	}
 
 #elif defined (NL_OS_UNIX) && !defined(__EMSCRIPTEN__)
@@ -2742,7 +2829,7 @@ bool CDriverGL3::getCurrentScreenMode(GfxMode &mode)
 	mode.Depth     = NSBitsPerPixelFromDepth([screen depth]);
 
 	// in fullscreen mode
-	if ([containerView() isInFullScreenMode])
+	if (m_FullscreenWindow)
 	{
 		// return the size of the back buffer (like having switched monitor mode)
 		mode.Windowed  = false;
@@ -3720,7 +3807,7 @@ void CDriverGL3::getWindowSize(uint32 &width, uint32 &height)
 	else
 	{
 #ifdef NL_OS_MAC
-		if ([containerView() isInFullScreenMode])
+		if (m_FullscreenWindow)
 		{
 			width = _backBufferWidth;
 			height = _backBufferHeight;
@@ -3776,7 +3863,7 @@ void CDriverGL3::setWindowSize(uint32 width, uint32 height)
 #elif defined(NL_OS_MAC)
 
 	// for fullscreen mode, adjust the back buffer size to desired resolution
-	if ([containerView() isInFullScreenMode])
+	if (m_FullscreenWindow)
 	{
 		// disable and re-enable fullscreen
 		// fixes #1062 of the former issue tracker

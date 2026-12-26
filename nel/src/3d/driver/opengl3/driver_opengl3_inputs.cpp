@@ -45,6 +45,11 @@ using namespace NLMISC;
 namespace NL3D {
 namespace NLDRIVERGL3 {
 
+#ifdef NL_OS_MAC
+// whether the cursor is shown, macOS keeps a hide count of its own (see showCursor)
+static bool s_CursorVisible = true;
+#endif
+
 // *************************************************************************************
 CDriverGL3::CCursor::CCursor() : ColorDepth(CDriverGL3::ColorDepth32),
 								OrigHeight(32),
@@ -460,21 +465,22 @@ void CDriverGL3::showCursor(bool b)
 	// the cursor was hidden.
 
 	CGDisplayErr error  = kCGErrorSuccess;
-	static bool visible = true;
 
-	if (b && !visible)
+	if (b && !s_CursorVisible)
 	{
 		error = CGDisplayShowCursor(kCGDirectMainDisplay);
-		visible = true;
+		s_CursorVisible = true;
 	}
-	else if (!b && visible)
+	else if (!b && s_CursorVisible)
 	{
 		error = CGDisplayHideCursor(kCGDirectMainDisplay);
-		visible = false;
+		s_CursorVisible = false;
 	}
 
 	if (error != kCGErrorSuccess)
 		nlerror("cannot show / hide cursor");
+
+	updateMouseRelative();
 
 #elif defined(__EMSCRIPTEN__)
 
@@ -514,6 +520,12 @@ void CDriverGL3::setMousePos(float x, float y)
 	if (_win == EmptyWindow)
 		return;
 
+#ifdef NL_OS_MAC
+	// a window without the focus keeps the cursor of the other applications
+	if (!_WindowFocus)
+		return;
+#endif
+
 	sint x1 = (sint)((float)_CurrentMode.Width*x);
 	sint y1 = (sint)((float)_CurrentMode.Height*(1.0f-y));
 
@@ -532,6 +544,12 @@ void CDriverGL3::setMousePos(float x, float y)
 
 #elif defined(NL_OS_MAC)
 
+	_EventEmitter.setMousePos(x, y);
+
+	// a relative mouse has only NeL's position, the cursor stays where it is
+	if (_EventEmitter.isMouseRelative())
+		return;
+
 	// CG wants absolute coordinates related to first screen's top left
 
 	// get the first screen's (conaints menubar) rect (this is not mainScreen)
@@ -539,7 +557,7 @@ void CDriverGL3::setMousePos(float x, float y)
 
 	// get the rect (position, size) of the window
 	NSRect windowRect;
-	if ([containerView() isInFullScreenMode])
+	if (m_FullscreenWindow)
 		windowRect = [[[containerView() window] screen] frame];
 	else
 		windowRect = [[containerView() window] frame];
@@ -556,6 +574,9 @@ void CDriverGL3::setMousePos(float x, float y)
 
 	if (error != kCGErrorSuccess)
 		nlerror("cannot set mouse position");
+
+	// after a warp, macOS keeps the cursor where it is for a moment, unless it is associated with the mouse again
+	CGAssociateMouseAndMouseCursorPosition(true);
 
 #elif defined (NL_OS_UNIX) && !defined(__EMSCRIPTEN__)
 
@@ -592,6 +613,8 @@ void CDriverGL3::setCapture (bool b)
 	// no need to capture
 	_MouseCaptured = b;
 
+	updateMouseRelative();
+
 #elif defined (NL_OS_UNIX) && !defined(__EMSCRIPTEN__)
 
 	if (b /* && isSystemCursorInClientArea() && !isSystemCursorCaptured()*/) // capture the cursor.
@@ -610,6 +633,37 @@ void CDriverGL3::setCapture (bool b)
 #endif // NL_OS_UNIX
 }
 
+#ifdef NL_OS_MAC
+// ***************************************************************************
+void CDriverGL3::updateMouseRelative()
+{
+	// A captured hidden cursor belongs to NeL, as in the free look: the mouse moves NeL's own position and
+	// the cursor stays where it is. NeL then never warps it, as macOS keeps a cursor still for a moment
+	// after a warp, which stops the free look each time it centres the cursor.
+	// (only in a window the driver made: a view of another toolkit's window gets no focus changes)
+	bool relative = _MouseCaptured && !s_CursorVisible && _WindowFocus && _DestroyWindow;
+	if (relative == _EventEmitter.isMouseRelative())
+		return;
+
+	_EventEmitter.setMouseRelative(relative);
+
+	if (relative)
+	{
+		CGAssociateMouseAndMouseCursorPosition(false);
+	}
+	else
+	{
+		// the cursor comes back where NeL's position is (without the focus, setMousePos does not move it)
+		float x, y;
+		_EventEmitter.getMousePos(x, y);
+		clamp(x, 0.f, 1.f);
+		clamp(y, 0.f, 1.f);
+		setMousePos(x, y);
+		CGAssociateMouseAndMouseCursorPosition(true);
+	}
+}
+#endif
+
 // ***************************************************************************
 bool CDriverGL3::isSystemCursorInClientArea()
 {
@@ -617,6 +671,8 @@ bool CDriverGL3::isSystemCursorInClientArea()
 	{
 #ifdef NL_OS_WINDOWS
 		return IsWindowVisible(_win) != FALSE;
+#elif defined(NL_OS_MAC)
+		return _WindowFocus;
 #endif
 	}
 	else
@@ -656,6 +712,9 @@ bool CDriverGL3::isSystemCursorInClientArea()
 		{
 			return false;
 		}
+#elif defined(NL_OS_MAC)
+		// TODO: probably wrong if NeL window is docked inside parent (ie QT widget)
+		return _WindowFocus;
 #endif
 	}
 
