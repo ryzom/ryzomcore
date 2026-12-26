@@ -1273,7 +1273,11 @@ CGameItemPtr CGameItem::getItemCopy(uint keep)
 //-----------------------------------------------
 uint32 CGameItem::sendNameId(CCharacter * user)
 {
-	nlassert(_Form != 0);
+	if (_Form == NULL)
+	{
+		nlwarning("<CGameItem::sendNameId> item %s of sheet %s has no form, it gets no name", _ItemId.toString().c_str(), _SheetId.toString().c_str());
+		return 0;
+	}
 	if (_Form->Family != ITEMFAMILY::SCROLL_R2)
 	{
 		if (_PhraseId && !_PhraseId->empty())
