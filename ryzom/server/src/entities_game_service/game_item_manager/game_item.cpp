@@ -1362,6 +1362,8 @@ void CGameItem::clear()
 	_LockedByOwner = false;
 	_Movable = false;
 	_UnMovable = false;
+	// an item that is loaded gets no other value, and its entry may have held the ticket of an animal before
+	_PetIndex = ~0;
 
 	_AccessGrade = DefaultAccessGrade;
 
