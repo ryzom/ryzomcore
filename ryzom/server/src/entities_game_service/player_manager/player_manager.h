@@ -449,9 +449,10 @@ public :
 	//std::map< NLMISC::CEntityId, CCharacter *>& getCharacter() { return _Characters; }
 
 	/**
-	 * Synchronize client ryzom time and day
+	 * Send the offset of the Ryzom clock (see the command addTime) to a client / to all clients
 	 */
-	void synchronizeClientRyzomTime( uint32 ticks, float time, uint32 day );
+	void synchronizeClientRyzomTime( const NLMISC::CEntityId &charId );
+	void synchronizeClientsRyzomTime();
 
 	
 	/**

@@ -1582,6 +1582,7 @@ nlassert(nodeLeaf->getType() == ICDBStructNode::TEXT);
 	if (!packingSheets) CZoneManager::getInstance().init();
 	/// Init Time and season manager
 	if (!packingSheets) CTimeDateSeasonManager::init();
+	if (!packingSheets) initRyzomTimeOffset();
 	/// Init weather look-up helper
 	if (!packingSheets) WeatherEverywhere.init();
 
@@ -2057,6 +2058,9 @@ void cbMirrorUp( const std::string &serviceName, NLNET::TServiceId serviceId, vo
 
 		// clean orphan target lists
 		cleanOrphanTargetLists( serviceId );
+
+		// give it the Ryzom clock, it may have been moved by the command addTime
+		sendRyzomTimeOffsetToAIS( serviceId );
 
 		return;
 	}

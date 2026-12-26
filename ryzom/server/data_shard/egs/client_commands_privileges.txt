@@ -11,6 +11,7 @@ addGuildMember				:DEV:SGM:GM:EM:					// Add a new member to a guild: <guild nam
 addGuildXp					:DEV:SGM:GM:EM:					// Add xp to a guild: <guild name> <xp (positive or negative)>
 addPetAnimal				:DEV:SGM:GM:EM:					// Add pet animal to character: <PetTicket>
 addPosFlag					:DEV:SGM:GM:EM:					// Add a new position flag: <flag name>
+addTime						:DEV:							// Move the Ryzom clock, no parameter shows it: [<hours, -2160 to 2160> | reset]
 addSkillPoints				:DEV:SGM:GM:EM:					// Add skill points of given type (Fight=0, Magic=1, Craft=2, Harvest=3): <SP type [0..3]> <nb SP>
 addXPToSkill				:DEV:SGM:GM:EM:					// Gain experience in the given skill: <xp> <skill> [<count>]
 broadcast					:DEV:SGM:GM:EM:VG:				// Broadcast a message: [repeat=<num repeat> or during=<time in seconds>] [every=<delay in secondes>] <message>
