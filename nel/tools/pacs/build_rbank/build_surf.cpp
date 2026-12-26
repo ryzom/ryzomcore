@@ -809,7 +809,7 @@ void	NLPACS::CZoneTessellation::checkSameLandscapeHmBinds(const NL3D::CLandscape
 		{
 			nlwarning("ERROR: The zone %s is %s in the landscape while it is %s in the landscape_with_No_Heightmap", 
 				zoneName.c_str(), zone == nullptr ? "not present":"present", zoneNoHm == nullptr ? "not present":"present");
-			exit(0);
+			throw Exception("the zone %s is not in both landscapes", zoneName.c_str());
 		}
 		// else if both are valid
 		else if(zone && zoneNoHm)
@@ -821,7 +821,7 @@ void	NLPACS::CZoneTessellation::checkSameLandscapeHmBinds(const NL3D::CLandscape
 			{
 				nlwarning("ERROR: The zone %s has %d Patchs in the landscape while it has %d Patchs in the landscape_with_No_Heightmap", 
 					zoneName.c_str(), numPatchs, numPatchsNoHm);
-				exit(0);
+				throw Exception("the zone %s has another number of patches without heightmap", zoneName.c_str());
 			}
 			else
 			{
@@ -889,7 +889,7 @@ void	NLPACS::CZoneTessellation::checkSameLandscapeHmBinds(const NL3D::CLandscape
 					{
 						nlwarning("%s", errors[j].c_str());
 					}
-					exit(0);
+					throw Exception("the zone %s has other binds without heightmap", zoneName.c_str());
 				}
 			}
 		}

@@ -19,7 +19,8 @@
 
 #include <string>
 
-void		processAllPasses(std::string &zoneName);
+// return false if the zone was refused
+bool		processAllPasses(std::string &zoneName);
 /*
 void		tessellateAndMoulineZone(std::string &zoneName);
 void		processRetriever(std::string &zoneName);
