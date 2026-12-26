@@ -1188,7 +1188,8 @@ void prelogInit()
 		switch(ClientCfg.Driver3D)
 		{
 			case CClientConfig::DrvAuto:
-#if INTPTR_MAX == INT64_MAX && defined(NL_OPENGL3_AVAILABLE)
+// (not on macOS: OpenGL 4.1 at most has no buffer storage, and the OpenGL3 driver is slower there than the classic one)
+#if INTPTR_MAX == INT64_MAX && defined(NL_OPENGL3_AVAILABLE) && !defined(NL_OS_MAC)
 				driver = UDriver::OpenGl3;
 #elif defined(NL_OS_WINDOWS) && defined(NL_DIRECT3D_AVAILABLE)
 				driver = UDriver::Direct3d;

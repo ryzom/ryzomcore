@@ -262,14 +262,14 @@ bool CHardware::isDriver3DInstalled(TDriver3D driver) const
 
 TDriver3D CHardware::getAutoDriver3D() const
 {
-	// What the client makes of Auto is decided when it is built (init.cpp): OpenGL3 in a 64-bit build that has it,
-	// else Direct3D on Windows in a build that has it, else OpenGL. The tools are built with the client, from the
-	// same options.
+	// What the client makes of Auto is decided when it is built (init.cpp): OpenGL3 in a 64-bit build that has it
+	// (not on macOS, where it stays a driver to choose by name), else Direct3D on Windows in a build that has it, else
+	// OpenGL. The tools are built with the client, from the same options.
 	TDriver3D driver = Driver3DOpenGL;
 #if defined(NL_OS_WINDOWS) && defined(NL_DIRECT3D_AVAILABLE)
 	driver = Driver3DDirect3D;
 #endif
-#ifdef NL_OPENGL3_AVAILABLE
+#if defined(NL_OPENGL3_AVAILABLE) && !defined(NL_OS_MAC)
 	if (sizeof(void *) == 8)
 		driver = Driver3DOpenGL3;
 #endif
