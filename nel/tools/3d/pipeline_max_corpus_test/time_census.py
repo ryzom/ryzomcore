@@ -8,7 +8,7 @@ nodes and the files that have one, and of those whose value the file stores, how
 
   time_census.py --bin <dir of pipeline_max_corpus_test> [--graphics <dir>] [-j N] [--out <file>]
 
-The graphics folder defaults to the environment variable NEL_GRAPHICS_DIR; without one the run is skipped (exit 77).
+Without the graphics folder (--graphics, or the default of corpus_folders.py) the run is skipped (exit 77).
 -j: the processes run at once (default: the processors less two). Exit 1 when a file fails to load.
 """
 
@@ -18,6 +18,9 @@ import concurrent.futures
 import os
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders  # the default of the graphics folder and the skip lines
 
 SKIP_CODE = 77
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
@@ -51,12 +54,13 @@ def run_one(exe, path):
 def main():
 	ap = argparse.ArgumentParser()
 	ap.add_argument('--bin', required=True)
-	ap.add_argument('--graphics', default=os.environ.get('NEL_GRAPHICS_DIR', ''))
+	ap.add_argument('--graphics', default=corpus_folders.DEFAULT_GRAPHICS, help='the graphics folder (default: %(default)s)')
 	ap.add_argument('-j', '--jobs', type=int, default=max(1, (os.cpu_count() or 4) - 2))
 	ap.add_argument('--out', default='')
 	args = ap.parse_args()
-	if not args.graphics or not os.path.isdir(args.graphics):
-		print('SKIP: no graphics folder (--graphics or NEL_GRAPHICS_DIR)')
+	skip = corpus_folders.skip_missing_folders([(args.graphics, '--graphics')])
+	if skip:
+		print(skip)
 		return SKIP_CODE
 	exe = os.path.join(args.bin, 'pipeline_max_corpus_test' + ('.exe' if os.name == 'nt' else ''))
 	files = list_max(args.graphics)

@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import xml_compare  # same-directory parsed XML comparison
-import corpus_folders  # the reference folder, required
+import corpus_folders  # the folders: the reference (required) and the defaults
 import workspace  # the source folders of the export processes, as the workspace gives them
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
@@ -61,10 +61,10 @@ def export_path(tempdir, pid, index, path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--graphics", default=os.path.expanduser("~/ryzomcore_graphics"))
-    ap.add_argument("--workspace", default=os.path.expanduser("~/ryzomcore_leveldesign/workspace"))
-    ap.add_argument("--ref", default=os.path.expanduser("~/pipeline_export"))
-    ap.add_argument("--bin", default=os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin"))
+    ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
+    ap.add_argument("--workspace", default=corpus_folders.DEFAULT_WORKSPACE)
+    ap.add_argument("--ref", default=corpus_folders.DEFAULT_REFERENCE)
+    ap.add_argument("--bin", default=corpus_folders.DEFAULT_BIN)
     ap.add_argument("--t1", action="store_true")
     ap.add_argument("--t2", action="store_true")
     ap.add_argument("--t3", action="store_true")

@@ -16,15 +16,21 @@ it from. Each script prints the folders it reads.
 | `NEL_CORPUS_WORKSPACE` | `--workspace` | The build workspace: the source folders of each process. |
 | `NEL_CORPUS_REFERENCE` | `--ref`, `--igref`, `--ref-biped`, `--ref-nonbiped`, `--ref-direct` | The reference export, laid out as the pipeline's export tree (`<group>/<project>/<output folder>`). |
 | `NEL_CORPUS_SMALLBANKS` | `--smallbanks` | The folder holding `ecosystems/<eco>/smallbank/<eco>.smallbank`. For an export of the pipeline this is the reference itself; for an export made by the modelling program it is its `_inputs` folder. |
+| `NEL_CORPUS_BIPED_REGEN` | `--regen` | The regenerated biped rigs with their `manifest.txt` (`gen_biped_regen.py`), of the regeneration gate. |
+| `NEL_CORPUS_SNOWBALLS` | `--snowballs` | The snowballs sources, which `rpo_paint_corpus.py` and `pm_encode_corpus.py` judge as well. Their counts are in no floor. Empty, the default: not read. |
+| `NEL_CORPUS_VS2008_BIN` | `--bin` | The programs of the VS2008/Wine build the `*_vs2008` gates run. The other gates run those of the build tree. |
 
-The defaults are the folders under the home folder the scripts used before (`~/ryzomcore_graphics`,
-`~/ryzomcore_leveldesign/workspace`, `~/pipeline_export`). The graphics folder defaults to the environment variable
-`NEL_GRAPHICS_DIR` instead when it is set at the first configure (the folder the test programs of the tree read); the
-cache keeps that value. `export_nodes_test.py`, `mtl_census.py` and `mtl_write_corpus.py`, run by hand without
-`--graphics`, read `NEL_GRAPHICS_DIR` themselves.
+The defaults are the folders under the home folder (`~/ryzomcore_graphics`, `~/ryzomcore_leveldesign/workspace`,
+`~/pipeline_export`, `~/biped_regen`, `~/build_vs2008_wine_pipeline/winebin`). The graphics folder defaults to the
+environment variable `NEL_GRAPHICS_DIR` instead when it is set at the first configure (the folder the test programs of
+the tree read); the cache keeps that value.
 
-`rpo_paint_corpus.py` and `pm_encode_corpus.py` also read the snowballs sources (`--snowballs`, which the gates do not
-give: `~/snowballs_source`) when that folder is there, and say whether they read it.
+A script run by hand without an option takes the same defaults, from `corpus_folders.py`: `NEL_GRAPHICS_DIR` or else
+`~/ryzomcore_graphics`, and the folders of `~/pipeline_export` for the references of every kind.
+
+The outputs of a run go into a folder of the run's own in the temporary folder, removed at the end; one given by
+`--out`, `--output` or `--workdir` is kept. The folder of each source file is emptied before its export, so a gate never
+judges what an earlier run wrote.
 
 The instance group tools read the file of a particle system where the system stores it, in the graphics folder: no
 script gives them a particle folder.

@@ -46,6 +46,7 @@ IDENTIFIED = set(int(x, 16) for x in """
 """.split())
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import corpus_folders  # the defaults of the folders
 
 def dump_rig(dump, full):
     """The output of the rig dump of a file, None when it does not run."""
@@ -55,11 +56,10 @@ def dump_rig(dump, full):
         return None
 
 def main():
-    home = os.path.expanduser("~")
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--bin", default=os.path.join(home, "ryzomcore/build/nel-pipeline/bin"))
-    ap.add_argument("--graphics", default=os.path.join(home, "ryzomcore_graphics"))
-    ap.add_argument("--workspace", default=os.path.join(home, "ryzomcore_leveldesign/workspace"))
+    ap.add_argument("--bin", default=corpus_folders.DEFAULT_BIN)
+    ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
+    ap.add_argument("--workspace", default=corpus_folders.DEFAULT_WORKSPACE)
     ap.add_argument("--sample", type=int, default=0, help="cap at N biped files (0 = all)")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()

@@ -19,6 +19,7 @@ own (two rigs of one name in different folders do not meet); the script takes th
 import argparse, concurrent.futures, os, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders  # the defaults of the folders
 from skel_corpus import enumerate_corpus, is_git_lfs_stub, is_biped, SKIP_CODE, EXE
 
 HEADER = r'''-- ============================================================================
@@ -168,11 +169,10 @@ close gMan
 
 
 def main():
-    home = os.path.expanduser("~")
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--graphics", default=os.path.join(home, "ryzomcore_graphics"))
-    ap.add_argument("--workspace", default=os.path.join(home, "ryzomcore_leveldesign/workspace"))
-    ap.add_argument("--bin", default=os.path.join(home, "ryzomcore/build/nel-pipeline/bin"))
+    ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
+    ap.add_argument("--workspace", default=corpus_folders.DEFAULT_WORKSPACE)
+    ap.add_argument("--bin", default=corpus_folders.DEFAULT_BIN)
     ap.add_argument("--out", default="biped_regen_max9.ms")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()

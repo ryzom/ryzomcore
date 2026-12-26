@@ -15,14 +15,14 @@ Tiers here:
          figure-mode world transforms from the regen .max; compared bone-by-bone against the
          manifest.txt ground truth (pos euclidean, rot double-cover quat distance).
 
-Defaults are the layout on Kaetemi's machine; self-skips (exit 77) when ~/biped_regen or the
-binaries aren't present.
+The regenerated corpus is the folder --regen; self-skips (exit 77) when it or the binaries aren't present.
 """
 
 import argparse, collections, os, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders  # the defaults of the folders and the skip lines
 import round_trip  # the round trip of the corpus tool and its verdict
 
 SKIP_CODE = 77
@@ -104,10 +104,9 @@ def role_of(mid, mlink):
 
 
 def main():
-    home = os.path.expanduser("~")
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--regen", default=os.path.join(home, "biped_regen"))
-    ap.add_argument("--bin", default=os.path.join(home, "ryzomcore/build/nel-pipeline/bin"))
+    ap.add_argument("--regen", default=corpus_folders.DEFAULT_BIPED_REGEN)
+    ap.add_argument("--bin", default=corpus_folders.DEFAULT_BIN)
     ap.add_argument("--t12", action="store_true", help="run T1/T2 roundtrip")
     ap.add_argument("--gt", action="store_true", help="run decode-vs-manifest ground truth compare")
     ap.add_argument("--all", action="store_true")
@@ -129,10 +128,9 @@ def main():
         args.t12 = args.gt = True
 
     manifest_path = os.path.join(args.regen, "manifest.txt")
-    if not os.path.isdir(args.regen) or not os.path.isfile(manifest_path):
-        # the ctest gate gives no --regen (no cache variable): the folder is the default under the home folder
-        print(f"SKIP: no regenerated corpus with its manifest.txt in {args.regen} (--regen; the ctest gate gives none, "
-              f"its default is ~/biped_regen; the script of gen_biped_regen.py makes it)")
+    skip = corpus_folders.skip_missing_file(args.regen, "--regen", "manifest.txt")
+    if skip:
+        print(skip + "; the script of gen_biped_regen.py makes the regenerated corpus with its manifest.txt")
         sys.exit(SKIP_CODE)
     corpus_test = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
     export_skel = os.path.join(args.bin, "pipeline_max_export_skel" + EXE)

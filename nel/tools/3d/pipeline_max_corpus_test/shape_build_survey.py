@@ -7,7 +7,7 @@ file, and resolves the texture strings of its NeL materials through the path rul
 
 -j (--jobs): the files probed at once (default: the processors less two).
 
-The graphics folder defaults to NEL_GRAPHICS_DIR. Run it with the externals the test executable needs on PATH. Each
+The graphics folder is --graphics, or the default of corpus_folders.py. Run it with the externals the test executable needs on PATH. Each
 file is probed by the test executable's probe mode (CUTMaxShapeProbe.File with NEL_SHAPE_PROBE_FILE): the
 pipeline_max library aborts on input it does not expect, so a child process per file keeps one abort from ending
 the survey. NL_REPORT_TOOL=0 keeps the crash report tool off. The probe builds twice: with the exporter's node
@@ -27,6 +27,9 @@ import os
 import re
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders  # the default of the graphics folder and the skip lines
 
 GTEST_PREFIXES = ('[==========]', '[----------]', '[ RUN      ]', '[       OK ]', '[  PASSED  ]', '[  FAILED  ]',
                   '[  SKIPPED ]', 'Running main()', 'Note: Google Test filter')
@@ -154,7 +157,7 @@ def analyse(rel, code, text, stats):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--bin', required=True)
-    ap.add_argument('--graphics', default=os.environ.get('NEL_GRAPHICS_DIR'))
+    ap.add_argument('--graphics', default=corpus_folders.DEFAULT_GRAPHICS)
     ap.add_argument('-j', '--jobs', type=int, default=max(1, (os.cpu_count() or 4) - 2))
     ap.add_argument('--match')
     ap.add_argument('--limit', type=int, default=0)
@@ -162,8 +165,9 @@ def main():
     ap.add_argument('--textures-only', action='store_true')
     ap.add_argument('--tex-tsv')
     a = ap.parse_args()
-    if not a.graphics or not os.path.isdir(a.graphics):
-        print('SKIP: no graphics folder (--graphics or NEL_GRAPHICS_DIR)')
+    skip = corpus_folders.skip_missing_folders([(a.graphics, '--graphics')])
+    if skip:
+        print(skip)
         return 77
     graphics = a.graphics.replace('\\', '/').rstrip('/')
     exe = os.path.join(a.bin, 'nel_max_shape_build_test' + ('.exe' if os.name == 'nt' else ''))

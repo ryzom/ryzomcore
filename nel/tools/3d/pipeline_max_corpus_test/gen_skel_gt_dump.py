@@ -24,6 +24,7 @@ The graphics database root on the Max machine is a GFX_ROOT variable at the top 
 import argparse, os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders  # the defaults of the folders
 from skel_corpus import enumerate_corpus, is_git_lfs_stub, SKIP_CODE
 
 HEADER = r'''-- ============================================================================
@@ -117,10 +118,9 @@ resetMaxFile #noPrompt
 
 
 def main():
-    home = os.path.expanduser("~")
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--graphics", default=os.path.join(home, "ryzomcore_graphics"))
-    ap.add_argument("--workspace", default=os.path.join(home, "ryzomcore_leveldesign/workspace"))
+    ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
+    ap.add_argument("--workspace", default=corpus_folders.DEFAULT_WORKSPACE)
     ap.add_argument("--out", default="skel_gt_dump_max9.ms")
     args = ap.parse_args()
 

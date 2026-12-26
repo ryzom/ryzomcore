@@ -34,11 +34,11 @@ Known budgeted deviations (see pipeline_max_design.md section 10h):
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
-import argparse, collections, concurrent.futures, os, shutil, struct, subprocess, sys, tempfile
+import argparse, collections, concurrent.futures, os, struct, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import xml_compare  # same-directory parsed XML comparison
-import corpus_folders  # the reference and the smallbank folders
+import corpus_folders  # the folders: the reference and the smallbanks (required), the defaults, the outputs of the run
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 
@@ -48,10 +48,6 @@ SAME_NAME_KINDS = ("ligo_zone", "ligo_zoneligo")
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
-
-DEF_GRAPHICS = os.path.expanduser("~/ryzomcore_graphics")
-DEF_REF = os.path.expanduser("~/pipeline_export")
-DEF_BIN = os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin")
 
 # the ecosystems of the ligo bricks (landscape/ligo/<eco>/max), in the order the ligo tiers run them
 ECOSYSTEMS = ["desert", "jungle", "lacustre", "primes_racines"]
@@ -279,8 +275,7 @@ def run_t3(args, index, eco, path):
     base = os.path.splitext(os.path.basename(path))[0]
     # the folder of the file's own (brick_folder), emptied first: it holds what this export wrote
     outdir = brick_folder(args.workdir, eco, index)
-    if os.path.isdir(outdir):
-        shutil.rmtree(outdir)
+    corpus_folders.fresh_folder(outdir)
     os.makedirs(os.path.join(outdir, "zones"))
     os.makedirs(os.path.join(outdir, "zoneligos"))
     bank = corpus_folders.smallbank_path(args.smallbanks, eco)
@@ -335,13 +330,13 @@ def run_t3(args, index, eco, path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--graphics", default=DEF_GRAPHICS)
-    ap.add_argument("--ref", default=DEF_REF, help="the reference export")
-    ap.add_argument("--smallbanks", default=DEF_REF,
+    ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
+    ap.add_argument("--ref", default=corpus_folders.DEFAULT_REFERENCE, help="the reference export")
+    ap.add_argument("--smallbanks", default=corpus_folders.DEFAULT_REFERENCE,
                     help="the folder holding ecosystems/<eco>/smallbank/<eco>.smallbank (the _inputs folder of an export "
                          "made by the modelling program)")
-    ap.add_argument("--bin", default=DEF_BIN)
-    ap.add_argument("--workdir", default=os.path.join(tempfile.gettempdir(), "pipeline_max_zone_corpus.%d" % os.getpid()))
+    ap.add_argument("--bin", default=corpus_folders.DEFAULT_BIN)
+    ap.add_argument("--workdir", default=None, help="the folder of the outputs, kept (default: one of the run's own in the temporary folder, removed at its end)")
     ap.add_argument("--t1", action="store_true")
     ap.add_argument("--t2", action="store_true")
     ap.add_argument("--t3", action="store_true")
@@ -354,8 +349,8 @@ def main():
                          "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
-    args.graphics, args.ref, args.smallbanks, args.bin, args.workdir = (
-        os.path.normpath(p) for p in (args.graphics, args.ref, args.smallbanks, args.bin, args.workdir))
+    args.graphics, args.ref, args.smallbanks, args.bin = (
+        os.path.normpath(p) for p in (args.graphics, args.ref, args.smallbanks, args.bin))
     if args.all:
         args.t1 = args.t2 = args.t3 = True
     if not (args.t1 or args.t2 or args.t3):
@@ -391,6 +386,8 @@ def main():
         print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics")]))
         return SKIP_CODE
     print("%d corpus files" % len(corpus))
+    if args.t3:
+        args.workdir = corpus_folders.run_folder(args.workdir, "pipeline_max_zone_corpus")
 
     # the zones of one name several bricks of an ecosystem write (by the names of the bricks): asset errors, held against
     # the list

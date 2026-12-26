@@ -27,6 +27,7 @@ byte-identical or informational and unaffected by IK heuristics. Compares agains
 import argparse, os, random, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import corpus_folders  # the defaults of the folders
 from anim_corpus import compare_direct_float, enumerate_corpus, is_git_lfs_stub, is_biped, EXE
 
 # Known worst offenders (the strike/coup/run class) + historical flip-floppers, always included so
@@ -75,15 +76,14 @@ def build_subset(files, n_random, seed, ref_dir):
 
 
 def main():
-    home = os.path.expanduser("~")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--env", action="append", default=[], help="NAME=VAL override for the A run (default none = self-check; 'BASE' = none)")
     ap.add_argument("-n", type=int, default=220, help="random-sample size (default 220)")
     ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--bin", default=os.path.join(home, "ryzomcore/build/nel-pipeline/bin"))
-    ap.add_argument("--graphics", default=os.path.join(home, "ryzomcore_graphics"))
-    ap.add_argument("--workspace", default=os.path.join(home, "ryzomcore_leveldesign/workspace"))
-    ap.add_argument("--ref", default=os.path.join(home, "pipeline_export/common/characters/anim_export"))
+    ap.add_argument("--bin", default=corpus_folders.DEFAULT_BIN)
+    ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
+    ap.add_argument("--workspace", default=corpus_folders.DEFAULT_WORKSPACE)
+    ap.add_argument("--ref", default=os.path.join(corpus_folders.DEFAULT_REFERENCE, "common", "characters", "anim_export"))
     ap.add_argument("-j", "--jobs", type=int, default=12)
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name

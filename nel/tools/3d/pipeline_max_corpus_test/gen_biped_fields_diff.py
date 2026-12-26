@@ -15,12 +15,12 @@ import argparse, os, re, subprocess, sys
 from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import corpus_folders  # the defaults of the folders
 
 def main():
-    home = os.path.expanduser("~")
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("folder", help="folder holding f00_baseline.max + fNN_*.max from the probe")
-    ap.add_argument("--bin", default=os.path.join(home, "ryzomcore/build/nel-pipeline/bin"))
+    ap.add_argument("--bin", default=corpus_folders.DEFAULT_BIN)
     ap.add_argument("--out", default=None, help="dir for the per-case diff txts (default: <folder>/diffs)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name

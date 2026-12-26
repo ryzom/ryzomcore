@@ -12,7 +12,7 @@ Cache→node pairing is by (nFaces, nVerts) match among the file's Map Extender 
 resolution through the derived-object wiring isn't needed: sizes are unique per node in
 practice, and an ambiguous match still requires SOME cache to be bit-equal).
 
-Usage: mapext_plugin_check.py <manifest.txt> [--graphics ~/ryzomcore_graphics]
+Usage: mapext_plugin_check.py <manifest.txt> [--graphics <graphics folder>]
 """
 
 import argparse
@@ -21,6 +21,7 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import corpus_folders  # the default of the graphics folder
 from maxole import OLEFile
 
 
@@ -134,7 +135,7 @@ def parse_manifest(path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('manifest')
-    ap.add_argument('--graphics', default=os.path.expanduser('~/ryzomcore_graphics'))
+    ap.add_argument('--graphics', default=corpus_folders.DEFAULT_GRAPHICS)
     ap.add_argument('--tol', type=float, default=1e-6,
                     help='per-component UV tolerance (manifest floats print at 9 sig digits)')
     args = ap.parse_args()

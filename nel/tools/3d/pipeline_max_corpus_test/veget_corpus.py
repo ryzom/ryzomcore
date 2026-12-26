@@ -25,12 +25,12 @@ byte-identity present on the primes_racines sample, float-noise diffs on jungle.
 buckets are the interesting output.
 """
 
-import argparse, os, re, shutil, subprocess, sys, collections, tempfile
+import argparse, os, re, subprocess, sys, collections, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import veget_parse  # same-directory parsed .veget comparison
-import corpus_folders  # the reference folder, required
+import corpus_folders  # the folders: the reference (required), the defaults, the outputs of the run
 import workspace  # the source folders of the export processes, as the workspace gives them
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
@@ -70,11 +70,11 @@ def export_folder(out, eco, index):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--graphics", default=os.path.expanduser("~/ryzomcore_graphics"))
-    ap.add_argument("--workspace", default=os.path.expanduser("~/ryzomcore_leveldesign/workspace"))
-    ap.add_argument("--ref", default=os.path.expanduser("~/pipeline_export"))
-    ap.add_argument("--bin", default=os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin"))
-    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "veget_corpus_out.%d" % os.getpid()))
+    ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
+    ap.add_argument("--workspace", default=corpus_folders.DEFAULT_WORKSPACE)
+    ap.add_argument("--ref", default=corpus_folders.DEFAULT_REFERENCE)
+    ap.add_argument("--bin", default=corpus_folders.DEFAULT_BIN)
+    ap.add_argument("--out", default=None, help="the folder of the outputs, kept (default: one of the run's own in the temporary folder, removed at its end)")
     ap.add_argument("--t1", action="store_true")
     ap.add_argument("--t2", action="store_true")
     ap.add_argument("--t3", action="store_true")
@@ -91,8 +91,8 @@ def main():
                          "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
-    args.graphics, args.workspace, args.ref, args.bin, args.out = (
-        os.path.normpath(p) for p in (args.graphics, args.workspace, args.ref, args.bin, args.out))
+    args.graphics, args.workspace, args.ref, args.bin = (
+        os.path.normpath(p) for p in (args.graphics, args.workspace, args.ref, args.bin))
     if args.all:
         args.t1 = args.t2 = args.t3 = True
     if not (args.t1 or args.t2 or args.t3):
@@ -127,7 +127,7 @@ def main():
     t1_pass = t1_fail = t2_pass = t2_fail = stubs = 0
     export_fail = []
 
-    os.makedirs(args.out, exist_ok=True)
+    args.out = corpus_folders.run_folder(args.out, "veget_corpus_out")
 
     def run_file(indexed):
         index, (eco, path) = indexed
@@ -146,10 +146,7 @@ def main():
             # serial exported count, nondeterministically). One export call per .max means a
             # per-file dir needs no snapshot at all. The folder is the file's own by its index
             # (export_folder), emptied first: it holds what this export wrote.
-            outdir = export_folder(args.out, eco, index)
-            if os.path.isdir(outdir):
-                shutil.rmtree(outdir)
-            os.makedirs(outdir)
+            outdir = corpus_folders.fresh_folder(export_folder(args.out, eco, index))
             r = subprocess.run(export_command(export_bin, args.graphics, path, outdir), capture_output=True, text=True)
             res["t3rc"] = r.returncode
             res["t3out"] = r.stdout

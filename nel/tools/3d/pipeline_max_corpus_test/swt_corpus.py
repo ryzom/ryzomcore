@@ -14,7 +14,7 @@ an asset error printed with all its writers (same_name.py, against the list same
 import argparse, os, struct, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
-import corpus_folders  # the reference folder, required
+import corpus_folders  # the folders: the reference (required) and the defaults
 import workspace  # the source folders of the export processes, as the workspace gives them
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
@@ -59,12 +59,11 @@ def parse_swt(path):
     return out
 
 def main():
-    home = os.path.expanduser("~")
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--graphics", default=os.path.join(home, "ryzomcore_graphics"))
-    ap.add_argument("--workspace", default=os.path.join(home, "ryzomcore_leveldesign/workspace"))
-    ap.add_argument("--bin", default=os.path.join(home, "ryzomcore/build/nel-pipeline/bin"))
-    ap.add_argument("--ref", default=os.path.join(home, "pipeline_export/common/characters/swt"))
+    ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
+    ap.add_argument("--workspace", default=corpus_folders.DEFAULT_WORKSPACE)
+    ap.add_argument("--bin", default=corpus_folders.DEFAULT_BIN)
+    ap.add_argument("--ref", default=os.path.join(corpus_folders.DEFAULT_REFERENCE, "common", "characters", "swt"))
     ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
                     help="the outputs of one name several files of a project write, as the graphics folder has them (the "
                          "list of same_name.py)")

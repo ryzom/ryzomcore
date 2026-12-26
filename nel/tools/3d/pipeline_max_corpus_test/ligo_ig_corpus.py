@@ -50,7 +50,7 @@ import argparse, collections, os, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
-import corpus_folders
+import corpus_folders  # the folders: the reference (required), the defaults, the outputs of the run
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 import zone_corpus  # the ligo bricks (ligo_bricks)
@@ -60,11 +60,6 @@ SAME_NAME_KINDS = ("ligo_ig",)
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
-
-DEF_GRAPHICS = os.path.expanduser("~/ryzomcore_graphics")
-DEF_WORKSPACE = os.path.expanduser("~/ryzomcore_leveldesign/workspace")
-DEF_REF = os.path.expanduser("~/pipeline_export")
-DEF_BIN = os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin")
 
 
 # Diff budget (see the module docstring). Regression guard: any count beyond this fails --gate-t3. The last five
@@ -112,12 +107,12 @@ def expected_gone(as_listed, differing, complete):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--graphics", default=DEF_GRAPHICS)
-    ap.add_argument("--workspace", default=DEF_WORKSPACE,
+    ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
+    ap.add_argument("--workspace", default=corpus_folders.DEFAULT_WORKSPACE,
                     help="taken as every corpus script takes it with --graphics; this one reads no file of the workspace")
-    ap.add_argument("--ref", default=DEF_REF, help="the reference export")
-    ap.add_argument("--bin", default=DEF_BIN)
-    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "ligo_ig_corpus_out.%d" % os.getpid()))
+    ap.add_argument("--ref", default=corpus_folders.DEFAULT_REFERENCE, help="the reference export")
+    ap.add_argument("--bin", default=corpus_folders.DEFAULT_BIN)
+    ap.add_argument("--out", default=None, help="the folder of the outputs, kept (default: one of the run's own in the temporary folder, removed at its end)")
     ap.add_argument("--t1", action="store_true")
     ap.add_argument("--t2", action="store_true")
     ap.add_argument("--t3", action="store_true")
@@ -130,8 +125,8 @@ def main():
                          "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
-    args.graphics, args.workspace, args.ref, args.bin, args.out = (
-        os.path.normpath(p) for p in (args.graphics, args.workspace, args.ref, args.bin, args.out))
+    args.graphics, args.workspace, args.ref, args.bin = (
+        os.path.normpath(p) for p in (args.graphics, args.workspace, args.ref, args.bin))
     if args.all:
         args.t1 = args.t2 = args.t3 = True
     if not (args.t1 or args.t2 or args.t3):
@@ -177,7 +172,7 @@ def main():
     diff_details = []
     field_counter = collections.Counter()
 
-    os.makedirs(args.out, exist_ok=True)
+    args.out = corpus_folders.run_folder(args.out, "ligo_ig_corpus_out")
 
     def process_file(indexed):
         idx, (eco, path) = indexed
@@ -187,8 +182,7 @@ def main():
         if args.t2:
             res["t2"] = round_trip.run(corpus_bin, path, True, tempfile.gettempdir()).passed
         if args.t3:
-            outdir = os.path.join(args.out, "f%d" % idx)
-            os.makedirs(outdir, exist_ok=True)
+            outdir = corpus_folders.fresh_folder(os.path.join(args.out, "f%d" % idx))  # the folder of the file's own: it holds what this export wrote
             r = subprocess.run(export_command(export_bin, args.graphics, path, outdir), capture_output=True, text=True)
             if r.returncode != 0:
                 res["t3"] = ("exportfail", r.stderr[-500:] if r.stderr else "")

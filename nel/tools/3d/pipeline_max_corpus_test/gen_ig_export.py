@@ -21,10 +21,11 @@ Requires ~/ryzomcore_leveldesign (workspace) and ~/ryzomcore_graphics checkouts.
 import argparse, os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders  # the defaults of the folders
 import workspace  # the source folders of the export processes, as the workspace gives them
 
-WORKSPACE = os.path.expanduser("~/ryzomcore_leveldesign/workspace")
-GRAPHICS = os.path.expanduser("~/ryzomcore_graphics")
+WORKSPACE = corpus_folders.DEFAULT_WORKSPACE
+GRAPHICS = corpus_folders.DEFAULT_GRAPHICS
 
 HEADER = r'''-- ============================================================================
 -- ig_export_max9.ms — raw intermediate .ig exports over the whole ig corpus

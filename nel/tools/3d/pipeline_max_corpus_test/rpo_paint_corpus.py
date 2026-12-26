@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Corpus driver for the zone painter's RPatchMesh write path (design doc §14-paint).
 
-Two tiers over every OLE .max under the graphics + snowballs workspaces:
+Two tiers over every OLE .max under the graphics folder, and under the folder of --snowballs (the snowballs sources) when
+it is given:
 
   SELFTEST     pipeline_max_corpus_test --rpo-selftest: decode->encode must be the byte
                identity on every RPatchMesh blob — the base RPO 0x08FD of every RklPatch
@@ -19,7 +20,7 @@ A file is one task of a pool of -j jobs (default: the processors less two): its 
 its modify-save, which needs nothing but that selftest; so the modify-saves do not wait for the selftests of every
 file. The counts and failures are taken in the order of the files, the selftest ones first.
 
-Gate floors pin corpus coverage (2026-12-16, the graphics folder of the reference without the snowballs sources: 8634
+Gate floors pin the coverage of the graphics folder, the files of --snowballs in none (2026-12-16, the graphics folder of the reference: 8634
 files, 7088 rpo + 1658 snapshots; the 2026-07-18 landing sweep counted 8743 files of an earlier
 graphics folder and the snowballs sources, 7190 + 1660). Self-skips (exit 77) when the asset
 workspaces aren't present.
@@ -28,15 +29,11 @@ workspaces aren't present.
 import argparse, concurrent.futures, os, re, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
-import corpus_folders  # the skip lines
+import corpus_folders  # the defaults of the folders and the skip lines
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
-
-DEF_GRAPHICS = os.path.expanduser("~/ryzomcore_graphics")
-DEF_SNOWBALLS = os.path.expanduser("~/snowballs_source")
-DEF_BIN = os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin")
 
 SELF_RE = re.compile(r"^(OK|FAIL) rpo-selftest: (\d+) rpo, (\d+) snapshots, (\d+) decode-fail, (\d+) mismatch, (\d+) other-class")
 SAVE_RE = re.compile(r"^(OK|FAIL) rpo-modify-save: (?:no-rpo|(\d+) rpo, (\d+) snapshots, (\d+) fail)")
@@ -65,9 +62,11 @@ def enumerate_corpus(roots):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--graphics", default=DEF_GRAPHICS)
-    ap.add_argument("--snowballs", default=DEF_SNOWBALLS)
-    ap.add_argument("--bin", default=DEF_BIN)
+    ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
+    ap.add_argument("--snowballs", default=None,
+                    help="also the .max files of this folder, the sources of snowballs: judged as the others and counted "
+                         "apart, in no floor (not read without the option)")
+    ap.add_argument("--bin", default=corpus_folders.DEFAULT_BIN)
     ap.add_argument("--gate", action="store_true")
     ap.add_argument("--min-rpo", type=int, default=7088)
     ap.add_argument("--min-snapshots", type=int, default=1658)
@@ -75,7 +74,7 @@ def main():
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
-    args.graphics, args.snowballs, args.bin = (os.path.normpath(p) for p in (args.graphics, args.snowballs, args.bin))
+    args.graphics, args.bin = (os.path.normpath(p) for p in (args.graphics, args.bin))
 
     skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics")])
     if skip:
@@ -87,15 +86,21 @@ def main():
         print(skip)
         return SKIP_CODE
 
-    # the snowballs folder is read when it is there (the ctest gate gives no --snowballs: its default)
-    print("snowballs: %s (--snowballs)%s" % (args.snowballs, "" if os.path.isdir(args.snowballs) else ": not there, not read"))
-    files = enumerate_corpus([args.graphics, args.snowballs])
+    try:
+        roots = [args.graphics] + ([corpus_folders.require_dir(args.snowballs, "--snowballs")] if args.snowballs else [])
+    except corpus_folders.FolderError as e:
+        print(e)
+        return 2
+    print("snowballs: %s" % ("%s (--snowballs)" % roots[1] if args.snowballs else "not read (no --snowballs)"))
+    counted = set(enumerate_corpus(roots[:1]))  # the files the floors are of: those of the graphics folder
+    files = enumerate_corpus(roots)
     if args.filter:
         files = [f for f in files if args.filter.replace("/", os.sep) in f]
-    print("%d ole .max files" % len(files), flush=True)
+    print("%d ole .max files%s" % (len(files), ", %d of them of --snowballs" % sum(1 for f in files if f not in counted)
+                                   if args.snowballs else ""), flush=True)
     if not files:
         what = ".max file" + (" that --filter selects" if args.filter else "")
-        print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics"), (args.snowballs, "--snowballs")]))
+        print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics")] + ([(args.snowballs, "--snowballs")] if args.snowballs else [])))
         return SKIP_CODE
 
     def run(mode, p):
@@ -129,6 +134,7 @@ def main():
 
     # --- SELFTEST tier ---------------------------------------------------------------------
     tot = {"rpo": 0, "snap": 0, "dfail": 0, "mismatch": 0, "oclass": 0}
+    floor = {"rpo": 0, "snap": 0}  # those of the files of the graphics folder, which --min-rpo and --min-snapshots are of
     carriers = []
     hard_fails = []
     for (p, rc, out, errout), saved in results:
@@ -139,6 +145,9 @@ def main():
         rpo, snap = int(m.group(2)), int(m.group(3))
         tot["rpo"] += rpo
         tot["snap"] += snap
+        if p in counted:
+            floor["rpo"] += rpo
+            floor["snap"] += snap
         tot["dfail"] += int(m.group(4))
         tot["mismatch"] += int(m.group(5))
         tot["oclass"] += int(m.group(6))
@@ -148,6 +157,8 @@ def main():
             hard_fails.append((p, m.group(0)))
     print("SELFTEST: %d files, %d rpo, %d snapshots, %d decode-fail, %d mismatch, %d other-class, %d carriers"
           % (len(files), tot["rpo"], tot["snap"], tot["dfail"], tot["mismatch"], tot["oclass"], len(carriers)), flush=True)
+    if args.snowballs:
+        print("    of the graphics folder, which the floors are of: %d rpo, %d snapshots" % (floor["rpo"], floor["snap"]), flush=True)
 
     # --- MODIFY-SAVE tier (blob-carrying files only) ---------------------------------------
     sv = {"rpo": 0, "snap": 0, "fail": 0}
@@ -171,10 +182,10 @@ def main():
 
     ok = not hard_fails and not tot["dfail"] and not tot["mismatch"] and not tot["oclass"] and not sv["fail"]
     if args.gate:
-        if tot["rpo"] < args.min_rpo:
-            print("GATE: rpo %d < floor %d" % (tot["rpo"], args.min_rpo)); ok = False
-        if tot["snap"] < args.min_snapshots:
-            print("GATE: snapshots %d < floor %d" % (tot["snap"], args.min_snapshots)); ok = False
+        if floor["rpo"] < args.min_rpo:
+            print("GATE: rpo %d < floor %d" % (floor["rpo"], args.min_rpo)); ok = False
+        if floor["snap"] < args.min_snapshots:
+            print("GATE: snapshots %d < floor %d" % (floor["snap"], args.min_snapshots)); ok = False
         if sv["rpo"] != tot["rpo"] or sv["snap"] != tot["snap"]:
             print("GATE: modify-save coverage %d/%d != selftest %d/%d"
                   % (sv["rpo"], sv["snap"], tot["rpo"], tot["snap"])); ok = False

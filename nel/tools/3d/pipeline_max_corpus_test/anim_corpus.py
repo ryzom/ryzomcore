@@ -36,11 +36,11 @@ the list same_name_outputs.txt).
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
-import argparse, os, re, struct, subprocess, sys, collections, bisect, math, shutil, tempfile
+import argparse, os, re, struct, subprocess, sys, collections, bisect, math, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
-import corpus_folders  # the reference folders, required
+import corpus_folders  # the folders: the references (required), the defaults, the outputs of the run
 import workspace  # the source folders of the export processes, as the workspace gives them
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
@@ -484,10 +484,7 @@ def process_one(args, corpus_test, export_anim, out_dir, indexed):
         base = os.path.splitext(name)[0]
         # the folder of the file's own, emptied first: it holds what this export wrote
         out_anim = export_path(out_dir, index, name)
-        folder = os.path.dirname(out_anim)
-        if os.path.isdir(folder):
-            shutil.rmtree(folder)
-        os.makedirs(folder)
+        corpus_folders.fresh_folder(os.path.dirname(out_anim))
         r = subprocess.run(export_command(export_anim, full, out_anim), capture_output=True, text=True, timeout=300)
         if r.returncode == 3:
             res["t3"] = ("nothing",)
@@ -534,9 +531,7 @@ def run_tests(args, files):
         print(skip)
         sys.exit(SKIP_CODE)
 
-    out_dir = args.output or os.path.join(tempfile.gettempdir(), "pipeline_max_anim_corpus.%d" % os.getpid())
-    if args.t3:
-        os.makedirs(os.path.join(out_dir, "export"), exist_ok=True)
+    out_dir = corpus_folders.run_folder(args.output, "pipeline_max_anim_corpus") if args.t3 else None
 
     # Per-project export staging for the anim_builder pass (fauna needs its own cfg).
     opt_groups = {}
@@ -652,25 +647,17 @@ def run_tests(args, files):
                     buckets[kind]["t3_opt_fail"] += 1
                     fails["t3info"].append((name, msg, ""))
 
-    if not args.output and args.t3:
-        shutil.rmtree(out_dir, ignore_errors=True)
     return buckets, fails
 
 def main():
-    home = os.path.expanduser("~")
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--graphics", default=os.path.join(home, "ryzomcore_graphics"))
-    ap.add_argument("--workspace", default=os.path.join(home, "ryzomcore_leveldesign/workspace"))
-    ap.add_argument("--bin",       default=os.path.join(home, "ryzomcore/build/nel-pipeline/bin"))
+    ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
+    ap.add_argument("--workspace", default=corpus_folders.DEFAULT_WORKSPACE)
+    ap.add_argument("--bin",       default=corpus_folders.DEFAULT_BIN)
     ap.add_argument("--ref-direct", nargs="*", default=[
-        os.path.join(home, "pipeline_export/common/characters/anim_export"),
-        os.path.join(home, "pipeline_export/common/fauna/anim_export"),
-        os.path.join(home, "pipeline_export/common/sky/anim_export"),
-        os.path.join(home, "core4_data/sky")],
+        os.path.join(corpus_folders.DEFAULT_REFERENCE, "common", project, "anim_export") for project in ("characters", "fauna", "sky")],
         help="directories with DIRECT (pre-optimizer) reference .anim files; byte-identity required")
-    ap.add_argument("--ref-optimized", nargs="*", default=[
-        os.path.join(home, "core4_data/fauna_animations"),
-        os.path.join(home, "core4_data/characters_animations")],
+    ap.add_argument("--ref-optimized", nargs="*", default=[],
         help="directories with post-anim_builder reference .anim files")
     ap.add_argument("--output", default=None, help="keep exported/built .anim files here")
     ap.add_argument("--t1", action="store_true")

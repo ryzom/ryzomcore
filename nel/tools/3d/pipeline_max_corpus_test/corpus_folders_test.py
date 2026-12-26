@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tests of corpus_folders.py and of the folders the corpus scripts are told: the smallbanks, and a reference folder that
-is not there, which every gate script refuses with exit code 2 and a line naming the folder and its option; and of the
-option --ps-path, which no script takes any longer.
+is not there, which every gate script refuses with exit code 2 and a line naming the folder and its option; of the
+defaults a script run by hand takes, one rule for every script; of the folders a run writes into; and of the option
+--ps-path, which no script takes any longer.
 
   corpus_folders_test.py
 
@@ -100,10 +101,13 @@ class CorpusFoldersTest(unittest.TestCase):
 
     def test_a_folder_names_its_option_and_the_cache_variable_the_gates_give_it_from(self):
         self.assertEqual(corpus_folders.given_by("--graphics"),
-                         "--graphics; the ctest gates give it from the CMake cache variable NEL_CORPUS_GRAPHICS")
+                         "--graphics; the ctest gates give it from the CMake cache variable NEL_CORPUS_GRAPHICS, a run without "
+                         "the option takes the environment variable NEL_GRAPHICS_DIR")
         self.assertIn("NEL_CORPUS_WORKSPACE", corpus_folders.given_by("--workspace"))
         self.assertIn("NEL_CORPUS_REFERENCE", corpus_folders.given_by("--igref"))
         self.assertIn("NEL_CORPUS_SMALLBANKS", corpus_folders.given_by("--smallbanks"))
+        self.assertIn("NEL_CORPUS_BIPED_REGEN", corpus_folders.given_by("--regen"))
+        self.assertIn("NEL_CORPUS_SNOWBALLS", corpus_folders.given_by("--snowballs"))
         # an option the gates do not give, or one a script says they do not give, is named alone
         self.assertEqual(corpus_folders.given_by("--ps-path"), "--ps-path")
         self.assertEqual(corpus_folders.given_by("--ref", ""), "--ref")
@@ -183,23 +187,86 @@ class CorpusFoldersTest(unittest.TestCase):
         self.assertIn("NEL_CORPUS_WORKSPACE", out)
         self.assertNotIn("Traceback", out)
 
-    def test_the_scripts_run_without_graphics_option_read_the_environment_and_say_so(self):
+    def test_every_script_run_without_graphics_option_reads_the_environment_and_says_so(self):
+        # one rule for every script (corpus_folders.DEFAULT_GRAPHICS), so that a floor checked by hand is that of the
+        # folder the gates of the tree read
         bin_missing = os.path.join(self.root, "no_bin")
         scratch = os.path.join(self.root, "scratch")
+        ref = os.path.join(self.root, "ref")
+        os.makedirs(ref)
+        w = ["--workspace", self.workspace]
         for script, args in (("export_nodes_test.py", ["--scratch", scratch]), ("mtl_census.py", []),
-                             ("mtl_write_corpus.py", ["--scratch", scratch])):
+                             ("mtl_write_corpus.py", ["--scratch", scratch]), ("nel_census.py", ["--out", scratch]),
+                             ("time_census.py", []), ("rpo_paint_corpus.py", []), ("pm_encode_corpus.py", []),
+                             ("shape_corpus.py", ["--t3", "--ref", ref] + w), ("ig_corpus.py", ["--t3", "--igref", ref] + w),
+                             ("ligo_ig_corpus.py", ["--t3", "--ref", ref] + w), ("cmb_corpus.py", ["--t3", "--ref", ref] + w),
+                             ("clod_corpus.py", ["--t3", "--ref", ref] + w), ("veget_corpus.py", ["--t3", "--ref", ref] + w),
+                             ("pacs_prim_corpus.py", ["--t3", "--ref", ref] + w), ("lightmap_corpus.py", ["--ref", ref] + w),
+                             ("skel_corpus.py", ["--t3", "--ref-biped", ref, "--ref-nonbiped", ref] + w),
+                             ("anim_corpus.py", ["--t3", "--ref-direct", ref] + w), ("swt_corpus.py", ["--ref", ref] + w),
+                             ("gltf_corpus.py", w)):
             env = dict(os.environ)
             env["NEL_GRAPHICS_DIR"] = os.path.join(self.root, "no_graphics")
             code, out = self.run_script(script, args + ["--bin", bin_missing], env)
-            self.assertEqual(code, 77, out[-400:])
+            self.assertEqual(code, 77, "%s: %s" % (script, out[-400:]))
             self.assertIn(env["NEL_GRAPHICS_DIR"], out, script)
-            self.assertIn("NEL_GRAPHICS_DIR", out, script)
-            # the folder the environment names is read: the script goes on to its programs, which are not built
+            self.assertIn("NEL_GRAPHICS_DIR", out.replace(env["NEL_GRAPHICS_DIR"], ""), script)
+            # the folder the environment names is read: the script goes on to its programs, which are not built, or to its
+            # sources, which it has none of
             env["NEL_GRAPHICS_DIR"] = self.graphics
             code, out = self.run_script(script, args + ["--bin", bin_missing], env)
-            self.assertEqual(code, 77, out[-400:])
             self.assertNotIn("no such folder", out, script)
-            self.assertIn(bin_missing, out, script)
+            self.assertNotIn("Traceback", out, script)
+
+    def test_the_snowballs_sources_are_read_only_where_their_folder_is_given(self):
+        # (not because a folder of that name is in the home folder: the files would count in no floor and hide nothing,
+        # but the gate would cover other files on another machine)
+        home = os.path.join(self.root, "home")
+        os.makedirs(os.path.join(home, "snowballs_source"))
+        env = dict(os.environ, USERPROFILE=home, HOME=home)
+        bin_dir = os.path.join(self.root, "bin")
+        write(os.path.join(bin_dir, "pipeline_max_corpus_test" + (".exe" if os.name == "nt" else "")), "")
+        for script in ("rpo_paint_corpus.py", "pm_encode_corpus.py"):
+            code, out = self.run_script(script, ["--graphics", self.graphics, "--bin", bin_dir], env)
+            self.assertEqual(code, 77, "%s: %s" % (script, out[-400:]))  # no .max file in the graphics folder
+            self.assertIn("snowballs: not read (no --snowballs)", out, script)
+            missing = os.path.join(self.root, "no_snowballs")
+            code, out = self.run_script(script, ["--graphics", self.graphics, "--bin", bin_dir, "--snowballs", missing], env)
+            self.assertEqual(code, 2, "%s: %s" % (script, out[-400:]))
+            self.assertIn(missing, out, script)
+            self.assertIn("--snowballs", out, script)
+
+    def test_the_regeneration_script_names_the_option_and_the_cache_variable_of_its_folder(self):
+        missing = os.path.join(self.root, "no_regen")
+        code, out = self.run_script("regen_corpus.py", ["--regen", missing])
+        self.assertEqual(code, 77, out[-400:])
+        self.assertIn(missing, out)
+        self.assertIn("--regen", out)
+        self.assertIn("NEL_CORPUS_BIPED_REGEN", out)
+
+    def test_a_fresh_folder_holds_nothing_an_earlier_run_left(self):
+        folder = os.path.join(self.root, "out", "f3")
+        self.assertEqual(corpus_folders.fresh_folder(folder), folder)
+        write(os.path.join(folder, "sub", "lost.ig"), "x")
+        corpus_folders.fresh_folder(folder)
+        self.assertEqual(os.listdir(folder), [])
+
+    def test_the_folder_of_a_run_is_kept_where_it_is_given_and_removed_at_the_end_otherwise(self):
+        given = os.path.join(self.root, "given")
+        temp = os.path.join(self.root, "temp")
+        os.makedirs(temp)
+        text = ("import os, sys\nsys.path.insert(0, %r)\nimport corpus_folders\n"
+                "own = corpus_folders.run_folder(None, 'x_out')\ngiven = corpus_folders.run_folder(%r, 'x_out')\n"
+                "open(os.path.join(own, 'a'), 'w').close()\nopen(os.path.join(given, 'a'), 'w').close()\n"
+                "print(own)\n" % (HERE, given))
+        script = os.path.join(self.root, "run_folder.py")
+        write(script, text)
+        env = dict(os.environ, TEMP=temp, TMP=temp, TMPDIR=temp)
+        r = subprocess.run([sys.executable, "-I", script], capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(os.path.normcase(os.path.dirname(r.stdout.strip())), os.path.normcase(temp))
+        self.assertEqual(os.listdir(temp), [])
+        self.assertEqual(os.listdir(given), ["a"])
 
     def test_zone_script_refuses_a_smallbank_that_is_not_there(self):
         ref = os.path.join(self.root, "export")

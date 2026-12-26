@@ -19,6 +19,7 @@ Self-skips (exit 77) when ~/skel_gt or the binaries aren't present.
 import argparse, collections, math, os, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders  # the defaults of the folders
 from skel_corpus import enumerate_corpus, is_git_lfs_stub, SKIP_CODE, EXE
 
 
@@ -81,12 +82,11 @@ def quat_dist(a, b):
 
 
 def main():
-    home = os.path.expanduser("~")
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--gt", default=os.path.join(home, "skel_gt"))
-    ap.add_argument("--graphics", default=os.path.join(home, "ryzomcore_graphics"))
-    ap.add_argument("--workspace", default=os.path.join(home, "ryzomcore_leveldesign/workspace"))
-    ap.add_argument("--bin", default=os.path.join(home, "ryzomcore/build/nel-pipeline/bin"))
+    ap.add_argument("--gt", default=os.path.join(corpus_folders.HOME, "skel_gt"))
+    ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
+    ap.add_argument("--workspace", default=corpus_folders.DEFAULT_WORKSPACE)
+    ap.add_argument("--bin", default=corpus_folders.DEFAULT_BIN)
     ap.add_argument("--only", default=None)
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()

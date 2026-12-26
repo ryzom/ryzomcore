@@ -10,9 +10,8 @@ their parameters, and the plugin definitions the files were saved with.
   nel_census.py --bin <dir of pipeline_max_corpus_test> [--graphics <dir>] [-j N] --out <dir>
 
 Writes into --out: counts.json (per tag: line -> [files, count, example files]), nelobjects.txt (one
-line per object of a NeL scripted plugin, with its file), failed.txt. The graphics folder defaults to
-the environment variable NEL_GRAPHICS_DIR; without one the run is skipped (exit 77). Exit 1 when a
-file fails to load in the census.
+line per object of a NeL scripted plugin, with its file), failed.txt. Without the graphics folder (--graphics,
+or the default of corpus_folders.py) the run is skipped (exit 77). Exit 1 when a file fails to load in the census.
 """
 
 import argparse
@@ -24,7 +23,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
-import corpus_folders  # the skip lines
+import corpus_folders  # the default of the graphics folder and the skip lines
 
 SKIP_CODE = 77
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
@@ -61,18 +60,14 @@ def run_one(exe, path, mode):
 def main():
 	ap = argparse.ArgumentParser()
 	ap.add_argument('--bin', required=True)
-	ap.add_argument('--graphics', default=None, help='the graphics folder (without it, the environment variable NEL_GRAPHICS_DIR)')
+	ap.add_argument('--graphics', default=corpus_folders.DEFAULT_GRAPHICS, help='the graphics folder (default: %(default)s)')
 	ap.add_argument('-j', '--jobs', type=int, default=max(1, (os.cpu_count() or 4) - 2))
 	ap.add_argument('--out', required=True)
 	ap.add_argument('--match', default='')
 	ap.add_argument('--limit', type=int, default=0)
 	ap.add_argument('--mode', default='nel', choices=sorted(MODES), help='nel: --nel-census (lines "N "); layout: --layout-census (lines "L "); appdata: --appdata-structural-test (lines "A "); objects: --nel-object-test (lines "O "); clone: --nel-clone-test (lines "K "); text: --text-census (lines "X ", every string that is not pure ASCII, listed with its file in strings.tsv); convert: --mtl-convert-census (lines "V "); converttest: --mtl-convert-test (lines "C "); directories: --directories-writeback-test (lines "W ")')
 	args = ap.parse_args()
-	graphics_option = '--graphics'
-	if args.graphics is None:
-		args.graphics = os.environ.get('NEL_GRAPHICS_DIR', '')
-		graphics_option = 'the environment variable NEL_GRAPHICS_DIR, as no --graphics is given'
-	skip = corpus_folders.skip_missing_folders([(args.graphics, graphics_option)])
+	skip = corpus_folders.skip_missing_folders([(args.graphics, '--graphics')])
 	if skip:
 		print(skip)
 		return SKIP_CODE

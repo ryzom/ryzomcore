@@ -33,12 +33,12 @@ below) + 6 residual. The 6 are the shape-shared Max-closed-source accumulation t
 chaotic-sign cancellation vert on sagass_selle), all codegen-stable under VS2008/x87.
 """
 
-import argparse, os, shutil, struct, subprocess, sys, tempfile
+import argparse, os, struct, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import tool_failures  # the list of the tools expected to fail on files
-import corpus_folders  # the reference folder, required
+import corpus_folders  # the folders: the reference (required), the defaults, the outputs of the run
 import workspace  # the source folders of the export processes, as the workspace gives them
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
@@ -205,11 +205,11 @@ def find_ref(ref_dir, basename):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--graphics", default=os.path.expanduser("~/ryzomcore_graphics"))
-    ap.add_argument("--workspace", default=os.path.expanduser("~/ryzomcore_leveldesign/workspace"))
-    ap.add_argument("--ref", default=os.path.expanduser("~/pipeline_export"))
-    ap.add_argument("--bin", default=os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin"))
-    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "clod_corpus_out.%d" % os.getpid()))
+    ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
+    ap.add_argument("--workspace", default=corpus_folders.DEFAULT_WORKSPACE)
+    ap.add_argument("--ref", default=corpus_folders.DEFAULT_REFERENCE)
+    ap.add_argument("--bin", default=corpus_folders.DEFAULT_BIN)
+    ap.add_argument("--out", default=None, help="the folder of the outputs, kept (default: one of the run's own in the temporary folder, removed at its end)")
     ap.add_argument("--t1", action="store_true")
     ap.add_argument("--t2", action="store_true")
     ap.add_argument("--t3", action="store_true")
@@ -232,8 +232,8 @@ def main():
                          "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
-    args.graphics, args.workspace, args.ref, args.bin, args.out = (
-        os.path.normpath(p) for p in (args.graphics, args.workspace, args.ref, args.bin, args.out))
+    args.graphics, args.workspace, args.ref, args.bin = (
+        os.path.normpath(p) for p in (args.graphics, args.workspace, args.ref, args.bin))
     if args.all:
         args.t1 = args.t2 = args.t3 = True
     if not (args.t1 or args.t2 or args.t3):
@@ -276,7 +276,7 @@ def main():
     export_fail = []
     expected_export_fail = []
     export_not_failed = []
-    os.makedirs(args.out, exist_ok=True)
+    args.out = corpus_folders.run_folder(args.out, "clod_corpus_out")
 
     def run_file(indexed):
         index, (label, ref_rel, path) = indexed
@@ -290,10 +290,7 @@ def main():
             res["t2"] = round_trip.run(corpus_bin, path, True, tempfile.gettempdir()).passed
         if args.t3:
             # the folder of the file's own (export_folder), emptied first: it holds what this export wrote
-            outdir = export_folder(args.out, label, index)
-            if os.path.isdir(outdir):
-                shutil.rmtree(outdir)
-            os.makedirs(outdir)
+            outdir = corpus_folders.fresh_folder(export_folder(args.out, label, index))
             cmd = export_command(export_bin, args.graphics, path, outdir)
             if args.verbose:
                 cmd.insert(1, "-v")

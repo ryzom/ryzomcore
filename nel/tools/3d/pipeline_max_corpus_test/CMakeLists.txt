@@ -73,6 +73,10 @@ ENDIF()
 #   NEL_CORPUS_REFERENCE   the reference export, laid out as the pipeline's export tree (<group>/<project>/<folder>)
 #   NEL_CORPUS_SMALLBANKS  the folder holding ecosystems/<eco>/smallbank/<eco>.smallbank: the reference itself for an
 #                          export of the pipeline, its _inputs folder for an export made by the modelling program
+#   NEL_CORPUS_BIPED_REGEN the regenerated biped rigs with their manifest.txt (gen_biped_regen.py), of the regeneration gate
+#   NEL_CORPUS_SNOWBALLS   the snowballs sources, which the two patch gates judge as well, counted apart from their floors;
+#                          empty: not read
+#   NEL_CORPUS_VS2008_BIN  the programs of the VS2008/Wine build the *_vs2008 gates run (a build tree of its own)
 IF(WIN32)
 	FILE(TO_CMAKE_PATH "$ENV{USERPROFILE}" NEL_CORPUS_HOME)
 ELSE()
@@ -82,8 +86,6 @@ IF(NEL_CORPUS_HOME STREQUAL "")
 	MESSAGE(WARNING "Corpus gates: the home folder is not known (USERPROFILE on Windows, HOME elsewhere, is not set): the "
 		"defaults of the corpus folders and of the VS2008 build of the *_vs2008 gates are under the root of the drive")
 ENDIF()
-# The programs of the VS2008/Wine build the *_vs2008 gates run (a build tree of its own, under the home folder)
-SET(NEL_CORPUS_VS2008_BIN "${NEL_CORPUS_HOME}/build_vs2008_wine_pipeline/winebin")
 IF(NOT "$ENV{NEL_GRAPHICS_DIR}" STREQUAL "")
 	FILE(TO_CMAKE_PATH "$ENV{NEL_GRAPHICS_DIR}" NEL_CORPUS_GRAPHICS_DEFAULT)
 ELSE()
@@ -93,7 +95,14 @@ SET(NEL_CORPUS_GRAPHICS "${NEL_CORPUS_GRAPHICS_DEFAULT}" CACHE PATH "Corpus gate
 SET(NEL_CORPUS_WORKSPACE "${NEL_CORPUS_HOME}/ryzomcore_leveldesign/workspace" CACHE PATH "Corpus gates: the build workspace")
 SET(NEL_CORPUS_REFERENCE "${NEL_CORPUS_HOME}/pipeline_export" CACHE PATH "Corpus gates: the reference export")
 SET(NEL_CORPUS_SMALLBANKS "${NEL_CORPUS_HOME}/pipeline_export" CACHE PATH "Corpus gates: the folder holding ecosystems/<eco>/smallbank")
+SET(NEL_CORPUS_BIPED_REGEN "${NEL_CORPUS_HOME}/biped_regen" CACHE PATH "Corpus gates: the regenerated biped rigs with their manifest.txt")
+SET(NEL_CORPUS_SNOWBALLS "" CACHE PATH "Corpus gates: the snowballs sources the two patch gates judge as well (empty: not read)")
+SET(NEL_CORPUS_VS2008_BIN "${NEL_CORPUS_HOME}/build_vs2008_wine_pipeline/winebin" CACHE PATH "Corpus gates: the programs of the VS2008/Wine build the *_vs2008 gates run")
 SET(CORPUS_GW --graphics ${NEL_CORPUS_GRAPHICS} --workspace ${NEL_CORPUS_WORKSPACE})
+SET(CORPUS_SNOWBALLS)
+IF(NEL_CORPUS_SNOWBALLS)
+	SET(CORPUS_SNOWBALLS --snowballs ${NEL_CORPUS_SNOWBALLS})
+ENDIF()
 
 FIND_PACKAGE(Python3 COMPONENTS Interpreter)
 IF (Python3_Interpreter_FOUND)
@@ -107,8 +116,8 @@ IF (Python3_Interpreter_FOUND)
 	# Same corpus, driven through the VS2008/Wine x87 reference-codegen build (see the "VS2008
 	# x87 reference build" wiki page) via the winebin/ wrapper scripts, which translate Unix
 	# paths to Windows form so the native x64 harness can drive the .exe under Wine. This is a
-	# second, independent build tree (not part of this CMake project — ~/build_vs2008_wine_pipeline,
-	# NEL_CORPUS_VS2008_BIN, is a personal path rather than a CMake target reference) that matches the
+	# second, independent build tree (not part of this CMake project: NEL_CORPUS_VS2008_BIN names the
+	# folder of its programs) that matches the
 	# reference exporter's own compiler/float model. Confirms T1/T2 byte-identity and the
 	# T3 accuracy floor hold independently of SSE-vs-x87 codegen, not just on the x64/SSE build —
 	# self-skips (exit 77) on any machine without that build, same as every other line here.
@@ -120,12 +129,12 @@ IF (Python3_Interpreter_FOUND)
 	SET_TESTS_PROPERTIES(pipeline_max_skel_corpus_vs2008 PROPERTIES SKIP_RETURN_CODE 77)
 
 	# regen_corpus.py validates the fresh-format (version 9, figure-version 0x0115 == 0) biped decode
-	# against the regenerated corpus in ~/biped_regen: T1/T2 roundtrip over the regenerated .max
+	# against the regenerated corpus NEL_CORPUS_BIPED_REGEN: T1/T2 roundtrip over the regenerated .max
 	# files plus a bone-by-bone compare of our reconstructed figure-mode world transforms against
 	# the manifest.txt ground truth the version 9 program logged when writing them (encode-direction
-	# cross-validation, see pipeline_max_design.md). Self-skips when ~/biped_regen isn't present.
+	# cross-validation, see pipeline_max_design.md). Self-skips when that folder isn't present.
 	ADD_TEST(NAME pipeline_max_regen_corpus
-		COMMAND ${Python3_EXECUTABLE} regen_corpus.py --all --gate-gt
+		COMMAND ${Python3_EXECUTABLE} regen_corpus.py --all --gate-gt --regen ${NEL_CORPUS_BIPED_REGEN}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_skel>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_regen_corpus PROPERTIES SKIP_RETURN_CODE 77)
@@ -451,10 +460,17 @@ IF (Python3_Interpreter_FOUND)
 
 	# corpus_folders_test.py: the smallbanks, a reference folder given that is not there, which every gate script
 	# refuses (exit 2, naming the folder and the option), a missing graphics folder or workspace, which every gate script
-	# skips naming the option and the cache variable, and the instance group scripts, which take no particle folder, on
-	# folders the test makes (needs neither binaries nor an asset checkout).
+	# skips naming the option and the cache variable, the defaults of a script run by hand, the folders a run writes into, and
+	# the instance group scripts, which take no particle folder, on folders the test makes (needs neither binaries nor an
+	# asset checkout).
 	ADD_TEST(NAME pipeline_max_corpus_folders
 		COMMAND ${Python3_EXECUTABLE} corpus_folders_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+	# gates_test.py: the judgment of whole gates, run on stub programs, a made-up graphics folder, workspace and reference
+	# (gate_stubs.py): what fails a gate and what does not (needs neither binaries nor an asset checkout).
+	ADD_TEST(NAME pipeline_max_gates_judgment
+		COMMAND ${Python3_EXECUTABLE} gates_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 	# anim_skel_compare_test.py: the parsed comparisons of .anim files (anim_corpus.py) and .skel files
@@ -625,7 +641,7 @@ IF (Python3_Interpreter_FOUND)
 	# snowballs sources and an earlier graphics folder.
 	ADD_TEST(NAME pipeline_max_rpo_paint_corpus
 		COMMAND ${Python3_EXECUTABLE} rpo_paint_corpus.py --gate --min-rpo 7088 --min-snapshots 1658 --graphics ${NEL_CORPUS_GRAPHICS}
-			--bin $<TARGET_FILE_DIR:pipeline_max_corpus_test>
+			${CORPUS_SNOWBALLS} --bin $<TARGET_FILE_DIR:pipeline_max_corpus_test>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_rpo_paint_corpus PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600)
 
@@ -638,7 +654,7 @@ IF (Python3_Interpreter_FOUND)
 	# survey counted 6943 + 1539 over the ligo corpus).
 	ADD_TEST(NAME pipeline_max_pm_encode_corpus
 		COMMAND ${Python3_EXECUTABLE} pm_encode_corpus.py --gate --min-base 7088 --min-mod 1658 --graphics ${NEL_CORPUS_GRAPHICS}
-			--bin $<TARGET_FILE_DIR:pipeline_max_corpus_test>
+			${CORPUS_SNOWBALLS} --bin $<TARGET_FILE_DIR:pipeline_max_corpus_test>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_pm_encode_corpus PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600)
 

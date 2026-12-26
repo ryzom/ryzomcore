@@ -31,8 +31,7 @@ properties are set on a copy (pipeline_max_node_props), and checks the exit code
          written without it.
 
 The files are files of the graphics folder (--graphics, which the ctest gate gives from the CMake cache variable
-NEL_CORPUS_GRAPHICS; run without it, the environment variable NEL_GRAPHICS_DIR): without one the test is skipped (exit
-77). The copies and the outputs go under --scratch.
+NEL_CORPUS_GRAPHICS; run without it, the default of corpus_folders.py): without one the test is skipped (exit 77). The copies and the outputs go under --scratch.
 """
 
 import argparse
@@ -42,7 +41,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
-import corpus_folders  # the skip lines
+import corpus_folders  # the default of the graphics folder and the skip lines
 
 SKIP_CODE = 77
 
@@ -85,13 +84,9 @@ def main():
 	ap = argparse.ArgumentParser()
 	ap.add_argument('--bin', required=True)
 	ap.add_argument('--scratch', required=True)
-	ap.add_argument('--graphics', default=None, help='the graphics folder (without it, the environment variable NEL_GRAPHICS_DIR)')
+	ap.add_argument('--graphics', default=corpus_folders.DEFAULT_GRAPHICS, help='the graphics folder (default: %(default)s)')
 	args = ap.parse_args()
-	graphics_option = '--graphics'
-	if args.graphics is None:
-		args.graphics = os.environ.get('NEL_GRAPHICS_DIR', '')
-		graphics_option = 'the environment variable NEL_GRAPHICS_DIR, as no --graphics is given'
-	skip = corpus_folders.skip_missing_folders([(args.graphics, graphics_option)])
+	skip = corpus_folders.skip_missing_folders([(args.graphics, '--graphics')])
 	if skip:
 		print(skip)
 		return SKIP_CODE
@@ -152,7 +147,7 @@ def main():
 
 	if not ran:
 		print('SKIP: no case ran: the tools are not built in %s (--bin), or their files are not in %s (%s)'
-		      % (args.bin, graphics, corpus_folders.given_by(graphics_option)))
+		      % (args.bin, graphics, corpus_folders.given_by('--graphics')))
 		return SKIP_CODE
 	print('%d of %d cases failed' % (len(fails), ran))
 	return 1 if fails else 0

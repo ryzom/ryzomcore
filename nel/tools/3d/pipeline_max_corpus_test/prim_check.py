@@ -18,9 +18,11 @@ built.
 
 import os, struct, subprocess, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders  # the default of the folder of the programs
+
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
-DEF_BIN = os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin")
 DEF_DATASET = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prim_mesh_dataset")
 
 # manifest case name -> (kind, args) for --dump-prim; params in pblock order, every one the generator builds from (it
@@ -112,7 +114,7 @@ def difference(part, ours, theirs):
 
 
 def main():
-    binpath = os.path.normpath(os.path.join(sys.argv[sys.argv.index("--bin") + 1] if "--bin" in sys.argv else DEF_BIN,
+    binpath = os.path.normpath(os.path.join(sys.argv[sys.argv.index("--bin") + 1] if "--bin" in sys.argv else corpus_folders.DEFAULT_BIN,
                                             "pipeline_max_export_ig" + EXE))
     folder = sys.argv[sys.argv.index("--dataset") + 1] if "--dataset" in sys.argv else DEF_DATASET
     dataset, primitives = (os.path.join(folder, n) for n in ("manifest.txt", "primitives.txt"))

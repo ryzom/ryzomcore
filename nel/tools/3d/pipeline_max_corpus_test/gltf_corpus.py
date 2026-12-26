@@ -57,7 +57,7 @@ import clod_corpus   # character-lod source enumeration
 import cmb_corpus    # collision-mesh sources (RBankCmbSourceDirectories; ligo bricks = zone corpus)
 import skel_corpus   # skeleton source enumeration (SkelSourceDirectories)
 import tool_failures # the list of the tools expected to fail on files
-import corpus_folders  # the smallbanks
+import corpus_folders  # the folders: the smallbanks (required), the defaults, the outputs of the run
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -186,12 +186,12 @@ def gltf_command(gltf_bin, graphics, path, g_dir, zone_bank=None, file_time=Fals
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--graphics", default=shape_corpus.DEF_GRAPHICS)
-    ap.add_argument("--workspace", default=shape_corpus.DEF_WORKSPACE)
-    ap.add_argument("--bin", default=shape_corpus.DEF_BIN)
-    ap.add_argument("--smallbanks", default=zone_corpus.DEF_REF,
+    ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
+    ap.add_argument("--workspace", default=corpus_folders.DEFAULT_WORKSPACE)
+    ap.add_argument("--bin", default=corpus_folders.DEFAULT_BIN)
+    ap.add_argument("--smallbanks", default=corpus_folders.DEFAULT_REFERENCE,
                     help="the folder holding ecosystems/<eco>/smallbank/<eco>.smallbank")
-    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "gltf_corpus_out.%d" % os.getpid()))
+    ap.add_argument("--out", default=None, help="the folder of the outputs, kept (default: one of the run's own in the temporary folder, removed at its end)")
     ap.add_argument("--only", default=None, help="substring filter on the .max path")
     ap.add_argument("--project", default=None, help="substring filter on the project")
     ap.add_argument("--file-time", action="store_true",
@@ -212,8 +212,8 @@ def main():
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
-    args.graphics, args.workspace, args.bin, args.out, args.smallbanks = (
-        os.path.normpath(p) for p in (args.graphics, args.workspace, args.bin, args.out, args.smallbanks))
+    args.graphics, args.workspace, args.bin, args.smallbanks = (
+        os.path.normpath(p) for p in (args.graphics, args.workspace, args.bin, args.smallbanks))
     expected_fail = {}
     if args.expected_tool_failures:
         expected_fail, error = tool_failures.read(args.expected_tool_failures, [t for t, _ in TOOL_RC])
@@ -263,7 +263,10 @@ def main():
         print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         return SKIP_CODE
 
-    os.makedirs(args.out, exist_ok=True)
+    # the per-file folders of the mismatching files are kept with --keep-diff, in a folder that is not removed then
+    if args.keep_diff and args.out is None:
+        args.out = os.path.join(tempfile.gettempdir(), "gltf_corpus_out.%d" % os.getpid())
+    args.out = corpus_folders.run_folder(args.out, "gltf_corpus_out")
 
     def shapes_in(d):
         out = {}
@@ -290,7 +293,9 @@ def main():
             res["stub"] = True
             return res
         stem = os.path.splitext(os.path.basename(path))[0].lower()
-        base = os.path.join(args.out, "%05d_%s" % (idx, stem))
+        # the folder of the file's own, emptied first (--keep-diff leaves it, and a run that is ended): it holds what this run
+        # wrote
+        base = corpus_folders.fresh_folder(os.path.join(args.out, "%05d_%s" % (idx, stem)))
         d_dir = os.path.join(base, "direct")
         dc_dir = os.path.join(base, "direct_c")
         di_dir = os.path.join(base, "direct_ig")
@@ -304,7 +309,7 @@ def main():
         va_dir = os.path.join(base, "via_anim")
         vz_dir = os.path.join(base, "via_zone")
         for d in (d_dir, dc_dir, di_dir, da_dir, dz_dir, dlm_dir, g_dir, v_dir, vc_dir, vi_dir, va_dir, vz_dir):
-            os.makedirs(d, exist_ok=True)
+            os.makedirs(d)
 
         # --lm-scene rides the main direct run (same run that produces the .shape set) — the
         # .lmscene differential's direct side comes for free.

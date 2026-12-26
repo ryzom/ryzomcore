@@ -32,7 +32,7 @@ import argparse, math, os, struct, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
-import corpus_folders  # the reference folder, required
+import corpus_folders  # the folders: the reference (required), the defaults, the outputs of the run
 import workspace  # the source folders of the export processes, as the workspace gives them
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
@@ -154,11 +154,11 @@ def export_command(export_bin, graphics, path, outdir, ligo):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--graphics", default=os.path.expanduser("~/ryzomcore_graphics"))
-    ap.add_argument("--workspace", default=os.path.expanduser("~/ryzomcore_leveldesign/workspace"))
-    ap.add_argument("--ref", default=os.path.expanduser("~/pipeline_export"))
-    ap.add_argument("--bin", default=os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin"))
-    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "cmb_corpus_out.%d" % os.getpid()))
+    ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
+    ap.add_argument("--workspace", default=corpus_folders.DEFAULT_WORKSPACE)
+    ap.add_argument("--ref", default=corpus_folders.DEFAULT_REFERENCE)
+    ap.add_argument("--bin", default=corpus_folders.DEFAULT_BIN)
+    ap.add_argument("--out", default=None, help="the folder of the outputs, kept (default: one of the run's own in the temporary folder, removed at its end)")
     ap.add_argument("--t1", action="store_true")
     ap.add_argument("--t2", action="store_true")
     ap.add_argument("--t3", action="store_true")
@@ -171,8 +171,8 @@ def main():
                          "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
-    args.graphics, args.workspace, args.ref, args.bin, args.out = (
-        os.path.normpath(p) for p in (args.graphics, args.workspace, args.ref, args.bin, args.out))
+    args.graphics, args.workspace, args.ref, args.bin = (
+        os.path.normpath(p) for p in (args.graphics, args.workspace, args.ref, args.bin))
     if args.all:
         args.t1 = args.t2 = args.t3 = args.ligo = True
     if not (args.t1 or args.t2 or args.t3):
@@ -204,7 +204,7 @@ def main():
     print("corpus: %d direct cmb-source .max files" % len(direct_sources))
 
     have_ref = args.t3  # T3 requires --ref (checked above)
-    os.makedirs(args.out, exist_ok=True)
+    args.out = corpus_folders.run_folder(args.out, "cmb_corpus_out")
 
     t1_pass = t1_fail = t2_pass = t2_fail = 0
     direct_match = direct_close = direct_diff = direct_noref = direct_exportfail = 0
@@ -218,8 +218,7 @@ def main():
         if args.t2:
             res["t2"] = round_trip.run(corpus_bin, path, True, tempfile.gettempdir()).passed
         if args.t3:
-            outdir = os.path.join(args.out, "direct%d" % idx)
-            os.makedirs(outdir, exist_ok=True)
+            outdir = corpus_folders.fresh_folder(os.path.join(args.out, "direct%d" % idx))  # the folder of the file's own: it holds what this export wrote
             r = subprocess.run(export_command(export_bin, args.graphics, path, outdir, False), capture_output=True, text=True)
             if r.returncode not in (0, 3):
                 res["exportfail"] = r.stderr[-300:] if r.stderr else ""
@@ -238,8 +237,7 @@ def main():
 
     def process_ligo(indexed):
         idx, (eco, path) = indexed
-        outdir = os.path.join(args.out, "ligo%d" % idx)
-        os.makedirs(outdir, exist_ok=True)
+        outdir = corpus_folders.fresh_folder(os.path.join(args.out, "ligo%d" % idx))
         r = subprocess.run(export_command(export_bin, args.graphics, path, outdir, True), capture_output=True, text=True)
         res = {"path": path, "eco": eco}
         # (a brick whose export fails writes the collision meshes of its other groups: those are compared as any)

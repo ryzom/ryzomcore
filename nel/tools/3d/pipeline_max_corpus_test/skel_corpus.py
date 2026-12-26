@@ -8,10 +8,9 @@ git-lfs stubs, and runs three test tiers:
   T1  structural roundtrip:  the pipeline_max_corpus_test binary, no --parse.
   T2  parse/build roundtrip: the pipeline_max_corpus_test binary with --parse.
   T3  .skel export:          pipeline_max_export_skel, compared bone by bone with the reference
-                             in --ref-biped or --ref-nonbiped (by default ~/core4_data/
-                             characters_skeletons and fauna_skeletons; a reference export holds
-                             them in common/characters/skel and common/fauna/skel; a folder that
-                             is not there is an error, exit 2):
+                             in --ref-biped or --ref-nonbiped (common/characters/skel and
+                             common/fauna/skel of the reference export; a folder that is not
+                             there is an error, exit 2):
                              the bone set (count and names in order) and every stored field, then
                              what follows the bones (the bone map and the levels of detail) and
                              the end of the file.
@@ -26,11 +25,11 @@ list same_name_outputs.txt).
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
-import argparse, os, re, shutil, struct, subprocess, sys, collections, tempfile
+import argparse, os, re, struct, subprocess, sys, collections, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
-import corpus_folders  # the reference folders, required
+import corpus_folders  # the folders: the references (required), the defaults, the outputs of the run
 import workspace  # the source folders of the export processes, as the workspace gives them
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
@@ -270,16 +269,10 @@ def run_tests(bin_dir, files, do_t1, do_t2, do_t3, ref_biped, ref_nonbiped, outp
     if skip:
         print(skip)
         sys.exit(SKIP_CODE)
-    if do_t3 and output_dir:
-        os.makedirs(output_dir, exist_ok=True)
     # without an output folder the skeletons go to a folder of this run's own in the temporary folder, removed at the end
-    scratch = tempfile.mkdtemp(prefix="skel_corpus_") if do_t3 and not output_dir else None
-    try:
-        return _run_tests(corpus_test, export_skel, files, do_t1, do_t2, do_t3, ref_biped, ref_nonbiped,
-                          output_dir or scratch, jobs)
-    finally:
-        if scratch:
-            shutil.rmtree(scratch, ignore_errors=True)
+    if do_t3:
+        output_dir = corpus_folders.run_folder(output_dir, "skel_corpus_out")
+    return _run_tests(corpus_test, export_skel, files, do_t1, do_t2, do_t3, ref_biped, ref_nonbiped, output_dir, jobs)
 
 def export_path(output_dir, index, name):
     """The skeleton the T3 export of the file of the given index of the corpus writes: named after the file and the index,
@@ -311,6 +304,8 @@ def _run_tests(corpus_test, export_skel, files, do_t1, do_t2, do_t3, ref_biped, 
             pr["t1_ok"] = r.t1; pr["t2_ok"] = r.t2 if do_t2 else True
         if do_t3:
             out_skel = export_path(output_dir, idx, name)
+            if os.path.isfile(out_skel):
+                os.remove(out_skel)  # one an earlier run with the same --output left
             r = subprocess.run(export_command(export_skel, full, out_skel), capture_output=True, text=True, timeout=120)
             pr["t3_rc"] = r.returncode; pr["t3_err"] = r.stderr.strip(); pr["out_skel"] = out_skel
         return pr
@@ -470,13 +465,12 @@ def report(buckets, do_t1, do_t2, do_t3, verbose):
                 print(f"  T3 FAIL {name}: {summary}")
 
 def main():
-    home = os.path.expanduser("~")
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--graphics", default=os.path.join(home, "ryzomcore_graphics"))
-    ap.add_argument("--workspace", default=os.path.join(home, "ryzomcore_leveldesign/workspace"))
-    ap.add_argument("--bin",       default=os.path.join(home, "ryzomcore/build/nel-pipeline/bin"))
-    ap.add_argument("--ref-biped", default=os.path.join(home, "core4_data/characters_skeletons"))
-    ap.add_argument("--ref-nonbiped", default=os.path.join(home, "core4_data/fauna_skeletons"))
+    ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
+    ap.add_argument("--workspace", default=corpus_folders.DEFAULT_WORKSPACE)
+    ap.add_argument("--bin",       default=corpus_folders.DEFAULT_BIN)
+    ap.add_argument("--ref-biped", default=os.path.join(corpus_folders.DEFAULT_REFERENCE, "common", "characters", "skel"))
+    ap.add_argument("--ref-nonbiped", default=os.path.join(corpus_folders.DEFAULT_REFERENCE, "common", "fauna", "skel"))
     ap.add_argument("--output",    default=None, help="directory to write .skel outputs (T3), each named <file>_<index>.skel")
     ap.add_argument("--t1", action="store_true")
     ap.add_argument("--t2", action="store_true")

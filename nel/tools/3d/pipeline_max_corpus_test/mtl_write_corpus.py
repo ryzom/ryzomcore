@@ -24,7 +24,7 @@ Tiers, each over every .max file of the folder:
                       [--min-edit kind=N ...] [--expected-refusals <file>]
 
 The graphics folder is --graphics, which the ctest gate gives from the CMake cache variable NEL_CORPUS_GRAPHICS; run
-without it, the environment variable NEL_GRAPHICS_DIR. Without a graphics folder the run is skipped (exit 77). Scratch
+without it, the default of corpus_folders.py. Without a graphics folder the run is skipped (exit 77). Scratch
 copies are written under --scratch (one per running file, deleted
 after each run). Exit 1 on any failure or when an edit kind is exercised on fewer files than its
 --min-edit floor.
@@ -48,7 +48,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
-import corpus_folders  # the skip lines
+import corpus_folders  # the default of the graphics folder and the skip lines
 import tool_failures  # the reader of an expected list: <kind>:<path> per line
 
 SKIP_CODE = 77
@@ -126,7 +126,7 @@ def main():
 	ap = argparse.ArgumentParser()
 	ap.add_argument('--bin', required=True)
 	ap.add_argument('--scratch', required=True)
-	ap.add_argument('--graphics', default=None, help='the graphics folder (without it, the environment variable NEL_GRAPHICS_DIR)')
+	ap.add_argument('--graphics', default=corpus_folders.DEFAULT_GRAPHICS, help='the graphics folder (default: %(default)s)')
 	ap.add_argument('-j', '--jobs', type=int, default=max(1, (os.cpu_count() or 4) - 2))
 	ap.add_argument('--tiers', default=','.join(TIERS))
 	ap.add_argument('--match', default=None)
@@ -140,11 +140,7 @@ def main():
 		if error:
 			print(error)
 			return 2
-	graphics_option = '--graphics'
-	if args.graphics is None:
-		args.graphics = os.environ.get('NEL_GRAPHICS_DIR', '')
-		graphics_option = 'the environment variable NEL_GRAPHICS_DIR, as no --graphics is given'
-	skip = corpus_folders.skip_missing_folders([(args.graphics, graphics_option)])
+	skip = corpus_folders.skip_missing_folders([(args.graphics, '--graphics')])
 	if skip:
 		print(skip)
 		return SKIP_CODE

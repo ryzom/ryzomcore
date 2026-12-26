@@ -22,8 +22,8 @@ Asserted behaviors:
 import argparse, json, os, shutil, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
-import shape_corpus  # same-directory corpus defaults
-import corpus_folders  # the skip lines
+import shape_corpus
+import corpus_folders  # the defaults of the folders and the skip lines
 
 SKIP_CODE = 77
 FIXTURE = "stuff/fyros/decors/constructions/fy_acc_ascenseur.max"  # 6 used + 4 unused-slot materials
@@ -38,8 +38,8 @@ def run(cmd, **kw):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--graphics", default=shape_corpus.DEF_GRAPHICS)
-    ap.add_argument("--bin", default=shape_corpus.DEF_BIN)
+    ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
+    ap.add_argument("--bin", default=corpus_folders.DEFAULT_BIN)
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
     graphics = os.path.normpath(args.graphics)

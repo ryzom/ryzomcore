@@ -32,7 +32,7 @@ import argparse, os, re, shutil, struct, subprocess, sys, collections, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
-import corpus_folders  # the reference folder, required
+import corpus_folders  # the folders: the reference (required), the defaults, the scratch folders
 import workspace  # the source folders of the export processes, as the workspace gives them
 import same_name  # the outputs of one name several files of a project write
 
@@ -41,11 +41,6 @@ SAME_NAME_KINDS = ("lightmap", "lightmap_log")
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
-
-DEF_GRAPHICS = os.path.expanduser("~/ryzomcore_graphics")
-DEF_WORKSPACE = os.path.expanduser("~/ryzomcore_leveldesign/workspace")
-DEF_REF = os.path.expanduser("~/pipeline_export")
-DEF_BIN = os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin")
 
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
@@ -302,13 +297,13 @@ def run_file(args, index, proj, path, refdirs):
     written = []
     stem = os.path.splitext(os.path.basename(path))[0]
     scratch = scratch_folder(args.scratch, proj, index)
-    shutil.rmtree(scratch, ignore_errors=True)
     scenes = os.path.join(scratch, "scenes")
     shapes = os.path.join(scratch, "shapes")
     out = os.path.join(scratch, "out")
     lmdir = os.path.join(scratch, "lightmaps")
+    # the folders of the file's own, emptied first: they hold what this run wrote
     for d in (scenes, shapes, out, lmdir):
-        os.makedirs(d, exist_ok=True)
+        corpus_folders.fresh_folder(d)
 
     exporter = os.path.join(args.bin, "pipeline_max_export_shape" + EXE)
     lmtool = os.path.join(args.bin, "shape_lightmapper" + EXE)
@@ -465,10 +460,10 @@ def run_file(args, index, proj, path, refdirs):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--graphics", default=DEF_GRAPHICS)
-    ap.add_argument("--workspace", default=DEF_WORKSPACE)
-    ap.add_argument("--ref", default=DEF_REF)
-    ap.add_argument("--bin", default=DEF_BIN)
+    ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
+    ap.add_argument("--workspace", default=corpus_folders.DEFAULT_WORKSPACE)
+    ap.add_argument("--ref", default=corpus_folders.DEFAULT_REFERENCE)
+    ap.add_argument("--bin", default=corpus_folders.DEFAULT_BIN)
     ap.add_argument("--scratch", default=None,
                     help="the folder of the per-file scratch folders (default: one named after the process in the temporary "
                          "folder, removed at the end without --keep)")

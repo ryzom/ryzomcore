@@ -13,15 +13,15 @@ import json, os, shutil, struct, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import shape_corpus
-import corpus_folders  # the skip lines
+import corpus_folders  # the defaults of the folders and the skip lines
 
 SKIP_CODE = 77
 FIXTURE = "stuff/fyros/agents/actors/male/animation/anims/fy_hom_a2m_idle1_1.max"
 
 
 def main():
-    graphics = shape_corpus.DEF_GRAPHICS
-    bindir = shape_corpus.DEF_BIN
+    graphics = corpus_folders.DEFAULT_GRAPHICS
+    bindir = corpus_folders.DEFAULT_BIN
     args = sys.argv[1:]
     while args:
         if args[0] == "--graphics":
