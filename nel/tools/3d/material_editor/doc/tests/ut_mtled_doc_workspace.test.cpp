@@ -965,7 +965,8 @@ TEST(CUTMtledDocWorkspace, theRealWorkspace)
 	offered.sort();
 	looked.sort();
 	EXPECT_EQ(looked, offered);
-	EXPECT_EQ(looked.size(), 71);
+	// 71 of them hold files of the repository; a checkout may have kept an empty folder more, which is on disk and looked in
+	EXPECT_GE(looked.size(), 71);
 	EXPECT_TRUE(folders.lookupProblem().isEmpty() && folders.lookupUnknown().isEmpty()) << folders.lookupProblem().toStdString();
 	EXPECT_EQ(folders.lookupAdvice(graphics + "/stuff/generique/agents/accessories/ge_wea_fusil.max"), QString("MapSourceDirectories of common/objects/directories.py"));
 
