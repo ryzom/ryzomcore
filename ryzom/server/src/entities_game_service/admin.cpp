@@ -8832,6 +8832,11 @@ NLMISC_COMMAND(eventSetItemName, "change an item name to a phrase or literal (e.
 	string name = args[4];
 
 	CInventoryPtr invent = c->getInventory(inventory);
+	if (invent == NULL)
+	{
+		log.displayNL("The character has no inventory '%s'", args[1].c_str());
+		return false;
+	}
 	if (slot >= invent->getSlotCount())
 	{
 		log.displayNL("Invalid slot specified");
