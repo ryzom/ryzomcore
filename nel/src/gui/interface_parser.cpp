@@ -1110,9 +1110,11 @@ namespace NLGUI
 	{
 		CInterfaceProperty prop;
 
-		if (type == "sint64")
+		// A leaf of the interface database holds 64 bits whatever the declaration says, so the smaller integer
+		// types are only other names for an integer variable (uint32 does not fit the 32-bit reader)
+		if (type == "sint64" || type == "uint32")
 			return prop.readSInt64(value.c_str(),entry);
-		else if (type == "sint32")
+		else if (type == "sint32" || type == "sint16" || type == "sint8" || type == "uint16" || type == "uint8")
 			return prop.readSInt32(value.c_str(),entry);
 		else if (type == "float" || type == "double")
 			return prop.readDouble(value.c_str(),entry);
@@ -1126,6 +1128,11 @@ namespace NLGUI
 		{
 			/*uint textId = addText(value);
 			prop.readSInt32(toString(textId),entry);*/
+		}
+		else
+		{
+			// no leaf is made for the variable: a control that looks it up finds nothing
+			nlwarning("<variable entry=\"%s\">: unknown type '%s', the variable is not created (known: sint8, sint16, sint32, sint64, uint8, uint16, uint32, float, double, bool, rgba, hotspot)", entry.c_str(), type.c_str());
 		}
 		return false;
 	}
