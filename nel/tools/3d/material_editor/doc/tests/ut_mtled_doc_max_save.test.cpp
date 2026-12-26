@@ -5989,8 +5989,75 @@ TEST_F(CUTMtledDocMaxSave, AConvertedMaterialFollowsTheRulesOfTheScript)
 	}
 	EXPECT_TRUE(alpha) << "none of the files has a Standard material that is alpha tested and the conversion makes alpha blended";
 	// (no Standard material of the graphics repository that is no part of a NeL Material has a Specular map: the census of
-	// the conversion over its 8,636 files finds none; the rule is then held by the tests of the library and of the rules)
+	// the conversion over its 8,636 files finds none; the rule is then held by the tests of the library and of the rules, and
+	// by the test on the test scene of the repository below)
 	if (!specular) std::cout << "  no file of the list has a Standard material with a Specular map: the Specular rule is not exercised here" << std::endl;
+}
+
+/// The rule of the Specular map on the two Standard materials of the test scene that have one, switched on and switched off:
+/// what the plan makes and says of it, the material the document builds, the saved file read again, and the file as it was
+/// after the undo
+TEST(CUTMtledDocMaxSaveSample, ASpecularMapThatIsSwitchedOnMakesAConvertedMaterialSpecular)
+{
+	CScratchProject project("doc_max_save_specular");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	const std::string copy = project.scratch().dir() + "test_scene.max";
+	ASSERT_TRUE(copyTo(std::string(NEL_REPO_SOURCE) + "nel/tools/3d/pipeline_max/test_scene/test_scene.max", copy));
+	const std::vector<uint8> original = bytesOf(copy);
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	const QString specularSaid("The shader will be Specular with the Specular map as its second texture; of a Standard material the export uses that shader "
+	                           "without the map.");
+	const struct
+	{
+		const char *Name;
+		bool On;
+	} cases[] = { { "std_spec", true }, { "std_spec_off", false } };
+	QString error;
+	std::vector<TNodeId> converted;
+	for (const auto &c : cases)
+	{
+		SCOPED_TRACE(c.Name);
+		TNodeId id = NoNode;
+		for (TNodeId n : doc->nodeIds())
+			if (doc->node(n)->kind() == NodeStandard && doc->node(n)->name() == c.Name) id = n;
+		ASSERT_NE(NoNode, id);
+		const CMaterialParams before = doc->node(id)->params();
+		ASSERT_EQ(TexMapBitmap, before.Slots[1].Kind);
+		ASSERT_EQ(c.On, before.Slots[1].Enabled);
+		SConvertPlan plan;
+		doc->planConvertStandard(id, plan);
+		ASSERT_TRUE(plan.Taken) << plan.Reason.toStdString();
+		EXPECT_EQ((sint32)(c.On ? ShaderSpecular : ShaderNormal), (sint32)plan.Params.iShaderType);
+		EXPECT_EQ(c.On, plan.Consequences.contains(specularSaid)) << plan.Consequences.join("\n").toStdString();
+		EXPECT_EQ(c.On ? TexMapBitmap : TexMapNone, plan.Params.Slots[1].Kind);
+		if (c.On)
+		{
+			EXPECT_TRUE(plan.Params.Slots[1].Enabled);
+			EXPECT_EQ(before.Slots[1].File, plan.Params.Slots[1].File);
+		}
+		ASSERT_TRUE(doc->convertStandard(id, &error)) << error.toStdString();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		NL3D::CMaterial built;
+		ASSERT_TRUE(doc->buildMaterial(id, TexturesAsExported, built));
+		EXPECT_EQ(c.On ? NL3D::CMaterial::Specular : NL3D::CMaterial::Normal, built.getShader());
+		EXPECT_EQ(c.On, built.getTexture(1) != nullptr);
+		converted.push_back(id);
+	}
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	for (size_t i = 0; i < converted.size(); ++i)
+	{
+		CSession other;
+		ASSERT_TRUE(project.initSession(other));
+		expectReloadShowsNel(other, doc, converted[i]);
+	}
+	while (doc->undoStack()->canUndo())
+		doc->undoStack()->undo();
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	std::string why;
+	EXPECT_TRUE(savedByATool(copy, original, &why)) << why;
+	session.close(doc);
 }
 
 /// Two conversions in one file, one of them of a material that only slots of a Multi/Sub-Object hold: the objects of

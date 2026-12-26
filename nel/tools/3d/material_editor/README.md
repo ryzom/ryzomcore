@@ -1463,9 +1463,9 @@ the file before and after: they are equal byte for byte once the first stage of 
 color where it names the stage before (what every driver takes there at the first stage) and the stages without a
 texture, which no driver sets up, are put to one value. No Standard material of the graphics checkout that a node or a
 slot holds has a Specular map (31,936 of them in 8,636 files), so the rule of the Specular map is held by the
-constructed scene of the library's tests and by the tests of the rules (`ut_nel_material_logic.test.cpp`); the test
-on files takes it when a file has one (the test scene file that is planned for the repository is to have one switched on
-and one switched off), and until then the editor's path of that switch runs end to end in no test.
+constructed scene of the library's tests, by the tests of the rules (`ut_nel_material_logic.test.cpp`), and from the plan
+to a second load of the saved file by `CUTMtledDocMaxSaveSample.ASpecularMapThatIsSwitchedOnMakesAConvertedMaterialSpecular`
+on the test scene of the repository, which has one switched on and one switched off.
 
 `ctest -R nl_material_editor` runs the four programs (with the externals and Qt on `PATH`):
 
