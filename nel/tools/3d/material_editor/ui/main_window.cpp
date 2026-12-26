@@ -1696,8 +1696,7 @@ void CMainWindow::showOpenDialog()
 		return;
 	m_Settings->setOpenFolder(QFileInfo(chosen).absolutePath());
 	QString error;
-	if (!openFile(chosen, error) && !error.isEmpty())
-		showError(error);
+	openFile(chosen, error);
 }
 
 bool CMainWindow::openFile(const QString &path, QString &error)
@@ -1705,6 +1704,7 @@ bool CMainWindow::openFile(const QString &path, QString &error)
 	if (!m_Controller)
 	{
 		error = "The window has no session to open files in.";
+		showError(error);
 		return false;
 	}
 	const QString absolute = QFileInfo(path).absoluteFilePath();
@@ -1771,8 +1771,7 @@ void CMainWindow::updateRecentMenu()
 		action->setData(file);
 		connect(action, &QAction::triggered, this, [this, file]() {
 			QString error;
-			if (!openFile(file, error) && !error.isEmpty())
-				showError(error);
+			openFile(file, error);
 		});
 		if (exists && shown.size() < s_RecentOnStartPage)
 			shown << file;
@@ -1832,8 +1831,7 @@ void CMainWindow::updateRecentMenu()
 		});
 		connect(row, &QLabel::linkActivated, this, [this, file](const QString &) {
 			QString error;
-			if (!openFile(file, error) && !error.isEmpty())
-				showError(error);
+			openFile(file, error);
 		});
 		m_StartRecentRows->addWidget(row);
 	}
@@ -1906,8 +1904,7 @@ void CMainWindow::dropEvent(QDropEvent *event)
 	// the drop ends first: the question about unsaved edits is not asked inside it
 	const std::function<void()> open = [this, file]() {
 		QString error;
-		if (!openFile(file, error) && !error.isEmpty())
-			showError(error);
+		openFile(file, error);
 	};
 	QMetaObject::invokeMethod(this, open, Qt::QueuedConnection);
 }

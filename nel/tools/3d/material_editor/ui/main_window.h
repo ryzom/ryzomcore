@@ -111,8 +111,8 @@ public:
 	void setProject(const CProject &project);
 	const CProject &project() const { return m_Project; }
 	/// Opens a file in place of the scene that is open (through the controller: the question about its
-	/// unsaved edits, the project of the file). False with the reason, also shown in the status bar; a
-	/// cancelled question gives false with an empty reason.
+	/// unsaved edits, the project of the file). False with the reason, which the status bar shows already (a caller
+	/// does not say it there again); a cancelled question gives false with an empty reason.
 	bool openFile(const QString &path, QString &error);
 	/// File > Open: the file dialog in openDialogFolder(), with the formats the editor reads.
 	void showOpenDialog();

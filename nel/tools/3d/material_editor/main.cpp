@@ -317,8 +317,9 @@ int main(int argc, char *argv[])
 		}
 		QObject::connect(ctrl.get(), &NLMTLCTRL::CEditorCtrl::quitRequested, &app, []() { QApplication::exit(0); });
 	}
-	if (!commandLine.Open.isEmpty() && !editor.openFile(QDir::current().absoluteFilePath(commandLine.Open), &error) && !error.isEmpty())
-		window.showError(error);
+	// (the window says why a file does not open)
+	if (!commandLine.Open.isEmpty())
+		editor.openFile(QDir::current().absoluteFilePath(commandLine.Open), &error);
 
 	if (!commandLine.Script.isEmpty())
 	{

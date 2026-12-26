@@ -463,6 +463,55 @@ TEST(CUTMtledWindow, openRecentListsTheFilesTheMissingOnesDisabled)
 	window.close();
 }
 
+// A file that does not open is one message, with the file as the window names it, from the menu, the start page and a drop
+TEST(CUTMtledWindow, aFileThatDoesNotOpenIsSaidOnce)
+{
+	CWindowFixture fixture;
+	CMemorySession session;
+	CMainWindow window(&fixture.settings(), ViewportOpenGl);
+	window.setSession(&session);
+	window.setProject(fixture.project());
+	showAt(window, 1280, 800);
+	const QString path = fixture.scratch().filePath("project/graphics/characters/fyros/gone.max");
+	const auto makeFile = [&path]() {
+		QFile file(path);
+		return file.open(QIODevice::WriteOnly) && file.write("x") == 1;
+	};
+	const auto saidOnce = [&window, &path](const char *from) {
+		SCOPED_TRACE(from);
+		processEvents(6);
+		ASSERT_EQ(1, window.pendingErrors().size()) << window.pendingErrors().join("\n").toStdString();
+		EXPECT_TRUE(window.errorText().contains("gone.max' is not a file.")) << window.errorText().toStdString();
+		EXPECT_FALSE(window.errorText().contains(QDir::toNativeSeparators(path), Qt::CaseInsensitive)) << window.errorText().toStdString();
+		window.clearError();
+	};
+	ASSERT_TRUE(makeFile());
+	window.addRecentFile(path);
+	processEvents();
+	ASSERT_FALSE(window.recentMenu()->actions().isEmpty());
+	QAction *entry = window.recentMenu()->actions().first();
+	ASSERT_TRUE(entry->isEnabled());
+	ASSERT_TRUE(QFile::remove(path));
+	entry->trigger();
+	saidOnce("Open Recent");
+
+	ASSERT_TRUE(makeFile());
+	window.updateRecentMenu();
+	processEvents();
+	QLabel *row = window.startPage()->findChild<QLabel *>("startRecentRow");
+	ASSERT_TRUE(row);
+	ASSERT_TRUE(QFile::remove(path));
+	emit row->linkActivated("recent:0");
+	saidOnce("the start page");
+
+	ASSERT_TRUE(makeFile());
+	ASSERT_TRUE(dropFile(&window, path));
+	ASSERT_TRUE(QFile::remove(path));
+	saidOnce("a drop");
+	window.setSession(nullptr);
+	window.close();
+}
+
 TEST(CUTMtledWindow, aDroppedFileOpens)
 {
 	CWindowFixture fixture;
