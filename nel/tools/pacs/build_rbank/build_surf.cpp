@@ -852,7 +852,8 @@ void	NLPACS::CZoneTessellation::checkSameLandscapeHmBinds(const NL3D::CLandscape
 						// verify all valid properties only
 						ok= ok && bind.NPatchs == bindNoHm.NPatchs;
 						ok= ok && bind.ZoneId == bindNoHm.ZoneId;
-						uint	validNbBinds= min(bind.NPatchs,uint8(4));
+						// 5 is a special code: a little patch connected to a bigger one, only the entry 0 is valid
+						uint	validNbBinds= (bind.NPatchs==5) ? 1 : min(bind.NPatchs,uint8(4));
 						for(uint nb=0;nb<validNbBinds;nb++)
 						{
 							ok= ok && bind.Next[nb] == bindNoHm.Next[nb];
