@@ -37,6 +37,8 @@
 #include "ui/node_page.h"
 #include "ui/note_list.h"
 #include "theme.h"
+#include "ui/scene_panel.h"
+#include "ui/scene_tree_model.h"
 #include "ui/session_controller.h"
 #include "viewport/lightmap_preview.h"
 #include "viewport/scene_binding.h"
@@ -90,6 +92,8 @@ const char *Village = "landscape/ligo/jungle/max/zonematerial-foret-20_village_c
 const char *PlainZone = "landscape/ligo/jungle/max/zonematerial-jungle-1.max";
 /// Four zones of the zone process, in a folder that names no ecosystem: no tile bank.
 const char *NoBank = "landscape/water/datasreusable/ecume/testzone.max";
+/// A brick with three frozen neighbour bricks.
+const char *FrozenNeighbours = "landscape/ligo/jungle/max/zonespecial-fj_3az.max";
 
 QString reviewZonesDir()
 {
@@ -236,6 +240,51 @@ TEST(CUTMtledZones, theViewFilterHidesTheLandscape)
 	window->showExportedOnlyAction()->trigger();
 	EXPECT_TRUE(scene->isNodeDrawn(zone));
 	EXPECT_GT(foregroundPixels(f.frame(), background), covered * 9 / 10);
+}
+
+// Every patch the view draws has an eye in the Scene panel and is in its flat list: the frozen neighbours of a brick and the
+// patches of a file that is no brick, which have no ligo cells, as the patch of the brick
+TEST(CUTMtledZones, everyPatchThatIsDrawnHasAnEye)
+{
+	const char *files[] = { FrozenNeighbours, NoBank };
+	for (const char *file : files)
+	{
+		SCOPED_TRACE(file);
+		CEditorFixture f;
+		ZONES_SETUP(f, file);
+		CScenePanel *panel = f.window()->scenePanel();
+		CSceneTreeModel *model = panel->model();
+		const NLMTLDOC::CDocument *doc = f.document();
+		ASSERT_EQ(4u, doc->zones().size());
+		const auto eyeOf = [model](quint32 node) {
+			const QModelIndex row = model->indexOfNode(node);
+			return row.sibling(row.row(), CSceneTreeModel::ColumnShown);
+		};
+		for (const NLMTLDOC::SDocZone &zone : doc->zones())
+		{
+			ASSERT_FALSE(zone.Patches.empty());
+			const QModelIndex eye = eyeOf(zone.SceneNode);
+			const std::string name = doc->sceneNode(zone.SceneNode)->Name.toStdString();
+			ASSERT_TRUE(eye.isValid()) << name;
+			EXPECT_TRUE(eye.data(CSceneTreeModel::DrawsRole).toBool()) << name;
+			EXPECT_TRUE(eye.data(CSceneTreeModel::ShownRole).toBool()) << name;
+			EXPECT_FALSE(eye.data(Qt::ToolTipRole).toString().contains("unchecked")) << name << ": " << eye.data(Qt::ToolTipRole).toString().toStdString();
+		}
+		panel->setMeshesOnly(true);
+		for (const NLMTLDOC::SDocZone &zone : doc->zones())
+			EXPECT_TRUE(model->indexOfNode(zone.SceneNode).isValid()) << doc->sceneNode(zone.SceneNode)->Name.toStdString();
+		panel->setMeshesOnly(false);
+		// Landscape Zones unchecked: no eye, and the place of the eye says which switch it is
+		f.window()->showAction(ShowZones)->trigger();
+		for (const NLMTLDOC::SDocZone &zone : doc->zones())
+		{
+			if (doc->sceneNode(zone.SceneNode)->Helpers != 0)
+				continue;
+			const QModelIndex eye = eyeOf(zone.SceneNode);
+			EXPECT_FALSE(eye.data(CSceneTreeModel::DrawsRole).toBool());
+			EXPECT_TRUE(eye.data(Qt::ToolTipRole).toString().contains("Landscape Zones is unchecked")) << eye.data(Qt::ToolTipRole).toString().toStdString();
+		}
+	}
 }
 
 // Ligo Zones of the view filter, with each driver: a brick of the ligo export has the cells of its mask drawn on the ground (the

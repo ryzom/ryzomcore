@@ -72,7 +72,7 @@ public:
 		PrimitiveRole,
 		/// int: the node's NLMTLDOC::TSceneNodeKind.
 		KindRole,
-		/// bool: the node draws something (it builds shapes).
+		/// bool: the node draws something (setDrawsQuery).
 		DrawsRole,
 		/// bool: the node uses the material marked (setMarkedMaterial).
 		MarkedRole,
@@ -133,8 +133,8 @@ public:
 	void setShownQuery(const std::function<bool(quint32)> &query) { m_ShownQuery = query; }
 	/// The view showed or hid nodes: the column follows.
 	void refreshShown();
-	/// Whether a node with shapes, a light or a PACS primitive draws something in the view as its filter is set (View >
-	/// Show leaves the categories of some nodes out); every node with shapes by default.
+	/// Whether a node draws something in the view as its filter is set (View > Show leaves the categories of some nodes
+	/// out); by default every node of a category (IEditorScene::nodeShowCategories).
 	void setDrawsQuery(const std::function<bool(quint32)> &query) { m_DrawsQuery = query; }
 	/// The view was switched: other nodes draw.
 	void refreshDraws();
