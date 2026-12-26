@@ -409,6 +409,12 @@ namespace NLGUI
 
 		CWidgetManager::SMasterGroup *curRoot = nullptr;
 		CInterfaceGroup *rootGroup = nullptr;
+
+		// Solve all the feature flags of the document first: those between the nodes of the root too, so that an
+		// <if flags="..." /> ... <endif /> can stand around a <variable>, a <define> or a whole <group> or <proc>
+		nlassert(!m_FlagStack.size());
+		solveFeatureFlags(root);
+
 		//parse templates
 		xmlNodePtr curNode = root->children;
 
@@ -416,10 +422,6 @@ namespace NLGUI
 
 		while (curNode)
 		{
-			// solve all feature flags first
-			nlassert(!m_FlagStack.size());
-			solveFeatureFlags(curNode);
-			
 			// first solve define for the xml node and his sons
 			if(!solveDefine(curNode))
 			{
