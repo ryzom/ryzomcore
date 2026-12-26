@@ -682,6 +682,23 @@ bool CGameItem::areStackable(const CGameItemPtr item1, const CGameItemPtr item2)
 	if (item1 == NULL || item2 == NULL)
 		return false;
 	
+	// an item its owner has locked and one that is not stay apart: a merged stack would silently take the lock state of the stack it joins
+	if (item1->getLockedByOwner() != item2->getLockedByOwner())
+		return false;
+
+	// The tests under RYZOM_FORGE are left out of a build without it: they would guard cases that cannot occur there,
+	// and the function stays as it was. In the data of Ryzom Core only items that never stack differ in what they
+	// compare: a custom text is only put on armor, weapons, shields, jewels and scrolls
+	// (ITEMFAMILY::isTextCustomizable), an enchantment on weapons and spell crystals, a sap load on weapons (and on
+	// sap recharges, where it is their quality, which is compared anyway), and only equipment that wears is below
+	// its full durability. The stacking flag and the rules on the creator and on a locked part belong to the
+	// RYZOM_FORGE build, where equipment can stack and a worn item must keep its item id for the client's item groups.
+#ifdef RYZOM_FORGE
+	// an item that was worn or held stacks with nothing, so that it keeps its item id
+	if (item1->isStackingDisabled() || item2->isStackingDisabled())
+		return false;
+
+#endif
 	// test sheet
 	if (item1->_SheetId != item2->_SheetId)
 		return false;
@@ -690,6 +707,28 @@ bool CGameItem::areStackable(const CGameItemPtr item1, const CGameItemPtr item2)
 	if (item1->_Recommended != item2->_Recommended)
 		return false;
 	
+#ifdef RYZOM_FORGE
+	// a stack of which a part is locked takes no more and is added to no other
+	if (item1->_LockCount > 0 || item2->_LockCount > 0)
+		return false;
+
+	// test durability
+	if (item1->_HP != item2->_HP)
+		return false;
+
+	// test sap load
+	if (item1->_SapLoad != item2->_SapLoad)
+		return false;
+
+	// items of two crafters stay apart
+	if (item1->_CreatorId != item2->_CreatorId)
+		return false;
+
+	// test the custom text: the texts, not the pointers, which are null for an item without text
+	if (item1->getCustomText() != item2->getCustomText())
+		return false;
+
+#endif
 	// for craftable items test craft params
 	if (item1->_Form != NULL && item1->_Form->CraftPlan != NLMISC::CSheetId::Unknown)
 	{
@@ -708,6 +747,12 @@ bool CGameItem::areStackable(const CGameItemPtr item1, const CGameItemPtr item2)
 				return false;
 	}
 	
+#ifdef RYZOM_FORGE
+	// test the enchantment: the same bricks in the same order
+	if (item1->_Enchantment != item2->_Enchantment)
+		return false;
+
+#endif
 	return true;
 }
 
@@ -1107,6 +1152,52 @@ void CGameItem::applyEnchantment( const vector< CSheetId >& action )
 		getInventory()->onItemChanged(getInventorySlot(), INVENTORIES::TItemChangeFlags(INVENTORIES::itc_enchant));
 }
 
+#ifdef RYZOM_FORGE
+void CGameItem::getJewelTagsEnchantments( vector< CSheetId >& sheets )
+{
+	if (_Enchantment .empty())
+		return;
+
+	for ( uint i = 0; i< _Enchantment.size(); i++ )
+	{
+		const CStaticBrick * brick = CSheets::getSBrickForm(_Enchantment[i]);
+		if (brick && brick->Family == BRICK_FAMILIES::BSGMC)
+		{
+			if (brick->Params.size() > 0)
+			{
+				const TBrickParam::IId* param = brick->Params[0];
+				CSBrickParamJewelAttrs *sbrickParam = (CSBrickParamJewelAttrs*)param;
+				if (param->id() == TBrickParam::JEWEL_ATTRS && sbrickParam->Attribute == "tag")
+					sheets.push_back(_Enchantment[i]);
+			}
+		}
+	}
+	return;
+}
+
+void CGameItem::getJewelNonTagsEnchantments( vector< CSheetId >& sheets )
+{
+	if (_Enchantment.empty())
+		return;
+
+	for ( uint i = 0; i< _Enchantment.size(); i++ )
+	{
+		const CStaticBrick * brick = CSheets::getSBrickForm(_Enchantment[i]);
+		if (brick && (brick->Family == BRICK_FAMILIES::BSGMC || brick->Family == BRICK_FAMILIES::BSGMCB))
+		{
+			if (brick->Params.size() > 0)
+			{
+				const TBrickParam::IId* param = brick->Params[0];
+				CSBrickParamJewelAttrs *sbrickParam = (CSBrickParamJewelAttrs*)param;
+				if (param->id() == TBrickParam::JEWEL_ATTRS && sbrickParam->Attribute != "tag")
+					sheets.push_back(_Enchantment[i]);
+			}
+		}
+	}
+	return;
+}
+#endif
+
 //-----------------------------------------------
 // resetEnchantment :
 //-----------------------------------------------
@@ -1371,6 +1462,12 @@ void CGameItem::clear()
 	_PhraseId = NULL;
 	_CustomText = NULL;
 	_PhraseLiteral = false;
+
+#ifdef RYZOM_FORGE
+	_RequiredFaction.clear();
+	_RequiredPowo.clear();
+	_DisableStacking = false;
+#endif
 }
 
 void CGameItem::setStackSize(uint32 size)
@@ -4063,6 +4160,12 @@ void CGameItem::postApply(INVENTORIES::TInventory refInventoryId, CCharacter * o
 			{
 				CGameItemPtr itemPtr(this);
 				inv->insertItem(itemPtr, slot);
+
+#ifdef RYZOM_FORGE
+				// an item that is worn or held stacks with nothing afterwards, so that it keeps its item id; ammo
+				// and what the hotbar refers to still stack
+				_DisableStacking = (_Form && _Form->Family != ITEMFAMILY::AMMO && refInventoryId != INVENTORIES::hotbar);
+#endif
 			}
 			
 			//owner->equipCharacter(refInventoryId, slot,getInventorySlot());

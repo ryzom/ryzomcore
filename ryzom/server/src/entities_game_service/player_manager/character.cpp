@@ -15558,7 +15558,7 @@ void CCharacter::addWebCommandCheck(const string &url, const string &data, const
 		{
 			if (data.empty())
 			{
-				item->setCustomText(ucstring(url));
+				item->setCustomText(url);
 				vector<string> infos;
 				NLMISC::splitString(url, "\n", infos);
 				sendUrl(infos[0] + "&player_eid=" + getId().toString() + "&event=command_added");
@@ -15572,7 +15572,7 @@ void CCharacter::addWebCommandCheck(const string &url, const string &data, const
 				{
 					finalData += ","+randomString+infos[i];
 				}
-				item->setCustomText(ucstring(url + "\n" + finalData));
+				item->setCustomText(url + "\n" + finalData);
 				sendUrl(url + "&player_eid=" + getId().toString() + "&event=command_added&transaction_id=" + randomString);
 			}
 		}
@@ -15588,7 +15588,7 @@ void CCharacter::addWebCommandCheck(const string &url, const string &data, const
 				if(item->getStaticForm()->Name == "Web Transaction"
 					|| item->getStaticForm()->Family == ITEMFAMILY::SCROLL)
 				{
-					string cText = item->getCustomText().toString();
+					string cText = item->getCustomText();
 					if (!cText.empty())
 					{
 						vector<string> infos;
@@ -15617,7 +15617,7 @@ uint CCharacter::getWebCommandCheck(const string &url)
 				if(item->getStaticForm()->Name == "Web Transaction"
 					|| item->getStaticForm()->Family == ITEMFAMILY::SCROLL)
 				{
-					string cText = item->getCustomText().toString();
+					string cText = item->getCustomText();
 					if (!cText.empty())
 					{
 						vector<string> infos;

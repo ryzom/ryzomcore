@@ -5035,7 +5035,7 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 			}
 
 			item = check_inv->getItem(item_idx);
-			string cText = item->getCustomText().toString();
+			string cText = item->getCustomText();
 			NLMISC::splitString(cText, "\n", infos);
 
 			vector<string> indexes;
@@ -5264,18 +5264,11 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 
 		if (new_item != NULL) // When the item is stacked, it's deleted by addItemToInventory. Need be checked again to prevent crash of egs
 		{
-			ucstring customValue;
-
-			if (command_args.size() >= 6 && command_args[5] != "*")
-			{
-				customValue.fromUtf8(command_args[5]);
-				new_item->setCustomName(customValue);
-			}
+			// command_args[5] was a custom name for the item: deprecated, it is not applied anymore
 
 			if (command_args.size() >= 7 && command_args[6] != "*")
 			{
-				customValue.fromUtf8(command_args[6]);
-				new_item->setCustomText(customValue);
+				new_item->setCustomText(command_args[6]);
 			}
 
 			if (command_args.size() >= 8)
@@ -5582,9 +5575,7 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 		if (command_args.size() == 6)
 			crafted = (command_args[5] == "1");
 
-		ucstring needCustomName;
-		if (command_args.size() == 7)
-			needCustomName.fromUtf8(command_args[6]);
+		// command_args[6] was a custom name the items had to have: deprecated, it is not tested anymore
 
 		uint32 numberItem = 0;
 		for( uint32 i = 0; i < inventory->getSlotCount(); ++ i)
@@ -5596,10 +5587,7 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 				{
 					if (!crafted || itemPtr->getCreator() == c->getId())
 					{
-						if (needCustomName.empty() || itemPtr->getCustomName() == needCustomName)
-						{
-							numberItem += itemPtr->getStackSize();
-						}
+						numberItem += itemPtr->getStackSize();
 					}
 				}
 			}
@@ -7023,7 +7011,7 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 			string::size_type pos = infos[1].find(",");
 			if (pos!=string::npos && pos!=(infos[1].length()-1))
 			{
-				item->setCustomText(ucstring(infos[0]+"\n"+infos[1].substr(pos+1)));
+				item->setCustomText(infos[0]+"\n"+infos[1].substr(pos+1));
 			}
 			else
 			{

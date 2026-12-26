@@ -1356,6 +1356,18 @@ private:
 	}\
 	postApply((INVENTORIES::TInventory) RefInventoryId, applyArgs.Owner);\
 
+/* The members of an item that only a RYZOM_FORGE build has. A macro definition cannot hold a conditional, so their
+   lines have a name. */
+#ifdef RYZOM_FORGE
+#define PROP_GAME_ITEM_REQUIRED_FACTION_AND_POWO()\
+	PROP2(_RequiredFaction,				string,		_RequiredFaction,			_RequiredFaction=val)\
+	PROP2(_RequiredPowo,				string,		_RequiredPowo,				_RequiredPowo=val)
+#define PROP_GAME_ITEM_DISABLE_STACKING() LPROP(bool, _DisableStacking, if (_DisableStacking))
+#else
+#define PROP_GAME_ITEM_REQUIRED_FACTION_AND_POWO()
+#define PROP_GAME_ITEM_DISABLE_STACKING()
+#endif
+
 /*
 	_PhraseId and _CustomText are stored only when not empty: most items have neither. Their tokens are read whatever
 	they hold, so the files that have them for every item load as before.
@@ -1373,6 +1385,7 @@ private:
 	PROP2(_CreatorId,					CEntityId,	_CreatorId,					_CreatorId=val)\
 	LPROP2(_PhraseId,					string,		if (!getPhraseId().empty()),	getPhraseId(),					setPhraseIdInternal(val, _PhraseLiteral))\
 	LPROP2(_PhraseLiteral,				bool,		if (_PhraseLiteral),		_PhraseLiteral,						_PhraseLiteral=val)\
+	PROP_GAME_ITEM_REQUIRED_FACTION_AND_POWO()\
 	LSTRUCT2(_CraftParameters,						if (_CraftParameters),		_CraftParameters->store(pdr),		_CraftParameters = new CItemCraftParameters; _CraftParameters->apply(pdr))\
 	LPROP2(_SlotImage,					uint16,		if (0),						0xffff,								slotImage=val) /* Very old version compatibility */ \
 	LPROP2(_SapLoad,					uint32,		if (_SapLoad!=0),			_SapLoad,							_SapLoad=val)\
@@ -1395,10 +1408,14 @@ private:
 	LPROP(bool, _Movable, if (_Movable))\
 	LPROP(bool, _UnMovable, if (_UnMovable))\
 	LPROP(bool, _LockedByOwner, if (_LockedByOwner))\
+	PROP_GAME_ITEM_DISABLE_STACKING()\
 	LPROP2(_AccessGrade,				string,		if (_AccessGrade != DefaultAccessGrade), CGuildGrade::toString(_AccessGrade), _AccessGrade = CGuildGrade::fromString(val); if (_AccessGrade == CGuildGrade::Unknown) _AccessGrade = DefaultAccessGrade)\
 
 //#pragma message( PERSISTENT_GENERATION_MESSAGE )
 #include "game_share/persistent_data_template.h"
+
+#undef PROP_GAME_ITEM_REQUIRED_FACTION_AND_POWO
+#undef PROP_GAME_ITEM_DISABLE_STACKING
 
 
 

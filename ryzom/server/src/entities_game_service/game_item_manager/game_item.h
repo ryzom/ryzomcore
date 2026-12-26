@@ -420,6 +420,11 @@ public :
 	void consumeSapLoad( uint32 sapConsumed );
 	// apply an enchantment to item
 	void applyEnchantment( const std::vector< NLMISC::CSheetId >& action );
+#ifdef RYZOM_FORGE
+	// get jewel enchantements if are tags or not
+	void getJewelTagsEnchantments( std::vector< NLMISC::CSheetId >& sheets );
+	void getJewelNonTagsEnchantments( std::vector< NLMISC::CSheetId >& sheets );
+#endif
 	// get enchantment
 	const std::vector< NLMISC::CSheetId >& getEnchantment() const { return _Enchantment; }
 	// whether the bricks of the enchantment were checked since they were set or loaded, so that they are checked once
@@ -618,6 +623,9 @@ public :
 	 */
 	const NLMISC::CSheetId& getSheetId() const { return _SheetId; }
 	NLMISC::CSheetId& getSheetId() { return _SheetId; }
+#ifdef RYZOM_FORGE
+	void setSheetId(const NLMISC::CSheetId& sheet) { _SheetId = sheet; }
+#endif
 
 	/// accessor to the destroyable property
 	bool isDestroyable() const { return _Destroyable; }
@@ -685,6 +693,18 @@ public :
 	/// set required skill level
 	inline void setRequiredSkillLevel2( uint16 l ) { _RequiredSkillLevel2 = l; }
 
+#ifdef RYZOM_FORGE
+	/// get Required Faction
+	inline const std::string & getRequiredFaction() const { return _RequiredFaction;}
+	/// set Required Faction
+	inline void setRequiredFaction(const std::string & str){ _RequiredFaction = str;}
+
+	/// get Required Powo
+	inline const std::string & getRequiredPowo() const { return _RequiredPowo;}
+	/// set Required Pow
+	inline void setRequiredPowo(const std::string & str){ _RequiredPowo = str;}
+#endif
+
 	inline bool getLockedByOwner() const { return _LockedByOwner; }
 	void setLockedByOwner(bool value);
 	inline EGSPD::CGuildGrade::TGuildGrade getAccessGrade() const { return _AccessGrade; }
@@ -725,6 +745,14 @@ public :
 
 	uint8 getPetIndex() const { return _PetIndex; }
 	void setPetIndex(uint8 val) { _PetIndex = val; }
+
+#ifdef RYZOM_FORGE
+	// for equipable items
+	void disableStacking() { _DisableStacking = true; }
+	// called when item is put into merchant or traded with players
+	void allowStacking() { _DisableStacking = false; }
+	bool isStackingDisabled() const { return _DisableStacking; }
+#endif
 
 protected:
 	friend class CFaberPhrase;
@@ -929,6 +957,13 @@ private:
 	bool                _UnMovable;
 	bool                _Movable;
 	uint8               _PetIndex;
+
+#ifdef RYZOM_FORGE
+	std::string			_RequiredFaction;
+	std::string			_RequiredPowo;
+	// if item is ever equiped, then this is set to true
+	bool                _DisableStacking;
+#endif
 
 	/// true if the object is destroyable
 	bool				_Destroyable;
