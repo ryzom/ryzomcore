@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tests of the parts of lightmap_corpus.py that need no binaries and no asset checkout: the texture folders it gives the
 lightmapper (those of the file's tree, then the texture folders of the graphics tree's nel.cfg), the textures the
-lightmapper says it did not find, and the scratch folders of each file and of a run.
+lightmapper says it did not find, and the scratch folders of each file and of a run; and of lightmap_runs_compare.py, which
+reads every line the gate prints of a file.
 
   lightmap_corpus_test.py
 
@@ -18,6 +19,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import lightmap_corpus
+import lightmap_runs_compare
 
 
 class TextureFolders(unittest.TestCase):
@@ -107,6 +109,28 @@ class SceneDump(unittest.TestCase):
         geoms, error = lightmap_corpus.receiver_geometries(1, "", "ERROR: cannot load x.lmscene: truncated\n")
         self.assertIsNone(geoms)
         self.assertEqual(error, "the dump of the scene ended with 1: ERROR: cannot load x.lmscene: truncated")
+
+
+class RunsCompare(unittest.TestCase):
+    def test_every_line_of_a_file_is_read(self):
+        for line, said in (
+                ("SHAPE DIFF tr_ponton.shape (continents/tryker, x.max): class: CMesh vs CMesh", ("SHAPE DIFF", "continents/tryker", "tr_ponton.shape")),
+                # (the file of a shape keeps the spaces of its node, lightmap_corpus.shape_file)
+                ("SHAPE DIFF tr ponton 01.shape (continents/tryker, x.max): (1 2 3) vs (1 2 4)", ("SHAPE DIFF", "continents/tryker", "tr ponton 01.shape")),
+                ("217: TGA DIFF z_a_0.tga (ecosystems/desert): mean 6.800", ("TGA DIFF", "ecosystems/desert", "z_a_0.tga")),
+                ("LM FAIL my scene (2) (common/objects): ['ERROR']", ("LM FAIL", "common/objects", "my scene (2)")),
+                ("TEXTURE MISSING a.png (common/outgame, b.max)\r\n", ("TEXTURE MISSING", "common/outgame", "a.png")),
+                ("TGA MISSING z_a_1.tga (ecosystems/desert)", ("TGA MISSING", "ecosystems/desert", "z_a_1.tga")),
+                ("HARNESS ERROR V:\\g\\stuff\\a b.max: Command timed out", ("HARNESS ERROR", "", "V:/g/stuff/a b.max")),
+                ("217: EXPORT FAIL stuff/a.max: exit code 1: ERROR: x", ("EXPORT FAIL", "", "stuff/a.max")),
+                ("    NOT PRODUCED ecosystems/desert/shape_lightmap_not_optimized/z_a_1.tga",
+                 ("NOT PRODUCED", "", "ecosystems/desert/shape_lightmap_not_optimized/z_a_1.tga")),
+                ("== lightmap corpus ==", None), ("tga-diff           241", None)):
+            self.assertEqual(said, lightmap_runs_compare.read_line(line), line)
+
+    def test_a_line_that_is_not_read_is_kept(self):
+        line = "SHAPE DIFF a.shape (nowhere, x.max)"
+        self.assertEqual(("SHAPE DIFF", None, line), lightmap_runs_compare.read_line(line))
 
 
 class ScratchFolders(unittest.TestCase):
