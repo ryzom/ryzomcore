@@ -475,11 +475,12 @@ bool CCocoaEventEmitter::processMessage(NSEvent* event, CEventServer* server)
 	{
 		if (event.type == NSMouseMoved || event.type == NSLeftMouseDragged || event.type == NSRightMouseDragged || event.type == NSOtherMouseDragged)
 		{
-			// deltaY is positive downwards, NeL's y upwards
+			// deltaY is positive downwards, NeL's y upwards. Not clamped to the view: the free look of the
+			// client takes the moves as deltas and centres the position only once a move lands near the
+			// centre, which a fast move coalesced by macOS can miss; a clamped position then stopped at the
+			// border of the view and the turn with it (the position is clamped when the mouse stops being relative)
 			m_MouseX += (float)(event.deltaX / viewRect.size.width);
 			m_MouseY -= (float)(event.deltaY / viewRect.size.height);
-			clamp(m_MouseX, 0.f, 1.f);
-			clamp(m_MouseY, 0.f, 1.f);
 		}
 
 		mousePos = NSMakePoint(m_MouseX, m_MouseY);
