@@ -102,14 +102,17 @@ void CGroupHTMLCS::addHTTPPostParams(SFormFields &formfields, bool trustedDomain
 		formfields.add(parameters[i].Name, parameters[i].Value);
 	}
 
+#ifndef RYZOM_FORGE
 	// A ticket belongs to an account, and the server checks the login as it does for the mailbox. The login goes with
 	// a form only: the pages are the same for everybody, and their addresses end up in the logs of the web server.
+	// Not with RYZOM_FORGE: the support pages of that game are its own and ask for none of this.
 	if (UserEntity && NetMngr.getLoginCookie().isValid())
 	{
 		formfields.add("shard", toString(CharacterHomeSessionId));
 		formfields.add("user_login", UserEntity->getLoginName());
 		formfields.add("session_cookie", NetMngr.getLoginCookie().toString());
 	}
+#endif
 }
 
 // ***************************************************************************
