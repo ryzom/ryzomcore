@@ -950,22 +950,16 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 			head += r.Error.isEmpty() ? QString("not run.") : QString("not run: %1").arg(r.Error);
 			break;
 		}
-		// what the step left undone
-		if (!r.Undone.isEmpty())
-			head += QString(" %1 (below).").arg(count(r.Undone.size(), "thing was left undone", "things were left undone"));
-		if (!r.Undone.isEmpty() && headSeverity == SeverityInfo)
-			headSeverity = SeverityWarning;
 		add(head, headSeverity);
 		for (int f = 0; f < r.Files.size() && f < maxListed; ++f)
 			add("    " + r.Files[f], SeverityInfo);
 		if (r.Files.size() > maxListed)
 			add(QString("    and %1 more").arg(r.Files.size() - maxListed), SeverityInfo);
-		// the errors the tool reported, then what it left undone
-		const QStringList problems = r.Errors + r.Undone;
-		for (int e = 0; e < problems.size() && e < maxListed; ++e)
-			add("    " + problems[e], e < r.Errors.size() ? SeverityError : SeverityWarning);
-		if (problems.size() > maxListed)
-			add(QString("    and %1 more (the log of the editor has them all)").arg(problems.size() - maxListed), r.Errors.isEmpty() ? SeverityWarning : SeverityError);
+		// the errors the tool reported
+		for (int e = 0; e < r.Errors.size() && e < maxListed; ++e)
+			add("    " + r.Errors[e], SeverityError);
+		if (r.Errors.size() > maxListed)
+			add(QString("    and %1 more (the log of the editor has them all)").arg(r.Errors.size() - maxListed), SeverityError);
 	}
 	// the mistakes of the file that keep kinds from being exported, which the user fixes in the file
 	if (!plan.Problems.isEmpty())

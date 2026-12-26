@@ -143,7 +143,7 @@ int SToolJobResult::failedCount() const
 	return n;
 }
 
-void classifyToolOutput(const QString &output, QStringList &errors, QStringList &warnings, QStringList &undone)
+void classifyToolOutput(const QString &output, QStringList &errors, QStringList &warnings)
 {
 	// a line of the NeL log: its kind, the thread, the place in the sources and the program, then " : " and the message
 	static const QRegularExpression logLine("^(ERR|AST|WRN)\\s+[0-9a-fA-F]+\\s.*? : (.*)$");
@@ -153,7 +153,7 @@ void classifyToolOutput(const QString &output, QStringList &errors, QStringList 
 	static const QRegularExpression skipCount("^SKIPCLASS (\\S+) (\\d+)$");
 	static const QRegularExpression lineEnd("[\r\n]");
 	const QStringList lines = output.split(lineEnd);
-	QStringList found[3];
+	QStringList found[2];
 	for (QString line : lines)
 	{
 		const QRegularExpressionMatch errorLog = errorLogLine.match(line);
@@ -185,8 +185,6 @@ void classifyToolOutput(const QString &output, QStringList &errors, QStringList 
 			found[0] << line;
 		else if (upper.startsWith("WARNING") || upper.startsWith("WARN ") || upper.startsWith("WARN:") || upper.startsWith("SKIP"))
 			found[1] << line;
-		else if (upper.startsWith("DEFERRED"))
-			found[2] << line;
 	}
 	// a message the tool both logs and writes as an error (into its error log) is the error once
 	for (const QString &e : found[0])
@@ -196,7 +194,6 @@ void classifyToolOutput(const QString &output, QStringList &errors, QStringList 
 	}
 	errors << found[0];
 	warnings << found[1];
-	undone << found[2];
 }
 
 CToolJob::CToolJob(const QString &target, const std::vector<SToolStep> &steps, QObject *parent)
@@ -527,8 +524,8 @@ void CToolJob::onStepFinished(int exitCode, bool crashed)
 				result.Output += "\n" + text;
 		}
 	}
-	classifyToolOutput(result.Output, result.Errors, result.Warnings, result.Undone);
-	for (QStringList *list : { &result.Errors, &result.Warnings, &result.Undone })
+	classifyToolOutput(result.Output, result.Errors, result.Warnings);
+	for (QStringList *list : { &result.Errors, &result.Warnings })
 	{
 		for (QString &line : *list)
 			line = presentable(index, line);

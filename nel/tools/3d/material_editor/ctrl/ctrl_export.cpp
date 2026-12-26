@@ -244,7 +244,6 @@ CJsonValue exportStateJson(CEditorCtrl &ctrl)
 		j.set("files", lines(s.Files, 5000));
 		j.set("errors", windowJson(ctrl, s.Errors));
 		j.set("warnings", windowJson(ctrl, s.Warnings));
-		j.set("undone", windowJson(ctrl, s.Undone));
 		steps.push(j);
 	}
 	r.set("results", steps);
@@ -478,9 +477,8 @@ void registerExportMethods(CEditorCtrl &ctrl)
 	    CSchema().str("folder", "The folder: absolute, existing.", true, 1024).boolean("lightmaps", "Calculate the lightmaps too (Export Scene and Lightmaps).").integer("timeout_ms", "How long to wait for the end, 0 to 3600000 ms (0 by default: answer at once).", 0, 3600000), MethodPrivileged, [c](CCtrlCall &call) { methodExport(*c, call); }, [c](CCtrlCall &call) { pollExport(*c, call); });
 	addMethod(ctrl, "doc.export_state",
 	    "The export or Save As glTF that runs or ran last: what it is, the step that runs and its last line, and at the end per step its status (written, "
-	    "nothing, failed with the reason and the tool's error lines, cancelled, not_run), the files written (relative to the folder), what the tools said "
-	    "and left undone, and the result in words as the result window shows it. An endpoint with untrusted content gives the folder relative to the graphics "
-	    "folder "
+	    "nothing, failed with the reason and the tool's error lines, cancelled, not_run), the files written (relative to the folder), what the tools said, "
+	    "and the result in words as the result window shows it. An endpoint with untrusted content gives the folder relative to the graphics folder "
 	    "(null outside it), the commands with the tool's name and no place outside the graphics folder, and the leftover folders by name.",
 	    CSchema(), MethodReadOnly, [c](CCtrlCall &call) { methodExportState(*c, call); });
 	addMethod(ctrl, "doc.export_cancel", "Cancels the export or Save As glTF that runs: the tool is stopped and nothing of it is written. Privileged.", CSchema(),

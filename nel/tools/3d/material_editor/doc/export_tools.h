@@ -136,12 +136,10 @@ struct SStepResult
 	QStringList Files;
 	/// Its files that could not be put in place, with the reason (also in SToolJobResult::NotMoved).
 	QStringList NotMoved;
-	/// The lines of the tool that say what went wrong or what it left out (errors first), what it left undone (the
-	/// objects the lightmapper does not calculate), and the rest of its output (bounded). The lines name the scene and
-	/// the export folder where the tool read and wrote their staged copies.
+	/// The lines of the tool that say what went wrong or what it left out (errors first), and its output (bounded). The
+	/// lines name the scene and the export folder where the tool read and wrote their staged copies.
 	QStringList Errors;
 	QStringList Warnings;
-	QStringList Undone;
 	QString Output;
 	qint64 Milliseconds = 0;
 };
@@ -266,11 +264,10 @@ private:
 QString lightmapLogFolder(const QString &folder);
 
 /// The lines of a tool's output that report a problem, in order: errors ("ERROR", "FATAL", "FAIL", and the NeL log's
-/// "ERR" and "AST" lines), warnings ("WARNING", "WARN", "SKIP", the log's "WRN" lines), and what it left undone
-/// ("DEFERRED"). How many nodes gave no shape for a reason ("SKIPCLASS mesh-eval 1") is given in words, none where the
-/// number is 0. A line of the log is given as "ERROR: " or "WARNING: " and its message, without the place in the
-/// sources it was written from.
-void classifyToolOutput(const QString &output, QStringList &errors, QStringList &warnings, QStringList &undone);
+/// "ERR" and "AST" lines) and warnings ("WARNING", "WARN", "SKIP", the log's "WRN" lines). How many nodes gave no shape
+/// for a reason ("SKIPCLASS mesh-eval 1") is given in words, none where the number is 0. A line of the log is given as
+/// "ERROR: " or "WARNING: " and its message, without the place in the sources it was written from.
+void classifyToolOutput(const QString &output, QStringList &errors, QStringList &warnings);
 
 } /* namespace NLMTLDOC */
 

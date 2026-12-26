@@ -833,7 +833,7 @@ void CSceneFileCommands::finishSaveAs()
 	if (!result.Steps.empty())
 	{
 		const SStepResult &step = result.Steps[0];
-		const QStringList said = step.Errors + step.Warnings + step.Undone;
+		const QStringList said = step.Errors + step.Warnings;
 		if (!said.isEmpty())
 		{
 			const int shown = 8;

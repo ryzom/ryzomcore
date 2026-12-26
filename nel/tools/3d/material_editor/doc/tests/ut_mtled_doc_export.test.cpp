@@ -700,23 +700,21 @@ TEST(CUTMtledDocExport, aFolderThatIsNotThereIsRefused)
 
 TEST(CUTMtledDocExport, whatTheToolsReportIsKeptWithoutThePlaceInTheSources)
 {
-	QStringList errors, warnings, undone;
+	QStringList errors, warnings;
 	classifyToolOutput("INF  1a2b lightmap_writer.cpp 129 SLMWRITER::writeLightmapFiles shape_lightmapper.exe : SAVE C:/x/m_door_0.tga\n"
 	                   "WRN  1a2b lightmap_writer.cpp 136 SLMWRITER::writeLightmapFiles shape_lightmapper.exe : Failed to delete file C:/x/m_door_3.tga\r\n"
 	                   "ERR  1a2b file.cpp 325 NLMISC::COFile::open mesh_export.exe : cannot open the file\n"
 	                   "AST  1a2b debug.cpp 10 f tool.exe : an assertion\n"
-	                   "\r\rDEFERRED multi-lod receiver 'tower' (3 geoms) - not lightmapped yet\n"
-	                   "ERROR\tC:/x/model.gltf\t1700000000\tThe node 'a:b' gives no shape\n"
+	                   "\r\rERROR\tC:/x/model.gltf\t1700000000\tThe node 'a:b' gives no shape\n"
 	                   "WRN  1a2b mesh_utils.cpp 186 buildNodeShape mesh_export.exe : The node 'a:b' gives no shape\n"
 	                   "SKIPCLASS mesh-eval 1\nSKIPCLASS ambiguous-lod-name 0\nSKIPCLASS water 3\nEXPORTED 1 shapes\n",
-	    errors, warnings, undone);
+	    errors, warnings);
 	EXPECT_EQ(QStringList({ "ERROR: cannot open the file", "ERROR: an assertion", "ERROR: The node 'a:b' gives no shape" }), errors);
 	// (the nodes without a shape are counted in words, and nothing is said of a reason no node has)
 	EXPECT_EQ(QStringList({ "WARNING: Failed to delete file C:/x/m_door_3.tga", "1 node gives no shape: its mesh is not evaluated",
 	              "3 nodes give no shape: their water material does not make a water shape" }),
 	    warnings)
 	    << "a message both logged and written as an error is the error once";
-	EXPECT_EQ(QStringList({ "DEFERRED multi-lod receiver 'tower' (3 geoms) - not lightmapped yet" }), undone);
 }
 
 TEST(CUTMtledDocExport, namesThatCannotNameTheirFilesStopTheExportBeforeAnyTool)
