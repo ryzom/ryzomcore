@@ -517,8 +517,6 @@ bool CMissionManager::parsePrimForMissions(const NLLIGO::IPrimitive* prim,const 
  */
 void CMissionManager::tickUpdate()
 {
-	if( IsRingShard ) // Temporary Fix potential problem with multi shard instance Ring unification:
-		return;	// Mission saved tick must be adapted for have relative value saved
 	std::list< CMission* >::iterator it = _TimedMissions.begin();
 	while( it != _TimedMissions.end() )
 	{

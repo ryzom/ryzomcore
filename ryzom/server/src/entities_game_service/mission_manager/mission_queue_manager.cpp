@@ -119,8 +119,10 @@ void CMissionQueueManager::characterLoadedCallback(CCharacter *c)
 // ----------------------------------------------------------------------------
 void CMissionQueueManager::tickUpdate()
 {
-	if( IsRingShard ) // Temporary Fix potential problem with multi shard instance Ring unification: 
-		return;	// Mission saved tick must be adapted for have relative value saved
+	// The queues do not move on the ring: their ids come from a counter of each shard, and are saved with the characters,
+	// which the shards share
+	if (IsRingShard)
+		return;
 
 	H_AUTO(CMissionQueueManagerUpdate);
 

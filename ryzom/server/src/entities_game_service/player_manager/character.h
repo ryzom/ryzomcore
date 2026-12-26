@@ -33,6 +33,7 @@
 #include "game_share/timer.h"
 #include "game_share/mission_desc.h"
 #include "game_share/people.h"
+#include "game_share/persistent_data.h"
 #include "game_share/pvp_clan.h"
 #include "game_share/string_manager_sender.h"
 #include "game_share/r2_types.h"
@@ -1460,6 +1461,12 @@ public:
 
 	/// update all previously saved missions (init of dynamic parameters)
 	void updateSavedMissions();
+
+	/// Save the missions, with those this ring does not know
+	void storeMissions(CPersistentDataRecord &pdr) const;
+
+	/// Move the dates of the missions just loaded to the tick counter of this shard, when they were saved with another one
+	void rebaseMissionDates();
 	/// update an entry of the journal
 	//void updateJournalEntry(uint8 idx,MISSION_DESC::TMissionType type);
 
@@ -3326,6 +3333,10 @@ private:
 	// the missions took by the player
 	EGSPD::CMissionContainerPD			*_Missions;
 
+	// the missions this ring does not know (no template), as they were saved: out of the game here, and saved again with
+	// the others for the shard that knows them
+	std::map<TAIAlias, CPersistentDataRecord>	m_MissionsNotLoaded;
+
 	std::map<TAIAlias, TMissionHistory>	_MissionHistories;
 
 	// temporary data to keep the welcome mission description between the character creation and the first connection
@@ -3586,6 +3597,12 @@ private:
 
 	// date the coma began, in seconds since 1970, 0 when the character is not dead; saved with the character
 	uint32						m_ComaStartDate;
+
+	// the clock the dates of the missions were saved with, as loaded: shard id, tick, and seconds since 1970, which is 0
+	// when the file has none (saved by an older version)
+	uint32						m_MissionClockShard;
+	NLMISC::TGameCycle			m_MissionClockTick;
+	uint32						m_MissionClockUtc;
 
 	// Aggroable override (-1=computed, 0=not aggroable, 1=aggroable)
 	sint8							_AggroableOverride;
