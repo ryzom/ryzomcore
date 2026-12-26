@@ -1038,12 +1038,14 @@ void CZoneLighter::light (CLandscape &landscape, CZone& output, uint zoneToLight
 		}
 
 		// Wait for others processes
+		uint waitCount = 0;
 		while (_ProcessExited!=_ProcessCount)
 		{
-			nlSleep (1000);
+			nlSleep (10);
 
-			// Call the progress callback
-			progress ("Render triangles", (float)_NumberOfPatchComputed/(float)obstacles.size());
+			// Call the progress callback, once a second
+			if (++waitCount % 100 == 0)
+				progress ("Render triangles", (float)_NumberOfPatchComputed/(float)obstacles.size());
 		}
 
 		// * Save the zbuffer
@@ -1224,12 +1226,14 @@ void CZoneLighter::light (CLandscape &landscape, CZone& output, uint zoneToLight
 		}
 
 		// Wait for others processes
+		uint waitCount = 0;
 		while (_ProcessExited != _ProcessCount)
 		{
-			nlSleep(1000);
+			nlSleep(10);
 
-			// Call the progress callback
-			progress("Lighting patches", (float)_NumberOfPatchComputed / (float)_PatchInfo.size());
+			// Call the progress callback, once a second
+			if (++waitCount % 100 == 0)
+				progress("Lighting patches", (float)_NumberOfPatchComputed / (float)_PatchInfo.size());
 		}
 	}
 	else
