@@ -155,7 +155,7 @@ struct SCubeHit
  * the view of that corner; the bands are EdgeBand of the side wide. The home button is a round button in the top right
  * corner of the box, which the cube never reaches however it is turned. The axes of the world, turned as the cube, are
  * in a square box of their own at the bottom left corner of the view, as far from its edges as the cube's box is from
- * the top right one: red for X, green for Y and blue for Z (the colours of the Zone Painter's gizmo). Whether each of the
+ * the top right one: red for X, green for Y and blue for Z (AxisColors). Whether each of the
  * two is shown is a rule of its own size: the cube is made smaller in a small view, the axes, whose letters would no
  * longer read, keep their size. Only the cube and the home button take the pointer.
  */

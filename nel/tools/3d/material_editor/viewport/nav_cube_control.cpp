@@ -36,6 +36,7 @@
 #include <QPolygonF>
 #include <QTransform>
 
+#include "shared_widgets/axis_colors.h"
 #include "viewport/nav_cube_control.h"
 #include "viewport/viewport_core.h"
 
@@ -48,8 +49,6 @@ const int CNavCubeControl::TurnMilliseconds;
 
 namespace {
 
-/// The axes red, green and blue, as the gizmo of the Zone Painter draws them.
-const QColor s_AxisColours[3] = { QColor(255, 70, 70), QColor(70, 230, 70), QColor(90, 140, 255) };
 const char *s_AxisLetters[3] = { "X", "Y", "Z" };
 /// The labels of the faces, in the order of the layout's faces.
 const char *s_FaceLabels[6] = { "FRONT", "BACK", "LEFT", "RIGHT", "TOP", "BOTTOM" };
@@ -182,7 +181,7 @@ void drawAxes(QPainter &painter, const CNavCubeLayout &layout)
 	for (uint axis : order)
 	{
 		const QPointF tip = pointOf(layout.axisTip(axis));
-		QColor colour = s_AxisColours[axis];
+		QColor colour(AxisColors[axis].R, AxisColors[axis].G, AxisColors[axis].B);
 		QColor shadow = halo;
 		// nearly straight away from the viewer (within some 40 degrees)
 		if (layout.axisDepth(axis) > 0.75f)

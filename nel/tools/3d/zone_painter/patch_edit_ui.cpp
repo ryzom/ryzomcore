@@ -141,6 +141,7 @@ using namespace PIPELINE::MAX::NELPATCH;
 using namespace MAXMATH;
 
 #include "../pipeline_max_export_common/patch_eval.h"
+#include "../shared_widgets/axis_colors.h"
 
 #include "paint_core.h"
 #include "context_display.h"
@@ -841,9 +842,6 @@ void zpDrawPatchGizmo(NL3D::IDriver *driver, NL3D::CCamera *camera,
 	// arrowheads and pick distances are the same size whatever the axis foreshortening.
 	const float ox = po.x * (float)winW, oy = po.y * (float)winH;
 
-	static const NLMISC::CRGBA kAxisCol[3] = {
-		NLMISC::CRGBA(255, 70, 70, 255), NLMISC::CRGBA(70, 230, 70, 255),
-		NLMISC::CRGBA(90, 140, 255, 255) };
 	static const NLMISC::CRGBA kHotCol(255, 220, 40, 255);
 
 	NLMISC::CVector axisVec[3];
@@ -958,7 +956,8 @@ void zpDrawPatchGizmo(NL3D::IDriver *driver, NL3D::CCamera *camera,
 			if (!ringOk[r])
 				continue;
 			const NLMISC::CRGBA col = (s_GizmoHover == handleOf[r])
-				? kHotCol : (r == 3 ? kScreenRing : kAxisCol[r]);
+			    ? kHotCol
+			    : (r == 3 ? kScreenRing : AxisColors[r]);
 			for (int k = 0; k < kGizmoRingSegs; ++k)
 				NL3D::CDRU::drawLine(px[r][k] / winW, py[r][k] / winH,
 				                     px[r][k + 1] / winW, py[r][k + 1] / winH, *driver, col);
@@ -1026,7 +1025,7 @@ void zpDrawPatchGizmo(NL3D::IDriver *driver, NL3D::CCamera *camera,
 		if (!planeOk[q])
 			continue;
 		const bool hot = (s_GizmoHover == ZPGIZ_PLANE_XY + q) || (s_GizmoHover == ZPGIZ_SCREEN);
-		NLMISC::CRGBA c = hot ? kHotCol : kAxisCol[kGizmoPlaneAxes[q][0]];
+		NLMISC::CRGBA c = hot ? kHotCol : AxisColors[kGizmoPlaneAxes[q][0]];
 		c.A = hot ? 190 : 130;
 		NL3D::CDRU::drawTriangle(planeX[q][0] / winW, planeY[q][0] / winH,
 		                         planeX[q][1] / winW, planeY[q][1] / winH,
@@ -1039,7 +1038,7 @@ void zpDrawPatchGizmo(NL3D::IDriver *driver, NL3D::CCamera *camera,
 		// Outer edges solid. A translucent fill alone vanishes against bright terrain - the
 		// landscape here is not the sample's dark background - and the two outer edges are
 		// also how the handle is drawn: a corner bracket rather than a patch of colour.
-		NLMISC::CRGBA edge = hot ? kHotCol : kAxisCol[kGizmoPlaneAxes[q][0]];
+		NLMISC::CRGBA edge = hot ? kHotCol : AxisColors[kGizmoPlaneAxes[q][0]];
 		NL3D::CDRU::drawLine(planeX[q][1] / winW, planeY[q][1] / winH,
 		                     planeX[q][2] / winW, planeY[q][2] / winH, *driver, edge);
 		NL3D::CDRU::drawLine(planeX[q][2] / winW, planeY[q][2] / winH,
@@ -1050,7 +1049,7 @@ void zpDrawPatchGizmo(NL3D::IDriver *driver, NL3D::CCamera *camera,
 	{
 		if (!tipOk[a])
 			continue;
-		const NLMISC::CRGBA col = (s_GizmoHover == ZPGIZ_AXIS_X + a) ? kHotCol : kAxisCol[a];
+		const NLMISC::CRGBA col = (s_GizmoHover == ZPGIZ_AXIS_X + a) ? kHotCol : AxisColors[a];
 		float vx = tipX[a] - ox, vy = tipY[a] - oy;
 		const float len = sqrtf(vx * vx + vy * vy);
 		if (len < 1e-3f)

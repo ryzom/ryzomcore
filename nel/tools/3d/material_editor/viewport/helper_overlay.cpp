@@ -27,6 +27,7 @@
  */
 
 #include "viewport/helper_overlay.h"
+#include "shared_widgets/axis_colors.h"
 
 #include <algorithm>
 #include <cmath>
@@ -673,11 +674,10 @@ void CHelperOverlay::addBone(uint helper, const SViewHelper &h, bool selected)
 
 void CHelperOverlay::addInstance(uint helper, const SViewHelper &h, bool selected)
 {
-	// its icon as a marker's, and the axes of its node in the colors of the axes of the modelling program
+	// its icon as a marker's, and the axes of its node
 	addMarker(helper, h, selected);
-	static const NLMISC::CRGBA axisColors[3] = { NLMISC::CRGBA(235, 70, 70), NLMISC::CRGBA(80, 210, 80), NLMISC::CRGBA(80, 130, 255) };
 	for (size_t a = 0; a < h.Axes.size() && a < 3; ++a)
-		addLine(helper, h.Position, h.Axes[a], withAlpha(axisColors[a], selected ? 1.f : 0.75f));
+		addLine(helper, h.Position, h.Axes[a], withAlpha(AxisColors[a], selected ? 1.f : 0.75f));
 }
 
 void CHelperOverlay::addLigo(uint helper, const SViewHelper &h, bool selected)
