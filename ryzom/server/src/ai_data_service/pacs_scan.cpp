@@ -1556,9 +1556,131 @@ public:
 		uint8	flags;
 	};
 
+	// The moves from all the positions of a cell. They are the same whatever the topology to reach, and each cell is
+	// crossed by the search of its 8 neighbours too: they are only computed once.
+	struct CCellMoves
+	{
+		CMapPosition	Position;
+		CRootCell		*Cell;
+		uint16			Moves[16*16*3];		// 2 bits for each direction: the slot reached, 3 when the move is not possible
+		uint8			Topology[16*16*3];
+		uint8			Flags[16*16*3];		// 1: water, 2: nogo
+		bool			Used[16*16*3];
+	};
+	typedef std::map<CRootCell*, CCellMoves*>	TCellMovesMap;
+
+	const CCellMoves	*getCellMoves(const CMapPosition &cellPos, TCellMovesMap &cellMoves)
+	{
+		if (!_WorldMap.exist(cellPos))
+			return NULL;
+
+		CRootCell	*cell = _WorldMap.getRootCell(cellPos);
+		CCellMoves	*&res = cellMoves[cell];
+		if (res != NULL)
+			return res;
+
+		res = new CCellMoves();
+		res->Position = cellPos;
+		res->Cell = cell;
+
+		for (uint unit=0; unit<16*16*3; ++unit)
+		{
+			CMapPosition	mpos = cellPos;
+			mpos.setUnitId((unit/3)%16, unit/(16*3));
+			const CSlot		slot(unit%3);
+
+			res->Moves[unit] = 0xffff;
+			res->Used[unit] = cell->isSlotUsed(mpos, slot);
+			if (!res->Used[unit])
+				continue;
+
+			const CWorldPosition	pos = _WorldMap.getWorldPosition(mpos, slot);
+			const CTopology			&node = pos.getTopologyRef().getCstTopologyNode();
+			res->Topology[unit] = (uint8)cell->getTopology(pos);
+			res->Flags[unit] = (node.isInWater() ? 1 : 0) + (node.isInNogo() ? 2 : 0);
+
+			for (uint dir=0; dir<8; ++dir)
+			{
+				const CDirection	direction((CDirection::TDirection)dir);
+				CWorldPosition		tmp(pos);
+				if (!_WorldMap.moveSecure(tmp, direction))
+					continue;
+
+				// check we can move back
+				CDirection			opp = direction;
+				opp.addStep(CDirection::HALF_TURN);
+				CWorldPosition		checkBackMove(tmp);
+				if (!_WorldMap.move(checkBackMove, opp))
+				{
+					nlwarning("Can't move back from pos (%d,%d,%d) to pos (%d,%d,%d)", pos.x(), pos.y(), pos.slot(), tmp.x(), tmp.y(), tmp.slot());
+					continue;
+				}
+				if (checkBackMove != pos)
+				{
+					if (Verbose)
+						nlwarning("Reverse move from pos (%d,%d,%d) to pos (%d,%d,%d) gave a different path", pos.x(), pos.y(), pos.slot(), tmp.x(), tmp.y(), tmp.slot());
+					continue;
+				}
+				res->Moves[unit] = (uint16)((res->Moves[unit] & ~(3<<(dir*2))) | (tmp.slot()<<(dir*2)));
+			}
+		}
+		return res;
+	}
+
+	// A position in the 3x3 cells of a search
+	struct CGridPos
+	{
+		CGridPos(uint px, uint py, uint pslot) : x((uint8)px), y((uint8)py), slot((uint8)pslot) { }
+		uint8	x, y, slot;
+	};
+
+	// The positions to visit: the nearest first, the first pushed first when the distance is the same
+	class CPositionStack
+	{
+	public:
+		CPositionStack() : _Count(0), _Lowest(0) { }
+		bool	empty() const { return _Count == 0; }
+		void	push(uint distance, const CGridPos &pos)
+		{
+			if (distance >= _Buckets.size())
+				_Buckets.resize(distance+1);
+			_Buckets[distance].Positions.push_back(pos);
+			if (_Count == 0 || distance < _Lowest)
+				_Lowest = distance;
+			++_Count;
+		}
+		CGridPos	pop()
+		{
+			while (_Buckets[_Lowest].First == _Buckets[_Lowest].Positions.size())
+				++_Lowest;
+			CBucket		&bucket = _Buckets[_Lowest];
+			CGridPos	pos = bucket.Positions[bucket.First++];
+			if (bucket.First == bucket.Positions.size())
+			{
+				bucket.Positions.clear();
+				bucket.First = 0;
+			}
+			--_Count;
+			return pos;
+		}
+	private:
+		struct CBucket
+		{
+			CBucket() : First(0) { }
+			std::vector<CGridPos>	Positions;
+			size_t					First;
+		};
+		std::vector<CBucket>	_Buckets;
+		uint					_Count;
+		uint					_Lowest;
+	};
+
 	//
 	void	buildMotionLayers()
 	{
+		TCellMovesMap	cellMoves;
+		CPositionStack	stacks[5];
+
 		nlinfo("building motion layers...");
 
 		CMapPosition	min, max;
@@ -1601,171 +1723,106 @@ public:
 				CRootCell	*cell = _WorldMap.getRootCell(scanline);
 				uint		topo = 0;
 				uint		maxtopo = 0;
-				const	CMapPosition	mincell = scanline.stepCell(-1, -1),
-										maxcell = scanline.stepCell( 2,  2);
+
+				// the moves of the 3x3 cells around
+				const CCellMoves	*around[3][3];
+				for (uint cy=0; cy<3; ++cy)
+					for (uint cx=0; cx<3; ++cx)
+						around[cy][cx] = getCellMoves(scanline.stepCell((sint)cx-1, (sint)cy-1), cellMoves);
+				const CCellMoves	&centre = *around[1][1];
+
+				for (uint unit=0; unit<16*16*3; ++unit)
+					if (centre.Used[unit] && centre.Topology[unit]>maxtopo && centre.Topology[unit]<0x80)
+						maxtopo = centre.Topology[unit];
 
 				while (true)
 				{
-					CMotionTrace	fillGrid[16*3][16*3][3];
+					static CMotionTrace	fillGrid[16*3][16*3][3];
+					static uint32		expanded[16*3][16*3][3];
+
+					for (uint fy=0; fy<16*3; ++fy)
+						for (uint fx=0; fx<16*3; ++fx)
+							for (uint fs=0; fs<3; ++fs)
+							{
+								fillGrid[fy][fx][fs] = CMotionTrace();
+								expanded[fy][fx][fs] = 0xffffffff;
+							}
 
 					bool	found = false;
-					uint	stx = 0, sty = 0;
-					uint32	stsl=0;
-					CMapPosition	sp = scanline;
-					const	CMapPosition		soffset = sp.stepCell(-1, -1);
 
 					set<CTopology::TTopologyRef>	visited;
 
-					const	CTopology::TTopologyId	startTId(scanline, topo);
-
-					for (sty=0; sty<16; ++sty)
+					for (uint start=0; start<16*16*3; ++start)
 					{
-						for (stx=0; stx<16; ++stx)
-						{
-							sp.setUnitId(stx,sty);
+						if (!centre.Used[start] || centre.Topology[start] != topo)
+							continue;
 
-							for (stsl=0; stsl<3; ++stsl)
+						const uint	sty = start/(16*3), stx = (start/3)%16, stsl = start%3;
+						if (fillGrid[sty+16][stx+16][stsl].distance != 0xffffffff)
+							continue;
+
+						// this point exists, is not marked in fill grid and belongs to the current topo
+						found = true;
+
+						// Dijkstra like graph route: the positions of the lowest stack go first, then the nearest,
+						// then the first pushed
+						CMotionTrace	&first = fillGrid[sty+16][stx+16][stsl];
+						first.distance = 0;
+						first.flags = centre.Flags[start];
+						stacks[first.flags].push(first.flags, CGridPos(stx+16, sty+16, stsl));
+
+						while (true)
+						{
+							uint	stack;
+							for (stack=0; stack<5; ++stack)
+								if (!stacks[stack].empty())
+									break;
+							if (stack == 5)
+								break;
+
+							const CGridPos		next = stacks[stack].pop();
+							const uint32		cdist = fillGrid[next.y][next.x][next.slot].distance;
+
+							// already done from this distance
+							if (expanded[next.y][next.x][next.slot] == cdist)
+								continue;
+							expanded[next.y][next.x][next.slot] = cdist;
+
+							const CCellMoves	&nextCell = *around[next.y>>4][next.x>>4];
+							const uint			nextUnit = ((next.y&15)*16 + (next.x&15))*3 + next.slot;
+							const uint8			nextflags = nextCell.Flags[nextUnit];
+							const uint			nextTopo = nextCell.Topology[nextUnit];
+
+							// check if it is a touching topology
+							if (cdist<=CDirection::MAX_COST && !(&nextCell == &centre && nextTopo == topo))
+								visited.insert(CTopology::TTopologyRef(CTopology::TTopologyId(nextCell.Position, nextTopo), nextCell.Cell));
+
+							uint	moves = nextCell.Moves[nextUnit];
+							for (uint dir=0; dir<8; ++dir, moves>>=2)
 							{
-								if (!cell->isSlotUsed(sp, CSlot(stsl)))
+								if ((moves&3) == 3)
 									continue;
 
-								CWorldPosition	stwp = _WorldMap.getWorldPosition(sp, CSlot(stsl));
-								const uint		topology=cell->getTopology(stwp);
+								// don't move more than 1 cell
+								const CDirection::CDirectionData	&data = CDirection::directionDatas[dir];
+								const uint	tx = next.x+data.dx, ty = next.y+data.dy, ts = moves&3;
+								if (tx >= 16*3 || ty >= 16*3)
+									continue;
 
-								if (topology>maxtopo && topology<0x80)
-									maxtopo=topology;
+								const CCellMoves	&tmpCell = *around[ty>>4][tx>>4];
+								const uint			tmpUnit = ((ty&15)*16 + (tx&15))*3 + ts;
+								const uint8			tmpflags = tmpCell.Flags[tmpUnit];
+								const bool			sameTopo = (&tmpCell == &centre && tmpCell.Topology[tmpUnit] == topo);
+								const uint32		ndist = sameTopo ? 0 : cdist+data.weight;
 
-								// find a point in the current topo
-								if	(topology==topo && fillGrid[sty+16][stx+16][stsl].distance == 0xffffffff)
+								CMotionTrace		&motionTrace = fillGrid[ty][tx][ts];
+								const uint			forbid = nextflags & (~tmpflags);
+								if (motionTrace.distance == 0xffffffff || (forbid == 0 && motionTrace.distance > ndist))
 								{
-									// this point exists, is not marked in fill grid and belongs to the current topo
-									found = true;
-
-									//
-									// HERE: use multimap instead of vector so the position stack is always sorted, and thus
-									//       the flood fill should be minimal (Dijkstra like graph route)
-									//
-									//vector<CWorldPosition>	stack;
-									multimap<sint, CWorldPosition>	stacks[5];
-
-									// mark start point
-									CMotionTrace	&first = fillGrid[sp.y()-soffset.y()][sp.x()-soffset.x()][stsl];
-									first.dx = 0;
-									first.dy = 0;
-									first.distance = 0;
-									const CTopology&	topNode = stwp.getTopologyRef().getCstTopologyNode();
-									first.flags = (topNode.isInWater() ? 1 : 0) + (topNode.isInNogo() ? 2 : 0);
-
-									// push first position
-									stacks[first.flags].insert(std::pair<sint, CWorldPosition>(first.flags, stwp));
-
-									while (true)
-									{
-										uint	stack;
-										for (stack=0; stack<5; ++stack)
-											if (!stacks[stack].empty())
-												break;
-										if (stack == 5)
-											break;
-
-										CWorldPosition	next((*(stacks[stack].begin())).second);
-										stacks[stack].erase(stacks[stack].begin());
-
-										const CTopology&	nextNode = next.getTopologyRef().getCstTopologyNode();
-										uint8				nextflags = (nextNode.isInWater() ? 1 : 0) + (nextNode.isInNogo() ? 2 : 0);
-
-										CTopology::TTopologyRef	nextTId(next);
-
-										sint	cdist = fillGrid[next.y()-soffset.y()][next.x()-soffset.x()][next.slot()].distance;
-																				
-										if	(	nextTId != startTId
-											&&	cdist<=CDirection::MAX_COST) // check if it is a touching topology
-											visited.insert(nextTId);
-
-										uint	dir;
-										for (dir=0; dir<8; ++dir)
-										{
-											CWorldPosition	tmp(next);
-
-											CDirection	direction((CDirection::TDirection)dir);
-
-											if	(_WorldMap.moveSecure(tmp,direction))
-											{
-												// don't move more than 1 cell
-												if	(	tmp.x() <	mincell.x()
-													||	tmp.x() >=	maxcell.x()
-													||	tmp.y() <	mincell.y()
-													||	tmp.y() >=	maxcell.y())
-													continue;
-
-												// check we can move back
-												CDirection	opp = direction;
-												opp.addStep(CDirection::HALF_TURN);
-												CWorldPosition	checkBackMove(tmp);
-												if (!_WorldMap.move(checkBackMove, opp))
-												{
-													nlwarning("Can't move back from pos (%d,%d,%d) to pos (%d,%d,%d)",
-																next.x(), next.y(), next.slot(),
-																tmp.x(), tmp.y(), tmp.slot());
-													continue;
-												}
-												else if (checkBackMove != next)
-												{
-
-													if (Verbose)
-														nlwarning("Reverse move from pos (%d,%d,%d) to pos (%d,%d,%d) gave a different path",
-																	next.x(), next.y(), next.slot(),
-																	tmp.x(), tmp.y(), tmp.slot());
-													continue;
-												}
-
-												const CTopology&	tmpNode = tmp.getTopologyRef().getCstTopologyNode();
-												uint8				tmpflags = (tmpNode.isInWater() ? 1 : 0) + (tmpNode.isInNogo() ? 2 : 0);
-/*
-												if (tmpNode.Id != nextNode.Id)
-													nlinfo("tamere");
-
-												if (tmpflags != 0)
-													nlinfo("blabla");
-*/
-
-												uint				ndist = (_WorldMap.getTopology(tmp)==topo && tmp.hasSameFullCellId(sp) ) ? 0 : cdist+direction.getWeight();
-
-												CMotionTrace&		motionTrace	= fillGrid[tmp.y()-soffset.y()][tmp.x()-soffset.x()][tmp.slot()];
-
-												uint				forbid = nextflags & (~tmpflags);
-												if ((motionTrace.distance == 0xffffffff) ||
-													(forbid == 0 && motionTrace.distance > ndist))
-												{
-													/*nlinfo("stack=%d ndist=%d move from (%04X,%04X,%d - topo=%08X,flags=%d) to (%04X,%04X,%d - topo=%08X,flags=%d) - %d %d %d %d",
-																		stack, ndist,
-																		next.x(), next.y(), next.slot(), nextNode.Id.getVal(), nextflags,
-																		tmp.x(), tmp.y(), tmp.slot(), tmpNode.Id.getVal(), tmpflags,
-																		stacks[0].size(), stacks[1].size(), stacks[2].size(), stacks[3].size());*/
-
-													motionTrace.distance = ndist;
-													if (ndist == 0)
-													{
-														motionTrace.dx =
-														motionTrace.dy =	0;
-													}
-													else
-													{
-														motionTrace.dx=-direction.dx();
-														motionTrace.dy=-direction.dy();
-													}
-													if (tmp.getTopologyNode().Id == topNode.Id)
-													{
-														stacks[0].insert(std::pair<sint, CWorldPosition>(ndist, tmp));
-													}
-													else
-													{
-														stacks[tmpflags + 1].insert(std::pair<sint, CWorldPosition>(ndist, tmp));
-													}
-												}										
-											}
-										}
-									}
+									motionTrace.distance = ndist;
+									motionTrace.dx = (ndist == 0) ? 0 : -data.dx;
+									motionTrace.dy = (ndist == 0) ? 0 : -data.dy;
+									stacks[sameTopo ? 0 : tmpflags+1].push(ndist, CGridPos(tx, ty, ts));
 								}
 							}
 						}
@@ -1904,6 +1961,9 @@ public:
 				}
 			}
 		}
+
+		for (TCellMovesMap::iterator it=cellMoves.begin(); it!=cellMoves.end(); ++it)
+			delete it->second;
 
 		for (scan = min; scan.y() != max.y(); scan = scan.stepCell(0, 1))
 		{
