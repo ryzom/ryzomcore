@@ -33,12 +33,12 @@
 /// The command line of the editor, parsed. Every value is as given; paths are not resolved here.
 struct SCommandLine
 {
-	/// --root <dir>: where the search for the project root starts, before the opened path and the
-	/// current directory
+	/// --root <dir>: one project for every file of the run, the nearest folder from there upward that holds '.nel'
+	/// (CProject::stated); a file outside it is refused. Without --root and --graphics each file opened says its project
 	QString Root;
-	/// --graphics <dir>: the graphics folder, for a layout without a project root
+	/// --graphics <dir>: one graphics folder for every file of the run, for a layout without a project root
 	QString Graphics;
-	/// The file or folder to open (the one positional argument)
+	/// The file to open (the one positional argument)
 	QString Open;
 	/// --driver <opengl|opengl3|direct3d>: the 3D driver of this run; empty takes the saved choice
 	QString Driver;

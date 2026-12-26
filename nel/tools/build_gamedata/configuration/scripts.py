@@ -131,8 +131,8 @@ def callParallelProcess(command):
 
 # The direct exporters of the max files (Experimental.DirectMaxExporters): one input file per process, run in
 # parallel by the pool of processes. A job is [ command, tag file to write when the tool succeeds (or None),
-# description ]. The tools return 0 for a file exported, 3 for a file with nothing to export (and 2 for a
-# file without a skeleton, for the skeleton tool), which is not an error.
+# description ]. The tools return 0 for a file exported and 3 for a file with nothing to export (for the skeleton
+# tool a file without a skeleton), which is not an error; 2 is a command line they refuse.
 def runDirectMaxJobs(log, jobs, okCodes):
 	import concurrent.futures
 	failed = 0
