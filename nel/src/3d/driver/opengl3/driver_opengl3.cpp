@@ -2153,6 +2153,7 @@ void	CDriverGL3::setSwapVBLInterval(uint interval)
 		res = nwglSwapIntervalEXT(interval) == TRUE;
 	}
 #elif defined(NL_OS_MAC)
+	[_ctx setValues:(GLint*)&interval forParameter:NSOpenGLCPSwapInterval];
 #elif defined(NL_OS_UNIX) && !defined(__EMSCRIPTEN__)
 	if (_win && _Extensions.GLXEXTSwapControl)
 	{
