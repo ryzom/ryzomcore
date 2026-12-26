@@ -281,7 +281,7 @@ def scratch_folder(scratch, proj, index):
 def export_command(exporter, graphics, path, scenes, shapes, coarse):
     """The command line of the export of a file's lightmap scene into scenes, its shapes into shapes and those with a
     coarse mesh into coarse, as this gate and delta_run.py run it."""
-    return [exporter, "--frame", "0", "--db", graphics, "--lm-scene", scenes, path, shapes, "--coarse-out", coarse]
+    return shape_corpus.export_command(exporter, graphics, path, shapes, coarse, scenedir=scenes)
 
 
 class Judged(object):

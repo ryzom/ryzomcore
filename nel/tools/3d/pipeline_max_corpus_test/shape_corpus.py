@@ -152,10 +152,12 @@ def export_folders(out, proj, index):
     return os.path.join(base, "shape"), os.path.join(base, "shape_coarse"), os.path.join(base, "anim")
 
 
-def export_command(export_bin, graphics, path, outdir, coarsedir, animdir):
-    """The command line of the T3 export of a file into its folders (export_folders), as this gate and delta_run.py run
-    it."""
-    return [export_bin, "--frame", "0", "--db", graphics, "--coarse-out", coarsedir, "--anim-out", animdir, path, outdir]
+def export_command(export_bin, graphics, path, outdir, coarsedir, animdir=None, scenedir=None, frame=workspace.BUILD_FRAME):
+    """The command line of the export of a file: its shapes into outdir, those with a coarse mesh into coarsedir, its
+    material animations into animdir and its lightmap scene into scenedir, each of these two where it is given. As this gate
+    (export_folders), the lightmap gate, gltf_corpus.py and delta_run.py run it."""
+    return ([export_bin] + list(frame) + ["--db", graphics, "--coarse-out", coarsedir] + (["--anim-out", animdir] if animdir else [])
+            + (["--lm-scene", scenedir] if scenedir else []) + [path, outdir])
 
 
 def written_outputs(outdir, coarsedir, animdir):

@@ -166,10 +166,10 @@ def direct_files(graphics_dir, workspace_dir):
             for path in workspace.max_files(full)]
 
 
-def export_command(export_bin, graphics, path, outdir, ligo):
+def export_command(export_bin, graphics, path, outdir, ligo, frame=workspace.BUILD_FRAME):
     """The command line of the T3 export of a file into outdir, by the flow of the ligo process for a brick (ligo), as this
-    gate and delta_run.py run it."""
-    return [export_bin, "--frame", "0", "--db", graphics] + (["--ligo"] if ligo else []) + [path, outdir]
+    gate, gltf_corpus.py and delta_run.py run it."""
+    return [export_bin] + list(frame) + ["--db", graphics] + (["--ligo"] if ligo else []) + [path, outdir]
 
 
 def main():

@@ -308,9 +308,9 @@ def export_path(output_dir, index, name):
     side by side in the pool, write paths of their own."""
     return os.path.join(output_dir, "%s_%d.skel" % (os.path.splitext(name)[0], index))
 
-def export_command(export_skel, path, out_skel):
-    """The command line of the T3 export of a file into out_skel, as this gate and delta_run.py run it."""
-    return [export_skel, "--frame", "0", path, out_skel]
+def export_command(export_skel, path, out_skel, frame=workspace.BUILD_FRAME):
+    """The command line of the T3 export of a file into out_skel, as this gate, gltf_corpus.py and delta_run.py run it."""
+    return [export_skel] + list(frame) + [path, out_skel]
 
 def read_floors(specs):
     """The floors of --min: {(rig kind, count): N} from its 'biped-<count>=N' and 'nonbiped-<count>=N', the count one of

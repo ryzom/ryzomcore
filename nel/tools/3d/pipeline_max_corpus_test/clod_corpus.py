@@ -183,9 +183,9 @@ def compare_clod(out_path, ref_path, pos_eps=1e-5, nrm_eps=1e-3, uv_eps=1e-5, sk
     return "FLOATEQ", "size %d vs %d" % (A["size"], B["size"])
 
 
-def export_command(export_bin, graphics, path, outdir):
-    """The command line of the T3 export of a file into outdir, as this gate and delta_run.py run it."""
-    return [export_bin, "--frame", "0", "--db", graphics, path, outdir]
+def export_command(export_bin, graphics, path, outdir, frame=workspace.BUILD_FRAME):
+    """The command line of the T3 export of a file into outdir, as this gate, gltf_corpus.py and delta_run.py run it."""
+    return [export_bin] + list(frame) + ["--db", graphics, path, outdir]
 
 
 def export_folder(out, label, index):

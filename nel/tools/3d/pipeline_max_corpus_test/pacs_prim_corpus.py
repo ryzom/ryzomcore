@@ -56,9 +56,9 @@ def enumerate_corpus(graphics_dir, workspace_dir):
             for path in workspace.max_files(full)]
 
 
-def export_command(export_bin, path, out):
-    """The command line of the T3 export of a file into out, as this gate and delta_run.py run it."""
-    return [export_bin, "--frame", "0", path, out]
+def export_command(export_bin, path, out, frame=workspace.BUILD_FRAME):
+    """The command line of the T3 export of a file into out, as this gate, gltf_corpus.py and delta_run.py run it."""
+    return [export_bin] + list(frame) + [path, out]
 
 
 def export_path(tempdir, pid, index, path):

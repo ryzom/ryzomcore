@@ -20,12 +20,18 @@ and left_out_line says it.
                                                       what source_folders leaves out for the sources of a gate, [(key,
                                                       process)] or [(key, process, exports)]: the line each gate prints
     max_files(path) -> [path]                         the .max files of a folder, by name
+    BUILD_FRAME                                       the frame options the build gives the export tools
 """
 
 import collections
 import os
 
 ROOTS = ("common", "ecosystems", "continents", "shard")
+
+# The frame the export processes of the build read a scene at (processes/*/1_export.py), as the options of the tools that
+# take one: every export_command of the gates has it as the default of its frame argument, which () makes the time the file
+# was saved at
+BUILD_FRAME = ("--frame", "0")
 
 
 def _execute(path):

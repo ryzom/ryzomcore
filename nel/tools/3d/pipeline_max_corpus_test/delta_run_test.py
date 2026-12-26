@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests of delta_run.py: the comparison of two folders of outputs, of the exit codes and of the messages of two runs, a
-run of each input with two folders of stub programs, and the command line each kind takes from its gate.
+run of each input with two folders of stub programs, and the command line each kind takes from its gate, as the glTF
+scripts do.
 
   delta_run_test.py
 
@@ -8,6 +9,7 @@ Needs no binaries and no asset checkout. Exit 0 when every case holds, 1 otherwi
 """
 
 import argparse
+import inspect
 import os
 import shutil
 import sys
@@ -17,6 +19,8 @@ import unittest
 # the folder of the script is not on the path of every Python (the embeddable builds leave it off)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import anim_corpus, clod_corpus, cmb_corpus, ig_corpus, ligo_ig_corpus, pacs_prim_corpus, shape_corpus, skel_corpus
+import swt_corpus, veget_corpus, zone_corpus
 import delta_run
 
 # A stub program: writes its first argument's folder full of what the file "content" beside it says, prints the path of
@@ -127,6 +131,33 @@ class RunInputTest(Folders):
         # (the standard error names the folder the program writes into: the same for both)
         lines, code, written = self.run_input(self.stub_folder("base", b"1", 3), self.stub_folder("new", b"1", 3))
         self.assertEqual((lines, code, written), ([], 3, 1))
+
+
+class CommandsTest(unittest.TestCase):
+    MODULES = (anim_corpus, clod_corpus, cmb_corpus, ig_corpus, ligo_ig_corpus, pacs_prim_corpus, shape_corpus, skel_corpus,
+               swt_corpus, veget_corpus, zone_corpus)
+
+    def test_the_frame_is_an_argument_of_every_command_of_a_tool_that_takes_one(self):
+        for module in self.MODULES:
+            spec = inspect.getfullargspec(module.export_command)
+            if module in (anim_corpus, swt_corpus):  # what these write does not depend on a frame
+                self.assertNotIn("frame", spec.args, module.__name__)
+                continue
+            words = ["w%d" % n for n in range(len(spec.args) - len(spec.defaults))]
+            self.assertEqual(["w0", "--frame", "0"], module.export_command(*words)[:3], module.__name__)
+            self.assertNotIn("--frame", module.export_command(*words, frame=()), module.__name__)
+            self.assertEqual([w for w in module.export_command(*words) if w not in ("--frame", "0")],
+                             module.export_command(*words, frame=()), module.__name__)
+
+    def test_the_gltf_scripts_write_no_command_line_of_an_exporter(self):
+        # (they call export_command of the gates: an option added there reaches them)
+        for name, own in (("gltf_corpus.py", 1), ("gltf_props_route.py", 0)):  # (gltf_corpus.py has that of the converter)
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), encoding="utf-8") as f:
+                text = f.read()
+            self.assertEqual(own, text.count('"--db"') + text.count("'--db'"), name)
+            for word in ("coarse-out", "lm-scene", "ligo", "bank"):
+                self.assertNotIn('"--%s"' % word, text, name)
+                self.assertNotIn("'--%s'" % word, text, name)
 
 
 class KindsTest(Folders):

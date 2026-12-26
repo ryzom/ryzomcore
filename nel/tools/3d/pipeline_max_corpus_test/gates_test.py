@@ -462,7 +462,7 @@ class LightmapGateTest(GateTest):
         g = self.gate
         shapes = dict((node, shape or node) for node in receivers)
         g.writes("pipeline_max_export_shape", stem + ".max",
-                 dict([("{--lm-scene}/%s.lmscene" % stem, "x")] + [("{%d}/%s.shape" % (-3, n.lower()), "unmapped") for n in shapes]), code,
+                 dict([("{--lm-scene}/%s.lmscene" % stem, "x")] + [("{-1}/%s.shape" % n.lower(), "unmapped") for n in shapes]), code,
                  err="ERROR: not built\n" if code else "")
         files = dict(("{-1}/%s.shape" % n.lower(), text) for n, text in shapes.items())
         files.update(("{--lightmaps}/o_%s_0.tga" % n.lower(), picture) for n, picture in receivers.items() if picture)

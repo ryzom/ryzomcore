@@ -75,10 +75,10 @@ EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs 
 EXPECTED_DIFFERENCES = {}
 
 
-def export_command(export_bin, graphics, path, outdir):
-    """The command line of the T3 export of a brick into outdir by the flow of the ligo process, as this gate and
-    delta_run.py run it."""
-    return [export_bin, "--frame", "0", "--ligo", outdir, "--db", graphics, path]
+def export_command(export_bin, graphics, path, outdir, frame=workspace.BUILD_FRAME):
+    """The command line of the T3 export of a brick into outdir by the flow of the ligo process, as this gate,
+    gltf_corpus.py and delta_run.py run it."""
+    return [export_bin] + list(frame) + ["--ligo", outdir, "--db", graphics, path]
 
 
 def last_writers(written):

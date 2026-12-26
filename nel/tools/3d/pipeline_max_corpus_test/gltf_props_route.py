@@ -88,6 +88,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import glb_pack
+import anim_corpus, clod_corpus, cmb_corpus, gltf_corpus, ig_corpus, ligo_ig_corpus, pacs_prim_corpus  # the command lines
+import shape_corpus, skel_corpus, swt_corpus, veget_corpus  # the command lines
 import zone_corpus  # the ligo bricks
 
 KIND_OF_EXT = {'.shape': 'shape', '.veget': 'veget', '.clod': 'clod', '.cmb': 'cmb', '.swt': 'swt', '.pacs_prim': 'pacs_prim',
@@ -147,22 +149,28 @@ def max_exports(bin_dir, graphics, env, max_path, dst, ligo):
 		os.makedirs(dst + '/' + k)
 	stem = os.path.splitext(os.path.basename(max_path))[0].lower()
 	d = dst
+
+	def tool(kind):
+		return bin_dir + '/pipeline_max_export_' + kind + '.exe'
+
+	# (the command lines of the gates, at the time of the file: no frame)
+	at_file_time = ()
 	tools = [
-		('shape', ['pipeline_max_export_shape', '--db', graphics, '--coarse-out', d + '/shape_coarse', '--anim-out', d + '/shape_anim',
-			'--lm-scene', d + '/lmscene', max_path, d + '/shape']),
-		('skel', ['pipeline_max_export_skel', max_path, d + '/skel/' + stem + '.skel']),
-		('anim', ['pipeline_max_export_anim', max_path, d + '/anim/' + stem + '.anim']),
-		('swt', ['pipeline_max_export_swt', max_path, d + '/swt/' + stem + '.swt']),
-		('clod', ['pipeline_max_export_clod', '--db', graphics, max_path, d + '/clod']),
-		('veget', ['pipeline_max_export_veget', '--db', graphics, max_path, d + '/veget']),
-		('ig', ['pipeline_max_export_ig', '--db', graphics] + (['--ligo', d + '/ig', max_path] if ligo else [max_path, d + '/ig'])),
-		('cmb', ['pipeline_max_export_cmb'] + (['--ligo'] if ligo else []) + ['--db', graphics, max_path, d + '/cmb']),
-		('pacs_prim', ['pipeline_max_export_pacs_prim', max_path, d + '/pacs_prim/' + stem + '.pacs_prim']),
+		('shape', shape_corpus.export_command(tool('shape'), graphics, max_path, d + '/shape', d + '/shape_coarse', d + '/shape_anim',
+			d + '/lmscene', at_file_time)),
+		('skel', skel_corpus.export_command(tool('skel'), max_path, d + '/skel/' + stem + '.skel', at_file_time)),
+		('anim', anim_corpus.export_command(tool('anim'), max_path, d + '/anim/' + stem + '.anim')),
+		('swt', swt_corpus.export_command(tool('swt'), max_path, d + '/swt/' + stem + '.swt')),
+		('clod', clod_corpus.export_command(tool('clod'), graphics, max_path, d + '/clod', at_file_time)),
+		('veget', veget_corpus.export_command(tool('veget'), graphics, max_path, d + '/veget', at_file_time)),
+		('ig', (ligo_ig_corpus if ligo else ig_corpus).export_command(tool('ig'), graphics, max_path, d + '/ig', at_file_time)),
+		('cmb', cmb_corpus.export_command(tool('cmb'), graphics, max_path, d + '/cmb', ligo, at_file_time)),
+		('pacs_prim', pacs_prim_corpus.export_command(tool('pacs_prim'), max_path, d + '/pacs_prim/' + stem + '.pacs_prim', at_file_time)),
 	]
 	codes = {}
 	text = ''
 	for name, cmd in tools:
-		code, out = run([bin_dir + '/' + cmd[0] + '.exe'] + cmd[1:], dst, env)
+		code, out = run(cmd, dst, env)
 		codes[name] = code
 		text += out
 	res = {}
@@ -174,7 +182,7 @@ def max_exports(bin_dir, graphics, env, max_path, dst, ligo):
 
 def convert(bin_dir, graphics, env, max_path, dst):
 	os.makedirs(dst, exist_ok=True)
-	code, out = run([bin_dir + '/pipeline_max_export_gltf.exe', '--db', graphics, max_path, dst], dst, env)
+	code, out = run(gltf_corpus.gltf_command(bin_dir + '/pipeline_max_export_gltf.exe', graphics, max_path, dst, file_time=True), dst, env)
 	gltf = [n for n in os.listdir(dst) if n.lower().endswith('.gltf')]
 	return code, out, (dst + '/' + gltf[0] if gltf else None)
 

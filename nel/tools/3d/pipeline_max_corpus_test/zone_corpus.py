@@ -293,10 +293,10 @@ def brick_folder(workdir, eco, index):
     return os.path.join(workdir, eco, "f%d" % index)
 
 
-def export_command(export_bin, path, outdir, bank):
+def export_command(export_bin, path, outdir, bank, frame=workspace.BUILD_FRAME):
     """The command line of the T3 export of a brick into outdir (its folders zones/ and zoneligos/) with the smallbank of
-    its ecosystem, as this gate and delta_run.py run it."""
-    return [export_bin, "--frame", "0", "--ligo", outdir, "--bank", bank, path]
+    its ecosystem, as this gate, gltf_corpus.py and delta_run.py run it."""
+    return [export_bin] + list(frame) + ["--ligo", outdir, "--bank", bank, path]
 
 
 def run_t3(args, index, eco, path):
