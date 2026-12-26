@@ -115,9 +115,12 @@
     <ctrl style="log_std_but" id="but_login_support" posparent="but_forget_pwd" posref="BM TM" y="-8"
     onclick_l="open_url" params_l="cfg_LoginSupportURL" hardtext="uiLoginSupport" />
 
-    <!-- Release notes: the same modal as the server list's notes, closed by its Close button, Esc or a click outside -->
+    <!-- Release notes: the same modal as the server list's notes, closed by its Close button, Esc or a click outside.
+         Not with RYZOM_FORGE: that game's login screen has no list of shards and no notes of a shard to show. -->
+    <if flags="!ryzom_forge" />
     <ctrl style="log_std_but" id="but_release_notes" posparent="but_login_support" posref="BM TM" y="-8"
     onclick_l="proc" params_l="login_release_notes" hardtext="uiLoginReleaseNotes" />
+    <endif />
     <!-- Scan Data -->
 <!--
     <ctrl style="log_spe_but" id="but_scan_data" posparent="but_login_support" posref="BL TL" y="-8"
