@@ -64,6 +64,8 @@ if [ $RC_HAVE_DPKG -eq 1 ]; then
 	check_group required rustc cargo
 	# the development web stack and the shard
 	check_group optional mariadb-server nginx php-cgi php-mysql php-xml php-curl php-mbstring php-gd rrdtool
+	# the maps of the Ring islands are drawn on a virtual screen, by the software OpenGL of Mesa
+	check_group optional xvfb libgl1-mesa-dri
 	# assimp (the tools are configured without it when it is missing)
 	check_group optional libassimp-dev
 else

@@ -90,7 +90,12 @@ CScreenshotIslands::CScreenshotIslands()
 void CScreenshotIslands::init()
 {
 	// Create a driver
+#ifdef NL_OS_WINDOWS
 	driver = UDriver::createDriver(0, true);
+#else
+	// there is no Direct3D here
+	driver = UDriver::createDriver(0, false);
+#endif
 	nlassert(driver);
 
 	sceneMaterial = driver->createMaterial();
