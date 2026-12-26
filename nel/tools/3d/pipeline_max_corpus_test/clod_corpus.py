@@ -57,12 +57,16 @@ def is_ole(path):
         return f.read(8) == OLE_MAGIC
 
 
+# the sources of the process, as workspace.py takes them
+SOURCES = (("ClodSourceDirectories", "clodbank"),)
+
+
 def enumerate_corpus(graphics_dir, workspace_dir):
     """[(label, reference folder, path)] of the ClodSourceDirectories of the projects that run the clodbank process
     (common/characters, common/fauna), in workspace order: the label is the name of the project in common/, the reference
     folder <project>/clod_export."""
     return [(project.split("/")[-1], project + "/clod_export", path)
-            for project, d, full in workspace.source_folders(graphics_dir, workspace_dir, "ClodSourceDirectories", "clodbank")
+            for project, d, full in workspace.source_folders(graphics_dir, workspace_dir, *SOURCES[0])
             for path in workspace.max_files(full)]
 
 
@@ -271,6 +275,8 @@ def main():
         what = "character LOD source (stuff/lod_actors)" + (" that --only selects" if args.only else "")
         print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         return SKIP_CODE
+
+    print(workspace.left_out_line(args.graphics, args.workspace, SOURCES))
 
     t1_pass = t1_fail = t2_pass = t2_fail = stubs = 0
     export_fail = []

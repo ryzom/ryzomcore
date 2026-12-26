@@ -24,6 +24,18 @@ import ligo_ig_corpus
 import zone_corpus
 
 
+def ligo_workspace(root, ecosystems):
+    """A workspace whose ecosystems export their bricks, as the build's do, with a continent that takes those of the first."""
+    for project, eco, land in [("ecosystems/" + e, e, "") for e in ecosystems] + [("continents/zz", ecosystems[0], "zz.land")]:
+        folder = os.path.join(root, project)
+        os.makedirs(folder)
+        with open(os.path.join(folder, "directories.py"), "w") as f:
+            f.write('LigoMaxSourceDirectory = "landscape/ligo/" + "%s" + "/max"\n' % eco)
+        with open(os.path.join(folder, "process.py"), "w") as f:
+            f.write('ProcessToComplete = [ "ligo" ]\nLigoExportLand = "%s"\nLigoExportOnePass = 0\n' % land)
+    return root
+
+
 def brick(eco, name, igs):
     return {"path": os.path.join("graphics", "landscape", "ligo", eco, "max", name), "eco": eco, "igs": igs}
 
@@ -58,8 +70,10 @@ class LigoReportTest(unittest.TestCase):
 class LigoOrderTest(unittest.TestCase):
     def test_the_bricks_are_in_the_order_the_export_reads_them(self):
         # getFiles lists an NTFS folder by the names in upper case: an underscore (0x5f) comes after the capitals there,
-        # where in code point order it comes before the small letters; the dot comes before the underscore in both
-        names = ["zonematerial-jungle-2_goo.max", "zonematerial-jungle-2.max", "zonematerial-a_b-c.max", "zonematerial-ab-c.max"]
+        # where in code point order it comes before the small letters; the dot comes before the underscore in both. The
+        # script goes over the files for the materials, then for the transitions, then for the specials
+        names = ["zonematerial-jungle-2_goo.max", "zonematerial-jungle-2.max", "zonematerial-a_b-c.max", "zonematerial-ab-c.max",
+                 "zonespecial-a.max", "zonetransition-a-b-c.max"]
         with tempfile.TemporaryDirectory() as graphics:
             folder = os.path.join(graphics, "landscape", "ligo", "jungle", "max")
             os.makedirs(folder)
@@ -67,8 +81,9 @@ class LigoOrderTest(unittest.TestCase):
                 with open(os.path.join(folder, name), "wb") as f:
                     f.write(zone_corpus.OLE_MAGIC)
             expected = ["zonematerial-ab-c.max", "zonematerial-a_b-c.max", "zonematerial-jungle-2.max",
-                        "zonematerial-jungle-2_goo.max"]
-            self.assertEqual(expected, [os.path.basename(p) for _, p in zone_corpus.ligo_bricks(graphics)])
+                        "zonematerial-jungle-2_goo.max", "zonetransition-a-b-c.max", "zonespecial-a.max"]
+            ws = ligo_workspace(os.path.join(graphics, "ws"), ["jungle"])
+            self.assertEqual(expected, [os.path.basename(p) for _, p in zone_corpus.ligo_bricks(graphics, ws)])
 
     def test_the_bricks_are_the_files_named_as_the_export_takes_a_brick(self):
         # (LIGONAME::brickOf: the first part in any letter case, three, four or two parts; an OLE file)
@@ -76,19 +91,42 @@ class LigoOrderTest(unittest.TestCase):
             folder = os.path.join(graphics, "landscape", "ligo", "desert", "max")
             os.makedirs(folder)
             for name, data in (("zonematerial-a-b.max", zone_corpus.OLE_MAGIC), ("zonetransition-a-b-c.max", zone_corpus.OLE_MAGIC),
-                               ("zonespecial-a.max", zone_corpus.OLE_MAGIC), ("ZoneMaterial-g-h.max", zone_corpus.OLE_MAGIC),
+                               ("zonespecial-a.max", zone_corpus.OLE_MAGIC), ("ZoneMaterial-g-h.MAX", zone_corpus.OLE_MAGIC),
                                ("zonematerial-a-b-c.max", zone_corpus.OLE_MAGIC), ("zonespecial-a-b.max", zone_corpus.OLE_MAGIC),
                                ("zonematerial-c-d.max", b"version https://git-lfs"), ("zonematerial-e-f.txt", zone_corpus.OLE_MAGIC)):
                 with open(os.path.join(folder, name), "wb") as f:
                     f.write(data)
-            self.assertEqual([("desert", "zonematerial-a-b.max"), ("desert", "ZoneMaterial-g-h.max"),
-                              ("desert", "zonespecial-a.max"), ("desert", "zonetransition-a-b-c.max")],
-                             [(eco, os.path.basename(p)) for eco, p in zone_corpus.ligo_bricks(graphics)])
+            ws = ligo_workspace(os.path.join(graphics, "ws"), ["desert"])
+            self.assertEqual([("desert", "zonematerial-a-b.max"), ("desert", "ZoneMaterial-g-h.MAX"),
+                              ("desert", "zonetransition-a-b-c.max"), ("desert", "zonespecial-a.max")],
+                             [(eco, os.path.basename(p)) for eco, p in zone_corpus.ligo_bricks(graphics, ws)])
+            # the pointer git-lfs left in the place of a brick is no brick of the corpus and is known as one
+            self.assertEqual(["zonematerial-c-d.max"],
+                             sorted(set(os.path.basename(p) for eco, p in zone_corpus.brick_files(graphics, ws))
+                                    - set(os.path.basename(p) for eco, p in zone_corpus.ligo_bricks(graphics, ws))))
         self.assertTrue(zone_corpus.is_ligo_brick("C:\\g\\landscape\\ligo\\jungle\\max\\zonematerial-a-b.max"))
         self.assertTrue(zone_corpus.is_ligo_brick("g/zonetransition-a-b-c.max"))
         self.assertTrue(zone_corpus.is_ligo_brick("g/ZoneMaterial-a-b.max"))
         self.assertTrue(zone_corpus.is_ligo_brick("g/zonematerial--a-b-.max"))
         self.assertFalse(zone_corpus.is_ligo_brick("g/zonematerial-a.max"))
+
+    def test_the_ecosystems_are_those_the_workspace_exports(self):
+        # (each ecosystem once: a continent that names its land takes the bricks of its ecosystem and exports none)
+        with tempfile.TemporaryDirectory() as graphics:
+            for eco in ("fifth", "jungle"):
+                folder = os.path.join(graphics, "landscape", "ligo", eco, "max")
+                os.makedirs(folder)
+                with open(os.path.join(folder, "zonematerial-a-b.max"), "wb") as f:
+                    f.write(zone_corpus.OLE_MAGIC)
+            ws = ligo_workspace(os.path.join(graphics, "ws"), ["fifth", "jungle"])
+            self.assertEqual(["fifth", "jungle"], [eco for eco, p in zone_corpus.ligo_bricks(graphics, ws)])
+
+    def test_the_zones_of_a_brick_are_named_as_the_export_names_them(self):
+        # by the words the brick is taken by: the first in any letter case, an empty one dropped
+        self.assertEqual(["g-h"], zone_corpus.brick_names("g/ZoneMaterial-g-h.max"))
+        self.assertEqual(["a-b"], zone_corpus.brick_names("g/zonematerial--a-b-.max"))
+        self.assertEqual(["a"], zone_corpus.brick_names("g/zonespecial-a.max"))
+        self.assertEqual(["A-b-c-%d" % z for z in range(9)], zone_corpus.brick_names("g/zonetransition-A-b-c.max"))
 
     def test_of_a_group_two_bricks_write_the_last_ones_copy_is_compared(self):
         last = ligo_ig_corpus.last_writers([("jungle", ["jungle-2.ig", "a.ig"]), ("jungle", ["jungle-2.ig"]),

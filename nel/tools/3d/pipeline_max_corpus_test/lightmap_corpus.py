@@ -35,6 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of 
 import corpus_folders  # the folders: the reference (required), the defaults, the scratch folders
 import workspace  # the source folders of the export processes, as the workspace gives them
 import same_name  # the outputs of one name several files of a project write
+import shape_corpus  # the sources of the shape process and its export
 
 # the kinds of output whose writers this script holds against the list of same_name.py
 SAME_NAME_KINDS = ("lightmap", "lightmap_log")
@@ -516,6 +517,7 @@ def main():
     if args.limit:
         corpus = corpus[:args.limit]
     print("corpus: %d files" % len(corpus))
+    print(workspace.left_out_line(args.graphics, args.workspace, shape_corpus.SOURCES))
 
     total = collections.Counter()
     report = []

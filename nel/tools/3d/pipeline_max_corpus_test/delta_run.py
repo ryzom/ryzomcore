@@ -2,7 +2,7 @@
 """The delta run: the outputs of one export tool over the corpus set of its gate, made once with the programs of one
 folder and once with those of another, compared file by file, with the exit code and the messages of each run.
 
-  delta_run.py --kind <kind> --base <folder> --new <folder> --graphics <folder> [--workspace <folder>]
+  delta_run.py --kind <kind> --base <folder> --new <folder> --graphics <folder> --workspace <folder>
                [--smallbanks <folder>] --work <folder> [--listing <file>] [-j <jobs>] [--keep-diff] [--only <text>]
 
 A change meant to change no output is proven by a delta run that finds nothing: the exit code is 0 only when every input
@@ -105,13 +105,13 @@ KINDS = {
                lambda r: [(p, None) for proj, kind, d, p in ig_corpus.enumerate_corpus(r.graphics, r.workspace)],
                lambda program, path, extra, folder, r: ig_corpus.export_command(program, r.graphics, path, folder)),
     "ligo_ig": Kind("pipeline_max_export_ig" + EXE,
-                    lambda r: [(p, None) for eco, p in zone_corpus.ligo_bricks(r.graphics)],
+                    lambda r: [(p, None) for eco, p in zone_corpus.ligo_bricks(r.graphics, r.workspace)],
                     lambda program, path, extra, folder, r: ligo_ig_corpus.export_command(program, r.graphics, path, folder)),
     "cmb": Kind("pipeline_max_export_cmb" + EXE,
                 lambda r: [(p, None) for project, p in cmb_corpus.direct_files(r.graphics, r.workspace)],
                 lambda program, path, extra, folder, r: cmb_corpus.export_command(program, r.graphics, path, folder, False)),
     "cmb_ligo": Kind("pipeline_max_export_cmb" + EXE,
-                     lambda r: [(p, None) for eco, p in zone_corpus.ligo_bricks(r.graphics)],
+                     lambda r: [(p, None) for eco, p in zone_corpus.ligo_bricks(r.graphics, r.workspace)],
                      lambda program, path, extra, folder, r: cmb_corpus.export_command(program, r.graphics, path, folder, True)),
     "anim": Kind("pipeline_max_export_anim" + EXE,
                  lambda r: [(p, None) for group, d, name, p in anim_corpus.enumerate_corpus(r.graphics, r.workspace)],
@@ -136,7 +136,7 @@ KINDS = {
                       lambda program, path, extra, folder, r:
                           pacs_prim_corpus.export_command(program, path, os.path.join(folder, _stem(path) + ".pacs_prim"))),
     "zone": Kind("pipeline_max_export_zone" + EXE,
-                 lambda r: [(p, eco) for eco, p in zone_corpus.ligo_bricks(r.graphics)],
+                 lambda r: [(p, eco) for eco, p in zone_corpus.ligo_bricks(r.graphics, r.workspace)],
                  _zone_command),
     "gltf": Kind("pipeline_max_export_gltf" + EXE, _gltf_inputs,
                  lambda program, path, bank, folder, r: gltf_corpus.gltf_command(program, r.graphics, path, folder, bank)),
@@ -253,7 +253,7 @@ def main(argv=None):
     ap.add_argument("--base", required=True, help="the folder of the programs before the change")
     ap.add_argument("--new", required=True, help="the folder of the programs after the change")
     ap.add_argument("--graphics", required=True)
-    ap.add_argument("--workspace", default=None)
+    ap.add_argument("--workspace", required=True)
     ap.add_argument("--smallbanks", default=None, help="the folder holding ecosystems/<eco>/smallbank/<eco>.smallbank")
     ap.add_argument("--work", required=True, help="the folder the runs write into")
     ap.add_argument("--listing", default=None, help="the listing of the inputs (<work>/listing.txt by default)")
@@ -263,13 +263,12 @@ def main(argv=None):
     args = ap.parse_args(argv)
     kind = KINDS[args.kind]
     roots = argparse.Namespace(graphics=os.path.normpath(args.graphics),
-                               workspace=os.path.normpath(args.workspace) if args.workspace else None,
+                               workspace=os.path.normpath(args.workspace),
                                smallbanks=os.path.normpath(args.smallbanks) if args.smallbanks else None)
     base, new, work = (os.path.normpath(p) for p in (args.base, args.new, args.work))
     try:
         corpus_folders.require_dir(roots.graphics, "--graphics", "")
-        if roots.workspace:
-            corpus_folders.require_dir(roots.workspace, "--workspace", "")
+        corpus_folders.require_dir(roots.workspace, "--workspace", "")
         if args.kind in SMALLBANK_KINDS:
             if not roots.smallbanks:
                 raise corpus_folders.FolderError("ERROR: the kind %s reads the smallbanks: give --smallbanks" % args.kind)

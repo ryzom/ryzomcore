@@ -57,6 +57,7 @@ import clod_corpus   # character-lod source enumeration
 import cmb_corpus    # collision-mesh sources (RBankCmbSourceDirectories; ligo bricks = zone corpus)
 import skel_corpus   # skeleton source enumeration (SkelSourceDirectories)
 import tool_failures # the list of the tools expected to fail on files
+import workspace  # what the lists of the workspace leave out
 import corpus_folders  # the folders: the smallbanks (required), the defaults, the outputs of the run
 
 SKIP_CODE = 77
@@ -74,21 +75,26 @@ class CorpusSets(object):
     skel_paths), the smallbank of each zone source (zone_banks: {path: smallbank}) and of each ecosystem (banks)."""
 
 
-def corpus_sets(graphics, workspace, smallbanks, only=None):
+# the sources of every process, as workspace.py takes them
+SOURCES = sum((m.SOURCES for m in (shape_corpus, ig_corpus, anim_corpus, zone_corpus, swt_corpus, pacs_prim_corpus, veget_corpus,
+                                   clod_corpus, cmb_corpus, skel_corpus)), ())
+
+
+def corpus_sets(graphics, workspace_dir, smallbanks, only=None):
     """The CorpusSets of the shape corpus and the sources of the other processes, as this gate and delta_run.py run them;
     the zone sources those whose path holds only (the substring of --only) when given. Raises corpus_folders.FolderError
     for a smallbank of an ecosystem that is not there."""
     s = CorpusSets()
-    corpus = shape_corpus.enumerate_corpus(graphics, workspace)
+    corpus = shape_corpus.enumerate_corpus(graphics, workspace_dir)
     # The ig-process sources (mostly disjoint from the shape corpus): igs ride the same
     # differential, direct pipeline_max_export_ig .ig vs the glTF's nel_igs blob re-emitted by
     # mesh_export. Files present in both corpora run once with both comparisons.
     s.ig_paths = set()
-    for (proj, kind, d, path) in ig_corpus.enumerate_corpus(graphics, workspace):
+    for (proj, kind, d, path) in ig_corpus.enumerate_corpus(graphics, workspace_dir):
         s.ig_paths.add(path)
     shape_paths = set(p for (_, p) in corpus)
     corpus = corpus + [("ig/" + proj, path)
-                       for (proj, kind, d, path) in ig_corpus.enumerate_corpus(graphics, workspace)
+                       for (proj, kind, d, path) in ig_corpus.enumerate_corpus(graphics, workspace_dir)
                        if path not in shape_paths]
     # The anim-process sources (mostly disjoint from the shape corpus): the .anim rides the
     # same differential, direct pipeline_max_export_anim vs the glTF's nel_anim blob re-emitted
@@ -96,7 +102,7 @@ def corpus_sets(graphics, workspace, smallbanks, only=None):
     s.anim_paths = set()
     seen_paths = set(p for (_, p) in corpus)
     anim_extra = []
-    for (group, d, name, path) in anim_corpus.enumerate_corpus(graphics, workspace):
+    for (group, d, name, path) in anim_corpus.enumerate_corpus(graphics, workspace_dir):
         s.anim_paths.add(path)
         if path not in seen_paths:
             seen_paths.add(path)
@@ -106,7 +112,7 @@ def corpus_sets(graphics, workspace, smallbanks, only=None):
     # direct pipeline_max_export_zone --ligo vs the blob re-emission. Per-ecosystem smallbank.
     s.zone_banks = {}
     zone_extra = []
-    zone_files = zone_corpus.ligo_bricks(graphics)
+    zone_files = zone_corpus.ligo_bricks(graphics, workspace_dir)
     if only:
         zone_files = [(e, p) for e, p in zone_files if only.replace("/", os.sep) in p]
     s.banks = corpus_folders.require_smallbanks(smallbanks, sorted(set(e for e, p in zone_files)))
@@ -120,7 +126,7 @@ def corpus_sets(graphics, workspace, smallbanks, only=None):
     # as asset-level blobs (nel_swt/nel_pacs_prim), direct tool vs blob re-emission.
     s.swt_paths = set()
     swt_extra = []
-    for p in swt_corpus.enumerate_corpus(graphics, workspace):
+    for p in swt_corpus.enumerate_corpus(graphics, workspace_dir):
         s.swt_paths.add(p)
         if p not in seen_paths:
             seen_paths.add(p)
@@ -128,7 +134,7 @@ def corpus_sets(graphics, workspace, smallbanks, only=None):
     corpus = corpus + swt_extra
     s.pacs_paths = set()
     pacs_extra = []
-    for (eco, p) in pacs_prim_corpus.enumerate_corpus(graphics, workspace):
+    for (eco, p) in pacs_prim_corpus.enumerate_corpus(graphics, workspace_dir):
         s.pacs_paths.add(p)
         if p not in seen_paths:
             seen_paths.add(p)
@@ -136,7 +142,7 @@ def corpus_sets(graphics, workspace, smallbanks, only=None):
     corpus = corpus + pacs_extra
     s.veget_paths = set()
     veget_extra = []
-    for item in veget_corpus.enumerate_corpus(graphics, workspace):
+    for item in veget_corpus.enumerate_corpus(graphics, workspace_dir):
         p = item[-1]
         s.veget_paths.add(p)
         if p not in seen_paths:
@@ -145,7 +151,7 @@ def corpus_sets(graphics, workspace, smallbanks, only=None):
     corpus = corpus + veget_extra
     s.clod_paths = set()
     clod_extra = []
-    for item in clod_corpus.enumerate_corpus(graphics, workspace):
+    for item in clod_corpus.enumerate_corpus(graphics, workspace_dir):
         p = item[-1]
         s.clod_paths.add(p)
         if p not in seen_paths:
@@ -154,7 +160,7 @@ def corpus_sets(graphics, workspace, smallbanks, only=None):
     corpus = corpus + clod_extra
     s.cmb_paths = set()
     cmb_extra = []
-    for project, p in cmb_corpus.direct_files(graphics, workspace):
+    for project, p in cmb_corpus.direct_files(graphics, workspace_dir):
         s.cmb_paths.add(p)
         if p not in seen_paths:
             seen_paths.add(p)
@@ -162,7 +168,7 @@ def corpus_sets(graphics, workspace, smallbanks, only=None):
     corpus = corpus + cmb_extra
     s.skel_paths = set()
     skel_extra = []
-    for item in skel_corpus.enumerate_corpus(graphics, workspace):
+    for item in skel_corpus.enumerate_corpus(graphics, workspace_dir):
         p = item[-1]
         s.skel_paths.add(p)
         if p not in seen_paths:
@@ -262,6 +268,8 @@ def main():
         what = "source file of the export processes" + (" that --only and --project select" if args.only or args.project else "")
         print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         return SKIP_CODE
+
+    print(workspace.left_out_line(args.graphics, args.workspace, SOURCES))
 
     # the per-file folders of the mismatching files are kept with --keep-diff, in a folder that is not removed then
     if args.keep_diff and args.out is None:

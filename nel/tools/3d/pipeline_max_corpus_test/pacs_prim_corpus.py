@@ -38,12 +38,15 @@ SAME_NAME_KINDS = ("pacs_prim",)
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
+# the sources of the process, as workspace.py takes them
+SOURCES = (("PacsPrimSourceDirectories", "pacs_prim"),)
+
+
 def enumerate_corpus(graphics_dir, workspace_dir):
     """[(ecosystem, path)] of the PacsPrimSourceDirectories of the projects that run the pacs_prim process (the ecosystems,
     stuff/<race>/decors/vegetations), in workspace order; the ecosystem is the name of the project."""
     return [(project.split("/")[-1], path)
-            for project, d, full in workspace.source_folders(graphics_dir, workspace_dir, "PacsPrimSourceDirectories",
-                                                             "pacs_prim")
+            for project, d, full in workspace.source_folders(graphics_dir, workspace_dir, *SOURCES[0])
             for path in workspace.max_files(full)]
 
 
@@ -106,6 +109,7 @@ def main():
         print(corpus_folders.skip_no_files("PACS primitive source (stuff/<race>/decors/vegetations)", [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         return SKIP_CODE
     print("corpus: %d pacs_prim-source .max files" % len(corpus))
+    print(workspace.left_out_line(args.graphics, args.workspace, SOURCES))
 
     have_ref = args.t3  # T3 requires --ref (checked above)
 

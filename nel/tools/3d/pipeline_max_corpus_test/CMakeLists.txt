@@ -220,7 +220,7 @@ IF (Python3_Interpreter_FOUND)
 		COMMAND ${Python3_EXECUTABLE} ligo_ig_corpus_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
-	SET(CORPUS_ZONE_REFS --graphics ${NEL_CORPUS_GRAPHICS} --ref ${NEL_CORPUS_REFERENCE} --smallbanks ${NEL_CORPUS_SMALLBANKS})
+	SET(CORPUS_ZONE_REFS ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE} --smallbanks ${NEL_CORPUS_SMALLBANKS})
 	ADD_TEST(NAME pipeline_max_zone_corpus
 		COMMAND ${Python3_EXECUTABLE} zone_corpus.py --all --gate-t3 ${CORPUS_ZONE_REFS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_zone>
@@ -522,8 +522,8 @@ IF (Python3_Interpreter_FOUND)
 		COMMAND ${Python3_EXECUTABLE} round_trip_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
-	# workspace_test.py: the projects, processes and source folders workspace.py reads from a workspace (a made-up one),
-	# and that the workspace of the build pipeline gives each gate the folders it listed by hand before (skipped
+	# workspace_test.py: the projects, processes and source folders workspace.py reads from a workspace (a made-up one) and
+	# what it says it leaves out, and that the workspace of the build pipeline gives each gate the folders it listed by hand before (skipped
 	# without that workspace).
 	ADD_TEST(NAME pipeline_max_workspace
 		COMMAND ${Python3_EXECUTABLE} workspace_test.py --workspace ${NEL_CORPUS_WORKSPACE}
@@ -541,7 +541,8 @@ IF (Python3_Interpreter_FOUND)
 	SET_TESTS_PROPERTIES(pipeline_max_cmb_corpus PROPERTIES SKIP_RETURN_CODE 77)
 
 	# cmb_corpus_test.py: the report of the ligo tier of cmb_corpus.py, the .cmb files that differ and the bricks whose
-	# export fails each named (needs neither binaries nor an asset checkout).
+	# export fails each named; the ligo bricks, their order and the names of their zones (needs neither binaries nor an asset
+	# checkout).
 	ADD_TEST(NAME pipeline_max_cmb_corpus_report
 		COMMAND ${Python3_EXECUTABLE} cmb_corpus_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})

@@ -18,7 +18,7 @@ on regression past the observed count; tighten as diffs close).
           fail.
 
   ligo    the same zonematerial-*/zonespecial-*/zonetransition-* brick corpus as
-          ligo_ig_corpus.py/zone_corpus.py (landscape/ligo/<eco>/max), run through
+          ligo_ig_corpus.py/zone_corpus.py (LigoMaxSourceDirectory of the workspace), run through
           pipeline_max_export_cmb --ligo, compared against
           ~/pipeline_export/ecosystems/<eco>/ligo_es/cmb/<igname>.cmb. --gate-t3: T3 diffs
           beyond LIGO_DIFF_BUDGET fail; regressions past that budget block the gate the same
@@ -137,12 +137,16 @@ def ligo_report(results):
     return counts, lines
 
 
+# the direct sources, as workspace.py takes them
+SOURCES = (("RBankCmbSourceDirectories", "rbank"),)
+
+
 def direct_files(graphics_dir, workspace_dir):
     """[(project, path)] of the direct sources: the .max files of the RBankCmbSourceDirectories of the projects that run the
     rbank process (those of continents/indoors, the folders of its ShapeSourceDirectories: the 16 construction files;
     the other continents give none), in workspace order."""
     return [(project, path)
-            for project, d, full in workspace.source_folders(graphics_dir, workspace_dir, "RBankCmbSourceDirectories", "rbank")
+            for project, d, full in workspace.source_folders(graphics_dir, workspace_dir, *SOURCES[0])
             for path in workspace.max_files(full)]
 
 
@@ -202,6 +206,7 @@ def main():
                                            [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         return SKIP_CODE
     print("corpus: %d direct cmb-source .max files" % len(direct_sources))
+    print(workspace.left_out_line(args.graphics, args.workspace, SOURCES + (zone_corpus.SOURCES if args.ligo else ())))
 
     have_ref = args.t3  # T3 requires --ref (checked above)
     args.out = corpus_folders.run_folder(args.out, "cmb_corpus_out")
@@ -260,7 +265,7 @@ def main():
     # The direct files and the bricks of the ligo tier in one pool, the bricks queued after the direct files: each
     # writes into a folder of its own (direct<n>, ligo<n>) and reads nothing the other tier writes, so the bricks do not
     # wait for the slowest direct file. The results are taken in the order of each tier.
-    ligo_corpus = zone_corpus.ligo_bricks(args.graphics) if args.ligo else []
+    ligo_corpus = zone_corpus.ligo_bricks(args.graphics, args.workspace) if args.ligo else []
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
         direct_futures = [ex.submit(process_direct, item) for item in enumerate(direct_sources)]
         ligo_futures = [ex.submit(process_ligo, item) for item in enumerate(ligo_corpus)]
@@ -309,7 +314,8 @@ def main():
 
     ligo_match = ligo_close = ligo_diff = ligo_noref = ligo_exportfail = 0
     if args.ligo:
-        print("\nligo corpus: %d brick .max files (gated same as direct)" % len(ligo_corpus))
+        print("\nligo corpus: %d brick .max files (gated same as direct); %d stubs"
+              % (len(ligo_corpus), len(zone_corpus.brick_files(args.graphics, args.workspace)) - len(ligo_corpus)))
         counts, lines = ligo_report(lresults)
         for line in lines:
             print(line)

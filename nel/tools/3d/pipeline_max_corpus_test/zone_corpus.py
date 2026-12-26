@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Corpus driver for the zone .max -> .zone/.ligozone pipeline.
 
-Enumerates every ligo-source .max from the ryzomcore_leveldesign workspace ecosystems
-(LigoMaxSourceDirectory of desert/jungle/lacustre/primes_racines — the listing
-build_gamedata processes/ligo/1_export.py drives, filtered to the zonematerial-*/
+Enumerates every ligo-source .max from the ryzomcore_leveldesign workspace (LigoMaxSourceDirectory
+of the projects whose ligo process exports bricks: desert/jungle/lacustre/primes_racines — the
+listing build_gamedata processes/ligo/1_export.py drives, filtered to the zonematerial-*/
 zonetransition-*/zonespecial-* protocol files like the export script), and runs test tiers:
 
   T1  structural roundtrip:  the pipeline_max_corpus_test binary, no --parse.
@@ -38,6 +38,7 @@ import argparse, collections, concurrent.futures, os, struct, subprocess, sys, t
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import xml_compare  # same-directory parsed XML comparison
+import workspace  # the source folders of the export processes, as the workspace gives them
 import corpus_folders  # the folders: the reference and the smallbanks (required), the defaults, the outputs of the run
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
@@ -49,8 +50,6 @@ SAME_NAME_KINDS = ("ligo_zone", "ligo_zoneligo")
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
-# the ecosystems of the ligo bricks (landscape/ligo/<eco>/max), in the order the ligo tiers run them
-ECOSYSTEMS = ["desert", "jungle", "lacustre", "primes_racines"]
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
 # Known budgeted deviations (path substring -> reason)
@@ -204,51 +203,69 @@ def compare_zone(refPath, gotPath):
 
 # ---------------------------------------------------------------------------------------------
 
-def is_ligo_brick(path):
-    """Whether a file is a ligo brick by its name, as the export tools take one (LIGONAME::brickOf):
-    zonematerial-<a>-<b>, zonetransition-<a>-<b>-<c>, zonespecial-<a>. The ligo process exports a brick's zones, instance
-    groups and collision meshes by it, and the glTF converter takes the flow of a brick by it; a file of a ligo folder
-    that is not named so is an ordinary scene to both."""
-    # (the parts as the export script splits them, filterString dropping an empty one, the first compared in any letter case,
-    # as LIGONAME::brickOf takes them)
+# the kinds of ligo brick, by the first word of the name, with the number of words after it, in the order of the passes of
+# the export script: the materials, the transitions, the specials (nel_ligo_export.ms)
+BRICK_KINDS = collections.OrderedDict([("zonematerial", 2), ("zonetransition", 3), ("zonespecial", 1)])
+
+
+def brick_parts(path):
+    """(kind, words after it) of a ligo brick by the name of its file, as the export tools take one (LIGONAME::brickOf):
+    zonematerial-<a>-<b>, zonetransition-<a>-<b>-<c>, zonespecial-<a>, split as the export script splits it (filterString
+    drops an empty word), the first word in any letter case; None for a file that is not named so."""
     toks = [t for t in os.path.splitext(os.path.basename(path.replace("\\", "/")))[0].split("-") if t]
-    word = toks[0].lower() if toks else ""
-    return ((len(toks) == 3 and word == "zonematerial") or (len(toks) == 4 and word == "zonetransition")
-            or (len(toks) == 2 and word == "zonespecial"))
+    kind = toks[0].lower() if toks else ""
+    return (kind, toks[1:]) if BRICK_KINDS.get(kind) == len(toks) - 1 else None
 
 
-def ligo_bricks(graphics_dir):
-    """[(ecosystem, path)] of the ligo bricks: the .max files of landscape/ligo/<eco>/max of each ecosystem of ECOSYSTEMS
-    that are bricks by their name (is_ligo_brick) and OLE files, in the order the ligo export reads them: its script takes
-    getFiles of the folder, which lists an NTFS folder by the names in upper case (nel_ligo_export.ms). Where several
-    bricks write an output of one name (an asset error), that order decides which copy a run of the export leaves. The
-    corpus of this gate, of the ligo tiers of the instance group and collision gates, and the bricks of the glTF gate."""
+def is_ligo_brick(path):
+    """Whether a file is a ligo brick by its name (brick_parts). The ligo process exports a brick's zones, instance groups
+    and collision meshes by it, and the glTF converter takes the flow of a brick by it; a file of a ligo folder that is
+    not named so is an ordinary scene to both."""
+    return brick_parts(path) is not None
+
+
+def brick_names(path):
+    """The names of the zones the export writes of a brick (is_ligo_brick): one, or the nine of a transition."""
+    kind, words = brick_parts(path)
+    name = "-".join(words)
+    return ["%s-%d" % (name, z) for z in range(9)] if kind == "zonetransition" else [name]
+
+
+def exports_bricks(directories, process):
+    """Whether the ligo process of a project exports the bricks of its LigoMaxSourceDirectory, as processes/ligo/1_export.py
+    decides it: the ecosystems do; a continent, which names its .land, takes theirs."""
+    return process.get("LigoExportLand", "") == "" or process.get("LigoExportOnePass", 0) == 1
+
+
+# the sources of the ligo tiers, as workspace.py takes them
+SOURCES = (("LigoMaxSourceDirectory", "ligo", exports_bricks),)
+
+
+def brick_files(graphics_dir, workspace_dir):
+    """[(ecosystem, path)] of the files named as a ligo brick (is_ligo_brick) in the LigoMaxSourceDirectory of the projects
+    whose ligo process exports bricks (landscape/ligo/<ecosystem>/max of the ecosystems; the ecosystem is the name of the
+    project), in workspace order and there in the order the ligo export reads them: its script goes over the files once
+    for each kind (BRICK_KINDS), taking getFiles of the folder, which lists an NTFS folder by the names in upper case
+    (nel_ligo_export.ms). Where several bricks write an output of one name (an asset error), that order decides which
+    copy a run of the export leaves."""
+    kinds = list(BRICK_KINDS)
     files = []
-    for eco in ECOSYSTEMS:
-        d = os.path.join(graphics_dir, "landscape", "ligo", eco, "max")
-        if not os.path.isdir(d):
-            continue
-        for fn in sorted(os.listdir(d), key=lambda n: (n.upper(), n)):
-            if not fn.endswith(".max") or not is_ligo_brick(fn):
-                continue
-            path = os.path.join(d, fn)
-            try:
-                with open(path, 'rb') as f:
-                    if f.read(8) != OLE_MAGIC:
-                        continue
-            except OSError:
-                continue
-            files.append((eco, path))
+    for project, folder, full in workspace.source_folders(graphics_dir, workspace_dir, *SOURCES[0]):
+        bricks = [p for p in workspace.max_files(full) if is_ligo_brick(p)]
+        files += [(project.split("/")[-1], p)
+                  for p in sorted(bricks, key=lambda p: (kinds.index(brick_parts(p)[0]), os.path.basename(p).upper(), p))]
     return files
 
 
-def brick_names(base):
-    toks = base.split("-")
-    if toks[0] == "zonematerial":
-        return ["-".join(toks[1:])]
-    if toks[0] == "zonespecial":
-        return [toks[1]]
-    return ["%s-%d" % ("-".join(toks[1:]), z) for z in range(9)]
+def is_ole(path):
+    with open(path, "rb") as f:
+        return f.read(8) == OLE_MAGIC
+
+
+def ligo_bricks(graphics_dir, workspace_dir):
+    """The brick_files that are OLE files, not git-lfs pointers: the corpus of this gate, of the ligo tiers of the instance
+    group and collision gates, and the bricks of the glTF gate."""
+    return [(eco, path) for eco, path in brick_files(graphics_dir, workspace_dir) if is_ole(path)]
 
 
 def run_t1t2(args, path, parse):
@@ -272,7 +289,6 @@ def export_command(export_bin, path, outdir, bank):
 def run_t3(args, index, eco, path):
     """Export the file of the given index of the corpus and compare its bricks. Returns (verdict, detail) where verdict
     in {'exact', 'x87', 'budget', 'fail', 'nozone'}."""
-    base = os.path.splitext(os.path.basename(path))[0]
     # the folder of the file's own (brick_folder), emptied first: it holds what this export wrote
     outdir = brick_folder(args.workdir, eco, index)
     corpus_folders.fresh_folder(outdir)
@@ -290,7 +306,7 @@ def run_t3(args, index, eco, path):
     worst = 'exact'
     details = []
     flips = 0
-    for name in brick_names(base):
+    for name in brick_names(path):
         refZone = os.path.join(refdir, "zones", name + ".zone")
         gotZone = os.path.join(outdir, "zones", name + ".zone")
         refLigo = os.path.join(refdir, "zoneligos", name + ".ligozone")
@@ -331,6 +347,7 @@ def run_t3(args, index, eco, path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
+    ap.add_argument("--workspace", default=corpus_folders.DEFAULT_WORKSPACE)
     ap.add_argument("--ref", default=corpus_folders.DEFAULT_REFERENCE, help="the reference export")
     ap.add_argument("--smallbanks", default=corpus_folders.DEFAULT_REFERENCE,
                     help="the folder holding ecosystems/<eco>/smallbank/<eco>.smallbank (the _inputs folder of an export "
@@ -349,21 +366,22 @@ def main():
                          "list of same_name.py)")
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
-    args.graphics, args.ref, args.smallbanks, args.bin = (
-        os.path.normpath(p) for p in (args.graphics, args.ref, args.smallbanks, args.bin))
+    args.graphics, args.workspace, args.ref, args.smallbanks, args.bin = (
+        os.path.normpath(p) for p in (args.graphics, args.workspace, args.ref, args.smallbanks, args.bin))
     if args.all:
         args.t1 = args.t2 = args.t3 = True
     if not (args.t1 or args.t2 or args.t3):
         args.t1 = args.t2 = True
 
-    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics")])
+    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics"), (args.workspace, "--workspace")])
     if skip:
         print(skip)
         return SKIP_CODE
+    corpus = ligo_bricks(args.graphics, args.workspace)
     if args.t3:
         try:
             args.ref = corpus_folders.require_dir(args.ref, "--ref")
-            banks = corpus_folders.require_smallbanks(args.smallbanks, sorted(set(e for e, p in ligo_bricks(args.graphics))))
+            banks = corpus_folders.require_smallbanks(args.smallbanks, sorted(set(e for e, p in corpus)))
         except corpus_folders.FolderError as e:
             print(e)
             return 2
@@ -378,21 +396,22 @@ def main():
         print(skip)
         return SKIP_CODE
 
-    corpus = ligo_bricks(args.graphics)
+    stubs = len(brick_files(args.graphics, args.workspace)) - len(corpus)
     if args.filter:
         corpus = [(e, p) for e, p in corpus if args.filter.replace("/", os.sep) in p]
     if not corpus:
-        what = "ligo brick (landscape/ligo/<ecosystem>/max)" + (" that --filter selects" if args.filter else "")
-        print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics")]))
+        what = "ligo brick (LigoMaxSourceDirectory)" + (" that --filter selects" if args.filter else "")
+        print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         return SKIP_CODE
-    print("%d corpus files" % len(corpus))
+    print("%d corpus files; %d stubs" % (len(corpus), stubs))
+    print(workspace.left_out_line(args.graphics, args.workspace, SOURCES))
     if args.t3:
         args.workdir = corpus_folders.run_folder(args.workdir, "pipeline_max_zone_corpus")
 
     # the zones of one name several bricks of an ecosystem write (by the names of the bricks): asset errors, held against
     # the list
     written = [(kind, "ecosystems/" + eco, name + extension, same_name.source_name(path, args.graphics))
-               for eco, path in corpus for name in brick_names(os.path.splitext(os.path.basename(path))[0])
+               for eco, path in corpus for name in brick_names(path)
                for kind, extension in (("ligo_zone", ".zone"), ("ligo_zoneligo", ".ligozone"))]
     rc = 1 if same_name.report(written, args.same_name_list, SAME_NAME_KINDS, not args.filter) else 0
 

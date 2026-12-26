@@ -2,7 +2,7 @@
 """Corpus driver for the ig .max -> .ig pipeline.
 
 Enumerates every ig-source .max from the ryzomcore_leveldesign workspace configs
-(IgOtherSourceDirectories + IgLandSourceDirectories over all projects — the exact listing
+(IgOtherSourceDirectories + IgLandSourceDirectories over the projects running "ig" — the exact listing
 build_gamedata processes/ig/1_export.py drives), and runs test tiers:
 
   T1  structural roundtrip:  the pipeline_max_corpus_test binary, no --parse.
@@ -49,12 +49,16 @@ EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs 
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
 
+# the sources of the process, as workspace.py takes them
+SOURCES = (("IgOtherSourceDirectories", "ig"), ("IgLandSourceDirectories", "ig"))
+
+
 def enumerate_corpus(graphics_dir, workspace_dir):
     """[(project, kind, source_subdir, max_path)] of the IgOtherSourceDirectories ("other") and IgLandSourceDirectories
-    ("land") of every project of the workspace, in workspace order, unique by path."""
+    ("land") of the projects that run the ig process, in workspace order, unique by path."""
     out = []
     seen = set()
-    for project, ns, pns in workspace.projects(workspace_dir):
+    for project, ns, pns in workspace.projects(workspace_dir, "ig"):
         for kind, dirs in (("other", ns.get("IgOtherSourceDirectories") or []),
                            ("land", ns.get("IgLandSourceDirectories") or [])):
             for dd in dirs:
@@ -150,6 +154,8 @@ def main():
         what = "source file of the ig process" + (" that --only selects" if args.only else "")
         print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         return SKIP_CODE
+
+    print(workspace.left_out_line(args.graphics, args.workspace, SOURCES))
 
     refs = find_refs(args.ref) if args.ref else {}
 

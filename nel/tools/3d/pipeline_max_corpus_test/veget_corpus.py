@@ -49,11 +49,15 @@ def is_ole(path):
         return f.read(8) == OLE_MAGIC
 
 
+# the sources of the process, as workspace.py takes them
+SOURCES = (("VegetSourceDirectories", "veget"),)
+
+
 def enumerate_corpus(graphics_dir, workspace_dir):
     """[(ecosystem, path)] of the VegetSourceDirectories of the projects that run the veget process (the ecosystems,
     landscape/microveget/<ecosystem>), in workspace order; the ecosystem is the name of the project."""
     return [(project.split("/")[-1], path)
-            for project, d, full in workspace.source_folders(graphics_dir, workspace_dir, "VegetSourceDirectories", "veget")
+            for project, d, full in workspace.source_folders(graphics_dir, workspace_dir, *SOURCES[0])
             for path in workspace.max_files(full)]
 
 
@@ -123,6 +127,8 @@ def main():
         what = "vegetable source (landscape/microveget/<ecosystem>)" + (" that --only selects" if args.only else "")
         print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         return SKIP_CODE
+
+    print(workspace.left_out_line(args.graphics, args.workspace, SOURCES))
 
     t1_pass = t1_fail = t2_pass = t2_fail = stubs = 0
     export_fail = []

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Tests of workspace.py: the projects of a workspace, the processes they run and the source folders they give, on a
-made-up workspace; and, given the workspace of the build pipeline (--workspace), that it gives each gate the folders the
+"""Tests of workspace.py: the projects of a workspace, the processes they run, the source folders they give and what is left
+out of them, on a made-up workspace; and, given the workspace of the build pipeline (--workspace), that it gives each gate the folders the
 gates listed by hand before they read it (the collision, LOD character, vegetable and PACS primitive sources) or read
 with a parser of literal lines (the animation, skeleton and skeleton weight sources).
 
@@ -21,6 +21,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import workspace
+import zone_corpus  # the condition the ligo sources are taken by
 
 WORKSPACE = None  # the workspace of the build pipeline, from --workspace
 
@@ -74,6 +75,40 @@ class MadeUpWorkspaceTest(unittest.TestCase):
         self.assertEqual(["stuff/Zz/Decors"],
                          [f for p, f, path in workspace.source_folders(self.graphics, self.ws, "ShapeSourceDirectories", "shape")])
 
+    def test_one_folder_is_a_list_of_one(self):
+        write(os.path.join(self.ws, "ecosystems", "dd", "directories.py"), 'LigoMaxSourceDirectory = "stuff/zz/other"\n')
+        write(os.path.join(self.ws, "ecosystems", "dd", "process.py"), 'ProcessToComplete = [ "ligo" ]\nLigoExportLand = ""\n')
+        write(os.path.join(self.ws, "continents", "ee", "directories.py"), 'LigoMaxSourceDirectory = "stuff/zz/other"\n')
+        write(os.path.join(self.ws, "continents", "ee", "process.py"), 'ProcessToComplete = [ "ligo" ]\nLigoExportLand = "ee.land"\n')
+        self.assertEqual(["ecosystems/dd", "continents/ee"],
+                         [p for p, f, path in workspace.source_folders(self.graphics, self.ws, "LigoMaxSourceDirectory", "ligo")])
+        # of the projects that run a process, those a condition of the build takes
+        self.assertEqual([("ecosystems/dd", "stuff/zz/other", os.path.join(self.graphics, "stuff", "zz", "other"))],
+                         workspace.source_folders(self.graphics, self.ws, "LigoMaxSourceDirectory", "ligo", zone_corpus.exports_bricks))
+
+    def test_what_is_left_out_is_said(self):
+        sources = [("ShapeSourceDirectories", "shape")]
+        line = workspace.left_out_line(self.graphics, self.ws, sources)
+        # stuff/zz/other holds no .max file; ecosystems/cc runs the process and its directories.py does not execute;
+        # common/aa and common/bb do not run it
+        self.assertEqual("sources left out: 0 folders of the workspace are not in the graphics folder; "
+                         "1 hold no .max file: stuff/zz/other (continents/zz); "
+                         "1 projects are not read: ecosystems/cc (directories.py: NameError: name 'Undefined' is not defined)", line)
+        os.rmdir(os.path.join(self.graphics, "stuff", "zz", "other"))
+        line = workspace.left_out_line(self.graphics, self.ws, sources + sources)
+        self.assertIn("1 folders of the workspace are not in the graphics folder: stuff/zz/other (continents/zz); 0 hold", line)
+        write(os.path.join(self.ws, "continents", "ff", "directories.py"), "")
+        write(os.path.join(self.ws, "continents", "ff", "process.py"), "ProcessToComplete = Undefined\n")
+        line = workspace.left_out_line(self.graphics, self.ws, sources)
+        self.assertIn("2 projects are not read: ecosystems/cc (directories.py: NameError", line)
+        self.assertIn("continents/ff (process.py: NameError", line)
+
+    def test_every_gate_says_what_it_leaves_out(self):
+        for name in ("shape_corpus", "ig_corpus", "ligo_ig_corpus", "zone_corpus", "cmb_corpus", "pacs_prim_corpus", "veget_corpus",
+                     "clod_corpus", "swt_corpus", "skel_corpus", "anim_corpus", "lightmap_corpus", "gltf_corpus"):
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name + ".py"), encoding="utf-8") as f:
+                self.assertIn("print(workspace.left_out_line(", f.read(), name)
+
     def test_the_max_files_of_a_folder(self):
         folder = os.path.join(self.graphics, "stuff", "zz", "decors")
         self.assertEqual([os.path.join(folder, "a.max"), os.path.join(folder, "b.MAX")], workspace.max_files(folder))
@@ -114,6 +149,14 @@ class TheWorkspaceTest(unittest.TestCase):
                           "ecosystems/lacustre": ["stuff/tryker/decors/vegetations"],
                           "ecosystems/primes_racines": ["stuff/primes_racines/decors/vegetations"]},
                          folders("PacsPrimSourceDirectories", "pacs_prim"))
+
+    def test_the_ligo_sources_are_those_the_gates_listed(self):
+        given = [(p, f) for p, f, path in workspace.source_folders("", WORKSPACE, *zone_corpus.SOURCES[0], not_there=None)]
+        self.assertEqual([], given)  # (no graphics folder is given: the folders are those not there)
+        not_there = []
+        workspace.source_folders("", WORKSPACE, *zone_corpus.SOURCES[0], not_there=not_there)
+        self.assertEqual([("ecosystems/" + e, "landscape/ligo/%s/max" % e) for e in ("desert", "jungle", "lacustre", "primes_racines")],
+                         not_there)
 
     def test_the_collision_sources_are_the_folders_of_the_files_the_gate_listed(self):
         # (the 16 construction files of continents/indoors, one in each folder; the other continents give no folder)

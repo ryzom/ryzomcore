@@ -54,11 +54,14 @@ EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs 
 # ---------------------------------------------------------------------------------------------
 # Corpus enumeration
 
+# the sources of the process, as workspace.py takes them
+SOURCES = (("AnimSourceDirectories", "anim"),)
+
 def enumerate_corpus(graphics_dir, workspace_dir):
     """[(group, folder, name, path)] of the AnimSourceDirectories of the projects that run the anim process (common/fauna,
     common/characters, common/sky; the group is the name of the project in common/), in workspace order."""
     files = []
-    for project, d, full_dir in workspace.source_folders(graphics_dir, workspace_dir, "AnimSourceDirectories", "anim"):
+    for project, d, full_dir in workspace.source_folders(graphics_dir, workspace_dir, *SOURCES[0]):
         for path in workspace.max_files(full_dir):
             files.append((project.split("/")[-1], d, os.path.basename(path), path))
     return files
@@ -709,6 +712,7 @@ def main():
 
     files = enumerate_corpus(args.graphics, args.workspace)
     print(f"corpus: {len(files)} anim-source .max files across {len(set(d for _, d, _, _ in files))} dirs")
+    print(workspace.left_out_line(args.graphics, args.workspace, SOURCES))
     if not files:
         print(corpus_folders.skip_no_files("source file of the anim process", [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         sys.exit(SKIP_CODE)

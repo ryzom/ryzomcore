@@ -83,7 +83,7 @@ class CorpusFoldersTest(unittest.TestCase):
              "--ref-direct"),
             ("ig_corpus.py", ["--t3", "--graphics", g, "--workspace", w, "--igref", missing], "--igref"),
             ("ligo_ig_corpus.py", ["--t3", "--graphics", g, "--workspace", w, "--ref", missing], "--ref"),
-            ("zone_corpus.py", ["--t3", "--graphics", g, "--ref", missing], "--ref"),
+            ("zone_corpus.py", ["--t3", "--graphics", g, "--workspace", w, "--ref", missing], "--ref"),
             ("pacs_prim_corpus.py", ["--t3", "--graphics", g, "--workspace", w, "--ref", missing], "--ref"),
             ("cmb_corpus.py", ["--t3", "--graphics", g, "--workspace", w, "--ref", missing], "--ref"),
         ]
@@ -134,7 +134,7 @@ class CorpusFoldersTest(unittest.TestCase):
             ("ig_corpus.py", ["--t3", "--workspace", w]),
             ("lightmap_corpus.py", ["--workspace", w]),
             ("ligo_ig_corpus.py", ["--t3", "--workspace", w]),
-            ("zone_corpus.py", ["--t3"]),
+            ("zone_corpus.py", ["--t3", "--workspace", w]),
             ("veget_corpus.py", ["--t3", "--workspace", w]),
             ("pacs_prim_corpus.py", ["--t3", "--workspace", w]),
             ("cmb_corpus.py", ["--t3", "--workspace", w]),
@@ -164,8 +164,8 @@ class CorpusFoldersTest(unittest.TestCase):
 
     def test_a_gate_script_skips_a_workspace_that_is_not_there_naming_its_option_and_cache_variable(self):
         missing = os.path.join(self.root, "no_workspace")
-        for script in ("shape_corpus.py", "gltf_corpus.py", "ig_corpus.py", "lightmap_corpus.py", "skel_corpus.py",
-                       "swt_corpus.py", "anim_corpus.py"):
+        for script in ("shape_corpus.py", "gltf_corpus.py", "ig_corpus.py", "ligo_ig_corpus.py", "zone_corpus.py",
+                       "lightmap_corpus.py", "skel_corpus.py", "swt_corpus.py", "anim_corpus.py"):
             code, out = self.run_script(script, ["--graphics", self.graphics, "--workspace", missing, "--bin", missing])
             self.assertEqual(code, 77, "%s: exit %d, %s" % (script, code, out[-400:]))
             self.assertIn(missing, out, script)
@@ -275,8 +275,10 @@ class CorpusFoldersTest(unittest.TestCase):
         os.makedirs(os.path.dirname(brick))
         with open(brick, "wb") as f:
             f.write(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+        write(os.path.join(self.workspace, "ecosystems", "desert", "directories.py"), 'LigoMaxSourceDirectory = "landscape/ligo/desert/max"\n')
+        write(os.path.join(self.workspace, "ecosystems", "desert", "process.py"), 'ProcessToComplete = [ "ligo" ]\nLigoExportLand = ""\n')
         r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "zone_corpus.py"), "--t3", "--graphics", self.graphics,
-                            "--ref", ref, "--smallbanks", ref, "--bin", ref], capture_output=True, text=True)
+                            "--workspace", self.workspace, "--ref", ref, "--smallbanks", ref, "--bin", ref], capture_output=True, text=True)
         out = r.stdout + r.stderr
         self.assertEqual(r.returncode, 2, out[-400:])
         self.assertIn(os.path.join(ref, "ecosystems", "desert", "smallbank", "desert.smallbank"), out)

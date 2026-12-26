@@ -45,17 +45,20 @@ SAME_NAME_KINDS = ("skel",)
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
+# the sources of the process, as workspace.py takes them
+SOURCES = (("SkelSourceDirectories", "skel"),)
+
 def project_files(graphics_dir, workspace_dir):
     """[(project, path)] of the source files, in the order of enumerate_corpus."""
     return [(project, path)
-            for project, d, full_dir in workspace.source_folders(graphics_dir, workspace_dir, "SkelSourceDirectories", "skel")
+            for project, d, full_dir in workspace.source_folders(graphics_dir, workspace_dir, *SOURCES[0])
             for path in workspace.max_files(full_dir)]
 
 def enumerate_corpus(graphics_dir, workspace_dir):
     """[(folder, name, path)] of the SkelSourceDirectories of the projects that run the skel process (common/characters,
     common/fauna), in workspace order."""
     return [(d, os.path.basename(path), path)
-            for project, d, full_dir in workspace.source_folders(graphics_dir, workspace_dir, "SkelSourceDirectories", "skel")
+            for project, d, full_dir in workspace.source_folders(graphics_dir, workspace_dir, *SOURCES[0])
             for path in workspace.max_files(full_dir)]
 
 def is_git_lfs_stub(path):
@@ -512,6 +515,7 @@ def main():
 
     files = enumerate_corpus(args.graphics, args.workspace)
     print(f"corpus: {len(files)} .max files across {len(set(d for d,_,_ in files))} dirs")
+    print(workspace.left_out_line(args.graphics, args.workspace, SOURCES))
     if not files:
         print(corpus_folders.skip_no_files("source file of the skel process", [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         sys.exit(SKIP_CODE)

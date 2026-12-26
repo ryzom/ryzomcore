@@ -35,6 +35,10 @@ judges what an earlier run wrote.
 The instance group tools read the file of a particle system where the system stores it, in the graphics folder: no
 script gives them a particle folder.
 
+The source files of every gate are those of the folders the workspace gives its process (`workspace.py`), read as the
+build reads them. A folder the workspace lists may not be in the graphics folder or hold no `.max` file, and a project may
+need the site of the build to execute: each gate prints one line, `sources left out`, that names them.
+
 An older reference stays usable by giving its folders. Where two references differ by the generation of the plugin
 that made them, a script compares with what it is told and says what it was told. It never guesses.
 

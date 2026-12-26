@@ -33,10 +33,13 @@ ERA_EXTRA_NODES = {
     "max_top": {"box_arme", "box_arme_gauche", "name", "Dummy23"} | {"Dummy%02d" % i for i in range(1, 15)},
 }
 
+# the sources of the process, as workspace.py takes them
+SOURCES = (("SwtSourceDirectories", "swt"),)
+
 def enumerate_corpus(graphics_dir, workspace_dir):
     """The paths of the .max files of the SwtSourceDirectories of the projects that run the swt process (those of
     common/characters; common/fauna gives none), in workspace order."""
-    return [path for project, d, full in workspace.source_folders(graphics_dir, workspace_dir, "SwtSourceDirectories", "swt")
+    return [path for project, d, full in workspace.source_folders(graphics_dir, workspace_dir, *SOURCES[0])
             for path in workspace.max_files(full)]
 
 def export_command(export_swt, path, out):
@@ -93,6 +96,7 @@ def main():
 
     files = enumerate_corpus(args.graphics, args.workspace)
     print("corpus: %d swt-source .max files" % len(files))
+    print(workspace.left_out_line(args.graphics, args.workspace, SOURCES))
     if not files:
         print(corpus_folders.skip_no_files("source file of SwtSourceDirectories (common/characters)",
                                            [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))

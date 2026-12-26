@@ -62,12 +62,16 @@ EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs 
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
 
+# the sources of the process, as workspace.py takes them
+SOURCES = (("ShapeSourceDirectories", "shape"),)
+
+
 def enumerate_corpus(graphics_dir, workspace_dir):
     """[(project, max_path)] of the ShapeSourceDirectories of the projects that run the shape process, in workspace order,
     unique by path (first project wins)."""
     out = []
     seen = set()
-    for project, folder, full in workspace.source_folders(graphics_dir, workspace_dir, "ShapeSourceDirectories", "shape"):
+    for project, folder, full in workspace.source_folders(graphics_dir, workspace_dir, *SOURCES[0]):
         for p in workspace.max_files(full):
             if p in seen:
                 continue
@@ -275,6 +279,8 @@ def main():
         what = "source file of the shape process" + (" that --only and --project select" if args.only or args.project else "")
         print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         return SKIP_CODE
+
+    print(workspace.left_out_line(args.graphics, args.workspace, SOURCES))
 
     t1_pass = t1_fail = t2_pass = t2_fail = 0
     stubs = 0

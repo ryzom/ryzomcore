@@ -3,10 +3,9 @@
 exportInstanceGroupFromZone, as opposed to ig_corpus.py which drives the standalone processes/ig
 ig_export.ms path).
 
-Enumerates every ligo-source .max from the ryzomcore_graphics landscape/ligo/<eco>/max
-directories (desert/jungle/lacustre/primes_racines — the same LigoMaxSourceDirectory listing
-zone_corpus.py already drives), filtered to the zonematerial-*/zonespecial-*/zonetransition-*
-protocol files, and runs test tiers:
+Enumerates every ligo-source .max from the LigoMaxSourceDirectory of the workspace (the listing of
+zone_corpus.py, landscape/ligo/<eco>/max of desert/jungle/lacustre/primes_racines), filtered to the
+zonematerial-*/zonespecial-*/zonetransition-* protocol files, and runs test tiers:
 
   T1  structural roundtrip:  the pipeline_max_corpus_test binary, no --parse.
   T2  parse/build roundtrip: the pipeline_max_corpus_test binary with --parse.
@@ -53,6 +52,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of 
 import corpus_folders  # the folders: the reference (required), the defaults, the outputs of the run
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
+import workspace  # what the lists of the workspace leave out
 import zone_corpus  # the ligo bricks (ligo_bricks)
 
 # the kinds of output whose writers this script holds against the list of same_name.py
@@ -108,8 +108,7 @@ def expected_gone(as_listed, differing, complete):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--graphics", default=corpus_folders.DEFAULT_GRAPHICS)
-    ap.add_argument("--workspace", default=corpus_folders.DEFAULT_WORKSPACE,
-                    help="taken as every corpus script takes it with --graphics; this one reads no file of the workspace")
+    ap.add_argument("--workspace", default=corpus_folders.DEFAULT_WORKSPACE)
     ap.add_argument("--ref", default=corpus_folders.DEFAULT_REFERENCE, help="the reference export")
     ap.add_argument("--bin", default=corpus_folders.DEFAULT_BIN)
     ap.add_argument("--out", default=None, help="the folder of the outputs, kept (default: one of the run's own in the temporary folder, removed at its end)")
@@ -134,7 +133,7 @@ def main():
 
     corpus_bin = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
     export_bin = os.path.join(args.bin, "pipeline_max_export_ig" + EXE)
-    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics")])
+    skip = corpus_folders.skip_missing_folders([(args.graphics, "--graphics"), (args.workspace, "--workspace")])
     if skip:
         print(skip)
         return SKIP_CODE
@@ -152,13 +151,16 @@ def main():
 
     # the bricks in the order the export reads them: it writes the groups of each brick in turn into one folder, so of a
     # group several bricks write (an asset error) a run of the export leaves the last one's (last_writers)
-    corpus = zone_corpus.ligo_bricks(args.graphics)
+    corpus = zone_corpus.ligo_bricks(args.graphics, args.workspace)
+    stubs = len(zone_corpus.brick_files(args.graphics, args.workspace)) - len(corpus)
     if args.only:
         corpus = [c for c in corpus if args.only.replace("/", os.sep) in c[1]]
     if not corpus:
-        what = "ligo brick (landscape/ligo/<ecosystem>/max)" + (" that --only selects" if args.only else "")
-        print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics")]))
+        what = "ligo brick (LigoMaxSourceDirectory)" + (" that --only selects" if args.only else "")
+        print(corpus_folders.skip_no_files(what, [(args.graphics, "--graphics"), (args.workspace, "--workspace")]))
         return SKIP_CODE
+
+    print(workspace.left_out_line(args.graphics, args.workspace, zone_corpus.SOURCES))
 
     have_ref = args.t3  # T3 requires --ref (checked above)
 
@@ -269,7 +271,7 @@ def main():
 
     print()
     if args.t1 or args.t2:
-        print("T1: %d pass, %d fail; T2: %d pass, %d fail" % (t1_pass, t1_fail, t2_pass, t2_fail))
+        print("T1: %d pass, %d fail; T2: %d pass, %d fail; %d stubs" % (t1_pass, t1_fail, t2_pass, t2_fail, stubs))
     if args.t3:
         print("T3: %d files exported, %d export failures, %d files with nothing to export"
               % (exported, len(export_fail), nothing))
