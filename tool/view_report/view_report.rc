@@ -1,0 +1,2 @@
+// The icon of the Windows executable, packed from the sizes that appIcon() of view_report.cpp paints.
+IDI_ICON1 ICON "view_report.ico"
