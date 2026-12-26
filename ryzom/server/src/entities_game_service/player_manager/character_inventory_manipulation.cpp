@@ -2298,7 +2298,7 @@ void CCharacter::incSlotVersion(INVENTORIES::TInventory invId, uint32 slot)
 }
 
 // ****************************************************************************
-void CCharacter::sendItemInfos( uint16 slotId )
+void CCharacter::sendItemInfos( CItemInfos::TSlotId slotId )
 {
 	TLogNoContext_Item	noContext;
 	try

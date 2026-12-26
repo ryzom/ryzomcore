@@ -287,10 +287,10 @@ public:
 		bool isSpaceInAllBagsForItem(CDBCtrlSheet *item);
 		bool isSpaceInBagForItem(CDBCtrlSheet *item, uint32 quantity, uint32 bagId);
 
-	// ItemExtraInfo management. From each slot is a unique uint16
+	// ItemExtraInfo management. From each slot is a unique CItemInfos::TSlotId
 		// clang-format off
-		uint16				getItemSlotId(CDBCtrlSheet *ctrl);
-		uint16				getItemSlotId(const std::string &itemDb, uint slotIndex);
+		CItemInfos::TSlotId	getItemSlotId(CDBCtrlSheet *ctrl);
+		CItemInfos::TSlotId	getItemSlotId(const std::string &itemDb, uint slotIndex);
 		const	CClientItemInfo	&getItemInfo(uint slotId) const;
 #ifdef RYZOM_FORGE
 		// get item info from cache
@@ -309,7 +309,7 @@ public:
 		const std::list<IItemInfoWaiter *>	&getItemInfoWaiters() const { return _ItemInfoWaiters; }
 		// Called on impulse
 		void				onReceiveItemInfo(const CItemInfos &itemInfo);
-		void				onRefreshItemInfoVersion(uint16 slotId, uint8 infoVersion);
+		void				onRefreshItemInfoVersion(CItemInfos::TSlotId slotId, uint8 infoVersion);
 		void				onUpdateEquipHands();
 		// Log for debug
 		void				debugItemInfoWaiters();

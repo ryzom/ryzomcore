@@ -225,8 +225,9 @@ void CGuildInventoryView::updateInfoVersion(uint32 slot)
 		CEntityId destCharacterId = proxy.getId();
 		msgout.serial( destCharacterId );
 		GenericMsgManager.pushNameToStream( "ITEM_INFO:REFRESH_VERSION", bms );
+		// The index bits of the slot id hold every guild slot
 		nlctassert( CItemInfos::SlotIdIndexBitSize >= INVENTORIES::CInventoryCategoryForGuild::SlotBitSize );
-		uint16 slotId = ((uint16)slot) | ((uint16)(INVENTORIES::guild << CItemInfos::SlotIdIndexBitSize));
+		CItemInfos::TSlotId slotId = ((CItemInfos::TSlotId)slot) | ((CItemInfos::TSlotId)(INVENTORIES::guild << CItemInfos::SlotIdIndexBitSize));
 		bms.serial( slotId );
 		bms.serial( currentVersion );
 		msgout.serialBufferWithSize( (uint8*)bms.buffer(), bms.length() );

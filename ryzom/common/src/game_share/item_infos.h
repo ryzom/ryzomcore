@@ -60,10 +60,24 @@ public:
 	enum
 	{
 		// The number of bits of the lower bits part (the index part)
+#ifdef RYZOM_FORGE
+		// 17 because the trading list can have >10000 entries
+		SlotIdIndexBitSize= 17,
+#else
 		// 10 because the trading list can have 1024 entries
 		SlotIdIndexBitSize= 11,
+#endif
 		SlotIdIndexBitMask= (1<<SlotIdIndexBitSize)-1,
 	};
+
+	/// The id of a slot: the inventory (INVENTORIES::TInventory) above the SlotIdIndexBitSize lower bits, the index
+	/// of the slot in them. ITEM_INFO:GET, ITEM_INFO:SET and ITEM_INFO:REFRESH_VERSION send it in this size, so
+	/// everything that reads or writes one of them uses this type.
+#ifdef RYZOM_FORGE
+	typedef uint32 TSlotId;
+#else
+	typedef uint16 TSlotId;
+#endif
 
 	enum
 	{
@@ -78,8 +92,8 @@ public:
 	///\serial
 	void serial(NLMISC::IStream & s);
 
-	/// inventoryId(6 higher order bits )/slotId(10 lowers bits)
-	uint16	slotId;
+	/// inventory (higher order bits) / slot index (SlotIdIndexBitSize lower bits)
+	TSlotId	slotId;
 	/// version of the inventory slot
 	uint16	versionInfo;
 	///\name item properties
@@ -142,7 +156,9 @@ public:
 	std::string	CustomText;
 	std::string	R2ItemDescription;
 	std::string	R2ItemComment;
-
+#ifdef RYZOM_FORGE
+	uint8		PetNumber; // 1 based pet index
+#endif
 	//@}
 };
 

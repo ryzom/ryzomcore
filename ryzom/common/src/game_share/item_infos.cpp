@@ -21,6 +21,10 @@
 
 #include "stdpch.h"
 #include "item_infos.h"
+#include "inventories.h"
+
+// The slot id has room for every inventory above the index bits
+nlctassert(INVENTORIES::NUM_ALL_INVENTORY <= (1 << (sizeof(CItemInfos::TSlotId) * 8 - CItemInfos::SlotIdIndexBitSize)));
 
 
 CItemInfos::CItemInfos()
@@ -77,6 +81,9 @@ CItemInfos::CItemInfos()
 	JungleMagicResistance = 0;
 	PrimaryRootMagicResistance = 0;
 
+#ifdef RYZOM_FORGE
+	PetNumber = 0; // 1 based!
+#endif
 }
 
 void CItemInfos::serial(NLMISC::IStream & s)
@@ -135,5 +142,8 @@ void CItemInfos::serial(NLMISC::IStream & s)
 	s.serial( CustomText );
 	s.serial( R2ItemDescription );
 	s.serial( R2ItemComment );
+#ifdef RYZOM_FORGE
+	s.serial( PetNumber );
+#endif
 }
 

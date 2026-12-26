@@ -3053,7 +3053,7 @@ void impulseItemInfoSet (NLMISC::CBitMemStream &impulse)
 //-----------------------------------------------
 void impulseItemInfoRefreshVersion (NLMISC::CBitMemStream &impulse)
 {
-	uint16 slotId;
+	CItemInfos::TSlotId slotId;
 	uint8 infoVersion;
 	impulse.serial(slotId);
 	impulse.serial(infoVersion);
