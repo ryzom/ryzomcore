@@ -223,7 +223,12 @@ CVariable<uint32>			FreeTrialSkillLimit("egs", "FreeTrialSkillLimit", "Level lim
 CVariable<uint32>			FreeTrialSkillLimit("egs", "FreeTrialSkillLimit", "Level limit for characters belonging to free trial accounts", 21,0,true);
 #endif
 CVariable<uint32>			CraftFailureProbaMpLost("egs", "CraftFailureProbaMpLost", "Probability de destruction de chaque MP en cas d'echec du craft", 50,0,true);
+#ifdef RYZOM_FORGE
+// off there: that game writes wigs and the looks of its events into the visual properties, with no item behind them
+CVariable<bool>				RefreshVisualSlotsOnLoad("egs", "RefreshVisualSlotsOnLoad", "At load, set the hair and the equipment visual properties again from the hair sheet and the items worn, so that they follow a visual_slot.tab built again with other indices", false, 0, true);
+#else
 CVariable<bool>				RefreshVisualSlotsOnLoad("egs", "RefreshVisualSlotsOnLoad", "At load, set the hair and the equipment visual properties again from the hair sheet and the items worn, so that they follow a visual_slot.tab built again with other indices", true, 0, true);
+#endif
 // clang-format on
 
 // Number of login stats kept for a character
@@ -3198,12 +3203,15 @@ void CCharacter::postLoadTreatment()
 	/* setup the implicit visual property fields */
 	SET_STRUCT_MEMBER(_VisualPropertyA,PropertySubData.Sex,getGender());
 
+#ifndef RYZOM_FORGE
+	// not with RYZOM_FORGE: the wigs of that game have colours above these
 	if (_HairColor >= s_NbHairColors)
 	{
 		nlwarning("%s (%s): the client has no hair colour %u, set to 0",
 		    _Id.toString().c_str(), getName().toUtf8().c_str(), (uint)_HairColor);
 		_HairColor = 0;
 	}
+#endif
 
 	if (RefreshVisualSlotsOnLoad)
 	{
@@ -19248,12 +19256,15 @@ bool CCharacter::setHairColor(uint32 colorValue)
 		CCharacter::sendDynamicSystemMessage(_Id,"EGS_COSMETIC_SAME_HAIR_COLOR");
 		return false;
 	}
+#ifndef RYZOM_FORGE
+	// not with RYZOM_FORGE: the wigs of that game have colours above these
 	if (colorValue >= s_NbHairColors)
 	{
 		nlwarning("%s (%s): the client has no hair colour %u, refused",
 		    _Id.toString().c_str(), getName().toUtf8().c_str(), colorValue);
 		return false;
 	}
+#endif
 	// with a bare head, HatColor shows the hair; a helmet has its own colour there, which can have the same number
 	if (getItem(INVENTORIES::equipment, SLOT_EQUIPMENT::HEAD) == NULL)
 	{
