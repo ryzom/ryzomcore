@@ -30,9 +30,11 @@ buildInstanceGroup — legitimate additional work, not a regression); the per-fi
 below has no built-in timeout so a full sweep still completes, just unevenly.
 
 Against the reference of 2026-12-14 every group is byte-identical or differs only in the bytes the
-reference leaves uninitialised (--gate-t3 fails on any other difference, see DIFF_BUDGET). A group the
-reference holds otherwise for a reason of the machine it was made on is listed in EXPECTED_DIFFERENCES
-(none today): --gate-t3 fails where a listed group differs in another way, or no longer differs.
+reference leaves uninitialised: --gate-t3 fails on any other difference. A group the reference holds
+otherwise for a reason of the machine it was made on is listed in EXPECTED_DIFFERENCES (none today):
+--gate-t3 fails where a listed group differs in another way, or no longer differs. It fails as well on a
+reference no brick writes any more (references.py) and on fewer groups equal to their reference than
+--min-identical.
 
 The export is given no particle folder: the clusterize link test reads the particle system of an FX
 instance where the instance stores it, in the graphics folder (--db), as the export plugin opens it.
@@ -50,10 +52,14 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the folders: the reference (required), the defaults, the outputs of the run
+import references  # the references not produced, the differences listed, the floors
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 import workspace  # what the lists of the workspace leave out
 import zone_corpus  # the ligo bricks (ligo_bricks)
+
+# the outputs of the process this gate compares: their folders in the reference, and their extension
+REFERENCES = (("ecosystems/*/ligo_es/igs", ".ig"),)
 
 # the kinds of output whose writers this script holds against the list of same_name.py
 SAME_NAME_KINDS = ("ligo_ig",)
@@ -61,11 +67,6 @@ SAME_NAME_KINDS = ("ligo_ig",)
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
-
-# Diff budget (see the module docstring). Regression guard: any count beyond this fails --gate-t3. The last five
-# differences closed with the particle system files read where the systems store them, the XForm modifier in the mesh
-# the clusters are tested with, and a group several bricks write compared as the last writes it.
-DIFF_BUDGET = 0
 
 # The groups the reference holds otherwise for a reason of the machine it was made on, by (ecosystem, name): the lines of
 # --compare that say the difference (the export against the reference), a tuple of them, with the reason in a comment and
@@ -91,18 +92,10 @@ def last_writers(written):
     return last
 
 
-def expected_difference(eco, name, compared):
-    """Whether what --compare says of a group (its output) is the difference EXPECTED_DIFFERENCES lists for it, no line
-    more and none less."""
-    lines = tuple(line.strip() for line in compared.splitlines() if line.strip())
-    return lines == EXPECTED_DIFFERENCES.get((eco, name))
-
-
-def expected_gone(as_listed, differing, complete):
-    """The groups of EXPECTED_DIFFERENCES that no longer differ from the reference: neither among those that differ as
-    listed nor among those that differ in another way, (ecosystem, name) each. Of a run that is not over every brick
-    (complete False) nothing is known: none."""
-    return [g for g in sorted(EXPECTED_DIFFERENCES) if complete and g not in as_listed and g not in differing]
+def compared_lines(output):
+    """What --compare says of a group (its output), as EXPECTED_DIFFERENCES lists it: its lines, no line more and none
+    less."""
+    return tuple(line.strip() for line in output.splitlines() if line.strip())
 
 
 def main():
@@ -117,6 +110,9 @@ def main():
     ap.add_argument("--t3", action="store_true")
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--gate-t3", action="store_true", help="fail on T3 regressions")
+    ap.add_argument("--min-identical", type=int, default=0,
+                    help="--gate-t3: the least count of instance groups equal to their reference (byte-identical, or but for the "
+                         "bytes the reference leaves uninitialised)")
     ap.add_argument("--only", default=None, help="substring filter on the .max path")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
@@ -167,9 +163,8 @@ def main():
     t1_pass = t1_fail = t2_pass = t2_fail = 0
     exported = export_fail_n = nothing = 0
     export_fail = []
-    direct_match = direct_near = direct_diff = 0
-    as_listed = []
-    differing = []
+    direct_match = direct_near = 0
+    found = {}  # the groups that differ, (ecosystem, name): the lines of the compare
     noref = []
     diff_details = []
     field_counter = collections.Counter()
@@ -186,19 +181,15 @@ def main():
         if args.t3:
             outdir = corpus_folders.fresh_folder(os.path.join(args.out, "f%d" % idx))  # the folder of the file's own: it holds what this export wrote
             r = subprocess.run(export_command(export_bin, args.graphics, path, outdir), capture_output=True, text=True)
-            if r.returncode != 0:
-                res["t3"] = ("exportfail", r.stderr[-500:] if r.stderr else "")
-                return res
             names = sorted(f for f in os.listdir(outdir) if f.endswith(".ig"))
-            if not names:
-                res["t3"] = "nothing"
-                return res
-            res["t3"] = "exported"
+            # (an export that fails writes the groups it builds: they are compared as any)
+            res["t3"] = (("exportfail", r.stderr[-500:] if r.stderr else "") if r.returncode != 0 else "exported" if names
+                         else "nothing")
             refdir = os.path.join(args.ref, "ecosystems", eco, "ligo_es", "igs")
             for name in names:
                 ours = os.path.join(outdir, name)
-                ig = {"name": name}
                 refpath = os.path.join(refdir, name)
+                ig = {"name": name, "ref": refpath}
                 if not os.path.isfile(refpath):
                     ig["status"] = ("noref", "")
                 elif open(ours, "rb").read() == open(refpath, "rb").read():
@@ -245,6 +236,7 @@ def main():
             sys.stdout.write(t3[1])
         elif t3 == "exported":
             exported += 1
+        if t3 is not None:
             for ig in res["igs"]:
                 if last[(res["eco"], ig["name"])] != index:
                     continue
@@ -255,11 +247,11 @@ def main():
                     direct_near += 1
                 elif sk == "noref":
                     noref.append("%s:%s" % (res["eco"], ig["name"]))
-                elif expected_difference(res["eco"], ig["name"], sout):
-                    as_listed.append((res["eco"], ig["name"]))
                 else:
-                    direct_diff += 1
-                    differing.append((res["eco"], ig["name"]))
+                    key = (res["eco"], ig["name"])
+                    found[key] = compared_lines(sout)
+                    if found[key] == EXPECTED_DIFFERENCES.get(key):
+                        continue
                     fields = set()
                     for line in sout.splitlines():
                         for tok in line.split():
@@ -269,6 +261,7 @@ def main():
                         field_counter[f] += 1
                     diff_details.append((path, ig["name"], sorted(fields)))
 
+    as_listed, others, gone = references.listed_differences(found, EXPECTED_DIFFERENCES, not args.only)
     print()
     if args.t1 or args.t2:
         print("T1: %d pass, %d fail; T2: %d pass, %d fail; %d stubs" % (t1_pass, t1_fail, t2_pass, t2_fail, stubs))
@@ -277,7 +270,7 @@ def main():
               % (exported, len(export_fail), nothing))
         if have_ref:
             print("    direct-ref: %d byte-identical, %d uninit-bytes-only, %d differ as listed, %d differ, %d without ref"
-                  % (direct_match, direct_near, len(as_listed), direct_diff, len(noref)))
+                  % (direct_match, direct_near, len(as_listed), len(others), len(noref)))
             for eco, name in as_listed:
                 print("    differs as listed (EXPECTED_DIFFERENCES): %s/%s" % (eco, name))
             if field_counter:
@@ -288,19 +281,24 @@ def main():
             print("    (no --ref directory: byte-compare skipped)")
         for d in diff_details[:40]:
             print("    DIFF %s" % (d,))
+        missing = references.not_produced(references.reference_files(args.ref, REFERENCES),
+                                          [ig["ref"] for res in results for ig in res["igs"]])
+        for line in references.not_produced_lines(missing, not args.only):
+            print("    " + line)
 
     fails = t1_fail + t2_fail + len(export_fail)
     if args.t3:
         # the groups of one name several bricks of an ecosystem write: asset errors, held against the list
         fails += same_name.report(written, args.same_name_list, SAME_NAME_KINDS, not args.only, compared)
     if args.gate_t3 and have_ref:
-        for eco, name in expected_gone(as_listed, differing, not args.only):
-            fails += 1
+        for eco, name in gone:
             print("    EXPECTED DIFFERENCE GONE: %s/%s no longer differs from the reference (take it off EXPECTED_DIFFERENCES)"
                   % (eco, name))
-        if direct_diff > DIFF_BUDGET:
-            fails += direct_diff - DIFF_BUDGET
-        print("    diff budget: %d used / %d allowed" % (direct_diff, DIFF_BUDGET))
+        fails += len(others) + len(gone) + (0 if args.only else len(missing))
+        floor = references.below_floor("instance groups equal to their reference", direct_match + direct_near, args.min_identical)
+        if floor:
+            print("    " + floor)
+            fails += 1
     return 1 if fails else 0
 
 

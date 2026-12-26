@@ -17,6 +17,13 @@ git-lfs stubs, and runs three test tiers:
                              The byte and size counts are printed for information only: a reference
                              export carries bytes of earlier serial versions and bytes that hold no
                              value, so they are no evidence; every gate reads parsed bones.
+                             --gate-t3 fails on a skeleton whose bone set or whose bone map and
+                             levels of detail are not those of the reference, on a field of a bone
+                             that every skeleton has as the reference (its father, UnheritScale,
+                             LodDisableDistance, the constant fields, the state of InvBindPos; the
+                             positions and rotations of a rig without a biped), on a reference no
+                             file writes any more (references.py), and on fewer bones as accurate
+                             as they were than each --min gives (FLOORS).
 
 The skel process names the skeleton of a file after the file, into the folder of its project: files of one name in two
 source folders of a project write one skeleton, an asset error printed with all its writers (same_name.py, against the
@@ -31,8 +38,26 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the folders: the references (required), the defaults, the outputs of the run
 import workspace  # the source folders of the export processes, as the workspace gives them
+import references  # the references not produced, the floors
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
+
+# the outputs of the process this gate compares: the folders of the references themselves (--ref-biped, --ref-nonbiped),
+# and their extension
+REFERENCES = ((".", ".skel"),)
+
+# what --min gives a floor of, for the biped rigs and for the others: the name of the count, the counters of a rig kind it
+# is the sum of (_run_tests), what it counts
+FLOORS = collections.OrderedDict([
+    ("skeletons", (("t3_boneset_match",), "skeletons with the bones of their reference")),
+    ("dpos-exact", (("t3_bones_exact",), "bones whose position is that of the reference within 1e-5")),
+    ("dpos", (("t3_bones_exact", "t3_bones_close"), "bones whose position is that of the reference within 0.02")),
+    ("drot", (("t3_drot_exact",), "bones whose rotation is that of the reference within 1e-3")),
+    ("dpos-bit", (("t3_dp_bit",), "bones whose position is that of the reference to the bit")),
+    ("drot-bit", (("t3_dr_bit",), "bones whose rotation is that of the reference to the bit")),
+    ("scale-bit", (("t3_scale_bit",), "bones whose scale is that of the reference to the bit")),
+    ("invbindpos-bit", (("t3_ibp_bit",), "bones whose InvBindPos is that of the reference to the bit")),
+])
 
 # the kinds of output whose writers this script holds against the list of same_name.py
 SAME_NAME_KINDS = ("skel",)
@@ -287,6 +312,25 @@ def export_command(export_skel, path, out_skel):
     """The command line of the T3 export of a file into out_skel, as this gate and delta_run.py run it."""
     return [export_skel, "--frame", "0", path, out_skel]
 
+def read_floors(specs):
+    """The floors of --min: {(rig kind, count): N} from its 'biped-<count>=N' and 'nonbiped-<count>=N', the count one of
+    FLOORS; ValueError for another."""
+    floors = collections.OrderedDict()
+    for spec in specs:
+        name, _, number = spec.partition("=")
+        kind, _, count = name.partition("-")
+        if kind not in ("biped", "nonbiped") or count not in FLOORS or not number.isdigit():
+            raise ValueError("--min %s: not biped-<count>=N or nonbiped-<count>=N, the count one of %s" % (spec, ", ".join(FLOORS)))
+        floors[(kind, count)] = int(number)
+    return floors
+
+def below_floors(buckets, floors):
+    """The lines of the counts of the rigs (buckets: those of _run_tests) that are below their floor (read_floors)."""
+    lines = [references.below_floor("%s %s" % (kind, FLOORS[count][1]),
+                                    sum(buckets.get(kind, {}).get(key, 0) for key in FLOORS[count][0]), n)
+             for (kind, count), n in floors.items()]
+    return [line for line in lines if line]
+
 def _run_tests(corpus_test, export_skel, files, do_t1, do_t2, do_t3, ref_biped, ref_nonbiped, output_dir, jobs):
 
     buckets = collections.defaultdict(lambda: {"total": 0, "t1_pass": 0, "t1_fail": [],
@@ -339,8 +383,8 @@ def _run_tests(corpus_test, export_skel, files, do_t1, do_t2, do_t3, ref_biped, 
         if do_t3:
             base = os.path.splitext(name)[0]
             out_skel = pr["out_skel"]
-            if pr["t3_rc"] != 0:
-                b["t3_fail"].append((name, f"exporter rc={pr['t3_rc']}", pr["t3_err"]))
+            if pr["t3_rc"] != 0 or not os.path.isfile(out_skel):
+                b["t3_fail"].append((name, f"exporter rc={pr['t3_rc']}" + ("" if pr["t3_rc"] else " and no skeleton"), pr["t3_err"]))
                 continue
             # A reference may live in either output set regardless of biped-ness: the biped kami
             # and degenerate-homin rigs are fauna, the humanoids are characters. Check both.
@@ -355,6 +399,7 @@ def _run_tests(corpus_test, export_skel, files, do_t1, do_t2, do_t3, ref_biped, 
             if not ref:
                 b["t3_missing_ref"].append(name)
                 continue
+            b.setdefault("t3_refs", []).append(ref)
             with open(out_skel, "rb") as f: ours = f.read()
             with open(ref, "rb") as f: theirs = f.read()
             # Aggregate per-bone dpos + drot accuracy (works even when total-size differs from ref).
@@ -480,9 +525,10 @@ def main():
     ap.add_argument("--t3", action="store_true")
     ap.add_argument("--all", action="store_true", help="shortcut for --t1 --t2 --t3")
     ap.add_argument("--gate-t3", action="store_true",
-                    help="fail (exit 1) when T3 export accuracy regresses below the recorded floor: "
-                         "bone map and levels of detail 100%%; biped bone set 100%%, drot exact >= 97%%, "
-                         "dpos exact+close >= 72%%; non-biped dpos and drot 100%% exact")
+                    help="fail (exit 1) on the T3 results the docstring lists")
+    ap.add_argument("--min", action="append", default=[], metavar="<rigs>-<count>=N",
+                    help="--gate-t3: a floor of the accuracy of the biped or nonbiped rigs, the count one of " + ", ".join(FLOORS)
+                         + " (may be given several times)")
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
@@ -494,6 +540,11 @@ def main():
         os.path.normpath(p) for p in (args.graphics, args.workspace, args.bin, args.ref_biped, args.ref_nonbiped))
     if args.output:
         args.output = os.path.normpath(args.output)
+    try:
+        floors = read_floors(args.min)
+    except ValueError as e:
+        print(e)
+        sys.exit(2)
     if args.all:
         args.t1 = args.t2 = args.t3 = True
     if not (args.t1 or args.t2 or args.t3):
@@ -527,15 +578,20 @@ def main():
                                                         args.graphics),
                             args.same_name_list, SAME_NAME_KINDS, True)
 
+    if args.t3:
+        files_of_ref = references.reference_files(ref_biped, REFERENCES)
+        files_of_ref.update(references.reference_files(ref_nonbiped, REFERENCES))
+        missing = references.not_produced(files_of_ref, [ref for b in buckets.values() for ref in b.get("t3_refs", [])])
+        for line in references.not_produced_lines(missing, True):
+            print("    " + line)
+        fail += len(missing) if args.gate_t3 else 0
+
     # Non-zero exit if any T1/T2 failure surfaced (T3 mismatches are epsilon-tolerated unless
     # --gate-t3 asks for the accuracy regression gate).
     for k in ("biped", "nonbiped"):
         b = buckets.get(k, {})
         fail += len(b.get("t1_fail", [])) + len(b.get("t2_fail", []))
     if args.gate_t3 and args.t3:
-        def frac(b, num_key, den_key):
-            den = b.get(den_key, 0)
-            return (b.get(num_key, 0) / den) if den else 1.0
         bb = buckets.get("biped", {})
         nb = buckets.get("nonbiped", {})
         gates = []
@@ -543,12 +599,9 @@ def main():
         if n_cmp:
             gates.append(("biped bone set (count and names) 100%", bb.get("t3_boneset_match", 0) >= n_cmp))
             gates.append(("biped bone map and levels of detail 100%", bb.get("t3_tail_match", 0) >= n_cmp))
-            gates.append(("biped drot exact >= 97%", frac(bb, "t3_drot_exact", "t3_bones_total") >= 0.97))
-            dp_ec = bb.get("t3_bones_exact", 0) + bb.get("t3_bones_close", 0)
-            bt = bb.get("t3_bones_total", 0)
-            gates.append(("biped dpos exact+close >= 72%", (dp_ec / bt if bt else 1.0) >= 0.72))
         n_cmp_nb = nb.get("total", 0) - len(nb.get("t3_missing_ref", []))
         if n_cmp_nb:
+            gates.append(("nonbiped bone set (count and names) 100%", nb.get("t3_boneset_match", 0) >= n_cmp_nb))
             gates.append(("nonbiped bone map and levels of detail 100%", nb.get("t3_tail_match", 0) >= n_cmp_nb))
         nt = nb.get("t3_bones_total", 0)
         if nt:
@@ -568,6 +621,9 @@ def main():
             if not ok:
                 print(f"T3 GATE FAIL: {name}")
                 fail += 1
+        for line in below_floors(buckets, floors):
+            print(line)
+            fail += 1
     sys.exit(1 if fail else 0)
 
 if __name__ == "__main__":

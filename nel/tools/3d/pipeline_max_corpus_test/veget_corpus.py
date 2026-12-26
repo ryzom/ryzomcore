@@ -16,7 +16,8 @@ runs:
         versions, so a byte or size comparison is no evidence either way. A file that cannot be read is
         a difference of that file.
         --min-identical counts the files equal as parsed (byte-identical included), --max-diff the
-        files that differ as parsed.
+        files that differ as parsed. --gate-t3 also fails on a reference no file writes any more
+        (references.py).
         A vegetable of one name that several files of an ecosystem write is an asset error, printed with all
         its writers (same_name.py, against the list same_name_outputs.txt); each file's copy is compared.
 
@@ -32,8 +33,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of 
 import veget_parse  # same-directory parsed .veget comparison
 import corpus_folders  # the folders: the reference (required), the defaults, the outputs of the run
 import workspace  # the source folders of the export processes, as the workspace gives them
+import references  # the references not produced, the floors
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
+
+# the outputs of the process this gate compares: their folders in the reference, and their extension
+REFERENCES = (("ecosystems/*/veget", ".veget"),)
 
 # the kinds of output whose writers this script holds against the list of same_name.py
 SAME_NAME_KINDS = ("veget",)
@@ -171,7 +176,7 @@ def main():
 
     identical = parsed_equal = parsed_diff = us_only = 0
     parsed_worst = 0.0
-    ref_missing = 0
+    used = []  # the references an output was compared with
     diff_samples = []
     diff_classes = collections.Counter()
     for res in results:
@@ -196,6 +201,7 @@ def main():
                 if not os.path.isfile(ref):
                     us_only += 1
                     continue
+                used.append(ref)
                 if open(outp, "rb").read() == open(ref, "rb").read():
                     identical += 1
                     continue
@@ -209,27 +215,16 @@ def main():
                     if len(diff_samples) < 15:
                         diff_samples.append("DIFF %s: %s" % (bn, "; ".join(notes[:3])))
 
-    # Count missing references (files we should have exported but didn't)
-    if args.t3:
-        exported_names = set()
-        for res in results:
-            for p in res.get("t3new") or []:
-                exported_names.add(os.path.basename(p))
-        for eco in set(r["eco"] for r in results if not r.get("stub")):
-            refdir = os.path.join(args.ref, "ecosystems", eco, "veget")
-            if not os.path.isdir(refdir):
-                continue
-            for f in os.listdir(refdir):
-                if f.endswith(".veget") and f not in exported_names:
-                    ref_missing += 1
-
     print()
     if args.t1 or args.t2:
         print("T1: %d pass, %d fail; T2: %d pass, %d fail; %d stubs" % (t1_pass, t1_fail, t2_pass, t2_fail, stubs))
     if args.t3:
         total = identical + parsed_equal + parsed_diff + us_only
-        print("T3: %d exported: %d byte-identical, %d equal as parsed (bytes differ), %d differ as parsed, %d without reference; %d references not produced"
-              % (total, identical, parsed_equal, parsed_diff, us_only, ref_missing))
+        print("T3: %d exported: %d byte-identical, %d equal as parsed (bytes differ), %d differ as parsed, %d without reference"
+              % (total, identical, parsed_equal, parsed_diff, us_only))
+        missing = references.not_produced(references.reference_files(args.ref, REFERENCES), used)
+        for line in references.not_produced_lines(missing, not args.only):
+            print("    " + line)
         if parsed_equal:
             print("    largest float difference among the files equal as parsed: %.3g (tolerance %g)"
                   % (parsed_worst, veget_parse.FLOAT_TOL))
@@ -245,9 +240,11 @@ def main():
         written = [("veget", "ecosystems/" + res["eco"], os.path.basename(p), same_name.source_name(res["path"], args.graphics))
                    for res in results for p in sorted(res.get("t3new") or [])]
         fails += same_name.report(written, args.same_name_list, SAME_NAME_KINDS, not args.only)
-    if args.gate_t3:
-        if identical + parsed_equal < args.min_identical:
-            print("GATE: %d files equal as parsed, floor %d" % (identical + parsed_equal, args.min_identical))
+    if args.gate_t3 and args.t3:
+        fails += 0 if args.only else len(missing)
+        floor = references.below_floor("vegetables equal to their reference as parsed", identical + parsed_equal, args.min_identical)
+        if floor:
+            print(floor)
             fails += 1
         if parsed_diff > args.max_diff:
             print("GATE: %d files differ as parsed, at most %d" % (parsed_diff, args.max_diff))

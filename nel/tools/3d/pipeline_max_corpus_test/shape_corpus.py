@@ -10,8 +10,11 @@ build_gamedata processes/shape/1_export.py drives), and runs test tiers:
   T3  .shape export:         pipeline_max_export_shape per file, then per exported shape a
       byte-compare against the raw 1_export reference under --ref
       (~/pipeline_export/<group>/<project>/shape_not_optimized + shape_with_coarse_mesh).
-      SKIP lines from the exporter are bucketed per feature class; reference shapes not
-      produced by us are reported per skip class (coverage accounting).
+      SKIP lines from the exporter are bucketed per feature class. A shape is compared with the
+      reference of its own folder (that of the shapes with a coarse mesh for one that has it).
+      --gate-t3 fails on a reference no file writes any more, a shape's or a material animation's
+      (references.py), on fewer shapes equal to their reference than --min-identical and fewer
+      material animations than --min-anims, and on more shapes that differ than --max-diff.
       The material .anim files the shape process writes beside its shapes are compared with their
       references in the project's shape_anim folder of --ref the same way: equal bytes are equal,
       otherwise the tracks are parsed and walked
@@ -50,8 +53,12 @@ import anim_corpus  # same-directory .anim reader (parsed comparison of the mate
 import tool_failures  # the list of the tools expected to fail on files
 import corpus_folders  # the folders: the reference (required), the defaults, the outputs of the run
 import workspace  # the source folders of the export processes, as the workspace gives them
+import references  # the references not produced, the floors
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
+
+# the outputs of the process this gate compares: their folders in the reference, and their extension
+REFERENCES = (("*/*/shape_not_optimized", ".shape"), ("*/*/shape_with_coarse_mesh", ".shape"), ("*/*/shape_anim", ".anim"))
 
 # the kinds of output whose writers this script holds against the list of same_name.py
 SAME_NAME_KINDS = ("shape", "shape_coarse", "shape_anim")
@@ -223,6 +230,8 @@ def main():
     ap.add_argument("--gate-t3", action="store_true", help="fail on T3 regressions")
     ap.add_argument("--min-identical", type=int, default=0,
                     help="minimum byte-identical-or-floateq shape count for --gate-t3")
+    ap.add_argument("--min-anims", type=int, default=0,
+                    help="minimum count of material animations equal to their reference (byte-identical or as parsed) for --gate-t3")
     ap.add_argument("--max-diff", type=int, default=0,
                     help="budgeted structural-diff count for --gate-t3 (milestone budget)")
     ap.add_argument("--mrm-collapse", type=int, default=None,
@@ -331,9 +340,8 @@ def main():
             results.append(res)
 
     # aggregate
-    anim_ident = anim_parsed = anim_diff = anim_noref = anim_ref_missing = 0
+    anim_ident = anim_parsed = anim_diff = anim_noref = 0
     anim_diffs = []
-    anim_missing = []
     # proj -> shape name -> (path, coarse), proj -> anim name -> path: the copies compared (kept_outputs); and every output
     # with its file, of which those of one name several files of a project write are said as asset errors
     proj_produced, proj_anims, written, compared = kept_outputs([r for r in results if not r.get("stub")])
@@ -394,7 +402,6 @@ def main():
 
     identical = floateq = diff = us_only = mapext = mapext_ok = lightmap_ok = lightmap_diff = 0
     collapse_only = 0  # of the plain differ count: MRM shapes whose collapse alone differs
-    ref_missing = 0
     diff_samples = []
     mrm_classes = collections.Counter()
     multilod = collections.Counter()
@@ -453,16 +460,14 @@ def main():
             arefs, refs, coarse_refs = proj_refs[proj]
             anim_items += [((proj, f), (p, arefs.get(f))) for f, p in sorted(proj_anims.get(proj, {}).items())]
             shape_items += [((proj, name, coarse),
-                             (proj, name, path, (coarse_refs if coarse else refs).get(name) or refs.get(name) or coarse_refs.get(name)))
+                             (proj, name, path, (coarse_refs if coarse else refs).get(name)))
                             for (name, coarse), path in sorted(proj_produced.get(proj, {}).items())]
         with ThreadPoolExecutor(max_workers=args.jobs) as ex:
             anim_done = dict(zip([key for key, item in anim_items], ex.map(compare_anim, [item for key, item in anim_items])))
             shape_done = dict(zip([key for key, item in shape_items], ex.map(compare_shape, [item for key, item in shape_items])))
         for proj in projs:
             # Per-node .anim tier: compare produced anims against the project's raw shape_anim
-            # references, and account for every reference anim we did NOT produce — a reference
-            # without a producer is a coverage gap, not a silent pass.
-            arefs, refs, coarse_refs = proj_refs[proj]
+            # references.
             amine = proj_anims.get(proj, {})
             for f, p in sorted(amine.items()):
                 done = anim_done[(proj, f)]
@@ -477,10 +482,6 @@ def main():
                     else:
                         anim_diff += 1
                         anim_diffs.append("%s:%s (%s)" % (proj, f, msg))
-            for f in sorted(arefs):
-                if f not in amine:
-                    anim_ref_missing += 1
-                    anim_missing.append("%s:%s" % (proj, f))
             mine = proj_produced.get(proj, {})
             for (name, coarse), path in sorted(mine.items()):
                 done = shape_done[(proj, name, coarse)]
@@ -546,14 +547,14 @@ def main():
                                 if line.startswith("FINEST"):
                                     summary = "|" + line[:100] + summary
                             diff_samples.append("%s:%s%s" % (proj, name, summary[:220]))
-            have = set(refs) | set(coarse_refs)
-            missing = have - set(name for (name, coarse) in mine)
-            ref_missing += len(missing)
+        # every reference without an output: a coverage gap, not a silent pass
+        missing = references.not_produced(references.reference_files(args.ref, REFERENCES),
+                                          [ref for key, (path, ref) in anim_items] + [item[3] for key, item in shape_items])
         print("T3: %d exported: %d byte-identical, %d float-noise-eq, %d differ, "
               "%d mapext-verified + %d mapext-diff, "
-              "%d lightmap-verified + %d lightmap-diff, %d without reference; %d reference shapes not produced"
+              "%d lightmap-verified + %d lightmap-diff, %d without reference"
               % (identical + floateq + diff + mapext_ok + mapext + lightmap_ok + lightmap_diff + us_only,
-                 identical, floateq, diff, mapext_ok, mapext, lightmap_ok, lightmap_diff, us_only, ref_missing))
+                 identical, floateq, diff, mapext_ok, mapext, lightmap_ok, lightmap_diff, us_only))
         # In the counts above already (the exit code of the compare mode is the strict verdict): the MRM shapes that
         # differ by their finest level, and the multi-LOD shapes, which the compare mode compares level by level
         print("    MRM shapes that differ (in the differ count): %s"
@@ -589,20 +590,25 @@ def main():
         print("    export failures: %d (and %d expected, %d expected that did not happen)"
               % (len(export_fail), len(expected_export_fail), len(export_not_failed)))
         print("    material anim (.anim): %d byte-identical, %d equal as parsed (bytes differ), %d differ as parsed, "
-              "%d without reference, %d reference anims not produced"
-              % (anim_ident, anim_parsed, anim_diff, anim_noref, anim_ref_missing))
+              "%d without reference"
+              % (anim_ident, anim_parsed, anim_diff, anim_noref))
         for bn in anim_diffs[:20]:
             print("    ANIM DIFF %s" % bn)
-        for bn in anim_missing[:20]:
-            print("    ANIM NOT PRODUCED %s" % bn)
+        for line in references.not_produced_lines(missing, not (args.only or args.project)):
+            print("    " + line)
 
     # an export that fails and is not listed, and a listed one without '?' that does not fail; an output of one name several
     # files write that the list of same_name.py does not give, and a listed one that is gone
     fails = t1_fail + t2_fail + len(export_fail) + len(export_not_failed) + same_name_fails
-    if args.gate_t3:
+    if args.gate_t3 and args.t3:
         fails += anim_diff  # material animations must be equal to the references as parsed
-        if identical + floateq + lightmap_ok + mapext_ok < args.min_identical:
-            fails += 1
+        fails += 0 if args.only or args.project else len(missing)
+        for floor in (references.below_floor("shapes equal to their reference (byte-identical, float-eq or verified under a mask)",
+                                             identical + floateq + lightmap_ok + mapext_ok, args.min_identical),
+                      references.below_floor("material animations equal to their reference", anim_ident + anim_parsed, args.min_anims)):
+            if floor:
+                print(floor)
+                fails += 1
         # structural diffs above the milestone budget are regressions (the plain, the
         # lightmap-mask and the mapext-mask classes all count against the budget); with --mrm-collapse, the MRM shapes
         # whose collapse alone differs are counted apart and their count must be the one given
@@ -610,7 +616,9 @@ def main():
         if error:
             print("GATE: " + error)
             fails += 1
-        fails += max(0, charged - args.max_diff)
+        if charged > args.max_diff:
+            print("GATE: %d shapes that differ are charged, at most %d expected" % (charged, args.max_diff))
+            fails += 1
     return 1 if fails else 0
 
 

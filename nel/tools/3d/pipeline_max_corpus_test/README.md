@@ -42,6 +42,29 @@ need the site of the build to execute: each gate prints one line, `sources left 
 An older reference stays usable by giving its folders. Where two references differ by the generation of the plugin
 that made them, a script compares with what it is told and says what it was told. It never guesses.
 
+## What fails a gate
+
+A gate exports every source file of its corpus and compares each output with the reference. Besides an export that fails
+and an output that differs, these fail it (`references.py`):
+
+- **A reference no output was compared with**, printed as `NOT PRODUCED <file>`. It is an output the tools do not write
+  any more, whatever exit code they ended with. The files are those of the reference itself, so a project or a source folder
+  that drops out of the corpus shows here too. A run over a part of the corpus (`--only`, `--filter`, `--project`) does not
+  judge it.
+- **A count below its floor.** Each gate has a floor of the outputs that are equal to their reference, the count it reached,
+  given in `CMakeLists.txt`. A reference without the folders of a kind leaves nothing to compare, and fails by it.
+- **A known difference that changed.** A difference a gate knows is listed in its script by the output and by the words of
+  the compare (`EXPECTED_DIFFERENCES` of `zone_corpus.py`, `cmb_corpus.py` and `ligo_ig_corpus.py`), with its reason. The
+  exit code of the export is judged first. The same output differing in another way fails, and so does one that no longer
+  differs, until it is taken off the list. The tools expected to fail on a file are listed the same way
+  (`gltf_corpus_expected_failures.txt`, `tool_failures.py`).
+
+The glTF gate compares two routes and no reference: an output only one of them writes fails it, and an output both lose is
+seen by its floors, one for each kind of output.
+
+`gates_test.py` runs whole gates on stub programs, a made-up graphics folder, workspace and reference (`gate_stubs.py`), and
+holds these rules without a binary or an asset checkout.
+
 ## Outputs several source files write
 
 An output of a project comes from one source file. Where several source files of a project write an output of one name
@@ -92,7 +115,9 @@ Every other output folder of the older reference made by the program has the sam
 
 The export tools write every class of the current version its serializer writes, as the export plugin built on the NeL
 of this tree does, which the reference export holds: the vertex buffer header of version 4 and the index buffer of
-version 3, CMeshBase of version 10, CWaterShape of version 7 and CZone of version 5. An older export (the plugin of 2004)
+version 3, CMeshBase of version 10, CWaterShape of version 7 and CZone of version 5. The materials are newer than the
+reference's: the tools write CMaterial of version 11, the reference holds version 9, so no shape with a material is
+byte-identical to it, and equal ones are counted as equal by their fields. An older export (the plugin of 2004)
 holds older versions of them, which every reader reads. The compare modes compare a file of an older version with one of
 the current version by their fields, never by their bytes: the older exports hold uninitialised bytes, so a byte
 comparison with them means nothing.

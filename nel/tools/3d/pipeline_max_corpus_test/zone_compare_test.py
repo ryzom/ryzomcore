@@ -22,14 +22,14 @@ sys.path.insert(0, HERE)  # the folder of the script is not on the path of every
 import zone_corpus
 
 
-def zone_bytes(version, vertices=4, borders=()):
+def zone_bytes(version, vertices=4, borders=(), scale=2.0):
     """A zone without patches as CZone::serial writes it: its version, the magic, the zone id, the box (its version, its
     centre and half size), the bias and scale of the patches, the number of vertices, the border vertices (each
     (current vertex, neighbour zone, neighbour vertex) as CBorderVertex::serial writes it: its version and three uint16),
     and no patch or connection"""
     out = bytes([version]) + b"ZONE" + struct.pack("<H", 17)
     out += bytes([0]) + struct.pack("<6f", 1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
-    out += struct.pack("<3f", 0.5, 0.25, 0.125) + struct.pack("<f", 2.0)
+    out += struct.pack("<3f", 0.5, 0.25, 0.125) + struct.pack("<f", scale)
     out += struct.pack("<I", vertices) + struct.pack("<I", len(borders))
     for current, zone, neighbor in borders:
         out += bytes([0]) + struct.pack("<3H", current, zone, neighbor)
@@ -60,7 +60,14 @@ class ZoneCompareTest(unittest.TestCase):
     def test_a_zone_that_differs_in_a_field_is_not_equal(self):
         current = self.write("current.zone", zone_bytes(5))
         other = self.write("other.zone", zone_bytes(4, vertices=5))
-        self.assertNotEqual("exact", zone_corpus.compare_zone(current, other)[0])
+        # (the number of vertices follows the floats of the header, which have a tolerance: it has none)
+        self.assertEqual(("diff", "1 bytes differ, the first at 0x30"), zone_corpus.compare_zone(current, other))
+
+    def test_a_header_float_has_a_tolerance(self):
+        current = self.write("current.zone", zone_bytes(5))
+        self.assertEqual("x87", zone_corpus.compare_zone(current, self.write("near.zone", zone_bytes(5, scale=2.0 + 1e-6)))[0])
+        self.assertEqual(("diff", "1 header floats differ, the first at 0x2c by 0.5"),
+                         zone_corpus.compare_zone(current, self.write("far.zone", zone_bytes(5, scale=2.5))))
 
     def test_a_zone_with_border_vertices_is_read_past_them(self):
         # (7 bytes each, as NeL writes them; a reader that skips another size reads the patches from the wrong place)

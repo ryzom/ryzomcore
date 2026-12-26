@@ -7,22 +7,21 @@ real Max export step (`nel_ligo_export.ms` calls `NelExportCollision` per brick 
 calls `NelExportInstanceGroup` for `.ig`), landing brick-level `.cmb` files in
 `LigoEcosystemCmbExportDirectory` that `land_exporter` then uses as `RefCMBDir` to build the
 placed-instance `.cmb` set `rbank`'s "Build rbank indoor" step consumes for `.rbank`/`.gr`/`.lr`.
-So the ligo tier is exactly as load-bearing as the standalone one, and the gate treats it that
-way — same soft-gating convention as `ligo_ig_corpus.py` (a `LIGO_DIFF_BUDGET` that fails only
-on regression past the observed count; tighten as diffs close).
+So the ligo tier is exactly as load-bearing as the standalone one, and the gate treats it that way.
 
   direct  RBankCmbSourceDirectories (== ShapeSourceDirectories) under continents/indoors/
           directories.py: the 16 construction .max files, one .cmb per distinct ig name inside,
           compared against ~/pipeline_export/continents/indoors/rbank_cmb_export/<name>.cmb.
-          --gate-t3: T1/T2 must be clean; T3 diffs and export failures beyond DIRECT_DIFF_BUDGET
-          fail.
 
   ligo    the same zonematerial-*/zonespecial-*/zonetransition-* brick corpus as
           ligo_ig_corpus.py/zone_corpus.py (LigoMaxSourceDirectory of the workspace), run through
           pipeline_max_export_cmb --ligo, compared against
-          ~/pipeline_export/ecosystems/<eco>/ligo_es/cmb/<igname>.cmb. --gate-t3: T3 diffs
-          beyond LIGO_DIFF_BUDGET fail; regressions past that budget block the gate the same
-          way ligo_ig_corpus.py does. Tighten the budget as diffs close.
+          ~/pipeline_export/ecosystems/<eco>/ligo_es/cmb/<igname>.cmb.
+
+--gate-t3, for the tiers that run: every failed export fails; a collision mesh that differs from its reference fails, but
+for those EXPECTED_DIFFERENCES lists, each with the words of its compare, and so does one of those that differs in another
+way or no longer differs; a reference no file writes any more fails (references.py), and so do fewer collision meshes equal
+to their reference than --min-identical and --min-ligo-identical. A T1 or T2 failure fails every run.
 
 A collision mesh of one name that several files of a project write (several bricks of an ecosystem in the ligo tier) is
 an asset error, printed with all its writers (same_name.py, against the list same_name_outputs.txt).
@@ -34,6 +33,7 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the folders: the reference (required), the defaults, the outputs of the run
 import workspace  # the source folders of the export processes, as the workspace gives them
+import references  # the references not produced, the differences listed, the floors
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 import zone_corpus  # the ligo bricks
@@ -41,21 +41,19 @@ import zone_corpus  # the ligo bricks
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
+# The collision meshes that differ from their reference for a known reason, by (project, name): the words of the compare
+# (compare_cmb). Both are of the ligo tier, and have a spline with a closed curve inside another: the modelling program
+# caps it as a hole of the curve around it, which is not built. Every other one is byte-identical to the reference of
+# 2026-12-14, whose collision meshes of the matis town hall annexe were exported again on 2026-12-22 from the corrected
+# source: the 16 of the direct tier (16 files) and 219 of the ligo tier (1201 bricks).
+EXPECTED_DIFFERENCES = {
+    ("ecosystems/desert", "FY_CN_caravanserail_A_brandon.cmb"): "305 vertices and 199 faces, the reference 259 and 202",
+    ("ecosystems/jungle", "zo_mairie_village_a.cmb"): "362 vertices and 393 faces, the reference 355 and 397",
+}
 
-
-# Known-open T3 diffs — regressions past these budgets fail --gate-t3; dropping below is welcome
-# (tighten the budget when it does — track budget-vs-actual in the same doc section that landed
-# each fix).
-#
-# Direct tier (16 files, 16 igs): every file byte-identical to the reference of 2026-12-14.
-DIRECT_DIFF_BUDGET = 0
-
-# Ligo tier (1201 bricks, 221 collision meshes compared with the reference, whose collision meshes of the matis town hall
-# annexe were exported again on 2026-12-22 from the corrected source), the files that differ: the collision meshes
-# FY_CN_caravanserail_A_brandon and zo_mairie_village_a, whose spline has a closed curve inside another (the modelling
-# program caps it as a hole of the curve around it, which is not built) (219 byte-identical, 2 differ, no brick that fails).
-# Regressions past this fail --gate-t3 the same way ligo_ig_corpus.py's DIFF_BUDGET does.
-LIGO_DIFF_BUDGET = 2
+# the outputs this gate compares: their folders in the reference, and their extension
+DIRECT_REFERENCES = (("*/*/rbank_cmb_export", ".cmb"),)
+LIGO_REFERENCES = (("ecosystems/*/ligo_es/cmb", ".cmb"),)
 
 # float32 position tolerance for the direct tier's "close" classification (x87-vs-SSE /
 # operation-order noise — same POS_EPS-style tier already established for ig/zone/shape).
@@ -63,8 +61,13 @@ def pos_eps(mag):
     return max(1e-5, 3e-7 * mag)
 
 
+def read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
 def parse_cmb(path):
-    d = open(path, "rb").read()
+    d = read_bytes(path)
     o = 0
     (nv,) = struct.unpack_from("<I", d, o); o += 4
     verts = []
@@ -81,60 +84,73 @@ def parse_cmb(path):
     return verts, faces
 
 
-def cmp_close(a_path, b_path):
-    """True (exact-or-tolerance) / False (real diff) / None (structural mismatch, can't compare)."""
-    a = open(a_path, "rb").read()
-    b = open(b_path, "rb").read()
-    if a == b:
-        return True
+def compare_cmb(ours, ref):
+    """The compare of a collision mesh with its reference: (status, words), the status "match" (byte-identical), "close"
+    (its faces are the same and its vertices within the tolerance), "diff" (the words say what differs: the counts, or where
+    they are equal the faces and the vertices) or "noref"."""
+    if not os.path.isfile(ref):
+        return "noref", ""
+    if read_bytes(ours) == read_bytes(ref):
+        return "match", ""
     try:
-        av, af = parse_cmb(a_path)
-        bv, bf = parse_cmb(b_path)
-    except (struct.error, AssertionError):
-        return None
-    if len(av) != len(bv) or af != bf:
-        return None
-    for x, y in zip(av, bv):
-        d = math.sqrt(sum((p - q) ** 2 for p, q in zip(x, y)))
-        mag = math.sqrt(sum(p * p for p in x)) or 1.0
-        if d > pos_eps(mag):
-            return None
-    return True
+        av, af = parse_cmb(ours)
+        bv, bf = parse_cmb(ref)
+    except struct.error as e:
+        return "diff", "not read: %s" % e
+    if len(av) != len(bv) or len(af) != len(bf):
+        return "diff", "%d vertices and %d faces, the reference %d and %d" % (len(av), len(af), len(bv), len(bf))
+    words = []
+    faces = sum(1 for x, y in zip(af, bf) if x != y)
+    if faces:
+        words.append("%d of %d faces differ" % (faces, len(af)))
+    far = [d for d, eps in ((math.sqrt(sum((p - q) ** 2 for p, q in zip(x, y))), pos_eps(math.sqrt(sum(p * p for p in x)) or 1.0))
+                            for x, y in zip(av, bv)) if not d <= eps]
+    if far:
+        words.append("%d of %d vertices differ, by up to %.3g" % (len(far), len(av), max(far)))
+    return ("diff", "; ".join(words)) if words else ("close", "")
 
 
-def over_budget(diff, exportfail, budget):
-    """What a tier of the gate counts past its budget: the collision meshes that differ and the files whose export fails."""
-    return max(0, diff + exportfail - budget)
+def compared(outdir, refdir):
+    """The collision meshes an export wrote into its folder, each compared with its reference: [(name, status, words, path
+    of the reference)], by name."""
+    out = []
+    for name in sorted(f for f in os.listdir(outdir) if f.endswith(".cmb")):
+        ref = os.path.join(refdir, name)
+        out.append((name,) + compare_cmb(os.path.join(outdir, name), ref) + (ref,))
+    return out
 
 
 def ligo_report(results):
     """The counts of the ligo tier and its lines, from the results of the bricks in the order the export
-    reads them (zone_corpus.ligo_bricks): each {"path", "eco", "igs": [(name, status)]}, with "exportfail": the
-    end of its error output, when its export failed. The export of a brick that fails writes the
+    reads them (zone_corpus.ligo_bricks): each {"path", "eco", "igs": [(name, status, words, reference)] (compared)}, with
+    "exportfail": the end of its error output, when its export failed. The export of a brick that fails writes the
     collision meshes of its other groups all the same (exit code 1): they are compared as any, and the
     failure is counted apart. A .cmb of a name two bricks of an ecosystem write (an asset error, said
     with its writers by same_name.py) is counted once, as the last writes it, the copy a run of the
     export process leaves in the reference: the export writes the collision meshes of each brick in
-    turn into the folder of the ecosystem. A line names each .cmb that differs and the brick that
-    writes it, and each brick whose export fails with the last line of its error output."""
+    turn into the folder of the ecosystem. A line names each .cmb that differs, the brick that
+    writes it and what differs, and each brick whose export fails with the last line of its error output. Returns
+    (counts, lines, {(project, name): words of the .cmb that differ})."""
     counts = {"match": 0, "close": 0, "diff": 0, "noref": 0, "exportfail": 0}
     lines = []
+    found = {}
     last = {}
     for index, res in enumerate(results):
-        for name, status in res.get("igs", []):
+        for name, status, words, ref in res.get("igs", []):
             last[(res["eco"], name)] = index
     for index, res in enumerate(results):
         if "exportfail" in res:
             counts["exportfail"] += 1
             tail = res["exportfail"].strip().splitlines()
             lines.append("    LIGO EXPORT FAIL %s: %s" % (res["path"], tail[-1] if tail else "(no error output)"))
-        for name, status in res.get("igs", []):
+        for name, status, words, ref in res.get("igs", []):
             if last[(res["eco"], name)] != index:
                 continue
             counts[status] += 1
             if status == "diff":
-                lines.append("    LIGO DIFF %s/%s (%s)" % (res["eco"], name, os.path.basename(res["path"])))
-    return counts, lines
+                found[("ecosystems/" + res["eco"], name)] = words
+                lines.append("    LIGO DIFF %s/%s (%s): %s" % (res["eco"], name, os.path.basename(res["path"]), words))
+    return counts, lines, found
 
 
 # the direct sources, as workspace.py takes them
@@ -168,7 +184,11 @@ def main():
     ap.add_argument("--t3", action="store_true")
     ap.add_argument("--ligo", action="store_true", help="also run the ligo-brick tier (slow, gated same as direct)")
     ap.add_argument("--all", action="store_true")
-    ap.add_argument("--gate-t3", action="store_true")
+    ap.add_argument("--gate-t3", action="store_true", help="fail on the T3 results the docstring lists")
+    ap.add_argument("--min-identical", type=int, default=0,
+                    help="--gate-t3: the least count of direct collision meshes equal to their reference")
+    ap.add_argument("--min-ligo-identical", type=int, default=0,
+                    help="--gate-t3 with --ligo: the least count of collision meshes of the bricks equal to their reference")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
                     help="the outputs of one name several files of a project write, as the graphics folder has them (the "
@@ -208,12 +228,10 @@ def main():
     print("corpus: %d direct cmb-source .max files" % len(direct_sources))
     print(workspace.left_out_line(args.graphics, args.workspace, SOURCES + (zone_corpus.SOURCES if args.ligo else ())))
 
-    have_ref = args.t3  # T3 requires --ref (checked above)
     args.out = corpus_folders.run_folder(args.out, "cmb_corpus_out")
 
     t1_pass = t1_fail = t2_pass = t2_fail = 0
     direct_match = direct_close = direct_diff = direct_noref = direct_exportfail = 0
-    diff_names = []
 
     def process_direct(indexed):
         idx, (project, path) = indexed
@@ -225,19 +243,10 @@ def main():
         if args.t3:
             outdir = corpus_folders.fresh_folder(os.path.join(args.out, "direct%d" % idx))  # the folder of the file's own: it holds what this export wrote
             r = subprocess.run(export_command(export_bin, args.graphics, path, outdir, False), capture_output=True, text=True)
+            # (an export that fails writes the collision meshes it builds: those are compared as any)
             if r.returncode not in (0, 3):
                 res["exportfail"] = r.stderr[-300:] if r.stderr else ""
-                return res
-            refdir = os.path.join(args.ref, project, "rbank_cmb_export")
-            for name in sorted(f for f in os.listdir(outdir) if f.endswith(".cmb")):
-                ours = os.path.join(outdir, name)
-                ref = os.path.join(refdir, name)
-                if not os.path.isfile(ref):
-                    res["igs"].append((name, "noref"))
-                else:
-                    c = cmp_close(ours, ref)
-                    res["igs"].append((name, "match" if c is True and open(ours, "rb").read() == open(ref, "rb").read()
-                                        else ("close" if c is True else "diff")))
+            res["igs"] = compared(outdir, os.path.join(args.ref, project, "rbank_cmb_export"))
         return res
 
     def process_ligo(indexed):
@@ -248,18 +257,7 @@ def main():
         # (a brick whose export fails writes the collision meshes of its other groups: those are compared as any)
         if r.returncode not in (0, 3):
             res["exportfail"] = r.stderr[-200:] if r.stderr else ""
-        refdir = os.path.join(args.ref, "ecosystems", eco, "ligo_es", "cmb")
-        igs = []
-        for name in sorted(f for f in os.listdir(outdir) if f.endswith(".cmb")):
-            ours = os.path.join(outdir, name)
-            ref = os.path.join(refdir, name)
-            if not os.path.isfile(ref):
-                igs.append((name, "noref"))
-            else:
-                c = cmp_close(ours, ref)
-                igs.append((name, "match" if c is True and open(ours, "rb").read() == open(ref, "rb").read()
-                             else ("close" if c is True else "diff")))
-        res["igs"] = igs
+        res["igs"] = compared(outdir, os.path.join(args.ref, "ecosystems", eco, "ligo_es", "cmb"))
         return res
 
     # The direct files and the bricks of the ligo tier in one pool, the bricks queued after the direct files: each
@@ -273,8 +271,9 @@ def main():
         lresults = [future.result() for future in ligo_futures]
     # every collision mesh with its file and project, in the order of the corpus
     written = [("cmb", res["project"], name, same_name.source_name(res["path"], args.graphics))
-               for res in results for name, status in res.get("igs", [])]
-    compared = {}
+               for res in results for name, status, words, ref in res["igs"]]
+    kept = {}  # of a collision mesh of one name several files of a project write, the file whose copy is compared
+    found = {}  # the collision meshes that differ: {(project, name): the words of the compare}
 
     for res in results:
         if res.get("t1") is not None:
@@ -292,8 +291,7 @@ def main():
         if "exportfail" in res:
             direct_exportfail += 1
             print("T3 EXPORT FAIL %s: %s" % (res["path"], res["exportfail"]))
-            continue
-        for name, status in res.get("igs", []):
+        for name, status, words, ref in res["igs"]:
             if status == "match":
                 direct_match += 1
             elif status == "close":
@@ -302,8 +300,8 @@ def main():
                 direct_noref += 1
             else:
                 direct_diff += 1
-                diff_names.append(name)
-                print("T3 DIFF %s" % name)
+                found[(res["project"], name)] = words
+                print("T3 DIFF %s/%s: %s" % (res["project"], name, words))
 
     print()
     if args.t1 or args.t2:
@@ -316,15 +314,16 @@ def main():
     if args.ligo:
         print("\nligo corpus: %d brick .max files (gated same as direct); %d stubs"
               % (len(ligo_corpus), len(zone_corpus.brick_files(args.graphics, args.workspace)) - len(ligo_corpus)))
-        counts, lines = ligo_report(lresults)
+        counts, lines, ligo_found = ligo_report(lresults)
+        found.update(ligo_found)
         for line in lines:
             print(line)
         for res in lresults:
             source = same_name.source_name(res["path"], args.graphics)
-            for name, status in res.get("igs", []):
+            for name, status, words, ref in res["igs"]:
                 written.append(("ligo_cmb", "ecosystems/" + res["eco"], name, source))
                 # (ligo_report counts the last writer's copy)
-                compared[("ligo_cmb", "ecosystems/" + res["eco"], name.lower())] = source
+                kept[("ligo_cmb", "ecosystems/" + res["eco"], name.lower())] = source
         ligo_match, ligo_close, ligo_diff, ligo_noref, ligo_exportfail = (
             counts[k] for k in ("match", "close", "diff", "noref", "exportfail"))
         print("ligo T3: %d byte-identical, %d within float tolerance, %d differ, %d without ref, %d export failures"
@@ -335,15 +334,24 @@ def main():
         # the collision meshes of one name several files of a project write: asset errors, held against the list (those
         # of the ligo tier with --ligo)
         fails += same_name.report(written, args.same_name_list, ("cmb", "ligo_cmb") if args.ligo else ("cmb",), True,
-                                  compared)
-    if args.gate_t3 and have_ref:
-        fails += over_budget(direct_diff, direct_exportfail, DIRECT_DIFF_BUDGET)
-        print("\ndirect diff budget: %d used / %d allowed (%d diff + %d export-fail)"
-              % (direct_diff + direct_exportfail, DIRECT_DIFF_BUDGET, direct_diff, direct_exportfail))
-        if args.ligo:
-            fails += over_budget(ligo_diff, ligo_exportfail, LIGO_DIFF_BUDGET)
-            print("ligo diff budget: %d used / %d allowed (%d diff + %d export-fail)"
-                  % (ligo_diff + ligo_exportfail, LIGO_DIFF_BUDGET, ligo_diff, ligo_exportfail))
+                                  kept)
+        # the differences against the list (that of the ligo tier when it runs), and the references no file wrote
+        listed = dict((key, words) for key, words in EXPECTED_DIFFERENCES.items() if args.ligo or not key[0].startswith("ecosystems/"))
+        as_listed, others, gone = references.listed_differences(found, listed, True)
+        print("    differ as listed (EXPECTED_DIFFERENCES): %d" % len(as_listed))
+        missing = references.not_produced(references.reference_files(args.ref, DIRECT_REFERENCES + (LIGO_REFERENCES if args.ligo else ())),
+                                          [ref for res in results + lresults for name, status, words, ref in res["igs"]])
+        lines = (["DIFFERS NOT AS LISTED: %s/%s: %s, listed: %s" % (key + (found[key], listed[key])) for key in others if key in listed]
+                 + ["EXPECTED DIFFERENCE GONE: %s/%s no longer differs from the reference (take it off EXPECTED_DIFFERENCES)" % key
+                    for key in gone]
+                 + references.not_produced_lines(missing, True))
+        floors = [references.below_floor("direct collision meshes equal to their reference", direct_match + direct_close, args.min_identical),
+                  references.below_floor("ligo collision meshes equal to their reference", ligo_match + ligo_close, args.min_ligo_identical)
+                  if args.ligo else None]
+        for line in lines + [floor for floor in floors if floor]:
+            print("    " + line)
+        if args.gate_t3:
+            fails += direct_exportfail + ligo_exportfail + len(others) + len(gone) + len(missing) + sum(1 for floor in floors if floor)
     return 1 if fails else 0
 
 

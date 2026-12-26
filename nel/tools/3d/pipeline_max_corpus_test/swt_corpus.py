@@ -5,7 +5,8 @@ Enumerates SwtSourceDirectories from the workspace, runs T1/T2 roundtrip via
 pipeline_max_corpus_test and T3 export via pipeline_max_export_swt, byte-comparing against
 the direct reference exports. Reference-era tolerance: nodes SWT-flagged in the .max after
 the reference export appear as extra entries; a file passes when the reference entry list is
-an in-order subset of ours and every extra node is in the documented era list below.
+an in-order subset of ours and every extra node is in the documented era list below. The run fails on a reference no file
+writes any more (references.py), and on fewer files equal to their reference (or era-tolerant) than --min-equal.
 
 The swt process names the weights of a file after the file: files of one name in two source folders write one output,
 an asset error printed with all its writers (same_name.py, against the list same_name_outputs.txt).
@@ -16,6 +17,7 @@ import argparse, os, struct, subprocess, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the folders: the reference (required) and the defaults
 import workspace  # the source folders of the export processes, as the workspace gives them
+import references  # the references not produced, the floors
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 
@@ -42,6 +44,9 @@ def enumerate_corpus(graphics_dir, workspace_dir):
     return [path for project, d, full in workspace.source_folders(graphics_dir, workspace_dir, *SOURCES[0])
             for path in workspace.max_files(full)]
 
+# the outputs of the process this gate compares: the folder of the reference itself (--ref), and their extension
+REFERENCES = ((".", ".swt"),)
+
 def export_command(export_swt, path, out):
     """The command line of the T3 export of a file into out, as this gate and delta_run.py run it."""
     return [export_swt, path, out]
@@ -67,6 +72,7 @@ def main():
     ap.add_argument("--workspace", default=corpus_folders.DEFAULT_WORKSPACE)
     ap.add_argument("--bin", default=corpus_folders.DEFAULT_BIN)
     ap.add_argument("--ref", default=os.path.join(corpus_folders.DEFAULT_REFERENCE, "common", "characters", "swt"))
+    ap.add_argument("--min-equal", type=int, default=0, help="the least count of files equal to their reference, or era-tolerant")
     ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
                     help="the outputs of one name several files of a project write, as the graphics folder has them (the "
                          "list of same_name.py)")
@@ -105,25 +111,29 @@ def main():
     # the weights of one name several files of the project write: asset errors, held against the list
     fails = same_name.report(same_name.named_after_files("swt", ".swt", [("common/characters", f) for f in files], args.graphics),
                              args.same_name_list, SAME_NAME_KINDS, True)
-    for full in files:
+    equal = 0
+    folder = corpus_folders.run_folder(None, "swt_corpus_out")  # one of the run's own, so that no output is an earlier run's
+    used = []  # the references an output was compared with
+    for index, full in enumerate(files):
         base = os.path.splitext(os.path.basename(full))[0]
         r = round_trip.run(corpus_test, full, True, tempfile.gettempdir(), timeout=300)
         if not r.passed:
             print("T1/T2 FAIL %s: %s" % (base, r.stdout.strip()[:160])); fails += 1
             continue
-        out = os.path.join(tempfile.gettempdir(), "swt_corpus.%d.%s.swt" % (os.getpid(), base))
+        out = os.path.join(folder, "f%d.swt" % index)
         r = subprocess.run(export_command(export_swt, full, out), capture_output=True, text=True, timeout=300)
-        if r.returncode != 0:
-            print("T3 FAIL %s: exporter rc=%d %s" % (base, r.returncode, r.stderr.strip()[:160])); fails += 1
+        if r.returncode != 0 or not os.path.isfile(out):
+            print("T3 FAIL %s: exporter rc=%d%s %s" % (base, r.returncode, "" if r.returncode else " and no file", r.stderr.strip()[:160]))
+            fails += 1
             continue
         ref = os.path.join(args.ref, base + ".swt")
         if not os.path.isfile(ref):
             print("T3 %s: no reference, export ok (%d entries)" % (base, len(parse_swt(out))))
-            os.unlink(out)
             continue
+        used.append(ref)
         if open(out, 'rb').read() == open(ref, 'rb').read():
             print("T3 %s: byte-identical" % base)
-            os.unlink(out)
+            equal += 1
             continue
         ours, theirs = parse_swt(out), parse_swt(ref)
         it = iter(ours)
@@ -132,11 +142,15 @@ def main():
         allowed = ERA_EXTRA_NODES.get(base, set())
         if subset and extras and extras <= allowed:
             print("T3 %s: era-superset ok (extra nodes: %s)" % (base, ", ".join(sorted(extras))))
+            equal += 1
         else:
             print("T3 FAIL %s: entries differ beyond the era allowance (extras=%s)" % (base, sorted(extras)[:5]))
             fails += 1
-        os.unlink(out)
-    sys.exit(1 if fails else 0)
+    missing = references.not_produced(references.reference_files(args.ref, REFERENCES), used)
+    floor = references.below_floor("skeleton weights equal to their reference", equal, args.min_equal)
+    for line in references.not_produced_lines(missing, True) + ([floor] if floor else []):
+        print("    " + line)
+    sys.exit(1 if fails or missing or floor else 0)
 
 if __name__ == "__main__":
     main()

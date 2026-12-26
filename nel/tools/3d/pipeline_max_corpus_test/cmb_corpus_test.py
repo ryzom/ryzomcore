@@ -3,8 +3,8 @@
 that writes it, and one naming each brick whose export fails, with the last line of its error output, the collision
 meshes it wrote compared as any; and of the order
 of the bricks of cmb_corpus.py and ligo_ig_corpus.py, the order the ligo export reads them in, whose last writer of a
-name several bricks write (an asset error) is the one whose copy a run of the export leaves in the reference; and of what
-a tier of the gate counts past its budget, the files whose export fails with the collision meshes that differ.
+name several bricks write (an asset error) is the one whose copy a run of the export leaves in the reference; and of the
+words of the compare of a collision mesh with its reference.
 
   cmb_corpus_test.py
 
@@ -12,6 +12,7 @@ Needs no binaries and no asset checkout. Exit 0 when every case holds, 1 otherwi
 """
 
 import os
+import struct
 import sys
 import tempfile
 import unittest
@@ -37,29 +38,37 @@ def ligo_workspace(root, ecosystems):
 
 
 def brick(eco, name, igs):
-    return {"path": os.path.join("graphics", "landscape", "ligo", eco, "max", name), "eco": eco, "igs": igs}
+    return {"path": os.path.join("graphics", "landscape", "ligo", eco, "max", name), "eco": eco,
+            "igs": [(ig, status, "the words" if status == "diff" else "", os.path.join("ref", ig)) for ig, status in igs]}
+
+
+def cmb_bytes(vertices, faces):
+    """A collision mesh: its vertices, and its faces, each (three vertices, its material)."""
+    out = struct.pack("<I", len(vertices)) + b"".join(struct.pack("<fff", *v) for v in vertices)
+    return out + struct.pack("<I", len(faces)) + b"".join(struct.pack("<III", *f[:3]) + b"\1\1\1" + struct.pack("<ii", 0, f[3]) for f in faces)
 
 
 class LigoReportTest(unittest.TestCase):
     def test_a_cmb_that_differs_is_named_with_its_brick(self):
-        counts, lines = cmb_corpus.ligo_report([
+        counts, lines, found = cmb_corpus.ligo_report([
             brick("jungle", "zonematerial-foret-18_village_a.max", [("ma_serre.cmb", "diff"), ("ma_hutte.cmb", "match")]),
             brick("desert", "zonematerial-converted-brandon.max", [("fy_fort.cmb", "close"), ("fy_tour.cmb", "noref")]),
         ])
         self.assertEqual({"match": 1, "close": 1, "diff": 1, "noref": 1, "exportfail": 0}, counts)
-        self.assertEqual(["    LIGO DIFF jungle/ma_serre.cmb (zonematerial-foret-18_village_a.max)"], lines)
+        self.assertEqual(["    LIGO DIFF jungle/ma_serre.cmb (zonematerial-foret-18_village_a.max): the words"], lines)
+        self.assertEqual({("ecosystems/jungle", "ma_serre.cmb"): "the words"}, found)
 
     def test_a_cmb_two_bricks_write_is_counted_once_as_the_last_writes_it(self):
-        counts, lines = cmb_corpus.ligo_report([
+        counts, lines, found = cmb_corpus.ligo_report([
             brick("jungle", "zonematerial-a-1.max", [("shared.cmb", "match")]),
             brick("jungle", "zonematerial-a-2.max", [("shared.cmb", "diff")]),
         ])
         self.assertEqual(1, counts["diff"])
         self.assertEqual(0, counts["match"])
-        self.assertEqual(["    LIGO DIFF jungle/shared.cmb (zonematerial-a-2.max)"], lines)
+        self.assertEqual(["    LIGO DIFF jungle/shared.cmb (zonematerial-a-2.max): the words"], lines)
 
     def test_a_cmb_of_one_name_in_two_ecosystems_is_two_files(self):
-        counts, lines = cmb_corpus.ligo_report([
+        counts, lines, found = cmb_corpus.ligo_report([
             brick("jungle", "zonematerial-a-1.max", [("shared.cmb", "diff")]),
             brick("desert", "zonematerial-b-1.max", [("shared.cmb", "match")]),
         ])
@@ -135,7 +144,7 @@ class LigoOrderTest(unittest.TestCase):
 
     def test_a_brick_whose_export_fails_is_named_with_its_last_error_line(self):
         path = os.path.join("graphics", "landscape", "ligo", "jungle", "max", "zonematerial-foret-mz_ilot_butte_new.max")
-        counts, lines = cmb_corpus.ligo_report([
+        counts, lines, found = cmb_corpus.ligo_report([
             {"path": path, "eco": "jungle", "exportfail": "WARNING: something\nERROR: a Boolean object is not built\n"},
             {"path": path, "eco": "jungle", "exportfail": ""},
         ])
@@ -147,23 +156,40 @@ class LigoOrderTest(unittest.TestCase):
         # the export of a brick that fails on one group writes the collision meshes of the others (exit code 1)
         failing = brick("jungle", "zonematerial-foret-mz_ilot_butte_new.max", [("ma_hutte.cmb", "match"), ("ma_serre.cmb", "diff")])
         failing["exportfail"] = "ERROR: a Boolean object is not built\n"
-        counts, lines = cmb_corpus.ligo_report([
+        counts, lines, found = cmb_corpus.ligo_report([
             failing,
             brick("jungle", "zonematerial-a-1.max", [("ma_hutte.cmb", "close")]),
         ])
         self.assertEqual({"match": 0, "close": 1, "diff": 1, "noref": 0, "exportfail": 1}, counts)
         self.assertEqual(["    LIGO EXPORT FAIL %s: ERROR: a Boolean object is not built" % failing["path"],
-                          "    LIGO DIFF jungle/ma_serre.cmb (zonematerial-foret-mz_ilot_butte_new.max)"], lines)
+                          "    LIGO DIFF jungle/ma_serre.cmb (zonematerial-foret-mz_ilot_butte_new.max): the words"], lines)
+
+    def test_what_the_instance_group_compare_says_is_taken_by_its_lines(self):
+        self.assertEqual(("DIFF one", "DIFF two"), ligo_ig_corpus.compared_lines("DIFF one\r\n\r\n  DIFF two\n"))
 
 
-class GateTest(unittest.TestCase):
-    def test_a_file_whose_export_fails_counts_against_the_budget_of_its_tier(self):
-        # the direct tier with a budget of 0: one file whose export fails and no collision mesh that differs
-        self.assertEqual(1, cmb_corpus.over_budget(0, 1, cmb_corpus.DIRECT_DIFF_BUDGET))
-        self.assertEqual(0, cmb_corpus.over_budget(0, 0, cmb_corpus.DIRECT_DIFF_BUDGET))
-        # within a budget, as the ligo tier
-        self.assertEqual(0, cmb_corpus.over_budget(2, 2, 4))
-        self.assertEqual(1, cmb_corpus.over_budget(3, 2, 4))
+class CompareTest(unittest.TestCase):
+    VERTICES = [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 10.0, 0.0), (0.0, 0.0, 10.0)]
+    FACES = [(0, 1, 2, 0), (0, 1, 3, 0)]
+
+    def compare(self, vertices, faces):
+        with tempfile.TemporaryDirectory() as folder:
+            paths = [os.path.join(folder, n) for n in ("ours.cmb", "ref.cmb")]
+            for path, data in zip(paths, (cmb_bytes(vertices, faces), cmb_bytes(self.VERTICES, self.FACES))):
+                with open(path, "wb") as f:
+                    f.write(data)
+            return cmb_corpus.compare_cmb(*paths)
+
+    def test_the_words_say_what_differs(self):
+        self.assertEqual(("match", ""), self.compare(self.VERTICES, self.FACES))
+        self.assertEqual(("close", ""), self.compare(self.VERTICES[:3] + [(0.0, 0.0, 10.000001)], self.FACES))
+        self.assertEqual(("diff", "3 vertices and 1 faces, the reference 4 and 2"), self.compare(self.VERTICES[:3], self.FACES[:1]))
+        self.assertEqual(("diff", "1 of 2 faces differ"), self.compare(self.VERTICES, [(0, 1, 2, 0), (0, 1, 3, 7)]))
+        self.assertEqual(("diff", "1 of 4 vertices differ, by up to 0.5"), self.compare(self.VERTICES[:3] + [(0.0, 0.0, 10.5)], self.FACES))
+        self.assertEqual("diff", self.compare(self.VERTICES[:3] + [(0.0, 0.0, float("nan"))], self.FACES)[0])
+
+    def test_a_file_without_a_reference_is_one(self):
+        self.assertEqual(("noref", ""), cmb_corpus.compare_cmb(__file__, os.path.join(HERE, "no.cmb")))
 
 
 if __name__ == "__main__":

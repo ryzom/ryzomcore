@@ -5,7 +5,8 @@ binary and without an asset checkout.
 
     Gate()                              the folders (graphics, workspace, ref, bin, all under root) with a stub of every
                                         program the gates run
-      .source(rel)                      makes a .max file (its first bytes only) in the graphics folder
+      .source(rel, biped=False)         makes a .max file (its first bytes only) in the graphics folder; biped: with the
+                                        mark the scripts tell a file with a biped by
       .project(name, processes, text)   makes a project of the workspace: its process.py and its directories.py
       .reference(rel, content)          makes a file of the reference
       .writes(program, rel, files, code=0, out="", err="")
@@ -108,9 +109,9 @@ class Gate(object):
         with open(os.path.join(self.bin, "writes.json"), "w") as f:
             json.dump(self._writes, f)
 
-    def source(self, rel):
+    def source(self, rel, biped=False):
         path = os.path.normpath(os.path.join(self.graphics, rel))
-        self._write(path, OLE_MAGIC + rel.encode())
+        self._write(path, OLE_MAGIC + ("Biped Object" if biped else rel).encode("utf-16-le"))
         return path
 
     def project(self, name, processes, text):

@@ -16,7 +16,8 @@ and runs:
 A file whose export is expected to fail (a character LOD without skinning, which the reference plugin
 refuses as well) is named by a clod entry of --expected-tool-failures (the list and its format are those of
 tool_failures.py); a failure of another file, or of a listed file without '?' that does not happen, fails
---gate-t3.
+--gate-t3, and so do a reference no file writes any more (references.py), fewer character LODs equal to their
+reference than --min-floateq and more that differ than --max-diff.
 
 A character LOD of one name that several files of a project write is an asset error, printed with all its writers
 (same_name.py, against the list same_name_outputs.txt); each file's copy is compared.
@@ -40,8 +41,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of 
 import tool_failures  # the list of the tools expected to fail on files
 import corpus_folders  # the folders: the reference (required), the defaults, the outputs of the run
 import workspace  # the source folders of the export processes, as the workspace gives them
+import references  # the references not produced, the floors
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
+
+# the outputs of the process this gate compares: their folders in the reference, and their extension
+REFERENCES = (("*/*/clod_export", ".clod"),)
 
 # the kinds of output whose writers this script holds against the list of same_name.py
 SAME_NAME_KINDS = ("clod",)
@@ -68,11 +73,6 @@ def enumerate_corpus(graphics_dir, workspace_dir):
     return [(project.split("/")[-1], project + "/clod_export", path)
             for project, d, full in workspace.source_folders(graphics_dir, workspace_dir, *SOURCES[0])
             for path in workspace.max_files(full)]
-
-
-def reference_folders(workspace_dir):
-    """The reference folders of the projects that run the clodbank process (<project>/clod_export)."""
-    return [project + "/clod_export" for project, ns, pns in workspace.projects(workspace_dir, "clodbank")]
 
 
 def _maxdiff(a, b):
@@ -227,7 +227,6 @@ def main():
                     help="gate: maximum export failures of files the list does not name")
     ap.add_argument("--expected-tool-failures", metavar="FILE", default=None,
                     help="the files expected to fail: the clod entries of the list of tool_failures.py")
-    ap.add_argument("--max-not-produced", type=int, default=0)
     ap.add_argument("--only", default=None)
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -314,7 +313,7 @@ def main():
             results.append(res)
 
     identical = floateq = hard_diff = us_only = mapext_masked = 0
-    ref_missing = 0
+    used = []  # the references an output was compared with
     diff_samples = []
     for res in results:
         if res.get("stub"):
@@ -360,6 +359,7 @@ def main():
                     if len(diff_samples) < 25:
                         diff_samples.append("US_ONLY %s" % bn)
                     continue
+                used.append(ref)
                 verdict, detail = compare_clod(outp, ref, uv_mask=uv_mask)
                 if uv_mask and verdict != "DIFF":
                     mapext_masked += 1
@@ -376,21 +376,6 @@ def main():
                         diff_samples.append("DIFF %s: %s%s" % (bn, detail,
                                             " [mapext-uvmask]" if uv_mask else ""))
 
-    if args.t3:
-        exported_names = set()
-        for res in results:
-            for p in res.get("t3new") or []:
-                exported_names.add(os.path.basename(p).lower())
-        for ref_rel in reference_folders(args.workspace):
-            refdir = os.path.join(args.ref, ref_rel)
-            if not os.path.isdir(refdir):
-                continue
-            for f in os.listdir(refdir):
-                if f.endswith(".clod") and f.lower() not in exported_names:
-                    ref_missing += 1
-                    if len(diff_samples) < 40:
-                        diff_samples.append("NOT_PRODUCED %s/%s" % (ref_rel, f))
-
     print()
     if args.t1 or args.t2:
         print("T1: %d pass, %d fail; T2: %d pass, %d fail; %d stubs"
@@ -398,8 +383,11 @@ def main():
     if args.t3:
         total = identical + floateq + hard_diff + us_only
         print("T3: %d exported: %d byte-identical, %d float-eq, %d hard-diff, "
-              "%d without reference; %d references not produced; %d mapext-uvmasked"
-              % (total, identical, floateq, hard_diff, us_only, ref_missing, mapext_masked))
+              "%d without reference; %d mapext-uvmasked"
+              % (total, identical, floateq, hard_diff, us_only, mapext_masked))
+        missing = references.not_produced(references.reference_files(args.ref, REFERENCES), used)
+        for line in references.not_produced_lines(missing, not args.only):
+            print("    " + line)
         print("    export failures: %d (and %d expected, %d expected that did not happen)"
               % (len(export_fail), len(expected_export_fail), len(export_not_failed)))
         for s in diff_samples:
@@ -411,13 +399,14 @@ def main():
         written = [("clod", "common/" + res["label"], os.path.basename(p), same_name.source_name(res["path"], args.graphics))
                    for res in results for p in sorted(res.get("t3new") or [])]
         fails += same_name.report(written, args.same_name_list, SAME_NAME_KINDS, not args.only)
-    if args.gate_t3:
+    if args.gate_t3 and args.t3:
         fails += max(0, len(export_fail) - args.max_export_fail) + len(export_not_failed)
-        fails += max(0, ref_missing - args.max_not_produced)
-        if identical + floateq < args.min_floateq:
+        fails += 0 if args.only else len(missing)
+        floor = references.below_floor("character LODs equal to their reference (byte-identical or float-eq)", identical + floateq,
+                                       args.min_floateq)
+        if floor:
             fails += 1
-            print("GATE: identical+floateq %d < min %d"
-                  % (identical + floateq, args.min_floateq))
+            print(floor)
         fails += max(0, hard_diff - args.max_diff)
     return 1 if fails else 0
 

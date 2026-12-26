@@ -9,25 +9,31 @@ non-biped by scanning for the "Biped Object" UTF-16 marker, filters git-lfs stub
   T2  parse/build roundtrip: the pipeline_max_corpus_test binary with --parse.
   T3  .anim export:          pipeline_max_export_anim on every file (biped rigs go through the
         oversampling path since 2026-07-06), validated two ways —
-        direct:    byte-compare against a pre-optimizer reference (.anim in ~/pipeline_export/
-                   common/{characters,fauna,sky}/anim_export or ~/core4_data/sky) when one
-                   exists. Must be IDENTICAL. (The fauna and sky anim_export tiers were wired
-                   2026-07-09 — before that, fauna was only compared through the informational
-                   post-anim_builder tier.)
-        optimized: when only a post-anim_builder reference exists (~/core4_data/
-                   fauna_animations), run the in-tree anim_builder over our exports with the
-                   project's anim_builder.cfg and compare the OPTIMIZED outputs — byte-equal,
-                   or structurally equal with the reconstructed animation within the
-                   optimizer's own key-drop tolerance (the reference builder ran on the
-                   2004-era x87 codegen, so borderline threshold decisions flip; see
-                   pipeline_max_design.md §10b).
-        Biped direct comparisons additionally report a float-level structural verdict
-        (track sets + key counts must match; per-key worst delta bucketed against the
-        optimizer tolerance) because the in-between frames of IK intervals are approximated
-        (see pipeline_max_design.md §10c open work) — byte-identity is not yet expected.
+        direct:    against a pre-optimizer reference (--ref-direct: common/{characters,fauna,
+                   sky}/anim_export of the reference export) when one exists. An animation
+                   without a biped is equal when its bytes are, or when it is parsed as equal:
+                   the same tracks, classes, key counts, ranges and loop modes, every value
+                   within 5e-7 (NB_DIRECT_EPS). Of a biped animation the structure must be the
+                   reference's (the tracks, classes, key counts, ranges, loop modes, SSS shapes
+                   and end time); the largest delta of a key is reported and gates nothing,
+                   because the in-between frames of IK intervals are approximated (see
+                   pipeline_max_design.md §10c open work).
+        optimized: only when --ref-optimized gives folders of post-anim_builder references
+                   (client data; the ctest gates give none), for a file without a direct
+                   reference: run the in-tree anim_builder over our exports with the project's
+                   anim_builder.cfg and compare the OPTIMIZED outputs — byte-equal, or
+                   structurally equal with the reconstructed animation within the optimizer's
+                   own key-drop tolerance (the reference builder ran on the 2004-era x87
+                   codegen, so borderline threshold decisions flip; see pipeline_max_design.md
+                   §10b). Informational.
 
 Every reference folder given (--ref-direct, --ref-optimized; either list may be empty) is read; one that is not there
 is an error (exit 2).
+
+--gate-t3 fails, for the biped and for the other animations alike, on an export that fails or finds nothing to export and
+on a direct reference that differs (a biped one in its structure), on a direct reference no file writes any more
+(references.py), and on fewer animations compared as equal than --min-biped and --min-nonbiped. The optimized tier is
+informational for both kinds: only a run of anim_builder that writes nothing fails.
 
 The anim process names the animation of a file after the file, into the folder of its project: files of one name in two
 source folders of a project write one animation, an asset error printed with all its writers (same_name.py, against
@@ -42,8 +48,12 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the folders: the references (required), the defaults, the outputs of the run
 import workspace  # the source folders of the export processes, as the workspace gives them
+import references  # the references not produced, the floors
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
+
+# the outputs of the process this gate compares: the folders of the references themselves (--ref-direct), and their extension
+REFERENCES = ((".", ".anim"),)
 
 # the kinds of output whose writers this script holds against the list of same_name.py
 SAME_NAME_KINDS = ("anim",)
@@ -492,8 +502,8 @@ def process_one(args, corpus_test, export_anim, out_dir, indexed):
         if r.returncode == 3:
             res["t3"] = ("nothing",)
             return res
-        if r.returncode != 0:
-            res["t3"] = ("err", f"exporter rc={r.returncode}", r.stderr.strip()[:200])
+        if r.returncode != 0 or not os.path.isfile(out_anim):
+            res["t3"] = ("err", f"exporter rc={r.returncode}" + ("" if r.returncode else " and no animation"), r.stderr.strip()[:200])
             return res
         direct_ref = None
         for rd in args.ref_direct:
@@ -502,6 +512,7 @@ def process_one(args, corpus_test, export_anim, out_dir, indexed):
                 direct_ref = cand
                 break
         if direct_ref:
+            res["ref"] = direct_ref
             if kind == "biped":
                 verdict, worst, msg = compare_direct_float(out_anim, direct_ref)
                 res["t3"] = ("direct_biped", verdict, worst, msg)
@@ -552,6 +563,8 @@ def run_tests(args, files):
             kind = res["kind"]
             b = buckets[kind]
             b["total"] += 1
+            if res.get("ref"):
+                b.setdefault("_refs", []).append(res["ref"])
 
             if args.t1 or args.t2:
                 if res["t1_ok"]: b["t1_pass"] += 1
@@ -659,22 +672,26 @@ def main():
     ap.add_argument("--bin",       default=corpus_folders.DEFAULT_BIN)
     ap.add_argument("--ref-direct", nargs="*", default=[
         os.path.join(corpus_folders.DEFAULT_REFERENCE, "common", project, "anim_export") for project in ("characters", "fauna", "sky")],
-        help="directories with DIRECT (pre-optimizer) reference .anim files; byte-identity required")
+        help="directories with DIRECT (pre-optimizer) reference .anim files (what is equal: see above)")
     ap.add_argument("--ref-optimized", nargs="*", default=[],
-        help="directories with post-anim_builder reference .anim files")
+        help="directories with post-anim_builder reference .anim files, for a run by hand: informational")
     ap.add_argument("--output", default=None, help="keep exported/built .anim files here")
     ap.add_argument("--t1", action="store_true")
     ap.add_argument("--t2", action="store_true")
     ap.add_argument("--t3", action="store_true")
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--gate-t3", action="store_true",
-                    help="fail when any direct-reference export is not byte-identical or any "
-                         "optimized-reference comparison exceeds the optimizer tolerance")
+                    help="fail on the T3 results listed above")
+    ap.add_argument("--min-biped", type=int, default=0,
+                    help="--gate-t3: the least count of biped animations whose structure is that of their direct reference")
+    ap.add_argument("--min-nonbiped", type=int, default=0,
+                    help="--gate-t3: the least count of the other animations equal to their direct reference (byte-identical, or "
+                         "every value within 5e-7)")
     ap.add_argument("--biped-tol", type=float, default=0.25,
                     help="informational threshold for biped direct-ref worst key delta (IK "
                          "in-between approximation; see wiki open work)")
     ap.add_argument("--nonbiped-only", action="store_true",
-                    help="restrict T1/T2 to the non-biped subset (T3 is always non-biped)")
+                    help="run every tier on the files without a biped only")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2),
                     help="parallel worker threads for the per-file subprocesses (default: "
                          "cores - 2). Results are aggregated in submission order, so counters, "
@@ -773,21 +790,30 @@ def main():
             print(f"  T3 INFO {name}: {summary}")
 
     fail = len(fails["t1"]) + len(fails["t2"]) + same_name_fails
+    if args.t3:
+        files_of_ref = collections.OrderedDict()
+        for folder in args.ref_direct:
+            files_of_ref.update(references.reference_files(folder, REFERENCES))
+        missing = references.not_produced(files_of_ref, [ref for b in buckets.values() for ref in b.get("_refs", [])])
+        for line in references.not_produced_lines(missing, not args.nonbiped_only):
+            print("  " + line)
     if args.gate_t3 and args.t3:
-        bb = buckets.get("biped", {})
-        if bb.get("t3_direct_fail", 0) or bb.get("t3_err", 0) or bb.get("t3_opt_crash", 0):
-            print(f"T3 GATE FAIL: biped structural fails={bb.get('t3_direct_fail', 0)} errors={bb.get('t3_err', 0)} anim_builder crashes={bb.get('t3_opt_crash', 0)}")
-            fail += 1
-        nb = buckets.get("nonbiped", {})
-        if nb.get("t3_direct_fail", 0):
-            print(f"T3 GATE FAIL: {nb['t3_direct_fail']} direct-reference exports not byte-identical")
-            fail += 1
-        if nb.get("t3_opt_crash", 0):
-            print(f"T3 GATE FAIL: anim_builder failed to produce output for {nb['t3_opt_crash']} files")
-            fail += 1
-        if nb.get("t3_err", 0) or nb.get("t3_nothing", 0):
-            print(f"T3 GATE FAIL: exporter errors={nb.get('t3_err', 0)} nothing-to-export={nb.get('t3_nothing', 0)}")
-            fail += 1
+        # both kinds by the same conditions: a reference that differs, an export that fails, one that finds nothing to
+        # export (every animation source is of an animated node), and a run of anim_builder that writes nothing
+        for kind, floor in (("biped", args.min_biped), ("nonbiped", args.min_nonbiped)):
+            b = buckets.get(kind, {})
+            bad = [(words, b.get(key, 0)) for key, words in (("t3_direct_fail", "differ from their direct reference"), ("t3_err", "exports failed"),
+                                                             ("t3_nothing", "found nothing to export"),
+                                                             ("t3_opt_crash", "have no output of anim_builder")) if b.get(key, 0)]
+            if bad:
+                print(f"T3 GATE FAIL: {kind}: " + ", ".join(f"{n} {words}" for words, n in bad))
+                fail += 1
+            line = references.below_floor(f"{kind} animations equal to their direct reference" + (" (in their structure)" if kind == "biped" else ""),
+                                          b.get("t3_direct_ident", 0) + b.get("t3_direct_floateq", 0) + b.get("t3_struct", 0), floor)
+            if line:
+                print(line)
+                fail += 1
+        fail += 0 if args.nonbiped_only else len(missing)
     sys.exit(1 if fail else 0)
 
 if __name__ == "__main__":

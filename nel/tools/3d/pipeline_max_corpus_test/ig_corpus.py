@@ -23,6 +23,10 @@ The export is given no particle folder: the clusterize link test reads the parti
 instance where the instance stores it, in the graphics folder (--db), as the export plugin opens it.
 A reference folder given that is not there is an error (exit 2).
 
+--gate-t3 fails on a direct-tier difference beyond --max-direct-diff, on a reference of the direct tier no file writes any
+more (references.py) and on fewer groups equal to their reference than --min-identical, besides the failures of T1, T2 and
+the exports, which fail every run.
+
 An instance group of one name that several files of a project write is an asset error, printed with all its writers
 (same_name.py, against the list same_name_outputs.txt). Of its copies the first file's is compared, the one a run of
 the export process leaves in the reference, for as long as the assets have the fault: the export script of the process
@@ -37,8 +41,12 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import corpus_folders  # the folders: the reference (required), the defaults, the outputs of the run
 import workspace  # the source folders of the export processes, as the workspace gives them
+import references  # the references not produced, the differences listed, the floors
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
+
+# the outputs of the process this gate compares: their folders in the reference, and their extension
+REFERENCES = (("*/*/ig_static_other", ".ig"),)
 
 # the kinds of output whose writers this script holds against the list of same_name.py
 SAME_NAME_KINDS = ("ig",)
@@ -112,6 +120,9 @@ def main():
     ap.add_argument("--gate-t3", action="store_true", help="fail on structural T3 regressions")
     ap.add_argument("--max-direct-diff", type=int, default=0,
                     help="allowed direct-ref field-compare failures under --gate-t3 (regression guard, 0 = strict — retired 2026-07-08 when the last open TR_hall_reu_vitrine_decors diff closed via §10w's Edit Mesh 0x0130 fix)")
+    ap.add_argument("--min-identical", type=int, default=0,
+                    help="--gate-t3: the least count of instance groups equal to their direct reference (byte-identical, or but "
+                         "for the bytes the reference leaves uninitialised)")
     ap.add_argument("--only", default=None, help="substring filter on the .max path")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
@@ -196,10 +207,8 @@ def main():
             if r.returncode == 3:
                 res["t3"] = "nothing"
                 return res
-            if r.returncode != 0:
-                res["t3"] = ("exportfail", r.stderr[-500:] if r.stderr else "")
-                return res
-            res["t3"] = "exported"
+            # (an export that fails writes the groups it builds: they are compared as any)
+            res["t3"] = "exported" if r.returncode == 0 else ("exportfail", r.stderr[-500:] if r.stderr else "")
             leaf = proj.split("/")[-1]
             for igfile in sorted(f for f in os.listdir(outdir) if f.endswith(".ig")):
                 ours = os.path.join(outdir, igfile)
@@ -208,7 +217,7 @@ def main():
                 if not cands:
                     cands = _glob.glob(os.path.join(args.igref, "*", "*", "ig_static_other", igfile))
                 if cands:
-                    dpath = cands[0]
+                    dpath = ig["ref"] = cands[0]
                     if open(ours, "rb").read() == open(dpath, "rb").read():
                         ig["direct"] = ("match", "")
                     else:
@@ -263,6 +272,7 @@ def main():
             sys.stdout.write(t3[1])
         elif t3 == "exported":
             exported += 1
+        if t3 is not None and t3 != "nothing":
             for ig in res["igs"]:
                 igfile = ig["name"]
                 source = same_name.source_name(path, args.graphics)
@@ -329,14 +339,24 @@ def main():
             print("    struct diff fields: %s" % ", ".join("%s=%d" % kv for kv in field_counter.most_common()))
         for d in diff_details[:40]:
             print("    DIFF %s" % (d,))
+        missing = references.not_produced(references.reference_files(args.igref, REFERENCES),
+                                          [ig.get("ref") for res in results for ig in res["igs"]])
+        for line in references.not_produced_lines(missing, not args.only):
+            print("    " + line)
 
     fails = t1_fail + t2_fail + len(export_fail)
     if args.t3:
         # the igs of one name several files of a project write: asset errors, held against the list
         fails += same_name.report(written, args.same_name_list, SAME_NAME_KINDS, not args.only, compared)
-    if args.gate_t3:
+    if args.gate_t3 and args.t3:
         if direct_diff > args.max_direct_diff:
             fails += direct_diff - args.max_direct_diff
+        if not args.only:
+            fails += len(missing)
+        floor = references.below_floor("instance groups equal to their reference", direct_match + direct_near, args.min_identical)
+        if floor:
+            print("    " + floor)
+            fails += 1
     return 1 if fails else 0
 
 

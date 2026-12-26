@@ -56,9 +56,15 @@ ENDIF()
 # checkouts and reference core4_data .skel files that aren't part of this repo, so it self-skips
 # (exit 77) rather than failing when those aren't present — e.g. any machine other than
 # Kaetemi's. T1/T2 byte-identity mismatches fail the test; T3 .skel-export accuracy is gated
-# against the recorded accuracy floor (--gate-t3: bone map and levels of detail 100%, biped bone
-# set 100%, drot exact >= 97%, dpos exact+close >= 72%, non-biped bit-exact) so decode regressions
+# (--gate-t3: every skeleton of the reference written, bone sets, bone map and levels of detail 100%,
+# non-biped positions and rotations 100%) with the counts reached as floors (--min, CORPUS_SKEL_FLOORS) so decode regressions
 # fail while byte-exactness remains an aspiration, not a requirement.
+
+# What every gate that compares with the reference fails on (references.py), besides the differences: a file of the reference
+# that no output was compared with (an output that is not written any more), whatever the exit code of the tool said; and
+# fewer outputs equal to their reference than its --min options give, the counts it reached, so that a gate that compares
+# nothing does not pass. A known difference is listed in its script by the output and by what differs, and one that is
+# gone fails until it is taken off the list.
 
 # The folders the corpus gates read, each given to the scripts as an option (no script takes one from another place;
 # a folder given that is not there fails the test with exit code 2 and a line naming the folder and the option; a
@@ -106,8 +112,14 @@ ENDIF()
 
 FIND_PACKAGE(Python3 COMPONENTS Interpreter)
 IF (Python3_Interpreter_FOUND)
+	# Reached on 2026-12-26 (and by every run since 2026-12-16) against the reference export of the modelling program: 170 rigs
+	# with a biped, of whose 11260 bones 8659 have the position of the reference within 2 cm (4535 within 1e-5) and 11199 its
+	# rotation; 9 rigs without one, 222 bones, all equal. The counts to the bit (skel_corpus.py FLOORS) have no floor: they
+	# depend on the arithmetic of the compiler.
+	SET(CORPUS_SKEL_FLOORS --min biped-skeletons=170 --min biped-dpos=8659 --min biped-dpos-exact=4535 --min biped-drot=11199
+		--min nonbiped-skeletons=9 --min nonbiped-dpos-exact=222 --min nonbiped-drot=222)
 	ADD_TEST(NAME pipeline_max_skel_corpus
-		COMMAND ${Python3_EXECUTABLE} skel_corpus.py --all --gate-t3 ${CORPUS_GW}
+		COMMAND ${Python3_EXECUTABLE} skel_corpus.py --all --gate-t3 ${CORPUS_SKEL_FLOORS} ${CORPUS_GW}
 			--ref-biped ${NEL_CORPUS_REFERENCE}/common/characters/skel --ref-nonbiped ${NEL_CORPUS_REFERENCE}/common/fauna/skel
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_skel>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -122,7 +134,7 @@ IF (Python3_Interpreter_FOUND)
 	# T3 accuracy floor hold independently of SSE-vs-x87 codegen, not just on the x64/SSE build —
 	# self-skips (exit 77) on any machine without that build, same as every other line here.
 	ADD_TEST(NAME pipeline_max_skel_corpus_vs2008
-		COMMAND ${Python3_EXECUTABLE} skel_corpus.py --all --gate-t3 ${CORPUS_GW}
+		COMMAND ${Python3_EXECUTABLE} skel_corpus.py --all --gate-t3 ${CORPUS_SKEL_FLOORS} ${CORPUS_GW}
 			--ref-biped ${NEL_CORPUS_REFERENCE}/common/characters/skel --ref-nonbiped ${NEL_CORPUS_REFERENCE}/common/fauna/skel
 			--bin ${NEL_CORPUS_VS2008_BIN}
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -139,24 +151,23 @@ IF (Python3_Interpreter_FOUND)
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_regen_corpus PROPERTIES SKIP_RETURN_CODE 77)
 
-	# anim_corpus.py drives the same tiers over the anim-source corpus. T1/T2 run on the
-	# non-biped subset here to keep the ctest runtime bounded (the full 4.5k-file anim corpus
-	# T1/T2 sweep is a manual/occasional run); T3 exports every non-biped anim and gates:
-	# direct pre-optimizer references must be byte-identical, optimizer-processed references
-	# must reconstruct within the optimizer's own key-drop tolerance.
 	# swt_corpus.py: T1/T2 over the SwtSourceDirectories sources + T3 export byte-compare
 	# against the direct reference .swt (era-tolerant for nodes flagged after the reference
-	# export; see the ERA_EXTRA_NODES list in the driver).
+	# export; see the ERA_EXTRA_NODES list in the driver). One source, one reference.
 	ADD_TEST(NAME pipeline_max_swt_corpus
-		COMMAND ${Python3_EXECUTABLE} swt_corpus.py ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}/common/characters/swt
+		COMMAND ${Python3_EXECUTABLE} swt_corpus.py --min-equal 1 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}/common/characters/swt
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_swt>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_swt_corpus PROPERTIES SKIP_RETURN_CODE 77)
 
-	# The direct references are the anim_export folders of the reference; no optimized tier (it compares with the
-	# client data of an older export, kept out of the gates).
+	# anim_corpus.py drives the same tiers over the anim-source corpus, every tier over every file (4453 with a biped, 71
+	# without on 2026-12-26). The direct references are the anim_export folders of the reference: an animation without a biped
+	# must be equal to its reference (byte-identical, or every value within 5e-7), one of a biped must have its structure
+	# (tracks, key counts, ranges, loop modes; the deltas of its keys are reported). No optimized tier (it compares with the
+	# client data of an older export through anim_builder, and gates nothing): nothing here checks what anim_builder writes.
 	SET(CORPUS_ANIM_REFS --ref-direct ${NEL_CORPUS_REFERENCE}/common/characters/anim_export
-		${NEL_CORPUS_REFERENCE}/common/fauna/anim_export ${NEL_CORPUS_REFERENCE}/common/sky/anim_export --ref-optimized)
+		${NEL_CORPUS_REFERENCE}/common/fauna/anim_export ${NEL_CORPUS_REFERENCE}/common/sky/anim_export --ref-optimized
+		--min-biped 4453 --min-nonbiped 71)
 	ADD_TEST(NAME pipeline_max_anim_corpus
 		COMMAND ${Python3_EXECUTABLE} anim_corpus.py --all --gate-t3 ${CORPUS_GW} ${CORPUS_ANIM_REFS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_anim>
@@ -165,16 +176,8 @@ IF (Python3_Interpreter_FOUND)
 
 	# Same corpus, driven through the VS2008/Wine x87 reference-codegen build (see the "VS2008
 	# x87 reference build" wiki page), same rationale as pipeline_max_skel_corpus_vs2008: confirms
-	# the T1/T2 roundtrip and the T3 direct-reference byte-identity/structural floor hold under
-	# the Max-2010-matching compiler and float model, not just x64/SSE. anim_builder IS built in
-	# that tree too (nel/tools/3d/anim_builder is unconditional under WITH_3D, no pipeline-native-OLE
-	# gate), so the optimized-reference tier runs for real there — but it is informational only for
-	# both biped and nonbiped (anim_corpus.py never gates on it): it chains our exporter's output
-	# through a SEPARATE tool (anim_builder) whose own key-drop/quantization thresholds already sit
-	# within a few thousandths of the tolerance on the original x64/SSE build, so switching either
-	# tool's codegen can tip an already-borderline fauna file over — confirmed 2026-07-07, see the
-	# design doc. The direct tier (byte-identity for nonbiped, structural-floor for biped) and T1/T2
-	# are what's actually gated here. Self-skips (exit 77) on any machine without that build.
+	# the T1/T2 roundtrip and what the T3 direct tier compares hold under that compiler and float
+	# model, not just x64/SSE. Self-skips (exit 77) on any machine without that build.
 	ADD_TEST(NAME pipeline_max_anim_corpus_vs2008
 		COMMAND ${Python3_EXECUTABLE} anim_corpus.py --all --gate-t3 ${CORPUS_GW} ${CORPUS_ANIM_REFS}
 			--bin ${NEL_CORPUS_VS2008_BIN}
@@ -186,7 +189,7 @@ IF (Python3_Interpreter_FOUND)
 	# uninitialized-bytes mask; the export reads the particle system of an FX instance where the
 	# system stores it, in the graphics folder. The processed tier (--ref, client data) is not
 	# run by the gate. --gate-t3 fails on T1/T2 mismatches, export failures, and direct-tier
-	# field-compare failures beyond --max-direct-diff (0).
+	# field-compare failures beyond --max-direct-diff (0). 54 instance groups, each equal but for the uninitialised bytes.
 	# prim_check.py: the parametric primitives of the export tools (--dump-prim) against the meshes the
 	# modelling program made of the same settings, prim_mesh_dataset/manifest.txt (gen_prim_mesh_dataset.ms):
 	# faces with material ids, smoothing groups and visible edges exactly, vertices to manifest precision.
@@ -197,7 +200,7 @@ IF (Python3_Interpreter_FOUND)
 	SET_TESTS_PROPERTIES(pipeline_max_prim_mesh PROPERTIES SKIP_RETURN_CODE 77)
 
 	ADD_TEST(NAME pipeline_max_ig_corpus
-		COMMAND ${Python3_EXECUTABLE} ig_corpus.py --all --gate-t3 ${CORPUS_GW} --igref ${NEL_CORPUS_REFERENCE}
+		COMMAND ${Python3_EXECUTABLE} ig_corpus.py --all --gate-t3 --min-identical 54 ${CORPUS_GW} --igref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_ig>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_ig_corpus PROPERTIES SKIP_RETURN_CODE 77)
@@ -207,20 +210,24 @@ IF (Python3_Interpreter_FOUND)
 	# zonematerial/zonespecial/zonetransition .max under landscape/ligo/<eco>/max, compared
 	# against <reference>/ecosystems/<eco>/ligo_es/igs, the export reading the particle system of an
 	# FX instance where the system stores it. --gate-t3 fails on every difference but those the script lists, each
-	# with its reason (EXPECTED_DIFFERENCES; see the script docstring).
+	# with its reason (EXPECTED_DIFFERENCES; see the script docstring). 537 instance groups, none that differs.
 	ADD_TEST(NAME pipeline_max_ligo_ig_corpus
-		COMMAND ${Python3_EXECUTABLE} ligo_ig_corpus.py --all --gate-t3 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
+		COMMAND ${Python3_EXECUTABLE} ligo_ig_corpus.py --all --gate-t3 --min-identical 537 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_ig>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_ligo_ig_corpus PROPERTIES SKIP_RETURN_CODE 77)
 
-	# ligo_ig_corpus_test.py: what ligo_ig_corpus.py takes as a difference it lists (needs neither binaries nor an asset
-	# checkout).
-	ADD_TEST(NAME pipeline_max_ligo_ig_corpus_expected
-		COMMAND ${Python3_EXECUTABLE} ligo_ig_corpus_test.py
+	# references_test.py: what the gates hold against their reference besides the contents of the outputs (references.py): the
+	# reference files no output was compared with, the differences a gate lists, the floors (needs neither binaries nor an
+	# asset checkout).
+	ADD_TEST(NAME pipeline_max_references
+		COMMAND ${Python3_EXECUTABLE} references_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
-	SET(CORPUS_ZONE_REFS ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE} --smallbanks ${NEL_CORPUS_SMALLBANKS})
+	# zone_corpus.py: T1/T2 over the ligo bricks + T3, the zones and ligo zones of each against
+	# <reference>/ecosystems/<eco>/ligo_es/{zones,zoneligos}. Of 1201 bricks, 2640 of the 2642 files equal (1321 zones, of which
+	# some within the tolerance of the x87 build, and as many ligo zones); the two zones that differ are listed in the script.
+	SET(CORPUS_ZONE_REFS --min-equal 2640 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE} --smallbanks ${NEL_CORPUS_SMALLBANKS})
 	ADD_TEST(NAME pipeline_max_zone_corpus
 		COMMAND ${Python3_EXECUTABLE} zone_corpus.py --all --gate-t3 ${CORPUS_ZONE_REFS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_zone>
@@ -324,13 +331,18 @@ IF (Python3_Interpreter_FOUND)
 	# primitives with their generated mapping and the Noise modifier are the modelling program's: 2292 ident + 126
 	# floateq + 1100 lightmap-verified + 59 mapext-verified = 3577 good; 9 differ + 3 lightmap-diff - 1 collapse = 11
 	# charged.
+	# Measured 2026-12-26 after the materials are written in a newer stream version than the reference holds, so that no shape
+	# with a material is byte-identical any more: 233 ident + 1964 floateq + 1233 lightmap-verified + 147 mapext-verified =
+	# 3577 good; 9 differ + 3 lightmap-diff - 1 collapse = 11 charged, the shapes that were.
 	# The exports expected to fail are the shape entries of gltf_corpus_expected_failures.txt, each with its reason; a
 	# file that fails and is not listed fails the test, and so does a listed file that does not fail.
 	# A shape or a material animation of one name that several files of a project write is an ASSET ERROR line naming
 	# all its writers; same_name_outputs.txt lists those of the graphics folder, and one it does not list, or a listed
 	# one that is gone, fails the test (as in the scripts of the other kinds, same_name.py).
+	# The export script skips a shape an earlier file of the project wrote; its material animations it writes over: 110, each
+	# byte-identical (--min-anims).
 	ADD_TEST(NAME pipeline_max_shape_corpus
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3577 --max-diff 11 --mrm-collapse 1
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3577 --max-diff 11 --mrm-collapse 1 --min-anims 110
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -339,8 +351,8 @@ IF (Python3_Interpreter_FOUND)
 	# max2gltf differential gate (drafts/max2gltf_plan.md): direct .shape vs
 	# .max -> .gltf -> mesh_export .shape over the whole shape corpus. Every co-produced shape
 	# must be BYTE-IDENTICAL (same extraction + same NL3D build calls on the same host — the
-	# glTF hop is lossless by design; any float-eq is an encoding leak and fails). Direct-only
-	# shapes are the staged-coverage classes (skinned/multilod/...), tracked in the summary.
+	# glTF hop is lossless by design; any float-eq is an encoding leak and fails), and so does an output
+	# only one of the routes writes. An output both lose is seen by the floors, one for each kind.
 	# The sweep unions the shape+ig corpora with the 4524-file anim corpus (nel_anim blob) and
 	# the ligo zone corpus (nel_zones blob; per-ecosystem smallbank), 7782 files of the graphics folder. The
 	# floors pin coverage (2026-12-16: 30251 byte-identical shapes + 613 igs + 5331 anims + 2642 zone files
@@ -352,7 +364,7 @@ IF (Python3_Interpreter_FOUND)
 	# happen): a node a tool is asked to write and does not write fails its run; the list holds the nodes
 	# the reference plugin refuses as well and the object kinds not built yet.
 	ADD_TEST(NAME pipeline_max_gltf_corpus
-		COMMAND ${Python3_EXECUTABLE} gltf_corpus.py --gate --min-identical 30251 --min-anims 5331 --min-zones 2642 --min-singles 6379
+		COMMAND ${Python3_EXECUTABLE} gltf_corpus.py --gate --min-identical 30251 --min-igs 613 --min-anims 5331 --min-zones 2642 --min-singles 6379
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --smallbanks ${NEL_CORPUS_SMALLBANKS}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -399,7 +411,7 @@ IF (Python3_Interpreter_FOUND)
 	# tier (2e-6/32-ULP, normals 1e-4) must hold under the Max-2010-matching compiler/float
 	# model too (the floors of the x64 build). Self-skips (exit 77) without that build tree.
 	ADD_TEST(NAME pipeline_max_shape_corpus_vs2008
-		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3577 --max-diff 11 --mrm-collapse 1
+		COMMAND ${Python3_EXECUTABLE} shape_corpus.py --all --gate-t3 --min-identical 3577 --max-diff 11 --mrm-collapse 1 --min-anims 110
 			--expected-tool-failures gltf_corpus_expected_failures.txt ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin ${NEL_CORPUS_VS2008_BIN}
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -497,7 +509,7 @@ IF (Python3_Interpreter_FOUND)
 	# where the bytes differ (xml_compare.py; only a parsed difference fails). Landing state:
 	# 509 corpus files, 493 with PACS primitives, all byte-identical.
 	ADD_TEST(NAME pipeline_max_pacs_prim_corpus
-		COMMAND ${Python3_EXECUTABLE} pacs_prim_corpus.py --all --gate-t3 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
+		COMMAND ${Python3_EXECUTABLE} pacs_prim_corpus.py --all --gate-t3 --min-identical 493 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_pacs_prim>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_pacs_prim_corpus PROPERTIES SKIP_RETURN_CODE 77)
@@ -531,18 +543,18 @@ IF (Python3_Interpreter_FOUND)
 	SET_TESTS_PROPERTIES(pipeline_max_workspace PROPERTIES SKIP_RETURN_CODE 77)
 
 	# cmb_corpus.py: T1/T2/T3 over the 16 direct RBankCmbSourceDirectories construction files
-	# (gated, DIRECT_DIFF_BUDGET 0) and T3 over the ligo bricks (--ligo, gated, LIGO_DIFF_BUDGET 2: on 2026-12-22
-	# 219 byte-identical, 2 differ, no brick whose export fails). See the script docstring for the known open diff
-	# classes. The collision meshes of one name several bricks write are held against same_name_outputs.txt.
+	# (16 collision meshes, all byte-identical) and T3 over the ligo bricks (--ligo: 219 byte-identical; the two that
+	# differ are listed in the script with what differs). No file whose export fails. The collision meshes of one name several
+	# bricks write are held against same_name_outputs.txt.
 	ADD_TEST(NAME pipeline_max_cmb_corpus
-		COMMAND ${Python3_EXECUTABLE} cmb_corpus.py --t1 --t2 --t3 --ligo --gate-t3 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
+		COMMAND ${Python3_EXECUTABLE} cmb_corpus.py --t1 --t2 --t3 --ligo --gate-t3 --min-identical 16 --min-ligo-identical 219 ${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_cmb>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_cmb_corpus PROPERTIES SKIP_RETURN_CODE 77)
 
-	# cmb_corpus_test.py: the report of the ligo tier of cmb_corpus.py, the .cmb files that differ and the bricks whose
-	# export fails each named; the ligo bricks, their order and the names of their zones (needs neither binaries nor an asset
-	# checkout).
+	# cmb_corpus_test.py: the words of the compare of a collision mesh; the report of the ligo tier of cmb_corpus.py, the .cmb
+	# files that differ and the bricks whose export fails each named; the ligo bricks, their order and the names of their
+	# zones (needs neither binaries nor an asset checkout).
 	ADD_TEST(NAME pipeline_max_cmb_corpus_report
 		COMMAND ${Python3_EXECUTABLE} cmb_corpus_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -555,15 +567,15 @@ IF (Python3_Interpreter_FOUND)
 	# classes — 99 field-exact (FLOATEQ, 2 of them mapext-UV-masked), 6 residual (the RVertex
 	# merge-order dedup family: kitinega x2 / warlord / vampignon x2, + 1 chaotic-sign
 	# cancellation vert on sagass_selle — all codegen-stable under VS2008/x87).
-	# Floors (2026-12-16, the reference export of the modelling program): 102 field-exact (2 of them mapext-UV-masked),
-	# 3 residual (GO_MO_kitinega_LOD and TR_MO_kitinega_LOD, a vertex more; TR_MO_sagass_selle, a normal).
+	# Floors (the reference export of the modelling program): all 105 field-exact since 2026-12-19 (2 of them
+	# mapext-UV-masked); on 2026-12-16 3 differed.
 	# The exports expected to fail are the clod entries of gltf_corpus_expected_failures.txt, each with
 	# its reason (a character LOD without skinning, which the reference plugin refuses as well; a refused
 	# node fails the run); a file that fails and is not listed fails the test, and so does a listed file
 	# that does not fail, unless its entry says the files of the graphics folders differ.
 	ADD_TEST(NAME pipeline_max_clod_corpus
-		COMMAND ${Python3_EXECUTABLE} clod_corpus.py --all --gate-t3 --min-floateq 102 --max-diff 3
-			--max-not-produced 0 --expected-tool-failures gltf_corpus_expected_failures.txt
+		COMMAND ${Python3_EXECUTABLE} clod_corpus.py --all --gate-t3 --min-floateq 105 --max-diff 0
+			--expected-tool-failures gltf_corpus_expected_failures.txt
 			${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_clod>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -576,8 +588,8 @@ IF (Python3_Interpreter_FOUND)
 	# gaps, not codegen); the same expected export failures and the floors of the x64 build. Self-skips (exit 77) without
 	# that build tree.
 	ADD_TEST(NAME pipeline_max_clod_corpus_vs2008
-		COMMAND ${Python3_EXECUTABLE} clod_corpus.py --all --gate-t3 --min-floateq 102 --max-diff 3
-			--max-not-produced 0 --expected-tool-failures gltf_corpus_expected_failures.txt
+		COMMAND ${Python3_EXECUTABLE} clod_corpus.py --all --gate-t3 --min-floateq 105 --max-diff 0
+			--expected-tool-failures gltf_corpus_expected_failures.txt
 			${CORPUS_GW} --ref ${NEL_CORPUS_REFERENCE}
 			--bin ${NEL_CORPUS_VS2008_BIN}
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})

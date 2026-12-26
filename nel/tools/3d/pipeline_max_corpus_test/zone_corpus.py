@@ -25,11 +25,10 @@ zonetransition-*/zonespecial-* protocol files like the export script), and runs 
           <= 1e-4 — the 32-bit x87 reference plugin vs x64 SSE class (extended-precision
           intermediates at pack boundaries), same family as the ig POS_EPS whitelist.
 
-Known budgeted deviations (see pipeline_max_design.md section 10h):
-  - zonematerial-foret-25_landmark_d_ring2 (jungle), zonematerial-converted-200_dz
-    (lacustre): stacked NeL Edit + Paint + NeL Edit modifier chains where a handful of
-    tangent handles differ at cm scale — the in-Max evaluation of stacked patch modifiers
-    applies a refresh not yet pinned (needs a Max-side differential probe).
+What --gate-t3 fails on: a brick whose export fails, whatever it wrote; a zone or ligo zone that differs from its reference, but for those of
+EXPECTED_DIFFERENCES, each with the words of its compare; one of those that differs in another way
+or no longer differs; a brick of which no zone was compared; a reference no brick writes any more
+(references.py); fewer files equal to their reference than --min-equal.
 
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
@@ -40,6 +39,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of 
 import xml_compare  # same-directory parsed XML comparison
 import workspace  # the source folders of the export processes, as the workspace gives them
 import corpus_folders  # the folders: the reference and the smallbanks (required), the defaults, the outputs of the run
+import references  # the references not produced, the differences listed, the floors
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
 
@@ -52,11 +52,17 @@ EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs 
 
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
-# Known budgeted deviations (path substring -> reason)
-BUDGET = {
-    "zonematerial-foret-25_landmark_d_ring2": "stacked Edit+Paint+Edit chain, cm-scale tangent refresh unpinned",
-    "zonematerial-converted-200_dz": "stacked Edit+Paint+Edit chain, cm-scale tangent refresh unpinned",
+# The zones that differ from their reference for a known reason, by (ecosystem, file under ligo_es): the words of the
+# compare that say the difference. Both are bricks whose patch is evaluated through a NeL Edit, a NeL Paint and a second NeL
+# Edit modifier: a handful of tangent handles differ at the scale of a centimetre, as the modelling program refreshes the
+# tangents of stacked patch modifiers in a way that is not known yet (pipeline_max_design.md section 10h).
+EXPECTED_DIFFERENCES = {
+    ("jungle", "zones/foret-25_landmark_d_ring2.zone"): "diff 24 bytes differ, the first at 0x2a7a3",
+    ("lacustre", "zones/converted-200_dz.zone"): "diff 7 bytes differ, the first at 0x5bf95",
 }
+
+# the outputs of the ligo process this gate compares: their folders in the reference, and their extensions
+REFERENCES = (("ecosystems/*/ligo_es/zones", ".zone"), ("ecosystems/*/ligo_es/zoneligos", ".ligozone"))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -87,7 +93,7 @@ class _P:
 
 
 def zone_masks(d):
-    """Build (mask bytearray, geometry word offsets set, header float offsets) for a .zone."""
+    """Build (mask bytearray, geometry word offsets set, offsets of the bytes of the header floats) for a .zone."""
     m = bytearray(b'\xff' * len(d))
     geom = set()
     p = _P(d)
@@ -99,7 +105,7 @@ def zone_masks(d):
         raise ValueError("no ZONE magic")
     p.skip(4 + 2)
     p.skip(1)          # CAABBoxExt version
-    hdr = list(range(p.o, p.o + 24 + 12 + 4))  # bbox center+halfsize, PatchBias, PatchScale
+    hdr = list(range(p.o, p.o + 24 + 12 + 4))  # every byte of bbox center+halfsize, PatchBias, PatchScale
     p.skip(24 + 12 + 4)
     p.skip(4)          # NumVertices
     nBorder = p.u32()
@@ -157,7 +163,8 @@ def zone_masks(d):
 
 
 def compare_zone(refPath, gotPath):
-    """Return (status, detail): status in {'exact', 'x87', 'diff', 'error'}."""
+    """Return (status, detail): status in {'exact', 'x87', 'diff', 'error'}; the detail of a difference says all of it (how many
+    bytes differ beyond the masks and the tolerance, and where the first is), so that another difference has other words."""
     with open(refPath, 'rb') as f:
         a = f.read()
     with open(gotPath, 'rb') as f:
@@ -175,13 +182,15 @@ def compare_zone(refPath, gotPath):
     hdrset = set(hdr)
     flips = 0
     seen = set()
+    beyond = []  # the bytes that differ beyond the tolerance
+    header = []  # the header floats that do, with their delta
     for off in diffs:
-        if off in hdrset or (off - 1) in hdrset or (off - 2) in hdrset or (off - 3) in hdrset:
+        if off in hdrset:
             fo = hdr[0] + ((off - hdr[0]) // 4) * 4
             fa = struct.unpack_from('<f', a, fo)[0]
             fb = struct.unpack_from('<f', b, fo)[0]
-            if abs(fa - fb) > 1e-4:
-                return 'diff', 'header float delta %g at 0x%x' % (abs(fa - fb), fo)
+            if not abs(fa - fb) <= 1e-4 and (fo, abs(fa - fb)) not in header:
+                header.append((fo, abs(fa - fb)))
             continue
         ok = False
         for bo in (off - 1, off):
@@ -197,7 +206,11 @@ def compare_zone(refPath, gotPath):
                     ok = True
                     break
         if not ok:
-            return 'diff', 'unexplained byte at 0x%x' % off
+            beyond.append(off)
+    words = (['%d header floats differ, the first at 0x%x by %g' % ((len(header),) + header[0])] if header else []) + (
+        ['%d bytes differ, the first at 0x%x' % (len(beyond), beyond[0])] if beyond else [])
+    if words:
+        return 'diff', '; '.join(words)
     return 'x87', '%d word flips' % flips
 
 
@@ -287,8 +300,11 @@ def export_command(export_bin, path, outdir, bank):
 
 
 def run_t3(args, index, eco, path):
-    """Export the file of the given index of the corpus and compare its bricks. Returns (verdict, detail) where verdict
-    in {'exact', 'x87', 'budget', 'fail', 'nozone'}."""
+    """Exports the file of the given index of the corpus and compares its zones and ligo zones, whatever the exit code of the
+    export (one that fails may write some of them). Returns {"error": why the export failed or None, "compared": the paths
+    of the references compared, "differences": {file under ligo_es: the words of its compare}, "equal": the count of the
+    files equal to their reference, "flips": the word flips of those equal within the x87 tolerance, "no_reference": the
+    files written that have none}."""
     # the folder of the file's own (brick_folder), emptied first: it holds what this export wrote
     outdir = brick_folder(args.workdir, eco, index)
     corpus_folders.fresh_folder(outdir)
@@ -298,50 +314,36 @@ def run_t3(args, index, eco, path):
     refdir = os.path.join(args.ref, "ecosystems", eco, "ligo_es")
     r = subprocess.run(export_command(os.path.join(args.bin, "pipeline_max_export_zone" + EXE), path, outdir, bank),
                        capture_output=True, text=True)
-    for key, reason in BUDGET.items():
-        if key in path:
-            return 'budget', reason
+    res = {"error": None, "compared": [], "differences": {}, "equal": 0, "flips": 0, "no_reference": []}
     if r.returncode != 0:
-        return 'fail', 'export rc=%d: %s' % (r.returncode, r.stderr.strip()[:200])
-    worst = 'exact'
-    details = []
-    flips = 0
+        res["error"] = 'export rc=%d: %s' % (r.returncode, r.stderr.strip()[:200])
     for name in brick_names(path):
-        refZone = os.path.join(refdir, "zones", name + ".zone")
-        gotZone = os.path.join(outdir, "zones", name + ".zone")
-        refLigo = os.path.join(refdir, "zoneligos", name + ".ligozone")
-        gotLigo = os.path.join(outdir, "zoneligos", name + ".ligozone")
-        haveRef = os.path.exists(refZone)
-        haveGot = os.path.exists(gotZone)
-        if not haveRef and not haveGot:
-            continue
-        if not haveRef:
-            details.append("%s: exported, no reference" % name)
-            continue
-        if not haveGot:
-            worst = 'fail'
-            details.append("%s: reference exists, not exported" % name)
-            continue
-        status, detail = compare_zone(refZone, gotZone)
-        if status == 'x87':
-            flips += int(detail.split()[0])
-            if worst == 'exact':
-                worst = 'x87'
-        elif status != 'exact':
-            worst = 'fail'
-            details.append("%s: %s %s" % (name, status, detail))
-        if os.path.exists(refLigo):
-            if not os.path.exists(gotLigo):
-                worst = 'fail'
-                details.append("%s: reference ligozone exists, not exported" % name)
-            elif open(refLigo, 'rb').read() != open(gotLigo, 'rb').read():
-                verdict, lworst, lnotes = xml_compare.compare_files(gotLigo, refLigo)
-                if verdict not in ('exact', 'tolerance'):
-                    worst = 'fail'
-                    details.append("%s: ligozone differs as parsed XML (%s)" % (name, "; ".join(lnotes[:2])))
-    if worst == 'x87':
-        details.append("%d word flips" % flips)
-    return worst, "; ".join(details)
+        for rel in ("zones/%s.zone" % name, "zoneligos/%s.ligozone" % name):
+            ref, got = os.path.join(refdir, *rel.split("/")), os.path.join(outdir, *rel.split("/"))
+            if not os.path.isfile(got):
+                continue  # not every slot of a transition has a zone; a reference without an output is said over the whole run
+            if not os.path.isfile(ref):
+                res["no_reference"].append(rel)
+                continue
+            res["compared"].append(ref)
+            if rel.endswith(".zone"):
+                status, detail = compare_zone(ref, got)
+                if status == 'x87':
+                    res["flips"] += int(detail.split()[0])
+                equal = status in ('exact', 'x87')
+                detail = "%s %s" % (status, detail)
+            else:
+                with open(ref, 'rb') as f, open(got, 'rb') as g:
+                    equal = f.read() == g.read()
+                if not equal:
+                    verdict, worst, notes = xml_compare.compare_files(got, ref)
+                    equal = verdict in ('exact', 'tolerance')
+                    detail = "differs as parsed XML (%s)" % "; ".join(notes[:2])
+            if equal:
+                res["equal"] += 1
+            else:
+                res["differences"][rel] = detail
+    return res
 
 
 def main():
@@ -358,7 +360,9 @@ def main():
     ap.add_argument("--t2", action="store_true")
     ap.add_argument("--t3", action="store_true")
     ap.add_argument("--all", action="store_true")
-    ap.add_argument("--gate-t3", action="store_true", help="fail on any T3 'fail' beyond the budget list")
+    ap.add_argument("--gate-t3", action="store_true", help="fail on the T3 results the docstring lists")
+    ap.add_argument("--min-equal", type=int, default=0,
+                    help="--gate-t3: the least count of zones and ligo zones equal to their reference")
     ap.add_argument("--filter", default=None)
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
@@ -438,28 +442,33 @@ def main():
                 rc = 1
 
         if args.t3:
-            counts = collections.Counter()
-            fails = []
-            budgets = []
-            totalFlips = 0
-            for (eco, path), future in zip(corpus, t3):
-                verdict, detail = future.result()
-                counts[verdict] += 1
-                if verdict == 'fail':
-                    fails.append((path, detail))
-                elif verdict == 'budget':
-                    budgets.append((path, detail))
-                elif verdict == 'x87' and detail:
-                    try:
-                        totalFlips += int(detail.split("; ")[-1].split()[0])
-                    except (ValueError, IndexError):
-                        pass
-            print("T3: %s, %d x87 word flips corpus-wide" % (dict(counts), totalFlips))
-            for path, detail in budgets:
-                print("  BUDGET %s: %s" % (os.path.basename(path), detail))
-            for path, detail in fails[:20]:
-                print("  FAIL %s: %s" % (os.path.basename(path), detail))
-            if args.gate_t3 and fails:
+            results = [future.result() for future in t3]
+            complete = not args.filter
+            names = [os.path.basename(path) for eco, path in corpus]
+            errors = ["%s: %s" % (name, res["error"]) for name, res in zip(names, results) if res["error"]]
+            # a brick of which nothing was compared says nothing of its export: its names are other names than the export's,
+            # or the reference does not hold it
+            compared_none = ["%s: no zone of it was compared (%s)"
+                             % (name, "no reference of " + ", ".join(res["no_reference"]) if res["no_reference"] else "it wrote none")
+                             for name, res in zip(names, results) if not res["compared"] and not res["error"]]
+            found = dict(((eco, rel), words) for (eco, path), res in zip(corpus, results) for rel, words in res["differences"].items())
+            as_listed, others, gone = references.listed_differences(found, EXPECTED_DIFFERENCES, complete)
+            missing = references.not_produced(references.reference_files(args.ref, REFERENCES), [p for res in results for p in res["compared"]])
+            equal = sum(res["equal"] for res in results)
+            print("T3: %d bricks, %d export failures; %d zones and ligo zones equal to their reference (%d x87 word flips), %d differ as "
+                  "listed, %d differ, %d without a reference"
+                  % (len(results), len(errors), equal, sum(res["flips"] for res in results), len(as_listed), len(others),
+                     sum(len(res["no_reference"]) for res in results)))
+            lines = ["differs as listed (EXPECTED_DIFFERENCES) %s/%s: %s" % (key + (found[key],)) for key in as_listed]
+            fails = (["FAIL %s" % text for text in errors + compared_none]
+                     + ["DIFF %s/%s: %s%s" % (key + (found[key], " (listed: %s)" % EXPECTED_DIFFERENCES[key] if key in EXPECTED_DIFFERENCES else ""))
+                        for key in others]
+                     + ["EXPECTED DIFFERENCE GONE: %s/%s no longer differs from the reference (take it off EXPECTED_DIFFERENCES)" % key
+                        for key in gone])
+            floor = references.below_floor("zones and ligo zones equal to their reference", equal, args.min_equal)
+            for line in lines + fails[:40] + references.not_produced_lines(missing, complete) + ([floor] if floor else []):
+                print("  " + line)
+            if args.gate_t3 and (fails or (complete and missing) or floor):
                 rc = 1
 
     return rc

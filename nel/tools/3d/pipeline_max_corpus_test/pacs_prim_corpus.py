@@ -12,7 +12,9 @@ desert/jungle/lacustre/primes_racines ecosystems) and runs:
         ~/pipeline_export/ecosystems/<eco>/pacs_prim/<name>.pacs_prim: equal bytes are equal; files
         whose bytes differ are parsed and their XML trees compared (xml_compare.py: structure exactly,
         numbers within 1e-5), and only a parsed difference counts. A source with zero PACS
-        primitives (exit code 3, no output) is expected to have no reference either.
+        primitives (exit code 3, no output) has no reference either: --gate-t3 fails on a reference
+        no file writes any more (references.py), and on fewer files equal to their reference than
+        --min-identical.
 
 The process names the primitives of a file after the file, into the folder of its ecosystem: files of one name in two
 source folders of an ecosystem write one output, an asset error printed with all its writers (same_name.py, against the
@@ -29,8 +31,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of 
 import xml_compare  # same-directory parsed XML comparison
 import corpus_folders  # the folders: the reference (required) and the defaults
 import workspace  # the source folders of the export processes, as the workspace gives them
+import references  # the references not produced, the floors
 import round_trip  # the round trip of the corpus tool and its verdict
 import same_name  # the outputs of one name several files of a project write
+
+# the outputs of the process this gate compares: their folders in the reference, and their extension
+REFERENCES = (("ecosystems/*/pacs_prim", ".pacs_prim"),)
 
 # the kinds of output whose writers this script holds against the list of same_name.py
 SAME_NAME_KINDS = ("pacs_prim",)
@@ -72,7 +78,9 @@ def main():
     ap.add_argument("--t2", action="store_true")
     ap.add_argument("--t3", action="store_true")
     ap.add_argument("--all", action="store_true")
-    ap.add_argument("--gate-t3", action="store_true")
+    ap.add_argument("--gate-t3", action="store_true", help="fail on the T3 results the docstring lists")
+    ap.add_argument("--min-identical", type=int, default=0,
+                    help="--gate-t3: the least count of files equal to their reference (byte-identical or as parsed XML)")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     ap.add_argument("--same-name-list", metavar="FILE", default=same_name.LIST,
                     help="the outputs of one name several files of a project write, as the graphics folder has them (the "
@@ -111,8 +119,6 @@ def main():
     print("corpus: %d pacs_prim-source .max files" % len(corpus))
     print(workspace.left_out_line(args.graphics, args.workspace, SOURCES))
 
-    have_ref = args.t3  # T3 requires --ref (checked above)
-
     def process_file(indexed):
         idx, (eco, path) = indexed
         res = {"eco": eco, "path": path, "t1": None, "t2": None, "t3": None}
@@ -126,10 +132,10 @@ def main():
             r = subprocess.run(export_command(export_bin, path, out), capture_output=True, text=True)
             if r.returncode == 3:
                 res["t3"] = ("nothing", None)
-            elif r.returncode != 0:
-                res["t3"] = ("exportfail", r.stderr[-300:] if r.stderr else "")
+            elif r.returncode != 0 or not os.path.isfile(out):
+                res["t3"] = ("exportfail", (r.stderr[-300:] if r.stderr else "") + ("" if r.returncode else "exit code 0 and no file"))
             else:
-                ref = os.path.join(args.ref, "ecosystems", eco, "pacs_prim", base + ".pacs_prim")
+                ref = res["ref"] = os.path.join(args.ref, "ecosystems", eco, "pacs_prim", base + ".pacs_prim")
                 if not os.path.isfile(ref):
                     res["t3"] = ("noref", None)
                 elif open(out, "rb").read() == open(ref, "rb").read():
@@ -191,11 +197,12 @@ def main():
         print("T1: %d pass, %d fail; T2: %d pass, %d fail" % (t1_pass, t1_fail, t2_pass, t2_fail))
     if args.t3:
         print("T3: %d nothing-to-export, %d export failures" % (nothing, export_fail))
-        if have_ref:
-            print("    %d byte-identical, %d equal as parsed XML (bytes differ), %d differ as parsed XML, %d without ref"
-                  % (match, parsed, diff, noref))
-        else:
-            print("    (no --ref directory: byte-compare skipped)")
+        print("    %d byte-identical, %d equal as parsed XML (bytes differ), %d differ as parsed XML, %d without ref"
+              % (match, parsed, diff, noref))
+        missing = references.not_produced(references.reference_files(args.ref, REFERENCES), [res.get("ref") for res in results])
+        floor = references.below_floor("files of PACS primitives equal to their reference", match + parsed, args.min_identical)
+        for line in references.not_produced_lines(missing, True) + ([floor] if floor else []):
+            print("    " + line)
 
     fails = t1_fail + t2_fail + export_fail
     # the primitives of one name several files of an ecosystem write: asset errors, held against the list
@@ -203,8 +210,8 @@ def main():
         same_name.named_after_files("pacs_prim", ".pacs_prim", [("ecosystems/" + eco, path) for eco, path in corpus],
                                     args.graphics),
         args.same_name_list, SAME_NAME_KINDS, True)
-    if args.gate_t3 and have_ref:
-        fails += diff
+    if args.gate_t3 and args.t3:
+        fails += diff + len(missing) + (1 if floor else 0)
     return 1 if fails else 0
 
 

@@ -9,9 +9,9 @@ For every shape-corpus .max (the same enumeration shape_corpus.py drives):
 
 Every shape produced by BOTH routes must be BYTE-IDENTICAL (same extraction, same NL3D build
 calls, same host — the glTF hop is supposed to be lossless; a float-noise verdict already means
-an encoding leak). Shapes only the direct route produces are bucketed by the via-route's skip
-classes (multilod, morpher-mrm, ... — staged coverage, tracked not failed); shapes only the via
-route produces are always failures.
+an encoding leak). A shape only one of the routes produces is a failure of the gate as well: the
+skip classes of both routes (multilod, morpher-mrm, ...) say what a tool left out. An output both
+routes lose is seen by neither: --gate has a floor for each kind of output.
 
 The other outputs of a file are compared the same way with those of the tool of their process. The instance groups
 and the collision meshes of a ligo brick are those of the ligo process, as the converter carries them: the direct
@@ -56,6 +56,7 @@ import veget_corpus  # microveget source enumeration (VegetSourceDirectories)
 import clod_corpus   # character-lod source enumeration
 import cmb_corpus    # collision-mesh sources (RBankCmbSourceDirectories; ligo bricks = zone corpus)
 import skel_corpus   # skeleton source enumeration (SkelSourceDirectories)
+import references  # the floors
 import tool_failures # the list of the tools expected to fail on files
 import workspace  # what the lists of the workspace leave out
 import corpus_folders  # the folders: the smallbanks (required), the defaults, the outputs of the run
@@ -204,9 +205,11 @@ def main():
                     help="run the tools that take --frame at the time each file was saved at, not at frame 0")
     ap.add_argument("--keep-diff", action="store_true",
                     help="keep the per-file artifacts of mismatching files")
-    ap.add_argument("--gate", action="store_true", help="fail on any diff / via-only shape")
+    ap.add_argument("--gate", action="store_true", help="fail on any output that differs or that one route alone writes")
     ap.add_argument("--min-identical", type=int, default=0,
                     help="minimum byte-identical co-produced shape count for --gate")
+    ap.add_argument("--min-igs", type=int, default=0,
+                    help="minimum byte-identical co-produced instance group count for --gate")
     ap.add_argument("--min-anims", type=int, default=0,
                     help="minimum byte-identical co-produced anim count for --gate")
     ap.add_argument("--min-zones", type=int, default=0,
@@ -518,6 +521,7 @@ def main():
                 vpath = vmap.get(name)
                 if not vpath:
                     direct_only.append(name)
+                    mismatch = True
                     continue
                 a = open(dpath, "rb").read()
                 b = open(vpath, "rb").read()
@@ -680,7 +684,7 @@ def main():
     floateq = []
     diffs = []
     via_only = []
-    direct_only = 0
+    direct_only = []
     tool_fail = []
     tool_fail_expected = []
     skip_direct = collections.Counter()
@@ -716,7 +720,8 @@ def main():
             diffs.append("%s:%s" % (res["proj"], n))
         for n in res.get("via_only", []):
             via_only.append("%s:%s:%s" % (res["proj"], os.path.basename(res["path"]), n))
-        direct_only += len(res.get("direct_only", []))
+        for n in res.get("direct_only", []):
+            direct_only.append("%s:%s:%s" % (res["proj"], os.path.basename(res["path"]), n))
         skip_direct.update(res.get("direct_skips", {}))
         skip_via.update(res.get("gltf_skips", {}))
         skip_via.update(res.get("via_skips", {}))
@@ -727,9 +732,9 @@ def main():
     print("GLTF DIFFERENTIAL: %d files (%d stubs); co-produced: %d byte-identical shapes + "
           "%d byte-identical igs + %d byte-identical anims + %d byte-identical zone files + "
           "%d byte-identical process files, %d float-eq, %d diff; "
-          "%d direct-only (staged coverage), %d via-only"
+          "%d direct-only, %d via-only"
           % (len(results), stubs, ident, ig_ident, anim_ident, zone_ident, single_ident,
-             len(floateq), len(diffs), direct_only, len(via_only)))
+             len(floateq), len(diffs), len(direct_only), len(via_only)))
     if skip_direct:
         print("    direct skip classes: %s" % ", ".join("%s=%d" % kv for kv in skip_direct.most_common()))
     if skip_via:
@@ -738,6 +743,8 @@ def main():
         print("    FLOATEQ %s" % s)
     for s in diffs[:20]:
         print("    DIFF %s" % s)
+    for s in direct_only[:20]:
+        print("    DIRECT-ONLY %s" % s)
     for s in via_only[:20]:
         print("    VIA-ONLY %s" % s)
     for s in tool_fail[:10]:
@@ -749,15 +756,15 @@ def main():
     if args.gate:
         # The glTF hop must be lossless: every co-produced shape byte-identical. Float-noise
         # against our own direct output is an encoding leak, not tolerance material.
-        fails += len(diffs) + len(floateq) + len(via_only)
-        if ident < args.min_identical:
-            fails += 1
-        if anim_ident < args.min_anims:
-            fails += 1
-        if zone_ident < args.min_zones:
-            fails += 1
-        if single_ident < args.min_singles:
-            fails += 1
+        fails += len(diffs) + len(floateq) + len(direct_only) + len(via_only)
+        # an output both routes lose leaves nothing to compare: the count of each kind has a floor
+        for what, count, floor in (("shapes", ident, args.min_identical), ("instance groups", ig_ident, args.min_igs),
+                                   ("animations", anim_ident, args.min_anims), ("zone files", zone_ident, args.min_zones),
+                                   ("process files", single_ident, args.min_singles)):
+            line = references.below_floor("%s byte-identical by both routes" % what, count, floor)
+            if line:
+                print("    " + line)
+                fails += 1
     return 1 if fails else 0
 
 
