@@ -110,6 +110,7 @@ namespace NLGUI
         ,
 									_MaxHistoric(0),
 									_CurrentHistoricIndex(-1),
+									_HistoricDraftCursorPos(0),
 									_PrevNumLine(1),
 									_EntryType(Text),
 									_Setupped(false),
@@ -1141,7 +1142,8 @@ namespace NLGUI
 					// update historic.
 					if(_MaxHistoric)
 					{
-						if( !_InputString.empty() )
+						// the same text several times in a row is kept once
+						if( !_InputString.empty() && (_Historic.empty() || _Historic.front() != _InputString) )
 						{
 							_Historic.push_front(_InputString);
 							if(_Historic.size()>_MaxHistoric)

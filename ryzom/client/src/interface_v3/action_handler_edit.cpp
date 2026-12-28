@@ -364,15 +364,27 @@ class CAHEditPreviousLine : public CAHEdit
 	{
 		if (_GroupEdit->getMaxHistoric() && (! _GroupEdit->getViewText()->getMultiLine()))
 		{
-			// Get the start of the string.
-			::u32string	startStr= _GroupEdit->getInputStringRef().substr(0, _GroupEdit->getCursorPos());
+			const ::u32string	inputStr= _GroupEdit->getInputStringRef();
 
-			// Search all historic string that match startStr.
-			for(sint i=_GroupEdit->getCurrentHistoricIndex()+1;i<(sint)_GroupEdit->getNumHistoric();i++)
+			// A text of the historic that was edited is a new unfinished text: search from the newest again.
+			sint	current= _GroupEdit->getCurrentHistoricIndex();
+			if( current>=0 && _GroupEdit->getHistoric(current)!=inputStr )
+				current= -1;
+
+			// Get the start of the string. The cursor goes to the end of the texts found, so keep the one of the unfinished text.
+			const sint32	startLen= current==-1 ? _GroupEdit->getCursorPos() : _GroupEdit->getHistoricDraftCursorPos();
+			const ::u32string	startStr= inputStr.substr(0, startLen);
+
+			// Search all historic string that match startStr. Skip the text already shown.
+			for(sint i=current+1;i<(sint)_GroupEdit->getNumHistoric();i++)
 			{
-				if( _GroupEdit->getHistoric(i).compare(0, _GroupEdit->getCursorPos(), startStr)==0 )
+				if( _GroupEdit->getHistoric(i)!=inputStr && _GroupEdit->getHistoric(i).compare(0, startLen, startStr)==0 )
 				{
+					// Keep the unfinished text, edit_next_line gives it back.
+					if( current==-1 )
+						_GroupEdit->setHistoricDraft(inputStr, startLen);
 					_GroupEdit->setInputStringRef (_GroupEdit->getHistoric(i));
+					_GroupEdit->setCursorPos((sint32)_GroupEdit->getInputStringRef().length());
 					_GroupEdit->setCurrentHistoricIndex(i);
 					break;
 				}
@@ -434,21 +446,30 @@ class CAHEditNextLine : public CAHEdit
 {
 	void actionPart () NL_OVERRIDE
 	{
-		if( (! _GroupEdit->getViewText()->getMultiLine()) && _GroupEdit->getMaxHistoric() && _GroupEdit->getCurrentHistoricIndex()>0)
+		if( (! _GroupEdit->getViewText()->getMultiLine()) && _GroupEdit->getMaxHistoric() && _GroupEdit->getCurrentHistoricIndex()>=0)
 		{
-			// Get the start of the string.
-			::u32string	startStr= _GroupEdit->getInputStringRef().substr(0, _GroupEdit->getCursorPos());
+			const ::u32string	inputStr= _GroupEdit->getInputStringRef();
 
-			// Search all historic string that match startStr.
-			for(sint i=_GroupEdit->getCurrentHistoricIndex()-1;i>=0;i--)
+			// The text was edited since: keep it.
+			sint	i= _GroupEdit->getCurrentHistoricIndex();
+			if( _GroupEdit->getHistoric(i)!=inputStr )
+				return;
+
+			// Get the start of the string.
+			const sint32	startLen= _GroupEdit->getHistoricDraftCursorPos();
+			const ::u32string	startStr= inputStr.substr(0, startLen);
+
+			// Search all historic string that match startStr. Skip the text already shown.
+			for(i--;i>=0;i--)
 			{
-				if( _GroupEdit->getHistoric(i).compare(0, _GroupEdit->getCursorPos(), startStr)==0 )
-				{
-					_GroupEdit->setInputStringRef (_GroupEdit->getHistoric(i));
-					_GroupEdit->setCurrentHistoricIndex(i);
+				if( _GroupEdit->getHistoric(i)!=inputStr && _GroupEdit->getHistoric(i).compare(0, startLen, startStr)==0 )
 					break;
-				}
 			}
+
+			// After the newest one, give back the unfinished text, with its cursor.
+			_GroupEdit->setInputStringRef (i>=0 ? _GroupEdit->getHistoric(i) : _GroupEdit->getHistoricDraft());
+			_GroupEdit->setCursorPos(i>=0 ? (sint32)_GroupEdit->getInputStringRef().length() : startLen);
+			_GroupEdit->setCurrentHistoricIndex(i);
 		}
 		else if (_GroupEdit->getViewText()->getMultiLine())
 		{

@@ -121,6 +121,10 @@ namespace NLGUI
 		void	setCurrentHistoricIndex (sint32 index) {_CurrentHistoricIndex=index;}
 		const ::u32string	&getHistoric(uint32 index) const {return _Historic[index];}
 		uint32	getNumHistoric() const {return (uint32)_Historic.size ();}
+		// Get / set the unfinished text, typed before going in the historic, and its cursor. What is before that cursor is the text to search.
+		const ::u32string	&getHistoricDraft() const {return _HistoricDraft;}
+		sint32	getHistoricDraftCursorPos() const {return _HistoricDraftCursorPos;}
+		void	setHistoricDraft(const ::u32string &draft, sint32 cursorPos) {_HistoricDraft=draft; _HistoricDraftCursorPos=cursorPos;}
 
 		// Get on change action handler
 		const std::string	&getAHOnChange() const {return _AHOnChange;}
@@ -243,6 +247,8 @@ namespace NLGUI
 		THistoric	_Historic;
 		uint32		_MaxHistoric;
 		sint32		_CurrentHistoricIndex;
+		::u32string	_HistoricDraft;
+		sint32		_HistoricDraftCursorPos;
 		sint32      _PrevNumLine;
 
 		// Action Handler
