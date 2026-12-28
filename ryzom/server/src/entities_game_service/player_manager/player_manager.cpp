@@ -1910,32 +1910,39 @@ void CPlayerManager::characterRenamed(uint32 charId, const std::string &newName)
 
 
 //---------------------------------------------------
-// Synchronize client ryzom time and day:
+// Send the offset of the Ryzom clock to a client:
 //---------------------------------------------------
-void CPlayerManager::synchronizeClientRyzomTime( uint32 ticks, float time, uint32 day )
+void CPlayerManager::synchronizeClientRyzomTime( const NLMISC::CEntityId &charId )
 {
-	H_AUTO(CPlayerManagerSynchronizeClientRyzomTime);
-	
+	CBitMemStream bms;
+	if ( ! GenericMsgManager.pushNameToStream( "CONNECTION:TIME_DATE_SYNCHRO", bms) )
+	{
+		nlwarning("Msg name CONNECTION:TIME_DATE_SYNCHRO not found");
+		return;
+	}
+
+	uint32 offset = CTimeDateSeasonManager::getRyzomTimeReference().getTickOffset();
+	bms.serial( offset );
+
+	CMessage msgout( "IMPULSION_ID" );
+	CEntityId id = charId;
+	msgout.serial( id );
+	msgout.serialBufferWithSize((uint8*)bms.buffer(), bms.length());
+	CUnifiedNetwork::getInstance()->send( NLNET::TServiceId(id.getDynamicId()), msgout );
+}
+
+//---------------------------------------------------
+// Send the offset of the Ryzom clock to all clients:
+//---------------------------------------------------
+void CPlayerManager::synchronizeClientsRyzomTime()
+{
+	H_AUTO(CPlayerManagerSynchronizeClientsRyzomTime);
+
 	for( TMapPlayers::const_iterator it = _Players.begin(); it != _Players.end(); ++it )
 	{
 		CCharacter * c = (*it).second.Player->getActiveCharacter();
 		if( c )
-		{
-			CMessage msgout( "IMPULSION_ID" );
-			CEntityId entityId = static_cast<CEntityId>(c->getId());
-			msgout.serial( entityId );
-			CBitMemStream bms;
-			if ( ! GenericMsgManager.pushNameToStream( "CONNECTION:TIME_DATE_SYNCHRO", bms) )
-			{
-				nlwarning("<cbClientTimeSync> Msg name CONNECTION:TIME_DATE_SYNCHRO not found");
-				return;
-			}
-			bms.serial( ticks );
-			bms.serial( time );
-			bms.serial( day );
-			msgout.serialBufferWithSize((uint8*)bms.buffer(), bms.length());
-			sendMessageViaMirror( NLNET::TServiceId(c->getId().getDynamicId()), msgout );
-		}
+			synchronizeClientRyzomTime( c->getId() );
 	}
 }
 

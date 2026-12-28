@@ -193,6 +193,10 @@ public:
 	// reset tick offet
 	inline void resetTickOffset() { _TickOffset = 0; }
 
+	// set / get tick offset: the ticks the clock is ahead of the game cycle
+	inline void setTickOffset( uint32 offset ) { _TickOffset = offset; }
+	inline uint32 getTickOffset() const { return _TickOffset; }
+
 
 private:
 	CStaticLightCycle	_StaticLightCycleSheet;

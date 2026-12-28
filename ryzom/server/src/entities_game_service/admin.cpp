@@ -252,6 +252,7 @@ AdminCommandsInit[] =
 		// CSR commands
 		"motd",								false,
 		"broadcast",						false,
+		"addTime",							false,
 		"summon",							true,
 		"dismiss",							true,
 		"teleport",							true,
@@ -696,6 +697,57 @@ void initPositionFlags(const std::string & fileName)
 		CPositionFlagManager::getInstance().loadFromFile(fileName);
 	}
 	PositionFlagsFileName = fileName;
+}
+
+// The Ryzom clock is the game cycle plus an offset. The command addTime only moves the offset: the game cycle, that
+// missions, pets and other timers save, never jumps.
+static const char *const RyzomTimeOffsetFile = "ryzom_time_offset.bin";
+
+struct CRyzomTimeOffsetLoadCallback : public IBackupFileReceiveCallback
+{
+	virtual void callback(const CFileDescription& fileDescription, NLMISC::IStream& dataStream) NL_OVERRIDE
+	{
+		// no file: the command was never used
+		if (fileDescription.FileName.empty())
+			return;
+
+		try
+		{
+			uint32 offset;
+			dataStream.serialVersion(0);
+			dataStream.serial(offset);
+			CTimeDateSeasonManager::getRyzomTimeNoConstReference().setTickOffset(offset);
+			nlinfo("Ryzom clock: %u ticks ahead of the game cycle", offset);
+		}
+		catch (const Exception &e)
+		{
+			nlwarning("Can't read %s: %s", RyzomTimeOffsetFile, e.what());
+		}
+	}
+};
+
+void initRyzomTimeOffset()
+{
+	// the clock of a ring shard is not moved
+	if (!IsRingShard)
+		Bsi.syncLoadFile(RyzomTimeOffsetFile, new CRyzomTimeOffsetLoadCallback);
+}
+
+static void saveRyzomTimeOffset()
+{
+	uint32 offset = CTimeDateSeasonManager::getRyzomTimeReference().getTickOffset();
+	CBackupMsgSaveFile msg(RyzomTimeOffsetFile, CBackupMsgSaveFile::SaveFile, Bsi);
+	msg.DataMsg.serialVersion(0);
+	msg.DataMsg.serial(offset);
+	Bsi.sendFile(msg);
+}
+
+void sendRyzomTimeOffsetToAIS(NLNET::TServiceId serviceId)
+{
+	uint32 offset = CTimeDateSeasonManager::getRyzomTimeReference().getTickOffset();
+	CMessage msgout("RYZOM_TIME_OFFSET");
+	msgout.serial(offset);
+	sendMessageViaMirror(serviceId, msgout);
 }
 
 string getStringFromHash(const string &hash)
@@ -3044,6 +3096,51 @@ NLMISC_COMMAND( allowSummonPet, "autorize player summon it's pet one time only",
 // You can add here all variables to administrate this service.
 //
 //
+
+
+NLMISC_COMMAND(addTime, "Move the Ryzom clock (time of day, date, weather), without touching the timers. No parameter: only show the clock", "[<hours, -2160 to 2160> | reset]")
+{
+	if (args.size() > 1)
+		return false;
+
+	if (args.size() == 1)
+	{
+		if (IsRingShard)
+		{
+			log.displayNL("addTime: not available on a ring shard");
+			return true;
+		}
+
+		// 2160 hours = 90 days = one season. The clock never goes behind the game cycle
+		CRyzomTime &clock = CTimeDateSeasonManager::getRyzomTimeNoConstReference();
+		const sint32 minHours = -(sint32)std::min(clock.getTickOffset() / RYZOM_HOURS_IN_TICKS, 2160u);
+		sint32 hours;
+		if (args[0] == "reset")
+			clock.resetTickOffset();
+		else if (NLMISC::fromString(args[0], hours) && hours >= minHours && hours <= 2160)
+			clock.increaseTickOffset(hours * (sint32)RYZOM_HOURS_IN_TICKS);
+		else
+		{
+			log.displayNL("addTime: 'reset', or a number of hours between %d and 2160", minHours);
+			return true;
+		}
+
+		CTimeDateSeasonManager::tickUpdate();
+		saveRyzomTimeOffset();
+
+		uint32 offset = CTimeDateSeasonManager::getRyzomTimeReference().getTickOffset();
+		CMessage msgout("RYZOM_TIME_OFFSET");
+		msgout.serial(offset);
+		sendMessageViaMirror("AIS", msgout);
+		PlayerManager.synchronizeClientsRyzomTime();
+	}
+
+	const CRyzomTime &rt = CTimeDateSeasonManager::getRyzomTimeReference();
+	const uint32 minutes = (uint32)(rt.getRyzomTime() * 60.f);
+	log.displayNL("Ryzom clock: day %u, %02u:%02u, %s (%u ticks ahead of the game cycle)", rt.getRyzomDay(), minutes / 60, minutes % 60,
+		EGSPD::CSeason::toString(rt.getRyzomSeason()).c_str(), rt.getTickOffset());
+	return true;
+}
 
 
 NLMISC_DYNVARIABLE (float, RyzomTime, "Current ryzom time")
