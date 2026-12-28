@@ -994,6 +994,22 @@ NLMISC::CBitMemStream Msgin( true ); // global to avoid useless realloc
 
 
 /*
+ * Return true if an EGS can receive the messages sent via the mirror (sendMessageViaMirror discards them before)
+ */
+static bool isEGSMirrorReady()
+{
+	const CMirror &mirror = CFrontEndService::instance()->entityContainer().mirrorInstance();
+	const vector<TServiceId> &services = CUnifiedNetwork::getInstance()->getConnectionList();
+	for (vector<TServiceId>::const_iterator it = services.begin(); it != services.end(); ++it)
+	{
+		if (CUnifiedNetwork::getInstance()->getServiceName(*it) == "EGS" && mirror.serviceHasMirrorReady(*it))
+			return true;
+	}
+	return false;
+}
+
+
+/*
  * handleReceivedMsg
  *
  * clienthost is NULL when handle message from a new client, in this case the first CAction *must* be a CActionLogin with a valid cookie
@@ -1074,6 +1090,15 @@ void CFeReceiveSub::handleReceivedMsg( CClientHost *clienthost )
 			if ( (!systemMode) || (code != SYSTEM_LOGIN_CODE) )
 			{
 				rejectReceivedMessage( NotSystemLoginCode );
+				return;
+			}
+
+			// Just after a start of the shard, CL_CONNECT would be lost and the client would wait for its characters
+			// forever. The cookie is not used up yet and the client keeps sending its LOGIN: a next one will be handled.
+			// While the shard is down, the client is accepted, to be told so (SERVER_DOWN).
+			if (!CFrontEndService::instance()->ShardDown && !isEGSMirrorReady())
+			{
+				nlinfo("FERECV: LOGIN from %s ignored, the EGS is not mirror ready yet", _CurrentInMsg->AddrFrom.asString().c_str());
 				return;
 			}
 
