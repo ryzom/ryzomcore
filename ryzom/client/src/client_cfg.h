@@ -596,6 +596,8 @@ struct CClientConfig
 	float			MaxHeadTargetDist;
 	/// Biggest angle (degrees) of the head of a homin towards the target.
 	uint			HeadMaxAngle;
+	/// Max angle between the head and the chest in a fight (degrees). 0 to only use HeadMaxAngle.
+	uint			HeadCombatAngle;
 	/// The head of a player starts to follow a target when it is ahead, within this angle (degrees) on each side.
 	uint			HeadStartAngle;
 	/// Biggest angle (degrees) of the head of a homin down.

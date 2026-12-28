@@ -607,6 +607,7 @@ CClientConfig::CClientConfig()
 	TPVMaxPitch			= 1.5f;
 	MaxHeadTargetDist	= 30.0f;
 	HeadMaxAngle		= 60;						// degrees
+	HeadCombatAngle		= 45;						// degrees
 	HeadStartAngle		= 30;						// degrees
 	HeadDownAngle		= 35;						// degrees
 	HeadTurnTime		= 600;						// ms
@@ -1272,6 +1273,8 @@ void CClientConfig::setValues()
 	READ_FLOAT_DEV(MaxHeadTargetDist)
 	// HeadMaxAngle
 	READ_INT_DEV(HeadMaxAngle)
+	// HeadCombatAngle
+	READ_INT_DEV(HeadCombatAngle)
 	// HeadStartAngle
 	READ_INT_DEV(HeadStartAngle)
 	// HeadDownAngle

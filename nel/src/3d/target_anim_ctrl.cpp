@@ -41,9 +41,13 @@ CTargetAnimCtrl::CTargetAnimCtrl()
 	DefaultWorldDirection.set(0,0,1,0);
 	MaxAngle= (float)Pi/3;
 	MaxDownAngle= (float)Pi/2;
+	MaxFatherAngle= 0.f;
 	MaxAngularVelocity= (float)(2*Pi);
 	SmoothTime= 0.f;
 	_SmoothWeight[0]= _SmoothWeight[1]= 0.f;
+	_FatherAngleWeight= 0.f;
+	_LastFatherAngle= 0.f;
+	_FatherAnglePart= 1.f;
 	_TargetChangeWeight[0]= _TargetChangeWeight[1]= 0.f;
 	_NewTarget= false;
 	Enabled= true;
@@ -92,6 +96,15 @@ static CQuat	slerpClosest(const CQuat &from, CQuat to, float factor)
 
 
 // ***************************************************************************
+static float	shortestAngle(CQuat rotation)
+{
+	rotation.normalize();
+	rotation.makeClosest(CQuat::Identity);
+	return rotation.getAngle();
+}
+
+
+// ***************************************************************************
 void	CTargetAnimCtrl::executeSmooth(CSkeletonModel *model, CBone *bone)
 {
 	// Only once per real frame, see execute()
@@ -127,6 +140,9 @@ void	CTargetAnimCtrl::executeSmooth(CSkeletonModel *model, CBone *bone)
 			_SmoothDirection= slerpClosest(CQuat::Identity, _TargetChange, _TargetChangeWeight[1]) * CurrentWorldDirection;
 	}
 	_LastEnabled= Enabled;
+	if(MaxFatherAngle>0.f)
+		_LastFatherAngle= MaxFatherAngle;
+	_FatherAngleWeight+= ((MaxFatherAngle>0.f ? 1.f : 0.f) - _FatherAngleWeight)*factor;
 
 	_SmoothWeight[0]+= ((Enabled ? 1.f : 0.f) - _SmoothWeight[0])*factor;
 	_SmoothWeight[1]+= (_SmoothWeight[0] - _SmoothWeight[1])*factor;
@@ -138,17 +154,42 @@ void	CTargetAnimCtrl::executeSmooth(CSkeletonModel *model, CBone *bone)
 	const CQuat	defaultLSDirection= rootInvBP * DefaultWorldDirection;
 	CQuat		wantedLSDirection= model->getWorldMatrix().getRot().conjugate() * _SmoothDirection;
 	wantedLSDirection.makeClosest(defaultLSDirection);
-	CAngleAxis	angleAxis= (wantedLSDirection * defaultLSDirection.conjugate()).getAngleAxis();
+	const CQuat	freeLSRotation= wantedLSDirection * defaultLSDirection.conjugate();
+	CAngleAxis	angleAxis= freeLSRotation.getAngleAxis();
 	clamp(angleAxis.Angle, -MaxAngle, MaxAngle);
 	CQuat		wantedLSRotation;
 	wantedLSRotation.setAngleAxis(angleAxis);
 
+	CBone		*boneParent= bone->getFatherId()==-1 ? nullptr : &model->Bones[bone->getFatherId()];
+	const CQuat	animLSRotation= getCurrentLSRotationFromBone(model, bone);
+
+	// The limit from the father, which the animation can turn far from the skeleton
+	if(boneParent && _FatherAngleWeight>0.001f)
+	{
+		const CQuat	invParentLSRotation= getCurrentLSRotationFromBone(model, boneParent).conjugate();
+		const float	maxAngle= std::max(_LastFatherAngle, shortestAngle(animLSRotation * invParentLSRotation));
+		// How far can it go from the animation to the target ?
+		float	part= 1.f;
+		if(shortestAngle(freeLSRotation * invParentLSRotation)>maxAngle)
+		{
+			part= 0.f;
+			for(float step= 0.5f; step>0.005f; step*= 0.5f)
+			{
+				if(shortestAngle(slerpClosest(animLSRotation, freeLSRotation, part+step) * invParentLSRotation)<=maxAngle)
+					part+= step;
+			}
+		}
+		// Much faster to go back than to return: the bone is quiet when the father goes from side to side.
+		const float	speed= part<_FatherAnglePart ? 2.f : 0.15f;
+		_FatherAnglePart+= (part - _FatherAnglePart)*(1.f - expf(-4.744f*speed*sceneDt/SmoothTime));
+		wantedLSRotation= slerpClosest(wantedLSRotation, slerpClosest(animLSRotation, freeLSRotation, _FatherAnglePart), _FatherAngleWeight);
+	}
+
 	// Blend with the animation
-	const CQuat	rotation= slerpClosest(getCurrentLSRotationFromBone(model, bone), wantedLSRotation, _SmoothWeight[1]);
+	const CQuat	rotation= slerpClosest(animLSRotation, wantedLSRotation, _SmoothWeight[1]);
 
 	// get it in bone local space.
 	const CQuat	boneBindPosInLS= rootInvBP * bone->getBoneBase().InvBindPos.getRot().conjugate();
-	CBone		*boneParent= bone->getFatherId()==-1 ? nullptr : &model->Bones[bone->getFatherId()];
 	CQuat		localRot= rotation * boneBindPosInLS;
 	if(boneParent)
 		localRot= boneParent->getLocalSkeletonMatrix().getRot().conjugate() * localRot;

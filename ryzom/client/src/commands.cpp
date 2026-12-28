@@ -182,11 +182,12 @@ NLMISC_COMMAND(follow, "Follow the target", "")
 }
 
 #if !FINAL_VERSION
-NLMISC_COMMAND(headMove, "Tune the head that follows the target until the client is closed. No parameter: show the values", "[start <degrees, 0 to 90> | angle <degrees, 0 to 90> | down <degrees, 0 to 80> | time <ms, 0 to 3000> | reset]")
+NLMISC_COMMAND(headMove, "Tune the head that follows the target until the client is closed. No parameter: show the values", "[start <degrees, 0 to 90> | angle <degrees, 0 to 90> | combat <degrees from the chest, 0 to 90> | down <degrees, 0 to 80> | time <ms, 0 to 3000> | reset]")
 {
 	if(args.size() == 1 && args[0] == "reset")
 	{
 		ClientCfg.HeadMaxAngle = 60;
+		ClientCfg.HeadCombatAngle = 45;
 		ClientCfg.HeadStartAngle = 30;
 		ClientCfg.HeadDownAngle = 35;
 		ClientCfg.HeadTurnTime = 600;
@@ -198,6 +199,8 @@ NLMISC_COMMAND(headMove, "Tune the head that follows the target until the client
 			return false;
 		if(args[0] == "angle" && value <= 90)
 			ClientCfg.HeadMaxAngle = value;
+		else if(args[0] == "combat" && value <= 90)
+			ClientCfg.HeadCombatAngle = value;
 		else if(args[0] == "start" && value <= 90)
 			ClientCfg.HeadStartAngle = value;
 		else if(args[0] == "down" && value <= 80)
@@ -210,8 +213,8 @@ NLMISC_COMMAND(headMove, "Tune the head that follows the target until the client
 	else if(!args.empty())
 		return false;
 
-	CInterfaceManager::getInstance()->displaySystemInfo(toString("headMove: start %u degrees, angle %u degrees, down %u degrees, time %u ms",
-		ClientCfg.HeadStartAngle, ClientCfg.HeadMaxAngle, ClientCfg.HeadDownAngle, ClientCfg.HeadTurnTime));
+	CInterfaceManager::getInstance()->displaySystemInfo(toString("headMove: start %u degrees, angle %u degrees, combat %u degrees, down %u degrees, time %u ms",
+		ClientCfg.HeadStartAngle, ClientCfg.HeadMaxAngle, ClientCfg.HeadCombatAngle, ClientCfg.HeadDownAngle, ClientCfg.HeadTurnTime));
 	return true;
 }
 #endif // !FINAL_VERSION

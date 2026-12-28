@@ -7568,6 +7568,9 @@ void CCharacterCL::updateHeadDirection(CEntityCL *target)
 	const bool player = isUser() || isPlayer();
 	const double maxAngle = (player || isNPC()) ? std::min(ClientCfg.HeadMaxAngle, 90u)*Pi/180.0 : Pi/3.0;
 	_TargetAnimCtrl.MaxAngle = (float)maxAngle;
+	// In a fight the stances turn the chest away from the legs, up to 80 degrees: the limit is from the chest.
+	const bool fight = (player || isNPC()) && _Mode == MBEHAV::COMBAT;
+	_TargetAnimCtrl.MaxFatherAngle = fight ? (float)(std::min(ClientCfg.HeadCombatAngle, 90u)*Pi/180.0) : 0.f;
 	if(player || isNPC())
 		_TargetAnimCtrl.MaxDownAngle = (float)(std::min(ClientCfg.HeadDownAngle, 80u)*Pi/180.0);
 	// The head starts to follow a target ahead, and lets it go at the limit: no back and forth for a target near one of them.

@@ -68,6 +68,11 @@ public:
 	float				MaxAngle;
 	/// For TargetMode, the Maximum angle down, from the horizontal. MaxAngle limits it too. Default to Pi/2 (no other limit)
 	float				MaxDownAngle;
+	/** For SmoothTime only: if not 0, the Maximum angle between the bone and its father, in place of MaxAngle. The animation of
+	 *	the bone can go over it, and the ctrl can then go as far. The bone does not follow each move of the father at the
+	 *	limit: it goes back quickly towards the animation, and returns slowly. Default to 0.
+	 */
+	float				MaxFatherAngle;
 	/// The Maximum Angular Velocity the ctrl can perform. Default to 2*Pi per second.
 	float				MaxAngularVelocity;
 	/** If not 0, the ctrl does not turn at MaxAngularVelocity: it blends with the animation of the bone in this time (sec), with
@@ -104,6 +109,11 @@ private:
 
 	/// For SmoothTime: the blend with the animation (0 to 1), after one and two low pass filters.
 	float				_SmoothWeight[2];
+	/// For SmoothTime: the blend from MaxAngle (0) to MaxFatherAngle (1), and the last MaxFatherAngle.
+	float				_FatherAngleWeight;
+	float				_LastFatherAngle;
+	/// For SmoothTime: the part of the way from the animation to the target allowed by MaxFatherAngle.
+	float				_FatherAnglePart;
 	/// For SmoothTime: the last world direction, and what is left (1 to 0) of the angle between the last target and this one.
 	NLMISC::CQuat		_SmoothDirection;
 	NLMISC::CQuat		_TargetChange;
