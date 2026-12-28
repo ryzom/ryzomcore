@@ -3554,11 +3554,12 @@ void CUserEntity::updateVisualDisplay()
 		// Show the mount
 		CCharacterCL *mount = dynamic_cast<CCharacterCL *>(EntitiesMngr.entity(_Mount));
 		if(mount)
-		{
 			mount->displayable(true);
 
-			showOrHideBodyParts( objectsVisible() );
-		}
+		// Show the body now, not at the next animation: the one of a character standing still can last 6 seconds.
+		for(uint i=0; i<_Instances.size(); ++i)
+			_Instances[i].showStaticFXs();
+		showOrHideBodyParts( objectsVisible() );
 
 		// Show the face
 		/*
