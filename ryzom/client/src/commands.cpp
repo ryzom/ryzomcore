@@ -181,6 +181,41 @@ NLMISC_COMMAND(follow, "Follow the target", "")
 	return true;
 }
 
+#if !FINAL_VERSION
+NLMISC_COMMAND(headMove, "Tune the head that follows the target until the client is closed. No parameter: show the values", "[start <degrees, 0 to 90> | angle <degrees, 0 to 90> | down <degrees, 0 to 80> | time <ms, 0 to 3000> | reset]")
+{
+	if(args.size() == 1 && args[0] == "reset")
+	{
+		ClientCfg.HeadMaxAngle = 60;
+		ClientCfg.HeadStartAngle = 30;
+		ClientCfg.HeadDownAngle = 35;
+		ClientCfg.HeadTurnTime = 600;
+	}
+	else if(args.size() == 2)
+	{
+		uint32 value;
+		if(!fromString(args[1], value))
+			return false;
+		if(args[0] == "angle" && value <= 90)
+			ClientCfg.HeadMaxAngle = value;
+		else if(args[0] == "start" && value <= 90)
+			ClientCfg.HeadStartAngle = value;
+		else if(args[0] == "down" && value <= 80)
+			ClientCfg.HeadDownAngle = value;
+		else if(args[0] == "time" && value <= 3000)
+			ClientCfg.HeadTurnTime = value;
+		else
+			return false;
+	}
+	else if(!args.empty())
+		return false;
+
+	CInterfaceManager::getInstance()->displaySystemInfo(toString("headMove: start %u degrees, angle %u degrees, down %u degrees, time %u ms",
+		ClientCfg.HeadStartAngle, ClientCfg.HeadMaxAngle, ClientCfg.HeadDownAngle, ClientCfg.HeadTurnTime));
+	return true;
+}
+#endif // !FINAL_VERSION
+
 NLMISC_COMMAND(where, "Ask information on the position", "")
 {
 	// Check parameters.

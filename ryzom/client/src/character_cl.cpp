@@ -313,6 +313,9 @@ CCharacterCL::CCharacterCL()
 
 	// Default is : entity has no bone for the head and Neck.
 	_HeadBoneId = -1;
+	_HeadControlable = true;
+	_HeadTargetSlot = CLFECOMMON::INVALID_SLOT;
+	_AnimBaseLoop = true;
 
 	_IsThereAMode = false;
 	_ImportantStepTime= 0.0;
@@ -3018,6 +3021,9 @@ KeyChosen:
 							if(animStatePtr)
 							{
 								child->animIndex(MOVE, animStatePtr->chooseAnim(_AnimJobSpecialisation, people(), getGender(), angToDest));
+								const CAnimation *childAnim = animStatePtr->getAnimation(child->animIndex(MOVE));
+								child->_HeadControlable = childAnim != nullptr && childAnim->headControlable();
+								child->_AnimBaseLoop = childAnim == nullptr || childAnim->isBaseLoop((uint)child->animIndex(MOVE));
 								child->playList()->setAnimation(MOVE, child->animId(MOVE));
 							}
 							// TEMP : \todo GUIGUI : Pour le moment on enlever le Blend sur les montures.
@@ -3052,7 +3058,9 @@ KeyChosen:
 					// Reverse ?
 					_AnimReversed[MOVE] = anim->isReverse();
 					// Is the head controlable.
-					_TargetAnimCtrl.Enabled = anim->headControlable();
+					_HeadControlable = anim->headControlable();
+					_AnimBaseLoop = anim->isBaseLoop((uint)animIndex(MOVE));
+					_TargetAnimCtrl.Enabled = _HeadControlable;
 					// Select the sound ID
 					_SoundId[MOVE] = anim->soundId();
 					// look in behaviour if there's a spell to play
@@ -7503,14 +7511,70 @@ bool CCharacterCL::getHeadPos(NLMISC::CVector &headPos)
 }// getHeadPos //
 
 //---------------------------------------------------
+// canHeadFollow :
+// Most animations of the homins do not let the head turn, and not the same ones for each gender. When a player or a homin NPC
+// (Type is Fauna for the creatures and the kamis) stands, sits or moves, a target is more important than the head of the animation.
+// The emotes, the spells and the attacks keep theirs.
+//---------------------------------------------------
+bool CCharacterCL::canHeadFollow() const
+{
+	// isPlayer() is false for the user.
+	if(!isUser() && !isPlayer() && !isNPC())
+		return false;
+	if(_Mode != MBEHAV::NORMAL && _Mode != MBEHAV::COMBAT && !isSit() && !isRiding())
+		return false;
+	if(animState(MOVE) == CAnimationStateSheet::Idle)
+		return true;
+	return _CurrentState != nullptr && (_CurrentState->Move || _CurrentState->Rotation) && !_CurrentState->Attack;
+}// canHeadFollow //
+
+//---------------------------------------------------
+// headBodyYaw :
+// The direction of a rider is not updated on the mount. While turning on the spot, dir() is the direction at the start of the turn.
+//---------------------------------------------------
+double CCharacterCL::headBodyYaw() const
+{
+	if(isRiding() && _Mount != CLFECOMMON::INVALID_SLOT)
+	{
+		const CCharacterCL *mount = dynamic_cast<const CCharacterCL *>(EntitiesMngr.entity(_Mount));
+		if(mount != nullptr)
+			return mount->headBodyYaw();
+	}
+	const double startAngle = atan2(dir().y, dir().x);
+	if(_CurrentState == nullptr || !_CurrentState->Rotation)
+		return startAngle;
+	const double animLength = EAM->getAnimationLength(animId(MOVE));
+	if(animLength <= 0.0)
+		return startAngle;
+	const double angToEnd = computeShortestAngle(startAngle, atan2(_DirEndAnim.y, _DirEndAnim.x));
+	return startAngle + angToEnd*std::min(animOffset(MOVE)/animLength, 1.0);
+}// headBodyYaw //
+
+//---------------------------------------------------
 // updateHeadDirection :
 // Update the head Direction.
 //---------------------------------------------------
 void CCharacterCL::updateHeadDirection(CEntityCL *target)
 {
+	_TargetAnimCtrl.Enabled = _HeadControlable;
+	_TargetAnimCtrl.SmoothTime = (float)ClientCfg.HeadTurnTime*0.001f;
+	const bool player = isUser() || isPlayer();
+	const double maxAngle = (player || isNPC()) ? std::min(ClientCfg.HeadMaxAngle, 90u)*Pi/180.0 : Pi/3.0;
+	_TargetAnimCtrl.MaxAngle = (float)maxAngle;
+	if(player || isNPC())
+		_TargetAnimCtrl.MaxDownAngle = (float)(std::min(ClientCfg.HeadDownAngle, 80u)*Pi/180.0);
+	// The head starts to follow a target ahead, and lets it go at the limit: no back and forth for a target near one of them.
+	// An NPC does not turn to the target that the server gives it, and nobody turns while sitting: the head starts at the limit,
+	// and lets it go 15 degrees after.
+	const bool canTurn = player && !isSit();
+	const double startAngle = canTurn ? std::min(ClientCfg.HeadStartAngle*Pi/180.0, maxAngle) : maxAngle;
+	const double stopAngle = canTurn ? maxAngle : maxAngle + Pi/12.0;
+	const double followAngle = _HeadTargetSlot == _TargetSlot ? stopAngle : startAngle;
+	const CLFECOMMON::TCLEntityId lastHeadTarget = _HeadTargetSlot;
+	_HeadTargetSlot = CLFECOMMON::INVALID_SLOT;
 	// Does the entity got a target to track with the head ?
-	// No head targeting if the target slot is the same as the entity slot
-	if(_TargetSlot!=CLFECOMMON::INVALID_SLOT && _TargetSlot!=_Slot)
+	// No head targeting if the target slot is the same as the entity slot, or if it is the mount under the rider.
+	if(_TargetSlot!=CLFECOMMON::INVALID_SLOT && _TargetSlot!=_Slot && !(isRiding() && _TargetSlot==_Mount))
 	{
 		// Is the target allocated.
 		if(target != nullptr)
@@ -7521,13 +7585,23 @@ void CCharacterCL::updateHeadDirection(CEntityCL *target)
 			{
 				// Do not orientate the head to the target if behind.
 				vectDist.normalize();
-				if(fabs(angleBetween2Vect(dir(), vectDist)) < Pi/3.0)
+				if(fabs(computeShortestAngle(headBodyYaw(), atan2(vectDist.y, vectDist.x))) < followAngle)
 				{
 					CVector targetheadPos;
 					if(target->getHeadPos(targetheadPos))
 					{
+						_HeadTargetSlot = _TargetSlot;
+						if(lastHeadTarget != _TargetSlot)
+							_TargetAnimCtrl.newTarget();
 						_TargetAnimCtrl.Mode = CTargetAnimCtrl::TargetMode;
 						_TargetAnimCtrl.WorldTarget = targetheadPos;
+						if(canHeadFollow())
+						{
+							// Out of combat and standing still, the head does not stare at the target: the animations played from
+							// time to time (look around, stretch...) take it back.
+							if(animState(MOVE) != CAnimationStateSheet::Idle || _Mode == MBEHAV::COMBAT || _AnimBaseLoop)
+								_TargetAnimCtrl.Enabled = true;
+						}
 						return;
 					}
 				}
@@ -7535,6 +7609,8 @@ void CCharacterCL::updateHeadDirection(CEntityCL *target)
 		}
 	}
 
+	if(lastHeadTarget != CLFECOMMON::INVALID_SLOT)
+		_TargetAnimCtrl.newTarget();
 	_TargetAnimCtrl.Mode = CTargetAnimCtrl::DirectionMode;
 	CMatrix frontMat;
 	frontMat.setRot(CVector::I, front(), CVector::K, true);
