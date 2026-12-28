@@ -5502,7 +5502,10 @@ ADD_METHOD(void CCharacterCL::playToEndAnim(const double &startTimeOffset, doubl
 				double t1 = animRunSpeed-animWalkSpeed;
 				double t2 =      speed()-animWalkSpeed;
 				runFactor(t2/t1);
-				double mixLength = runFactor()*animRunLength + (1.0-runFactor())*animWalkLength;
+				// Time for a stride at the current speed. The distance of the stride is mixed (see getTheMove), not its time: the
+				// walk is slow but long, and a mix of the times would move the character slower than its speed.
+				const double mixStride = runFactor()*animRunSpeed*animRunLength + (1.0-runFactor())*animWalkSpeed*animWalkLength;
+				double mixLength = mixStride/speed();
 				double animTimeOffWalk = animOffset(MOVE) + animWalkLength/mixLength*length;
 				if(animTimeOffWalk > animWalkLength)
 				{
