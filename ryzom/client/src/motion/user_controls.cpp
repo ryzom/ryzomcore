@@ -840,6 +840,18 @@ void CUserControls::commonMove()
 			}
 
 
+			// Strafe keys, until the free look takes them to turn: no stop while waiting to know if the right click is a long one
+			if ( !(isSwimming() || isRiding())
+				&& (!EventsListener.isMouseButtonDown (rightButton) || (T1-_RightClickStart) <= _TimeLongClick) )
+			{
+				// Strafe Left
+				if(Actions.valide("strafe_left"))
+					_DirectionMove |= left;
+				// Strafe Right
+				if(Actions.valide("strafe_right"))
+					_DirectionMove |= right;
+			}
+
 			// if Right button down
 			if (EventsListener.isMouseButtonDown (rightButton))
 			{
@@ -878,16 +890,6 @@ void CUserControls::commonMove()
 					if((T1 -_LeftClickStart ) > _TimeBeforeMouseSlide)
 						// FullMode (hide mouse...) only if longClick
 						cameraLook(T1-_LeftClickStart > _TimeLongClick);
-				}
-
-				if ( ! (isSwimming() || isRiding()))
-				{
-					// Strafe Left
-					if(Actions.valide("strafe_left"))
-						_DirectionMove |= left;
-					// Strafe Right
-					if(Actions.valide("strafe_right"))
-						_DirectionMove |= right;
 				}
 
 				if( !UserEntity->isSit() && !UserEntity->isAFK() )
