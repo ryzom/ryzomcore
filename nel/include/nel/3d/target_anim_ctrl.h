@@ -66,8 +66,15 @@ public:
 	NLMISC::CQuat		DefaultWorldDirection;
 	///	The Maximum angle of rotation that can be performed between the Default Direction and Current Direction. Default to Pi/3
 	float				MaxAngle;
+	/// For TargetMode, the Maximum angle down, from the horizontal. MaxAngle limits it too. Default to Pi/2 (no other limit)
+	float				MaxDownAngle;
 	/// The Maximum Angular Velocity the ctrl can perform. Default to 2*Pi per second.
 	float				MaxAngularVelocity;
+	/** If not 0, the ctrl does not turn at MaxAngularVelocity: it blends with the animation of the bone in this time (sec), with
+	 *	a slow start and a slow end, and goes from one target to another in the same way (see newTarget). Between the changes it
+	 *	follows the target without a delay, whatever the skeleton does. Default to 0.
+	 */
+	float				SmoothTime;
 	// @}
 
 
@@ -78,6 +85,9 @@ public:
 
 	/// Called at compute() time.
 	virtual	void		execute(CSkeletonModel *model, CBone *bone) NL_OVERRIDE;
+
+	/// For SmoothTime: to call when the target or the mode changes, to go smoothly to the new one.
+	void				newTarget() { _NewTarget= true; }
 
 
 private:
@@ -92,7 +102,20 @@ private:
 	bool				_LastEnabled;
 	bool				_EnableToDisableTransition;
 
+	/// For SmoothTime: the blend with the animation (0 to 1), after one and two low pass filters.
+	float				_SmoothWeight[2];
+	/// For SmoothTime: the last world direction, and what is left (1 to 0) of the angle between the last target and this one.
+	NLMISC::CQuat		_SmoothDirection;
+	NLMISC::CQuat		_TargetChange;
+	float				_TargetChangeWeight[2];
+	bool				_NewTarget;
+
 	NLMISC::CQuat		getCurrentLSRotationFromBone(CSkeletonModel *model, CBone *bone);
+
+	/// The direction of the target in the world, for TargetMode.
+	void				computeTargetDirection(CBone *bone);
+	/// execute() with SmoothTime.
+	void				executeSmooth(CSkeletonModel *model, CBone *bone);
 };
 
 

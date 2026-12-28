@@ -40,7 +40,12 @@ CTargetAnimCtrl::CTargetAnimCtrl()
 	// Default Direction to "LookBack".
 	DefaultWorldDirection.set(0,0,1,0);
 	MaxAngle= (float)Pi/3;
+	MaxDownAngle= (float)Pi/2;
 	MaxAngularVelocity= (float)(2*Pi);
+	SmoothTime= 0.f;
+	_SmoothWeight[0]= _SmoothWeight[1]= 0.f;
+	_TargetChangeWeight[0]= _TargetChangeWeight[1]= 0.f;
+	_NewTarget= false;
 	Enabled= true;
 	_EnableToDisableTransition= false;
 	_LastEnabled= true;
@@ -55,11 +60,121 @@ CTargetAnimCtrl::~CTargetAnimCtrl()
 
 
 // ***************************************************************************
+void	CTargetAnimCtrl::computeTargetDirection(CBone *bone)
+{
+	// get the eye pos in world.
+	CVector	worldEye= bone->getWorldMatrix()*EyePos;
+	// get the world dir
+	CVector	worldDir= (WorldTarget - worldEye).normed();
+	// not too far down
+	const float	horizontal= sqrtf(worldDir.x*worldDir.x + worldDir.y*worldDir.y);
+	if(horizontal>0.f && atan2f(-worldDir.z, horizontal)>MaxDownAngle)
+	{
+		worldDir.z= -horizontal*tanf(MaxDownAngle);
+		worldDir.normalize();
+	}
+	// get the associated quat
+	CMatrix	mat;
+	mat.setRot(CVector::I, worldDir, CVector::K);
+	mat.normalize(CMatrix::YZX);
+	CurrentWorldDirection= mat.getRot();
+}
+
+
+// ***************************************************************************
+static CQuat	slerpClosest(const CQuat &from, CQuat to, float factor)
+{
+	to.makeClosest(from);
+	CQuat	result= CQuat::slerp(from, to, factor);
+	result.normalize();
+	return result;
+}
+
+
+// ***************************************************************************
+void	CTargetAnimCtrl::executeSmooth(CSkeletonModel *model, CBone *bone)
+{
+	// Only once per real frame, see execute()
+	CScene	*scene= model->getOwnerScene();
+	float	sceneDt= 0.f;
+	if(scene->getFrameId() != _LastFrameId)
+	{
+		sceneDt= scene->getEllapsedTime();
+		_LastFrameId= scene->getFrameId();
+	}
+
+	// Two low pass filters, one after the other: 95% is done after SmoothTime, with a slow start and a slow end.
+	const float	factor= 1.f - expf(-4.744f*sceneDt/SmoothTime);
+
+	if(Enabled)
+	{
+		if(Mode==TargetMode)
+			computeTargetDirection(bone);
+		// Nothing to see of the last direction: start with the new one.
+		if(_SmoothWeight[1]<0.01f)
+			_TargetChangeWeight[0]= _TargetChangeWeight[1]= 0.f;
+		// Start from the last direction. It did not follow the target while the ctrl was disabled.
+		else if(_NewTarget || !_LastEnabled)
+		{
+			_TargetChange= _SmoothDirection * CurrentWorldDirection.conjugate();
+			_TargetChangeWeight[0]= _TargetChangeWeight[1]= 1.f;
+		}
+		_NewTarget= false;
+		_TargetChangeWeight[0]-= _TargetChangeWeight[0]*factor;
+		_TargetChangeWeight[1]+= (_TargetChangeWeight[0] - _TargetChangeWeight[1])*factor;
+		_SmoothDirection= CurrentWorldDirection;
+		if(_TargetChangeWeight[1]>0.001f)
+			_SmoothDirection= slerpClosest(CQuat::Identity, _TargetChange, _TargetChangeWeight[1]) * CurrentWorldDirection;
+	}
+	_LastEnabled= Enabled;
+
+	_SmoothWeight[0]+= ((Enabled ? 1.f : 0.f) - _SmoothWeight[0])*factor;
+	_SmoothWeight[1]+= (_SmoothWeight[0] - _SmoothWeight[1])*factor;
+	if(!Enabled && _SmoothWeight[1]<0.001f)
+		return;
+
+	// The rotation from the bind pos in LocalSkeleton space, see execute()
+	const CQuat	rootInvBP= model->Bones[0].getBoneBase().InvBindPos.getRot();
+	const CQuat	defaultLSDirection= rootInvBP * DefaultWorldDirection;
+	CQuat		wantedLSDirection= model->getWorldMatrix().getRot().conjugate() * _SmoothDirection;
+	wantedLSDirection.makeClosest(defaultLSDirection);
+	CAngleAxis	angleAxis= (wantedLSDirection * defaultLSDirection.conjugate()).getAngleAxis();
+	clamp(angleAxis.Angle, -MaxAngle, MaxAngle);
+	CQuat		wantedLSRotation;
+	wantedLSRotation.setAngleAxis(angleAxis);
+
+	// Blend with the animation
+	const CQuat	rotation= slerpClosest(getCurrentLSRotationFromBone(model, bone), wantedLSRotation, _SmoothWeight[1]);
+
+	// get it in bone local space.
+	const CQuat	boneBindPosInLS= rootInvBP * bone->getBoneBase().InvBindPos.getRot().conjugate();
+	CBone		*boneParent= bone->getFatherId()==-1 ? nullptr : &model->Bones[bone->getFatherId()];
+	CQuat		localRot= rotation * boneBindPosInLS;
+	if(boneParent)
+		localRot= boneParent->getLocalSkeletonMatrix().getRot().conjugate() * localRot;
+	localRot.normalize();
+
+	// Compute the bone with it, then give back the rotation of the animation: the bone can be computed again before the
+	// animation sets it.
+	const CQuat	animRot= bone->getRotQuat();
+	bone->setRotQuat(localRot);
+	bone->compute(boneParent, model->getWorldMatrix(), nullptr);
+	bone->setRotQuat(animRot);
+}
+
+
+// ***************************************************************************
 void	CTargetAnimCtrl::execute(CSkeletonModel *model, CBone *bone)
 {
 	// no op if req not met
 	if(!bone || !model || bone->getTransformMode()!=ITransformable::RotQuat)
 		return;
+
+	if(SmoothTime>0.f)
+	{
+		executeSmooth(model, bone);
+		return;
+	}
 
 	// If the user changed the Enabled state, must do a transition.
 	if(_LastEnabled!=Enabled)
@@ -86,17 +201,7 @@ void	CTargetAnimCtrl::execute(CSkeletonModel *model, CBone *bone)
 	// ***********
 	// NB: does need to compute direction if disabled (even if in transition)
 	if(Mode==TargetMode && Enabled)
-	{
-		// get the eye pos in world.
-		CVector	worldEye= bone->getWorldMatrix()*EyePos;
-		// get the world dir
-		CVector	worldDir= (WorldTarget - worldEye).normed();
-		// get the associated quat
-		CMatrix	mat;
-		mat.setRot(CVector::I, worldDir, CVector::K);
-		mat.normalize(CMatrix::YZX);
-		CurrentWorldDirection= mat.getRot();
-	}
+		computeTargetDirection(bone);
 
 
 	// compute rotation to apply In LocalSkeleton Space
