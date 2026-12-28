@@ -3800,10 +3800,7 @@ void CCharacterCL::endCast(const MBEHAV::CBehaviour &behaviour, const MBEHAV::CB
 		case MBEHAV::CAST_STUN:
 			setAnim(CAnimationStateSheet::StunCastEnd);
 			break;
-		case MBEHAV::IDLE:
-			setAnim(CAnimationStateSheet::Idle);
-			break;
-		// Old One
+		// Old One. Also a cast without a beginning, whatever was done before (an enchantment).
 		default:
 			{
 				switch(behaviour.Behaviour)

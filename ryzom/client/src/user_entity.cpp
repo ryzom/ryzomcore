@@ -916,8 +916,21 @@ bool CUserEntity::mode(MBEHAV::EMode m)
 
 	if( doSetAnim )
 	{
+		// The end of a cast goes on from the same moment when a fight starts or stops.
+		const TAnimStateId state = animState(MOVE);
+		if( (m == MBEHAV::COMBAT || m == MBEHAV::NORMAL)
+			&& (state == CAnimationStateSheet::OffensiveCastSuccess
+			 || state == CAnimationStateSheet::CurativeCastSuccess
+			 || state == CAnimationStateSheet::MixedCastSuccess) )
+		{
+			const double offset = animOffset(MOVE);
+			setAnim(state);
+			if( animState(MOVE) == state )
+				animOffset(MOVE, offset);
+		}
 		// Animset changed -> update current animation
-		setAnim(CAnimationStateSheet::Idle);
+		else
+			setAnim(CAnimationStateSheet::Idle);
 	}
 
 	// Changing the mode well done.
