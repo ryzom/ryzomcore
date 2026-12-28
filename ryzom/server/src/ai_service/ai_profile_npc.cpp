@@ -2948,9 +2948,9 @@ void CGrpProfileWander::updateProfile(uint ticksSinceLastUpdate)
 					{
 						CPersistentOfPhysical *pop = vision.players()[index++];
 
-						angle = sbot->pos().angleTo(pop->getSpawnObj()->pos());
+						angle = sbot->pos().angleTo(pop->getSpawnObj()->pos()) - sbot->pos().theta();
 
-						if (angle < CAngle::pi()/2 && angle > CAngle::pi()/-2)
+						if (fabs(angle.asRadians()) < NLMISC::Pi/2)
 						{
 							target = pop;
 							break;
@@ -2967,9 +2967,9 @@ void CGrpProfileWander::updateProfile(uint ticksSinceLastUpdate)
 					{
 						CPersistentOfPhysical *pop = vision.bots()[index++];
 
-						angle = sbot->pos().angleTo(pop->getSpawnObj()->pos());
+						angle = sbot->pos().angleTo(pop->getSpawnObj()->pos()) - sbot->pos().theta();
 
-						if (angle < CAngle::pi()/2 && angle > CAngle::pi()/-2)
+						if (pop->getSpawnObj() != sbot && fabs(angle.asRadians()) < NLMISC::Pi/2)
 						{
 							target = pop;
 							break;
@@ -3278,9 +3278,9 @@ void CGrpProfileWanderNoPrim::updateProfile(uint ticksSinceLastUpdate)
 					{
 						CPersistentOfPhysical *pop = vision.players()[index++];
 
-						angle = sbot->pos().angleTo(pop->getSpawnObj()->pos());
+						angle = sbot->pos().angleTo(pop->getSpawnObj()->pos()) - sbot->pos().theta();
 
-						if (angle < CAngle::pi()/2 && angle > CAngle::pi()/-2)
+						if (fabs(angle.asRadians()) < NLMISC::Pi/2)
 						{
 							target = pop;
 							break;
@@ -3297,9 +3297,9 @@ void CGrpProfileWanderNoPrim::updateProfile(uint ticksSinceLastUpdate)
 					{
 						CPersistentOfPhysical *pop = vision.bots()[index++];
 
-						angle = sbot->pos().angleTo(pop->getSpawnObj()->pos());
+						angle = sbot->pos().angleTo(pop->getSpawnObj()->pos()) - sbot->pos().theta();
 
-						if (angle < CAngle::pi()/2 && angle > CAngle::pi()/-2)
+						if (pop->getSpawnObj() != sbot && fabs(angle.asRadians()) < NLMISC::Pi/2)
 						{
 							target = pop;
 							break;
