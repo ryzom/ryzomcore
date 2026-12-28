@@ -7490,11 +7490,18 @@ ADD_METHOD(void CCharacterCL::updateDisplay(CEntityCL *parent))
 //---------------------------------------------------
 bool CCharacterCL::getHeadPos(NLMISC::CVector &headPos)
 {
+	// No head (objects, plants...): near the top of the box of the sheet, but not over the eyes of a homin.
+	if(_HeadBoneId == -1)
+	{
+		headPos = pos()+CVector(0.f, 0.f, std::min(1.5f*box().getHalfSize().z, 1.5f));
+		return true;
+	}
+
 	// if never computed (eg: clipped or lod)
 	if(!_HeadOffsetComputed)
 	{
 		// force compute the bone
-		if(_HeadBoneId != -1 && !_Skeleton.empty())
+		if(!_Skeleton.empty())
 		{
 			_Skeleton.forceComputeBone(_HeadBoneId);
 			UBone headBone=_Skeleton.getBone(_HeadBoneId);
@@ -7579,6 +7586,9 @@ void CCharacterCL::updateHeadDirection(CEntityCL *target)
 		// Is the target allocated.
 		if(target != nullptr)
 		{
+			// Out of the screen, the height of the target is only right one frame out of 8 (see updateSomeClipped).
+			if(target->getLastClip())
+				target->snapToGround();
 			// Do not orientate the head to the target if too far.
 			CVectorD vectDist = target->pos() - pos();
 			if((fabs(vectDist.x) + fabs(vectDist.y)) <= ClientCfg.MaxHeadTargetDist && vectDist != CVectorD::Null)

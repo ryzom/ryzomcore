@@ -58,6 +58,9 @@ public:
 	/// Update the entity after all positions done.
 	virtual void updateVisiblePostPos(const NLMISC::TTime &time, CEntityCL *target) NL_OVERRIDE;
 
+	/// The point that the head of a character looks at: just above the ground.
+	virtual bool getHeadPos(NLMISC::CVector &headPos) NL_OVERRIDE { headPos = pos() + NLMISC::CVector(0.f, 0.f, 0.3f); return true; }
+
 	/// Return true if at least an extraction is in progress
 	bool	isExtractionInProgress() const { return _IsExtractionInProgress; }
 
