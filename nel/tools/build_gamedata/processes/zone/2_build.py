@@ -60,7 +60,7 @@ if BuildQuality == 1:
 	else:
 		mkPath(log, ExportBuildDirectory + "/" + ZoneExportDirectory)
 		mkPath(log, ExportBuildDirectory + "/" + ZoneDependBuildDirectory)
-		needUpdateZoneDepend = needUpdateDirByLowercaseTagLog(log, ExportBuildDirectory + "/" + ZoneExportDirectory, ".zone", ExportBuildDirectory + "/" + ZoneDependBuildDirectory, ".depend")
+		needUpdateZoneDepend = needUpdateDirByTagLog(log, ExportBuildDirectory + "/" + ZoneExportDirectory, ".zone", ExportBuildDirectory + "/" + ZoneDependBuildDirectory, ".depend")
 		if needUpdateZoneDepend:
 			printLog(log, "DETECT UPDATE Zone->Depend")
 		else:
@@ -126,11 +126,16 @@ else:
 	mkPath(log, ExportBuildDirectory + "/" + ZoneExportDirectory)
 	mkPath(log, ExportBuildDirectory + "/" + ZoneWeldBuildDirectory)
 	files = findFiles(log, ExportBuildDirectory + "/" + ZoneExportDirectory, "", ".zonenh")
+	files.sort() # a weld also changes the zones around: the result depends on the order, that of the disk is random
+	# check them all before the first weld: a weld also writes the zones around, that would then look up to date
+	zonesToWeld = [ ]
 	for file in files:
 		sourceFile = ExportBuildDirectory + "/" + ZoneExportDirectory + "/" + file
 		destFile = ExportBuildDirectory + "/" + ZoneWeldBuildDirectory + "/" + os.path.basename(file)[0:-len(".zonenh")] + ".zonenhw"
 		if needUpdateLogRemoveDest(log, sourceFile, destFile):
-			subprocess.call([ ExecTimeout, str(ZoneBuildWeldTimeout), ZoneWelder, sourceFile, destFile ])
+			zonesToWeld.append([ sourceFile, destFile ])
+	for sourceFile, destFile in zonesToWeld:
+		subprocess.call([ ExecTimeout, str(ZoneBuildWeldTimeout), ZoneWelder, sourceFile, destFile ])
 printLog(log, "")
 
 printLog(log, ">>> Apply zone heightmap to welded zone <<<")
@@ -162,11 +167,16 @@ elif ExecTimeout == "":
 else:
 	mkPath(log, ExportBuildDirectory + "/" + ZoneWeldBuildDirectory)
 	files = findFiles(log, ExportBuildDirectory + "/" + ZoneWeldBuildDirectory, "", ".zone")
+	files.sort()
+	# check them all before the first weld: a weld also writes the zones around, that would then look up to date
+	zonesToWeld = [ ]
 	for file in files:
 		sourceFile = ExportBuildDirectory + "/" + ZoneWeldBuildDirectory + "/" + file
 		destFile = ExportBuildDirectory + "/" + ZoneWeldBuildDirectory + "/" + os.path.basename(file)[0:-len(".zone")] + ".zonew"
 		if needUpdateLogRemoveDest(log, sourceFile, destFile):
-			subprocess.call([ ExecTimeout, str(ZoneBuildWeldTimeout), ZoneWelder, sourceFile, destFile ])
+			zonesToWeld.append([ sourceFile, destFile ])
+	for sourceFile, destFile in zonesToWeld:
+		subprocess.call([ ExecTimeout, str(ZoneBuildWeldTimeout), ZoneWelder, sourceFile, destFile ])
 printLog(log, "")
 
 log.close()

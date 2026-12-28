@@ -47,6 +47,42 @@ printLog(log, "")
 R2IslandsTextures = findTool(log, ToolDirectories, R2IslandsTexturesTool, ToolSuffix)
 TgaToDds = findTool(log, ToolDirectories, TgaToDdsTool, ToolSuffix)
 
+# The command that draws the islands. On Linux it draws on a virtual screen, with the software OpenGL of Mesa:
+# the build needs no display and no graphics card, and the maps are the same on every computer.
+def islandsTexturesCommand():
+	if os.name == "nt":
+		return [ R2IslandsTextures ]
+	xvfbRun = shutil.which("xvfb-run")
+	if xvfbRun is None:
+		return None
+	# timeout is inside xvfb-run, that stops the virtual screen when its command ends
+	return [ xvfbRun, "-a", "-s", "-screen 0 1024x768x24", "timeout", "--foreground", str(IslandsTexturesBuildTimeout // 1000), R2IslandsTextures ]
+
+def islandsTexturesEnv():
+	env = dict(os.environ)
+	if os.name != "nt":
+		env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+		# the OpenGL driver of NeL is in the lib folder next to the bin folder of the tools
+		libPath = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(R2IslandsTextures))), "lib")
+		env["LD_LIBRARY_PATH"] = libPath + (os.pathsep + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+	return env
+
+# The tag file is written when all the islands are drawn, and holds the configuration they were drawn with
+def needUpdateIslands(tagFile, cfg):
+	if not os.path.isfile(tagFile):
+		return True
+	with open(tagFile, "r") as f:
+		if f.read() != cfg:
+			return True
+	sourceDirs = [ AiWmapBuildDirectory, ZoneLightBuildDirectory, ZoneLightIgLandBuildDirectory, SmallbankExportDirectory, FarbankBuildDirectory, DisplaceExportDirectory, TilesExportDirectory ]
+	for sourceDir in sourceDirs + PropertiesExportBuildSearchPaths:
+		sourcePath = ExportBuildDirectory + "/" + sourceDir
+		if os.path.isdir(sourcePath) and needUpdateDirNoSubdirFile(log, sourcePath, tagFile):
+			printLog(log, "UPDATE " + sourcePath)
+			return True
+	return False
+
+isDrawn = False
 if R2IslandsTextures == "":
 	toolLogFail(log, R2IslandsTexturesTool, ToolSuffix)
 else:
@@ -54,8 +90,31 @@ else:
 	cfgPath = ActiveProjectDirectory + "/generated/island_screenshots.cfg"
 	shutil.copy(cfgPath, "island_screenshots.cfg")
 	printLog(log, ">>> Build cartographer <<<")
-	mkPath(log, ExportBuildDirectory + "/" + CartographerBuildDirectory)
-	subprocess.call([ R2IslandsTextures ])
+	islandsPath = ExportBuildDirectory + "/" + CartographerBuildDirectory
+	mkPath(log, islandsPath)
+	tagFile = islandsPath + "/island_screenshots.tag"
+	with open(cfgPath, "r") as f:
+		cfg = f.read()
+	command = islandsTexturesCommand()
+	if not needUpdateIslands(tagFile, cfg):
+		printLog(log, "SKIP " + islandsPath)
+		isDrawn = True
+	elif command is None:
+		printLog(log, "FAIL r2_islands_textures: xvfb-run not found, install the packages xvfb and libgl1-mesa-dri; the maps in " + islandsPath + " are not updated")
+	else:
+		if os.path.isfile(tagFile):
+			os.remove(tagFile)
+		exitCode = subprocess.call(command, env=islandsTexturesEnv())
+		if exitCode == 0:
+			with open(tagFile, "w") as f:
+				f.write(cfg)
+			isDrawn = True
+		else:
+			printLog(log, "FAIL r2_islands_textures: exit code " + str(exitCode) + ", not all the maps in " + islandsPath + " are updated")
+			# the temporary pictures, that the tool deletes at its end
+			for fileName in os.listdir(islandsPath):
+				if fileName.endswith(("_prox.tga", "_limit.tga")):
+					os.remove(islandsPath + "/" + fileName)
 printLog(log, "")
 
 printLog(log, ">>> Compress cartographer maps to DDS <<<")
@@ -82,6 +141,8 @@ else:
 printLog(log, "")
 
 log.close()
+if not isDrawn:
+	sys.exit(1) # 2_build.py of the build pipeline then keeps the output of the tool
 
 
 # end of file

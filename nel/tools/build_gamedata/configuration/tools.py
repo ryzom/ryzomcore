@@ -49,6 +49,7 @@ LigoBuildTimeout = 1800000
 PacsPrimExportTimeout = 600000
 
 MapsBuildTimeout = 60000 # 1min
+IslandsTexturesBuildTimeout = 3600000 # 1h
 MaxShapeExportTimeout = 600000 # 10min
 
 # *** TOOLS CONFIGURATION ***

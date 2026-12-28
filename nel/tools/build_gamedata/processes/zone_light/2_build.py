@@ -54,7 +54,7 @@ printLog(log, ">>> Build zone_light <<<")
 if ZoneLighter == "":
 	toolLogFail(log, ZoneLighterTool, ToolSuffix)
 elif ExecTimeout == "":
-	toolLogfail(log, ExecTimeoutTool, ToolSuffix)
+	toolLogFail(log, ExecTimeoutTool, ToolSuffix)
 else:
 	srcDir = ExportBuildDirectory + "/" + ZoneWeldBuildDirectory
 	mkPath(log, srcDir)
@@ -77,7 +77,7 @@ printLog(log, ">>> Build zone_light ig <<<")
 if ZoneIgLighter == "":
 	toolLogFail(log,  ZoneIgLighterTool, ToolSuffix)
 elif ExecTimeout == "":
-	toolLogfail(log, ExecTimeoutTool, ToolSuffix)
+	toolLogFail(log, ExecTimeoutTool, ToolSuffix)
 else:
 	srcDir = ExportBuildDirectory + "/" + ZoneLightBuildDirectory
 	mkPath(log, srcDir)

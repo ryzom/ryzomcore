@@ -514,7 +514,7 @@ int main (int argc, char* argv[])
 
 							// Write the dependencies file
 							FILE *outputFile;
-							if ((outputFile = nlfopen (toLowerAscii (outputFileName), "w")))
+							if ((outputFile = nlfopen (outputFileName, "w")))
 							{
 								// Add a dependency entry
 								fprintf (outputFile, "dependencies =\n{\n");
@@ -529,7 +529,7 @@ int main (int argc, char* argv[])
 
 									// Write it
 									string message="\t\""+zoneName+"\"";
-									fprintf (outputFile, "%s", toLowerAscii (message).c_str());
+									fprintf (outputFile, "%s", message.c_str());
 
 									// Next ite;
 									ite++;

@@ -381,8 +381,11 @@ private:
 	float getSkyContribution(const CVector &pos, const CVector &normal, float SkyIntensity) const;
 
 
-	// Get max height
-	uint8 getMaxPhi (sint s, sint t, sint deltaS, sint deltaT, float heightPos) const;
+	// Build the links that getMaxPhi follows. Call it when the heightfield is complete
+	void buildHeightFieldLinks ();
+
+	// Get max height. direction is an index in deltaDirection
+	uint8 getMaxPhi (sint s, sint t, uint direction, float heightPos) const;
 
 	// Eval a normal in the neighborhood
 	void getNormal (const NL3D::CPatch *pPatch, sint16 lumelS, sint16 lumelT, std::vector<NL3D::CPatchUVLocator> &locator,
@@ -496,6 +499,10 @@ private:
 	sint										_HeightFieldCellCount;
 	NLMISC::CVector								_OrigineHeightField;
 	float										_HeightfieldCellSize;
+	// For each direction and cell, the number of steps to the next higher cell, 0 if there is none
+	std::vector<uint32>							_HeightFieldNextHigher[8];
+	// Distance after each step, for the straight directions (0) and for the diagonal ones (1)
+	std::vector<float>							_HeightFieldDistance[2];
 
 	class CLumelCorners
 	{

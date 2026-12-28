@@ -122,7 +122,7 @@ string	changeExt(string name, const string &ext)
 
 
 
-void processAllPasses(string &zoneName)
+bool processAllPasses(string &zoneName)
 {
 	uint	/*i,*/ j;
 
@@ -220,8 +220,11 @@ void processAllPasses(string &zoneName)
 	}
 	catch(const Exception &e)
 	{
-		printf("%s\n", e.what ());
+		nlwarning("ERROR: The zone %s is not built: %s", zoneName.c_str(), e.what());
+		return false;
 	}
+
+	return true;
 }
 
 

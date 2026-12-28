@@ -82,7 +82,54 @@ private:
 
 private:
 
-	void project	(const NLMISC::CTriangle &tri, NLMISC::CPlane pyr[4], NLMISC::CPlane &gridPlane,
+	// The clip pyramid and the projection plane of each grid, around the origin
+	struct CClipPlanes
+	{
+		NLMISC::CPlane	Pyramid[6][4];
+		NLMISC::CPlane	Grid[6];
+
+		CClipPlanes ()
+		{
+			// Construct clip pyramid for grid : UP
+			Pyramid[kUp][0].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,-1,+1 ), NLMISC::CVector( +1,-1,+1 ) );
+			Pyramid[kUp][1].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,-1,+1 ), NLMISC::CVector( +1,+1,+1 ) );
+			Pyramid[kUp][2].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,+1,+1 ), NLMISC::CVector( -1,+1,+1 ) );
+			Pyramid[kUp][3].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,+1,+1 ), NLMISC::CVector( -1,-1,+1 ) );
+			Grid[kUp].make( NLMISC::CVector(0,0,1), NLMISC::CVector(0,0,0.5) );
+			// Construct clip pyramid for grid : DOWN
+			Pyramid[kDown][0].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,-1,-1 ), NLMISC::CVector( -1,-1,-1 ) );
+			Pyramid[kDown][1].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,-1,-1 ), NLMISC::CVector( -1,+1,-1 ) );
+			Pyramid[kDown][2].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,+1,-1 ), NLMISC::CVector( +1,+1,-1 ) );
+			Pyramid[kDown][3].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,+1,-1 ), NLMISC::CVector( +1,-1,-1 ) );
+			Grid[kDown].make( NLMISC::CVector(0,0,-1), NLMISC::CVector(0,0,-0.5) );
+			// Construct clip pyramid for grid : LEFT
+			Pyramid[kLeft][0].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,-1,-1 ), NLMISC::CVector( -1,-1,+1 ) );
+			Pyramid[kLeft][1].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,-1,+1 ), NLMISC::CVector( -1,+1,+1 ) );
+			Pyramid[kLeft][2].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,+1,+1 ), NLMISC::CVector( -1,+1,-1 ) );
+			Pyramid[kLeft][3].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,+1,-1 ), NLMISC::CVector( -1,-1,-1 ) );
+			Grid[kLeft].make( NLMISC::CVector(-1,0,0), NLMISC::CVector(-0.5,0,0) );
+			// Construct clip pyramid for grid : RIGHT
+			Pyramid[kRight][0].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,-1,+1 ), NLMISC::CVector( +1,-1,-1 ) );
+			Pyramid[kRight][1].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,-1,-1 ), NLMISC::CVector( +1,+1,-1 ) );
+			Pyramid[kRight][2].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,+1,-1 ), NLMISC::CVector( +1,+1,+1 ) );
+			Pyramid[kRight][3].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,+1,+1 ), NLMISC::CVector( +1,-1,+1 ) );
+			Grid[kRight].make( NLMISC::CVector(1,0,0), NLMISC::CVector(0.5,0,0) );
+			// Construct clip pyramid for grid : FRONT
+			Pyramid[kFront][0].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,-1,-1 ), NLMISC::CVector( +1,-1,-1 ) );
+			Pyramid[kFront][1].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,-1,-1 ), NLMISC::CVector( +1,-1,+1 ) );
+			Pyramid[kFront][2].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,-1,+1 ), NLMISC::CVector( -1,-1,+1 ) );
+			Pyramid[kFront][3].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,-1,+1 ), NLMISC::CVector( -1,-1,-1 ) );
+			Grid[kFront].make( NLMISC::CVector(0,-1,0), NLMISC::CVector(0,-0.5,0) );
+			// Construct clip pyramid for grid : BACK
+			Pyramid[kBack][0].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,+1,+1 ), NLMISC::CVector( +1,+1,-1 ) );
+			Pyramid[kBack][1].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,+1,-1 ), NLMISC::CVector( -1,+1,-1 ) );
+			Pyramid[kBack][2].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,+1,-1 ), NLMISC::CVector( -1,+1,+1 ) );
+			Pyramid[kBack][3].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,+1,+1 ), NLMISC::CVector( +1,+1,+1 ) );
+			Grid[kBack].make( NLMISC::CVector(0,1,0), NLMISC::CVector(0,0.5,0) );
+		}
+	};
+
+	void project	(const NLMISC::CTriangle &tri, const NLMISC::CPlane pyr[4], const NLMISC::CPlane &gridPlane,
 					sint32 nGridNb, const TCell &cell);
 
 };
@@ -169,51 +216,11 @@ void CCubeGrid<TCell>::insert (const NLMISC::CTriangle &triIn, const TCell &cell
 	tri.V1-= _Center;
 	tri.V2-= _Center;
 
-	NLMISC::CPlane p[4], gp;
-	// Construct clip pyramid for grid : UP
-	p[0].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,-1,+1 ), NLMISC::CVector( +1,-1,+1 ) );
-	p[1].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,-1,+1 ), NLMISC::CVector( +1,+1,+1 ) );
-	p[2].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,+1,+1 ), NLMISC::CVector( -1,+1,+1 ) );
-	p[3].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,+1,+1 ), NLMISC::CVector( -1,-1,+1 ) );
-	gp.make( NLMISC::CVector(0,0,1), NLMISC::CVector(0,0,0.5) );
-	project( tri, p, gp, kUp, cell );
-	// Construct clip pyramid for grid : DOWN
-	p[0].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,-1,-1 ), NLMISC::CVector( -1,-1,-1 ) );
-	p[1].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,-1,-1 ), NLMISC::CVector( -1,+1,-1 ) );
-	p[2].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,+1,-1 ), NLMISC::CVector( +1,+1,-1 ) );
-	p[3].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,+1,-1 ), NLMISC::CVector( +1,-1,-1 ) );
-	gp.make( NLMISC::CVector(0,0,-1), NLMISC::CVector(0,0,-0.5) );
-	project( tri, p, gp, kDown, cell );
-	// Construct clip pyramid for grid : LEFT
-	p[0].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,-1,-1 ), NLMISC::CVector( -1,-1,+1 ) );
-	p[1].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,-1,+1 ), NLMISC::CVector( -1,+1,+1 ) );
-	p[2].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,+1,+1 ), NLMISC::CVector( -1,+1,-1 ) );
-	p[3].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,+1,-1 ), NLMISC::CVector( -1,-1,-1 ) );
-	gp.make( NLMISC::CVector(-1,0,0), NLMISC::CVector(-0.5,0,0) );
-	project( tri, p, gp, kLeft, cell );
-	// Construct clip pyramid for grid : RIGHT
-	p[0].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,-1,+1 ), NLMISC::CVector( +1,-1,-1 ) );
-	p[1].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,-1,-1 ), NLMISC::CVector( +1,+1,-1 ) );
-	p[2].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,+1,-1 ), NLMISC::CVector( +1,+1,+1 ) );
-	p[3].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,+1,+1 ), NLMISC::CVector( +1,-1,+1 ) );
-	gp.make( NLMISC::CVector(1,0,0), NLMISC::CVector(0.5,0,0) );
-	project( tri, p, gp, kRight, cell );
-	// Construct clip pyramid for grid : FRONT
-	p[0].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,-1,-1 ), NLMISC::CVector( +1,-1,-1 ) );
-	p[1].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,-1,-1 ), NLMISC::CVector( +1,-1,+1 ) );
-	p[2].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,-1,+1 ), NLMISC::CVector( -1,-1,+1 ) );
-	p[3].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,-1,+1 ), NLMISC::CVector( -1,-1,-1 ) );
-	gp.make( NLMISC::CVector(0,-1,0), NLMISC::CVector(0,-0.5,0) );
-	project( tri, p, gp, kFront, cell );
-	// Construct clip pyramid for grid : BACK
-	p[0].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,+1,+1 ), NLMISC::CVector( +1,+1,-1 ) );
-	p[1].make( NLMISC::CVector(0,0,0), NLMISC::CVector( +1,+1,-1 ), NLMISC::CVector( -1,+1,-1 ) );
-	p[2].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,+1,-1 ), NLMISC::CVector( -1,+1,+1 ) );
-	p[3].make( NLMISC::CVector(0,0,0), NLMISC::CVector( -1,+1,+1 ), NLMISC::CVector( +1,+1,+1 ) );
-	gp.make( NLMISC::CVector(0,1,0), NLMISC::CVector(0,0.5,0) );
-	project( tri, p, gp, kBack, cell );
+	// The clip planes do not depend on the triangle: build them once
+	static const CClipPlanes planes;
+	for( sint32 i = 0; i < 6; ++i )
+		project( tri, planes.Pyramid[i], planes.Grid[i], i, cell );
 }
-
 
 // ***************************************************************************
 template<class TCell>
@@ -325,7 +332,7 @@ bool CCubeGrid<TCell>::isEndSel ()
 
 // ***************************************************************************
 template<class TCell>
-void CCubeGrid<TCell>::project (const NLMISC::CTriangle &tri, NLMISC::CPlane pyr[4], NLMISC::CPlane &gridPlane, sint32 nGridNb, const TCell &cell)
+void CCubeGrid<TCell>::project (const NLMISC::CTriangle &tri, const NLMISC::CPlane pyr[4], const NLMISC::CPlane &gridPlane, sint32 nGridNb, const TCell &cell)
 {
 	NLMISC::CVector vIn[7], vOut[7];
 	sint32 i, nOut;

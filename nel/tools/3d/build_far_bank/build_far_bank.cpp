@@ -55,6 +55,13 @@ bool recompute (const char* f1, const char* f2)
 	return buf1.st_mtime > buf2.st_mtime;
 }
 
+// Get the path of a tile as the disk has it, the bank may have it in another case
+static string getTilePath (const string &path)
+{
+	const string found = CPath::lookup (CFile::getFilename (path), false, false, false);
+	return nlstricmp (found, path) == 0 ? found : path;
+}
+
 // Fill tile far pixel with this bitmap
 bool fillTileFar (uint tile, const char* sName, CTileFarBank::TFarType type, CTileFarBank& farBank, bool _256, uint8 rotate)
 {
@@ -255,7 +262,13 @@ int main (int argc, char **argv)
 
 				// Change root dir ?
 				if (!rootDir.empty ())
+				{
 					bank.setAbsPath (rootDir);
+#ifndef NL_OS_WINDOWS
+					// CPath finds the files without regard to case
+					CPath::addSearchPath (rootDir, true, false);
+#endif // NL_OS_WINDOWS
+				}
 
 				// Postfix tiles ?
 				if (!postfix.empty ())
@@ -292,7 +305,7 @@ int main (int argc, char **argv)
 						if (!pTile->getRelativeFileName (CTile::diffuse).empty())
 						{
 							// File exist ?
-							string tileFilename = bank.getAbsPath()+CPath::standardizePath(pTile->getRelativeFileName (CTile::diffuse), false);
+							string tileFilename = getTilePath (bank.getAbsPath()+CPath::standardizePath(pTile->getRelativeFileName (CTile::diffuse), false));
 							if (CFile::fileExists(tileFilename))
 							{
 								// Recompute it?
@@ -323,7 +336,7 @@ int main (int argc, char **argv)
 						if (!pTile->getRelativeFileName (CTile::additive).empty())
 						{
 							// File exist ?
-							string tileFilename = bank.getAbsPath()+CPath::standardizePath(pTile->getRelativeFileName (CTile::additive), false);
+							string tileFilename = getTilePath (bank.getAbsPath()+CPath::standardizePath(pTile->getRelativeFileName (CTile::additive), false));
 							if (CFile::fileExists(tileFilename))
 							{
 								// Recompute it?
@@ -354,7 +367,7 @@ int main (int argc, char **argv)
 						if (!pTile->getRelativeFileName (CTile::alpha).empty())
 						{
 							// File exist ?
-							string tileFilename = bank.getAbsPath()+CPath::standardizePath(pTile->getRelativeFileName (CTile::alpha), false);
+							string tileFilename = getTilePath (bank.getAbsPath()+CPath::standardizePath(pTile->getRelativeFileName (CTile::alpha), false));
 							if (CFile::fileExists(tileFilename))
 							{
 								// Recompute it?

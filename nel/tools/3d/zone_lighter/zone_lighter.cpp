@@ -452,12 +452,14 @@ int main(int argc, char* argv[])
 				uint path;
 				for (path = 0; path < (uint)search_pathes.size(); path++)
 				{
-					// Add to search path
-					CPath::addSearchPath (search_pathes.asString(path));
+					// Add to search path, indexed so that the files are found whatever the case of their names
+					CPath::addSearchPath (search_pathes.asString(path), false, false);
 				}
 
 				// A landscape allocated with new: it is not delete because destruction take 3 secondes more!
 				CLandscape *landscape=new CLandscape;
+				// Nothing here reads the faces kept for the dynamic shadows
+				landscape->setShadowPolyReceiverEnabled (false);
 				landscape->init();
 
 				// Debug/archaeology: disable procedural tessellation noise so lumel

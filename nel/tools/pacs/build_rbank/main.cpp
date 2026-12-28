@@ -270,9 +270,11 @@ void	initMoulinette()
 /****************************************************************\
 					moulineZones
 \****************************************************************/
-void	moulineZones(vector<string> &zoneNames)
+// return the number of zones that failed
+uint	moulineZones(vector<string> &zoneNames)
 {
 	uint	i;
+	uint	failed = 0;
 
 	if (CheckPrims)
 	{
@@ -287,7 +289,8 @@ void	moulineZones(vector<string> &zoneNames)
 		for (i=0; i<zoneNames.size(); ++i)
 		{
 			nlinfo("Generate final .lr for zone %s", zoneNames[i].c_str());
-			processAllPasses(zoneNames[i]);
+			if (!processAllPasses(zoneNames[i]))
+				++failed;
 		}
 
 	}
@@ -297,6 +300,8 @@ void	moulineZones(vector<string> &zoneNames)
 		nlinfo("Process .gr and .rbank");
 		processGlobalRetriever();
 	}
+
+	return failed;
 }
 
 /****************************************************************\
@@ -304,6 +309,8 @@ void	moulineZones(vector<string> &zoneNames)
 \****************************************************************/
 int main(int argc, char **argv)
 {
+	uint	failed = 0;
+
 	// Filter addSearchPath
 	NLMISC::createDebug();
 	InfoLog->addNegativeFilter ("adding the path");
@@ -375,7 +382,9 @@ int main(int argc, char **argv)
 		}
 
 		before = CTime::getLocalTime();
-		moulineZones(ZoneNames);
+		failed = moulineZones(ZoneNames);
+		if (failed)
+			nlwarning("ERROR: %u zones of %u are not built", failed, (uint)ZoneNames.size());
 		after = CTime::getLocalTime();
 
 		uint	totalSeconds = (uint)((after-before)/1000);
@@ -389,6 +398,7 @@ int main(int argc, char **argv)
 	catch (const Exception &e)
 	{
 		nlwarning ("main trapped an exception: '%s'\n", e.what ());
+		failed = 1;
 	}
 #ifndef NL_DEBUG
 /*	catch (...)
@@ -397,5 +407,5 @@ int main(int argc, char **argv)
 	}*/
 #endif // NL_DEBUG
 
-	return 0;
+	return failed ? 1 : 0;
 }

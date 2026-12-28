@@ -7,6 +7,7 @@ name: "Ryzom Core: Tools"
 # - servdash_gui, the Qt service dashboard, is built on its own against the Qt 5 and Qt 6 of
 #   Ubuntu and against Qt 6.8 on Windows. The Linux Ryzom job of ci.yml builds it in the tree
 #   as well (WITH_RYZOM_TOOLS with Qt 5).
+# - view_report, the Qt viewer for the report of the game data build, is built the same way.
 
 on:
   push:
@@ -15,12 +16,14 @@ on:
       - .github/workflows/tools.yml
       - tool/servdash_cli/**
       - tool/servdash_gui/**
+      - tool/view_report/**
   pull_request:
     branches: [ "core4", "feature/core4-*" ]
     paths:
       - .github/workflows/tools.yml
       - tool/servdash_cli/**
       - tool/servdash_gui/**
+      - tool/view_report/**
   workflow_dispatch:
 
 permissions:
@@ -99,14 +102,15 @@ jobs:
           path: tool/servdash_cli/target/${{ matrix.target }}/release/${{ matrix.exe }}
           if-no-files-found: error
 
-  servdash-gui:
-    name: "servdash_gui ${{ matrix.name }}"
+  qt-tools:
+    name: "${{ matrix.tool }} ${{ matrix.platform.name }}"
     needs: [ strings ]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.platform.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
+        tool: [ servdash_gui, view_report ]
+        platform:
           - os: ubuntu-22.04
             name: ubuntu-22.04-qt5
             apt: qtbase5-dev
@@ -128,38 +132,38 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends build-essential ninja-build ${{ matrix.apt }}
+          sudo apt-get install -y -q --no-install-recommends build-essential ninja-build ${{ matrix.platform.apt }}
 
       - name: Qt Windows
         if: runner.os == 'Windows'
         uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
-          version: ${{ matrix.qt-version }}
-          arch: ${{ matrix.qt-arch }}
+          version: ${{ matrix.platform.qt-version }}
+          arch: ${{ matrix.platform.qt-arch }}
           cache: true
 
       - name: Configure CMake Linux
         if: runner.os == 'Linux'
-        run: cmake -S tool/servdash_gui -B build/servdash_gui -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S tool/${{ matrix.tool }} -B build/${{ matrix.tool }} -G Ninja -DCMAKE_BUILD_TYPE=Release
 
       - name: Configure CMake Windows
         if: runner.os == 'Windows'
-        run: cmake -S tool/servdash_gui -B build/servdash_gui -G "Visual Studio 17 2022" -A x64
+        run: cmake -S tool/${{ matrix.tool }} -B build/${{ matrix.tool }} -G "Visual Studio 17 2022" -A x64
 
       - name: Build
-        run: cmake --build build/servdash_gui --config Release
+        run: cmake --build build/${{ matrix.tool }} --config Release
 
       - name: Deploy Qt Windows
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          mkdir -p build/servdash_gui/dist
-          cp build/servdash_gui/Release/servdash_gui.exe build/servdash_gui/dist/
-          windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw build/servdash_gui/dist/servdash_gui.exe
+          mkdir -p build/${{ matrix.tool }}/dist
+          cp build/${{ matrix.tool }}/Release/${{ matrix.tool }}.exe build/${{ matrix.tool }}/dist/
+          windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw build/${{ matrix.tool }}/dist/${{ matrix.tool }}.exe
 
       - uses: actions/upload-artifact@v7
         if: runner.os == 'Windows'
         with:
-          name: servdash_gui-windows-x86_64-${{ needs.strings.outputs.version }}
-          path: build/servdash_gui/dist
+          name: ${{ matrix.tool }}-windows-x86_64-${{ needs.strings.outputs.version }}
+          path: build/${{ matrix.tool }}/dist
           if-no-files-found: error
