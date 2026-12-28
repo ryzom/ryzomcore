@@ -606,6 +606,11 @@ CClientConfig::CClientConfig()
 	TPVMinPitch			= -1.5f;
 	TPVMaxPitch			= 1.5f;
 	MaxHeadTargetDist	= 30.0f;
+	HeadMaxAngle		= 60;						// degrees
+	HeadCombatAngle		= 45;						// degrees
+	HeadStartAngle		= 30;						// degrees
+	HeadDownAngle		= 35;						// degrees
+	HeadTurnTime		= 600;						// ms
 	DeadFXName			= "misc_dead.ps";
 	ImpactFXName		= "impact.ps";
 	SkillUpFXName		= "misc_levelup.ps";
@@ -1266,6 +1271,16 @@ void CClientConfig::setValues()
 	READ_FLOAT_DEV(TPVMaxPitch)
 	// The character look at the target before this distance.
 	READ_FLOAT_DEV(MaxHeadTargetDist)
+	// HeadMaxAngle
+	READ_INT_DEV(HeadMaxAngle)
+	// HeadCombatAngle
+	READ_INT_DEV(HeadCombatAngle)
+	// HeadStartAngle
+	READ_INT_DEV(HeadStartAngle)
+	// HeadDownAngle
+	READ_INT_DEV(HeadDownAngle)
+	// HeadTurnTime
+	READ_INT_DEV(HeadTurnTime)
 	// FX played when dead
 	READ_STRING_DEV(DeadFXName)
 	// FX played for each impact

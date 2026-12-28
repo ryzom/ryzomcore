@@ -222,6 +222,24 @@ sint8 CAnimation::getNextAnim(const vector<bool>	&animFilterStates) const
 
 
 //-----------------------------------------------
+// isBaseLoop :
+//-----------------------------------------------
+bool CAnimation::isBaseLoop(uint index) const
+{
+	// The first one of a state is always a base one.
+	if(index == 0 || _Sheet == nullptr || _Sheet->Next.empty())
+		return true;
+	uint16 selfWeight = 0;
+	uint16 otherWeight = 0;
+	for(uint i=0; i<_Sheet->Next.size(); ++i)
+	{
+		uint16 &weight = (_Sheet->Next[i] == (sint)index) ? selfWeight : otherWeight;
+		weight = std::max(weight, _Sheet->NextWeight[i]);
+	}
+	return selfWeight > otherWeight;
+}// isBaseLoop //
+
+//-----------------------------------------------
 // resetSoundAnim
 //-----------------------------------------------
 void	CAnimation::resetSoundAnim()

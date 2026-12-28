@@ -594,6 +594,16 @@ struct CClientConfig
 	float			TPVMaxPitch;
 	/// Max Head Targeting distance
 	float			MaxHeadTargetDist;
+	/// Biggest angle (degrees) of the head of a homin towards the target.
+	uint			HeadMaxAngle;
+	/// Max angle between the head and the chest in a fight (degrees). 0 to only use HeadMaxAngle.
+	uint			HeadCombatAngle;
+	/// The head of a player starts to follow a target when it is ahead, within this angle (degrees) on each side.
+	uint			HeadStartAngle;
+	/// Biggest angle (degrees) of the head of a homin down.
+	uint			HeadDownAngle;
+	/// Time (ms) of the head to turn to the target, or back to the animation. 0: constant speed, one turn per second.
+	uint			HeadTurnTime;
 	/// Name of the FX played when dead
 	std::string		DeadFXName;
 	/// Name of the FX played for each impact.

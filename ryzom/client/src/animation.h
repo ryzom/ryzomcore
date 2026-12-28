@@ -82,6 +82,10 @@ public:
 	/// Is the head controlable by the code.
 	bool headControlable() const {return _Sheet->HeadControlable;}
 
+	/// Is this animation a base one, most often followed by itself, and not one played once between them (eg to look around) ?
+	/// True for the first one of a state, or if the data has no next animation. index : index of this animation in its state.
+	bool isBaseLoop(uint index) const;
+
 	/// Is the head controlable by the code.
 	bool isReverse() const {return _Sheet->Reverse;}
 

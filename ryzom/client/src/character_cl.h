@@ -184,6 +184,10 @@ public:
 	/** Update the head Direction.
 	 */
 	virtual void updateHeadDirection(CEntityCL *target);
+	/// Can the head follow a target, even if the data of the animation does not allow it ?
+	bool canHeadFollow() const;
+	/// Angle of the body now, for the head: during a turn too, and the one of the mount for a rider.
+	double headBodyYaw() const;
 	/// Return the bone Id of the entity Head.
 	sint headBone() const {return _HeadBoneId;}
 	/// Return the bone Id of the entity pelvis.
@@ -630,6 +634,12 @@ protected:
 	bool										_MaxLoop;
 	///
 	NL3D::CTargetAnimCtrl						_TargetAnimCtrl;
+	/// Does the data of the current animation let the head turn ?
+	bool										_HeadControlable;
+	/// Slot of the target the head could follow in the last frame.
+	CLFECOMMON::TCLEntityId						_HeadTargetSlot;
+	/// Is the current animation a base one, and not one played once between them (see CAnimation::isBaseLoop) ?
+	bool										_AnimBaseLoop;
 	/// The job specialisation of the character (0 by default). visual prop from server
 	uint32										_AnimJobSpecialisation;
 
