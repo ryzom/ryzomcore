@@ -6610,6 +6610,7 @@ ADD_METHOD(void CCharacterCL::updatePos(const TTime &currentTimeInMs, CEntityCL 
 					_CurrentAnimSet[ACTION] = _CurrentAnimSet      [MOVE];
 					animState (ACTION, animState (MOVE));
 					animIndex (ACTION, animIndex (MOVE));			// This also call "animId" and set it.
+					animId    (ACTION, animId    (MOVE));			// Not the one of the index with the command playAnim.
 					animOffset(ACTION, animOffset(MOVE));
 				}
 				else
