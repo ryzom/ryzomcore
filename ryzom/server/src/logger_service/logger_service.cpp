@@ -418,6 +418,11 @@ public:
 
 	~CLoggerServiceMod() NL_OVERRIDE
 	{
+		// The initialisation failed: there is no thread to stop and no log in memory, and the minutely files
+		// left on disk, that doHourlyProcess() would delete, are not consolidated
+		if (_QueryThread == NULL)
+			return;
+
 		// stop the query thread
 		TThreadCommand tc;
 		tc.QueryCommand = qc_interupt;
@@ -622,7 +627,23 @@ public:
 			if (files[i].find("minutely") != string::npos && files[i].find(".binlog") == files[i].size()-7)
 			{
 				CLogStorage fileLogs;
-				fileLogs.loadLogs(files[i]);
+				try
+				{
+					fileLogs.loadLogs(files[i]);
+				}
+				catch (const std::exception &e)
+				{
+					if (!CFile::fileExists(files[i]))
+					{
+						// Another logger service uses the same directory. It deletes the files after it saved them:
+						// do not write an incomplete hourly file, it could replace the one of the other service
+						nlwarning("LGS: '%s' was deleted by another logger service, leave the consolidation to it", files[i].c_str());
+						return;
+					}
+
+					nlwarning("LGS: can't read '%s', its logs are skipped: %s", files[i].c_str(), e.what());
+					continue;
+				}
 				ls.mergeLogs(fileLogs);
 			}
 		}
