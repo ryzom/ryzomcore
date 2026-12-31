@@ -194,8 +194,10 @@ float CEntityRangeSelector::getFactor(uint entityIdx) const
 	}
 	if ( _Area->Type == MAGICFX::Chain )
 	{
+		// the first target (the main one) gets the full power, then each bounce fades by Chain.Factor
+		const float factor = _PrevFactor;
 		_PrevFactor = _PrevFactor * _Area->Chain.Factor;
-		return _PrevFactor;
+		return factor;
 	}
 	if ( _Area->Type == MAGICFX::Bomb )
 	{
