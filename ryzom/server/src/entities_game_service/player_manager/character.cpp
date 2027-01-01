@@ -1157,6 +1157,15 @@ uint32 CCharacter::tickUpdate()
 	}
 
 	// test again as effects can kill the entity (dots...)
+	if (isDead())
+	{
+		// this resurrects the character when it has been healed
+		deathOccurs();
+		if( !checkCharacterStillValide("<CCharacter::tickUpdate> Character corrupted : after death !!!") )
+			return (uint32)-1;
+	}
+
+	// a character resurrected just above gets its speed back now: without it, its moves are refused until the next update
 	if (!isDead())
 	{
 		// a living character has no coma date: one loaded dead can come back to life without dying
@@ -1188,9 +1197,6 @@ uint32 CCharacter::tickUpdate()
 	}
 	else
 	{
-		deathOccurs();
-		if( !checkCharacterStillValide("<CCharacter::tickUpdate> Character corrupted : after death !!!") )
-			return (uint32)-1;
 		_PhysScores.CurrentWalkSpeed = 0;
 		_PhysScores.CurrentRunSpeed = 0;
 	}
@@ -2062,6 +2068,9 @@ void CCharacter::revive()
 	_PhysScores._PhysicalScores[ SCORES::stamina ].Current = _PhysScores._PhysicalScores[ SCORES::stamina ].Base;
 	_PhysScores._PhysicalScores[ SCORES::sap ].Current = _PhysScores._PhysicalScores[ SCORES::sap ].Base;
 	_PhysScores._PhysicalScores[ SCORES::focus ].Current = _PhysScores._PhysicalScores[ SCORES::focus ].Base;
+
+	// the speed is still the one of a dead character
+	setUpdateNextTick();
 }
 
 //---------------------------------------------------
@@ -18122,6 +18131,10 @@ bool CCharacter::changeCurrentHp(sint32 deltaValue, TDataSetRow responsibleEntit
 	}
 	else
 	{
+		// healed out of the coma: the update resurrects the character, do not wait for it
+		if (isDead())
+			setUpdateNextTick();
+
 		if( _PhysScores._PhysicalScores[SCORES::hit_points].Max > 0)
 			setHpBar((uint32)scoreRatio(_PhysScores._PhysicalScores[SCORES::hit_points].Current, _PhysScores._PhysicalScores[SCORES::hit_points].Max, 1023));
 		else
@@ -21195,7 +21208,9 @@ void CCharacter::setTitle( CHARACTER_TITLE::ECharacterTitle title )
 
 void CCharacter::setUpdateNextTick()
 {
-	_TickUpdateTimer.setRemaining( 1, _TickUpdateTimer.getEvent() );
+	// no timer while the character enters or leaves the game: its update comes when it is in
+	if (_TickUpdateTimer.isActive())
+		_TickUpdateTimer.setRemaining( 1, _TickUpdateTimer.getEvent() );
 }
 
 
