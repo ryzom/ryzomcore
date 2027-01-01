@@ -3147,6 +3147,9 @@ void	CEntityCL::updateVisiblePostPos(const NLMISC::TTime &/* currentTimeInMs */,
 	
 	if (!_SelectionFX.empty() || !_MouseOverFX.empty())
 	{
+		// The box of the user's mount is not updated by the mouse selection, which skips it
+		selectBox();
+
 		// Build a matrix for the fx
 		NLMISC::CMatrix mat;
 		mat.identity();
